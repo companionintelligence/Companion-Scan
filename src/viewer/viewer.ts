@@ -54,7 +54,7 @@ import { jobLines, mountJobsLine } from './jobs-line'
 import { mountToolStrips, pressed } from './tool-strips'
 import { installKeyboardAvoidance } from '../ui/keyboard'
 import { addressReach } from '../agents/agent-setup'
-import { fetchDeviceAccess, phoneScan, type PhoneScan } from './device-link.ts'
+import { fetchDeviceAccess, phoneScan, phoneScanInRoom, type PhoneScan } from './device-link.ts'
 import { drawScannerShare } from './scanner-share.ts'
 import { mountShowMenu, tooBigToShow, type DotColour, type LayerFacts, type Look, type ScanChoice, type ShowHost, type ShowKey } from './show-menu'
 import { MeasureTool } from './measure'
@@ -6390,10 +6390,15 @@ function closeShareQrCodes(): void {
   }
 }
 
+/** The place's link for a phone, as the share links gave it, and the room Add a room was opened for, which it names too. */
+let placeScan: PhoneScan | undefined
+let scanRoom: string | null = null
+
 /** Empties Add a room of the place's link. A switch of places calls this, so the last one's key does not stay up. */
 function clearShareLinks(): void {
   closeShareQrCodes()
   closeShare()
+  scanRoom = null
   renderScannerShare(undefined)
 }
 
@@ -6494,9 +6499,11 @@ async function loadShareLinks(): Promise<void> {
 
 /**
  * The link a phone scans into this place with, in Add a room. Its QR stays behind an explicit click. The link names the
- * place and holds no key where a sign-in does the job (./device-link.ts, `phoneScan`).
+ * place and holds no key where a sign-in does the job (./device-link.ts, `phoneScan`), and the room to scan, if any.
  */
-function renderScannerShare(scan: PhoneScan | undefined): void {
+function renderScannerShare(place: PhoneScan | undefined): void {
+  placeScan = place
+  const scan = place && phoneScanInRoom(place, scanRoom)
   const target = document.getElementById('scanner-share-host')
   if (!target) return
   target.replaceChildren()
@@ -10069,6 +10076,9 @@ function addRoom(): void {
 function openAddRoom(room: PanelRoom | null): void {
   const pop = document.getElementById('add-room')!
   document.getElementById('add-room-title')!.textContent = room === null ? PANEL_COPY.addRoom : `${PANEL_COPY.scan} ${room.name}`
+  // The phone's link opens on the room, so what it scans goes into it. Scans with no room have no room to open.
+  scanRoom = room === null || room.id === NO_ROOM_ID ? null : room.id
+  renderScannerShare(placeScan)
   pop.showPopover()
 }
 document.getElementById('add-room')!.addEventListener('toggle', (event) => {

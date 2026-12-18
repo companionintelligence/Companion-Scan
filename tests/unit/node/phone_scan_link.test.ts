@@ -11,7 +11,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { phoneScan, phoneScanLink, type DeviceAccess, type PhoneScan } from '../../../src/viewer/device-link.ts'
+import { phoneScan, phoneScanInRoom, phoneScanLink, type DeviceAccess, type PhoneScan } from '../../../src/viewer/device-link.ts'
 import { drawScannerShare, SCAN_ADDRESS_ON_THIS_COMPUTER } from '../../../src/viewer/scanner-share.ts'
 import { placeName, placeSearch } from '../../../src/shared/place-link.ts'
 import { SIGN_IN_HREF, signInHref } from '../../../src/shared/sign-in-link.ts'
@@ -117,6 +117,30 @@ test('where the server has no sign-in and still asks for a key, or cannot be ask
   assert.equal(none.url, `https://scan.example:5173/scanner.html?world=project-${PLACE}&project=${PLACE}`)
   assert.equal(none.holdsKey, false)
   assert.match(none.caption ?? '', /holds no key/)
+})
+
+test('Scan on a room names the room as well, so the phone opens on it and its Scan again walks into it', () => {
+  const room = 'area-0b1c2d3e-4f50-4617-8293-a4b5c6d7e8f9'
+  const here = phoneScan(LINKS, ON_SCREEN, 'http://x', access('on', true, 'change'))
+  const inRoom = phoneScanInRoom(here, room)
+  assert.equal(inRoom.url, `https://scan.example:5173/scanner.html?world=project-${PLACE}&project=${PLACE}&room=${room}`)
+  assert.deepEqual({ ...inRoom, url: here.url }, here, 'only the address changes')
+  holdsNoKey(inRoom.url)
+  // The scanner link the server gave keeps its key, with the room added.
+  const kept = new URL(phoneScanInRoom(phoneScan(LINKS, ON_SCREEN, 'http://x', access('off', false, 'look')), room).url)
+  assert.deepEqual(['token', 'project', 'room'].map((key) => kept.searchParams.get(key)), [SCANNER_KEY, PLACE, room])
+  // No room, one that is not a well-formed name, or a link that names no Place: the link as it was.
+  for (const bad of [null, '', 'a/b', 'x&token=stolen', 'a b', 'x'.repeat(97)]) assert.equal(phoneScanInRoom(here, bad), here, String(bad))
+  const noPlace = phoneScan(null, 'world=house', 'https://scan.example', access('off', false, 'change'))
+  assert.equal(phoneScanInRoom(noPlace, room), noPlace)
+  // The phone takes it: scanner.html hands its query to Home, which opens that room's page once it has read the place.
+  const read = (path: string): string => readFileSync(new URL(`../../../${path}`, import.meta.url), 'utf8')
+  assert.match(read('scanner.html'), /location\.replace\('\/' \+ location\.search \+ location\.hash\)/)
+  assert.match(read('src/main.ts'), /const roomId = url\.searchParams\.get\('room'\)/)
+  // The editor names the room each Scan is for, and none for the scans in no room.
+  const viewer = read('src/viewer/viewer.ts')
+  assert.match(viewer, /scanRoom = room === null \|\| room\.id === NO_ROOM_ID \? null : room\.id\s*renderScannerShare\(placeScan\)\s*pop\.showPopover\(\)/)
+  assert.match(viewer, /placeScan = place\s*const scan = place && phoneScanInRoom\(place, scanRoom\)/)
 })
 
 test('the sign-in a phone starts from the scanner returns to the Place it opened, and to nothing else of the page', () => {
