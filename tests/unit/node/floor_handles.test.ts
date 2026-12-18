@@ -108,6 +108,29 @@ test('a drag that is called off puts the thing back', (t) => {
   assert.equal(handles.cancelDrag(), false, 'nothing is being dragged now')
 })
 
+test('handles taken away mid-drag end the drag where it is and the editor hears it end', (t) => {
+  const { thing, handles, heard, screen, fire, move } = rig(t)
+  move()
+  fire('pointerdown', screen(new THREE.Vector3(1.7, 1, -0.45)))
+  fire('pointermove', screen(new THREE.Vector3(0.7, 1, 0.55)))
+  const at = thing.position.clone()
+  handles.hide()
+  assert.equal(handles.dragging, false)
+  assert.ok(thing.position.equals(at), 'left where it was dragged to')
+  fire('pointerup', screen(new THREE.Vector3(0.7, 1, 0.55)))
+  assert.deepEqual(heard.filter((word) => word !== 'moved'), ['down', 'up'])
+})
+
+test('a turn cut short by the handles going ends there, with nothing left for Move mode to put back', (t) => {
+  const { ring, handles, heard, move } = rig(t)
+  move()
+  ring.dragging = true
+  handles.hide()
+  assert.deepEqual([ring.dragging, handles.dragging, heard], [false, false, ['down', 'up']])
+  // What Move mode does when it ends with a drag under way. The ring has no object by now.
+  assert.doesNotThrow(() => handles.control.reset())
+})
+
 test('the ring tells the editor what it did through the arrows\' gizmo, which waits meanwhile', (t) => {
   const { gizmo, ring, heard, move } = rig(t)
   move()

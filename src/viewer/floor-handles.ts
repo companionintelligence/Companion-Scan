@@ -190,6 +190,10 @@ export function createFloorHandles(host: FloorHandlesHost): FloorHandles {
     },
     hide() {
       if (!shown) return
+      // A drag under way ends where it is. A ring let go of mid-turn hears no release and can't be put back. The editor
+      // keeps the camera and the picking off until it hears that the drag ended.
+      if (ring.dragging) ring.pointerUp(null)
+      const dragged = drag !== null
       shown = false
       drag = null
       gizmo.showY = true
@@ -201,6 +205,7 @@ export function createFloorHandles(host: FloorHandlesHost): FloorHandles {
       outline?.geometry.dispose()
       ;(outline?.material as THREE.Material | undefined)?.dispose()
       outline = null
+      if (dragged) dragging(false)
     },
     cancelDrag,
   }

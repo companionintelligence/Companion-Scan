@@ -461,6 +461,7 @@ async function placeSent(statuses: Array<number | null>): Promise<string | null>
     nameThePage: () => {},
     renderPlaceMenu: () => {},
     renderProjectHierarchyEditor: () => {},
+    redrawHierarchyKeepingTyped: () => {},
     drawHomeLabels: () => {},
     refreshPanel: () => {},
   })

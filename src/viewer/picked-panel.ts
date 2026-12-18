@@ -93,7 +93,12 @@ export function createPickedPanel(doc: Document = document): PickedPanel {
       const focused = doc.activeElement?.id
       const here = doc.activeElement !== null && at('details-drawer').contains(doc.activeElement)
       shown = view
-      for (const page of pages) page.hidden = page.id !== `picked-${view?.page}`
+      for (const page of pages) {
+        page.hidden = page.id !== `picked-${view?.page}`
+        // Another thing's folds are closed again: they say what is known of this one. A page that goes closes its own, so
+        // what one runs while it is open (Spatial authoring, under a thing's Advanced) doesn't run on unseen.
+        if (!same) for (const fold of page.children) if (fold.classList.contains('ed-fold')) fold.removeAttribute('open')
+      }
       if (!view) {
         foot.replaceChildren()
         pictures.clear()
@@ -106,11 +111,7 @@ export function createPickedPanel(doc: Document = document): PickedPanel {
       at(`picked-${view.page}`).querySelector('.ed-page-top')?.replaceChildren(...view.top.map(draw))
       foot.replaceChildren(...view.foot.map((action) => button(action, false)))
       foot.hidden = view.foot.length === 0
-      if (!same) {
-        scroll.scrollTop = 0
-        // Another thing's folds are closed again: they say what is known of this one.
-        for (const fold of at(`picked-${view.page}`).children) if (fold.classList.contains('ed-fold')) fold.removeAttribute('open')
-      }
+      if (!same) scroll.scrollTop = 0
       // Drawn again under somebody: the keyboard stays on the button it was on.
       if (here && focused && doc.activeElement?.id !== focused) at(focused)?.focus({ preventScroll: true })
     },

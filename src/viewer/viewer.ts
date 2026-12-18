@@ -104,7 +104,7 @@ import {
   type ViewThing,
 } from './room-view-model'
 import { placeRoomMarks, type RoomMarkThing } from './room-marks'
-import { foundIn, howSure, linedUpWith, lineUpTitle, measureWords, namedOn, placedByHand, positionFromStart, scaleWords, seenWhen, thingId, thingMoved, thingRemoved, thingsHere, thingWhere, VIEW_COPY } from '../ui/fp/view-copy'
+import { foundIn, howSure, LINE_UP_COPY, linedUpWith, lineUpTitle, measureWords, namedOn, placedByHand, positionFromStart, scaleWords, seenWhen, thingId, thingMoved, thingRemoved, thingsHere, thingWhere, VIEW_COPY } from '../ui/fp/view-copy'
 import { askThingName } from '../ui/fp/walk-sheets'
 import { EDITOR_HINT_KEY, ROOM_VIEW_HINT_KEY } from '../shared/storage-keys'
 import { serverName } from '../ui/fp/sign-in-page'
@@ -121,7 +121,7 @@ import { createCameraGlide, createViewSlide, fitPose, FROM_ABOVE_DEG, type Camer
 import { createPlaceHistory } from './place-history'
 import { assignQuestion, ASSIGN_NEEDS_CONNECTION, sendUnlessReferencesDiffer } from './frame-mismatch.ts'
 import { boxCorners, createFloorHandles, type FloorHandles } from './floor-handles.ts'
-import { ARROW_STEP_M, readMoveNumbers, screenWay, stepInScan, writeMoveNumber, type MoveNumber, type ScreenWay } from './move-numbers.ts'
+import { readMoveNumbers, screenWay, stepInScan, writeMoveNumber, type MoveNumber, type ScreenWay } from './move-numbers.ts'
 import { createPickedPanel, type PickedPanel } from './picked-panel.ts'
 import { lineUpHint, makeParts, moveTitle, MOVE_HINT, PICKED_COPY, photoTitle, photoWhere, recordLines, scanRowWords, scanWhereLine, thingPanelTitle, thingParts, thingsToCheck, type PickedPage, type PickedView, type ThingRecord } from './picked-panel-model.ts'
 import { createTagMenu, type TaggedThing, type TagMenu } from './tag-menu.ts'
@@ -268,7 +268,7 @@ import { createSaveRetry } from './save-retry'
 import { createStitchTools, type StitchTools } from './stitch-tools'
 import { chooseNeighbour, createServerNeighbourMatch, footprintOf, sharedFloor, type NeighbourCandidate } from './neighbour-match.ts'
 import { mountLineUpView, type LineUpAnswer, type LineUpHost, type LineUpView } from './line-up-view.ts'
-import { matchIsBusy, matchLines, movedBy, movedTiles, noMatchText, planBounds, tilesMiddle } from './line-up-model.ts'
+import { LINE_UP_NUDGE_M, matchIsBusy, matchLines, movedBy, movedTiles, noMatchText, planBounds, tilesMiddle, turnStep } from './line-up-model.ts'
 import { liveScanPlacementPatches } from '../world/scan-placement.ts'
 import type { NeighbourMatchAnswer } from '../world/neighbour-match.ts'
 import { followTheme } from '../ui/theme.ts'
@@ -787,8 +787,9 @@ const sceneAuthoring = mountSceneAuthoring({
     member.role === 'owner' && member.token === accessToken && !member.revokedAt &&
     (!member.expiresAt || Date.parse(member.expiresAt) > Date.now())),
   visible: (scanId) => scanRendered(loadedScans.get(scanId)),
+  // It is under Advanced on a picked thing's page, in the right panel. On a phone that sheet may be down.
   reveal() {
-    if (panels.left === 'rail') panels.setLeft('open')
+    panels.setRight(true)
   },
   focus(position) {
     closeSheets()
@@ -6533,7 +6534,12 @@ async function addReviewComment(): Promise<void> {
     const response = await fetch(withAccessToken(`/worlds/${encodeURIComponent(world.shareSlug)}/comments`), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ body, ...(homePicked === null || homePicked === NO_ROOM_ID ? {} : { areaId: homePicked }) }),
+      // Written with a scan's page open, it is that scan's too: it shows with the scan's room, No room as well.
+      body: JSON.stringify({
+        body,
+        ...(pickedPage() === 'scan' && selectedScanId ? { scanId: selectedScanId } : {}),
+        ...(homePicked === null || homePicked === NO_ROOM_ID ? {} : { areaId: homePicked }),
+      }),
     })
     if (!response.ok) throw new Error(await response.text())
     const comment = await response.json() as ReviewComment
@@ -8708,8 +8714,14 @@ function initMoveMode(): void {
     saveProblem: () => editSaveState !== 'failed' ? null : editSaves.refusedCount > 0 ? refusalCopy() : RETRY_COPY,
     setMode: (mode) => gizmo.setMode(mode),
     mode: () => handles?.shown ? 'both' : gizmo.mode,
-    // Escape or the banner's Done ended it. On a computer Escape puts it back. The banner has its own buttons for that.
-    changed: (chosen) => { if (!chosen && doing) endMove(sheetLayout() ? 'leave' : 'back') },
+    // Escape or the banner's Done ended it. On a computer Escape is Cancel: a room being lined up goes back to its room
+    // and page too. On a phone the banner has its own buttons for that.
+    changed: (chosen) => {
+      if (!chosen && doing) {
+        if (sheetLayout()) endMove('leave')
+        else cancelMove()
+      }
+    },
     // The right panel has the move. On a phone it is a sheet and closed the banner speaks for it.
     said: () => movesSaving > 0 || (doing !== null && (!sheetLayout() || panels.rightOpen)),
   })
@@ -8844,6 +8856,18 @@ function checkNextObject(scanId: string): void {
   focusItem(items[next]!)
   pickPage('thing')
   say({ message: `Check ${next + 1} of ${items.length}: ${itemDisplayLabel(items[next]!)}` })
+}
+
+/** Yes said to a thing the AI wasn't sure of (`answered`): the next one of its scan opens, or the panel says there's none. */
+function openNextUnsure(scanId: string, answered: string): void {
+  const unsure = new Set(objectDoubts(scanId).filter((doubt) => doubt.findings.some((finding) => finding.code === 'object-unsure')).map((doubt) => doubt.key))
+  const next = inventoryItems(scanId).find((item) => unsure.has(`${item.scanId}:${item.id}`) && item.id !== answered && itemTargetId(item) !== answered)
+  if (!next) {
+    say({ message: PICKED_COPY.lastAsked, kind: 'ok' })
+    return
+  }
+  focusItem(next)
+  pickPage('thing')
 }
 
 /** On a phone the sheets cover the view: a button that shows something in it shuts them first. */
@@ -10588,16 +10612,19 @@ async function sendPlace(change: (base: Project) => Project, again: boolean): Pr
   const saved = response ? await readCreatedPlace(response) : null
   if (!saved?.ok) {
     // Taken up, so that the next try is made on it and not refused again for the same stale revision.
-    if (changed?.projectId === place.projectId && currentProject?.projectId === place.projectId) showSavedPlace(changed, access)
+    if (changed?.projectId === place.projectId && currentProject?.projectId === place.projectId) showSavedPlace(changed, access, place)
     return response && refusedForGood(response.status) ? REFUSED_COPY : ROOM_COPY.notSaved
   }
   if (currentProject?.projectId !== place.projectId) return null
-  showSavedPlace(saved.place, access)
+  showSavedPlace(saved.place, access, place)
   return null
 }
 
-/** The place as the server holds it, now the editor's, with the access this page was given. */
-function showSavedPlace(next: Project, access: Project['access']): void {
+/**
+ * The place as the server holds it, now the editor's, with the access this page was given. `before` is the place the
+ * settings were drawn from, so a field being typed in keeps its words (redrawHierarchyKeepingTyped).
+ */
+function showSavedPlace(next: Project, access: Project['access'], before: Project): void {
   const shown: Project = { ...next, ...(access ? { access } : {}) }
   currentProject = shown
   knownProjects = knownProjects.map((project) => (project.projectId === shown.projectId ? shown : project))
@@ -10605,7 +10632,7 @@ function showSavedPlace(next: Project, access: Project['access']): void {
   setText('toolbar-project-name', shown.name)
   nameThePage(shown.name)
   renderPlaceMenu()
-  renderProjectHierarchyEditor()
+  redrawHierarchyKeepingTyped(before)
   drawHomeLabels()
   refreshPanel()
 }
@@ -10647,6 +10674,28 @@ async function editPlace(
   })
   renderObjectUndo()
   return null
+}
+
+/**
+ * Part of a bigger place drawn again after another of the place's settings saved. A field whose words aren't what the
+ * place said before that save (`before`) is being typed in, and keeps them: nothing has saved them yet.
+ */
+function redrawHierarchyKeepingTyped(before: Project): void {
+  const drawn: Record<string, string> = {
+    'project-place-type': before.placeType ?? '',
+    'project-place-name': before.name,
+    'project-building-name': before.buildingName ?? hierarchyContextFromAncestors(before, 'building'),
+    'project-floor-name': before.floorName ?? hierarchyContextFromAncestors(before, 'floor'),
+  }
+  const typed = Object.entries(drawn).flatMap(([id, was]) => {
+    const field = document.getElementById(id) as HTMLInputElement | HTMLSelectElement | null
+    return field && field.value !== was ? [{ field, words: field.value }] : []
+  })
+  renderProjectHierarchyEditor()
+  if (typed.length === 0) return
+  for (const { field, words } of typed) field.value = words
+  syncProjectHierarchyFields()
+  updateProjectHierarchyPreview()
 }
 
 function saveAreas(change: (areas: readonly PlaceArea[]) => PlaceArea[], again: boolean): Promise<string | null> {
@@ -10749,6 +10798,8 @@ interface Doing {
   room: string | null
   ghost: boolean
   from: Picked | null
+  /** The photo a thing's move was started from, which Cancel opens again. */
+  photo: { scanId: string; frameId: string } | null
   /** The room the one being lined up lies over, which Match fits it to. */
   neighbour: string | null
   /** Whether Plan was on. */
@@ -10952,7 +11003,11 @@ function thingPage({ node, row }: PickedThing): PickedView {
       notes: node ? noteOf(node) : null,
       editNote: openNoteForm,
       addBrand: node ? openBrand : null,
-      yes: () => void saveThingName({ node, row }, thing.label || thing.name).then(sayIfNot),
+      // Answered: the scan's next thing the AI isn't sure of opens.
+      yes: () => void saveThingName({ node, row }, thing.label || thing.name).then((problem) => {
+        if (problem) sayIfNot(problem)
+        else if (scan) openNextUnsure(scan.scanId, thing.id)
+      }),
       rename,
       remove,
     }),
@@ -10966,7 +11021,10 @@ function thingPage({ node, row }: PickedThing): PickedView {
 
 /** A toast in the middle of what the panels leave of the view, over its tools. */
 function say(options: ToastOptions): void {
-  const { element } = showToast(document, { above: document.getElementById('view-dock')!, ...options })
+  const dock = document.getElementById('view-dock')!
+  // The phone's view and an open photo hide the tools. Measured then, the toast would sit above the top of the window: it
+  // takes the phone's own place instead, at the foot of the screen.
+  const { element } = showToast(document, { ...(dock.getClientRects().length > 0 ? { above: dock } : {}), ...options })
   const { left, right } = panels.cover()
   element.style.setProperty('--ed-shift', `${(left - right) / 2}px`)
 }
@@ -11012,7 +11070,8 @@ async function removeThing({ node, row }: PickedThing, name: string): Promise<vo
   const gen = worldGen
   const before = objectUndo.newest()
   const inView = photoInventory.openPhoto !== null
-  const gone = { scope: 'object' as const, targetId: row?.item.id ?? '', scanId: row?.item.scanId, visible: false }
+  // A Thing's row is keyed by the Thing. What is hidden is its object in the row's scan, as a removal in the view hides it.
+  const gone = { scope: 'object' as const, targetId: row ? itemTargetId(row.item) : '', scanId: row?.item.scanId, visible: false }
   const targetId = node ? stableObjectId(node) : gone.targetId
   const scanId = node ? scanForObject(node)?.manifest.scanId : gone.scanId
   const saved = node ? await hideObject(node) : await queueEditPatch(visibilitySaveKey(gone), gone)
@@ -11048,10 +11107,10 @@ function startMove(): void {
   const node = pickedThing()?.node
   const scan = node ? scanForObject(node) : null
   if (!node || !scan || !floorHandles || doing || !canEdit()) return
-  const onPhoto = photoInventory.openPhoto !== null
+  const onPhoto = photoInventory.openPhoto
   doing = {
     kind: 'move', name: viewThingOf(node).name, scanId: scan.manifest.scanId, scale0: loadedTransforms.get(node)?.scale?.x ?? node.scale.x,
-    room: homePicked, ghost: false, from: picked, neighbour: null, plan: planOn,
+    room: homePicked, ghost: false, from: picked, photo: onPhoto ? { scanId: onPhoto.scanId, frameId: onPhoto.frameId } : null, neighbour: null, plan: planOn,
   }
   setMeasuring(null)
   setAddToolActive(false)
@@ -11084,7 +11143,7 @@ function startLineUp(scanId: string): void {
   // The other rooms are what it is lined up with.
   goToRoom(null, false)
   selectScan(scanId, false)
-  doing = { kind: 'lineup', name: lineUpName(loaded.manifest), scanId, scale0: 1, room, ghost: stitch.seeThrough(scanId), from, neighbour: null, plan: planOn }
+  doing = { kind: 'lineup', name: lineUpName(loaded.manifest), scanId, scale0: 1, room, ghost: stitch.seeThrough(scanId), from, photo: null, neighbour: null, plan: planOn }
   setPlan(true, false)
   stitch.setSeeThrough(scanId, true)
   floorHandles.show()
@@ -11138,6 +11197,7 @@ function endMove(how: 'back' | 'leave'): void {
 function cancelMove(): void {
   const ended = doing
   endMove('back')
+  if (ended?.photo) photoInventory.show(ended.photo.scanId, ended.photo.frameId)
   if (ended?.kind !== 'lineup') return
   goToRoom(ended.room, false)
   if (ended.from === 'scan') openScan(ended.scanId, false)
@@ -11219,14 +11279,14 @@ function finishLineUp(matched: string | null, save: (() => Promise<boolean>) | n
   })
 }
 
-/** An arrow key, or a Nudge button: 10 cm towards that side of the screen. */
+/** An arrow key, or a Nudge button: the phone's Nudge step (10 cm) towards that side of the screen. */
 function nudge(way: ScreenWay): void {
   const target = selectedTransformTarget
   const scan = target ? scanForObject(target) : null
   if (!doing || !target || !scan) return
   const by = screenWay(camera.quaternion, doing.kind === 'move' ? scan.root.getWorldQuaternion(new THREE.Quaternion()) : null, way)
-  const right = by.right * ARROW_STEP_M
-  const ahead = by.ahead * ARROW_STEP_M
+  const right = by.right * LINE_UP_NUDGE_M
+  const ahead = by.ahead * LINE_UP_NUDGE_M
   if (doing.kind === 'lineup') {
     stitch?.moveAttached(movedBy(matrixOf(target), { shift: { x: right, z: -ahead } }))
     readMatch()
@@ -11234,6 +11294,25 @@ function nudge(way: ScreenWay): void {
   }
   stepInScan(scan.root, target, { right, ahead })
   transformControls?.dispatchEvent({ type: 'objectChange' })
+}
+
+/** Line up's Turn and Nudge buttons, with the phone's words and steps (LINE_UP_COPY, turnStep, LINE_UP_NUDGE_M). */
+function initLineUpButtons(): void {
+  const words: Readonly<Record<string, string>> = {
+    'turn-left': LINE_UP_COPY.turnLeft, 'turn-right': LINE_UP_COPY.turnRight,
+    left: LINE_UP_COPY.left, right: LINE_UP_COPY.right, up: LINE_UP_COPY.up, down: LINE_UP_COPY.down,
+  }
+  const turn = document.querySelector('#picked-lineup > .ed-group > span')
+  if (turn) turn.textContent = LINE_UP_COPY.turn
+  for (const button of document.querySelectorAll<HTMLButtonElement>('[data-line-up]')) {
+    const what = button.dataset['lineUp']!
+    button.textContent = words[what] ?? button.textContent
+    button.addEventListener('click', () => {
+      if (what === 'turn-left') turnRoomBy(turnStep('left'))
+      else if (what === 'turn-right') turnRoomBy(turnStep('right'))
+      else nudge(what as ScreenWay)
+    })
+  }
 }
 
 function turnRoomBy(yawDeg: number): void {
@@ -11304,7 +11383,12 @@ function photoPage(): PickedView | null {
         const thing = viewThingOf(node)
         return {
           kind: 'row' as const, key: thing.id, title: thingPanelTitle(thing), ...(thingLine(thing) ? { sub: thingLine(thing)! } : {}),
-          photo: () => thingPicture(node), run: () => selectEditableObject(node),
+          photo: () => thingPicture(node),
+          // Its name on the photo lights up, as when it is pressed there.
+          run: () => {
+            selectEditableObject(node)
+            photoInventory.refresh()
+          },
         }
       })),
       { kind: 'group', title: PICKED_COPY.in3d },
@@ -11667,14 +11751,7 @@ function mountPickedPanel(): void {
     input.addEventListener('keydown', (event) => { if (event.key === 'Enter') input.blur() })
     input.addEventListener('blur', syncMoveNumbers)
   }
-  for (const button of document.querySelectorAll<HTMLButtonElement>('[data-line-up]')) {
-    const what = button.dataset['lineUp']!
-    button.addEventListener('click', () => {
-      if (what === 'turn-left') turnRoomBy(15)
-      else if (what === 'turn-right') turnRoomBy(-15)
-      else nudge(what as ScreenWay)
-    })
-  }
+  initLineUpButtons()
   // The scan moved by a number: what it lies over may have changed.
   for (const type of ['change', 'click']) document.getElementById('line-up-numbers')!.addEventListener(type, readMatch)
   const advanced = document.getElementById('thing-advanced') as HTMLDetailsElement

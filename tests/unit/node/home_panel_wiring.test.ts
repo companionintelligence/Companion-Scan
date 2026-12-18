@@ -56,9 +56,9 @@ test('a change the server refuses takes up the place it sends, so the next try i
   // Read from a copy, as readCreatedPlace reads the answer itself.
   assert.match(save, /response\?\.status === 409\s*\?\s*\(await response\.clone\(\)\.json\(\)[^\n]*\)\?\.current \?\? null/)
   const refused = save.slice(save.indexOf('if (!saved?.ok) {'))
-  assert.match(refused.slice(0, refused.indexOf('return response && refusedForGood(response.status)')), /changed\?\.projectId === place\.projectId && currentProject\?\.projectId === place\.projectId\) showSavedPlace\(changed, access\)/)
+  assert.match(refused.slice(0, refused.indexOf('return response && refusedForGood(response.status)')), /changed\?\.projectId === place\.projectId && currentProject\?\.projectId === place\.projectId\) showSavedPlace\(changed, access, place\)/)
   // What a saved place does is the same function, so the two cannot drift.
-  assert.match(save, /showSavedPlace\(saved\.place, access\)/)
+  assert.match(save, /showSavedPlace\(saved\.place, access, place\)/)
   assert.match(functionBody(viewer, '\nfunction showSavedPlace('), /currentProject = shown[\s\S]*refreshPanel\(\)/)
 })
 
