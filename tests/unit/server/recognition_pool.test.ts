@@ -24,8 +24,8 @@ function worker() {
   }
 }
 
-test('local and compact processing stay serial for each scanner, a configured Hub can advertise up to four slots', () => {
-  for (const value of ['-1', '4x', '3.2', '0', '5', '', undefined]) assert.equal(recognitionSlots(value), 1)
+test('local and compact processing stay serial for each scanner, a configured Hub can advertise up to eight slots', () => {
+  for (const value of ['-1', '4x', '3.2', '0', '9', '', undefined]) assert.equal(recognitionSlots(value), 1)
   const primary = worker()
   const options = env({ SCAN_INFERENCE_CONCURRENCY: '4' })
   assert.deepEqual(new RecognitionPool(primary, env({})).capabilities(), { inferenceConcurrency: 1 })
@@ -139,4 +139,51 @@ test('/infer preview is opt-in and works while the detailed model is offline', a
   assert.equal(reply.headers.get('x-scan-engine'), 'nanodet')
   assert.ok(Array.isArray(reply.json()))
   assert.ok(reply.json<RawDetection[]>().every((item) => item.confidence >= 0.45))
+})
+
+test('background images overlap on both Hubs and yield the last slot to the phone', async () => {
+  const primary = worker(), extra = worker()
+  const pool = new RecognitionPool(primary, configured, async () => extra)
+  await pool.warm()
+  const a = pool.inferBackground(image)
+  const b = pool.inferBackground(new Uint8Array([2]))
+  await assert.rejects(pool.inferBackground(image), InferenceBusyError)
+  const phone = pool.infer(new Uint8Array([3]), { mode: 'describe' })
+  assert.deepEqual(primary.requests, [{ frame: 1 }, { frame: 3, mode: 'describe' }])
+  assert.deepEqual(extra.requests, [{ frame: 2 }])
+  primary.done.resolve()
+  extra.done.resolve()
+  await Promise.all([a, b, phone])
+})
+
+test('background work yields while the only available Hub is busy, even during cooldown', async () => {
+  for (const settings of [env({}), configured]) {
+    const primary = worker()
+    const pool = new RecognitionPool(primary, settings, async () => { throw new Error('offline') })
+    await pool.warm()
+    const phone = pool.infer(image, {})
+    await assert.rejects(pool.inferBackground(image), InferenceBusyError)
+    assert.equal(primary.requests.length, 1)
+    primary.done.resolve()
+    await phone
+    await pool.inferBackground(image)
+    assert.equal(primary.requests.length, 2)
+  }
+})
+
+test('only explicit larger pools allow four or six background images, preserving two live slots', async () => {
+  for (const slots of [4, 5, 6, 7, 8]) {
+    const primary = worker()
+    const pool = new RecognitionPool(primary, env({ SCAN_INFERENCE_CONCURRENCY: String(slots) }))
+    assert.equal(pool.capabilities().inferenceConcurrency, slots)
+    assert.equal(pool.backgroundAvailable, slots - 2)
+    const saved = Array.from({ length: slots - 2 }, () => pool.inferBackground(image))
+    assert.equal(pool.backgroundAvailable, 0)
+    await assert.rejects(pool.inferBackground(image), InferenceBusyError)
+    const phone = [pool.infer(image, {}), pool.infer(image, {})]
+    assert.equal(primary.inFlight, slots)
+    await assert.rejects(pool.infer(image, {}), InferenceBusyError)
+    primary.done.resolve()
+    await Promise.all([...saved, ...phone])
+  }
 })

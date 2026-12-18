@@ -15,7 +15,7 @@ const MAX_FALLBACK_DELAY_MS = 4_000
 
 /** Only explicit, whole slot counts change the one-photo default. */
 export function recognitionSlots(value?: string): number {
-  return /^[2-4]$/.test(value?.trim() ?? '') ? Number(value) : 1
+  return /^[2-8]$/.test(value?.trim() ?? '') ? Number(value) : 1
 }
 
 /**
@@ -124,6 +124,21 @@ export class RecognitionPool {
       // second guess on the same object can otherwise appear as another item.
       return (await previewDetections(bytes)).filter((item) => item.confidence >= 0.45)
     } finally { this.previews-- }
+  }
+
+  /** Reserve two slots for live requests in pools of four or more, one in
+   * smaller pools, and defer to ongoing work on a single-engine install. */
+  get backgroundAvailable(): number {
+    const capacity = this.capabilities().inferenceConcurrency
+    if (capacity === 1) return this.primary.inFlight || this.active ? 0 : 1
+    return Math.max(0, capacity - (capacity >= 4 ? 2 : 1) - this.active)
+  }
+
+  /** Recheck at dispatch. Never queue photos in memory behind a phone. */
+  async inferBackground(bytes: Uint8Array): Promise<RawDetection[]> {
+    void this.warm()
+    if (!this.backgroundAvailable) throw new InferenceBusyError('Recognition reserved for interactive requests')
+    return this.infer(bytes, {})
   }
 
   async infer(bytes: Uint8Array, request: InferRequest): Promise<RawDetection[]> {

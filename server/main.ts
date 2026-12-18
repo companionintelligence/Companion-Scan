@@ -160,6 +160,7 @@ import {
 import { degenerateCloudRefusal, lingBotManifestForViewer } from './wp-a-cloud-verdict.ts'
 import { countKeyframeLines, KEYFRAME_FILE_RE, KEYFRAME_SESSION_DEFAULT_MAX_BYTES, type KeyframeDepthOutcome, storedKeyframeIndices, writeKeyframe } from './wp-a-keyframes.ts'
 import { questRoom, questRoomMesh, type RoomStatus } from './quest_room.ts'
+import { QuestEnrichment, questDigest } from './quest_enrichment.ts'
 import { frameDetections, questFrameSnapshot, sessionFrameTags, savedFrameTags, type QuestFrameTags } from './quest_frame_tags.ts'
 import { SENSOR_DEPTH_FILE_RE } from './keyframe_sensor_depth.ts'
 import {
@@ -801,8 +802,8 @@ function broadcast(event: EventPayload, scope?: EventScope): void {
   }
 }
 
-// Module-level single-flight WorldJob pump (ADR 0003 "Single-flight
-// execution") — mirrors the retired JobQueue's _jobs/_pump()/_working
+// Module-level WorldJob pump (ADR 0003 "Single-flight execution" and its
+// amendment for independent workers) mirrors the retired JobQueue's _jobs/_pump()/_working
 // pattern (docs/factory/01-merge-jobs/0005 retired the class itself; see
 // jobs.ts's header). Dispatch itself (`_dispatchWorldJob`, defined further
 // down) stays in main.ts since it needs loadWorld/updateWorld/broadcast and
@@ -813,6 +814,16 @@ const worldJobPump = new WorldJobPump(
   // runner that can stop on it (F-27): see RUNNERS_WITHOUT_SIGNAL for the ones that cannot, and why.
   (slug, jobId, signal) => _dispatchWorldJob(slug, jobId, signal),
   {
+    // Multiple independent workers are opt-in. Jobs on a single machine keep one global slot.
+    maxConcurrent: process.env.SCAN_COMPUTE_DIR ? Number(process.env.SCAN_COMPUTE_SLOTS ?? 1) : 1,
+    parallelJob: async (slug, jobId) => {
+      const world = await loadWorld(slug)
+      const job = world.jobs.find((j) => j.jobId === jobId)
+      if (!job || job.status !== 'queued' || (job.type !== 'colmap-poses' && job.type !== 'splat-train')) return null
+      const scan = scanForJob(job, world)
+      if (!scan?.sessionId) return null
+      return { type: job.type, scanId: scan.scanId, filename: scan.filename, sessionId: scan.sessionId }
+    },
     // A job still running one grace period past its deadline is failed here. This only records the outcome.
     onDeadline: (slug, jobId) => failOverdueWorldJob(slug, jobId),
     // A runner whose last write to the world file threw leaves its job `processing` with nothing running it: said so here.
@@ -2432,6 +2443,24 @@ async function sessionUnread(
   return c.json({ error: 'The server cannot read this session at the moment. Try again later.' }, 503)
 }
 
+// Only enable on servers whose configured recognition Hubs may process Quest photographs.
+// This client identifies itself at finalize; no photo leaves the server before registration.
+const questEnrichment = process.env.SCAN_QUEST_ENRICH === '1' && engine.mode === 'ollama'
+  ? new QuestEnrichment({
+      sessionsDir: SESSIONS_DIR, guarded: SESSION_GUARD_ON,
+      maxFrames: MAX_KEYFRAMES_PER_SESSION, maxBytes: UPLOAD_MAX_FRAME_BYTES,
+      scanMetaPath, projectWorldSlug, writeJsonAtomic,
+      available() {
+        if (!modelLoaded) void loadEngine()
+        return modelLoaded ? recognition.backgroundAvailable : 0
+      },
+      infer(bytes) {
+        if (/(?:^|[-:])cloud$/i.test(engine.modelId)) throw new Error('Quest frames require a local vision model')
+        return recognition.inferBackground(bytes)
+      },
+    }, process.env.SCAN_QUEST_ENRICH_MAX_FRAMES)
+  : null
+
 app.post('/sessions', async (c) => {
   // Where a streamed capture's session id is minted and its directory made. The server always names a session, which
   // is what makes the id trustworthy downstream, but this is not the only place it does: /ingest-video and
@@ -2460,6 +2489,7 @@ app.post('/sessions', async (c) => {
     ...(takeId ? { takeId } : {}),
     ...(clientId ? { clientId } : {}),
     ...(owner ? { owner } : {}),
+    ...(questEnrichment && (owner || !SESSION_GUARD_ON) ? { questEnrichmentEligible: true } : {}),
   }
   await fs.writeFile(`${SESSIONS_DIR}/${sessionId}/session.json`, JSON.stringify(record, null, 2))
   await SESSIONS.made(sessionId)
@@ -2507,6 +2537,8 @@ app.post('/sessions/:id/keyframes', async (c) => {
   try {
     const bytes = new Uint8Array(await image.arrayBuffer())
     const name = `kf-${String(index).padStart(5, '0')}.jpg`
+    const caller = questEnrichment ? await requestOwner(c) : null
+    delete meta['questSha256'] // Never trust a client-provided image identity.
     let depthOutcome: KeyframeDepthOutcome | undefined
     // The budget check, the frame write and the keyframes.jsonl line are one step, queued per session, so
     // overlapping POSTs for one index cannot both pass the budget or both append a line (wp-a-keyframes.ts).
@@ -2515,6 +2547,10 @@ app.post('/sessions/:id/keyframes', async (c) => {
     const outcome = await withSessionRecordLock(c.req.param('id'), async () => {
       const session = JSON.parse(await fs.readFile(`${dir}/session.json`, 'utf8'))
       if (session.roomPlaneCount > 0) return 'room-finalized' as const
+      if (questEnrichment && session.questEnrichmentEligible === true) {
+        if (session.owner !== undefined && !isOwnedBy(ownerFromRecord(session), caller)) return 'wrong-owner' as const
+        if (session.sessionId === c.req.param('id')) meta['questSha256'] = questDigest(bytes)
+      }
       return writeKeyframe(dir, {
         name,
         bytes,
@@ -2526,6 +2562,7 @@ app.post('/sessions/:id/keyframes', async (c) => {
         onDepth: (result) => { depthOutcome = result },
       })
     })
+    if (outcome === 'wrong-owner') return c.json({ error: 'Only the owner of this walk can upload frames.' }, 403)
     if (outcome === 'room-finalized') return c.json({ error: 'The camera track for this room is finalized.' }, 409)
     if (outcome === 'over-budget') {
       return c.json({
@@ -2850,7 +2887,7 @@ const MIN_WALK_KEYFRAMES = 8
 function queueWalkSolve(
   world: WorldProject,
   scan: ScanManifest,
-  walk: { source: string; sessionId: string; frameCount: number; projectId: string | null; areaId: string | null },
+  walk: { source: string; sessionId: string; autoTrain?: true; frameCount: number; projectId: string | null; areaId: string | null },
 ): WorldJob | null {
   const solved = world.jobs.some((job) => job.type === 'colmap-poses' && job.scanId === scan.scanId &&
     job.status !== 'failed' && job.payload?.['frameCount'] === walk.frameCount)
@@ -2907,7 +2944,11 @@ app.post('/sessions/:id/finalize', async (c) => {
     const quest = source === 'quest-passthrough'
     const wantsRoom = body.room !== undefined
     const owner = ownerFromRecord(record)
-    if (wantsRoom && owner && !isOwnedBy(owner, await requestOwner(c))) {
+    const eligible = questEnrichment && record['questEnrichmentEligible'] === true && record['sessionId'] === id
+    if (eligible && record['owner'] !== undefined && !isOwnedBy(owner, await requestOwner(c))) {
+      return c.json({ error: 'Only the owner of this walk can finalize it.' }, 403)
+    }
+    if (wantsRoom && !eligible && owner && !isOwnedBy(owner, await requestOwner(c))) {
       return c.json({ error: 'Only the owner of this walk can attach its room.' }, 403)
     }
     const snapshot = quest ? await questFrameSnapshot(dir, MAX_KEYFRAMES_PER_SESSION, wantsRoom) : null
@@ -2992,7 +3033,11 @@ app.post('/sessions/:id/finalize', async (c) => {
             }
           }
         }
-        const solve = queueWalkSolve(world, scan, { source, sessionId, frameCount: keyframeCount, projectId, areaId })
+        const autoTrain = eligible && body.source === 'quest-passthrough' && scan.filename === `${id}.glb` &&
+          process.env.SCAN_QUEST_SPLAT_AUTO === '1' && !record['finalizedAt']
+        const solve = queueWalkSolve(world, scan, {
+          source, sessionId, frameCount: keyframeCount, projectId, areaId, ...(autoTrain ? { autoTrain: true } : {}),
+        })
         return { scan, solve, plan }
       })
       planJob = updated.value.plan
@@ -3020,6 +3065,10 @@ app.post('/sessions/:id/finalize', async (c) => {
       qualitySummary: body.qualitySummary ?? null,
     }
     await writeJsonAtomic(`${dir}/session.json`, record)
+    if (eligible && registeredScan?.filename === `${id}.glb` && record['source'] === 'quest-passthrough' &&
+        body.source === 'quest-passthrough' && (owner || !SESSION_GUARD_ON)) {
+      await questEnrichment.queue(dir, id, owner?.sub ?? null)
+    }
     console.log(`[session] finalized ${sessionId} — ${keyframeCount} keyframes` +
       (glbFilename ? ` → ${glbFilename}` : ''))
     // Started only now, with the record written: the job reads the session.
@@ -5660,11 +5709,11 @@ async function queueLidarLayerOnFinalize(filename: string, sessionPath: string):
 }
 
 /**
- * Enqueues a WorldJob for execution and kicks the single-flight pump — does
+ * Enqueues a WorldJob for execution and kicks the pump — does
  * not itself wait for the job to run (matches the previous behaviour: the
  * old `setTimeout(..., 25)` body also returned long before its callback
  * fired). ADR 0003 "Single-flight execution": actual dispatch happens in
- * `_dispatchWorldJob`, called one-at-a-time by `worldJobPump`.
+ * `_dispatchWorldJob`, called by `worldJobPump`.
  */
 async function completeJobSoon(slug: string, jobId: string): Promise<void> {
   worldJobPump.enqueue(slug, jobId)
@@ -5675,13 +5724,11 @@ async function completeJobSoon(slug: string, jobId: string): Promise<void> {
  * This is `completeJobSoon`'s old inline body, unchanged in what it does
  * (set `processing` + `workerId` + progress, broadcast, dispatch to the
  * per-type `_run*Job` function, or the generic placeholder-completion path)
- * — only how it's invoked changed: `worldJobPump` now awaits this call to
- * fully settle before dequeuing the next pending job (ADR 0003
- * "Single-flight execution"), instead of each call scheduling its own
- * independent, concurrent `setTimeout`.
+ * The pump owns dispatch order and the opt-in concurrency limit (ADR 0003).
  */
 /** What a job that the pump's deadline stopped says, here and in failOverdueWorldJob. */
 const OVERDUE_NOTE = 'Stopped after it ran past its time limit.'
+const CHANGED_WORKER_SCAN_NOTE = 'Scan changed while waiting for a worker. Start this job again.'
 
 /**
  * What a job the pump stopped says: that what it was working on is being deleted, when a deletion asked
@@ -5743,6 +5790,11 @@ async function _dispatchWorldJob(slug: string, jobId: string, signal?: AbortSign
     const { world, value: job } = await updateWorld(slug, (world) => {
       const job = world.jobs.find(j => j.jobId === jobId)
       if (!job || job.status !== 'queued') return null
+      // A hand-over or replacement since admission must never redirect the reserved work to another scan.
+      if (!worldJobPump.matchesClaim(slug, jobId, job.type, scanForJob(job, world))) {
+        markJobFailed(job, CHANGED_WORKER_SCAN_NOTE)
+        return null
+      }
       // A scan being deleted gets no new work (server/scan_job_guard.ts): the deletion has already looked for running jobs.
       if (jobIsForScanBeingDeleted(job)) {
         job.status = 'failed'
@@ -6483,8 +6535,8 @@ async function _runColmapPosesJob(slug: string, jobId: string, signal?: AbortSig
     // nothing, because there would be nothing for the alignment to use.
     const measuredDistances = result.status === 'ok' ? (await readKnownDistances(sessionPath)).length : 0
 
-    const chainedAlignJobId = await commitWorldJob(slug, jobId, (currentJob, current) => {
-      let chained: string | null = null
+    const nextJobs = await commitWorldJob(slug, jobId, (currentJob, current) => {
+      const chained: string[] = []
       currentJob.progress = 1
       if (result.status === 'ok') {
         currentJob.status = 'completed'
@@ -6509,7 +6561,7 @@ async function _runColmapPosesJob(slug: string, jobId: string, signal?: AbortSig
             sessionId,
             knownDistanceCount: measuredDistances,
           })
-          chained = alignJob.jobId
+          chained.push(alignJob.jobId)
         }
         currentJob.artifacts = [
           {
@@ -6549,6 +6601,17 @@ async function _runColmapPosesJob(slug: string, jobId: string, signal?: AbortSig
         if (result.quality?.degenerate) {
           const degenerateScan = scanForJob(currentJob, current)
           if (degenerateScan) degenerateScan.status = result.quality.status
+        } else if (result.quality?.status === 'ready' && result.glbPath &&
+            process.env.SCAN_QUEST_SPLAT_AUTO === '1' && currentJob.payload?.autoTrain === true &&
+            currentJob.payload.source === 'quest-passthrough' && currentJob.payload.sessionId === sessionId &&
+            scanForJob(currentJob, current)?.sessionId === sessionId && !signal?.aborted &&
+            !scanIsBeingDeleted(scan.filename) && !sessionIsBeingDeleted(sessionId) &&
+            !current.jobs.some((j) => j.type === 'splat-train' && j.scanId === scan.scanId)) {
+          // Never overwrite an existing train or add work to an old walk on a retry.
+          const train = findOrCreateWorldJob(current, 'splat-train', scan.scanId, {
+            source: 'quest-walk', sessionId, solveJobId: jobId,
+          })
+          if (train.created) chained.push(train.job.jobId)
         }
       } else if (result.status === 'skipped') {
         currentJob.status = 'completed'
@@ -6567,7 +6630,7 @@ async function _runColmapPosesJob(slug: string, jobId: string, signal?: AbortSig
       currentJob.updatedAt = new Date().toISOString()
       return chained
     })
-    if (chainedAlignJobId) await completeJobSoon(slug, chainedAlignJobId)
+    for (const id of nextJobs ?? []) await completeJobSoon(slug, id)
   } catch (err) {
     console.error('[colmap-poses job error]', err)
     await failWorldJob(slug, jobId, errorMessage(err))
@@ -8129,6 +8192,9 @@ async function claimSessionJob(
   const { world, value: start } = await updateWorld(slug, (world) => {
     const claimed = claimScanJob(world, jobId, preflight)
     if (!claimed?.ok) return claimed
+    if (!worldJobPump.matchesClaim(slug, jobId, claimed.job.type, claimed.scan)) {
+      return { ok: false as const, job: markJobFailed(claimed.job, CHANGED_WORKER_SCAN_NOTE) }
+    }
     // Reached only when preflight already proved the directory exists, so this
     // is the shape resolver: it builds the path rather than re-proving it.
     const sessionPath = claimed.scan.sessionId ? sessionDir(claimed.scan.sessionId) : null
@@ -11302,6 +11368,7 @@ const server = serve({
   if (signInWarning) console.warn(`[server] ${signInWarning}`)
 })
 injectWebSocket(server)
+void questEnrichment?.resume() // After recoverWorldJobsOnBoot has restored deletion holds.
 if (HTTPS.settings) {
   // A certificate that cannot be read or made leaves the plain port serving, with the reason in the log.
   try {
