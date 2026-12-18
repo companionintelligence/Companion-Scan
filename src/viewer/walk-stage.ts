@@ -1,3 +1,5 @@
+import { combinePoints, exportCombined } from './walk-fusion.ts'
+import type { RoomFit, SyncAnchor } from '../shared/room-sync.ts'
 import * as THREE from 'three'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
@@ -23,6 +25,9 @@ export function walkStage(canvas: HTMLCanvasElement) {
   const points = new THREE.Group(),
     surface = new THREE.Group(),
     samples = new THREE.Group()
+  const second = new THREE.Group()
+  scene.add(second)
+  let merged: THREE.Points | undefined, alternate: LoadedSplat | undefined
   let fit: LoadedSplat | undefined
   let closed = false,
     next = 0,
@@ -65,7 +70,57 @@ export function walkStage(canvas: HTMLCanvasElement) {
       }
     })
   }
+  async function parseRoom(bytes: ArrayBuffer, epoch: number) {
+    const m = inspectRoom(bytes)
+    if (!m.reconstructed || m.scenes.room === undefined) throw Error('No measured surface')
+    const manager = new THREE.LoadingManager()
+    manager.setURLModifier((url) => {
+      if (!url.startsWith('blob:')) throw Error('External resource')
+      return url
+    })
+    const result = await new GLTFLoader(manager).parseAsync(bytes, '')
+    const metadata = result.parser.json.extras?.roomReconstruction
+    const aligned =
+      metadata?.epoch === epoch && metadata?.poseSource === 'capture' && metadata?.scale !== 'relative'
+    const mesh = result.scenes[m.scenes.room]!
+    const cloud = m.scenes.points === undefined ? undefined : result.scenes[m.scenes.points]
+    if (closed || !aligned) {
+      for (const view of result.scenes) release(view)
+      throw Error('Room no longer matches this walk')
+    }
+    return { m, mesh, cloud }
+  }
   return {
+    async compare(bytes: ArrayBuffer, epoch: number) {
+      const { m, mesh, cloud } = await parseRoom(bytes, epoch)
+      if (cloud && cloud !== mesh) release(cloud)
+      release(second)
+      second.clear()
+      second.visible = false
+      second.add(mesh)
+      return m
+    },
+    async combine(bytes: ArrayBuffer, epoch: number, alignment: RoomFit, anchor?: SyncAnchor) {
+      const { mesh, cloud } = await parseRoom(bytes, epoch)
+      try {
+        if (!cloud) throw Error('Missing surface samples')
+        const combined = combinePoints(samples, cloud, alignment, anchor)
+        if (merged) {
+          scene.remove(merged)
+          release(merged)
+        }
+        merged = combined
+        merged.visible = false
+        scene.add(merged)
+        return merged.userData.added as number
+      } finally {
+        release(mesh)
+        if (cloud && cloud !== mesh) release(cloud)
+      }
+    },
+    async download() {
+      if (merged) await exportCombined(merged)
+    },
     async cloud(bytes: ArrayBuffer) {
       if (points.children.length) return
       const manager = new THREE.LoadingManager()
@@ -94,23 +149,7 @@ export function walkStage(canvas: HTMLCanvasElement) {
       if (!points.children.length) throw Error('No points')
     },
     async room(bytes: ArrayBuffer, epoch: number) {
-      const m = inspectRoom(bytes)
-      if (!m.reconstructed || m.scenes.room === undefined) throw Error('No measured surface')
-      const manager = new THREE.LoadingManager()
-      manager.setURLModifier((url) => {
-        if (!url.startsWith('blob:')) throw Error('External resource')
-        return url
-      })
-      const result = await new GLTFLoader(manager).parseAsync(bytes, '')
-      const metadata = result.parser.json.extras?.roomReconstruction
-      const aligned =
-        metadata?.epoch === epoch && metadata?.poseSource === 'capture' && metadata?.scale !== 'relative'
-      const mesh = result.scenes[m.scenes.room]!
-      const cloud = m.scenes.points === undefined ? undefined : result.scenes[m.scenes.points]
-      if (closed || !aligned) {
-        for (const view of result.scenes) release(view)
-        throw Error('Room no longer matches this walk')
-      }
+      const { m, mesh, cloud } = await parseRoom(bytes, epoch)
       surface.visible = samples.visible = false
       surface.add(mesh)
       if (cloud) {
@@ -125,13 +164,19 @@ export function walkStage(canvas: HTMLCanvasElement) {
       }
       return m
     },
-    async splat(bytes: ArrayBuffer) {
+    async splat(bytes: ArrayBuffer, comparison = false) {
       const model = await loadSplat({ kind: 'file', fileName: 'walk.ply', fileBytes: bytes })
       if (closed) {
         disposeSplat(model)
         return
       }
-      fit = model
+      if (comparison) {
+        if (alternate) {
+          scene.remove(alternate.mesh)
+          disposeSplat(alternate)
+        }
+        alternate = model
+      } else fit = model
       attachSparkRenderer(renderer, scene)
       model.mesh.visible = false
       scene.add(model.mesh)
@@ -140,12 +185,15 @@ export function walkStage(canvas: HTMLCanvasElement) {
       f: Frame,
       solved: number[] | undefined,
       lens?: { fy?: number; height?: number },
-      room?: 'mesh' | 'samples',
+      room?: 'mesh' | 'samples' | 'combined' | 'second' | 'alternate',
     ) {
       const cloud = !!solved
       points.visible = cloud
       surface.visible = room === 'mesh'
       samples.visible = room === 'samples'
+      second.visible = room === 'second'
+      if (merged) merged.visible = room === 'combined'
+      if (alternate) alternate.mesh.visible = room === 'alternate'
       if (fit) fit.mesh.visible = !cloud && !room
       if (solved) matrix4FromRowMajor(solved).decompose(camera.position, camera.quaternion, camera.scale)
       else {
@@ -173,6 +221,9 @@ export function walkStage(canvas: HTMLCanvasElement) {
       release(points)
       release(surface)
       release(samples)
+      release(second)
+      if (merged) release(merged)
+      if (alternate) disposeSplat(alternate)
       if (fit) disposeSplat(fit)
       const spark = scene.getObjectByName('spark-renderer') as
         | (THREE.Object3D & { dispose?: () => void })

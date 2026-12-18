@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
+  visibleTags,
   matchesRoom,
   canReviewWalk,
   reviewInput,
@@ -121,4 +122,12 @@ test('measured surface requires a matching tracking segment and capture coordina
   for (const fields of [{ epoch: 2 }, { poseSource: 'colmap' }, { source: 'points' }, { scale: 'relative' }]) {
     assert.ok(!matchesRoom(walk, { ...room, ...fields }))
   }
+})
+
+test('the stronger matches view drops conflicting and low-scoring labels, explicit label filters preserve evidence', () => {
+  assert.equal(visibleTags([tag, other], true, '').length, 0)
+  assert.equal(visibleTags([other], true, '').length, 0)
+  assert.equal(visibleTags([tag], true, '').length, 1)
+  assert.equal(visibleTags([other], false, '').length, 1)
+  assert.deepEqual(visibleTags([tag, other], true, 'dog')[0]?.labels, ['chair', 'dog'])
 })

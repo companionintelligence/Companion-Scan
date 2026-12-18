@@ -1228,12 +1228,14 @@ export function buildScenePlan(scene: ScenePlanSource): FloorPlanFile {
   const objects: FloorPlanObject[] = []
   if (scene.syncAnchor) {
     const { label, position } = scene.syncAnchor
-    const [u,v] = planPointOf(position)
+    const [u, v] = planPointOf(position)
     objects.push({label, u, v, z:round3(position.y), origin:'scene', sceneObjectId:'scan-sync-point'})
   }
   const adopted = new Set<string>()
   for (const detection of scene.detections) {
     if (objects.length >= MAX_PLAN_OBJECTS) break
+    if (scene.syncAnchor && detection.origin === 'user' && detection.label === scene.syncAnchor.label &&
+        Math.hypot(detection.worldPos.x - scene.syncAnchor.position.x, detection.worldPos.z - scene.syncAnchor.position.z) < .02) continue
     if (detection.sceneObjectId) adopted.add(detection.sceneObjectId)
     const [u, v] = planPointOf(detection.worldPos)
     const name = detection.facts?.name

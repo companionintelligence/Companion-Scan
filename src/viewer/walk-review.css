@@ -267,3 +267,26 @@
     font-size: 13px;
   }
 }
+.wr-certain {
+  margin-bottom: 10px;
+  width: 100%;
+}
+.wr-join {
+  max-width: 180px;
+}
+.wr-tools button {
+  font-size: 13px;
+  padding: 8px;
+}
+@media (max-width: 860px) {
+  .wr-certain {
+    margin: 0 0 4px;
+    width: auto;
+  }
+  .wr-tools {
+    gap: 5px;
+  }
+  .wr-tools .wr-current {
+    flex-basis: 100%;
+  }
+}

@@ -10747,7 +10747,7 @@ async function reviewWalk(scanId:string, layer: WalkLayer) {
   if (!current()) return
   closeWalk?.()
   closeWalk = openWalk({
-    scan, slug: project.shareSlug, jobs: project.jobs, current, file: fetchScanFile, api: (path,init)=>fetch(path,init),
+    scan, slug: project.shareSlug, jobs: project.jobs, walks: project.scans, current, file: fetchScanFile, api: (path,init)=>fetch(path,init),
   },layer)
 }
 

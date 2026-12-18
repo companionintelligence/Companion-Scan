@@ -150,3 +150,14 @@ export function matchesRoom(walk: Walk, info?: Record<string, unknown>) {
     info.scale !== 'relative'
   )
 }
+
+/** Preserve raw predictions. Hide weak single-frame guesses in the default
+ * photo view without hiding them from an explicit label search. */
+export function visibleTags(tags: Tag[], stronger: boolean, filter: string) {
+  const matches = groupedTags(tags)
+  if (filter) return matches.filter((m) => m.labels.includes(filter))
+  if (!stronger) return matches
+  return matches.filter(
+    (m) => m.labels.length === 1 && tags.some((t) => t.bbox === m.bbox && t.confidence >= 0.6),
+  )
+}
