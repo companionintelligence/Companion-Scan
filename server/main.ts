@@ -3982,27 +3982,38 @@ app.post('/ingest-photos', async (c) => {
 
 registerCaptureDiscovery(app, signInEnabled(scanAuthCfg), AGENT_MCP)
 registerCaptureReceipts(app, {
-  owner: requestOwner, ownerRole: user=>isOwnerEmail(scanAuthCfg, user.email),
-  modelReady:()=>modelLoaded, recognition,
-  list:async()=> (await loadSessionIndex(SESSIONS_DIR)).bySessionId,
-  sessionDir, scanPath:scanMetaPath, safeFile:safeScanName, metadata:readScanSidecar,
-  worldSlug:projectWorldSlug, worldPath, count:async dir=>(await storedKeyframeIndices(dir)).length,
+  owner: requestOwner,
+  ownerRole: (user) => isOwnerEmail(scanAuthCfg, user.email),
+  modelReady: () => modelLoaded,
+  recognition,
+  list: async () => (await loadSessionIndex(SESSIONS_DIR)).bySessionId,
+  sessionDir,
+  scanPath: scanMetaPath,
+  safeFile: safeScanName,
+  metadata: readScanSidecar,
+  worldSlug: projectWorldSlug,
+  worldPath,
+  count: async (dir) => (await storedKeyframeIndices(dir)).length,
   async retry(c, slug, filename, id, target) {
-    const current=await findWorld(slug)
-    if(!current || (await worldAccess(c,current,'editor')).denied)return false
-    const {value}=await updateWorld(slug,async world=>{
-      if(sessionIsBeingDeleted(id) || scanIsBeingDeleted(filename))return null
-      const scan=world.scans.find(s=>s.filename===filename && s.sessionId===id)
-      const job=world.jobs.find(j=>j.jobId===target && j.scanId===scan?.scanId)
-      if(!scan || !job || !canRetry(job,world.jobs) || (await worldAccess(c,world,'editor')).denied)return null
-      const meta=await readScanSidecar(filename)
-      if(meta?.sessionId!==id || !isOwnedBy(ownerFromRecord(meta),await requestOwner(c)))return null
-      if(sessionIsBeingDeleted(id) || scanIsBeingDeleted(filename))return null
-      // Only replay the checked stage's stored payload. No client-supplied destinations or options.
-      return findOrCreateWorldJob(world,job.type,scan.scanId,job.payload).job.jobId
-    },{create:false})
-    if(!value)return false
-    await completeJobSoon(slug,value)
+    const current = await findWorld(slug)
+    if (!current || (await worldAccess(c, current, 'editor')).denied) return false
+    const { value } = await updateWorld(
+      slug,
+      async (world) => {
+        if (sessionIsBeingDeleted(id) || scanIsBeingDeleted(filename)) return null
+        const scan = world.scans.find((s) => s.filename === filename && s.sessionId === id)
+        const job = world.jobs.find((j) => j.jobId === target && j.scanId === scan?.scanId)
+        if (!scan || !job || !canRetry(job, world.jobs) || (await worldAccess(c, world, 'editor')).denied) return null
+        const meta = await readScanSidecar(filename)
+        if (meta?.sessionId !== id || !isOwnedBy(ownerFromRecord(meta), await requestOwner(c))) return null
+        if (sessionIsBeingDeleted(id) || scanIsBeingDeleted(filename)) return null
+        // Only replay the checked stage's stored payload. No client-supplied destinations or options.
+        return findOrCreateWorldJob(world, job.type, scan.scanId, job.payload).job.jobId
+      },
+      { create: false },
+    )
+    if (!value) return false
+    await completeJobSoon(slug, value)
     return true
   },
 })

@@ -91,8 +91,9 @@ export function registerCaptureDiscovery(app: Hono, signed: boolean, mcp: boolea
       ...errors,
     },
   })
-  app.get('/api/scan/v1/openapi.json', (c) =>
-    c.json({
+  app.get('/api/scan/v1/openapi.json', (c) => {
+    c.header('Cache-Control', 'no-store')
+    return c.json({
       openapi: '3.1.0',
       info: { title: 'Companion Scan capture and diagnostics', version: '1.0.0' },
       components: {
@@ -133,6 +134,6 @@ export function registerCaptureDiscovery(app: Hono, signed: boolean, mcp: boolea
             }
           : {}),
       },
-    }),
-  )
+    })
+  })
 }

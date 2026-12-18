@@ -3,8 +3,7 @@ import * as fs from 'node:fs/promises'
 import type { WorldProject, WorldJob } from '../src/world/types.ts'
 import { computeStatus } from './compute/pool.ts'
 import type { RecognitionPool } from './recognition_pool.ts'
-import { sessionIsBeingDeleted } from './scan_job_guard.ts'
-import { scanIsBeingDeleted } from './scan_job_guard.ts'
+import { sessionIsBeingDeleted, scanIsBeingDeleted } from './scan_job_guard.ts'
 import { isOwnedBy, ownerFromRecord, type ScanOwner } from './scan_owner.ts'
 import { parseKeyframeRetentionDays, KEYFRAME_RETENTION_ENV } from './keyframe_retention.ts'
 import { isServerSessionId } from '../src/shared/session-id.ts'
@@ -168,15 +167,19 @@ export function registerCaptureReceipts(app: Hono, d: Details) {
         (['x', 'y', 'z'] as const).every((axis) => row(stored[key])[axis] === anchor[key][axis]),
       )
     const isPlan = !!link && Array.isArray(plan.walls) && Array.isArray(plan.rooms)
-    const stages = jobs.slice(0, 40).map((j) => ({
-      jobId: j.jobId,
-      type: j.type,
-      status: j.outcome === 'skipped' ? 'skipped' : j.status,
-      retryable: canRetry(j, jobs),
-      updatedAt: dateValue(j.updatedAt),
-      waitingMs:
-        j.status === 'queued' && dateValue(j.createdAt) ? Math.max(0, Date.now() - Date.parse(j.createdAt)) : null,
-    }))
+    // Keep the latest attempt visible even after several retries or a long solve history.
+    const stages = jobs
+      .toSorted((a, b) => b.createdAt.localeCompare(a.createdAt))
+      .slice(0, 40)
+      .map((j) => ({
+        jobId: j.jobId,
+        type: j.type,
+        status: j.outcome === 'skipped' ? 'skipped' : j.status,
+        retryable: canRetry(j, jobs),
+        updatedAt: dateValue(j.updatedAt),
+        waitingMs:
+          j.status === 'queued' && dateValue(j.createdAt) ? Math.max(0, Date.now() - Date.parse(j.createdAt)) : null,
+      }))
     return c.json({
       ...summary(id, record),
       photos,

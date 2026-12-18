@@ -1,0 +1,55 @@
+# Scan the same room twice
+
+Sign in to the **same account and server** on both devices. On the phone, open
+**Settings → Check capture setup** to check the server, Place and available
+processing. Make sure both devices can see the same two floor spots. Use a
+distinctive corner for A and another spot about two metres away for B.
+
+1. On the phone choose **Start or join a room → Start room**. Select the
+   Place and room, or give the walk a short name. Choose **Get room code**.
+2. In Quest Settings choose **Join room**. Enter the eight digits before the
+   ten-minute timer ends. Check the destination. One code selects one walk.
+   It cannot sign anyone in or grant access to a different account. A server
+   restart, reference change or deleted room means you need a new code.
+3. Load the Quest room and check the outline. **Start + room** includes
+   the approved planes when you stop and save. Mesh requires a separate choice.
+   Check the camera stays inside the measured room. A photos-only walk can
+   still be saved without a measured plan.
+4. Mark A then B in the same order on each device. Take in the floor, two
+   adjoining walls and ceiling. In the phone Finish screen choose **Mark two
+   floor spots** if needed. Check for **Sync point ready** and choose **Save
+   with sync point**. **Save without sync** keeps that walk separate.
+5. In the signed-in browser open **Capture status** at `/capture/console`.
+   Check each saved point and direction and its floor plan. The photo count
+   alone cannot verify a match. If a point was rejected, check tracking and
+   repeat the two spots in a new pass. The room code only selects a destination.
+6. In the editor choose **Review scan → Compare walks**. Compare paths,
+   arrows and wall agreement before overlaying. A combined GLB is a new
+   export. Keep both originals for edits and follow-up work. A comparison
+   bookmark lasts for the browser tab and is checked again when you reopen it.
+
+See the [phone tests](../tests/unit/node/shared_room.test.ts),
+[Quest room tests](../meta/app/src/test/java/com/companionintelligence/scan/quest/upload/RoomJoinTest.kt),
+[Finish tests](../tests/unit/node/footprint_finish.test.ts) and
+[editor scenarios](../tests/mock-editor-paired-walks.spec.ts).
+
+## Inspect a delayed save
+
+Use `GET /api/scan/v1` for same-origin links and protocol versions, then
+`/api/scan/v1/openapi.json` for the capture endpoints. Discovery is public.
+Use the normal browser session or the device bearer token on the configured
+server. MCP, when advertised, uses its own Place credential.
+
+The capture console lists the signed-in account’s 30 most recent walks.
+`GET /capture/receipts/{id}` checks the session and linked scan ownership,
+reads the saved geometry and compares the direction to the saved plan.
+A measured tracking segment is reported only when the structural planes agree.
+The server owner also sees worker configuration, usage and recent timings.
+These measurements cover up to 256 attempts per stage since startup. They
+cannot establish whether an idle worker is currently reachable.
+
+For a failed stage use **Retry** on that stage. The server checks edit access
+and reuses the stored input. A concurrent retry or a newer attempt blocks a
+second run. Retry does not synthesize a missing point or reinstate deleted
+photos. See the [signed-in server tests](../tests/unit/server/capture_rooms.test.ts)
+and [tracking tests](../tests/unit/server/phone_sync.test.ts).

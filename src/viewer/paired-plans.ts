@@ -6,7 +6,7 @@ import type { Walk } from './walk-model.ts'
 /** Plan coordinates are x, −z. Keep the sign change out of the fit, which operates in scan space. */
 export type UV = [number, number]
 export type Wall = [UV, UV]
-type Plan = FloorPlanFile & { measuredEpoch?: number }
+type Plan = FloorPlanFile
 export interface WalkSource {
   scan: Pick<ScanManifest, 'scanId' | 'sessionId' | 'name'>
   walk: Walk
