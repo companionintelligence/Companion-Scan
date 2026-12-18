@@ -122,8 +122,9 @@ export function scanRowWords(scan: { name: string; filename: string; capturedAt:
   return { title, line: [...(when && when !== title ? [`${when}.`] : []), scanLine(things), `${state}.`].join(' ') }
 }
 
-export function thingsToCheck(count: number): string {
-  return `${count} ${count === 1 ? 'thing' : 'things'} to check`
+/** The scan page's pill for the things in doubt: to check, for somebody who may answer, and only what is there for the rest. */
+export function thingsToCheck(count: number, canEdit = true): string {
+  return `${count} ${count === 1 ? 'thing' : 'things'} ${canEdit ? 'to check' : 'in doubt'}`
 }
 
 const lowerFirst = (words: string): string => words.charAt(0).toLowerCase() + words.slice(1)

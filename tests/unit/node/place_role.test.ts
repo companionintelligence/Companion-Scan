@@ -196,3 +196,21 @@ test('the server\'s part is said as it is: the routes that ask for a role and th
     assert.match(text, /`\/projects\/\.\.\.` and `DELETE \/scans\/[^`]+`, which ask for no role/, path)
   }
 })
+
+test('the words of an empty place, a room with no scan, a photo and the things in doubt say what is there to a link that can\'t change it', () => {
+  const panel = read('src/viewer/home-panel.ts')
+  assert.match(panel, /\[noRoomsLine\(host\.canEdit\(\)\)\]/)
+  assert.match(panel, /room\.scans === 0 \? notScannedLine\(host\.canEdit\(\)\)/)
+  assert.doesNotMatch(panel, /PANEL_COPY\.(scanIt|noRoomsMore)/)
+  // Set each time the photo is drawn, so it follows the role.
+  const photos = read('src/viewer/photo-inventory.ts')
+  assert.match(fn(photos, 'renderViewer'), /image\.title = host\.canEdit\(\) \? 'Click something with no name to add it' : image\.alt/)
+  const viewer = read('src/viewer/viewer.ts')
+  assert.match(fn(viewer, 'scanPage'), /thingsToCheck\(doubts, canEdit\(\)\)/)
+  const none = fn(viewer, 'showNoScans')
+  assert.match(none, /setText\('scan-list-empty', `No scans here yet\. \$\{noScansHint\(\)\}`\)/)
+  assert.match(none, /roomView\?\.failed\(`No scans here yet\. \$\{noScansHint\(\)\}`\)/)
+  assert.match(fn(viewer, 'buildScanList'), /No scans here yet\. \$\{noScansHint\(\)\}/)
+  assert.match(fn(viewer, 'noScansHint'), /canEdit\(\) \? 'Scan a room with your phone or headset, and it appears here\.' : 'Scans made of this place appear here\.'/)
+  assert.equal(viewer.match(/phone or headset/g)?.length, 1, 'said in one place')
+})

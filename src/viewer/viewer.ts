@@ -1725,10 +1725,8 @@ async function loadWorldProject(): Promise<void> {
     } else if (asked && query.get('edit') === '1') pickPage('scan')
     scanToPickAgain = null
 
-    if (scopedWorld.scans.length === 0) {
-      roomView?.failed('No scans here yet. Scan a room with your phone or headset, and it appears here.')
-      return
-    }
+    // showNoScans, above, has said so in the view, the list of scans and the phone's 3D view.
+    if (scopedWorld.scans.length === 0) return
 
     const results = await Promise.allSettled(scopedWorld.scans.map(scan => enqueueScanLoad(scan, scene!)))
     if (gen !== worldGen) return
@@ -1782,10 +1780,20 @@ function showPlaceholder(text: string, hint: string, action?: { label: string; i
   placeholder.appendChild(button)
 }
 
-/** A place with no scans says so. Somebody who may change it has Scan this Place under that. */
+/** What an empty place says under "No scans here yet": how to fill it, to somebody who may, and what comes, to the rest. */
+function noScansHint(): string {
+  return canEdit() ? 'Scan a room with your phone or headset, and it appears here.' : 'Scans made of this place appear here.'
+}
+
+/**
+ * A place with no scans says so, in the view, the list of scans and the phone's 3D view. Somebody who may change it has Scan
+ * this Place under that.
+ */
 function showNoScans(): void {
-  if (canEdit()) showPlaceholder('No scans here yet', 'Scan a room with your phone or headset, and it appears here.', { label: 'Scan this Place', icon: 'camera', run: openScanner })
-  else showPlaceholder('No scans here yet', 'Scans made of this place appear here.')
+  if (canEdit()) showPlaceholder('No scans here yet', noScansHint(), { label: 'Scan this Place', icon: 'camera', run: openScanner })
+  else showPlaceholder('No scans here yet', noScansHint())
+  setText('scan-list-empty', `No scans here yet. ${noScansHint()}`)
+  roomView?.failed(`No scans here yet. ${noScansHint()}`)
 }
 
 function openScanner(): void {
@@ -2435,7 +2443,7 @@ function buildScanList(scans: ScanManifest[]): void {
 
   if (scans.length === 0) {
     listEl.innerHTML = `
-      <p id="scan-list-empty" class="ed-say">No scans here yet. Scan a room with your phone or headset, and it appears here.</p>`
+      <p id="scan-list-empty" class="ed-say">No scans here yet. ${noScansHint()}</p>`
     // A Place with no scans has no banner to show: the last Place's must not stay on the screen.
     frameReference.sync()
     return
@@ -10884,7 +10892,7 @@ function scanPage(): PickedView | null {
     top: [
       { kind: 'pills', pills: [
         linedUp ? { word: ROOM_COPY.linedUp, look: 'ok' } : { word: ROOM_COPY.notLinedUp, look: 'warn' },
-        ...(doubts > 0 ? [{ word: thingsToCheck(doubts), look: 'warn' as const, run: () => checkNextObject(scan.scanId) }] : []),
+        ...(doubts > 0 ? [{ word: thingsToCheck(doubts, canEdit()), look: 'warn' as const, run: () => checkNextObject(scan.scanId) }] : []),
       ] },
       ...(here ? [] : [{ kind: 'text' as const, text: PICKED_COPY.notBuilt }]),
       // Name and notes has them where they can be changed.
