@@ -13,9 +13,9 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { panelTabs } from '../../../src/viewer/home-panel.ts'
 import { panelRooms, roomHereLine } from '../../../src/viewer/home-panel-model.ts'
-import { homeModel } from '../../../src/project/home-model.ts'
+import { homeModel, scanBuilt } from '../../../src/project/home-model.ts'
 import { newRoomArea, withRoom } from '../../../src/project/new-room.ts'
-import type { Project, WorldProject } from '../../../src/world/types.ts'
+import type { Project, ScanManifest, WorldProject } from '../../../src/world/types.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
 const read = (path: string): string => readFileSync(join(ROOT, path), 'utf8')
@@ -100,4 +100,16 @@ test('in a place of two floors a scan the address names, or one whose page a rel
   assert.ok(frame > ready.indexOf('showFloor('), 'after the floor')
   assert.ok(frame < ready.indexOf('goToRoom(null, false)'), 'instead of the whole place')
   assert.match(ready, /const box = scan && loadedScans\.get\(scan\.scanId\)\?\.loaded \? scansBox\(\[scan\.scanId\]\) : null/)
+})
+
+test("a room's More offers Download once its scan is built, whether or not the view could draw it, as the phone does", () => {
+  const menu = functionBody(viewer, '\nfunction roomMenu(')
+  assert.match(menu, /const file = lead \? world\?\.scans\.find\(\(one\) => one\.scanId === lead\) : undefined/)
+  assert.match(menu, /file && scanBuilt\(file, world\?\.jobs \?\? \[\]\) \? \[\{ word: ROOM_COPY\.download, icon: 'download' as const, run: \(\) => void downloadRoom\(file\) \}\]/)
+  assert.doesNotMatch(menu, /loadedScans/, 'what the view drew has no say in it')
+  // The phone's room page asks the same of its lead scan.
+  assert.match(read('src/ui/fp/room-page.ts'), /\.\.\.\(lead\?\.built \? \[\{ label: ROOM_COPY\.download/)
+  // A walk is built once it is sent, a video once the server has made its shape.
+  assert.equal(scanBuilt({ scanId: 'w', status: 'processing' } as ScanManifest, []), true)
+  assert.equal(scanBuilt({ scanId: 'v', source: 'video-ingest', status: 'processing' } as ScanManifest, []), false)
 })

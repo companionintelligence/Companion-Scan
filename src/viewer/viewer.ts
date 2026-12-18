@@ -67,7 +67,7 @@ import { ProjectStore } from '../project/project-store.ts'
 import { serverStages, type ServerStages } from '../shared/server-capabilities.ts'
 import { putPlaceChange, type PlaceUpdate } from '../project/place-write.ts'
 import { newRoomArea, withRoom } from '../project/new-room.ts'
-import { homeModel, NO_ROOM_ID, placeMarks, scanLinedUp, suggestedFixes, type HomeRoom } from '../project/home-model.ts'
+import { homeModel, NO_ROOM_ID, placeMarks, scanBuilt, scanLinedUp, suggestedFixes, type HomeRoom } from '../project/home-model.ts'
 import { HOME_COPY, seenIn } from '../ui/fp/home-copy.ts'
 import { removeRoomBody, removeRoomTitle, ROOM_COPY, roomRemoved, scanWhen } from '../ui/fp/room-copy.ts'
 import { deletePlaceBody, deletePlaceTitle, marksText, PLACE_SETTINGS_COPY, placeDeletedText, placeNotDeletedText, roomsText } from '../ui/fp/settings-copy.ts'
@@ -10094,11 +10094,12 @@ document.getElementById('add-room')!.addEventListener('toggle', (event) => {
 function roomMenu(room: PanelRoom): ReturnType<HomePanelHost['more']> {
   const area = currentProject?.areas?.find((one) => one.areaId === room.id)
   const lead = homeRooms().find((one) => one.id === room.id)?.latestScanId
-  const file = lead ? loadedScans.get(lead) : undefined
+  // Once the server has built it, as on the phone: the file is the server's, whether or not the view could draw it.
+  const file = lead ? world?.scans.find((one) => one.scanId === lead) : undefined
   return [
     ...(area ? [{ word: ROOM_COPY.rename, icon: 'pencil' as const, run: () => renameRoom(area) }] : []),
     { word: room.scans === 0 ? PANEL_COPY.scan : ROOM_COPY.scanAgain, icon: 'footprints' as const, run: () => openAddRoom(room) },
-    ...(file?.loaded ? [{ word: ROOM_COPY.download, icon: 'download' as const, run: () => void downloadRoom(file.manifest) }] : []),
+    ...(file && scanBuilt(file, world?.jobs ?? []) ? [{ word: ROOM_COPY.download, icon: 'download' as const, run: () => void downloadRoom(file) }] : []),
     ...(area ? [{ word: ROOM_COPY.removeRoom, icon: 'trash-2' as const, danger: true, run: () => void removeRoom(area) }] : []),
   ]
 }
