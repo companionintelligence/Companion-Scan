@@ -10944,8 +10944,11 @@ async function removePlace(place: Project): Promise<void> {
   picked = null
   say({ message: placeDeletedText(place.name), kind: 'ok' })
   const next = projectLocations.find((one) => one.projectId !== place.projectId)
-  if (next) openPlace(next.projectId)
-  else location.assign(location.pathname)
+  if (next) {
+    // In the deleted place's entry, so Back doesn't return to it.
+    placeHistory.replace(next.projectId)
+    openPlace(next.projectId)
+  } else location.assign(location.pathname)
 }
 
 /** The panel's own controls: what its forms don't bind themselves. */

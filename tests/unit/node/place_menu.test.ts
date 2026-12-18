@@ -119,7 +119,7 @@ function browser(href: string) {
     history: {
       get state() { return entries[index]!.state },
       pushState(state: unknown, _title: string, next: string) { entries.splice(index + 1, Infinity, { state, href: next }); index += 1 },
-      replaceState(state: unknown) { entries[index]!.state = state },
+      replaceState(state: unknown, _title: string, next?: string) { entries[index] = { state, href: next ?? entries[index]!.href } },
       go(delta: number) { index += delta; listener({ state: entries[index]!.state }) },
     },
     addEventListener(_type: string, handler: (event: unknown) => void) { listener = handler },
@@ -132,7 +132,13 @@ function editor(page: ReturnType<typeof browser>, first: string) {
   const open = (place: string, room: string | null = null) => { state.place = place; state.room = room; state.opened.push(place) }
   const openRoom = (room: string | null) => { state.room = room }
   const history = createPlaceHistory({ current: () => state.place, currentRoom: () => state.room, mayLeave: () => { state.asked += 1; return state.mayLeave }, open, openRoom }, page.win)
-  return { state, pick: (place: string) => { history.visit(place); open(place) }, go: (room: string | null) => { history.visitRoom(room); openRoom(room) } }
+  return {
+    state,
+    pick: (place: string) => { history.visit(place); open(place) },
+    go: (room: string | null) => { history.visitRoom(room); openRoom(room) },
+    // Delete place: the next place opens in the deleted one's entry (viewer.ts removePlace).
+    gone: (next: string) => { history.replace(next); open(next) },
+  }
 }
 
 test('Back returns to the place before, under the address it was opened with, and Forward goes on', () => {
@@ -176,6 +182,20 @@ test('Back returns to the room before without asking, and to the room a place wa
   assert.deepEqual([state.place, state.room, state.asked], ['a', 'kitchen', 1])
   page.go(-1)
   assert.deepEqual([state.room, page.href()], [null, 'https://scan.local/editor?project=a'])
+})
+
+test('after Delete place the address names the next place, and Back doesn\'t return to the deleted one', () => {
+  const page = browser('https://scan.local/editor?project=a&token=t')
+  const { state, pick, gone } = editor(page, 'a')
+  pick('b')
+  gone('c')
+  assert.deepEqual([state.place, page.href()], ['c', 'https://scan.local/editor?project=c&token=t'])
+  page.go(-1)
+  assert.deepEqual([state.place, page.href()], ['a', 'https://scan.local/editor?project=a&token=t'])
+  page.go(1)
+  assert.deepEqual([state.place, page.href()], ['c', 'https://scan.local/editor?project=c&token=t'])
+  const viewer = readFileSync(new URL('../../../src/viewer/viewer.ts', import.meta.url), 'utf8')
+  assert.match(viewer, /if \(next\) \{\n(?:\s*\/\/[^\n]*\n)*\s*placeHistory\.replace\(next\.projectId\)\n\s*openPlace\(next\.projectId\)\n/)
 })
 
 test('the whole place has no room in its address', () => {
