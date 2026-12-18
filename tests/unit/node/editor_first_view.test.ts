@@ -151,7 +151,7 @@ function chipEl() {
   }
 }
 
-interface Chip { el: ReturnType<typeof chipEl>, text: string, scanId: string, object: THREE.Object3D, target: THREE.Object3D, room?: { rank: number, named: boolean } }
+interface Chip { el: ReturnType<typeof chipEl>, text: string, scanId: string, object: THREE.Object3D, target?: THREE.Object3D, room?: { rank: number, named: boolean } }
 
 /** A thing of `scanId` whose box is `size` across, with its chip. */
 function sized(scanId: string, label: string, size: number, userData: Record<string, unknown> = {}): Chip {
@@ -193,6 +193,7 @@ function nameThings(chips: Chip[], filter = '') {
     ${viewerFunction('roomStandsOn')}
     ${viewerFunction('homeRoomOf')}
     ${viewerFunction('hiddenByPatch')}
+    ${viewerFunction('markedThing')}
     ${viewerFunction('decorateRoomChips')}
     return decorateRoomChips`,
   )(
@@ -233,6 +234,41 @@ test('a room\'s biggest things are the biggest boxes, whatever the size of the m
     withStandIn('s-new', 'vase', 0.3, 20),
   ]
   assert.deepEqual(nameThings(chips).named, ['box', 'jar', 'pan', 'pot', 'tin'])
+})
+
+test('a placed object\'s chip is a mark in the editor, named as the things are', () => {
+  const marker = box(0.2)
+  marker.userData = { label: 'sofa', confidence: 0.87, panopticTier: 'firm' }
+  const placed: Chip = { el: chipEl(), text: 'sofa 87%', scanId: 's-new', object: marker }
+  nameThings([sized('s-new', 'cup', 1), placed])
+  assert.deepEqual([placed.room?.named, placed.el.textContent, placed.el.classList.contains('is-mark')], [true, 'Sofa', true])
+})
+
+test('the editor marks a placed object as it marks a thing, and leaves other chips to their own switch', () => {
+  const marker = box(0.2)
+  marker.userData = { label: 'sofa', panopticTier: 'firm' }
+  // A splat detection's box (./splat-detect-layer.ts) is no object of the scan: its chip follows the boxes' switch.
+  const detected = new THREE.LineSegments()
+  const view = (desk: boolean) => new Function('scanForObject', `
+    const DESK_ON = ${desk}, selectedTransformTarget = null, objectFilter = { isEmpty: true }, globalLayerVisible = { detections: false }
+    const homeLabels = [{ id: 'kitchen' }], deskRoomScans = new Set(['s-new'])
+    let homePicked = null
+    ${viewerFunction('markedThing')}
+    ${viewerFunction('thingMarked')}
+    return { markedThing, thingMarked, goTo: (room) => { homePicked = room } }`,
+  )(() => ({ manifest: { scanId: 's-new' } })) as { markedThing(label: object): THREE.Object3D | undefined, thingMarked(target: THREE.Object3D): boolean, goTo(room: string | null): void }
+  const desk = view(true)
+  assert.equal(desk.markedThing({ object: marker }), marker)
+  assert.equal(desk.markedThing({ object: detected }), undefined)
+  assert.equal(desk.thingMarked(marker), false, 'the whole home shows its rooms\' names alone')
+  desk.goTo('kitchen')
+  assert.equal(desk.thingMarked(marker), true)
+  // The phone's 3D view marks every chip it has, as it did.
+  assert.equal(view(false).markedThing({ object: detected }), detected)
+  // updateLabels hides the chip of a thing the editor doesn't mark, and draws the rest as marks.
+  const update = viewerFunction('updateLabels')
+  assert.match(update, /^ *const thing = DESK_ON \? markedThing\(label\) : undefined\n *if \(!isLabelVisible\(label\) \|\| \(ROOM_VIEW_ON && !label\.room\) \|\| \(thing && !thingMarked\(thing\)\)\) \{$/m)
+  assert.match(viewerFunction('drawRoomMarks'), /label\.el\.classList\.toggle\('is-picked', markedThing\(label\) === picked\)/)
 })
 
 test('the marks are named again when a room is picked or what shows changes', () => {

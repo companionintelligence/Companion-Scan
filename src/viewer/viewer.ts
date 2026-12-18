@@ -1396,7 +1396,8 @@ function updateLabels(): void {
   const roomSpots: RoomSpot[] = []
   for (const label of labels) {
     // The phone's 3D view marks its things and nothing else. The editor marks the things of the room it is in.
-    if (!isLabelVisible(label) || (ROOM_VIEW_ON && !label.room) || (DESK_ON && label.target && !thingMarked(label.target))) {
+    const thing = DESK_ON ? markedThing(label) : undefined
+    if (!isLabelVisible(label) || (ROOM_VIEW_ON && !label.room) || (thing && !thingMarked(thing))) {
       label.el.classList.add('is-hidden')
       continue
     }
@@ -1516,13 +1517,13 @@ function drawRoomMarks(spots: RoomSpot[], plates: ScreenBox[], width: number, he
     ? spots.map((spot) => ({ spot, far: Math.hypot(spot.x - deskMouse!.x, spot.y - deskMouse!.y) })).sort((a, b) => a.far - b.far)[0]
     : undefined
   const pointed = near && near.far <= DESK_HOVER_PX ? near.spot.label : null
-  const order = (label: Label3D): number => (picked !== null && label.target === picked ? -2 : label === pointed ? -1 : label.room!.rank)
+  const order = (label: Label3D): number => (picked !== null && markedThing(label) === picked ? -2 : label === pointed ? -1 : label.room!.rank)
   const things: RoomMarkThing[] = spots
     .sort((a, b) => order(a.label) - order(b.label))
     .map(({ label, x, y }) => {
       const { key, named } = label.room!
       byKey.set(key, label)
-      if (DESK_ON) label.el.classList.toggle('is-picked', label.target === picked)
+      if (DESK_ON) label.el.classList.toggle('is-picked', markedThing(label) === picked)
       return { key, x, y, nameWidth: order(label) < 0 || (named && !namesOff) ? estimateChipWidth(label.el.textContent ?? '') : null }
     })
   const { dots, bubbles } = placeRoomMarks(things, { width, height, top: LABEL_MIN_TOP, nameHeight: DESK_ON ? DESK_CHIP_HEIGHT : ROOM_CHIP_HEIGHT, avoid: plates })
@@ -9349,7 +9350,7 @@ function decorateRoomChips(): void {
     for (const [scanId, roomId] of standsOn) if (roomId === homePicked) deskRoomScans.add(scanId)
   }
   for (const label of labels) {
-    const target = label.target ?? (DESK_ON ? undefined : label.object)
+    const target = markedThing(label)
     if (!target || (!DESK_ON && label.scanId && !roomScanIds.has(label.scanId))) continue
     const data = editor.getInspectorData(target)
     // The thing's own box, as the phone's view has it: in the editor its LOD also holds stand-in models of a size of their own.
@@ -9407,6 +9408,14 @@ function thingMarked(target: THREE.Object3D): boolean {
   if (homePicked === null) return homeLabels.length === 0
   const scanId = scanForObject(target)?.manifest.scanId
   return scanId !== undefined && deskRoomScans.has(scanId)
+}
+
+/**
+ * The thing a chip marks: the object it names. On the phone that is whatever node a chip is on. In the editor it is a
+ * placed object's marker too (./panoptic-layer.ts), which has no edit target, so its chip is a mark like a thing's.
+ */
+function markedThing(label: Label3D): THREE.Object3D | undefined {
+  return label.target ?? (!DESK_ON || label.object?.userData['panopticTier'] !== undefined ? label.object : undefined)
 }
 
 function roomOfThing(target: THREE.Object3D): string | null {
