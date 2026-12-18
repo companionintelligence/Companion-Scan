@@ -7,6 +7,7 @@
  */
 import * as THREE from 'three'
 import type { PlanPoint, ScanPlan } from './schematic-map.ts'
+import { setSplatCut } from './splat-viewer.ts'
 import { cutView } from './view-ray.ts'
 
 /** How far above the floor the view is cut: over the furniture and a door's handle, under a ceiling. */
@@ -58,6 +59,7 @@ export interface PlanView {
 
 export function createPlanView(view: { camera: () => THREE.Camera; renderer: () => Pick<THREE.WebGLRenderer, 'clippingPlanes'> }): PlanView {
   let drawn: Array<{ root: THREE.Object3D; lines: THREE.Group }> = []
+  let activeScene: THREE.Scene | null = null
   /** The dots given a size in metres, with that size: the renderer draws those smaller the farther the lens stands. */
   const dots = new Map<THREE.PointsMaterial, number>()
   const clear = (): void => {
@@ -94,6 +96,8 @@ export function createPlanView(view: { camera: () => THREE.Camera; renderer: () 
   return {
     show(scene, scans, nearer) {
       clear()
+      if (activeScene && activeScene !== scene) setSplatCut(activeScene, null)
+      activeScene = scene
       scene.traverse((node) => {
         const material = (node as THREE.Points).isPoints ? (node as THREE.Points).material : null
         if (!(material instanceof THREE.PointsMaterial) || !material.sizeAttenuation || dots.has(material)) return
@@ -110,11 +114,14 @@ export function createPlanView(view: { camera: () => THREE.Camera; renderer: () 
       const floors = scans.map(({ root, floorY }) => root.localToWorld(new THREE.Vector3(0, floorY, 0)).y)
       const cut = floors.length > 0 ? Math.max(...floors) + PLAN_CUT_M : null
       view.renderer().clippingPlanes = cut === null ? [] : [new THREE.Plane(new THREE.Vector3(0, -1, 0), cut)]
+      setSplatCut(scene, cut)
       cutView(view.camera(), cut)
     },
     frame,
     hide() {
       clear()
+      if (activeScene) setSplatCut(activeScene, null)
+      activeScene = null
       for (const [material, size] of dots) material.size = size
       dots.clear()
       view.renderer().clippingPlanes = []

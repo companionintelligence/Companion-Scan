@@ -1,4 +1,6 @@
 import { test, expect, type Page } from '@playwright/test'
+import { pressButton } from './support/xr-panel'
+import { finishSheet, saveFrom } from './support/finish'
 import type { SessionPanelTestState } from '../src/ar/xr-session-panel'
 import { AUTO_CAPTURE_KEY, SCAN_SERVER_KEY } from '../src/shared/storage-keys'
 
@@ -135,6 +137,14 @@ test.describe('generic Android WebView', () => {
       const welcome = page.locator('.fp-welcome')
       await expect(welcome).toContainText(headset ? 'Scan with your headset' : 'Walk around a room with your phone.')
       await expect(welcome).not.toContainText(headset ? /phone/i : /headset/i)
+      await expect(welcome.getByRole('button', { name: headset ? 'Enter sign-in code' : 'Scan sign-in QR' })).toBeVisible()
+      if (headset) {
+        await expect(welcome.getByRole('button', { name: 'Scan sign-in QR' })).toHaveCount(0)
+        await expect(welcome.getByRole('link', { name: 'Try a simulated room' })).toBeVisible()
+        await welcome.getByRole('button', { name: 'Enter sign-in code' }).click()
+        await expect(page.getByLabel('Scan server address')).toBeVisible()
+        await expect(page.getByLabel(/8 letters/)).toBeVisible()
+      }
     })
   }
 })
@@ -143,6 +153,9 @@ test.describe('generic Android WebView', () => {
 // The PICO user agent takes the camera-free path on IWER's world-space session.
 // This exercises the browser code with injected planes, independent of headset hardware.
 test('PICO preview shows room planes while keeping photo acquisition disabled', async ({ page }) => {
+  // Keep this offline save isolated from the dev server.
+  await page.route('**/projects', route => route.abort())
+  await page.route('**/upload-scan', route => route.abort())
   await page.addInitScript(key => localStorage.setItem(key, 'off'), AUTO_CAPTURE_KEY)
   await page.goto('/?ar=webxr&xrscene=on&mock=webxr&mockscene=room&onboarding=0')
   await expect.poll(() => page.evaluate(() => '__iwerDevice' in window), { timeout: 15_000 }).toBe(true)
@@ -157,4 +170,35 @@ test('PICO preview shows room planes while keeping photo acquisition disabled', 
   await expect(page.locator('#capture-btn')).toBeHidden()
   await expect(page.locator('#capture-btn')).toBeDisabled()
   await expect(page.locator('#stop-scan-btn')).not.toHaveClass(/is-ready/)
+
+  // A PICO visitor can leave the tag picker, finish tracking and reach the browser's Save room sheet.
+  for (const action of ['add-tag', 'tag-open', 'tag-done', 'finish-scan']) {
+    await pressButton(page, action, 'controller')
+    if (action !== 'finish-scan') {
+      await expect.poll(() => page.evaluate(() => window.__xrSessionPanel?.pressed.at(-1))).toBe(action)
+    }
+  }
+  await expect.poll(() => page.evaluate(() => !!window.__xrSessionPanel)).toBe(false)
+  const sheet = finishSheet(page)
+  await expect(sheet).toBeVisible()
+  await expect(sheet.getByRole('button', { name: 'Save room' })).toBeEnabled()
+  await expect(sheet.getByRole('button', { name: 'Keep scanning' })).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  await page.getByRole('button', { name: 'Back to review' }).click()
+  await expect(sheet).toBeVisible()
+
+  // The session has ended, but the offline save must still contain the observed room and its GLB.
+  await page.evaluate(() => { Object.defineProperty(navigator, 'onLine', { value: false }) })
+  await saveFrom(sheet)
+  await expect(sheet.locator('.fp-sheet-title')).toHaveText('Saved on this headset', { timeout: 20_000 })
+  const saved = await page.evaluate(async module => {
+    const { indexedDbOutboxStore } = await import(/* @vite-ignore */ module) as typeof import('../src/capture/scan-outbox-page.ts')
+    const store = indexedDbOutboxStore(indexedDB)
+    const row = (await store.list()).find(r => !r.autoSaved)
+    const body = row && await store.body(row.localId)
+    if (!body) return null
+    const scene = JSON.parse(body.metadata).sceneGraph
+    return { magic: new TextDecoder().decode(body.glb.slice(0, 4)), planes: scene.planes.length, meshes: scene.meshes.length }
+  }, '/src/capture/scan-outbox-page.ts')
+  expect(saved).toEqual({ magic: 'glTF', planes: 6, meshes: 2 })
 })

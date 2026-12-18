@@ -764,10 +764,10 @@ test('Checklist F quotes the entry page and the panel as they are', () => {
   const furniture = TAG_MENU[0]!
   const choosing: PanelState = { ...room, mode: 'tag', tag: { group: furniture.name, groupNumber: 1, groups: TAG_MENU.length, label: null, aim: null } }
   assert.ok(panelLines(choosing).includes('Add tag: Furniture') && body.includes('`Add tag: Furniture`'), 'step 8 starts on the menu\'s first group')
-  assert.deepEqual(panelButtons(choosing).map((b) => b.label), ['Previous', 'Next', 'Open', 'Done'])
+  assert.deepEqual(panelButtons(choosing).map((b) => b.label), ['Previous', 'Next', 'Open', 'Done tagging', 'Finish & exit'])
   const tagging: PanelState = { ...room, mode: 'tag', tag: { group: furniture.name, groupNumber: 1, groups: TAG_MENU.length, label: furniture.labels[1]!, aim: 'floor' }, note: 'Placed: table' }
-  assert.deepEqual(panelButtons(tagging).map((b) => b.label), ['Previous', 'Next', 'Groups', 'Done'])
-  for (const button of ['Next', 'Previous', 'Open', 'Groups', 'Done']) assert.ok(body.includes(`**${button}**`), button)
+  assert.deepEqual(panelButtons(tagging).map((b) => b.label), ['Previous', 'Next', 'Groups', 'Done tagging', 'Finish & exit'])
+  for (const button of ['Next', 'Previous', 'Open', 'Groups', 'Done tagging', 'Finish & exit']) assert.ok(body.includes(`**${button}**`), button)
   assert.equal(furniture.labels[1], 'table', 'one Next from the first label of Furniture is the label step 8 places')
   assert.ok(panelLines(tagging).includes('Add tag: table') && body.includes('`Add tag: table`'))
   assert.ok(panelLines(tagging).includes('Aiming at: floor') && body.includes('`Aiming at: floor`'))

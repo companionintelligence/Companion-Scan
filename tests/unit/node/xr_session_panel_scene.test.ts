@@ -58,6 +58,7 @@ function stubPage() {
   }
   const elements: Record<string, ReturnType<typeof element>> = {
     'stream-btn': element('stream-btn'),
+    'stop-scan-btn': element('stop-scan-btn'),
     'capture-btn': element('capture-btn'),
     'panel-export-glb-btn': element('panel-export-glb-btn', { textContent: 'Export GLB' }),
     'status-text': element('status-text', { textContent: 'Tracking' }),
@@ -120,7 +121,7 @@ class Rig {
   readonly panel: XrSessionPanel
   readonly page = stubPage()
 
-  constructor(scene: SceneCapability | null) {
+  constructor(scene: SceneCapability | null, camera: 'live' | 'no-images' = 'live') {
     this.controller = { targetRayMode: 'tracked-pointer', targetRaySpace: this.raySpace, handedness: 'right', gamepad: { axes: [0, 0, 0, 0] } }
     const rig = this
     this.session = {
@@ -134,7 +135,7 @@ class Rig {
       refSpace: () => this.refSpace as XRReferenceSpace,
       describePose: () => 'pose: the camera (one view)',
       sceneGraph: () => scene,
-      camera: () => 'live',
+      camera: () => camera,
       doc: this.page.doc,
     })
   }
@@ -353,7 +354,7 @@ test('without a room the card is the scan card it was: no room line, no Set up r
   const rig = new Rig(null)
   rig.tick()
   assert.equal(rig.state.scene, undefined)
-  assert.deepEqual(panelButtons(rig.state).map((b) => b.action), ['export', 'toggle-scan', 'capture'])
+  assert.deepEqual(panelButtons(rig.state).map((b) => b.action), ['export', 'toggle-scan', 'capture', 'finish-scan'])
   assert.ok(PANEL_PX.width > 0)
 })
 
@@ -363,4 +364,54 @@ test('immersive browsers without DOM overlay mirror the live arc counter', () =>
   rig.page.elements['room-arc-progress']!.textContent = 'Object arc · 4/8 views'
   rig.tick()
   assert.equal(rig.state.sweepHint, 'Keep it centered. · Object arc · 4/8 views')
+})
+
+
+test('Finish & exit from the tag picker ends XR once before opening the normal review flow', async () => {
+  const rig = new Rig(stubScene().scene, 'no-images')
+  let release!: () => void
+  let ends = 0
+  rig.session.end = () => {
+    ends++
+    return new Promise<void>(resolve => { release = resolve })
+  }
+  rig.tick()
+  rig.press('add-tag')
+  rig.press('tag-open')
+  rig.press('finish-scan')
+  rig.press('finish-scan')
+  assert.equal(rig.panel.finishing, true)
+  assert.equal(ends, 1)
+  assert.deepEqual(rig.page.clicks, [])
+  release()
+  await Promise.resolve()
+  assert.deepEqual(rig.page.clicks, ['stop-scan-btn'])
+  assert.deepEqual(rig.page.marked, [true])
+  assert.equal(pressedByXrPanel(rig.page.elements['stop-scan-btn'] as unknown as Element), false)
+})
+
+test('a tracking-only session with no scene can retry a failed exit', async () => {
+  const rig = new Rig(null, 'no-images')
+  rig.session.end = async () => { throw new Error('end rejected') }
+  rig.tick()
+  rig.press('finish-scan')
+  await Promise.resolve()
+  rig.tick()
+  assert.equal(rig.panel.finishing, false)
+  assert.match(rig.state.note ?? '', /Could not leave AR/)
+  assert.deepEqual(rig.page.clicks, [])
+  rig.session.end = async () => {}
+  rig.press('finish-scan')
+  await Promise.resolve()
+  assert.deepEqual(rig.page.clicks, ['stop-scan-btn'])
+})
+
+test('an old XR session cannot end a new walk', async () => {
+  const rig = new Rig(null)
+  rig.session.end = async () => {}
+  rig.tick()
+  rig.press('finish-scan')
+  rig.page.elements['stop-scan-btn'] = stubPage().elements['stop-scan-btn']!
+  await Promise.resolve()
+  assert.deepEqual(rig.page.clicks, [])
 })
