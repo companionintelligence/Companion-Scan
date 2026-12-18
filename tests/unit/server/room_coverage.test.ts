@@ -63,6 +63,26 @@ test('measured plane repairs are limited to visible holes and preserve existing 
   assert.equal(planePatches(native, [{ ...wall, role: 'object' }], [camera]).length, 0)
 })
 
+test('oversized wall extents do not extend repairs above the ceiling or below the floor', () => {
+  const level = (tag: string, y: number) => ({
+    ...wall,
+    tag,
+    rotation: [0, 0, 0, 1],
+    corners: [
+      [-1, y, -2],
+      [1, y, -2],
+      [1, y, -1],
+      [-1, y, -1],
+    ],
+  })
+  const faces = planePatches(mesh(-1, 0), [wall, level('FLOOR', -0.53), level('CEILING', 0.65)], [camera])
+  const walls = faces.filter((f) => Math.abs(f.normal.z) > 0.99)
+  assert.ok(walls.length > 0)
+  for (const f of walls) {
+    for (const p of [f.a, f.b, f.c]) assert.ok(p.y >= -0.53 && p.y <= 0.65)
+  }
+})
+
 test('a room in the tracked stage keeps its own scale despite an existing relative solver cloud', async (t) => {
   const scansDir = await mkdtemp(join(tmpdir(), 'tracked-coverage-'))
   t.after(() => rm(scansDir, { recursive: true, force: true }))

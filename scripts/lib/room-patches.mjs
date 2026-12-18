@@ -39,7 +39,15 @@ function planeGrid(anchor) {
       .clone()
       .addScaledVector(u, (x + left) * cell)
       .addScaledVector(v, (y + top) * cell)
-  return { w, h, toGrid, world, outline: corners.map(toGrid), normal }
+  return {
+    w,
+    h,
+    toGrid,
+    world,
+    outline: corners.map(toGrid),
+    normal,
+    halfY: ((Math.abs(u.y) + Math.abs(v.y)) * cell) / 2,
+  }
 }
 
 // Mask even partial cells. Both projected vertices and intersections with
@@ -160,6 +168,16 @@ export function planePatches(native, anchors, cameras) {
   const openings = anchors.filter(
     (a) => a.role === 'surface' && ['WINDOW', 'DOOR', 'OPENING'].includes(a.tag),
   )
+  // OpenXR wall extents can run beyond both the ceiling and floor. Require
+  // all four corners of each new wall cell inside the common height interval.
+  // In a split-level room the conservative overlap may be empty.
+  let floor = -Infinity,
+    ceiling = Infinity
+  for (const a of anchors) {
+    if (a.role !== 'surface') continue
+    if (a.tag === 'FLOOR') floor = Math.max(floor, ...a.corners.map((p) => p[1]))
+    if (a.tag === 'CEILING') ceiling = Math.min(ceiling, ...a.corners.map((p) => p[1]))
+  }
   const added = []
   let offset = native.reduce((n, f) => Math.max(n, ...f.ids), -1) + 1
   let aligned = 0
@@ -189,8 +207,13 @@ export function planePatches(native, anchors, cameras) {
       block(grid, triangle, cells)
     }
     for (let i = 0; i < cells.length; i++) {
-      if (cells[i] && !gap(grid.world((i % grid.w) + 0.5, Math.floor(i / grid.w) + 0.5), grid.normal))
+      if (!cells[i]) continue
+      const center = grid.world((i % grid.w) + 0.5, Math.floor(i / grid.w) + 0.5)
+      if (anchor.tag === 'WALL' && (center.y - grid.halfY < floor || center.y + grid.halfY > ceiling)) {
         cells[i] = 0
+        continue
+      }
+      if (!gap(center, grid.normal)) cells[i] = 0
     }
     const positions = [],
       indices = []
