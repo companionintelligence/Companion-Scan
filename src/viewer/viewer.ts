@@ -9352,7 +9352,8 @@ function decorateRoomChips(): void {
     const target = label.target ?? (DESK_ON ? undefined : label.object)
     if (!target || (!DESK_ON && label.scanId && !roomScanIds.has(label.scanId))) continue
     const data = editor.getInspectorData(target)
-    const box = new THREE.Box3().setFromObject(target)
+    // The thing's own box, as the phone's view has it: in the editor its LOD also holds stand-in models of a size of their own.
+    const box = scanGeometryBounds(target)
     const size = box.isEmpty() ? 0 : box.getSize(new THREE.Vector3()).length()
     const named = data.labelSource === 'user'
     const unsure = viewThingUnsure({ confidence: data.confidence, named, byHand: data.origin === 'user' })

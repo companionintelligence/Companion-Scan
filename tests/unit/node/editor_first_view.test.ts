@@ -14,6 +14,7 @@ import { readFileSync } from 'node:fs'
 import { stripTypeScriptTypes } from 'node:module'
 import * as THREE from 'three'
 import { collectDetections, drawThing, hasCaptureTexture } from '../../../src/viewer/detections.ts'
+import { scanGeometryBounds } from '../../../src/viewer/scan-geometry-bounds.ts'
 import { matchesObjectFilter, parseObjectFilter } from '../../../src/viewer/object-filter.ts'
 import { chipWords, namedThingIds, viewThingUnsure } from '../../../src/viewer/room-view-model.ts'
 import { NO_ROOM_ID } from '../../../src/project/home-model.ts'
@@ -159,6 +160,21 @@ function sized(scanId: string, label: string, size: number, userData: Record<str
   return { el: chipEl(), text: label, scanId, object: target, target }
 }
 
+/** A thing as the editor holds it once loaded (upgradeSemanticMeshes): its box `size` across in an LOD, with a stand-in model. */
+function withStandIn(scanId: string, label: string, size: number, standIn: number): Chip {
+  const mesh = box(size)
+  mesh.userData = { label }
+  const half = size / 2
+  const lod = new THREE.LOD()
+  lod.userData = { label, boxExtent: { min: { x: -half, y: -half, z: -half }, max: { x: half, y: half, z: half } } }
+  lod.addLevel(mesh, 8)
+  const model = new THREE.Group()
+  model.add(box(standIn))
+  model.userData = lod.userData
+  lod.addLevel(model, 4)
+  return { el: chipEl(), text: label, scanId, object: mesh, target: lod }
+}
+
 /**
  * The editor's rooms: the kitchen stands on its newest scan, lined up, and has an older one that isn't, which lies beside
  * it. The hall has one scan.
@@ -168,7 +184,7 @@ function nameThings(chips: Chip[], filter = '') {
   const deskRoomScans = new Set<string>()
   const decorate = new Function(
     'THREE', 'labels', 'deskRoomScans', 'world', 'scanLinedUp', 'editor', 'namedThingIds', 'chipWords', 'thingTitle', 'viewThingUnsure',
-    'matchesObjectFilter', 'objectFilter', 'NO_ROOM_ID', 'loadedScans',
+    'matchesObjectFilter', 'objectFilter', 'NO_ROOM_ID', 'loadedScans', 'scanGeometryBounds',
     `const DESK_ON = true, homePicked = 'kitchen', roomScanIds = new Set()
     let marksStale = true, markCount = 0
     const viewRooms = () => [{ room: { id: 'kitchen' }, scanIds: ['s-new', 's-old'] }, { room: { id: 'hall' }, scanIds: ['s-hall'] }]
@@ -183,7 +199,7 @@ function nameThings(chips: Chip[], filter = '') {
     THREE, chips, deskRoomScans, { scans }, (scan: { scanId: string }) => scan.scanId === 's-new',
     { getInspectorData: (target: THREE.Object3D) => ({ label: target.userData['label'], confidence: target.userData['confidence'] }) },
     namedThingIds, chipWords, thingTitle, viewThingUnsure, matchesObjectFilter, parseObjectFilter(filter), NO_ROOM_ID,
-    new Map(scans.map((manifest) => [manifest.scanId, { manifest }])),
+    new Map(scans.map((manifest) => [manifest.scanId, { manifest }])), scanGeometryBounds,
   ) as () => void
   decorate()
   return { named: chips.filter((chip) => chip.room?.named).map((chip) => chip.text).sort(), deskRoomScans: [...deskRoomScans] }
@@ -208,6 +224,15 @@ test('a thing taken out, or one Find a thing leaves out, gives its name to the n
     sized('s-new', 'lamp', 11),
   ]
   assert.deepEqual(nameThings(chips, '-lamp').named, ['box', 'jar', 'pan', 'pot', 'tin'])
+})
+
+test('a room\'s biggest things are the biggest boxes, whatever the size of the models drawn for them', () => {
+  const chips = [
+    ...['pan', 'pot', 'jar', 'tin', 'box'].map((label, index) => sized('s-new', label, index + 3)),
+    // A vase's stand-in model is far bigger than the vase.
+    withStandIn('s-new', 'vase', 0.3, 20),
+  ]
+  assert.deepEqual(nameThings(chips).named, ['box', 'jar', 'pan', 'pot', 'tin'])
 })
 
 test('the marks are named again when a room is picked or what shows changes', () => {
