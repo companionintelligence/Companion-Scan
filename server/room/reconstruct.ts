@@ -27,6 +27,7 @@ type RoomStats = {
   points: number
   triangles: number
   cameras: number
+  excludedPhotos?: number
   photo: number
   estimated: number
   missing: number

@@ -30,9 +30,9 @@ import {
 
 const dir = resolve(process.argv[2])
 const path = (name) => join(dir, name)
-const input = JSON.parse(await readFile(path('input.json'), 'utf8'))
-const scan = join(dirname(dir), input.filename)
-const session = input.sessionDir
+const capture = JSON.parse(await readFile(path('input.json'), 'utf8'))
+const scan = join(dirname(dir), capture.filename)
+const session = capture.sessionDir
 const rgb = (bytes) =>
   sharp(bytes, { limitInputPixels: 4096 ** 2 })
     .removeAlpha()
@@ -226,11 +226,18 @@ function addSurface(doc, attr, faces, image) {
 }
 
 const records = session ? await readKeyframes(session) : []
-const tracking = selectTracking(records, input)
+const tracking = selectTracking(records, capture)
 if (!tracking)
   await reject('Tracking changed between the photos and the room. Capture them again in a continuous walk.')
-const planes = planeGeometry(scenePlanSource(input), input.detections)
-const mesh = await scanGeometry(scan, tracking.epoch).catch(() => null)
+// Everything downstream, including temporal prompts and masks, must see
+// only the isolated evidence. A whole-walk GLB has no per-vertex run proof,
+// even when every available photograph belongs to the marked epoch.
+const input = tracking.segment ?? capture
+const scene = scenePlanSource(input)
+if (tracking.segment && (scene?.syncAnchor?.epoch !== tracking.epoch || scene.measuredEpoch !== tracking.epoch))
+  await reject('The sync point does not match the measured floor in this segment.')
+const planes = planeGeometry(scene, input.detections)
+const mesh = tracking.segment ? null : await scanGeometry(scan, tracking.epoch).catch(() => null)
 const stage = input.sceneGraph?.source === 'meta-openxr' && input.sceneGraph.referenceSpace === 'stage'
 const shared = stage && tracking.epoch != null ? questRoomMesh(input.roomMesh, tracking.epoch) : null
 const native =
@@ -355,6 +362,11 @@ if (!faces.length && !points?.cloud.length)
     'No registered surface or point cloud. Save a measured floor or mesh, or capture registered depth. ' +
       field.note,
   )
+const kept = tracking.excludedPhotos
+const segmentNote = tracking.segment
+  ? 'Used the segment with the sync point. ' +
+    (kept ? `Kept ${kept} other ${kept === 1 ? 'photo' : 'photos'} in the original walk. ` : '')
+  : ''
 const summary = {
   version: 1,
   // An existing COLMAP GLB is in solver coordinates. It cannot change the
@@ -364,6 +376,7 @@ const summary = {
   source: native.length ? 'mesh' : faces.length ? 'planes' : points === field ? 'field' : 'points',
   cameras: cameras.length,
   epoch: tracking.epoch,
+  ...(tracking.segment ? { excludedPhotos: tracking.excludedPhotos } : {}),
   triangles: faces.length,
   surfaceAreaM2:
     ['metric', 'estimated-metric'].includes(tracking.scale) && !solved.length
@@ -378,7 +391,7 @@ const summary = {
   estimated,
   missing: Math.max(0, 1 - photo - estimated),
   field: !!field.weights,
-  fieldNote: (mesh?.tooLarge && !native.length ? 'Large native mesh skipped. ' : '') + field.note,
+  fieldNote: segmentNote + (mesh?.tooLarge && !native.length ? 'Large native mesh skipped. ' : '') + field.note,
   training: field.stats,
   tracking: {
     status: temporal.summary.status,

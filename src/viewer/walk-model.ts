@@ -169,15 +169,24 @@ export function pathDiagram(frames: Frame[]) {
   </svg>`
 }
 
-export function matchesRoom(walk: Walk, info?: Record<string, unknown>) {
-  return (
-    !!info &&
-    (info.source === 'planes' || info.source === 'mesh') &&
-    info.poseSource === 'capture' &&
-    walk.tracked.length > 0 &&
-    info.epoch === walk.tracked[0]?.epoch &&
-    info.scale !== 'relative'
-  )
+/**
+ * A measured room can be reconstructed from a shorter marked segment.
+ * Use the model's own capture frame, never the most frequent frame or a
+ * default zero for a photo whose tracking segment was not recorded.
+ */
+export function roomFrames(walk: Walk, info?: Record<string, unknown>): Frame[] {
+  if (
+    !info ||
+    (info.source !== 'planes' && info.source !== 'mesh') ||
+    info.poseSource !== 'capture' ||
+    info.scale === 'relative' ||
+    !Number.isSafeInteger(info.epoch)
+  ) return []
+  return walk.frames.filter((f) => f.device && f.epochKnown && f.epoch === info.epoch)
+}
+
+export function matchesRoom(walk: Walk, info?: Record<string, unknown>): info is Record<string, unknown> & { epoch: number } {
+  return roomFrames(walk, info).length > 0
 }
 
 /** Preserve raw predictions. Hide weak single-frame guesses in the default

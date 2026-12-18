@@ -3,6 +3,7 @@
 // trajectories, helpers and measurement marks must not occlude the photographs.
 import { Matrix4, Quaternion, ShapeUtils, Vector2, Vector3 } from 'three'
 import { readFile, lstat } from 'node:fs/promises'
+import { markedPhoneSegment } from '../../server/world/phone_sync.ts'
 import { readSidecarDetections } from '../../server/world/sidecar_detections.ts'
 import { asScaleMode, scaleKindOfMode, asScaleKind } from '../../src/world/scale-mode.ts'
 import { isUsablePose } from '../../src/ar/scene-geometry.ts'
@@ -18,10 +19,38 @@ export async function boundedFile(path, max) {
   if (!st.isFile() || st.size > max) throw Error('Unexpected input size or file type')
   return readFile(path)
 }
-export function selectTracking(records, metadata) {
-  const valid = records.filter((r) => isUsablePose(r?.pose) && /^kf-\d{5}\.jpg$/.test(r.file))
-  const epoch = majorityEpoch(valid.map(recordEpoch))
-  const rows = valid.filter((r) => recordEpoch(r) === epoch)
+export function selectTracking(records, sidecar) {
+  const segment = markedPhoneSegment(sidecar)
+  const metadata = segment ?? sidecar
+  const posed = records.filter((r) => isUsablePose(r?.pose))
+  const valid = posed.filter((r) => /^kf-\d{5}\.jpg$/.test(r.file))
+  // A phone can lose tracking after most of the photos. Only a measured,
+  // confirmed mark can choose a different segment. Epochs restart on every
+  // run, so every posed record (including the excluded ones) must agree.
+  const epoch = segment ? segment.frameEpochs.currentEpoch : majorityEpoch(valid.map(recordEpoch))
+  const rows = valid.filter((r) => (segment ? r.epoch : recordEpoch(r)) === epoch)
+  if (segment) {
+    const run = rows[0]?.arRunId
+    if (
+      typeof run !== 'string' || !run.trim() ||
+      [sidecar.arRunId, sidecar.walk?.arRunId].some((id) => id != null && id !== run) ||
+      posed.some((r) => r.arRunId !== run || !Number.isSafeInteger(r.epoch) || r.epoch < 0 || r.epoch > epoch) ||
+      rows.some((r) => r.poseSource != null && r.poseSource !== 'device')
+    ) return null
+    // A repeated filename with incompatible stamps cannot prove which
+    // coordinates the JPEG (or its paired depth image) belongs to.
+    const images = new Set()
+    for (const r of records) {
+      if (!r?.file) continue
+      if (images.has(r.file)) return null
+      images.add(r.file)
+    }
+    for (const r of rows) {
+      const stem = r.file.slice(0, -4)
+      const depth = r.depth?.file
+      if (depth != null && depth !== stem + '.depth' && depth !== stem + '.sensor-depth.png') return null
+    }
+  }
   const ids = new Set(rows.map((r) => r.arRunId ?? null))
   const modes = new Set(rows.map((r) => asScaleMode(r.scaleMode)).filter(Boolean))
   if (modes.size > 1) return null
@@ -54,7 +83,10 @@ export function selectTracking(records, metadata) {
   const scale =
     asScaleKind(metadata.scaleKind) ??
     (mode ? scaleKindOfMode(mode) : graph?.source === 'meta-openxr' ? 'estimated-metric' : 'unspecified')
-  return { epoch: expected ?? null, rows, multiple, scale }
+  return {
+    epoch: expected ?? null, rows, multiple, scale,
+    ...(segment ? { segment, excludedPhotos: records.length - rows.length } : {}),
+  }
 }
 
 export function cameraFor(rec, bytes) {

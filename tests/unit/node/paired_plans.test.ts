@@ -163,7 +163,22 @@ test('a stale mark, unsupported plan, missing direction, wrong area or tracking 
   }
   assert.equal(survey({ ...p, syncAnchor: undefined }, true).positions.length, 3)
   assert.equal(survey({ ...p, measuredEpoch: undefined, syncAnchor: undefined }, true).positions.length, 0)
-  assert.ok(reviewPair(a, survey({ ...p, measuredEpoch: undefined }, true)).ready)
+  // Legacy headset plans used the validated mark for a single tracking frame.
+  assert.ok(reviewPair(survey({ ...plan(), measuredEpoch: undefined }), survey(p, true)).ready)
+})
+
+test('neither native phone may infer a tracking segment from the sync point on a mixed plan', () => {
+  const a = survey(plan())
+  for (const source of ['arkit', 'arcore'] as const) {
+    const b = survey({ ...plan(true), source, measuredEpoch: undefined }, true)
+    const result = reviewPair(a, b)
+    assert.equal(b.anchor, undefined)
+    assert.deepEqual(b.positions, [])
+    assert.equal(result.ready, false)
+    assert.equal(result.fit, undefined)
+    assert.match(b.issue, /tracking segment/)
+    assert.equal(planMaps([a, b], result, { ...layers, overlay: true }).length, 2)
+  }
 })
 
 test('different model and floor segments allow the checked plan only. Two parallel walls do not corroborate the mark', () => {

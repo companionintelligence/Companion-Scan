@@ -47,3 +47,48 @@ export function stalePhoneSync(sidecar: Record<string, unknown>): boolean {
   }
   return !support || !readSyncAnchor(raw, graph.epoch, floor, [support])
 }
+
+/**
+ * A tracking reset changes the coordinate system. Keep the archive intact and build a
+ * view of just the measured segment containing the user's confirmed floor mark.
+ * Never infer a mark from camera counts, a floor estimate or a label on its own.
+ */
+export function markedPhoneSegment(sidecar: Record<string, unknown>): Record<string, unknown> | null {
+  const g = sidecar.sceneGraph as Record<string, unknown> | undefined
+  const history = sidecar.frameEpochs as Record<string, unknown> | undefined
+  if (!g || (g.source !== 'arkit' && g.source !== 'arcore') || !g.syncAnchor || !Array.isArray(g.planes))
+    return null
+  const epoch = g.epoch
+  if (typeof epoch !== 'number' || !Number.isSafeInteger(epoch) || epoch < 0 || history?.currentEpoch !== epoch)
+    return null
+
+  const planes = g.planes.slice(0, 2000)
+  const earlier = (n: unknown) => typeof n === 'number' && Number.isSafeInteger(n) && n >= 0 && n < epoch
+  if (planes.some(p => p?.epoch !== epoch && !earlier(p?.epoch))) return null
+  if (history.floorEpoch != null && history.floorEpoch !== epoch && !earlier(history.floorEpoch)) return null
+  if (!(history.mixedEpochs === true || planes.some(p => earlier(p.epoch)) || earlier(history.floorEpoch)))
+    return null
+  if (stalePhoneSync(sidecar)) return null
+
+  // Aggregated heights, objects and mesh data can outlive the tracking interval
+  // they were measured in. Derive the ceiling from the selected planes instead.
+  // stalePhoneSync already required a user tag with this exact position.
+  const mark = readVec3((g.syncAnchor as Record<string, unknown>).position)
+  if (!mark) return null
+  return {
+    arRunId: sidecar.arRunId,
+    walk: { arRunId: (sidecar.walk as Record<string, unknown> | undefined)?.arRunId },
+    scaleKind: sidecar.scaleKind,
+    sceneGraph: {
+      source: g.source,
+      epoch,
+      floorY: g.floorY,
+      syncAnchor: g.syncAnchor,
+      planes: planes.filter(p => p.epoch === epoch),
+      meshes: [],
+      volumes: [],
+    },
+    detections: [{ label: 'Sync point', origin: 'user', worldPos: mark }],
+    frameEpochs: { currentEpoch: epoch, floorEpoch: epoch, mixedEpochs: false },
+  }
+}

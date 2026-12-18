@@ -80,7 +80,10 @@ export function surveyWalk(source: WalkSource) {
       [w.x1, w.y1],
       [w.x2, w.y2],
     ]) ?? []
-  const segment = plan?.measuredEpoch === undefined ? plan?.syncAnchor?.epoch : plan.measuredEpoch
+  // Native phone graphs can keep planes from earlier coordinate systems.
+  // A current mark proves where it was placed, not which planes made the plan.
+  const phone = plan?.source === 'arkit' || plan?.source === 'arcore'
+  const segment = !phone && plan?.measuredEpoch === undefined ? plan?.syncAnchor?.epoch : plan?.measuredEpoch
   const anchor =
     plan && epoch(segment)
       ? readSyncAnchor(
@@ -100,6 +103,8 @@ export function surveyWalk(source: WalkSource) {
   const outside = positions.filter((p) => !p.inside)
   let issue = ''
   if (!plan) issue = 'No measured floor. Scan the floor edges and two adjoining walls with room access on.'
+  else if (phone && !epoch(segment))
+    issue = 'This phone plan has no verified tracking segment. Rebuild it from the marked part of the walk.'
   else if (!anchor)
     issue = plan.syncAnchor
       ? 'The mark does not match this floor or tracking segment. Set A and the direction again.'

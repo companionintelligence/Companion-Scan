@@ -162,6 +162,8 @@ export function registerCaptureReceipts(app: Hono, d: Details) {
     const stored = row(plan.syncAnchor)
     const matches =
       !!anchor &&
+      measured.measuredEpoch === anchor.epoch &&
+      plan.measuredEpoch === anchor.epoch &&
       stored.epoch === anchor.epoch &&
       (['position', 'forward'] as const).every((key) =>
         (['x', 'y', 'z'] as const).every((axis) => row(stored[key])[axis] === anchor[key][axis]),

@@ -152,3 +152,110 @@ test('WebXR mesh transforms are applied once. A point annotation cannot replace 
   const result = await reconstructRoom(o)
   assert.deepEqual([result.source, result.triangles, result.cameras, result.missing], ['mesh', 1, 0, 1])
 })
+
+function markedWalk(source = 'arkit') {
+  const worldPos = { x: 0, y: -1, z: -2 }
+  const floor = {
+    id: 'marked-floor', source, semanticLabel: 'floor', epoch: 4,
+    pose: { position: worldPos, rotation },
+    polygon: [[-2, -2], [2, -2], [2, 2], [-2, 2]],
+  }
+  return {
+    frameEpochs: { currentEpoch: 4, floorEpoch: 4, mixedEpochs: true, epochCount: 5 },
+    sceneGraph: {
+      source, epoch: 4, floorY: -1,
+      planes: [{ ...floor, id: 'earlier-floor', epoch: 1 }, floor],
+      syncAnchor: { epoch: 4, label: 'Sync point', position: worldPos, forward: { x: 0, y: 0, z: -1 } },
+    },
+    detections: [
+      { origin: 'user', label: 'Sync point', worldPos },
+      { origin: 'vision', label: 'earlier-chair', worldPos, epoch: 1 },
+    ],
+    frameTags: [{ index: 2, detections: [{ label: 'earlier-mask' }] }],
+  }
+}
+function frame(index: number, epoch: number) {
+  return {
+    ...record, index, epoch, arRunId: 'same-run', file: 'kf-' + String(index).padStart(5, '0') + '.jpg',
+    pose: {
+      position: { x: index * 0.03, y: 0, z: -1 },
+      rotation: { x: -Math.sin(Math.PI / 8), y: 0, z: 0, w: Math.cos(Math.PI / 8) },
+    },
+  }
+}
+test('only the explicitly marked phone segment can displace a larger group of photos', () => {
+  const rows = [frame(0, 1), frame(1, 1), frame(2, 4)]
+  for (const source of ['arkit', 'arcore']) {
+    const metadata = markedWalk(source)
+    const before = structuredClone(metadata)
+    const selected = selectTracking(rows, metadata)
+    assert.ok(selected)
+    assert.equal(selected.epoch, 4)
+    assert.deepEqual(selected.rows, [rows[2]])
+    assert.equal(selected.excludedPhotos, 2)
+    assert.deepEqual(metadata, before)
+    assert.equal(selectTracking(rows.slice(0, 2), metadata), null)
+    assert.equal(selectTracking([...rows.slice(0, 2), { ...rows[2], epoch: undefined }], metadata), null)
+    for (const arRunId of [undefined, '', '  ', 'another']) {
+      assert.equal(selectTracking([{ ...rows[0], arRunId }, ...rows.slice(1)], metadata), null)
+      assert.equal(selectTracking([...rows.slice(0, 2), { ...rows[2], arRunId }], metadata), null)
+    }
+    assert.equal(selectTracking(rows, { ...metadata, arRunId: 'different' }), null)
+    assert.equal(selectTracking(rows, { ...metadata, arRunId: 'same-run', walk: { arRunId: 'different' } }), null)
+    assert.equal(selectTracking(rows, { ...metadata, detections: [] }), null)
+    metadata.sceneGraph.syncAnchor.epoch = 1
+    assert.equal(selectTracking(rows, metadata), null)
+  }
+  assert.equal(selectTracking(rows, markedWalk('meta-openxr')), null)
+})
+
+test('the marked segment rejects future poses, ambiguous file ownership and other-frame depth', () => {
+  const rows = [frame(0, 1), frame(1, 1), frame(2, 4)]
+  for (const extra of [frame(3, 5), { ...frame(3, 4), file: rows[2]!.file }, frame(2, 1)]) {
+    assert.equal(selectTracking([...rows, extra], markedWalk()), null)
+  }
+  const newer = { ...rows[2], depth: { file: 'kf-00001.depth' } }
+  assert.equal(selectTracking([...rows.slice(0, 2), newer], markedWalk()), null)
+})
+
+test('a mixed phone solve cannot reuse the original mesh, point cloud, tags or older photos', async (t) => {
+  const o = await setup(t)
+  const metadata = markedWalk()
+  const doc = new Document()
+  doc.createBuffer()
+  const scene = doc.createScene()
+  const points = doc.createAccessor().setType('VEC3').setArray(new Float32Array([0,0,0, 1,0,0, 1,0,1]))
+  for (const [type, mode] of [['xr_mesh', 4], ['slam_feature_points', 0]] as const) {
+    const primitive = doc.createPrimitive().setMode(mode).setAttribute('POSITION', points)
+    scene.addChild(doc.createNode().setExtras({ type, epoch: 4 }).setMesh(doc.createMesh().addPrimitive(primitive)))
+  }
+  await fs.writeFile(join(o.scansDir, o.filename), await new NodeIO().writeBinary(doc))
+  const other = await sharp({ create: { width: 64, height: 48, channels: 3, background: '#0000ff' } }).jpeg().toBuffer()
+  const rows = [frame(0, 1), frame(1, 1), frame(2, 4)]
+  await writeSession(o.sessionDir, rows.map(line => ({line, files: { [line.file]: line.epoch === 4 ? o.jpg : other }})))
+  const result = await reconstructRoom({ ...o, metadata })
+  assert.equal(result.source, 'planes')
+  assert.equal(result.cameras, 1)
+  assert.equal(result.triangles, 2)
+  assert.equal(result.pointSource, 'photographed surface samples')
+  assert.equal(result.excludedPhotos, 2)
+  assert.match(result.fieldNote, /Kept 2 other photos in the original walk/)
+  assert.ok(result.photo > 0)
+  const b = await fs.readFile(join(o.scansDir, roomFile(o.filename)))
+  const gltf = JSON.parse(b.toString('utf8', 20, b.readUInt32LE(12) + 20))
+  assert.equal(gltf.extras.roomReconstruction.epoch, 4)
+  assert.equal(gltf.extras.roomReconstruction.excludedPhotos, 2)
+  assert.match(JSON.stringify(gltf), /marked-floor/)
+  assert.doesNotMatch(JSON.stringify(gltf), /earlier-|same-run/)
+})
+
+test('a marked phone solve rejects a floor outline that excludes the measured mark', async (t) => {
+  const o = await setup(t)
+  const metadata = markedWalk()
+  Object.assign(metadata.sceneGraph.planes[1]!, {
+    outline: [[8, -1, -4], [10, -1, -4], [10, -1, 0], [8, -1, 0]],
+  })
+  const line = frame(0, 4)
+  await writeSession(o.sessionDir, [{ line, files: { [line.file]: o.jpg } }])
+  await assert.rejects(reconstructRoom({ ...o, metadata }), /sync point/)
+})

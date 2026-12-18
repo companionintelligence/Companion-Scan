@@ -72,3 +72,42 @@ test('mixed floor epochs have no common measured segment and an upload cannot in
     assert.equal(upload.syncPointStatus, undefined)
   }
 })
+
+for (const source of ['arkit', 'arcore'] as const) {
+  test(source + ' plans isolate a supported current mark after tracking restarts, preserving the uploaded evidence', () => {
+    const input = phone(source)
+    const floor = input.sceneGraph.planes[0]!
+    const old = { ...floor, epoch: 1 }
+    const saved = {
+      ...input,
+      frameEpochs: { currentEpoch: 4, floorEpoch: 1, mixedEpochs: true },
+      sceneGraph: {
+        ...input.sceneGraph, ceilingY: 8,
+        planes: [old, { ...old, semanticLabel: 'wall' }, { ...old, semanticLabel: 'ceiling' }, floor],
+      },
+      detections: [...input.detections, { ...input.detections[0]!, label: 'Unlocated chair', origin: 'vision' }],
+    }
+    const before = structuredClone(saved)
+    const scene = scenePlanSource(saved)!
+    const plan = buildScenePlan(scene)
+    assert.equal(plan.measuredEpoch, 4)
+    assert.equal(plan.syncAnchor?.epoch, 4)
+    assert.equal(plan.rooms.length, 1)
+    assert.equal(plan.areaM2, 8)
+    assert.equal(plan.ceilingZ, null)
+    assert.deepEqual(plan.objects?.map(o => o.label), ['Sync point'])
+    assert.equal(scene.planes.length, 1)
+    assert.deepEqual(saved, before)
+    for (const change of ['unsupported', 'tag', 'current', 'future', 'unknown']) {
+      const broken = structuredClone(saved)
+      if (change === 'unsupported') broken.sceneGraph.planes.pop()
+      if (change === 'tag') broken.detections.shift()
+      if (change === 'current') broken.frameEpochs.currentEpoch++
+      if (change === 'future') broken.sceneGraph.planes[0]!.epoch = 5
+      if (change === 'unknown') Reflect.deleteProperty(broken.sceneGraph.planes[0]!, 'epoch')
+      const plan = scenePlanSource(broken)
+      assert.equal(plan?.syncAnchor, undefined, change)
+      assert.equal(plan?.measuredEpoch, undefined, change)
+    }
+  })
+}

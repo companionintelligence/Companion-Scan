@@ -306,6 +306,7 @@ export function pairedReview(root: HTMLElement, options: Options) {
         card.querySelector('small')!.textContent = [
           s.plan ? s.plan.areaM2!.toFixed(1) + ' m² · ' + s.walls.length + ' walls' : '',
           typeof s.segment === 'number' ? 'Tracking segment ' + s.segment : '',
+          excluded ? count + ' of ' + s.source.walk.frames.length + ' photos on this plan' : '',
           excluded ? excluded + (excluded === 1 ? ' photo excluded' : ' photos excluded') : '',
         ]
           .filter(Boolean)

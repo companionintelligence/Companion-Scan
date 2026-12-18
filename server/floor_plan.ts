@@ -56,7 +56,7 @@
  * `_runFloorPlanJob` (server/main.ts) takes this way when the sidecar has a wall plane (`scenePlanHasWall`). A floor plane
  * with no wall is the patch the phone tracked and not the room, so it is drawn only for a scan with no cloud.
  */
-import { stalePhoneSync } from './world/phone_sync.ts'
+import { markedPhoneSegment, stalePhoneSync } from './world/phone_sync.ts'
 import { readSyncAnchor, type SyncAnchor } from '../src/shared/room-sync.ts'
 import * as fs from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
@@ -972,7 +972,8 @@ function sceneLabelOf(record: Record<string, unknown>): string | null {
  * So is anything farther out, or larger, than MAX_SCENE_COORD_M: a plane posed there, an outline point, a volume, a
  * detection (planDetections), and a floor or ceiling height.
  */
-export function scenePlanSource(sidecar: Record<string, unknown>): ScenePlanSource | null {
+export function scenePlanSource(original: Record<string, unknown>): ScenePlanSource | null {
+  const sidecar = markedPhoneSegment(original) ?? original
   const graph = sidecar['sceneGraph']
   if (!graph || typeof graph !== 'object' || Array.isArray(graph)) return null
   const g = graph as Record<string, unknown>
@@ -1013,11 +1014,13 @@ export function scenePlanSource(sidecar: Record<string, unknown>): ScenePlanSour
   }
   const source = typeof g['source'] === 'string' && SCENE_SOURCES.has(g['source']) ? g['source'] as SceneSource : undefined
   const height = (value: unknown) => (typeof value === 'number' && Math.abs(value) <= MAX_SCENE_COORD_M ? value : null)
-  const syncAnchor = stalePhoneSync(sidecar) ? undefined : readSyncAnchor(g['syncAnchor'],g['epoch'],height(g['floorY']),
-    planes.filter(p=>p.label==='floor').map(p=>p.outline.map(v=>[v.x,v.z])))
   const epoch = [...epochs][0]
   const agreed = epochs.size === 1 && typeof epoch === 'number' && Number.isSafeInteger(epoch) && epoch >= 0 &&
     (g['epoch'] === undefined || g['epoch'] === epoch)
+  const phone = source === 'arkit' || source === 'arcore'
+  const syncAnchor = (phone && !agreed) || stalePhoneSync(sidecar) ? undefined
+    : readSyncAnchor(g['syncAnchor'], g['epoch'], height(g['floorY']),
+      floors.map(p => p.outline.map(v => [v.x, v.z])))
   return {
     ...(agreed ? { measuredEpoch: epoch } : {}),
     ...(syncAnchor ? {syncAnchor} : {}),
