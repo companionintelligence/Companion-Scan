@@ -3,6 +3,9 @@ package com.companionintelligence.scan.quest.upload
 import com.companionintelligence.scan.quest.ControlPanel
 import com.companionintelligence.scan.quest.PanelFixtures
 import com.companionintelligence.scan.quest.PanelStatus
+import com.companionintelligence.scan.quest.pose.Vec3
+import com.companionintelligence.scan.quest.scene.RoomCapture
+import com.companionintelligence.scan.quest.scene.RoomPlane
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.int
@@ -60,6 +63,83 @@ class KeyframeUploaderTest {
         val start = body.indexOf("{\"index\"")
         val text = body.substring(start, body.indexOf('}', start) + 1)
         return (Json.parseToJsonElement(text) as JsonObject)["index"]!!.jsonPrimitive.int
+    }
+
+    @Test
+    fun finishCannotPassTheLastReservedFrameOfAReviewedRoom() {
+        val planes = listOf(RoomPlane(-1, "Floor", listOf(Vec3.ZERO, Vec3.X, Vec3.X + Vec3.Z, Vec3.Z)))
+        val approved = RoomCapture.begin(7, planes)!!.snapshot(7, planes)!!.approve(true, 7, true)!!
+        https.server.enqueue(json(201, """{"sessionId":"sess-1"}"""))
+        https.server.enqueue(json(200, """{"ok":true,"index":0}"""))
+        https.server.enqueue(json(200,
+            """{"sessionId":"sess-1","keyframeCount":1,"finalizedAt":"2026-12-15T10:30:00.000Z","roomPlaneCount":1,"roomPlaneStatus":"saved"}"""))
+        val u = newUploader()
+        assertTrue(u.start(https.scanClient()))
+        // Force Stop into exactly the gap between reserving the frame and publishing its metadata.
+        assertTrue(u.offer(byteArrayOf(1)) { index ->
+            u.finish(approved)
+            u.finish()
+            """{"index":$index,"epoch":7}"""
+        })
+        assertEquals("/sessions", https.server.takeRequest(5, TimeUnit.SECONDS)?.path)
+        assertEquals("/sessions/sess-1/keyframes", https.server.takeRequest(5, TimeUnit.SECONDS)?.path)
+        val finalize = https.server.takeRequest(5, TimeUnit.SECONDS)!!
+        assertEquals("/sessions/sess-1/finalize", finalize.path)
+        assertEquals(approved.document(), (Json.parseToJsonElement(finalize.body.readUtf8()) as JsonObject)["room"])
+        val status = awaitState(u, KeyframeUploader.State.FINISHED)
+        assertEquals(1, status.sent)
+        assertEquals(0, status.queued)
+        assertTrue(status.room!!.complete)
+    }
+
+    @Test
+    fun failedMetadataReleasesTheReservationExactlyOnceBeforeFinalize() {
+        holdingServer()
+        val u = newUploader()
+        assertTrue(u.start(https.scanClient()))
+        assertFalse(u.offer(byteArrayOf(1)) {
+            u.finish()
+            throw IllegalArgumentException("bad metadata")
+        })
+        val status = awaitState(u, KeyframeUploader.State.FINISHED)
+        assertEquals(1, status.failed)
+        assertEquals(0, status.queued)
+        assertEquals(2, https.server.requestCount)
+    }
+
+    @Test
+    fun aStalledReservationCannotHoldFinalizeOrSendAfterTheDeadline() {
+        holdingServer()
+        val u = newUploader(drainMs = 100)
+        assertTrue(u.start(https.scanClient()))
+        awaitState(u, KeyframeUploader.State.ACTIVE)
+        assertFalse(u.offer(byteArrayOf(1)) {
+            u.finish()
+            val status = awaitState(u, KeyframeUploader.State.FINISHED, timeoutMs = 3000)
+            assertEquals(0, status.queued)
+            assertEquals(1, status.failed)
+            """{"index":$it}"""
+        })
+        assertEquals(2, https.server.requestCount)
+    }
+
+    @Test
+    fun withdrawalReleasesTheWorkerEvenWhenThePreviousMetadataNeverFinishes() {
+        holdingServer()
+        val u = newUploader()
+        val client = https.scanClient()
+        assertTrue(u.start(client))
+        awaitState(u, KeyframeUploader.State.ACTIVE)
+        assertFalse(u.offer(byteArrayOf(1)) {
+            u.finish()
+            assertEquals(KeyframeUploader.Withdrawn.DELETING, u.withdraw())
+            assertTrue(u.start(client))
+            awaitState(u, KeyframeUploader.State.ACTIVE, timeoutMs = 3000)
+            """{"index":$it}"""
+        })
+        assertEquals(0, u.status().queued)
+        assertEquals(0, u.status().failed)
+        assertEquals(2, https.server.requestCount)
     }
 
     @Test
