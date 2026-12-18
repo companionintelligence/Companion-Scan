@@ -1,7 +1,8 @@
 /**
- * What viewer.ts does for the right panel (wave 30 ticket 0005): Escape and Cancel in a move, Yes on a thing the AI
- * wasn't sure of, Place settings saved while words are typed in it, a note written on a scan, a thing removed from its
- * row, Spatial authoring's panel and a thing's row on a photo's page. picked_panel.test.ts covers the panel itself.
+ * What viewer.ts does for the right panel (wave 30 ticket 0005): Escape and Cancel in a move, Line up's buttons, Yes on
+ * a thing the AI wasn't sure of, Place settings saved while words are typed in it, a note written on a scan, a thing
+ * removed from its row, Spatial authoring's panel and a thing's row on a photo's page. picked_panel.test.ts covers the
+ * panel itself.
  *
  * viewer.ts runs its DOM code when imported, so node cannot load it. These take its functions and members from the source
  * and run them with what they call standing in.
@@ -12,6 +13,8 @@ import { readFileSync } from 'node:fs'
 import { stripTypeScriptTypes } from 'node:module'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { LINE_UP_COPY } from '../../../src/ui/fp/view-copy.ts'
+import { LINE_UP_NUDGE_M } from '../../../src/viewer/line-up-model.ts'
 import { PICKED_COPY, photoTitle, photoWhere, thingPanelTitle, type PanelPart, type PickedView } from '../../../src/viewer/picked-panel-model.ts'
 import { asDocument, FakeDocument, type FakeElement } from '../../support/fake-dom.ts'
 
@@ -211,6 +214,46 @@ test('a note written with a scan\'s page open is that scan\'s, so it shows with 
   assert.deepEqual(note.notes('__no_room__'), ['Mind the step.'])
   assert.deepEqual(note.notes('kitchen'), ['By the sink.'])
   assert.deepEqual(note.notes(null), ['By the sink.', 'Whole place.', 'Mind the step.'])
+})
+
+test('Line up\'s Turn and Nudge have the phone\'s words and steps', () => {
+  const doc = new FakeDocument()
+  const add = (tag: string, parent: FakeElement, words = ''): FakeElement => {
+    const element = doc.createElement(tag)
+    element.textContent = words
+    parent.append(element)
+    return element
+  }
+  const page = add('section', doc.body)
+  page.id = 'picked-lineup'
+  const headings = [add('span', add('h3', page)), add('span', add('h3', page), 'Nudge 10 cm')]
+  for (const heading of headings) heading.parentElement!.className = 'ed-group'
+  const ways = ['turn-left', 'turn-right', 'left', 'right', 'up', 'down']
+  const buttons = ways.map((way) => {
+    const button = add('button', page)
+    button.dataset['lineUp'] = way
+    return button
+  })
+  const calls: string[] = []
+  new Function('document', 'LINE_UP_COPY', 'turnStep', 'turnRoomBy', 'nudge', `${viewerFunction('initLineUpButtons')}initLineUpButtons()`)(
+    asDocument(doc), LINE_UP_COPY, (way: string) => `the phone's turn ${way}`, (by: string) => calls.push(`turn by ${by}`), (way: string) => calls.push(`nudge ${way}`),
+  )
+  assert.deepEqual(headings.map((heading) => heading.textContent), [LINE_UP_COPY.turn, 'Nudge 10 cm'])
+  assert.deepEqual(buttons.map((button) => button.textContent), [LINE_UP_COPY.turnLeft, LINE_UP_COPY.turnRight, LINE_UP_COPY.left, LINE_UP_COPY.right, LINE_UP_COPY.up, LINE_UP_COPY.down])
+  for (const button of buttons) button.click()
+  assert.deepEqual(calls, ['turn by the phone\'s turn left', 'turn by the phone\'s turn right', 'nudge left', 'nudge right', 'nudge up', 'nudge down'])
+
+  // A Nudge, or an arrow key, goes the phone's Nudge step.
+  const steps: unknown[] = []
+  const nudge = new Function(
+    'selectedTransformTarget', 'scanForObject', 'doing', 'screenWay', 'camera', 'THREE', 'stepInScan', 'transformControls', 'LINE_UP_NUDGE_M',
+    `${viewerFunction('nudge')}return nudge`,
+  )(
+    {}, () => ({ root: { getWorldQuaternion: () => null } }), { kind: 'move' }, () => ({ right: 1, ahead: -1 }), { quaternion: null },
+    { Quaternion: class {} }, (_root: unknown, _node: unknown, step: unknown) => steps.push(step), null, LINE_UP_NUDGE_M,
+  ) as (way: string) => void
+  nudge('right')
+  assert.deepEqual(steps, [{ right: LINE_UP_NUDGE_M, ahead: -LINE_UP_NUDGE_M }])
 })
 
 test('a Thing removed from its row hides its object in the row\'s scan, as a removal in the view does', async () => {

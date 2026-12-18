@@ -100,7 +100,7 @@ import {
   type ViewThing,
 } from './room-view-model'
 import { placeRoomMarks, type RoomMarkThing } from './room-marks'
-import { foundIn, howSure, linedUpWith, lineUpTitle, measureWords, namedOn, placedByHand, positionFromStart, scaleWords, seenWhen, thingId, thingMoved, thingRemoved, thingsHere, thingWhere, VIEW_COPY } from '../ui/fp/view-copy'
+import { foundIn, howSure, LINE_UP_COPY, linedUpWith, lineUpTitle, measureWords, namedOn, placedByHand, positionFromStart, scaleWords, seenWhen, thingId, thingMoved, thingRemoved, thingsHere, thingWhere, VIEW_COPY } from '../ui/fp/view-copy'
 import { askThingName } from '../ui/fp/walk-sheets'
 import { EDITOR_HINT_KEY, ROOM_VIEW_HINT_KEY } from '../shared/storage-keys'
 import { serverName } from '../ui/fp/sign-in-page'
@@ -117,7 +117,7 @@ import { createCameraGlide, createViewSlide, fitPose, FROM_ABOVE_DEG, type Camer
 import { createPlaceHistory } from './place-history'
 import { assignQuestion, ASSIGN_NEEDS_CONNECTION, sendUnlessReferencesDiffer } from './frame-mismatch.ts'
 import { boxCorners, createFloorHandles, type FloorHandles } from './floor-handles.ts'
-import { ARROW_STEP_M, readMoveNumbers, screenWay, stepInScan, writeMoveNumber, type MoveNumber, type ScreenWay } from './move-numbers.ts'
+import { readMoveNumbers, screenWay, stepInScan, writeMoveNumber, type MoveNumber, type ScreenWay } from './move-numbers.ts'
 import { createPickedPanel, type PickedPanel } from './picked-panel.ts'
 import { lineUpHint, makeParts, moveTitle, MOVE_HINT, PICKED_COPY, photoTitle, photoWhere, recordLines, scanWhereLine, thingPanelTitle, thingParts, thingsToCheck, type PickedPage, type PickedView, type ThingRecord } from './picked-panel-model.ts'
 import { createTagMenu, type TaggedThing, type TagMenu } from './tag-menu.ts'
@@ -262,7 +262,7 @@ import { ObjectUndoStack, requestObjectRevert, THING_UNDO_NOTE, undoLeavesStack,
 import { createStitchTools, type StitchTools } from './stitch-tools'
 import { chooseNeighbour, createServerNeighbourMatch, footprintOf, sharedFloor, type NeighbourCandidate } from './neighbour-match.ts'
 import { mountLineUpView, type LineUpAnswer, type LineUpHost, type LineUpView } from './line-up-view.ts'
-import { matchIsBusy, matchLines, movedBy, movedTiles, noMatchText, planBounds, tilesMiddle } from './line-up-model.ts'
+import { LINE_UP_NUDGE_M, matchIsBusy, matchLines, movedBy, movedTiles, noMatchText, planBounds, tilesMiddle, turnStep } from './line-up-model.ts'
 import { liveScanPlacementPatches } from '../world/scan-placement.ts'
 import type { NeighbourMatchAnswer } from '../world/neighbour-match.ts'
 import { followTheme } from '../ui/theme.ts'
@@ -10683,14 +10683,14 @@ function finishLineUp(matched: string | null, save: (() => Promise<boolean>) | n
   })
 }
 
-/** An arrow key, or a Nudge button: 10 cm towards that side of the screen. */
+/** An arrow key, or a Nudge button: the phone's Nudge step (10 cm) towards that side of the screen. */
 function nudge(way: ScreenWay): void {
   const target = selectedTransformTarget
   const scan = target ? scanForObject(target) : null
   if (!doing || !target || !scan) return
   const by = screenWay(camera.quaternion, doing.kind === 'move' ? scan.root.getWorldQuaternion(new THREE.Quaternion()) : null, way)
-  const right = by.right * ARROW_STEP_M
-  const ahead = by.ahead * ARROW_STEP_M
+  const right = by.right * LINE_UP_NUDGE_M
+  const ahead = by.ahead * LINE_UP_NUDGE_M
   if (doing.kind === 'lineup') {
     stitch?.moveAttached(movedBy(matrixOf(target), { shift: { x: right, z: -ahead } }))
     readMatch()
@@ -10698,6 +10698,25 @@ function nudge(way: ScreenWay): void {
   }
   stepInScan(scan.root, target, { right, ahead })
   transformControls?.dispatchEvent({ type: 'objectChange' })
+}
+
+/** Line up's Turn and Nudge buttons, with the phone's words and steps (LINE_UP_COPY, turnStep, LINE_UP_NUDGE_M). */
+function initLineUpButtons(): void {
+  const words: Readonly<Record<string, string>> = {
+    'turn-left': LINE_UP_COPY.turnLeft, 'turn-right': LINE_UP_COPY.turnRight,
+    left: LINE_UP_COPY.left, right: LINE_UP_COPY.right, up: LINE_UP_COPY.up, down: LINE_UP_COPY.down,
+  }
+  const turn = document.querySelector('#picked-lineup > .ed-group > span')
+  if (turn) turn.textContent = LINE_UP_COPY.turn
+  for (const button of document.querySelectorAll<HTMLButtonElement>('[data-line-up]')) {
+    const what = button.dataset['lineUp']!
+    button.textContent = words[what] ?? button.textContent
+    button.addEventListener('click', () => {
+      if (what === 'turn-left') turnRoomBy(turnStep('left'))
+      else if (what === 'turn-right') turnRoomBy(turnStep('right'))
+      else nudge(what as ScreenWay)
+    })
+  }
 }
 
 function turnRoomBy(yawDeg: number): void {
@@ -11073,14 +11092,7 @@ function mountPickedPanel(): void {
     input.addEventListener('keydown', (event) => { if (event.key === 'Enter') input.blur() })
     input.addEventListener('blur', syncMoveNumbers)
   }
-  for (const button of document.querySelectorAll<HTMLButtonElement>('[data-line-up]')) {
-    const what = button.dataset['lineUp']!
-    button.addEventListener('click', () => {
-      if (what === 'turn-left') turnRoomBy(15)
-      else if (what === 'turn-right') turnRoomBy(-15)
-      else nudge(what as ScreenWay)
-    })
-  }
+  initLineUpButtons()
   // The scan moved by a number: what it lies over may have changed.
   for (const type of ['change', 'click']) document.getElementById('line-up-numbers')!.addEventListener(type, readMatch)
   const advanced = document.getElementById('thing-advanced') as HTMLDetailsElement
