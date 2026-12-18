@@ -576,7 +576,12 @@ export function placeDetectionOnScene(
   }
 
   // 3a. Standing on a support that a ray of the bottom row lands on.
-  const supports = landed.filter((r) => r.j === 2 && r.hit.normal.y >= SUPPORT_MIN_NORMAL_Y)
+  // A floor ray through empty space behind a foreground face must not
+  // relocate the detection onto the background. Compare ranges along a
+  // common optical axis so a low or wide box does not bias the result.
+  const centreFace = centre.hit && Math.abs(centre.hit.normal.y) <= WALL_MAX_NORMAL_Y ? centre.hit : null
+  const supports = landed.filter((r) => r.j === 2 && r.hit.normal.y >= SUPPORT_MIN_NORMAL_Y &&
+    (!centreFace || r.hit.distance * dot(r.dir, centreDir) <= centreFace.distance + .08))
   if (supports.length > 0) {
     const middle = supports.find((r) => r.i === 1)
     const base = middle ?? supports.slice().sort((a, b) => a.hit.distance - b.hit.distance)[supports.length >> 1]!

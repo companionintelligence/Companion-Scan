@@ -116,6 +116,20 @@ export function phoneScan(
   return { url, holdsKey, tone: 'info', text: SCAN_PLAIN, caption: holdsKey ? null : 'Opens the scanner for this place. The code holds no key.' }
 }
 
+/**
+ * The link for one room of the Place: `?room=` opens the phone on the room's page (src/main.ts `takeRoomFirst`), where its
+ * Scan again walks into it. A link that names no Place, or a room id that is not a well-formed name, stays as it was.
+ */
+export function phoneScanInRoom(scan: PhoneScan, room: string | null): PhoneScan {
+  const id = placeName(room)
+  const at = scan.url.indexOf('?')
+  if (!id || at < 0) return scan
+  const query = new URLSearchParams(scan.url.slice(at + 1))
+  if (!placeName(query.get('project'))) return scan
+  query.set('room', id)
+  return { ...scan, url: `${scan.url.slice(0, at)}?${query.toString()}` }
+}
+
 /** Asks the server what the link gives: whether sign-in is on, whether this page is signed in, what no key may do. */
 export async function fetchDeviceAccess(worldSlug: string, request: typeof fetch = fetch): Promise<DeviceAccess> {
   const ask = async (path: string): Promise<Response | null> => {

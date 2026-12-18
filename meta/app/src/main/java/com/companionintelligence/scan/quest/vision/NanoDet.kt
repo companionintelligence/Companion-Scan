@@ -87,15 +87,17 @@ internal object NanoDet {
         }
         val kept = mutableListOf<FrameTag>()
         for (tag in candidates.sortedByDescending { it.confidence }) {
-            if (kept.none { it.label == tag.label && overlaps(it.bbox, tag.bbox) }) kept += tag
+            // A clipped object can produce nearly identical outlines with different
+            // labels. Keep one observation for that region, but allow nested objects.
+            if (kept.none { overlaps(it.bbox, tag.bbox, if (it.label == tag.label) .5f else .8f) }) kept += tag
             if (kept.size == LIMIT) break
         }
         return kept
     }
 
-    private fun overlaps(a: List<Float>, b: List<Float>): Boolean {
+    private fun overlaps(a: List<Float>, b: List<Float>, threshold: Float): Boolean {
         fun area(box: List<Float>) = (box[2] - box[0]) * (box[3] - box[1])
         val intersection = max(0f, min(a[2], b[2]) - max(a[0], b[0])) * max(0f, min(a[3], b[3]) - max(a[1], b[1]))
-        return intersection > 0.5f * (area(a) + area(b) - intersection)
+        return intersection > threshold * (area(a) + area(b) - intersection)
     }
 }

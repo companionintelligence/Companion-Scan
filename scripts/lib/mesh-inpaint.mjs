@@ -65,6 +65,7 @@ export function coverOcclusions(faces, s, missing, limit = 1.0) {
   const nodes = faces.map((f) => ({
     f,
     neighbors: [],
+    coplanar: [],
     distance: Infinity,
     base: Infinity,
     mean: [0, 0, 0],
@@ -108,6 +109,12 @@ export function coverOcclusions(faces, s, missing, limit = 1.0) {
     const [a, b] = pair
     const dot = a.f.normal.dot(b.f.normal) * (a.f.reverse === b.f.reverse ? 1 : -1)
     if (dot < -0.2) continue
+    // Two large triangles on the same measured plane can have centres
+    // metres apart even where a photographed pixel is just over the seam.
+    if (dot >= 0.999) {
+      a.coplanar.push(b.f)
+      b.coplanar.push(a.f)
+    }
     const cost = Math.max(0.001, a.f.center.distanceTo(b.f.center)) * (1 + 1.2 * (1 - dot))
     a.neighbors.push([b, cost])
     b.neighbors.push([a, cost])
@@ -132,8 +139,9 @@ export function coverOcclusions(faces, s, missing, limit = 1.0) {
   let total = 0,
     area = 0
   for (const a of holes) {
-    if (!Number.isFinite(a.distance)) continue
-    if (a.base === Infinity) {
+    const connected = Number.isFinite(a.distance)
+    if (!connected && !a.coplanar.length) continue
+    if (connected && a.base === Infinity) {
       let sum = 0
       for (const [b, d] of a.neighbors) {
         if (b.distance >= a.distance || b.distance + d > limit) continue
@@ -141,11 +149,23 @@ export function coverOcclusions(faces, s, missing, limit = 1.0) {
         for (let c = 0; c < 3; c++) a.mean[c] += b.mean[c] * weight
         sum += weight
       }
-      if (!sum) continue
-      a.mean = a.mean.map((v) => v / sum)
+      if (!sum) a.distance = Infinity
+      else a.mean = a.mean.map((v) => v / sum)
     }
     let count = 0
     const local = a.base !== Infinity && faceColour(a.f, s, limit)
+    // Read only original observations across one manifold edge. Never
+    // chain estimates between faces or fill across a parallel sheet.
+    const adjacent = a.coplanar.flatMap((f) => {
+      const colour = faceColour(f, s, limit)
+      if (!colour) return []
+      const { normal, a: origin } = f
+      return [(i) => {
+        const offset = (pos[i] - origin.x) * normal.x +
+          (pos[i + 1] - origin.y) * normal.y + (pos[i + 2] - origin.z) * normal.z
+        return Math.abs(offset) <= 0.01 && colour(i)
+      }]
+    })
     for (const k of a.missing) {
       const offset = k * 3,
         { center } = a.f
@@ -154,7 +174,10 @@ export function coverOcclusions(faces, s, missing, limit = 1.0) {
         continue
       }
       const d = Math.hypot(pos[offset] - center.x, pos[offset + 1] - center.y, pos[offset + 2] - center.z)
-      if (a.distance + d > limit) continue
+      if (a.distance + d > limit) {
+        if (adjacent.some((colour) => colour(offset))) count++
+        continue
+      }
       for (let c = 0; c < 3; c++) rgb[offset + c] = Math.round(a.mean[c])
       count++
     }

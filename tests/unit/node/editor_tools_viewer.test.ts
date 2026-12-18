@@ -227,18 +227,23 @@ test('Esc leaves Plan once nothing is picked, before it leaves the room', () => 
 
 test('with sign-in off, More loses its way to the Account menu with the menu', async () => {
   const removed: string[] = []
-  const element = (name: string) => ({ href: '', remove: () => removed.push(name) })
+  const more = { hidden: false }
+  const element = (name: string) => ({ href: '', hidden: false, remove: () => removed.push(name) })
   const document = {
-    getElementById: (id: string) => element(id),
-    querySelector: (selector: string) => element(selector),
+    // A menu taken away is no longer found, and the code for another browser isn't on this page.
+    getElementById: (id: string) => (removed.includes(id) || id === 'editor-pair' ? null : element(id)),
+    querySelector: (selector: string) => (selector === '#rest-menu [data-opens="account-menu"]' ? more : element(selector)),
   }
-  const refreshAccountChip = new Function('document', 'location', 'apiUrl', 'apiCredentials', 'fetch', 'isNativeShell',
+  const refreshAccountChip = new Function('document', 'location', 'apiUrl', 'apiCredentials', 'fetch', 'isNativeShell', 'canEdit',
     `let accountState = 'unknown'
+    ${viewerFunction('drawBarSignIn')}
     ${viewerFunction('refreshAccountChip')}return refreshAccountChip`,
-  )(document, { search: '' }, (path: string) => path, () => 'include', async () => ({ status: 404, ok: false }), () => false) as () => Promise<void>
+  )(document, { search: '' }, (path: string) => path, () => 'include', async () => ({ status: 404, ok: false }), () => false, () => true) as () => Promise<void>
 
   await refreshAccountChip()
-  assert.deepEqual(removed, ['account-chip', 'account-menu', '#rest-menu [data-opens="account-menu"]'])
+  assert.deepEqual(removed, ['account-chip', 'account-menu'])
+  // drawBarSignIn hides More's Account once there is no menu for it to open.
+  assert.equal(more.hidden, true)
 })
 
 test('Share has a name where its word is hidden', () => {

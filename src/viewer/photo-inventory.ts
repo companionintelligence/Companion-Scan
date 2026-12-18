@@ -304,6 +304,8 @@ export function createPhotoInventory(host: PhotoInventoryHost, elements: Element
     const here = opened()
     if (!open || !here) { close(); return }
     const { scan, index, frame, tags } = here
+    // Read before anything is taken out: a name that had the keyboard is gone once the stage is drawn again.
+    const focused = viewer.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset : null
 
     viewer.hidden = false
     // Drawn again for a thing picked or renamed: the picture itself stays, so it does not blink.
@@ -311,7 +313,6 @@ export function createPhotoInventory(host: PhotoInventoryHost, elements: Element
     const image = kept ?? el('img')
     if (!kept) {
       image.dataset['frame'] = frame.frameId
-      image.title = 'Click something with no name to add it'
       void host.photoUrl(frame.rgbUrl).then((url) => { image.src = url })
       image.addEventListener('click', (event) => {
         const box = stage.getBoundingClientRect()
@@ -322,6 +323,8 @@ export function createPhotoInventory(host: PhotoInventoryHost, elements: Element
       })
     }
     image.alt = `Photo ${index + 1} of ${scan.frames.length}`
+    // A click adds a thing only for somebody who may change the place: the rest are told which photo it is.
+    image.title = host.canEdit() ? 'Click something with no name to add it' : image.alt
 
     // The photo and a name where each thing it shows lands. The rest step back while one is picked.
     const picked = host.pickedId()
@@ -338,7 +341,11 @@ export function createPhotoInventory(host: PhotoInventoryHost, elements: Element
       marker.title = `${thingTitle(tag.object.label)}, ${metres(tag.pixel.depthM)} from the camera`
       marker.classList.toggle('is-picked', tag.object.id === picked)
       marker.classList.toggle('is-back', picked !== null && tag.object.id !== picked)
-      marker.addEventListener('click', () => host.openThing(tag.object.node))
+      marker.addEventListener('click', () => {
+        host.openThing(tag.object.node)
+        // Its name lights up and the rest step back.
+        if (open) renderViewer()
+      })
       stage.append(marker)
     }
     if (open.pending) {
@@ -361,7 +368,6 @@ export function createPhotoInventory(host: PhotoInventoryHost, elements: Element
     says.setAttribute('role', 'status')
     const strip = el('div', 'ed-strip pv-strip')
     strip.append(step('Previous', -1), el('span', 'pv-count', `Photo ${index + 1} of ${scan.frames.length}`), step('Next', 1), says)
-    const focused = viewer.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset : null
     const frameBox = el('div', 'pv-frame')
     frameBox.append(stage)
     viewer.replaceChildren(frameBox, strip)

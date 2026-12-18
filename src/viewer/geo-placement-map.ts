@@ -122,7 +122,7 @@ export function createGeoPlacementMap(host: GeoPlacementHost, doc: Document = do
         <div class="geo-placement-body">
           <div class="geo-placement-map"></div>
           <form class="geo-placement-form" novalidate>
-            <p class="geo-placement-note">Drag the middle handle to move the scan and the orange handle to turn it. The map is north-up and to scale.</p>
+            <p class="geo-placement-note">Drag the middle handle to move the scan and the yellow handle to turn it. The map is north-up and to scale.</p>
             <label>Latitude (WGS84) <input name="lat" inputmode="decimal" autocomplete="off"></label>
             <label>Longitude (WGS84) <input name="lng" inputmode="decimal" autocomplete="off"></label>
             <label>Height, m <input name="height" inputmode="decimal" autocomplete="off" placeholder="Kept as it is in the scene"></label>
@@ -279,11 +279,11 @@ export function createGeoPlacementMap(host: GeoPlacementHost, doc: Document = do
     const draft = editor.draft
     drawn.clearLayers()
     const radius = turnRadiusM()
-    L.circle([draft.lat, draft.lng], { radius: draft.accuracyM, color: '#72ddd4', weight: 1, fillOpacity: 0.08, interactive: false }).addTo(drawn)
+    L.circle([draft.lat, draft.lng], { radius: draft.accuracyM, color: '#c5e8dc', weight: 1, fillOpacity: 0.08, interactive: false }).addTo(drawn)
     L.polygon(editor.headingWedge(radius * 1.4).map((p) => [p.lat, p.lng] as [number, number]), { color: '#ffb74d', weight: 1, fillOpacity: 0.18, interactive: false }).addTo(drawn)
     for (const shape of editor.footprint()) {
       const points = shape.points.map((p) => [p.lat, p.lng] as [number, number])
-      if (shape.kind === 'ring') L.polygon(points, { color: '#72ddd4', weight: 2, fillOpacity: 0.12, interactive: false }).addTo(drawn)
+      if (shape.kind === 'ring') L.polygon(points, { color: '#c5e8dc', weight: 2, fillOpacity: 0.12, interactive: false }).addTo(drawn)
       else L.polyline(points, { color: '#eff0f0', weight: 2, interactive: false }).addTo(drawn)
     }
     L.circleMarker([draft.lat, draft.lng], { radius: 4, color: '#062029', fillColor: '#ffffff', fillOpacity: 1, weight: 2, interactive: false }).addTo(drawn)

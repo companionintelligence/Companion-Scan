@@ -2,9 +2,9 @@
  * The text in the editor's two map dialogs, with a mouse and on a touch screen: Place on map for a scan and Place on map for
  * the Place (src/viewer/geo-placement-map.ts, src/viewer/place-georef-map.ts).
  *
- * The editor's text floor is 12px, and 14px on a touch screen (`--ci-text-min`, tests/unit/server/editor_text_targets.test.ts
+ * The editor's text floor is 13px and 14px on a touch screen (`--ed-second`, tests/unit/server/editor_text_targets.test.ts
  * reads its rules). The dialogs' own rules, the basemap's question on their map and Leaflet's scale and credit are read here
- * where they are drawn: with a mouse each keeps the size it had, and where `(pointer: coarse)` matches none is under 14px.
+ * where they are drawn.
  * Chromium with touch emulation is the touch screen; tests/editor-map-dialog-text.spec.ts runs the same specs in the WebKit
  * projects, the iPhone 15 profile among them. The Place and its scans are mocked (tests/support/map-dialogs.ts).
  *

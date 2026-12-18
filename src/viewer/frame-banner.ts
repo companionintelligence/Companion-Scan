@@ -357,9 +357,9 @@ export function createFrameReference(host: FrameReferenceHost): FrameReference {
         continue
       }
       if (!line) {
-        line = document.createElement('div')
+        line = document.createElement('span')
         line.className = 'scan-frame-line'
-        const after = item.querySelector('.scan-meta-block')
+        const after = item.querySelector('.scan-line')
         if (after) after.after(line)
         else item.appendChild(line)
       }

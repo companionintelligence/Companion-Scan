@@ -37,6 +37,7 @@
  * artifact, not a logical object, and stamping it would double-count in any
  * traversal that does not guard the way hasLabelledAncestor() does.
  */
+import { roomWithMark } from '../ar/floor-mark.ts'
 import * as THREE from 'three'
 import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js'
 import type { DetectionStore, StoredDetection } from '../scene/store'
@@ -699,7 +700,7 @@ export async function exportToGLB(data: ExportData, options: ExportOptions = {})
       node.material = new THREE.MeshBasicMaterial({ map, side: THREE.DoubleSide })
     }
     if (meshes.group) roomGroup.add(meshes.group)
-    sidecarScene = sceneGraphForSidecar(volumesStillInScan(roomScene, boxes), meshes.kept)
+    sidecarScene = roomWithMark(sceneGraph, sceneGraphForSidecar(volumesStillInScan(roomScene, boxes), meshes.kept), boxes)
   }
 
   // ── 6. Pack as GLB, trigger local download, and upload to server ──────────

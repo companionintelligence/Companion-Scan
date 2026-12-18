@@ -321,3 +321,37 @@ test('replacing a frame during inference retains its answer only on identical im
     { index: 1, detections: [native, extra] },
   ])
 })
+
+test('the signed-in scan keeps Hub room nouns while a clipped answer remains eligible for Save', async t => {
+  const f = await fixture(t, true, undefined, '1')
+  await f.upload(await image('red'), 0)
+  await f.upload(await image('green'), 1)
+  await f.upload(await image('blue'), 2)
+  const cabinet = { ...extra, label: 'cabinet' }
+  const room = JSON.stringify([{ ...cabinet, description: 'private', attributes: { name: 'private' } }])
+  f.replies.push(
+    Response.json({ response: room }),
+    Response.json({ response: room, done_reason: 'length' }),
+    Response.json({ response: '[]' }),
+    Response.json({ response: JSON.stringify([{ ...extra, label: 'sofa' }]) }),
+  )
+  const idle = async () => JSON.parse(await readFile(f.dir + '/.quest-enrichment.json', 'utf8')).pending === false
+  f.gate.resolve()
+  await f.finalize()
+  await until(idle, f.server)
+  assert.deepEqual((await f.saved()).questEnrichment, { status: 'partial', processed: 2, failed: 1, total: 3 })
+  await f.finalize()
+  await until(idle, f.server)
+  assert.equal(f.images.length, 4)
+  assert.deepEqual(f.images[3], f.images[1])
+  const expected = [
+    { index: 0, detections: [native, cabinet] },
+    { index: 1, detections: [native, { ...extra, label: 'couch' }] },
+    { index: 2, detections: [native] },
+  ]
+  assert.deepEqual((await f.saved()).frameTags, expected)
+  assert.deepEqual(JSON.parse(await readFile(f.scan, 'utf8')).frameTags, expected)
+  const response = await f.server.get(f.path, f.user)
+  assert.equal(response.status, 200)
+  assert.deepEqual(response.json<{frameTags: unknown[]}>().frameTags, expected)
+})

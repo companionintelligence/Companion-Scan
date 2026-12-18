@@ -31,7 +31,7 @@ const stylesheet = readFileSync(join(ROOT, 'public/styles/app.css'), 'utf8')
  * The page's rules, with their comments taken out: the scan page's part of the one stylesheet, in which every rule is
  * scoped under .page-scan. The scope is taken off, so the selectors below are the ones the card's own classes carry.
  */
-const css = stylesheet.slice(0, stylesheet.indexOf(' * VIEWER PAGE')).replace(/\/\*[\s\S]*?\*\//g, '').split('.page-scan ').join('')
+const css = stylesheet.slice(0, stylesheet.indexOf(' * SHARED COMPONENTS')).replace(/\/\*[\s\S]*?\*\//g, '').split('.page-scan ').join('')
 
 /** The markup the card builds, with the template's own substitutions left as they are. */
 const template = /overlay\.innerHTML = `([\s\S]*?)`\n\s+document\.body\.appendChild/.exec(modal)![1]!

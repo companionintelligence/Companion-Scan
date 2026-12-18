@@ -242,7 +242,7 @@ export function createEditorMapPlane(host: EditorMapPlaneHost, doc: Document = d
         <div class="map-plane-row" data-role="actions"></div>
         <p class="map-plane-credit" data-role="credit" hidden></p>
         <div class="map-plane-nudge" data-role="nudge" hidden>
-          <div class="map-plane-row"><button type="button" data-action="nudge-start">Nudge the selected scan on the map</button></div>
+          <div class="map-plane-row" data-edit><button type="button" data-action="nudge-start">Nudge the selected scan on the map</button></div>
           <div data-role="nudge-controls" hidden>
             <div class="map-plane-row"><label>Step <select data-role="step" aria-label="Nudge step">${NUDGE_STEPS_M.map((m) => `<option value="${m}"${m === NUDGE_DEFAULT_STEP_M ? ' selected' : ''}>${m} m</option>`).join('')}</select></label></div>
             <div class="map-plane-row" aria-label="Move along the floor">

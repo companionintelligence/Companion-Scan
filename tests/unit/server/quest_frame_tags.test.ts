@@ -2,8 +2,8 @@ import { test } from 'node:test'
 import { deepStrictEqual as equal } from 'node:assert/strict'
 import { mkdtemp, open, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { frameDetections, questFrameSnapshot, savedFrameTags } from '../../../server/quest_frame_tags.ts'
+import { basename, join } from 'node:path'
+import { QUEST_RESULTS, frameDetections, questFrameSnapshot, savedFrameTags } from '../../../server/quest_frame_tags.ts'
 import { queueKeyframeWrite } from '../../../server/wp-a-keyframes.ts'
 
 const chair = { label: 'chair', confidence: 0.6, bbox: [0, 0.1, 0.5, 1] }
@@ -56,4 +56,19 @@ test('Quest snapshot declines missing, symlinked and oversized logs', async t =>
     await symlink(privateFile, path)
     equal(await questFrameSnapshot(dir, 2000), null)
   }
+})
+
+test('a Hub table overlapping a native dining table keeps the original observation only', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'quest-tags-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const digest = 'a'.repeat(64)
+  const table = { ...chair, label: 'dining table' }
+  await writeFile(join(dir, 'keyframes.jsonl'), JSON.stringify({
+    index: 0, file: 'kf-00000.jpg', questSha256: digest, frameTags: [table],
+  }))
+  await writeFile(join(dir, QUEST_RESULTS), JSON.stringify({
+    sessionId: basename(dir), ownerSub: null, pending: false,
+    results: { [digest]: [{ label: 'table', bbox: [0, 0.1, 0.8, 1], confidence: 0.9 }] },
+  }))
+  equal((await questFrameSnapshot(dir, 1))?.frameTags, [{ index: 0, detections: [table] }])
 })

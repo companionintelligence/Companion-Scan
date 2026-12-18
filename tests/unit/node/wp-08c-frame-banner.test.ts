@@ -503,7 +503,7 @@ test('source shape: the editor draws the layer from its scan list, refresh and l
   assert.match(viewer, /import \{ createFrameReference \} from '\.\/frame-banner'/)
   assert.match(viewer, /const frameReference = createFrameReference\(\{\n\s+scans: \(\) => world\?\.scans \?\? \[\],\n\s+place: \(\) => currentProject,/)
   assert.match(viewer, /listEl\.appendChild\(item\)\n  \}\n  frameReference\.sync\(\)\n\}/, 'when the list is built')
-  assert.match(viewer, /<\/div>`\n(?:\s+\/\/.*\n)?\s+frameReference\.sync\(\)\n\s+return\n\s+\}/, 'and when it is built with no scan in it, so the last Place\'s banner does not stay')
+  assert.match(viewer, /id=\"scan-list-empty\"[^`]*`\n(?:\s+\/\/.*\n)?\s+frameReference\.sync\(\)\n\s+return\n\s+\}/, 'and when it is built with no scan in it, so the last Place\'s banner does not stay')
   assert.match(viewer, /styled: \(\) => frameReference\.apply\(\),/, 'and when the compare tools change a scan\'s style')
   const stitch = readFileSync(join(ROOT, 'src/viewer/stitch-tools.ts'), 'utf8')
   assert.match(stitch, /if \(loaded\?\.loaded\) applyCompareStyle\(loaded\.root, style\)\n\s+host\.styled\?\.\(\)/)
@@ -520,7 +520,7 @@ test('source shape: the editor draws the layer from its scan list, refresh and l
   // the meta text below the contrast a small text needs, and overrode the timeline's own dimming of a scan outside the window.
   const viewerCss = readFileSync(join(ROOT, 'public/styles/app.css'), 'utf8')
   assert.doesNotMatch(viewerCss, /\.page-viewer \.scan-item\.scan-previous-reference\s*\{[^}]*opacity/, 'no row opacity for a previous-reference scan')
-  assert.match(viewerCss, /\.page-viewer \.scan-item\.scan-previous-reference \.scan-name \{ color: rgba\(255,255,255,0\.7\); \}/, 'its name is quieter')
+  assert.match(viewerCss, /\.page-viewer \.scan-item\.scan-previous-reference \.scan-name \{ color: var\(--muted-foreground\); \}/, 'its name is quieter')
 
   const places = readFileSync(join(ROOT, 'src/viewer/places.ts'), 'utf8')
   assert.equal(places.split('sendUnlessReferencesDiffer(').length - 1, 2, 'the merge and the assign')

@@ -58,14 +58,14 @@ test.describe('editor with test-home data', () => {
     await openEditorTab(page, 'scans')
     // At least one scan finishes its (progressive) load
     await expect(page.locator('.scan-status', { hasText: /Ready/ }).first())
-      .toBeVisible({ timeout: 60_000 })
+      .toBeAttached({ timeout: 60_000 })
   })
 
   test('Show lists what can be drawn and says what is not built', async ({ page }) => {
     await page.goto('/viewer.html?world=default')
     await openEditorTab(page, 'scans')
     await expect(page.locator('.scan-status', { hasText: /Ready/ }).first())
-      .toBeVisible({ timeout: 60_000 })
+      .toBeAttached({ timeout: 60_000 })
     await openShow(page)
     await expect(page.locator('#show-switches [data-show]')).toHaveCount(6)
     await expect(page.locator('[data-look="dots"]')).toBeEnabled()

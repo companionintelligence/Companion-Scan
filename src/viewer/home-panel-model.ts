@@ -95,13 +95,25 @@ export const PANEL_COPY = {
   noScan: 'No scan yet.',
   noRooms: 'No rooms yet',
   noRoomsMore: 'Each room you scan joins this plan.',
+  noRoomsSeen: 'Each room scanned here joins this plan.',
   scanIt: 'Scan it and its things appear here.',
+  notScanned: 'Its things appear here once it is scanned.',
   scan: 'Scan',
   addRoom: 'Add a room',
   sure: 'Sure',
   noNotes: 'No notes yet.',
   noPhotos: 'No photos.',
 } as const
+
+/** Under "No rooms yet": how the plan fills, to somebody who may scan, and what fills it, to a link that can't. */
+export function noRoomsLine(canEdit: boolean): string {
+  return canEdit ? PANEL_COPY.noRoomsMore : PANEL_COPY.noRoomsSeen
+}
+
+/** The note under a room nobody has scanned, said the same two ways. */
+export function notScannedLine(canEdit: boolean): string {
+  return canEdit ? PANEL_COPY.scanIt : PANEL_COPY.notScanned
+}
 
 /** A room's second line in the list: "18 things. Scanned today." */
 export function roomRowLine(room: PanelRoom, now: number): string {

@@ -360,46 +360,31 @@ Chromium, with Chrome on an Android emulator for the two fallback screens.
 
 ### Companion Scan Editor
 
-The desktop app shows the web editor in its own window and adds a menu for phones. The first four pictures are
-the macOS app itself, connected to a local server; the rest are the same editor served to headless Chromium
-with two demo rooms. The animation steps through that editor.
-
-<p align="center"><img src="docs/images/screens/gif/editor-orbit.gif" width="640" alt="Orbiting a Place in the editor"></p>
+The desktop app shows the web editor in its own window and adds what a phone needs to reach it. These pictures are the
+same editor served to headless Chromium, with a made-up home of five rooms.
 
 <table>
   <tr>
-    <td valign="top" align="center"><img src="docs/images/screens/desktop/01-app.jpg" width="640" alt="The app, connected to a Scan server"><br><sub>The app, connected to a Scan server</sub></td>
+    <td valign="top" align="center"><img src="docs/images/screens/desktop/01-home.jpg" width="640" alt="A home with four scanned rooms in the editor"><br><sub>A place: its plan and rooms on the left, the rooms in 3D</sub></td>
   </tr>
 </table>
 
 <table>
   <tr>
-    <td valign="top" align="center"><img src="docs/images/screens/desktop/02-navigate-menu.jpg" width="240" alt="Navigate"><br><sub>Navigate</sub></td>
-    <td valign="top" align="center"><img src="docs/images/screens/desktop/03-scan-with-a-phone.jpg" width="240" alt="Scan with a phone: a QR code for this Place"><br><sub>Scan with a phone: a QR code for this Place</sub></td>
-    <td valign="top" align="center"><img src="docs/images/screens/desktop/04-phone-sharing-on.jpg" width="240" alt="Phone on this network, on (address blanked)"><br><sub>Phone on this network, on (address blanked)</sub></td>
-  </tr>
-</table>
-
-<table>
-  <tr>
-    <td valign="top" align="center"><img src="docs/images/screens/desktop/05-editor-rooms.jpg" width="400" alt="A Place with two rooms"><br><sub>A Place with two rooms</sub></td>
-    <td valign="top" align="center"><img src="docs/images/screens/desktop/11-project-tab.jpg" width="400" alt="Project: hierarchy and guided processing"><br><sub>Project: hierarchy and guided processing</sub></td>
+    <td valign="top" align="center"><img src="docs/images/screens/desktop/02-room.jpg" width="400" alt="A room picked, with the others dimmed"><br><sub>A room, picked on the plan, in the list or in the view</sub></td>
+    <td valign="top" align="center"><img src="docs/images/screens/desktop/03-thing.jpg" width="400" alt="A sofa picked, with its photo and what is known of it"><br><sub>A thing: what it is, its photos and Move, Rename and Remove</sub></td>
   </tr>
   <tr>
-    <td valign="top" align="center"><img src="docs/images/screens/desktop/06-things.jpg" width="400" alt="Things: search and relabel"><br><sub>Things: search and relabel</sub></td>
-    <td valign="top" align="center"><img src="docs/images/screens/desktop/07-layers.jpg" width="400" alt="Layers and processing"><br><sub>Layers and processing</sub></td>
+    <td valign="top" align="center"><img src="docs/images/screens/desktop/04-scan.jpg" width="400" alt="A scan picked, with what it can become"><br><sub>A scan: what can be made from it and its files</sub></td>
+    <td valign="top" align="center"><img src="docs/images/screens/desktop/05-plan.jpg" width="400" alt="The rooms from above, with their furniture"><br><sub>Plan: the place from straight above</sub></td>
   </tr>
   <tr>
-    <td valign="top" align="center"><img src="docs/images/screens/desktop/12-splat-tools.jpg" width="400" alt="Splat tools"><br><sub>Splat tools</sub></td>
-    <td valign="top" align="center"><img src="docs/images/screens/desktop/08-edit.jpg" width="400" alt="Edit: move, rotate and place precisely"><br><sub>Edit: move, rotate and place precisely</sub></td>
+    <td valign="top" align="center"><img src="docs/images/screens/desktop/06-measure.jpg" width="400" alt="A distance between two points on Plan"><br><sub>Measure, on Plan or in 3D</sub></td>
+    <td valign="top" align="center"><img src="docs/images/screens/desktop/07-line-up.jpg" width="400" alt="The kitchen being dragged into place"><br><sub>Line up a room by hand</sub></td>
   </tr>
   <tr>
-    <td valign="top" align="center"><img src="docs/images/screens/desktop/13-measure.jpg" width="400" alt="Measuring a distance"><br><sub>Measuring a distance</sub></td>
-    <td valign="top" align="center"><img src="docs/images/screens/desktop/14-floor-map.jpg" width="400" alt="The room from above"><br><sub>The room from above</sub></td>
-  </tr>
-  <tr>
-    <td valign="top" align="center"><img src="docs/images/screens/desktop/09-view-menu.jpg" width="400" alt="View"><br><sub>View</sub></td>
-    <td valign="top" align="center"><img src="docs/images/screens/desktop/10-share-menu.jpg" width="400" alt="Share"><br><sub>Share</sub></td>
+    <td valign="top" align="center"><img src="docs/images/screens/desktop/08-show.jpg" width="400" alt="Show open, with its switches"><br><sub>Show: what the view draws</sub></td>
+    <td valign="top" align="center"><img src="docs/images/screens/desktop/09-find.jpg" width="400" alt="Three lamps, each with its room"><br><sub>Find a thing in every room</sub></td>
   </tr>
 </table>
 

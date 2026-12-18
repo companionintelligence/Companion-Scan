@@ -567,6 +567,52 @@ test('a scan moved before the first placement was stored gets it back from its u
   }
 })
 
+test('the undo route takes back a rename of a Thing, for all its copies. A newer name and a Thing that is gone refuse it', async () => {
+  const server = await startServer()
+  try {
+    const { filename } = await uploaded(server, 'thing-undo.glb', phoneMetadata())
+    await untilJobsSettle(server)
+    const tokens = await tokensOf(server)
+    const { scanId } = rowOf(await readWorld(server), filename)
+    const at = new Date().toISOString()
+    const file = `${server.worldsDir}/${SLUG}.json`
+    const stored = JSON.parse(await fs.readFile(file, 'utf8')) as WorldProject
+    stored.things.push({
+      thingId: 'thing-sofa', worldId: stored.worldId, canonicalLabel: 'sofa', representativeTargetId: `${scanId}:sofa_001:lod`,
+      position: { x: 0, y: 0, z: 0 }, firstSeenScanId: scanId, lastSeenScanId: scanId, observationIds: [], createdAt: at, updatedAt: at, origin: 'user',
+    })
+    await fs.writeFile(file, JSON.stringify(stored))
+
+    const rename = async (label: string): Promise<EditPatch> => {
+      const reply = await server.post(`/worlds/${SLUG}/patches`, { scope: 'thing', scanId, targetId: 'thing-sofa', originTargetId: `${scanId}:sofa_001:lod`, label }, tokens.editor)
+      assertEquals(reply.status, 200, reply.text)
+      return reply.json<{ patch: EditPatch }>().patch
+    }
+    const undo = (patchId: string) => server.post(`/worlds/${SLUG}/patches/revert`, { patchId }, tokens.editor)
+    const couch = await rename('Couch')
+    const grey = await rename('Grey couch')
+    assertEquals((await undo(couch.patchId)).status, 409, 'the newer name is not written over')
+    const back = await undo(grey.patchId)
+    assertEquals(back.status, 200, back.text)
+    const patch = back.json<{ patch: EditPatch }>().patch
+    assertEquals([patch.scope, patch.targetId, patch.label, patch.revertsPatchId], ['thing', 'thing-sofa', 'Couch', grey.patchId])
+    assertEquals((await undo(grey.patchId)).status, 409, 'an edit is undone once')
+    const first = await undo(couch.patchId)
+    assertEquals(first.status, 200, first.text)
+    assertEquals(first.json<{ patch: EditPatch }>().patch.label, null, 'and each copy has its own scan\'s name again')
+
+    const last = await rename('Sofa bed')
+    const gone = JSON.parse(await fs.readFile(file, 'utf8')) as WorldProject
+    gone.things = []
+    await fs.writeFile(file, JSON.stringify(gone))
+    const refused = await undo(last.patchId)
+    assertEquals(refused.status, 404, refused.text)
+    assertStringIncludes(refused.json<{ error: string }>().error, 'no longer in this Place')
+  } finally {
+    await server.stop()
+  }
+})
+
 // ─── A read of the world while a scan is being uploaded ─────────────────────
 
 interface Sighting {

@@ -207,6 +207,19 @@ test('the tab is remembered and named on the button that brings a sheet back; a 
   assert.deepEqual([editor({ kept }).panels.left, keptSidebarTab({ localStorage: kept }), keptSidebarTab({})], ['open', null, null])
 })
 
+test('a phone keeps no tab and restores none, and still names the tab on the button that brings its sheet back', () => {
+  const kept = storage()
+  const on = (query: string | null) => ({ localStorage: kept, matchMedia: (asked: string) => ({ matches: asked === query }) as MediaQueryList })
+  const { doc, el } = editor({ kept })
+  el['sidebar-reopen-tab']!.append(doc.createElement('span'))
+  nameSidebarTab('things', 'Things', asDocument(doc), on(null))
+  for (const phone of [SHEET_LAYOUT_QUERY, SHORT_LAYOUT_QUERY]) {
+    nameSidebarTab('scans', 'Scans', asDocument(doc), on(phone))
+    assert.equal(el['sidebar-reopen-tab']!.textContent, 'Scans')
+    assert.deepEqual([keptSidebarTab(on(null)), keptSidebarTab(on(phone))], ['things', null])
+  }
+})
+
 test('the width the sheets begin at is the one the stylesheet uses', () => {
   const css = readFileSync(join(ROOT, 'public/styles/app.css'), 'utf8')
   const block = css.slice(css.indexOf('on a phone each is a sheet at the foot of the view'))

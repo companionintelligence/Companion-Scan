@@ -24,7 +24,7 @@ not the room is lined up. The address names the room, so a link or a reload open
   `src/viewer/viewer.ts`. `DESK_ON` says which rooms they draw.
 - A room stands where its lined-up scans are. With none lined up it stands where its newest scan is.
 - The redesign's colour and type tokens are shared with the editor by one block, `TOKENS: the redesign` in
-  `public/styles/app.css`. New styles go in `The editor (wave 30)` at the end of the viewer's.
+  `public/styles/app.css`. New styles go in `PAGE: viewer, the editor (wave 30)` at the end of the viewer's.
 
 ## Before implementation
 

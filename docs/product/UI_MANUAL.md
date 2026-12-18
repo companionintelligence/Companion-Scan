@@ -21,7 +21,7 @@ Companion Scan Editor (`/editor`, implemented by `viewer.html` + `src/viewer/*`)
 All screenshots in `ui-manual/` were captured from a live instance (the API server in
 `INFERENCE_MODE=mock`, Vite dev server, seeded with the generated test-home corpus and
 the LingBot-Map fixture session) driven by Playwright — iPhone 15 viewport (393×852)
-for the scanner pages, 1440×900 for the editor. Because the shots come from the
+for the scanner pages. The editor's are in [docs/ui-flow/](../ui-flow/README.md). Because the shots come from the
 scripted XR8 mock, the "camera feed" shows the mock's colour-blob furniture palette
 (sofa = orange, tv = blue, table = brown, plant = green) rather than a real room.
 
@@ -382,7 +382,7 @@ results are also relayed to the box via `POST /client-logs` so a developer watch
 
 ## 10. Companion Scan Editor
 
-![Viewer overview](ui-manual/viewer-overview.png)
+![The editor with a place open](../ui-flow/desktop/01-editor-overview.png)
 
 `/editor?project=<id>` — the desktop surface where scans become a persistent,
 editable Place. The implementation remains `viewer.html`: the top bar has the Place,
@@ -390,8 +390,23 @@ Find a thing and Share; the left panel is the way around the Place; the right pa
 what is picked; one row over the 3D view has the tools. Logic lives in
 `src/viewer/viewer.ts` (+ `show-menu.ts`, `plan-view.ts`, `measure.ts`, `geomap.ts`, `livefeed.ts`, `lingbot-map.ts`).
 
-The screenshot shows the seeded test-home world with "Media Room C" selected: fitted
-camera, per-object labels, transform gizmo. It was taken before wave 30 and shows the editor's old panels.
+The screenshot shows the seeded test home as it opens: every room in the view, its plan and the list of rooms on the left.
+
+From a link that can only look or comment the editor leaves out what that person can't do. The top bar says **Can look**
+or **Can comment** where Share is. **Sign in** stands where Account is if nobody has signed in. Move, Add a thing,
+Rename, Remove, Line up, Scan, Share, Place settings and every field that saves are not there. What a thing is known to be
+is written out under More details. The plan, Find, Measure, Show and the photos stay. Notes stay for a link that can
+comment. A scan's Advanced keeps what it shows (Map Quality, the world GLB, the LingBot-Map and splat switches, the floor
+plan with Show on Plan) without what starts a job. An external splat loaded from an address is shown in that window only.
+The role is in the link's token as soon as the page opens, then in the server's answer (`members` of the Place, then
+`GET /worlds/<slug>/share`, `src/viewer/place-role.ts`; `tests/mock-editor-roles.spec.ts`). A server that doesn't say
+leaves everything in.
+
+The server refuses what such a link sends to the Place's own routes (`/worlds/<slug>/...`): a thing's changes and their
+undo, jobs, a note from a link that can only look, the scene graph and the share links. The Place's name, type, address,
+rooms, structure and location, deleting it, a scan's room and deleting a scan go to `/projects/...` and
+`DELETE /scans/<file>`, which ask for no role. Where sign-in is on they want a signed-in account, which a link alone
+hasn't got. Where it is off they take the request from anybody, so only the editor leaves those controls out.
 
 ### 10.1 Top bar
 
@@ -401,7 +416,8 @@ camera, per-object labels, transform gizmo. It was taken before wave 30 and show
 | **Hide panel / Show panel** | Closes the left panel to a rail, or opens it (10.2). | `#btn-panel` |
 | **Find a thing** | Looks in every room. The answers are listed under it and marked in the view and one goes there. A comma or a space looks for several and a minus leaves one out, as in `-wall -floor`. The `/` key goes to it. | `#find-thing`, `src/viewer/find-box.ts` |
 | **What the server is making** | "Building Kitchen's photo-real 3D", or what didn't build. It opens the list for the whole Place, with the reason and **Try again**. Not there when nothing is being made. | `#jobs-menu`, `src/viewer/jobs-line.ts`; `tests/unit/node/editor_tools.test.ts` |
-| **Undo**, **Save** | There after a change and while one hasn't reached the server. | `#edit-undo-btn`, `#btn-save-changes` |
+| **Undo** | Takes back this window's last change and then the ones before it, up to fifty. Its title says which. Not there with nothing to take back. | `#edit-undo-btn`, `src/viewer/object-undo.ts` |
+| **Not saved** | There while a change hasn't reached the server. **Try again** sends it at once. A change the server refused says why on a press. | `#btn-save-changes`, `src/viewer/save-retry.ts` |
 | **Help** | How to turn, slide, zoom and pick, worded for touch or a mouse and the keys. | `#help-menu` |
 | **Account** | Who is signed in, with sign-out. Not there on a server without sign-in. | `#account-menu` |
 | **Share** | The phone's sheet: a link to look, comment or edit, with **Copy link** and **Show code**; **Send to Companion Memory**; the files of the room and the whole Place; and the setup for asking an AI. The owner link is not among them. | `#btn-share`, `openShareSheet` in `src/viewer/viewer.ts`, `src/ui/fp/share.ts` |
@@ -437,7 +453,7 @@ plus **Done** in Move mode; a second finger cancels a drag, and Escape cancels a
 
 #### Measure
 
-![Measure tool active](ui-manual/viewer-measure-tool.png)
+![Measure, with the strip that says what to click next](../ui-flow/desktop/08-measure.png)
 
 **Distance**: click two points on the scan. A line is drawn between them and the strip says how long it is, with
 "Measured on the 3D dots, so it's rough." or "Measured on the 3D model." A third click starts a
@@ -561,6 +577,16 @@ the editor next to the seeded test homes.*
 
 ### 10.5 Review and editing
 
+A field saves itself when you leave it: a thing's note, its details and its own fields, the place's name and kind and a
+scan's room, name and notes. What can't be read, such as a weight of "heavy", stays as you typed it and isn't sent. What you
+open has its own end: **Done** for Move and Line up, **Save** where a box asks for a new name or an address. **Undo** takes
+each of these back. If a change doesn't reach the server the editor sends it again by itself, after 2 seconds at first and
+once a minute in the end. The top bar says **Not saved** until it has arrived. Leaving the page before that asks first
+(`tests/mock-editor-saves.spec.ts`, `tests/unit/node/save_retry.test.ts`).
+
+When somebody else changed the same scan's name or notes while you typed, the form says so and has **Use yours** and **Keep
+theirs**.
+
 | Control | What it does | Source |
 |---|---|---|
 | **Yes / Rename / Remove** | The panel's one question, when the AI isn't sure what a thing is. Yes keeps the AI's name as a person's. | `src/viewer/picked-panel-model.ts` (`thingParts`) |
@@ -568,15 +594,15 @@ the editor next to the seeded test homes.*
 | **More numbers** | Position (m), rotation (Euler XYZ, degrees) and scale on each axis. Where the scan has a location, the thing's latitude and longitude too. A zero scale is refused. | `src/viewer/object-panel.ts`, `src/viewer/object-transform.ts` |
 | **Rename** | Saves a name, at once. **Use the AI's name** takes a person's name back. | `viewer.ts` (`renameThing`) |
 | **Remove** | Takes the thing out of the view, saved as a patch. It is then under **Removed things** in the Things list, with **Show it**. | `viewer.ts` (`removeThing`, `renderHiddenObjects`) |
-| **Note** | Free text kept on the thing. | `viewer.ts` (`openNoteForm`) |
-| **More details** | The tag menu, the fields Companion Memory keeps and a person's own fields. | `src/viewer/tag-menu.ts`, `src/viewer/object-details-panel.ts`, `src/viewer/object-fields-panel.ts` |
+| **Note** | Free text kept on the thing. **Done** closes it. | `viewer.ts` (`openNoteForm`) |
+| **More details** | The tag menu, the fields Companion Memory keeps and a person's own fields. What **Fill with AI** proposes is marked, with **Keep them** and **Drop them**. | `src/viewer/tag-menu.ts`, `src/viewer/object-details-panel.ts`, `src/viewer/object-fields-panel.ts` |
 | **What the scan tagged it** | One-active chip set (sofa/table/door/...), under **Advanced**; it recolours in semantic mode. | `viewer.ts` (`#tag-grid`) |
 | **Line up by hand** | A whole scan: drag it on the floor, turn it 15°, nudge it 10 cm, or **Match to neighbour**. Its size is locked but for **Fix size**. | `src/viewer/stitch-tools.ts` |
 
 ### 10.6 What else is over the view
 
 - **The compass** tracks the camera's heading and **the scale bar** picks a round length spanning 58-130 px at
-  the current zoom. The bar says metres only when every scan on screen records
+  the current zoom, measured along the screen, so turning the view doesn't change it. The bar says metres only when every scan on screen records
   metres, by the rule Measure uses: "About 2 m" where the AR runtime
   estimated them, "2 units" where a scan is known not to be in metres, and
   "About 2 m, unit not checked" where a scan records no unit; its tooltip says why
@@ -588,18 +614,15 @@ the editor next to the seeded test homes.*
 
 ### Design intent
 
-- **Monospace/terminal styling** (`viewer.html:44`) deliberately contrasts with the
-  phone app's humanist face: this is the operator/workbench surface.
 - The left panel is where things are and the right panel is what they are. A press on a name in the
   view, on a photo, on the plan or in a list picks the same thing. The right panel says what it is.
 - Progressive LOD loading plus per-scan status text keeps a 24-scan world interactive
   within seconds while being honest about what's still streaming.
-- **Text and targets.** No text the page's stylesheet sizes is under 12 px, or under 14 px on a
-  touch screen (one token, `--ci-text-min`), the two Place on map dialogs and the text on
-  their maps included, and on a touch screen every job button and the
-  Scan layers and external splat controls are at least 44 px tall. Sizes that script writes
-  (the geo-map and live-feed panels, the area tool's labels) are not
-  covered yet (`tests/unit/server/editor_text_targets.test.ts`).
+- **One block of styles.** Everything the editor draws is styled in one part of `public/styles/app.css`
+  (`PAGE: viewer`), on the phone app's tokens: Night behind, Sage for what is on and Muted for second lines.
+- **Text and targets.** No text is under 13 px, or under 14 px on a touch screen, but for the N on the
+  compass. Seven type tokens hold every size (`--ed-name` to `--ed-label`). On a touch screen a button is
+  48 px tall and a field 44 px (`tests/unit/server/editor_text_targets.test.ts`).
 
 ### Improvement opportunities
 

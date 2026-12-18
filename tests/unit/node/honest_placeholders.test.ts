@@ -243,7 +243,7 @@ test('source shape: the guided copy no longer claims a result the jobs it queues
 
 test('source shape: the advanced job menu offers align-scan as the check it is, drops merge-points and extract-layers, and keeps the rest', () => {
   const html = read('viewer.html')
-  const menu = /<select class="ci-select ci-select-block" id="job-type"[^>]*>([\s\S]*?)<\/select>/.exec(html)?.[1]
+  const menu = /<select class="ci-select" id="job-type"[^>]*>([\s\S]*?)<\/select>/.exec(html)?.[1]
   assert.ok(menu, 'the job menu moved')
   const options = [...menu.matchAll(/<option value="([a-z0-9-]+)">([^<]*)<\/option>/g)].map((m) => [m[1]!, m[2]!] as const)
   const offered = options.map(([type]) => type)

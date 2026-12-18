@@ -502,7 +502,7 @@ test.describe('Plan, details and objects added by hand', () => {
     expect(errors, errors.join('\n')).toEqual([])
   })
 
-  test('details: badges, a save of only the changed facts, revert, a tag chip without the label, Fill with AI, delete and show', async ({ page }) => {
+  test('details: badges, each row saved as it is left, revert, a tag chip without the label, Fill with AI, delete and show', async ({ page }) => {
     const errors: string[] = []
     page.on('pageerror', (error) => errors.push(error.message))
     const state = await mockPlace(page)
@@ -520,43 +520,46 @@ test.describe('Plan, details and objects added by hand', () => {
     await page.locator('#edit-details-section').scrollIntoViewIfNeeded()
     await page.screenshot({ path: test.info().outputPath('details-page.png') })
 
-    // Save posts one patch with only what changed, in canonical units.
+    // A row posts one patch with only what changed in it, in canonical units, as it is left.
     await page.fill('#details-input-mass', '3.2')
-    await page.fill('#details-input-brand', 'Ikea')
-    await page.click('#details-save')
+    await page.locator('#details-input-mass').press('Tab')
     await expect.poll(() => state.posted.length).toBe(1)
     // Every body carries the revision of the log the editor drew (TAM-7): this mocked world gives no patch a revision, so 0.
-    expect(state.posted[0]).toEqual({ scope: 'object', scanId: SCAN_ID, targetId: LAMP, facts: { brand: 'Ikea', massG: 3200 }, baseRevision: 0 })
-    await expect(page.locator('#details-status')).toHaveText('Saved.')
+    expect(state.posted[0]).toEqual({ scope: 'object', scanId: SCAN_ID, targetId: LAMP, facts: { massG: 3200 }, baseRevision: 0 })
+    await page.fill('#details-input-brand', 'Ikea')
+    await page.locator('#details-input-brand').press('Enter')
+    await expect.poll(() => state.posted.length).toBe(2)
+    expect(state.posted[1]).toEqual({ scope: 'object', scanId: SCAN_ID, targetId: LAMP, facts: { brand: 'Ikea' }, baseRevision: 0 })
+    await expect(page.locator('#edit-save-status')).toHaveText('Saved')
     await expect(page.locator('[data-badge="mass"]')).toHaveText('you')
     expect((await objectState(page, LAMP))?.['factSources']).toMatchObject({ massG: 'user', brand: 'user', colors: 'vision' })
 
     // Revert posts a null, and the scan's value and badge come back.
     await page.click('[data-revert="mass"]')
-    await expect.poll(() => state.posted.length).toBe(2)
-    expect(state.posted[1]).toEqual({ scope: 'object', scanId: SCAN_ID, targetId: LAMP, facts: { massG: null }, baseRevision: 0 })
+    await expect.poll(() => state.posted.length).toBe(3)
+    expect(state.posted[2]).toEqual({ scope: 'object', scanId: SCAN_ID, targetId: LAMP, facts: { massG: null }, baseRevision: 0 })
     await expect(page.locator('#details-input-mass')).toHaveValue('2.5')
     await expect(page.locator('[data-badge="mass"]')).toHaveText('AI')
 
     // A tag chip posts the category and nothing else: the label is no longer frozen by it.
     await page.click('.tag-chip[data-tag="light-fixture"]')
-    await expect.poll(() => state.posted.length).toBe(3)
-    expect(state.posted[2]).toEqual({ scope: 'object', scanId: SCAN_ID, targetId: LAMP, category: 'light-fixture', baseRevision: 0 })
+    await expect.poll(() => state.posted.length).toBe(4)
+    expect(state.posted[3]).toEqual({ scope: 'object', scanId: SCAN_ID, targetId: LAMP, category: 'light-fixture', baseRevision: 0 })
     // A note, then a cleared note: an empty note is a clear.
     await page.click('#thing-add-note')
     await page.fill('#edit-notes', 'by the window')
-    await page.click('#edit-save-notes')
-    await expect.poll(() => state.posted.length).toBe(4)
-    expect(state.posted[3]).toEqual({ scope: 'object', scanId: SCAN_ID, targetId: LAMP, notes: 'by the window', baseRevision: 0 })
+    await page.click('#edit-notes-done')
+    await expect.poll(() => state.posted.length).toBe(5)
+    expect(state.posted[4]).toEqual({ scope: 'object', scanId: SCAN_ID, targetId: LAMP, notes: 'by the window', baseRevision: 0 })
     await page.click('#thing-add-note')
     await page.fill('#edit-notes', '')
-    await page.click('#edit-save-notes')
-    await expect.poll(() => state.posted.length).toBe(5)
-    expect(state.posted[4]).toEqual({ scope: 'object', scanId: SCAN_ID, targetId: LAMP, notes: null, baseRevision: 0 })
+    await page.click('#edit-notes-done')
+    await expect.poll(() => state.posted.length).toBe(6)
+    expect(state.posted[5]).toEqual({ scope: 'object', scanId: SCAN_ID, targetId: LAMP, notes: null, baseRevision: 0 })
 
     // Fill with AI: the crop goes to /infer in describe mode with the label, and only empty or AI rows are filled, for review.
     await page.click('#details-fill-ai')
-    await expect(page.locator('#details-status')).toContainText('from the vision model. Check them, then Save.')
+    await expect(page.locator('#details-status')).toContainText('from the vision model. Check them, then keep or drop them.')
     expect(state.infer).toHaveLength(1)
     expect(state.infer[0]).toMatch(/name="mode"\r\n\r\ndescribe\r\n/)
     expect(state.infer[0]).toMatch(/name="label"\r\n\r\nlamp\r\n/)
@@ -565,11 +568,11 @@ test.describe('Plan, details and objects added by hand', () => {
     await expect(page.locator('#details-input-name')).toHaveClass(/is-proposed/)
     // The brand is the person's (saved above): the model's answer does not replace it.
     await expect(page.locator('#details-input-brand')).toHaveValue('Ikea')
-    expect(state.posted).toHaveLength(5)
+    expect(state.posted).toHaveLength(6)
     await page.locator('#edit-details-section').screenshot({ path: test.info().outputPath('details-filled.png') })
-    await page.click('#details-save')
-    await expect.poll(() => state.posted.length).toBe(6)
-    const filled = state.posted[5]!
+    await page.click('#details-keep')
+    await expect.poll(() => state.posted.length).toBe(7)
+    const filled = state.posted[6]!
     expect(filled['targetId']).toBe(LAMP)
     expect(filled['description']).toBe('Tall black floor lamp with a fabric shade')
     expect(filled['facts']).toMatchObject({ name: 'Black floor lamp', colors: ['black', 'white'], materials: ['steel', 'fabric'], massG: 3000, lengthMm: 300, widthMm: 300, heightMm: 1500 })
@@ -578,23 +581,23 @@ test.describe('Plan, details and objects added by hand', () => {
 
     // A name is saved by itself, at once.
     await renamePicked(page, 'reading lamp')
-    await expect.poll(() => state.posted.length).toBe(7)
-    expect(state.posted[6]).toEqual({ scope: 'object', scanId: SCAN_ID, targetId: LAMP, label: 'reading lamp', baseRevision: 0 })
+    await expect.poll(() => state.posted.length).toBe(8)
+    expect(state.posted[7]).toEqual({ scope: 'object', scanId: SCAN_ID, targetId: LAMP, label: 'reading lamp', baseRevision: 0 })
     expect((await objectState(page, LAMP))?.['chip']).toBe('reading lamp 82%')
     await expect(page.locator('#picked-title')).toHaveText('Reading lamp')
 
     // Remove is a hide: the thing leaves the view and the list and Show it brings it back.
     await page.click('#thing-remove')
-    await expect.poll(() => state.posted.length).toBe(8)
-    expect(state.posted[7]).toEqual({ targetId: LAMP, scope: 'object', scanId: SCAN_ID, visible: false, baseRevision: 0 })
+    await expect.poll(() => state.posted.length).toBe(9)
+    expect(state.posted[8]).toEqual({ targetId: LAMP, scope: 'object', scanId: SCAN_ID, visible: false, baseRevision: 0 })
     expect((await objectState(page, LAMP))?.['hidden']).toBe(true)
     const hiddenRow = page.locator('#hidden-objects-list .ed-row')
     await openEditorTab(page, 'things')
     await expect(page.locator('#things-list .ed-row', { hasText: 'Reading lamp' })).toHaveCount(0)
     await expect(hiddenRow).toContainText('Reading lamp')
     await hiddenRow.getByRole('button', { name: 'Show it' }).click()
-    await expect.poll(() => state.posted.length).toBe(9)
-    expect(state.posted[8]).toEqual({ scope: 'object', targetId: LAMP, scanId: SCAN_ID, visible: true, baseRevision: 0 })
+    await expect.poll(() => state.posted.length).toBe(10)
+    expect(state.posted[9]).toEqual({ scope: 'object', targetId: LAMP, scanId: SCAN_ID, visible: true, baseRevision: 0 })
     await expect(page.locator('#things-list .ed-row', { hasText: 'Reading lamp' })).toHaveCount(1)
 
     // A reload replays the log: the facts, the description, the tag and the cleared note land where the edits left them.
@@ -752,7 +755,7 @@ test.describe('Plan, details and objects added by hand', () => {
     expect(errors, errors.join('\n')).toEqual([])
   })
 
-  test('details: typing in other rows survives a Revert and a Save, a failed save is sent again by Save, and Fill leaves typed rows', async ({ page }) => {
+  test('details: a row keeps what is typed while another is reverted or saved, a failed one is sent again and Fill leaves typed rows', async ({ page }) => {
     const errors: string[] = []
     page.on('pageerror', (error) => errors.push(error.message))
     const state = await mockPlace(page)
@@ -760,57 +763,63 @@ test.describe('Plan, details and objects added by hand', () => {
     expect(await selectObject(page, LAMP)).toBe(true)
     await unfold(page, '#picked-thing', ['thing-more'])
     await page.fill('#details-input-mass', '3.2')
-    await page.click('#details-save')
+    await page.locator('#details-input-mass').press('Enter')
     await expect.poll(() => state.posted.length).toBe(1)
 
-    // A brand typed and not saved stays through the Revert of another row, and the next Save posts it.
+    // The row typed in is saved as its neighbour's Revert is pressed, then the Revert is.
     await page.fill('#details-input-brand', 'Muuto')
     await page.click('[data-revert="mass"]')
-    await expect.poll(() => state.posted.length).toBe(2)
+    await expect.poll(() => state.posted.length).toBe(3)
     // With the revision of the log the editor drew (TAM-7): no patch of this mocked world has one, so 0.
-    expect(state.posted[1]).toEqual({ scope: 'object', scanId: SCAN_ID, targetId: LAMP, facts: { massG: null }, baseRevision: 0 })
+    expect(state.posted.slice(1)).toEqual([
+      { scope: 'object', scanId: SCAN_ID, targetId: LAMP, facts: { brand: 'Muuto' }, baseRevision: 0 },
+      { scope: 'object', scanId: SCAN_ID, targetId: LAMP, facts: { massG: null }, baseRevision: 0 },
+    ])
     await expect(page.locator('#details-input-mass')).toHaveValue('2.5')
     await expect(page.locator('#details-input-brand')).toHaveValue('Muuto')
-    await expect(page.locator('.details-row[data-field="brand"]')).toHaveClass(/is-dirty/)
     // Typed while a save is out: the model stays as typed once the brand's save is answered.
     let release = () => {}
     state.hold = new Promise<void>((resolve) => { release = resolve })
-    await page.click('#details-save')
+    await page.fill('#details-input-brand', 'Hay')
+    await page.locator('#details-input-brand').press('Enter')
     await expect.poll(() => state.held ?? 0).toBe(1)
     await page.fill('#details-input-model', 'Twiggy')
     state.hold = null
     release()
-    await expect.poll(() => state.posted.length).toBe(3)
-    expect(state.posted[2]).toEqual({ scope: 'object', scanId: SCAN_ID, targetId: LAMP, facts: { brand: 'Muuto' }, baseRevision: 0 })
-    await expect(page.locator('#details-status')).toHaveText('Saved.')
+    await expect.poll(() => state.posted.length).toBe(4)
+    await expect(page.locator('#edit-save-status')).toHaveText('Saved')
     await expect(page.locator('#details-input-model')).toHaveValue('Twiggy')
     await expect(page.locator('.details-row[data-field="model"]')).toHaveClass(/is-dirty/)
     await expect(page.locator('.details-row[data-field="brand"]')).not.toHaveClass(/is-dirty/)
 
-    // The server is down for one post: the status says to save again, and Save does send it.
+    // The server is down for one post: the top bar says so and the edit is sent again.
     state.failNext = 1
-    await page.click('#details-save')
-    await expect(page.locator('#details-status')).toHaveText('Not saved. Save again to retry.')
-    expect(state.posted).toHaveLength(3)
-    await page.click('#details-save')
-    await expect.poll(() => state.posted.length).toBe(4)
-    expect(state.posted[3]).toEqual({ scope: 'object', scanId: SCAN_ID, targetId: LAMP, facts: { model: 'Twiggy' }, baseRevision: 0 })
-    await expect(page.locator('#details-status')).toHaveText('Saved.')
-    // A failed Revert is sent again by Save as well.
+    await page.locator('#details-input-model').press('Enter')
+    await expect(page.locator('#btn-save-changes')).toBeVisible()
+    await expect(page.locator('#details-input-model')).toHaveValue('Twiggy')
+    expect(state.posted).toHaveLength(4)
+    await page.click('#btn-save-changes')
+    await expect.poll(() => state.posted.length).toBe(5)
+    expect(state.posted[4]).toEqual({ scope: 'object', scanId: SCAN_ID, targetId: LAMP, facts: { model: 'Twiggy' }, baseRevision: 0 })
+    await expect(page.locator('#btn-save-changes')).toBeHidden()
+    // So is a Revert that failed, by itself.
     state.failNext = 1
     await page.click('[data-revert="model"]')
-    await expect(page.locator('#details-status')).toHaveText('Not saved. Save again to retry.')
-    await page.click('#details-save')
-    await expect.poll(() => state.posted.length).toBe(5)
-    expect(state.posted[4]).toEqual({ scope: 'object', scanId: SCAN_ID, targetId: LAMP, facts: { model: null }, baseRevision: 0 })
+    await expect.poll(() => state.posted.length, { timeout: 20_000 }).toBe(6)
+    expect(state.posted[5]).toEqual({ scope: 'object', scanId: SCAN_ID, targetId: LAMP, facts: { model: null }, baseRevision: 0 })
 
-    // Fill with AI fills the rows nobody typed in, and leaves the colours typed and not saved.
+    // Fill with AI fills the rows nobody typed in and leaves the colours that were typed.
     await page.fill('#details-input-colors', 'green')
     await page.click('#details-fill-ai')
-    await expect(page.locator('#details-status')).toContainText('from the vision model. Check them, then Save.')
+    await expect(page.locator('#details-status')).toContainText('from the vision model. Check them, then keep or drop them.')
     await expect(page.locator('#details-input-colors')).toHaveValue('green')
     await expect(page.locator('#details-input-colors')).not.toHaveClass(/is-proposed/)
     await expect(page.locator('#details-input-name')).toHaveValue('Black floor lamp')
+    // Dropped, the answer goes and what was typed stays.
+    await page.click('#details-drop')
+    await expect(page.locator('#details-input-name')).toHaveValue('')
+    await expect(page.locator('#details-input-colors')).toHaveValue('green')
+    await expect(page.locator('#details-proposal')).toBeHidden()
     expect(errors, errors.join('\n')).toEqual([])
   })
 

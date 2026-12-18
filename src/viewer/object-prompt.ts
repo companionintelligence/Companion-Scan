@@ -28,7 +28,7 @@ export function promptObjectLabel(options: LabelPromptOptions): Promise<string |
   pending?.(null)
 
   const suggestions = [...new Set(options.suggestions.map((s) => s.trim()).filter(Boolean))]
-  if (title) title.textContent = `New object ${options.where}`
+  if (title) title.textContent = `New thing ${options.where}`
   list?.replaceChildren(...suggestions.map((s) => new Option(s, s)))
   if (quick) {
     quick.innerHTML = suggestions.slice(0, 12)

@@ -158,7 +158,7 @@ test('measuring: the strip says the next step, what was measured or that the pre
 })
 
 test('a server that does not answer is named, with what still works', () => {
-  assert.equal(notAnswering('desk'), 'desk isn\'t answering. You can look around, but changes aren\'t saved until it\'s back.')
+  assert.equal(notAnswering('desk'), 'desk isn\'t answering. What you change is saved when it\'s back, so keep this page open.')
 })
 
 // ─── Plan ────────────────────────────────────────────────────────────────────

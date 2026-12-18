@@ -8,9 +8,6 @@ import * as THREE from 'three'
 export type MoveNumber = 'right' | 'ahead' | 'up' | 'turn' | 'size'
 export type MoveNumbers = Record<MoveNumber, number>
 
-/** How far an arrow key moves a thing, in metres. */
-export const ARROW_STEP_M = 0.1
-
 const UP = new THREE.Vector3(0, 1, 0)
 
 export type ScreenWay = 'left' | 'right' | 'up' | 'down'

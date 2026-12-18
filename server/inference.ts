@@ -26,6 +26,7 @@
  *   engines can describe; the others throw DescribeUnsupportedError, which /infer answers with 501.
  * Grounding DINO and the ONNX driver give no attributes: their detections come back without the key.
  */
+import { questTagPrompt, parseQuestTags } from './quest_detection.ts'
 import { detectionLabels, isDetectionProfile, spatialDetectionPrompt, copiesExampleBox, describePrompt, parseDescription, parseDetections } from './prompt.ts'
 import type { DetectionProfile, BoxOrder, RawDetection, RawObjectFacts } from './prompt.ts'
 import { CV_PALETTE, classifyPixel, paletteColorNameFor } from '../src/shared/cv-palette.ts'
@@ -52,6 +53,8 @@ let JimpClass: any = null
 export type InferRequestMode = 'detect' | 'describe'
 
 export interface InferRequest {
+  /** Internal only. Public /infer never sets this flag. */
+  questFrame?: boolean
   mode?: InferRequestMode
   /** For `describe`: what the object is already called, a hint the model may correct. Never logged. */
   label?: string
@@ -670,7 +673,7 @@ export class InferenceEngine {
     try {
       const detections = request.mode === 'describe'
         ? await this._describeDispatch(imageBytes, request.label)
-        : await this._inferDispatch(imageBytes, request.profile)
+        : await this._inferDispatch(imageBytes, request.profile, request.questFrame)
       this._lastInferMs = Date.now() - started
       this._lastInferAt = Date.now()
       return detections
@@ -685,12 +688,12 @@ export class InferenceEngine {
     return Promise.reject(new DescribeUnsupportedError(this._mode))
   }
 
-  private _inferDispatch(imageBytes: Uint8Array, profile?: DetectionProfile): Promise<RawDetection[]> {
+  private _inferDispatch(imageBytes: Uint8Array, profile?: DetectionProfile, questFrame = false): Promise<RawDetection[]> {
     if (this._mode === 'mock') {
       return this._inferMock(imageBytes)
     }
     if (this._mode === 'ollama') {
-      return this._inferOllama(imageBytes, profile)
+      return this._inferOllama(imageBytes, profile, questFrame)
     }
     if (this._mode === 'grounding-dino') {
       if (!this.gdinoConfig) return Promise.reject(new Error(this.gdinoProblem ?? 'GDINO_URL is not set'))
@@ -836,7 +839,7 @@ export class InferenceEngine {
     return detections
   }
 
-  private async _inferOllama(imageBytes: Uint8Array, profile?: DetectionProfile): Promise<RawDetection[]> {
+  private async _inferOllama(imageBytes: Uint8Array, profile?: DetectionProfile, questFrame = false): Promise<RawDetection[]> {
     // Resize the inference copy only. The aspect ratio and normalized boxes stay in the capture frame.
     if (this.compact) {
       const { default: sharp } = await import('sharp')
@@ -844,10 +847,15 @@ export class InferenceEngine {
         .resize({ width: 640, height: 640, fit: 'inside', withoutEnlargement: true })
         .jpeg({ quality: 80 }).toBuffer()
     }
-    const reply = await this._ollamaGenerate(ollamaDetectionPrompt(this.compact, profile), imageBytes, 'inference')
-    const detections = parseDetections(reply.text, boxOrderFor(this.ollamaModel, this.ollamaFamily))
+    const order = boxOrderFor(this.ollamaModel, this.ollamaFamily)
+    const prompt = questFrame ? questTagPrompt(order, this.compact) : ollamaDetectionPrompt(this.compact, profile)
+    const reply = await this._ollamaGenerate(prompt, imageBytes, 'inference')
+    const detections = questFrame ? parseQuestTags(reply.text, order) : parseDetections(reply.text, order)
+    if (!detections || (questFrame && reply.incomplete)) {
+      throw new InvalidDetectionReply('Quest detector response was incomplete or malformed')
+    }
     // Asked about the same photo again, a model that copied the prompt's box copies it again, so that isn't a failed reply.
-    const nothingFound = /^(?:```(?:json)?\s*)?\[\s*\](?:\s*```)?$/i.test(reply.text.trim()) || copiesExampleBox(reply.text)
+    const nothingFound = questFrame || /^(?:```(?:json)?\s*)?\[\s*\](?:\s*```)?$/i.test(reply.text.trim()) || copiesExampleBox(reply.text)
     if (!detections.length && !nothingFound) {
       throw new InvalidDetectionReply('The detector did not return valid objects or an empty array')
     }
@@ -923,7 +931,7 @@ export class InferenceEngine {
     prompt: string,
     imageBytes: Uint8Array,
     what: 'inference' | 'describe',
-  ): Promise<{ text: string; seconds: string; tokens: number | null }> {
+  ): Promise<{ text: string; seconds: string; tokens: number | null; incomplete: boolean }> {
     const image = arrayBufferToBase64(imageBytes)
     const budget = this.compact && what === 'inference' ? Math.min(this.numPredict, 256) : this.numPredict
     const options = { temperature: 0.1, num_ctx: OLLAMA_NUM_CTX, num_predict: budget }
@@ -971,6 +979,7 @@ export class InferenceEngine {
       message?: { content?: unknown; thinking?: unknown }
       eval_count?: unknown
       done_reason?: unknown
+      done?: unknown
     }
     const reply = closeReasoning ? data.message?.content : data.response
     const reasoning = closeReasoning ? data.message?.thinking : data.thinking
@@ -988,7 +997,10 @@ export class InferenceEngine {
           'build, or raise OLLAMA_NUM_PREDICT so the answer fits after the reasoning.',
       )
     }
-    return { text, seconds: ((Date.now() - start) / 1000).toFixed(2), tokens }
+    return {
+      text, seconds: ((Date.now() - start) / 1000).toFixed(2), tokens,
+      incomplete: data.done_reason === 'length' || data.done === false,
+    }
   }
 
   private async _inferOnnx(imageBytes: Uint8Array): Promise<RawDetection[]> {
