@@ -1,7 +1,7 @@
 /**
- * The camera during a walk (the design's A09 to A12): along the top the Recording timer, the Sending pill and More;
- * under them the coach plate with one sentence; the live footprint at the bottom left; and the well with Things and
- * Finish. Everything on the feed is HUD glass, and the whole HUD is a `.fp-stage`, so it is Night in both themes.
+ * The camera during a walk (A09 to A12). The fitted camera leaves space below or to the right
+ * for status, coaching, the live footprint and actions. Only the scene and aim use camera coordinates.
+ * Older providers can still supply a centred or full-screen image (tests/mock-native-ar.spec.ts).
  *
  * This module draws and says; it decides nothing. src/main.ts feeds it the coach's line (src/capture/coach.ts), the
  * verdict, the counts and the footprint each tick. Things (`#things-btn`) opens the Things sheet and More
@@ -214,9 +214,10 @@ export function mountCamera(doc: Document, host: Element, handlers: CameraHandle
   let linedTimer: ReturnType<typeof setTimeout> | null = null
   const head = h(doc, 'div', 'fp-cam-head', {}, [top, coach, lined])
   const dock = h(doc, 'div', 'fp-cam-dock', {}, [panel, shutter, well])
+  const controls = h(doc, 'div', 'fp-cam-controls', {}, [h(doc, 'div', 'fp-cam-grid', {}, [head, result, dock])])
   let detach: (() => void) | undefined
   const element = h(doc, 'div', 'fp-stage fp-camera', { id: 'camera-hud', 'data-verdict': 'needs-rescan' }, [
-    marks, head, pose, aim, result, dock, status,
+    marks, pose, aim, controls, status,
   ])
   element.hidden = true
   host.append(element)

@@ -5,6 +5,33 @@ import com.companionintelligence.scan.quest.pose.RigidPose
 import com.companionintelligence.scan.quest.pose.Vec3
 import kotlin.math.abs
 import kotlin.math.atan2
+import kotlin.math.PI
+import kotlin.math.round
+
+/** The longest horizontal wall edge is a better heading than a clipped floor polygon.
+ * Use a floor edge if there are no walls, or STAGE axes without a mapped room. */
+internal fun roomYaw(planes: List<RoomPlane>): Double {
+    var best: Vec3? = null
+    var bestLength2 = 0.0
+    var hasWall = false
+    for (plane in planes) {
+        val wall = plane.label == "Wall"
+        if (!wall && (hasWall || plane.label != "Floor")) continue
+        val p = plane.corners
+        if (p.size !in 3..129 || p.any { !it.isFinite() || it.length() >= 1_000.0 }) continue
+        for (i in p.indices) {
+            val d = p[(i + 1) % p.size] - p[i]
+            val length2 = d.x * d.x + d.z * d.z
+            if (length2 < .5 * .5 || d.y * d.y > .01 * length2) continue
+            if ((wall && !hasWall) || length2 > bestLength2) {
+                best = d
+                bestLength2 = length2
+                hasWall = wall
+            }
+        }
+    }
+    return best?.let { atan2(it.x, it.z) } ?: 0.0
+}
 
 /**
  * A local, capture-only marker in Spatial STAGE. A repeated bearing starts as a display guide.
@@ -21,6 +48,15 @@ data class SceneAnchor internal constructor(
     val rotation: Quat,
     val halfSize: Vec3,
 ) {
+    /** The initial sightline only chooses which room axis gets the wider face.
+     * Keep the triangulated centre and all extents, never rotate about the viewer. */
+    internal fun aligned(yaw: Double): SceneAnchor {
+        val z = rotation.rotate(Vec3.Z)
+        val quarter = PI / 2
+        val nearest = yaw + quarter * round((atan2(z.x, z.z) - yaw) / quarter)
+        return copy(rotation = Quat.fromAxisAngle(Vec3.Y, nearest))
+    }
+
     /** Test all six faces in the same local axes as the rendered cuboid, even from the side. */
     internal fun intersect(origin: Vec3, direction: Vec3): Double? {
         if (!origin.isFinite() || !direction.isFinite() || direction.length() < 1e-8) return null
@@ -100,9 +136,9 @@ internal data class Bearing(val origin: Vec3, val ray: Vec3) {
         }
         return SceneAnchor(
             node.id, node.label, node.confidence, estimate != null, center,
-            // Spatial STAGE is gravity-aligned. Freeze only yaw, never the tilt or roll
-            // of the camera that happened to observe the item first.
-            prior?.rotation ?: Quat.fromAxisAngle(Vec3.Y, atan2(forward.x, forward.z)),
+            // Fixed object bearing, not camera forward. Near vertical has no reliable azimuth.
+            prior?.rotation ?: if (ray.x * ray.x + ray.z * ray.z < .0001) Quat.IDENTITY
+                else Quat.fromAxisAngle(Vec3.Y, atan2(ray.x, ray.z)),
             if (prior != null && smooth) prior.halfSize + (size - prior.halfSize) * .16 else size,
         )
     }

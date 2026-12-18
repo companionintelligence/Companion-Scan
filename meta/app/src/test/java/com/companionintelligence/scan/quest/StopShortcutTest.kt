@@ -5,8 +5,20 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class StopShortcutTest {
+    @Test fun holdingStartAcrossReviewOrAnUnavailableCameraNeverStartsAnotherScan() {
+        val start = CaptureShortcut()
+        assertFalse(start.update(true, true, true))
+        assertFalse(start.update(true, false, true))
+        assertTrue(start.update(true, true, true))
+        assertFalse(start.update(true, false, false))
+        assertFalse(start.update(true, true, true))
+        assertFalse(start.update(true, true, true))
+        assertFalse(start.update(true, false, true))
+        assertTrue(start.update(true, true, true))
+    }
+
     @Test fun onlyFreshPressDuringRecordingStopsOnce() {
-        val b = StopShortcut()
+        val b = CaptureShortcut()
         assertFalse(b.update(true, false, false))
         assertFalse(b.update(true, true, true))
         assertFalse(b.update(true, false, true))
@@ -17,7 +29,7 @@ class StopShortcutTest {
     }
 
     @Test fun controllerLostOrPausedRequiresAnotherRelease() {
-        val b = StopShortcut()
+        val b = CaptureShortcut()
         b.update(true, false, true)
         assertFalse(b.update(false, false, true))
         assertFalse(b.update(true, true, true))

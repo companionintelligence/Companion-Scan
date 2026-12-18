@@ -28,6 +28,24 @@ public final class ScanARRules {
     private ScanARRules() {
     }
 
+    /** Fit the whole camera above or beside the controls. All coordinates are WebView pixels.
+     * Match ScanCameraDock on iOS, rounding once to the actual surface size. */
+    static int[] cameraRect(int width, int height, float aspect, float density,
+                            int left, int top, int right, int bottom) {
+        boolean portrait = width <= height;
+        int trailing = portrait ? right
+            : Math.round(Math.min(width * 0.46f, (height < 520 * density ? 292 : 260) * density + right));
+        int lower = portrait ? Math.round(Math.min(height * 0.45f, 266 * density + bottom)) : bottom;
+        int availableWidth = Math.max(1, width - left - trailing);
+        int availableHeight = Math.max(1, height - top - lower);
+        float fittedHeight = Math.min(availableHeight, availableWidth / aspect);
+        int w = Math.max(1, Math.round(fittedHeight * aspect));
+        int h = Math.max(1, Math.round(fittedHeight));
+        int x = left + (portrait ? (availableWidth - w) / 2 : 0);
+        int y = top + (portrait ? 0 : (availableHeight - h) / 2);
+        return new int[] { x, y, w, h };
+    }
+
     /** Pace against camera nanoseconds, including when the GL loop draws the same image twice.
      * Allow up to 1 ms of jitter so slightly early frames at 60 Hz do not halve the pose rate. */
     static boolean poseDue(long timestamp, long previous) {

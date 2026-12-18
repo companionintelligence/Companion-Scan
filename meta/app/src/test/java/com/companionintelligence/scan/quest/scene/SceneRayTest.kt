@@ -45,6 +45,53 @@ class SceneRayTest {
         assertNull(pickMark(miss, pose, marks, emptyList()))
     }
 
+    @Test fun elevatedBoxAndItsColliderUseRoomAxesOrStageWhenUnmapped() {
+        val source = anchor.copy(center = Vec3(.35, 1.3, 2.0), rotation = Quat.fromAxisAngle(Vec3.Y, .47))
+        val held = snapshot.copy(anchors = listOf(source))
+        val room = Quat.fromAxisAngle(Vec3.Y, .31)
+        val mappedFloor = floor.copy(corners = floor.corners.map { room.rotate(it) })
+        val mappedWall = wall.copy(corners = wall.corners.map { room.rotate(it + Vec3.Z * 3.0) })
+        fun checkAxes(planes: List<RoomPlane>, expected: Quat) {
+            val box = overlayMarks(held, null, planes, Vec3.ZERO).first()
+            assertEquals(source.id, box.id)
+            assertEquals(.0, (box.center - source.center).length(), 1e-8)
+            for ((a, b) in box.path.zipWithNext()) {
+                val d = expected.inverse().rotate(a - b)
+                assertEquals(1, listOf(d.x, d.y, d.z).count { kotlin.math.abs(it) > 1e-8 })
+            }
+            val z = expected.rotate(Vec3.Z)
+            assertEquals(1 - source.halfSize.z, box.intersect(source.center - z, z)!!, 1e-8)
+            val moved = held.copy(cameraPose = RigidPose(Vec3.X, Quat.fromAxisAngle(Vec3.X, .95)))
+            assertEquals(box.path, overlayMarks(moved, box.id, planes, Vec3.X).first().path)
+        }
+        checkAxes(emptyList(), Quat.IDENTITY)
+        checkAxes(listOf(mappedWall.copy(corners = mappedWall.corners.take(2))), Quat.IDENTITY)
+        checkAxes(listOf(mappedFloor), room)
+        checkAxes(listOf(floor, mappedWall), room)
+        checkAxes(listOf(mappedWall.copy(corners = mappedWall.corners.reversed())), room)
+    }
+
+    @Test fun tiltedHeadDoesNotRotateTheTagHitArea() {
+        val tab = overlayMarks(snapshot.copy(anchors = listOf(anchor.copy(estimated = false))), null, emptyList()).single()
+        val tilt = Quat.fromAxisAngle(Vec3.Z, Math.PI / 2) * Quat.fromAxisAngle(Vec3.X, .35)
+        val viewer = RigidPose(tab.caption - Vec3.Z * 1.5, tilt)
+        val edge = RigidPose(viewer.position + Vec3.X * .10, Quat.IDENTITY)
+        assertEquals(tab.id, pickMark(edge, viewer, listOf(tab), emptyList())?.id)
+        assertNull(pickMark(edge.copy(position = viewer.position + Vec3.Y * .06), viewer, listOf(tab), emptyList()))
+    }
+
+    @Test fun tagsFaceTheEyeWithoutRollAndRemainReadableFromDirectlyAbove() {
+        val tab = overlayMarks(snapshot.copy(anchors = listOf(anchor.copy(estimated = false))), null, emptyList()).single()
+        val side = tab.captionRotation(tab.caption - Vec3.X + Vec3.Y)
+        assertEquals(0.0, (side.rotate(Vec3.Z) - Vec3.X).length(), 1e-8)
+        assertEquals(0.0, (side.rotate(Vec3.Y) - Vec3.Y).length(), 1e-8)
+        val above = tab.caption + Vec3.Y
+        val face = tab.captionRotation(above)
+        assertEquals(.5, face.rotate(Vec3.Z).dot(-Vec3.Y), 1e-8)
+        val ray = RigidPose(above, Quat.fromAxisAngle(Vec3.X, Math.PI / 2))
+        assertEquals(tab.id, pickMark(ray, ray, listOf(tab), emptyList())?.id)
+    }
+
     @Test fun noPanelClickThroughOrHeldPressOnReconnect() {
         val press = PressEdge()
         assertFalse(press.press(true, true))

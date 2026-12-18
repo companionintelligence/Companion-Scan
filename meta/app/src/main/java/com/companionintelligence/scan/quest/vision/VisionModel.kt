@@ -37,21 +37,30 @@ fun yuvToPlanarRgb(frame: YuvFrame, outWidth: Int, outHeight: Int): FloatArray {
     require(outWidth > 0 && outHeight > 0) { "output size must be positive" }
     val plane = outWidth * outHeight
     val out = FloatArray(plane * 3)
+    sampleRgb(frame, outWidth, outHeight) { col, row, r, g, b ->
+        val i = row * outWidth + col
+        out[i] = r
+        out[plane + i] = g
+        out[2 * plane + i] = b
+    }
+    return out
+}
+
+/** Sample directly into either input layout without a Triple and boxed values per pixel. */
+internal inline fun sampleRgb(
+    frame: YuvFrame, outWidth: Int, outHeight: Int, write: (Int, Int, Float, Float, Float) -> Unit,
+) {
     for (row in 0 until outHeight) {
         val sy = minOf(frame.height - 1, (row * frame.height) / outHeight)
         for (col in 0 until outWidth) {
             val sx = minOf(frame.width - 1, (col * frame.width) / outWidth)
-            val (yy, u, v) = frame.yuvAt(sx, sy)
-            val d = u - 128
-            val e = v - 128
+            val yy = frame.lumaAt(sx, sy)
+            val d = frame.u.sample(sx / 2, sy / 2) - 128
+            val e = frame.v.sample(sx / 2, sy / 2) - 128
             val r = (yy + 1.402 * e).coerceIn(0.0, 255.0)
             val g = (yy - 0.344136 * d - 0.714136 * e).coerceIn(0.0, 255.0)
             val b = (yy + 1.772 * d).coerceIn(0.0, 255.0)
-            val i = row * outWidth + col
-            out[i] = (r / 255.0).toFloat()
-            out[plane + i] = (g / 255.0).toFloat()
-            out[2 * plane + i] = (b / 255.0).toFloat()
+            write(col, row, (r / 255.0).toFloat(), (g / 255.0).toFloat(), (b / 255.0).toFloat())
         }
     }
-    return out
 }

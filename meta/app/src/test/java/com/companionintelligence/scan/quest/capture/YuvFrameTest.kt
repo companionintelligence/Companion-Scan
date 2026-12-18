@@ -25,6 +25,16 @@ class YuvFrameTest {
     }
 
     @Test
+    fun reusedNv21ScratchIsOverwrittenAndResizedOnCameraChange() {
+        val f = frame(semiPlanar = true)
+        val expected = f.toNv21()
+        val scratch = ByteArray(expected.size) { 127 }
+        org.junit.Assert.assertSame(scratch, f.toNv21(scratch))
+        assertArrayEquals(expected, scratch)
+        assertArrayEquals(expected, f.toNv21(ByteArray(5)))
+    }
+
+    @Test
     fun planarAndSemiPlanarGiveTheSameNv21() {
         val expected = byteArrayOf(10, 11, 12, 13, 20, 21, 22, 23, 200.toByte(), 100, 201.toByte(), 101)
         assertArrayEquals(expected, frame(semiPlanar = false).toNv21())

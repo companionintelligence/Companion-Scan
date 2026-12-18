@@ -115,7 +115,17 @@ internal object PanelStatus {
             scanning = c.capturing,
             saving = saving,
             canStart = c.capturing || (idle && !i.cameraNeedsAction && i.startRefusal == null && !c.cameraError),
-            canEnableCamera = idle && i.cameraNeedsAction,
+            canEnableCamera = idle && (i.cameraNeedsAction || c.cameraError),
+            startIssue = when {
+                c.capturing || saving || withdrawing || finishing || i.startWaiting -> null
+                !somewhere -> ControlPanel.StartIssue.SERVER
+                sending -> ControlPanel.StartIssue.SENDING
+                i.cameraNeedsAction -> null
+                c.cameraError -> ControlPanel.StartIssue.CAMERA
+                i.startRefusal != null && i.cameraSize == null -> ControlPanel.StartIssue.OPENING
+                i.startRefusal != null -> ControlPanel.StartIssue.CALIBRATION
+                else -> null
+            },
             finishingSignIn = finishing,
             findingServer = !c.capturing && i.startWaiting && !finishing,
             // Opening the browser pauses the app, and a pause ends a scan, so the browser sign-in waits for the scan and

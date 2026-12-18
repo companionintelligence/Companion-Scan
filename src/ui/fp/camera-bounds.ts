@@ -7,9 +7,13 @@ export function cameraBands(rect: ScreenRect, width: number, height: number) {
   const left = Math.max(0, rect.left)
   const bottom = Math.max(0, height - rect.top - rect.height)
   const right = Math.max(0, width - rect.left - rect.width)
+  // A contained image may leave spare space on the other axis too.
+  // Prefer the intentional control band over incidental letterboxing.
   const layout = rect.width <= 0 || rect.height <= 0 ? 'overlay'
-    : Math.min(top, bottom) >= 100 ? 'rows'
-      : Math.min(left, right) >= 108 ? 'sides' : 'overlay'
+    : width <= height && top < 100 && bottom >= 210 ? 'bottom'
+      : width > height && left < 108 && right >= 220 ? 'right'
+        : Math.min(top, bottom) >= 100 ? 'rows'
+          : Math.min(left, right) >= 108 ? 'sides' : 'overlay'
   return { top, left, bottom, right, layout }
 }
 
@@ -30,11 +34,24 @@ export function followCamera(doc: Document, hud: HTMLElement, canvas = doc.getEl
     hud.style.setProperty('--feed-height', rect.height + 'px')
   }
   update()
-  const observer = new ResizeObserver(update)
-  observer.observe(canvas)
-  win.addEventListener('resize', update)
+  // Moving the preview without resizing it does not trigger ResizeObserver.
+  // Coalesce the provider's position and size writes into one layout read.
+  let pending: number | undefined
+  const schedule = () => {
+    pending ??= win.requestAnimationFrame(() => {
+      pending = undefined
+      update()
+    })
+  }
+  const size = new ResizeObserver(schedule)
+  const position = new MutationObserver(schedule)
+  size.observe(canvas)
+  position.observe(canvas, { attributes: true, attributeFilter: ['style', 'class'] })
+  win.addEventListener('resize', schedule)
   return () => {
-    observer.disconnect()
-    win.removeEventListener('resize', update)
+    size.disconnect()
+    position.disconnect()
+    win.removeEventListener('resize', schedule)
+    if (pending !== undefined) win.cancelAnimationFrame(pending)
   }
 }

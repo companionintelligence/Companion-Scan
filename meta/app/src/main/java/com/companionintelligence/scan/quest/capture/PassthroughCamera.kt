@@ -25,6 +25,38 @@ import com.companionintelligence.scan.quest.pose.PixelRect
 import java.util.concurrent.Executor
 import kotlin.math.abs
 
+/** Camera2 closes asynchronously. Retire readiness synchronously on pause or
+ * retry, so a late first frame cannot make a closed camera look ready again.
+ * No Camera2 calls or frame processing take place under this lock. */
+internal class CameraLifetime(private val onClosed: (String?) -> Unit) {
+    @Volatile var generation = 0L
+        private set
+
+    private var readyGeneration: Long? = null
+
+    @Synchronized
+    fun firstFrame(expected: Long, ready: () -> Unit) {
+        if (expected != generation || readyGeneration == expected) return
+        ready()
+        readyGeneration = expected
+    }
+
+    /** A camera can open without ever producing an image. Allow an explicit retry in that case. */
+    @Synchronized
+    fun expireOpening(expected: Long): Boolean {
+        if (expected != generation || readyGeneration == expected) return false
+        close(expected, "Camera sent no images. Retry camera.")
+        return true
+    }
+
+    @Synchronized
+    fun close(expected: Long? = null, error: String? = null) {
+        if (expected != null && expected != generation) return
+        generation++
+        onClosed(error)
+    }
+}
+
 /**
  * The left passthrough camera through Camera2, delivering YUV_420_888 frames from an ImageReader.
  *
@@ -50,12 +82,14 @@ class PassthroughCamera(private val context: Context, private val listener: List
         /** On the camera thread. The image is closed when this returns. */
         fun onCameraFrame(image: Image, clock: CameraClock)
 
-        fun onCameraState(message: String, isError: Boolean)
+        /** Immediate on pause or retry, or on the camera thread after an error. */
+        fun onCameraClosed(error: String?)
     }
 
     private val thread = HandlerThread("passthrough-camera").apply { start() }
     private val handler = Handler(thread.looper)
     private val executor = Executor { handler.post(it) }
+    private val lifetime = CameraLifetime(listener::onCameraClosed)
 
     // Touched on the camera thread only.
     private var device: CameraDevice? = null
@@ -66,30 +100,37 @@ class PassthroughCamera(private val context: Context, private val listener: List
     /** Opens the camera once the HEADSET_CAMERA permission is granted. Does nothing if it is open or opening. */
     @SuppressLint("MissingPermission")
     fun open() {
+        val generation = lifetime.generation
         handler.post {
-            if (device != null || opening) return@post
+            if (generation != lifetime.generation || device != null || opening) return@post
             try {
                 val manager = context.getSystemService(CameraManager::class.java)
                 val found = findLeftPassthrough(manager)
                 if (found == null) {
-                    listener.onCameraState(
+                    fail(generation,
                         "No left passthrough camera found. The Passthrough Camera API needs a Quest 3 or 3S on Horizon OS v74 or later.",
-                        true,
                     )
                     return@post
                 }
                 val (id, characteristics) = found
                 val size = chooseSize(characteristics)
                 if (size == null) {
-                    listener.onCameraState("Camera $id offers no YUV_420_888 output", true)
+                    fail(generation, "Camera $id offers no YUV_420_888 output")
                     return@post
                 }
                 val calibration = readCalibration(id, characteristics, size)
                 val clock = CameraClock(calibration.timestampSource, ANDROID_CLOCK_OFFSETS)
                 val imageReader = ImageReader.newInstance(size.width, size.height, ImageFormat.YUV_420_888, MAX_IMAGES)
+                reader = imageReader
+                var firstFrame = true
                 imageReader.setOnImageAvailableListener({ r ->
+                    if (generation != lifetime.generation || reader !== r) return@setOnImageAvailableListener
                     val image = r.acquireLatestImage() ?: return@setOnImageAvailableListener
                     try {
+                        if (firstFrame) {
+                            lifetime.firstFrame(generation) { listener.onCameraOpened(calibration, clock) }
+                            firstFrame = false
+                        }
                         listener.onCameraFrame(image, clock)
                     } catch (e: RuntimeException) {
                         Log.w(TAG, "frame handler failed", e)
@@ -97,8 +138,10 @@ class PassthroughCamera(private val context: Context, private val listener: List
                         image.close()
                     }
                 }, handler)
-                reader = imageReader
                 opening = true
+                handler.postDelayed({
+                    if (lifetime.expireOpening(generation)) closeOnThread()
+                }, FIRST_IMAGE_TIMEOUT_MS)
                 manager.openCamera(id, object : CameraDevice.StateCallback() {
                     /**
                      * True when this open is no longer wanted: close() ran while the camera was opening (the app went
@@ -106,7 +149,7 @@ class PassthroughCamera(private val context: Context, private val listener: List
                      * replaced it. On 2026-12-05 a camera that opened after close() made the session's
                      * OutputConfiguration throw "Surface was abandoned" and crashed the app.
                      */
-                    private fun stale() = reader !== imageReader
+                    private fun stale() = generation != lifetime.generation || reader !== imageReader
 
                     override fun onOpened(camera: CameraDevice) {
                         if (stale()) {
@@ -116,69 +159,77 @@ class PassthroughCamera(private val context: Context, private val listener: List
                         }
                         opening = false
                         device = camera
-                        if (startSession(camera, imageReader)) listener.onCameraOpened(calibration, clock)
+                        startSession(camera, imageReader, generation)
                     }
 
                     override fun onDisconnected(camera: CameraDevice) {
                         camera.close()
                         if (stale()) return
-                        opening = false
-                        closeOnThread()
-                        listener.onCameraState("Camera disconnected", true)
+                        fail(generation, "Camera disconnected")
                     }
 
                     override fun onError(camera: CameraDevice, error: Int) {
                         camera.close()
                         if (stale()) return
-                        opening = false
-                        closeOnThread()
-                        listener.onCameraState("Camera error $error", true)
+                        fail(generation, "Camera error $error")
                     }
                 }, handler)
             } catch (e: SecurityException) {
-                closeOnThread()
-                listener.onCameraState("Camera permission missing: ${e.message}", true)
+                fail(generation, "Camera permission missing: ${e.message}")
             } catch (e: CameraAccessException) {
-                closeOnThread()
-                listener.onCameraState("Camera not available: ${e.message}", true)
+                fail(generation, "Camera not available: ${e.message}")
             } catch (e: IllegalArgumentException) {
-                closeOnThread()
-                listener.onCameraState("Camera could not be opened: ${e.message}", true)
+                fail(generation, "Camera could not be opened: ${e.message}")
             }
         }
     }
 
     fun close() {
+        lifetime.close()
         handler.post { closeOnThread() }
     }
 
     fun shutdown() {
+        lifetime.close()
         handler.post {
             closeOnThread()
             thread.quitSafely()
         }
     }
 
-    /** Starts the repeating capture into [imageReader]. False, with the camera closed and the error reported, if it cannot. */
-    private fun startSession(camera: CameraDevice, imageReader: ImageReader): Boolean {
+    private fun fail(generation: Long, error: String) {
+        if (generation != lifetime.generation) return
+        lifetime.close(generation, error)
+        closeOnThread()
+    }
+
+    /** Configuring a repeating request alone does not mean any images have arrived. */
+    private fun startSession(camera: CameraDevice, imageReader: ImageReader, generation: Long) {
         val callback = object : CameraCaptureSession.StateCallback() {
+            private fun stale() = generation != lifetime.generation || reader !== imageReader || device !== camera
+
             override fun onConfigured(s: CameraCaptureSession) {
+                if (stale()) {
+                    s.close()
+                    return
+                }
                 session = s
                 try {
                     val request = camera.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
                         addTarget(imageReader.surface)
                     }.build()
                     s.setRepeatingRequest(request, null, handler)
-                    listener.onCameraState("Camera streaming", false)
                 } catch (e: CameraAccessException) {
-                    listener.onCameraState("Camera request failed: ${e.message}", true)
+                    fail(generation, "Camera request failed: ${e.message}")
                 } catch (e: IllegalStateException) {
-                    listener.onCameraState("Camera request failed: ${e.message}", true)
+                    fail(generation, "Camera request failed: ${e.message}")
+                } catch (e: IllegalArgumentException) {
+                    fail(generation, "Camera request failed: ${e.message}")
                 }
             }
 
             override fun onConfigureFailed(s: CameraCaptureSession) {
-                listener.onCameraState("Camera session could not be configured", true)
+                if (!stale()) fail(generation, "Camera session could not be configured")
             }
         }
         try {
@@ -191,20 +242,13 @@ class PassthroughCamera(private val context: Context, private val listener: List
                 ),
             )
         } catch (e: CameraAccessException) {
-            closeOnThread()
-            listener.onCameraState("Camera session failed: ${e.message}", true)
-            return false
+            fail(generation, "Camera session failed: ${e.message}")
         } catch (e: IllegalArgumentException) {
             // The reader's surface is gone ("Surface was abandoned"): report it instead of crashing the camera thread.
-            closeOnThread()
-            listener.onCameraState("Camera session failed: ${e.message}", true)
-            return false
+            fail(generation, "Camera session failed: ${e.message}")
         } catch (e: IllegalStateException) {
-            closeOnThread()
-            listener.onCameraState("Camera session failed: ${e.message}", true)
-            return false
+            fail(generation, "Camera session failed: ${e.message}")
         }
-        return true
     }
 
     private fun closeOnThread() {
@@ -286,6 +330,7 @@ class PassthroughCamera(private val context: Context, private val listener: List
     }
 
     companion object {
+        private const val FIRST_IMAGE_TIMEOUT_MS = 10_000L
         private const val TAG = "PassthroughCamera"
         const val KEY_CAMERA_SOURCE = "com.meta.extra_metadata.camera_source"
         const val KEY_CAMERA_POSITION = "com.meta.extra_metadata.position"

@@ -4327,6 +4327,13 @@ function mountCameraHud(): void {
     bubble: (keys) => walkActions.bubble(keys),
     cancelAdding: () => walkActions.cancelAdding(),
   })
+  // A server action can populate this panel before the first camera result.
+  // Bind once for both sources and leave taps in the scrollable body alone.
+  const dialog = document.getElementById('infer-dialog')
+  const body = document.getElementById('infer-dialog-body')
+  dialog?.addEventListener('click', event => {
+    if (event.target instanceof Node && !body?.contains(event.target)) hideInferDialog()
+  })
 }
 
 /** A09b: the camera over Home while AR starts, with only the loading line, no timer and no Sending pill. */
@@ -5558,24 +5565,7 @@ const INFER_DIALOG_TITLE = 'Latest scan'
 function showInferDialog(dets: WorldDetection[]): void {
   const dialog = document.getElementById('infer-dialog')
   const body   = document.getElementById('infer-dialog-body')
-  const close  = document.getElementById('infer-dialog-close')
   if (!dialog || !body) return
-
-  if (!close?.dataset['bound']) {
-    close?.addEventListener('click', () => hideInferDialog())
-    if (close) close.dataset['bound'] = '1'
-  }
-
-  // Tap-to-dismiss: clicking anywhere on the dialog dismisses it
-  if (!dialog.dataset['tapBound']) {
-    dialog.addEventListener('click', (e) => {
-      // Don't dismiss if user is scrolling the body content
-      if (e.target === body || body.contains(e.target as Node)) return
-      hideInferDialog()
-    })
-    dialog.dataset['tapBound'] = '1'
-  }
-
   if (dets.length === 0) return
 
   // showProcessingResult() titles this dialog after a server action. A capture result is the

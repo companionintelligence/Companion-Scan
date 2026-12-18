@@ -58,6 +58,8 @@ const doc = {
 
 interface Module {
   name: string
+  onStart?: (args: { videoWidth: number; videoHeight: number }) => void
+  onDeviceOrientationChange?: (args: { videoWidth: number; videoHeight: number }) => void
   onUpdate?: (args: unknown) => void
   onProcessCpu?: (args: unknown) => void
   onResume?: () => void
@@ -81,8 +83,11 @@ let modules: Module[] = []
   run(): void {},
 }
 
-function canvas(): HTMLCanvasElement {
-  return { width: 360, height: 640, style: { removeProperty(): void {} } } as unknown as HTMLCanvasElement
+function canvas(scanner = false): HTMLCanvasElement {
+  return {
+    width: 360, height: 640, style: { removeProperty(): void {} },
+    matches: (selector: string) => scanner && selector === '.page-scan #camerafeed',
+  } as unknown as HTMLCanvasElement
 }
 
 // ─── A session, and frames to play into it ─────────────────────────────────
@@ -130,14 +135,14 @@ function reality(f: Frame): Record<string, unknown> {
   }
 }
 
-async function session(t: { mock: { method: (o: object, m: string, i: () => void) => unknown } }, opts: { hidden?: boolean } = {}): Promise<Session> {
+async function session(t: { mock: { method: (o: object, m: string, i: () => void) => unknown } }, opts: { hidden?: boolean; canvas?: HTMLCanvasElement } = {}): Promise<Session> {
   t.mock.method(console, 'log', () => {})
   t.mock.method(console, 'warn', () => {})
   documentListeners.length = 0
   doc.visibilityState = opts.hidden ? 'hidden' : 'visible'
   modules = []
   const provider = new EighthWallProvider()
-  await provider.start(canvas())
+  await provider.start(opts.canvas ?? canvas())
   const module = modules.find((m) => m.name === 'ci-scan-capture')
   assert.ok(module?.onUpdate && module.onProcessCpu, 'the capture module was not registered with its hooks')
   const events: FrameDiscontinuity[] = []
@@ -156,7 +161,7 @@ async function session(t: { mock: { method: (o: object, m: string, i: () => void
       })
       module.onUpdate?.({ processCpuResult: { reality: reality(f) }, frameStartResult })
     },
-    warm(tMs = 0, x = 0) {
+    warm(this: Session, tMs = 0, x = 0) {
       for (const dt of [2, 1, 0]) this.play({ tMs: tMs - dt * FRAME_MS, x, status: 'NORMAL' })
     },
   }
@@ -168,6 +173,73 @@ function settle(s: Session, seconds = 1): number {
   for (; t <= seconds * 1000; t += FRAME_MS) s.play({ tMs: t, status: 'NORMAL', reason: 'UNSPECIFIED' })
   return t - FRAME_MS
 }
+
+// ─── Camera fit at start, rotation and frame delivery ─────────────────────
+
+test('walk view fits the full sensor above or left of the controls without reading layout on each frame', async (t) => {
+  const feed = canvas(true)
+  const original = globalThis.window
+  t.after(() => { globalThis.window = original })
+  let reads = 0
+  const viewport = {
+    ...window, innerWidth: 390, innerHeight: 844, devicePixelRatio: 3,
+    getComputedStyle() {
+      reads++
+      return { getPropertyValue: (name: string) => name === '--scan-safe-bottom' ? '34px' : name === '--scan-safe-right' ? '47px' : '' }
+    },
+  }
+  Object.assign(globalThis, { window: viewport })
+  const s = await session(t, { canvas: feed })
+  t.after(() => s.provider.stop())
+  s.module.onStart!({ videoWidth: 1080, videoHeight: 1920 })
+  // The bottom band is 266 + 34. The remaining 544px fit the 9:16 feed at exactly 306px wide.
+  assert.deepEqual([feed.width, feed.height, feed.style.margin], [918, 1632, '0px auto auto'])
+  assert.equal(s.provider.getCameraAspect(), 9 / 16)
+  assert.deepEqual(s.provider.imagePointToHitTestPoint(0.25, 0.6, undefined, undefined), { x: 0.25, y: 0.6 })
+  const before = reads
+  feed.style.width = '918px' // the renderer may reapply its physical buffer dimensions
+  s.warm()
+  assert.equal(reads, before)
+  assert.equal(feed.style.width, '306px')
+
+  Object.assign(viewport, { innerWidth: 844, innerHeight: 390 })
+  s.module.onDeviceOrientationChange!({ videoWidth: 1920, videoHeight: 1080 })
+  assert.deepEqual([feed.width, feed.height, feed.style.margin], [1515, 852, 'auto auto auto 0px'])
+  assert.equal(s.provider.getCameraAspect(), feed.width / feed.height)
+  // Tiny windows cap the band even with a safe inset. A portrait sensor fills the available height.
+  // Chromium and WebKit serialize 446/3 CSS pixels as 148.667px.
+  let widthWrites = 0
+  let width = feed.style.width
+  Object.defineProperty(feed.style, 'width', {
+    get: () => width,
+    set(value: string) { widthWrites++; width = Number.parseFloat(value).toFixed(3) + 'px' },
+  })
+  Object.assign(viewport, { innerWidth: 320, innerHeight: 480 })
+  s.module.onDeviceOrientationChange!({ videoWidth: 1080, videoHeight: 1920 })
+  assert.deepEqual([feed.width, feed.height], [446, 792])
+  const writes = widthWrites
+  s.warm(120)
+  assert.equal(widthWrites, writes, 'fractional sizes must not be rewritten on every frame')
+  Object.assign(viewport, { innerWidth: 500, innerHeight: 320 })
+  s.module.onDeviceOrientationChange!({ videoWidth: 1920, videoHeight: 1080 })
+  assert.deepEqual([feed.width, feed.height], [810, 456])
+  Object.assign(viewport, { innerWidth: 1280, innerHeight: 800 })
+  s.module.onDeviceOrientationChange!({ videoWidth: 1920, videoHeight: 1080 })
+  assert.equal(feed.width, (1280 - 260 - 47) * 3)
+})
+
+test('cover and non-scanner pages retain their full viewport and centred fit', async (t) => {
+  const original = window.location.search
+  t.after(() => { window.location.search = original })
+  for (const cover of [false, true]) {
+    const feed = canvas(cover)
+    window.location.search = cover ? '?camerafit=cover' : ''
+    const s = await session(t, { canvas: feed })
+    s.module.onStart!({ videoWidth: 640, videoHeight: 480 })
+    assert.deepEqual([feed.width, feed.height, feed.style.margin], [360, cover ? 640 : 270, 'auto'])
+    s.provider.stop()
+  }
+})
 
 // ─── Starting, and a provider that has seen nothing ────────────────────────
 

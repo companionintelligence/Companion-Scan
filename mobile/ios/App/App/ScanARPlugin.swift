@@ -530,8 +530,9 @@ public class ScanARPlugin: CAPPlugin, CAPBridgedPlugin, ARSessionDelegate {
             }
         }
         let aspect = self.portraitAspect(of: configuration.videoFormat.imageResolution)
-        let webBounds = CGRect(origin: .zero, size: webView.bounds.size)
-        let rect = self.containedRect(in: webBounds, aspect: aspect)
+        let safe = webView.safeAreaInsets
+        let rect = ScanCameraDock.fit(in: webView.bounds.size, aspect: aspect,
+                                      top: safe.top, left: safe.left, bottom: safe.bottom, right: safe.right)
 
         // automaticallyConfigureSession is off, so the view runs no configuration of its own: the session runs the one
         // built above.
@@ -1597,23 +1598,6 @@ public class ScanARPlugin: CAPPlugin, CAPBridgedPlugin, ARSessionDelegate {
         return resolution.height / resolution.width
     }
 
-    /// The largest rect of the given aspect that fits inside `bounds`, centred. The camera is shown whole.
-    private func containedRect(in bounds: CGRect, aspect: CGFloat) -> CGRect {
-        guard aspect > 0, bounds.width > 0, bounds.height > 0 else { return bounds }
-        var width = bounds.width
-        var height = width / aspect
-        if height > bounds.height {
-            height = bounds.height
-            width = height * aspect
-        }
-        return CGRect(
-            x: bounds.minX + (bounds.width - width) / 2,
-            y: bounds.minY + (bounds.height - height) / 2,
-            width: width,
-            height: height
-        )
-    }
-
     private func projection(for camera: ARCamera) -> simd_float4x4 {
         let size = cameraRect.size
         return camera.projectionMatrix(for: .portrait, viewportSize: size, zNear: nearM, zFar: farM)
@@ -1925,6 +1909,27 @@ final class HeadingStream: NSObject, CLLocationManagerDelegate {
         default:
             stop()
         }
+    }
+}
+
+/// Fit the whole camera above or beside the controls. Keep this in web-view points so ARView,
+/// projection, hit testing and the overlay all use the same rectangle. See ScanARRules.cameraRect.
+enum ScanCameraDock {
+    static func fit(in size: CGSize, aspect: CGFloat, top: CGFloat, left: CGFloat,
+                    bottom: CGFloat, right: CGFloat) -> CGRect {
+        guard aspect > 0, size.width > 0, size.height > 0 else { return .zero }
+        let portrait = size.width <= size.height
+        let trailing = portrait ? right : min(size.width * 0.46, (size.height < 520 ? 292 : 260) + right)
+        let lower = portrait ? min(size.height * 0.45, 266 + bottom) : bottom
+        let availableWidth = max(0, size.width - left - trailing)
+        let availableHeight = max(0, size.height - top - lower)
+        let height = min(availableHeight, availableWidth / aspect)
+        let width = height * aspect
+        return CGRect(
+            x: left + (portrait ? (availableWidth - width) / 2 : 0),
+            y: top + (portrait ? 0 : (availableHeight - height) / 2),
+            width: width, height: height
+        )
     }
 }
 

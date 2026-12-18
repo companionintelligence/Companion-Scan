@@ -14,6 +14,17 @@ class HandPanelTest {
     private val head = RigidPose(Vec3(0.0, 1.6, 0.0), Quat.IDENTITY) // looking along +Z
     private val hand = Vec3(-0.2, 1.1, 0.4)
 
+    @Test fun readyPanelDoesNotFollowAHandOrMoveOutFromUnderAPress() {
+        val follower = HandPanelFollower(.26)
+        val placed = follower.update(0, .01, head, hand, null, startScreen = true)!!
+        assertEquals(0.0, placed.position.x, eps)
+        assertNull(follower.update(15, .015, head, null, hand, startScreen = true))
+        val turned = head.copy(rotation = Quat.fromAxisAngle(Vec3.Y, 1.0))
+        assertNull(follower.update(30, .015, turned, hand, null, startScreen = true, interacting = true))
+        assertEquals(placed, follower.current)
+        assertNotNull(follower.update(45, .015, turned, hand, null, startScreen = true))
+    }
+
     @Test
     fun pairingStaysInViewWithRestingControllersAndReturnsToHandAfterwards() {
         val follower = HandPanelFollower(0.26)

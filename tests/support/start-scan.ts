@@ -9,6 +9,14 @@
 import { expect, type Page } from '@playwright/test'
 import { AUTO_CAPTURE_KEY } from '../../src/shared/storage-keys'
 
+/** A standalone walk. A parallel calibration spec can otherwise leave a single
+ * marked place on the shared server, opening "Find the marks first" over the
+ * walk and intentionally hiding its tags. Leave writes and other routes real. */
+export async function withoutSavedPlaces({ page }: { page: Page }): Promise<void> {
+  await page.route(/\/projects(?:\?.*)?$/, route =>
+    route.request().method() === 'GET' ? route.fulfill({ json: [] }) : route.fallback())
+}
+
 export interface StartArScanOptions {
   /** Where to boot. Defaults to the scripted 8th Wall mock engine. */
   url?: string
