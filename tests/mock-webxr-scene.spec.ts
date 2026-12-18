@@ -49,23 +49,26 @@ async function panel(page: Page): Promise<PanelHook | null> {
   return page.evaluate(() => (window as never as { __xrSessionPanel?: PanelHook }).__xrSessionPanel ?? null)
 }
 
-/** Holds the right controller at HAND, pointing at `target`. */
+/** Holds the right hand or controller at HAND, pointing at `target`. */
 async function point(page: Page, target: Vec3): Promise<void> {
   const q = aimAt({ x: target.x - HAND.x, y: target.y - HAND.y, z: target.z - HAND.z })
   await page.evaluate(({ origin, q }) => {
     const device = (window as never as { __iwerDevice: any }).__iwerDevice
-    device.primaryInputMode = 'controller'
-    device.controllers.right.position.set(origin.x, origin.y, origin.z)
-    device.controllers.right.quaternion.set(q.x, q.y, q.z, q.w)
+    const input = device.primaryInputMode === 'hand' ? device.hands.right : device.controllers.right
+    input.position.set(origin.x, origin.y, origin.z)
+    input.quaternion.set(q.x, q.y, q.z, q.w)
   }, { origin: HAND, q })
 }
 
-/** Pulls and lets go of the right trigger: one `select`. */
 async function pull(page: Page): Promise<void> {
-  await page.evaluate(() => (window as never as { __iwerDevice: any }).__iwerDevice.controllers.right.updateButtonValue('trigger', 1))
-  await page.waitForTimeout(300)
-  await page.evaluate(() => (window as never as { __iwerDevice: any }).__iwerDevice.controllers.right.updateButtonValue('trigger', 0))
-  await page.waitForTimeout(300)
+  for (const pressure of [1, 0]) {
+    await page.evaluate(value => {
+      const device = (window as never as { __iwerDevice: any }).__iwerDevice
+      if (device.primaryInputMode === 'hand') device.hands.right.updatePinchValue(value)
+      else device.controllers.right.updateButtonValue('trigger', value)
+    }, pressure)
+    await page.waitForTimeout(300)
+  }
 }
 
 /** The tags placed by hand that the scanner's store has written to the browser's database, with their facts. */
@@ -108,7 +111,7 @@ test.describe('WebXR scene mode on an emulated Quest 3 with a room', () => {
     // One line says what was asked for and what the emulated Quest granted: the room, and nothing required.
     await expect.poll(() => lines.find((line) => line.startsWith('[webxr] session:')) ?? '', { timeout: 30_000 }).toContain('mode scene')
     const session = lines.find((line) => line.startsWith('[webxr] session:'))!
-    expect(session).toContain('asked required [] optional [local-floor, hit-test, anchors, plane-detection, mesh-detection, dom-overlay]')
+    expect(session).toContain('asked required [] optional [local-floor, hit-test, anchors, plane-detection, mesh-detection, dom-overlay, hand-tracking]')
     expect(session).toMatch(/granted \[[^\]]*plane-detection[^\]]*\]/)
     expect(session).toMatch(/granted \[[^\]]*mesh-detection[^\]]*\]/)
 
@@ -129,6 +132,8 @@ test.describe('WebXR scene mode on an emulated Quest 3 with a room', () => {
     await expect(page.locator('#room-plane-counts')).toHaveText(planes, { timeout: 10_000 })
     await expect.poll(async () => (await panel(page))?.state.roomPlanes).toBe(planes)
 
+    // Pinch alone must give both a visible aim preview and a select event.
+    await page.evaluate(() => { (window as never as { __iwerDevice: any }).__iwerDevice.primaryInputMode = 'hand' })
     // Add tag: the one tag menu (wave 27, 0004). Its groups in its order: Next steps to the second, Previous back to the
     // first. Open it, one step along its labels, then the floor 1.5 m ahead.
     await pressButton(page, 'back')
