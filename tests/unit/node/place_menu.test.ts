@@ -12,7 +12,7 @@ import type { Project } from '../../../src/world/types.ts'
 const at = (projectId: string, name: string, more: Partial<{ lat: number; lng: number; address: string; scanCount: number }> = {}) =>
   ({ projectId, name, lat: null, lng: null, address: null, scanCount: 1, ...more })
 const project = (projectId: string, rooms: number, more: Partial<Project> = {}) =>
-  ({ projectId, name: projectId, areas: [{ areaId: 'ground', name: 'Ground', kind: 'floor' }, ...Array.from({ length: rooms }, (_, n) => ({ areaId: `r${n}`, name: `Room ${n}`, kind: 'room' }))], ...more }) as unknown as Project
+  ({ projectId, areas: [{ areaId: 'ground', name: 'Ground', kind: 'floor' }, ...Array.from({ length: rooms }, (_, n) => ({ areaId: `r${n}`, name: `Room ${n}`, kind: 'room' }))], ...more }) as unknown as Project
 
 test('the open place is first, then the ones at its address and the ones near it, then the rest by name', () => {
   const view = placeMenuView(
@@ -44,6 +44,16 @@ test('places shared with the account are apart, with what it may do there', () =
   )
   assert.deepEqual(view.own.map((row) => row.name), ['Home'])
   assert.deepEqual(view.shared.map((row) => [row.name, row.meta, row.role]), [['Corner shop', '2 rooms.', 'Can look']])
+})
+
+test('a place renamed in the editor is listed under its new name, at its new place in the order', () => {
+  // The locations are read when a place opens; a rename updates the projects alone.
+  const view = placeMenuView(
+    [at('home', 'Home'), at('a', 'Attic'), at('b', 'Basement')],
+    [project('home', 1), project('a', 1, { name: 'Workshop' }), project('b', 1)],
+    'home',
+  )
+  assert.deepEqual(view.own.map((row) => row.name), ['Home', 'Basement', 'Workshop'])
 })
 
 test('scans no place holds are one row, there only when there are some or it is open', () => {

@@ -55,8 +55,10 @@ export function placeMenuView(places: readonly Located[], projects: readonly Pro
     const rooms = project?.areas?.filter((area) => area.kind === 'room').length ?? 0
     const meta = project ? placeMeta(rooms, null) : ''
     const role: MemberRole | undefined = project?.access && !project.access.owned ? project.access.role : undefined
-    return { place, current, order: current ? 0 : sameAddress ? 1 : near ? 2 : 3, metres, role, row: { projectId: place.projectId, name: place.name, meta: [meta, near].filter(Boolean).join(' '), current } }
-  }).sort((a, b) => a.order - b.order || (a.order === 2 ? (a.metres ?? 0) - (b.metres ?? 0) : 0) || a.place.name.localeCompare(b.place.name))
+    // The place's own name: a rename saved here updates the projects the editor holds, not its list of locations.
+    const name = project?.name ?? place.name
+    return { place, current, order: current ? 0 : sameAddress ? 1 : near ? 2 : 3, metres, role, row: { projectId: place.projectId, name, meta: [meta, near].filter(Boolean).join(' '), current } }
+  }).sort((a, b) => a.order - b.order || (a.order === 2 ? (a.metres ?? 0) - (b.metres ?? 0) : 0) || a.row.name.localeCompare(b.row.name))
   for (const { place, current, role, row } of rows) {
     if (place.projectId === UNASSIGNED_PLACE_ID) {
       if (place.scanCount > 0 || current) view.older = { ...row, name: place.scanCount > 0 ? `${olderScans(place.scanCount)} not in a place` : 'Scans not in a place', meta: '' }
