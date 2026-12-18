@@ -3185,10 +3185,11 @@ function collectLayerNodes(root: THREE.Object3D): Map<LayerType, Set<THREE.Objec
       leaveDepthOutOfRays(obj)
     } else if (obj instanceof THREE.Mesh) {
       // The runtime's room planes are the Planes layer, its meshes the Meshes layer (./scene-nodes.ts). The marker of an
-      // object added by hand is an object's mesh, whatever its label says ("floor lamp").
+      // object added by hand and a detected thing's box, wires and stand-ins are an object's meshes, whatever its label
+      // says ("floor lamp"). Filed with the floors, which the editor starts hidden, a thing would never be drawn.
       const structure = sceneNodeOf(obj, root)
       if (structure) addLayerNode(layers, structure.type === 'xr_plane' ? 'floor' : 'mesh', obj)
-      else if (isUserObject(obj)) addLayerNode(layers, 'mesh', obj)
+      else if (isUserObject(obj) || data['label'] || hasLabelledAncestor(obj, root)) addLayerNode(layers, 'mesh', obj)
       else if (name.includes('floor')) addLayerNode(layers, 'floor', obj)
       else addLayerNode(layers, 'mesh', obj)
     } else if (obj instanceof THREE.Line || obj instanceof THREE.LineSegments) {

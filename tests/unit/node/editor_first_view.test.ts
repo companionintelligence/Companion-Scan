@@ -1,6 +1,7 @@
 /**
  * The editor's calm first view (wave 30, docs/factory/30-editor-redesign/0003), without a page: which shapes are drawn as
- * things are picked and Bounds goes on and off, which five things of a room are named, and when the whole place is framed.
+ * things are picked and Bounds goes on and off, which layer a thing is in, which five things of a room are named and when
+ * the whole place is framed.
  * tests/mock-editor-first-view.spec.ts drives the same in Chromium.
  *
  * viewer.ts runs its DOM code when imported, so node cannot load it. Its functions are taken from the source, types
@@ -13,8 +14,11 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { stripTypeScriptTypes } from 'node:module'
 import * as THREE from 'three'
-import { collectDetections, drawThing, hasCaptureTexture } from '../../../src/viewer/detections.ts'
-import { scanGeometryBounds } from '../../../src/viewer/scan-geometry-bounds.ts'
+import { collectDetections, drawThing, hasCaptureTexture, hasLabelledAncestor } from '../../../src/viewer/detections.ts'
+import { isUserObject } from '../../../src/viewer/object-edits.ts'
+import { cameraOverlayLayer, scanGeometryBounds } from '../../../src/viewer/scan-geometry-bounds.ts'
+import { sceneNodeOf } from '../../../src/viewer/scene-nodes.ts'
+import { LAYER_ORDER } from '../../../src/world/layers.ts'
 import { matchesObjectFilter, parseObjectFilter } from '../../../src/viewer/object-filter.ts'
 import { chipWords, namedThingIds, viewThingUnsure } from '../../../src/viewer/room-view-model.ts'
 import { NO_ROOM_ID } from '../../../src/project/home-model.ts'
@@ -136,6 +140,35 @@ test('a thing with a captured texture is kept for picking only from the start, l
   assert.equal(hasCaptureTexture(painting), true)
   assert.equal(standIns.length, 1, 'a captured texture is never swapped for a stand-in model')
   assert.deepEqual([drawn(paintingLod), drawn(chairLod), drawn(standIns[0]!)], [false, false, false])
+})
+
+// ─── Layers ──────────────────────────────────────────────────────────────────
+
+test('a thing labelled "floor lamp" is an object, and the floor plane is still a floor', () => {
+  const root = new THREE.Group()
+  const plane = box()
+  plane.name = 'floor-plane'
+  // A detection after the load: its labelled node holds the exporter's wires and the LOD with its box and stand-in.
+  const lamp = thing('floor lamp')
+  const standIn = new THREE.Group()
+  standIn.userData = lamp.lod.userData
+  standIn.add(box())
+  lamp.lod.addLevel(standIn, 4)
+  // An unoptimised scan's labelled node is the box itself.
+  const rug = box()
+  rug.name = 'floor_rug_001'
+  rug.userData = { label: 'floor rug' }
+  root.add(plane, lamp.node, rug)
+  const layers = new Function('THREE', 'LAYER_ORDER', 'cameraOverlayLayer', 'sceneNodeOf', 'isUserObject', 'hasLabelledAncestor', `
+    const scanLayerOf = () => null, pointsLayerOf = () => 'points', leaveDepthOutOfRays = () => {}
+    ${viewerFunction('addLayerNode')}
+    ${viewerFunction('collectLayerNodes')}
+    return collectLayerNodes`,
+  )(THREE, LAYER_ORDER, cameraOverlayLayer, sceneNodeOf, isUserObject, hasLabelledAncestor)(root) as Map<string, Set<THREE.Object3D>>
+  assert.deepEqual([...layers.get('floor')!], [plane])
+  const meshes = layers.get('mesh')!
+  const lampBox = lamp.lod.children.find((child) => child instanceof THREE.Mesh)!
+  for (const [name, node] of Object.entries({ wires: lamp.wires, box: lampBox, standIn: standIn.children[0]!, rug })) assert.ok(meshes.has(node), name)
 })
 
 // ─── Names ───────────────────────────────────────────────────────────────────
