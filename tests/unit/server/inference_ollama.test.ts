@@ -565,3 +565,17 @@ test('a Quest photo uses a short prompt and cannot checkpoint a reply that ended
     assertEquals((await engine.infer(IMAGE)).map(d => d.label), ['sofa', 'lamp'])
   }
 })
+
+test('a complete list of low confidence boxes is a valid empty result, malformed and truncated lists still fail', async () => {
+  const answer = async (response: string) => {
+    const stub = stubOllama([{ name: 'gemma4:e2b', family: 'gemma4' }], () => ({ response, eval_count: 9, done_reason: 'stop' }), PROBE_ANSWERS)
+    return (await ollamaEngine('gemma4:e2b', stub)).infer(IMAGE)
+  }
+  const low = { label: 'chair', bbox: [.12,.13,.58,.88], confidence: .44 }
+  assertEquals(await answer(JSON.stringify([low])), [])
+  assertEquals((await answer(JSON.stringify([low,{...low, confidence:.45}]))).length,1)
+  for (const body of ['', JSON.stringify([low]).slice(0,-1), JSON.stringify([low,{}]),
+    JSON.stringify([{...low, bbox:[.1,.1,.1,.1]}])]) {
+    await assertRejects(() => answer(body), InvalidDetectionReply)
+  }
+})

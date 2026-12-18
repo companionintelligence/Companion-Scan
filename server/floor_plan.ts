@@ -876,6 +876,7 @@ export interface SceneVolumeInput {
 
 /** What a scene-plane plan is drawn from: the sidecar's planes and volumes, its heights, and its detections. */
 export interface ScenePlanSource {
+  measuredEpoch?: number
   syncAnchor?: SyncAnchor
   /** The runtime the sidecar names; absent when it names none it is known to be. */
   source?: SceneSource
@@ -975,6 +976,7 @@ export function scenePlanSource(sidecar: Record<string, unknown>): ScenePlanSour
   const graph = sidecar['sceneGraph']
   if (!graph || typeof graph !== 'object' || Array.isArray(graph)) return null
   const g = graph as Record<string, unknown>
+  const epochs = new Set<unknown>()
   const planes: ScenePlaneInput[] = []
   let outlinePoints = 0
   for (const item of Array.isArray(g['planes']) ? (g['planes'] as unknown[]).slice(0, MAX_SCENE_PLANES) : []) {
@@ -989,6 +991,7 @@ export function scenePlanSource(sidecar: Record<string, unknown>): ScenePlanSour
     outlinePoints += outline.length
     const id = typeof record['id'] === 'string' && record['id'] ? record['id'].slice(0, 128) : `plane-${planes.length + 1}`
     const label = sceneLabelOf(record)
+    if (label === 'floor' || label === 'wall' || label === 'ceiling') epochs.add(record['epoch'])
     const extent = g['source'] === 'meta-openxr' && label === 'floor' && record['boundary'] === 'extent'
     planes.push({ id, label, position, rotation, outline, ...(extent ? { questExtent: true as const } : {}) })
   }
@@ -1012,7 +1015,11 @@ export function scenePlanSource(sidecar: Record<string, unknown>): ScenePlanSour
   const height = (value: unknown) => (typeof value === 'number' && Math.abs(value) <= MAX_SCENE_COORD_M ? value : null)
   const syncAnchor = stalePhoneSync(sidecar) ? undefined : readSyncAnchor(g['syncAnchor'],g['epoch'],height(g['floorY']),
     planes.filter(p=>p.label==='floor').map(p=>p.outline.map(v=>[v.x,v.z])))
+  const epoch = [...epochs][0]
+  const agreed = epochs.size === 1 && typeof epoch === 'number' && Number.isSafeInteger(epoch) && epoch >= 0 &&
+    (g['epoch'] === undefined || g['epoch'] === epoch)
   return {
+    ...(agreed ? { measuredEpoch: epoch } : {}),
     ...(syncAnchor ? {syncAnchor} : {}),
     ...(source ? { source } : {}),
     floorY: height(g['floorY']),
@@ -1282,6 +1289,7 @@ export function buildScenePlan(scene: ScenePlanSource): FloorPlanFile {
     walls,
     rooms,
     ...(scene.source ? { source: scene.source } : {}),
+    ...(scene.measuredEpoch === undefined ? {} : { measuredEpoch: scene.measuredEpoch }),
     ...(scene.syncAnchor ? {syncAnchor:scene.syncAnchor} : {}),
     openings,
     objects,

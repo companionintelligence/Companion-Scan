@@ -228,6 +228,22 @@ export function parseDetections(text: string, boxOrder: BoxOrder = 'x-first'): R
   return normalizeDetections(replyItems(text).filter((item) => !hasExampleBox(item)), boxOrder)
 }
 
+/** Only complete replies count. Never hide a malformed row behind a low
+ * score, and never lower the threshold that decides which boxes are shown. */
+export function filteredOnly(text: string, order: BoxOrder): boolean {
+  let raw: unknown
+  try { raw = JSON.parse(text.trim().replace(/^```(?:json)?\s*/i,'').replace(/\s*```$/,'')) }
+  catch { return false }
+  if (!Array.isArray(raw) || !raw.length) return false
+  for (const item of raw) {
+    if (typeof item?.confidence !== 'number' || !Number.isFinite(item.confidence) ||
+        item.confidence < 0 || item.confidence > 100) return false
+    const box = coerceDetection(item, order)
+    if (!box || box.confidence >= MIN_CONFIDENCE || !hasPositiveArea(normalizeAllBboxes([box])[0]!)) return false
+  }
+  return true
+}
+
 /** Whether a reply holds an object whose box was copied from the prompt: a reply of nothing else is an answer with nothing in it. */
 export function copiesExampleBox(text: string): boolean {
   return replyItems(text).some(hasExampleBox)

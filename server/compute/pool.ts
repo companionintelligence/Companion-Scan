@@ -10,6 +10,22 @@ import { join } from 'node:path'
 import { budgetFromEnv } from '../run_with_deadline.ts'
 import { preparePacket, receivePacket, type Source, type Stage } from './transfer.ts'
 
+import { StageWindow } from '../stage_metrics.ts'
+
+const stages = { colmap:new StageWindow(), brush:new StageWindow() }
+export async function computeStatus() {
+  const root=process.env.SCAN_COMPUTE_DIR
+  const summary={ colmap:stages.colmap.stats(), brush:stages.brush.stats() }
+  if (!root) return { configured:false, roster:'off', workers:[], ...summary }
+  try {
+    const peers=readRoster(await fs.readFile(join(root,'pool.json'),'utf8'))
+    const workers=peers.map((p,i)=>({
+      slot:i+1, stages:p.stages, state:busy.has(p.name)?'busy':(retry.get(p.name)??0)>Date.now()?'cooldown':'idle',
+    }))
+    return {configured:true, roster:'loaded', workers, ...summary}
+  } catch { return { configured:true, roster:'unavailable', workers:[], ...summary } }
+}
+
 interface Peer { name: string; ip: string; stages: Stage[] }
 export function readRoster(text: string): Peer[] {
   const rows = JSON.parse(text)
@@ -100,7 +116,7 @@ export async function dispatch(stage: Stage, options: Record<string, unknown>, s
       const limit = AbortSignal.timeout(Math.min(ceiling, budget))
       const signal = cancel ? AbortSignal.any([limit, cancel]) : limit
       sent = true
-      const result = await submit(conn, stage, dest, body, signal)
+      const result = await stages[stage].measure(() => submit(conn, stage, dest, body, signal))
       // Transfer alone cannot prove which engine produced the accepted geometry.
       return {
         packet: result,

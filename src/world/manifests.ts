@@ -332,6 +332,8 @@ export interface FloorPlanSceneInput {
  * `ceilingZ` are heights on the up axis (y for a scan-frame plan).
  */
 export interface FloorPlanFile {
+  /** Present only for a single consistent native structural tracking segment. */
+  measuredEpoch?: number
   syncAnchor?: import('../shared/room-sync.ts').SyncAnchor
   schemaVersion: 1
   tool: 'floor-plan-worker' | 'scene-planes'
@@ -564,6 +566,8 @@ export interface SplatBlurFilterRecord {
   minSharpness: number
   /** Optional fraction of a sharper retained photo from the same view. */
   relativeSharpness?: number
+  /** Only same-lens repeats with measured camera motion were candidates for removal. */
+  motionOnly?: boolean
   /** The fewest measured frames the filter was allowed to leave. */
   minFrames: number
   /** Posed, readable keyframes the filter was offered. */

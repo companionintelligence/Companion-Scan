@@ -73,7 +73,19 @@ export async function burstEngine(env: Env, fetchImpl: typeof fetch = fetch) {
   return engine
 }
 
+import { StageWindow, detectionReplies } from './stage_metrics.ts'
+
 export class RecognitionPool {
+  private readonly liveStats = new StageWindow()
+  private readonly backgroundStats = new StageWindow()
+  private readonly burstStats = new StageWindow()
+
+  status() {
+    return { slots: this.capabilities().inferenceConcurrency, backgroundAvailable:this.backgroundAvailable,
+      burst: !this.connect ? 'off' : this.worker ? 'ready' : this.retryAt > Date.now() ? 'cooldown' : 'pending',
+      live:this.liveStats.stats(), background:this.backgroundStats.stats(), extra:this.burstStats.stats(),
+      replies: { ...detectionReplies } }
+  }
   private worker?: Worker
   private loading?: Promise<void>
   private retryAt = 0
@@ -156,6 +168,11 @@ export class RecognitionPool {
   }
 
   async infer(bytes: Uint8Array, request: InferRequest): Promise<RawDetection[]> {
+    const timer = request.questFrame ? this.backgroundStats : this.liveStats
+    return timer.measure(() => this.run(bytes, request))
+  }
+
+  private async run(bytes: Uint8Array, request: InferRequest): Promise<RawDetection[]> {
     // Preserve the legacy multi-client behavior unless the operator has opted into a bound.
     if (this.slots === 1) return this.primary.infer(bytes, request)
     if (this.active >= this.slots) throw new InferenceBusyError('Recognition is busy')
@@ -170,11 +187,11 @@ export class RecognitionPool {
       // A corrupt photo must not mark a healthy Hub unavailable.
       const image = await burstImage(bytes, request.questFrame ? this.questBurstMaxEdge : this.burstMaxEdge)
       try {
-        return await worker.infer(image, request)
+        return await this.burstStats.measure(() => worker.infer(image, request))
       } catch (error) {
         // The Hub answered. A clipped frame is retriable on Save, not an
         // outage that should strand the rest of the walk on one machine.
-        if (request.questFrame && error instanceof InvalidDetectionReply) throw error
+        if (error instanceof InvalidDetectionReply) throw error
         if (this.worker === worker) this.coolDown()
         // Only a fast rejection leaves the primary a full 55 s inside /infer's 60 s deadline.
         if (Date.now() - started >= MAX_FALLBACK_DELAY_MS) throw error

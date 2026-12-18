@@ -44,6 +44,8 @@ const API_PREFIXES = [
   '/authenticate',
   '/project-locations',
   '/map-tiles', // the server's tile proxy: the browser's HTTP cache keeps its tiles for as long as it says, and this worker keeps none
+  '/api/scan',
+  '/capture',
   '/api/mcp', // whether agents are let in (Ask an AI, /agents.html): a cached answer would outlive the setting
   '/infer',
   '/upload-scan',
