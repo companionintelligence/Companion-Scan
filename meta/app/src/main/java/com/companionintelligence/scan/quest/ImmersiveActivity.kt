@@ -42,7 +42,7 @@ import com.companionintelligence.scan.quest.scene.roomJson
 import com.companionintelligence.scan.quest.scene.RoomCapture
 import com.companionintelligence.scan.quest.scene.RoomSnapshot
 import com.companionintelligence.scan.quest.scene.structure
-import com.companionintelligence.scan.quest.scene.intersection
+import com.companionintelligence.scan.quest.scene.CaptureTrailOverlay
 import com.companionintelligence.scan.quest.scene.overlayMarks
 import com.meta.spatial.mruk.MRUKFeature
 import com.meta.spatial.runtime.ButtonBits
@@ -282,6 +282,8 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
     private var lastOverlayMs = -500L
     private var lastOverlayLogMs = -2000L
     private var aPressed = false
+    private val stopShortcut = StopShortcut()
+    private var trailOverlay: CaptureTrailOverlay? = null
     private var sceneGeneration = 0L
     private val speech by lazy { SceneSpeech(this) }
     private val roomIo = Executors.newSingleThreadExecutor { r -> Thread(r, "room-export") }
@@ -330,7 +332,7 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
         val portalSignedIn = settings.portalAccount != null
         // Let the wearer choose when to scan. Issuing a Portal code at launch starts
         // a different sign-in and can leave an expired code waiting in the headset.
-        if (!portalSignedIn && settings.session == null && settings.serverAddress.isBlank()) onOpenPairing()
+        if (settings.offerPairingAtLaunch() && !portalSignedIn && settings.session == null) onOpenPairing()
         // A browser sign-in's return first: its one-time code lapses within a minute, and the one sign-in thread would
         // otherwise run the discovery before it.
         if (!openPairLink(intent)) finishSignIn(intent)
@@ -354,6 +356,8 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
         scene.setReferenceSpace(ReferenceSpace.STAGE)
         overlay?.close()
         overlay = SceneOverlay(scene)
+        trailOverlay?.close()
+        trailOverlay = CaptureTrailOverlay(scene)
         systemManager.tryFindSystem<LocomotionSystem>()?.enableLocomotion(false)
         showControllerModels()
         // Not grabbable: it follows a hand (updatePanel), and a grab would fight that.
@@ -373,6 +377,7 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
 
     /** Show the newly saved account and the next action together, without starting a capture. */
     private fun promptForScan() {
+        settings.finishWelcome()
         message = PanelStatus.signedInPrompt(cameraNeedsAction())
         panel.render(snapshot())
     }
@@ -395,10 +400,12 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
             val eye = freshHead()
             if (eye != null) room.update(now, eye.position) else room.invalidate()
             val frame = capture.sceneSnapshot(SystemClock.elapsedRealtimeNanos())
-            overlay?.update(frame, selection, room.planes)
+            overlay?.update(if (eye != null) frame else null, selection, room.planes)
+            if (eye == null || !capture.isCapturing) trailOverlay?.hide()
+            else trailOverlay?.update(capture.trail, epochs.current(), room.planes, eye.position)
             if (frame != null && now - lastOverlayLogMs >= 2000L) {
                 lastOverlayLogMs = now
-                Log.i(TAG, "scene: ${frame.nodes.size} boxes, ${room.planes.size} planes")
+                Log.i(TAG, "scene: ${frame.anchors.size} boxes, ${room.planes.size} planes")
             }
         }
         if (now - lastUiMs >= UI_PERIOD_MS) {
@@ -434,6 +441,8 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
             qrReader.stop()
             pairing.enter("QR scanning paused. Tap Scan QR to start again.")
         }
+        stopShortcut.reset()
+        trailOverlay?.hide()
         // Losing focus must never approve sharing a room.
         captureRoom = null
         if (roomQuestion != null) onRoomDecision(false)
@@ -470,6 +479,8 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
         deletes.shutdownNow()
         overlay?.close()
         overlay = null
+        trailOverlay?.close()
+        trailOverlay = null
         room.clear()
         super.onDestroy()
     }
@@ -478,6 +489,7 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
         super.onRecenter(isUserInitiated)
         epochs.bump(SystemClock.elapsedRealtimeNanos())
         panelFollower.reset()
+        trailOverlay?.hide()
         room.invalidate()
         selection = null
         Log.i(TAG, "recenter (user=$isUserInitiated); epoch is now ${epochs.current()}")
@@ -637,6 +649,7 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
     }
 
     override fun onCancelPair() {
+        settings.finishWelcome()
         qrPermissionPending = false
         qrReader.stop()
         pairing.cancel()
@@ -790,6 +803,7 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
         captureRoom = if (client == null) null else RoomCapture.begin(epochs.current(), trackedPlanes())
         selection = null
         sceneGeneration++
+        stopShortcut.reset()
         scanStartedMs = SystemClock.elapsedRealtime()
         message = buildString {
             if (captureRoom != null) append("Choose Add room when you stop. ")
@@ -812,8 +826,12 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
     }
 
     override fun onStopCapture() {
-        if (roomQuestion != null) return
+        if (roomQuestion != null || !capture.isCapturing) return
         capture.stop()
+        stopShortcut.reset()
+        trailOverlay?.hide()
+        Log.i(TAG, "capture: stop requested")
+        panel.show(ControlPanel.Page.MAIN)
         val atStart = captureRoom
         captureRoom = null
         val upload = uploader.status()
@@ -833,6 +851,7 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
             upload.server != null -> "No room attached. Load room before the next scan for a floor plan."
             else -> "Capture stopped."
         }
+        panel.render(snapshot())
     }
 
     override fun onRoomDecision(add: Boolean, includeMesh: Boolean) {
@@ -1066,6 +1085,14 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
         val rightHand = body?.rightHand
         val leftController = leftHand?.tryGetComponent<Controller>()
         val rightController = rightHand?.tryGetComponent<Controller>()
+        // B remains usable even with the hand panel out of reach. Only stop recording,
+        // never make the subsequent room-sharing choice or approve a sign-in.
+        val physical = rightController?.isActive == true && rightController.type == ControllerType.CONTROLLER
+        val bDown = rightController != null && (rightController.buttonState and ButtonBits.ButtonB) != 0
+        if (stopShortcut.update(physical, bDown, ::capture.isInitialized && capture.isCapturing)) {
+            Log.i(TAG, "capture: controller stop")
+            onStopCapture()
+        }
         val aDown = rightController != null && rightController.isActive &&
             (rightController.buttonState and ButtonBits.ButtonA) != 0
         if (aDown && !aPressed && (panel.shownPage == ControlPanel.Page.MAIN ||
@@ -1089,6 +1116,9 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
             panelHand = hands.panel.of(left, right),
             pressingHand = hands.pressing.of(left, right),
             pairing = panel.shownPage == ControlPanel.Page.PAIR,
+            readingQr = panel.readingQr,
+            recording = ::capture.isInitialized && capture.isCapturing,
+            review = panel.shownPage == ControlPanel.Page.ROOM,
         ) ?: return
         val q = next.rotation
         entity.setComponent(
@@ -1230,6 +1260,7 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
         speech.cancel()
         pendingRoom = null
         capture.sceneGraph.clear()
+        trailOverlay?.hide()
         room.clear()
         selection = null
         sceneGeneration++
@@ -1309,16 +1340,16 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
         }
     }
 
-    /** A selects a camera outline first. Its display plane has no physical distance to compare with room geometry. */
+    /** A selects an estimated box before a measured plane. A box may still be a single-view guide. */
     private fun selectAtGaze(head: RigidPose) {
         val frame = capture.sceneSnapshot(SystemClock.elapsedRealtimeNanos())
         val aim = head.rotation.rotate(Vec3.Z)
         val hits = overlayMarks(frame, selection, room.planes).mapNotNull { mark ->
-            intersection(mark.path, head.position, aim)?.let { mark to it }
+            mark.intersect(head.position, aim)?.let { mark to it }
         }
         val boxes = hits.filter { it.first.id > 0 }
         val picked = boxes.maxByOrNull { (mark, _) ->
-            val center = mark.path.take(4).fold(Vec3.ZERO) { sum, v -> sum + v } * 0.25 - head.position
+            val center = mark.center - head.position
             center.dot(aim) / center.length().coerceAtLeast(0.001)
         } ?: hits.minByOrNull { it.second }
         selection = picked?.first?.id
@@ -1334,7 +1365,11 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
         val frames = samples.map { sample ->
             ControlPanel.SceneFrame(
                 index = ((sample.timestampNs / 1_000_000L - scanStartedMs).coerceAtLeast(0L) / 100L).toInt() + 1,
-                objects = sample.nodes.map { node ->
+                objects = if (sample === current && scanning) sample.anchors.map { anchor ->
+                    val placement = if (anchor.estimated) "Estimated 3D box" else "Placement guide"
+                    ControlPanel.SceneItem(anchor.id.toString(), anchor.label,
+                        "${(anchor.confidence * 100).toInt()}% · $placement", sample.nodes.firstOrNull { it.id == anchor.id }?.bbox)
+                } else sample.nodes.map { node ->
                     ControlPanel.SceneItem(node.id.toString(), node.label,
                         "${(node.confidence * 100).toInt()}% · 2D camera box", node.bbox)
                 },
@@ -1369,7 +1404,7 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
                 val source = if (plane.extentOnly) "Quest bounds" else "Quest outline"
                 ControlPanel.SceneItem(plane.id.toString(), plane.label, "$source · $perimeter")
             },
-            status = if (scanning && mapped.isEmpty()) "2D outlines · no depth" else room.status,
+            status = if (scanning && mapped.isEmpty()) "Estimated boxes · no room map" else room.status,
             sessionId = sceneGeneration.toString(),
             roomAction = if (scanBusy()) null else room.action,
             voiceAvailable = speech.available,

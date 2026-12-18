@@ -3,7 +3,7 @@ import { expect, type Page } from '@playwright/test'
 type Vec3 = { x: number; y: number; z: number }
 interface PanelHook {
   placed: boolean
-  state: { mode: string; streaming: boolean }
+  state: { mode: string; streaming: boolean; walk?: import('../../src/ar/xr-panel-layout').PanelWalk }
   buttons: Array<{ action: string; label: string; world: Vec3 | null }>
   pressed: string[]
 }

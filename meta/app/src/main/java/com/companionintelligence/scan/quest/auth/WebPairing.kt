@@ -78,7 +78,7 @@ internal class WebPairing(
         render(View(next, message, match, approvalUrl))
     }
 
-    fun enter(message: String = "Keep the QR open on your computer. Choose Scan QR, or enter the server and eight letters here.") {
+    fun enter(message: String = "On your computer, open Companion Scan and choose “Sign in another device”. Keep the QR code on screen.") {
         cancel()
         show(Step.ENTRY, message)
     }

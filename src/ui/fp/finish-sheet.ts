@@ -9,7 +9,7 @@
 import { viewHint, type PhotoGuide } from '../../capture/room-photo-views.ts'
 import type { MissingSweep } from '../../capture/room-sweep.ts'
 import { backStack, type BackStack } from './back-stack.ts'
-import { fpButton, setButtonBusy, setButtonUnavailable } from './button.ts'
+import { fpButton, setButtonUnavailable } from './button.ts'
 import { h, iconEl } from './dom.ts'
 import { openSheet, type SheetHandle } from './sheet.ts'
 import {
@@ -71,8 +71,6 @@ export interface FinishFacts {
 
 export interface FinishAnswer {
   name: string
-  /** Wait, then save: the photos still being read are waited for first. */
-  wait: boolean
 }
 
 export interface FinishDeps {
@@ -109,6 +107,8 @@ export interface FinishSheet {
   close(): void
   /** A17: the form goes, the picture stays and the save shows under it. */
   saving(name: string, server: string | null): void
+  /** Let the person review findings while the queued recognition work finishes. */
+  processing(pending: number, labels: string[], back: (() => void) | null): void
   /** The upload's bytes so far. */
   progress(sent: number, total: number): void
   /** A17b: still sending after 20 s. */
@@ -159,10 +159,8 @@ export function openFinishSheet(doc: Document, facts: FinishFacts, deps: FinishD
         : verdictLine(facts.ready, facts.things, facts.walkMs)
   const trouble = troubleLines(facts.driftEvents, facts.lowLightFrames).map((line) => note(doc, line, 'fp-finish-trouble'))
 
-  // While saving, and once the save has ended, the sheet is left only by its own buttons or by leave(). So it is while
-  // Wait, then save waits for the photos: the save has begun.
+  // Once saving begins the sheet is left only by its own buttons or by leave().
   let saving = false
-  let waiting = false
   let leave: (() => void) | null = null
 
   if (facts.readOnly) {
@@ -226,21 +224,15 @@ export function openFinishSheet(doc: Document, facts: FinishFacts, deps: FinishD
   if (facts.lidarLine) body.push(note(doc, facts.lidarLine, 'fp-finish-3d fp-finish-lidar'))
   const form = h(doc, 'div', 'fp-finish-form', {}, body.slice(1))
 
-  // The pinned area: Save room, or the two ways to save while photos are still being read.
-  const answer = (wait: boolean): void => {
-    if (saving || (waiting && wait)) return
-    if (wait) {
-      waiting = true
-      setButtonBusy(doc, waitThenSave, FINISH_COPY.waitThenSave)
-      // Wait commits to this save and its name and place. Only Save now can still change what happens.
-      field.input.setAttribute('readonly', '')
-      for (const button of [keep, discard, ...form.querySelectorAll('button')]) setButtonUnavailable(doc, button, undefined)
-    }
-    deps.save({ name: field.input.value.trim(), wait })
-  }
-  const save = fpButton(doc, { label: object ? FINISH_COPY.saveObject : FINISH_COPY.saveRoom, kind: 'primary', block: true, onClick: () => answer(false) })
-  const waitThenSave = fpButton(doc, { label: FINISH_COPY.waitThenSave, kind: 'primary', block: true, onClick: () => answer(true) })
-  const saveNow = fpButton(doc, { label: FINISH_COPY.saveNow, kind: 'secondary', block: true, onClick: () => answer(false) })
+  // One save action. Pending recognition stays in the same walk until export.
+  const save = fpButton(doc, {
+    label: object ? FINISH_COPY.saveObject : FINISH_COPY.saveRoom, kind: 'primary', block: true,
+    onClick: () => {
+      if (saving) return
+      saving = true
+      deps.save({ name: field.input.value.trim() })
+    },
+  })
   const keep = fpButton(doc, { label: FINISH_COPY.keepScanning, kind: 'secondary', block: true, onClick: () => sheet.close() })
   const discard = fpButton(doc, { label: FINISH_COPY.discard, kind: 'danger-text', onClick: () => deps.discard() })
   const exitActions = facts.xrEnded ? [discard] : [keep, discard]
@@ -256,15 +248,14 @@ export function openFinishSheet(doc: Document, facts: FinishFacts, deps: FinishD
       reading.textContent = photosBeingRead(unread)
       if (shown === 'reading') return
       shown = 'reading'
-      actions.replaceChildren(reading, waitThenSave, saveNow, ...exitActions)
+      setButtonUnavailable(doc, save, null)
+      actions.replaceChildren(reading, save, ...exitActions)
       return
     }
-    // Wait, then save has been tapped: the save starts as the last photo is read, so Save room doesn't show first.
-    if (waiting) return
     const empty = deps.empty()
     const state = empty ? 'empty' : 'ready'
     if (shown === state) return
-    const refocus = doc.activeElement === waitThenSave || doc.activeElement === saveNow
+    const refocus = doc.activeElement === save
     shown = state
     const emptyReason = facts.xrEnded ? 'No scan to save. Discard this walk to return Home.' : FINISH_COPY.nothingYet
     const reason = setButtonUnavailable(doc, save, empty ? emptyReason : null)
@@ -282,7 +273,7 @@ export function openFinishSheet(doc: Document, facts: FinishFacts, deps: FinishD
     className: 'fp-finish-sheet',
     initialFocus: save,
     ask: () => {
-      if (!saving && !waiting) {
+      if (!saving) {
         if (!facts.xrEnded) return true
         // Back must not strand someone in a camera HUD that has no session.
         deps.discard()
@@ -341,12 +332,16 @@ function handle(
     pinned.hidden = buttons.length === 0
   }
 
+  let queueStatus: HTMLElement | null = null
+  let queueLabels: HTMLElement | null = null
   return {
     get open() { return sheet.open },
     element: dialog,
     close: () => sheet.close(),
     saving(name, serverName) {
       startSaving()
+      queueStatus = null
+      queueLabels = null
       server = serverName ?? ''
       // Try again after an ending saves once more, in the same sheet.
       dialog.classList.remove('is-ended', 'is-refused')
@@ -362,6 +357,19 @@ function handle(
       line = h(doc, 'p', 'fp-progress-meta', {}, [serverName ? sendingLine(serverName, null, null) : ''])
       show(bar, line)
       setPinned([])
+    },
+    processing(pending, labels, back) {
+      if (!queueStatus) {
+        queueStatus = note(doc, '', 'fp-finish-queue')
+        queueStatus.setAttribute('role', 'status')
+        queueLabels = note(doc, '', 'fp-finish-labels')
+        show(queueStatus, note(doc, 'Keep Scan open. Your room will save automatically.'), queueLabels)
+        setPinned(back ? [fpButton(doc, { label: 'Return to scan', kind: 'secondary', block: true, onClick: back })] : [])
+      }
+      const text = pending > 0 ? `Finding objects · ${pending} ${pending === 1 ? 'photo' : 'photos'} left` : 'Preparing your scan…'
+      if (queueStatus.textContent !== text) queueStatus.textContent = text
+      const names = [...new Set(labels)].slice(0, 12).join(', ')
+      if (queueLabels && queueLabels.textContent !== names) queueLabels.textContent = names
     },
     progress(sent, total) {
       if (!bar || !fill || !line || total <= 0) return

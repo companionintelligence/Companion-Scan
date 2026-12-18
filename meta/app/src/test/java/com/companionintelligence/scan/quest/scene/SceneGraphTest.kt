@@ -134,4 +134,71 @@ class SceneGraphTest {
         assertThrows(UnsupportedOperationException::class.java) { (scene.history() as MutableList<SceneSnapshot>).clear() }
         assertEquals(1, scene.history().size)
     }
+
+    @Test
+    fun repeatedBearingsBecomeGuidesAcrossMissesWithoutChangingThePhotoEvidence() {
+        val first = frame(1)!!
+        assertTrue(first.anchors.isEmpty())
+        val guide = frame(300_000_000L)!!.anchors.single()
+        assertEquals(first.nodes.single().id, guide.id)
+        assertTrue(!guide.estimated)
+        near(Vec3(0.0, 0.0, 1.5), guide.center)
+        val missed = frame(850_000_000L, emptyList())!!
+        assertTrue(missed.nodes.isEmpty())
+        assertNull(missed.hitTest(Vec3.Z))
+        assertEquals(guide, missed.anchors.single())
+        assertTrue(scene.history().single().anchors.isEmpty())
+        val jitter = frame(900_000_000L, listOf(box(.51f)))!!.anchors.single()
+        assertTrue((jitter.center - guide.center).length() in .0001..0.01)
+        assertThrows(UnsupportedOperationException::class.java) { (missed.anchors as MutableList<SceneAnchor>).clear() }
+    }
+
+    @Test
+    fun distinctCameraPositionsEstimateACentreAndKeepItWhenLookingAwayAndReturning() {
+        val first = frame(1)!!.nodes.single()
+        val moved = RigidPose(Vec3.X * .30, Quat.IDENTITY)
+        val anchor = frame(300_000_000L, listOf(box(.425f)), head = moved)!!.anchors.single()
+        assertTrue(anchor.estimated)
+        near(Vec3(0.0, 0.0, 2.0), anchor.center)
+        val away = RigidPose(Vec3.X * 1.25, Quat.fromAxisAngle(Vec3.Y, Math.PI))
+        repeat(9) {
+            val blank = frame((it + 1) * 1_000_000_000L, emptyList(), head = away)!!
+            assertEquals(anchor, blank.anchors.single())
+            assertTrue(blank.nodes.isEmpty())
+        }
+        val next = frame(10_000_000_000L, listOf(box(.25f)), head = RigidPose(Vec3.X, Quat.IDENTITY))!!
+        assertEquals(first.id, next.anchors.single().id)
+        assertEquals(first.id, next.nodes.single().id)
+        near(anchor.center, next.anchors.single().center)
+        assertEquals(anchor.rotation, next.anchors.single().rotation)
+    }
+
+    @Test
+    fun divergentOrParallelRaysCannotInventARangeAndTrackingLossClearsAllMarkers() {
+        frame(1)
+        val moved = RigidPose(Vec3.X * .20, Quat.IDENTITY)
+        val guide = frame(2, listOf(box(.55f)), head = moved)!!.anchors.single()
+        assertTrue(!guide.estimated)
+        assertTrue(!frame(3, head = moved)!!.anchors.single().estimated)
+        assertNull(scene.snapshot(2_000_000_000L))
+        val resumed = frame(2_000_000_001L)!!
+        assertTrue(resumed.anchors.isEmpty())
+        assertNotEquals(guide.id, resumed.nodes.single().id)
+        assertTrue(frame(2_000_000_002L)!!.anchors.isNotEmpty())
+        assertTrue(frame(2_000_000_003L, epoch = 1)!!.anchors.isEmpty())
+        assertTrue(frame(2_000_000_004L, epoch = 1)!!.anchors.isNotEmpty())
+        scene.stop()
+        assertNull(scene.snapshot(2_000_000_005L))
+    }
+
+    @Test
+    fun noisyRoomIsBoundedAndASecondTrackDoesNotStealTheFirstSelection() {
+        repeat(60) { i ->
+            val tags = (1..8).map { box(.5f, "candidate ${i / 2}-$it") }
+            val snap = frame(i * 100_000_000L, tags)!!
+            assertTrue(snap.anchors.size <= SceneGraph.MAX_ANCHORS)
+            assertEquals(snap.anchors.size, snap.anchors.map { it.id }.distinct().size)
+            if (i % 2 == 1) assertTrue(snap.anchors.map { it.id }.containsAll(snap.nodes.map { it.id }))
+        }
+    }
 }

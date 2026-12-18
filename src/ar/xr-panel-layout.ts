@@ -2,7 +2,7 @@
  * The in-session panel's geometry and content (wave 19, 0002), with no DOM and no Three.js, so it is tested in Node.
  *
  * The panel is a flat card fixed in the room in front of where the session began: world-locked, so it stays put while
- * the wearer walks and turns, and a squeeze brings it back in front. It shows the scanner's own status and buttons that
+ * the wearer aims. A squeeze or a sustained turn away brings it back. It shows the scanner's own status and buttons that
  * press the scanner's own controls (./xr-session-panel.ts). Its canvas is PANEL_PX pixels and its card PANEL_SIZE_M
  * metres; a button is a rectangle in canvas pixels, and a ray finds one through the card's (u, v).
  *
@@ -23,9 +23,14 @@ export const PANEL_SIZE_M = { width: 0.44, height: 0.3 } as const
 export const PANEL_PX = { width: 880, height: 600 } as const
 /** Where the card goes: this far in front of the viewer, and this far below the eyes. */
 export const PANEL_DISTANCE_M = 0.75
-export const PANEL_DROP_M = 0.2
+export const PANEL_DROP_M = 0.245
 
 export type PanelAction =
+  | 'more'
+  | 'things'
+  | 'things-prev'
+  | 'things-next'
+  | 'back'
   | 'finish-scan'
   | 'toggle-scan'
   | 'capture'
@@ -77,10 +82,27 @@ export interface PanelTag {
   aim: string | null
 }
 
+/** Values from the same mounted walk HUD that runs on the phone. */
+export interface PanelWalk {
+  page: 'walk' | 'things' | 'more'
+  timer: string
+  sending: string
+  coach: string
+  hint: string
+  context: string
+  blocked: boolean
+  ready: boolean
+  things: number
+  labels: string[]
+  pageIndex: number
+  pageCount: number
+}
+
 /** What the panel shows, read from the scanner's page by ./xr-session-panel.ts. */
 export interface PanelState {
   /** `consent` while the scanner's "Send camera frames?" question is open; `tag` while a tag is being placed; `scan` otherwise. */
   mode: 'scan' | 'consent' | 'tag'
+  walk?: PanelWalk
   /** Whether keyframes are being sent. */
   streaming: boolean
   /** Keyframes sent in this session, as the scanner counts them. */
@@ -120,6 +142,7 @@ const ROW_GAP = 16
 
 /** A row of buttons across the card at `y`, each as wide as the row allows. */
 function row(y: number, h: number, buttons: Array<Pick<PanelButton, 'action' | 'label' | 'enabled'>>): PanelButton[] {
+  if (!buttons.length) return []
   const w = (PANEL_PX.width - MARGIN * (buttons.length + 1)) / buttons.length
   return buttons.map((b, k) => ({ ...b, x: MARGIN + k * (w + MARGIN), y, w, h }))
 }
@@ -162,11 +185,36 @@ export function panelButtons(state: PanelState): PanelButton[] {
       ...row(bottom, ROW_BUTTON_H, [{ action: 'tag-done', label: 'Done tagging' }, finish]),
     ]
   }
+  // When the scanner has mounted the camera HUD, give the wearer the same control
+  // hierarchy. Keep the smaller standalone panel for hosts without that HUD.
+  const walk = state.walk
+  const nav: PanelButton[] = walk ? [{
+    action: walk.page === 'walk' ? 'more' : 'back',
+    label: walk.page === 'walk' ? 'More' : 'Back',
+    x: 664, y: 24, w: 176, h: 76,
+  }] : []
+  if (walk && walk.page !== 'more') {
+    const things = walk.page === 'things'
+    const pageButtons: Array<Pick<PanelButton, 'action' | 'label' | 'enabled'>> = []
+    if (things && walk.pageCount > 1) {
+      pageButtons.push({ action: 'things-prev', label: 'Previous', enabled: walk.pageIndex > 0 },
+        { action: 'things-next', label: 'Next', enabled: walk.pageIndex + 1 < walk.pageCount })
+    }
+    if (things && state.scene) pageButtons.push({ action: 'add-tag', label: 'Add tag' })
+    return [
+      ...nav,
+      ...row(top, ROW_BUTTON_H, pageButtons),
+      ...row(bottom, ROW_BUTTON_H, [
+        things ? { action: 'more', label: 'More' } : { action: 'things', label: `Things   ${walk.things}` },
+        finish,
+      ]),
+    ]
+  }
   if (state.camera === 'no-images' && !state.streaming) {
     const available = extraButtons(state).filter(button => button.enabled !== false)
     return available.length
-      ? [...row(top, ROW_BUTTON_H, available), ...row(bottom, ROW_BUTTON_H, [finish])]
-      : row(y, BUTTON_H, [finish])
+      ? [...nav, ...row(top, ROW_BUTTON_H, available), ...row(bottom, ROW_BUTTON_H, [finish])]
+      : [...nav, ...row(y, BUTTON_H, [finish])]
   }
   const scan: Array<Pick<PanelButton, 'action' | 'label' | 'enabled'>> = [
     { action: 'toggle-scan', label: state.streaming ? 'Stop photos' : 'Start photos' },
@@ -174,8 +222,8 @@ export function panelButtons(state: PanelState): PanelButton[] {
     finish,
   ]
   const extras = extraButtons(state)
-  if (extras.length === 0) return row(y, BUTTON_H, scan)
-  return [...row(top, ROW_BUTTON_H, extras), ...row(bottom, ROW_BUTTON_H, scan)]
+  if (extras.length === 0) return [...nav, ...row(y, BUTTON_H, scan)]
+  return [...nav, ...row(top, ROW_BUTTON_H, extras), ...row(bottom, ROW_BUTTON_H, scan)]
 }
 
 /** The button under a canvas point, or null. */
@@ -247,7 +295,7 @@ export function panelLines(state: PanelState): string[] {
 
 /** Where the lines go: from `top` down to `bottom` (the top of the highest button, less a gap), at `lineHeight` apart. */
 export function panelTextArea(state: PanelState): { top: number; bottom: number; lineHeight: number; fontPx: number } {
-  const buttons = panelButtons(state)
+  const buttons = panelButtons(state).filter(b => b.action !== 'more' && b.action !== 'back')
   const highest = buttons.length > 0 ? Math.min(...buttons.map((b) => b.y)) : PANEL_PX.height - MARGIN
   const twoRows = new Set(buttons.map((b) => b.y)).size > 1
   return { top: 96, bottom: highest - 12, lineHeight: twoRows ? 32 : 36, fontPx: twoRows ? 26 : 28 }

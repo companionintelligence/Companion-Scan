@@ -1,0 +1,170 @@
+/** The phone's camera HUD, presented on a texture when the browser hides the document during XR. */
+import { cameraLine, sceneLine, type PanelState, type PanelWalk } from './xr-panel-layout.ts'
+
+const PAGE_SIZE = 4
+
+/** Read only labels while Things is open. No camera frames, room geometry or persistent data. */
+export function walkLabels(doc: Document): string[] {
+  let labels: string[] = []
+  doc.dispatchEvent(new CustomEvent('scan:xr-things', {
+    detail: (names: string[]) => { labels = names },
+  }))
+  return labels
+}
+
+export function readWalk(hud: HTMLElement, page: PanelWalk['page'], labels: string[], index: number): PanelWalk {
+  const text = (selector: string) => hud.querySelector(selector)?.textContent?.trim() ?? ''
+  const pages = Math.max(1, Math.ceil(labels.length / PAGE_SIZE))
+  const at = Math.max(0, Math.min(pages - 1, index))
+  return {
+    page,
+    timer: text('.fp-cam-timer:not([hidden]) .fp-pill-label'),
+    sending: text('.fp-cam-top > button.fp-pill:not([hidden]):not(#rtc-stream-btn) .fp-pill-label'),
+    coach: text('.fp-coach-line'),
+    context: text('.fp-coach-ctx:not([hidden])'),
+    hint: text('.fp-coach-hint:not([hidden])'),
+    blocked: !!hud.querySelector('.fp-coach.is-block'),
+    ready: !!hud.querySelector('.fp-cam-finish.is-ready'),
+    things: Number(text('.fp-cam-count')) || 0,
+    labels: labels.slice(at * PAGE_SIZE, (at + 1) * PAGE_SIZE),
+    pageIndex: at,
+    pageCount: pages,
+  }
+}
+
+const NIGHT = '#041620'
+const SAGE = '#c5e8dc'
+const WHITE = '#f3faf7'
+const AMBER = '#ffcb79'
+
+/** Copy only the live footprint's own tile, trail, dot and arrow geometry. The source is already
+ * cropped and oriented for the phone. Drawing primitives avoids image decoding or external URLs. */
+function drawMap(ctx: CanvasRenderingContext2D, svg: SVGSVGElement): void {
+  const { width, height } = svg.viewBox.baseVal
+  if (!width || !height) return
+  ctx.save()
+  ctx.translate(36, 130)
+  const scale = 202 / Math.max(width, height)
+  ctx.scale(scale, scale)
+  ctx.beginPath()
+  ctx.rect(0, 0, width, height)
+  ctx.clip()
+  ctx.lineJoin = 'round'
+  ctx.lineCap = 'round'
+  for (const tile of svg.querySelectorAll<SVGRectElement>('.fp-tiles rect')) {
+    const args = [tile.x.baseVal.value, tile.y.baseVal.value, tile.width.baseVal.value, tile.height.baseVal.value] as const
+    if (tile.classList.contains('fp-unseen')) {
+      ctx.strokeStyle = '#91a5aa'
+      ctx.strokeRect(...args)
+    } else {
+      ctx.fillStyle = SAGE
+      ctx.fillRect(...args)
+    }
+  }
+  for (const path of svg.querySelectorAll<SVGPathElement>('.fp-trail, .fp-casing, .fp-wedge, .fp-you')) {
+    const shape = new Path2D(path.getAttribute('d') ?? '')
+    ctx.lineWidth = Number(path.getAttribute('stroke-width')) || 2
+    if (path.classList.contains('fp-wedge')) {
+      ctx.fillStyle = 'rgba(58,231,186,.3)'
+      ctx.fill(shape)
+    } else if (path.classList.contains('fp-you')) {
+      ctx.save()
+      const transforms = (path.parentNode as SVGGElement).transform.baseVal
+      for (let i = 0; i < transforms.numberOfItems; i++) {
+        const m = transforms.getItem(i).matrix
+        ctx.transform(m.a, m.b, m.c, m.d, m.e, m.f)
+      }
+      ctx.strokeStyle = NIGHT
+      ctx.fillStyle = SAGE
+      ctx.stroke(shape)
+      ctx.fill(shape)
+      ctx.restore()
+    } else {
+      ctx.strokeStyle = path.classList.contains('fp-trail') ? '#3ae7ba' : NIGHT
+      ctx.stroke(shape)
+    }
+  }
+  for (const dot of svg.querySelectorAll<SVGCircleElement>('.fp-dot')) {
+    ctx.beginPath()
+    ctx.arc(dot.cx.baseVal.value, dot.cy.baseVal.value, dot.r.baseVal.value, 0, 2 * Math.PI)
+    ctx.fillStyle = NIGHT
+    ctx.fill()
+  }
+  ctx.restore()
+}
+
+/** Draw the current page above the same hit rectangles the controller and hand rays see. */
+export function drawWalk(ctx: CanvasRenderingContext2D, state: PanelState, walk: PanelWalk, map: SVGSVGElement | null): void {
+  const text = (words: string, x: number, y: number, width: number, px = 28, tint = WHITE, weight = 600) => {
+    ctx.fillStyle = tint
+    ctx.font = `${weight} ${px}px Manrope, system-ui, sans-serif`
+    let shown = words.slice(0, 128)
+    if (ctx.measureText(shown).width > width) {
+      while (shown && ctx.measureText(shown + '…').width > width) shown = shown.slice(0, -1)
+      shown += '…'
+    }
+    ctx.fillText(shown, x, y)
+  }
+  const preview = state.camera === 'no-images' && !state.streaming
+  const live = state.camera === 'live'
+  const camera = state.camera ? cameraLine(state.camera) : ''
+  const status = preview ? 'Camera images unavailable' : camera
+  const rec = live ? '#ff8080' : SAGE
+  const sending = state.streaming ? `${walk.sending || 'Photos for 3D'} · ${state.sent} sent` : 'Photos for 3D off'
+  if (walk.page === 'walk') {
+    ctx.fillStyle = '#18353f'
+    ctx.beginPath()
+    if (typeof ctx.roundRect === 'function') {
+      ctx.roundRect(32, 28, 184, 64, 32)
+      ctx.roundRect(230, 28, 418, 64, 32)
+    } else {
+      ctx.rect(32, 28, 184, 64)
+      ctx.rect(230, 28, 418, 64)
+    }
+    ctx.fill()
+    ctx.beginPath()
+    ctx.arc(59, 60, 9, 0, Math.PI * 2)
+    ctx.fillStyle = rec
+    ctx.fill()
+    text(preview ? 'Preview' : walk.timer || 'Starting', 80, 42, 128, 28)
+    text(preview ? status : sending, 254, 42, 375, 27, /Offline|Not sending/.test(sending) ? AMBER : WHITE)
+    if (map) drawMap(ctx, map)
+    const left = map ? 260 : 40
+    const space = 840 - left
+    text(walk.context || 'Companion Scan', left, 119, space, 25, SAGE)
+    const blocked = state.camera === 'off' || state.camera === 'stalled'
+    const guidance = (preview ? 'Look around to check the room.' : walk.coach || state.sweepHint || state.status) || 'Look around the room.'
+    const remaining = guidance.split(/\s+/)
+    for (let i = 0; i < 3 && remaining.length; i++) {
+      ctx.font = '700 33px Manrope, system-ui, sans-serif'
+      let line = remaining.shift()!
+      while (remaining.length && ctx.measureText(line + ' ' + remaining[0]).width <= space) line += ' ' + remaining.shift()
+      if (i === 2 && remaining.length) line += ' ' + remaining.join(' ')
+      text(line, left, 158 + i * 40, space, 33, walk.blocked ? AMBER : WHITE, 700)
+    }
+    text(state.note || walk.hint || state.sweepHint?.match(/Object arc.*/)?.[0] ||
+      state.roomPlanes || (state.scene ? sceneLine(state.scene) : ''), left, 293, space, 24, SAGE)
+    text(!preview ? (state.camera === 'off' ? 'Camera off · tracking only' : camera) : 'Tracking only',
+      40, 355, 436, 24, blocked ? AMBER : rec)
+    text(state.pose.startsWith('pose: the eyes') ? 'Using eye position' : 'Using camera position', 494, 355, 346, 24, SAGE)
+    text('Finish & exit opens review before saving.', 40, 399, 800, 24, '#bdcfd5', 500)
+    return
+  }
+  if (walk.page === 'things') {
+    text(`Things   ${walk.things}`, 40, 40, 600, 38, SAGE)
+    if (live) text('● REC', 333, 48, 136, 26, rec)
+    if (walk.pageCount > 1) text(`${walk.pageIndex + 1} / ${walk.pageCount}`, 482, 48, 158)
+    if (!walk.labels.length) text('No things found yet.', 40, 148, 800)
+    for (const [index, label] of walk.labels.entries()) {
+      text(`${walk.pageIndex * PAGE_SIZE + index + 1}`, 40, 118 + index * 52, 70, 27, SAGE)
+      text(label, 118, 118 + index * 52, 704, 31)
+    }
+    return
+  }
+  text('More', 40, 40, 600, 38, SAGE)
+  text(state.camera === 'off' ? 'Camera off · tracking only' : status, 40, 112, 800, 28, rec)
+  text(preview ? 'Tracking only' : sending, 40, 156, 800)
+  text(state.scene ? sceneLine(state.scene) : state.roomPlanes ?? '', 40, 200, 800, 27)
+  text(state.pose, 40, 244, 800, 24, SAGE)
+  text(state.note || state.status, 40, 286, 800, 25, AMBER)
+}

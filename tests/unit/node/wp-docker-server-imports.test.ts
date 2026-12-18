@@ -126,6 +126,15 @@ test('every file under src/ that the server imports is copied into the Docker im
   )
 })
 
+const previewAssets = ['meta/app/src/main/assets/nanodet.onnx', 'meta/app/src/main/assets/NANODET-LICENSE.txt']
+
+test('the server image includes the offline preview detector and its licence', () => {
+  const copied = copiedPaths(readFileSync(join(ROOT, 'Dockerfile'), 'utf8'))
+  for (const path of previewAssets) {
+    assert.ok(existsSync(join(ROOT, path)) && copied.files.includes(path), path)
+  }
+})
+
 test('the server image includes the separately launched room worker, its imports and its Python helpers', () => {
   const dockerfile = readFileSync(join(ROOT, 'Dockerfile'), 'utf8')
   const entry = 'scripts/reconstruct-room.mjs'
@@ -177,7 +186,7 @@ test('.dockerignore does not exclude a file the server needs', () => {
     .split('\n')
     .map((line) => line.trim())
     .filter((line) => line !== '' && !line.startsWith('#') && !/[*?!]/.test(line))
-  const needed = new Set<string>()
+  const needed = new Set<string>(previewAssets)
   const queue = tsFiles('server')
   while (queue.length > 0) {
     const path = queue.pop()!

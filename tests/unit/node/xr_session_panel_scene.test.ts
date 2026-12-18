@@ -415,3 +415,16 @@ test('an old XR session cannot end a new walk', async () => {
   await Promise.resolve()
   assert.deepEqual(rig.page.clicks, [])
 })
+
+test('A sustained turn retrieves controls for pinch-only users, while a short glance leaves them still', () => {
+  const rig = new Rig(null)
+  rig.tick()
+  const position = () => (rig.panel as unknown as { placement: { position: Vec3 } }).placement.position
+  const before = position()
+  const turned = { transform: { position: { x: 0, y: 1.6, z: 0 }, orientation: { x: 0, y: 1, z: 0, w: 0 } } } as unknown as XRViewerPose
+  rig.panel.onFrame(rig.frame(), turned, 2000)
+  rig.panel.onFrame(rig.frame(), turned, 3000)
+  assert.deepEqual(position(), before)
+  rig.panel.onFrame(rig.frame(), turned, 3300)
+  assert.ok(before.z < 0 && position().z > 0)
+})

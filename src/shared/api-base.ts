@@ -246,6 +246,25 @@ export function shellSessionToken(): string | null {
   return storedShellToken(server) ?? portalTokenFor(server)
 }
 
+/** Bind an in-flight photo to the original server and shell sign-in. Keep
+ * the credential here and send it only to this server's inference route. */
+export function bindPhotoUpload(base: string, fetchFn: typeof fetch) {
+  if (base !== apiBase()) return null
+  const session = shellSessionToken()
+  if (isNativeShell() && (!base || !session)) return null
+  const current = () => base === apiBase() && session === shellSessionToken()
+  return {
+    current,
+    post(body: FormData, signal: AbortSignal) {
+      if (!current() || signal.aborted) throw new Error('Photo request expired')
+      return fetchFn(resolveApiUrl(base, '/infer'), {
+        method: 'POST', body, signal, redirect: 'error', credentials: apiCredentials(),
+        ...(session ? { headers: { Authorization: `Bearer ${session}` } } : {}),
+      })
+    },
+  }
+}
+
 /**
  * Settles once the page has read the shell's sessions (the iOS Keychain answers asynchronously) and renewed a Portal
  * access token for this server that runs out within the minute. Never rejects.

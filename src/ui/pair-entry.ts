@@ -4,7 +4,7 @@ import { systemBrowser } from '../shared/shell-sign-in.ts'
 import { fpButton } from './fp/button.ts'
 import { icon, lucideIcon } from './icons.ts'
 import { headsetGuidance } from './platform-advice.ts'
-import { openScanPairDialog } from './scan-pair-dialog.ts'
+import { canTryQr, openScanPairDialog } from './scan-pair-dialog.ts'
 import { openShellDialog } from './shell-dialog.ts'
 
 const PAIR_PAGE = '/pair.html'
@@ -13,6 +13,10 @@ export const ENTER_CODE_LABEL = 'Enter sign-in code'
 export const SCAN_QR_LABEL = 'Scan sign-in QR'
 /** A phone app's button for the short code (phoneCodeButton). */
 export const PHONE_CODE_LABEL = 'Enter code'
+
+function headsetPairLabel(doc: Document): string {
+  return canTryQr(doc) ? 'Enter code or scan QR' : ENTER_CODE_LABEL
+}
 
 /** Never offer an account handoff from a guest link, even if this browser also has a cookie. */
 export function isGuestLink(doc: Document): boolean {
@@ -114,7 +118,7 @@ export function scanPairButton(doc: Document, beforeScan?: () => void, label = S
   button.className = 'cs-btn cs-pair'
   button.setAttribute('aria-haspopup', 'dialog')
   button.innerHTML = headset ? lucideIcon('keyboard', { size: '22px' }) : icon('qr', { size: '22px' })
-  button.append(headset ? ENTER_CODE_LABEL : label)
+  button.append(headset ? headsetPairLabel(doc) : label)
   button.addEventListener('click', () => {
     beforeScan?.()
     openScanPairDialog({ scan: !headset })
@@ -130,7 +134,7 @@ export function phonePairChoices(doc: Document, expectedServer?: string, beforeO
   if (expectedServer && apiBase() && expectedServer !== apiBase()) return []
   const headset = headsetGuidance(doc)
   const entry = fpButton(doc, {
-    label: headset ? ENTER_CODE_LABEL : SCAN_QR_LABEL, icon: headset ? 'keyboard' : 'qr-code',
+    label: headset ? headsetPairLabel(doc) : SCAN_QR_LABEL, icon: headset ? 'keyboard' : 'qr-code',
     kind: 'secondary', block: true, onClick: () => {
       beforeOpen?.()
       openScanPairDialog({ scan: !headset, expectedServer })
@@ -144,8 +148,9 @@ export function phonePairChoices(doc: Document, expectedServer?: string, beforeO
 /** Headsets can enter a server and code together. A phone with a saved server needs only the code. */
 export function phoneCodeButton(doc: Document, beforeOpen?: () => void): HTMLButtonElement | null {
   const expectedServer = apiBase()
-  if (!isCapacitorShell() || isGuestLink(doc) || (!expectedServer && !headsetGuidance(doc))) return null
-  const entry = fpButton(doc, { label: PHONE_CODE_LABEL, icon: 'keyboard', kind: 'text', block: true, onClick: () => {
+  const headset = headsetGuidance(doc)
+  if (!isCapacitorShell() || isGuestLink(doc) || (!expectedServer && !headset)) return null
+  const entry = fpButton(doc, { label: headset ? headsetPairLabel(doc) : PHONE_CODE_LABEL, icon: 'keyboard', kind: 'text', block: true, onClick: () => {
     if (apiBase() !== expectedServer) return
     beforeOpen?.()
     openScanPairDialog({ expectedServer })

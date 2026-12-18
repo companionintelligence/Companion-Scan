@@ -144,6 +144,24 @@ pattern (`jobs.ts:47`, `115-143`) exactly:
   because `splat-train` holds one GPU regardless of which world asked (Risk noted in
   ticket 0002).
 
+### Amendment for independent reconstruction workers
+
+The default remains one global slot. A server with independent workers may opt
+into two to four slots by providing both `maxConcurrent` and `parallelJob` to
+`WorldJobPump`. Only `colmap-poses` and `splat-train` can overlap. Their world
+slugs, session ids, scan ids and filenames must all be disjoint. The dispatcher
+must recheck the reserved identity with `matchesClaim` at the locked claim
+before running a driver. Missing or uncertain identities run alone.
+
+Preserve queue order. Every other job runs alone, including a deletion returned
+to the front when its dependencies end. A dispatch that ignores abort keeps
+its slot and assets until it actually ends. The other slots remain available
+for independent jobs. The pump waits for bounded completion hooks before
+reusing a slot. Boot recovery and deduplication stay unchanged.
+
+See the planned `world-job-pump` spec and
+`tests/unit/server/world_job_parallel.test.ts`.
+
 ### Crash recovery — boot-time requeue, one function, reusing the `WORLDS_DIR` scan
 
 A new function (e.g. `recoverWorldJobsOnBoot()`), called once at server startup

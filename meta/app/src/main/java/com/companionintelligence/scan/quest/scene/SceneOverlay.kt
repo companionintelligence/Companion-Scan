@@ -18,10 +18,9 @@ import com.meta.spatial.runtime.SceneTexture
 import com.meta.spatial.toolkit.LineMesh
 import java.nio.ByteBuffer
 
-// The camera provides bearings. This is a display distance only, never a range
-// estimate, scene hit, room measurement or point to transmit with the scan.
+// Reference distance for label readability.
 private const val DISPLAY_DISTANCE = 1.5
-private const val MAX_BOXES = 8
+private const val MAX_BOXES = SceneGraph.MAX_ANCHORS
 private const val MAX_PLANES = 16
 
 internal data class OverlayMark(
@@ -30,7 +29,13 @@ internal data class OverlayMark(
     val path: List<Vec3>,
     val caption: Vec3,
     val selected: Boolean,
-)
+    private val anchor: SceneAnchor? = null,
+) {
+    val center: Vec3 get() = anchor?.center ?: caption
+
+    fun intersect(origin: Vec3, direction: Vec3): Double? =
+        if (anchor != null) anchor.intersect(origin, direction) else intersection(path, origin, direction)
+}
 
 /** Build paths in Spatial STAGE coordinates. The original camera pose is part of each observation. */
 internal fun overlayMarks(snapshot: SceneSnapshot?, selectedId: Long?, planes: List<RoomPlane>): List<OverlayMark> {
@@ -40,12 +45,12 @@ internal fun overlayMarks(snapshot: SceneSnapshot?, selectedId: Long?, planes: L
         vertices.indices.all { (vertices[it] - vertices[(it + 1) % vertices.size]).length() > 0.0001 }
 
     if (snapshot != null) {
-        for (node in snapshot.nodes.take(MAX_BOXES)) {
-            val corners = node.projectToPlane(snapshot.cameraPose, DISPLAY_DISTANCE)
-            if (!valid(corners)) continue
-            val top = (corners[0] + corners[1]) * 0.5
-            val above = snapshot.cameraPose.rotation.normalized().rotate(Vec3.Y) * 0.047
-            marks += OverlayMark(node.id, "2D · ${node.label}", corners + corners.first(), top + above, node.id == selectedId)
+        for (anchor in snapshot.anchors.take(MAX_BOXES)) {
+            val path = anchor.wireframe()
+            if (!valid(path.dropLast(1))) continue
+            val caption = anchor.center + anchor.rotation.rotate(Vec3.Y) * (anchor.halfSize.y + .052)
+            val label = if (anchor.estimated) "≈ ${anchor.label}" else "Guide · ${anchor.label}"
+            marks += OverlayMark(anchor.id, label, path, caption, anchor.id == selectedId, anchor)
         }
     }
     // Always include the selected plane in a busy room. Its boundary belongs to
@@ -67,7 +72,7 @@ private fun Vec3.vector() = Vector3(x.toFloat(), y.toFloat(), z.toFloat())
 
 /**
  * Draw on the same scene thread as the hand panel. No entities, collision shapes,
- * persistent anchors or Android panels are added to the user's interaction space.
+ * system-wide anchors or Android panels are added to the user's interaction space.
  * Update at the panel cadence, passing null when no live snapshot remains.
  */
 internal class SceneOverlay(private val scene: Scene) : AutoCloseable {
@@ -119,12 +124,18 @@ internal class SceneOverlay(private val scene: Scene) : AutoCloseable {
         private val tint = when {
             highlight -> Color.rgb(255, 204, 75)
             index >= MAX_BOXES -> Color.rgb(106, 193, 255)
-            else -> Color.rgb(99, 241, 198)
+            else -> Color.rgb(220, 229, 248)
         }
         private val strokeTexture = SceneTexture(Color.valueOf(tint))
         private val stroke = SceneMaterial(strokeTexture).apply { setUnlit(true) }
-        private val path = LineMesh(stroke, if (highlight) 0.011f else 0.005f, "scan_outline_$index").apply { create(scene) }
+        private val thickness = when {
+            highlight -> .006f
+            index >= MAX_BOXES -> .005f
+            else -> .003f
+        }
+        private val path = LineMesh(stroke, thickness, "scan_outline_$index").apply { create(scene) }
         private var shown = false
+        private var lastPath: List<Vec3>? = null
         private var caption: String? = null
         private val bitmap = Bitmap.createBitmap(320, 64, Bitmap.Config.ARGB_8888)
         private val canvas = Canvas(bitmap)
@@ -144,8 +155,13 @@ internal class SceneOverlay(private val scene: Scene) : AutoCloseable {
         private val sign = SceneObject(scene, quad, "scan_caption_$index", null)
 
         fun show(mark: OverlayMark, orientation: Quaternion, eye: Vec3) {
-            path.setPath(mark.path.map { it.vector() })
-            path.setVisible(true)
+            if (!shown || lastPath != mark.path) {
+                path.setPath(mark.path.map { it.vector() })
+                path.setVisible(true)
+                lastPath = mark.path
+            }
+            // LineMesh builds eye-facing ribbons. Refresh their orientation after a head
+            // movement even when every STAGE vertex stayed fixed.
             path.update()
             if (caption != mark.text) {
                 val text = mark.text
@@ -161,7 +177,9 @@ internal class SceneOverlay(private val scene: Scene) : AutoCloseable {
             }
             sign.setPosition(mark.caption.vector())
             sign.setRotationQuat(orientation)
-            val scale = if (mark.id < 0) ((mark.caption - eye).length() / DISPLAY_DISTANCE).coerceIn(0.5, 3.0).toFloat() else 1f
+            val relativeDistance = (mark.caption - eye).length() / DISPLAY_DISTANCE
+            val scale = if (mark.id < 0) relativeDistance.coerceIn(.5, 3.0).toFloat()
+                else (relativeDistance * (if (mark.selected) 1.0 else .78)).coerceIn(.18, 1.8).toFloat()
             sign.setScale(Vector3(scale, scale, scale))
             sign.setIsVisible(true)
             shown = true
