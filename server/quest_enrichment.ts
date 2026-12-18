@@ -63,6 +63,9 @@ function matches(record: Fields, state: QuestResults) {
 export class QuestEnrichment {
   private readonly opts: Options
   private readonly ready = new Set<string>()
+  private readonly inFlight = new Map<string, Set<string>>()
+  private lastWalk?: string
+  private retry?: ReturnType<typeof setTimeout>
   private running = false
   private readonly cap: number
 
@@ -99,30 +102,73 @@ export class QuestEnrichment {
 
   private schedule(id: string) {
     this.ready.add(id)
-    if (!this.running) void this.drain()
+    this.wake()
+  }
+
+  private wake() {
+    if (this.running || !this.ready.size) return
+    clearTimeout(this.retry)
+    void this.drain()
   }
 
   private async drain() {
     this.running = true
     try {
-      // Round-robin over walks, limited by the live pool and its interactive reserve.
+      // One admission at a time. start() returns once the pool has reserved a
+      // slot, so the next availability check includes this photo and live use.
       for (const id of this.ready) {
+        if (!this.opts.available()) {
+          // A completion wakes us immediately. Also check for a model loading
+          // or a foreground request ending, neither of which calls wake().
+          this.retry = setTimeout(() => this.wake(), 500)
+          return
+        }
         this.ready.delete(id)
+        if (this.lastWalk === id && this.ready.size) {
+          this.ready.add(id)
+          continue
+        }
         try {
-          if (!this.opts.available()) {
-            await new Promise(resolve => setTimeout(resolve, 500))
-            this.ready.add(id)
-            continue
-          }
           const frames = await this.step(id)
           if (!frames?.length) continue
-          const results = await Promise.all(frames.map(frame => this.process(id, frame)))
-          const settled = results.filter((item): item is Result => item !== undefined)
-          if (!settled.length) await new Promise(resolve => setTimeout(resolve, 500))
-          if (!settled.length || (await this.step(id, settled))?.length) this.ready.add(id)
-        } catch { console.warn('[quest] Background recognition paused. Retry Save to resume.') }
+          const frame = frames[0]
+          const started = await this.start(id, frame)
+          if (!started) continue
+          this.lastWalk = id
+          const active = this.inFlight.get(id) ?? new Set<string>()
+          active.add(frame.digest)
+          this.inFlight.set(id, active)
+          if (frames.length > 1) this.ready.add(id)
+          void this.finish(id, frame, started.result)
+        } catch { this.pause(id) }
       }
     } finally { this.running = false }
+  }
+
+  /** Keep a digest reserved until its result is on disk. A concurrent Save can
+   * then neither duplicate a request nor declare the walk complete too early. */
+  private async finish(id: string, frame: Frame, result: Promise<Result['tags'] | undefined>) {
+    try {
+      const tags = await result
+      if (tags === undefined) {
+        // The pool was busy when the decoded photo arrived. No request ran.
+        await new Promise(resolve => setTimeout(resolve, 500))
+        this.ready.add(id)
+      } else if ((await this.step(id, { ...frame, tags }))?.length) this.ready.add(id)
+    } catch {
+      this.pause(id)
+    } finally {
+      const active = this.inFlight.get(id)!
+      active.delete(frame.digest)
+      if (!active.size) this.inFlight.delete(id)
+      this.wake()
+    }
+  }
+
+  private pause(id: string) {
+    // Never loop on the same JPEG when a checkpoint cannot be written.
+    this.ready.delete(id)
+    console.warn('[quest] Background recognition paused. Retry Save to resume.')
   }
 
   /** Order locks as finalize does. Reload session and scan every time, including
@@ -148,29 +194,32 @@ export class QuestEnrichment {
     })
   }
 
-  private async process(id: string, frame: Frame): Promise<Result | undefined> {
+  private async start(id: string, frame: Frame) {
     try {
       const dir = sessionDirPath(this.opts.sessionsDir, id)!
       const bytes = await prepareFrame(dir, frame, this.opts.maxBytes)
       // Recheck after decoding. Start the request under the lock but do not
       // await inference inside it, so deletion and Save remain responsive.
-      const started = await this.locked(id, async (path, state) => {
+      return await this.locked(id, async (path, state) => {
         const digests = new Map<number, string>()
         if (!await questFrameSnapshot(path, this.opts.maxFrames, false, digests) ||
             digests.get(frame.index) !== frame.digest || Object.hasOwn(state.results, frame.digest) ||
             scanIsBeingDeleted(`${id}.glb`) || sessionIsBeingDeleted(id)) return
-        return { request: this.opts.infer(bytes) }
+        return { result: this.recognize(bytes) }
       })
-      if (!started) return
-      const tags = frameDetections(await started.request)
-      return { ...frame, tags }
+    } catch { return { result: Promise.resolve(null) } }
+  }
+
+  private async recognize(bytes: Uint8Array) {
+    try {
+      return frameDetections(await this.opts.infer(bytes))
     } catch (error) {
       if (error instanceof InferenceBusyError) return
-      return { ...frame, tags: null }
+      return null
     }
   }
 
-  private step(id: string, completed: Result[] = []) {
+  private step(id: string, completed?: Result) {
     return this.locked(id, async (dir, state, record, scan) => {
       const { maxFrames, scanMetaPath, writeJsonAtomic } = this.opts
       const digests = new Map<number, string>()
@@ -178,13 +227,13 @@ export class QuestEnrichment {
       if (!snapshot) return
       const retained = new Set(digests.values())
       for (const digest of Object.keys(state.results)) if (!retained.has(digest)) delete state.results[digest]
-      for (const frame of completed) {
-        if (digests.get(frame.index) === frame.digest) state.results[frame.digest] = frame.tags
+      if (completed && digests.get(completed.index) === completed.digest) {
+        state.results[completed.digest] = completed.tags
       }
       const frames = sampleQuestFrames(digests, this.cap)
       const pending = frames.filter(frame => !Object.hasOwn(state.results, frame.digest))
-      const jobs = pending.slice(0, Math.max(1, this.opts.available()))
-      if (!completed.length && pending.length) return jobs
+      const jobs = pending.filter(frame => !this.inFlight.get(id)?.has(frame.digest))
+      if (!completed && pending.length) return jobs
       if (scanIsBeingDeleted(`${id}.glb`) || sessionIsBeingDeleted(id)) return
       // Checkpoint results before publishing. An interrupted write resumes
       // from these digests and re-publishes without a second model call.

@@ -31,11 +31,19 @@ async function fixture(t: TestContext, enabled = true, appDir?: string, slots = 
   const images: Buffer[] = []
   const replies: Response[] = []
   const gate = Promise.withResolvers<void>()
+  const holds = new Map<number, Promise<void>>()
+  const hold = (attempt: number) => {
+    const done = Promise.withResolvers<void>()
+    holds.set(attempt, done.promise)
+    t.after(() => done.resolve())
+    return done.resolve
+  }
   const hub = await serveFetch(async req => {
     if (req.url.endsWith('/api/tags')) return Response.json({ models: [{ name: 'gemma4:e4b' }] })
     const { images: sent } = await req.json() as { images: string[] }
     const attempt = images.push(Buffer.from(sent[0], 'base64'))
     await gate.promise
+    await holds.get(attempt)
     return replies.shift() ?? Response.json({ response: JSON.stringify([
       { ...native, confidence: 0.95 }, { ...extra, label: attempt === 1 ? extra.label : 'bottle', description: 'untrusted detail' },
       { label: 'person', confidence: 0.98, bbox: [0.6, 0.02, 0.91, 0.46] },
@@ -50,6 +58,11 @@ async function fixture(t: TestContext, enabled = true, appDir?: string, slots = 
   t.after(() => server.stop())
   const user = { bearer: await companionSession() }
   const stranger = { bearer: await companionSession(other) }
+  const newWalk = () => createWalk(server, user)
+  return { server, images, replies, gate, hold, user, stranger, newWalk, ...await newWalk() }
+}
+
+async function createWalk(server: RunningServer, user: { bearer: string }) {
   const reply = await server.post('/sessions', {}, user)
   assert.equal(reply.status, 201, reply.text)
   const { sessionId: id } = reply.json<{sessionId: string}>()
@@ -64,7 +77,7 @@ async function fixture(t: TestContext, enabled = true, appDir?: string, slots = 
   }
   const finalize = (caller = user) => server.post(path + '/finalize', quest, caller)
   const saved = async () => JSON.parse((await server.get(path, user)).text)
-  return { server, images, replies, gate, user, stranger, id, path, dir, scan, upload, finalize, saved }
+  return { id, path, dir, scan, upload, finalize, saved }
 }
 
 test('evenly spaced samples retain the first and last unique photo and handle a one-frame budget', () => {
@@ -103,6 +116,49 @@ test('signed-in Quest Save returns before the pool. Same-photo retries preserve 
   assert.deepEqual((await questFrameSnapshot(f.dir, 2000))?.frameTags, expected)
   assert.equal(await readFile(f.dir + '/keyframes.jsonl', 'utf8'), evidence)
   assert.equal(f.images.length, 1)
+})
+
+test('a delayed first image never blocks a free slot or checkpoint, even across another Save', async t => {
+  const f = await fixture(t)
+  const releaseFirst = f.hold(1)
+  for (const [i, color] of ['red', 'blue', 'green', 'black'].entries()) await f.upload(await image(color), i)
+  await f.finalize()
+  await until(() => f.images.length === 2, f.server)
+  await f.finalize()
+  f.gate.resolve()
+  await until(async () => (await f.saved()).questEnrichment?.processed === 3, f.server)
+  const cache = JSON.parse(await readFile(f.dir + '/.quest-enrichment.json', 'utf8'))
+  assert.equal(cache.pending, true)
+  assert.equal(Object.keys(cache.results).length, 3)
+  const sidecar = JSON.parse(await readFile(f.scan, 'utf8'))
+  assert.deepEqual(sidecar.questEnrichment, { status: 'processing', processed: 3, failed: 0, total: 4 })
+  assert.equal(new Set(f.images.map(questDigest)).size, 4)
+  releaseFirst()
+  await until(async () => (await f.saved()).questEnrichment?.status === 'complete', f.server)
+  assert.equal(f.images.length, 4)
+})
+
+test('a second walk gets the next free slot, and both walks make progress before the slow image returns', async t => {
+  const f = await fixture(t)
+  const second = await f.newWalk()
+  const releaseFirst = f.hold(1)
+  const releaseFourth = f.hold(4)
+  for (const [i, color] of ['red', 'blue', 'green', 'black'].entries()) await f.upload(await image(color), i)
+  for (const [i, color] of ['yellow', 'white'].entries()) await second.upload(await image(color), i)
+  await f.finalize()
+  await until(() => f.images.length === 2, f.server)
+  await second.finalize()
+  f.gate.resolve()
+  await until(() => f.images.length === 4, f.server)
+  await until(async () => (await second.saved()).questEnrichment?.processed === 1, f.server)
+  assert.equal((await f.saved()).questEnrichment?.processed, 1)
+  releaseFourth()
+  await until(async () => (await second.saved()).questEnrichment?.status === 'complete', f.server)
+  await until(async () => (await f.saved()).questEnrichment?.processed === 3, f.server)
+  releaseFirst()
+  await until(async () => (await f.saved()).questEnrichment?.status === 'complete', f.server)
+  assert.equal(f.images.length, 6)
+  assert.equal(new Set(f.images.map(questDigest)).size, 6)
 })
 
 test('deleting a walk during parallel recognition drops late results and prevents further transfers', async t => {
@@ -196,17 +252,24 @@ test('restart resumes only a pending registered Quest walk and never runs the sa
   const appDir = await mkdtemp(tmpdir() + '/quest-restart-')
   t.after(() => rm(appDir, { recursive: true, force: true }))
   const before = await fixture(t, true, appDir)
+  const releaseFirst = before.hold(1)
   await before.upload(await image(), 0)
+  await before.upload(await image('blue'), 1)
   await before.finalize()
-  await until(() => before.images.length === 1, before.server)
-  await before.server.stop()
   before.gate.resolve()
+  await until(async () => (await before.saved()).questEnrichment?.processed === 1, before.server)
+  await before.server.stop()
+  releaseFirst()
   const after = await fixture(t, true, appDir)
   after.gate.resolve()
   const cache = before.dir + '/.quest-enrichment.json'
   await until(async () => JSON.parse(await readFile(cache, 'utf8')).pending === false, after.server)
   assert.equal(after.images.length, 1)
-  assert.deepEqual(JSON.parse(await readFile(before.scan, 'utf8')).frameTags, [{ index: 0, detections: [native, extra] }])
+  assert.deepEqual(after.images[0], before.images[0])
+  assert.deepEqual(JSON.parse(await readFile(before.scan, 'utf8')).frameTags, [
+    { index: 0, detections: [native, extra] },
+    { index: 1, detections: [native, { ...extra, label: 'bottle' }] },
+  ])
   await after.server.stop()
   const completed = await fixture(t, true, appDir)
   await sleep(150)
