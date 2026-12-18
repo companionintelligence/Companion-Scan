@@ -468,6 +468,8 @@ function setMay(next: PlaceMay): void {
   }
   refreshPanel()
   schedulePicked()
+  // An empty place was drawn with what the link said. The share route's answer comes after it.
+  if (world?.scans.length === 0) showNoScans()
 }
 
 /** Who can only look and isn't signed in has Sign in where Account is: their own account may do more here. */
@@ -1677,9 +1679,8 @@ async function loadWorldProject(): Promise<void> {
     }
     refreshExpectedAnchorPins()
     nameThePage(scopedWorld.name)
-    if (scopedWorld.scans.length === 0) {
-      showPlaceholder('No scans here yet', canEdit() ? 'Scan a room with your phone or headset, and it appears here.' : 'Scans made of this place appear here.', canEdit() ? { label: 'Scan this Place', icon: 'camera', run: openScanner } : undefined)
-    } else document.getElementById('viewer-placeholder')!.classList.add('is-hidden')
+    if (scopedWorld.scans.length === 0) showNoScans()
+    else document.getElementById('viewer-placeholder')!.classList.add('is-hidden')
 
     buildScanList(scopedWorld.scans)
     stitch?.refresh()
@@ -1765,6 +1766,12 @@ function showPlaceholder(text: string, hint: string, action?: { label: string; i
   button.querySelector('span')!.textContent = action.label
   button.addEventListener('click', action.run)
   placeholder.appendChild(button)
+}
+
+/** A place with no scans says so. Somebody who may change it has Scan this Place under that. */
+function showNoScans(): void {
+  if (canEdit()) showPlaceholder('No scans here yet', 'Scan a room with your phone or headset, and it appears here.', { label: 'Scan this Place', icon: 'camera', run: openScanner })
+  else showPlaceholder('No scans here yet', 'Scans made of this place appear here.')
 }
 
 function openScanner(): void {
@@ -6268,7 +6275,8 @@ const showFrameTags = createFrameTagPanel(
   (path, signal) => fetch(withAccessToken(path), { signal, cache: 'no-store', redirect: 'error' }),
   path => signedMediaUrl(path, accessToken),
   {
-    path: scanId => world ? '/worlds/' + encodeURIComponent(world.shareSlug) + '/photo-candidates/' + encodeURIComponent(scanId) : null,
+    // Confirm one object saves a thing, so somebody who can't change the place isn't offered the check.
+    path: scanId => world && canEdit() ? '/worlds/' + encodeURIComponent(world.shareSlug) + '/photo-candidates/' + encodeURIComponent(scanId) : null,
     async approve(item, label) {
       if (!world || selectedScanId !== item.scanId || !world.scans.some(s => s.scanId === item.scanId)) throw new Error('Scan changed')
       await postEditPatch({
@@ -6556,7 +6564,9 @@ async function loadShareLinks(): Promise<void> {
   try {
     // What a phone with no key gets is asked while the links load: it decides what the phone-scan link holds (./device-link.ts).
     const access = fetchDeviceAccess(world.shareSlug)
-    const response = await fetch(withAccessToken(`/worlds/${encodeURIComponent(world.shareSlug)}/share`))
+    const sharePath = withAccessToken(`/worlds/${encodeURIComponent(world.shareSlug)}/share`)
+    // Asked in the place's load burst, so a dropped request is asked again, as fetchJson does.
+    const response = await withTransientRetry(() => fetch(sharePath))
     const payload = await response.json().catch(() => ({})) as Partial<ShareLinksResponse>
     // Links for a Place that has since been switched away from do not fill this menu.
     if (gen !== worldGen) return
