@@ -2706,12 +2706,29 @@ async function openScanDetailsForm(item: HTMLElement, scanId: string): Promise<v
   const answered = (field: Field, problem: string | null): void => {
     if (world?.shareSlug === slug) settingAnswered(`scan-${field}:${scanId}`, problem, () => { queue(field); return saving })
   }
+  /**
+   * The words of each field that lost to somebody else's newer ones. They aren't sent again, by Done or Try again, until
+   * Use yours is pressed or something else is typed: whose stay is the person's to say.
+   */
+  const refused: Partial<Record<Field, string>> = {}
+  /** Asks whose words stay in `field`. */
+  const ask = (field: Field): void => {
+    status.textContent = field === 'name'
+      ? `Someone else changed the name to "${kept.name}" while this was open.`
+      : 'Someone else changed the notes while this was open.'
+    whose.hidden = false
+    whose.dataset['whose'] = field
+  }
   /** Saves one of the two and resolves with whether it is as the form has it. */
   const save = async (field: Field, again = true): Promise<boolean> => {
     const value = typed(field)
     if (value === (kept[field] ?? '')) {
       answered(field, null)
       return true
+    }
+    if (refused[field] === value) {
+      ask(field)
+      return false
     }
     if (field === 'name' && !value) {
       status.textContent = 'A scan needs a name.'
@@ -2730,6 +2747,9 @@ async function openScanDetailsForm(item: HTMLElement, scanId: string): Promise<v
       answered(field, null)
       take(outcome.details)
       status.textContent = 'Saved.'
+      // Something new typed over words that lost answers the question.
+      delete refused[field]
+      if (whose.dataset['whose'] === field) whose.hidden = true
       return true
     }
     if (outcome.status === 'conflict') {
@@ -2737,11 +2757,8 @@ async function openScanDetailsForm(item: HTMLElement, scanId: string): Promise<v
       const mine = outcome.current[field] === kept[field]
       take(outcome.current)
       if (mine && again) return save(field, false)
-      status.textContent = field === 'name'
-        ? `Someone else changed the name to "${outcome.current.name}" while this was open.`
-        : 'Someone else changed the notes while this was open.'
-      whose.hidden = false
-      whose.dataset['whose'] = field
+      refused[field] = value
+      ask(field)
       // Not saved while the form asks (unsavedSettingCount), and Try again can't answer it.
       answered(field, null)
       return false
@@ -2769,6 +2786,7 @@ async function openScanDetailsForm(item: HTMLElement, scanId: string): Promise<v
     if (!keep) return
     const field = whose.dataset['whose'] as Field
     whose.hidden = true
+    delete refused[field]
     if (keep === 'theirs') {
       inputs[field].value = kept[field] ?? ''
       status.textContent = ''
