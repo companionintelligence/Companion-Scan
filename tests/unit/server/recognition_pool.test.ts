@@ -3,7 +3,7 @@ import { mkdtemp, rm, writeFile, chmod, symlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { InferenceBusyError, type RawDetection, type InferRequest } from '../../../server/inference.ts'
+import { InferenceBusyError, InvalidDetectionReply, type RawDetection, type InferRequest } from '../../../server/inference.ts'
 import { RecognitionPool, burstEngine, burstImage, recognitionSlots } from '../../../server/recognition_pool.ts'
 import { startServer } from './server_core_harness.ts'
 import { readFile } from 'node:fs/promises'
@@ -42,6 +42,36 @@ test('only an opted-in large recognition copy changes size, preserving image coo
   const copy = await sharp(photo).metadata()
   assert.deepEqual([copy.width, copy.height], [480, 960])
   assert.equal((await sharp(input).metadata()).height, 2000)
+})
+
+test('the optional Quest size limit only tightens the extra Hub copy for saved frames', async () => {
+  const { default: sharp } = await import('sharp')
+  const input = await sharp({ create: { width: 960, height: 720, channels: 3, background: 'blue' } }).jpeg().toBuffer()
+  for (const [global, quest, expected] of [
+    ['960', '768', 768], ['', '768', 768], ['640', '768', 640], ['960', '', 960],
+    ['960', '639', 960], ['960', '768.5', 960], ['960', 'bad', 960], ['', '2049', 960],
+  ] as const) {
+    const primary = worker()
+    const received: Uint8Array[] = []
+    const pool = new RecognitionPool(primary, env({
+      SCAN_INFERENCE_CONCURRENCY: '6', SCAN_BURST_HUB_URL: 'https://worker.invalid/api/inference/pool',
+      SCAN_BURST_MAX_EDGE: global, SCAN_QUEST_BURST_MAX_EDGE: quest,
+    }), async () => ({
+      inFlight: 0, async infer(bytes) { received.push(bytes); return [] },
+    }))
+    await pool.warm()
+    const first = pool.inferBackground(input)
+    await pool.inferBackground(input)
+    await pool.infer(input, {})
+    primary.done.resolve()
+    await first
+    assert.equal(primary.requests.length, 1)
+    assert.equal(received.length, 2)
+    const saved = await sharp(received[0]).metadata()
+    assert.deepEqual([saved.width, saved.height], [expected, expected * 3 / 4])
+    if (global === '640') assert.equal((await sharp(received[1]).metadata()).width, 640)
+    else assert.equal(received[1], input)
+  }
 })
 
 test('the first photo stays on the primary, distinct overlapping photos can finish first, with a process-wide limit', async () => {
@@ -117,6 +147,8 @@ test('extra Hub accepts only its own private credentials, exact model and HTTPS 
   const engine = await burstEngine(env(settings), fake)
   assert.match(engine.modelId, /gemma4:e4b/)
   assert.equal(calls, 2)
+  const custom = await burstEngine(env({ ...settings, OLLAMA_NUM_PREDICT: '4096' }), fake)
+  assert.equal(custom.numPredict, 4096)
 })
 
 test('/infer preview is opt-in and works while the detailed model is offline', async (t) => {
@@ -149,8 +181,8 @@ test('background images overlap on both Hubs and yield the last slot to the phon
   const b = pool.inferBackground(new Uint8Array([2]))
   await assert.rejects(pool.inferBackground(image), InferenceBusyError)
   const phone = pool.infer(new Uint8Array([3]), { mode: 'describe' })
-  assert.deepEqual(primary.requests, [{ frame: 1 }, { frame: 3, mode: 'describe' }])
-  assert.deepEqual(extra.requests, [{ frame: 2 }])
+  assert.deepEqual(primary.requests, [{ frame: 1, questFrame: true }, { frame: 3, mode: 'describe' }])
+  assert.deepEqual(extra.requests, [{ frame: 2, questFrame: true }])
   primary.done.resolve()
   extra.done.resolve()
   await Promise.all([a, b, phone])
@@ -186,4 +218,18 @@ test('only explicit larger pools allow four or six background images, preserving
     primary.done.resolve()
     await Promise.all([...saved, ...phone])
   }
+})
+
+test('one invalid Quest reply stays retryable without cooling down the whole pool or retransmitting the photo', async () => {
+  const primary = worker()
+  const pool = new RecognitionPool(primary, configured, async () => ({
+    inFlight: 0, async infer() { throw new InvalidDetectionReply('incomplete') },
+  }))
+  await pool.warm()
+  const first = pool.inferBackground(image)
+  await assert.rejects(pool.inferBackground(new Uint8Array([2])), InvalidDetectionReply)
+  assert.equal(primary.requests.length, 1)
+  assert.equal(pool.capabilities().inferenceConcurrency, 3)
+  primary.done.resolve()
+  await first
 })

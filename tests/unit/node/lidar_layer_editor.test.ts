@@ -273,11 +273,14 @@ test('every GLB viewer must decide how to handle camera depth before showing a s
     }
   }
   walk('src')
-  // The third reads a scan's layer files, never its GLB: what it draws is what each file's layer record names, and each
+  // The XR layer viewer reads a scan's layer files, never its GLB: what it draws is what each file's layer record names, and each
   // has its own switch (src/viewer/xr-scan-layers.ts).
   // The library loads registered simulator assets only. Any depth nodes must
   // still be hidden before showing a point cloud from a bundled scene.
   const library = readFileSync(join(ROOT, 'src/explore/scene.ts'), 'utf8')
   assert.match(library, /hideDepthLayer\(model\)[\s\S]*this\.scene\.add\(model\)/)
-  assert.deepEqual(loaders.sort(), ['src/explore/scene.ts', 'src/viewer/viewer.ts', 'src/viewer/xr-scan-layers.ts', 'src/viewer/xr-world.ts'])
+  const walkStage = readFileSync(join(ROOT, 'src/viewer/walk-stage.ts'), 'utf8')
+  assert.match(walkStage, /for \(const view of result\.scenes\) hideDepthLayer\(view\)[\s\S]*return \{ m, mesh, cloud \}/)
+  assert.match(walkStage, /hideDepthLayer\(result\.scene\)[\s\S]*result\.scene\.traverseVisible\([\s\S]*points\.add\(/)
+  assert.deepEqual(loaders.sort(), ['src/explore/scene.ts', 'src/viewer/viewer.ts', 'src/viewer/walk-stage.ts', 'src/viewer/xr-scan-layers.ts', 'src/viewer/xr-world.ts'])
 })

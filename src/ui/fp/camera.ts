@@ -152,6 +152,7 @@ export function mountCamera(doc: Document, host: Element, handlers: CameraHandle
 
   // Today's shutter, for a tester who turned Auto photos off in Developer tools (decision 6). Its look is today's.
   const shutter = h(doc, 'button', 'fp-cam-shutter', { id: 'capture-btn', type: 'button', 'aria-label': 'Capture' })
+  shutter.append(iconEl(doc, 'camera', 28))
   shutter.hidden = true
   // The experimental live feed's badge (WEBRTC_LIVE_ENABLED): shown while it streams, a tap stops it.
   const live = h(doc, 'button', 'fp-pill is-success is-glass is-tap fp-cam-live', { id: 'rtc-stream-btn', type: 'button', 'aria-label': CAMERA_COPY.liveLabel }, [

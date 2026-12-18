@@ -119,7 +119,14 @@ class SceneGraph {
 
     @Synchronized
     fun snapshot(nowNs: Long): SceneSnapshot? =
-        live?.takeIf { nowNs >= it.timestampNs && nowNs - it.timestampNs <= LIVE_NS }
+        live?.let { frame ->
+            if (nowNs < frame.timestampNs) return@let null
+            if (nowNs - frame.timestampNs <= LIVE_NS) return@let frame
+            // Inference stalls do not invalidate a triangulated STAGE point.
+            // Never advertise a stale photo or a single-bearing guide as live.
+            val fixed = frame.anchors.filter { it.estimated }
+            if (fixed.isEmpty()) null else frame.copy(nodes = emptyList(), anchors = frozen(fixed))
+        }
 
     @Synchronized
     internal fun observe(
@@ -158,8 +165,10 @@ class SceneGraph {
             if (corners.size != 4) return@mapNotNull null
             SceneNode(0L, tag.label, tag.confidence, box, center, frozen(corners))
         }
-        if (previous == null || previous.epoch != epoch || timestampNs - previous.timestampNs > LIVE_NS) {
+        if (previous == null || previous.epoch != epoch) {
             tracks.clear()
+        } else if (timestampNs - previous.timestampNs > LIVE_NS) {
+            tracks.values.removeAll { it.anchor?.estimated != true }
         }
         val nodes = associate(observed, timestampNs, camera)
         val frame = SceneSnapshot(timestampNs, epoch, head, camera, intrinsics, frozen(nodes))
@@ -227,7 +236,7 @@ class SceneGraph {
         if (tracks.size > MAX_ANCHORS) {
             val confirmed = tracks.values.filter { it.anchor != null }
             if (confirmed.size > MAX_ANCHORS) {
-                confirmed.sortedBy { it.time }.take(confirmed.size - MAX_ANCHORS).forEach { tracks.remove(it.node.id) }
+                confirmed.sortedWith(compareBy<Track> { it.anchor?.estimated == true }.thenBy { it.time }).take(confirmed.size - MAX_ANCHORS).forEach { tracks.remove(it.node.id) }
             }
         }
         if (tracks.size > 32) {

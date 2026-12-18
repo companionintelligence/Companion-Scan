@@ -86,3 +86,16 @@ test('Meta XR repeated boundary prefixes do not inflate room perimeter or floor 
   p[p.length - 1] = [0, 0, 0.123]
   equal(parse(room), 'invalid')
 })
+
+test('an explicit two-ray sync point becomes a plan tag, a stale mark cannot discard the room',()=>{
+  const syncAnchor={label:'Sync point',epoch:original.epoch,position:{x:.5,y:0,z:-.5},forward:{x:1,y:0,z:0}}
+  const graph=parse({...original,syncAnchor:{...syncAnchor,rawId:'private'}})
+  ok(typeof graph!=='string')
+  equal(graph.syncAnchor,syncAnchor)
+  const plan=buildScenePlan(scenePlanSource({sceneGraph:graph})!)
+  equal(plan.syncAnchor,syncAnchor)
+  equal(plan.objects?.map(o=>[o.label,o.u,o.v]),[['Sync point',.5,.5]])
+  const stale=parse({...original,syncAnchor:{...syncAnchor,epoch:100}})
+  ok(typeof stale!=='string')
+  equal(stale.syncAnchor,undefined)
+})

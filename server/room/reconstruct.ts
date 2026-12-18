@@ -15,6 +15,13 @@ export function roomFile(filename: string): string {
 type RoomStats = {
   version: 1
   source: 'mesh' | 'planes' | 'points' | 'field'
+  scale: string
+  poseSource: string
+  pointSource: string
+  surfaceAreaM2?: number
+  planePatchTriangles: number
+  planePatchAreaM2: number
+  pairedEstimateFraction: number
   field: boolean
   fieldNote: string
   points: number

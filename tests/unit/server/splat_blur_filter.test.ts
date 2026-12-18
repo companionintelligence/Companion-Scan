@@ -22,7 +22,7 @@ import { runSpirulaTrain } from '../../../server/splat/spirula_train.ts'
 import { runSplatTrain } from '../../../server/splat/splat_train.ts'
 import { type RunningServer, startServer } from './server_core_harness.ts'
 
-const ENV = ['SPLAT_TRAIN_MIN_SHARPNESS', 'SPLAT_TRAIN_MIN_FRAMES']
+const ENV = ['SPLAT_TRAIN_MIN_SHARPNESS', 'SPLAT_TRAIN_MIN_FRAMES', 'SPLAT_TRAIN_RELATIVE_SHARPNESS']
 const saved = new Map(ENV.map((name) => [name, process.env[name]]))
 beforeEach(() => {
   for (const name of ENV) delete process.env[name]
@@ -473,4 +473,58 @@ test('the Spirula manifest records them too, and neither field appears with the 
   assertEquals([filtered.status, filtered.frameCount], ['ok', 2])
   assertEquals(filtered.blurFilter!.droppedFrames.map((d) => d.file), [name(1)])
   await fs.rm(tmp, { recursive: true })
+})
+
+test('relative comparison is opt-in, bounded and respects an explicit off switch', () => {
+  for (const value of ['0', '-.5', '0.51', 'Infinity']) {
+    process.env.SPLAT_TRAIN_RELATIVE_SHARPNESS = value
+    assertEquals(blurFilterSettings(), null)
+  }
+  process.env.SPLAT_TRAIN_RELATIVE_SHARPNESS = '.25'
+  assertEquals(blurFilterSettings(), { minSharpness: 0, minFrames: 30, relativeSharpness: 0.25 })
+  assertEquals(blurFilterSettings({ minSharpness: 0 }), null)
+})
+
+test('only a retained, similar and close view can replace a softer one', () => {
+  const signature = Float32Array.from({ length: 64 }, (_, i) => 3 * i)
+  const settings = { minSharpness: 0, minFrames: 1, relativeSharpness: .25 }
+  const pair = measured([400, 20]).map((f) => ({ ...f, signature }))
+  const selection = (second: MeasuredFrame) => selectSharpFrames([pair[0], second], settings).keep
+  assertEquals(selection(pair[1]), [true, false])
+  for (const change of [
+    { signature: undefined }, { signature: Float32Array.from(signature).reverse() },
+    { signature: new Float32Array(64).fill(64) }, { transform: poseToMatrix(pose(12)) },
+    { transform: poseToMatrix(pose(0, 0, .68)) }, { sharpness: 100 }, { sharpness: null },
+  ]) assertEquals(selection({ ...pair[1], ...change }), [true, true])
+  const chain = measured([800, 180, 30], [0, 7, 14]).map((f) => ({ ...f, signature }))
+  assertEquals(selectSharpFrames(chain, settings).keep, [true, false, true])
+})
+
+test('the Brush dataset drops repeated soft photos, preserves other directions and enforces its floor', async () => {
+  const { tmp, sessionDir } = await makeSession([SHARP, SOFT, SHARP, { ...SOFT, yaw: 90 }])
+  try {
+    // Leave both coarse structure and fine detail. Flat noise has no unique
+    // coarse appearance and is intentionally excluded from relative ranking.
+    const pixels = Buffer.alloc(WIDTH * HEIGHT)
+    for (let y = 0; y < HEIGHT; y++) {
+      for (let x = 0; x < WIDTH; x++) {
+        pixels[y * WIDTH + x] = Math.round(x * 150 / WIDTH) + ((x + y) % 4 < 2 ? 100 : 0)
+      }
+    }
+    for (let i = 0; i < 4; i++) {
+      const image = sharp(pixels, { raw: { width: WIDTH, height: HEIGHT, channels: 1 } })
+      if (i % 2) image.blur(2)
+      await image.jpeg().toFile(sessionDir + '/' + name(i))
+    }
+    process.env.SPLAT_TRAIN_RELATIVE_SHARPNESS = '.25'
+    const all = await buildBrushDataset({ sessionDir })
+    assertEquals(all.frameCount, 4)
+    const result = await buildBrushDataset({ sessionDir, minFrames: 1 })
+    assertEquals(result.blurFilter?.relativeSharpness, .25)
+    assertEquals(await datasetFiles(result.datasetDir), [0, 2, 3].map(name))
+    assertEquals(result.blurFilter?.droppedFrames.map((f) => f.file), [name(1)])
+    assert((await fs.stat(sessionDir + '/' + name(1))).size > 0)
+  } finally {
+    await fs.rm(tmp, { recursive: true })
+  }
 })
