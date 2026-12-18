@@ -1,6 +1,6 @@
 /**
  * How the server inference client names a failed /infer call (src/inference/server.ts).
- * A 502 is the Vite proxy failing to reach the server, which the person reads as
+ * A plain proxy 502 means it could not reach the server, which the person reads as
  * "Server unreachable", so it must come out as a network failure, not a generic
  * HTTP error.
  *
@@ -34,6 +34,16 @@ test('a 502 from the proxy is a network failure: retried, then reported as unrea
       return true
     })
     assert.equal(stub.calls(), 3, 'three attempts, as for the other transient failures')
+  } finally {
+    stub.restore()
+  }
+})
+
+test('an unusable model reply is not a network failure and does not keep Finish waiting on three identical photos', async () => {
+  const stub = stubFetch(502, JSON.stringify({ code: 'invalid-reply', error: 'Recognition returned no usable answer.' }))
+  try {
+    await assert.rejects(inferViaServer(new Blob(['frame'], { type: 'image/jpeg' })), { code: 'invalid-reply', status: 502 })
+    assert.equal(stub.calls(), 1)
   } finally {
     stub.restore()
   }

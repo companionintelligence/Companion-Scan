@@ -317,7 +317,7 @@ Routes are registered at the top level of `server/main.ts`. (Server-side modules
 
 | Endpoint | Method | Payload | Success Response | Notes |
 |---|---|---|---|---|
-| `/health` | GET | None | `{"status":"ok","model":"..."}` | Liveness check; returns the active inference-engine identifier. |
+| `/health` | GET | None | `{"status":"ok","model":"..."}` | Liveness, inference engine and [capture protocol](#native-capture-receipts). |
 | `/infer` | POST | Multipart Form `{ image: File }` | `RawDetection[]` | Routes to the engine selected by `INFERENCE_MODE`. |
 | `/process-scan` | POST | JSON `{ filename, action, sessionId }` | `{"action":"...","result":"..."}` | **Synchronous** scan-analysis actions: `object-count`, `scene-description`, `floor-plan`. Distinct from the async world job queue. |
 | `/upload-scan` | POST | Multipart `{ file: File(.glb), metadata?: JSON }`; optional `Idempotency-Key` header | `{"filename":"...","size":N,"job":"..."}` | Saves `.glb` to `./scans/` and persists a `.json` metadata sidecar. A client that may send an upload again names it with `Idempotency-Key` (at most `UPLOAD_KEY_MAX_CHARS`, 200 printable characters; companion-unity sends `<session id>:<SHA-256 of the GLB>`). A repeat with the same key, file and metadata within 15 minutes of the first reply (`UPLOAD_REPLAY_WINDOW_MS`) gets that reply with `Idempotent-Replayed: true`, and nothing is stored or queued again; one that comes while the first is still being stored waits for it. The keys are kept in memory, at most 256 (`server/scan_upload_replay.ts`), so a restart forgets them (`tests/unit/server/scan_upload_replay.test.ts`, `tests/unit/server/scan_contract.test.ts`). |
@@ -365,6 +365,31 @@ Routes are registered at the top level of `server/main.ts`. (Server-side modules
 CORS: an origin is admitted only when it is on the allowlist in `server/origin.ts`. The allowlist is `ALLOWED_ORIGIN_PREFIX` (see section 5), `TAILSCALE_HOSTNAME` as `https://<host>`, `APP_BASE_URL`, and the origins of the three native shells: `capacitor://localhost` (iOS), `https://localhost` (Android), and the desktop app's `tauri://localhost`, `http://tauri.localhost` and `https://tauri.localhost` (`NATIVE_SHELL_ORIGIN`, `ANDROID_SHELL_ORIGIN` and `DESKTOP_SHELL_ORIGINS`). The shell origins need no setting. Localhost and private-network addresses are admitted only with `ALLOW_DEV_ORIGINS=1`, so the `/events` and `/rtc-signal` sockets of a developer's browser on `https://localhost:5173`, or of the desktop app's dev window on `http://localhost:5199`, are refused without it. A bare `.ts.net` suffix admits nothing, because every tailnet shares it. The WebSocket upgrade and the two file routes that build their own response use the same allowlist.
 
 Host: a request whose `Host` header names a host this server does not answer to is refused with `421` before any route runs, the WebSocket upgrade included, so a page that points a name of its own at the server (DNS rebinding) is turned away (`server/host_check.ts`). The server answers an IP address, `localhost` and `*.localhost`, a name of one label (a container's on a Docker network), `TAILSCALE_HOSTNAME`, the hosts of `ALLOWED_ORIGIN_PREFIX`, `APP_BASE_URL` and `FDANYONE_CALLBACK_BASE`, and on a Companion Hub the names the Hub writes into the app's env (`APP_LOCAL_DOMAIN`, `APP_DOMAIN`, `APP_BASE_HOST`, and from Hub v0.3.17 the list in `HUB_GATEWAY_ALLOWED_HOSTS`, where an entry after a leading dot such as `.ts.net` stands for every name under it; on a Hub with no list, `host.docker.internal` and every name under `.ts.net`, `.local`, `.lan`, `.home`, `.home.arpa` and `.internal`; `docs/operations/COMPANION_HUB.md`), each on any port; Vite's proxy names `localhost:8000`, `API_TARGET`'s default. The log says once for each refused name how to allow it: set `ALLOWED_ORIGIN_PREFIX` to that name's origin, which also moves share links and the default 4D callback there, so `FDANYONE_CALLBACK_BASE` is set too when the pages are served on another name. On a Hub, which writes the app's env, it names the Hub's names instead. The POST and PATCH routes that read JSON answer `415` to a body that is not blank and not sent as `application/json` (any charset), since a page on another site may send a form or `text/plain` with no CORS preflight. Tests: `tests/unit/server/host_check.test.ts`, `host_check_server.test.ts` and `json_body_server.test.ts`.
+
+### Native capture receipts
+
+Check the selected server with `GET /health` before capture. The
+[health contract](../tests/unit/server/health_version.test.ts) advertises
+`captureProtocol.syncPointReceipt: 1` and
+`captureProtocol.questRoom: "companion-scan-room-v1"`. A successful probe
+does not grant permission to upload. The [server check](../tests/unit/node/server_setting.test.ts)
+also works with servers that do not advertise receipts.
+
+Check each result independently, as exercised by the
+[upload and retry tests](../tests/unit/server/keyframe_routes.test.ts).
+
+| Request | Result to check | How to interpret it |
+|---|---|---|
+| Phone `POST /upload-scan` with a native `sceneGraph.syncAnchor` | `syncPointStatus` | `saved` confirms the directed point. `rejected` leaves the walk available without that alignment. |
+| Quest `POST /sessions/:id/finalize` with a room | `roomPlaneStatus` and `roomPlaneCount` | Check for `saved` and a positive plane count. The optional mesh has its own `roomMeshStatus`. |
+| Quest finalization with `room.syncAnchor` | `syncPointStatus` | A room can be saved while the mark is rejected. A conflicting retry cannot confirm a replacement mark. |
+
+When the client requested a mark and the reply omits its status, show it as
+unconfirmed. A local tag, a two-point calibration, and an HTTP success each
+fall short of confirming a directed mark. Before combining two captures,
+verify the point and heading in each generated plan and check the fit against
+the measured room. The [roundtrip test](../tests/unit/node/phone_sync_roundtrip.test.ts)
+exercises this path with generated phone captures and a Quest fixture.
 
 ### Capture review
 

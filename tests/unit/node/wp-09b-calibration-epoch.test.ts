@@ -93,3 +93,12 @@ test('the helper that builds the field gives nothing for no provider and nothing
   assert.deepEqual(calibrationEpochField({}), {})
   assert.deepEqual(calibrationEpochField({ getFrameEpoch: () => 7 }), { calibrationEpoch: 7 })
 })
+
+test('only the opt-in native two-point walk carries the actual starting taps through the modal', async () => {
+  const native = { floorAim: true }
+  const withEpoch = { getFrameEpoch: () => 3 }
+  const pair = resultOf(await runScenario(runModal, { ...scenario('phone marks', TWO_POINT, withEpoch), options: native }))
+  assert.deepEqual(pair['floorPair'], { landmark: floor(1.5, -2), headingMarker: floor(3.3, 0.4) })
+  const single = resultOf(await runScenario(runModal, { ...scenario('one mark', ONE_POINT, withEpoch), options: native }))
+  assert.ok(!('floorPair' in single))
+})

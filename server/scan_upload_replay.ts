@@ -31,6 +31,8 @@ export interface ScanUploadReply {
   size: number
   job: string
   projectTransformRejected?: string
+  /** Result of validating the submitted phone mark, independent of the overall scan receipt. */
+  syncPointStatus?: 'saved' | 'rejected'
   /** The RoomPlan room's file beside the scan, when the upload carried one and it was kept (server/room_plan.ts). */
   roomPlan?: string
   /** Why the room the upload carried was not kept. The scan was stored without it. */

@@ -174,7 +174,13 @@ test('frame(): an empty scan costs nothing per frame', async () => {
 test('source shape: main.ts runs the loop once AR is running, for every runtime', () => {
   const main = read('src/main.ts')
   const started = main.indexOf("document.getElementById('start-screen')?.remove()")
-  const loop = main.indexOf('startFrameLoop(() => {\n    arOverlay.frame()\n    observeFootprint()\n  })')
+  const loop = main.indexOf([
+    'startFrameLoop(() => {',
+    '    arOverlay.frame()',
+    '    observeFootprint()',
+    "    syncControls?.draw(walkKind !== 'object' && !endingScan && !addThing.armed && !tagBlocked())",
+    '  })',
+  ].join('\n'))
   assert.ok(started > 0 && loop > started, 'after the start screen is gone, which is after provider.start() resolved')
   assert.equal(main.split('startFrameLoop(').length, 2, 'started once')
   assert.doesNotMatch(main.slice(loop - 200, loop), /use8thWall/, 'not behind a runtime check')

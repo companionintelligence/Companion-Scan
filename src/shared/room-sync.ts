@@ -73,6 +73,7 @@ export type RoomFit = {
   errorM: number
   method: 'sync point' | 'floor and walls'
   refinedByWalls?: boolean
+  partial?: boolean
 }
 export function placePoint(t: RoomFit, p: Vec3) {
   const c = Math.cos(t.yaw),
@@ -99,7 +100,7 @@ function segmentError(lines: Segment[], targets: Segment[], yaw: number, dx: num
   return Math.max(worst / 2, Math.sqrt(sum / (lines.length * 3)))
 }
 
-function survey(p: FloorPlanFile) {
+function survey(p: FloorPlanFile, minWalls = 3) {
   const bounded = (v: number) => Number.isFinite(v) && Math.abs(v) < 1000
   if (
     p?.tool !== 'scene-planes' ||
@@ -111,7 +112,7 @@ function survey(p: FloorPlanFile) {
     !Array.isArray(p.rooms) ||
     p.rooms.length !== 1 ||
     !Array.isArray(p.walls) ||
-    p.walls.length < 3 ||
+    p.walls.length < minWalls ||
     p.walls.length > 96
   )
     return
@@ -141,7 +142,7 @@ function survey(p: FloorPlanFile) {
 
 /** Propose a rigid, gravity-preserving transform into the first scan.
  * A symmetric floor needs two explicit matching marks. Never rescale a room. */
-export function fitRooms(base: FloorPlanFile, moving: FloorPlanFile): RoomFit | null {
+function fitCompleteRooms(base: FloorPlanFile, moving: FloorPlanFile): RoomFit | null {
   const a = survey(base),
     b = survey(moving)
   if (
@@ -218,4 +219,82 @@ export function fitRooms(base: FloorPlanFile, moving: FloorPlanFile): RoomFit | 
   )
     return marked ?? null
   return a.anchor ? { ...best, method: 'sync point', refinedByWalls: true } : best
+}
+
+// Phones can track patches of a larger floor. A patch boundary is not a
+// measured wall. Only accept a directed pair backed by two nonparallel wall
+// spans in a single surveyed Quest room. No scale changes or inferred walls.
+function partialFit(reference: FloorPlanFile, phone: FloorPlanFile): RoomFit | null {
+  if (reference?.source !== 'meta-openxr' || !['arkit', 'arcore'].includes(phone?.source ?? '')) return null
+  const full = survey(reference)
+  if (
+    !full?.anchor ||
+    !phone.syncAnchor ||
+    !Array.isArray(phone.rooms) ||
+    phone.rooms.length < 1 ||
+    phone.rooms.length > 16 ||
+    !Array.isArray(phone.walls) ||
+    phone.walls.length < 2 ||
+    phone.walls.length > 96 ||
+    !(phone.areaM2! > 0 && phone.areaM2! < reference.areaM2! * 0.92) ||
+    (reference.ceilingHeightM != null &&
+      phone.ceilingHeightM != null &&
+      !(Math.abs(reference.ceilingHeightM - phone.ceilingHeightM) <= 0.15))
+  )
+    return null
+  const patches = phone.rooms.map((room) => survey({ ...phone, rooms: [room], syncAnchor: undefined }, 2))
+  if (patches.some((p) => !p)) return null
+  const patch = patches[0]!
+  const anchor = readSyncAnchor(
+    phone.syncAnchor,
+    phone.syncAnchor.epoch,
+    patch.floor,
+    phone.rooms.map((r) => r.polygon.map(([x, y]): Pair => [x, -y])),
+  )
+  if (!anchor) return null
+  const heading = (m: SyncAnchor) => Math.atan2(-m.forward.z, m.forward.x)
+  const yaw = heading(full.anchor) - heading(anchor)
+  const c = Math.cos(yaw),
+    s = Math.sin(yaw)
+  const x = full.anchor.position.x - c * anchor.position.x - s * anchor.position.z
+  const z = full.anchor.position.z + s * anchor.position.x - c * anchor.position.z
+  const turn = ([a, b]: Pair): Pair => [c * a - s * b + x, s * a + c * b - z]
+  const polygon = reference.rooms[0]!.polygon
+  for (const room of phone.rooms) {
+    for (const point of room.polygon) {
+      const [u, v] = turn(point)
+      if (!pointInPolygon(u, v, polygon) && !full.edges.some(([a, b]) => distance(u, v, a, b) <= 0.12))
+        return null
+    }
+  }
+  let errorM = 0
+  const directions: number[] = []
+  for (const [from, to] of patch.walls) {
+    const a = turn(from),
+      b = turn(to)
+    if (Math.hypot(a[0] - b[0], a[1] - b[1]) < 0.6) continue
+    const angle = Math.atan2(b[1] - a[1], b[0] - a[0])
+    let best = Infinity
+    for (const [p, q] of full.walls) {
+      const diff = angle - Math.atan2(q[1] - p[1], q[0] - p[0])
+      if (Math.abs(Math.sin(diff)) > 0.1 || Math.hypot(p[0] - q[0], p[1] - q[1]) < 0.5) continue
+      best = Math.min(best, Math.max(distance(...a, p, q), distance(...b, p, q)))
+    }
+    if (best > 0.12) return null
+    errorM = Math.max(errorM, best)
+    directions.push(angle)
+  }
+  if (!directions.some((a) => directions.some((b) => Math.abs(Math.sin(a - b)) >= 0.7))) return null
+  return { yaw, x, y: full.floor - patch.floor, z, errorM, method: 'sync point', partial: true }
+}
+
+export function fitRooms(base: FloorPlanFile, moving: FloorPlanFile): RoomFit | null {
+  const fit = fitCompleteRooms(base, moving) ?? partialFit(base, moving)
+  if (fit) return fit
+  const reverse = partialFit(moving, base)
+  if (!reverse) return null
+  const { x, y, z, yaw } = reverse
+  const c = Math.cos(yaw),
+    s = Math.sin(yaw)
+  return { ...reverse, yaw: -yaw, y: -y, x: -c * x + s * z, z: -s * x - c * z }
 }

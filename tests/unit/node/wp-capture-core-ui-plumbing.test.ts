@@ -98,7 +98,9 @@ test('the card and the banner read a tap through it, and the card keeps its own 
     assert.doesNotMatch(src, /addEventListener\('pointerdown'/, path)
     assert.match(src, /listenForCanvasTaps\(/, path)
   }
-  assert.match(card, /if \(tapInFlight\) return/)
+  // A direct canvas tap cannot race a pending sample or replace a guided centre hit.
+  assert.match(card, /if \(tapInFlight \|\| aimStep\(\)\) return/)
+  assert.match(card, /if \(!tapInFlight && drawGuide\(\)\) placeAt\(0\.5, 0\.5\)/)
   // A tap while tracking is lost is answered, not dropped where it was heard.
   assert.match(card, /if \(!tracking \|\| stage === 'ground'\) \{\n\s+transientStatus = /)
   assert.match(card, /stopCanvasTaps\(\)/)

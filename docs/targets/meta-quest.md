@@ -190,7 +190,7 @@ and [the notice generator tests](../../tests/unit/node/quest_notices.test.ts).
    With **Scan server** or **CI-Portal**, compare the new letters and follow the approval link.
    Leave the original tab open until the device signs in.
 5. If you want mapped room outlines, [load the room](#use-scene-on-quest) before capture.
-   Select **Enable camera** if prompted, then **Start scan**. Review the sharing prompt.
+   Select **Enable camera** if prompted, then **Start scan**. Review the server and choose **Start + room** or **Photos only**.
    Walk slowly around the room with overlapping views. Pause where the floor meets a wall and
    again where the ceiling meets a wall. Move between viewpoints to give the solver parallax.
 6. Choose **Stop & save** or press **B** on the right controller. Check the upload count and wait for
@@ -231,11 +231,15 @@ and [the notice generator tests](../../tests/unit/node/quest_notices.test.ts).
    the current guidance. These prompts track camera poses and cannot verify a complete wall or surface.
    With the detector active, repeated very dark, bright or low-detail previews can also suggest a
    change of view. Flat surfaces may trigger the same tip as blur. A tip never discards a photo.
-7. **Include a floor plan.** Load the room before starting a connected walk. Stay in the same room.
-   Choose **Stop & save → Add room** within 45 seconds. Check the server name and the surface count first.
-   Look for **room planes saved** after upload. **Skip room**, leaving the app or waiting keeps the map
-   on the headset. A changed room or a tracking reset can also skip it. If this happens, reload the room
-   and start a new walk. Permission to see the room does not authorize sending it.
+7. **Include a floor plan.** Load the room before starting a connected walk. Check the server name,
+   surface count and floor preview. Choose **Start + room** for this walk. If the floor is missing, check
+   Space Setup and reload the room. **Photos only** starts without a map. **Back** cancels.
+   To align two scans, choose **Sync point**. Pinch a repeatable spot on the mapped floor, then a second
+   spot at least 60 cm away on the same floor to set the heading. Use the same two spots in the same order
+   on the other device. **Clear sync** removes the mark. Stay in the same room.
+   **Stop & save**, B or pausing the app sends the approved layout and any complete sync point automatically.
+   Wait for **room planes saved** and, if placed, **Sync point saved**. An unconfirmed mark needs checking
+   in the editor. If tracking resets, the app skips the room. Reload the room and repeat the walk.
 8. **Optional room file.** With planes loaded and capture and upload finished, **Scene → Ask → Save map**
    describes the data. **Back** cancels. **Confirm** requests a local destination through Android's file
    picker if available. The standalone JSON includes plane labels and corner coordinates in metres

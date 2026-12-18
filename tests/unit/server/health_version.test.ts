@@ -13,6 +13,8 @@ test('GET /health names the version in package.json', async () => {
   try {
     const health = (await server.get('/health')).json<{ version?: unknown }>()
     assertEquals(health.version, expected)
+    assertEquals('captureProtocol' in health && health.captureProtocol,
+      { syncPointReceipt: 1, questRoom: 'companion-scan-room-v1' })
   } finally {
     await server.stop()
   }

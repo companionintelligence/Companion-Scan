@@ -74,6 +74,7 @@ import {
 import { createGhostLayer, drawStoredConstellation, GHOST_GAP_NAME, GHOST_NAME } from './constellation-ghosts'
 import { createReferencePhotoFlow, lensOfProvider } from './reference-photo-flow'
 import { createReturnVisitAids, returnAidsEnabled, returnVisitMarkup } from './return-visit-aids'
+import { mountFloorGuide } from '../ui/fp/floor-guide.ts'
 import { fractionOfBox, listenForCanvasTaps } from './canvas-taps.ts'
 import { loadReferencePhotoInto, placeReferenceCrosshair } from './reference-photo-view.ts'
 import { disposeObject3D } from '../scene/dispose.ts'
@@ -92,6 +93,8 @@ const TRACKING_STALLED_TEXT = "Still not tracking. Check the camera isn't covere
 const GROUND_WAIT_TIMEOUT_MS = 20_000
 
 export interface CalibrationResult {
+  /** Live taps only. Never infer this directed pair from a fitted transform. */
+  floorPair?: { landmark: Vec3; headingMarker: Vec3 }
   calibration: ScanCalibration
   /**
    * Returned whenever the Place's durable frame **changed** and should be
@@ -163,6 +166,8 @@ interface CalibrationOptions {
    * left out, a first calibration opens on mark 1, as a flow started by code does.
    */
   offerMarks?: boolean
+  /** Native room walks share the measured floor reticle with Set sync point. */
+  floorAim?: boolean
   /** The flow a re-anchor starts after the phone lost its place: mark 1's line is "Find mark 1 again so the rest of the walk lines up." */
   afterTrackingLoss?: boolean
   /** The live AR canvas — tap position is read from real touch events on it. */
@@ -600,6 +605,7 @@ export function runProjectCalibration(options: CalibrationOptions): Promise<Cali
     <div id="project-calibration-ring" class="fp-marks-ring" aria-hidden="true" hidden></div>
     <div id="project-calibration-well" class="fp-marks-well is-glass" hidden>
       <button id="project-calibration-cancel" type="button" class="fp-btn is-secondary is-block is-camera">${MARKS_COPY.cancel}</button>
+      <button id="project-calibration-place" type="button" class="fp-btn is-primary is-camera fp-sync-place" hidden>Place point</button>
     </div>`
   document.body.appendChild(overlay)
 
@@ -655,6 +661,35 @@ export function runProjectCalibration(options: CalibrationOptions): Promise<Cali
   const ringEl = pick<HTMLElement>('project-calibration-ring')
   const wellEl = pick<HTMLElement>('project-calibration-well')
   const cancelBtn = pick<HTMLButtonElement>('project-calibration-cancel')
+  const placeBtn = pick<HTMLButtonElement>('project-calibration-place')
+  const guide = options.floorAim && options.provider.floorView && options.provider.sceneGraph
+    ? mountFloorGuide(document, overlay, options.canvas, options.provider) : null
+  if (guide) {
+    overlay.classList.add('has-floor-guide')
+    setText(offerEl.querySelector<HTMLElement>('.fp-marks-offer-body')!,
+      'Choose two floor spots. The first is your sync point. The second sets direction. Use both in the same order on your headset.')
+    setText(leaveBtn.querySelector<HTMLElement>('.fp-btn-label')!, 'Set floor points')
+  }
+  function aimStep() {
+    if (!guide || !marksChosen || groundWaitOverridden || commitInFlight || stage === 'mismatch') return null
+    if (selected) return selected
+    if (stage === 'ground' || (stage === 'landmark' && !points.landmark)) return 'landmark'
+    if (stage === 'heading' || (stage === 'review' && (separation() ?? 0) < MIN_POINT_SEPARATION_M)) return 'heading'
+    if (stage === 'check') return 'check'
+    return null
+  }
+
+  function drawGuide() {
+    if (!guide || closed) return false
+    const step = aimStep()
+    const result = guide.draw(marksChosen && !groundWaitOverridden && stage !== 'mismatch' ? {
+      first: step === 'landmark' || step === 'check' ? null : points.landmark,
+      second: points.heading, aiming: !!step, waiting: tapInFlight,
+      measuring: stage === 'ground', minM: MIN_POINT_SEPARATION_M,
+    } : null)
+    placeBtn.disabled = !step || result?.signal !== 'ready'
+    return !placeBtn.disabled
+  }
 
   // ── Scene decals ────────────────────────────────────────────────────────
   // Everything placed while the flow is running lives under `placement`, which
@@ -1364,6 +1399,7 @@ export function runProjectCalibration(options: CalibrationOptions): Promise<Cali
   function onePointOfferNow(): boolean {
     // An upgrade replaces the reference, and a one-point scan would replace it with a weaker one (WP-08).
     if (isUpgrade(options.generation)) return false
+    if (guide && points.heading) return false
     return onePointOffered({
       stage,
       hasLandmark: !!points.landmark,
@@ -1446,7 +1482,7 @@ export function runProjectCalibration(options: CalibrationOptions): Promise<Cali
 
     show(offerEl, mode === 'offer')
     setText(contextEl, options.context?.() ?? '')
-    setText(offerTitleEl, offerTitle(place))
+    setText(offerTitleEl, guide ? 'Sync this room across devices?' : offerTitle(place))
     show(confirmBtn, mode !== 'offer' && stage === 'landmark' && !!points.landmark)
     // Next for mark 2 or 3, in review or in the check stage a first calibration opens after mark 2. Mark 1's Next is today's Confirm.
     show(namedBtn, mode === 'marks' && naming !== null && naming !== 'landmark')
@@ -1477,9 +1513,16 @@ export function runProjectCalibration(options: CalibrationOptions): Promise<Cali
     // Both marks set (A16b4): the card sits at the foot with no plate and no Cancel; Add a third mark brings Cancel back.
     const doneCard = marksDone()
     overlay.classList.toggle('is-done', doneCard)
-    show(wellEl, mode === 'marks' && !doneCard)
-    // The ring sits on the floor under the centre of the view on every marks step (A16a to A16b5).
-    show(ringEl, mode === 'marks')
+    const aim = aimStep()
+    show(wellEl, (mode === 'marks' && !doneCard) || !!aim)
+    show(ringEl, mode === 'marks' && !guide)
+    if (guide) {
+      show(cancelBtn, mode === 'marks')
+      show(placeBtn, !!aim)
+      overlay.classList.toggle('is-aiming', !!aim)
+      setText(placeBtn, aim === 'heading' ? 'Set direction' : aim === 'check' ? 'Place check point' : 'Place point')
+      drawGuide()
+    }
 
     // The plate: the step, its sentence and a hint while marks are left; the coach's context and "Find the marks first."
     // on a later room; nothing on the offer, or once both marks are set.
@@ -1514,6 +1557,20 @@ export function runProjectCalibration(options: CalibrationOptions): Promise<Cali
         hint = ''
       }
     }
+    if (guide && !groundWaitOverridden) {
+      if (aim && !transientStatus) {
+        const n = markNumber(aim)
+        step = n === 3 ? 'Optional check' : n === 1 ? '1 / 2 · Sync point' : '2 / 2 · Direction'
+        const name = mode === 'find' ? storedName(aim) : null
+        line = name ? 'Aim the ring at ' + name + '.'
+          : n === 1 ? 'Aim the ring at a fixed floor spot.'
+          : n === 2 ? 'Aim at a second spot about 2 m away.' : 'Aim at a third floor spot.'
+        hint = n === 1 ? 'Try a tile corner. Press Place point.' : n === 2 ? 'Use the same two spots on your headset.' : ''
+      } else if (naming && !transientStatus) {
+        line = naming === 'landmark' ? 'First point placed' : naming === 'heading' ? 'Direction placed' : 'Check point placed'
+        hint = ''
+      }
+    }
     setText(eyebrow, step)
     setText(title, line)
     setText(copy, hint)
@@ -1545,6 +1602,11 @@ export function runProjectCalibration(options: CalibrationOptions): Promise<Cali
               ? REVIEW_MISMATCH_STATUS
               : lastFound(points.check ? 3 : 2))
       }
+    }
+    if (guide && !groundWaitOverridden && !transientStatus && !trackingStalled && !noFloor) {
+      if (naming) body = 'Give this spot a name or press Next.'
+      if (mode === 'find' && aim) body = 'Match the saved floor spots in order.'
+      if (marksDone() && !checkBlocked()) body = 'Two points placed. Start the walk to verify floor sync.'
     }
     setText(status, body)
     show(status, body !== '')
@@ -1636,9 +1698,19 @@ export function runProjectCalibration(options: CalibrationOptions): Promise<Cali
 
   return new Promise((resolve) => {
     const interval = setInterval(update, 200)
+    let guideFrame = 0
+    if (guide) {
+      const redraw = () => {
+        if (closed) return
+        drawGuide()
+        guideFrame = requestAnimationFrame(redraw)
+      }
+      guideFrame = requestAnimationFrame(redraw)
+    }
     const close = (result: CalibrationResult | null) => {
       closed = true
       clearInterval(interval)
+      if (guide) cancelAnimationFrame(guideFrame)
       stopCanvasTaps()
       aids.dispose()
       clearPlacement()
@@ -1854,6 +1926,9 @@ export function runProjectCalibration(options: CalibrationOptions): Promise<Cali
       close({
         calibration,
         spatialFrame,
+        ...(options.floorAim && !bypassed && !verdict.outsidePlaceFrame ? {
+          floorPair: { landmark: { ...landmark }, headingMarker: { ...(tappedAt.heading ?? headingMarker) } },
+        } : {}),
         ...(verdict.frameChanged ? { referencePhotos } : {}),
         ...(originBearingDeg !== null ? { originBearingDeg } : {}),
         ...epochField,
@@ -2099,6 +2174,9 @@ export function runProjectCalibration(options: CalibrationOptions): Promise<Cali
     })
 
     skip.addEventListener('click', () => close(null))
+    if (guide) placeBtn.addEventListener('click', () => {
+      if (!tapInFlight && drawGuide()) placeAt(0.5, 0.5)
+    })
     leaveBtn.addEventListener('click', () => {
       marksChosen = true
       renderStage()
@@ -2249,7 +2327,9 @@ export function runProjectCalibration(options: CalibrationOptions): Promise<Cali
     // controller ray and select on a Quest. A two-finger touch is a recenter/pinch gesture elsewhere in this app, as the
     // placeground reference's own guard has it, not a placement tap. Whether a tap may place is this card's to say.
     const stopCanvasTaps = listenForCanvasTaps(options.canvas, (clientX, clientY) => {
-      if (tapInFlight) return
+      // Aiming uses the centre of the ring. Direct taps still select an existing
+      // marker to adjust, and stay the input on runtimes without a measured scene.
+      if (tapInFlight || aimStep()) return
       const at = fractionOfBox(options.canvas, clientX, clientY)
       placeAt(at.x, at.y)
     })

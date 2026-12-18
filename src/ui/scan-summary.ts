@@ -24,6 +24,7 @@ export interface SavedScan {
   held: number
   /** Object recognition exhausted its attempts on these photos. */
   unlabelled?: number
+  syncPointStatus?: 'saved' | 'rejected' | 'unconfirmed'
 }
 
 const count = (n: number, word: string): string => `${n.toLocaleString('en-US')} ${word}${n === 1 ? '' : 's'}`
@@ -35,10 +36,18 @@ export function tallyLine(tally: ScanTally): string {
     : `${count(tally.photos, 'photo')} · ${count(tally.objects, 'object')}`
 }
 
+/** A previously queued room was uploaded while another screen was open. */
+export function syncNews(syncPointStatus: NonNullable<SavedScan['syncPointStatus']>) {
+  return savedNews({ where: 'uploaded', name: 'Room', projectId: null, areaId: null, held: 0, syncPointStatus })!
+}
+
 /** The toast over the page a save goes back to; null when the Finish sheet has said it all. */
 export function savedNews(saved: SavedScan): { message: string, kind: 'ok' | 'warn' } | null {
-  const said = saved.where === 'uploaded' ? savedToast(saved.name) : ''
+  const uploaded = saved.where === 'uploaded'
+  const said = uploaded ? savedToast(saved.name) + (saved.syncPointStatus === 'saved' ? ' with sync point' : '') : ''
   const warnings: string[] = []
+  if (uploaded && saved.syncPointStatus === 'rejected') warnings.push('The server could not use the sync point. This walk needs alignment.')
+  if (uploaded && saved.syncPointStatus === 'unconfirmed') warnings.push('The server did not confirm the sync point.')
   if (saved.held > 0) warnings.push(heldPhotosLine(saved.held))
   if (typeof saved.unlabelled === 'number' && saved.unlabelled > 0) {
     warnings.push(`Couldn’t identify objects in ${count(saved.unlabelled, 'photo')}.`)

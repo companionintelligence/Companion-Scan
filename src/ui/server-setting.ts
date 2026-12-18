@@ -71,20 +71,26 @@ let formCount = 0
  * network failure, a timeout, and a server that refuses this app's origin all look
  * the same from the page, so they are one answer: no answer.
  */
-export async function checkServer(origin: string, fetchFn: typeof fetch = fetch): Promise<ServerCheck> {
+export async function probeScanServer(origin: string, fetchFn: typeof fetch = fetch): Promise<{ check: ServerCheck, confirmsSync: boolean }> {
   let res: Response
   try {
     res = await fetchFn(`${origin}/health`, {
       credentials: 'omit',
+      redirect: 'error',
       cache: 'no-store',
       signal: AbortSignal.timeout(CHECK_TIMEOUT_MS),
     })
   } catch {
-    return 'no-answer'
+    return { check: 'no-answer', confirmsSync: false }
   }
-  if (!res.ok) return 'not-scan'
-  const body = await res.json().catch(() => null) as { status?: unknown, model?: unknown } | null
-  return body?.status === 'ok' && typeof body.model === 'string' ? 'ok' : 'not-scan'
+  if (!res.ok) return { check: 'not-scan', confirmsSync: false }
+  const body = await res.json().catch(() => null) as { status?: unknown, model?: unknown, captureProtocol?: { syncPointReceipt?: unknown } } | null
+  if (body?.status !== 'ok' || typeof body.model !== 'string') return { check: 'not-scan', confirmsSync: false }
+  return { check: 'ok', confirmsSync: body.captureProtocol?.syncPointReceipt === 1 }
+}
+
+export async function checkServer(origin: string, fetchFn: typeof fetch = fetch): Promise<ServerCheck> {
+  return (await probeScanServer(origin, fetchFn)).check
 }
 
 /** Why an address was refused, in the form's words. */
@@ -248,9 +254,10 @@ export function mountServerForm(container: HTMLElement, options: ServerFormOptio
     if (!origin) return
     busy(true)
     say('Testing…', 'neutral')
-    const check = await checkServer(origin, fetchFn)
+    const { check, confirmsSync } = await probeScanServer(origin, fetchFn)
     busy(false)
-    say(checkMessage(check, false), check === 'ok' ? 'good' : 'bad')
+    const details = confirmsSync ? ' It can confirm saved sync points.' : ' Sync point confirmation is unavailable.'
+    say(checkMessage(check, false) + (check === 'ok' ? details : ''), check === 'ok' ? 'good' : 'bad')
   })
 
   form.addEventListener('submit', async (event) => {

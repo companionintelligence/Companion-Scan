@@ -105,13 +105,13 @@ test('a drift check reads its taps through sampleTap, with the host\'s own hit t
 
 // ── The scan half of the host ───────────────────────────────────────────────────────────────────────
 
-const ports = (): string => main.slice(at('const scanHost = createScanHost({'), at('const reanchor = new ReanchorFlow('))
+const ports = (): string => main.slice(at('const makeScanHost = (review?: SaveReview): ReturnType<typeof createScanHost> => createScanHost({'), at('const reanchor = new ReanchorFlow('))
 
 test('a scan is ended through the export the autosave uses, uploaded (kept on the phone with no server) and not downloaded, with its frame epochs and its calibration', () => {
   const body = ports()
   assert.match(body, /exclusive: withoutAutosave,/)
   assert.match(body, /exportScan: async \(\) => \{[\s\S]*?await exportToGLB\(/)
-  assert.match(body, /scanEntry: await ensureSessionScanEntry\(\)/, 'the old scan\'s entry, with the calibration the old scan was made with')
+  assert.match(body, /const scanEntry = await ensureSessionScanEntry\(\)[\s\S]*?if \(review && !review\.current\(\)\)[\s\S]*?poseHistory, scanEntry, reviewedSync: review\?\.sync,/, 'the old scan\'s entry, with the calibration the old scan was made with')
   assert.match(body, /qualitySummary: currentQualitySummary\(\)/)
   assert.match(body, /frameEpochs: scanFrameEpochs\.snapshot\(pointCloud\)/, 'its sidecar says which stretches of tracking it was recorded in')
   assert.match(body, /const noServer = appHasNoServer\(\)/)
@@ -200,7 +200,7 @@ test('an autosave and a re-anchor never export the same scan at once', () => {
 
 test('points and poses are not added to the scan while recording is held, and the "Not recording" hint is not the reason shown for it', () => {
   const tick = main.slice(at('scanner.start(provider, (frame) => {'), at("console.log('[main] Room scanner started')"))
-  assert.match(tick, /const held = reanchor\.recordingHeld\n/)
+  assert.match(tick, /const held = reanchor\.recordingHeld \|\| endingScan\n/)
   assert.match(tick, /const inserted = trackingUsable && !held \? pointCloud\.add\(frame\.points, frame\.epoch\) : \[\]/)
   assert.match(tick, /if \(provider\.isTracking\(\) && poseIsFinite\(frame\.pose\) && !held\) poseHistory\.push\(frame\.pose\)/)
   assert.match(tick, /if \(recordingPaused !== !trackingUsable\) \{/, 'the "Not recording" state still follows the runtime\'s tracking and nothing else: the hold has its own hint, below')
@@ -262,7 +262,16 @@ test('the calibration result carries the epoch the flow began in, on both tiers,
   const begins = modal.indexOf('const epochField = ')
   assert.ok(begins > 0 && begins < modal.indexOf('const trackingWaitStartedAt'), 'read as the flow begins, before any tap')
   // The origin's compass bearing (the decal's heading, wave 12) rides in the same result, between the photos and the epoch.
-  assert.match(modal, /close\(\{\s*calibration,\s*spatialFrame,\s*\.\.\.\(verdict\.frameChanged \? \{ referencePhotos \} : \{\}\),\s*\.\.\.\(originBearingDeg !== null \? \{ originBearingDeg \} : \{\}\),\s*\.\.\.epochField,?\s*\}\)/)
+  const pairResult = [
+    'close({ calibration, spatialFrame,',
+    '...(options.floorAim && !bypassed && !verdict.outsidePlaceFrame ? {',
+    'floorPair: { landmark: { ...landmark }, headingMarker: { ...(tappedAt.heading ?? headingMarker) } },',
+    '} : {}),',
+    '...(verdict.frameChanged ? { referencePhotos } : {}),',
+    '...(originBearingDeg !== null ? { originBearingDeg } : {}),',
+    '...epochField, })',
+  ].join(' ')
+  assert.ok(modal.replace(/\s+/g, ' ').includes(pairResult), 'only measured floor taps accompany the calibration epoch')
   assert.match(modal, /close\(\{ calibration: outcome\.calibration, spatialFrame: outcome\.spatialFrame, \.\.\.epochField \}\)/)
   assert.equal(modal.split('epochField').length, 4, 'declared once and spread into the two results')
 })

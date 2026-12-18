@@ -968,7 +968,9 @@ export class NativeARProvider implements ARProvider, ImageHitTestContract {
   /** A `planes` event, recorded in the epoch of the frame it was read in. */
   private onPlanes(scene: NativeScene, event: NativePlanesEvent): void {
     if (!this.sessionEvents || !this.nativeRunning || this.nativeScene !== scene) return
-    scene.onPlanes(event, this.epochAt(frameClockMs(event?.timestamp)))
+    const epoch = this.epochAt(frameClockMs(event?.timestamp))
+    // A pose can establish a new frame before its first plane batch arrives.
+    if (epoch === this.epochs.epoch) scene.onPlanes(event, epoch)
   }
 
   private onHits(event: NativeHitsEvent): void {
@@ -1339,6 +1341,14 @@ export class NativeARProvider implements ARProvider, ImageHitTestContract {
   trackingStatus(): TrackingStatus {
     if (this.delegate) return this.delegate.trackingStatus()
     return this.tracking
+  }
+
+  get floorView(): ARProvider['floorView'] {
+    if (this.delegate) return this.delegate.floorView?.bind(this.delegate)
+    return () => {
+      if (!this.nativeRunning || !this.projection || !this.transform || !(this.projection[0]! > 0 && this.projection[5]! > 0)) return null
+      return { pose: this.getPose(), intrinsics: intrinsicsFromProjection(this.projection, { width: 1000, height: 1000 }) }
+    }
   }
 
   getCameraFovY(): number {

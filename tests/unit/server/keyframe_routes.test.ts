@@ -452,6 +452,57 @@ async function postQuestCamera(server: RunningServer, base: string, meta: unknow
   return server.form(`${base}/keyframes`, form)
 }
 
+test('sync receipt: a phone keeps the room but only confirms a tag on the current measured floor', async () => {
+  const server = await startServer()
+  try {
+    const position = { x: 0.5, y: 0, z: -0.5 }
+    const syncAnchor = { label: 'Sync point', epoch: 4, position, forward: { x: 1, y: 0, z: 0 } }
+    const floor = {
+      semanticLabel: 'floor', epoch: 4, source: 'arkit', polygon: [[0, 0], [4, 0], [4, -3], [0, -3]],
+      pose: { position: { x: 0, y: 0, z: 0 }, rotation: { x: 0, y: 0, z: 0, w: 1 } },
+    }
+    for (const epoch of [4, 5]) {
+      const reply = await uploadScan(server, 'phone', {
+        frameEpochs: { currentEpoch: epoch },
+        sceneGraph: { source: 'arkit', floorY: 0, epoch: 4, planes: [floor], syncAnchor },
+        detections: [{ label: 'Sync point', origin: 'user', worldPos: position }],
+      })
+      assertEquals('syncPointStatus' in reply && reply.syncPointStatus, epoch === 4 ? 'saved' : 'rejected')
+      const stored = JSON.parse(await fs.readFile(server.dirs.scans + '/' + reply.filename.slice(0, -4) + '.json', 'utf8'))
+      assertEquals(stored.sceneGraph.syncAnchor, epoch === 4 ? syncAnchor : undefined)
+      assertEquals(stored.sceneGraph.planes, [floor])
+    }
+    const none = await uploadScan(server, 'plain', { syncPointStatus: 'saved' })
+    assertFalse('syncPointStatus' in none)
+  } finally { await server.stop() }
+})
+
+test('sync receipt: Quest confirms the mark separately from the planes, even on retry or conflict', async () => {
+  const server = await startServer()
+  try {
+    for (const epoch of [7, 8]) {
+      const { meta, finalize } = await questFixture()
+      const id = await openSession(server)
+      const base = '/sessions/' + id
+      assertEquals((await postQuestCamera(server, base, meta)).status, 200)
+      const syncAnchor = { label: 'Sync point', epoch, position: { x: 0.5, y: 0, z: -0.5 }, forward: { x: 1, y: 0, z: 0 } }
+      finalize.room.syncAnchor = syncAnchor
+      const send = () => server.request('POST', base + '/finalize', finalize)
+      for (let i = 0; i < 2; i++) {
+        const result = (await send()).json()
+        assertEquals(result.roomPlaneStatus, 'saved')
+        assertEquals(result.syncPointStatus, epoch === 7 ? 'saved' : 'rejected')
+        assertFalse('syncAnchor' in result)
+      }
+      const stored = JSON.parse(await fs.readFile(server.dirs.scans + '/' + id + '.json', 'utf8'))
+      assertEquals(stored.sceneGraph.syncAnchor, epoch === 7 ? syncAnchor : undefined)
+      finalize.room.syncAnchor = { ...syncAnchor, epoch: 7, position: { x: 2, y: 0, z: -1 } }
+      const conflict = (await send()).json()
+      assertEquals([conflict.roomPlaneStatus, conflict.syncPointStatus], ['conflict', 'rejected'])
+    }
+  } finally { await server.stop() }
+})
+
 test('Quest room: the native payload draws an aligned metric plan even with one frame, survives retries and withdraws', async () => {
   const server = await startServer()
   try {

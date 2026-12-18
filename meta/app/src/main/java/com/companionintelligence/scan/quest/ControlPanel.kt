@@ -96,9 +96,10 @@ class ControlPanel(
         fun onAskVoice(done: (SceneQuestion?) -> Unit) = done(null)
         fun onCancelVoice() {}
         fun onExportRoom(confirmedPlanes: List<String>) {}
+        fun onCancelRoom() {}
         fun onRoomDecision(add: Boolean, includeMesh: Boolean = false) {}
 
-        /** The consent page's answer: Allow (true) starts the scan, Not now (false) does not. */
+        /** The consent page's answer: Allow (true) continues to room review, Not now (false) does not. */
         fun onConsent(allowed: Boolean)
 
         /** Withdraw, pressed again to confirm: nothing more is sent, and what this headset sent for the scan is deleted. */
@@ -313,7 +314,9 @@ class ControlPanel(
     private var consentBody: TextView? = null
     private var roomBody: TextView? = null
     private var roomQuestion = ""
-    private var roomDeadlineMs = 0L
+    private var roomReadyAt = 0L
+    private var roomAction = "Start + room"
+    private var photosOnly: PanelButton? = null
     private var roomPreview: RoomMapView? = null
     private var roomOutlines: List<RoomPlane> = emptyList()
     private var addRoom: PanelButton? = null
@@ -470,7 +473,7 @@ class ControlPanel(
             val issue = s.scene.roomIssue
             val line = when {
                 issue != null -> issue
-                s.scene.syncPlaced -> "Sync point set · add room to save it"
+                s.scene.syncPlaced -> "Sync point set · saves with room"
                 mapped.isNotEmpty() -> RoomSummary(mapped).short
                 s.scanning || s.withdrawing || s.saving -> ""
                 s.scene.roomAction == "Load room" -> "Load room to include the floor, walls and ceiling."
@@ -563,11 +566,11 @@ class ControlPanel(
                 else -> Status("SIGN IN", Tone.BUSY)
             }
             Page.ROOM -> {
-                val remaining = roomDeadlineMs - clockMs()
-                val canApprove = remaining in 1..(ROOM_REVIEW_MS - STOP_TAP_GUARD_MS)
-                addRoom?.isEnabled = canApprove
-                addMesh?.isEnabled = canApprove && meshAvailable
-                Status("REVIEW ${(remaining.coerceAtLeast(0) + 999) / 1000}s", Tone.BUSY)
+                val ready = clockMs() >= roomReadyAt
+                addRoom?.isEnabled = ready
+                photosOnly?.isEnabled = ready
+                addMesh?.isEnabled = ready && meshAvailable
+                Status("REVIEW", Tone.IDLE)
             }
             else -> s.badge
         })
@@ -584,7 +587,7 @@ class ControlPanel(
                 else -> "Sign in to Companion Scan"
             }
             Page.CONSENT -> s?.consent?.title ?: ScanConsent.WORDS.title
-            Page.ROOM -> "Add room to scan?"
+            Page.ROOM -> "Before you scan"
         }
         set(title, text)
         titleIcon?.icon = when (page) {
@@ -1502,7 +1505,7 @@ class ControlPanel(
 
     /**
      * The consent page, as Unity's: what the scan sends and where, a size smaller than the body text, with Allow and Not now
-     * side by side along the bottom. Either goes back to the main page; Allow then starts the scan.
+     * side by side along the bottom. Either goes back to the main page; Allow continues to room review.
      */
     private fun consentPage(ui: Ui): View {
         val body = ui.text("", Type.SMALL, Theme.BODY).also { consentBody = it }
@@ -1520,52 +1523,59 @@ class ControlPanel(
         return ui.scrollPage(body, row)
     }
 
-    internal fun askAboutRoom(map: RoomSnapshot, server: String) {
-        val surfaces = if (map.count == 1) "one mapped surface" else "${map.count} mapped surfaces"
-        roomDeadlineMs = clockMs() + ROOM_REVIEW_MS
-        meshAvailable = map.hasMesh
+    internal fun askAboutRoom(
+        map: RoomSnapshot?, server: String, unavailable: String = "", recovery: String = "Load room",
+    ) {
+        roomReadyAt = clockMs() + START_TAP_GUARD_MS
+        meshAvailable = map?.hasMesh == true
         addMesh?.visibility = if (meshAvailable) View.VISIBLE else View.GONE
-        val disclosure = if (meshAvailable) {
-            if (map.sync != null) "A mesh can also reveal belongings.\n" else
-                "Add room sends outlines only. A mesh can also reveal belongings.\n"
-        } else ""
-        roomQuestion = "$surfaces · ${map.summary.review}\n" +
-            (if (map.sync != null) "Includes your sync point and heading.\n" else "") +
-            "Server: $server\nAnyone with scan access can see your layout.\n" +
-            disclosure + "Skip room or wait ${ROOM_REVIEW_MS / 1000} seconds to save without the map."
-        roomOutlines = map.preview()
+        roomAction = if (map == null) recovery else "Start + room"
+        addRoom?.set(roomAction, PanelIcon.UPLOAD, ButtonFill.PRIMARY)
+        roomQuestion = if (map == null) {
+            "$unavailable\nLoad a room for a floor plan and sync point. Photos only starts without them.\nServer: $server"
+        } else {
+            val surfaces = if (map.count == 1) "one mapped surface" else "${map.count} mapped surfaces"
+            val disclosure = if (meshAvailable) "\nA 3D mesh can reveal belongings." else ""
+            "$surfaces · ${map.summary.review}\n" +
+                "Start + room sends outlines and any sync point and heading on Stop or pause. " +
+                "Anyone with scan access can see the layout.$disclosure\nServer: $server"
+        }
+        roomOutlines = map?.preview().orEmpty()
         roomPreview?.show(roomOutlines, null, null)
+        roomPreview?.visibility = if (map == null) View.GONE else View.VISIBLE
         set(roomBody, roomQuestion)
         show(Page.ROOM)
     }
 
     private fun roomPage(ui: Ui): View {
         fun choose(add: Boolean, mesh: Boolean = false) {
-            if (page != Page.ROOM || (mesh && !meshAvailable)) return
-            val remaining = roomDeadlineMs - clockMs()
-            // Stop is on the right in Scene. Ignore its second tap even if a controller bypasses the disabled view.
-            if (add && remaining > ROOM_REVIEW_MS - STOP_TAP_GUARD_MS) return
+            // A second press from Start or Allow cannot authorize any upload.
+            if (page != Page.ROOM || (mesh && !meshAvailable) || clockMs() < roomReadyAt) return
             show(Page.MAIN)
-            // A delayed main-thread timeout must not allow a tap after the review period.
-            actions.onRoomDecision(add && remaining > 0, mesh && remaining > 0)
+            actions.onRoomDecision(add, mesh)
         }
         val body = LinearLayout(ui.context).apply {
             orientation = LinearLayout.VERTICAL
             addView(ui.text(roomQuestion, Type.SMALL, Theme.BODY).also { roomBody = it })
-            addView(ui.button("Add room + 3D mesh", PanelIcon.UPLOAD) { choose(true, mesh = true) }.also {
+            addView(ui.button("Start + room + 3D mesh", PanelIcon.UPLOAD) { choose(true, mesh = true) }.also {
                 addMesh = it
                 it.visibility = if (meshAvailable) View.VISIBLE else View.GONE
             }, ui.rowParams(Dimen.SMALL, top = Dimen.GAP))
             addView(RoomMapView(ui.context).also {
                 roomPreview = it
                 it.show(roomOutlines, null, null)
+                it.visibility = if (roomOutlines.isEmpty()) View.GONE else View.VISIBLE
             }, ui.rowParams(152f, top = 12f))
         }
         return ui.scrollPage(body, ui.grid(
-            ui.button("Skip room", PanelIcon.CLOSE) { choose(false) } to GridRow.Cell(0),
-            ui.button("Add room", PanelIcon.UPLOAD, ButtonFill.PRIMARY) { choose(true) }
-                .also { addRoom = it } to GridRow.Cell(1),
-            columns = 2,
+            ui.button("Back", PanelIcon.BACK) {
+                show(Page.MAIN)
+                actions.onCancelRoom()
+            } to GridRow.Cell(0),
+            ui.button("Photos only", PanelIcon.CAMERA) { choose(false) }
+                .also { photosOnly = it } to GridRow.Cell(1),
+            ui.button(roomAction, PanelIcon.UPLOAD, ButtonFill.PRIMARY) { choose(true) }
+                .also { addRoom = it } to GridRow.Cell(2),
         ))
     }
 
@@ -1757,7 +1767,8 @@ class ControlPanel(
         val hint = when {
             !s.scanning -> help(s.stylus, s.stylusHand)
             s.scene.syncPrompt != null -> "Repeat the same two marks in each scan."
-            s.scene.syncAction != null -> "Pinch a tag to select it. Press B to stop."
+            s.scene.syncPlaced -> "Pinch a tag to select it. Press B to stop."
+            s.scene.syncAction != null -> "Set a sync point to align scans. Press B to stop."
             else -> null
         }
         val key = "$hint\u0000${s.message}\u0000${s.warning}"
@@ -1845,8 +1856,7 @@ class ControlPanel(
 
         /** The notice's most lines: what the space between the rows and the buttons holds at its least size. */
         private const val NOTICE_LINES = 6
-        internal const val ROOM_REVIEW_MS = 45_000L
-        private const val STOP_TAP_GUARD_MS = 500L
+        private const val START_TAP_GUARD_MS = 500L
 
         /** The badge's leading dot while a scan records, as Unity writes it. */
         const val DOT = "●"

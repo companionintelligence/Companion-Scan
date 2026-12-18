@@ -24,6 +24,7 @@ export type InferServerErrorCode =
   | 'unavailable'
   | 'model-loading'
   | 'model-failed'
+  | 'invalid-reply'
   | 'network'
   | 'http'
 
@@ -82,7 +83,11 @@ function classifyHttpError(status: number, bodyText: string, retryAfter: string 
   if (status === 404) {
     return { error: new InferServerError('No Scan server answers at this address', 'no-server', status), retry: false }
   }
-  // 502: the Vite proxy could not reach the server (restarting, or Tailscale is down).
+  // The Scan route answered. Do not re-submit a photo repeatedly at Finish or blame the connection.
+  if (status === 502 && body.code === 'invalid-reply') {
+    return { error: new InferServerError('Recognition returned no usable answer', 'invalid-reply', status), retry: false }
+  }
+  // A bare 502 can come from a proxy that could not reach the server.
   // To the person that is a network failure, so it gets the network message and a retry.
   if (status === 502) {
     return { error: new InferServerError(`Inference server 502: ${message}`, 'network', status), retry: true }

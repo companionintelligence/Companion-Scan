@@ -273,7 +273,7 @@ export interface NativePlane {
 }
 
 /**
- * The planes ARCore or ARKit tracks now (tracked and not merged into another), sent at most once a second and only when one changed.
+ * The planes ARCore or ARKit tracks now (tracked and not merged into another), sent at most once a second on change or tracking recovery.
  * A plane that stops being tracked is left out without a word; one that another plane took over is named in `subsumed`,
  * once, so the page can drop it: its area is the other plane's now (`capabilities().planes`). ARKit's planes use the same
  * type names, from their alignment.

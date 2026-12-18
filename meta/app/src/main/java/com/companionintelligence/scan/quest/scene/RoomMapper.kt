@@ -143,7 +143,7 @@ internal class RoomMapper(private val activity: Activity, private val feature: M
         }
     }
 
-    /** Called only at Stop after containment and outline IDs have just been checked. MRUK 0.15
+    /** Called only for the pre-scan review after containment and outline IDs have just been checked. MRUK 0.15
      * AnchorProceduralMesh parents the raw global mesh to the GLOBAL_MESH anchor, not the room.
      * If this relationship is ambiguous, share only the reviewed structural planes. */
     fun freezeMesh(): RoomMesh? {

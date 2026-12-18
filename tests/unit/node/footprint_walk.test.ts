@@ -322,3 +322,17 @@ test('Leave this scan? starts on Keep scanning, and each answer is its own', asy
     assert.equal(await asking, answer)
   }
 })
+
+test('More offers the two-tap sync flow on capable walks and closes before it starts', () => {
+  let started = false
+  const rig = moreRig({ syncPoint: () => ({ placed: started, start() { started = true } }) })
+  const sheet = rig.more.open()
+  const button = fake(sheet.element).querySelector('#sync-point-btn')!
+  assert.match(button.textContent, /Set sync point/)
+  button.click()
+  assert.equal(sheet.open, false)
+  assert.equal(started, true)
+  assert.match(fake(rig.more.open().element).querySelector('#sync-point-btn')!.textContent, /Replace sync point/)
+  const blocked = moreRig({ syncPoint: () => ({ placed: false, start: assert.fail }), captureOff: () => 'Offline' })
+  assert.equal(fake(blocked.more.open().element).querySelector('#sync-point-btn')!.getAttribute('aria-disabled'), 'true')
+})

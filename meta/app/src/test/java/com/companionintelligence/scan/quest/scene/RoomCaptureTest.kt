@@ -98,6 +98,7 @@ class RoomCaptureTest {
         approved: ApprovedRoom? = snapshot.approve(true, 7, true),
         response: String = ""","roomPlaneCount":7,"roomPlaneStatus":"saved" """,
         retry: Boolean = false,
+        notice: String? = null,
     ): Pair<KeyframeUploader.Status, JsonObject> {
         val https = HttpsTestServer()
         val uploader = KeyframeUploader(sleeper = {})
@@ -115,7 +116,9 @@ class RoomCaptureTest {
                     PinholeIntrinsics(800.0, 800.0, 640.0, 480.0, 1280, 960), 1280, 960).toJson()
             }
             for (meta in records) assertTrue(uploader.offer(byteArrayOf(1)) { meta })
-            uploader.finish(approved)
+            uploader.finish(approved, notice)
+            // Android may deliver onPause immediately after Stop.
+            uploader.finish()
             val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
             while (uploader.busy() && System.nanoTime() < deadline) Thread.sleep(10)
             val status = uploader.status()
@@ -132,6 +135,8 @@ class RoomCaptureTest {
             val body = request.body.readUtf8()
             if (retry) {
                 assertEquals(body, server.takeRequest().body.readUtf8())
+            }
+            if (retry && approved?.sync == null) {
                 val fixture = File(requireNotNull(System.getProperty("questRoomFixture"))).readText()
                 assertEquals(Json.parseToJsonElement(fixture), buildJsonObject {
                     put("meta", Json.parseToJsonElement(records.single()))
@@ -143,6 +148,85 @@ class RoomCaptureTest {
             uploader.close()
             https.close()
         }
+    }
+
+    private val identity = "user@example.org" to null
+    private val mark = SyncPoint(7, -54321, Vec3(1.0, 0.0, 1.0), Vec3.Z)
+
+    @Test
+    fun beforeStartRequiresOneFloorAndBindsToTheReviewedServerAccountAndOrigin() {
+        for (bad in listOf(emptyList(), planes.drop(1), planes + planes.first(), planes.map {
+            if (it.label == "Floor") it.copy(corners = emptyList()) else it
+        })) {
+            val offer = RoomOffer("https://server/", identity, 7, bad) { error("no mesh without a floor") }
+            assertNull(offer.snapshot)
+            assertNull(offer.approve(7, planes, true, false))
+        }
+        val offer = RoomOffer("https://server/", identity, 7, planes)
+        assertTrue(offer.matches("https://server/", identity))
+        assertFalse(offer.matches("https://server/other/", identity))
+        assertFalse(offer.matches("https://server/", "other@example.org" to null))
+        assertFalse(RoomOffer("https://server/", null to "one", 7, planes).matches("https://server/", null to "two"))
+        assertNull(offer.approve(8, planes, true, false))
+        assertNull(offer.approve(7, emptyList(), true, false))
+        assertNull(offer.approve(7, planes.drop(1), true, false))
+        assertNull(offer.approve(7, planes, false, false))
+        assertNull(offer.approve(7, planes, true, true))
+    }
+
+    @Test
+    fun pauseAndRetryCarryTheSameReviewedRoomAndCompletedMarkWithSeparateMeshChoice() {
+        val source = planes.toMutableList()
+        val offer = RoomOffer("https://server/", identity, 7, source) {
+            RoomMesh.freeze(vertices, triangle, RigidPose.IDENTITY)
+        }
+        val room = offer.approve(7, source, true, false)!!
+        val mesh = offer.approve(7, source, true, true)!!
+        source.clear()
+        val save = room.finish(7, true, source, mark, false)
+        assertNull(save.notice)
+        assertFalse(save.room!!.hasMesh)
+        assertTrue(mesh.finish(7, true, emptyList(), mark, false).room!!.hasMesh)
+        val (status, request) = send(approved = save.room, retry = true,
+            response = ""","roomPlaneCount":7,"roomPlaneStatus":"saved","syncPointStatus":"saved" """)
+        assertEquals(mark.document(), request["room"]!!.jsonObject["syncAnchor"])
+        assertEquals("7 room planes saved · Sync point saved", status.room!!.message)
+    }
+
+    @Test
+    fun revokedOrResetWalkExplainsTheOmissionAndInvalidMarksCannotBlockThePlanes() {
+        val room = RoomOffer("https://server/", identity, 7, planes).approve(7, planes, true, false)!!
+        for (skipped in listOf(room.finish(8, true, emptyList(), mark, false),
+            room.finish(7, false, planes, mark, false),
+            room.finish(7, true, planes.drop(1), mark, false))) {
+            assertNull(skipped.room)
+            val (status, request) = send(approved = null, notice = skipped.notice)
+            assertFalse(request.containsKey("room"))
+            assertTrue(status.room!!.message.startsWith("Room skipped"))
+        }
+        for (point in listOf(null, mark.copy(epoch = 8), mark.copy(position = Vec3.Y), mark.copy(floorId = 1))) {
+            val skipped = room.finish(7, true, planes, point, true)
+            assertNull(skipped.room!!.sync)
+            assertTrue(skipped.notice!!.contains("Sync point"))
+        }
+        assertNull(room.finish(7, true, planes, null, false).notice)
+    }
+
+    @Test
+    fun onlyTheReceiptForAnActuallySubmittedPointCanConfirmASyncSave() {
+        val approved = snapshot.approve(true, 7, true)!!.withPoint(mark)!!
+        val ok = ""","roomPlaneCount":7,"roomPlaneStatus":"saved" """
+        for (state in listOf("saved", "rejected", "unexpected", null)) {
+            val response = if (state == null) ok else ok + ""","syncPointStatus":"$state" """
+            val (status, _) = send(approved = approved, response = response)
+            val expected = if (state == "saved" || state == "rejected") state else "unconfirmed"
+            assertEquals("7 room planes saved · Sync point $expected", status.room!!.message)
+            assertEquals(state == "saved", status.room!!.complete)
+        }
+        val (unmarked, _) = send(response = ok + ""","syncPointStatus":"saved" """)
+        assertFalse(unmarked.room!!.message.contains("Sync point"))
+        val (other, _) = send(approved = approved, response = ""","roomPlaneStatus":"invalid","syncPointStatus":"saved" """)
+        assertFalse(other.room!!.message.contains("Sync point saved"))
     }
 
     @Test

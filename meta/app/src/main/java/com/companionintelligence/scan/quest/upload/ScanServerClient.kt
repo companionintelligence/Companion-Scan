@@ -52,7 +52,7 @@ enum class FailKind {
 }
 
 /** Independent confirmation of the optional room attachment. A saved session alone cannot prove that it was accepted. */
-data class RoomResult(val count: Int, val message: String)
+data class RoomResult(val count: Int, val message: String, val complete: Boolean = count > 0)
 
 /**
  * The existing routes the capture uses, and nothing else (server/main.ts, server/portal_auth.ts):
@@ -196,7 +196,14 @@ class ScanServerClient(
                         record["roomMeshStatus"] == JsonPrimitive("saved") -> " · Mesh saved"
                         else -> " · Mesh save unconfirmed"
                     }
-                    RoomResult(room.count, planes + detail)
+                    val sync = if (room.sync == null) "" else when (record["syncPointStatus"]) {
+                        JsonPrimitive("saved") -> " · Sync point saved"
+                        JsonPrimitive("rejected") -> " · Sync point rejected"
+                        else -> " · Sync point unconfirmed"
+                    }
+                    val complete = (room.sync == null || record["syncPointStatus"] == JsonPrimitive("saved")) &&
+                        (!room.hasMesh || (sentMesh && record["roomMeshStatus"] == JsonPrimitive("saved")))
+                    RoomResult(room.count, planes + sync + detail, complete)
                 }
                 record["roomPlaneStatus"] == JsonPrimitive("epoch-mismatch") ->
                     RoomResult(0, "Room skipped. Tracking changed.")

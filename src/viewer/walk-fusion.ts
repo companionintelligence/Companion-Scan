@@ -25,7 +25,8 @@ export function combinePoints(base: THREE.Object3D, moving: THREE.Object3D, fit:
         const r = b.getX(i),
           g = b.getY(i),
           bl = b.getZ(i)
-        if (![p.x, p.y, p.z, r, g, bl].every(Number.isFinite) || p.length() > 500) throw Error('Invalid sample')
+        if (![p.x, p.y, p.z, r, g, bl].every(Number.isFinite) || p.length() > 500)
+          throw Error('Invalid sample')
         // 1.5 cm voxels, signed indices fit in 17 bits per axis.
         const key =
           (Math.round(p.x / 0.015) * 131072 + Math.round(p.y / 0.015)) * 131072 + Math.round(p.z / 0.015)
@@ -60,9 +61,27 @@ export function combinePoints(base: THREE.Object3D, moving: THREE.Object3D, fit:
   return cloud
 }
 
-export async function exportCombined(cloud: THREE.Points) {
+// Snapshot the visible layers before waiting for the exporter. The reference
+// surface occludes points behind walls. Never export hidden depth or cameras.
+export function combinedLayers(cloud: THREE.Points, surface?: THREE.Group) {
+  const layers = new THREE.Group()
+  layers.name = 'Aligned walks'
+  layers.add(cloud.clone())
+  if (surface) {
+    const mesh = surface.clone()
+    mesh.name = 'Reference surface'
+    mesh.traverse((item) => {
+      if (item instanceof THREE.Camera || item instanceof THREE.Points) item.visible = false
+    })
+    layers.add(mesh)
+  }
+  return layers
+}
+
+export async function exportCombined(cloud: THREE.Points, surface?: THREE.Group) {
+  const layers = combinedLayers(cloud, surface)
   const { GLTFExporter } = await import('three/addons/exporters/GLTFExporter.js')
-  const out = await new GLTFExporter().parseAsync(cloud, { binary: true, onlyVisible: false })
+  const out = await new GLTFExporter().parseAsync(layers, { binary: true, onlyVisible: true })
   if (!(out instanceof ArrayBuffer)) throw Error('Export failed')
   const url = URL.createObjectURL(new Blob([out], { type: 'model/gltf-binary' }))
   const a = document.createElement('a')

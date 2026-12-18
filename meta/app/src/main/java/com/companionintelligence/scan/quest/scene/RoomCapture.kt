@@ -41,7 +41,7 @@ internal class RoomSummary(planes: List<RoomPlane>) {
     }
 }
 
-/** Keep only local handles at Start. A different room or tracking origin cannot be attached at Stop. */
+/** Keep local handles for the reviewed room. A different room or tracking origin cannot be attached at Stop. */
 internal class RoomCapture private constructor(private val epoch: Int, private val ids: Set<Long>) {
     companion object {
         fun begin(epoch: Int, planes: List<RoomPlane>): RoomCapture? {
@@ -54,7 +54,7 @@ internal class RoomCapture private constructor(private val epoch: Int, private v
             planes.filter { it.label == "Floor" || it.label == "Wall" }.map { it.id }.toSet()
     }
 
-    /** Show the same eligibility check during capture that will guard the review at Stop. */
+    /** Show the same eligibility check during capture that guards the attachment at Stop. */
     fun mismatch(currentEpoch: Int, planes: List<RoomPlane>): String? = when {
         currentEpoch != epoch -> "Tracking reset. Reload the room and rescan."
         planes.isEmpty() -> "Map lost. Return to the starting room."
@@ -95,9 +95,57 @@ internal class RoomSnapshot(val epoch: Int, surfaces: List<RoomPlane>, private v
 internal class ApprovedRoom(val epoch: Int, private val planes: List<RoomPlane>, private val mesh: RoomMesh? = null, val sync: SyncPoint? = null) {
     val hasMesh get() = mesh != null
     val count get() = planes.size
+    fun withPoint(point: SyncPoint): ApprovedRoom? =
+        if (point.valid(epoch, planes)) ApprovedRoom(epoch, planes, mesh, point) else null
+
     fun document(includeMesh: Boolean = true): JsonObject {
         val room = roomDocument(planes, epoch)
         val base = if (sync != null && sync.valid(epoch, planes)) JsonObject(room + ("syncAnchor" to sync.document())) else room
         return if (includeMesh && mesh != null) JsonObject(base + ("mesh" to mesh.document(epoch))) else base
+    }
+}
+
+/** An offer expires when dismissed, paused or used. The account key is local and never serialized. */
+internal class RoomOffer(
+    val server: String,
+    private val identity: Pair<String?, String?>,
+    epoch: Int,
+    planes: List<RoomPlane>,
+    mesh: () -> RoomMesh? = { null },
+) {
+    private val source = RoomCapture.begin(epoch, planes)?.takeIf {
+        planes.singleOrNull { it.label == "Floor" }?.corners?.size?.let { size -> size >= 3 } == true
+    }
+    val snapshot = source?.snapshot(epoch, planes, mesh)
+
+    fun matches(server: String, identity: Pair<String?, String?>) =
+        server == this.server && identity == this.identity
+
+    fun approve(current: Int, planes: List<RoomPlane>, permitted: Boolean, includeMesh: Boolean): RoomWalk? {
+        if (source == null || snapshot == null || (includeMesh && !snapshot.hasMesh)) return null
+        if (source.mismatch(current, planes) != null) return null
+        val approved = snapshot.approve(true, current, permitted, includeMesh) ?: return null
+        return RoomWalk(source, approved)
+    }
+}
+
+/** One immutable map, even when focus or the current pose is lost just before Stop.
+ * Never substitute later MRUK geometry for the outlines and optional mesh the person reviewed. */
+internal class RoomWalk(private val source: RoomCapture, private val approved: ApprovedRoom) {
+    val epoch get() = approved.epoch
+    fun mismatch(current: Int, planes: List<RoomPlane>) = source.mismatch(current, planes)
+
+    data class Save(val room: ApprovedRoom?, val notice: String? = null)
+
+    fun finish(current: Int, permitted: Boolean, planes: List<RoomPlane>, point: SyncPoint?, incomplete: Boolean): Save {
+        if (!permitted) return Save(null, "Room skipped. Spatial access removed.")
+        if (approved.epoch != current) return Save(null, "Room skipped. Tracking changed.")
+        if (planes.isNotEmpty() && mismatch(current, planes) != null) return Save(null, "Room skipped. Map changed.")
+        if (point == null) return Save(approved, if (incomplete) "Sync point incomplete" else null)
+        val marked = approved.withPoint(point)
+        if (marked == null || (planes.isNotEmpty() && !point.valid(current, planes))) {
+            return Save(approved, "Sync point skipped. Floor changed.")
+        }
+        return Save(marked)
     }
 }

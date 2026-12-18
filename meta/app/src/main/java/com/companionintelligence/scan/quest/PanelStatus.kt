@@ -595,7 +595,7 @@ internal object PanelStatus {
                 u.room != null -> {
                     val partial = if (u.failed > 0) " · ${u.failed} frames missing" else ""
                     Status("Scan saved$elsewhere · ${u.room.message}$partial",
-                        if (u.room.count > 0 && u.failed == 0) Tone.OK else Tone.BUSY)
+                        if (u.room.complete && u.failed == 0) Tone.OK else Tone.BUSY)
                 }
                 u.failed > 0 -> Status("Saved$elsewhere · ${u.failed} frames missing", Tone.BUSY)
                 else -> Status("Saved on ${u.server?.let(::hostName) ?: "the server"}", Tone.OK)

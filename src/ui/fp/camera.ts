@@ -88,7 +88,7 @@ export interface CameraHud {
   /** The Photos paused pill along the top, while Pause photos is on. */
   setPhotosPaused(paused: boolean): void
   /** Add a thing's mode with the plate's line (the instruction, or the miss), or null to leave it. */
-  setAdding(line: string | null): void
+  setAdding(line: string | null, title?: string): void
   /** A25b2: the success pill under the coach for 4 s, Lined up with Home, as a later room's walk begins. */
   linedUp(text: string): void
 }
@@ -226,6 +226,7 @@ export function mountCamera(doc: Document, host: Element, handlers: CameraHandle
   let mapView: FootprintView | null = null
   /** Add a thing's line while the mode is on. */
   let adding: string | null = null
+  let addingTitle: string = WALK_COPY.addThing
   let lastState: CameraState | null = null
   let lastRoom: { room: FootprintRoom, options: Omit<FootprintOptions, 'preset'> } | null = null
 
@@ -263,7 +264,7 @@ export function mountCamera(doc: Document, host: Element, handlers: CameraHandle
       const views = state.photos ? viewSummary(state.photos) : ''
       if (mapViews.textContent !== views) mapViews.textContent = views
     }
-    const label = adding === null ? state.context : WALK_COPY.addThing
+    const label = adding === null ? state.context : addingTitle
     const key = `${line.id}|${line.text}|${blocking ? '' : label}`
     if (key !== shownCoach) {
       shownCoach = key
@@ -391,7 +392,8 @@ export function mountCamera(doc: Document, host: Element, handlers: CameraHandle
         linedTimer = null
       }, LINED_UP_MS)
     },
-    setAdding(line) {
+    setAdding(line, title) {
+      addingTitle = title ?? WALK_COPY.addThing
       adding = line
       const on = line !== null
       element.classList.toggle('is-adding', on)

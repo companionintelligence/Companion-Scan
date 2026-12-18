@@ -283,6 +283,7 @@ export function askThingName(
 // ── More (A14) ──────────────────────────────────────────────────────────────────
 
 export interface WalkMoreDeps {
+  syncPoint?(): { placed: boolean; start(): void } | null
   server(): string
   /** The walk is sending photos for 3D now. */
   sending(): boolean
@@ -368,6 +369,18 @@ export function mountWalkMore(doc: Document, deps: WalkMoreDeps, stack: BackStac
       : fpRow(doc, { title: WALK_COPY.addThing, icon: 'plus', trailing: { kind: 'chevron' }, onClick: go(deps.addThing) })
     add.id = 'add-thing-btn'
     list.push(add)
+    const sync = deps.syncPoint?.()
+    if (sync) {
+      const title = sync.placed ? 'Replace sync point' : 'Set sync point'
+      const row = off
+        ? fpRow(doc, { title, icon: 'map-pin', unavailable: off })
+        : fpRow(doc, {
+          title, icon: 'map-pin', secondary: 'Line up two walks using the same floor spot and direction.',
+          trailing: { kind: 'chevron' }, onClick: go(sync.start),
+        })
+      row.id = 'sync-point-btn'
+      list.push(row)
+    }
     const blocked = off ?? deps.personBlocked()
     const recording = deps.personRecording()
     const person = blocked && recording === null

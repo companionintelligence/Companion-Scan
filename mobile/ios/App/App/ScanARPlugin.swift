@@ -221,7 +221,9 @@ public class ScanARPlugin: CAPPlugin, CAPBridgedPlugin, ARSessionDelegate {
     private var lastPointsAt: TimeInterval = 0
     private var lastHitsAt: TimeInterval = 0
     private var lastPlanesAt: TimeInterval = 0
-    /// Each plane last sent, by id, as a coarse signature: an event goes only when one changed.
+    /// Recovery may start a new tracking epoch even when the floor has not moved.
+    private var refreshPlanes = false
+    /// Each plane last sent, by id, as a coarse signature.
     private var sentPlanes: [String: String] = [:]
     private var savedWebViewOpaque = true
     private var savedWebViewBackground: UIColor?
@@ -559,6 +561,7 @@ public class ScanARPlugin: CAPPlugin, CAPBridgedPlugin, ARSessionDelegate {
         self.lastHitsAt = 0
         self.lastPlanesAt = 0
         self.sentPlanes = [:]
+        self.refreshPlanes = false
         self.recentPoses = []
         self.failure = nil
         self.sessionNumber = 1
@@ -1084,6 +1087,7 @@ public class ScanARPlugin: CAPPlugin, CAPBridgedPlugin, ARSessionDelegate {
 
     public func session(_ session: ARSession, cameraDidChangeTrackingState camera: ARCamera) {
         guard sendsSessionEvents, session === arView?.session else { return }
+        if case .normal = camera.trackingState { refreshPlanes = true }
         let state = ScanARPlugin.describe(camera.trackingState)
         print("[ScanAR] Tracking state: \(state)")
         notifyListeners("tracking", data: ["state": state])
@@ -1213,7 +1217,8 @@ public class ScanARPlugin: CAPPlugin, CAPBridgedPlugin, ARSessionDelegate {
             lastHitsAt = now
             castHitGrid(from: frame, in: session)
         }
-        if now - lastPlanesAt >= planesInterval {
+        // The page finds the new epoch from the recovered pose. Send planes after it.
+        if sentPose, now - lastPlanesAt >= planesInterval, case .normal = frame.camera.trackingState {
             lastPlanesAt = now
             sendPlanes(frame.anchors, timestamp: now)
         }
@@ -1230,7 +1235,7 @@ public class ScanARPlugin: CAPPlugin, CAPBridgedPlugin, ARSessionDelegate {
 
     // MARK: - Planes
 
-    /// The planes ARKit holds, as the Android plugin sends ARCore's: at most once a second, and only when one changed. A
+    /// The planes ARKit holds, as on Android: at most once a second, on change or tracking recovery. A
     /// plane ARKit no longer holds (merged into another) is named in `subsumed` once.
     private func sendPlanes(_ anchors: [ARAnchor], timestamp: TimeInterval) {
         let planes = anchors.compactMap { $0 as? ARPlaneAnchor }
@@ -1244,7 +1249,8 @@ public class ScanARPlugin: CAPPlugin, CAPBridgedPlugin, ARSessionDelegate {
         }
         let gone = sentPlanes.keys.filter { !held.contains($0) }
         let changed = signatures.contains { sentPlanes[$0.key] != $0.value }
-        if gone.isEmpty && !changed { return }
+        if gone.isEmpty && !changed && !refreshPlanes { return }
+        refreshPlanes = false
         sentPlanes = signatures
         var data: [String: Any] = ["timestamp": timestamp, "planes": entries]
         if !gone.isEmpty { data["subsumed"] = gone }

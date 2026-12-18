@@ -37,7 +37,7 @@
  * artifact, not a logical object, and stamping it would double-count in any
  * traversal that does not guard the way hasLabelledAncestor() does.
  */
-import { roomWithMark } from '../ar/floor-mark.ts'
+import { roomWithMark, stillReviewed, SyncReviewChanged, withFloorMark, type ReviewedSync } from '../ar/floor-mark.ts'
 import * as THREE from 'three'
 import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js'
 import type { DetectionStore, StoredDetection } from '../scene/store'
@@ -61,7 +61,7 @@ import { labelDisplayHex } from '../shared/cv-palette.ts'
 import { calibrationFrameIdOf } from '../world/frame-replacement.ts'
 import { CROP_FIELD_PREFIX, cropReference } from '../shared/scan-crops.ts'
 import { scanOutboxForCapture } from '../capture/scan-outbox-page.ts'
-import type { FinishedWalk, UploadProgress } from '../capture/scan-outbox.ts'
+import { syncReceipt, type SyncPointStatus, type FinishedWalk, type UploadProgress } from '../capture/scan-outbox.ts'
 import { OBJECT_FACT_KEYS, isFactsEmpty } from '../shared/object-facts.ts'
 import { isObjectId } from '../shared/object-id.ts'
 import { isMeasuredBox, reviewedByUser } from '../spatial/resolver.ts'
@@ -244,6 +244,9 @@ export interface ExportData {
    * Absent or null: a scan with no scene, exported as it always was.
    */
   sceneGraph?: SceneCapability | null
+  reviewedSync?: ReviewedSync
+  /** An explicit solo save must stay solo even if AR refines the floor while waiting. */
+  omitPhoneSync?: boolean
   /**
    * The room Apple's RoomPlan took as the scan ended, on an iPhone with LiDAR with Room on (src/ar/room-model.ts, a
    * prototype). Sent as the upload's `roomPlan` part, JSON text beside `file` and `metadata`, which the server keeps as
@@ -298,6 +301,7 @@ export interface ExportResult {
   filename: string
   size: number
   uploadedFilename?: string
+  syncPointStatus?: SyncPointStatus
   upload: UploadOutcome
   /** With 'queued-offline': it waits for the person to sign in, not for the network (src/ui/queue-notice.ts says so). */
   heldForSignIn?: boolean
@@ -350,6 +354,8 @@ export function announceScanUploaded(filename: string, objectIds: readonly strin
 }
 
 export async function exportToGLB(data: ExportData, options: ExportOptions = {}): Promise<ExportResult> {
+  const review = data.reviewedSync
+  if (review) data = { ...data, sceneGraph: review.scene, frameEpochs: review.frameEpochs }
   const { store, pointCloud, poseHistory, scanEntry, geoFix, geoSession, qualitySummary, frameEpochs, sceneGraph } = data
   const {
     download = true,
@@ -362,7 +368,7 @@ export async function exportToGLB(data: ExportData, options: ExportOptions = {})
 
   // The runtime's room structure as it stands, read once, before anything is built, as the detections are below: the
   // file and its sidecar describe one moment of it.
-  const roomScene = sceneSnapshotOf(sceneGraph)
+  const roomScene = review?.room ?? sceneSnapshotOf(sceneGraph)
 
   // The LiDAR layer's points as they stand, read once, for the same reason: the group below and the sidecar are made from this one
   // reading. Null for a scan with none, which writes nothing of the layer.
@@ -423,7 +429,10 @@ export async function exportToGLB(data: ExportData, options: ExportOptions = {})
   // are all in this run's frame, and a detection an earlier run saved (a reload, a loaded session) has its
   // position in another one: filed here it would be exported under a calibration it was never measured
   // against. Those stay in the record and out of the file. See DetectionStore.currentRunDetections.
-  const boxes = [...store.currentRunDetections().values()].filter(isBoxDetection)
+  const detections = store.currentRunDetections()
+  if (review && !stillReviewed(review, detections)) throw new SyncReviewChanged()
+  // Recognition may add other objects after Save. The point itself must be the reviewed tag.
+  const boxes = [...detections].map(([key, tag]) => review && key === review.key ? review.tag : tag).filter(isBoxDetection)
 
   scene.userData = {
     generator:       'ci-spatial',
@@ -700,7 +709,13 @@ export async function exportToGLB(data: ExportData, options: ExportOptions = {})
       node.material = new THREE.MeshBasicMaterial({ map, side: THREE.DoubleSide })
     }
     if (meshes.group) roomGroup.add(meshes.group)
-    sidecarScene = roomWithMark(sceneGraph, sceneGraphForSidecar(volumesStillInScan(roomScene, boxes), meshes.kept), boxes)
+    const summary = sceneGraphForSidecar(volumesStillInScan(roomScene, boxes), meshes.kept)
+    const marked = review
+      ? withFloorMark(review.mark, summary, boxes, frameEpochs?.currentEpoch)
+      : roomWithMark(data.omitPhoneSync ? undefined : sceneGraph, summary, boxes, frameEpochs?.currentEpoch)
+    if (review && !marked.syncAnchor) throw new SyncReviewChanged()
+    if (marked.syncAnchor) scene.userData.syncAnchor = marked.syncAnchor
+    sidecarScene = marked
   }
 
   // ── 6. Pack as GLB, trigger local download, and upload to server ──────────
@@ -728,6 +743,7 @@ export async function exportToGLB(data: ExportData, options: ExportOptions = {})
   )
 
   let uploadedFilename: string | undefined
+  let syncPointStatus: SyncPointStatus | undefined
   let uploadOutcome: UploadOutcome = 'skipped'
   let keptOnDevice = false
   let heldForSignIn = false
@@ -738,6 +754,7 @@ export async function exportToGLB(data: ExportData, options: ExportOptions = {})
   } else if (upload) {
     const result = await uploadToServer(buffer, filename, data, boxes, objectIds, crops, sidecarScene, autoSaved, capturedAt, serverSessionId, lidar)
     uploadedFilename = result.filename
+    syncPointStatus = result.syncPointStatus
     uploadOutcome = result.outcome
     keptOnDevice = result.keptOnDevice ?? false
     heldForSignIn = result.heldForSignIn === true
@@ -745,6 +762,7 @@ export async function exportToGLB(data: ExportData, options: ExportOptions = {})
   }
   return {
     filename, size: buffer.byteLength, uploadedFilename, upload: uploadOutcome, savedLocally, keptOnDevice, glb: buffer,
+    ...syncReceipt(syncPointStatus),
     ...(metadata ? { metadata } : {}),
     ...(heldForSignIn ? { heldForSignIn } : {}),
   }
@@ -893,7 +911,7 @@ async function uploadToServer(
   serverSessionId: string | null,
   /** The LiDAR points the GLB's group was built from, or null for a scan without the layer: the sidecar names what the file holds. */
   lidar: LidarSnapshot | null,
-): Promise<{ filename?: string; outcome: UploadOutcome; keptOnDevice?: boolean; heldForSignIn?: boolean }> {
+): Promise<{ filename?: string; syncPointStatus?: SyncPointStatus; outcome: UploadOutcome; keptOnDevice?: boolean; heldForSignIn?: boolean }> {
   const { scanEntry } = data
   try {
     const metadata = scanMetadata(filename, data, boxes, objectIds, sceneGraph, autoSaved, capturedAt, serverSessionId, lidar)
@@ -908,6 +926,7 @@ async function uploadToServer(
         autoSaved,
         objectIds,
         ...(data.walk ? { walk: data.walk } : {}),
+        ...(data.reviewedSync ? { syncPointRequested: true } : {}),
         ...(scanEntry?.projectId && scanEntry.newArea ? { newRoom: { projectId: scanEntry.projectId, area: scanEntry.newArea } } : {}),
         body: {
           glb: new Uint8Array(buffer),
@@ -917,7 +936,7 @@ async function uploadToServer(
         },
         ...(data.onUploadProgress ? { onProgress: data.onUploadProgress } : {}),
       })
-      if (kept.outcome === 'uploaded') return { filename: kept.filename, outcome: 'uploaded' }
+      if (kept.outcome === 'uploaded') return { filename: kept.filename, outcome: 'uploaded', ...syncReceipt(kept.syncPointStatus) }
       if (kept.outcome === 'queued' && kept.heldForSignIn) return { outcome: 'queued-offline', keptOnDevice: true, heldForSignIn: true }
       if (kept.outcome === 'queued') return { outcome: 'queued-offline', keptOnDevice: true }
       return { outcome: 'failed', keptOnDevice: kept.localId !== null }
@@ -946,12 +965,12 @@ async function uploadToServer(
       return { outcome: 'queued-offline' }
     }
     if (resp.ok) {
-      const { filename: saved, roomPlan, roomPlanRejected } = await resp.json() as { filename: string; roomPlan?: string; roomPlanRejected?: string }
+      const { filename: saved, roomPlan, roomPlanRejected, syncPointStatus } = await resp.json() as { filename: string; syncPointStatus?: unknown; roomPlan?: string; roomPlanRejected?: string }
       console.log(`[export] Uploaded to server: ${saved}`)
       // The room never costs the scan: the server says what became of it, and the scan is saved either way.
       if (roomPlan) console.log(`[export] The RoomPlan room went with it: ${roomPlan}`)
       if (roomPlanRejected) console.warn(`[export] The server did not keep the RoomPlan room: ${roomPlanRejected}`)
-      return { filename: saved, outcome: 'uploaded' }
+      return { filename: saved, outcome: 'uploaded', ...syncReceipt(syncPointStatus) }
     }
     // The server wants a sign-in. Nothing is wrong with the scan, and in an app this is its only copy, so it is kept on
     // the device and sent once the person has signed in. When it cannot be kept, this is the failure it looks like.

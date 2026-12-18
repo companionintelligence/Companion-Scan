@@ -925,8 +925,8 @@ class ControlPanelScreensTest {
         val snapshot = RoomCapture.begin(1, planes)!!.snapshot(1, planes) {
             RoomMesh.freeze(floatArrayOf(0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 1f), intArrayOf(0, 1, 2), RigidPose.IDENTITY)
         }!!
-        val action = "Add room + 3D mesh"
-        for (choice in listOf("Add room", action, "timeout")) {
+        val action = "Start + room + 3D mesh"
+        for (choice in listOf("Start + room", action, "Photos only")) {
             panel.askAboutRoom(snapshot, PanelFixtures.SERVER)
             button(root, action).performClick()
             assertEquals(ControlPanel.Page.ROOM, panel.shownPage)
@@ -940,8 +940,7 @@ class ControlPanelScreensTest {
                 File(dir, "08b-add-room-mesh.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
             }
             assertTrue(shown<android.widget.TextView>(root).any { it.text.contains("belongings") })
-            if (choice == "timeout") now += ControlPanel.ROOM_REVIEW_MS
-            press(root, if (choice == "timeout") action else choice)
+            press(root, choice)
         }
         assertEquals(listOf("room true", "mesh true", "room false"), calls)
         panel.askAboutRoom(questSnapshot(), PanelFixtures.SERVER)
@@ -950,7 +949,7 @@ class ControlPanelScreensTest {
     }
 
     @Test
-    fun aDelayedTimeoutCannotApproveTheMap() {
+    fun waitingNeverStartsOrDeclinesAndAnUnavailableRoomOffersRecovery() {
         val c = context()
         val calls = mutableListOf<String>()
         val panel = ControlPanel(Recorder(calls)) { now }
@@ -958,12 +957,23 @@ class ControlPanelScreensTest {
         val stopped = PanelStatus.snapshot(PanelFixtures.saving())
         panel.render(stopped)
         panel.askAboutRoom(questSnapshot(), PanelFixtures.SERVER)
-        now += ControlPanel.ROOM_REVIEW_MS - 1
+        now += 60_000
         panel.render(stopped)
         lay(root)
-        assertTrue(shown<android.widget.TextView>(root).any { it.text.contains("REVIEW 1s") })
-        now++
-        press(root, "Add room")
+        assertTrue(calls.isEmpty())
+        assertEquals(ControlPanel.Page.ROOM, panel.shownPage)
+        press(root, "Back")
+        assertTrue(calls.isEmpty())
+        panel.askAboutRoom(null, PanelFixtures.SERVER, "Missing floor.")
+        button(root, "Photos only").performClick()
+        assertTrue(calls.isEmpty())
+        now += 500
+        panel.render(stopped)
+        lay(root)
+        assertTrue(shown<RoomMapView>(root).isEmpty())
+        assertTrue(shown<android.widget.TextView>(root).any { it.text.contains("Missing floor") })
+        assertTrue(button(root, "Load room").isEnabled)
+        press(root, "Photos only")
         assertEquals(listOf("room false"), calls)
     }
 
@@ -993,10 +1003,11 @@ class ControlPanelScreensTest {
         )
         val live = PanelStatus.snapshot(PanelFixtures.recording()).copy(
             scene = scene, tags = ControlPanel.Status("chair · cup", ControlPanel.Tone.OK),
-            message = "Choose Add room when you stop.", warning = "Tracking interrupted",
+            message = "Room included.", warning = "Tracking interrupted",
         )
         panel.render(live.copy(scene = scene.copy(syncAction = "Sync point"), warning = null))
         save("02g-room-sync")
+        assertTrue(shown<android.widget.TextView>(root).any { it.text.contains("Set a sync point") })
         press(root, "Sync point")
         assertEquals("sync", calls.last())
         panel.render(live.copy(scene = scene.copy(syncAction = "Cancel",
@@ -1007,6 +1018,7 @@ class ControlPanelScreensTest {
         assertEquals("sync", calls.last())
         panel.render(live.copy(scene = scene.copy(syncAction = "Clear sync", syncPlaced = true), warning = null))
         save("02i-room-tagged")
+        assertTrue(shown<android.widget.TextView>(root).none { it.text.contains("Set a sync point") })
         assertTrue(shown<android.widget.TextView>(root).any { it.text.contains("Sync point set") })
         panel.render(live)
         save("02f-room-coverage")
@@ -1038,14 +1050,14 @@ class ControlPanelScreensTest {
         val root = panel.build(c, settings(c))
         panel.render(PanelStatus.snapshot(PanelFixtures.saving()))
         panel.askAboutRoom(questSnapshot(), "https://scan.example.org:5173/")
-        assertFalse(button(root, "Add room").isEnabled)
-        button(root, "Add room").performClick()
+        assertFalse(button(root, "Start + room").isEnabled)
+        button(root, "Start + room").performClick()
         assertEquals(ControlPanel.Page.ROOM, panel.shownPage)
         assertTrue(calls.isEmpty())
         now += 500
         panel.render(PanelStatus.snapshot(PanelFixtures.saving()))
         val (width, height) = lay(root)
-        assertTrue(button(root, "Add room").isEnabled)
+        assertTrue(button(root, "Start + room").isEnabled)
         assertEquals(1, shown<RoomMapView>(root).size)
         val text = shown<android.widget.TextView>(root).joinToString { it.text }
         assertTrue(text.contains("REVIEW"))
@@ -1053,23 +1065,24 @@ class ControlPanelScreensTest {
         assertTrue(text.contains("4 walls · ceiling"))
         assertTrue(text.contains("1 door · 0 windows"))
         assertTrue(text.contains("https://scan.example.org:5173/"))
-        assertTrue(text.contains("45 seconds"))
+        assertTrue(text.contains("Stop or pause"))
+        assertTrue(text.contains("sync point and heading"))
         assertTrue(calls.isEmpty())
         val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         root.draw(Canvas(bitmap))
         dir.mkdirs()
         File(dir, "08a-add-room.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
-        press(root, "Skip room")
+        press(root, "Photos only")
         assertEquals(listOf("room false"), calls)
         assertEquals(ControlPanel.Page.MAIN, panel.shownPage)
         panel.askAboutRoom(questSnapshot(window = true), "https://other.example.org/")
-        assertFalse(button(root, "Add room").isEnabled)
+        assertFalse(button(root, "Start + room").isEnabled)
         now += 500
         panel.render(PanelStatus.snapshot(PanelFixtures.saving()))
         lay(root)
         assertTrue(shown<android.widget.TextView>(root).none { it.text.contains("scan.example.org") })
         assertTrue(shown<android.widget.TextView>(root).any { it.text.contains("1 door · 1 window") })
-        press(root, "Add room")
+        press(root, "Start + room")
         assertEquals(listOf("room false", "room true"), calls)
         assertEquals(ControlPanel.Page.MAIN, panel.shownPage)
     }

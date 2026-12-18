@@ -75,3 +75,11 @@ test('a completed save still warns about photos that failed recognition', () => 
     kind: 'warn', message: 'Living room saved. Couldn’t identify objects in 1 photo.',
   })
 })
+
+test('a room upload does not imply a confirmed sync point', () => {
+  assert.deepEqual(savedNews(saved({ syncPointStatus: 'saved' })), { message: 'Living room saved with sync point', kind: 'ok' })
+  assert.equal(savedNews(saved({ syncPointStatus: 'rejected' }))?.kind, 'warn')
+  assert.match(savedNews(saved({ syncPointStatus: 'rejected' }))!.message, /Living room saved.*could not use the sync point/)
+  assert.match(savedNews(saved({ syncPointStatus: 'unconfirmed' }))!.message, /Living room saved.*did not confirm/)
+  assert.equal(savedNews(saved({ where: 'queued', syncPointStatus: 'saved' })), null)
+})
