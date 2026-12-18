@@ -282,9 +282,9 @@ export function parseMetadata(doc: unknown, issuerUrl: string): PortalMetadata |
   const jwks = endpoint('jwks_uri')
   if (!authorization || !token || userinfo === false || jwks === false) return null
   const methods = d.code_challenge_methods_supported
-  if (Array.isArray(methods) && !methods.includes('S256')) return null
+  if (methods !== undefined && (!Array.isArray(methods) || !methods.includes('S256'))) return null
   const responseTypes = d.response_types_supported
-  if (Array.isArray(responseTypes) && !responseTypes.includes('code')) return null
+  if (responseTypes !== undefined && (!Array.isArray(responseTypes) || !responseTypes.includes('code'))) return null
   const fallback = defaultMetadata(issuerUrl)
   return {
     issuer: issuerUrl,
@@ -296,10 +296,14 @@ export function parseMetadata(doc: unknown, issuerUrl: string): PortalMetadata |
   }
 }
 
-/**
- * Reads CI-Portal's metadata from the first place it is published that passes parseMetadata. When none
- * does, the usual paths come back, and `problem` names what was wrong with each place tried.
- */
+/** A published but incompatible discovery document must never select legacy endpoint defaults. */
+const DISCOVERY_CONFLICT = 'Check the configured Portal issuer, sign-in endpoints and support for authorization code with PKCE S256.'
+class IncompatiblePortal extends Error {
+  constructor() { super(DISCOVERY_CONFLICT) }
+}
+
+/** Missing discovery (including a web app at the root) is supported for legacy Portals.
+ * A JSON response is authoritative. Do not skip a conflict by probing a second mount. */
 export async function discoverPortal(
   issuerUrl: string,
   fetchFn: typeof fetch,
@@ -307,22 +311,23 @@ export async function discoverPortal(
   const problems: string[] = []
   for (const url of metadataUrls(issuerUrl)) {
     try {
-      const res = await fetchFn(url, { headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(5_000) })
+      const res = await fetchFn(url, { headers: { Accept: 'application/json' }, redirect: 'manual', signal: AbortSignal.timeout(5_000) })
       if (!res.ok) {
         await res.body?.cancel()
         problems.push(`${url} answered ${res.status}`)
         continue
       }
       // A path the Portal does not serve can come back as its web app's HTML. That is not a metadata document.
-      if (!(res.headers.get('content-type') ?? '').includes('json')) {
+      if (!(res.headers.get('content-type') ?? '').toLowerCase().includes('json')) {
         await res.body?.cancel()
         problems.push(`${url} is not JSON`)
         continue
       }
-      const metadata = parseMetadata(await res.json(), issuerUrl)
-      if (metadata) return { metadata, problem: null }
-      problems.push(`${url} does not describe ${issuerUrl}`)
+      const metadata = parseMetadata(await res.json().catch(() => null), issuerUrl)
+      if (!metadata) throw new IncompatiblePortal()
+      return { metadata, problem: null }
     } catch (e) {
+      if (e instanceof IncompatiblePortal) throw e
       problems.push(`${url}: ${e instanceof Error ? e.message : String(e)}`)
     }
   }
@@ -342,10 +347,22 @@ export function createMetadataCache(
   fetchFn: typeof fetch,
   now: () => number = Date.now,
 ): () => Promise<PortalMetadata> {
-  let current: { metadata: PortalMetadata; expiresAt: number } | null = null
+  let current: { metadata: PortalMetadata | null; expiresAt: number } | null = null
   let inflight: Promise<PortalMetadata> | null = null
   const read = async (): Promise<PortalMetadata> => {
-    const { metadata, problem } = await discoverPortal(issuerUrl, fetchFn)
+    let result: Awaited<ReturnType<typeof discoverPortal>>
+    try {
+      result = await discoverPortal(issuerUrl, fetchFn)
+      // After observing a contradiction, require a fresh valid document to re-enable login.
+      if (current?.metadata === null && result.problem) throw new IncompatiblePortal()
+    } catch (error) {
+      if (error instanceof IncompatiblePortal) {
+        current = { metadata: null, expiresAt: now() + METADATA_RETRY_MS }
+        console.warn('[portal-auth]', error.message)
+      }
+      throw error
+    }
+    const { metadata, problem } = result
     current = { metadata, expiresAt: now() + (problem ? METADATA_RETRY_MS : METADATA_TTL_MS) }
     if (problem) {
       console.warn(`[portal-auth] CI-Portal metadata not discovered (${problem}); using the default endpoints`)
@@ -355,7 +372,9 @@ export function createMetadataCache(
     return metadata
   }
   return () => {
-    if (current && current.expiresAt > now()) return Promise.resolve(current.metadata)
+    if (current && current.expiresAt > now()) {
+      return current.metadata ? Promise.resolve(current.metadata) : Promise.reject(new IncompatiblePortal())
+    }
     inflight ??= read().finally(() => {
       inflight = null
     })
@@ -1076,7 +1095,7 @@ export function registerPortalAuth(app: Hono, cfg: PortalAuthConfig, deps: Porta
   const forwarded = deps.forwarded ?? defaultForwardedView()
   const metadata = createMetadataCache(cfg.issuerUrl, portalFetch)
   // Read at boot, so the setup log says what CI-Portal offered before anyone signs in.
-  void metadata()
+  void metadata().catch(() => { /* A conflict is logged and blocks sign-in until corrected. */ })
   // One JWKS set per URL: jose caches the keys it has fetched inside the set.
   let jwksSet: { url: string; keys: ReturnType<typeof createRemoteJWKSet> } | null = null
   const jwksFor = (url: string) => {
@@ -1175,6 +1194,8 @@ export function registerPortalAuth(app: Hono, cfg: PortalAuthConfig, deps: Porta
     // The app's state is optional, and has the verifier's shape when it is sent: 32 random bytes, base64url.
     const shellState = c.req.query('state') ?? ''
     if (shell && shellState !== '' && !PKCE_SHAPE.test(shellState)) return c.text('Shell sign-in state is malformed', 400)
+    const portal = await metadata().catch(() => null)
+    if (!portal) return c.text(DISCOVERY_CONFLICT, 502)
     // The handshake cookies are set on the page the browser is on, so they are Secure when its connection is HTTPS.
     const secure = forwarded.isHttps(c)
     if (shell) setCookie(c, SHELL_CHALLENGE_COOKIE, shellChallenge, HANDSHAKE_TTL_SEC, secure, '/authenticate')
@@ -1194,7 +1215,7 @@ export function registerPortalAuth(app: Hono, cfg: PortalAuthConfig, deps: Porta
     if (wanted) setCookie(c, REDIRECT_COOKIE, wanted, HANDSHAKE_TTL_SEC, secure, '/authenticate')
 
     const redirectUri = `${resolveBaseUrl(c, cfg, forwarded)}/authenticate/oidc/callback`
-    const url = new URL((await metadata()).authorizationEndpoint)
+    const url = new URL(portal.authorizationEndpoint)
     url.searchParams.set('client_id', cfg.clientId)
     url.searchParams.set('redirect_uri', redirectUri)
     url.searchParams.set('response_type', 'code')
@@ -1221,9 +1242,12 @@ export function registerPortalAuth(app: Hono, cfg: PortalAuthConfig, deps: Porta
     if (!verifier) return c.text('Sign-in session expired — please try again', 400)
 
     const redirectUri = `${resolveBaseUrl(c, cfg, forwarded)}/authenticate/oidc/callback`
+    const portal = await metadata().catch(() => null)
+    if (!portal) return c.text(DISCOVERY_CONFLICT, 502)
     let tokenResp: Response
     try {
-      tokenResp = await portalFetch((await metadata()).tokenEndpoint, {
+      tokenResp = await portalFetch(portal.tokenEndpoint, {
+        redirect: 'error',
         method: 'POST',
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
         body: new URLSearchParams({
@@ -1246,7 +1270,8 @@ export function registerPortalAuth(app: Hono, cfg: PortalAuthConfig, deps: Porta
     const tokens = await tokenResp.json() as { access_token?: string }
     if (!tokens.access_token) return c.text('Portal returned no access token', 502)
 
-    const uiResp = await portalFetch((await metadata()).userinfoEndpoint, {
+    const uiResp = await portalFetch(portal.userinfoEndpoint, {
+      redirect: 'error',
       headers: { Authorization: `Bearer ${tokens.access_token}` },
       signal: AbortSignal.timeout(10_000),
     }).catch(() => null)

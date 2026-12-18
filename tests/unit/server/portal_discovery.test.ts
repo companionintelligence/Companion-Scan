@@ -16,6 +16,7 @@ import {
   type PortalAuthConfig,
 } from '../../../server/portal_auth.ts'
 import { test } from 'node:test'
+import { rejects } from 'node:assert/strict'
 import { serveFetch } from './http_server.ts'
 
 function assert(cond: unknown, msg: string): asserts cond {
@@ -195,6 +196,83 @@ test('configFromEnv: the JWKS URL comes from discovery unless PORTAL_OIDC_JWKS_U
   assertEquals(configFromEnv((k) => base[k]).jwksUri, '', 'discovered by default')
   const overridden: Record<string, string> = { ...base, PORTAL_OIDC_JWKS_URI: 'https://keys.example/jwks' }
   assertEquals(configFromEnv((k) => overridden[k]).jwksUri, 'https://keys.example/jwks', 'override kept')
+})
+
+test('legacy Portal with no discovery still supports a configured trailing slash and S256', async () => {
+  const cfg = configFromEnv(k => k === 'OIDC_ISSUER_URL' ? ORIGIN + '/' : undefined)
+  const { fetch: portalFetch } = scriptedFetch({})
+  const app = new Hono()
+  registerPortalAuth(app, appConfig(cfg.issuerUrl), { fetch: portalFetch })
+  const res = await app.request('https://scan.example/authenticate/oidc')
+  assertEquals(res.status, 302)
+  const loc = new URL(res.headers.get('location')!)
+  assertEquals(loc.origin + loc.pathname, defaultMetadata(ORIGIN).authorizationEndpoint)
+  assertEquals(loc.searchParams.get('code_challenge_method'), 'S256')
+})
+
+test('a conflicting issuer or flow stops login before any redirect, verifier cookie or alternate endpoint', async () => {
+  const [root, mount] = metadataUrls(ORIGIN)
+  for (const fields of [
+    { issuer: 'https://other.example' }, { code_challenge_methods_supported: ['plain'] },
+    { response_types_supported: ['token'] }, { code_challenge_methods_supported: 'S256' },
+    { token_endpoint: 'https://other.example/token' },
+  ]) {
+    const { fetch: portalFetch, calls } = scriptedFetch({
+      [root]: () => Response.json(portalDoc(ORIGIN, fields)),
+      [mount]: () => Response.json(portalDoc(ORIGIN)),
+    })
+    const app = new Hono()
+    registerPortalAuth(app, appConfig(ORIGIN), { fetch: portalFetch })
+    const res = await app.request('https://scan.example/authenticate/oidc')
+    assertEquals(res.status, 502)
+    assertEquals(res.headers.get('location'), null)
+    assertEquals(res.headers.get('set-cookie'), null)
+    assertEquals(calls.length, 1)
+    const callback = await app.request('https://scan.example/authenticate/oidc/callback?code=test&state=test',
+      { headers: { cookie: 'oidc_state=test; oidc_pkce=test' } })
+    assertEquals(callback.status, 502)
+    assertEquals(calls.length, 1)
+  }
+})
+
+test('discovery mismatch stays blocked through an outage and recovers on a compatible read', async () => {
+  let clock = 0
+  let reads = 0
+  const [, mount] = metadataUrls(ORIGIN)
+  const { fetch: portalFetch } = scriptedFetch({
+    [mount]: () => ++reads === 1 ? Response.json(portalDoc('https://other.example')) :
+      reads === 2 ? new Response(null, { status: 503 }) : Response.json(portalDoc(ORIGIN)),
+  })
+  const get = createMetadataCache(ORIGIN, portalFetch, () => clock)
+  await rejects(get())
+  await rejects(get())
+  assertEquals(reads, 1)
+  clock += 60_000
+  await rejects(get())
+  clock += 60_000
+  assertEquals((await get()).source, 'discovered')
+})
+
+test('a Portal callback refuses redirects on the code exchange and profile request', async () => {
+  const endpoints = defaultMetadata(ORIGIN)
+  const modes: Array<RequestRedirect | undefined> = []
+  const portalFetch: typeof fetch = async (input, init) => {
+    if (String(input) === endpoints.tokenEndpoint) {
+      modes.push(init?.redirect)
+      return Response.json({ access_token: 'stub-access' })
+    }
+    if (String(input) === endpoints.userinfoEndpoint) {
+      modes.push(init?.redirect)
+      return new Response(null, { status: 403 })
+    }
+    return Response.json(portalDoc(ORIGIN))
+  }
+  const app = new Hono()
+  registerPortalAuth(app, appConfig(ORIGIN), { fetch: portalFetch })
+  const callback = await app.request('https://scan.example/authenticate/oidc/callback?code=test&state=test',
+    { headers: { cookie: 'oidc_state=test; oidc_pkce=test' } })
+  assertEquals(callback.status, 502)
+  assertEquals(modes.join(','), 'error,error')
 })
 
 test('initiate: sends the browser to the authorize endpoint CI-Portal advertises, not the usual path', async () => {
