@@ -74,7 +74,7 @@ class PanelStatusTest {
         assertTrue(s.canSignIn)
         assertFalse(s.scanning || s.saving)
         val saved = PanelStatus.snapshot(inputs(upload = upload(KeyframeUploader.State.FINISHED, PanelFixtures.SESSION_ID, sent = 44)))
-        assertEquals(Status("READY", Tone.OK), saved.badge)
+        assertEquals(Status("SAVED", Tone.OK), saved.badge)
     }
 
     @Test
@@ -168,8 +168,8 @@ class PanelStatusTest {
         val s = PanelStatus.snapshot(PanelFixtures.recording())
         assertTrue(s.scanning)
         assertEquals(Status("${ControlPanel.DOT} REC 01:23", Tone.BAD), s.badge)
-        assertEquals(Status("42 taken · 39 sent · 3 queued", Tone.OK), s.keyframes)
-        assertEquals(Status("session k7d2f9a1… · saved when you stop", Tone.OK), s.upload)
+        assertEquals(Status("39 sent · 3 queued", Tone.OK), s.keyframes)
+        assertEquals(Status("Sending frames", Tone.OK), s.upload)
         assertEquals(Status("scan.example.org:5173 · connected", Tone.OK), s.server)
         assertTrue("Start is Stop now", s.canStart)
         assertFalse("the browser would end the scan", s.canSignIn)
@@ -190,6 +190,31 @@ class PanelStatusTest {
     }
 
     @Test
+    fun captureProgressCountsAcceptedFramesAndNeverClaimsSuccessBeforeFinalization() {
+        assertEquals(Status("42 frames captured", Tone.OK), PanelStatus.snapshot(PanelFixtures.recording()).progress)
+        assertEquals(Status("Saving your scan…", Tone.BUSY), PanelStatus.snapshot(PanelFixtures.saving()).progress)
+        val done = upload(KeyframeUploader.State.FINISHED, PanelFixtures.SESSION_ID, sent = 8)
+        fun snapshot(value: KeyframeUploader.Status) = PanelStatus.snapshot(inputs(upload = value))
+        assertEquals(Status("8 frames saved", Tone.OK), snapshot(done).progress)
+        assertEquals(Status("PARTIAL SAVE", Tone.BUSY), snapshot(done.copy(failed = 1)).badge)
+        assertEquals(Status("No frames saved", Tone.BAD), snapshot(done.copy(sent = 0)).progress)
+        assertNull(snapshot(done.copy(finalized = false)).progress)
+        assertEquals(Status("Scan upload failed", Tone.BAD), snapshot(done.copy(state = KeyframeUploader.State.FAILED)).progress)
+    }
+
+    @Test
+    fun qrRequiresAnIdleSignedOutHeadset() {
+        val clean = PanelFixtures.noServer()
+        assertTrue(PanelStatus.snapshot(clean).canOpenPairing)
+        for (blocked in listOf(PanelFixtures.recording(), PanelFixtures.saving(), PanelFixtures.ready(),
+            PanelFixtures.signedInFound(), clean.copy(signInExchanging = true), clean.copy(signInHeld = true),
+            clean.copy(consentServer = PanelFixtures.SERVER), clean.copy(startWaiting = true))) {
+            assertFalse(PanelStatus.snapshot(blocked).canOpenPairing)
+        }
+        assertEquals("Signed in", PanelStatus.snapshot(PanelFixtures.ready()).account.headline)
+    }
+
+    @Test
     fun afterStopTheScanIsSavingAndStartWaits() {
         val s = PanelStatus.snapshot(PanelFixtures.saving())
         assertTrue(s.saving)
@@ -198,7 +223,7 @@ class PanelStatusTest {
         assertFalse(s.canSignIn)
         assertEquals(Status("43 sent · finishing the last upload", Tone.BUSY), s.keyframes)
         val saved = PanelStatus.snapshot(inputs(upload = upload(KeyframeUploader.State.FINISHED, PanelFixtures.SESSION_ID, sent = 44)))
-        assertEquals(Status("session k7d2f9a1… saved on the server", Tone.OK), saved.upload)
+        assertEquals(Status("Saved on scan.example.org:5173", Tone.OK), saved.upload)
         assertTrue(saved.canStart)
         val notFinalized = PanelStatus.snapshot(
             inputs(upload = upload(KeyframeUploader.State.FAILED, PanelFixtures.SESSION_ID, sent = 43, lastError = "Finalize failed: HTTP 500")),
@@ -419,12 +444,12 @@ class PanelStatusTest {
             inputs(serverAddress = PanelFixtures.TYPED, upload = upload(KeyframeUploader.State.FINISHED, PanelFixtures.SESSION_ID, sent = 44)),
         )
         assertEquals(Status("lab.example.org:5173 · typed in Settings", Tone.IDLE), after.server)
-        assertEquals(Status("session k7d2f9a1… saved on scan.example.org:5173", Tone.OK), after.upload)
+        assertEquals(Status("Saved on scan.example.org:5173", Tone.OK), after.upload)
         assertTrue(after.canWithdraw)
         val partly = PanelStatus.snapshot(
             inputs(serverAddress = PanelFixtures.TYPED, upload = upload(KeyframeUploader.State.FINISHED, PanelFixtures.SESSION_ID, sent = 40, failed = 4)),
         )
-        assertEquals(Status("session k7d2f9a1… saved on scan.example.org:5173 · 4 keyframes not sent", Tone.BUSY), partly.upload)
+        assertEquals(Status("Saved on scan.example.org:5173 · 4 frames missing", Tone.BUSY), partly.upload)
         val notFinalized = PanelStatus.snapshot(
             inputs(
                 serverAddress = PanelFixtures.TYPED,

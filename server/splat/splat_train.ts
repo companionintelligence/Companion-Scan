@@ -45,6 +45,8 @@ import { degenerateSplatRemediation, measureSplatQuality, scaleFrameOf } from '.
 import { poseFrameOfDataset } from '../../src/world/splat-frame.ts'
 import type { SplatQuality } from './splat_quality.ts'
 import * as fs from 'node:fs/promises'
+import { remoteTrain } from '../compute/stages.ts'
+import { localTrainer } from '../compute/pool.ts'
 import { readBytes } from '../fs_util.ts'
 
 /**
@@ -331,7 +333,8 @@ export async function runSplatTrain(opts: SplatTrainRunOptions): Promise<SplatTr
   try {
     spawnResult = opts._spawn
       ? await opts._spawn(params.brushBin, args, env)
-      : await defaultSpawn(params.brushBin, args, env, opts.signal)
+      : await remoteTrain(sessionDir, dataset, exportDir, params, opts.signal)
+        ?? await localTrainer(() => defaultSpawn(params.brushBin, args, env, opts.signal), opts.signal)
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e)
     return _finish(manifestPath, {

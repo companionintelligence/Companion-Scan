@@ -62,8 +62,8 @@ test("Finish's words are the design's, with its examples as rules", () => {
   assert.equal(threeDLine('beta-red', 214, true), 'beta-red builds the 3D model after you save.')
   assert.equal(threeDLine('beta-red', 214, false), 'beta-red keeps the photos until it can build 3D.')
   assert.equal(threeDLine('beta-red', 0, true), 'No photos for 3D were sent on this walk.')
-  assert.equal(photosBeingRead(4), '4 photos are still being read. Saving now leaves their things out.')
-  assert.equal(photosBeingRead(1), '1 photo is still being read. Saving now leaves its things out.')
+  assert.equal(photosBeingRead(4), 'Finding objects in 4 photos. Save will include the results.')
+  assert.equal(photosBeingRead(1), 'Finding objects in 1 photo. Save will include the results.')
   assert.equal(placeChangedLine('Home', 'Workshop'), 'This walk was lined up with Home. In Workshop it saves as Not lined up.')
   assert.equal(FINISH_COPY.nothingYet, 'Nothing to save yet. Walk a little further or discard the scan.')
   assert.equal(FINISH_COPY.coachReady, "Looks complete. Finish when you're ready.")
@@ -154,7 +154,7 @@ const facts = (over: Partial<FinishFacts> = {}): FinishFacts => ({
 })
 
 function deps(over: Partial<FinishDeps> & { unreadNow?: number, emptyNow?: boolean } = {}) {
-  const saved: Array<{ name: string, wait: boolean }> = []
+  const saved: Array<{ name: string }> = []
   let listener = () => {}
   const state = { unread: over.unreadNow ?? 0, empty: over.emptyNow ?? false, discarded: 0 }
   const d: FinishDeps = {
@@ -179,7 +179,7 @@ test('after leaving XR, Back asks before discarding and never resumes the camera
   const review = deps({ unreadNow: 1 })
   const finish = openFinishSheet(doc, facts({ xrEnded: true, server: null, photosSent: 0 }), review.d, stack)
   const sheet = sheetOf(fakeDoc)
-  assert.deepEqual(buttonsOf(sheet), ['Wait, then save', 'Save now', 'Discard scan'])
+  assert.deepEqual(buttonsOf(sheet), ['Save room', 'Discard scan'])
   review.state.unread = 0
   review.poke()
   assert.deepEqual(buttonsOf(sheet), ['Save room', 'Discard scan'])
@@ -189,7 +189,7 @@ test('after leaving XR, Back asks before discarding and never resumes the camera
   assert.equal(finish.open, true)
   assert.deepEqual(review.saved, [])
   sheet.querySelectorAll('.fp-sheet-actions button')[0]!.click()
-  assert.deepEqual(review.saved, [{ name: 'Living room', wait: false }])
+  assert.deepEqual(review.saved, [{ name: 'Living room' }])
 })
 
 test('an empty immersive preview can be discarded, and a read-only preview can exit with Back', () => {
@@ -234,7 +234,7 @@ test('Finish opens on the verdict, the suggested name, the chips, Home (new) and
   assert.equal(sheet.querySelector('.fp-finish-3d')!.textContent, 'beta-red builds the 3D model after you save.')
   assert.deepEqual(buttonsOf(sheet), ['Save room', 'Keep scanning', 'Discard scan'])
   sheet.querySelectorAll('.fp-sheet-actions button')[0]!.click()
-  assert.deepEqual(saved, [{ name: 'Living room', wait: false }])
+  assert.deepEqual(saved, [{ name: 'Living room' }])
 })
 
 test('a chip fills the field, Other empties it, and typing hides the hint', () => {
@@ -255,35 +255,33 @@ test('photos still being read change the pinned area, and nothing scanned yet ma
   const reading = deps({ unreadNow: 4 })
   const finish = openFinishSheet(doc, facts(), reading.d, stack)
   let sheet = sheetOf(fakeDoc)
-  assert.equal(sheet.querySelector('.fp-finish-reading')!.textContent, '4 photos are still being read. Saving now leaves their things out.')
-  assert.deepEqual(buttonsOf(sheet), ['Wait, then save', 'Save now', 'Keep scanning', 'Discard scan'])
+  assert.equal(sheet.querySelector('.fp-finish-reading')!.textContent, 'Finding objects in 4 photos. Save will include the results.')
+  assert.deepEqual(buttonsOf(sheet), ['Save room', 'Keep scanning', 'Discard scan'])
   // Read without a tap: Save room comes back.
   reading.state.unread = 0
   reading.poke()
   assert.deepEqual(buttonsOf(sheet), ['Save room', 'Keep scanning', 'Discard scan'])
   reading.state.unread = 2
   reading.poke()
-  assert.equal(sheet.querySelector('.fp-finish-reading')!.textContent, '2 photos are still being read. Saving now leaves their things out.')
-  // Wait, then save: the save has begun. The area holds until it starts, Back leaves the sheet up and Save now still saves.
-  sheet.querySelectorAll('.fp-sheet-actions button')[0]!.click()
-  assert.deepEqual(reading.saved, [{ name: 'Living room', wait: true }])
-  sheet.querySelectorAll('.fp-sheet-actions button')[0]!.click()
-  assert.equal(reading.saved.length, 1, 'a second Wait, then save asks nothing more')
-  sheet.querySelectorAll('.fp-sheet-actions button')[2]!.click()
-  sheet.querySelectorAll('.fp-sheet-actions button')[3]!.click()
-  assert.equal(finish.open, true, 'Keep scanning cannot dismiss a save already in progress')
-  assert.equal(reading.state.discarded, 0)
-  assert.equal(sheet.querySelector('.fp-finish-name input')!.hasAttribute('readonly'), true)
-  assert.equal(sheet.querySelector('.fp-finish-place button')!.getAttribute('aria-disabled'), 'true')
-  sheet.querySelector('.fp-chip')!.click()
-  reading.state.unread = 0
-  reading.poke()
-  assert.deepEqual(buttonsOf(sheet), ['Wait, then save', 'Save now', 'Keep scanning', 'Discard scan'])
+  assert.equal(sheet.querySelector('.fp-finish-reading')!.textContent, 'Finding objects in 2 photos. Save will include the results.')
+  const primary = sheet.querySelectorAll('.fp-sheet-actions button')[0]!
+  primary.click()
+  primary.click()
+  assert.deepEqual(reading.saved, [{ name: 'Living room' }])
+  finish.saving('Living room', 'beta-red')
+  finish.processing(2, ['Lamp'], () => {})
+  assert.equal(sheet.querySelector('.fp-finish-queue')!.textContent, 'Finding objects · 2 photos left')
+  assert.deepEqual(buttonsOf(sheet), ['Return to scan'])
+  finish.processing(1, ['Lamp', 'Desk', 'Desk'], () => {})
+  assert.equal(sheet.querySelector('.fp-finish-queue')!.textContent, 'Finding objects · 1 photo left')
+  assert.equal(sheet.querySelector('.fp-finish-labels')!.textContent, 'Lamp, Desk')
   stack.back()
   history.flush()
-  assert.equal(finish.open, true, 'Back while it waits leaves the sheet up')
-  sheet.querySelectorAll('.fp-sheet-actions button')[1]!.click()
-  assert.deepEqual(reading.saved, [{ name: 'Living room', wait: true }, { name: 'Living room', wait: false }])
+  assert.equal(finish.open, true, 'Back while the queue is active cannot lose photos')
+  assert.equal(reading.state.discarded, 0)
+  finish.saving('Living room', 'beta-red')
+  assert.equal(sheet.querySelector('.fp-finish-queue'), null)
+  assert.deepEqual(buttonsOf(sheet), [])
 
   const second = page()
   const empty = deps({ emptyNow: true })
@@ -333,7 +331,7 @@ test('an object save names the object without room prompts or chips and preserve
   input.value = 'Vase'
   assert.deepEqual(buttonsOf(sheet), ['Save object', 'Keep scanning', 'Discard scan'])
   sheet.querySelectorAll('.fp-sheet-actions button')[0]!.click()
-  assert.deepEqual(saved, [{ name: 'Vase', wait: false }])
+  assert.deepEqual(saved, [{ name: 'Vase' }])
 })
 
 test('a whole-home walk saves as Whole home', () => {

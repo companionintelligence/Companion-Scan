@@ -5,7 +5,6 @@ import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.drawable.GradientDrawable
-import android.text.TextPaint
 import android.view.ContextThemeWrapper
 import android.view.MotionEvent
 import android.view.View
@@ -65,12 +64,17 @@ class ControlPanelScreensTest {
         shows(
             "01f-main-typed-account-lists-none",
             PanelFixtures.signedInTyped(),
-            "lab.example.org:5173 · typed: your account lists none",
+            "Prepare your scan",
             typed = PanelFixtures.TYPED,
         )
         shows("01g-main-stylus-left", PanelFixtures.stylus(Stylus.LEFT_HAND), "The panel follows your right hand, or waits in front of you.")
         shows("02-main-recording", PanelFixtures.recording(), "${ControlPanel.DOT} REC 01:23")
         shows("03-main-saving", PanelFixtures.saving(), "Saving…")
+        val completed = PanelFixtures.saving().let { it.copy(upload = it.upload.copy(
+            state = com.companionintelligence.scan.quest.upload.KeyframeUploader.State.FINISHED,
+            finalized = true, queued = 0, sent = 44,
+        )) }
+        shows("03c-main-saved", completed, "44 frames saved")
         shows("03a-main-finishing-sign-in", PanelFixtures.finishingSignIn(), ControlPanel.FINISHING_SIGN_IN)
         shows("03b-main-finding-server", PanelFixtures.findingServer(), ControlPanel.FINDING_SERVER)
         shows("04-details", PanelFixtures.recording(), "session ${PanelFixtures.SESSION_ID}", ControlPanel.Page.DETAILS)
@@ -111,7 +115,7 @@ class ControlPanelScreensTest {
         shows("07d-sign-in-code-and-browser", PanelFixtures.signInCodeWithBrowser(), ControlPanel.USE_BROWSER, ControlPanel.Page.ACCOUNT)
         shows("07e-account-while-scanning", PanelFixtures.accountWhileScanning(), PanelStatus.WAIT_FOR_SCAN, ControlPanel.Page.ACCOUNT)
         shows("08-consent", PanelFixtures.ready(), ScanConsent.WORDS.details.first(), ControlPanel.Page.CONSENT)
-        shows("09-withdraw-armed", PanelFixtures.recording(), ControlPanel.CONFIRM_WITHDRAW) { root -> press(root, ControlPanel.WITHDRAW) }
+        shows("09-withdraw-armed", PanelFixtures.recording(), ControlPanel.CONFIRM_WITHDRAW, ControlPanel.Page.DETAILS) { root -> press(root, ControlPanel.WITHDRAW) }
         shows("09a-withdrawing", PanelFixtures.withdrawing(), "WITHDRAWING")
     }
 
@@ -160,18 +164,48 @@ class ControlPanelScreensTest {
     }
 
     @Test
-    fun signedOutMainOffersQrWithoutHidingWithdrawal() {
+    fun accountAndDestructiveActionsStayOffTheCapturePage() {
         val context = context()
         val calls = mutableListOf<String>()
         val panel = ControlPanel(Recorder(calls))
         val root = panel.build(context, settings(context))
-        panel.render(PanelStatus.snapshot(PanelFixtures.inputs(session = null)))
-        lay(root)
+        for (inputs in listOf(PanelFixtures.noServer(), PanelFixtures.ready(), PanelFixtures.recording(), PanelFixtures.saving())) {
+            panel.render(PanelStatus.snapshot(inputs))
+            lay(root)
+            val hidden = listOf("Scan QR", "Sign out", ControlPanel.WITHDRAW, "Show splat", "Hide splat")
+            assertTrue(shown<View>(root).none { it.contentDescription in hidden })
+            assertTrue(shown<android.widget.TextView>(root).none { it.text.contains(PanelFixtures.EMAIL) })
+        }
+        panel.render(PanelStatus.snapshot(PanelFixtures.ready()))
+        press(root, "Settings")
+        assertTrue(shown<View>(root).none { it.contentDescription == "Scan QR" })
+        press(root, PanelStatus.SIGNED_IN_TITLE)
+        press(root, "Sign out")
+        panel.render(PanelStatus.snapshot(PanelFixtures.noServer()))
+        press(root, "Back")
         press(root, "Scan QR")
-        assertEquals(listOf("open pairing"), calls)
-        panel.render(PanelStatus.snapshot(PanelFixtures.recording().copy(session = null)))
+        assertEquals(listOf("sign out", "open pairing"), calls)
+    }
+
+    @Test
+    fun stopIsLargeAndAvailableFromDetailsAndTheCapturePage() {
+        val context = context()
+        val calls = mutableListOf<String>()
+        val panel = ControlPanel(Recorder(calls))
+        val root = panel.build(context, settings(context))
+        val recording = PanelStatus.snapshot(PanelFixtures.recording())
+        panel.render(recording)
         lay(root)
-        assertTrue(button(root, ControlPanel.WITHDRAW).isEnabled)
+        val stop = button(root, "Stop & save")
+        assertTrue(stop.width > root.width / 2)
+        assertTrue(shown<android.widget.TextView>(root).any { it.text.contains("42 frames captured") })
+        assertTrue(shown<android.widget.TextView>(root).any { it.text.contains("Press B") })
+        press(root, "Details")
+        press(root, "Stop & save")
+        assertEquals(ControlPanel.Page.MAIN, panel.shownPage)
+        assertEquals(listOf("stop"), calls)
+        panel.render(PanelStatus.snapshot(PanelFixtures.saving()))
+        assertFalse(button(root, "Saving…").isEnabled)
     }
 
     @Test
@@ -187,10 +221,14 @@ class ControlPanelScreensTest {
         lay(root)
         assertEquals(ControlPanel.Page.PAIR, panel.shownPage)
         assertTrue(shown<android.widget.TextView>(root).any { it.text.toString() == "Enter the code" })
+        assertTrue(shown<EditText>(root).isEmpty())
+        assertTrue(button(root, "Scan QR").isEnabled)
+        press(root, "Enter code")
+        lay(root)
         val fields = shown<EditText>(root)
         assertEquals(PanelFixtures.SERVER, fields.first().text.toString())
         assertEquals("https://old.example.org", settings.serverAddress)
-        assertTrue(button(root, "Scan QR").isEnabled)
+        assertTrue(shown<View>(root).none { it.contentDescription == "Scan QR" })
         fields.last().setText("abcd-efjk")
         assertEquals("ABCD-EFJK", fields.last().text.toString())
         press(root, "Use code")
@@ -262,9 +300,19 @@ class ControlPanelScreensTest {
             root.draw(Canvas(bitmap))
             dir.mkdirs()
             File(dir, "$name.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            val reading = state.step == WebPairing.Step.READING || name == "10c-match"
+            assertEquals(reading, panel.readingQr)
+            if (reading) {
+                val clear = IntArray(width * (height * 2 / 3))
+                bitmap.getPixels(clear, 0, width, 0, 0, width, height * 2 / 3)
+                assertTrue("Clear central view for the QR", clear.all { (it ushr 24) == 0 })
+                assertTrue(button(root, "Cancel").isEnabled)
+            } else {
+                assertTrue("Normal panel returns", (bitmap.getPixel(width / 2, height / 2) ushr 24) > 0)
+            }
         }
-        screen("10-web-qr", WebPairing.View(WebPairing.Step.ENTRY, "Keep the QR open on your computer. Choose Scan QR, or enter the server and eight letters here."))
-        assertEquals(2, shown<EditText>(root).size)
+        screen("10-web-qr", WebPairing.View(WebPairing.Step.ENTRY, "On your computer, open Companion Scan and choose “Sign in another device”. Keep the QR code on screen."))
+        assertTrue(shown<EditText>(root).isEmpty())
         press(root, "Scan QR")
         screen("10a-reading", WebPairing.View(WebPairing.Step.READING, "Look at the QR on your computer. Keep the code in view above this panel. Images stay on this headset and are never saved."))
         assertTrue(shown<EditText>(root).isEmpty())
@@ -319,6 +367,7 @@ class ControlPanelScreensTest {
         val panel = ControlPanel(Recorder(calls)) { now }
         val root = panel.build(context, settings(context))
         panel.render(PanelStatus.snapshot(PanelFixtures.recording()))
+        press(root, "Details")
         lay(root)
 
         // (a) Pressed again too late, with no render between: it arms again, it does not withdraw.
@@ -340,7 +389,7 @@ class ControlPanelScreensTest {
 
         // (c) Another page: it goes back.
         panel.show(ControlPanel.Page.CONSENT)
-        panel.show(ControlPanel.Page.MAIN)
+        panel.show(ControlPanel.Page.DETAILS)
         button(root, ControlPanel.WITHDRAW)
         assertEquals(emptyList<String>(), calls)
     }
@@ -393,6 +442,7 @@ class ControlPanelScreensTest {
         val panel = ControlPanel(Recorder(calls)) { now }
         val root = panel.build(context, settings(context))
         panel.render(PanelStatus.snapshot(PanelFixtures.recording()))
+        press(root, "Details")
         lay(root)
 
         press(root, ControlPanel.WITHDRAW)
@@ -405,18 +455,15 @@ class ControlPanelScreensTest {
 
         // Another button puts it back.
         press(root, ControlPanel.WITHDRAW)
-        press(root, "Details")
         press(root, "Back")
-        button(root, ControlPanel.WITHDRAW)
-        press(root, ControlPanel.WITHDRAW)
-        press(root, "Show splat")
+        press(root, "Details")
         button(root, ControlPanel.WITHDRAW)
 
         // Pressed again in time: withdrawn.
         press(root, ControlPanel.WITHDRAW)
         now += ControlPanel.ARM_MS - 1
         press(root, ControlPanel.CONFIRM_WITHDRAW)
-        assertEquals(listOf("show local", "withdraw"), calls)
+        assertEquals(listOf("withdraw"), calls)
 
         // Nothing sent, nothing to withdraw.
         panel.render(PanelStatus.snapshot(PanelFixtures.ready()))
@@ -434,11 +481,8 @@ class ControlPanelScreensTest {
 
         press(root, "Start scan")
         panel.render(PanelStatus.snapshot(PanelFixtures.recording()))
-        press(root, "Stop scan")
-        panel.render(PanelStatus.snapshot(PanelFixtures.ready()))
-        press(root, "Show splat")
-        press(root, "Hide splat")
-
+        press(root, "Stop & save")
+        panel.render(PanelStatus.snapshot(PanelFixtures.inputs(session = null)))
         press(root, "Settings")
         shown<EditText>(root).first { it.text.toString() == PanelFixtures.SERVER }.setText("https://scan.example.org:5174")
         press(root, "Save")
@@ -478,14 +522,16 @@ class ControlPanelScreensTest {
         press(root, "Not now")
 
         panel.render(PanelStatus.snapshot(PanelFixtures.recording()))
+        press(root, "Details")
         press(root, ControlPanel.WITHDRAW)
         press(root, ControlPanel.CONFIRM_WITHDRAW)
+        press(root, "Back")
         panel.render(PanelStatus.snapshot(PanelFixtures.ready()))
         press(root, "Start scan")
 
         assertEquals(
             listOf(
-                "start", "stop", "show local", "hide",
+                "start", "stop",
                 "save https://scan.example.org:5174", "save ", "open account", "new code", "cancel sign-in",
                 "stylus left", "stylus right", "stylus off",
                 "load kitchen.splat.ply", "show local", "hide",
@@ -716,15 +762,14 @@ class ControlPanelScreensTest {
                 PanelFixtures.portal(state, account = true, found = null, discoveryProblem = "Couldn't ask the CI Portal for your servers (HTTP 500)."),
             ) to "your account's not found",
         )
+        panel.show(ControlPanel.Page.SETTINGS)
         for ((inputs, why) in cases) {
-            panel.render(PanelStatus.snapshot(inputs))
+            val snapshot = PanelStatus.snapshot(inputs)
+            panel.render(snapshot)
             lay(root)
-            val text = "lab.example.org:5173 · typed: $why"
-            val value = shown<android.widget.TextView>(root).single { it.text.toString() == text }
-            // At the least size the row's text gets to, it loses no end: the reason is read whole.
-            val paint = TextPaint(value.paint).apply { textSize = value.autoSizeMinTextSize.toFloat() }
-            val room = value.width - value.totalPaddingLeft - value.totalPaddingRight
-            assertTrue("\"$text\" fits: ${paint.measureText(text)} of $room px", paint.measureText(text) <= room)
+            assertEquals("lab.example.org:5173 · typed: $why", snapshot.server.value)
+            val value = shown<android.widget.TextView>(root).single { it.text.toString() == snapshot.serverInUse }
+            assertTrue(value.text.toString(), (0 until value.lineCount).all { value.layout.getEllipsisCount(it) == 0 })
         }
     }
 
@@ -744,7 +789,7 @@ class ControlPanelScreensTest {
         assertTrue(listOf(value, guide).all { view ->
             view.lineCount > 0 && (0 until view.lineCount).all { view.layout.getEllipsisCount(it) == 0 }
         })
-        assertTrue(button(root, "Stop scan").isEnabled)
+        assertTrue(button(root, "Stop & save").isEnabled)
         val idle = PanelFixtures.ready()
         val saved = idle.copy(capture = idle.capture.copy(liveTags = labels, tagState = "3 tags saved"))
         val (summary, _) = draw("02e-main-tags-saved", saved)
@@ -840,7 +885,7 @@ class ControlPanelScreensTest {
         press(root, "Freeze")
         panel.render(live.copy(scene = ControlPanel.Scene(sessionId = "capture-b")))
         assertFalse(says("Frame 9"))
-        press(root, "Stop scan")
+        press(root, "Stop & save")
         assertEquals("stop", calls.last())
         assertEquals(ControlPanel.Page.MAIN, panel.shownPage)
     }
@@ -967,7 +1012,7 @@ class ControlPanelScreensTest {
         assertTrue(shown<android.widget.TextView>(root).any { it.text.contains("Tracking reset") })
         panel.render(live.copy(scene = ControlPanel.Scene(roomIssue = "Map lost.")))
         assertTrue(shown<RoomMapView>(root).isEmpty())
-        press(root, "Stop scan")
+        press(root, "Stop & save")
         assertEquals("stop", calls.last())
         assertFalse(calls.any { it.startsWith("room ") })
     }
@@ -1089,7 +1134,7 @@ class ControlPanelScreensTest {
         assertEquals(listOf("cancel mic", "scene null null"), calls.takeLast(2))
         recorder.done?.invoke(SceneQuestion.COUNT)
         assertFalse(says("Chair"))
-        press(root, "Stop scan")
+        press(root, "Stop & save")
         assertEquals("stop", calls.last())
     }
 
@@ -1110,7 +1155,7 @@ class ControlPanelScreensTest {
         assertEquals(listOf("load room"), calls)
         panel.render(PanelStatus.snapshot(PanelFixtures.recording()).copy(scene = scene))
         assertTrue(shown<View>(root).none { it.contentDescription == "Load room" })
-        assertTrue(button(root, "Stop scan").isEnabled)
+        assertTrue(button(root, "Stop & save").isEnabled)
     }
 
     @Test
@@ -1125,7 +1170,7 @@ class ControlPanelScreensTest {
             lay(root)
             val notice = shown<android.widget.TextView>(root).single { it.text.contains(expected) }
             assertTrue("full cue visible", (0 until notice.lineCount).all { notice.layout.getEllipsisCount(it) == 0 })
-            assertTrue(button(root, "Stop scan").isEnabled)
+            assertTrue(button(root, "Stop & save").isEnabled)
             if (name.isNotEmpty()) shows(name, inputs, expected)
         }
         check(CaptureAngles(), "", "the floor, then up at the ceiling")
@@ -1147,10 +1192,11 @@ class ControlPanelScreensTest {
         assertEquals(false, button(root, "Saving…").isEnabled)
         panel.render(PanelStatus.snapshot(PanelFixtures.withdrawing()))
         assertEquals(false, button(root, "Withdrawing…").isEnabled)
+        press(root, "Details")
         assertEquals("already withdrawn", false, button(root, ControlPanel.WITHDRAW).isEnabled)
         // No browser session for the typed server: Use browser is offered, but not while a scan runs.
         panel.render(PanelStatus.snapshot(PanelFixtures.recording().copy(session = null)))
-        assertEquals(true, button(root, "Stop scan").isEnabled)
+        assertEquals(true, button(root, "Stop & save").isEnabled)
         assertEquals(true, button(root, ControlPanel.WITHDRAW).isEnabled)
         panel.openAccount(ControlPanel.Page.MAIN)
         assertEquals(false, button(root, ControlPanel.USE_BROWSER).isEnabled)

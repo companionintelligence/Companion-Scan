@@ -26,16 +26,19 @@ internal data class SceneFocus(
     val count: Int,
     val frame: Int?,
     val box: List<Float>?,
+    val includesHeld: Boolean = frame != null && box == null,
 ) {
     fun answer(question: SceneQuestion): String {
         val mapped = frame == null
         return when (question) {
             SceneQuestion.WHAT -> if (mapped) "$label from Quest Space Setup. ${detail.removePrefix("Quest Space Setup · ")}"
+                else if (box == null) "Possible $label. $detail. This marker comes from an earlier view."
                 else "Possible $label. $detail. The camera saw it in frame $frame."
             SceneQuestion.WHERE -> if (mapped) "Look for the yellow $label outline in your mapped room."
                 else {
                     val b = box
-                    if (b == null || b.size != 4 || b.any { it !in 0f..1f } || b[0] >= b[2] || b[1] >= b[3]) {
+                    if (b == null) return "No reliable position in this frame. Look for the yellow $label marker from an earlier view."
+                    if (b.size != 4 || b.any { it !in 0f..1f } || b[0] >= b[2] || b[1] >= b[3]) {
                         return "No reliable position for $label in this frame."
                     }
                     val x = (b[0] + b[2]) * 0.5f
@@ -47,6 +50,9 @@ internal data class SceneFocus(
             SceneQuestion.COUNT -> if (mapped) {
                 val noun = if (count == 1) "outline" else "outlines"
                 "The room map has $count $noun labeled “$label”. A surface may have several parts."
+            } else if (includesHeld) {
+                val noun = if (count == 1) "marker" else "markers"
+                "This list has $count $noun labeled “$label”. It includes earlier views."
             } else {
                 val noun = if (count == 1) "box" else "boxes"
                 "Frame $frame has $count $noun labeled “$label”. Other views may repeat the same object."

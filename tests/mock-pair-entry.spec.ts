@@ -143,3 +143,36 @@ test('the phone app offers a camera action on first use and in Account, even wit
   await receiver.getByRole('button', { name: 'Close' }).tap()
   await expect(account.getByRole('button', scan)).toBeVisible()
 })
+
+test.describe('XREAL account pairing', () => {
+  test.use({ userAgent: 'Mozilla/5.0 (Linux; Android XR; XREAL; wv)', viewport: { width: 1363, height: 852 } })
+
+  for (const camera of [true, false]) test(`Settings offers code entry and explains QR availability (camera ${camera})`, async ({ page }) => {
+    await page.addInitScript(({ key, portal, camera }) => {
+      localStorage.setItem(key, portal)
+      Object.assign(window, { Capacitor: { isNativePlatform: () => true, getPlatform: () => 'android', Plugins: {} } })
+      if (!camera) Object.defineProperty(navigator, 'mediaDevices', { value: undefined })
+      else navigator.mediaDevices.getUserMedia = async () => { document.body.dataset['camera'] = 'requested'; throw new Error() }
+    }, { key: PORTAL_ADDRESS_KEY, portal: PORTAL, camera })
+    await page.route(PORTAL + '/**', route => route.abort())
+    await page.goto('/?ar=webxr&onboarding=0')
+    const account = await openAccount(page)
+    const entry = account.getByRole('button', { name: camera ? 'Enter code or scan QR' : 'Enter sign-in code', exact: true })
+    await entry.tap()
+    const dialog = page.getByRole('dialog', { name: /Sign in with/ })
+    const code = dialog.getByRole('button', { name: 'Use code' })
+    const qr = dialog.getByRole('button', { name: 'Scan QR code' })
+    await expect(code).toBeInViewport()
+    await expect(page.locator('body')).not.toHaveAttribute('data-camera')
+    if (camera) {
+      await expect(qr).toBeInViewport()
+      expect((await qr.boundingBox())!.y).toBe((await code.boundingBox())!.y)
+      await qr.tap()
+      await expect(page.locator('body')).toHaveAttribute('data-camera', 'requested')
+      await expect(code).toBeEnabled()
+    } else {
+      await expect(qr).toHaveCount(0)
+      await expect(dialog).toContainText('QR scanning is unavailable')
+    }
+  })
+})

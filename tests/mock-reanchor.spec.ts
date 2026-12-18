@@ -623,7 +623,7 @@ test.describe('one scan, one frame', () => {
 
       // The sheet is up and the frame moves: the choice isn't put over it. Keep scanning goes on with the walk, so it is put then.
       const sheet = await openFinish(page)
-      await expect(sheet).toContainText('1 photo is still being read.', { timeout: 10_000 })
+      await expect(sheet).toContainText('Finding objects in 1 photo.', { timeout: 10_000 })
       await jumpAt(page, 0)
       await expect(page.locator(BANNER)).toHaveAttribute('data-kind', 'interruption', { timeout: 20_000 })
       await expect(sheet).toBeVisible()
@@ -639,7 +639,7 @@ test.describe('one scan, one frame', () => {
     }
   })
 
-  test('a shift while Wait, then save waits: the save goes on, and its scan holds nothing from after the shift', async ({ page, request }) => {
+  test('a shift during queued recognition: the save goes on, and its scan holds nothing from after the shift', async ({ page, request }) => {
     const pageErrors: string[] = []
     page.on('pageerror', (error) => pageErrors.push(error.message))
     const place = await createPlace(request, 'finish-wait')
@@ -655,7 +655,7 @@ test.describe('one scan, one frame', () => {
       await findBothMarks(page)
       await page.click('#capture-btn')
       const sheet = await openFinish(page)
-      await sheet.getByRole('button', { name: 'Wait, then save', exact: true }).click({ timeout: 10_000 })
+      await sheet.getByRole('button', { name: 'Save room', exact: true }).click({ timeout: 10_000 })
       await jumpAt(page, 0)
       await expect(page.locator(BANNER)).toHaveAttribute('data-kind', 'interruption', { timeout: 20_000 })
 

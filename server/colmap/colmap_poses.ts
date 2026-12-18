@@ -78,6 +78,7 @@ import type { ScanReviewStatus } from '../../src/world/types.ts'
 // translation column of `cameraToWorld` is NOT the camera centre, and reading
 // it directly gives a plausible, wrong answer.
 import { viewpointsFromKeyframes, type Viewpoint } from '../capture/known_distance.ts'
+import { remoteSolve } from '../compute/stages.ts'
 import { type KeyframeRecord, openCvW2cToC2w, readJpegDimensions, readKeyframes } from '../splat/splat_train_dataset.ts'
 // The camera prior a joint solve gives each session, from its keyframe records.
 import { cameraParamsArg, deriveSessionCameraPrior, groupFramesBySize, type JointFrame } from './colmap_sessions.ts'
@@ -312,6 +313,8 @@ export type ColmapPosesManifestWithQuality = ColmapPosesManifest & {
 }
 
 export interface ColmapPosesResult {
+  /** Chosen native sparse model, internal to the runner. Never a published path. */
+  modelDir?: string
   status: ColmapPosesStatus
   manifest: ColmapPosesManifestWithQuality
   /** Absolute path of the written poses.json, when status is 'ok'. */
@@ -1165,70 +1168,83 @@ export async function runColmapPoses(opts: ColmapPosesRunOptions): Promise<Colma
   // each size, into the one database. A solve over several sessions gives each folder its own camera
   // (`runColmapJointPoses`), which is why the reader options are the part the caller chooses.
   const records = await readKeyframes(sessionDir)
-  const sizes = groupFramesBySize(await frameSizes(sessionDir, frameNames))
-  const oneCamera = ['--ImageReader.single_camera', '1']
-  const extractions: Array<{ label: string; reader: string[] }> = []
-  if (sizes.length <= 1) {
-    extractions.push({ label: 'feature_extractor', reader: [...oneCamera, ...(sizes[0] ? reportedLensArgs(records, sizes[0]) : [])] })
-  } else {
-    for (const size of sizes) {
-      const files = size.kept.map((frame) => frame.file)
-      const label = `${size.width}x${size.height}`
-      const listPath = `${work}/images-${label}.txt`
-      await fs.writeFile(listPath, files.join('\n') + '\n')
-      const own = records.filter((record) => record.file !== undefined && files.includes(record.file))
-      extractions.push({ label: `feature_extractor(${label})`, reader: ['--image_list_path', listPath, ...oneCamera, ...reportedLensArgs(own, size)] })
-    }
-  }
-  let err: string | null = null
-  for (const { label, reader } of extractions) {
-    err = await step(label, featureExtractorArgs(spelled, db, imagesDir, reader))
-    if (err) return finish(manifestPath, { ...base, status: 'error', error: err }, 2, logs.join('\n'), started)
-  }
-
-  // Matching. Up to MAX_EXHAUSTIVE_IMAGES frames, every pair. A longer session is frame-ordered (its keyframes are in
-  // capture order), so each frame is matched with the next SEQUENCE_WINDOW of them: about ten pairs a frame, not n(n-1)/2
-  // (300 frames: 2,945 pairs, not 44,850). The pairs are written beside the database and imported. Pairs between frames far
-  // apart in the walk are not among them: naming those needs the poses, which this solve does not read.
+  const remote = !opts._spawn && params.featureType === 'SIFT' && params.matcherType === 'SIFT'
+    ? await remoteSolve(work, frameNames, records, params.maxImageSize, opts.signal) : null
   let matching: ColmapMatchingRecord
-  if (frameNames.length <= MAX_EXHAUSTIVE_IMAGES) {
-    err = await step('exhaustive_matcher', exhaustiveMatcherArgs(spelled, db))
-    matching = { kind: 'exhaustive', pairCount: exhaustivePairCount(frameNames.length) }
+  let modelDir: string
+  if (remote) {
+    const current = (await fs.readdir(sessionDir, { withFileTypes: true }))
+      .filter((entry) => entry.isFile() && KEYFRAME_RE.test(entry.name)).map((entry) => entry.name).sort()
+    if (await frameFingerprint(sessionDir, current) !== fingerprint) {
+      return finish(manifestPath, { ...base, status: 'error', error: 'Frames changed during remote solve' }, 2, '', started)
+    }
+    matching = remote.matching
+    modelDir = remote.dir
   } else {
-    const built = buildPairList(frameNames.map((name) => ({ name, sessionId: 'session', index: frameIndexOf(name) })))
-    if (!built.ok) return finish(manifestPath, { ...base, status: 'error', error: built.message }, 2, logs.join('\n'), started)
-    const pairsPath = `${work}/match-pairs.txt`
-    await fs.writeFile(pairsPath, formatMatchList(built.pairs))
-    err = await step('matches_importer', matchesImporterArgs(spelled, db, pairsPath))
-    matching = { kind: 'sequence', pairCount: built.pairs.length, sequenceWindow: SEQUENCE_WINDOW }
+    const sizes = groupFramesBySize(await frameSizes(sessionDir, frameNames))
+    const oneCamera = ['--ImageReader.single_camera', '1']
+    const extractions: Array<{ label: string; reader: string[] }> = []
+    if (sizes.length <= 1) {
+      extractions.push({ label: 'feature_extractor', reader: [...oneCamera, ...(sizes[0] ? reportedLensArgs(records, sizes[0]) : [])] })
+    } else {
+      for (const size of sizes) {
+        const files = size.kept.map((frame) => frame.file)
+        const label = `${size.width}x${size.height}`
+        const listPath = `${work}/images-${label}.txt`
+        await fs.writeFile(listPath, files.join('\n') + '\n')
+        const own = records.filter((record) => record.file !== undefined && files.includes(record.file))
+        extractions.push({ label: `feature_extractor(${label})`, reader: ['--image_list_path', listPath, ...oneCamera, ...reportedLensArgs(own, size)] })
+      }
+    }
+    let err: string | null = null
+    for (const { label, reader } of extractions) {
+      err = await step(label, featureExtractorArgs(spelled, db, imagesDir, reader))
+      if (err) return finish(manifestPath, { ...base, status: 'error', error: err }, 2, logs.join('\n'), started)
+    }
+
+    // Matching. Up to MAX_EXHAUSTIVE_IMAGES frames, every pair. A longer session is frame-ordered (its keyframes are in
+    // capture order), so each frame is matched with the next SEQUENCE_WINDOW of them: about ten pairs a frame, not n(n-1)/2
+    // (300 frames: 2,945 pairs, not 44,850). The pairs are written beside the database and imported. Pairs between frames far
+    // apart in the walk are not among them: naming those needs the poses, which this solve does not read.
+    if (frameNames.length <= MAX_EXHAUSTIVE_IMAGES) {
+      err = await step('exhaustive_matcher', exhaustiveMatcherArgs(spelled, db))
+      matching = { kind: 'exhaustive', pairCount: exhaustivePairCount(frameNames.length) }
+    } else {
+      const built = buildPairList(frameNames.map((name) => ({ name, sessionId: 'session', index: frameIndexOf(name) })))
+      if (!built.ok) return finish(manifestPath, { ...base, status: 'error', error: built.message }, 2, logs.join('\n'), started)
+      const pairsPath = `${work}/match-pairs.txt`
+      await fs.writeFile(pairsPath, formatMatchList(built.pairs))
+      err = await step('matches_importer', matchesImporterArgs(spelled, db, pairsPath))
+      matching = { kind: 'sequence', pairCount: built.pairs.length, sequenceWindow: SEQUENCE_WINDOW }
+    }
+    if (err) return finish(manifestPath, { ...base, status: 'error', error: err }, 2, logs.join('\n'), started)
+
+    const sparse = `${work}/sparse`
+    await fs.mkdir(sparse, { recursive: true })
+    err = await step('mapper', mapperArgs(db, imagesDir, sparse))
+    if (err) return finish(manifestPath, { ...base, status: 'error', error: err }, 2, logs.join('\n'), started)
+
+    const first = await largestModel(sparse)
+    if (!first) {
+      return finish(manifestPath, {
+        ...base,
+        status: 'error',
+        error:
+          'COLMAP registered no images — the views share no triangulatable baseline. ' +
+          'This is the signature of a rotation-only capture (a camera panning in place); ' +
+          'walking between viewpoints is what produces the parallax SfM needs.',
+        remediation: 'Re-capture while walking through the space rather than rotating in place.',
+      }, 2, logs.join('\n'), started)
+    }
+
+    // Second pass, seeded from the best first-pass model — see the file header.
+    const grown = `${work}/sparse_grown`
+    await fs.mkdir(grown, { recursive: true })
+    const growErr = await step('mapper(grow)', growMapperArgs(db, imagesDir, first.dir, grown))
+    // A failed grow pass is not fatal: the first-pass model is still valid, so
+    // fall back to it rather than discarding a usable reconstruction.
+    modelDir = growErr ? first.dir : await bestOf(grown, first.dir)
   }
-  if (err) return finish(manifestPath, { ...base, status: 'error', error: err }, 2, logs.join('\n'), started)
-
-  const sparse = `${work}/sparse`
-  await fs.mkdir(sparse, { recursive: true })
-  err = await step('mapper', mapperArgs(db, imagesDir, sparse))
-  if (err) return finish(manifestPath, { ...base, status: 'error', error: err }, 2, logs.join('\n'), started)
-
-  const first = await largestModel(sparse)
-  if (!first) {
-    return finish(manifestPath, {
-      ...base,
-      status: 'error',
-      error:
-        'COLMAP registered no images — the views share no triangulatable baseline. ' +
-        'This is the signature of a rotation-only capture (a camera panning in place); ' +
-        'walking between viewpoints is what produces the parallax SfM needs.',
-      remediation: 'Re-capture while walking through the space rather than rotating in place.',
-    }, 2, logs.join('\n'), started)
-  }
-
-  // Second pass, seeded from the best first-pass model — see the file header.
-  const grown = `${work}/sparse_grown`
-  await fs.mkdir(grown, { recursive: true })
-  const growErr = await step('mapper(grow)', growMapperArgs(db, imagesDir, first.dir, grown))
-  // A failed grow pass is not fatal: the first-pass model is still valid, so
-  // fall back to it rather than discarding a usable reconstruction.
-  const modelDir = growErr ? first.dir : await bestOf(grown, first.dir)
 
   let images = parseImagesBin(await readBytes(`${modelDir}/images.bin`))
   if (images.length === 0) {
@@ -1378,6 +1394,7 @@ export async function runColmapPoses(opts: ColmapPosesRunOptions): Promise<Colma
     // new one (ADR 0001). Left unset on a good solve: nothing to remedy.
     ...(quality.degenerate ? { remediation: degenerateRemediation(quality, counts) } : {}),
   }, 0, logs.join('\n'), started, {
+    modelDir,
     posesPath,
     pointCloudPath,
     registeredImages: images.length,

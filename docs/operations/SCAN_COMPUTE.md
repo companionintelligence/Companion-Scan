@@ -1,0 +1,71 @@
+# Private reconstruction and splat workers
+
+The Scan server owns each walk, its permissions, the job queue and the published model. A private worker can run a single SIFT COLMAP solve or a single Brush fit. [Hub recognition](HUB_POOL.md) handles object labels separately. Enabling a Hub link alone grants no worker access.
+
+## What changes for the scanner
+
+With Quest enrichment enabled, Save registers the walk and queues recognition. Native boxes remain on the headset. The server adds image-space detections to the saved session and scan. It keeps the original keyframe log. Enrichment begins at Save on clients that first declare Quest at finalization. The setting for automatic training below also requires enrichment, a new eligible session, a first registered Quest Save, and a ready solve that produced a new GLB. A retry cannot queue a second train. Existing captures can still request training explicitly.
+
+The server can schedule up to four independent worlds. Work on a shared world, session, filename or scan stays ordered. Other jobs, including deletes, form exclusive barriers. A single fit runs on one GPU. The server keeps the local binaries installed for capability checks and fallback. If workers are busy, offline or fail authentication, a job can run locally. Local fallback training uses one slot. The auto-train and scheduling rules are exercised by [quest_auto_train.test.ts](../../tests/unit/server/quest_auto_train.test.ts) and [world_job_parallel.test.ts](../../tests/unit/server/world_job_parallel.test.ts).
+
+## Enroll a worker
+
+Use only hosts approved to see the original photos and geometry. Enabling the compute directory applies to eligible jobs on the entire Scan server, including manually queued jobs on earlier captures. COLMAP receives original JPEGs, including any embedded metadata, and numeric lens fields. Brush receives the selected images, a camera dataset and an optional sparse seed. Treat the worker filesystem and OS account as trusted. A separate private directory on each machine holds its own keys and transient files. Session tokens, Hub keys and owner records stay on the coordinator.
+
+1. Install the same COLMAP and Brush versions as the coordinator and verify their CLI and device support. In a private worker directory with mode 0700, place executables or launchers at `bin/colmap` and `bin/brush-cli`. Leave `SCAN_COMPUTE_DIR` unset on workers.
+2. Build the standalone runner in a Scan checkout with the locked dependencies installed. Copy the resulting module into the worker directory over an authenticated channel.
+
+```sh
+node_modules/.bin/rolldown server/compute/worker.ts -p node -f esm --inline-dynamic-imports -o worker.mjs
+```
+
+3. Generate a distinct certificate in each private directory. For the coordinator use `name=coordinator` and `usage=clientAuth`. For a worker use its exact roster name and `usage=serverAuth`. Set the two variables before running this example. Rotate the pair and replace the matching public pin before expiration.
+
+```sh
+umask 077
+mkdir -p tls
+test ! -e tls/peer.key && test ! -e tls/peer.crt &&
+openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -x509 -days 365 \
+  -subj "/CN=${name:?}.scan.internal" -addext "subjectAltName=DNS:$name.scan.internal" \
+  -addext "basicConstraints=critical,CA:FALSE" -addext "extendedKeyUsage=${usage:?}" \
+  -out tls/peer.crt -keyout tls/peer.key
+```
+
+4. Exchange only public certificates using a verified channel. On a worker, save the coordinator certificate as `coordinator.crt`. On the coordinator save each worker certificate as `<name>.crt`. Never transfer private keys. The coordinator reads a private `pool.json` in the same directory as the worker pins. Use the actual Tailscale IPv4 address of each approved peer. Replace this example before use.
+
+```json
+[{"name":"worker-a","ip":"100.64.0.1","stages":["colmap","brush"]}]
+```
+
+5. Start the worker with its directory as the working directory. Run as an unprivileged user with a private umask. Keep TCP 18761 private to the coordinator. On a Linux AMD host select the hardware Vulkan ICD and verify the adapter before offering Brush. A CPU-only host can list only `colmap`.
+
+```sh
+umask 077
+SCAN_WORKER_IP="$(tailscale ip -4 | head -1)" node worker.mjs
+```
+
+6. Verify `GET /ready` with the coordinator's client certificate, key, worker pin and the TLS name `<name>.scan.internal`. Expect 204 when idle and 503 when unavailable. Verify an unauthenticated client fails the handshake. To retire a worker, create `DRAIN` in its working directory, remove the entry from the coordinator roster, wait for jobs to finish, then stop it. A restart clears interrupted job directories in its private `jobs` folder.
+
+## Configure the coordinator
+
+```sh
+SCAN_COMPUTE_DIR=/private/path/to/coordinator
+SCAN_COMPUTE_SLOTS=4
+SCAN_INFERENCE_CONCURRENCY=6
+SCAN_QUEST_ENRICH=1
+SCAN_QUEST_ENRICH_MAX_FRAMES=96
+SCAN_QUEST_SPLAT_AUTO=1
+```
+
+Set the recognition pool independently using [HUB_POOL.md](HUB_POOL.md). Six recognition slots leave two for interactive requests when both engines are ready. Apply environment changes by restarting Scan when idle. To return to local processing, unset the compute directory and slot count. Unset the auto-training and enrichment flags to stop new automatic work. Disable extra Hub routing separately if needed.
+
+## Verify
+
+Run the synthetic benchmark from the checkout with the private coordinator settings and local tools. Each trial uses fresh files and checks the returned geometry. Compare wall time for the same number of successful jobs and check the actual worker names and fallback count. Short training runs test export and scheduling. They cannot establish how good a finished room looks.
+
+```sh
+BENCH_TRIALS=4 BENCH_ITERS=2000 node scripts/bench-scan-compute.mjs
+node --test tests/unit/server/{compute_pool,quest_auto_train,quest_enrichment,world_job_parallel}.test.ts
+```
+
+The [packet and scheduling tests](../../tests/unit/server/compute_pool.test.ts) cover bounded transfers, file paths, cancellation, fallback and roster validation. The [Quest enrichment tests](../../tests/unit/server/quest_enrichment.test.ts) cover owner checks, deletion, restart recovery and preserving native observations.

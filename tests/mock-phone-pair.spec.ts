@@ -148,8 +148,8 @@ test('camera denied, manual code, cancellation and sign-in preserved', async ({ 
 test.describe('PICO 4 Ultra sign-in', () => {
   test.use({ userAgent: 'Mozilla/5.0 (Linux; Android 14; PICO 4 Ultra; wv) Mobile VR' })
 
-  const enter = (page: Page) => page.getByRole('button', { name: 'Enter sign-in code' }).tap()
-  const check = (page: Page) => page.getByRole('button', { name: 'Check camera for QR' })
+  const enter = (page: Page) => page.getByRole('button', { name: 'Enter code or scan QR', exact: true }).tap()
+  const check = (page: Page) => page.getByRole('button', { name: 'Scan QR code', exact: true })
 
   for (const launch of ['Welcome', 'Home']) test(`code sign-in from ${launch} reaches the start prompt without a camera`, async ({ page, baseURL }) => {
     await page.routeWebSocket('**/*', () => {})
@@ -173,8 +173,12 @@ test.describe('PICO 4 Ultra sign-in', () => {
       return route.fulfill({ status: 404, json: {} })
     })
     await page.goto('https://localhost/?ar=webxr' + (launch === 'Home' ? '&onboarding=0' : ''))
-    if (launch === 'Welcome') await page.locator('.fp-welcome').getByRole('button', { name: 'Enter sign-in code' }).tap()
-    else await page.locator('.fp-home-banner').getByRole('button', { name: 'Enter code' }).tap()
+    if (launch === 'Welcome') await page.locator('.fp-welcome').getByRole('button', { name: 'Enter code or scan QR', exact: true }).tap()
+    else await page.locator('.fp-home-banner').getByRole('button', { name: 'Enter code or scan QR', exact: true }).tap()
+    await expect(check(page)).toBeInViewport()
+    await expect(check(page)).toBeEnabled()
+    await expect(page.getByRole('button', { name: 'Use code' })).toHaveClass(/cs-btn-primary/)
+    await expect(page.locator('body')).not.toHaveAttribute('data-camera')
     await page.getByLabel('Scan server address').fill(SERVER)
     await page.getByLabel(/8 letters/).fill('abcdefgh')
     await page.getByRole('button', { name: 'Use code' }).tap()

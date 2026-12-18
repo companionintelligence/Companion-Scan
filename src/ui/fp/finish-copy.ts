@@ -21,8 +21,6 @@ export const FINISH_COPY = {
   saveObject: 'Save object',
   keepScanning: 'Keep scanning',
   discard: 'Discard scan',
-  waitThenSave: 'Wait, then save',
-  saveNow: 'Save now',
   nothingYet: 'Nothing to save yet. Walk a little further or discard the scan.',
   readOnly: 'This tab only shows the scan.',
   stop: 'Stop',
@@ -87,8 +85,8 @@ export function threeDLine(server: string, sent: number, canBuild: boolean): str
 /** A15b2's line in the pinned area. */
 export function photosBeingRead(count: number): string {
   return count === 1
-    ? '1 photo is still being read. Saving now leaves its things out.'
-    : `${count} photos are still being read. Saving now leaves their things out.`
+    ? 'Finding objects in 1 photo. Save will include the results.'
+    : `Finding objects in ${count} photos. Save will include the results.`
 }
 
 /** A15's place changed after lining up. */

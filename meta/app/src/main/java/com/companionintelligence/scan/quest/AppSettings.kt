@@ -86,6 +86,21 @@ class AppSettings(
         migratePlainText()
     }
 
+    // Existing installations have already chosen a destination. A temporarily locked Keystore
+    // must not turn an upgrade into a second onboarding flow or prompt for an account switch.
+    internal fun offerPairingAtLaunch(): Boolean {
+        if (prefs.getBoolean(KEY_WELCOME_DONE, false)) return false
+        val configured = serverAddress.isNotBlank() || recordLocalDataset ||
+            listOf(KEY_SEALED_SESSION, KEY_SEALED_PORTAL, KEY_SEALED_PENDING, KEY_CONSENT,
+                OLD_TOKEN, OLD_PENDING_VERIFIER).any(prefs::contains)
+        if (configured) finishWelcome()
+        return !configured
+    }
+
+    internal fun finishWelcome() {
+        if (!prefs.getBoolean(KEY_WELCOME_DONE, false)) prefs.edit().putBoolean(KEY_WELCOME_DONE, true).apply()
+    }
+
     var serverAddress: String
         get() = prefs.getString(KEY_SERVER, "") ?: ""
         set(value) = prefs.edit().putString(KEY_SERVER, value).apply()
@@ -415,6 +430,7 @@ class AppSettings(
 
     private companion object {
         const val TAG = "AppSettings"
+        const val KEY_WELCOME_DONE = "welcomeCompleted"
         const val KEY_SERVER = "serverAddress"
         const val KEY_DATASET = "recordLocalDataset"
         const val KEY_MIRROR = "mirrorSplat"

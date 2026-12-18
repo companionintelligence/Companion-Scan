@@ -77,7 +77,7 @@ export function readServerStages(report: unknown): ServerStages | null {
 const reports = new Map<string, Promise<unknown>>()
 
 /** The report from the server at `base`, once for the page's life; null when the request failed. */
-function serverReport(base: string, fetchFn: typeof fetch): Promise<unknown> {
+export function serverReport(base: string, fetchFn: typeof fetch = (...args) => fetch(...args)): Promise<unknown> {
   const kept = reports.get(base)
   if (kept) return kept
   const url = resolveApiUrl(base, CAPABILITIES_PATH)
@@ -110,6 +110,12 @@ export async function serverBuilds3d(origin = '', fetchFn: typeof fetch = (...ar
 /** What the server at `origin` (the one in use when empty) makes, from the same report; null without one. */
 export async function serverStages(origin = '', fetchFn: typeof fetch = (...args) => fetch(...args)): Promise<ServerStages | null> {
   return readServerStages(await serverReport(origin || apiBase(), fetchFn))
+}
+
+/** Optional per-client limit for photo recognition. Older and unavailable servers keep the serial path. */
+export async function serverInferenceConcurrency(origin = '', fetchFn: typeof fetch = (...args) => fetch(...args)): Promise<number> {
+  const report = await serverReport(origin || apiBase(), fetchFn) as { inferenceConcurrency?: unknown } | null
+  return typeof report?.inferenceConcurrency === 'number' ? report.inferenceConcurrency : 1
 }
 
 /** Forgets every kept answer. For tests. */

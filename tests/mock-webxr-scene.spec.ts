@@ -20,6 +20,7 @@ interface PanelHook {
   placed: boolean
   state: {
     mode: string
+    walk?: import('../src/ar/xr-panel-layout').PanelWalk
     status?: string
     roomPlanes?: string
     scene?: { planes: number; meshes: number; volumes: number; roomSetup: string }
@@ -115,9 +116,13 @@ test.describe('WebXR scene mode on an emulated Quest 3 with a room', () => {
     await expect.poll(async () => (await panel(page))?.state.scene?.planes ?? 0, { timeout: 30_000 }).toBe(6)
     await expect.poll(async () => (await panel(page))?.state.scene).toEqual({ planes: 6, meshes: 2, volumes: 2, roomSetup: 'none' })
     expect(lines.some((line) => line.startsWith('[webxr] scene label "couch" → sofa'))).toBe(true)
+    expect((await panel(page))!.buttons.map(b => b.action)).toEqual(['more', 'things', 'finish-scan'])
+    await pressButton(page, 'more')
     const actions = (await panel(page))!.buttons.map((b) => b.action)
-    expect(actions).toEqual(['export', 'add-tag', 'toggle-scan', 'capture', 'finish-scan'])
-    expect((await panel(page))!.buttons.find((b) => b.action === 'export')).toMatchObject({ enabled: false })
+    expect(actions).toEqual(['back', 'export', 'add-tag', 'toggle-scan', 'capture', 'finish-scan'])
+    // During navigation into More the first objects may already have enabled Export.
+    await expect.poll(async () => (await panel(page))!.buttons.find(b => b.action === 'export')?.enabled
+      === await page.locator('#panel-export-glb-btn').isEnabled()).toBe(true)
 
     const planes = 'Planes · Floor 1 · Walls 4 · Ceiling 1'
     await expect(page.locator('#room-plane-counts')).toHaveText(planes, { timeout: 10_000 })
@@ -125,6 +130,9 @@ test.describe('WebXR scene mode on an emulated Quest 3 with a room', () => {
 
     // Add tag: the one tag menu (wave 27, 0004). Its groups in its order: Next steps to the second, Previous back to the
     // first. Open it, one step along its labels, then the floor 1.5 m ahead.
+    await pressButton(page, 'back')
+    await pressButton(page, 'things')
+    await expect.poll(async () => (await panel(page))?.state.walk?.page).toBe('things')
     await pressButton(page, 'add-tag')
     await expect.poll(async () => (await panel(page))?.state.mode).toBe('tag')
     expect((await panel(page))!.state.tag).toMatchObject({ group: TAG_MENU[0]!.name, label: null })
@@ -199,6 +207,10 @@ test.describe('WebXR scene mode: Export from the headset panel', () => {
 
     // The room's couch and table are the scan's first objects, so the panel's Export comes on. Seconds in, the scan is
     // sparse, and the page's own Export would ask "Export anyway?" first: a question nobody in the headset can see.
+    await expect.poll(async () => (await panel(page))?.placed ?? false, { timeout: 30_000 }).toBe(true)
+    await pressButton(page, 'things')
+    await expect.poll(async () => (await panel(page))?.state.walk?.labels ?? [], { timeout: 30_000 }).toEqual(expect.arrayContaining(['sofa', 'table']))
+    await pressButton(page, 'more')
     await expect.poll(async () => (await panel(page))?.buttons.find((b) => b.action === 'export')?.enabled, { timeout: 30_000 }).toBe(true)
     await expect(page.locator('#camera-hud')).toHaveAttribute('data-verdict', 'needs-rescan', { timeout: 10_000 })
     await pressButton(page, 'export')
