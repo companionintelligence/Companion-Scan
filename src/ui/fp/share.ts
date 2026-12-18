@@ -404,7 +404,7 @@ const FILE_WORDS: Readonly<Record<DownloadFile['kind'], { title: string, ext?: s
 
 /** Download (A29b2). The whole place's file is made when it is asked for, so it holds the place as it is now. */
 function openDownloads(doc: Document, host: ShareHost, world: WorldProject, canEdit: boolean, token: string, stack: BackStack): SheetHandle {
-  const files = downloadFiles(world, host.projectId, host.scanId, canEdit)
+  const files = downloadFiles(world, host.projectId, host.scanId, canEdit, worldOf(host))
   if (!files.length) {
     return openSheet(doc, { title: SHARE_COPY.download, body: [h(doc, 'p', 'fp-sheet-text', {}, [SHARE_COPY.scanGone])] }, stack)
   }

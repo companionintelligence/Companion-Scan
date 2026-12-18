@@ -452,7 +452,11 @@ async function refreshAccountChip(): Promise<void> {
     if (response.status === 404) {
       accountState = 'off'
       chip.remove()
-      if (!isNativeShell()) document.getElementById('account-menu')!.remove()
+      if (!isNativeShell()) {
+        document.getElementById('account-menu')!.remove()
+        // More's way to it in a narrow window would open nothing.
+        document.querySelector('#rest-menu [data-opens="account-menu"]')?.remove()
+      }
       return
     }
     // Keep both account actions separate from Place links, which can also show QR codes.
@@ -2841,6 +2845,8 @@ function integrateScanRoot(scan: ScanManifest, root: THREE.Group): void {
     visible,
     loaded: true,
   })
+  // Under Show's "Newest" a room's newer scan takes the place of the one drawn until now.
+  if (scanChoice === 'newest' && !previous?.loaded) drawChosenScans()
 
   editor.setScene(scene!)
   editor.setMode(editor.mode)
@@ -6388,6 +6394,8 @@ function closeShareQrCodes(): void {
 function clearShareLinks(): void {
   closeShareQrCodes()
   closeShare()
+  // Ask an AI must not open the last place's assistant setup.
+  agentsHref = '/agents.html'
   renderScannerShare(undefined)
 }
 
@@ -6482,6 +6490,7 @@ async function loadShareLinks(): Promise<void> {
     if (gen !== worldGen) return
     // Someone who may look and not change gets no link to hand on.
     console.info('[viewer] share links:', errorMessage(error))
+    agentsHref = '/agents.html'
     renderScannerShare(undefined)
   }
 }
@@ -11330,13 +11339,9 @@ function mountRoomViewHost(): void {
         measure.labelWords = measureWords
         // A20's sage, the design's --primary on the dark stage.
         measure.colour = 0xc5e8dc
-        if (kind === 'distance' && !measure.active) document.getElementById('btn-measure')?.click()
-        if (kind === 'area' && !areaMeasure.active) document.getElementById('btn-measure-area')?.click()
+        setMeasuring(kind)
       },
-      stop: () => {
-        if (measure.active) document.getElementById('btn-measure')?.click()
-        if (areaMeasure.active) document.getElementById('btn-measure-area')?.click()
-      },
+      stop: () => setMeasuring(null),
       undo: () => {
         if (measure.active) measure.undo()
         else areaMeasure.undo()
