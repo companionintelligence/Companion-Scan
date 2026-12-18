@@ -64,7 +64,8 @@ class ScanConsent(private val store: Store, private val clockMs: () -> Long = { 
         // Version 3 clarifies which room data stays on the headset.
         // Version 4 offers separate per-scan permission to include structural room boundaries.
         // Version 5 adds a separate opt-in for the detailed mesh, which can reveal belongings.
-        const val VERSION = 5
+        // Version 6 moves the room and optional mesh choices before capture and explains automatic save.
+        const val VERSION = 6
 
         /** Unity's ScanConsent.Allow and Decline: the two apps' buttons read alike. */
         const val ALLOW = "Allow"
@@ -76,7 +77,7 @@ class ScanConsent(private val store: Store, private val clockMs: () -> Long = { 
                 "each, to your Scan server, to build a 3D model of the room. Stop any time.",
             details = listOf(
                 "Photos can show people, screens and papers in the room.",
-                "Depth images and device details stay on the headset. At Stop, choose whether to send outlines or also a 3D mesh that can reveal belongings.",
+                "Depth images and device details stay on the headset. Choose room outlines before scanning. Stop or pause sends them with any sync point. An optional 3D mesh can reveal belongings.",
                 "The headset suggests object labels. Saved photos include these labels, image boxes, capture time and camera calibration.",
                 "It all goes only to your Scan server. Withdrawing stops sending at once and deletes this scan's frames and model there.",
                 "Earlier scans stay on your server until deleted.",

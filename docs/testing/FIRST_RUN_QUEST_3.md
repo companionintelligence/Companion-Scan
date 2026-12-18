@@ -57,16 +57,18 @@ adb logcat -c
 2. While idle, open [**Scene → Load room**](../targets/meta-quest.md#use-scene-on-quest). Check that
    declining room access still allows camera capture. On a run with room access, complete **Space Setup**
    if needed. Compare the loaded outlines with the visible floor, walls and ceiling.
-3. Select **Enable camera** if needed, then **Start scan**. Check the sharing prompt. With permission to record
-   the room, walk slowly for a minute. Pause at floor and ceiling edges and look at a chair from two positions.
+3. Select **Enable camera** if needed, then **Start scan**. For a non-sensitive mapped room, check the server
+   and surface count. Choose **Start + room**, then **Sync point**. Pinch two repeatable floor marks at least
+   60 cm apart. Confirm **Sync point set**. Walk slowly for a minute. Pause at floor and ceiling edges and
+   look at a chair from two positions.
 4. Look at a **2D** box and press **A**. Repeat with a mapped plane. Check that the selected outline turns yellow
    and compare its alignment as you turn. Repeat with **Scene → Objects** and **Planes** using hand tracking.
    Choose **Freeze** and browse with **Previous** and **Next**. Check that capture continues, then **Go live**.
-5. Check the **Tags** row, then choose **Stop scan**. For a non-sensitive mapped room, check the server and
-   surface count. Choose **Add room** within 45 seconds. Confirm the saved count, then open the floor-plan
+5. Check the **Tags** row, then choose **Stop & save**. Verify there is no further prompt. Confirm the saved
+   plane count and **Sync point saved**. Repeat with a pause in place of Stop, then open the floor-plan
    job in that scan. Compare the outline, ceiling height and door position with tape measurements. Check an
    asymmetric feature to catch a mirrored plan. Record the measurements and plan separately. Repeat with
-   **Skip room** and confirm the new scan omits the boundaries. A tracking reset should also omit them.
+   **Photos only** and confirm the new scan omits the boundaries. A tracking reset should also omit them.
    See the [upload test](../../tests/unit/server/keyframe_routes.test.ts) and
    [coordinate checks](../../tests/unit/server/quest_room.test.ts). Reopen **Scene** to check up to 20 recent samples.
    Wait for the uploads. In the editor, select the scan, open **Items → Photo tags** and choose

@@ -352,11 +352,13 @@ in the editor and choose to display the matching photos. Optional local recordin
 
 [**Scene → Load room**](../targets/meta-quest.md#use-scene-on-quest) asks Quest separately for access to
 the room map (`com.oculus.permission.USE_SCENE`). You can decline and still scan. The app uses mapped planes
-for outlines and selection. If you loaded a map before starting, **Stop scan** can offer **Add room**.
-This sends the structural outlines for that scan to the server shown. People who can view the scan may see
-the layout, including doors and windows. The server keeps these surfaces with the scan and can draw a floor plan.
-Choose **Skip room** or wait 45 seconds to finish without sharing the map. This choice applies to one scan.
-It does not share furniture anchors, headset identifiers or the local review history.
+for outlines and selection. Before each connected scan, **Start + room** authorizes sending the reviewed
+structural outlines and any sync point and heading you set to the displayed server when you stop or the
+app pauses. Anyone with access to that scan can see the layout, including doors and windows. The server
+keeps these surfaces with the scan and can draw a floor plan. **Start + room + 3D mesh**, when available,
+also shares a mesh that can reveal belongings. **Photos only** omits the map, mesh and sync point while
+still sending the photos and associated data described above. **Back** cancels before the scan starts.
+No choice sends furniture anchors, headset identifiers or the local review history.
 See the [room consent tests](../../meta/app/src/test/java/com/companionintelligence/scan/quest/scene/RoomCaptureTest.kt)
 and [upload and deletion tests](../../tests/unit/server/keyframe_routes.test.ts).
 

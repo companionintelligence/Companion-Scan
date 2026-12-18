@@ -39,8 +39,8 @@ import com.companionintelligence.scan.quest.scene.SceneOverlay
 import com.companionintelligence.scan.quest.scene.SceneQuestion
 import com.companionintelligence.scan.quest.scene.SceneSpeech
 import com.companionintelligence.scan.quest.scene.roomJson
-import com.companionintelligence.scan.quest.scene.RoomCapture
-import com.companionintelligence.scan.quest.scene.RoomSnapshot
+import com.companionintelligence.scan.quest.scene.RoomWalk
+import com.companionintelligence.scan.quest.scene.RoomOffer
 import com.companionintelligence.scan.quest.scene.structure
 import com.companionintelligence.scan.quest.scene.CaptureTrailOverlay
 import com.companionintelligence.scan.quest.scene.overlayMarks
@@ -296,9 +296,9 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
     private val speech by lazy { SceneSpeech(this) }
     private val roomIo = Executors.newSingleThreadExecutor { r -> Thread(r, "room-export") }
     private var pendingRoom: List<RoomPlane>? = null
-    private var captureRoom: RoomCapture? = null
-    private var roomQuestion: RoomSnapshot? = null
-    private val skipRoom = Runnable { onRoomDecision(false) }
+    private var captureRoom: RoomWalk? = null
+    private var roomQuestion: RoomOffer? = null
+    private var syncLost = false
 
     @OptIn(SpatialSDKExperimentalSplatAPI::class)
     override fun registerFeatures(): List<SpatialFeature> = listOf(
@@ -408,11 +408,17 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
             val eye = freshHead()
             if (eye != null) room.update(now, eye.position) else room.invalidate()
             val frame = capture.sceneSnapshot(SystemClock.elapsedRealtimeNanos())
-            syncTool.check(epochs.current(), room.planes)
-            if (eye == null || !capture.isCapturing || captureRoom == null || !room.permitted() ||
-                captureRoom?.mismatch(epochs.current(), room.planes) != null) syncTool.clear()
+            // Losing focus can clear MRUK just before onPause. Absence alone is not a new origin.
+            val hadSync = syncTool.point != null
+            if (!capture.isCapturing || captureRoom == null || !room.permitted() ||
+                captureRoom?.epoch != epochs.current()) syncTool.clear()
+            else if (room.planes.isNotEmpty()) {
+                if (captureRoom?.mismatch(epochs.current(), room.planes) != null) syncTool.clear()
+                else syncTool.check(epochs.current(), room.planes)
+            }
+            if (hadSync && syncTool.point == null) syncLost = true
             val cursor = if (eye != null && capture.isCapturing) aimCursor(eye) else null
-            overlay?.update(if (eye != null) frame else null, selection, room.planes, syncTool.mark(), cursor)
+            overlay?.update(if (eye != null) frame else null, selection, room.planes, syncTool.mark()?.takeIf { room.planes.isNotEmpty() }, cursor)
             if (eye == null || !capture.isCapturing) trailOverlay?.hide()
             else trailOverlay?.update(capture.trail, epochs.current(), room.planes, eye.position)
             if (frame != null && now - lastOverlayLogMs >= 2000L) {
@@ -455,14 +461,13 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
         }
         stopShortcut.reset()
         trailOverlay?.hide()
-        // Losing focus must never approve sharing a room.
-        syncTool.clear()
-        captureRoom = null
-        if (roomQuestion != null) onRoomDecision(false)
-        // The camera is not available in the background; a running capture ends and is finalized.
+        // Dismiss unanswered offers. A running walk already has its own explicit choice.
+        if (roomQuestion != null) {
+            roomQuestion = null
+            panel.show(ControlPanel.Page.MAIN)
+        }
         if (::capture.isInitialized) {
-            capture.stop()
-            uploader.finish()
+            if (capture.isCapturing || captureRoom != null) finishCapture()
             camera.close()
         }
         overlay?.update(null, null, emptyList())
@@ -473,13 +478,13 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
     override fun onDestroy() {
         speech.cancel()
         pendingRoom = null
-        main.removeCallbacks(skipRoom)
         roomQuestion = null
         roomIo.shutdown()
         qrReader.stop()
         if (panel.shownPage == ControlPanel.Page.PAIR) pairing.cancel()
         pairingIo.shutdown()
         if (::capture.isInitialized) {
+            if (capture.isCapturing || captureRoom != null) finishCapture()
             capture.shutdown()
             camera.shutdown()
             splats.shutdown()
@@ -755,7 +760,9 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
     }
 
     /** Starts a scan to the Scan server chosen now (ServerChoice), as the sign-in that reaches it, once its consent is given. */
-    private fun startNow() {
+    private fun startNow() = beginCapture(null, false, false)
+
+    private fun beginCapture(offer: RoomOffer?, addRoom: Boolean, includeMesh: Boolean) {
         val local = settings.recordLocalDataset
         var client: ScanServerClient? = null
         when (val parsed = choice().parsed) {
@@ -784,11 +791,42 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
         // Consent before the first frame leaves the headset, per server and account (ScanConsent); a local dataset alone
         // sends nothing and asks nothing, and makes Withdraw forget the last scan's session once its capture has started
         // (ScanStarts).
+        var approved: RoomWalk? = null
         val start = if (client == null) {
+            if (offer != null) {
+                message = "Server changed. Press Start to review again."
+                return
+            }
             starts.startLocal { capture.start(upload = false, datasetDir = datasetDir) }
         } else {
-            val (account, unnamed) = sentAs(client.baseUrl)
-            starts.start(client, account, unnamed)
+            val server = client.baseUrl.toString()
+            val identity = sentAs(client.baseUrl)
+            if (offer != null && !offer.matches(server, identity)) {
+                message = "Server or account changed. Press Start to review again."
+                return
+            }
+            if (offer == null && consent.isGranted(server, identity.first)) {
+                val mapped = trackedPlanes()
+                val question = RoomOffer(server, identity, epochs.current(), mapped, room::freezeMesh)
+                roomQuestion = question
+                val unavailable = when {
+                    !room.loaded -> room.status
+                    freshHead() == null -> "Look around to restore tracking."
+                    mapped.isEmpty() -> room.status
+                    else -> "One mapped floor is needed. Check Quest Space Setup."
+                }
+                panel.askAboutRoom(question.snapshot, server, unavailable,
+                    if (room.loaded) "Reload room" else room.action ?: "Check room")
+                return
+            }
+            if (offer != null && addRoom) {
+                approved = offer.approve(epochs.current(), trackedPlanes(), room.permitted(), includeMesh)
+                if (approved == null) {
+                    message = "Room or tracking changed. Check your map and press Start again."
+                    return
+                }
+            }
+            starts.start(client, identity.first, identity.second)
         }
         when (start) {
             is ScanStarts.Start.AskConsent -> {
@@ -815,13 +853,16 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
             }
         }
         syncTool.clear()
-        captureRoom = if (client == null) null else RoomCapture.begin(epochs.current(), trackedPlanes())
+        syncLost = false
+        captureRoom = approved
+        if (approved != null) Log.i(TAG, "room: approved before capture")
         selection = null
         sceneGeneration++
         stopShortcut.reset()
         scanStartedMs = SystemClock.elapsedRealtime()
         message = buildString {
-            if (captureRoom != null) append("Choose Add room when you stop. ")
+            if (captureRoom != null) append("Room included. ")
+            else if (client != null) append("Photos only. ")
             append("Capturing")
             if (client != null) append(", uploading to ${client.baseUrl.host}")
             if (datasetDir != null) append(", recording ${datasetDir.name}")
@@ -832,7 +873,7 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
         SystemClock.elapsedRealtimeNanos() - lastPoseNs in -100_000_000L..500_000_000L
     }
 
-    /** Refresh containment at each end of a walk. Do not attach stale outlines after losing the viewer pose. */
+    /** Require fresh containment for approval and for both sync samples. */
     private fun trackedPlanes(): List<RoomPlane> {
         val head = freshHead() ?: return emptyList()
         if (!room.permitted()) return emptyList()
@@ -841,49 +882,51 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
     }
 
     override fun onStopCapture() {
-        if (roomQuestion != null || !capture.isCapturing) return
-        capture.stop()
-        stopShortcut.reset()
-        trailOverlay?.hide()
+        if (!capture.isCapturing) return
         Log.i(TAG, "capture: stop requested")
+        finishCapture()
         panel.show(ControlPanel.Page.MAIN)
-        val atStart = captureRoom
-        val sync = syncTool.point
-        syncTool.clear()
-        captureRoom = null
-        val upload = uploader.status()
-        val map = atStart?.snapshotWithPoint(epochs.current(), trackedPlanes(), sync, room::freezeMesh)
-        if (map != null && upload.server != null && uploader.busy()) {
-            // Keep the same authenticated uploader generation open as its last frames drain.
-            roomQuestion = map
-            panel.render(snapshot())
-            panel.askAboutRoom(map, upload.server.toString())
-            main.postDelayed(skipRoom, ControlPanel.ROOM_REVIEW_MS)
-            return
-        }
-        uploader.finish()
-        message = when {
-            atStart != null && map == null -> "Room skipped. Reload the room and scan again without recentering."
-            atStart != null -> "Room skipped. Check the upload status."
-            upload.server != null -> "No room attached. Load room before the next scan for a floor plan."
-            else -> "Capture stopped."
-        }
         panel.render(snapshot())
     }
 
-    override fun onRoomDecision(add: Boolean, includeMesh: Boolean) {
-        val map = roomQuestion ?: return
+    /** Send exactly the pre-approved payload once, on either Stop or loss of focus. */
+    private fun finishCapture() {
+        capture.stop()
+        stopShortcut.reset()
+        trailOverlay?.hide()
+        val save = captureRoom?.finish(epochs.current(), room.permitted(), room.planes,
+            syncTool.point, syncTool.placing || syncLost)
+        captureRoom = null
+        syncTool.clear()
+        syncLost = false
+        uploader.finish(save?.room, save?.notice)
+        if (save != null) Log.i(TAG, when {
+            save.room == null -> "room: skipped"
+            save.room.sync != null -> "room: queued with sync"
+            else -> "room: queued without sync"
+        })
+        // The upload receipt, never the act of queuing, confirms the save.
+        message = save?.notice
+    }
+
+    override fun onCancelRoom() {
         roomQuestion = null
-        main.removeCallbacks(skipRoom)
-        val approved = map.approve(add, epochs.current(), room.permitted(), includeMesh)
-        uploader.finish(approved)
-        message = when {
-            !add -> "Room skipped. No outlines shared."
-            approved == null -> "Room skipped. Check tracking and room access."
-            // The server receipt is the only source of confirmation. Upload reports progress until then.
-            else -> null
+        message = "Scan not started."
+    }
+
+    override fun onRoomDecision(add: Boolean, includeMesh: Boolean) {
+        val offer = roomQuestion ?: return
+        roomQuestion = null
+        if (add && offer.snapshot == null) {
+            // Loading or changing permissions may pause the activity. Do not start implicitly.
+            if (!scanBusy() && room.action != null) {
+                if (room.loaded) room.clear()
+                onLoadRoom()
+            }
+            message = "Check the floor map, then press Start scan."
+        } else {
+            beginCapture(offer, add, includeMesh)
         }
-        panel.show(ControlPanel.Page.MAIN)
         panel.render(snapshot())
     }
 
@@ -904,7 +947,6 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
      * being opened. A local dataset stays on the headset: nothing of it was sent.
      */
     override fun onWithdraw() {
-        main.removeCallbacks(skipRoom)
         roomQuestion = null
         syncTool.clear()
         captureRoom = null
@@ -1382,6 +1424,7 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
         val current = epochs.current()
         if (atStart.mismatch(current, mapped) != null) return
         syncTool.toggle(current, mapped)
+        syncLost = false
         rayPress.press(false, false)
         gazePress.press(false, false)
         panel.render(snapshot())
@@ -1407,7 +1450,11 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
     private fun selectAtRay(ray: RigidPose, head: RigidPose) {
         if (syncTool.placing) {
             if (capture.isCapturing && panel.shownPage == ControlPanel.Page.MAIN) {
-                syncTool.select(ray, epochs.current(), trackedPlanes())
+                val mapped = trackedPlanes()
+                val walk = captureRoom ?: return
+                if (walk.mismatch(epochs.current(), mapped) != null) return
+                syncTool.select(ray, epochs.current(), mapped)
+                if (syncTool.point != null) Log.i(TAG, "room: sync point placed")
                 panel.render(snapshot())
             }
             return
@@ -1452,12 +1499,12 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
             roomSurfaces = mapped.structure(),
             syncAction = if (scanning && uploading && walk != null &&
                 walk.mismatch(epochs.current(), mapped) == null && mapped.any { it.label == "Floor" }) syncTool.button else null,
-            syncPrompt = syncTool.prompt,
+            syncPrompt = if (syncLost) "Sync point lost. Set it again." else syncTool.prompt,
             syncPlaced = syncTool.point != null,
             viewer = viewer,
             roomIssue = when {
                 scanning && !uploading -> "Local only. No room upload."
-                scanning && walk == null -> "No map for this walk. Load room before Start."
+                scanning && walk == null -> "Photos only. Choose Start + room next time."
                 scanning -> walk?.mismatch(epochs.current(), mapped)
                 room.loaded && viewer == null -> "Waiting for tracking. Look around."
                 room.loaded && mapped.none { it.label == "Floor" || it.label == "Wall" } ->

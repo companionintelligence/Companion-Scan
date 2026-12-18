@@ -11,13 +11,13 @@ Use **Build room** to combine measured room geometry and camera detail in one do
 
 ### Share room geometry on Quest
 
-On [native Quest](meta-quest.md#use-scene-on-quest), choose **Scene → Load room** before the walk. At **Stop scan**, check the server and choose within 45 seconds.
+On [native Quest](meta-quest.md#use-scene-on-quest), choose **Scene → Load room** before the walk. At **Start scan**, check the server and choose how to share this walk.
 
-- **Add room** sends the room outlines only.
-- **Add room + 3D mesh** also shares the mesh for this scan. It can reveal furniture and belongings beyond the preview. This choice needs a global mesh and a matching `GLOBAL_MESH` anchor in the same room. The [server](../../server/quest_room.ts) accepts up to 20,000 vertices and 30,000 triangles in the same tracking frame.
-- Choose **Skip room** or let the timer expire to save without the map.
+- **Start + room** sends the reviewed room outlines and any sync point and heading you set when the walk ends.
+- **Start + room + 3D mesh** also shares the mesh for this scan. It can reveal furniture and belongings beyond the preview. This choice needs a global mesh and a matching `GLOBAL_MESH` anchor in the same room. The [server](../../server/quest_room.ts) accepts up to 20,000 vertices and 30,000 triangles in the same tracking frame.
+- Choose **Photos only** to scan without sharing the map, mesh or sync point. **Back** cancels.
 
-Look for **Mesh saved**. Only `roomMeshStatus` equal to `saved` in the finalize response confirms mesh storage. If you see **Mesh too large** or **Mesh save unconfirmed**, check `roomPlaneStatus` separately. Saved planes can still support reconstruction.
+Stopping or pausing the app queues the approved data automatically. Look for **Mesh saved**. Only `roomMeshStatus` equal to `saved` in the finalize response confirms mesh storage. If you see **Mesh too large** or **Mesh save unconfirmed**, check `roomPlaneStatus` separately. Saved planes can still support reconstruction.
 
 ## Open and inspect the result
 
