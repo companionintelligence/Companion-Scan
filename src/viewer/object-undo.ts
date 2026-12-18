@@ -62,6 +62,7 @@ export const UNDO_COPY = {
   placeType: 'the kind of place',
   placeAddress: 'the address',
   placePart: 'what the place is part of',
+  placeLevel: 'whether it is a building, floor or room',
   roomName: 'the room\'s name',
   scanRoom: 'the scan\'s room',
   scanName: 'the scan\'s name',

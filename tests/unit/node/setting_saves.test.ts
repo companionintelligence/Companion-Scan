@@ -147,6 +147,13 @@ test('Place settings send only what the form changed, so a field somebody else c
   await save()
   assert.equal(asked.length, 1)
   assert.deepEqual(answered, [['place:form', null]], 'nothing of the form waits for Try again')
+
+  // Undo names what changed: what the place is part of, or whether it is a building, floor or room.
+  assert.equal(asked[0]!.what, UNDO_COPY.placePart)
+  ;(form['project-place-type'] as { value: string }).value = 'floor'
+  await save()
+  assert.equal(asked.at(-1)!.what, UNDO_COPY.placeLevel)
+  assert.equal(UNDO_COPY.placeLevel, 'whether it is a building, floor or room')
 })
 
 /** editPlace run on a place the stand-in server keeps: `server` is what a write is made on when it is made again. */

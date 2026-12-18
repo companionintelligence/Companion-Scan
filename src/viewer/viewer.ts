@@ -2129,7 +2129,8 @@ async function saveProjectHierarchy(): Promise<void> {
   }
   status.textContent = 'Saving…'
   // Try again saves what the form says then, which has everything of it not saved yet.
-  const problem = await editPlace(renamed ? UNDO_COPY.placeName : UNDO_COPY.placePart, (base) => ({ ...base, ...changed, ...(renamed ? { name } : {}) }),
+  const what = renamed ? UNDO_COPY.placeName : 'placeType' in changed ? UNDO_COPY.placeLevel : UNDO_COPY.placePart
+  const problem = await editPlace(what, (base) => ({ ...base, ...changed, ...(renamed ? { name } : {}) }),
     { key: PLACE_FORM_KEY, again: saveProjectHierarchy })
   if (currentProject?.projectId === project.projectId) status.textContent = problem ?? 'Saved.'
 }
