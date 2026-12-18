@@ -1,0 +1,49 @@
+name: Critical scan recovery
+
+on:
+  pull_request:
+  schedule:
+    - cron: '51 5 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: read
+
+concurrency:
+  group: critical-journey-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  critical:
+    name: Scan upload replay, privacy and pipeline
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: '.node-version'
+          package-manager-cache: false
+      - name: Install locked dependencies
+        env:
+          ONNXRUNTIME_NODE_INSTALL_CUDA: skip
+        run: npm ci --no-audit --no-fund
+      - name: Test upload replay, access, deletion and synthetic pipeline
+        id: tests
+        run: |
+          node --test --test-concurrency=1 tests/unit/server/scan_upload_replay.test.ts tests/unit/server/scan_session_guard.test.ts tests/unit/server/scan_deletion.test.ts tests/unit/server/scan_replace.test.ts tests/unit/server/portal_auth.test.ts tests/unit/server/sfm_privacy.test.ts tests/unit/server/memory_push.test.ts tests/unit/server/memory_push_georef.test.ts
+          npm run smoke:pipeline
+      - name: Record evidence
+        if: always()
+        env:
+          TESTS: ${{ steps.tests.outcome }}
+        run: |
+          {
+            printf '### Critical scan recovery\n\n'
+            printf 'Commit %s\n' "$GITHUB_SHA"
+            printf 'Upload replay, session protection, privacy, deletion and synthetic pipeline: %s\n' "${TESTS:-skipped}"
+            printf 'Physical devices and live production: skipped (isolated CI)\n'
+          } >> "$GITHUB_STEP_SUMMARY"
