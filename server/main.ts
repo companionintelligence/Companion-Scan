@@ -106,6 +106,7 @@ import { startWsHeartbeat } from './ws_heartbeat.ts'
 import { type Context, Hono } from 'hono'
 import { cors } from 'hono/cors'
 import { REPO_ROOT } from './repo-root.ts'
+import { RecognitionPool } from './recognition_pool.ts'
 import { InferenceBusyError, InferenceTimeoutError, InvalidDetectionReply, DescribeUnsupportedError, describeUnsupportedText, InferenceEngine, inferRequestFrom, ModelServerError } from './inference.ts'
 import { type CapabilityReport, formatCapabilityReport, probeCapabilities, withoutAddress } from './capabilities.ts'
 import { hubLinkAtBoot } from './hub_link.ts'
@@ -852,6 +853,8 @@ const HUB_POOL_NOT_LOADED = "The Companion Hub's model pool did not load. The se
 
 let modelLoaded = false
 const engine = new InferenceEngine({ env: HUB_LINK.env })
+const recognition = new RecognitionPool(engine, HUB_LINK.env)
+void recognition.warm()
 if (engine.mode === 'ollama' && HUB_LINK.env('OLLAMA_MODEL') === undefined) {
   console.log(formatSetupBanner())
 }
@@ -1223,7 +1226,7 @@ app.get('/capabilities', async (c) => {
   // The text rendering is the same one the CLI prints, so a curl from a phone
   // and a shell on the box read identically.
   if (c.req.query('format') === 'text') return c.text(formatCapabilityReport(report))
-  return c.json({ ...report, basemap: BASEMAP })
+  return c.json({ ...report, basemap: BASEMAP, ...recognition.capabilities() })
 })
 
 app.post('/infer', async (c) => {
@@ -1238,13 +1241,16 @@ app.post('/infer', async (c) => {
     return c.json({ error: 'Missing image field' }, 400)
   }
   // `mode` detect (the default: objects in a frame) or describe (one object filling the image), and describe's `label`.
-  const asked = inferRequestFrom(form.get('mode'), form.get('label'), form.get('profile'))
+  // Preview is opt-in, local and independent of the slower vision model. Older clients
+  // keep the original detect/describe contract, including validation and status codes.
+  const preview = form.get('mode') === 'preview' && recognition.previewEnabled
+  const asked = inferRequestFrom(preview ? 'detect' : form.get('mode'), form.get('label'), form.get('profile'))
   if (!asked.ok) return c.json({ error: asked.error, code: 'bad-request' }, 400)
-  const mode = asked.request.mode ?? 'detect'
+  const mode = preview ? 'preview' : asked.request.mode ?? 'detect'
 
   // Bounded wait for model load — never park phone requests indefinitely. A load that failed is tried again here.
-  await Promise.race([loadEngine(), sleep(ENGINE_LOAD_WAIT_MS)])
-  if (!modelLoaded) {
+  if (!preview) await Promise.race([loadEngine(), sleep(ENGINE_LOAD_WAIT_MS)])
+  if (!preview && !modelLoaded) {
     return engineLoading
       ? c.json({ error: `Model still loading after ${ENGINE_LOAD_WAIT_MS / 1000}s — retry shortly.`, code: 'model-loading' }, 503)
       : c.json({ error: HUB_LINK_ADVICE ? HUB_POOL_NOT_LOADED : 'Model failed to load on server — install local models or use WebGPU fallback.', code: 'model-failed' }, 503)
@@ -1264,7 +1270,7 @@ app.post('/infer', async (c) => {
     }
     const started = Date.now()
     const detections = await Promise.race([
-      engine.infer(new Uint8Array(buffer), asked.request),
+      preview ? recognition.preview(new Uint8Array(buffer)) : recognition.infer(new Uint8Array(buffer), asked.request),
       sleep(INFER_TIMEOUT_MS).then(() => 'timeout' as const),
     ])
     if (detections === 'timeout') {
@@ -1277,8 +1283,8 @@ app.post('/infer', async (c) => {
     console.log(`[infer] ${mode}: returning ${detections.length} detection(s), ${withAttributes} with attributes, in ${elapsed}ms`)
     c.header('Server-Timing', `infer;dur=${elapsed}`)
     c.header('X-Inference-Ms', String(elapsed))
-    c.header('X-Scan-Engine',engine.mode)
-    if (engine.compact) c.header('X-Scan-Profile','compact')
+    c.header('X-Scan-Engine', preview ? 'nanodet' : engine.mode)
+    if (!preview && engine.compact) c.header('X-Scan-Profile','compact')
     return c.json(detections)
   } catch (err) {
     if (err instanceof InferenceBusyError) {

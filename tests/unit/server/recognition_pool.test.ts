@@ -1,0 +1,131 @@
+import assert from 'node:assert/strict'
+import { mkdtemp, rm, writeFile, chmod, symlink } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { test } from 'node:test'
+import { InferenceBusyError, type RawDetection, type InferRequest } from '../../../server/inference.ts'
+import { RecognitionPool, burstEngine, recognitionSlots } from '../../../server/recognition_pool.ts'
+import { startServer } from './server_core_harness.ts'
+import { readFile } from 'node:fs/promises'
+
+const env = (options: Record<string, string>) => (name: string) => options[name]
+const configured = env({ SCAN_INFERENCE_CONCURRENCY: '3', SCAN_BURST_HUB_URL: 'https://worker.invalid/api/inference/pool' })
+const image = new Uint8Array([1])
+function worker() {
+  const done = Promise.withResolvers<void>()
+  const requests: Array<{ frame: number; mode?: string; profile?: string }> = []
+  return {
+    mode: 'ollama' as const, compact: false, inFlight: 0, done, requests,
+    async infer(frame: Uint8Array, req: InferRequest = {}): Promise<RawDetection[]> {
+      requests.push({ frame: frame[0], ...req })
+      this.inFlight++
+      try { await done.promise; return [] } finally { this.inFlight-- }
+    },
+  }
+}
+
+test('local and compact processing stay serial for each scanner, a configured Hub can advertise up to four slots', () => {
+  for (const value of ['-1', '4x', '3.2', '0', '5', '', undefined]) assert.equal(recognitionSlots(value), 1)
+  const primary = worker()
+  const options = env({ SCAN_INFERENCE_CONCURRENCY: '4' })
+  assert.deepEqual(new RecognitionPool(primary, env({})).capabilities(), { inferenceConcurrency: 1 })
+  assert.deepEqual(new RecognitionPool(primary, options).capabilities(), { inferenceConcurrency: 4 })
+  assert.equal(new RecognitionPool({ ...primary, compact: true }, options).capabilities().inferenceConcurrency, 1)
+  assert.equal(new RecognitionPool({ ...primary, mode: 'onnx' }, options).capabilities().inferenceConcurrency, 1)
+})
+
+test('the first photo stays on the primary, distinct overlapping photos can finish first, with a process-wide limit', async () => {
+  const primary = worker(), extra = worker()
+  let probes = 0
+  const pool = new RecognitionPool(primary, configured, async () => { probes++; return extra })
+  await Promise.all([pool.warm(), pool.warm()])
+  assert.equal(probes, 1)
+  assert.deepEqual(pool.capabilities(), { inferenceConcurrency: 3 })
+  const a = pool.infer(image, {})
+  const b = pool.infer(new Uint8Array([2]), { profile: 'restaurant' })
+  const c = pool.infer(new Uint8Array([3]), {})
+  await assert.rejects(pool.infer(image, {}), InferenceBusyError)
+  assert.deepEqual(extra.requests, [{ frame: 2, profile: 'restaurant' }, { frame: 3 }])
+  extra.done.resolve()
+  await Promise.all([b, c])
+  assert.equal(primary.inFlight, 1)
+  const describe = pool.infer(image, { mode: 'describe' })
+  assert.deepEqual(primary.requests, [{ frame: 1 }, { frame: 1, mode: 'describe' }])
+  primary.done.resolve()
+  await Promise.all([a, describe])
+  await pool.infer(image, {})
+  assert.equal(primary.requests.length, 3)
+})
+
+test('failed probe or fast failure falls back to the primary and opens a cooldown', async () => {
+  const primary = worker()
+  let probes = 0
+  const broken = new RecognitionPool(primary, configured, async () => { probes++; throw new Error('offline') })
+  await broken.warm()
+  await broken.warm()
+  assert.equal(probes, 1)
+  assert.equal(broken.capabilities().inferenceConcurrency, 1)
+  const pool = new RecognitionPool(primary, configured, async () => ({
+    inFlight: 0, async infer() { throw new Error('disconnected') },
+  }))
+  await pool.warm()
+  const first = pool.infer(image, {})
+  const next = pool.infer(new Uint8Array([2]), {})
+  primary.done.resolve()
+  await Promise.all([first, next])
+  assert.deepEqual(primary.requests, [{ frame: 1 }, { frame: 2 }])
+  assert.equal(pool.capabilities().inferenceConcurrency, 1)
+})
+
+test('extra Hub accepts only its own private credentials, exact model and HTTPS pool route', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'scan-pool-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const file = join(dir, 'key')
+  await writeFile(file, 'fixture-token\n', { mode: 0o600 })
+  const url = 'https://node.invalid/api/inference/pool'
+  const settings = { SCAN_BURST_KEY_FILE: file, SCAN_BURST_HUB_URL: url, SCAN_BURST_MODEL: 'gemma4:e4b', OLLAMA_API_KEY: 'primary-only' }
+  let calls = 0
+  const fake: typeof fetch = async (input, init) => {
+    calls++
+    assert.equal(input, url + '/api/tags')
+    assert.equal(new Headers(init?.headers).get('authorization'), 'Bearer fixture-token')
+    assert.equal(init?.redirect, 'manual')
+    return Response.json({ models: [{ name: 'gemma4:e4b' }] })
+  }
+  for (const bad of ['http://node.invalid/api/inference/pool', url + '?key=x', url + '/api', 'https://me@node.invalid/api/inference/pool']) {
+    await assert.rejects(burstEngine(env({ ...settings, SCAN_BURST_HUB_URL: bad }), fake))
+  }
+  await symlink(file, file + '-link')
+  await assert.rejects(burstEngine(env({ ...settings, SCAN_BURST_KEY_FILE: file + '-link' }), fake))
+  if (process.platform !== 'win32') {
+    await chmod(file, 0o644)
+    await assert.rejects(burstEngine(env(settings), fake))
+    await chmod(file, 0o600)
+  }
+  assert.equal(calls, 0)
+  await assert.rejects(burstEngine(env({ ...settings, SCAN_BURST_MODEL: 'missing:1' }), fake))
+  const engine = await burstEngine(env(settings), fake)
+  assert.match(engine.modelId, /gemma4:e4b/)
+  assert.equal(calls, 2)
+})
+
+test('/infer preview is opt-in and works while the detailed model is offline', async (t) => {
+  const bytes = await readFile(new URL('../../../public/test-fixtures/room.jpg', import.meta.url))
+  const form = new FormData()
+  form.append('image', new Blob([new Uint8Array(bytes)]), 'frame.jpg')
+  form.append('mode', 'preview')
+  const ordinary = await startServer()
+  t.after(() => ordinary.stop())
+  assert.equal((await ordinary.request('POST', '/infer', { body: form })).status, 400)
+  const enabled = await startServer({ INFERENCE_MODE: 'ollama', OLLAMA_HOST: 'http://127.0.0.1:1', SCAN_PREVIEW: 'nanodet' })
+  t.after(() => enabled.stop())
+  for (let i = 0; i < 50; i++) {
+    const report = (await enabled.get('/capabilities?versions=0')).json<{ inferencePreview?: string }>()
+    if (report.inferencePreview === 'nanodet') break
+    await new Promise((r) => setTimeout(r, 100))
+  }
+  const reply = await enabled.request('POST', '/infer', { body: form })
+  assert.equal(reply.status, 200, reply.text)
+  assert.equal(reply.headers.get('x-scan-engine'), 'nanodet')
+  assert.ok(Array.isArray(reply.json()))
+})

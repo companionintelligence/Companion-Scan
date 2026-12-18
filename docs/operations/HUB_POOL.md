@@ -51,13 +51,57 @@ back to the Hub and removes the link; restart the server after it.
 
 ## Where the captures go
 
-Each capture photo, and an object's picture when the editor asks for its details, goes to the Hub you picked. The Hub
+By default each capture photo and each close-up sent for description goes to the Hub you picked. The Hub
 may run the request on another Hub of its pool.
 
 The command asks for the key at the Hub's public address, or at its tailnet address when the public one does not answer
 as that Hub. Camera frames go to the tailnet address when that answers from this machine as the same Hub, so the
 pictures stay on your tailnet. Otherwise they go to the public address, and the command says that they will cross the
 internet. With `--url`, both the key and the captures use the address you give.
+
+## Faster feedback while walking
+
+Use these optional Scan **server** settings for a phone or WebXR client using server recognition. Restart the
+server and reopen the client after changing them. The client reads the capabilities once per server per page.
+[Queue tests](../../tests/unit/node/photo-recognition.test.ts) and [capture and save tests](../../tests/mock-native-ar.spec.ts)
+cover the client behavior.
+
+- For quick hints, set `SCAN_PREVIEW=nanodet`. This sends a second copy of the latest captured photo to the **same
+  Scan server**. Its CPU runs the bundled Quest detector locally. This request does not go to either Hub. The hint
+  expires, contributes nothing to the saved scene and may disagree with the detailed result. The native Quest app
+  already runs its own preview locally. For an unpackaged server, keep the model and license under
+  `meta/app/src/main/assets` or set `SCAN_NANODET_PATH` to a copy of that exact ONNX file. A missing or invalid
+  model leaves previews off. See [detector tests](../../tests/unit/server/nanodet.test.ts) and
+  [preview tests](../../tests/unit/node/preview.test.ts).
+- For a single Hub with several workers offering the **same** vision model, set `SCAN_INFERENCE_CONCURRENCY` to
+  the number of overlapping photos to allow, from 2 to 4. Invalid or unset values keep one request at a time
+  per client. The server enforces the opted-in limit across clients. Compact and on-device inference stay serial.
+  Verify the serving nodes in `cihub pool log` during a burst of public test images. The number of connected peers
+  alone does not establish capacity. Several photos can finish together. An individual photo still runs on one worker.
+- To **also** allow a second Hub and its paired workers to receive images, first obtain permission to share room
+  photos with those machines. Only use a Hub configured for trusted local inference. Create a dedicated
+  inference-scoped key there. Store it on the Scan server in a private, owner-readable file outside the web root
+  (mode 0600). Keep the original Hub link. For example, to use one primary and up to three additional slots, set
+
+```dotenv
+SCAN_PREVIEW=nanodet
+SCAN_INFERENCE_CONCURRENCY=4
+SCAN_BURST_HUB_URL=https://additional-hub.example/api/inference/pool
+SCAN_BURST_KEY_FILE=/run/secrets/scan-inference
+SCAN_BURST_MODEL=gemma4:e4b
+```
+
+When the primary is free it handles the next photo. While it is busy, overlapping photos can go to the second Hub.
+Close-up descriptions stay on the primary. Use the same tested model on both Hubs for consistent labels when possible.
+The extra Hub must list the exact configured tag. A failed probe leaves the primary in service. A quick inference
+failure retries on the primary. A late failure is surfaced so a second full generation cannot exceed the request
+deadline. The extra Hub is eligible to probe again after 30 seconds. See [routing tests](../../tests/unit/server/recognition_pool.test.ts).
+
+Verify `inferenceConcurrency` and, when enabled, `inferencePreview` on the signed-in
+`GET /capabilities?versions=0` response. Save waits for complete results from each photo, including those that finish
+out of order. Keep the app open until saving finishes. To disable the second destination, remove its three settings,
+reset the slot count to one and restart. Revoke that key on the second Hub separately. Disconnecting the primary
+Hub link does not revoke a manually provisioned key.
 
 ## What is kept
 

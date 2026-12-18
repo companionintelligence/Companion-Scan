@@ -68,6 +68,9 @@ COPY *.ts ./
 COPY server/ ./server/
 COPY src/world/ ./src/world/
 COPY src/shared/ ./src/shared/
+# server/nanodet.ts loads the same offline preview detector as the Quest client.
+COPY meta/app/src/main/assets/nanodet.onnx ./meta/app/src/main/assets/nanodet.onnx
+COPY meta/app/src/main/assets/NANODET-LICENSE.txt ./meta/app/src/main/assets/NANODET-LICENSE.txt
 # server/inference.ts imports ../src/inference/lfm-driver.ts; omitting this broke
 # the image's module load (Module not found) in the 2026-09-06 publish run.
 COPY src/inference/ ./src/inference/
