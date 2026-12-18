@@ -1,6 +1,7 @@
 /** A Quest Space Setup boundary can accompany a walk only in the camera's original STAGE.
  * The headset has already reflected Z for BOTH. The shared floor-plan renderer projects (x,-z).
  * A standalone Save map file has no such relationship and is deliberately not accepted. */
+import { readSyncAnchor, type SyncAnchor } from '../src/shared/room-sync.ts'
 import {
   add, cross, isUsablePose, length, normalize, orientationOfNormal, pointInPolygon, polygonArea,
   poseInverseApply, scale, sub, unitQuat,
@@ -13,7 +14,7 @@ const labels = new Map([
 ])
 type Point = [number, number]
 type Boundary = ScenePlane & { boundary: 'extent' | 'contour' }
-export interface QuestRoom extends SceneGraphSummary { epoch: number; planes: Boundary[] }
+export interface QuestRoom extends SceneGraphSummary { epoch: number; planes: Boundary[]; syncAnchor?: SyncAnchor }
 export type RoomStatus = 'invalid' | 'epoch-mismatch' | 'no-scan' | 'conflict' | 'saved'
 
 function object(value: unknown): value is Record<string, unknown> {
@@ -158,8 +159,9 @@ export function questRoom(raw: unknown, cameras: Array<ReturnType<typeof questCa
     (ceilingY === null || c.position.y < ceilingY) && floors.some(f => pointInPolygon(c.position.x, c.position.z, f)))) {
     return 'epoch-mismatch'
   }
+  const syncAnchor = readSyncAnchor(raw.syncAnchor, raw.epoch, floorY, floors)
   return { version: 1, source: 'meta-openxr', referenceSpace: 'stage', epoch: raw.epoch,
-    floorY, ceilingY, planes, meshes: [], volumes: [] }
+    floorY, ceilingY, planes, meshes: [], volumes: [], ...(syncAnchor ? { syncAnchor } : {}) }
 }
 
 /** An optional, explicitly shared MRUK mesh. Coordinates already include

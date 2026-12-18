@@ -332,6 +332,7 @@ export interface FloorPlanSceneInput {
  * `ceilingZ` are heights on the up axis (y for a scan-frame plan).
  */
 export interface FloorPlanFile {
+  syncAnchor?: import('../shared/room-sync.ts').SyncAnchor
   schemaVersion: 1
   tool: 'floor-plan-worker' | 'scene-planes'
   disclaimer: string

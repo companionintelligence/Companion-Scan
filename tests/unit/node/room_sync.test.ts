@@ -1,0 +1,107 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { fitRooms, readSyncAnchor, placePoint, type SyncAnchor } from '../../../src/shared/room-sync.ts'
+import { combinePoints } from '../../../src/viewer/walk-fusion.ts'
+import * as THREE from 'three'
+import type { FloorPlanFile } from '../../../src/world/types.ts'
+const anchor: SyncAnchor = {
+  label: 'Sync point',
+  epoch: 2,
+  position: { x: 0.5, y: 0, z: -1 },
+  forward: { x: 1, y: 0, z: 0 },
+}
+type Pair = [number, number]
+const rect: Pair[] = [
+  [0, 0],
+  [5, 0],
+  [5, 3],
+  [0, 3],
+]
+function map(polygon: Pair[], mark?: SyncAnchor, floor = 0): FloorPlanFile {
+  const walls = polygon.map(([x1, y1], i) => {
+    const [x2, y2] = polygon[(i + 1) % polygon.length]!
+    return { x1, y1, x2, y2, lengthM: Math.hypot(x2 - x1, y2 - y1) }
+  })
+  return {
+    schemaVersion: 1,
+    tool: 'scene-planes',
+    units: 'm',
+    frame: 'scan',
+    upAxis: 'y',
+    floorZ: floor,
+    ceilingZ: floor + 3,
+    ceilingHeightM: 3,
+    wallCount: walls.length,
+    disclaimer: 'test',
+    walls,
+    rooms: [{ polygon, areaM2: 15, method: 'scene-plane' }],
+    areaM2: 15,
+    perimeterM: 16,
+    syncAnchor: mark,
+  }
+}
+test('a sync mark cannot smuggle extra fields or cross a floor or tracking reset', () => {
+  const floors: Pair[][] = [rect.map(([x, v]) => [x, -v])]
+  assert.deepEqual(readSyncAnchor({ ...anchor, serial: 'redact' }, 2, 0, floors), anchor)
+  for (const patch of [
+    { epoch: 1 },
+    { label: 'desk' },
+    { forward: { x: 0, y: 1, z: 0 } },
+    { position: { x: 10, y: 0, z: -1 } },
+    { position: { x: 0, y: 1, z: 0 } },
+  ])
+    assert.equal(readSyncAnchor({ ...anchor, ...patch }, 2, 0, floors), undefined)
+})
+test('a rectangle is ambiguous until both walks agree on a directed floor mark', () => {
+  const base = map(rect, anchor)
+  assert.equal(fitRooms(map(rect), map(rect)), null)
+  assert.equal(fitRooms(base, map(rect)), null)
+  const moving = map(
+    rect.map(([x, v]) => [v + 2, 5 - x]),
+    { ...anchor, epoch: 7, position: { x: 3, y: 1, z: -4.5 }, forward: { x: 0, y: 0, z: 1 } },
+    1,
+  )
+  const fit = fitRooms(base, moving)!
+  assert.ok(fit && fit.errorM < 1e-8)
+  const p = placePoint(fit, { x: 5, y: 1, z: 0 })
+  assert.ok(Math.hypot(p.x - 5, p.z + 3, p.y) < 1e-7)
+  assert.equal(fitRooms(base, { ...moving, units: 'unknown' as never }), null)
+  assert.equal(fitRooms(base, { ...moving, ceilingHeightM: 5 }), null)
+  assert.equal(
+    fitRooms(base, { ...moving, syncAnchor: { ...moving.syncAnchor!, forward: anchor.forward } }),
+    null,
+  )
+})
+test('unequal legs determine a unique turn, missing walls fail closed', () => {
+  const L: Pair[] = [
+    [0, 0],
+    [5, 0],
+    [5, 1],
+    [2, 1],
+    [2, 3],
+    [0, 3],
+  ]
+  const b = map(L.map(([x, v]) => [v + 2, 5 - x]).reverse())
+  assert.equal(fitRooms(map(L), b)?.method, 'floor and walls')
+  assert.equal(fitRooms(map(L), { ...b, walls: b.walls.slice(1) }), null)
+})
+test('one exportable model, no double density or original pose changes', () => {
+  function cloud(arr: number[]) {
+    const g = new THREE.BufferGeometry()
+    g.setAttribute('position', new THREE.Float32BufferAttribute(arr, 3))
+    g.setAttribute(
+      'color',
+      new THREE.Float32BufferAttribute(
+        arr.map(() => 1),
+        3,
+      ),
+    )
+    return new THREE.Points(g)
+  }
+  const a = cloud([0, 0, 0, 1, 0, 1]),
+    b = cloud([1, 0, 0, 2, 0, 0])
+  const out = combinePoints(a, b, { yaw: 0, x: -1, y: 0, z: 0, errorM: 0, method: 'sync point' }, anchor)
+  assert.equal(out.geometry.attributes.position!.count, 3)
+  assert.equal(out.children[0]?.name, 'Sync point')
+  assert.equal(b.geometry.attributes.position!.getX(0), 1)
+})
