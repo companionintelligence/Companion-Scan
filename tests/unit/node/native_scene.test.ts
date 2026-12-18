@@ -7,6 +7,7 @@
  * Run: node --experimental-strip-types --no-warnings --test tests/unit/node/native_scene.test.ts
  */
 import test from 'node:test'
+import { readFileSync } from 'node:fs'
 import assert from 'node:assert/strict'
 import { MAX_NATIVE_POLYGON_VERTICES, NativeScene } from '../../../src/ar/native-scene.ts'
 import { phoneFloorHit } from '../../../src/ar/floor-mark.ts'
@@ -283,4 +284,32 @@ test('after a hand-over the scene is the web runtime\'s', async (t) => {
   const provider = new NativeARProvider(providerOptions(plugin, { fallback: async () => web }))
   await provider.start(fakeCanvas())
   assert.equal(provider.sceneGraph, webScene as unknown)
+})
+
+test('a retained native floor cannot stand in for a current observation during recovery', () => {
+  for (const source of ['arkit', 'arcore'] as const) {
+    const scene = new NativeScene(source)
+    const floor = ROOM[0]!
+    scene.onPlanes(event([floor]), 3)
+    scene.onPlanes(event([ROOM[2]!]), 4)
+    const snapshot = scene.snapshot()
+    assert.deepEqual(snapshot.planes.map(p => p.epoch), [3, 4])
+    assert.equal(phoneFloorHit(snapshot, 4, { x: 0, y: 0.02, z: -1 }), null)
+    scene.onPlanes(event([floor], undefined, 105), 4)
+    assert.ok(phoneFloorHit(scene.snapshot(), 4, { x: 0, y: 0.02, z: -1 }))
+  }
+})
+
+test('native bridges re-emit stationary planes on recovery after a good pose for the same frame', () => {
+  const ios = readFileSync(new URL('../../../mobile/ios/App/App/ScanARPlugin.swift', import.meta.url), 'utf8')
+  assert.match(ios, /if case \.normal = camera\.trackingState \{ refreshPlanes = true \}/)
+  assert.match(ios, /if sentPose, now - lastPlanesAt >= planesInterval, case \.normal = frame\.camera\.trackingState \{\s*lastPlanesAt = now\s*sendPlanes/)
+  assert.match(ios, /sendPlanes\(frame\.anchors, timestamp: now\)/)
+  assert.match(ios, /let planes = anchors\.compactMap[^]*for plane in planes\.prefix[^]*planeEntry\(plane\)[^]*entries\.append\(entry\)/)
+  assert.match(ios, /if gone\.isEmpty && !changed && !refreshPlanes \{ return \}\s*refreshPlanes = false/)
+  const android = readFileSync(new URL('../../../mobile/android/app/src/main/java/com/companionintelligence/scan/ScanARRenderer.java', import.meta.url), 'utf8')
+  assert.match(android, /state == TrackingState\.TRACKING && state != lastTrackingState\) \{[^}]*planesDirty = true;/)
+  assert.match(android, /session\.getAllTrackables\(Plane\.class\)[^]*plane\.getSubsumedBy\(\) != null[^]*plane\.getTrackingState\(\) != TrackingState\.TRACKING[^]*plane\.getPolygon\(\)[^]*plane\.getCenterPose\(\)/)
+  assert.match(android, /if \(sentPose\) \{[^}]*plugin\.emit\("pose"/)
+  assert.match(android, /if \(sentPose && state == TrackingState\.TRACKING && ScanARPlanes\.due\(planesDirty, now, lastPlanesMs\)\) \{[^}]*plugin\.emit\("planes"/)
 })

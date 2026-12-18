@@ -3,7 +3,7 @@
  * the native provider's `sceneGraph`. The plugin sends them as `planes` events (src/ar/native-bridge.ts NativePlanesEvent;
  * ScanARRenderer.java, ScanARPlugin.swift):
  * each tracked plane that no other plane has taken over, with its centre pose and its polygon, at most once a second
- * and only when one changed. Pure: no Capacitor, so Node tests every branch.
+ * on change or tracking recovery. Pure: no Capacitor, so Node tests every branch.
  *
  * ARKit names some surfaces itself (floor, wall, ceiling, table, door, window), and that name is the tag. Without one,
  * and for ARCore, which has a type and no class, the tag is labelForArcorePlane()'s (src/shared/scene-labels.ts): a vertical

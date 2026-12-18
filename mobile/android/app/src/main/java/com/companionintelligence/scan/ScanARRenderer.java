@@ -54,7 +54,7 @@ import javax.microedition.khronos.opengles.GL10;
  * Planes (the `planes` event, src/ar/native-bridge.ts NativePlanesEvent): every plane ARCore tracks and
  * no other plane has taken over, with an id that stays for the plane's life in the session, its type,
  * its centre pose and its outline in its own x, z. Sent at most once a second, and only after a frame
- * reported a plane added or changed (ScanARPlanes). A plane taken over by another is named once in
+ * reported a plane change or tracking recovery (ScanARPlanes). A plane taken over by another is named once in
  * `subsumed`, so the web side drops it; one that is only paused is left out, and the web side keeps it.
  */
 class ScanARRenderer implements GLSurfaceView.Renderer {
@@ -133,7 +133,7 @@ class ScanARRenderer implements GLSurfaceView.Renderer {
     /** Planes already named in `subsumed`, so each is named once. */
     private final Set<Plane> subsumedSent = new HashSet<>();
     private int nextPlaneId = 1;
-    /** A frame reported a plane added or changed since the last planes event. */
+    /** Plane change or tracking recovery since the last planes event. */
     private boolean planesDirty;
     private long lastPlanesMs;
 
@@ -208,6 +208,10 @@ class ScanARRenderer implements GLSurfaceView.Renderer {
             everTracked = true;
         }
         String name = ScanARRules.trackingName(state, camera.getTrackingFailureReason(), everTracked);
+        if (state == TrackingState.TRACKING && state != lastTrackingState) {
+            // Tracking can recover into a new epoch over a completely stationary floor.
+            planesDirty = true;
+        }
         if (state != lastTrackingState || !name.equals(lastTrackingName)) {
             lastTrackingState = state;
             lastTrackingName = name;
@@ -221,7 +225,8 @@ class ScanARRenderer implements GLSurfaceView.Renderer {
         }
 
         long now = SystemClock.uptimeMillis();
-        if (now - lastPoseMs >= POSE_INTERVAL_MS) {
+        boolean sentPose = now - lastPoseMs >= POSE_INTERVAL_MS;
+        if (sentPose) {
             lastPoseMs = now;
             plugin.emit("pose", poseEvent(frame, camera, name));
         }
@@ -239,7 +244,7 @@ class ScanARRenderer implements GLSurfaceView.Renderer {
         if (!planesDirty && !frame.getUpdatedTrackables(Plane.class).isEmpty()) {
             planesDirty = true;
         }
-        if (ScanARPlanes.due(planesDirty, now, lastPlanesMs)) {
+        if (sentPose && state == TrackingState.TRACKING && ScanARPlanes.due(planesDirty, now, lastPlanesMs)) {
             lastPlanesMs = now;
             planesDirty = false;
             plugin.emit("planes", planesEvent(frame));

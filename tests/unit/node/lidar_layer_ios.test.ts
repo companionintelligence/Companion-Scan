@@ -180,7 +180,7 @@ test('a batch goes out only on a frame whose pose was just sent, so the page has
     'the flag is set where the pose is sent',
   )
   assert.equal([...update.matchAll(/sentPose = true/g)].length, 1, 'and nowhere else')
-  assert.equal([...update.matchAll(/\bsentPose\b/g)].length, 3, 'declared, set, and read by the LiDAR condition only')
+  assert.equal([...update.matchAll(/\bsentPose\b/g)].length, 4, 'declared, set, and read by the LiDAR and planes conditions only')
   assert.ok(update.indexOf('sendLidar(from: frame)') > update.indexOf('notifyListeners("pose"'), 'the points follow the pose in the same callback, so the bridge delivers them in that order')
   // The first frame of a restarted session sends its pose whatever the cadence, so its first batch has one before it too.
   assert.match(update, /notifyListeners\("reset", data: reset\)\s*lastPoseAt = 0/)
