@@ -59,12 +59,12 @@ import { installKeyboardAvoidance } from '../ui/keyboard'
 import { addressReach } from '../agents/agent-setup'
 import { fetchDeviceAccess, phoneScan, phoneScanInRoom, type PhoneScan } from './device-link.ts'
 import { drawScannerShare } from './scanner-share.ts'
-import { mountShowMenu, tooBigToShow, type DotColour, type LayerFacts, type Look, type ScanChoice, type ShowHost, type ShowKey } from './show-menu'
+import { lookAcross, mountShowMenu, tooBigToShow, type DotColour, type LayerFacts, type Look, type LookState, type ScanChoice, type ShowHost, type ShowKey } from './show-menu'
 import { MeasureTool } from './measure'
 import { describeHit, installAreaMeasure } from './measure-area-tool'
 import { classifyPointScale, formatArea, measureUnitFor } from './measure-area'
 import { mountRoomView, type HomeViewHost, type HomeViewRoom, type MeasureView, type PlacingPhoto, type PlanView, type RoomView, type RoomViewHost, type ShowLayer } from './room-view'
-import { madeAt, makeRows, PHOTO_CROP_SHARE, photoCrop, rowObjectId, shapeOnly, walkWithoutPhotos, type InventoryThing, type MakeKind, type MakeRow } from '../project/room-model.ts'
+import { madeAt, madeState, makeRows, PHOTO_CROP_SHARE, photoCrop, rowObjectId, shapeOnly, walkWithoutPhotos, type InventoryThing, type MakeKind, type MakeRow } from '../project/room-model.ts'
 import { canDeletePlace, deletePlace, PLACE_KIND_BY_WORD, typeWord } from '../project/place-list.ts'
 import { ProjectStore } from '../project/project-store.ts'
 import { serverStages, type ServerStages } from '../shared/server-capabilities.ts'
@@ -1399,6 +1399,8 @@ function startRenderLoop(): void {
       spaceViews.tick(camera.position)
       updatePointCloudLOD()
       mapPlane.frame()
+      // Plan's walls stay on a scan that is being moved or lined up.
+      if (planOn) planView.frame()
       renderer.render(scene, camera)
       sceneAuthoring.frame(camera)
       updateLabels()
@@ -3142,6 +3144,11 @@ function integrateScanRoot(scan: ScanManifest, root: THREE.Group): void {
     visible,
     loaded: true,
   })
+  // Under Show's "Newest" a room's newer scan takes the place of the one drawn until now.
+  if (scanChoice === 'newest' && !previous?.loaded) drawChosenScans()
+  // The model dots and the trained splat Show put under the root this replaces, or before there was one, move to it.
+  standModelDots(scan.scanId)
+  standSplat(scan, scanSplatLayers.get(scan.scanId) ?? null)
 
   editor.setScene(scene!)
   editor.setMode(editor.mode)
@@ -4127,7 +4134,10 @@ function showLasDownloads(scan: ScanManifest | null, lingbotPoints: number): voi
 /** The scan's LingBot-Map dots and path, read once and put in the scene. Null when none were made. */
 async function loadModelDots(scan: ScanManifest): Promise<LingBotMapOverlay | null> {
   const here = lingbotOverlays.get(scan.scanId)
-  if (here) return here
+  if (here) {
+    standModelDots(scan.scanId)
+    return here
+  }
   const gen = worldGen
   const overlay = await fetchLingBotMapArtifacts(scan, (url) => fetch(withAccessToken(url)))
   if (!overlay) return null
@@ -4141,9 +4151,20 @@ async function loadModelDots(scan: ScanManifest): Promise<LingBotMapOverlay | nu
   lingbotOverlays.set(scan.scanId, overlay)
   overlay.pointsGroup.visible = lingbotShowPoints
   overlay.pathGroup.visible = lingbotShowPath
-  loadedScans.get(scan.scanId)?.root.add(overlay.pointsGroup, overlay.pathGroup)
+  standModelDots(scan.scanId)
   applyLayerVisibility()
   return overlay
+}
+
+/**
+ * Puts a scan's model dots under its root as it is now. Show can read them before the scan's 3D file has come, and the
+ * root that file brings replaces the one they were under (integrateScanRoot).
+ */
+function standModelDots(scanId: string): void {
+  const overlay = lingbotOverlays.get(scanId)
+  const loaded = loadedScans.get(scanId)
+  if (!overlay || !loaded || overlay.pointsGroup.parent === loaded.root) return
+  loaded.root.add(overlay.pointsGroup, overlay.pathGroup)
 }
 
 async function refreshLingBotMapPanel(scanId: string): Promise<void> {
@@ -6015,7 +6036,8 @@ function placeObjectAt(ndx: number, ndy: number): void {
   }
   setAddToolActive(false)
   const placing = roomView?.isPlacing === true
-  void addUserObject(target.scanId, target.position, 'editor-3d').then((result) => {
+  // Added on Plan, it is placed from the map, as the Room map's were.
+  void addUserObject(target.scanId, target.position, planOn ? 'editor-map' : 'editor-3d').then((result) => {
     if (!placing || !roomView) return
     const name = result?.objectId ? roomPlacedName : null
     roomView.placed(name)
@@ -6059,7 +6081,7 @@ function newObjectSuggestions(): string[] {
 async function addUserObject(
   scanId: string,
   position: Vec3,
-  placedFrom: 'editor-3d' | 'editor-photo',
+  placedFrom: 'editor-3d' | 'editor-map' | 'editor-photo',
   where?: string,
 ): Promise<{ message: string; objectId: string | null } | null> {
   const asked = loadedScans.get(scanId)
@@ -6708,6 +6730,8 @@ function clearShareLinks(): void {
   closeShareQrCodes()
   closeShare()
   scanRoom = null
+  // Ask an AI must not open the last place's assistant setup.
+  agentsHref = '/agents.html'
   renderScannerShare(undefined)
 }
 
@@ -6807,6 +6831,7 @@ async function loadShareLinks(): Promise<void> {
     if (gen !== worldGen) return
     // Someone who may look and not change gets no link to hand on.
     console.info('[viewer] share links:', errorMessage(error))
+    agentsHref = '/agents.html'
     renderScannerShare(undefined)
   }
 }
@@ -8022,6 +8047,11 @@ document.getElementById('splat-layer-toggle')?.addEventListener('change', (e) =>
   // Asked for, the trained splat takes the place of the selected scan's Scan layers splat.
   if (on && selectedScanId) scanLayers.hideSplats(selectedScanId)
   setScanSplatVisible(on)
+  // Photo-real hid the dots of each room with a splat. With the splats hidden, the dots come back.
+  if (!on && photoRealAlone) {
+    photoRealAlone = false
+    applyLayerVisibility()
+  }
 })
 document.getElementById('splat-detect-toggle')?.addEventListener('change', (e) => {
   setScanDetectVisible((e.target as HTMLInputElement).checked)
@@ -8387,8 +8417,20 @@ async function setLook(look: Look): Promise<void> {
   }
   const tooBig = look === 'photoReal' ? shownScans().filter((scan) => refusedSplatScans.has(scan.scanId)) : []
   if (tooBig.length > 0) say({ message: tooBigToShow([...new Set(tooBig.map(roomOrScan))]), kind: 'info' })
+  // None could be drawn photo-real: Show goes back to the look that is drawn.
+  if (look === 'photoReal' && !shownScans().some((scan) => scanSplatLayers.get(scan.scanId)?.loaded)) photoRealAlone = false
   applyLayerVisibility()
   refreshPanel()
+}
+
+/** Where a look stands in one scan: drawn or made, else why not. */
+function lookIn(scan: ScanManifest, look: Exclude<Look, 'dots'>): LookState {
+  if (look === 'model' && lingbotOverlays.get(scan.scanId)?.manifest.status === 'ok') return 'ready'
+  if (look === 'photoReal' && scanSplatLayers.get(scan.scanId)?.loaded) return 'ready'
+  // Made, but this device can't hold it.
+  if (look === 'photoReal' && refusedSplatScans.has(scan.scanId)) return 'tooBig'
+  if (madeAt(look, world?.jobs ?? [], scan.scanId) !== null) return 'ready'
+  return madeState(look, world?.jobs ?? [], scan.scanId)?.state ?? 'make'
 }
 
 /** Whether Show draws a scan. The phone's 3D view has its own choice (`scopeToRoom`). */
@@ -8416,15 +8458,15 @@ function colourDots(): void {
 }
 
 const SHOWN_LAYERS: Partial<Record<ShowKey, readonly LayerType[]>> = {
-  things: ['labels'], path: ['cameraPath'], photos: ['cameraFrustums', 'rgbFrames'], surfaces: ['floor'], shapes: ['detections'], marks: ['anchor'],
+  things: ['labels'], path: ['cameraPath'], photos: ['cameraFrustums', 'rgbFrames'], surfaces: ['floor'], shapes: ['detections'], mesh: ['mesh'], marks: ['anchor'],
   lidar: ['depth'], person: ['splat4d'],
 }
 const showHost: ShowHost = {
   look: lookNow,
   setLook: (look) => void setLook(look),
   built: () => ({
-    model: shownScans().some((scan) => madeAt('model', world?.jobs ?? [], scan.scanId) !== null || lingbotOverlays.get(scan.scanId)?.manifest.status === 'ok'),
-    photoReal: shownScans().some((scan) => madeAt('photoReal', world?.jobs ?? [], scan.scanId) !== null || Boolean(scanSplatLayers.get(scan.scanId)?.loaded) || refusedSplatScans.has(scan.scanId)),
+    model: lookAcross(shownScans().map((scan) => lookIn(scan, 'model'))),
+    photoReal: lookAcross(shownScans().map((scan) => lookIn(scan, 'photoReal'))),
   }),
   facts: layerFacts,
   on(key) {
@@ -8463,10 +8505,10 @@ const showHost: ShowHost = {
     list: (world?.scans ?? []).map((scan) => ({ id: scan.scanId, words: `${roomNameOf(scan)}, ${scanTitle(scan)}`, on: tickedScans.has(scan.scanId) })),
   }),
   setScans(choice) {
-    // Ticking starts from what is drawn now.
-    if (choice === 'ticked') {
+    // Ticking starts from what Show lets through now, with the scans still loading and those on other floors.
+    if (choice === 'ticked' && scanChoice !== 'ticked') {
       tickedScans.clear()
-      for (const scan of drawnScans()) tickedScans.add(scan.scanId)
+      for (const scan of world?.scans ?? []) if (scanChosen(scan)) tickedScans.add(scan.scanId)
     }
     scanChoice = choice
     drawChosenScans()
@@ -11805,8 +11847,9 @@ function typing(event: KeyboardEvent): boolean {
   return Boolean((event.target as Element | null)?.closest?.('input, textarea, select, [contenteditable], [role="dialog"], dialog'))
 }
 
-// Escape goes back one step: the open menu, the tool, what is picked, the photo, then the room. The menus and the tools have
-// their own listeners and a tool has switched itself off by the time the last one hears the key. So what is on is read first.
+// Escape goes back one step: the open menu, the tool, what is picked, the photo, Plan, then the room. The menus and the
+// tools have their own listeners and a tool has switched itself off by the time the last one hears the key. So what is on
+// is read first.
 let escapeIsFree = false
 window.addEventListener('keydown', (event) => {
   if (event.key !== 'Escape') return
@@ -11815,6 +11858,7 @@ window.addEventListener('keydown', (event) => {
 window.addEventListener('keydown', (event) => {
   if (event.key !== 'Escape' || !escapeIsFree || event.defaultPrevented || !DESK_ON || panels.letGo()) return
   if (pickedPage() !== null) letGoOfPicked()
+  else if (planOn) setPlan(false)
   else if (homePicked !== null) goToRoom(null)
 })
 
@@ -12074,13 +12118,9 @@ function mountRoomViewHost(): void {
         measure.labelWords = measureWords
         // A20's sage, the design's --primary on the dark stage.
         measure.colour = 0xc5e8dc
-        if (kind === 'distance' && !measure.active) document.getElementById('btn-measure')?.click()
-        if (kind === 'area' && !areaMeasure.active) document.getElementById('btn-measure-area')?.click()
+        setMeasuring(kind)
       },
-      stop: () => {
-        if (measure.active) document.getElementById('btn-measure')?.click()
-        if (areaMeasure.active) document.getElementById('btn-measure-area')?.click()
-      },
+      stop: () => setMeasuring(null),
       undo: () => {
         if (measure.active) measure.undo()
         else areaMeasure.undo()

@@ -8,13 +8,20 @@
  */
 import { VIEW_COPY } from '../ui/fp/view-copy.ts'
 import { h } from '../ui/fp/dom.ts'
+import { JOB_PROBLEM_COPY } from '../ui/fp/problem-copy.ts'
+import { LAYER_LABELS } from '../world/layers.ts'
 import type { LayerType } from '../world/types.ts'
 
 export type Look = 'dots' | 'model' | 'photoReal'
 export type DotColour = 'own' | 'height' | 'kind'
 export type ScanChoice = 'all' | 'newest' | 'room' | 'ticked'
 export type ShowKey = 'things' | 'names' | 'floorTiles' | 'path' | 'photos' | 'surfaces'
-  | 'shapes' | 'floorGrid' | 'streetMap' | 'marks' | 'lidar' | 'person' | 'wires'
+  | 'shapes' | 'mesh' | 'floorGrid' | 'streetMap' | 'marks' | 'lidar' | 'person' | 'wires'
+/**
+ * Where a look stands in the rooms shown: there to draw, or why not. Not built yet, being built and didn't build are what
+ * the scan's jobs say (`madeState`, src/project/room-model.ts); too big is a photo-real 3D this device refused.
+ */
+export type LookState = 'ready' | 'make' | 'building' | 'failed' | 'tooBig'
 
 export interface ShowSwitch {
   key: ShowKey
@@ -38,6 +45,7 @@ export const SHOW_SWITCHES: readonly ShowSwitch[] = [
 /** More layers. The map under the scans is one too, with a switch of its own (./map-plane-panel.ts). */
 export const MORE_SWITCHES: readonly ShowSwitch[] = [
   { key: 'shapes', words: 'Shapes of things', layers: ['detections'], none: 'Nothing has been found here yet.' },
+  { key: 'mesh', words: LAYER_LABELS.mesh, layers: ['mesh'], none: 'No scan here has a mesh.' },
   { key: 'floorGrid', words: VIEW_COPY.floorGrid },
   { key: 'streetMap', words: 'Street map' },
   { key: 'marks', words: VIEW_COPY.lineUpMarks, layers: ['anchor'], none: 'No scan here was lined up with a mark.' },
@@ -64,10 +72,24 @@ export function whyNotShown({ layers, none }: ShowSwitch, facts: LayerFacts): st
   return none ?? null
 }
 
-/** What isn't built in any room here: "Not built yet: 3D model and Photo-real." Null when all of it is. */
-export function notBuilt(built: Readonly<Record<Exclude<Look, 'dots'>, boolean>>): string | null {
-  const missing = [...(built.model ? [] : [VIEW_COPY.model]), ...(built.photoReal ? [] : [VIEW_COPY.photoReal])]
-  return missing.length > 0 ? `${VIEW_COPY.notBuilt}: ${missing.join(' and ')}. A scan's own panel makes them.` : null
+/** The one that tells the most first. */
+const LOOK_ORDER: readonly LookState[] = ['ready', 'building', 'tooBig', 'failed', 'make']
+
+/** A look in all the rooms shown, from each room's: there when one room has it, else the reason that tells the most. */
+export function lookAcross(rooms: readonly LookState[]): LookState {
+  return LOOK_ORDER.find((state) => rooms.includes(state)) ?? 'make'
+}
+
+/** Why each look that can't be picked can't: "Not built yet: 3D model and Photo-real." Null when both can. */
+export function notBuilt(built: Readonly<Record<Exclude<Look, 'dots'>, LookState>>): string | null {
+  const named = (state: LookState): string => (['model', 'photoReal'] as const).filter((look) => built[look] === state).map((look) => VIEW_COPY[look]).join(' and ')
+  const reasons: Array<[Exclude<LookState, 'ready'>, (looks: string) => string]> = [
+    ['make', (looks) => `${VIEW_COPY.notBuilt}: ${looks}. A scan's own panel makes them.`],
+    ['building', (looks) => `Being built: ${looks}.`],
+    ['failed', (looks) => `${JOB_PROBLEM_COPY.didntBuild}: ${looks}. A scan's own panel can try again.`],
+    ['tooBig', (looks) => `Too big to show here: ${looks}.`],
+  ]
+  return reasons.filter(([state]) => named(state)).map(([state, line]) => line(named(state))).join(' ') || null
 }
 
 /** The rooms whose photo-real 3D this device can't hold (./splat-policy.ts). They stay as dots. */
@@ -80,7 +102,8 @@ export function tooBigToShow(rooms: readonly string[]): string {
 export interface ShowHost {
   look(): Look
   setLook(look: Look): void
-  built(): Record<Exclude<Look, 'dots'>, boolean>
+  /** Where each look stands in the rooms shown. */
+  built(): Record<Exclude<Look, 'dots'>, LookState>
   facts(): LayerFacts
   on(key: ShowKey): boolean
   set(key: ShowKey, on: boolean): void
@@ -121,7 +144,7 @@ export function mountShowMenu(host: ShowHost, doc: Document = document): () => v
     for (const button of looks) {
       const of = button.dataset['look'] as Look
       button.setAttribute('aria-pressed', String(of === look))
-      button.disabled = of !== 'dots' && !built[of]
+      button.disabled = of !== 'dots' && built[of] !== 'ready'
     }
     const say = at('show-look-say')
     say.textContent = notBuilt(built)

@@ -98,17 +98,15 @@ async function selectScan(page: Page): Promise<void> {
   await page.locator('.scan-item', { hasText: 'Hall scan' }).dispatchEvent('click')
 }
 
-/** Show reads the scene each time it opens. This place has no 3D model and Photo-real is there when a splat is, shown or not. */
-async function expectPhotoReal(page: Page, built: boolean): Promise<void> {
+/** Show reads the scene each time it opens. This place has no 3D model, and a splat the budget refused is too big to show. */
+async function expectPhotoReal(page: Page, refused: boolean): Promise<void> {
   await openShow(page)
   await expect(page.locator('[data-look="model"]')).toBeDisabled()
-  await expect(page.locator('[data-look="photoReal"]')).toBeEnabled({ enabled: built })
-  await expect(page.locator('#show-look-say')).toHaveText(`Not built yet: 3D model${built ? '' : ' and Photo-real'}. A scan's own panel makes them.`)
-  if (built) {
-    await page.locator('[data-look="photoReal"]').click()
-    await expect(page.locator('.fp-toast')).toContainText('is too big to show here, so you see its dots.')
-  }
-  await page.locator('[data-look="dots"]').click()
+  await expect(page.locator('[data-look="photoReal"]')).toBeDisabled()
+  await expect(page.locator('#show-look-say')).toHaveText(refused
+    ? 'Not built yet: 3D model. A scan\'s own panel makes them. Too big to show here: Photo-real.'
+    : 'Not built yet: 3D model and Photo-real. A scan\'s own panel makes them.')
+  await expect(page.locator('[data-look="dots"]')).toHaveAttribute('aria-pressed', 'true')
   await closeShow(page)
 }
 

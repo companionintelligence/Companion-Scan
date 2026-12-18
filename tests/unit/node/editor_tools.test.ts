@@ -8,12 +8,13 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import * as THREE from 'three'
+import { makeRows } from '../../../src/project/room-model.ts'
 import { innerBackStack } from '../../../src/ui/fp/back-stack.ts'
 import { colourByHeight } from '../../../src/viewer/dot-colour.ts'
 import { jobLines, jobsHeadline, madeFor } from '../../../src/viewer/jobs-line.ts'
 import { createPlanView, PLAN_CUT_M, stripGeometry, type PlanScan } from '../../../src/viewer/plan-view.ts'
 import type { MeasureView } from '../../../src/viewer/room-view.ts'
-import { MORE_SWITCHES, notBuilt, SHOW_SWITCHES, tooBigToShow, whyNotShown, type LayerFacts } from '../../../src/viewer/show-menu.ts'
+import { lookAcross, MORE_SWITCHES, notBuilt, SHOW_SWITCHES, tooBigToShow, whyNotShown, type LayerFacts } from '../../../src/viewer/show-menu.ts'
 import { measureSays, notAnswering, pressed } from '../../../src/viewer/tool-strips.ts'
 import { aimRay } from '../../../src/viewer/view-ray.ts'
 import type { LayerType, WorldJob } from '../../../src/world/types.ts'
@@ -41,15 +42,34 @@ test('Show: a switch says why it has nothing to draw and nothing once a scan has
   assert.equal(whyNotShown(switchOf('floorTiles'), facts()), null)
 })
 
+test('Show: a scan\'s own meshes have a switch under More layers', () => {
+  assert.deepEqual(switchOf('mesh'), { key: 'mesh', words: 'Meshes', layers: ['mesh'], none: 'No scan here has a mesh.' })
+  assert.ok(MORE_SWITCHES.includes(switchOf('mesh')))
+  assert.equal(whyNotShown(switchOf('mesh'), facts()), 'No scan here has a mesh.')
+  assert.equal(whyNotShown(switchOf('mesh'), facts({ drawn: ['mesh'] })), null)
+})
+
 test('Show: a layer still being read says so and one that could not be read does not pass for one nobody kept', () => {
   assert.equal(whyNotShown(switchOf('photos'), facts({ loading: ['cameraFrustums'], unread: ['rgbFrames'] })), 'Still opening.')
   assert.equal(whyNotShown(switchOf('photos'), facts({ unread: ['cameraFrustums'] })), 'The photos here couldn\'t be read.')
 })
 
 test('Show: what is not built yet is named once, with where to make it', () => {
-  assert.equal(notBuilt({ model: false, photoReal: false }), 'Not built yet: 3D model and Photo-real. A scan\'s own panel makes them.')
-  assert.equal(notBuilt({ model: true, photoReal: false }), 'Not built yet: Photo-real. A scan\'s own panel makes them.')
-  assert.equal(notBuilt({ model: true, photoReal: true }), null)
+  assert.equal(notBuilt({ model: 'make', photoReal: 'make' }), 'Not built yet: 3D model and Photo-real. A scan\'s own panel makes them.')
+  assert.equal(notBuilt({ model: 'ready', photoReal: 'make' }), 'Not built yet: Photo-real. A scan\'s own panel makes them.')
+  assert.equal(notBuilt({ model: 'ready', photoReal: 'ready' }), null)
+})
+
+test('Show: a look that is being built, didn\'t build or is too big says so', () => {
+  assert.equal(notBuilt({ model: 'ready', photoReal: 'building' }), 'Being built: Photo-real.')
+  assert.equal(notBuilt({ model: 'failed', photoReal: 'tooBig' }), 'Didn\'t build: 3D model. A scan\'s own panel can try again. Too big to show here: Photo-real.')
+  assert.equal(notBuilt({ model: 'make', photoReal: 'failed' }), 'Not built yet: 3D model. A scan\'s own panel makes them. Didn\'t build: Photo-real. A scan\'s own panel can try again.')
+  // One room that has it is enough. Else the reason that tells the most.
+  assert.equal(lookAcross(['make', 'failed', 'ready']), 'ready')
+  assert.equal(lookAcross(['failed', 'building']), 'building')
+  assert.equal(lookAcross(['make', 'failed', 'tooBig']), 'tooBig')
+  assert.equal(lookAcross(['make', 'failed']), 'failed')
+  assert.equal(lookAcross([]), 'make')
 })
 
 // ─── What the server is making ───────────────────────────────────────────────
@@ -84,6 +104,22 @@ test('jobs: one waiting alone starts next and of two for the same thing only the
     job({ jobId: 'new', status: 'completed', createdAt: '2026-12-17T10:00:00Z' }),
   ])
   assert.deepEqual(rows.map(({ id }) => id), ['new'])
+})
+
+test('jobs: a thing built once stays ready when a later try fails, as on the scan\'s panel', () => {
+  const jobs = [
+    job({ jobId: 'monday', status: 'completed', createdAt: '2026-12-14T10:00:00Z' }),
+    job({ jobId: 'tuesday', status: 'failed', createdAt: '2026-12-15T10:00:00Z', error: 'boom' }),
+  ]
+  assert.deepEqual(lines(jobs).map(({ id, state }) => [id, state]), [['monday', 'ready']])
+  assert.equal(jobsHeadline(lines(jobs)), null)
+  const stages = { things: true, models: true, floorPlans: true, photoReal: true, deeper: true, deeperJob: null, tripods: false }
+  const scan = { scanId: 'kitchen', filename: 'kitchen.glb', capturedAt: null, things: null, upload: null, built: true }
+  assert.equal(makeRows(stages, jobs, scan, false).find((row) => row.kind === 'model')!.state, 'ready')
+  // A newer run that waits is said over what is made, there too.
+  const again = [...jobs, job({ jobId: 'wednesday', createdAt: '2026-12-16T10:00:00Z' })]
+  assert.deepEqual(lines(again).map(({ id, state }) => [id, state]), [['wednesday', 'waiting']])
+  assert.equal(makeRows(stages, again, scan, false).find((row) => row.kind === 'model')!.state, 'building')
 })
 
 test('jobs: a job of no scan here, one that makes nothing a person sees and a skipped one are left out', () => {

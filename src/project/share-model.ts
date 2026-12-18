@@ -101,11 +101,11 @@ export interface DownloadFile {
 /**
  * The files there are, in the design's order. `scanId` is the scan of the room Share was opened from, or null from the
  * place. The whole place is asked of someone who may queue its export. Things report is in the design and left out:
- * nothing makes one yet.
+ * nothing makes one yet. `worldSlug` is the world the sheet shows, which for scans in no place is not the place's own.
  */
-export function downloadFiles(world: Pick<WorldProject, 'scans' | 'jobs'>, projectId: string, scanId: string | null, canEdit: boolean): DownloadFile[] {
+export function downloadFiles(world: Pick<WorldProject, 'scans' | 'jobs'>, projectId: string, scanId: string | null, canEdit: boolean, worldSlug = placeWorld(projectId)): DownloadFile[] {
   if (world.scans.length === 0) return []
-  const slug = encodeURIComponent(placeWorld(projectId))
+  const slug = encodeURIComponent(worldSlug)
   const scan = scanId ? world.scans.find((candidate) => candidate.scanId === scanId) : undefined
   // A stale room selection must never widen a summary to the whole Place.
   if (scanId !== null && !scan) return []

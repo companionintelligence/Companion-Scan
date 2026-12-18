@@ -8,6 +8,7 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { AGENT_CLIENTS, AGENT_KEY_PLACEHOLDER, agentSetup, maskKey, setupToCopy, setupToSend } from '../../../src/agents/agent-setup.ts'
 import { downloadFiles, helperLink, keysInForce, linkMember, linkToken, placeWorld, roleLink, serverBase, type PlaceShare } from '../../../src/project/share-model.ts'
 import { downloadFile } from '../../../src/shared/download-file.ts'
@@ -167,6 +168,14 @@ test('Download lists the room\'s files from a room and the place\'s from a place
   ])
   assert.deepEqual(downloadFiles(home, 'home', null, true).map((file) => file.kind), ['place', 'summary'])
   assert.deepEqual(downloadFiles(home, 'home', 's-hall', true).map((file) => file.kind), ['room', 'place', 'summary'])
+})
+
+test('a summary is of the world the sheet shows, which for scans in no place is not the place\'s own', () => {
+  const home = world([scan('s-living')], [])
+  assert.deepEqual(downloadFiles(home, 'home', 's-living', true, 'default').find((file) => file.kind === 'summary'),
+    { kind: 'summary', path: '/worlds/default/summary.md?scan=s-living' })
+  assert.match(readFileSync(new URL('../../../src/ui/fp/share.ts', import.meta.url), 'utf8'),
+    /downloadFiles\(world, host\.projectId, host\.scanId, canEdit, worldOf\(host\)\)/)
 })
 
 test('the whole place is offered to someone who may ask for it to be made, and an empty place has no files', () => {
