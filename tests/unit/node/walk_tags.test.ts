@@ -184,6 +184,31 @@ test('a tab persists when selected, is hidden by a measured wall, and is release
   assert.equal(scene.children.length, 0)
 })
 
+test('a visible tab through a meshed doorway is selectable even under a coarse wall plane', () => {
+  const doc = { createElement: () => ({}) } as unknown as Document
+  connectWalkTags(doc, () => [{ key: 'chair', name: 'Chair', point, pinned: true, unsure: false }])
+  const scene = new THREE.Scene()
+  const tabs = new XrWalkTags(scene, doc)
+  const mesh = { id: 'room-mesh', semanticLabel: null } as SceneGraphSummary['meshes'][number]
+  const mixed = { ...room, planes: [floor, wall], meshes: [mesh] }
+  // The wall spans the whole doorway. Only the triangles tell us where the opening is.
+  const geometry = (start: number) => () => ({
+    positions: new Float32Array([start, 0, -1, 1, 0, -1, 1, 3, -1, start, 3, -1]),
+    indices: new Uint32Array([0, 1, 2, 0, 2, 3]),
+  })
+  const origin = new THREE.Vector3().copy(eye)
+  const doorway = geometry(0.2)
+  tabs.update(eye, 0, () => mixed, doorway)
+  const direction = new THREE.Vector3().copy(tabs.state()[0]!.position).sub(origin).normalize()
+  assert.equal(tabs.hit(origin, direction, doorway)?.tab.tag.key, 'chair')
+  const closed = geometry(-1)
+  tabs.update(eye, 500, () => ({ ...mixed }), closed)
+  assert.equal(tabs.hit(origin, direction, closed), null)
+  tabs.update(eye, 1000, () => mixed, doorway)
+  assert.equal(tabs.hit(origin, direction, doorway)?.tab.tag.key, 'chair')
+  tabs.dispose()
+})
+
 test('manual phone names remain tappable while model suggestions rotate away', () => {
   const layout = new ArMarkLayout()
   const spot = {

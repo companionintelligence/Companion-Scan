@@ -2,7 +2,6 @@ import * as THREE from 'three'
 import type { SceneGraphSummary, Vec3 } from '../world/types.ts'
 import type { SceneMeshGeometry } from './provider.ts'
 import { readWalkTags, uprightTagBox, type WalkTag } from './walk-tags.ts'
-import { castSceneRay } from '../spatial/scene-raycast.ts'
 
 const LABELS = 12
 type Geometry = (id: string) => SceneMeshGeometry | null
@@ -200,7 +199,7 @@ export class XrWalkTags {
     }
     this.root.visible = this.tabs.size > 0
   }
-  hit(origin: THREE.Vector3, direction: THREE.Vector3, lookup: Geometry) {
+  hit(origin: THREE.Vector3, direction: THREE.Vector3, _lookup: Geometry) {
     if (!this.root.visible) return null
     this.raycaster.set(origin, direction)
     let nearest: { tab: Tab; distance: number } | null = null
@@ -208,10 +207,11 @@ export class XrWalkTags {
       const h = this.raycaster.intersectObject(tab.face, false)[0]
       if (h && (!nearest || h.distance < nearest.distance)) nearest = { tab, distance: h.distance }
     }
-    if (nearest && this.room) {
-      const block = castSceneRay(this.room, origin, direction, lookup)
-      if (block && block.distance + 0.025 < nearest.distance && block.targetId !== nearest.tab.tag.sceneId)
-        return null
+    if (nearest && this.mask) {
+      // Use the same triangles (or fallback polygons) as the depth pass. A
+      // coarse wall plane may cover an open doorway in the room mesh.
+      const block = this.raycaster.intersectObject(this.mask, false)[0]
+      if (block && block.distance + 0.025 < nearest.distance) return null
     }
     return nearest
   }
