@@ -4,6 +4,7 @@ import Capacitor
 import CoreImage.CIFilterBuiltins
 import CoreLocation
 import Foundation
+import OSLog
 import RealityKit
 import UIKit
 import simd
@@ -25,7 +26,8 @@ import simd
 ///     (castHitGrid), so the frames ARKit delivers there are never held up by them.
 ///   - Locks exposure and white balance a second after tracking turns normal, with the shutter at about 1/250 s and
 ///     ISO raised to match, and gives both back to auto on stop, on an error and on an interruption. Focus stays
-///     automatic. The lock and the blur estimate follow the approach of Splatelier
+///     automatic. Limited tracking restores metering until normal tracking has settled again.
+///     The lock and the blur estimate follow the approach of Splatelier
 ///     (https://github.com/shuta-ochiai/Splatelier, Apache-2.0, commit 93e26aa); no code of it is copied.
 ///   - Returns LiDAR depth in metres with captureFrame({ depth: true }) on a device that has it,
 ///     aligned to the same portrait orientation as the JPEG.
@@ -37,6 +39,8 @@ import simd
 ///   - Saves the world map under a name, and starts a session from the saved map of that name, so scans of one
 ///     room share coordinates. Maps stay in Application Support and are excluded from backup. A saved map ARKit
 ///     refuses (invalidWorldMap) is not tried again: the session starts without it, and says `rejected`.
+///     A map that does not match during initial relocalization also starts a fresh frame after a bounded wait.
+///     The unmatched map stays on disk. A previously tracked walk never takes this timeout.
 ///   - Autosaves a named place's map every minute, when the app is about to leave the front and when it goes to the
 ///     background, when ARKit is interrupted, and on stop. A save needs normal tracking and enough of the room mapped.
 ///     Saves run one at a time, each inside a background task, so one that leaving the app starts is written whole.
@@ -223,6 +227,10 @@ public class ScanARPlugin: CAPPlugin, CAPBridgedPlugin, ARSessionDelegate {
     private var lastPlanesAt: TimeInterval = 0
     /// Recovery may start a new tracking epoch even when the floor has not moved.
     private var refreshPlanes = false
+    private var recovery = ScanTrackingRecovery()
+    private static let trackingLog = Logger(subsystem: "com.companionintelligence.scan", category: "Tracking")
+    /// A valid map that could not be matched at startup may belong to a different room.
+    private var unmatchedMap: String?
     /// Each plane last sent, by id, as a coarse signature.
     private var sentPlanes: [String: String] = [:]
     private var savedWebViewOpaque = true
@@ -562,6 +570,8 @@ public class ScanARPlugin: CAPPlugin, CAPBridgedPlugin, ARSessionDelegate {
         self.lastPlanesAt = 0
         self.sentPlanes = [:]
         self.refreshPlanes = false
+        self.recovery = ScanTrackingRecovery(loadedMap: self.worldMapState == "loaded")
+        self.unmatchedMap = nil
         self.recentPoses = []
         self.failure = nil
         self.sessionNumber = 1
@@ -734,6 +744,7 @@ public class ScanARPlugin: CAPPlugin, CAPBridgedPlugin, ARSessionDelegate {
         unlockCamera()
         stopAutosave()
         currentWorldRequest = nil
+        unmatchedMap = nil
         autosaveName = nil
         worldMapState = nil
         pendingReset = nil
@@ -766,6 +777,11 @@ public class ScanARPlugin: CAPPlugin, CAPBridgedPlugin, ARSessionDelegate {
             }
             guard let frame = self.arView?.session.currentFrame else {
                 call.reject("AR is not running yet. Call start() and wait for tracking.")
+                return
+            }
+            // The page can have requested a photo just before a tracking change.
+            guard self.sendsSessionEvents, self.pendingReset == nil, case .normal = frame.camera.trackingState else {
+                call.reject("Tracking lost — hold still, then tap again")
                 return
             }
             let image = frame.capturedImage
@@ -811,7 +827,8 @@ public class ScanARPlugin: CAPPlugin, CAPBridgedPlugin, ARSessionDelegate {
         let x = CGFloat(call.getDouble("x") ?? 0.5)
         let y = CGFloat(call.getDouble("y") ?? 0.5)
         DispatchQueue.main.async {
-            guard self.failure == nil, let view = self.arView, let camera = view.session.currentFrame?.camera else {
+            guard self.failure == nil, let view = self.arView, self.sendsSessionEvents, self.pendingReset == nil,
+                  let camera = view.session.currentFrame?.camera, case .normal = camera.trackingState else {
                 call.resolve(["hit": false])
                 return
             }
@@ -861,6 +878,10 @@ public class ScanARPlugin: CAPPlugin, CAPBridgedPlugin, ARSessionDelegate {
             savesWaiting.append { [weak self] in
                 self?.saveCurrentWorldMap(named: name, completion: completion)
             }
+            return
+        }
+        if let unmatchedMap, name.caseInsensitiveCompare(unmatchedMap) == .orderedSame {
+            completion("The saved room could not be matched. Its original map is unchanged.", 0)
             return
         }
         guard let session = arView?.session, let frame = session.currentFrame else {
@@ -1087,10 +1108,25 @@ public class ScanARPlugin: CAPPlugin, CAPBridgedPlugin, ARSessionDelegate {
 
     public func session(_ session: ARSession, cameraDidChangeTrackingState camera: ARCamera) {
         guard sendsSessionEvents, session === arView?.session else { return }
-        if case .normal = camera.trackingState { refreshPlanes = true }
         let state = ScanARPlugin.describe(camera.trackingState)
-        print("[ScanAR] Tracking state: \(state)")
+        observeTracking(state)
         notifyListeners("tracking", data: ["state": state])
+    }
+
+    /// Both callbacks can see a transition. Handle it once, including when the frame arrives first.
+    private func observeTracking(_ state: String) {
+        guard recovery.transition(state) else { return }
+        ScanARPlugin.trackingLog.notice("tracking=\(state, privacy: .public)")
+        lastPoseAt = 0
+        recentPoses.removeAll(keepingCapacity: true)
+        if state == "normal" {
+            refreshPlanes = true
+            lastPlanesAt = 0
+        } else {
+            // A lock metered in a brighter room can itself prevent ARKit from finding features.
+            // Cancel even a pending lock so it takes a new full second of tracking to lock again.
+            unlockCamera()
+        }
     }
 
     /// ARKit has stopped the session: "On failure the session will be paused" (ARSessionObserver). A saved map it cannot
@@ -1131,13 +1167,13 @@ public class ScanARPlugin: CAPPlugin, CAPBridgedPlugin, ARSessionDelegate {
         notifyListeners("failed", data: ["code": error.code, "domain": error.domain, "message": error.localizedDescription])
     }
 
-    /// ARKit refused the saved map the session started from (invalidWorldMap). The session runs again without it, from a
-    /// fresh frame, and keeps autosaving under the Place's name: the map ARKit cannot use is left on disk until the
-    /// session's own map replaces it, and that save keeps it as the `.previous` copy. A start() still waiting is told
-    /// `rejected`; the first frame of the new run sends `reset`, which tells a page that already had its answer.
+    /// Both invalidWorldMap and initial relocalization timeout start a fresh frame. Only the timeout needs
+    /// to suppress autosave explicitly, since a map that failed to match may still be usable next visit.
+    /// A start() still waiting is told `rejected`. The first frame of the new run sends `reset`.
     private func restartWithoutMap(_ session: ARSession, _ configuration: ARWorldTrackingConfiguration) {
         configuration.initialWorldMap = nil
         worldMapState = "rejected"
+        recovery = ScanTrackingRecovery()
         recentPoses = []
         pendingReset = "worldMapRejected"
         session.run(configuration, options: [.resetTracking, .removeExistingAnchors])
@@ -1154,6 +1190,7 @@ public class ScanARPlugin: CAPPlugin, CAPBridgedPlugin, ARSessionDelegate {
         recentPoses = []
         autosaveNow()
         guard sendsSessionEvents else { return }
+        observeTracking("notAvailable")
         notifyListeners("tracking", data: ["state": "notAvailable"])
     }
 
@@ -1181,6 +1218,22 @@ public class ScanARPlugin: CAPPlugin, CAPBridgedPlugin, ARSessionDelegate {
         // session already torn down feeds neither the pose history, nor the exposure lock, nor the planes sent.
         guard sendsSessionEvents, session === arView?.session else { return }
         let now = frame.timestamp
+        let state = ScanARPlugin.describe(frame.camera.trackingState)
+        observeTracking(state)
+        // An initialWorldMap can be readable yet fail to match indefinitely. Never infer a timeout
+        // from wall time or restart after tracking has already succeeded, even for a single callback.
+        if worldMapState == "loaded", pendingReset == nil, roomCapture == nil, !isSavingWorldMap,
+           case .limited(.relocalizing) = frame.camera.trackingState,
+           let current = session.currentFrame, case .limited(.relocalizing) = current.camera.trackingState,
+           recovery.startupTimedOut(at: now),
+           let configuration = session.configuration?.copy() as? ARWorldTrackingConfiguration {
+            ScanARPlugin.trackingLog.notice("recovery=unmatchedStartupMap")
+            stopAutosave()
+            unmatchedMap = currentWorldRequest
+            autosaveName = nil
+            restartWithoutMap(session, configuration)
+            return
+        }
         // ARKit has not refused the saved map by the session's first frame: the start() that waits for that answers. A
         // refusal after it reaches the page as `reset`, below.
         answerPendingStart()
@@ -1194,10 +1247,6 @@ public class ScanARPlugin: CAPPlugin, CAPBridgedPlugin, ARSessionDelegate {
             notifyListeners("reset", data: reset)
             lastPoseAt = 0
         }
-        // Every frame: the pose for a captured frame's motion, and the exposure lock.
-        recentPoses.append((now, displayOrientedTransform(of: frame.camera)))
-        if recentPoses.count > 2 { recentPoses.removeFirst(recentPoses.count - 2) }
-        updateCameraLock(for: frame)
         var sentPose = false
         if now - lastPoseAt >= poseInterval {
             lastPoseAt = now
@@ -1209,6 +1258,12 @@ public class ScanARPlugin: CAPPlugin, CAPBridgedPlugin, ARSessionDelegate {
                 "tracking": ScanARPlugin.describe(frame.camera.trackingState),
             ])
         }
+        // Report degraded poses for guidance, without launching a grid of 400 estimated-plane
+        // casts or sending feature points while ARKit is looking for the room.
+        guard case .normal = frame.camera.trackingState else { return }
+        recentPoses.append((now, displayOrientedTransform(of: frame.camera)))
+        if recentPoses.count > 2 { recentPoses.removeFirst(recentPoses.count - 2) }
+        updateCameraLock(for: frame)
         if now - lastPointsAt >= pointsInterval, let cloud = frame.rawFeaturePoints {
             lastPointsAt = now
             notifyListeners("points", data: ["timestamp": now, "points": flatPoints(cloud.points)])
@@ -1235,8 +1290,9 @@ public class ScanARPlugin: CAPPlugin, CAPBridgedPlugin, ARSessionDelegate {
 
     // MARK: - Planes
 
-    /// The planes ARKit holds, as on Android: at most once a second, on change or tracking recovery. A
-    /// plane ARKit no longer holds (merged into another) is named in `subsumed` once.
+    /// Send the current frame's planes after recovery and on change. Repeat a stationary snapshot
+    /// every two seconds because the page can detect a frame jump without an ARKit state change.
+    /// A plane ARKit no longer holds (merged into another) is named in `subsumed` once.
     private func sendPlanes(_ anchors: [ARAnchor], timestamp: TimeInterval) {
         let planes = anchors.compactMap { $0 as? ARPlaneAnchor }
         let held = Set(planes.map { ScanARPlugin.planeID($0) })
@@ -1249,8 +1305,21 @@ public class ScanARPlugin: CAPPlugin, CAPBridgedPlugin, ARSessionDelegate {
         }
         let gone = sentPlanes.keys.filter { !held.contains($0) }
         let changed = signatures.contains { sentPlanes[$0.key] != $0.value }
+        if !entries.isEmpty && recovery.refreshDue(at: timestamp) { refreshPlanes = true }
         if gone.isEmpty && !changed && !refreshPlanes { return }
         refreshPlanes = false
+        recovery.sent(at: timestamp)
+        let floor: ScanTrackingRecovery.Floor
+        if entries.contains(where: { ($0["semantic"] as? String) == "floor" }) {
+            floor = .classified
+        } else if entries.contains(where: { ($0["type"] as? String) == "HORIZONTAL_UPWARD_FACING" && $0["semantic"] == nil }) {
+            floor = .candidate
+        } else {
+            floor = .absent
+        }
+        if recovery.floorChanged(floor) {
+            ScanARPlugin.trackingLog.notice("floor=\(floor.rawValue, privacy: .public)")
+        }
         sentPlanes = signatures
         var data: [String: Any] = ["timestamp": timestamp, "planes": entries]
         if !gone.isEmpty { data["subsumed"] = gone }
@@ -1822,5 +1891,60 @@ final class HeadingStream: NSObject, CLLocationManagerDelegate {
         default:
             stop()
         }
+    }
+}
+
+/// State shared by the camera and frame delegate callbacks. Uses frame time only and never retains
+/// ARFrames, anchors, or positions. The standalone iOS harness exercises it without a camera.
+struct ScanTrackingRecovery {
+    enum Floor: String { case classified, candidate, absent }
+
+    private var initialMap: Bool
+    private var state: String?
+    private var relocalizingSince: Double?
+    private var lastFrame: Double?
+    private var lastSent: Double?
+    private var floor: Floor?
+
+    init(loadedMap: Bool = false) {
+        initialMap = loadedMap
+    }
+
+    mutating func transition(_ next: String) -> Bool {
+        guard next != state else { return false }
+        state = next
+        if next == "normal" { initialMap = false }
+        relocalizingSince = nil
+        lastFrame = nil
+        lastSent = nil
+        return true
+    }
+
+    mutating func startupTimedOut(at now: Double) -> Bool {
+        guard initialMap, state == "limited.relocalizing" else { return false }
+        // A pause in camera delivery, a clock reset or an interruption starts a new wait.
+        if let previous = lastFrame, now < previous || now - previous > 0.5 {
+            relocalizingSince = nil
+        }
+        lastFrame = now
+        guard let start = relocalizingSince else {
+            relocalizingSince = now
+            return false
+        }
+        guard now - start >= 12 else { return false }
+        initialMap = false
+        return true
+    }
+
+    func refreshDue(at now: Double) -> Bool {
+        state == "normal" && (lastSent.map { now - $0 >= 2 } ?? true)
+    }
+
+    mutating func sent(at now: Double) { lastSent = now }
+
+    mutating func floorChanged(_ next: Floor) -> Bool {
+        guard floor != next else { return false }
+        floor = next
+        return true
     }
 }

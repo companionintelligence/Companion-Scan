@@ -302,7 +302,18 @@ test('a retained native floor cannot stand in for a current observation during r
 
 test('native bridges re-emit stationary planes on recovery after a good pose for the same frame', () => {
   const ios = readFileSync(new URL('../../../mobile/ios/App/App/ScanARPlugin.swift', import.meta.url), 'utf8')
-  assert.match(ios, /if case \.normal = camera\.trackingState \{ refreshPlanes = true \}/)
+  // Both the ARKit transition callback and a frame arriving ahead of it refresh the next normal pose.
+  assert.match(ios, /let state = ScanARPlugin\.describe\(camera\.trackingState\)\s*observeTracking\(state\)/)
+  assert.match(ios, /let state = ScanARPlugin\.describe\(frame\.camera\.trackingState\)\s*observeTracking\(state\)/)
+  assert.match(ios, /guard recovery\.transition\(state\) else \{ return \}[^]*if state == "normal" \{\s*refreshPlanes = true\s*lastPlanesAt = 0\s*\} else \{[^}]*unlockCamera\(\)/)
+  // A page-side jump can change the epoch without a tracking-state transition.
+  assert.match(ios, /if !entries\.isEmpty && recovery\.refreshDue\(at: timestamp\) \{ refreshPlanes = true \}/)
+  assert.match(ios, /refreshPlanes = false\s*recovery\.sent\(at: timestamp\)/)
+  const update = ios.slice(ios.indexOf('didUpdate frame: ARFrame'), ios.indexOf('// MARK: - Planes'))
+  assert.match(update, /notifyListeners\("pose"[^]*guard case \.normal = frame\.camera\.trackingState else \{ return \}[^]*castHitGrid\(from: frame, in: session\)/)
+  assert.match(update, /worldMapState == "loaded"[^]*case \.limited\(\.relocalizing\) = current\.camera\.trackingState,\s*recovery\.startupTimedOut\(at: now\)/)
+  assert.match(update, /stopAutosave\(\)\s*unmatchedMap = currentWorldRequest\s*autosaveName = nil\s*restartWithoutMap\(session, configuration\)\s*return/)
+  assert.match(ios, /if let unmatchedMap, name\.caseInsensitiveCompare\(unmatchedMap\) == \.orderedSame \{[^}]*return\s*\}/)
   assert.match(ios, /if sentPose, now - lastPlanesAt >= planesInterval, case \.normal = frame\.camera\.trackingState \{\s*lastPlanesAt = now\s*sendPlanes/)
   assert.match(ios, /sendPlanes\(frame\.anchors, timestamp: now\)/)
   assert.match(ios, /let planes = anchors\.compactMap[^]*for plane in planes\.prefix[^]*planeEntry\(plane\)[^]*entries\.append\(entry\)/)
