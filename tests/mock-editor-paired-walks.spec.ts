@@ -1,0 +1,267 @@
+import { test, expect, type Page } from '@playwright/test'
+import { readFile } from 'node:fs/promises'
+
+/** Mount the actual editor dialog, loaders, renderer and exporter. Only the
+ * authenticated API boundary and persisted walks are fixture data. */
+async function open(page: Page, models = true) {
+  // Vite can replay a pending hot reload when this isolated host first imports
+  // the CSS. The fixture has no application sockets and must stay mounted.
+  await page.routeWebSocket('**/*', () => {})
+  await page.route('**/paired-fixture.html', (route) =>
+    route.fulfill({
+      contentType: 'text/html',
+      body: '<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1"><body style="background:#061218">',
+    }),
+  )
+  await page.goto('/paired-fixture.html')
+  await page.evaluate(async (ready) => {
+    const entry = '/src/viewer/walk-review.ts'
+    const { openWalk } = await import(entry)
+    const scans = ['Kitchen headset', 'Kitchen phone', 'Hallway', 'Other project'].map((name, i) => ({
+      name,
+      scanId: 'walk-' + i,
+      projectId: i === 3 ? 'other' : 'house',
+      sessionId: 'sess-' + i,
+      filename: i === 1 ? '1797622851617_room-scan-2026-12-18T19-40-51.glb' : 'sess-' + i + '.glb',
+    }))
+    const jobs = ready
+      ? scans.map((s, i) => ({
+          jobId: 'build-' + i,
+          scanId: s.scanId,
+          type: 'room-reconstruct',
+          status: 'completed',
+          createdAt: '2026-12-18T19:40:51Z',
+          artifacts: [
+            {
+              type: 'room-model',
+              url: '/scans/' + s.filename + '/room.glb',
+              metadata: { source: 'planes', poseSource: 'capture', scale: 'metric', epoch: i },
+            },
+          ],
+        }))
+      : []
+    function roomFile(i: number) {
+      const positions = new Float32Array([
+        1 + i,
+        0,
+        -1,
+        3 + i,
+        0,
+        -1,
+        3 + i,
+        0,
+        -2,
+        1,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        1,
+      ])
+      const data = {
+        asset: { version: '2.0' },
+        scene: 0,
+        scenes: [{ nodes: [0] }, { nodes: [1] }],
+        nodes: [{ mesh: 0 }, { mesh: 1 }],
+        meshes: [
+          { primitives: [{ attributes: { POSITION: 0 } }] },
+          { primitives: [{ mode: 0, attributes: { POSITION: 0, COLOR_0: 1 } }] },
+        ],
+        accessors: [
+          {
+            bufferView: 0,
+            componentType: 5126,
+            count: 3,
+            type: 'VEC3',
+            min: [1 + i, 0, -2],
+            max: [3 + i, 0, -1],
+          },
+          { bufferView: 1, componentType: 5126, count: 3, type: 'VEC3' },
+        ],
+        buffers: [{ byteLength: positions.byteLength }],
+        bufferViews: [
+          { buffer: 0, byteOffset: 0, byteLength: 36 },
+          { buffer: 0, byteOffset: 36, byteLength: 36 },
+        ],
+        extras: {
+          roomReconstruction: {
+            version: 1,
+            source: 'planes',
+            poseSource: 'capture',
+            scale: 'metric',
+            epoch: i,
+          },
+        },
+      }
+      const json = new TextEncoder().encode(JSON.stringify(data))
+      const padded = (json.length + 3) & ~3
+      const buffer = new ArrayBuffer(28 + padded + positions.byteLength)
+      new Uint32Array(buffer, 0, 5).set([0x46546c67, 2, buffer.byteLength, padded, 0x4e4f534a])
+      new Uint8Array(buffer, 20, padded).fill(32).set(json)
+      new Uint32Array(buffer, 20 + padded, 2).set([positions.byteLength, 0x004e4942])
+      new Float32Array(buffer, 28 + padded).set(positions)
+      return new Response(buffer)
+    }
+    const indices = Array.from({ length: 35 }, (_, i) => i)
+    function respond(path: string, init: RequestInit) {
+      if (init?.method && init.method !== 'GET') throw Error('Unexpected write')
+      const i = scans.findIndex(
+        (s) =>
+          path.startsWith('/sessions/' + s.sessionId) ||
+          path.includes('/frames/' + s.scanId + '?') ||
+          path.startsWith('/scans/' + s.filename.slice(0, -4)),
+      )
+      if (i < 0) throw Error('Unknown walk')
+      const { scanId, filename, sessionId } = scans[i]!
+      if (path.endsWith('.floor-plan.json')) {
+        const polygon = [
+          [0, 0],
+          [5, 0],
+          [5, 3],
+          [0, 3],
+        ]
+        const walls = polygon.map(([x1, y1], k) => {
+          const [x2, y2] = polygon[(k + 1) % 4]!
+          return { x1, y1, x2, y2, lengthM: Math.hypot(x2 - x1, y2 - y1) }
+        })
+        return Response.json({
+          schemaVersion: 1,
+          tool: 'scene-planes',
+          units: 'm',
+          frame: 'scan',
+          upAxis: 'y',
+          source: i ? 'arkit' : 'meta-openxr',
+          measuredEpoch: i,
+          floorZ: i,
+          ceilingHeightM: i ? 2.68 : 2.7,
+          areaM2: 15,
+          walls,
+          rooms: [{ polygon, areaM2: 15 }],
+          objects: [{ u: 2, v: 2, objectId: 'cabinet_1' }],
+          syncAnchor: {
+            label: 'Sync point',
+            epoch: i === 2 ? 0 : i,
+            position: { x: 0.6, y: i, z: -0.75 },
+            forward: { x: 1, y: 0, z: 0 },
+          },
+        })
+      }
+      if (path.endsWith('/room.glb')) return roomFile(i)
+      if (path.includes('/frames/'))
+        return Response.json({
+          frames: indices.map((k) => ({
+            scanId,
+            rgbUrl: '/sessions/' + sessionId + '/keyframes/kf-' + String(k).padStart(5, '0') + '.jpg',
+            epoch: k === 34 ? 99 : i,
+            posed: true,
+            poseSource: 'device',
+            pose: {
+              position: {
+                x: 2.5 + Math.cos(k / 6) * (i ? 2.7 : 1.85),
+                y: i + 1.5,
+                z: -1.5 + Math.sin(k / 6) * 0.9,
+              },
+              rotation: { x: 0, y: 0, z: 0, w: 1 },
+            },
+          })),
+        })
+      if (path.endsWith('.jpg'))
+        return new Response(
+          '<svg xmlns="http://www.w3.org/2000/svg" width="360" height="255"><rect width="100%" height="100%" fill="teal"/><text x="30" y="100">Camera ' +
+            i +
+            '</text></svg>',
+          { headers: { 'content-type': 'image/svg+xml' } },
+        )
+      if (path.endsWith('.json')) return new Response(null, { status: 404 })
+      return Response.json({
+        sessionId,
+        glbFilename: filename,
+        registeredScanId: i === 1 ? undefined : scanId,
+        startedAt: '2026-12-18T19:40:51Z',
+        finalizedAt: '2026-12-18T19:41:51Z',
+        keyframeIndices: indices,
+        frameTags: [
+          {
+            index: 0,
+            detections: [{ label: i ? 'chair' : 'oven', bbox: [0.1, 0.25, 0.6, 0.6], confidence: 0.8 }],
+          },
+        ],
+      })
+    }
+    const read = async (path: string, init: RequestInit) => respond(path, init)
+    openWalk(
+      { scan: scans[0], slug: 'kitchen', walks: scans, jobs, current: () => true, api: read, file: read },
+      'photo',
+    )
+  }, models)
+  await page.getByRole('button', { name: 'Compare walks' }).click()
+}
+
+test('a stale mark keeps two measured maps separate. Inspect an outside photo before 3D finishes', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await open(page, false)
+  const select = page.getByRole('combobox', { name: 'Compare with' })
+  await expect(select.locator('option')).toHaveCount(3)
+  await select.selectOption({ label: 'Hallway' })
+  await expect(page.getByText('Check the walks')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Overlay' })).toBeDisabled()
+  await page.screenshot({ path: test.info().outputPath('phone-review.png') })
+  await select.selectOption({ label: 'Kitchen phone' })
+  await expect(page.locator('.wp-maps svg')).toHaveCount(2)
+  await expect(page.getByText('Measured plans match')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Combine in 3D' })).toBeDisabled()
+  await expect(page.locator('.wp-cards .wp-side-0')).toContainText('34 / 34 inside')
+  await expect(page.locator('.wp-cards .wp-side-1')).toContainText('1 photo excluded')
+  await page.getByRole('button', { name: 'First outside photo' }).click()
+  await expect(page.locator('.wp-photo img')).toBeVisible()
+  await expect(page.locator('.wp-photo')).toContainText('Walk 2 · Photo 1 · Outside')
+  await expect(page.locator('.wp-photo')).toContainText('chair')
+  await page.getByRole('button', { name: 'Close photo' }).click()
+  await page.getByRole('checkbox', { name: 'Camera paths' }).uncheck()
+  await expect(page.locator('.wp-maps [data-photo]')).toHaveCount(0)
+  expect(await page.locator('.wr-pair').evaluate((e) => e.scrollWidth - e.clientWidth)).toBeLessThan(2)
+  await page.getByRole('button', { name: 'Keep separate' }).click()
+  await expect(page.locator('.wr-photo img')).toBeVisible()
+})
+
+test('combine measured models, export a separate tagged copy, inspect originals and restore only a rechecked pair', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1400, height: 960 })
+  await open(page)
+  await page.getByRole('combobox').selectOption({ label: 'Kitchen phone' })
+  await expect(page.getByRole('button', { name: 'Combine in 3D' })).toBeEnabled()
+  await expect(page.locator('.wp-checks')).toContainText('Shared walls4')
+  await page.screenshot({ path: test.info().outputPath('two-plans.png') })
+  await page.getByRole('button', { name: 'Overlay' }).click()
+  await expect(page.locator('.wp-maps svg')).toHaveCount(1)
+  await page.screenshot({ path: test.info().outputPath('overlay.png') })
+  await page.getByRole('button', { name: 'Combine in 3D' }).click()
+  await expect(page.locator('.wr-current')).toContainText('3 new points')
+  await page.getByRole('button', { name: 'Show original' }).click()
+  await expect(page.getByRole('button', { name: 'Save combined GLB' })).toBeHidden()
+  await page.getByRole('button', { name: 'Show combined' }).click()
+  const result = page.waitForEvent('download')
+  await page.getByRole('button', { name: 'Save combined GLB' }).click()
+  const bytes = await readFile(await (await result).path())
+  const doc = JSON.parse(bytes.subarray(20, 20 + bytes.readUInt32LE(12)).toString())
+  const combined = doc.nodes.find((n: { extras?: { comparison?: unknown } }) => n.extras?.comparison)
+  const { sources } = combined.extras.comparison
+  expect(sources.map((s: { scanId: string }) => s.scanId)).toEqual(['walk-0', 'walk-1'])
+  expect(sources[1].photoTags[0].detections[0].label).toBe('chair')
+  expect(sources[0].objects).toEqual(['cabinet_1'])
+  expect(JSON.stringify(doc)).not.toContain('/sessions/')
+  await open(page)
+  await expect(page.getByRole('button', { name: 'Reopen combined 3D' })).toBeEnabled()
+  await open(page, false)
+  await expect(page.locator('.wp-notice')).toContainText('saved comparison has changed')
+  await expect(page.getByRole('button', { name: 'Combine in 3D' })).toBeDisabled()
+  await page.getByRole('button', { name: 'Forget comparison' }).click()
+  await open(page)
+  await expect(page.getByRole('combobox')).toHaveValue('')
+})

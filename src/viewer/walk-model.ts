@@ -52,7 +52,14 @@ export function reviewInput(
       const f = readFrame(item, sessionId)
       if (!f || item.scanId !== scanId || !ids.has(f.index) || seen.has(f.index)) return []
       seen.add(f.index)
-      return [{ ...f, device: f.posed && item.poseSource === 'device', tags: tags.get(f.index) ?? [] }]
+      return [{
+        ...f,
+        // recordEpoch falls back to zero for invalid wire values. This cannot
+        // count as explicit evidence for a paired plan in segment zero.
+        epochKnown: f.epochKnown && f.epoch === item.epoch && Number.isSafeInteger(f.epoch),
+        device: f.posed && item.poseSource === 'device',
+        tags: tags.get(f.index) ?? [],
+      }]
     })
     .sort((a, b) => a.index - b.index)
   if (!frames.length) throw Error('No retained photos')

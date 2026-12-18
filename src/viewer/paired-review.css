@@ -1,0 +1,272 @@
+.wr-pair {
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  padding: 18px 22px;
+  font-variant-numeric: tabular-nums;
+}
+.wr-pair p {
+  margin: 6px 0;
+}
+.wp-header,
+.wp-end,
+.wp-controls,
+.wp-header label,
+.wp-cards section div,
+.wp-photo {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.wp-header,
+.wp-end {
+  justify-content: space-between;
+}
+.wp-header label {
+  font-weight: 600;
+  min-width: 0;
+}
+.wp-header select {
+  max-width: min(400px, 70vw);
+  font-weight: 400;
+}
+.wp-header [role='group'] {
+  display: flex;
+  padding: 4px;
+  background: #03151d;
+  border-radius: 11px;
+}
+.wp-header button:not([aria-pressed='true']) {
+  background: transparent;
+}
+.wp-review {
+  margin: 14px 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(245px, 23%);
+  gap: 18px;
+}
+.wp-content,
+.wp-checks,
+.wp-cards > section {
+  min-width: 0;
+}
+.wp-maps,
+.wp-cards {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.wp-maps.wp-overlaid {
+  grid-template-columns: 1fr;
+}
+.wp-maps > div {
+  min-height: 170px;
+  display: grid;
+  place-items: center;
+  background: #03151d;
+  color: var(--dim);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  overflow: hidden;
+}
+.wp-maps svg {
+  width: 100%;
+  display: block;
+  height: clamp(240px, 37dvh, 450px);
+}
+.wp-maps [data-photo] {
+  cursor: pointer;
+}
+.wp-maps [data-photo]:hover {
+  stroke: white;
+  stroke-width: 3px;
+}
+.wp-side-0 {
+  color: #8aebce;
+}
+.wp-side-1 {
+  color: #95c6ff;
+}
+.wp-controls {
+  margin: 12px 0 4px;
+  column-gap: 22px;
+  row-gap: 4px;
+  font-size: 14px;
+}
+.wp-controls label {
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 30px;
+}
+.walk-review .wp-controls input {
+  margin: 0;
+  min-width: 0;
+  width: 17px;
+  height: 17px;
+}
+.wp-key,
+.wp-end,
+.wp-model,
+.wp-coverage,
+.wp-advice,
+.wp-photo p,
+.wp-notice {
+  font-size: 13px;
+  color: var(--dim);
+  line-height: 1.5;
+}
+.wp-cards {
+  margin-top: 14px;
+}
+.wp-cards section,
+.wp-checks,
+.wp-photo {
+  background: #0d2932;
+  border: 1px solid var(--line);
+  padding: 16px;
+  border-radius: 12px;
+  overflow-wrap: anywhere;
+}
+.wp-cards strong {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-weight: 600;
+}
+.wp-cards strong::before {
+  content: '';
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.wp-cards .wp-side-1 strong::before {
+  border-radius: 2px;
+}
+.wp-cards p {
+  color: var(--ink);
+}
+.wp-cards section div {
+  margin-top: 10px;
+}
+.wp-cards button,
+.wp-photo button {
+  font-size: 13px;
+}
+.wp-cards .wp-warning,
+.wp-warning {
+  color: #ffc185;
+}
+.wp-photo {
+  margin-top: 12px;
+  gap: 18px;
+}
+.wp-photo img {
+  max-width: min(100%, 500px);
+  max-height: 40dvh;
+  border-radius: 8px;
+}
+.wp-photo > div {
+  flex: 1;
+  min-width: 160px;
+}
+.wp-checks {
+  align-self: start;
+}
+.wp-checks h3 {
+  margin: 0;
+  font-size: 18px;
+  letter-spacing: -0.35px;
+}
+.wp-checks h3:not(.wp-warning) {
+  color: var(--accent);
+}
+.wp-checks dl {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 8px;
+  color: var(--dim);
+  border-block: 1px solid var(--line);
+  padding: 14px 0;
+  font-size: 13px;
+}
+.wp-checks dd {
+  color: var(--ink);
+  text-align: right;
+  margin: 0;
+}
+.wp-checks button {
+  width: 100%;
+  margin-top: 12px;
+}
+.walk-review .wp-combine:enabled {
+  background: var(--accent);
+  color: #09282a;
+  font-weight: 600;
+}
+.wp-notice:empty {
+  display: none;
+}
+.wp-end {
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+  margin-top: 15px;
+}
+@media (max-width: 980px) {
+  .wp-review {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .wp-header {
+    gap: 8px;
+  }
+  .wr-pair {
+    padding: 12px;
+  }
+}
+@media (max-width: 600px) {
+  .wp-header select {
+    max-width: 100%;
+    width: 100%;
+  }
+  .wp-header label {
+    width: 100%;
+    gap: 5px;
+  }
+  .wp-maps:not(.wp-overlaid),
+  .wp-cards {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .wp-maps:not(.wp-overlaid) svg {
+    height: clamp(190px, 58vw, 300px);
+  }
+  .wp-maps.wp-overlaid svg {
+    height: auto;
+    min-height: 165px;
+  }
+  .wp-checks,
+  .wp-cards section {
+    padding: 12px;
+  }
+  .wp-controls {
+    font-size: 13px;
+    column-gap: 12px;
+  }
+}
+
+.wp-maps polygon {
+  pointer-events: none;
+}
+.wp-summary {
+  display: none;
+}
+@media (max-width: 980px) {
+  .wp-summary:not(:empty) {
+    display: block;
+    margin: 0 0 12px;
+    font-size: 13px;
+  }
+}
