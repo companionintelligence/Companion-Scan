@@ -273,7 +273,7 @@ test('a room on Home opens its Room page, not the editor; Look around in 3D and 
 test('Scan again starts a walk whose Finish names the room; any other walk names none', () => {
   const main = read('src/main.ts')
   assert.match(main, /scanAgain: \(name\) => \{\s*walkKind = 'room'\s*walkRoomName = name/)
-  assert.match(main, /roomName: walkRoomName,/)
+  assert.match(main, /roomName: finishDraft\?\.name \?\? walkRoomName,/)
   assert.match(main, /const runWay = \(id: WayId\): void => \{\s*walkRoomName = null/)
   const finish = read('src/ui/fp/finish-sheet.ts')
   assert.match(finish, /facts\.roomName && facts\.kind !== 'object' \? \{ name: facts\.roomName, suggested: false \}/)

@@ -344,7 +344,10 @@ test('source shape: main.ts starts the run once AR is running, merges into the r
 })
 
 test('source shape: the exporters read the run', () => {
-  assert.match(code('src/export/gltf.ts'), /const boxes = \[\.\.\.store\.currentRunDetections\(\)\.values\(\)\]\.filter\(isBoxDetection\)/)
+  const gltf = code('src/export/gltf.ts')
+  assert.match(gltf, /const detections = store\.currentRunDetections\(\)\s+if \(review && !stillReviewed\(review, detections\)\) throw new SyncReviewChanged\(\)/)
+  assert.match(gltf, /const boxes = \[\.\.\.detections\]\.map\(\(\[key, tag\]\) => review && key === review\.key \? review\.tag : tag\)\.filter\(isBoxDetection\)/)
+  assert.doesNotMatch(gltf, /store\.detections\b/)
   assert.match(code('src/export/summary.ts'), /const dets = \[\.\.\.store\.currentRunDetections\(\)\.values\(\)\]/)
 })
 

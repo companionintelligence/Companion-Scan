@@ -150,6 +150,6 @@ test('only the save that ends a walk marks its row and the scanner clears after 
   const resumed = main.indexOf('await store.resumeLatestSession(')
   const cleared = main.indexOf('clearWalks = async (options) =>')
   assert.ok(resumed > 0 && cleared > resumed, 'the walk being gone on with is known before anything goes')
-  assert.match(main, /announceScanUploaded\(filename, objectIds\)\n\s*void clearWalks\(\)/)
+  assert.match(main, /announceScanUploaded\(filename, objectIds\)\n\s*if \(sync\) showToast\(document, syncNews\(sync\)\)\n\s*void clearWalks\(\)/)
   assert.match(main, /clearWalks\(\{ deleted: row, walkEnded: closed !== undefined \}\)/)
 })
