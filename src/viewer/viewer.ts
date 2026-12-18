@@ -587,8 +587,12 @@ const editBases = new EditBases()
 const floorPlanFiles = new Map<string, { plan: PlanFileData | null; loading: boolean }>()
 /** What the editor's first view leaves out, as the phone's does: the walked path, where photos were taken and the floors. */
 const DESK_HIDDEN: ReadonlySet<LayerType> = new Set<LayerType>(['cameraPath', 'cameraFrustums', 'floor'])
+/** Whether a layer is on when the page opens, and in the editor when it opens another place. */
+function layerStartsOn(type: LayerType): boolean {
+  return !LAYERS_HIDDEN_BY_DEFAULT.has(type) && !(DESK_ON && DESK_HIDDEN.has(type))
+}
 const globalLayerVisible = LAYER_ORDER.reduce((acc, type) => {
-  acc[type] = !LAYERS_HIDDEN_BY_DEFAULT.has(type) && !(DESK_ON && DESK_HIDDEN.has(type))
+  acc[type] = layerStartsOn(type)
   return acc
 }, {} as Record<LayerType, boolean>)
 
@@ -1816,6 +1820,16 @@ function openPlace(projectId: string, roomId: string | null = null): void {
   letGoOfMove()
   moveMode?.exit()
   geoMap.close()
+  // Each place opens calm: what the last one had switched on is off again and the things have their names. Dots coloured
+  // by kind keep the things' shapes they colour (setColour). The grid stays as it was left (initWorldScene).
+  if (DESK_ON) {
+    shapesBefore = false
+    for (const type of LAYER_ORDER) {
+      const on = layerStartsOn(type) || (type === 'detections' && dotColour === 'kind')
+      if (globalLayerVisible[type] !== on) setLayerVisible(type, on)
+    }
+    document.body.classList.remove('room-view-no-names')
+  }
   void loadWorldProject()
 }
 
@@ -11145,9 +11159,9 @@ function deskReady(scanAsked: boolean): void {
   const { floors } = panelState()
   if (floors.length > 0) showFloor(newestFloor() ?? floors[0]!.id)
   drawHomeLabels()
-  // The first view of a place is all of it, at once. A scan the address asks for has been framed already.
+  // The first view of a place is all of it, at once, rooms or none. A scan the address asks for has been framed already.
   if (asked && panelState().rooms.some((room) => room.id === asked)) goToRoom(asked, false)
-  else if (first && homeLabels.length > 0 && !scanAsked) goToRoom(null, false)
+  else if (first && !scanAsked) goToRoom(null, false)
   glide.finish()
   viewSlide.finish()
   onResize()

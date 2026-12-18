@@ -18,7 +18,7 @@ import { collectDetections, drawThing, hasCaptureTexture, hasLabelledAncestor } 
 import { isUserObject } from '../../../src/viewer/object-edits.ts'
 import { cameraOverlayLayer, scanGeometryBounds } from '../../../src/viewer/scan-geometry-bounds.ts'
 import { sceneNodeOf } from '../../../src/viewer/scene-nodes.ts'
-import { LAYER_ORDER } from '../../../src/world/layers.ts'
+import { LAYER_ORDER, LAYERS_HIDDEN_BY_DEFAULT } from '../../../src/world/layers.ts'
 import { matchesObjectFilter, parseObjectFilter } from '../../../src/viewer/object-filter.ts'
 import { chipWords, namedThingIds, viewThingUnsure } from '../../../src/viewer/room-view-model.ts'
 import { NO_ROOM_ID } from '../../../src/project/home-model.ts'
@@ -354,4 +354,54 @@ test('a place is framed whole when it opens, and a scan that comes or goes leave
   assert.equal(load('p1'), true)
   // The load says whether the address named a scan of the place it loaded.
   assert.match(VIEWER, /^ *deskReady\(asked\)$/m)
+})
+
+test('a place whose scans are in no room opens whole too', () => {
+  const load = loads([])
+  assert.equal(load('p1'), true)
+  assert.equal(load('p1'), false)
+})
+
+/** One line of viewer.ts, types stripped. */
+function viewerLine(head: string): string {
+  const from = VIEWER.indexOf(`\n${head}`)
+  assert.notEqual(from, -1, `viewer.ts has ${head}`)
+  return stripTypeScriptTypes(VIEWER.slice(from + 1, VIEWER.indexOf('\n', from + 1)))
+}
+
+/** The editor's openPlace, with the layers as the page starts them and the last place's switches and look. */
+function placeSwitch(dotColour: string) {
+  const body = new Set(['room-view-no-names'])
+  const opened = new Function('LAYER_ORDER', 'LAYERS_HIDDEN_BY_DEFAULT', 'document', 'dotColour', `
+    const DESK_ON = true
+    ${viewerLine('const DESK_HIDDEN')}
+    ${viewerFunction('layerStartsOn')}
+    const globalLayerVisible = Object.fromEntries(LAYER_ORDER.map((type) => [type, layerStartsOn(type)]))
+    let scanChoice = 'all', deskFloor = null, activeProjectId = 'p1', requestedRoomId, homePicked, followsNewestScan, selectedScanId
+    let scanToPickAgain, selectedTransformTarget, picked, shapesBefore = true
+    const tickedScans = new Set(), moveMode = null, geoMap = { close() {} }, letGoOfMove = () => {}, loadWorldProject = () => {}
+    const setLayerVisible = (type, on) => { globalLayerVisible[type] = on }
+    ${viewerFunction('openPlace')}
+    return { openPlace, layers: globalLayerVisible, shapesBefore: () => shapesBefore }`,
+  )(LAYER_ORDER, LAYERS_HIDDEN_BY_DEFAULT, { body: { classList: { remove: (name: string) => body.delete(name) } } }, dotColour) as
+    { openPlace(projectId: string): void, layers: Record<string, boolean>, shapesBefore(): boolean }
+  // What the last place had on: its path, its photos' positions, its floors, the things' shapes and its anchors. Names off.
+  for (const type of ['cameraPath', 'cameraFrustums', 'rgbFrames', 'floor', 'detections', 'anchor']) opened.layers[type] = true
+  opened.layers['labels'] = false
+  opened.openPlace('p2')
+  return { layers: opened.layers, namesOff: body.has('room-view-no-names'), shapesBefore: opened.shapesBefore() }
+}
+
+test('each place opens calm, whatever the last one had switched on', () => {
+  const { layers, namesOff, shapesBefore } = placeSwitch('own')
+  assert.deepEqual(
+    ['cameraPath', 'cameraFrustums', 'rgbFrames', 'floor', 'detections', 'anchor', 'labels', 'points', 'mesh'].map((type) => layers[type]),
+    [false, false, false, false, false, false, true, true, true])
+  assert.equal(namesOff, false, 'the things have their names')
+  assert.equal(shapesBefore, false)
+  // Dots coloured by kind keep the things' shapes they colour (Show's setColour).
+  assert.equal(placeSwitch('kind').layers['detections'], true)
+  // The grid is left as it was from place to place: initWorldScene keeps it for the next scene.
+  assert.doesNotMatch(viewerFunction('openPlace'), /groundGrid/)
+  assert.match(viewerFunction('initWorldScene'), /grid\.visible = groundGrid\?\.visible \?\? !DESK_ON/)
 })

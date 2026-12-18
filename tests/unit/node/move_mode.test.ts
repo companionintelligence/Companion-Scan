@@ -577,6 +577,7 @@ test('switching Place leaves Move mode: the next one is not opened ready to be m
     'moveMode', 'geoMap', 'unsavedChangeCount', 'window', 'placeHistory', 'letGoOfMove', 'loadWorldProject',
     `let activeProjectId = 'p1', requestedRoomId, homePicked, followsNewestScan, selectedScanId, scanToPickAgain, selectedTransformTarget, picked
     let scanChoice = 'ticked', deskFloor = 'floor1'
+    const DESK_ON = false
     const tickedScans = new Set(['scan1'])
     ${viewerFunction('leavesUnsaved')}
     ${viewerFunction('openPlace')}
