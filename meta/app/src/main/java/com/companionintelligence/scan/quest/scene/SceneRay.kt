@@ -44,7 +44,7 @@ private fun List<RoomPlane>.surfaceDistance(ray: RigidPose): Double {
 
 private val occluders = setOf("Wall", "Floor", "Ceiling", "Door")
 
-/** Conservative structural occlusion. Do not treat a detector rectangle as a depth mask. */
+/** Only measured room structures may occlude a ray. Ignore detector rectangles. */
 internal fun List<RoomPlane>.blocks(eye: Vec3, point: Vec3): Boolean {
     val v = point - eye
     val n = v.length()

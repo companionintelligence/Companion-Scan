@@ -100,8 +100,31 @@ test('one exportable model, no double density or original pose changes', () => {
   }
   const a = cloud([0, 0, 0, 1, 0, 1]),
     b = cloud([1, 0, 0, 2, 0, 0])
+  const depth = cloud([8, 0, 0])
+  depth.userData.type = 'lidar_depth_points'
+  b.add(depth)
   const out = combinePoints(a, b, { yaw: 0, x: -1, y: 0, z: 0, errorM: 0, method: 'sync point' }, anchor)
   assert.equal(out.geometry.attributes.position!.count, 3)
   assert.equal(out.children[0]?.name, 'Sync point')
   assert.equal(b.geometry.attributes.position!.getX(0), 1)
+})
+
+test('measured walls correct a small pinch error without accepting an unrelated mark', () => {
+  const base = map(rect, anchor)
+  function drift(angle: number, offset: number) {
+    return map(rect, {
+      ...anchor,
+      position: { ...anchor.position, x: anchor.position.x + offset },
+      forward: { x: Math.cos(angle), y: 0, z: Math.sin(angle) },
+    })
+  }
+  const fit = fitRooms(base, drift(0.06, 0.02))
+  assert.equal(fit?.method, 'sync point')
+  assert.ok(fit?.refinedByWalls)
+  assert.ok(fit.errorM < 1e-7)
+  assert.ok(Math.abs(fit.x) < 1e-7 && Math.cos(fit.yaw) > 0.99999)
+  assert.equal(fitRooms(base, drift(0, 0.6)), null)
+  assert.equal(fitRooms(base, drift(0.17, 0)), null)
+  assert.equal(fitRooms(base, { ...drift(0.06, 0.02), walls: base.walls.slice(1) }), null)
+  assert.equal(fitRooms(base, drift(0, 0))?.refinedByWalls, undefined)
 })

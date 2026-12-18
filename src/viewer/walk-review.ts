@@ -504,7 +504,7 @@ export function openWalk(host: Host, initial: Layer) {
           const added = await stage.combine(await readBodyWithin(res, device), epoch, fit, a.syncAnchor)
           otherNote =
             'Combined · ' +
-            fit.method +
+            (fit.refinedByWalls ? 'sync point + walls' : fit.method) +
             ' · ' +
             Math.round(fit.errorM * 100) +
             ' cm plan mismatch · ' +

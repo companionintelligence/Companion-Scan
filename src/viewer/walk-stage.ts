@@ -1,3 +1,4 @@
+import { hideDepthLayer } from './layer-rows.ts'
 import { combinePoints, exportCombined } from './walk-fusion.ts'
 import type { RoomFit, SyncAnchor } from '../shared/room-sync.ts'
 import * as THREE from 'three'
@@ -80,6 +81,7 @@ export function walkStage(canvas: HTMLCanvasElement) {
       return url
     })
     const result = await new GLTFLoader(manager).parseAsync(bytes, '')
+    for (const view of result.scenes) hideDepthLayer(view)
     const metadata = result.parser.json.extras?.roomReconstruction
     const aligned =
       metadata?.epoch === epoch && metadata?.poseSource === 'capture' && metadata?.scale !== 'relative'
@@ -129,8 +131,9 @@ export function walkStage(canvas: HTMLCanvasElement) {
         throw Error('External resource')
       })
       const result = await new GLTFLoader(manager).parseAsync(bytes, '')
+      hideDepthLayer(result.scene)
       result.scene.updateMatrixWorld(true)
-      result.scene.traverse((obj) => {
+      result.scene.traverseVisible((obj) => {
         if (obj instanceof THREE.Points && !closed) {
           const geometry = obj.geometry.clone()
           geometry.applyMatrix4(obj.matrixWorld)
@@ -142,11 +145,8 @@ export function walkStage(canvas: HTMLCanvasElement) {
           })
           points.add(new THREE.Points(geometry, material))
         }
-        if (obj instanceof THREE.Mesh || obj instanceof THREE.Points || obj instanceof THREE.Line) {
-          obj.geometry.dispose()
-          for (const m of [obj.material].flat()) m.dispose()
-        }
       })
+      for (const view of result.scenes) release(view)
       if (!points.children.length) throw Error('No points')
     },
     async room(bytes: ArrayBuffer, epoch: number) {

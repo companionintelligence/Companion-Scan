@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { pointsLayerOf } from './layer-rows.ts'
 import type { RoomFit, SyncAnchor } from '../shared/room-sync.ts'
 
 /** Camera-aligned surface points only. Do not silently mix in a sparse reconstruction
@@ -13,7 +14,7 @@ export function combinePoints(base: THREE.Object3D, moving: THREE.Object3D, fit:
     let count = 0
     root.updateMatrixWorld(true)
     root.traverse((obj) => {
-      if (!(obj instanceof THREE.Points)) return
+      if (!(obj instanceof THREE.Points) || pointsLayerOf(obj.userData) === 'depth') return
       const a = obj.geometry.getAttribute('position'),
         b = obj.geometry.getAttribute('color')
       if (!a || !b || a.count !== b.count || a.itemSize !== 3 || b.itemSize < 3 || count + a.count > 300000)

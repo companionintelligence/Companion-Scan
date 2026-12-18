@@ -72,6 +72,7 @@ export type RoomFit = {
   z: number
   errorM: number
   method: 'sync point' | 'floor and walls'
+  refinedByWalls?: boolean
 }
 export function placePoint(t: RoomFit, p: Vec3) {
   const c = Math.cos(t.yaw),
@@ -172,6 +173,9 @@ export function fitRooms(base: FloorPlanFile, moving: FloorPlanFile): RoomFit | 
     }
     candidates.push({ yaw, x, y: a!.floor - b!.floor, z: -v, errorM, method })
   }
+  // The two pinches provide a starting pose. A small direction error
+  // becomes a large displacement at the opposite end of the room.
+  let marked: RoomFit | undefined
   if (a.anchor && b.anchor) {
     const heading = (m: SyncAnchor) => Math.atan2(-m.forward.z, m.forward.x)
     check(
@@ -180,19 +184,30 @@ export function fitRooms(base: FloorPlanFile, moving: FloorPlanFile): RoomFit | 
       [b.anchor.position.x, -b.anchor.position.z],
       'sync point',
     )
-  } else {
-    if (a.anchor || b.anchor) return null
-    const length = ([[x, y], [u, v]]: Segment) => Math.hypot(x - u, y - v)
-    const direction = ([[x, y], [u, v]]: Segment) => Math.atan2(v - y, u - x)
-    const longest = a.edges.reduce((x, y) => (length(x) > length(y) ? x : y))
-    if (length(longest) < 0.5) return null
-    for (const edge of b.edges) {
-      if (Math.abs(length(edge) - length(longest)) > 0.16) continue
-      check(direction(longest) - direction(edge), longest[0], edge[0], 'floor and walls')
-      check(direction(longest) - direction(edge) + Math.PI, longest[0], edge[1], 'floor and walls')
-    }
+    marked = candidates.pop()
+    if (marked && marked.errorM <= 0.005) return marked
+  } else if (a.anchor || b.anchor) return null
+
+  const length = ([[x, y], [u, v]]: Segment) => Math.hypot(u - x, v - y)
+  const direction = ([[x, y], [u, v]]: Segment) => Math.atan2(v - y, u - x)
+  const longest = a.edges.reduce((x, y) => (length(x) > length(y) ? x : y))
+  if (length(longest) < 0.5) return marked ?? null
+  for (const edge of b.edges) {
+    if (Math.abs(length(edge) - length(longest)) > 0.16) continue
+    check(direction(longest) - direction(edge), longest[0], edge[0], 'floor and walls')
+    check(direction(longest) - direction(edge) + Math.PI, longest[0], edge[1], 'floor and walls')
   }
-  const [best, ...rest] = candidates.sort((x, y) => x.errorM - y.errorM)
+  // Require the measured floor AND walls to support a substantially tighter
+  // fit. Do not snap to another corner, an opposite wall, or an unmarked pose.
+  const options = candidates.filter((t) => {
+    if (!a.anchor || !b.anchor) return true
+    if (t.errorM > 0.04 || (marked && t.errorM > marked.errorM * 0.65)) return false
+    const p = placePoint(t, b.anchor.position)
+    if (Math.hypot(p.x - a.anchor.position.x, p.z - a.anchor.position.z) > 0.06) return false
+    const f = placePoint({ ...t, x: 0, y: 0, z: 0 }, b.anchor.forward)
+    return f.x * a.anchor.forward.x + f.z * a.anchor.forward.z >= Math.cos((4 * Math.PI) / 180)
+  })
+  const [best, ...rest] = options.sort((x, y) => x.errorM - y.errorM)
   if (
     !best ||
     rest.some(
@@ -201,6 +216,6 @@ export function fitRooms(base: FloorPlanFile, moving: FloorPlanFile): RoomFit | 
         (Math.cos(t.yaw - best.yaw) < 0.999 || Math.hypot(t.x - best.x, t.z - best.z) > 0.08),
     )
   )
-    return null
-  return best
+    return marked ?? null
+  return a.anchor ? { ...best, method: 'sync point', refinedByWalls: true } : best
 }
