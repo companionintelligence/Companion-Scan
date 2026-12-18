@@ -56,6 +56,8 @@ export interface PlaceHistory {
   visit(projectId: string): void
   /** Adds the room about to be gone to, or the whole place. */
   visitRoom(roomId: string | null): void
+  /** Puts the place about to be opened in the open one's entry, for a place that is gone: Back doesn't return to it. */
+  replace(projectId: string): void
 }
 
 export function createPlaceHistory(host: PlaceHistoryHost, win: HistoryWindow = window): PlaceHistory {
@@ -87,5 +89,6 @@ export function createPlaceHistory(host: PlaceHistoryHost, win: HistoryWindow = 
   return {
     visit: (projectId) => add(projectId, null, placeAddress(win.location.href, projectId)),
     visitRoom: (roomId) => add(host.current(), roomId, roomAddress(win.location.href, roomId)),
+    replace: (projectId) => win.history.replaceState({ place: projectId, room: null, step } satisfies Entry, '', placeAddress(win.location.href, projectId)),
   }
 }
