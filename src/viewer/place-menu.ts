@@ -18,7 +18,7 @@ export const NEAR_PLACE_M = 50
 export interface PlaceMenuRow {
   projectId: string
   name: string
-  /** 5 rooms. / No rooms yet / 2 rooms. Same address. */
+  /** 5 rooms. / No rooms yet / 2 rooms. Same address. / No rooms yet. 11 m away. */
   meta: string
   current: boolean
 }
@@ -57,7 +57,9 @@ export function placeMenuView(places: readonly Located[], projects: readonly Pro
     const role: MemberRole | undefined = project?.access && !project.access.owned ? project.access.role : undefined
     // The place's own name: a rename saved here updates the projects the editor holds, not its list of locations.
     const name = project?.name ?? place.name
-    return { place, current, order: current ? 0 : sameAddress ? 1 : near ? 2 : 3, metres, role, row: { projectId: place.projectId, name, meta: [meta, near].filter(Boolean).join(' '), current } }
+    // Two sentences: the phone's No rooms yet stands alone, with no full stop.
+    const both = meta && near ? `${meta.endsWith('.') ? meta : `${meta}.`} ${near}` : meta || near
+    return { place, current, order: current ? 0 : sameAddress ? 1 : near ? 2 : 3, metres, role, row: { projectId: place.projectId, name, meta: both, current } }
   }).sort((a, b) => a.order - b.order || (a.order === 2 ? (a.metres ?? 0) - (b.metres ?? 0) : 0) || a.row.name.localeCompare(b.row.name))
   for (const { place, current, role, row } of rows) {
     if (place.projectId === UNASSIGNED_PLACE_ID) {

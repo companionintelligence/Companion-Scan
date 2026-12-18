@@ -28,12 +28,21 @@ test('the open place is first, then the ones at its address and the ones near it
   )
   assert.deepEqual(view.own.map((row) => [row.name, row.meta, row.current]), [
     ['Home', '5 rooms.', true],
-    ['Workshop', 'No rooms yet Same address.', false],
+    ['Workshop', 'No rooms yet. Same address.', false],
     ['Shed', '1 room. 11 m away.', false],
     ['Attic', '2 rooms.', false],
     ['Zoo', '1 room.', false],
   ])
   assert.deepEqual([view.shared, view.older], [[], null])
+})
+
+test('a place with no rooms says so in a sentence of its own, before how near it is', () => {
+  const view = placeMenuView(
+    [at('home', 'Home', { lat: 51.5, lng: -0.1 }), at('near', 'Shed', { lat: 51.5001, lng: -0.1 }), at('far', 'Attic')],
+    [project('home', 1), project('near', 0), project('far', 0)],
+    'home',
+  )
+  assert.deepEqual(view.own.map((row) => row.meta), ['1 room.', 'No rooms yet. 11 m away.', 'No rooms yet'])
 })
 
 test('places shared with the account are apart, with what it may do there', () => {
