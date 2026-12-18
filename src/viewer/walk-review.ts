@@ -8,6 +8,7 @@ import {
   canReviewWalk,
   walkBase,
   matchesRoom,
+  roomFrames,
   reviewInput,
   solvedViews,
   visibleTags,
@@ -153,7 +154,9 @@ export function openWalk(host: Host, initial: Layer) {
     const frames = walk.frames
     const room = roomSource(slug, scan.scanId, scan.filename, host.jobs)
     const artifact = room?.latest && roomArtifact(room.latest, room.model)
-    const hasRoom = matchesRoom(walk, artifact?.metadata)
+    const roomTrack = roomFrames(walk, artifact?.metadata)
+    const roomEpoch = roomTrack[0]?.epoch
+    const hasRoom = roomEpoch !== undefined
     const save = find<HTMLButtonElement>('.wr-save')
     const compare = find<HTMLButtonElement>('.wr-compare'),
       toggle = find<HTMLButtonElement>('.wr-toggle')
@@ -218,7 +221,7 @@ export function openWalk(host: Host, initial: Layer) {
         walk: source.walk,
         plan: response.ok ? await response.json() : null,
         jobId: job?.latest?.jobId,
-        modelEpoch: matchesRoom(source.walk, info) ? source.walk.tracked[0]!.epoch : undefined,
+        modelEpoch: matchesRoom(source.walk, info) ? info.epoch : undefined,
       })
     }
     if (others.length) {
@@ -243,10 +246,10 @@ export function openWalk(host: Host, initial: Layer) {
         },
         combine: async ([first, second], alignment, revision) => {
           const w = others.find((w) => w === second.source.scan)
-          if (!w || first.segment !== walk.tracked[0]?.epoch || second.segment == null)
+          if (!w || first.segment !== roomEpoch || first.source.jobId !== room?.latest?.jobId || second.segment == null)
             throw Error('Model changed')
           const job = roomSource(slug, w.scanId, w.filename, host.jobs)
-          if (!job || !hasRoom) throw Error('Room unavailable')
+          if (!job || job.latest?.jobId !== second.source.jobId || !hasRoom) throw Error('Room unavailable')
           const mine = version
           const checked = await Promise.all([survey(scan), survey(w)])
           if (
@@ -382,7 +385,7 @@ export function openWalk(host: Host, initial: Layer) {
         if (!hasRoom) throw Error('No aligned model')
         const bytes = await readBodyWithin(await one('.glb/room.glb'), device)
         if (!allowed()) return
-        const m = await stage.room(bytes, walk.tracked[0]!.epoch)
+        const m = await stage.room(bytes, roomEpoch)
         sampleCount = m.pointCount
         const pct = (v: number | undefined) => (v === undefined ? '—' : Math.round(v * 100) + '%')
         coverage = [
@@ -434,6 +437,9 @@ export function openWalk(host: Host, initial: Layer) {
       slider.value = String(pos + 1)
       find('.wr-position').textContent = pos + 1 + ' / ' + shown.length
       note.textContent = 'Photo ' + (f.index + 1)
+      if (layer === 'room' && roomTrack.length < frames.length) {
+        note.textContent += ' · ' + roomTrack.length + ' of ' + frames.length + ' photos in this tracking segment'
+      }
       if (layer === 'photo') {
         photo.hidden = true
         box.replaceChildren()
@@ -565,9 +571,11 @@ export function openWalk(host: Host, initial: Layer) {
             ? direct
               ? walk.tracked
               : frames.filter((f) => solved.has(f.index))
-            : next === 'splat' || next === 'room'
-              ? walk.tracked
-              : frames.filter((f) => !filter || f.tags.some((t) => t.label === filter))
+            : next === 'room'
+              ? roomTrack
+              : next === 'splat'
+                ? walk.tracked
+                : frames.filter((f) => !filter || f.tags.some((t) => t.label === filter))
         find('footer').hidden = false
         reset.hidden = next === 'photo'
         comparisonTools()
@@ -622,7 +630,8 @@ export function openWalk(host: Host, initial: Layer) {
       try {
         if (local.size > SPLAT_BUDGETS[device].maxBytes) throw Error()
         if (layer === 'room') {
-          const m = await stage.compare(await local.arrayBuffer(), walk.tracked[0]!.epoch)
+          if (!hasRoom) throw Error('No aligned model')
+          const m = await stage.compare(await local.arrayBuffer(), roomEpoch)
           otherNote =
             'Local comparison · ' +
             coverage(m.texture) +

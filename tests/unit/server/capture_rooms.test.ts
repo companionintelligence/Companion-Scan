@@ -133,6 +133,15 @@ test('a signed-in capture has owner-only durable receipts and an operator-only c
   const worldFile = s.worldsDir + '/default.json'
   const world = JSON.parse(await readFile(worldFile, 'utf8'))
   const target = world.scans.find((scan: { sessionId: string }) => scan.sessionId === sessionId)
+  const planFile = s.scansDir + '/' + target.filename.replace(/\.glb$/, '.floor-plan.json')
+  const plan = JSON.parse(await readFile(planFile, 'utf8'))
+  for (const measuredEpoch of [undefined, 8]) {
+    await writeFile(planFile, JSON.stringify({ ...plan, measuredEpoch }))
+    const stale = await read()
+    assert.equal(stale.direction, true)
+    assert.equal(stale.planMark, false, 'A saved arrow cannot certify a different or unknown plan segment')
+  }
+  await writeFile(planFile, JSON.stringify(plan))
   const previous = world.jobs.find(
     (j: { type: string; scanId: string }) => j.type === 'floor-plan' && j.scanId === target.scanId,
   )

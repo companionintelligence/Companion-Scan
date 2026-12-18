@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises'
 
 /** Mount the actual editor dialog, loaders, renderer and exporter. Only the
  * authenticated API boundary and persisted walks are fixture data. */
-async function open(page: Page, models = true) {
+async function open(page: Page, models = true, phoneCase?: 'shorter' | 'stale-model') {
   // Vite can replay a pending hot reload when this isolated host first imports
   // the CSS. The fixture has no application sockets and must stay mounted.
   await page.routeWebSocket('**/*', () => {})
@@ -14,7 +14,7 @@ async function open(page: Page, models = true) {
     }),
   )
   await page.goto('/paired-fixture.html')
-  await page.evaluate(async (ready) => {
+  await page.evaluate(async ({ ready, phoneCase }) => {
     const entry = '/src/viewer/walk-review.ts'
     const { openWalk } = await import(entry)
     const scans = ['Kitchen headset', 'Kitchen phone', 'Hallway', 'Other project'].map((name, i) => ({
@@ -92,7 +92,7 @@ async function open(page: Page, models = true) {
             source: 'planes',
             poseSource: 'capture',
             scale: 'metric',
-            epoch: i,
+            epoch: i === 1 && phoneCase === 'stale-model' ? 0 : i,
           },
         },
       }
@@ -105,7 +105,6 @@ async function open(page: Page, models = true) {
       new Float32Array(buffer, 28 + padded).set(positions)
       return new Response(buffer)
     }
-    const indices = Array.from({ length: 35 }, (_, i) => i)
     function respond(path: string, init: RequestInit) {
       if (init?.method && init.method !== 'GET') throw Error('Unexpected write')
       const i = scans.findIndex(
@@ -116,6 +115,8 @@ async function open(page: Page, models = true) {
       )
       if (i < 0) throw Error('Unknown walk')
       const { scanId, filename, sessionId } = scans[i]!
+      const phone = phoneCase != null && i === 1
+      const indices = Array.from({ length: phone ? 55 : 35 }, (_, k) => k)
       if (path.endsWith('.floor-plan.json')) {
         const polygon = [
           [0, 0],
@@ -155,7 +156,7 @@ async function open(page: Page, models = true) {
           frames: indices.map((k) => ({
             scanId,
             rgbUrl: '/sessions/' + sessionId + '/keyframes/kf-' + String(k).padStart(5, '0') + '.jpg',
-            epoch: k === 34 ? 99 : i,
+            epoch: phone ? (k < 24 ? 0 : k < 35 ? 3 : i) : k === 34 ? 99 : i,
             posed: true,
             poseSource: 'device',
             pose: {
@@ -193,10 +194,10 @@ async function open(page: Page, models = true) {
     }
     const read = async (path: string, init: RequestInit) => respond(path, init)
     openWalk(
-      { scan: scans[0], slug: 'kitchen', walks: scans, jobs, current: () => true, api: read, file: read },
+      { scan: scans[phoneCase === 'shorter' ? 1 : 0], slug: 'kitchen', walks: scans, jobs, current: () => true, api: read, file: read },
       'photo',
     )
-  }, models)
+  }, { ready: models, phoneCase })
   await page.getByRole('button', { name: 'Compare walks' }).click()
 }
 
@@ -264,4 +265,43 @@ test('combine measured models, export a separate tagged copy, inspect originals 
   await page.getByRole('button', { name: 'Forget comparison' }).click()
   await open(page)
   await expect(page.getByRole('combobox')).toHaveValue('')
+})
+
+test('the shorter marked phone track drives only its plan and 3D model, with all photos still available', async ({ page }) => {
+  await page.setViewportSize({ width: 1400, height: 960 })
+  await open(page, true, 'shorter')
+  await page.getByRole('combobox').selectOption({ label: 'Kitchen headset' })
+  const phone = page.locator('.wp-cards .wp-side-0')
+  await expect(phone).toContainText('20 of 55 photos on this plan')
+  await expect(phone).toContainText('35 photos excluded')
+  const positions = page.locator('.wp-maps [data-side="0"][data-photo]')
+  await expect(positions).toHaveCount(20)
+  expect(await positions.evaluateAll((els) => els.map((el) => Number(el.getAttribute('data-photo'))))).toEqual(
+    Array.from({ length: 20 }, (_, i) => 35 + i),
+  )
+  await page.getByRole('button', { name: 'Combine in 3D' }).click()
+  const status = page.locator('.wr-current')
+  await expect(status).toContainText('3 new points')
+  await expect(status).toContainText('20 of 55 photos in this tracking segment')
+  await expect(page.locator('footer .wr-position')).toHaveText('1 / 20')
+  await expect(status).toContainText('Photo 36')
+  await page.getByRole('button', { name: 'Previous view' }).click()
+  await expect(status).toContainText('Photo 55')
+  await page.getByRole('button', { name: 'Tagged photos' }).click()
+  await expect(page.locator('footer .wr-position')).toHaveText('55 / 55')
+  await page.getByRole('button', { name: 'Next view' }).click()
+  await expect(status).toContainText('Photo 1 ·')
+  await page.getByRole('button', { name: '3D room' }).click()
+  await expect(page.locator('footer .wr-position')).toHaveText('1 / 20')
+  await expect(status).toContainText('Photo 36')
+})
+
+test('a stale phone GLB cannot be combined even when the job advertises the marked segment', async ({ page }) => {
+  await open(page, true, 'stale-model')
+  await page.getByRole('combobox').selectOption({ label: 'Kitchen phone' })
+  await expect(page.locator('.wp-cards .wp-side-1')).toContainText('20 of 55 photos on this plan')
+  await page.getByRole('button', { name: 'Combine in 3D' }).click()
+  await expect(page.locator('.wr-current')).toContainText('Could not combine those models')
+  await expect(page.getByRole('button', { name: 'Save combined GLB' })).toBeHidden()
+  await expect(page.getByRole('button', { name: 'Show combined' })).toBeHidden()
 })

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import {
   visibleTags,
   matchesRoom,
+  roomFrames,
   canReviewWalk,
   reviewInput,
   pathDiagram,
@@ -131,6 +132,24 @@ test('measured surface requires a matching tracking segment and capture coordina
   ]) {
     assert.ok(!matchesRoom(walk, { ...room, ...fields }))
   }
+})
+
+test('the room model can use a shorter, explicit segment without moving the photo or splat tracks', () => {
+  const indices = Array.from({ length: 55 }, (_, i) => i)
+  const photos = indices.map((i) => frame(i, i < 24 ? 0 : i < 35 ? 1 : 2))
+  const walk = reviewInput(scanId, sessionId, { ...record, keyframeIndices: indices }, photos)
+  const room = { epoch: 2, source: 'planes', poseSource: 'capture', scale: 'metric' }
+  assert.ok(matchesRoom(walk, room))
+  assert.deepEqual(roomFrames(walk, room).map((f) => f.index), indices.slice(35))
+  assert.equal(walk.tracked.length, 24)
+  assert.equal(walk.tracked[0]!.epoch, 0)
+  assert.equal(walk.frames.length, 55)
+  const missing = reviewInput(scanId, sessionId, record, [
+    { ...frame(0), epoch: undefined },
+    { ...frame(1), epoch: -1 },
+    { ...frame(4), poseSource: 'estimated' },
+  ])
+  assert.equal(matchesRoom(missing, { ...room, epoch: 0 }), false)
 })
 
 test('the stronger matches view drops conflicting and low-scoring labels, explicit label filters preserve evidence', () => {
