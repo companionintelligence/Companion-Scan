@@ -14,7 +14,7 @@ import { colourByHeight } from '../../../src/viewer/dot-colour.ts'
 import { jobLines, jobsHeadline, madeFor } from '../../../src/viewer/jobs-line.ts'
 import { createPlanView, PLAN_CUT_M, stripGeometry, type PlanScan } from '../../../src/viewer/plan-view.ts'
 import type { MeasureView } from '../../../src/viewer/room-view.ts'
-import { MORE_SWITCHES, notBuilt, SHOW_SWITCHES, tooBigToShow, whyNotShown, type LayerFacts } from '../../../src/viewer/show-menu.ts'
+import { lookAcross, MORE_SWITCHES, notBuilt, SHOW_SWITCHES, tooBigToShow, whyNotShown, type LayerFacts } from '../../../src/viewer/show-menu.ts'
 import { measureSays, notAnswering, pressed } from '../../../src/viewer/tool-strips.ts'
 import { aimRay } from '../../../src/viewer/view-ray.ts'
 import type { LayerType, WorldJob } from '../../../src/world/types.ts'
@@ -48,9 +48,21 @@ test('Show: a layer still being read says so and one that could not be read does
 })
 
 test('Show: what is not built yet is named once, with where to make it', () => {
-  assert.equal(notBuilt({ model: false, photoReal: false }), 'Not built yet: 3D model and Photo-real. A scan\'s own panel makes them.')
-  assert.equal(notBuilt({ model: true, photoReal: false }), 'Not built yet: Photo-real. A scan\'s own panel makes them.')
-  assert.equal(notBuilt({ model: true, photoReal: true }), null)
+  assert.equal(notBuilt({ model: 'make', photoReal: 'make' }), 'Not built yet: 3D model and Photo-real. A scan\'s own panel makes them.')
+  assert.equal(notBuilt({ model: 'ready', photoReal: 'make' }), 'Not built yet: Photo-real. A scan\'s own panel makes them.')
+  assert.equal(notBuilt({ model: 'ready', photoReal: 'ready' }), null)
+})
+
+test('Show: a look that is being built, didn\'t build or is too big says so', () => {
+  assert.equal(notBuilt({ model: 'ready', photoReal: 'building' }), 'Being built: Photo-real.')
+  assert.equal(notBuilt({ model: 'failed', photoReal: 'tooBig' }), 'Didn\'t build: 3D model. A scan\'s own panel can try again. Too big to show here: Photo-real.')
+  assert.equal(notBuilt({ model: 'make', photoReal: 'failed' }), 'Not built yet: 3D model. A scan\'s own panel makes them. Didn\'t build: Photo-real. A scan\'s own panel can try again.')
+  // One room that has it is enough. Else the reason that tells the most.
+  assert.equal(lookAcross(['make', 'failed', 'ready']), 'ready')
+  assert.equal(lookAcross(['failed', 'building']), 'building')
+  assert.equal(lookAcross(['make', 'failed', 'tooBig']), 'tooBig')
+  assert.equal(lookAcross(['make', 'failed']), 'failed')
+  assert.equal(lookAcross([]), 'make')
 })
 
 // ─── What the server is making ───────────────────────────────────────────────

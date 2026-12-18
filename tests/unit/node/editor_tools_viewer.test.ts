@@ -10,6 +10,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { stripTypeScriptTypes } from 'node:module'
 import * as THREE from 'three'
+import { madeAt, madeState } from '../../../src/project/room-model.ts'
 import { createPlanView } from '../../../src/viewer/plan-view.ts'
 
 const VIEWER = readFileSync(new URL('../../../src/viewer/viewer.ts', import.meta.url), 'utf8')
@@ -76,6 +77,44 @@ test('The ones you tick starts from every scan Show lets through and keeps the t
   ticked.delete('upstairs')
   host.setScans('ticked')
   assert.deepEqual([...ticked], ['kitchen', 'loading'], 'picked again, the ticks stay')
+})
+
+test('each look of a scan is there, or not built yet, being built, didn\'t build or too big for this device', () => {
+  const job = (scanId: string, type: string, status: string, createdAt: string) => ({ jobId: `${scanId}-${createdAt}`, scanId, type, status, createdAt })
+  const world = { jobs: [
+    job('built', 'splat-train', 'completed', '2026-12-14T10:00:00Z'),
+    job('built', 'splat-train', 'failed', '2026-12-15T10:00:00Z'),
+    job('building', 'splat-train', 'processing', '2026-12-15T10:00:00Z'),
+    job('failed', 'splat-train', 'failed', '2026-12-15T10:00:00Z'),
+    job('refused', 'splat-train', 'completed', '2026-12-15T10:00:00Z'),
+  ] }
+  const lookIn = new Function('world', 'lingbotOverlays', 'scanSplatLayers', 'refusedSplatScans', 'madeAt', 'madeState',
+    `${viewerFunction('lookIn')}return lookIn`,
+  )(world, new Map(), new Map([['loaded', { loaded: {} }]]), new Set(['refused']), madeAt, madeState) as (scan: { scanId: string }, look: string) => string
+  const photoReal = (scanId: string) => lookIn({ scanId }, 'photoReal')
+  assert.deepEqual(['built', 'loaded', 'building', 'failed', 'refused', 'none'].map(photoReal), ['ready', 'ready', 'building', 'failed', 'tooBig', 'make'])
+  assert.equal(lookIn({ scanId: 'refused' }, 'model'), 'make', 'only photo-real is too big')
+})
+
+test('Photo-real that none of the rooms can draw leaves Show on the look that is drawn', async () => {
+  const kitchen = { scanId: 'kitchen' }
+  const refused = new Set<string>()
+  const said: string[] = []
+  const { setLook, alone } = new Function('setLingBotPointsVisible', 'document', 'setScanSplatVisible', 'applyLayerVisibility', 'worldGen', 'shownScans',
+    'madeAt', 'world', 'refusedSplatScans', 'loadTrainedSplat', 'standSplat', 'say', 'tooBigToShow', 'roomOrScan', 'scanSplatLayers', 'refreshPanel',
+    `let lookAsked = 'dots', photoRealAlone = false
+    ${viewerFunction('setLook')}return { setLook, alone: () => photoRealAlone }`,
+  )(
+    () => {}, { getElementById: () => ({}) }, () => {}, () => {}, 1, () => [kitchen],
+    () => Date.now(), { jobs: [] }, refused,
+    // The load budget refuses it: no layer is kept.
+    async () => { refused.add('kitchen'); return { loaded: null } },
+    () => {}, ({ message }: { message: string }) => said.push(message), () => 'too big', () => 'Kitchen', new Map(), () => {},
+  ) as { setLook(look: string): Promise<void>; alone(): boolean }
+
+  await setLook('photoReal')
+  assert.equal(alone(), false)
+  assert.deepEqual(said, ['too big'])
 })
 
 test('unticking Show trained splat while Photo-real is picked brings the dots back', () => {

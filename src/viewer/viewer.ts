@@ -56,12 +56,12 @@ import { installKeyboardAvoidance } from '../ui/keyboard'
 import { addressReach } from '../agents/agent-setup'
 import { fetchDeviceAccess, phoneScan, type PhoneScan } from './device-link.ts'
 import { drawScannerShare } from './scanner-share.ts'
-import { mountShowMenu, tooBigToShow, type DotColour, type LayerFacts, type Look, type ScanChoice, type ShowHost, type ShowKey } from './show-menu'
+import { lookAcross, mountShowMenu, tooBigToShow, type DotColour, type LayerFacts, type Look, type LookState, type ScanChoice, type ShowHost, type ShowKey } from './show-menu'
 import { MeasureTool } from './measure'
 import { describeHit, installAreaMeasure } from './measure-area-tool'
 import { classifyPointScale, formatArea, measureUnitFor } from './measure-area'
 import { mountRoomView, type HomeViewHost, type HomeViewRoom, type MeasureView, type PlacingPhoto, type PlanView, type RoomView, type RoomViewHost, type ShowLayer } from './room-view'
-import { madeAt, makeRows, PHOTO_CROP_SHARE, photoCrop, rowObjectId, shapeOnly, walkWithoutPhotos, type InventoryThing, type MakeKind, type MakeRow } from '../project/room-model.ts'
+import { madeAt, madeState, makeRows, PHOTO_CROP_SHARE, photoCrop, rowObjectId, shapeOnly, walkWithoutPhotos, type InventoryThing, type MakeKind, type MakeRow } from '../project/room-model.ts'
 import { canDeletePlace, deletePlace, PLACE_KIND_BY_WORD, typeWord } from '../project/place-list.ts'
 import { ProjectStore } from '../project/project-store.ts'
 import { serverStages, type ServerStages } from '../shared/server-capabilities.ts'
@@ -8034,8 +8034,20 @@ async function setLook(look: Look): Promise<void> {
   }
   const tooBig = look === 'photoReal' ? shownScans().filter((scan) => refusedSplatScans.has(scan.scanId)) : []
   if (tooBig.length > 0) say({ message: tooBigToShow([...new Set(tooBig.map(roomOrScan))]), kind: 'info' })
+  // None could be drawn photo-real: Show goes back to the look that is drawn.
+  if (look === 'photoReal' && !shownScans().some((scan) => scanSplatLayers.get(scan.scanId)?.loaded)) photoRealAlone = false
   applyLayerVisibility()
   refreshPanel()
+}
+
+/** Where a look stands in one scan: drawn or made, else why not. */
+function lookIn(scan: ScanManifest, look: Exclude<Look, 'dots'>): LookState {
+  if (look === 'model' && lingbotOverlays.get(scan.scanId)?.manifest.status === 'ok') return 'ready'
+  if (look === 'photoReal' && scanSplatLayers.get(scan.scanId)?.loaded) return 'ready'
+  // Made, but this device can't hold it.
+  if (look === 'photoReal' && refusedSplatScans.has(scan.scanId)) return 'tooBig'
+  if (madeAt(look, world?.jobs ?? [], scan.scanId) !== null) return 'ready'
+  return madeState(look, world?.jobs ?? [], scan.scanId)?.state ?? 'make'
 }
 
 /** Whether Show draws a scan. The phone's 3D view has its own choice (`scopeToRoom`). */
@@ -8070,8 +8082,8 @@ const showHost: ShowHost = {
   look: lookNow,
   setLook: (look) => void setLook(look),
   built: () => ({
-    model: shownScans().some((scan) => madeAt('model', world?.jobs ?? [], scan.scanId) !== null || lingbotOverlays.get(scan.scanId)?.manifest.status === 'ok'),
-    photoReal: shownScans().some((scan) => madeAt('photoReal', world?.jobs ?? [], scan.scanId) !== null || Boolean(scanSplatLayers.get(scan.scanId)?.loaded) || refusedSplatScans.has(scan.scanId)),
+    model: lookAcross(shownScans().map((scan) => lookIn(scan, 'model'))),
+    photoReal: lookAcross(shownScans().map((scan) => lookIn(scan, 'photoReal'))),
   }),
   facts: layerFacts,
   on(key) {
