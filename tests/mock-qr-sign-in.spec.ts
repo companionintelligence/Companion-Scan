@@ -95,7 +95,7 @@ for (const mode of ['quick', 'server', 'portal']) {
     expect(requests).toEqual(['start'])
     await expect(page.locator('#enter')).toBeHidden()
     await expect(page.locator('#steps')).toContainText('Keep this tab open')
-    await expect(page.locator('#steps')).toContainText(/PICO, Android XR or XREAL.*Enter sign-in code.*No camera needed/)
+    await expect(page.locator('#steps')).toContainText(/PICO, Android XR or XREAL.*Enter code or scan QR.*No camera needed.*Scan QR code/)
     await expect(page.locator('#server')).toHaveText(new URL(page.url()).host)
     await page.getByRole('button', { name: 'Enlarge QR code' }).click()
     // A restored tab must not expose its cancelled code or request a new one

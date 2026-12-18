@@ -12,7 +12,7 @@
  * Run: npx playwright test --project=chromium-mock mock-native-ar
  */
 import { test, expect, type Page } from '@playwright/test'
-import { AUTO_CAPTURE_KEY, ROOM_MODEL_KEY, SCAN_OUTBOX_DB_NAME } from '../src/shared/storage-keys'
+import { AUTO_CAPTURE_KEY, ROOM_MODEL_KEY, SCAN_OUTBOX_DB_NAME, SCAN_SERVER_KEY } from '../src/shared/storage-keys'
 import { WALK_COPY } from '../src/ui/fp/walk-copy'
 import { openScanHistory, openScanMore } from './support/scan-more'
 import { openScanSheet } from './support/scan-sheet'
@@ -501,13 +501,25 @@ test.describe('native AR runtime', () => {
 
   test('the shutter is free while a photo is still being identified, and Finish can wait for them', async ({ page }) => {
     await installFakeScanAR(page, { failStart: null })
+    // Match a paired phone. Without a saved server the native shell treats any failed
+    // request to its bundled pages as a missing server, including a mock HTTP 504.
+    await page.addInitScript((key) => localStorage.setItem(key, location.origin), SCAN_SERVER_KEY)
+    let tries = 0
+    let uploads = 0
     let release = (): void => {}
     const held = new Promise<void>((resolve) => { release = resolve })
     await page.route('**/infer', async (route) => {
       await held
+      if (++tries === 1) {
+        await route.fulfill({ status: 504, json: { error: 'test model timed out', code: 'timeout' } })
+        return
+      }
       await route.continue()
     })
-    await page.route('**/upload-scan', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ filename: 'room-scan-test.glb' }) }))
+    await page.route('**/upload-scan', async (route) => {
+      uploads++
+      await route.fulfill({ status: 200, json: { filename: 'room-scan-test.glb' } })
+    })
     await startArScan(page, { url: '/?ar=native&mock=xr8' })
     await expect(page.locator('#camera-hud')).toHaveAttribute('data-points', /^[1-9]\d*$/, { timeout: 30_000 })
     const taken = () => page.evaluate(() => (window as unknown as { __scanAR: { captures: number } }).__scanAR.captures)
@@ -520,13 +532,17 @@ test.describe('native AR runtime', () => {
     await expect(page.locator('#status-text')).toContainText('2 photos · 2 being read')
 
     const sheet = await openFinish(page)
-    await expect(sheet.locator('.fp-finish-reading')).toHaveText('2 photos are still being read. Saving now leaves their things out.')
-    await sheet.getByRole('button', { name: 'Wait, then save' }).click()
-    // It waits: the sheet stays on the photos being read, with Save now to stop waiting.
-    await page.waitForTimeout(1_000)
-    await expect(sheet.getByRole('button', { name: 'Save now' })).toBeVisible()
+    await expect(sheet.locator('.fp-finish-reading')).toHaveText('Finding objects in 2 photos. Save will include the results.')
+    await sheet.getByRole('button', { name: 'Save room', exact: true }).click()
+    await expect(sheet.locator('.fp-finish-queue')).toHaveText('Finding objects · 2 photos left')
+    await expect(sheet.getByRole('button', { name: 'Save now' })).toHaveCount(0)
+    await page.waitForTimeout(3_250)
+    await expect(sheet.locator('.fp-finish-queue')).toBeVisible()
+    expect(uploads).toBe(0)
     release()
     await expect(page.locator('.fp-toast').last()).toContainText(' saved', { timeout: 60_000 })
+    expect(tries, 'one timeout and both photos successfully processed').toBe(3)
+    expect(uploads, 'one export after the queue drains').toBe(1)
   })
 
   test('the drawer close buttons start below the status bar', async ({ page }) => {

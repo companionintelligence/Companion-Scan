@@ -113,6 +113,7 @@ import { mountStartPrivacyLink } from './ui/legal-notices.ts'
 import { canKeepModels, keepModel, mountKeptModels, shareKeptModel } from './ui/kept-models.ts'
 import { mountScanOutbox } from './ui/scan-outbox-ui.ts'
 import { deviceModelSource } from './ui/fp/device-model.ts'
+import { finishAfterPhotos } from './capture/photo-finish.ts'
 import { openFinishSheet, type FinishAnswer, type FinishSheet } from './ui/fp/finish-sheet.ts'
 import type { WalkKind } from './ui/fp/room-name.ts'
 import { openScansOnPhone, rowRefused, rowTooLarge } from './ui/fp/scans-on-phone.ts'
@@ -1049,8 +1050,7 @@ async function main() {
   let endingScan = false
   /** The Finish sheet (A15, then A17 while it saves) while it is up. */
   let finishSheet: FinishSheet | null = null
-  // Stop waits only this long for a photo still being identified: a model can take half a minute, and the walk matters
-  // more than the last photo's labels.
+  // Fallback for the independent RoomPlan and re-anchor paths. Finish drains the photo queue first.
   const END_SCAN_CAPTURE_WAIT_MS = 3_000
   let latestKeyframeCount = 0
   // Set by a scan reset, which closes the keyframe stream whose count this is. Its
@@ -1694,11 +1694,21 @@ async function main() {
 
       // The photo is taken and kept: the shutter and auto-capture are free while it is identified, in its turn.
       const photoId = pendingCaptureId
+      const photoServer = apiBase()
+      const photoProfile = captureProfile
       const identify = async (): Promise<void> => {
         const pendingCaptureId = photoId
         // Cleared or deleted while it waited: nothing to identify it for.
         if (!stillThisCapture(pendingCaptureId)) return
-        const rawDets = await router.infer(blob, captureProfile)
+        if (apiBase() !== photoServer) throw new Error('Server changed during photo recognition')
+        const rawDets = await router.infer(blob, photoProfile).catch(async (error: unknown) => {
+          // A 504 is a single expired model call. The normal network client already retries
+          // transport failures. Retry once after a brief pause, bound to this photo and server.
+          if (!(error instanceof InferServerError) || error.status !== 504) throw error
+          await new Promise((resolve) => setTimeout(resolve, 1_500))
+          if (apiBase() !== photoServer || !isSameCapture(store.getCapture(photoId), storedCapture, store.sessionId)) throw error
+          return router.infer(blob, photoProfile)
+        })
 
         const worldDets = await resolveDetections(rawDets, timestamp, {
           provider,
@@ -1744,7 +1754,7 @@ async function main() {
 
         // While auto-capture runs, the objects count and the status line say what was found; a card after every photo
         // would cover the camera.
-        if (!autoCapture.enabled) showInferDialog(worldDets)
+        if (!autoCapture.enabled && !endingScan && !finishSheet?.open) showInferDialog(worldDets)
 
         // Attach the detections to the record that already holds the frame, so the
         // success path ends with exactly one record per capture rather than two.
@@ -2568,8 +2578,6 @@ async function main() {
   const AR_STOPPED_TEXT = 'AR stopped. Tap Stop to save the scan.'
   /** The bytes of Finish's own upload as they go, for the sheet's bar: exportScan hands it to the outbox. */
   let finishUploadProgress: UploadProgress | undefined
-  /** Set while Wait, then save waits for the photos being read. Save now clears it. */
-  let waitingForPhotos = false
   /** Whether Auto photos was on when Save room was tapped: Keep the scan open turns it back on. Null when no save ran. */
   let autoBeforeSave: boolean | null = null
   /** A17b: after this long a save offers Go to Home. */
@@ -2619,7 +2627,7 @@ async function main() {
         into.append(fpFootprint(document, walkFootprintRoom(), { preset: 'hero', directionTrusted: probeRuntimeLabel(provider, use8thWall) !== '8thwall' }))
       },
       from: () => cameraHud?.panel.getBoundingClientRect() ?? null,
-      unread: () => (readOnlyScanner ? 0 : unread),
+      unread: () => (readOnlyScanner ? 0 : unread + Number(captureInFlight)),
       empty: () => !hasUnsavedData() && !captureInFlight,
       subscribe: (listener) => {
         const timer = setInterval(listener, 500)
@@ -2632,11 +2640,6 @@ async function main() {
         return picked.name
       },
       save: (answer) => {
-        // Save now while Wait, then save waits: the save goes on without the photos still being read.
-        if (waitingForPhotos) {
-          if (!answer.wait) waitingForPhotos = false
-          return
-        }
         void saveWalk(sheet, answer, () => place, (next) => { place = next })
       },
       discard: () => { void askDiscard() },
@@ -2675,11 +2678,6 @@ async function main() {
     autoBeforeSave ??= autoCapture.enabled
     if (autoCapture.enabled) autoCapture.disable()
     endScanBtn.disabled = true
-    if (answer.wait) {
-      waitingForPhotos = true
-      while (waitingForPhotos && unread > 0) await new Promise((resolve) => setTimeout(resolve, 250))
-      waitingForPhotos = false
-    }
     const name = answer.name
     const server = appHasNoServer() ? null : walkServerName()
     sheet.saving(name, server)
@@ -2687,6 +2685,31 @@ async function main() {
     sheet.onLeave(() => {})
     const ended: WalkEnd = { sheet, name, server, areaId: null, placeOf, setPlace, closing: null }
     try {
+      if (captureInFlight || unread > 0) {
+        // Freeze this destination before asynchronous work. Never carry a late result to a
+        // different walk or publish an incomplete model while the camera copies its last image.
+        const source = store.sessionId
+        const run = store.arRunId
+        const base = apiBase()
+        let cancel = false
+        const back = xrEnded ? null : () => { cancel = true }
+        const result = await finishAfterPhotos({
+          current: () => store.sessionId === source && store.arRunId === run && apiBase() === base,
+          taking: () => captureInFlight,
+          tail: () => identification,
+          cancelled: () => cancel,
+          update: () => sheet.processing(unread + Number(captureInFlight),
+            [...walkDetections().values()].map((d) => thingTitle(d.label)), back),
+        })
+        if (result !== 'ready') {
+          sheet.close()
+          reopenWalk()
+          if (result === 'changed') overlay.setStatus('The scan or server changed. Review it before saving.', 'sticky')
+          if (xrEnded) void stopScan()
+          return
+        }
+        sheet.saving(name, server)
+      }
       const place = await placeForSave(placeOf(), setPlace)
       const room = await roomForWalk(place, name, setPlace)
       ended.areaId = room?.areaId ?? null
@@ -2839,6 +2862,9 @@ async function main() {
       areaId: opens ? end.areaId : null,
       name: end.name,
       held: keyframes?.waiting ?? 0,
+      unlabelled: [...store.captures.values()].filter((photo) =>
+        photo.sessionId === store.sessionId && photo.arRunId === store.arRunId && photo.status === 'failed',
+      ).length,
     })
   }
 
@@ -2918,7 +2944,7 @@ async function main() {
         server: end.server,
         tryAgain: () => {
           endingScan = false
-          void saveWalk(sheet, { name, wait: false }, end.placeOf, end.setPlace)
+          void saveWalk(sheet, { name }, end.placeOf, end.setPlace)
         },
         keepOpen: () => {
           reopenWalk()
@@ -3068,6 +3094,12 @@ async function main() {
     if (removing.size === 0) return all
     return new Map([...all].filter(([key]) => !removing.has(key)))
   }
+
+  // WebXR can inspect the current walk without exposing the store, thumbnails or uncommitted removals.
+  document.addEventListener('scan:xr-things', (event) => {
+    const reply: unknown = (event as CustomEvent<unknown>).detail
+    if (typeof reply === 'function') reply([...walkDetections().values()].map((d) => d.label))
+  })
 
   /** A13's toasts, above the footprint, or above the bottom over an open sheet. */
   function walkToast(message: string, icon: LucideName, undo?: () => void, gone?: (undone: boolean) => void): void {

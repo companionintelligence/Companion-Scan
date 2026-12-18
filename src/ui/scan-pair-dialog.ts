@@ -45,17 +45,24 @@ function button(label: string, click: () => void, primary = false): HTMLButtonEl
   return btn
 }
 
+// A camera API may still yield no image. Never request permission to draw sign-in choices.
+export function canTryQr(doc: Document): boolean {
+  return typeof doc.defaultView?.navigator.mediaDevices?.getUserMedia === 'function'
+}
+
 let active: HTMLDialogElement | undefined
 
 export function openScanPairDialog(options: ScanPairOptions = {}): HTMLDialogElement {
   if (active?.open) return active
   const body = document.createElement('div')
   body.className = 'cs-portal'
-  const dialog = openShellDialog(options.scan ? 'Sign in with a QR code' : 'Sign in with a code', [body])
-  active = dialog
   const headset = headsetGuidance()
+  let cameraUnavailable = !canTryQr(document)
+  const title = headset && !cameraUnavailable ? 'Sign in with a code or QR'
+    : options.scan ? 'Sign in with a QR code' : 'Sign in with a code'
+  const dialog = openShellDialog(title, [body])
+  active = dialog
   const android = isAndroidShell() ? scanARPlugin() : null
-  let cameraUnavailable = typeof navigator.mediaDevices?.getUserMedia !== 'function'
   // Preserve a manually entered server when switching methods. A QR may never override it.
   let draft = ''
   let task: AbortController | undefined
@@ -144,7 +151,7 @@ export function openScanPairDialog(options: ScanPairOptions = {}): HTMLDialogEle
     const instruction = text('On your computer, open Account in Companion Scan and choose “Sign in another device”.')
     const server = options.expectedServer || apiBase()
     const manual = headset || !options.scan || cameraUnavailable || denied
-    const camera = button(headset ? 'Check camera for QR' : 'Scan QR code', () => { void scan() }, !manual)
+    const camera = button('Scan QR code', () => { void scan() }, !manual)
     show(...(problem ? [alert(problem)] : []), instruction)
     if (denied && android?.openSettings) {
       const settings = button('Open Settings', async () => {
@@ -190,7 +197,14 @@ export function openScanPairDialog(options: ScanPairOptions = {}): HTMLDialogEle
     submit.type = 'submit'
     submit.className = manual ? 'cs-btn cs-btn-primary' : 'cs-btn'
     submit.textContent = 'Use code'
-    form.append(label, submit)
+    form.append(label)
+    if (headset && !cameraUnavailable) {
+      // The camera is optional on headsets. Keep both actions together, with the code first.
+      const actions = document.createElement('div')
+      actions.className = 'cs-pair-methods'
+      actions.append(submit, camera)
+      form.append(actions)
+    } else form.append(submit)
     form.addEventListener('submit', e => {
       e.preventDefault()
       const origin = parseServerAddress(server || address.value, location.origin)
@@ -210,7 +224,7 @@ export function openScanPairDialog(options: ScanPairOptions = {}): HTMLDialogEle
     if (server) body.append(text(new URL(server).host, 'cs-portal-countdown'))
     if (cameraUnavailable) {
       if (!problem) body.append(text('QR scanning is unavailable here. Code sign-in needs no camera.'))
-    } else if (manual) body.append(camera)
+    } else if (manual && !headset) body.append(camera)
     if (manual && !problem && !headset) (server ? input : address).focus()
   }
 
