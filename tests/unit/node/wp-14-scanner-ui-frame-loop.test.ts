@@ -155,8 +155,12 @@ test('frame(): on a runtime with no pipeline module, the overlay places a mark f
   overlay.frame(10_000)
   const mark = marks(doc)[0]!
   assert.ok(mark, 'the frame loop placed it')
-  assert.equal(mark.style.getPropertyValue('--x'), '200.0px', 'straight ahead, in the middle')
-  assert.equal(mark.style.getPropertyValue('--y'), '400.0px')
+  assert.equal(mark.style.getPropertyValue('transform'), 'translate(200.0px, 400.0px)', 'straight ahead, in the middle')
+  let writes = 0
+  const set = mark.style.setProperty.bind(mark.style)
+  mark.style.setProperty = (name, value) => { writes++; set(name, value) }
+  overlay.frame(10_016)
+  assert.equal(writes, 0, 'an unchanged frame does not restyle the mark')
   assert.equal(mark.querySelector('.fp-ar-word')?.textContent, 'lamp')
   assert.equal(mark.querySelector('.fp-ar-dist')?.textContent, '2.0 m', 'with its live distance')
 })
@@ -193,4 +197,54 @@ test('source shape: the 8th Wall pipeline still draws on 8th Wall, and notes whe
   assert.doesNotMatch(overlay, /setStatus\(|setProgress\(/, 'the overlay writes no status line (FN-010)')
   assert.match(overlay, /more than 20 m away/, 'FN-018: the comment says the distance the code uses')
   assert.match(overlay, /const MAX_PIN_DISTANCE_M = 20/)
+})
+
+test('marks use the current native lens and leave the display immediately when the pose expires', async () => {
+  const doc = installDocument()
+  doc.getElementById('camerafeed')!.rect = { left: 40, top: 100, width: 320, height: 600 }
+  const store = new DetectionStore()
+  store.startArRun('run-A')
+  await store.upsert(new Map([['lamp', lampAhead() as never]]), new Map())
+  let snapshots = 0
+  const snapshot = store.currentRunDetections.bind(store)
+  store.currentRunDetections = () => { snapshots++; return snapshot() }
+  let fresh = true
+  let x = 0
+  const native = {
+    ...provider,
+    floorView: () => fresh ? {
+      pose: { ...provider.getPose(), position: { x, y: 0, z: 0 } },
+      intrinsics: { width: 1000, height: 1000, fx: 1200, fy: 800, cx: 550, cy: 480 },
+    } : null,
+  }
+  const overlay = new AROverlay(store, false, native as never)
+  overlay.frame(0)
+  assert.equal(marks(doc)[0]!.style.getPropertyValue('transform'), 'translate(216.0px, 388.0px)')
+  assert.equal(snapshots, 1, 'one store snapshot for the entire frame')
+  x = 0.25
+  overlay.frame(16)
+  assert.equal(marks(doc)[0]!.style.getPropertyValue('transform'), 'translate(168.0px, 388.0px)', 'the latest position, no low-pass lag')
+  fresh = false
+  overlay.frame(32)
+  assert.equal(marks(doc).length, 0, 'no stale points are held over a moving camera')
+  fresh = true
+  overlay.frame(48)
+  assert.equal(marks(doc).length, 1)
+})
+
+test('a tracking loss hides the pins between scanner ticks even when isTracking is latched', async () => {
+  const doc = installDocument()
+  const store = new DetectionStore()
+  store.startArRun('run-A')
+  await store.upsert(new Map([['lamp', lampAhead() as never]]), new Map())
+  let status = 'NORMAL'
+  const overlay = new AROverlay(store, false, { ...provider, trackingStatus: () => status } as never)
+  overlay.frame(0)
+  assert.equal(marks(doc).length, 1)
+  status = 'LIMITED'
+  overlay.frame(16)
+  assert.equal(marks(doc).length, 0)
+  status = 'NORMAL'
+  overlay.frame(32)
+  assert.equal(marks(doc).length, 1)
 })

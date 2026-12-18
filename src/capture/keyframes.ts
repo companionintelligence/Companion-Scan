@@ -328,7 +328,9 @@ export class KeyframeStreamer {
   private _pollHandle: ReturnType<typeof setInterval> | null = null
   private _queue: QueuedKeyframe[] = []
   private _uploading = false
-  private _capturing = false
+  /** Only this request can complete into the current session. Finish may admit it until its drain deadline. */
+  private _capturing: { deadline?: number } | null = null
+  private _wakeDrain: (() => void) | null = null
   private _hidden = false
   /** The page is being left, or is hidden and may not come back: what a close writes must be written in this turn. */
   private _leaving = false
@@ -401,7 +403,10 @@ export class KeyframeStreamer {
       this._hidden = document.visibilityState === 'hidden'
       this._leaving = this._hidden
       // A hidden page may be ended by the system without another word, as a phone's browser does.
-      if (this._hidden) this.keepWhatIsLeft()
+      if (this._hidden) {
+        this._wakeDrain?.()
+        this.keepWhatIsLeft()
+      }
     })
     // The page is going: left by a link, a reload, a closed tab. Registered here, before the scanner's own teardown, so
     // that what is kept is kept before that stops the stream. `beforeunload` for the browsers that keep a write begun there
@@ -409,6 +414,7 @@ export class KeyframeStreamer {
     // the server takes the frames (_pump).
     const leaving = (): void => {
       this._leaving = true
+      this._wakeDrain?.()
       this.keepWhatIsLeft(true)
     }
     globalThis.addEventListener?.('beforeunload', leaving)
@@ -524,22 +530,24 @@ export class KeyframeStreamer {
    */
   abandon(finalize?: FinalizeSessionPayload): Promise<void> {
     this._halted = true
+    this._capturing = null
+    this._wakeDrain?.()
     this._queue = []
     this._blurred = null
     this._inflight?.abort()
     return this._serialize(async () => {
-      await this._closeSession(finalize, false)
+      await this._closeSession(finalize, 'abandon')
       this._walkScan = null
     })
   }
 
   /**
-   * Stop keyframing.  Drains pending uploads (best effort, bounded) and
+   * Stop keyframing. Drains the last capture and pending uploads together (best effort, bounded) and
    * finalizes the session, linking it to the exported scan when known.
    */
   stop(finalize?: FinalizeSessionPayload): Promise<void> {
     return this._serialize(async () => {
-      await this._closeSession(finalize)
+      await this._closeSession(finalize, 'finish')
       // The stream has ended, so the walk has: the next one follows no scan of this one.
       this._walkScan = null
     })
@@ -647,7 +655,11 @@ export class KeyframeStreamer {
     void this.held?.send()
   }
 
-  private async _closeSession(finalize?: FinalizeSessionPayload, drain = true): Promise<void> {
+  private _canDrain(): boolean {
+    return !this._halted && !this._leaving && document.visibilityState !== 'hidden'
+  }
+
+  private async _closeSession(finalize?: FinalizeSessionPayload, mode: 'finish' | 'rotate' | 'abandon' = 'rotate'): Promise<void> {
     if (this._state !== 'active') return
     this._state = 'stopping'
     if (this._pollHandle !== null) {
@@ -655,15 +667,23 @@ export class KeyframeStreamer {
       this._pollHandle = null
     }
 
-    // Bounded drain — don't trap the user on a stuck network.  Skipped when
-    // the page is hidden or being left (going away); the keepalive finalize still lands.
-    // Skipped too when the stop is a withdrawal of consent: nothing more is sent.
-    if (drain && !this._leaving && document.visibilityState !== 'hidden') {
+    // Finish can keep the JPEG already requested. It shares the existing five seconds with the
+    // upload. Rotating an open walk still drains only queued frames, and revocation never drains.
+    const drain = mode !== 'abandon'
+    if (drain && this._canDrain()) {
       const deadline = Date.now() + 5000
-      while ((this._queue.length > 0 || this._uploading) && Date.now() < deadline) {
-        await new Promise((r) => setTimeout(r, 150))
+      if (mode === 'finish' && this._capturing) this._capturing.deadline = deadline
+      while ((this._capturing?.deadline || this._queue.length || this._uploading) && this._canDrain()) {
+        const remaining = deadline - Date.now()
+        if (remaining <= 0) break
+        await new Promise<void>((resolve) => {
+          const timer = setTimeout(resolve, remaining)
+          this._wakeDrain = () => { clearTimeout(timer); resolve() }
+        })
+        this._wakeDrain = null
       }
     }
+    this._capturing = null
     // The page is going while a stop is made: what waits is kept in this turn, before the finalize is sent.
     if (drain && (this._leaving || document.visibilityState === 'hidden')) this.keepWhatIsLeft()
     // Whatever did not drain belongs to the session being closed. It is never uploaded
@@ -771,15 +791,22 @@ export class KeyframeStreamer {
 
     const sessionId = this._sessionId
     if (!sessionId) return
-    this._capturing = true
+    const capture: { deadline?: number } = {}
+    this._capturing = capture
     const previousMs = this._lastKeyframeMs
     const triggerPose = copyPose(pose)
     const startedAt = performance.now()
     this._lastKeyframeMs = startedAt
     try {
+      const requestedRun = this._opts.runId()
       const taken = await this._captureKeyframe(sessionId)
       // The session may have closed, or been replaced, while the frame was encoding. Or consent may have been withdrawn.
-      if (this._state !== 'active' || this._sessionId !== sessionId || this._halted) return
+      if (this._capturing !== capture || this._sessionId !== sessionId || this._halted) return
+      if (this._state !== 'active') {
+        if (!capture.deadline || !this._canDrain() || Date.now() >= capture.deadline) return
+        // Clear and load also stop the streamer. A new run's metadata cannot describe the old picture.
+        if ((taken.meta.arRunId ?? null) !== requestedRun) return
+      }
       const send = this._gateMotionBlur(taken, startedAt)
       if (!send) {
         // Not sent, and the move is not spent: the next poll takes another.
@@ -797,7 +824,10 @@ export class KeyframeStreamer {
     } catch (e) {
       console.warn('[keyframes] capture failed:', e)
     } finally {
-      this._capturing = false
+      if (this._capturing === capture) {
+        this._capturing = null
+        this._wakeDrain?.()
+      }
     }
   }
 
@@ -1007,6 +1037,7 @@ export class KeyframeStreamer {
       }
     } finally {
       this._uploading = false
+      this._wakeDrain?.()
     }
   }
 

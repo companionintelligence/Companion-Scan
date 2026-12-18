@@ -129,6 +129,7 @@ import { drawPlaceMenu, placeMenuView } from './place-menu'
 import { mayFromLink, mayFromShare, mayFromToken, type PlaceMay } from './place-role'
 import { createGeoPlacementMap } from './geo-placement-map'
 import type { LiveFeed } from './livefeed'
+import { LivePoints, setLivePose } from './live-preview.ts'
 import { loadSemanticAsset, createMediumPolyAsset } from './assets'
 import { fetchLingBotMapArtifacts, type LingBotMapOverlay } from './lingbot-map'
 import { attachSparkRenderer, loadSplat, disposeSplat, type LoadedSplat, type SplatSource } from './splat-viewer'
@@ -1161,7 +1162,7 @@ async function initializeLiveFeed(): Promise<void> {
     document.getElementById('btn-livefeed')?.setAttribute('aria-pressed', String(state === 'live'))
   }
   feed.onMeta = (meta) => {
-    upsertLiveFrustum(meta)
+    upsertLiveFrustum(meta.position)
   }
   // Live geometry from the phone's data channel: point-cloud deltas,
   // detection snapshots, and camera pose — the scan grows in the editor
@@ -1172,18 +1173,14 @@ async function initializeLiveFeed(): Promise<void> {
         liveReset()
         break
       case 'pts':
-        liveAddPoints(msg['p'] as number[])
+        liveAddPoints(msg.p)
         break
       case 'dets':
-        liveSetDetections((msg['items'] ?? []) as Array<{ label?: string; confidence?: number; pos?: number[] }>)
+        if (Array.isArray(msg.items)) liveSetDetections(msg.items)
         break
-      case 'pose': {
-        const p = msg['p'] as number[] | undefined
-        if (Array.isArray(p) && p.length >= 3) {
-          upsertLiveFrustum({ position: { x: p[0], y: p[1], z: p[2] } })
-        }
+      case 'pose':
+        upsertLiveFrustum(msg.p, msg.q)
         break
-      }
     }
   }
   const button = document.getElementById('btn-livefeed') as HTMLButtonElement | null
@@ -1194,7 +1191,10 @@ function onResize(): void {
   const viewport = document.getElementById('viewport')!
   const width = Math.max(1, viewport.clientWidth)
   const height = Math.max(1, viewport.clientHeight)
-  renderer.setSize(width, height, false)
+  // Moving an overlaid panel can change the free lens area without resizing
+  // the canvas. Don't reset the WebGL drawing buffer on these notifications.
+  const size = renderer.getSize(new THREE.Vector2())
+  if (width !== size.x || height !== size.y) renderer.setSize(width, height, false)
   camera.aspect = width / height
   aimLens(width, height)
 }
@@ -1399,8 +1399,12 @@ function startRenderLoop(): void {
     framed = null
     endHint()
   })
+  const viewport = document.getElementById('viewport')!
   function tick(now: number) {
     requestAnimationFrame(tick)
+    // The modal owns its own canvas. Keep the last editor frame under its
+    // backdrop instead of drawing the entire Place and its labels twice.
+    if (closeWalk) return
     glide.frame(now)
     if (viewSlide.frame(now)) aimLens(renderer.domElement.clientWidth, renderer.domElement.clientHeight)
     controls.update()
@@ -1411,10 +1415,13 @@ function startRenderLoop(): void {
       // Plan's walls stay on a scan that is being moved or lined up.
       if (planOn) planView.frame()
       renderer.render(scene, camera)
+      // Sample layout together, before writing any label positions. The scale
+      // bar otherwise forces layout again while choosing a measurement.
+      const width = viewport.clientWidth, height = viewport.clientHeight
       sceneAuthoring.frame(camera)
-      updateLabels()
+      updateLabels(width, height)
       measure.updateLabel(camera)
-      updateWorldHud()
+      updateWorldHud(width)
     }
   }
   tick(performance.now())
@@ -1522,11 +1529,9 @@ function estimateChipWidth(text: string): number {
   return Math.round(text.length * LABEL_CHAR_ADVANCE) + LABEL_CHIP_CHROME
 }
 
-function updateLabels(): void {
-  const viewport = document.getElementById('viewport')!
-  const width = viewport.clientWidth
-  const height = viewport.clientHeight
+function updateLabels(width: number, height: number): void {
   const projected = new THREE.Vector3()
+  const worldPosition = new THREE.Vector3()
   if (DESK_ON) {
     if (marksStale) decorateRoomChips()
     drawPickedShape()
@@ -1543,7 +1548,7 @@ function updateLabels(): void {
       continue
     }
 
-    const position = label.object ? label.object.getWorldPosition(new THREE.Vector3()) : label.position
+    const position = label.object ? label.object.getWorldPosition(worldPosition) : label.position
     projected.copy(position).project(camera)
 
     if (projected.z > 1) {
@@ -1654,10 +1659,17 @@ function drawRoomMarks(spots: RoomSpot[], plates: ScreenBox[], width: number, he
   const byKey = new Map<string, Label3D>()
   // In the editor the picked thing has its name first, and so does the one under the mouse.
   const picked = DESK_ON ? selectedTransformTarget : null
-  const near = DESK_ON && deskMouse
-    ? spots.map((spot) => ({ spot, far: Math.hypot(spot.x - deskMouse!.x, spot.y - deskMouse!.y) })).sort((a, b) => a.far - b.far)[0]
-    : undefined
-  const pointed = near && near.far <= DESK_HOVER_PX ? near.spot.label : null
+  let pointed: Label3D | null = null
+  if (DESK_ON && deskMouse) {
+    let nearest = Infinity
+    for (const spot of spots) {
+      const distance = Math.hypot(spot.x - deskMouse.x, spot.y - deskMouse.y)
+      if (distance <= DESK_HOVER_PX && distance < nearest) {
+        pointed = spot.label
+        nearest = distance
+      }
+    }
+  }
   const order = (label: Label3D): number => (picked !== null && markedThing(label) === picked ? -2 : label === pointed ? -1 : label.room!.rank)
   const things: RoomMarkThing[] = spots
     .sort((a, b) => order(a.label) - order(b.label))
@@ -7287,8 +7299,7 @@ function applyLayerVisibility(): void {
       }
     }
   }
-  const liveFrustum = scene?.getObjectByName('live-device-frustum')
-  if (liveFrustum) liveFrustum.visible = globalLayerVisible.cameraFrustums
+  if (liveState.frustum) liveState.frustum.visible = globalLayerVisible.cameraFrustums
   for (const layer of scanSplat4DLayers.values()) applySplat4DVisibility(layer)
   // Each scan layer follows its own row; LiDAR points follow the view mode as the point cloud does.
   scanLayers.applyVisibility(dots)
@@ -7339,46 +7350,28 @@ function hiddenByPatch(obj: THREE.Object3D): boolean {
   return false
 }
 
-// ─── Geomap and live metadata ────────────────────────────────────────────────
-
-function upsertLiveFrustum(meta: Record<string, unknown>): void {
-  if (!scene) return
-  const liveId = 'live-device-frustum'
-  let group = scene.getObjectByName(liveId)
-  if (!group) {
-    group = createCameraFrustumMesh(0.3, 0.55)
-    group.name = liveId
-    group.userData['layerType'] = 'cameraFrustums'
-    group.visible = globalLayerVisible.cameraFrustums
-    scene.add(group)
-  }
-
-  const position = meta['position']
-  if (isVec3Like(position)) {
-    group.position.set(position.x, position.y, position.z)
-  }
-}
-
-function isVec3Like(value: unknown): value is { x: number; y: number; z: number } {
-  if (!value || typeof value !== 'object') return false
-  const candidate = value as Record<string, unknown>
-  return typeof candidate['x'] === 'number'
-    && typeof candidate['y'] === 'number'
-    && typeof candidate['z'] === 'number'
-}
-
 // ─── Live scan preview — geometry streamed from the phone ───────────────────
 
 const LIVE_SCAN_ID = 'live-scan'
-const LIVE_MAX_POINTS = 500_000
-const LIVE_INITIAL_CAPACITY = 50_000
 
 const liveState = {
   group: null as THREE.Group | null,
-  points: null as THREE.Points | null,
+  points: null as LivePoints | null,
   detGroup: null as THREE.Group | null,
-  capacity: 0,
-  count: 0,
+  box: null as THREE.LineSegments | null,
+  frustum: null as THREE.LineSegments | null,
+}
+
+function upsertLiveFrustum(position: unknown, rotation?: unknown): void {
+  if (!scene) return
+  // Pose packets can arrive at camera rate. Don't search every node of the Place each time.
+  const frustum = liveState.frustum ??= createCameraFrustumMesh(0.3, 0.55)
+  if (!setLivePose(frustum, position, rotation)) return
+  if (frustum.parent === scene) return
+  frustum.name = 'live-device-frustum'
+  frustum.userData['layerType'] = 'cameraFrustums'
+  frustum.visible = globalLayerVisible.cameraFrustums
+  scene.add(frustum)
 }
 
 function ensureLiveLayer(): THREE.Group | null {
@@ -7392,67 +7385,23 @@ function ensureLiveLayer(): THREE.Group | null {
 }
 
 function liveReset(): void {
-  liveState.count = 0
-  liveState.points?.geometry.setDrawRange(0, 0)
+  liveState.points?.reset()
+  liveState.frustum?.removeFromParent()
+  liveState.frustum?.quaternion.identity()
   liveState.detGroup?.clear()
   removeLabelsForScan(LIVE_SCAN_ID)
   say({ message: 'A live scan started.', kind: 'ok' })
 }
 
-function liveAddPoints(flat: number[]): void {
+function liveAddPoints(flat: unknown): void {
+  if (!Array.isArray(flat) || flat.length < 3) return
   const group = ensureLiveLayer()
-  if (!group || !Array.isArray(flat) || flat.length < 3) return
-
-  const incoming = Math.floor(flat.length / 3)
-  const target = Math.min(liveState.count + incoming, LIVE_MAX_POINTS)
-  if (target === liveState.count) return
-
-  if (!liveState.points || target > liveState.capacity) {
-    let capacity = Math.max(liveState.capacity, LIVE_INITIAL_CAPACITY)
-    while (capacity < target) capacity *= 2
-    capacity = Math.min(capacity, LIVE_MAX_POINTS)
-
-    const positions = new Float32Array(capacity * 3)
-    const colors = new Float32Array(capacity * 3)
-    if (liveState.points) {
-      positions.set((liveState.points.geometry.getAttribute('position') as THREE.BufferAttribute).array.subarray(0, liveState.count * 3))
-      colors.set((liveState.points.geometry.getAttribute('color') as THREE.BufferAttribute).array.subarray(0, liveState.count * 3))
-      liveState.points.geometry.dispose()
-      group.remove(liveState.points)
-    }
-    const geometry = new THREE.BufferGeometry()
-    geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3).setUsage(THREE.DynamicDrawUsage))
-    geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3).setUsage(THREE.DynamicDrawUsage))
-    geometry.setDrawRange(0, liveState.count)
-    const material = new THREE.PointsMaterial({ vertexColors: true, size: 0.03, sizeAttenuation: true })
-    liveState.points = new THREE.Points(geometry, material)
-    liveState.points.name = 'live-points'
-    liveState.points.frustumCulled = false
+  if (!group) return
+  if (!liveState.points) {
+    liveState.points = new LivePoints()
     group.add(liveState.points)
-    liveState.capacity = capacity
   }
-
-  const posAttr = liveState.points.geometry.getAttribute('position') as THREE.BufferAttribute
-  const colAttr = liveState.points.geometry.getAttribute('color') as THREE.BufferAttribute
-  const positions = posAttr.array as Float32Array
-  const colors = colAttr.array as Float32Array
-
-  for (let i = 0; liveState.count < target; i++, liveState.count++) {
-    const base = liveState.count * 3
-    const y = flat[i * 3 + 1]
-    positions[base] = flat[i * 3]
-    positions[base + 1] = y
-    positions[base + 2] = flat[i * 3 + 2]
-    // Height heatmap over a fixed -1m…2.5m band (no global bounds while live)
-    const t = Math.max(0, Math.min(1, (y + 1) / 3.5))
-    colors[base] = t
-    colors[base + 1] = 1 - Math.abs(t * 2 - 1)
-    colors[base + 2] = 1 - t
-  }
-  posAttr.needsUpdate = true
-  colAttr.needsUpdate = true
-  liveState.points.geometry.setDrawRange(0, liveState.count)
-  liveState.points.geometry.computeBoundingSphere()
+  liveState.points.append(flat)
 }
 
 function liveSetDetections(items: Array<{ label?: string; confidence?: number; pos?: number[] }>): void {
@@ -7467,12 +7416,15 @@ function liveSetDetections(items: Array<{ label?: string; confidence?: number; p
   removeLabelsForScan(LIVE_SCAN_ID)
 
   for (const det of items) {
-    const pos = det.pos
-    if (!Array.isArray(pos) || pos.length < 3) continue
-    const box = new THREE.LineSegments(
+    const pos = det?.pos
+    if (!Array.isArray(pos) || pos.length < 3 || !pos.slice(0, 3).every(Number.isFinite)) continue
+    // Snapshots replace the detection list. Share the wire geometry and material
+    // so a long scan doesn't allocate new GPU resources for every refresh.
+    liveState.box ??= new THREE.LineSegments(
       new THREE.EdgesGeometry(new THREE.BoxGeometry(0.3, 0.3, 0.3)),
       new THREE.LineBasicMaterial({ color: 0x66bb6a, transparent: true, opacity: 0.85 }),
     )
+    const box = liveState.box.clone()
     box.position.set(pos[0], pos[1], pos[2])
     liveState.detGroup.add(box)
 
@@ -7486,7 +7438,7 @@ function liveSetDetections(items: Array<{ label?: string; confidence?: number; p
 
 // ─── Camera helpers ──────────────────────────────────────────────────
 
-function updateWorldHud(): void {
+function updateWorldHud(viewportWidth?: number): void {
   if (!camera || !controls) return
 
   const direction = new THREE.Vector3()
@@ -7495,7 +7447,7 @@ function updateWorldHud(): void {
   const compassArrow = document.getElementById('compass-arrow')
   if (compassArrow) compassArrow.style.setProperty('--compass-rad', `${compassNeedleRad(direction, world?.localFrame?.axes?.z)}rad`)
 
-  updateScaleWidget()
+  updateScaleWidget(viewportWidth)
   if (roomView) {
     const heading = roomHeading()
     roomView.frame(needleRad(direction, heading), heading.north, document.getElementById('scale-label')?.textContent ?? '')
@@ -7505,10 +7457,12 @@ function updateWorldHud(): void {
   // Where the view is in the place, while something is measured or moved.
   const readout = document.getElementById('coord-readout')
   if (!readout) return
-  readout.hidden = !world || (measuringKind() === null && doing === null)
+  const hidden = !world || (measuringKind() === null && doing === null)
+  if (readout.hidden !== hidden) readout.hidden = hidden
   if (readout.hidden || !world) return
   // A latitude and longitude only for a world whose Place has a georeference; otherwise "Local (no georeference)" (src/viewer/georef-hud.ts).
-  readout.innerHTML = worldReadoutHtml(world, controls.target)
+  const html = worldReadoutHtml(world, controls.target)
+  if (readout.innerHTML !== html) readout.innerHTML = html
 }
 
 /** The Place location and heading panel (src/viewer/georeference-panel.ts): a location saved there places the world's scans again. */
@@ -7545,12 +7499,12 @@ function renderPlacementFlag(): void {
   void locationPanel?.refresh()
 }
 
-function updateScaleWidget(): void {
+function updateScaleWidget(viewportWidth?: number): void {
   const scaleBar = document.getElementById('scale-bar')
   const scaleLabel = document.getElementById('scale-label')
   const scaleWidget = document.getElementById('scale-widget')
-  const viewport = document.getElementById('viewport')
-  if (!scaleBar || !scaleLabel || !scaleWidget || !viewport) return
+  const widthPx = viewportWidth ?? document.getElementById('viewport')?.clientWidth
+  if (!scaleBar || !scaleLabel || !scaleWidget || !widthPx) return
 
   // The bar's WIDTH is the claim; the label only says what unit it is in. So the
   // two have to be the same measurement, and the fallback is where that broke.
@@ -7578,8 +7532,11 @@ function updateScaleWidget(): void {
   let meters = 0
   let px = 0
   let closest = Infinity
+  const origin = controls.target.clone().project(camera)
+  const tip = new THREE.Vector3()
   for (const rung of RUNGS) {
-    const width = projectedPixelDistance(controls.target, controls.target.clone().addScaledVector(across, rung))
+    tip.copy(controls.target).addScaledVector(across, rung).project(camera)
+    const width = Math.abs((tip.x - origin.x) * 0.5 * widthPx)
     if (!(width > 0)) continue
     if (width >= MIN_PX && width <= MAX_PX) {
       meters = rung
@@ -7607,7 +7564,8 @@ function updateScaleWidget(): void {
     scan: loaded.manifest,
     rootScale: loaded.root.getWorldScale(rootScale),
   }))
-  scaleLabel.textContent = scaleWords(scaleBarLabel(meters, scales))
+  const label = scaleWords(scaleBarLabel(meters, scales))
+  if (scaleLabel.textContent !== label) scaleLabel.textContent = label
   const note = scaleBarNote(scales)
   if (scaleWidget.title !== note) {
     if (note) scaleWidget.title = note
@@ -7617,13 +7575,6 @@ function updateScaleWidget(): void {
 
 function scansOnScreen(): LoadedScan[] {
   return [...loadedScans.values()].filter((loaded) => loaded.loaded && scanRendered(loaded))
-}
-
-function projectedPixelDistance(a: THREE.Vector3, b: THREE.Vector3): number {
-  const viewport = document.getElementById('viewport')!
-  const p1 = a.clone().project(camera)
-  const p2 = b.clone().project(camera)
-  return Math.abs((p2.x - p1.x) * 0.5 * viewport.clientWidth)
 }
 
 function fitCamera(object: THREE.Object3D): void {
@@ -11655,6 +11606,7 @@ async function reviewWalk(scanId:string, layer: WalkLayer) {
   if (!current()) return
   closeWalk?.()
   closeWalk = openWalk({
+    onClose: () => { closeWalk = undefined },
     scan, slug: project.shareSlug, jobs: project.jobs, walks: project.scans, current, file: fetchScanFile, api: (path,init)=>fetch(path,init),
   },layer)
 }

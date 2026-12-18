@@ -9,7 +9,7 @@
  *     as the 8th Wall provider does, so a keyframe is the full, uncropped frame and its lens
  *     matches the overlay.
  *   - This provider draws the scanner's Three.js scene on the overlay canvas, from the native
- *     camera pose and projection, every frame.
+ *     camera pose and projection while a decal is visible.
  *   - Pose, points, and hit samples arrive as events. The synchronous ARProvider methods read
  *     the latest copy, as the 8th Wall provider reads its SLAM state.
  *
@@ -122,6 +122,10 @@ import type { RoomPlanRoom } from '../world/types.ts'
 
 /** Hit-test samples per side of the overlay rect. 20 gives a 5% grid, which is enough to place a decal. */
 const HIT_GRID = 20
+/** ARCore casts its background grid synchronously on the camera render thread.
+ * Keep this approximate cache at 100 rays per burst. Taps and floor marks still
+ * use exact hitTestAsync calls. ARKit already casts its grid off the main queue. */
+const ARCORE_HIT_GRID = 10
 /** Feature points held between featurePoints() calls. Past this, new points are dropped. */
 const POINT_BUFFER_LIMIT = 6000
 /**
@@ -158,6 +162,7 @@ export interface NativeSessionFailure {
 export interface NativeRenderer {
   setPixelRatio(ratio: number): void
   setSize(width: number, height: number, updateStyle?: boolean): void
+  clear(): void
   render(scene: THREE.Scene, camera: THREE.Camera): void
   dispose(): void
 }
@@ -441,6 +446,7 @@ export class NativeARProvider implements ARProvider, ImageHitTestContract {
   private scene: THREE.Scene | null = null
   private camera: THREE.PerspectiveCamera | null = null
   private frameHandle: unknown = null
+  private drawnTransform: number[] | null = null
   private captureInFlight = false
   /** Whether the running plugin encodes keyframes itself (`capabilities().keyframeJpeg`). */
   private keyframeJpeg = false
@@ -727,9 +733,10 @@ export class NativeARProvider implements ARProvider, ImageHitTestContract {
     const depth = this.depth && capabilities?.depth === true
     this.depthSource = capabilities?.engine === 'arkit' || capabilities?.engine === 'arcore' ? capabilities.engine : null
     if (this.stops !== stops) return this.abandonStart()
+    const hitGrid = capabilities?.engine === 'arcore' ? ARCORE_HIT_GRID : HIT_GRID
     const startOptions: Parameters<ScanARPlugin['start']>[0] = sendMap
-      ? { depth, hitGrid: HIT_GRID, worldMap: this.worldMapName ?? undefined }
-      : { depth, hitGrid: HIT_GRID }
+      ? { depth, hitGrid, worldMap: this.worldMapName ?? undefined }
+      : { depth, hitGrid }
     if (lidar) startOptions.lidar = true
     const result = await plugin.start(startOptions)
     // A stop() while the plugin was starting (the iOS plugin answers a start with a saved map only once ARKit has taken it or
@@ -753,6 +760,7 @@ export class NativeARProvider implements ARProvider, ImageHitTestContract {
     this.scene = new THREE.Scene()
     this.camera = new THREE.PerspectiveCamera()
     this.camera.matrixAutoUpdate = false
+    this.camera.matrixWorldAutoUpdate = false
     enterTransparentPage()
     this.scheduleNextFrame()
     this.armVerdict()
@@ -812,6 +820,7 @@ export class NativeARProvider implements ARProvider, ImageHitTestContract {
     this.loggedTracking = null
     this.renderer?.dispose()
     this.renderer = null
+    this.drawnTransform = null
     this.scene = null
     this.camera = null
     leaveTransparentPage()
@@ -833,16 +842,31 @@ export class NativeARProvider implements ARProvider, ImageHitTestContract {
     this.frameHandle = this.scheduleFrame(() => this.renderFrame())
   }
 
+  private freshView(): boolean {
+    return this.floorPoseAt !== null && this.now() - this.floorPoseAt <= MAX_CAPTURE_POSE_AGE_MS
+      && !!this.projection && this.projection[0]! > 0 && this.projection[5]! > 0
+  }
+
   private renderFrame(): void {
     this.frameHandle = null
     if (!this.nativeRunning || !this.renderer || !this.scene || !this.camera) return
-    if (this.transform && this.projection) {
-      // Display-oriented, as the projection is (native-bridge.ts, NativePoseEvent.transform), so the two go in unchanged.
-      this.camera.matrixWorld.fromArray(this.transform)
-      this.camera.matrixWorldInverse.copy(this.camera.matrixWorld).invert()
-      this.camera.projectionMatrix.fromArray(this.projection)
-      this.camera.projectionMatrixInverse.copy(this.camera.projectionMatrix).invert()
-      this.renderer.render(this.scene, this.camera)
+    // The native preview is behind a transparent canvas. Redrawing that
+    // canvas at device resolution when it holds no decals wastes a GPU pass.
+    if (this.scene.children.length && this.transform && this.projection && this.freshView()) {
+      // onPose owns a new transform array for each accepted sample. A
+      // 120 Hz display can ask for the same 30/60 Hz camera frame again.
+      if (this.drawnTransform !== this.transform) {
+        // Display-oriented, as the projection is (native-bridge.ts, NativePoseEvent.transform), so the two go in unchanged.
+        this.camera.matrixWorld.fromArray(this.transform)
+        this.camera.matrixWorldInverse.copy(this.camera.matrixWorld).invert()
+        this.camera.projectionMatrix.fromArray(this.projection)
+        this.camera.projectionMatrixInverse.copy(this.camera.projectionMatrix).invert()
+        this.renderer.render(this.scene, this.camera)
+        this.drawnTransform = this.transform
+      }
+    } else if (this.drawnTransform) {
+      this.renderer.clear()
+      this.drawnTransform = null
     }
     this.scheduleNextFrame()
   }
@@ -866,7 +890,11 @@ export class NativeARProvider implements ARProvider, ImageHitTestContract {
     this.logTracking(status, reason)
     try {
       this.watchFrame(event.timestamp, pose, status, reason)
-      this.floorPoseAt = timestamp !== null && status === 'NORMAL' && isMatrix16(event.projection) ? this.now() : null
+      // Preserve the native clock for tracking. Only the display freshness
+      // budget is reduced by time already spent awaiting native delivery.
+      const age = event.ageMs === undefined ? 0 : event.ageMs
+      this.floorPoseAt = timestamp !== null && status === 'NORMAL' && isMatrix16(event.projection)
+        && Number.isFinite(age) && age >= 0 ? this.now() - age : null
       this.pose = pose
       this.transform = event.transform.slice()
       this.tracking = status
@@ -1365,8 +1393,7 @@ export class NativeARProvider implements ARProvider, ImageHitTestContract {
   get floorView(): ARProvider['floorView'] {
     if (this.delegate) return this.delegate.floorView?.bind(this.delegate)
     return () => {
-      if (this.floorPoseAt === null || this.now() - this.floorPoseAt > MAX_CAPTURE_POSE_AGE_MS) return null
-      if (!this.nativeRunning || !this.projection || !this.transform || !(this.projection[0]! > 0 && this.projection[5]! > 0)) return null
+      if (!this.nativeRunning || !this.projection || !this.transform || !this.freshView()) return null
       return { pose: this.getPose(), intrinsics: intrinsicsFromProjection(this.projection, { width: 1000, height: 1000 }) }
     }
   }

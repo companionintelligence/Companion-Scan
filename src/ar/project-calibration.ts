@@ -74,6 +74,7 @@ import {
 import { createGhostLayer, drawStoredConstellation, GHOST_GAP_NAME, GHOST_NAME } from './constellation-ghosts'
 import { createReferencePhotoFlow, lensOfProvider } from './reference-photo-flow'
 import { createReturnVisitAids, returnAidsEnabled, returnVisitMarkup } from './return-visit-aids'
+import { followCamera } from '../ui/fp/camera-bounds.ts'
 import { mountFloorGuide } from '../ui/fp/floor-guide.ts'
 import { fractionOfBox, listenForCanvasTaps } from './canvas-taps.ts'
 import { loadReferencePhotoInto, placeReferenceCrosshair } from './reference-photo-view.ts'
@@ -686,7 +687,7 @@ export function runProjectCalibration(options: CalibrationOptions): Promise<Cali
   const cancelBtn = pick<HTMLButtonElement>('project-calibration-cancel')
   const placeBtn = pick<HTMLButtonElement>('project-calibration-place')
   const guide = options.floorAim && options.provider.floorView && options.provider.sceneGraph
-    ? mountFloorGuide(document, overlay, options.canvas, options.provider) : null
+    ? mountFloorGuide(document, overlay, options.provider) : null
   if (guide) {
     overlay.classList.add('has-floor-guide')
     setText(offerEl.querySelector<HTMLElement>('.fp-marks-offer-body')!,
@@ -710,7 +711,8 @@ export function runProjectCalibration(options: CalibrationOptions): Promise<Cali
       second: points.heading, aiming: !!step, waiting: tapInFlight,
       measuring: stage === 'ground', minM: MIN_POINT_SEPARATION_M,
     } : null)
-    placeBtn.disabled = !step || result?.signal !== 'ready'
+    const disabled = !step || result?.signal !== 'ready'
+    if (placeBtn.disabled !== disabled) placeBtn.disabled = disabled
     return !placeBtn.disabled
   }
 
@@ -1721,6 +1723,7 @@ export function runProjectCalibration(options: CalibrationOptions): Promise<Cali
 
   return new Promise((resolve) => {
     const interval = setInterval(update, 200)
+    const stopFollowingCamera = guide ? followCamera(document, overlay, options.canvas) : null
     let guideFrame = 0
     if (guide) {
       const redraw = () => {
@@ -1734,6 +1737,7 @@ export function runProjectCalibration(options: CalibrationOptions): Promise<Cali
       closed = true
       clearInterval(interval)
       if (guide) cancelAnimationFrame(guideFrame)
+      stopFollowingCamera?.()
       stopCanvasTaps()
       aids.dispose()
       clearPlacement()

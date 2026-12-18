@@ -41,6 +41,11 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.Semaphore;
 
 import javax.microedition.khronos.egl.EGLConfig;
 import javax.microedition.khronos.opengles.GL10;
@@ -70,7 +75,6 @@ class ScanARRenderer implements GLSurfaceView.Renderer {
 
     private static final float NEAR_M = 0.01f;
     private static final float FAR_M = 100f;
-    private static final long POSE_INTERVAL_MS = 33;
     private static final long POINTS_INTERVAL_MS = 200;
     private static final long HITS_INTERVAL_MS = 500;
     private static final int POINTS_PER_EVENT = 1500;
@@ -119,7 +123,15 @@ class ScanARRenderer implements GLSurfaceView.Renderer {
     private boolean everTracked;
     private TrackingState lastTrackingState;
     private String lastTrackingName = "";
-    private long lastPoseMs;
+    private long lastPoseNs;
+    private volatile int captureGeneration;
+    // One encode at a time, plus at most one waiting snapshot if the page retries a timeout.
+    private static final Semaphore ENCODE_SLOTS = new Semaphore(2);
+    private static final ThreadPoolExecutor ENCODER = new ThreadPoolExecutor(
+        1, 1, 10, TimeUnit.SECONDS, new ArrayBlockingQueue<>(1), task -> new Thread(task, "ScanAR-encode"));
+    static {
+        ENCODER.allowCoreThreadTimeOut(true);
+    }
     private long lastPointsMs;
     private long lastHitsMs;
     /** The origin anchor. Touched on the GL thread only, and detached when a new origin replaces it. */
@@ -225,10 +237,19 @@ class ScanARRenderer implements GLSurfaceView.Renderer {
         }
 
         long now = SystemClock.uptimeMillis();
-        boolean sentPose = now - lastPoseMs >= POSE_INTERVAL_MS;
+        long timestamp = frame.getTimestamp();
+        boolean sentPose = ScanARRules.poseDue(timestamp, lastPoseNs);
         if (sentPose) {
-            lastPoseMs = now;
+            lastPoseNs = timestamp;
             plugin.emit("pose", poseEvent(frame, camera, name));
+        }
+        if (!planesDirty && !frame.getUpdatedTrackables(Plane.class).isEmpty()) {
+            planesDirty = true;
+        }
+        // The camera can repeat a frame while tracking recovers. Do not stall GL with
+        // stale point reads or a full grid of casts before a fresh tracked pose.
+        if (!sentPose || state != TrackingState.TRACKING) {
+            return;
         }
         if (now - lastPointsMs >= POINTS_INTERVAL_MS) {
             lastPointsMs = now;
@@ -240,9 +261,6 @@ class ScanARRenderer implements GLSurfaceView.Renderer {
         if (now - lastHitsMs >= HITS_INTERVAL_MS) {
             lastHitsMs = now;
             plugin.emit("hits", hitsEvent(frame));
-        }
-        if (!planesDirty && !frame.getUpdatedTrackables(Plane.class).isEmpty()) {
-            planesDirty = true;
         }
         if (sentPose && state == TrackingState.TRACKING && ScanARPlanes.due(planesDirty, now, lastPlanesMs)) {
             lastPlanesMs = now;
@@ -259,6 +277,7 @@ class ScanARRenderer implements GLSurfaceView.Renderer {
      * reports the tracking state again.
      */
     void pauseSession() {
+        captureGeneration++;
         if (sessionResumed) {
             session.pause();
             sessionResumed = false;
@@ -301,6 +320,10 @@ class ScanARRenderer implements GLSurfaceView.Renderer {
 
     // ── Captures and hits (queued onto the GL thread) ────────────────────────
 
+    int captureGeneration() {
+        return captureGeneration;
+    }
+
     void capture(boolean wantDepth, Callback callback) {
         view.queueEvent(() -> {
             Frame frame = lastFrame;
@@ -309,7 +332,13 @@ class ScanARRenderer implements GLSurfaceView.Renderer {
                 return;
             }
             try {
-                callback.done(captureNow(frame, wantDepth), null);
+                if (frame.getCamera().getTrackingState() != TrackingState.TRACKING) {
+                    callback.done(null, "Tracking lost — hold still, then tap again");
+                    return;
+                }
+                ScanARRules.submitCapture(ENCODER, ENCODE_SLOTS, () -> snapshot(frame, wantDepth, callback));
+            } catch (RejectedExecutionException e) {
+                callback.done(null, "Capture already pending");
             } catch (NotYetAvailableException e) {
                 callback.done(null, "The camera image is not ready yet. Try again in a moment.");
             } catch (Exception e) {
@@ -321,7 +350,7 @@ class ScanARRenderer implements GLSurfaceView.Renderer {
     void hitAt(double x, double y, Callback callback) {
         view.queueEvent(() -> {
             Frame frame = lastFrame;
-            if (frame == null) {
+            if (frame == null || frame.getCamera().getTrackingState() != TrackingState.TRACKING) {
                 callback.done(null, null);
                 return;
             }
@@ -364,30 +393,27 @@ class ScanARRenderer implements GLSurfaceView.Renderer {
         });
     }
 
-    private JSObject captureNow(Frame frame, boolean wantDepth) throws NotYetAvailableException {
-        Image image = frame.acquireCameraImage();
-        byte[] jpeg;
-        int width;
-        int height;
-        int imageW;
-        int imageH;
-        try {
+    private static ScanARRules.PlaneCopy copy(Image.Plane plane) {
+        return new ScanARRules.PlaneCopy(plane.getBuffer(), plane.getRowStride(), plane.getPixelStride());
+    }
+
+    /** GL owns the frame, pose and camera images. Return a job using only independent copies,
+     * so the next session.update() never waits on pixel loops, JPEG compression or Base64. */
+    private Runnable snapshot(Frame frame, boolean wantDepth, Callback callback) throws NotYetAvailableException {
+        int generation = captureGeneration;
+        int imageW, imageH;
+        ScanARRules.PlaneCopy y, u, v;
+        try (Image image = frame.acquireCameraImage()) {
             imageW = image.getWidth();
             imageH = image.getHeight();
-            // Turned upright in the YUV data and compressed once. It was compressed, decoded, turned and compressed again,
-            // which cost a second encode and a second round of JPEG loss on every keyframe.
-            byte[] upright = ScanARRules.rotateNv21(toNv21(image), imageW, imageH, sensorOrientation);
-            boolean quarterTurn = ScanARRules.isQuarterTurn(sensorOrientation);
-            width = quarterTurn ? imageH : imageW;
-            height = quarterTurn ? imageW : imageH;
-            YuvImage yuv = new YuvImage(upright, ImageFormat.NV21, width, height, null);
-            ByteArrayOutputStream out = new ByteArrayOutputStream();
-            yuv.compressToJpeg(new Rect(0, 0, width, height), JPEG_QUALITY, out);
-            jpeg = out.toByteArray();
-        } finally {
-            image.close();
+            Image.Plane[] planes = image.getPlanes();
+            y = copy(planes[0]);
+            u = copy(planes[1]);
+            v = copy(planes[2]);
         }
-
+        boolean quarterTurn = ScanARRules.isQuarterTurn(sensorOrientation);
+        int width = quarterTurn ? imageH : imageW;
+        int height = quarterTurn ? imageW : imageH;
         Camera camera = frame.getCamera();
         JSObject result = new JSObject();
         result.put("timestamp", frame.getTimestamp() / 1e9);
@@ -395,7 +421,6 @@ class ScanARRenderer implements GLSurfaceView.Renderer {
         result.put("height", height);
         result.put("sourceWidth", width);
         result.put("sourceHeight", height);
-        result.put("jpegBase64", Base64.encodeToString(jpeg, Base64.NO_WRAP));
         // The display-oriented pose, the orientation of the projection and of this portrait JPEG (see ScanARPlugin).
         result.put("transform", transformOf(camera.getDisplayOrientedPose()));
         result.put("projection", projectionOf(camera));
@@ -408,51 +433,65 @@ class ScanARRenderer implements GLSurfaceView.Renderer {
             lens.put("cy", uprightIntrinsics[3]);
             result.put("intrinsics", lens);
         }
-        if (wantDepth && depthEnabled) {
-            JSObject depth = depthOf(frame);
-            if (depth != null) {
-                result.put("depth", depth);
+        DepthCopy depth = wantDepth && depthEnabled ? snapshotDepth(frame) : null;
+        return () -> {
+            if (generation != captureGeneration) {
+                callback.done(null, "The scan paused while capturing the frame.");
+                return;
             }
-        }
-        return result;
+            try {
+                byte[] nv21 = ScanARRules.toNv21(imageW, imageH, y, u, v);
+                byte[] upright = ScanARRules.rotateNv21(nv21, imageW, imageH, sensorOrientation);
+                YuvImage yuv = new YuvImage(upright, ImageFormat.NV21, width, height, null);
+                ByteArrayOutputStream out = new ByteArrayOutputStream();
+                if (!yuv.compressToJpeg(new Rect(0, 0, width, height), JPEG_QUALITY, out)) {
+                    throw new IllegalStateException("JPEG compression failed");
+                }
+                result.put("jpegBase64", Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP));
+                if (depth != null) {
+                    result.put("depth", depth.encode(sensorOrientation));
+                }
+            } catch (Exception e) {
+                callback.done(null, "Could not encode the frame: " + e.getMessage());
+                return;
+            }
+            if (generation != captureGeneration) {
+                callback.done(null, "The scan paused while capturing the frame.");
+            } else {
+                callback.done(result, null);
+            }
+        };
     }
 
-    /** The depth map in metres, rotated to portrait like the JPEG. Null when ARCore has none yet. */
-    private JSObject depthOf(Frame frame) {
-        Image depthImage;
-        try {
-            depthImage = frame.acquireDepthImage16Bits();
+    private static DepthCopy snapshotDepth(Frame frame) {
+        try (Image image = frame.acquireDepthImage16Bits()) {
+            return new DepthCopy(image.getWidth(), image.getHeight(), copy(image.getPlanes()[0]));
         } catch (NotYetAvailableException e) {
             return null;
         }
-        try {
-            int w = depthImage.getWidth();
-            int h = depthImage.getHeight();
-            Image.Plane plane = depthImage.getPlanes()[0];
-            ByteBuffer buffer = plane.getBuffer().order(ByteOrder.LITTLE_ENDIAN);
-            int stride = plane.getRowStride();
-            float[] meters = new float[w * h];
-            for (int row = 0; row < h; row++) {
-                for (int col = 0; col < w; col++) {
-                    int index = row * stride + col * 2;
-                    int millimetres = (buffer.get(index) & 0xff) | ((buffer.get(index + 1) & 0xff) << 8);
-                    meters[row * w + col] = millimetres * 0.001f;
-                }
-            }
-            float[] rotated = rotateFloats(meters, w, h, sensorOrientation);
-            int outWidth = (sensorOrientation == 90 || sensorOrientation == 270) ? h : w;
-            int outHeight = (sensorOrientation == 90 || sensorOrientation == 270) ? w : h;
+    }
+
+    /** Millimetres become portrait, little-endian Float32 metres on the encoder thread. */
+    private static final class DepthCopy {
+        final int width, height;
+        final ScanARRules.PlaneCopy data;
+
+        DepthCopy(int width, int height, ScanARRules.PlaneCopy data) {
+            this.width = width;
+            this.height = height;
+            this.data = data;
+        }
+
+        JSObject encode(int orientation) {
+            float[] rotated = rotateFloats(data.metres(width, height), width, height, orientation);
+            boolean turn = ScanARRules.isQuarterTurn(orientation);
             ByteBuffer bytes = ByteBuffer.allocate(rotated.length * 4).order(ByteOrder.LITTLE_ENDIAN);
-            for (float value : rotated) {
-                bytes.putFloat(value);
-            }
+            bytes.asFloatBuffer().put(rotated);
             JSObject depth = new JSObject();
-            depth.put("width", outWidth);
-            depth.put("height", outHeight);
+            depth.put("width", turn ? height : width);
+            depth.put("height", turn ? width : height);
             depth.put("metersBase64", Base64.encodeToString(bytes.array(), Base64.NO_WRAP));
             return depth;
-        } finally {
-            depthImage.close();
         }
     }
 
@@ -659,38 +698,6 @@ class ScanARRenderer implements GLSurfaceView.Renderer {
     }
 
     // ── Conversions ──────────────────────────────────────────────────────────
-
-    /** The YUV_420_888 planes as NV21 (Y, then interleaved V and U), honouring each plane's strides. */
-    static byte[] toNv21(Image image) {
-        int width = image.getWidth();
-        int height = image.getHeight();
-        byte[] out = new byte[width * height + width * height / 2];
-        Image.Plane[] planes = image.getPlanes();
-
-        ByteBuffer yBuffer = planes[0].getBuffer();
-        int yRow = planes[0].getRowStride();
-        int yPixel = planes[0].getPixelStride();
-        int pos = 0;
-        for (int row = 0; row < height; row++) {
-            for (int col = 0; col < width; col++) {
-                out[pos++] = yBuffer.get(row * yRow + col * yPixel);
-            }
-        }
-
-        ByteBuffer uBuffer = planes[1].getBuffer();
-        ByteBuffer vBuffer = planes[2].getBuffer();
-        int uRow = planes[1].getRowStride();
-        int uPixel = planes[1].getPixelStride();
-        int vRow = planes[2].getRowStride();
-        int vPixel = planes[2].getPixelStride();
-        for (int row = 0; row < height / 2; row++) {
-            for (int col = 0; col < width / 2; col++) {
-                out[pos++] = vBuffer.get(row * vRow + col * vPixel);
-                out[pos++] = uBuffer.get(row * uRow + col * uPixel);
-            }
-        }
-        return out;
-    }
 
     /** Rotates a row-major float grid clockwise by a multiple of 90 degrees. */
     static float[] rotateFloats(float[] src, int w, int h, int degrees) {

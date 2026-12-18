@@ -4,6 +4,13 @@ import com.google.ar.core.ArCoreApk;
 import com.google.ar.core.TrackingFailureReason;
 import com.google.ar.core.TrackingState;
 
+import java.nio.ByteBuffer;
+import java.util.concurrent.Callable;
+import java.util.concurrent.Executor;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.Semaphore;
+import java.util.concurrent.atomic.AtomicBoolean;
+
 /**
  * The ScanAR plugin's rules on Android that need no device: the tracking word a frame is sent with, what start()
  * does about ARCore's availability, and what a start() call does to a session that is already running. Nothing here
@@ -19,6 +26,87 @@ public final class ScanARRules {
     public static final int MAX_CAMERA_IMAGE_LONG_EDGE = 1920;
 
     private ScanARRules() {
+    }
+
+    /** Pace against camera nanoseconds, including when the GL loop draws the same image twice.
+     * Allow up to 1 ms of jitter so slightly early frames at 60 Hz do not halve the pose rate. */
+    static boolean poseDue(long timestamp, long previous) {
+        return timestamp > previous && (previous == 0 || timestamp - previous >= 1_000_000_000L / 60 - 1_000_000);
+    }
+
+    /** Reserve before copying any pixels. A retry while both slots are occupied should cost no
+     * camera buffers. Release on snapshot, submission and worker errors as well as success. */
+    static void submitCapture(Executor executor, Semaphore slots, Callable<Runnable> snapshot) throws Exception {
+        if (!slots.tryAcquire()) throw new RejectedExecutionException("Capture already pending");
+        AtomicBoolean released = new AtomicBoolean();
+        Runnable release = () -> {
+            if (released.compareAndSet(false, true)) slots.release();
+        };
+        try {
+            Runnable encode = snapshot.call();
+            executor.execute(() -> {
+                try {
+                    encode.run();
+                } finally {
+                    release.run();
+                }
+            });
+        } catch (Exception | Error failure) {
+            release.run();
+            throw failure;
+        }
+    }
+
+    /** Detach a plane by a bulk copy before the GL thread releases its ARCore Image. Its buffer
+     * can begin at an offset and its final row need not have trailing padding. */
+    static final class PlaneCopy {
+        private final byte[] bytes;
+        private final int rowStride;
+        private final int pixelStride;
+
+        PlaneCopy(ByteBuffer buffer, int rowStride, int pixelStride) {
+            this.rowStride = rowStride;
+            this.pixelStride = pixelStride;
+            bytes = new byte[buffer.remaining()];
+            buffer.duplicate().get(bytes);
+        }
+
+        void copyInto(byte[] dst, int offset, int step, int width, int height) {
+            for (int y = 0; y < height; y++) {
+                int row = y * rowStride;
+                if (step == 1 && pixelStride == 1) {
+                    System.arraycopy(bytes, row, dst, offset, width);
+                    offset += width;
+                } else {
+                    for (int x = 0; x < width; x++) {
+                        dst[offset] = bytes[row + x * pixelStride];
+                        offset += step;
+                    }
+                }
+            }
+        }
+
+        float[] metres(int width, int height) {
+            float[] result = new float[width * height];
+            for (int row = 0; row < height; row++) {
+                for (int col = 0; col < width; col++) {
+                    int index = row * rowStride + col * pixelStride;
+                    int mm = (bytes[index] & 0xff) | ((bytes[index + 1] & 0xff) << 8);
+                    result[row * width + col] = mm * 0.001f;
+                }
+            }
+            return result;
+        }
+    }
+
+    /** YUV_420_888 planes to NV21 on the encoder thread. */
+    static byte[] toNv21(int width, int height, PlaneCopy y, PlaneCopy u, PlaneCopy v) {
+        int pixels = width * height;
+        byte[] out = new byte[pixels + pixels / 2];
+        y.copyInto(out, 0, 1, width, height);
+        v.copyInto(out, pixels, 2, width / 2, height / 2);
+        u.copyInto(out, pixels + 1, 2, width / 2, height / 2);
+        return out;
     }
 
     /**

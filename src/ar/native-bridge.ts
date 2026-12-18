@@ -187,6 +187,10 @@ export interface NativePoseEvent {
    * `points`, `hits` and a captured frame. tests/unit/node/wp-09b-native-provider.test.ts reads both sources to keep this true.
    */
   timestamp: number
+  /** Lower bound on pose age at native dispatch, in milliseconds. ARKit
+   * reports the gap to the latest camera timestamp. Android reports time in
+   * its UI queue. The WebView can add further delay before delivery. */
+  ageMs?: number
   /**
    * Camera-to-world, 16 numbers, column-major, in display orientation: the camera looks down its -Z, and its +X and +Y are
    * the right and the top of the portrait display, which are the right and the top of the captured JPEG and the axes the

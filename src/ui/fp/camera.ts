@@ -18,6 +18,7 @@ import type { MissingSweep } from '../../capture/room-sweep.ts'
 import type { WorldDetection } from '../../spatial/resolver.ts'
 import { thingIsUnsure } from '../detection-facts.ts'
 import type { LucideName } from '../icons.ts'
+import { followCamera } from './camera-bounds.ts'
 import { CAMERA_COPY, thingsLabel, timerLabel, timerText } from './camera-copy.ts'
 import { WALK_COPY } from './walk-copy.ts'
 import { h, iconEl } from './dom.ts'
@@ -211,8 +212,11 @@ export function mountCamera(doc: Document, host: Element, handlers: CameraHandle
   // A25b2's pill, under the coach while it shows.
   const lined = h(doc, 'div', 'fp-cam-lined', { role: 'status' })
   let linedTimer: ReturnType<typeof setTimeout> | null = null
+  const head = h(doc, 'div', 'fp-cam-head', {}, [top, coach, lined])
+  const dock = h(doc, 'div', 'fp-cam-dock', {}, [panel, shutter, well])
+  let detach: (() => void) | undefined
   const element = h(doc, 'div', 'fp-stage fp-camera', { id: 'camera-hud', 'data-verdict': 'needs-rescan' }, [
-    marks, top, coach, lined, pose, panel, aim, result, shutter, well, status,
+    marks, head, pose, aim, result, dock, status,
   ])
   element.hidden = true
   host.append(element)
@@ -335,8 +339,11 @@ export function mountCamera(doc: Document, host: Element, handlers: CameraHandle
     panel,
     show() {
       element.hidden = false
+      detach ??= followCamera(doc, element)
     },
     hide() {
+      detach?.()
+      detach = undefined
       element.hidden = true
       mapSheet?.close()
     },

@@ -1,3 +1,4 @@
+import type { Pose } from '../ar/provider.ts'
 import { signedWsUrl } from '../shared/url-token.ts'
 import { peerConnectionConfig } from './ice-servers.ts'
 /**
@@ -22,7 +23,7 @@ export type StatusCallback = (status: BroadcasterStatus) => void
 
 /** Cap on queued-but-unsent data before geometry messages are dropped */
 const DC_BACKPRESSURE_BYTES = 256 * 1024
-const POINT_FLUSH_MS = 500
+const POINT_FLUSH_MS = 64
 const POINT_FLUSH_MAX = 1500
 
 /** Signaling reconnect backoff: 1s, 2s, 4s… capped at 15s */
@@ -37,6 +38,7 @@ export class RtcBroadcaster {
   private _stream: MediaStream | null = null
   private _onStatus: StatusCallback | null = null
   private _running = false
+  private _lastPoseAt = -Infinity
   private _pointBuffer: number[] = []
   private _flushHandle: ReturnType<typeof setInterval> | null = null
   private _reconnectDelay = RECONNECT_BASE_MS
@@ -51,15 +53,29 @@ export class RtcBroadcaster {
   set onStatus(fn: StatusCallback) { this._onStatus = fn }
   get isRunning(): boolean { return this._running }
 
-  /**
-   * Queue world-space points for delivery to the viewer over the data
-   * channel.  Batched (500 ms / 1500 pts) and dropped under backpressure —
-   * live geometry is a best-effort preview, never a memory leak.
-   */
+  /** A congested link should resume at the current camera, never a queue of
+   * past poses. Allow a millisecond for animation-frame timestamp rounding. */
+  sendPose({ position: p, rotation: q }: Pose, nowMs: number): void {
+    const dc = this._dataChannel
+    if (!dc || dc.readyState !== 'open' || dc.bufferedAmount > DC_BACKPRESSURE_BYTES) return
+    if (nowMs - this._lastPoseAt < 1000 / 30 - 1) return
+    this._lastPoseAt = nowMs
+    this.sendJson({ t: 'pose', p: [p.x, p.y, p.z], q: [q.x, q.y, q.z, q.w] })
+  }
+
+  /** Send the first batch now. Keep at most four recent batches of preview
+   * points, independently of the scan's lossless local point store. */
   sendPoints(points: ReadonlyArray<{ x: number; y: number; z: number }>): void {
-    if (!this._running || points.length === 0) return
-    if (this._pointBuffer.length / 3 >= POINT_FLUSH_MAX * 4) return // hard cap
-    for (const p of points) this._pointBuffer.push(round3(p.x), round3(p.y), round3(p.z))
+    if (!this._running || !points.length || this._dataChannel?.readyState !== 'open') return
+    const limit = POINT_FLUSH_MAX * 4
+    const first = Math.max(0, points.length - limit)
+    const overflow = this._pointBuffer.length - (limit - (points.length - first)) * 3
+    if (overflow > 0) this._pointBuffer.splice(0, overflow)
+    for (let i = first; i < points.length; i++) {
+      const p = points[i]!
+      this._pointBuffer.push(round3(p.x), round3(p.y), round3(p.z))
+    }
+    this._flushPoints()
   }
 
   /** Send a JSON message (detections, pose, hello) immediately when the channel is open. */
@@ -262,6 +278,8 @@ export class RtcBroadcaster {
     const dc = pc.createDataChannel('scan-spatial-events', { ordered: true })
     this._dataChannel = dc
     dc.addEventListener('open', () => {
+      if (dc !== this._dataChannel) return
+      this._lastPoseAt = -Infinity
       this.sendJson({ t: 'hello', startedAt: Date.now() })
       if (this._flushHandle === null) {
         this._flushHandle = setInterval(() => this._flushPoints(), POINT_FLUSH_MS)

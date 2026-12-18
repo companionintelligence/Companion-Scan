@@ -13,6 +13,7 @@ import android.net.Uri;
 import android.opengl.GLSurfaceView;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.provider.Settings;
 import android.util.Base64;
 import android.util.DisplayMetrics;
@@ -105,7 +106,7 @@ public class ScanARPlugin extends Plugin {
 
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private GLSurfaceView glView;
-    private ScanARRenderer renderer;
+    private volatile ScanARRenderer renderer;
     private Session session;
     /** The depth setting the running session was started with. Refused depth is never started, so it is also what runs. */
     private boolean depthRequested;
@@ -625,18 +626,35 @@ public class ScanARPlugin extends Plugin {
 
     @PluginMethod
     public void captureFrame(PluginCall call) {
-        ScanARRenderer current = renderer;
+        final int page = pageGeneration;
+        final ScanARRenderer current = renderer;
         if (current == null) {
             call.reject("AR is not running yet. Call start() and wait for tracking.");
             return;
         }
-        current.capture(call.getBoolean("depth", false), (result, error) -> {
-            if (error != null) {
-                call.reject(error);
-            } else {
-                call.resolve(result);
-            }
+        final int run = current.captureGeneration();
+        mainHandler.post(() -> {
+            if (!acceptCapture(call, current, page, run)) return;
+            current.capture(call.getBoolean("depth", false), (result, error) -> mainHandler.post(() -> {
+                if (!acceptCapture(call, current, page, run)) return;
+                if (error != null) {
+                    call.reject(error);
+                } else {
+                    call.resolve(result);
+                }
+            }));
         });
+    }
+
+    /** The UI thread also owns page reset, pause and renderer teardown. An abandoned page has
+     * no listener left for either success or failure. A live page still gets an error. */
+    private boolean acceptCapture(PluginCall call, ScanARRenderer current, int page, int run) {
+        if (page != pageGeneration) return false;
+        if (renderer != current || current.captureGeneration() != run || !activityResumed) {
+            call.reject("The scan paused while capturing the frame.");
+            return false;
+        }
+        return true;
     }
 
     @PluginMethod
@@ -756,7 +774,19 @@ public class ScanARPlugin extends Plugin {
     // ── Events (called from the GL thread, delivered on the main thread) ─────
 
     void emit(String eventName, JSObject data) {
-        mainHandler.post(() -> notifyListeners(eventName, data));
+        final boolean pose = "pose".equals(eventName);
+        final long queuedNs = pose ? SystemClock.elapsedRealtimeNanos() : 0;
+        final int page = pageGeneration;
+        final ScanARRenderer source = renderer;
+        final int run = source != null ? source.captureGeneration() : -1;
+        mainHandler.post(() -> {
+            if (page != pageGeneration || source != renderer) return;
+            if (pose) {
+                if (source == null || !activityResumed || run != source.captureGeneration()) return;
+                data.put("ageMs", (SystemClock.elapsedRealtimeNanos() - queuedNs) / 1e6);
+            }
+            notifyListeners(eventName, data);
+        });
     }
 
     void fail(String message) {

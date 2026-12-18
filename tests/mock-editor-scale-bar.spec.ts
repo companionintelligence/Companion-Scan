@@ -75,3 +75,31 @@ test.describe('on a phone', () => {
     expect(box.x + box.width).toBeLessThanOrEqual(390)
   })
 })
+
+test('a stationary viewer keeps the scale text and its drawing buffer intact', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await openWith(page, [{ id: 'metric', name: 'Metric room', capturedAt: WHEN, scaleKind: 'metric' }])
+  await expect(label(page)).toHaveText(/^\d+(\.\d+)? (m|cm)$/)
+  const writes = await page.evaluate(async () => {
+    const scale = document.getElementById('scale-label')!
+    const canvas = document.getElementById('viewer-canvas')!
+    let text = 0, size = 0
+    const observer = new MutationObserver(records => {
+      for (const record of records) {
+        if (record.target === scale) text++
+        else size++
+      }
+    })
+    observer.observe(scale, { childList: true })
+    observer.observe(canvas, { attributes: true, attributeFilter: ['width', 'height'] })
+    // Overlaid drawers and host resize events can signal a resize without
+    // changing the viewport. Neither should trigger a buffer reallocation.
+    for (let i = 0; i < 4; i++) {
+      window.dispatchEvent(new Event('resize'))
+      await new Promise(requestAnimationFrame)
+    }
+    observer.disconnect()
+    return { text, size }
+  })
+  expect(writes).toEqual({ text: 0, size: 0 })
+})

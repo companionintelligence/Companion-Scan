@@ -105,7 +105,6 @@ public class ScanARPlugin: CAPPlugin, CAPBridgedPlugin, ARSessionDelegate {
     ]
 
     /// Event cadence, in seconds. Pose is what the overlay needs each frame; the rest is coarser.
-    private let poseInterval: TimeInterval = 1.0 / 30.0
     private let pointsInterval: TimeInterval = 0.2
     private let hitsInterval: TimeInterval = 0.5
     private let planesInterval: TimeInterval = 1.0
@@ -136,6 +135,9 @@ public class ScanARPlugin: CAPPlugin, CAPBridgedPlugin, ARSessionDelegate {
     private let ciContext = CIContext()
     /// Resizing and encoding run here, off the main queue, where ARKit delivers its frames.
     private let encodeQueue = DispatchQueue(label: "com.companionintelligence.scan.encode", qos: .userInitiated)
+    /// One shutter capture and one keyframe can be in flight together. Do not pin extra camera
+    /// buffers when the caller times out and asks again before the encoder has caught up.
+    private var pendingEncodes = 0
     /// The hit grid's raycasts run here, off the main queue, for the same reason (castHitGrid).
     private let hitQueue = DispatchQueue(label: "com.companionintelligence.scan.hits", qos: .userInitiated)
     /// True while a grid is being cast, so the next one waits for its turn instead of piling up behind a slow one.
@@ -784,13 +786,20 @@ public class ScanARPlugin: CAPPlugin, CAPBridgedPlugin, ARSessionDelegate {
                 call.reject("Tracking lost — hold still, then tap again")
                 return
             }
+            guard self.pendingEncodes < 2 else {
+                call.reject("Capture already pending")
+                return
+            }
+            self.pendingEncodes += 1
+            let generation = self.sessionEnds
+            let run = self.sessionNumber
             let image = frame.capturedImage
             // The JPEG is the portrait frame, so the camera image's width is the sensor's height.
             let sourceWidth = CVPixelBufferGetHeight(image)
             let sourceHeight = CVPixelBufferGetWidth(image)
             let size = ScanARPlugin.fitted(width: sourceWidth, height: sourceHeight, longEdge: maxLongEdge)
             let lens = self.portraitIntrinsics(of: frame.camera, width: size.width, height: size.height)
-            var result: [String: Any] = [
+            let metadata: [String: Any] = [
                 "timestamp": frame.timestamp,
                 "width": size.width,
                 "height": size.height,
@@ -801,21 +810,29 @@ public class ScanARPlugin: CAPPlugin, CAPBridgedPlugin, ARSessionDelegate {
                 "intrinsics": ["fx": lens.fx, "fy": lens.fy, "cx": lens.cx, "cy": lens.cy],
                 "exposure": self.exposure(of: frame.camera),
             ]
-            if let blur = self.motionBlurPixels(of: frame, focalPx: lens.fx) {
-                result["motionBlurPx"] = blur
-            }
-            if wantDepth, let depth = frame.sceneDepth, let depthPayload = self.portraitDepth(from: depth.depthMap) {
-                result["depth"] = depthPayload
-            }
-            // Only the pixel buffer goes to the encoder: the frame itself is not held.
+            // Snapshot the values we need here. Never retain an ARFrame on a worker. Sorting
+            // feature depths and rotating the depth map can take longer than the next display tick.
+            let motion = self.motionSample(of: frame)
+            let depth = wantDepth ? frame.sceneDepth?.depthMap : nil
             self.encodeQueue.async {
+                let blur = motion.flatMap { self.motionBlurPixels(of: $0, focalPx: lens.fx) }
+                let depthPayload = depth.flatMap { self.portraitDepth(from: $0) }
                 let jpeg = self.portraitJPEG(from: image, width: size.width, height: size.height, quality: quality)?
                     .base64EncodedString()
                 DispatchQueue.main.async {
+                    self.pendingEncodes -= 1
+                    guard generation == self.sessionEnds, run == self.sessionNumber, self.pendingReset == nil,
+                          self.sendsSessionEvents, self.failure == nil else {
+                        call.reject("The scan changed while capturing the frame.")
+                        return
+                    }
                     guard let jpeg = jpeg else {
                         call.reject("Could not encode the camera frame.")
                         return
                     }
+                    var result = metadata
+                    if let blur { result["motionBlurPx"] = blur }
+                    if let depthPayload { result["depth"] = depthPayload }
                     result["jpegBase64"] = jpeg
                     call.resolve(result)
                 }
@@ -1247,15 +1264,18 @@ public class ScanARPlugin: CAPPlugin, CAPBridgedPlugin, ARSessionDelegate {
             notifyListeners("reset", data: reset)
             lastPoseAt = 0
         }
+        // Measure delivery delay on ARKit's own clock, without comparing camera and web clocks.
+        let latest = session.currentFrame?.timestamp ?? now
         var sentPose = false
-        if now - lastPoseAt >= poseInterval {
+        if ScanTrackingRecovery.poseDue(now, after: lastPoseAt) {
             lastPoseAt = now
             sentPose = true
             notifyListeners("pose", data: [
                 "timestamp": now,
                 "transform": matrixArray(displayOrientedTransform(of: frame.camera)),
                 "projection": matrixArray(projection(for: frame.camera)),
-                "tracking": ScanARPlugin.describe(frame.camera.trackingState),
+                "tracking": state,
+                "ageMs": max(0, latest - now) * 1000,
             ])
         }
         // Report degraded poses for guidance, without launching a grid of 400 estimated-plane
@@ -1263,12 +1283,16 @@ public class ScanARPlugin: CAPPlugin, CAPBridgedPlugin, ARSessionDelegate {
         guard case .normal = frame.camera.trackingState else { return }
         recentPoses.append((now, displayOrientedTransform(of: frame.camera)))
         if recentPoses.count > 2 { recentPoses.removeFirst(recentPoses.count - 2) }
+        // Keep metering and room planes running even when ARKit is consistently ahead of the
+        // delegate. Point and LiDAR batches stay paired with their own pose at a reduced rate.
+        guard sentPose else { return }
         updateCameraLock(for: frame)
-        if now - lastPointsAt >= pointsInterval, let cloud = frame.rawFeaturePoints {
+        let live = ScanTrackingRecovery.canCast(now, latest: latest)
+        if now - lastPointsAt >= ScanTrackingRecovery.batchInterval(pointsInterval, live: live), let cloud = frame.rawFeaturePoints {
             lastPointsAt = now
             notifyListeners("points", data: ["timestamp": now, "points": flatPoints(cloud.points)])
         }
-        if now - lastHitsAt >= hitsInterval, !isCastingHitGrid {
+        if live, now - lastHitsAt >= hitsInterval, !isCastingHitGrid {
             lastHitsAt = now
             castHitGrid(from: frame, in: session)
         }
@@ -1282,7 +1306,8 @@ public class ScanARPlugin: CAPPlugin, CAPBridgedPlugin, ARSessionDelegate {
         // tracking came back in a new frame from the pose, and files a batch under the epoch of the poses it has seen, so a batch sent
         // ahead of its pose could land in the epoch before the jump. Read here, on the main queue, from the frame ARKit is handing
         // over, so no frame is held (ARKit stops delivering frames while they are): a batch is a few thousand pixels, milliseconds at most.
-        if lidarRequested, sentPose, now - lastLidarAt >= lidarInterval, case .normal = frame.camera.trackingState {
+        if lidarRequested, sentPose, now - lastLidarAt >= ScanTrackingRecovery.batchInterval(lidarInterval, live: live),
+           case .normal = frame.camera.trackingState {
             lastLidarAt = now
             sendLidar(from: frame)
         }
@@ -1512,35 +1537,48 @@ public class ScanARPlugin: CAPPlugin, CAPBridgedPlugin, ARSessionDelegate {
         return result
     }
 
-    /// The motion blur of `frame` in pixels of an image with focal length `focalPx`: how fast the camera turned across
-    /// the image (pitch and yaw; roll smears only towards the edges) plus how fast it moved across it at the median
-    /// feature-point depth, over the exposure. Nil without a pose just before the frame.
-    private func motionBlurPixels(of frame: ARFrame, focalPx: Double) -> Double? {
+    private struct MotionSample {
+        let before, now: simd_float4x4
+        let elapsed: Float
+        let exposure: Double
+        let points: [SIMD3<Float>]
+    }
+
+    private func motionSample(of frame: ARFrame) -> MotionSample? {
         guard let before = recentPoses.last(where: { $0.timestamp < frame.timestamp }),
               frame.timestamp - before.timestamp <= motionWindow else { return nil }
-        let now = displayOrientedTransform(of: frame.camera)
-        let dt = Float(frame.timestamp - before.timestamp)
-        let r0 = ScanARPlugin.rotation(of: before.transform)
+        return MotionSample(before: before.transform, now: displayOrientedTransform(of: frame.camera),
+                            elapsed: Float(frame.timestamp - before.timestamp), exposure: frame.camera.exposureDuration,
+                            points: frame.rawFeaturePoints?.points ?? [])
+    }
+
+    /// The scan's motion blur in pixels at the requested resolution. Estimate the pitch and yaw
+    /// and sideways movement at median feature depth over the exposure on the encoder queue.
+    private func motionBlurPixels(of sample: MotionSample, focalPx: Double) -> Double? {
+        let now = sample.now
+        let before = sample.before
+        let dt = sample.elapsed
+        let r0 = ScanARPlugin.rotation(of: before)
         let r1 = ScanARPlugin.rotation(of: now)
         // The turn from the earlier camera to this one, in camera axes.
         let turn = simd_quatf(r0.transpose * r1)
         let angle = turn.angle > .pi ? turn.angle - 2 * .pi : turn.angle
         let omega = abs(angle) > 1e-6 ? turn.axis * (angle / dt) : SIMD3<Float>(repeating: 0)
         let moved = SIMD3<Float>(
-            now.columns.3.x - before.transform.columns.3.x,
-            now.columns.3.y - before.transform.columns.3.y,
-            now.columns.3.z - before.transform.columns.3.z) / dt
+            now.columns.3.x - before.columns.3.x,
+            now.columns.3.y - before.columns.3.y,
+            now.columns.3.z - before.columns.3.z) / dt
         let velocity = r1.transpose * moved
-        let depth = medianDepth(of: frame.rawFeaturePoints, from: now) ?? blurDepthWithoutPoints
+        let depth = medianDepth(of: sample.points, from: now) ?? blurDepthWithoutPoints
         let turning = simd_length(SIMD2<Float>(omega.x, omega.y))
         let sliding = simd_length(SIMD2<Float>(velocity.x, velocity.y)) / depth
-        let blur = focalPx * frame.camera.exposureDuration * Double(turning + sliding)
+        let blur = focalPx * sample.exposure * Double(turning + sliding)
         return blur.isFinite ? blur : nil
     }
 
     /// The median depth, along the view axis, of the feature points in front of the camera. Nil without any.
-    private func medianDepth(of cloud: ARPointCloud?, from cameraToWorld: simd_float4x4) -> Float? {
-        guard let points = cloud?.points, !points.isEmpty else { return nil }
+    private func medianDepth(of points: [SIMD3<Float>], from cameraToWorld: simd_float4x4) -> Float? {
+        guard !points.isEmpty else { return nil }
         let worldToCamera = simd_inverse(cameraToWorld)
         var depths = points.compactMap { point -> Float? in
             let depth = -(worldToCamera * SIMD4<Float>(point, 1)).z
@@ -1600,11 +1638,13 @@ public class ScanARPlugin: CAPPlugin, CAPBridgedPlugin, ARSessionDelegate {
     private func flatPoints(_ points: [SIMD3<Float>]) -> [Double] {
         let step = max(1, points.count / pointsPerEvent)
         var out: [Double] = []
-        out.reserveCapacity(min(points.count, pointsPerEvent) * 3)
+        out.reserveCapacity(((points.count + step - 1) / step) * 3)
         var index = 0
         while index < points.count {
             let p = points[index]
-            out += [Double(p.x), Double(p.y), Double(p.z)]
+            out.append(Double(p.x))
+            out.append(Double(p.y))
+            out.append(Double(p.z))
             index += step
         }
         return out
@@ -1702,13 +1742,8 @@ public class ScanARPlugin: CAPPlugin, CAPBridgedPlugin, ARSessionDelegate {
         ]
     }
 
-    /// The `hits` event: a cols × rows grid of raycasts over the camera rect, row-major, each from the centre of its cell,
-    /// the same samples hitTest() takes at those points. Twice a second this was 400 synchronous ARView raycasts on the
-    /// main queue for the default 20 × 20 grid (1,600 at the 40 × 40 most), between two ARKit frames. Now the main queue
-    /// only builds the rays, arithmetic on 400 points, and the session casts them on `hitQueue`; the main queue sends the
-    /// event when they are done. One grid is cast at a time: a grid still being cast when the next is due is not
-    /// overlapped, and the next frame after it starts the next. The cost off the main queue is the same raycasts as before;
-    /// not profiled (Checklist D row 15).
+    /// The `hits` event is a row-major grid over the camera rect. Snapshot the camera on the main
+    /// queue, then construct and cast each ray on hitQueue. Only one grid may be in flight.
     ///
     /// Each cell's ray goes from the camera through the centre of that cell of the overlay as the page draws it: the point
     /// the pose event's projection and transform put there (an NDC depth of 0.5, in front of the camera whatever depth range
@@ -1722,27 +1757,26 @@ public class ScanARPlugin: CAPPlugin, CAPBridgedPlugin, ARSessionDelegate {
         let clipToCamera = simd_inverse(projection(for: frame.camera))
         let eye = cameraToWorld.columns.3
         let cameraPosition = SIMD3<Float>(eye.x, eye.y, eye.z)
-        var queries: [ARRaycastQuery] = []
-        queries.reserveCapacity(cols * rows)
-        for row in 0..<rows {
-            for col in 0..<cols {
-                let x = (Float(col) + 0.5) / Float(cols)
-                let y = (Float(row) + 0.5) / Float(rows)
-                let inCamera = clipToCamera * SIMD4<Float>(2 * x - 1, 1 - 2 * y, 0.5, 1)
-                let through = cameraToWorld * SIMD4<Float>(inCamera.x / inCamera.w, inCamera.y / inCamera.w, inCamera.z / inCamera.w, 1)
-                let direction = simd_normalize(SIMD3<Float>(through.x, through.y, through.z) - cameraPosition)
-                queries.append(ARRaycastQuery(origin: cameraPosition, direction: direction, allowing: .estimatedPlane, alignment: .any))
-            }
-        }
         isCastingHitGrid = true
-        // Only the queries and the camera position go: the frame itself is not held (ARKit stops delivering frames while
-        // they are).
         hitQueue.async {
-            let samples = queries.map { ScanARPlugin.hitSample(session.raycast($0).first, from: cameraPosition) }
-            DispatchQueue.main.async {
+            var samples: [[String: Any]] = []
+            samples.reserveCapacity(cols * rows)
+            for row in 0..<rows {
+                for col in 0..<cols {
+                    let x = (Float(col) + 0.5) / Float(cols)
+                    let y = (Float(row) + 0.5) / Float(rows)
+                    let inCamera = clipToCamera * SIMD4<Float>(2 * x - 1, 1 - 2 * y, 0.5, 1)
+                    let through = cameraToWorld * SIMD4<Float>(inCamera.x / inCamera.w, inCamera.y / inCamera.w, inCamera.z / inCamera.w, 1)
+                    let direction = simd_normalize(SIMD3<Float>(through.x, through.y, through.z) - cameraPosition)
+                    let query = ARRaycastQuery(origin: cameraPosition, direction: direction, allowing: .estimatedPlane, alignment: .any)
+                    samples.append(ScanARPlugin.hitSample(session.raycast(query).first, from: cameraPosition))
+                }
+            }
+            DispatchQueue.main.async { [samples] in
                 self.isCastingHitGrid = false
-                // Cast from a frame of this session, of this coordinate frame, for a page that still listens.
                 guard self.sendsSessionEvents, session === self.arView?.session, number == self.sessionNumber else { return }
+                guard self.pendingReset == nil, let latest = session.currentFrame, case .normal = latest.camera.trackingState,
+                      latest.timestamp >= timestamp, latest.timestamp - timestamp <= self.hitsInterval else { return }
                 self.notifyListeners("hits", data: ["timestamp": timestamp, "cols": cols, "rows": rows, "samples": samples])
             }
         }
@@ -1897,6 +1931,20 @@ final class HeadingStream: NSObject, CLLocationManagerDelegate {
 /// State shared by the camera and frame delegate callbacks. Uses frame time only and never retains
 /// ARFrames, anchors, or positions. The standalone iOS harness exercises it without a camera.
 struct ScanTrackingRecovery {
+    // Use the camera clock, allowing 1 ms of jitter at 60 Hz. An exact 1/60 threshold
+    // drops alternating frames when a nominal 60 Hz camera reports slightly shorter intervals.
+    static func poseDue(_ now: Double, after previous: Double) -> Bool {
+        now > previous && (previous == 0 || now - previous >= 1.0 / 60.0 - 0.001)
+    }
+
+    static func canCast(_ now: Double, latest: Double) -> Bool {
+        latest >= now && latest - now <= 1.0 / 30.0 + 0.001
+    }
+
+    static func batchInterval(_ requested: Double, live: Bool) -> Double {
+        live ? requested : max(1, requested)
+    }
+
     enum Floor: String { case classified, candidate, absent }
 
     private var initialMap: Bool

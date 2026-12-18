@@ -30,6 +30,7 @@ interface Host {
   api: (path: string, init: RequestInit) => Promise<Response>
   file: (path: string, init: RequestInit) => Promise<Response>
   current: () => boolean
+  onClose?: () => void
 }
 
 const labels = {
@@ -114,6 +115,7 @@ export function openWalk(host: Host, initial: Layer) {
   const close = () => {
     if (cancel.signal.aborted) return
     cancel.abort()
+    host.onClose?.()
     size.disconnect()
     pairing?.leave()
     stage?.dispose()

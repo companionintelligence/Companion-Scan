@@ -305,3 +305,97 @@ test('a stale phone GLB cannot be combined even when the job advertises the mark
   await expect(page.getByRole('button', { name: 'Save combined GLB' })).toBeHidden()
   await expect(page.getByRole('button', { name: 'Show combined' })).toBeHidden()
 })
+
+test('walk orbit presents the latest viewpoint once per display frame and sleeps at rest', async ({ page }) => {
+  await page.route('**/present.html', route => route.fulfill({
+    contentType: 'text/html',
+    body: '<canvas style="display:block;width:400px;height:300px"></canvas>',
+  }))
+  await page.goto('/present.html')
+  const paints = await page.evaluate(async () => {
+    const entry = '/src/viewer/walk-stage.ts'
+    const { walkStage } = await import(entry)
+    const canvas = document.querySelector('canvas')!
+    const stage = walkStage(canvas)
+    const gl = canvas.getContext('webgl2')!
+    const clear = gl.clear.bind(gl)
+    let count = 0
+    gl.clear = mask => { count++; clear(mask) }
+    // Simulate a 120 Hz display independent of the test machine's refresh rate.
+    const callbacks = new Map<number, FrameRequestCallback>()
+    let id = 0, now = performance.now() + 100
+    window.requestAnimationFrame = callback => { callbacks.set(++id, callback); return id }
+    window.cancelAnimationFrame = handle => { callbacks.delete(handle) }
+    function frame() {
+      const list = [...callbacks.values()]
+      callbacks.clear()
+      now += 1000 / 120
+      for (const cb of list) cb(now)
+    }
+    function focus(x: number) {
+      stage.focus({
+        pose: { position: { x, y: 1, z: 0 }, rotation: { x: 0, y: 0, z: 0, w: 1 } },
+        intrinsics: {},
+      }, 'capture')
+    }
+    focus(0)
+    frame()
+    count = 0
+    const writes = new MutationObserver(() => {})
+    writes.observe(canvas, { attributes: true, attributeFilter: ['width', 'height'] })
+    for (let i = 1; i <= 12; i++) {
+      focus(i - 0.5)
+      focus(i)
+      frame()
+    }
+    const moving = count, resizes = writes.takeRecords().length
+    count = 0
+    for (let i = 0; i < 30; i++) frame()
+    const idle = count
+    focus(13)
+    stage.dispose()
+    writes.disconnect()
+    return { moving, idle, resizes, pending: callbacks.size }
+  })
+  expect(paints).toEqual({ moving: 12, idle: 0, resizes: 0, pending: 0 })
+})
+
+test('orbit, resize, tab return and layer changes wake an idle 3D room', async ({ page }) => {
+  await page.setViewportSize({ width: 1200, height: 800 })
+  await open(page)
+  const room = page.getByRole('button', { name: '3D room' })
+  await room.click()
+  const canvas = page.locator('.wr-media canvas')
+  await expect(canvas).toBeVisible()
+  await canvas.evaluate(async (el: HTMLCanvasElement) => {
+    await new Promise(requestAnimationFrame)
+    const gl = el.getContext('webgl2')!
+    const clear = gl.clear.bind(gl)
+    let count = 0
+    gl.clear = mask => { el.dataset.paints = String(++count); clear(mask) }
+  })
+  const paints = () => canvas.evaluate(el => Number(el.dataset.paints ?? '0'))
+  const box = (await canvas.boundingBox())!
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(box.x + box.width / 3, box.y + box.height / 3, { steps: 5 })
+  await page.mouse.up()
+  await expect.poll(paints).toBeGreaterThan(0)
+  const prior = await paints()
+  await page.setViewportSize({ width: 920, height: 700 })
+  await expect.poll(() => canvas.evaluate((el: HTMLCanvasElement) =>
+    el.width === Math.floor(el.clientWidth * Math.min(devicePixelRatio, 2)) &&
+    el.height === Math.floor(el.clientHeight * Math.min(devicePixelRatio, 2)),
+  )).toBe(true)
+  await expect.poll(paints).toBeGreaterThan(prior)
+  const resized = await paints()
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
+  await expect.poll(paints).toBeGreaterThan(resized)
+  await page.getByRole('button', { name: 'Tagged photos' }).click()
+  await expect(canvas).toBeHidden()
+  const hidden = await paints()
+  await room.click()
+  await expect.poll(paints).toBeGreaterThan(hidden)
+  await page.getByRole('button', { name: 'Back to editor' }).click()
+  await expect(canvas).toHaveCount(0)
+})

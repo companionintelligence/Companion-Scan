@@ -3,7 +3,7 @@
  *
  * Each thing the walk placed gets a dot at its spot, projected through a camera built from the SLAM pose and the camera
  * intrinsics every frame. Three at most carry a name pill with the live distance, and each shrinks to its dot after
- * 3 s; dots that crowd merge into a count bubble; nothing sits in the top or bottom bands or on the HUD's glass. Where
+ * 3 s; dots that crowd merge into a count bubble; marks stay inside the image, off the HUD's glass. Where
  * they go is ./ar-marks.ts's; this class projects and draws.
  *
  * What draws a frame: on 8th Wall, a camera pipeline module, in step with the engine's render. On every
@@ -16,13 +16,14 @@
 import * as THREE from 'three'
 import { outlinePath } from './tag-outline.ts'
 import { pinnedTag } from '../ar/walk-tags.ts'
+import { trackingIsUsable } from '../ar/tracking-quality.ts'
 import type { ARProvider } from '../ar/provider'
 import type { DetectionStore, StoredDetection } from '../scene/store'
 import { cameraViewRect, ndcToScreen } from './pin-geometry'
 import { pipelineDrewRecently } from './frame-loop.ts'
 import { thingIsUnsure } from './detection-facts.ts'
 import { LOW_CONFIDENCE } from '../viewer/scan-health.ts'
-import { ArMarkLayout, type ArThing, type Rect } from './ar-marks.ts'
+import { ArMarkLayout, type ArThing, type Rect, type NameSide } from './ar-marks.ts'
 
 declare const XR8: {
   addCameraPipelineModule(mod: object): void
@@ -33,12 +34,32 @@ export type CaptureButtonCallback = () => Promise<void>
 /** A thing more than 20 m away gets no mark. */
 const MAX_PIN_DISTANCE_M = 20
 
+interface Mark {
+  el: HTMLDivElement
+  transform?: string
+}
+
+interface Dot extends Mark {
+  point: HTMLSpanElement
+  side?: NameSide
+  pill?: { name: HTMLSpanElement, words: HTMLSpanElement, dist: HTMLSpanElement }
+}
+
+function move(mark: Mark, x: number, y: number): void {
+  // Direct transforms avoid inherited CSS variable updates on every dot,
+  // label and hit area. Keep sub-pixel positions and skip unchanged frames.
+  const transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)`
+  if (mark.transform === transform) return
+  mark.el.style.setProperty('transform', transform)
+  mark.transform = transform
+}
+
 export class AROverlay {
   private container: HTMLElement
   private captureBtn: HTMLButtonElement
   /** The marks drawn, by thing, and the count bubbles, by the things they stand for. */
-  private readonly dots = new Map<string, HTMLDivElement>()
-  private readonly bubbles = new Map<string, HTMLDivElement>()
+  private readonly dots = new Map<string, Dot>()
+  private readonly bubbles = new Map<string, Mark>()
   private readonly layout = new ArMarkLayout()
   /** Reused Three.js camera — updated every frame from the SLAM pose */
   private _projCam: THREE.PerspectiveCamera | null = null
@@ -48,9 +69,11 @@ export class AROverlay {
   private _suspended = false
   /** A thing removed with its Undo still on offer (src/main.ts): it has no mark until the removal is undone or done. */
   hidden: (key: string) => boolean = () => false
-  /** Each drawn thing's name, for its mark's label: a tap on a mark opens its card (A12). */
   private outline: SVGPathElement | null = null
-  private readonly names = new Map<string, string>()
+  private outlineClip = ''
+  private glass: HTMLElement[] | null = null
+  private readonly worldPosition = new THREE.Vector3()
+  private readonly projected = new THREE.Vector3()
 
   constructor(
     private readonly store: DetectionStore,
@@ -81,8 +104,7 @@ export class AROverlay {
         name: 'ci-scan-overlay-tick',
         onRender: () => {
           self._lastPipelineMs = performance.now()
-          const cam = self._buildCameraFromProvider()
-          if (cam) self.tickPins(cam)
+          self.drawFrame(self._lastPipelineMs)
         },
       })
     }
@@ -101,15 +123,29 @@ export class AROverlay {
    * thing to place and none drawn, it does nothing, so an empty scan costs nothing per frame.
    */
   frame(nowMs: number = performance.now()): void {
-    if (this.store.currentRunDetections().size === 0 && this.dots.size === 0 && this.bubbles.size === 0) return
     if (pipelineDrewRecently(this._lastPipelineMs, nowMs)) return
-    const cam = this._buildCameraFromProvider()
-    if (cam) this.tickPins(cam, nowMs)
+    this.drawFrame(nowMs)
+  }
+
+  private drawFrame(nowMs: number): void {
+    // One snapshot per rendered frame. Checking the size through the store
+    // separately used to copy every detection twice, even on pipeline frames.
+    const dets = this._suspended ? null : this.store.currentRunDetections()
+    const camera = dets?.size ? this._buildCameraFromProvider() : null
+    if (!camera || !dets) {
+      // A latched last position is a bad hit target after a tracking loss.
+      if (this.dots.size || this.bubbles.size) {
+        this.outline?.setAttribute('d', '')
+        this._draw([], [], null)
+      }
+      return
+    }
+    this.tickPins(camera, nowMs, dets)
   }
 
   /** Draw the marks through `camera`. frame() is the per-frame caller. This takes a camera a caller already has. */
   tick(camera: THREE.Camera): void {
-    this.tickPins(camera)
+    this.tickPins(camera, performance.now(), this._suspended ? new Map() : this.store.currentRunDetections())
   }
 
   /**
@@ -117,20 +153,36 @@ export class AROverlay {
    * Uses the camera intrinsics (FOV + aspect) read from processGpuResult.reality.
    */
   private _buildCameraFromProvider(): THREE.PerspectiveCamera | null {
-    if (!this.provider.isTracking()) return null
+    if (!this.provider.isTracking() || !trackingIsUsable(this.provider.trackingStatus?.() ?? 'UNKNOWN')) return null
 
-    const pose   = this.provider.getPose()
-    const fovY   = this.provider.getCameraFovY()
+    // Native provides a paired, age-checked display pose and projection.
+    // Never fall back to the latched pose if that pair has expired.
+    const read = this.provider.floorView
+    const view = read?.call(this.provider)
+    if (read && !view) return null
+    const pose = view?.pose ?? this.provider.getPose()
+    const fovY = this.provider.getCameraFovY()
     const aspect = this.provider.getCameraAspect()
 
     if (!this._projCam) {
       this._projCam = new THREE.PerspectiveCamera(fovY, aspect, 0.01, 1000)
     } else {
-      this._projCam.fov    = fovY
+      this._projCam.fov = fovY
       this._projCam.aspect = aspect
-      this._projCam.updateProjectionMatrix()
+      if (!view) this._projCam.updateProjectionMatrix()
     }
 
+    if (view) {
+      // Recover the off-axis projection in the same image as the floor
+      // guide. A centred lens puts a tag to one side of its measured point.
+      const { fx, fy, cx, cy, width, height } = view.intrinsics
+      const p = this._projCam.projectionMatrix.elements
+      p[0] = 2 * fx / width
+      p[5] = 2 * fy / height
+      p[8] = 1 - 2 * cx / width
+      p[9] = 2 * cy / height - 1
+      this._projCam.projectionMatrixInverse.copy(this._projCam.projectionMatrix).invert()
+    }
     this._projCam.position.set(pose.position.x, pose.position.y, pose.position.z)
     this._projCam.quaternion.set(
       pose.rotation.x, pose.rotation.y, pose.rotation.z, pose.rotation.w,
@@ -139,47 +191,43 @@ export class AROverlay {
     return this._projCam
   }
 
-  /** The HUD's glass that marks keep off, and the coach plate's foot. */
-  private _zoneGlass(): { avoid: Rect[], coachBottom: number | null } {
-    const avoid: Rect[] = []
-    let coachBottom: number | null = null
+  /** The camera controls are mounted before the first live frame. Read their
+   * visible bounds together before writing any transforms. Do not search the
+   * whole growing tree of dots and footprint tiles on every frame. */
+  private _zoneGlass(): Rect[] {
     const hud = document.getElementById('camera-hud')
-    if (!hud || hud.hidden) return { avoid, coachBottom }
-    for (const el of hud.querySelectorAll<HTMLElement>('.fp-cam-top, .fp-coach, .fp-cam-panel, .fp-cam-shutter, .fp-cam-well')) {
+    if (!hud || hud.hidden) return []
+    this.glass ??= Array.from(hud.querySelectorAll<HTMLElement>(
+      '.fp-cam-top, .fp-coach, .fp-cam-panel, .fp-cam-shutter, .fp-cam-well, .fp-sync-shortcut, .fp-cam-lined, .fp-cam-result',
+    ))
+    const avoid: Rect[] = []
+    for (const el of this.glass) {
       if (el.hidden) continue
       const r = el.getBoundingClientRect()
-      if (r.width === 0 && r.height === 0) continue
-      avoid.push({ left: r.left, top: r.top, right: r.right, bottom: r.bottom })
-      if (el.classList.contains('fp-coach')) coachBottom = r.bottom
+      if (r.width > 0 && r.height > 0) avoid.push(r)
     }
-    return { avoid, coachBottom }
+    return avoid
   }
 
-  private tickPins(camera: THREE.Camera, nowMs: number = performance.now()): void {
+  private tickPins(camera: THREE.Camera, nowMs: number, dets: ReadonlyMap<string, StoredDetection>): void {
     const w = window.innerWidth
     const h = window.innerHeight
-    // The camera canvas can be smaller than the viewport (contain fit). Marks map through its rect.
     const canvas = document.getElementById('camerafeed')
     const view = cameraViewRect(canvas ? canvas.getBoundingClientRect() : null, { width: w, height: h })
-    const camPos = new THREE.Vector3()
-    camera.getWorldPosition(camPos)
-    const proj = new THREE.Vector3()
-    // Read once a frame, from the live frame's detections only: an object an earlier run saved has a position in
-    // that run's frame, so it gets no mark (see DetectionStore.currentRunDetections).
-    const dets = this._suspended ? new Map<string, StoredDetection>() : this.store.currentRunDetections()
+    const image = { left: view.left, top: view.top, right: view.left + view.width, bottom: view.top + view.height }
+    const camPos = camera.getWorldPosition(this.worldPosition)
+    const proj = this.projected
 
     const things: ArThing[] = []
-    this.names.clear()
     for (const [key, det] of dets) {
       if (this.hidden(key)) continue
-      this.names.set(key, det.label)
       const { x, y, z } = det.worldPos
-      proj.set(x, y, z).project(camera)
-      // Behind the camera (NDC z > 1)
-      if (!Number.isFinite(proj.x + proj.y + proj.z) || proj.z > 1 || proj.z < -1) continue
-      const screen = ndcToScreen(proj.x, proj.y, view)
-      const distance = camPos.distanceTo(new THREE.Vector3(x, y, z))
+      proj.set(x, y, z)
+      const distance = camPos.distanceTo(proj)
       if (distance > MAX_PIN_DISTANCE_M) continue
+      proj.project(camera)
+      if (!Number.isFinite(proj.x + proj.y + proj.z) || Math.abs(proj.z) > 1 || Math.abs(proj.x) > 1 || Math.abs(proj.y) > 1) continue
+      const screen = ndcToScreen(proj.x, proj.y, view)
       things.push({
         key,
         x: screen.x,
@@ -193,8 +241,8 @@ export class AROverlay {
         foundAt: det.captureTimestamp ?? 0,
       })
     }
-    const glass = this._zoneGlass()
-    const { dots, bubbles } = this.layout.layout(things, { width: w, height: h, ...glass }, nowMs)
+    const avoid = this._zoneGlass()
+    const { dots, bubbles } = this.layout.layout(things, { width: w, height: h, image, avoid }, nowMs)
     // Restrict outlines to named, measured objects. Uncertain observations
     // keep a question mark without a guessed solid extent.
     const paths: string[] = []
@@ -214,42 +262,58 @@ export class AROverlay {
       this.container.prepend(svg)
     }
     if (this.outline) {
-      const path=paths.join('')
+      const svg = this.outline.ownerSVGElement
+      if (svg && paths.length) {
+        const clip = `inset(${image.top}px ${w - image.right}px ${h - image.bottom}px ${image.left}px)`
+        if (this.outlineClip !== clip) {
+          svg.style.clipPath = clip
+          this.outlineClip = clip
+        }
+      }
+      const path = paths.join('')
       if (this.outline.getAttribute('d') !== path) this.outline.setAttribute('d', path)
     }
-    this._draw(dots, bubbles)
+    this._draw(dots, bubbles, dets)
   }
 
-  private _draw(dots: ReturnType<ArMarkLayout['layout']>['dots'], bubbles: ReturnType<ArMarkLayout['layout']>['bubbles']): void {
+  private _draw(
+    dots: ReturnType<ArMarkLayout['layout']>['dots'],
+    bubbles: ReturnType<ArMarkLayout['layout']>['bubbles'],
+    dets: ReadonlyMap<string, StoredDetection> | null,
+  ): void {
     const seen = new Set<string>()
     for (const dot of dots) {
       seen.add(dot.key)
-      let el = this.dots.get(dot.key)
-      if (!el) {
-        el = document.createElement('div')
+      let mark = this.dots.get(dot.key)
+      if (!mark) {
+        const el = document.createElement('div')
         el.className = 'fp-ar'
         el.dataset['key'] = dot.key
         el.setAttribute('role', 'button')
-        const mark = document.createElement('span')
-        mark.className = 'fp-ar-dot'
-        el.append(mark)
+        const point = document.createElement('span')
+        point.className = 'fp-ar-dot'
+        el.append(point)
         this.container.append(el)
-        this.dots.set(dot.key, el)
+        mark = { el, point }
+        this.dots.set(dot.key, mark)
       }
-      el.style.setProperty('--x', `${dot.x.toFixed(1)}px`)
-      el.style.setProperty('--y', `${dot.y.toFixed(1)}px`)
-      const name = this.names.get(dot.key) ?? ''
+      move(mark, dot.x, dot.y)
+      const { el, point } = mark
+      const name = dets?.get(dot.key)?.label ?? ''
       if (el.getAttribute('aria-label') !== name) el.setAttribute('aria-label', name)
-      el.querySelector('.fp-ar-dot')?.classList.toggle('is-hollow', dot.hollow)
-      el.classList.remove('is-left', 'is-above', 'is-below')
-      let pill = el.querySelector<HTMLElement>('.fp-ar-name')
+      point.classList.toggle('is-hollow', dot.hollow)
       if (!dot.name) {
-        pill?.remove()
+        mark.pill?.name.remove()
+        mark.pill = undefined
         continue
       }
-      if (dot.name.side !== 'right') el.classList.add(`is-${dot.name.side}`)
-      if (!pill) {
-        pill = document.createElement('span')
+      if (mark.side !== dot.name.side) {
+        if (mark.side && mark.side !== 'right') el.classList.remove('is-' + mark.side)
+        if (dot.name.side !== 'right') el.classList.add('is-' + dot.name.side)
+        mark.side = dot.name.side
+      }
+      if (!mark.pill) {
+        const pill = document.createElement('span')
         pill.className = 'fp-ar-name is-glass'
         const words = document.createElement('span')
         words.className = 'fp-ar-word'
@@ -257,50 +321,46 @@ export class AROverlay {
         dist.className = 'fp-ar-dist'
         pill.append(words, dist)
         el.append(pill)
+        mark.pill = { name: pill, words, dist }
       }
+      const { name: pill, words, dist } = mark.pill
       pill.classList.toggle('is-unsure', dot.name.unsure)
-      const words = pill.querySelector('.fp-ar-word')
-      if (words && words.textContent !== dot.name.text) words.textContent = dot.name.text
-      const dist = pill.querySelector<HTMLElement>('.fp-ar-dist')
-      if (dist) {
-        dist.hidden = dot.name.distance === null
-        const text = dot.name.distance ?? ''
-        if (dist.textContent !== text) dist.textContent = text
-      }
+      if (words.textContent !== dot.name.text) words.textContent = dot.name.text
+      const hide = dot.name.distance === null
+      if (dist.hidden !== hide) dist.hidden = hide
+      const text = dot.name.distance ?? ''
+      if (dist.textContent !== text) dist.textContent = text
     }
-    for (const [key, el] of this.dots) {
+    for (const [key, mark] of this.dots) {
       if (seen.has(key)) continue
-      el.remove()
+      mark.el.remove()
       this.dots.delete(key)
     }
 
     const bubbleKeys = new Set<string>()
     for (const bubble of bubbles) {
       bubbleKeys.add(bubble.key)
-      let el = this.bubbles.get(bubble.key)
-      if (!el) {
-        el = document.createElement('div')
+      let mark = this.bubbles.get(bubble.key)
+      if (!mark) {
+        const el = document.createElement('div')
         el.className = 'fp-ar'
         el.setAttribute('role', 'button')
         // The things it stands for, one key a line: a tap opens the Things sheet on them (A12).
         el.dataset['keys'] = bubble.keys.join('\n')
         const count = document.createElement('span')
         count.className = 'fp-ar-count is-glass'
-        el.append(count)
-        this.container.append(el)
-        this.bubbles.set(bubble.key, el)
-      }
-      el.style.setProperty('--x', `${bubble.x.toFixed(1)}px`)
-      el.style.setProperty('--y', `${bubble.y.toFixed(1)}px`)
-      const count = el.querySelector('.fp-ar-count')
-      if (count && count.textContent !== String(bubble.count)) {
         count.textContent = String(bubble.count)
         count.setAttribute('aria-label', `${bubble.count} things here`)
+        el.append(count)
+        this.container.append(el)
+        mark = { el }
+        this.bubbles.set(bubble.key, mark)
       }
+      move(mark, bubble.x, bubble.y)
     }
-    for (const [key, el] of this.bubbles) {
+    for (const [key, mark] of this.bubbles) {
       if (bubbleKeys.has(key)) continue
-      el.remove()
+      mark.el.remove()
       this.bubbles.delete(key)
     }
   }

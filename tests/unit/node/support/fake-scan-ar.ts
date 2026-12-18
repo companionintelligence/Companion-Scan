@@ -124,6 +124,7 @@ export function fakeRenderer(): NativeRenderer & { disposed: number; sizes: numb
     setSize(width: number, height: number) {
       renderer.sizes.push([width, height])
     },
+    clear() {},
     render() {},
     dispose() {
       renderer.disposed += 1

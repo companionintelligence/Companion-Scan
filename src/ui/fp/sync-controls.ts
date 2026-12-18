@@ -6,9 +6,9 @@ import { mountFloorGuide } from './floor-guide.ts'
 /** During an ordinary room walk use the same ring + button as the initial
  * calibration. The crosshair for free-position Add a thing stays separate. */
 export function mountSyncControls(
-  doc: Document, hud: HTMLElement, canvas: HTMLElement, provider: ARProvider, flow: ReturnType<typeof mountPhoneSync>,
+  doc: Document, hud: HTMLElement, provider: ARProvider, flow: ReturnType<typeof mountPhoneSync>,
 ) {
-  const guide = mountFloorGuide(doc, hud, canvas, provider)
+  const guide = mountFloorGuide(doc, hud, provider)
   const primary = h(doc, 'span', 'fp-sync-title')
   const secondary = h(doc, 'span', 'fp-sync-caption')
   const shortcut = h(doc, 'button', 'fp-sync-shortcut is-glass', { type: 'button' }, [
@@ -16,7 +16,7 @@ export function mountSyncControls(
   ])
   shortcut.hidden = true
   shortcut.addEventListener('click', flow.arm)
-  hud.append(shortcut)
+  hud.querySelector('.fp-cam-dock')!.insertBefore(shortcut, hud.querySelector('#capture-btn'))
   const place = h(doc, 'button', 'fp-btn is-primary is-camera fp-sync-place', { type: 'button' })
   place.hidden = true
   hud.querySelector('.fp-cam-well')!.append(place)
@@ -30,7 +30,8 @@ export function mountSyncControls(
   let check = false
   function draw(offered: boolean) {
     if (!offered || !provider.sceneGraph || !provider.floorView || hud.hidden || hud.classList.contains('is-loading')) {
-      shortcut.hidden = place.hidden = true
+      if (!shortcut.hidden) shortcut.hidden = true
+      if (!place.hidden) place.hidden = true
       hud.classList.remove('is-syncing')
       guide.draw(null)
       return
@@ -45,10 +46,11 @@ export function mountSyncControls(
     }
     const target = guide.draw(!aiming && check ? null : preview, !aiming)
     hud.classList.toggle('is-syncing', aiming)
-    shortcut.hidden = aiming
-    place.hidden = !aiming
+    if (shortcut.hidden !== aiming) shortcut.hidden = aiming
+    if (place.hidden === aiming) place.hidden = !aiming
     const status = aiming ? (preview.first ? 'second' : 'first') : flow.placed() ? (check ? 'check' : 'set') : flow.lost ? 'lost' : 'unset'
-    if (aiming) place.disabled = target?.signal !== 'ready'
+    const disabled = target?.signal !== 'ready'
+    if (aiming && place.disabled !== disabled) place.disabled = disabled
     if (previous === status) return
     previous = status
     shortcut.dataset.status = status
