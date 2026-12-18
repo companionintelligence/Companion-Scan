@@ -191,7 +191,8 @@ import type { RtcBroadcaster } from './rtc/broadcaster'
 import { WEBRTC_LIVE_ENABLED } from './rtc/feature'
 import { registerPWA } from './pwa'
 import { installPageUploadQueue, RETRY_HELD_EVENT } from './page-upload-queue.ts'
-import { openScanOutbox } from './capture/scan-outbox-page.ts'
+import { startDestination, destinationCurrent, type ScanDestination } from './shared/scan-destination.ts'
+import { addBoundRoom, openScanOutbox } from './capture/scan-outbox-page.ts'
 import { forgetWalks, type ForgetOptions } from './capture/walk-records.ts'
 import { sayFramesFromBeforeLaunch, showQueueNotice } from './ui/queue-notice.ts'
 import { forgetFramesFromBeforeLaunch } from './capture/held-frames.ts'
@@ -453,6 +454,8 @@ async function main() {
   // The fetch the page had before the page queue below is put in front of it. The scan outbox sends with this one, so a
   // native shell's page queue never keeps a scan as well: the outbox is the one place a scan waits (src/capture/scan-outbox-page.ts).
   const scanFetch = globalThis.fetch.bind(globalThis)
+  // One identity per AR run. Never fill an unknown identity with a later account.
+  let walkDestination: Promise<ScanDestination | null> = Promise.resolve(null)
   // A native shell has no service worker, and its server is on another origin, which a worker could not
   // see anyway. Nor has a build without the PWA, such as the scanner the desktop app serves to phones, or a
   // browser where the worker cannot register. The page runs the worker's queue itself there, in the same
@@ -1237,7 +1240,7 @@ async function main() {
         throw new SyncReviewChanged()
       }
       const result = await exportToGLB(
-        { store, pointCloud, poseHistory, scanEntry, reviewedSync: review?.sync, omitPhoneSync: endingScan && nativeActive && !review, ...geoSession.exportFields(geoTracker.snapshot()), qualitySummary: currentQualitySummary(), frameEpochs: scanFrameEpochs.snapshot(pointCloud), sceneGraph: provider.sceneGraph, lidarCloud, onUploadProgress: finishUploadProgress, roomPlan: roomForUpload, ...(store.arRunId ? { walk: { sessionId: store.sessionId, arRunId: store.arRunId } } : {}) },
+        { store, pointCloud, poseHistory, scanEntry, reviewedSync: review?.sync, omitPhoneSync: endingScan && nativeActive && !review, ...geoSession.exportFields(geoTracker.snapshot()), qualitySummary: currentQualitySummary(), frameEpochs: scanFrameEpochs.snapshot(pointCloud), sceneGraph: provider.sceneGraph, lidarCloud, onUploadProgress: finishUploadProgress, roomPlan: roomForUpload, walkUpload: { destination: walkDestination, send: scanFetch }, ...(store.arRunId ? { walk: { sessionId: store.sessionId, arRunId: store.arRunId } } : {}) },
         { download: false, upload: !noServer, filenamePrefix: 'room-scan', autoSaved: false },
       ).catch((error: unknown) => {
         if (review && error instanceof SyncReviewChanged) review.invalid = true
@@ -2056,7 +2059,7 @@ async function main() {
       const scanEntry = await ensureSessionScanEntry()
       // With no autosave beside it: one still queued would upload the same scan again and write over this status.
       const result = await withoutAutosave(() => exportToGLB(
-        { store, pointCloud, poseHistory, scanEntry, ...geoSession.exportFields(geoTracker.snapshot()), qualitySummary: currentQualitySummary(), frameEpochs: scanFrameEpochs.snapshot(pointCloud), sceneGraph: provider.sceneGraph, lidarCloud },
+        { store, pointCloud, poseHistory, scanEntry, ...geoSession.exportFields(geoTracker.snapshot()), qualitySummary: currentQualitySummary(), frameEpochs: scanFrameEpochs.snapshot(pointCloud), sceneGraph: provider.sceneGraph, lidarCloud, walkUpload: { destination: walkDestination, send: scanFetch } },
         { download: true, upload: !noServer, filenamePrefix: 'room-scan', autoSaved: false },
       ))
       if (noServer) {
@@ -2200,7 +2203,7 @@ async function main() {
       const scanEntry = await pendingAutosaveEntry
       if (endingScan) return
       const result = await exportToGLB(
-        { store, pointCloud, poseHistory, scanEntry, ...geoSession.exportFields(geoTracker.snapshot()), qualitySummary: currentQualitySummary(), frameEpochs: scanFrameEpochs.snapshot(pointCloud), sceneGraph: provider.sceneGraph, lidarCloud },
+        { store, pointCloud, poseHistory, scanEntry, ...geoSession.exportFields(geoTracker.snapshot()), qualitySummary: currentQualitySummary(), frameEpochs: scanFrameEpochs.snapshot(pointCloud), sceneGraph: provider.sceneGraph, lidarCloud, walkUpload: { destination: walkDestination, send: scanFetch } },
         { download: false, upload: true, filenamePrefix: 'autosave-room-scan', autoSaved: true },
       )
       const time = new Date().toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })
@@ -2899,7 +2902,7 @@ async function main() {
       }
       if (!sameWalk() || (review && !review.current())) return recheck()
       const place = await placeForSave(placeOf(), setPlace)
-      const room = await roomForWalk(place, name, setPlace)
+      const room = await roomForWalk(place, name)
       if (!sameWalk() || (review && !review.current())) return recheck()
       ended.areaId = room?.areaId ?? null
       await fileWalk(place, room, name)
@@ -2948,7 +2951,7 @@ async function main() {
    * The scan is kept on the phone first and brings it (src/project/new-room.ts). With no outbox to bring it, the place is
    * written now, as roomInPlace does.
    */
-  async function roomForWalk(place: Project | null, name: string, setPlace: (place: Project) => void): Promise<{ areaId: string, area?: PlaceArea } | null> {
+  async function roomForWalk(place: Project | null, name: string): Promise<{ areaId: string, area?: PlaceArea } | null> {
     if (walkKind === 'object' || !place || !name) return null
     // A room code can disambiguate two areas named alike. An explicit
     // Place or room rename still follows the ordinary save rules.
@@ -2957,8 +2960,12 @@ async function main() {
       return { areaId: selectedAreaId }
     }
     if (!scanOutbox) {
-      const areaId = await roomInPlace(place, name, setPlace)
-      return areaId ? { areaId } : null
+      const room = roomForSave(place, name, [])
+      if (!room.area) return { areaId: room.areaId }
+      const target = await walkDestination
+      if (!target) return null
+      const added = await addBoundRoom(scanFetch, target, { projectId: place.projectId, area: room.area })
+      return added.kind === 'room' ? { areaId: added.areaId } : null
     }
     // A save that kept nothing left the walk with its new room: saved again under that name, it is the same room.
     const entry = sessionScanEntry
@@ -3672,6 +3679,7 @@ async function main() {
   if (!clipRecorder) setPersonCaptureUI(false, '')
   // This page's SLAM frame begins here. Everything the store saves from now on carries this run's id, and
   // what it held before (a resumed session, a loaded one) is another run's: stored, not shown, not exported.
+  walkDestination = startDestination()
   store.startArRun()
   followRoomScene()
   // Only now is the start screen no longer the user's way out: AR is running,
@@ -4883,7 +4891,7 @@ function scanServerOrigin(): string {
 
 /** The rooms the scans on this phone bring to their places. None before the outbox is open. */
 async function waitingRooms(): Promise<NewRoom[]> {
-  return scanOutbox ? waitingRoomsOf(await scanOutbox.list().catch(() => [])) : []
+  return scanOutbox ? waitingRoomsOf((await scanOutbox.list().catch(() => [])).filter(row => row.destination && destinationCurrent(row.destination))) : []
 }
 
 /** The place and room of each scan this phone keeps and hasn't sent, from its scan entry and what its place answered. */

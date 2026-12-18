@@ -13,6 +13,8 @@ import { readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
+  DESTINATION_WAIT,
+  UNBOUND_WAIT,
   BACKOFF_FIRST_MS,
   BACKOFF_MAX_MS,
   MAX_ROOM_TRIES,
@@ -40,10 +42,12 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
 
 // ── Fixtures ──────────────────────────────────────────────────────────────────────────────────────
 
+const original = { server: 'https://home.example', subject: 'original' }
 const T0 = Date.UTC(2026, 11, 13, 9, 0, 0)
 
 function row(overrides: Partial<ScanOutboxRecord> = {}): ScanOutboxRecord {
   return {
+    destination: original,
     localId: 'scan-1-abc',
     filename: 'room-scan-a.glb',
     createdAt: T0,
@@ -72,6 +76,7 @@ const body = (size = 16, tag = 'a'): ScanBody => ({
 
 const scan = (tag = 'a', overrides: Partial<CapturedScan> = {}): CapturedScan => ({
   filename: `room-scan-${tag}.glb`,
+  destination: original,
   sessionId: 'sess-abc',
   scanKey: 'entry-1',
   autoSaved: false,
@@ -147,6 +152,8 @@ function harness(options: { online?: boolean; random?: number; maxGlbBytes?: num
   let ids = 0
   const env: ScanOutboxEnv = {
     store: memory.store,
+    verifyDestination: async () => true,
+    destinationCurrent: () => true,
     send: async (scanBody, filename, uploadKey, onProgress) => {
       onProgress?.(scanBody.glb.byteLength, scanBody.glb.byteLength)
       const attempt: Sent = { filename, uploadKey, body: scanBody, progress: onProgress !== undefined }
@@ -619,7 +626,7 @@ test('a 401 or 403 is a sign-in wait: not counted, tried again 15 minutes on, an
     const [held] = await h.outbox.list()
     assert.equal(held!.state, 'queued')
     assert.equal(held!.attempts, 0, 'a sign-in wait is not a counted failure')
-    assert.equal(scanOutboxStateText(held!), 'Saved on this phone. It is sent after you sign in.')
+    assert.equal(scanOutboxStateText(held!), status === 403 ? DESTINATION_WAIT : 'Saved on this phone. It is sent after you sign in.')
     h.advance(HELD_RETRY_MS - 1)
     await h.outbox.flush('timer')
     assert.equal(h.sent.length, 1, 'not tried again before 15 minutes')
@@ -1166,4 +1173,76 @@ test('sync receipt follows the uploaded file through online and delayed sends, i
       assert.equal(record?.syncPointStatus, expected)
     }
   }
+})
+
+
+test('a signed-out, switched-account or switched-server retry holds the whole walk for its original identity', async () => {
+  const first = harness({ online: false })
+  await first.outbox.capture(roomScan())
+  for (const current of [null, { ...original, subject: 'other' }, { ...original, server: 'https://office.example' }]) {
+    const again = harness({ store: first.memory })
+    again.env.verifyDestination = async d => d.server === current?.server && d.subject === current.subject
+    await again.outbox.start()
+    const [held] = await again.outbox.list()
+    assert.deepEqual(held!.destination, original)
+    assert.equal(held!.attempts, 0)
+    assert.equal(scanOutboxStateText(held!), DESTINATION_WAIT)
+    await again.outbox.retry(held!.localId)
+    await again.outbox.flush('retry')
+    assert.equal(again.sent.length + again.asked.length, 0)
+    assert.equal(first.memory.bodies.size, 1)
+    await settle()
+  }
+  const originalUser = harness({ store: first.memory })
+  await originalUser.outbox.flush('online')
+  assert.equal(originalUser.asked.length, 1)
+  assert.equal(originalUser.sent.length, 1)
+})
+
+test('legacy and unknown identities are never inferred from the current login, even after Retry', async () => {
+  const h = harness()
+  await h.memory.store.add(row({ destination: undefined, state: 'uploading' }), body())
+  await h.outbox.start()
+  await h.outbox.capture(roomScan({ destination: null }))
+  for (const item of await h.outbox.list()) {
+    assert.equal(scanOutboxStateText(item), UNBOUND_WAIT)
+    await h.outbox.retry(item.localId)
+  }
+  await h.outbox.flush('retry')
+  assert.equal(h.sent.length + h.asked.length, 0)
+  assert.equal(h.memory.bodies.size, 2)
+})
+
+test('a switch while adding a room stops the upload even on the storage-full path', async () => {
+  for (const full of [false, true]) {
+    const h = harness()
+    if (full) h.memory.store.add = async () => { throw new Error('storage full') }
+    let active = true
+    h.env.destinationCurrent = () => active
+    h.placeAnswers(async () => { active = false; return { kind: 'room', areaId: 'office' } })
+    const result = await h.outbox.capture(roomScan())
+    assert.equal(h.sent.length, 0)
+    assert.equal(result.outcome, full ? 'failed' : 'queued')
+    if (!full) assert.equal((await h.outbox.list())[0]!.reason, DESTINATION_WAIT)
+  }
+})
+
+test('the destination is copied before storage yields and a different owner cannot supersede an autosave', async () => {
+  const h = harness({ online: false })
+  const chosen = { ...original }
+  const saving = h.outbox.capture(scan('a', { autoSaved: true, destination: chosen }))
+  chosen.subject = 'changed'
+  await saving
+  await h.outbox.capture(scan('b', { autoSaved: true, destination: chosen }))
+  assert.deepEqual((await h.outbox.list()).map(r => r.destination), [original, chosen])
+})
+
+test('a browser account change while checking health blocks the model before dispatch', async () => {
+  const h = harness()
+  let originalCookie = true
+  h.env.verifyDestination = async () => originalCookie
+  h.env.serverAnswers = async () => { originalCookie = false; return true }
+  await h.outbox.capture(scan())
+  assert.equal(h.sent.length, 0)
+  assert.equal((await h.outbox.list())[0]!.reason, DESTINATION_WAIT)
 })

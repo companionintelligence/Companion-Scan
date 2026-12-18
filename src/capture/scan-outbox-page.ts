@@ -6,12 +6,13 @@
  * always had, and nothing it does reaches this file. Its upload is the page's own fetch, from before the page queue
  * (src/page-upload-queue.ts) is put in front of it, so a native shell's page queue never holds a scan as well.
  */
-import { apiUrl } from '../shared/api-base.ts'
+import { apiCredentials, apiUrl, isNativeShell, shellSessionToken } from '../shared/api-base.ts'
+import { destinationCurrent, primeDestination, verifyDestination, type ScanDestination } from '../shared/scan-destination.ts'
 import { CROP_FIELD_PREFIX } from '../shared/scan-crops.ts'
 import { SCAN_OUTBOX_DB_NAME } from '../shared/storage-keys.ts'
 import { ROOM_PLAN_PART } from '../world/room-plan.ts'
 import { browserFrameSyncEnv, noQueueHeaders } from '../project/frame-sync.ts'
-import { addRoomToPlace } from '../project/new-room.ts'
+import { addRoomToPlace, type NewRoom } from '../project/new-room.ts'
 import { RETRY_HELD_EVENT, type QueueNotice } from '../page-upload-queue.ts'
 import {
   createScanOutbox,
@@ -122,16 +123,62 @@ export function scanForm(body: ScanBody, filename: string): FormData {
 }
 
 /**
- * One try: POST /upload-scan with the scan's key. A same-origin page with a worker asks the worker not to queue it
- * (noQueueHeaders): the outbox holds the scan, so a second copy in the worker's queue would send it twice.
+ * Use the original origin and the credential just checked, even if a shell renews its session
+ * before the fetch wrapper runs. Cookies can change in another tab, so ask the server to check
+ * the expected subject against the request too. The header is a precondition, never a grant.
  */
-export function sendScan(send: typeof fetch, body: ScanBody, filename: string, uploadKey: string): Promise<Response> {
-  return send(apiUrl(UPLOAD_PATH), {
+export function destinationFetch(send: typeof fetch, target: ScanDestination): typeof fetch {
+  return async (input, init) => {
+    const url = new URL(input instanceof Request ? input.url : String(input), target.server)
+    if (url.origin !== target.server || !destinationCurrent(target)) return new Response(null, { status: 403 })
+    const headers = new Headers(init?.headers)
+    const owner = target.subject
+    headers.set('X-Scan-Owner', owner === null ? 'none' : owner === 'none' ? '%6Eone' : encodeURIComponent(owner))
+    const token = shellSessionToken()
+    if (token) headers.set('Authorization', 'Bearer ' + token)
+    return send(url.href, { ...init, headers, credentials: isNativeShell() ? 'omit' : apiCredentials(), redirect: 'error' })
+  }
+}
+
+/** An XHR can follow a redirect with the entire model. Fetch keeps redirects off.
+ * Mark the send as started for Finish's slow-upload action, without guessing a byte count. */
+export async function sendScan(
+  send: typeof fetch, body: ScanBody, filename: string, uploadKey: string, onProgress?: UploadProgress,
+): Promise<Response> {
+  const sending = send(UPLOAD_PATH, {
     method: 'POST',
     headers: { [UPLOAD_KEY_HEADER]: uploadKey, ...noQueueHeaders() },
     body: scanForm(body, filename),
+    redirect: 'error',
     signal: AbortSignal.timeout(UPLOAD_TIMEOUT_MS),
   })
+  onProgress?.(0, 0)
+  const reply = await sending
+  if (reply.ok) onProgress?.(body.glb.byteLength, body.glb.byteLength)
+  return reply
+}
+
+/** A room can require a GET, a PUT and a retry. Validate every step, including after
+ * a conflict response. The PUT contains private room names even without the scan. */
+export async function addBoundRoom(send: typeof fetch, target: ScanDestination, room: NewRoom) {
+  const guarded = destinationFetch(send, target)
+  let denied = false
+  const answer = await addRoomToPlace(room, {
+    ...browserFrameSyncEnv(),
+    url: path => new URL(path, target.server).href,
+    requestTimeoutMs: ROOM_ANSWER_MS,
+    fetchFn: async (url, init) => {
+      if (!await verifyDestination(target)) {
+        denied = true
+        return new Response(null, { status: 401 })
+      }
+      const reply = await guarded(url, init)
+      denied = reply.status === 403
+      return reply
+    },
+  })
+  // A refused identity must hold the upload, never file a scan without this room.
+  return denied ? { kind: 'not-now' as const, status: 403 } : answer
 }
 
 /**
@@ -146,72 +193,6 @@ export async function scanServerAnswers(send: typeof fetch): Promise<boolean> {
   } catch {
     return false
   }
-}
-
-/** The parts of XMLHttpRequest the progress send uses: the page's, or a test's. */
-export interface ProgressRequest {
-  open(method: string, url: string): void
-  setRequestHeader(name: string, value: string): void
-  send(body: FormData): void
-  getAllResponseHeaders(): string
-  timeout: number
-  responseType: XMLHttpRequestResponseType
-  readonly status: number
-  readonly statusText: string
-  readonly response: unknown
-  readonly upload: { addEventListener(type: 'progress', listener: (event: { loaded: number; total: number; lengthComputable: boolean }) => void): void }
-  addEventListener(type: 'load' | 'error' | 'timeout' | 'abort', listener: () => void): void
-}
-
-/** Statuses whose Response can have no body. */
-const NULL_BODY_STATUSES = [101, 103, 204, 205, 304]
-
-/** A Response from an answered XMLHttpRequest, as fetch would have given it: its status, its headers and its body. */
-function responseOf(xhr: ProgressRequest): Response {
-  const headers = new Headers()
-  for (const line of xhr.getAllResponseHeaders().trim().split(/[\r\n]+/)) {
-    const at = line.indexOf(':')
-    if (at > 0) headers.append(line.slice(0, at).trim(), line.slice(at + 1).trim())
-  }
-  const body = NULL_BODY_STATUSES.includes(xhr.status) ? null : (xhr.response as ArrayBuffer | null)
-  return new Response(body, { status: xhr.status, statusText: xhr.statusText, headers })
-}
-
-/**
- * sendScan's request, made with XMLHttpRequest so its bytes can be reported as they go (fetch has no upload progress):
- * the same method, address, headers, body and time limit, so the server and the worker see the same request. It
- * resolves with the answer as a Response and rejects when none came, as fetch does. In a shell the session's Bearer is
- * added as it opens (installShellSession, src/shared/shell-sign-in.ts), as fetch adds it.
- */
-export function sendScanWithProgress(
-  body: ScanBody,
-  filename: string,
-  uploadKey: string,
-  onProgress: UploadProgress,
-  request: () => ProgressRequest = () => new XMLHttpRequest(),
-): Promise<Response> {
-  return new Promise<Response>((resolve, reject) => {
-    const xhr = request()
-    xhr.open('POST', apiUrl(UPLOAD_PATH))
-    const headers: Record<string, string> = { [UPLOAD_KEY_HEADER]: uploadKey, ...noQueueHeaders() }
-    for (const [name, value] of Object.entries(headers)) xhr.setRequestHeader(name, value)
-    xhr.timeout = UPLOAD_TIMEOUT_MS
-    xhr.responseType = 'arraybuffer'
-    xhr.upload.addEventListener('progress', (event) => {
-      if (event.lengthComputable) onProgress(event.loaded, event.total)
-    })
-    xhr.addEventListener('load', () => {
-      try {
-        resolve(responseOf(xhr))
-      } catch (error) {
-        reject(error instanceof Error ? error : new TypeError(String(error)))
-      }
-    })
-    xhr.addEventListener('error', () => reject(new TypeError('Failed to fetch')))
-    xhr.addEventListener('timeout', () => reject(new DOMException('The upload took too long', 'TimeoutError')))
-    xhr.addEventListener('abort', () => reject(new DOMException('The upload was stopped', 'AbortError')))
-    xhr.send(scanForm(body, filename))
-  })
 }
 
 export interface ScanOutboxPageOptions {
@@ -254,6 +235,7 @@ function askingForPersistence(store: ScanOutboxStore): ScanOutboxStore {
  * read: the export then keeps its one upload and the worker's queue, as it always did.
  */
 export async function openScanOutbox(options: ScanOutboxPageOptions): Promise<ScanOutbox | null> {
+  void primeDestination()
   if (current) return current
   if (typeof indexedDB === 'undefined') return null
   const store = indexedDbOutboxStore(indexedDB)
@@ -265,10 +247,11 @@ export async function openScanOutbox(options: ScanOutboxPageOptions): Promise<Sc
   }
   const outbox = createScanOutbox({
     store: askingForPersistence(store),
-    send: (body, filename, uploadKey, onProgress) =>
-      onProgress ? sendScanWithProgress(body, filename, uploadKey, onProgress) : sendScan(options.fetch, body, filename, uploadKey),
-    // With the fetch the scan is sent with, so no queue keeps the write of a room its scan has yet to follow.
-    addRoom: (room) => addRoomToPlace(room, { ...browserFrameSyncEnv(), fetchFn: options.fetch, requestTimeoutMs: ROOM_ANSWER_MS }),
+    verifyDestination,
+    destinationCurrent,
+    send: (body, filename, uploadKey, onProgress, target) =>
+      sendScan(destinationFetch(options.fetch, target), body, filename, uploadKey, onProgress),
+    addRoom: (room, target) => addBoundRoom(options.fetch, target, room),
     online: () => typeof navigator === 'undefined' || navigator.onLine !== false,
     serverAnswers: () => scanServerAnswers(options.fetch),
     now: () => Date.now(),

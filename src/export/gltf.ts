@@ -60,7 +60,9 @@ import { apiUrl, isCapacitorShell } from '../shared/api-base.ts'
 import { labelDisplayHex } from '../shared/cv-palette.ts'
 import { calibrationFrameIdOf } from '../world/frame-replacement.ts'
 import { CROP_FIELD_PREFIX, cropReference } from '../shared/scan-crops.ts'
-import { scanOutboxForCapture } from '../capture/scan-outbox-page.ts'
+import { type ScanDestination, verifyDestination } from '../shared/scan-destination.ts'
+import { noQueueHeaders } from '../project/frame-sync.ts'
+import { destinationFetch, scanOutboxForCapture } from '../capture/scan-outbox-page.ts'
 import { syncReceipt, type SyncPointStatus, type FinishedWalk, type UploadProgress } from '../capture/scan-outbox.ts'
 import { OBJECT_FACT_KEYS, isFactsEmpty } from '../shared/object-facts.ts'
 import { isObjectId } from '../shared/object-id.ts'
@@ -223,6 +225,9 @@ function simulationTagFields(simulation: SimulationExport, objectId: string): Si
 }
 
 export interface ExportData {
+  /** The walk's identity, frozen before the camera opens. The direct fallback also
+   * uses the original fetch, before the generic queue can capture a second copy. */
+  walkUpload?: { destination: Promise<ScanDestination | null>; send: typeof fetch }
   store: Pick<DetectionStore, 'currentRunDetections' | 'sessionId' | 'serverSessionOfThisRun'>
   simulation?: SimulationExport
   pointCloud: PointCloud
@@ -917,9 +922,11 @@ async function uploadToServer(
     const metadata = scanMetadata(filename, data, boxes, objectIds, sceneGraph, autoSaved, capturedAt, serverSessionId, lidar)
     // Kept on the device before it is sent, and sent again until the server holds it (src/capture/scan-outbox.ts). Only the
     // writer page has an outbox: a read-only tab, or a page whose database would not open, keeps the one upload below.
+    const target = await data.walkUpload?.destination
     const outbox = scanOutboxForCapture()
     if (outbox) {
       const kept = await outbox.capture({
+        destination: target ?? null,
         filename,
         sessionId: serverSessionId,
         scanKey: scanEntry?.scanId ?? null,
@@ -950,7 +957,12 @@ async function uploadToServer(
       form.append(`${CROP_FIELD_PREFIX}${objectId}`, new Blob([crop as Uint8Array<ArrayBuffer>], { type: 'image/jpeg' }), `${objectId}.jpg`)
     }
     const url = apiUrl('/upload-scan')
-    const resp = await fetch(url, { method: 'POST', body: form })
+    // A walk without working IndexedDB gets one checked attempt. Keep it open on
+    // refusal instead of copying it into an older queue without an owner.
+    if (data.walkUpload && (!target || !await verifyDestination(target))) return { outcome: 'failed' }
+    const resp = data.walkUpload && target
+      ? await destinationFetch(data.walkUpload.send, target)(url, { method: 'POST', body: form, headers: noQueueHeaders() })
+      : await fetch(url, { method: 'POST', body: form, redirect: 'error' })
     // Which scan this is, so that a newer save of it can take the place of an autosave held for a sign-in.
     const tag = { scanKey: scanEntry?.scanId, autoSaved }
     // Queued offline is a 2xx, so the success branch below used to run and
@@ -974,7 +986,7 @@ async function uploadToServer(
     }
     // The server wants a sign-in. Nothing is wrong with the scan, and in an app this is its only copy, so it is kept on
     // the device and sent once the person has signed in. When it cannot be kept, this is the failure it looks like.
-    if (SIGN_IN_STATUSES.includes(resp.status) && await holdScanUpload(url, form, resp.status, tag, showQueueNotice)) {
+    if (!data.walkUpload && SIGN_IN_STATUSES.includes(resp.status) && await holdScanUpload(url, form, resp.status, tag, showQueueNotice)) {
       console.warn(`[export] The server wants a sign-in (${resp.status}): the scan is kept on this device until then`)
       return { outcome: 'queued-offline', heldForSignIn: true }
     }

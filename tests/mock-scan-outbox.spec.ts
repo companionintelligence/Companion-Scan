@@ -23,6 +23,12 @@ interface StoredRow {
   localId: string
 }
 
+// These walks were opened online as this user. The camera can finish one offline.
+test.beforeEach(async ({ page }) => {
+  await page.route('**/health', route => route.fulfill({ json: { status: 'ok' } }))
+  await page.route('**/authenticate/whoami', route => route.fulfill({ json: { sub: 'walk-owner' } }))
+})
+
 const BODY = {
   glb: Array.from(new TextEncoder().encode('glTF-body')),
   metadata: '{"scanName":"room-scan-mock","detectionCount":0}',
@@ -44,6 +50,7 @@ async function captureScan(page: Page, filename: string): Promise<{ outcome: str
     const handle = await outbox.openScanOutbox({ fetch: window.fetch.bind(window), notify: () => {}, synced: () => {} })
     if (!handle) throw new Error('the outbox did not open')
     const result = await handle.capture({
+      destination: { server: location.origin, subject: 'walk-owner' },
       filename,
       sessionId: null,
       scanKey: 'entry-mock',
@@ -89,6 +96,7 @@ async function sendNow(page: Page, trigger: 'online' | 'retry'): Promise<void> {
 
 /** The server is there: the outbox asks before each try. */
 test.beforeEach(async ({ page }) => {
+  await page.route('**/health', route => route.fulfill({ json: { status: 'ok' } }))
   await page.route('**/health', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: '{"status":"ok","model":"mock"}' }))
 })
 
@@ -196,4 +204,30 @@ test('a scan kept while the server is away goes by itself once it answers, with 
   await page.clock.runFor(15_000)
   await expect.poll(async () => (await storedRows(page))[0]?.state).toBe('synced')
   expect(keys).toEqual([`no-session:${captured.localId}`])
+})
+
+
+test('an offline scan survives an account change and reload, and waits for its original owner', async ({ page, context }) => {
+  let sub = 'walk-owner'
+  await page.route('**/authenticate/whoami', route => route.fulfill({ json: { sub } }))
+  await page.route('**/health', route => route.fulfill({ json: { status: 'ok' } }))
+  const owners: string[] = []
+  await page.route('**/upload-scan', route => {
+    owners.push(route.request().headers()['x-scan-owner'] ?? '')
+    return route.fulfill({ json: { filename: 'owner.glb' } })
+  })
+  await page.goto('/404.html')
+  await warm(page)
+  await context.setOffline(true)
+  const captured = await captureScan(page, 'private.glb')
+  sub = 'other'
+  await context.setOffline(false)
+  await page.reload()
+  await sendNow(page, 'retry')
+  expect(owners).toEqual([])
+  expect(await storedRows(page)).toEqual([{ state: 'queued', attempts: 0, localId: captured.localId }])
+  sub = 'walk-owner'
+  await sendNow(page, 'retry')
+  expect(owners).toEqual(['walk-owner'])
+  expect((await storedRows(page))[0]?.state).toBe('synced')
 })

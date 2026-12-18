@@ -17,8 +17,8 @@ import {
   scanForm,
   scanServerAnswers,
   sendScan,
-  sendScanWithProgress,
-  type ProgressRequest,
+  destinationFetch,
+  addBoundRoom,
 } from '../../../src/capture/scan-outbox-page.ts'
 import {
   OUTBOX_RETRY_MS,
@@ -27,10 +27,10 @@ import {
   UPLOAD_MAX_BYTES,
   UPLOAD_MAX_GLB_BYTES,
   UPLOAD_PATH,
-  UPLOAD_TIMEOUT_MS,
   type ScanBody,
   type ScanOutboxRecord,
 } from '../../../src/capture/scan-outbox.ts'
+import { primeDestination, forgetDestination } from '../../../src/shared/scan-destination.ts'
 import { SCAN_OUTBOX_DB_NAME } from '../../../src/shared/storage-keys.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
@@ -272,79 +272,66 @@ test('a try is a POST to the upload route, named with its key, and it is not a w
   assert.ok(sent[0]!.init.signal, 'a try that never answers ends')
 })
 
-/** An XMLHttpRequest stand-in that keeps what it was asked to send and answers as the test says. */
-class FakeRequest implements ProgressRequest {
-  method = ''
-  url = ''
-  headers: Record<string, string> = {}
-  body: FormData | null = null
-  timeout = 0
-  responseType: XMLHttpRequestResponseType = ''
-  status = 0
-  statusText = ''
-  response: unknown = null
-  private responseHeaders = ''
-  private listeners = new Map<string, Array<() => void>>()
-  private progress: Array<(event: { loaded: number; total: number; lengthComputable: boolean }) => void> = []
-  readonly upload = { addEventListener: (_type: 'progress', listener: (event: { loaded: number; total: number; lengthComputable: boolean }) => void) => { this.progress.push(listener) } }
-  open(method: string, url: string): void { this.method = method; this.url = url }
-  setRequestHeader(name: string, value: string): void { this.headers[name] = value }
-  send(body: FormData): void { this.body = body }
-  getAllResponseHeaders(): string { return this.responseHeaders }
-  addEventListener(type: string, listener: () => void): void { this.listeners.set(type, [...(this.listeners.get(type) ?? []), listener]) }
-  sent(loaded: number, total: number): void { for (const listener of this.progress) listener({ loaded, total, lengthComputable: true }) }
-  answer(status: number, body: string, headers = 'content-type: application/json\r\n'): void {
-    this.status = status
-    this.statusText = status === 200 ? 'OK' : 'Error'
-    this.response = new TextEncoder().encode(body).buffer
-    this.responseHeaders = headers
-    for (const listener of this.listeners.get('load') ?? []) listener()
+test('Finish refuses redirects and preserves the slow-upload action without estimating progress', async () => {
+  const progress: number[][] = []
+  const send: typeof fetch = async (_, init) => {
+    assert.equal(init?.redirect, 'error')
+    assert.ok(init?.signal)
+    return Response.json({ filename: 'saved.glb' })
   }
-  fail(type: 'error' | 'timeout'): void { for (const listener of this.listeners.get(type) ?? []) listener() }
-}
-
-test('Finish\'s send is the same request as the fetch it stands in for, and reports its bytes (wave 29, 0009)', async () => {
-  const fetched: Array<{ url: string; init: RequestInit }> = []
-  const send = (async (url: string, init: RequestInit) => {
-    fetched.push({ url, init })
-    return new Response('{}', { status: 200 })
-  }) as unknown as typeof fetch
-  await sendScan(send, sampleBody(), 'room-scan.glb', 'sess-abc:scan-1')
-  const xhr = new FakeRequest()
-  const progress: Array<[number, number]> = []
-  const answer = sendScanWithProgress(sampleBody(), 'room-scan.glb', 'sess-abc:scan-1', (sent, total) => progress.push([sent, total]), () => xhr)
-  assert.equal(xhr.method, fetched[0]!.init.method)
-  assert.equal(xhr.url, fetched[0]!.url)
-  assert.deepEqual(xhr.headers, fetched[0]!.init.headers, 'the same headers: the upload key, and the worker header where there is a worker')
-  const entries = (form: FormData) => [...form.entries()].map(([name, value]) => [name, typeof value === 'string' ? value : `${value.type}:${value.size}`])
-  assert.deepEqual(entries(xhr.body!), entries(fetched[0]!.init.body as FormData), 'the same parts')
-  assert.equal(xhr.timeout, UPLOAD_TIMEOUT_MS, 'a try that never answers ends, at the fetch\'s limit')
-  xhr.sent(3e6, 5e6)
-  xhr.sent(5e6, 5e6)
-  assert.deepEqual(progress, [[3e6, 5e6], [5e6, 5e6]])
-  xhr.answer(200, '{"filename":"room-scan-1.glb"}', 'content-type: application/json\r\nx-scan: 1\r\n')
-  const response = await answer
-  assert.equal(response.status, 200)
-  assert.equal(response.headers.get('x-scan'), '1')
-  assert.deepEqual(await response.json(), { filename: 'room-scan-1.glb' })
+  const response = await sendScan(send, sampleBody(), 'room.glb', 'key', (...bytes) => progress.push(bytes))
+  assert.deepEqual(await response.json(), { filename: 'saved.glb' })
+  const size = sampleBody().glb.byteLength
+  assert.deepEqual(progress, [[0, 0], [size, size]])
+  const failed = await sendScan(async () => new Response(null, { status: 500 }), sampleBody(), 'room.glb', 'key')
+  assert.equal(failed.status, 500)
+  await assert.rejects(sendScan(async () => { throw new Error('offline') }, sampleBody(), 'room.glb', 'key'))
 })
 
-test('Finish\'s send answers a refusal as fetch does, and rejects when nothing answers', async () => {
-  const refused = new FakeRequest()
-  const answer = sendScanWithProgress(sampleBody(), 'room-scan.glb', 'k', () => {}, () => refused)
-  refused.answer(500, '{"error":"disk full"}')
-  const response = await answer
-  assert.equal(response.ok, false)
-  assert.equal(response.status, 500)
-  const empty = new FakeRequest()
-  const noBody = sendScanWithProgress(sampleBody(), 'room-scan.glb', 'k', () => {}, () => empty)
-  empty.answer(204, '')
-  assert.equal((await noBody).status, 204, 'a status with no body is answered with none')
-  for (const how of ['error', 'timeout'] as const) {
-    const lost = new FakeRequest()
-    const tried = sendScanWithProgress(sampleBody(), 'room-scan.glb', 'k', () => {}, () => lost)
-    lost.fail(how)
-    await assert.rejects(tried, undefined, `${how}: rejected, as fetch rejects`)
+test('only a matching destination can send a walk or add its room, including after a logout between GET and PUT', async () => {
+  const before = globalThis.fetch
+  const doc = globalThis as unknown as { location?: URL }
+  const server = 'https://home.example'
+  let subject: string | null = 'étage / 2'
+  doc.location = new URL(server)
+  globalThis.fetch = async input => {
+    if (String(input).endsWith('/authenticate/status')) return Response.json({ enabled: false })
+    return subject === null ? new Response(null, { status: 404 }) : Response.json({ sub: subject })
+  }
+  try {
+    const writes: string[] = []
+    const send: typeof fetch = async (url, init) => {
+      assert.equal(new URL(String(url)).origin, server)
+      assert.equal(init?.redirect, 'error')
+      writes.push(new Headers(init?.headers).get('X-Scan-Owner')!)
+      return Response.json({})
+    }
+    for (const [sub, header] of [['étage / 2', '%C3%A9tage%20%2F%202'], ['none', '%6Eone'], [null, 'none']] as const) {
+      subject = sub
+      const target = await primeDestination()
+      assert.ok(target)
+      await sendScan(destinationFetch(send, target), sampleBody(), 'room.glb', 'key')
+      assert.equal(writes.at(-1), header)
+      assert.equal((await destinationFetch(send, target)('https://other.example/upload-scan')).status, 403)
+      forgetDestination()
+      assert.equal((await destinationFetch(send, target)('/upload-scan')).status, 403)
+    }
+    assert.equal(writes.length, 3)
+    subject = 'original'
+    const target = await primeDestination()
+    assert.ok(target)
+    const calls: string[] = []
+    await addBoundRoom(async (_, init) => {
+      calls.push(init?.method ?? 'GET')
+      assert.equal(new Headers(init?.headers).get('X-Scan-Owner'), 'original')
+      subject = 'another'
+      return Response.json({ projectId: 'home', areas: [], updatedAt: 1 })
+    }, target, { projectId: 'home', area: { name: 'Study', kind: 'room', areaId: 'area-study', parentAreaId: null } })
+    assert.deepEqual(calls, ['GET'])
+  } finally {
+    globalThis.fetch = before
+    forgetDestination()
+    delete doc.location
   }
 })
 
@@ -368,7 +355,7 @@ test('the upload header and key length are the server\'s: server/scan_upload_rep
 
 test('the server reads the key header across origins: the shell\'s preflight is allowed to send it', () => {
   const server = read('server/main.ts')
-  assert.match(server, /allowHeaders: \['Content-Type', 'Authorization', 'MCP-Protocol-Version', 'Idempotency-Key'\]/)
+  assert.match(server, /allowHeaders: \['Content-Type', 'Authorization', 'MCP-Protocol-Version', 'Idempotency-Key', 'X-Scan-Owner'\]/)
 })
 
 // ── Where the outbox is wired ─────────────────────────────────────────────────────────────────────
@@ -406,7 +393,8 @@ test('the button counts the scans the server does not hold, and opens Scans on t
 test('the export keeps the scan in the outbox when there is one, and keeps the one upload it had otherwise', () => {
   const gltf = read('src/export/gltf.ts')
   const outbox = gltf.indexOf('const outbox = scanOutboxForCapture()')
-  const legacy = gltf.indexOf("const resp = await fetch(url, { method: 'POST', body: form })")
+  const legacy = gltf.indexOf("await destinationFetch(data.walkUpload.send, target)(url")
+  assert.match(gltf, /if \(data\.walkUpload && \(!target \|\| !await verifyDestination\(target\)\)\) return \{ outcome: 'failed' \}/)
   assert.ok(outbox > 0 && legacy > outbox, 'the outbox is asked first; the direct upload is the fallback')
   assert.match(gltf, /scanKey: scanEntry\?\.scanId \?\? null/)
   assert.match(gltf, /\.\.\.\(data\.walk \? \{ walk: data\.walk \} : \{\}\)/)
