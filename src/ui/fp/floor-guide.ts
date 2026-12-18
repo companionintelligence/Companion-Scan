@@ -1,0 +1,144 @@
+import { floorHit } from '../../ar/floor-mark.ts'
+import { trackingIsUsable } from '../../ar/tracking-quality.ts'
+import type { ARProvider } from '../../ar/provider.ts'
+import { frameRay, projectToFrame, type ProjectableFrame } from '../../shared/frame-projection.ts'
+import { castSceneRay } from '../../spatial/scene-raycast.ts'
+import type { SceneGraphSummary, Vec3 } from '../../world/types.ts'
+import { h } from './dom.ts'
+
+type View = Pick<ARProvider, 'floorView' | 'sceneGraph' | 'trackingStatus' | 'getFrameEpoch'>
+type Target = { point: Vec3 | null; signal: 'blocked' | 'ready' | 'pending' | 'set'; label: string }
+export interface FloorPreview {
+  first: Vec3 | null
+  second: Vec3 | null
+  aiming: boolean
+  waiting: boolean
+  measuring?: boolean
+  minM?: number
+}
+
+/** Preview the nearest measured surface at exactly the same canvas pixel as the
+ * placement button. The native tap sampler still verifies the actual reading. */
+export function floorTarget(frame: ProjectableFrame | null, room: SceneGraphSummary | null, epoch: number, state: FloorPreview): Target {
+  const blocked = (label: string): Target => ({ point: null, signal: 'blocked', label })
+  if (!frame) return blocked('Tracking lost · Hold still')
+  if (state.measuring || !room?.planes.some(p => p.epoch === epoch && p.semanticLabel === 'floor')) {
+    return blocked('Finding floor · Sweep slowly')
+  }
+  if (state.waiting) return { point: null, signal: 'pending', label: 'Checking · Hold still' }
+  if (!state.aiming) return { point: null, signal: 'set', label: state.second ? 'Direction set' : 'First point set' }
+  const ray = frameRay(frame, 500, 500)
+  if (!ray || ray.direction.y > -0.2) return blocked('Point down at the floor')
+  const hit = castSceneRay(room, ray.origin, ray.direction)
+  const floor = floorHit(room, hit)
+  if (!hit || !floor || floor.epoch !== epoch) return blocked('Aim at clear floor')
+  if (hit.distance > 4) return blocked('Move closer to the spot')
+  const point = floor.position
+  if (!state.first) return { point, signal: 'ready', label: 'Floor ready' }
+  const d = Math.hypot(point.x - state.first.x, point.z - state.first.z)
+  if (d < (state.minM ?? 0.5)) return { point, signal: 'blocked', label: d.toFixed(1) + ' m · Aim farther away' }
+  return { point, signal: 'ready', label: d.toFixed(1) + ' m from point 1' }
+}
+
+const NS = 'http://www.w3.org/2000/svg'
+
+/** Project rings in the horizontal world plane. Screen-space circles flatten
+ * incorrectly at oblique angles, so every vertex uses the display lens. */
+export function floorDrawing(frame: ProjectableFrame, first: Vec3 | null, end: Vec3 | null) {
+  const project = (p: Vec3) => projectToFrame(frame, p, { marginPx: 3000, nearM: 0.12, farM: 8 })
+  const path = (points: Vec3[]) => {
+    let d = '', pen = 'M'
+    for (const p of points) {
+      const pix = project(p)
+      if (!pix) { pen = 'M'; continue }
+      d += pen + pix.u.toFixed(1) + ' ' + pix.v.toFixed(1)
+      pen = 'L'
+    }
+    return d
+  }
+  function ring(p: Vec3 | null) {
+    if (!p) return ''
+    return path(Array.from({ length: 33 }, (_, i) => {
+      const a = i * Math.PI / 16
+      return { x: p.x + 0.12 * Math.cos(a), y: p.y, z: p.z + 0.12 * Math.sin(a) }
+    }))
+  }
+  let arrow = ''
+  if (first && end) {
+    const dx = end.x - first.x, dz = end.z - first.z
+    const len = Math.hypot(dx, dz)
+    if (len > 0.25) {
+      const at = (t: number, side = 0) => ({
+        x: first.x + dx * t - dz / len * side,
+        y: first.y, z: first.z + dz * t + dx / len * side,
+      })
+      // Sampling the segment clips it as point 1 moves behind the user.
+      arrow = path(Array.from({ length: 25 }, (_, i) => at(0.12 / len + (1 - 0.24 / len) * i / 24)))
+      arrow += path([at(1 - 0.24 / len, 0.08), at(1 - 0.12 / len), at(1 - 0.24 / len, -0.08)])
+    }
+  }
+  return { first: first && project(first), end: end && project(end), origin: ring(first), facing: ring(end), arrow }
+}
+
+export function mountFloorGuide(doc: Document, host: HTMLElement, canvas: HTMLElement, provider: View) {
+  const layer = h(doc, 'div', 'fp-floor-guide')
+  layer.hidden = true
+  const svg = doc.createElementNS(NS, 'svg')
+  svg.setAttribute('viewBox', '0 0 1000 1000')
+  svg.setAttribute('preserveAspectRatio', 'none')
+  svg.setAttribute('aria-hidden', 'true')
+  const line = (name: string) => {
+    const el = doc.createElementNS(NS, 'path')
+    el.setAttribute('class', name)
+    el.setAttribute('vector-effect', 'non-scaling-stroke')
+    svg.append(el)
+    return el
+  }
+  const direction = line('fp-floor-direction')
+  const origin = line('fp-floor-origin')
+  const facing = line('fp-floor-facing')
+  const one = h(doc, 'div', 'fp-floor-pin', { 'aria-hidden': 'true' }, ['1'])
+  const two = h(doc, 'div', 'fp-floor-pin', { 'aria-hidden': 'true' }, ['2'])
+  const reticle = h(doc, 'div', 'fp-floor-target')
+  const label = h(doc, 'div', 'fp-floor-label', { role: 'status' })
+  layer.append(svg, one, two, reticle, label)
+  host.append(layer)
+  const pin = (el: HTMLElement, pixel: { u: number; v: number } | null) => {
+    el.hidden = !pixel
+    if (pixel) { el.style.setProperty('--floor-u', pixel.u / 10 + '%'); el.style.setProperty('--floor-v', pixel.v / 10 + '%') }
+  }
+
+  let room: SceneGraphSummary | null = null
+  let until = 0
+  let scene: View['sceneGraph']
+  function draw(state: FloorPreview | null, compact = false): Target | null {
+    if (!state) { layer.hidden = true; return null }
+    const frame = trackingIsUsable(provider.trackingStatus()) ? provider.floorView?.() ?? null : null
+    const rect = canvas.getBoundingClientRect()
+    const now = performance.now()
+    if (scene !== provider.sceneGraph || now >= until) {
+      scene = provider.sceneGraph
+      room = scene?.snapshot() ?? null
+      until = now + 200
+    }
+    const target = floorTarget(frame, room, provider.getFrameEpoch?.() ?? 0, state)
+    layer.hidden = compact && (!frame || target.signal !== 'set')
+    layer.dataset.signal = target.signal
+    layer.classList.toggle('is-compact', compact)
+    layer.style.setProperty('--floor-left', rect.left + 'px')
+    layer.style.setProperty('--floor-top', rect.top + 'px')
+    layer.style.setProperty('--floor-width', rect.width + 'px')
+    layer.style.setProperty('--floor-height', rect.height + 'px')
+    label.hidden = compact || !state.aiming
+    reticle.hidden = !state.aiming
+    if (label.textContent !== target.label) label.textContent = target.label
+    const shape = frame && floorDrawing(frame, state.first, state.aiming ? target.point : state.second)
+    pin(one, shape?.first ?? null)
+    pin(two, compact || state.aiming ? null : shape?.end ?? null)
+    origin.setAttribute('d', shape?.origin ?? '')
+    facing.setAttribute('d', compact ? '' : shape?.facing ?? '')
+    direction.setAttribute('d', shape?.arrow ?? '')
+    return target
+  }
+  return { draw }
+}

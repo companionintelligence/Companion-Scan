@@ -1341,6 +1341,11 @@ export class NativeARProvider implements ARProvider, ImageHitTestContract {
     return this.tracking
   }
 
+  floorView() {
+    if (this.delegate || !this.nativeRunning || !this.projection || !this.transform || !(this.projection[0]! > 0 && this.projection[5]! > 0)) return null
+    return { pose: this.getPose(), intrinsics: intrinsicsFromProjection(this.projection, { width: 1000, height: 1000 }) }
+  }
+
   getCameraFovY(): number {
     if (this.delegate) return this.delegate.getCameraFovY()
     return this.fovYDeg

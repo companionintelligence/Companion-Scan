@@ -239,6 +239,8 @@ export interface ARProvider {
 
   /** Return the current camera pose without blocking. */
   getPose(): Pose
+  /** Display projection in a 1000 × 1000 normalised canvas. Principal point included. */
+  floorView?(): { pose: Pose; intrinsics: CameraIntrinsics } | null
 
   /**
    * Returns true once the AR runtime has produced a real pose.

@@ -3,6 +3,7 @@ import test from 'node:test'
 import { NativeScene } from '../../../src/ar/native-scene.ts'
 import { roomWithMark } from '../../../src/ar/floor-mark.ts'
 import { readSyncAnchor } from '../../../src/shared/room-sync.ts'
+import { floorDrawing, floorTarget } from '../../../src/ui/fp/floor-guide.ts'
 import { mountPhoneSync, phoneFloorHit } from '../../../src/ui/phone-sync.ts'
 import type { StoredDetection } from '../../../src/scene/store.ts'
 import type { Vec3 } from '../../../src/world/types.ts'
@@ -21,18 +22,15 @@ const first = { x: 0, y: -1.59, z: 1 }
 const next = { x: 2, y: -1.6, z: 1 }
 function rig(engine: 'arcore' | 'arkit') {
   const scene = nativeRoom(engine)
-  const canvas = Object.assign(new EventTarget(), {
-    getBoundingClientRect: () => ({ left: 0, top: 0, width: 100, height: 100 } as DOMRect),
-  })
   const tags = new Map<string, StoredDetection>()
   const messages: string[] = []
   let hit: Vec3 | null = first
   let epoch = 3
   let count = 0
   const flow = mountPhoneSync({
-    canvas, scene: () => scene, run: () => 'run', epoch: () => epoch, blocked: () => null,
+    scene: () => scene, run: () => 'run', epoch: () => epoch, blocked: () => null,
     sample: async (x, y) => {
-      assert.deepEqual([x, y], [0.2, 0.7])
+      assert.deepEqual([x, y], [0.5, 0.5])
       return hit
     },
     store: async (worldPos, label) => {
@@ -47,12 +45,10 @@ function rig(engine: 'arcore' | 'arkit') {
   })
   async function tap(point: Vec3 | null) {
     hit = point
-    canvas.dispatchEvent(Object.assign(new Event('touchstart'), { targetTouches: [{ clientX: 20, clientY: 70 }] }))
-    canvas.dispatchEvent(Object.assign(new Event('pointerdown'), { pointerType: 'touch', clientX: 20, clientY: 70 }))
-    await new Promise<void>((resolve) => setImmediate(resolve))
+    await flow.place()
   }
   const room = () => roomWithMark(scene, scene.snapshot(), [...tags.values()])
-  return { flow, tap, tags, messages, room, shift: () => { epoch++ } }
+  return { flow, tap, tags, messages, room, scene, shift: () => { epoch++ } }
 }
 
 for (const engine of ['arcore', 'arkit'] as const) {
@@ -115,4 +111,71 @@ test('late samples after cancellation, tracking resets and misses cannot place a
   await ready.tap(next)
   ready.flow.reset()
   assert.equal(ready.room().syncAnchor, undefined)
+})
+
+const display = {
+  pose: { position: { x: 0, y: 0, z: 0 }, rotation: { x: -Math.SQRT1_2, y: 0, z: 0, w: Math.SQRT1_2 } },
+  intrinsics: { width: 1000, height: 1000, fx: 800, fy: 600, cx: 500, cy: 500 },
+}
+
+test('the ring follows the measured floor, blocks a reset, a short direction and foreground furniture', () => {
+  const room = nativeRoom('arkit').snapshot()
+  const first = { first: null, second: null, aiming: true, waiting: false }
+  const target = floorTarget(display, room, 3, first)
+  assert.equal(target.signal, 'ready')
+  assert.equal(target.point!.y, -1.6)
+  assert.equal(floorTarget(null, room, 3, first).signal, 'blocked')
+  assert.equal(floorTarget(display, room, 4, first).signal, 'blocked')
+  assert.equal(floorTarget(display, room, 3, { ...first, first: target.point }).signal, 'blocked')
+  assert.equal(floorTarget(display, room, 3, { ...first, waiting: true }).signal, 'pending')
+  const table = structuredClone(room.planes[0]!)
+  table.id = 'table'
+  table.pose.position.y = -0.7
+  table.semanticLabel = 'table'
+  const occluded = { ...room, planes: [...room.planes, table] }
+  assert.equal(floorTarget(display, occluded, 3, first).signal, 'blocked')
+})
+
+test('a floor ring and arrow move on screen as the camera moves, preserving the world anchor', () => {
+  const start = { x: 0, y: -1.6, z: 0 }
+  const shape = floorDrawing(display, start, next)
+  assert.ok(shape.origin.startsWith('M'))
+  assert.ok(shape.arrow.includes('L'))
+  assert.equal(Math.round(shape.first!.u), 500)
+  const moved = structuredClone(display)
+  moved.pose.position.x = 0.3
+  assert.equal(Math.round(floorDrawing(moved, start, next).first!.u), 350)
+})
+
+test('a startup pair persists through Cancel and is replaced only after confirming a valid direction', async () => {
+  const r = rig('arkit')
+  r.tags.set('startup', { label: 'Sync point', origin: 'user', worldPos: first } as StoredDetection)
+  r.flow.adopt(r.scene, 'startup')
+  r.flow.arm()
+  await r.tap(first)
+  r.flow.disarm()
+  assert.equal(r.flow.placed(), true)
+  assert.equal(r.tags.has('startup'), true)
+  r.flow.arm()
+  await r.tap(first)
+  await r.tap(next)
+  assert.equal(r.tags.has('startup'), false)
+  assert.equal(r.tags.size, 1)
+})
+
+test('a refitted floor prompts a check but never drops a previously saved tag on Cancel', async () => {
+  const r = rig('arkit')
+  r.flow.arm()
+  await r.tap(first)
+  await r.tap(next)
+  assert.equal(r.flow.needsCheck(), false)
+  r.scene.onPlanes({ timestamp: 15, planes: [{
+    id: 'floor', type: 'HORIZONTAL_UPWARD_FACING', position: [0, -1.45, 0],
+    rotation: [0, 0, 0, 1], semantic: 'floor', polygon,
+  }] }, 3)
+  assert.equal(r.flow.needsCheck(), true)
+  r.flow.arm()
+  r.flow.disarm()
+  assert.equal(r.flow.placed(), true)
+  assert.equal(r.tags.size, 1)
 })

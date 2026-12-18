@@ -27,6 +27,7 @@ import { roomCoverage, type RoomCoverage } from './capture/room-coverage'
 import { connectWalkTags, walkTag, type WalkTag } from './ar/walk-tags.ts'
 import { finishMarkReady, placeSync } from './ui/place-sync.ts'
 import { mountPhoneSync } from './ui/phone-sync.ts'
+import { mountSyncControls } from './ui/fp/sync-controls.ts'
 import { ScanFrameEpochLog } from './ar/frame-epoch'
 import { ReanchorFlow, autosplitRequested } from './ar/reanchor-flow'
 import type { FinishOutcome } from './ar/reanchor-flow'
@@ -2247,7 +2248,6 @@ async function main() {
   function clearPendingFloorPair() { startingPair.cancel() }
   const phoneSync = mountPhoneSync({
     onArm: clearPendingFloorPair,
-    canvas,
     scene: () => provider.sceneGraph,
     run: () => store.arRunId,
     epoch: () => scanFrameEpochs.currentEpoch,
@@ -2284,6 +2284,8 @@ async function main() {
     startingPair.cancel()
     phoneSync.reset()
   })
+  const syncControls = nativeActive && cameraHud
+    ? mountSyncControls(document, cameraHud.element, canvas, provider, phoneSync) : null
   walkActions.cancelAdding = () => { addThing.disarm(); phoneSync.disarm() }
   onAddManualTag((detail) => {
     void addManualTag(detail.worldPos, detail.label, detail.sceneObjectId, detail.category).then((line) => overlay.setStatus(line, 'sticky'))
@@ -2705,7 +2707,7 @@ async function main() {
       sync: canMark ? {
         status: () => {
           const scene = provider.sceneGraph
-          if (scene && phoneSync.placed() &&
+          if (scene && phoneSync.placed() && !phoneSync.needsCheck() &&
             finishMarkReady(scene, scanFrameEpochs.currentEpoch, [...walkDetections().values()])) return 'ready'
           return sessionCalibration?.method === 'two-point-ground' || phoneSync.placed() ? 'unchecked' : 'missing'
         },
@@ -3586,6 +3588,7 @@ async function main() {
   startFrameLoop(() => {
     arOverlay.frame()
     observeFootprint()
+    syncControls?.draw(walkKind !== 'object' && !endingScan && !addThing.armed && !tagBlocked())
   })
   // AR is live, so keep the screen up. Without this an unattended capture —
   // the gimbal-driven dome scan is the whole reason this exists — dies at the
@@ -3831,6 +3834,7 @@ async function main() {
       canvas,
       placeName,
       offerMarks: true,
+      floorAim: nativeActive && walkKind !== 'object',
       afterTrackingLoss: options.afterTrackingLoss === true,
       context: () => contextText(selectedProject?.name ?? null, helperProjectId !== null, walkKind === 'object'),
       hitTest: async (x, y) => asyncHitTest

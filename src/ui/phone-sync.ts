@@ -1,9 +1,8 @@
-import { listenForCanvasTaps } from '../ar/canvas-taps.ts'
 import { floorHit, floorMark, forgetFloorMark, rememberFloorMark } from '../ar/floor-mark.ts'
 import type { SceneCapability } from '../ar/provider.ts'
 import { castSceneRay } from '../spatial/scene-raycast.ts'
 import type { SceneGraphSummary, Vec3 } from '../world/types.ts'
-import { canvasPoint } from './add-tag.ts'
+import type { FloorMark } from '../ar/floor-mark.ts'
 
 /** Native hit tests can also report furniture, feature points or depth. Require
  * agreement with the actual floor polygon in the same tracking frame. */
@@ -16,7 +15,7 @@ export function phoneFloorHit(room: SceneGraphSummary, epoch: number, point: Vec
 }
 
 interface PhoneSyncDeps {
-  canvas: EventTarget & Pick<HTMLElement, 'getBoundingClientRect'>
+  onArm?(): void
   scene(): SceneCapability | undefined
   run(): string | null
   epoch(): number
@@ -30,13 +29,13 @@ interface PhoneSyncDeps {
 }
 
 export function mountPhoneSync(deps: PhoneSyncDeps) {
-  let stop: (() => void) | null = null
-  let saved: { key: string; scene: SceneCapability } | null = null
+  let session: { first: Vec3 | null; busy: boolean; scene: SceneCapability; epoch: number; run: string } | null = null
+  let saved: { key: string; scene: SceneCapability; mark?: FloorMark } | null = null
+  let lost = false
 
   function disarm() {
-    if (!stop) return
-    stop()
-    stop = null
+    if (!session) return
+    session = null
     deps.hint(null)
   }
 
@@ -44,9 +43,17 @@ export function mountPhoneSync(deps: PhoneSyncDeps) {
     return !!saved && saved.scene === deps.scene() && deps.hasTag(saved.key)
   }
 
+  function adopt(scene: SceneCapability, key: string, mark?: FloorMark) {
+    saved = { scene, key, mark }
+    lost = false
+  }
+
   function reset() {
     if (saved) forgetFloorMark(saved.scene)
-    if (stop || placed()) deps.toast('Tracking changed. Set the sync point again.')
+    if (session || placed()) {
+      lost = true
+      deps.toast('Tracking changed. Set the sync point again.')
+    }
     saved = null
     disarm()
   }
@@ -57,14 +64,18 @@ export function mountPhoneSync(deps: PhoneSyncDeps) {
     if (why) return deps.toast(why)
     const scene = deps.scene()
     const run = deps.run()
-    const epoch = deps.epoch()
     if (!scene || !run) return deps.toast('Scan the floor first, then try again.')
-    let origin: Vec3 | null = null
-    let busy = false
-    const hint = (line: string) => deps.hint(line, origin ? '2 / 2 · Direction' : '1 / 2 · Sync point')
+    deps.onArm?.()
+    session = { scene, run, epoch: deps.epoch(), first: null, busy: false }
+    deps.hint('Aim the ring at a tile corner. Press Place point.', '1 / 2 · Sync point')
+  }
+
+  async function place() {
+    const walk = session
+    if (!walk || walk.busy) return
+    const { scene, epoch, run } = walk
     const active = () => {
-      // A cancelled sample must never land in a newly armed walk or mode.
-      if (stop !== unlisten) return false
+      if (session !== walk) return false
       if (deps.run() !== run || deps.scene() !== scene || deps.epoch() !== epoch || deps.blocked()) {
         disarm()
         deps.toast('The walk changed. Set the sync point again.')
@@ -72,50 +83,58 @@ export function mountPhoneSync(deps: PhoneSyncDeps) {
       }
       return true
     }
-    const tap = async (x: number, y: number) => {
-      const uv = canvasPoint(x, y, deps.canvas.getBoundingClientRect())
-      if (!uv || busy || !active()) return
-      busy = true
-      try {
-        const point = await deps.sample(uv.x, uv.y)
-        if (!active()) return
-        const room = scene.snapshot()
-        const next = point && phoneFloorHit(room, epoch, point)
-        if (!next) return hint('Scan the floor slowly. Hold still and tap a clear floor spot.')
-        if (!origin) {
-          origin = next.position
-          return hint('Tap a second floor spot about 2 m away. Use the same direction on both devices.')
-        }
-        // The first plane may have been refitted or subsumed between taps.
-        const first = phoneFloorHit(room, epoch, origin)
-        if (!first) {
-          origin = null
-          return hint('Floor changed. Tap the first floor spot again.')
-        }
-        const mark = floorMark(first, next)
-        if (!mark) return hint('Tap farther away, at least 50 cm from the first spot.')
-        const result = await deps.store(mark.position, mark.label)
-        if (!active()) {
-          if ('key' in result) await deps.remove(result.key)
-          return
-        }
-        if ('refused' in result) return hint(result.refused)
-        const previous = placed() ? saved?.key : null
-        rememberFloorMark(scene, mark)
-        saved = { scene, key: result.key }
-        disarm()
-        deps.toast('Sync point set')
-        if (previous && previous !== result.key) await deps.remove(previous)
-      } catch {
-        if (active()) hint('Couldn’t set the sync point. Hold still and try again.')
-      } finally {
-        busy = false
+    if (!active()) return
+    const hint = (line: string) => deps.hint(line, walk.first ? '2 / 2 · Direction' : '1 / 2 · Sync point')
+    walk.busy = true
+    try {
+      const point = await deps.sample(0.5, 0.5)
+      if (!active()) return
+      const room = scene.snapshot()
+      const next = point && phoneFloorHit(room, epoch, point)
+      if (!next) return hint('Hold still over clear floor and press again.')
+      if (!walk.first) {
+        walk.first = next.position
+        return hint('Point 1 set. Aim at a second floor spot about 2 m away.')
       }
+      const first = phoneFloorHit(room, epoch, walk.first)
+      if (!first) {
+        walk.first = null
+        return hint('Floor changed. Aim at the first spot again.')
+      }
+      const mark = floorMark(first, next)
+      if (!mark) return hint('Aim farther away, at least 50 cm from the first point.')
+      const result = await deps.store(mark.position, mark.label)
+      if (!active()) {
+        if ('key' in result) await deps.remove(result.key)
+        return
+      }
+      if ('refused' in result) return hint(result.refused)
+      const previous = placed() ? saved?.key : null
+      rememberFloorMark(scene, mark)
+      adopt(scene, result.key, mark)
+      disarm()
+      deps.toast('Sync point set')
+      if (previous && previous !== result.key) await deps.remove(previous)
+    } catch {
+      if (active()) hint('Couldn’t set the sync point. Hold still and try again.')
+    } finally {
+      walk.busy = false
     }
-    const unlisten = listenForCanvasTaps(deps.canvas, (x, y) => { void tap(x, y) })
-    stop = unlisten
-    hint('Tap a floor spot you can find on both devices, like a tile corner.')
   }
 
-  return { arm, disarm, reset, placed }
+  function needsCheck() {
+    const mark = saved?.mark
+    return !!mark && (mark.epoch !== deps.epoch() || !phoneFloorHit(saved!.scene.snapshot(), mark.epoch, mark.position))
+  }
+
+  function preview() {
+    if (session) return { first: session.first, second: null, aiming: true, waiting: session.busy }
+    const mark = saved?.mark
+    if (!mark || !placed()) return null
+    const { position, forward } = mark
+    const second = { x: position.x + forward.x * 0.65, y: position.y, z: position.z + forward.z * 0.65 }
+    return { first: position, second, aiming: false, waiting: false }
+  }
+
+  return { arm, disarm, reset, placed, adopt, preview, place, needsCheck, get lost() { return lost } }
 }
