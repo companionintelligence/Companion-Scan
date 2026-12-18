@@ -22,7 +22,8 @@ export function floorHit(room: SceneGraphSummary, hit: SceneRayHit | null): Orig
   // plane. Require that same floor polygon directly under the hit, in the
   // same tracking epoch. Do not project furniture onto the floor.
   if (hit.kind === 'mesh' && (!hit.tag || hit.tag === 'floor')) {
-    const epoch = room.meshes.find((m) => m.id === hit.targetId)?.epoch
+    const targetId = hit.targetId
+    const epoch = room.meshes.find((m) => m.id === targetId)?.epoch
     if (epoch === undefined) return null
     const planes = room.planes.filter((p) => p.epoch === epoch && p.semanticLabel === 'floor')
     const origin = { ...hit.point, y: hit.point.y + 0.2 }
