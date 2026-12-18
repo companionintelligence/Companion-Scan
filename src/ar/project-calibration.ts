@@ -39,7 +39,7 @@ import {
   readTap,
   resolveCommitOptions,
 } from './calibration-commit'
-import { isSameHeightRetry, isTapOnGround, mayWritePlaceFrame, tapHeightAboveGroundCm } from './ground-gate'
+import { FLOOR_DATUM_AGREE_M, isSameHeightRetry, isTapOnGround, mayWritePlaceFrame, tapHeightAboveGroundCm } from './ground-gate'
 import { IMPROVE_REFERENCE_LABEL, KEEP_REFERENCE_LABEL, RECORD_UNVERIFIED_LABEL, REPLACE_REFERENCE_LABEL } from './replace-copy'
 import { generationActions, improveShown, isUpgrade, keepShown, replaceQuestionOpen, type GenerationHooks } from './replace-reference'
 import { ONE_POINT_LABEL, onePointOffered } from './one-point-offer'
@@ -200,6 +200,7 @@ interface CalibrationOptions {
    * `null` means no estimate yet.
    */
   ground: () => {
+    epoch?: number
     y: number
     locked: boolean
     sampleCount?: number
@@ -369,14 +370,19 @@ export function runProjectCalibration(options: CalibrationOptions): Promise<Cali
   // sparse cloud locks. Use it for readiness and the tap height gate only.
   // Never invent cloud inliers or authorize a fitted-floor substitute tap.
   function readGround(): ReturnType<CalibrationOptions['ground']> {
-    const cloud = options.ground()
-    if (!options.floorAim || cloud?.locked) return cloud
+    const estimate = options.ground()
+    if (!options.floorAim) return estimate
     const provider = options.provider
-    if (!provider.sceneGraph?.classifiedFloorY || provider.trackingStatus() !== 'NORMAL') return cloud
     const epoch = provider.getFrameEpoch?.()
-    if (epoch === undefined) return cloud
+    if (epoch === undefined) return estimate
+    // The cloud advances when points are added. Between tracking recovery
+    // and the next point batch it may still be locked in the old frame.
+    const cloud = estimate?.epoch !== undefined && estimate.epoch !== epoch ? null : estimate
+    if (!provider.sceneGraph?.classifiedFloorY || provider.trackingStatus() !== 'NORMAL') return cloud
     const y = provider.sceneGraph.classifiedFloorY(epoch)
-    return y !== null && Number.isFinite(y) ? { y, locked: true } : cloud
+    if (y === null || !Number.isFinite(y)) return cloud
+    if (cloud?.locked && Math.abs(y - cloud.y) <= FLOOR_DATUM_AGREE_M) return cloud
+    return { y, locked: true }
   }
   const existingFrame = options.project.spatialFrame
   /** The sign rule for every bearing this flow writes: the current one, or the old one under `?bearing=1`. */

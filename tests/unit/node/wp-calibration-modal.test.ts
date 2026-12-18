@@ -300,7 +300,7 @@ test('a tap before the floor is found says so and places nothing; at 20 s the ca
   assert.equal(el('project-calibration-confirm').hidden, false, 'the floor is found: the next tap is mark 1')
 })
 
-async function openWithARKitFloor(planeEpoch: number) {
+async function openWithARKitFloor(planeEpoch: number, cloud: { y: number; locked: boolean; epoch: number } | null = null) {
   const sceneGraph = new NativeScene('arkit')
   sceneGraph.onPlanes({
     timestamp: 1,
@@ -316,7 +316,7 @@ async function openWithARKitFloor(planeEpoch: number) {
   }
   const session = await openModal(placeWith(undefined), {
     floorAim: true,
-    ground: () => null,
+    ground: () => cloud,
     sampleTap,
     provider: {
       sceneGraph,
@@ -337,6 +337,18 @@ test('a current ARKit floor opens mark 1 without a feature-point fit, but a refu
   assert.deepEqual(burstFloors, [{ y: -0.1, locked: true }])
   assert.match(session.el('project-calibration-title').textContent, /Too few readings/)
   assert.equal(session.el('project-calibration-confirm').hidden, true)
+})
+
+test('a locked sparse floor cannot carry into a new frame or overrule a measured ARKit floor at a different height', async () => {
+  const old = { y: -0.8, locked: true, epoch: 2 }
+  const stale = await openWithARKitFloor(2, old)
+  assert.equal(stageOf(stale.session), 'ground')
+  for (const cloud of [old, { ...old, epoch: 3 }]) {
+    const { session, burstFloors } = await openWithARKitFloor(3, cloud)
+    assert.equal(stageOf(session), 'landmark')
+    await session.tapAt(-1.2, 1)
+    assert.deepEqual(burstFloors, [{ y: -0.1, locked: true }])
+  }
 })
 
 test('an ARKit floor from a previous tracking epoch cannot open mark 1 or start a burst', async () => {
