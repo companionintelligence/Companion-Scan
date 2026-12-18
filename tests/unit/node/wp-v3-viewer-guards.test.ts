@@ -97,7 +97,9 @@ test('V3-9: Save names a refused edit as refused, and promises a retry only for 
   const start = source.indexOf("getElementById('btn-save-changes')!.addEventListener")
   assert.notEqual(start, -1, 'the Save listener is in viewer.ts')
   const save = source.slice(start, source.indexOf('\n})\n', start))
-  assert.match(save, /message: notSavedCopy\(\), kind: 'err'/)
+  // The edits' copy while an edit waits, else the settings' (unsavedCopy).
+  assert.match(save, /message: unsavedCopy\(\), kind: 'err'/)
+  assert.match(fnBody('unsavedCopy'), /if \(editSaves\.pendingCount > 0\) return notSavedCopy\(\)/)
   assert.match(fnBody('showEditSaveState'), /failed: notSavedCopy\(\)/, 'and the right panel says the same')
   assert.match(fnBody('notSavedCopy'), /return editSaves\.refusedCount > 0 \? refusalCopy\(\) : RETRY_COPY/)
 })

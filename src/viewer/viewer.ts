@@ -622,12 +622,28 @@ let settingSaves = 0
 async function savingSetting<T>(save: () => Promise<T>): Promise<T> {
   settingSaves++
   renderObjectUndo()
+  drawSave()
   try {
     return await save()
   } finally {
     settingSaves--
     renderObjectUndo()
+    drawSave()
   }
+}
+/**
+ * Settings saves that didn't go through, under what each saves, with what sends it again: null for one the server refused
+ * for good, which isn't sent again. Each is a change not saved until that setting is saved, by Try again in the top bar
+ * (drawSave) or a later change of it. A Place switch drops them with editSaves' edits.
+ */
+const unsavedSettings = new Map<string, (() => Promise<unknown>) | null>()
+
+/** How a settings save under `key` went: saved (`problem` null), or kept for Try again, which calls `again`. */
+function settingAnswered(key: string, problem: string | null, again: () => Promise<unknown>): void {
+  // Taken out first, so the newest is the last that Try again sends.
+  unsavedSettings.delete(key)
+  if (problem) unsavedSettings.set(key, problem === REFUSED_COPY ? null : again)
+  drawSave()
 }
 /** Whether an edit waits that the server may still take: a refused one isn't sent again. */
 const savesWaiting = (): boolean => editSaves.pendingCount > editSaves.refusedCount
@@ -1250,7 +1266,9 @@ function initWorldScene(): void {
   objectFields.clear()
   editBases.clear()
   objectUndo.clear()
+  unsavedSettings.clear()
   showEditSaveState('idle')
+  drawSave()
   for (const layer of scanSplatLayers.values()) disposeScanSplatLayer(layer)
   scanSplatLayers.clear()
   refusedSplatScans.clear()
@@ -1859,9 +1877,17 @@ function scopeWorldToActiveProject(source: WorldProject): WorldProject {
   }
 }
 
-/** Changes not on the server: pending saves, and moves not yet saved (a move whose save failed is one change). */
+/**
+ * Changes not on the server: pending saves, moves not yet saved (a move whose save failed is one change) and settings
+ * (unsavedSettingCount).
+ */
 function unsavedChangeCount(): number {
-  return unsavedChanges(editSaves, stitch?.unsaved().map((object) => object.uuid) ?? [])
+  return unsavedChanges(editSaves, stitch?.unsaved().map((object) => object.uuid) ?? []) + unsavedSettingCount()
+}
+
+/** Settings not on the server: saves that didn't go through and a scan's words that wait for Use yours or Keep theirs. */
+function unsavedSettingCount(): number {
+  return unsavedSettings.size + document.querySelectorAll('.scan-details-form [data-whose]:not([hidden])').length
 }
 
 /** The question a switch of places asks first: it drops the edits that have not reached the server, a move not saved too. */
@@ -2089,11 +2115,20 @@ async function saveProjectHierarchy(): Promise<void> {
   // meanwhile stays as they left it: the save is made again on their version when they saved first (putPlaceChange).
   const read = { ...project, parentProjectId: project.parentProjectId ?? null }
   const changed = Object.fromEntries(Object.entries(next).filter(([key, value]) => read[key as keyof typeof next] !== value)) as Partial<typeof next>
-  if (!renamed && Object.keys(changed).length === 0) return
+  if (!renamed && Object.keys(changed).length === 0) {
+    // The form says what the place has: nothing of it waits for Try again.
+    settingAnswered(PLACE_FORM_KEY, null, saveProjectHierarchy)
+    return
+  }
   status.textContent = 'Saving…'
-  const problem = await editPlace(renamed ? UNDO_COPY.placeName : UNDO_COPY.placePart, (base) => ({ ...base, ...changed, ...(renamed ? { name } : {}) }))
+  // Try again saves what the form says then, which has everything of it not saved yet.
+  const problem = await editPlace(renamed ? UNDO_COPY.placeName : UNDO_COPY.placePart, (base) => ({ ...base, ...changed, ...(renamed ? { name } : {}) }),
+    { key: PLACE_FORM_KEY, again: saveProjectHierarchy })
   if (currentProject?.projectId === project.projectId) status.textContent = problem ?? 'Saved.'
 }
+
+/** What the place settings' form waits under when it isn't saved (unsavedSettings). */
+const PLACE_FORM_KEY = 'place:form'
 
 /** The editor's left panel (./home-panel.ts). The phone's pages of this editor have none. */
 let homePanel: HomePanel | null = null
@@ -2667,10 +2702,17 @@ async function openScanDetailsForm(item: HTMLElement, scanId: string): Promise<v
     }
     kept = now
   }
+  /** How a save of `field` went, kept for Try again in the top bar while its Place is on screen (settingAnswered). */
+  const answered = (field: Field, problem: string | null): void => {
+    if (world?.shareSlug === slug) settingAnswered(`scan-${field}:${scanId}`, problem, () => { queue(field); return saving })
+  }
   /** Saves one of the two and resolves with whether it is as the form has it. */
   const save = async (field: Field, again = true): Promise<boolean> => {
     const value = typed(field)
-    if (value === (kept[field] ?? '')) return true
+    if (value === (kept[field] ?? '')) {
+      answered(field, null)
+      return true
+    }
     if (field === 'name' && !value) {
       status.textContent = 'A scan needs a name.'
       return false
@@ -2685,6 +2727,7 @@ async function openScanDetailsForm(item: HTMLElement, scanId: string): Promise<v
         objectUndo.putBack(field === 'name' ? UNDO_COPY.scanName : UNDO_COPY.scanNotes, () => putScanFieldBack(slug, scanId, field, before, saved))
         renderObjectUndo()
       }
+      answered(field, null)
       take(outcome.details)
       status.textContent = 'Saved.'
       return true
@@ -2699,9 +2742,13 @@ async function openScanDetailsForm(item: HTMLElement, scanId: string): Promise<v
         : 'Someone else changed the notes while this was open.'
       whose.hidden = false
       whose.dataset['whose'] = field
+      // Not saved while the form asks (unsavedSettingCount), and Try again can't answer it.
+      answered(field, null)
       return false
     }
     status.textContent = outcome.status === 'invalid' ? outcome.reasons.join(' ') : outcome.reason
+    // One the server refused for good isn't sent again until it is changed.
+    answered(field, outcome.status === 'invalid' || refusedForGood(outcome.httpStatus) ? REFUSED_COPY : outcome.reason)
     return false
   }
   // An Undo of this scan's name or notes (putScanFieldBack) is shown here too, with the revision it was given.
@@ -7620,7 +7667,7 @@ function showEditSaveState(state: EditSaveState | 'idle'): void {
 window.addEventListener('beforeunload', (event) => {
   // A field saves itself when it is left, so what is being typed is on its way too.
   if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
-  if (editSaves.pendingCount === 0 && !editSaves.inFlight && !editSaves.hasDraft() && settingSaves === 0) return
+  if (editSaves.pendingCount === 0 && !editSaves.inFlight && !editSaves.hasDraft() && settingSaves === 0 && unsavedSettingCount() === 0) return
   event.preventDefault()
   event.returnValue = ''
 })
@@ -7747,21 +7794,39 @@ document.getElementById('btn-reset-camera')!.addEventListener('click', () => {
   }
 })
 
-/** The top bar says when a change isn't saved, sends it again on a press or says why it can't. */
+/**
+ * The top bar says when a change isn't saved, an edit or a setting (unsavedSettings), sends it again on a press or says why
+ * it can't.
+ */
 function drawSave(): void {
   const button = document.getElementById('btn-save-changes')!
-  button.hidden = editSaves.pendingCount === 0 || editSaves.inFlight
+  button.hidden = (editSaves.pendingCount === 0 && unsavedSettings.size === 0) || editSaves.inFlight || settingSaves > 0
   if (button.hidden) return
-  document.getElementById('save-changes-say')!.textContent = savesWaiting() ? 'Not saved. Try again' : 'Not saved'
-  button.title = notSavedCopy()
+  document.getElementById('save-changes-say')!.textContent = savesWaiting() || settingsWait() ? 'Not saved. Try again' : 'Not saved'
+  button.title = unsavedCopy()
+}
+
+/** Whether a setting that isn't saved can be sent again: one the server refused for good isn't. */
+function settingsWait(): boolean {
+  return [...unsavedSettings.values()].some(Boolean)
+}
+
+/** What is said of the changes that aren't saved: the edits' (notSavedCopy), or else the settings'. */
+function unsavedCopy(): string {
+  if (editSaves.pendingCount > 0) return notSavedCopy()
+  return settingsWait() ? ROOM_COPY.notSaved : REFUSED_COPY
 }
 
 document.getElementById('btn-save-changes')!.addEventListener('click', () => {
   const gen = worldGen
-  void editSaves.save(null).then((saved) => {
+  void (async () => {
+    const saved = editSaves.pendingCount === 0 || await editSaves.save(null)
+    // Then the settings, one after the other, while their Place is on screen. A refused one is not sent again.
+    for (const again of [...unsavedSettings.values()]) if (again && gen === worldGen) await again()
+    if (gen !== worldGen) return
     // A refused edit is not sent again, so only a pending one can be tried again.
-    if (gen === worldGen) say(saved ? { message: 'Saved.', kind: 'ok' } : { message: notSavedCopy(), kind: 'err' })
-  })
+    say(saved && unsavedSettings.size === 0 ? { message: 'Saved.', kind: 'ok' } : { message: unsavedCopy(), kind: 'err' })
+  })()
 })
 
 document.getElementById('job-type')?.addEventListener('change', renderJobTypeHint)
@@ -10320,13 +10385,23 @@ async function sendPlace(change: (base: Project) => Project, again: boolean): Pr
   return null
 }
 
-/** Changes a setting of the place and lets Undo put it back as it was. */
-async function editPlace(what: string, change: (base: Project) => Project): Promise<string | null> {
+/**
+ * Changes a setting of the place and lets Undo put it back as it was. One not saved waits under `retry.key` for Try again,
+ * which calls `retry.again`: this change once more, unless the caller has its own.
+ */
+async function editPlace(
+  what: string,
+  change: (base: Project) => Project,
+  retry = { key: `place:${what}`, again: (): Promise<unknown> => editPlace(what, change) },
+): Promise<string | null> {
   const before = currentProject
   const problem = await savePlace(change, true)
   // The place as the server answered this change.
   const saved = currentProject
-  if (problem || !before || !saved || saved.projectId !== before.projectId) return problem
+  // Undo and Try again belong to the place on screen: a save answered after a switch to another one isn't kept.
+  if (!before || !saved || saved.projectId !== before.projectId) return problem
+  settingAnswered(retry.key, problem, retry.again)
+  if (problem) return problem
   const after = change(before)
   const changed = (Object.keys({ ...before, ...after }) as Array<keyof Project>).filter((key) => before[key] !== after[key])
   // What was there before goes back only while the place still has what this change gave it: a later change of the same
@@ -10354,33 +10429,37 @@ function saveAreas(change: (areas: readonly PlaceArea[]) => PlaceArea[], again: 
 }
 
 function renameRoom(area: PlaceArea): void {
+  /** Saves the room's new name. One not saved waits for Try again in the top bar too, as the dialog can be closed. */
+  const save = async (name: string): Promise<string | null> => {
+    const place = currentProject?.projectId
+    const problem = await saveAreas((areas) => areas.map((one) => (one.areaId === area.areaId ? { ...one, name } : one)), true)
+    // Undo and Try again belong to the Place on screen: a save answered after a switch to another one isn't kept.
+    if (currentProject?.projectId !== place) return problem
+    settingAnswered(`room:${area.areaId}`, problem, () => save(name))
+    if (!problem && name !== area.name) {
+      const saved = currentProject?.areas?.find((one) => one.areaId === area.areaId)?.name
+      objectUndo.putBack(UNDO_COPY.roomName, async () => {
+        // The old name goes back only while the room still has the one given here, and is still there.
+        const given = (areas: readonly PlaceArea[]): boolean => areas.some((one) => one.areaId === area.areaId && one.name === saved)
+        if (!given(currentProject?.areas ?? [])) return SETTING_CHANGED_SINCE
+        let since = false
+        const back = await saveAreas((areas) => {
+          since = !given(areas)
+          return since ? [...areas] : areas.map((one) => (one.areaId === area.areaId ? { ...one, name: area.name } : one))
+        }, true)
+        return since ? SETTING_CHANGED_SINCE : back
+      })
+      renderObjectUndo()
+    }
+    return problem
+  }
   askText({
     title: ROOM_COPY.rename,
     label: ROOM_COPY.roomName,
     value: area.name,
     action: ROOM_COPY.save,
     missing: ROOM_COPY.noName,
-    save: async (name) => {
-      const place = currentProject?.projectId
-      const problem = await saveAreas((areas) => areas.map((one) => (one.areaId === area.areaId ? { ...one, name } : one)), true)
-      // Undo belongs to the Place on screen: a save answered after a switch to another one isn't put on its stack.
-      if (!problem && name !== area.name && currentProject?.projectId === place) {
-        const saved = currentProject?.areas?.find((one) => one.areaId === area.areaId)?.name
-        objectUndo.putBack(UNDO_COPY.roomName, async () => {
-          // The old name goes back only while the room still has the one given here, and is still there.
-          const given = (areas: readonly PlaceArea[]): boolean => areas.some((one) => one.areaId === area.areaId && one.name === saved)
-          if (!given(currentProject?.areas ?? [])) return SETTING_CHANGED_SINCE
-          let since = false
-          const back = await saveAreas((areas) => {
-            since = !given(areas)
-            return since ? [...areas] : areas.map((one) => (one.areaId === area.areaId ? { ...one, name: area.name } : one))
-          }, true)
-          return since ? SETTING_CHANGED_SINCE : back
-        })
-        renderObjectUndo()
-      }
-      return problem
-    },
+    save,
   })
 }
 
@@ -11300,16 +11379,20 @@ function mountPickedPanel(): void {
     const areaOf = (): string | null => world?.scans.find((scan) => scan.scanId === scanId)?.areaId ?? null
     const before = areaOf()
     const chosen = (event.target as HTMLSelectElement).value || null
-    void putScanInRoom(scanId, chosen).then((problem) => {
+    const file = (): Promise<void> => putScanInRoom(scanId, chosen).then((problem) => {
       sayIfNot(problem)
-      // Undo belongs to the Place on screen: filed after a switch to another one, the scan's Undo would file it there.
-      if (problem || currentProject?.projectId !== place) return
+      // Undo and Try again belong to the Place on screen: filed after a switch to another one, the scan's Undo would
+      // file it there.
+      if (currentProject?.projectId !== place) return
+      settingAnswered(`scan-room:${scanId}`, problem, file)
+      if (problem) return
       // The scan goes back only while it is still in the room chosen here.
       objectUndo.putBack(UNDO_COPY.scanRoom, () => (currentProject?.projectId === place && areaOf() === chosen
         ? putScanInRoom(scanId, before)
         : Promise.resolve(SETTING_CHANGED_SINCE)))
       renderObjectUndo()
     })
+    void file()
   })
   document.getElementById('place-kind')!.addEventListener('change', (event) => {
     const placeKind = PLACE_KIND_BY_WORD[(event.target as HTMLSelectElement).value]
