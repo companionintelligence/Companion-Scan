@@ -7,7 +7,7 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { checkInference, CHECK_TEXT, PROBLEM_TEXT, checkMessage, checkServer, formAddress, openServerDialog } from '../../../src/ui/server-setting.ts'
+import { checkInference, CHECK_TEXT, PROBLEM_TEXT, checkMessage, checkServer, probeScanServer, formAddress, openServerDialog } from '../../../src/ui/server-setting.ts'
 import type { ServerAddressProblem } from '../../../src/shared/api-base.ts'
 
 const ORIGIN = 'https://scan.example.ts.net'
@@ -43,6 +43,20 @@ test('a Scan server is what answers /health with status ok and a model', async (
   assert.equal(await checkServer(ORIGIN, fetchFn), 'ok')
   assert.equal(asked[0]?.url, `${ORIGIN}/health`)
   assert.equal(asked[0]?.init?.credentials, 'omit', 'a test sends no cookie and no token to an address not yet saved')
+})
+
+test('a single credential-free check distinguishes the sync receipt version from reachability', async () => {
+  for (const version of [1, 2, '1', null]) {
+    const { fetchFn, asked } = fakeFetch(() => Response.json({
+      status: 'ok', model: 'ready', captureProtocol: { syncPointReceipt: version },
+    }))
+    assert.deepEqual(await probeScanServer(ORIGIN, fetchFn), { check: 'ok', confirmsSync: version === 1 })
+    assert.equal(asked.length, 1)
+    assert.equal(asked[0]?.init?.credentials, 'omit')
+    assert.equal(asked[0]?.init?.redirect, 'error')
+  }
+  const legacy = fakeFetch(() => Response.json({ status: 'ok', model: 'ready' }))
+  assert.deepEqual(await probeScanServer(ORIGIN, legacy.fetchFn), { check: 'ok', confirmsSync: false })
 })
 
 test('anything else that answers is not a Scan server', async () => {

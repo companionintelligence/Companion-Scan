@@ -1,4 +1,5 @@
 import type { SceneCapability } from './provider.ts'
+import type { FrameEpochsSidecar } from './frame-epoch.ts'
 import type { Vec3, SceneGraphSummary } from '../world/types.ts'
 import { castSceneRay, type SceneRayHit } from '../spatial/scene-raycast.ts'
 import type { StoredDetection } from '../scene/store.ts'
@@ -80,7 +81,15 @@ export function roomWithMark(
   detections: readonly StoredDetection[],
   currentEpoch?: number,
 ): SceneGraphSummary & { syncAnchor?: FloorMark; epoch?: number } {
-  const a = scene && marks.get(scene)
+  return withFloorMark(scene ? marks.get(scene) : undefined, room, detections, currentEpoch)
+}
+
+export function withFloorMark(
+  a: FloorMark | undefined,
+  room: SceneGraphSummary,
+  detections: readonly StoredDetection[],
+  currentEpoch?: number,
+): SceneGraphSummary & { syncAnchor?: FloorMark; epoch?: number } {
   if (!a) return room
   // Save and autosave can run after Finish checked the live floor. Recheck the
   // exact native planes being exported. Keep the editable tag on a stale floor,
@@ -101,4 +110,41 @@ export function roomWithMark(
   )
     return room
   return { ...room, epoch: a.epoch, syncAnchor: a }
+}
+
+/** NativeScene.snapshot returns independent plane records. The last photo can take seconds
+ * and RoomPlan can end AR, so capture them at Save, alongside the reviewed tag and epoch.
+ * Never attach this to a different walk or a replacement tag. */
+export interface ReviewedSync {
+  scene: SceneCapability
+  room: SceneGraphSummary
+  mark: FloorMark
+  frameEpochs: FrameEpochsSidecar
+  key: string
+  tag: StoredDetection
+}
+
+export function reviewPhoneSync(
+  scene: SceneCapability | undefined, frameEpochs: FrameEpochsSidecar,
+  detections: ReadonlyMap<string, StoredDetection>, key: string | null,
+): ReviewedSync | null {
+  if (!scene || !key) return null
+  const tag = detections.get(key)
+  if (!tag) return null
+  const room = scene.snapshot()
+  if (room.source !== 'arkit' && room.source !== 'arcore') return null
+  const mark = roomWithMark(scene, room, [tag], frameEpochs.currentEpoch).syncAnchor
+  if (!mark) return null
+  return { scene, room, frameEpochs, key, mark: structuredClone(mark), tag: structuredClone(tag) }
+}
+
+export function stillReviewed(review: ReviewedSync, detections: ReadonlyMap<string, StoredDetection>): boolean {
+  const tag = detections.get(review.key)
+  return !!tag && tag.detectionId === review.tag.detectionId && tag.objectId === review.tag.objectId &&
+    tag.arRunId === review.tag.arRunId &&
+    !!withFloorMark(review.mark, review.room, [tag], review.frameEpochs.currentEpoch).syncAnchor
+}
+
+export class SyncReviewChanged extends Error {
+  constructor() { super('Check the sync point before saving this walk.') }
 }

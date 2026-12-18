@@ -18,8 +18,9 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import * as THREE from 'three'
 import { exportToGLB, reviewedByUser } from '../../../src/export/gltf.ts'
+import { ScanFrameEpochLog } from '../../../src/ar/frame-epoch.ts'
 import { NativeScene } from '../../../src/ar/native-scene.ts'
-import { floorMark, rememberFloorMark } from '../../../src/ar/floor-mark.ts'
+import { floorMark, rememberFloorMark, forgetFloorMark, reviewPhoneSync, SyncReviewChanged } from '../../../src/ar/floor-mark.ts'
 import { phoneFloorHit } from '../../../src/ui/phone-sync.ts'
 import { manualTagDetection } from '../../../src/scene/manual-tag.ts'
 import { exportSessionSummary } from '../../../src/export/summary.ts'
@@ -531,3 +532,52 @@ test('Finish uploads the measured native phone direction and frame with its user
     }
   }
 })
+
+for (const engine of ['arkit', 'arcore'] as const) {
+  test(engine + ' Finish pins the reviewed floor and tag through four tracking changes and late photo results', async () => {
+    const scene = new NativeScene(engine)
+    const floor = (epoch: number, y: number) => scene.onPlanes({ timestamp: epoch + 10, planes: [{
+      id: 'floor', type: 'HORIZONTAL_UPWARD_FACING', position: [0, y, -1], rotation: [0, 0, 0, 1],
+      polygon: [-2, -2, 2, -2, 2, 2, -2, 2],
+    }] }, epoch)
+    floor(1, -1.5)
+    const origin = { x: 0, y: -1.5, z: 0 }
+    const mark = floorMark({ epoch: 1, position: origin }, { epoch: 1, position: { ...origin, z: -1 } })!
+    rememberFloorMark(scene, mark)
+    const tag = manualTagDetection({ worldPos: origin, label: mark.label, now: 123, sessionId: 'sess-x' })!
+    const store = storeOf([['point', tag]])
+    const frames = { ...new ScanFrameEpochLog().snapshot(), currentEpoch: 1 }
+    const reviewedSync = reviewPhoneSync(scene, frames, store.currentRunDetections(), 'point')!
+    assert.ok(reviewedSync)
+    assert.equal(reviewPhoneSync(scene, frames, store.currentRunDetections(), 'removed'), null)
+    assert.equal(reviewPhoneSync(scene, { ...frames, currentEpoch: 2 }, store.currentRunDetections(), 'point'), null)
+    floor(1, -1.72)
+    assert.equal(reviewPhoneSync(scene, frames, store.currentRunDetections(), 'point'), null)
+    forgetFloorMark(scene)
+    for (const epoch of [2, 3, 4, 5]) {
+      await Promise.resolve()
+      floor(epoch, -1.8)
+    }
+    store.currentRunDetections().set('later', detection('oven'))
+    const data = { store, pointCloud: cloud(), poseHistory: POSES, sceneGraph: scene, reviewedSync, frameEpochs: { ...frames, currentEpoch: 5 } }
+    const options = { download: false, upload: true }
+    await exportToGLB(data, options)
+    const upload = lastUpload as Upload
+    const gltf = gltfOf(upload.glb)
+    assert.deepEqual(gltf.scenes![0]!.extras!.syncAnchor, mark)
+    assert.deepEqual(gltf.scenes![0]!.extras!.frameEpochs, frames)
+    const graph = upload.metadata.sceneGraph as Record<string, unknown>
+    assert.deepEqual(graph.syncAnchor, mark)
+    assert.equal(graph.epoch, 1)
+    assert.equal(graph.floorY, -1.5)
+    assert.deepEqual(upload.metadata.frameEpochs, frames)
+    assert.deepEqual(upload.metadata.labels, ['Sync point', 'oven'])
+    assert.ok(gltf.nodes!.some(n => n.extras?.label === 'Sync point' && n.extras.origin === 'user'))
+    assert.deepEqual((upload.metadata.detections as WorldDetection[])[0]!.worldPos, origin)
+    store.currentRunDetections().delete('point')
+    await assert.rejects(exportToGLB(data, options), SyncReviewChanged)
+    store.currentRunDetections().set('point', { ...tag, worldPos: { ...origin, x: 0.5 } })
+    await assert.rejects(exportToGLB(data, options), SyncReviewChanged)
+    assert.equal(lastUpload, upload)
+  })
+}

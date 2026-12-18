@@ -71,12 +71,13 @@ export interface FinishFacts {
 
 export interface FinishAnswer {
   name: string
+  includeSync?: boolean
 }
 
 export interface FinishDeps {
   /** Recheck the exact mark the exporter will take, including a deleted tag or a changed floor. */
   sync?: {
-    status(): 'ready' | 'unchecked' | 'missing'
+    status(): 'ready' | 'unchecked' | 'missing' | 'lost'
     place?(draftName: string): void
   }
   /** Draws the walk's footprint into the hero. */
@@ -233,10 +234,16 @@ export function openFinishSheet(doc: Document, facts: FinishFacts, deps: FinishD
     lastSync = status
     syncLine.dataset['state'] = status
     const ready = status === 'ready'
+    const standalone = status === 'lost' || status === 'unchecked'
+    const label = standalone ? 'Save without sync' : FINISH_COPY.saveRoom
+    save.dataset['label'] = label
+    save.querySelector('.fp-btn-label')!.textContent = label
     const heading = ready ? 'Sync point and direction included'
+      : status === 'lost' ? 'Set the sync point again'
       : status === 'unchecked' ? 'Floor marks need checking' : 'No sync point'
     const detail = ready ? 'Use the same two spots in the same order on your other device.'
-      : status === 'unchecked' ? 'Your Place marks are separate until both spots match the measured floor.'
+      : status === 'lost' ? 'Tracking or your tag changed. Mark both spots again to combine this walk.'
+      : status === 'unchecked' ? 'Check both spots on the measured floor to combine this walk.'
       : 'To combine walks, mark the same two floor spots on each device.'
     const copy = h(doc, 'div', 'fp-finish-sync-copy', {}, [
       h(doc, 'strong', 'fp-finish-sync-heading', {}, [heading]),
@@ -273,7 +280,7 @@ export function openFinishSheet(doc: Document, facts: FinishFacts, deps: FinishD
       drawSync()
       if (hadSync && lastSync !== 'ready') return
       saving = true
-      deps.save({ name: field.input.value.trim() })
+      deps.save({ name: field.input.value.trim(), ...(lastSync === 'ready' ? { includeSync: true } : {}) })
     },
   })
   const keep = fpButton(doc, { label: FINISH_COPY.keepScanning, kind: 'secondary', block: true, onClick: () => sheet.close() })

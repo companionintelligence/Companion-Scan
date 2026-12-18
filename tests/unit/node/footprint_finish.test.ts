@@ -533,3 +533,16 @@ test('Finish catches a sync loss even between a refresh and the save press, with
   sheet.querySelectorAll('.fp-sheet-actions button')[0]!.click()
   assert.equal(saved.length, 1)
 })
+
+test('Finish explicitly labels an unaligned save and carries the reviewed intent only when ready', () => {
+  for (const status of ['ready', 'lost', 'unchecked'] as const) {
+    const { doc, fakeDoc, stack } = page()
+    const { d, saved } = deps({ sync: { status: () => status } })
+    openFinishSheet(doc, facts({ roomName: 'Kitchen' }), d, stack)
+    const sheet = sheetOf(fakeDoc)
+    const save = sheet.querySelectorAll('.fp-sheet-actions button')[0]!
+    assert.equal(save.textContent, status === 'ready' ? 'Save room' : 'Save without sync')
+    save.click()
+    assert.deepEqual(saved, [{ name: 'Kitchen', ...(status === 'ready' ? { includeSync: true } : {}) }])
+  }
+})

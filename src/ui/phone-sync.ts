@@ -42,9 +42,16 @@ export function mountPhoneSync(deps: PhoneSyncDeps) {
     lost = false
   }
 
+  function clear() {
+    if (saved) forgetFloorMark(saved.scene)
+    saved = null
+    lost = false
+    disarm()
+  }
+
   function reset() {
     if (saved) forgetFloorMark(saved.scene)
-    if (session || placed()) {
+    if (session || saved && !lost) {
       lost = true
       deps.toast('Tracking changed. Set the sync point again.')
     }
@@ -133,5 +140,9 @@ export function mountPhoneSync(deps: PhoneSyncDeps) {
     return { first: position, second, aiming: false, waiting: false }
   }
 
-  return { arm, disarm, reset, placed, adopt, preview, place, needsCheck, get lost() { return lost } }
+  return {
+    arm, disarm, reset, clear, placed, adopt, preview, place, needsCheck,
+    get key() { return lost ? null : currentTag() },
+    get lost() { return lost || (!!saved && currentTag() === null) },
+  }
 }

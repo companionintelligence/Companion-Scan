@@ -1143,3 +1143,27 @@ test('a row is filed once, while it is being sent and only when it brings a room
   assert.throws(() => nextRecord(row({ state: 'uploading' }), { type: 'filed', areaId: null, at: T0 }), /filed is not a change/)
   assert.equal(rowRoom(row()), undefined, 'a scan that brings none is where its entry says')
 })
+
+test('sync receipt follows the uploaded file through online and delayed sends, including rejection and old servers', async () => {
+  for (const status of ['saved', 'rejected', undefined, 'unexpected'] as const) {
+    for (const online of [true, false]) {
+      const h = harness({ online })
+      h.answerWith(async () => json(200, { filename: 'walk.glb', syncPointStatus: status }))
+      const result = await h.outbox.capture(scan('a', { syncPointRequested: true }))
+      const expected = status === 'saved' || status === 'rejected' ? status : undefined
+      if (online) {
+        assert.equal(result.outcome, 'uploaded')
+        if (result.outcome === 'uploaded') assert.equal(result.syncPointStatus, expected)
+      } else {
+        assert.equal(result.outcome, 'queued')
+        h.setOnline(true)
+        await h.outbox.flush('online')
+        assert.equal(h.synced[0]?.syncPointRequested, true)
+        assert.equal(h.synced[0]?.syncPointStatus, expected)
+      }
+      const [record] = await h.outbox.list()
+      assert.equal(record?.state, 'synced')
+      assert.equal(record?.syncPointStatus, expected)
+    }
+  }
+})

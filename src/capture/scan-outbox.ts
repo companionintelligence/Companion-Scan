@@ -78,6 +78,13 @@ const INTERRUPTED = 'the app stopped while sending it'
 export const SIGN_IN_WAIT = 'the server wants a sign-in'
 const NOT_KEPT = 'Could not keep this scan on the phone, because device storage is full. It is sent now, and is lost if that fails.'
 
+export type SyncPointStatus = 'saved' | 'rejected'
+
+/** Optional on a legacy server. A successful file upload alone never verifies its mark. */
+export function syncReceipt(value: unknown): { syncPointStatus?: SyncPointStatus } {
+  return value === 'saved' || value === 'rejected' ? { syncPointStatus: value } : {}
+}
+
 export type ScanOutboxState = 'local' | 'queued' | 'uploading' | 'synced' | 'failed'
 
 /** One scan's row, as the list shows it. Its bytes are kept beside it, in a store of their own (ScanBody). */
@@ -97,6 +104,7 @@ export interface ScanOutboxRecord {
   autoSaved: boolean
   /** The walk this scan is the whole of (CapturedScan.walk). Absent on any other scan and on a row an older build wrote. */
   walk?: FinishedWalk
+  syncPointRequested?: boolean
   /** The room this scan brings (CapturedScan.newRoom). Absent on a scan with none to add and on a row an older build wrote. */
   newRoom?: NewRoom
   /**
@@ -117,6 +125,7 @@ export interface ScanOutboxRecord {
   reason: string | null
   /** The file name the server gave the scan, once it holds it. */
   serverFilename: string | null
+  syncPointStatus?: SyncPointStatus
   syncedAt: number | null
 }
 
@@ -142,7 +151,7 @@ export interface ScanBody {
 export type ScanOutboxEvent =
   | { type: 'sending'; at: number }
   | { type: 'filed'; areaId: string | null; at: number }
-  | { type: 'synced'; filename: string; at: number }
+  | { type: 'synced'; filename: string; at: number; syncPointStatus?: SyncPointStatus }
   | { type: 'waiting'; at: number }
   | { type: 'tried-again'; reason: string; delayMs: number; room?: boolean; at: number }
   | { type: 'held'; at: number }
@@ -152,7 +161,7 @@ export type ScanOutboxEvent =
 
 /** What one try came to. `status` is the answer's, 0 when none came. */
 export type SendVerdict =
-  | { kind: 'synced'; filename: string }
+  | { kind: 'synced'; filename: string; syncPointStatus?: SyncPointStatus }
   | { kind: 'waiting' }
   | { kind: 'tried-again'; reason: string; status: number }
   | { kind: 'refused'; reason: string; status: number }
@@ -177,7 +186,7 @@ export function nextRecord(row: ScanOutboxRecord, event: ScanOutboxEvent): ScanO
       return { ...row, filedIn: event.areaId, updatedAt: at }
     case 'synced':
       if (row.state !== 'uploading') throw illegal(row, event)
-      return { ...row, state: 'synced', attempts: 0, nextAttemptAt: 0, reason: null, serverFilename: event.filename, syncedAt: at, updatedAt: at }
+      return { ...row, state: 'synced', attempts: 0, nextAttemptAt: 0, reason: null, serverFilename: event.filename, ...syncReceipt(event.syncPointStatus), syncedAt: at, updatedAt: at }
     case 'waiting':
       if (row.state !== 'uploading') throw illegal(row, event)
       return { ...row, state: 'queued', nextAttemptAt: 0, reason: WAITING, updatedAt: at }
@@ -254,9 +263,9 @@ export async function verdictOf(response: Response): Promise<SendVerdict> {
   if (isQueuedOffline(response)) return { kind: 'waiting' }
   const { status } = response
   if (response.ok) {
-    const body = await response.json().catch(() => null) as { filename?: unknown } | null
+    const body = await response.json().catch(() => null) as { filename?: unknown; syncPointStatus?: unknown } | null
     return typeof body?.filename === 'string' && body.filename !== ''
-      ? { kind: 'synced', filename: body.filename }
+      ? { kind: 'synced', filename: body.filename, ...syncReceipt(body.syncPointStatus) }
       : { kind: 'tried-again', reason: 'the server answered without a file name', status }
   }
   if (RETRIABLE_FLUSH_STATUSES.includes(status) || status >= 500) {
@@ -319,6 +328,7 @@ export interface CapturedScan {
   objectIds: readonly string[]
   /** Set by the save that ends a walk, never by an autosave or an export the walk goes on after. */
   walk?: FinishedWalk
+  syncPointRequested?: boolean
   /** The room the scan is saved into, when its place may not have it yet. The sidecar names its id. */
   newRoom?: NewRoom
   body: ScanBody
@@ -335,7 +345,7 @@ export type UploadProgress = (sent: number, total: number) => void
 
 /** What became of a captured scan, as the export reports it. `heldForSignIn`: a queued scan the server wants a sign-in for. */
 export type CaptureResult =
-  | { outcome: 'uploaded'; filename: string }
+  | { outcome: 'uploaded'; filename: string; syncPointStatus?: SyncPointStatus }
   | { outcome: 'queued'; localId: string; heldForSignIn?: boolean }
   | { outcome: 'failed'; reason: string; localId: string | null }
 
@@ -557,7 +567,7 @@ export function createScanOutbox(env: ScanOutboxEnv): ScanOutbox {
 
   /** The row after a try that didn't hand the scan over, or did. `room` counts a failed write of the room. */
   const settle = (localId: string, verdict: SendVerdict, background: boolean, room = false): ScanOutboxRecord | null => {
-    if (verdict.kind === 'synced') return apply(localId, { type: 'synced', filename: verdict.filename, at: env.now() }, background)
+    if (verdict.kind === 'synced') return apply(localId, { type: 'synced', filename: verdict.filename, ...syncReceipt(verdict.syncPointStatus), at: env.now() }, background)
     if (verdict.kind === 'waiting') return apply(localId, { type: 'waiting', at: env.now() }, background)
     if (verdict.kind === 'tried-again') {
       if (SIGN_IN_STATUSES.includes(verdict.status)) return apply(localId, { type: 'held', at: env.now() }, background)
@@ -637,7 +647,7 @@ export function createScanOutbox(env: ScanOutboxEnv): ScanOutbox {
     }
     // This is the only copy. Finish must wait for the result, even if the upload takes more than 20 seconds.
     const verdict = await attempt(body, scan.filename, uploadKey)
-    if (verdict.kind === 'synced') return { outcome: 'uploaded', filename: verdict.filename }
+    if (verdict.kind === 'synced') return { outcome: 'uploaded', filename: verdict.filename, ...syncReceipt(verdict.syncPointStatus) }
     return { outcome: 'failed', reason: verdict.kind === 'waiting' ? 'the phone lost its connection' : verdict.reason, localId: null }
   }
 
@@ -661,6 +671,7 @@ export function createScanOutbox(env: ScanOutboxEnv): ScanOutbox {
       scanKey: scan.scanKey,
       autoSaved: scan.autoSaved,
       ...(scan.walk ? { walk: { ...scan.walk } } : {}),
+      ...(scan.syncPointRequested ? { syncPointRequested: true } : {}),
       ...(scan.newRoom ? { newRoom: { projectId: scan.newRoom.projectId, area: { ...scan.newRoom.area } } } : {}),
       uploadKey,
       state: online ? 'queued' : 'local',
@@ -689,7 +700,7 @@ export function createScanOutbox(env: ScanOutboxEnv): ScanOutbox {
     }
     const after = await inLane(() => sendOne(localId, false, true, scan.onProgress))
     if (discarded(scan)) return cancelled
-    if (after?.state === 'synced' && after.serverFilename !== null) return { outcome: 'uploaded', filename: after.serverFilename }
+    if (after?.state === 'synced' && after.serverFilename !== null) return { outcome: 'uploaded', filename: after.serverFilename, ...syncReceipt(after.syncPointStatus) }
     if (after?.state === 'failed') return { outcome: 'failed', reason: after.reason ?? 'the server refused it', localId }
     if (after?.reason === SIGN_IN_WAIT) return { outcome: 'queued', localId, heldForSignIn: true }
     return { outcome: 'queued', localId }

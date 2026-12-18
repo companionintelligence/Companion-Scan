@@ -26,6 +26,7 @@ import { RoomSweep } from './capture/room-sweep'
 import { roomCoverage, type RoomCoverage } from './capture/room-coverage'
 import { connectWalkTags, walkTag, type WalkTag } from './ar/walk-tags.ts'
 import { finishMarkReady, placeSync } from './ui/place-sync.ts'
+import { reviewPhoneSync, stillReviewed, SyncReviewChanged, type ReviewedSync } from './ar/floor-mark.ts'
 import { mountPhoneSync } from './ui/phone-sync.ts'
 import { mountSyncControls } from './ui/fp/sync-controls.ts'
 import { ScanFrameEpochLog } from './ar/frame-epoch'
@@ -197,7 +198,7 @@ import { iconLabel, type LucideName } from './ui/icons'
 import { thingIsUnsure, detectionPositionText, detectionDistanceText } from './ui/detection-facts.ts'
 import { followTheme } from './ui/theme.ts'
 import { askSheet } from './ui/ask-sheet.ts'
-import { rememberSavedScan, savedNews, takeSavedScan, tallyLine, type SavedScan, type ScanTally } from './ui/scan-summary.ts'
+import { rememberSavedScan, savedNews, syncNews, takeSavedScan, tallyLine, type SavedScan, type ScanTally } from './ui/scan-summary.ts'
 import { addUploadedScan, problemCopy, readFirstFrame, readPlaceInventory, readPlaces, readScanTiles } from './ui/server-library.ts'
 import { helperPlace } from './shared/place-link.ts'
 import { signInHref } from './shared/sign-in-link.ts'
@@ -461,8 +462,9 @@ async function main() {
     const opening = openScanOutbox({
       fetch: scanFetch,
       notify: showQueueNotice,
-      synced: (filename, objectIds) => {
+      synced: (filename, objectIds, sync) => {
         announceScanUploaded(filename, objectIds)
+        if (sync) showToast(document, syncNews(sync))
         void clearWalks()
       },
     }).then((outbox) => {
@@ -1057,6 +1059,9 @@ async function main() {
   let photosPaused = false
   // Set while Stop saves: no new capture, tag or autosave joins a scan that is being saved.
   let endingScan = false
+  let finishDraft: { name: string; place: Project | null } | null = null
+  let clearPhoneReview: (() => void) | undefined
+  type SaveReview = { sync: ReviewedSync; current(): boolean; invalid: boolean; receipt?: SavedScan['syncPointStatus'] }
   /** The Finish sheet (A15, then A17 while it saves) while it is up. */
   let finishSheet: FinishSheet | null = null
   // Fallback for the independent RoomPlan and re-anchor paths. Finish drains the photo queue first.
@@ -1169,17 +1174,26 @@ async function main() {
 
   // One scan, one frame (src/ar/reanchor-flow.ts). The scan half of the flow's host: how this page saves a scan and begins
   // the next one (src/ar/reanchor-host.ts), on the export, the store and the reset it already has.
-  const scanHost = createScanHost({
+  const makeScanHost = (review?: SaveReview): ReturnType<typeof createScanHost> => createScanHost({
     store,
     exclusive: withoutAutosave,
     hasContent: () => pointCloud.count > 0 || store.currentRunDetections().size > 0 || poseHistory.length > 0,
     exportScan: async () => {
       // With no Scan server there is nowhere to send it: the phone keeps the model instead (src/ui/kept-models.ts).
       const noServer = appHasNoServer()
+      const scanEntry = await ensureSessionScanEntry()
+      if (review && !review.current()) {
+        review.invalid = true
+        throw new SyncReviewChanged()
+      }
       const result = await exportToGLB(
-        { store, pointCloud, poseHistory, scanEntry: await ensureSessionScanEntry(), ...geoSession.exportFields(geoTracker.snapshot()), qualitySummary: currentQualitySummary(), frameEpochs: scanFrameEpochs.snapshot(pointCloud), sceneGraph: provider.sceneGraph, lidarCloud, onUploadProgress: finishUploadProgress, roomPlan: roomForUpload, ...(store.arRunId ? { walk: { sessionId: store.sessionId, arRunId: store.arRunId } } : {}) },
+        { store, pointCloud, poseHistory, scanEntry, reviewedSync: review?.sync, omitPhoneSync: endingScan && nativeActive && !review, ...geoSession.exportFields(geoTracker.snapshot()), qualitySummary: currentQualitySummary(), frameEpochs: scanFrameEpochs.snapshot(pointCloud), sceneGraph: provider.sceneGraph, lidarCloud, onUploadProgress: finishUploadProgress, roomPlan: roomForUpload, ...(store.arRunId ? { walk: { sessionId: store.sessionId, arRunId: store.arRunId } } : {}) },
         { download: false, upload: !noServer, filenamePrefix: 'room-scan', autoSaved: false },
-      )
+      ).catch((error: unknown) => {
+        if (review && error instanceof SyncReviewChanged) review.invalid = true
+        throw error
+      })
+      if (review && result.upload === 'uploaded') review.receipt = result.syncPointStatus ?? 'unconfirmed'
       savedScanNeedsSignIn = result.heldForSignIn === true
       if (!noServer || !canKeepModels()) return result
       await keepModel(result.glb, result.filename, roomForUpload)
@@ -1206,6 +1220,7 @@ async function main() {
     capturing: () => captureInFlight,
     reading: () => unread > 0,
   })
+  const scanHost = makeScanHost()
   // When the runtime's frame may have moved under a calibrated scan the person chooses to re-anchor (this scan is saved
   // and the next one begins, calibrated again) or to keep going; Check drift taps the landmark again to measure it.
   const reanchor = new ReanchorFlow({
@@ -1263,6 +1278,8 @@ async function main() {
    * the time this runs. The point count and pose trail are read here, before the clear.
    */
   function resetScanner(detectionCount: number): void {
+    finishDraft = null
+    clearPhoneReview?.()
     if (keyframes?.active) {
       // The stream was feeding the scan being left, so it ends with it. A rotation
       // would open a new session at once, and the store adopts that id for whatever
@@ -1864,6 +1881,9 @@ async function main() {
           case 'timeout':
             overlay.setStatus('✕ Server timed out\n• Try again, or move closer', 'sticky')
             break
+          case 'invalid-reply':
+            overlay.setStatus('Couldn’t identify objects in this photo\n• You can keep scanning', 'sticky')
+            break
           case 'network':
             overlay.setStatus(navigator.onLine ? '✕ Server unreachable\n• Check Tailscale is on' : '✕ You are offline\n• Reconnect to continue', 'sticky')
             break
@@ -2280,6 +2300,7 @@ async function main() {
     adopt: phoneSync.adopt,
     notify: (text) => walkToast(text, 'map-pin'),
   })
+  clearPhoneReview = () => { startingPair.cancel(); phoneSync.clear() }
   if (nativeActive) provider.onFrameDiscontinuity?.(() => {
     startingPair.cancel()
     phoneSync.reset()
@@ -2680,9 +2701,11 @@ async function main() {
       new Promise<'unknown'>((resolve) => setTimeout(() => resolve('unknown'), 400)),
     ])
     if (endingScan || finishSheet?.open) return
-    let place = selectedProject
+    // A return to the camera to repair a mark must not discard the chosen room or Place.
+    let place = finishDraft ? finishDraft.place : selectedProject
+    if (place?.projectId === selectedProject?.projectId) place = selectedProject
     const photos = photoGuide()
-    const canMark = nativeActive && walkKind !== 'object' && !!provider.sceneGraph && !readOnlyScanner
+    const canMark = nativeActive && walkKind !== 'object' && (!!provider.sceneGraph || phoneSync.lost) && !readOnlyScanner
     const sheet = openFinishSheet(document, {
       photos, headset, xrEnded,
       sweep: photos || cameraHeld?.verdict || headsetPreview(provider) ? null : roomSweep.missing,
@@ -2693,10 +2716,10 @@ async function main() {
       lowLightFrames: quality.lowLightFrames,
       kind: walkKind,
       labels: [...detections.values()].map((det) => det.label),
-      roomName: walkRoomName,
+      roomName: finishDraft?.name ?? walkRoomName,
       place: place?.name ?? null,
       fixedPlace: helperProjectId !== null,
-      linedUpWith: sessionCalibration && place ? place.name : null,
+      linedUpWith: sessionCalibration && selectedProject ? selectedProject.name : null,
       server,
       photosSent: latestKeyframeCount,
       canBuild: builds === 'yes',
@@ -2709,9 +2732,11 @@ async function main() {
           const scene = provider.sceneGraph
           if (scene && phoneSync.placed() && !phoneSync.needsCheck() &&
             finishMarkReady(scene, scanFrameEpochs.currentEpoch, [...walkDetections().values()])) return 'ready'
+          if (phoneSync.lost) return 'lost'
           return sessionCalibration?.method === 'two-point-ground' || phoneSync.placed() ? 'unchecked' : 'missing'
         },
         place: xrEnded || arStopped ? undefined : (name) => {
+          finishDraft = { name, place }
           walkRoomName = name || walkRoomName
           addThing.disarm()
           phoneSync.arm()
@@ -2764,6 +2789,24 @@ async function main() {
    */
   async function saveWalk(sheet: FinishSheet, answer: FinishAnswer, placeOf: () => Project | null, setPlace: (place: Project) => void): Promise<void> {
     if (endingScan) return
+    // Freeze this exact measured floor and user tag before any asynchronous work.
+    // Even putting the phone down while waiting for photos can move AR into a new epoch.
+    const source = store.sessionId, run = store.arRunId, base = apiBase()
+    const sameWalk = () => store.sessionId === source && store.arRunId === run && apiBase() === base
+    const sync = answer.includeSync
+      ? reviewPhoneSync(provider.sceneGraph, scanFrameEpochs.snapshot(pointCloud), walkDetections(), phoneSync.key)
+      : null
+    const review: SaveReview | undefined = sync ? {
+      sync, current: () => sameWalk() && stillReviewed(sync, walkDetections()), invalid: false,
+    } : undefined
+    const recheck = () => {
+      if (sameWalk()) finishDraft = { name: answer.name, place: placeOf() }
+      sheet.close()
+      reopenWalk()
+      overlay.setStatus('The scan or sync point changed. Review it before saving.', 'sticky')
+      if (sameWalk()) void stopScan()
+    }
+    if (answer.includeSync && !review) return recheck()
     endingScan = true
     startingPair.cancel()
     addThing.disarm()
@@ -2779,18 +2822,15 @@ async function main() {
     sheet.saving(name, server)
     // Back while the save runs leaves the sheet up: the save is under way, and Go to Home is offered after 20 s.
     sheet.onLeave(() => {})
-    const ended: WalkEnd = { sheet, name, server, areaId: null, placeOf, setPlace, closing: null }
+    const ended: WalkEnd = { sheet, name, server, areaId: null, placeOf, setPlace, closing: null, includeSync: answer.includeSync }
     try {
       if (captureInFlight || unread > 0) {
         // Freeze this destination before asynchronous work. Never carry a late result to a
         // different walk or publish an incomplete model while the camera copies its last image.
-        const source = store.sessionId
-        const run = store.arRunId
-        const base = apiBase()
         let cancel = false
         const back = xrEnded ? null : () => { cancel = true }
         const result = await finishAfterPhotos({
-          current: () => store.sessionId === source && store.arRunId === run && apiBase() === base,
+          current: sameWalk,
           taking: () => captureInFlight,
           tail: () => identification,
           cancelled: () => cancel,
@@ -2798,6 +2838,7 @@ async function main() {
             [...walkDetections().values()].map((d) => thingTitle(d.label)), back),
         })
         if (result !== 'ready') {
+          if (sameWalk()) finishDraft = { name, place: placeOf() }
           sheet.close()
           reopenWalk()
           if (result === 'changed') overlay.setStatus('The scan or server changed. Review it before saving.', 'sticky')
@@ -2806,8 +2847,10 @@ async function main() {
         }
         sheet.saving(name, server)
       }
+      if (!sameWalk() || (review && !review.current())) return recheck()
       const place = await placeForSave(placeOf(), setPlace)
       const room = await roomForWalk(place, name, setPlace)
+      if (!sameWalk() || (review && !review.current())) return recheck()
       ended.areaId = room?.areaId ?? null
       await fileWalk(place, room, name)
       // With Room on, RoomPlan takes the room first, and the save carries it.
@@ -2818,12 +2861,17 @@ async function main() {
       await showOutcome(ended, 'failed')
       return
     }
-    const outcome = await sendWalk(sheet, () => { void leaveSending(ended) })
+    if (!sameWalk() || (review && !review.current())) return recheck()
+    const outcome = await sendWalk(sheet, () => { void leaveSending(ended) }, review)
+    if (review?.invalid || (review && outcome === 'empty')) return recheck()
+    if (review?.receipt) ended.syncPointStatus = review.receipt
     await showOutcome(ended, outcome)
   }
 
   /** What a save needs once it has ended: the sheet, the name, the server and the walk's end once it began. */
   interface WalkEnd {
+    includeSync?: boolean
+    syncPointStatus?: SavedScan['syncPointStatus']
     sheet: FinishSheet
     name: string
     server: string | null
@@ -2921,7 +2969,7 @@ async function main() {
   }
 
   /** The save itself, with its bytes on the bar, and Go to Home once it has been sending for 20 s (A17b). */
-  async function sendWalk(sheet: FinishSheet, goHome: () => void): Promise<FinishOutcome> {
+  async function sendWalk(sheet: FinishSheet, goHome: () => void, review?: SaveReview): Promise<FinishOutcome> {
     let sending = false
     let slow = false
     const offer = (): void => {
@@ -2940,7 +2988,7 @@ async function main() {
       if (sending) offer()
     }, STILL_SENDING_MS)
     try {
-      return await scanHost.finishScan(END_SCAN_CAPTURE_WAIT_MS)
+      return await (review ? makeScanHost(review) : scanHost).finishScan(END_SCAN_CAPTURE_WAIT_MS)
     } finally {
       clearTimeout(timer)
       finishUploadProgress = undefined
@@ -2954,6 +3002,7 @@ async function main() {
   function rememberSave(end: WalkEnd, where: SavedScan['where'], opens: boolean): void {
     rememberSavedScan({
       where,
+      ...(end.includeSync && where === 'uploaded' ? { syncPointStatus: end.syncPointStatus ?? 'unconfirmed' } : {}),
       projectId: sessionScanEntry?.projectId ?? null,
       areaId: opens ? end.areaId : null,
       name: end.name,
@@ -3040,7 +3089,7 @@ async function main() {
         server: end.server,
         tryAgain: () => {
           endingScan = false
-          void saveWalk(sheet, { name }, end.placeOf, end.setPlace)
+          void saveWalk(sheet, { name, includeSync: end.includeSync }, end.placeOf, end.setPlace)
         },
         keepOpen: () => {
           reopenWalk()
@@ -3099,6 +3148,7 @@ async function main() {
     const after = (await outbox.list().catch(() => [] as ScanOutboxRecord[])).find((candidate) => candidate.localId === row.localId) ?? null
     if (after?.newRoom) end.areaId = rowRoom(after) ?? null
     if (!after || after.state === 'synced') {
+      if (end.includeSync) end.syncPointStatus = after?.syncPointStatus ?? 'unconfirmed'
       const remember = (): void => rememberSave(end, 'uploaded', true)
       remember()
       await goHome(end, remember)
@@ -3624,7 +3674,7 @@ async function main() {
     // Each point goes in under the epoch it was read in, so a point from before a frame
     // shift and one from after it are never taken for one frame's geometry.
     // Nothing is recorded while the choice about the scan's frame is open (src/ar/reanchor-flow.ts).
-    const held = reanchor.recordingHeld
+    const held = reanchor.recordingHeld || endingScan
     const inserted = trackingUsable && !held ? pointCloud.add(frame.points, frame.epoch) : []
     const added = inserted.length
     // The footprint's surface points are the ones the cloud took, over the floor the cloud has found (0006).

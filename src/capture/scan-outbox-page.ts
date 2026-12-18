@@ -219,7 +219,7 @@ export interface ScanOutboxPageOptions {
   fetch: typeof fetch
   notify: (notice: QueueNotice) => void
   /** A scan the server took in the background: its file name and tags (src/export/gltf.ts). */
-  synced: (filename: string, objectIds: readonly string[]) => void
+  synced: (filename: string, objectIds: readonly string[], sync?: 'saved' | 'rejected' | 'unconfirmed') => void
 }
 
 let current: ScanOutbox | null = null
@@ -275,7 +275,8 @@ export async function openScanOutbox(options: ScanOutboxPageOptions): Promise<Sc
     random: () => Math.random(),
     notify: options.notify,
     synced: (record) => {
-      if (record.serverFilename !== null) options.synced(record.serverFilename, record.objectIds)
+      if (record.serverFilename !== null) options.synced(record.serverFilename, record.objectIds,
+        record.syncPointRequested ? record.syncPointStatus ?? 'unconfirmed' : undefined)
     },
   })
   current = outbox
