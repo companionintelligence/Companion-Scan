@@ -1,0 +1,184 @@
+import * as THREE from 'three'
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
+import {
+  attachSparkRenderer,
+  disposeSplat,
+  loadSplat,
+  matrix4FromRowMajor,
+  type LoadedSplat,
+} from './splat-viewer.ts'
+import { inspectRoom } from '../explore/room-model.ts'
+import type { Frame } from './walk-model.ts'
+
+/** The two models have different origins and potentially different scales.
+ * Use the actual training view for each layer. Never overlay one on the other. */
+export function walkStage(canvas: HTMLCanvasElement) {
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true })
+  renderer.setPixelRatio(Math.min(devicePixelRatio, 2))
+  const scene = new THREE.Scene()
+  scene.background = new THREE.Color(0x061820)
+  const camera = new THREE.PerspectiveCamera(65, 1, 0.01, 1000)
+  const controls = new OrbitControls(camera, canvas)
+  const points = new THREE.Group(),
+    surface = new THREE.Group(),
+    samples = new THREE.Group()
+  let fit: LoadedSplat | undefined
+  let closed = false,
+    next = 0,
+    until = 0,
+    last = 0
+  const render = (now: number) => {
+    next = 0
+    if (closed || canvas.hidden || document.hidden) return
+    if (now - last > 32) {
+      renderer.render(scene, camera)
+      last = now
+    }
+    if (now < until) next = requestAnimationFrame(render)
+  }
+  function refresh() {
+    until = performance.now() + 1600
+    if (!next) next = requestAnimationFrame(render)
+  }
+  const resize = () => {
+    if (!canvas.clientHeight || !canvas.clientWidth) return
+    renderer.setSize(canvas.clientWidth, canvas.clientHeight, false)
+    camera.aspect = canvas.clientWidth / canvas.clientHeight
+    camera.updateProjectionMatrix()
+    refresh()
+  }
+  const observer = new ResizeObserver(resize)
+  observer.observe(canvas)
+  controls.addEventListener('change', refresh)
+  document.addEventListener('visibilitychange', refresh)
+  scene.add(points, surface, samples)
+
+  function release(view: THREE.Object3D) {
+    view.traverse((obj) => {
+      if (obj instanceof THREE.Mesh || obj instanceof THREE.Points || obj instanceof THREE.Line) {
+        obj.geometry.dispose()
+        for (const mat of [obj.material].flat()) {
+          mat.map?.dispose()
+          mat.dispose()
+        }
+      }
+    })
+  }
+  return {
+    async cloud(bytes: ArrayBuffer) {
+      if (points.children.length) return
+      const manager = new THREE.LoadingManager()
+      manager.setURLModifier(() => {
+        throw Error('External resource')
+      })
+      const result = await new GLTFLoader(manager).parseAsync(bytes, '')
+      result.scene.updateMatrixWorld(true)
+      result.scene.traverse((obj) => {
+        if (obj instanceof THREE.Points && !closed) {
+          const geometry = obj.geometry.clone()
+          geometry.applyMatrix4(obj.matrixWorld)
+          const material = new THREE.PointsMaterial({
+            size: 3.5,
+            sizeAttenuation: false,
+            vertexColors: !!geometry.attributes.color,
+            toneMapped: false,
+          })
+          points.add(new THREE.Points(geometry, material))
+        }
+        if (obj instanceof THREE.Mesh || obj instanceof THREE.Points || obj instanceof THREE.Line) {
+          obj.geometry.dispose()
+          for (const m of [obj.material].flat()) m.dispose()
+        }
+      })
+      if (!points.children.length) throw Error('No points')
+    },
+    async room(bytes: ArrayBuffer, epoch: number) {
+      const m = inspectRoom(bytes)
+      if (!m.reconstructed || m.scenes.room === undefined) throw Error('No measured surface')
+      const manager = new THREE.LoadingManager()
+      manager.setURLModifier((url) => {
+        if (!url.startsWith('blob:')) throw Error('External resource')
+        return url
+      })
+      const result = await new GLTFLoader(manager).parseAsync(bytes, '')
+      const metadata = result.parser.json.extras?.roomReconstruction
+      const aligned =
+        metadata?.epoch === epoch && metadata?.poseSource === 'capture' && metadata?.scale !== 'relative'
+      const mesh = result.scenes[m.scenes.room]!
+      const cloud = m.scenes.points === undefined ? undefined : result.scenes[m.scenes.points]
+      if (closed || !aligned) {
+        for (const view of result.scenes) release(view)
+        throw Error('Room no longer matches this walk')
+      }
+      surface.visible = samples.visible = false
+      surface.add(mesh)
+      if (cloud) {
+        cloud.traverse((obj) => {
+          if (obj instanceof THREE.Points) {
+            obj.material.size = 2.5
+            obj.material.sizeAttenuation = false
+            obj.material.toneMapped = false
+          }
+        })
+        samples.add(cloud)
+      }
+      return m
+    },
+    async splat(bytes: ArrayBuffer) {
+      const model = await loadSplat({ kind: 'file', fileName: 'walk.ply', fileBytes: bytes })
+      if (closed) {
+        disposeSplat(model)
+        return
+      }
+      fit = model
+      attachSparkRenderer(renderer, scene)
+      model.mesh.visible = false
+      scene.add(model.mesh)
+    },
+    focus(
+      f: Frame,
+      solved: number[] | undefined,
+      lens?: { fy?: number; height?: number },
+      room?: 'mesh' | 'samples',
+    ) {
+      const cloud = !!solved
+      points.visible = cloud
+      surface.visible = room === 'mesh'
+      samples.visible = room === 'samples'
+      if (fit) fit.mesh.visible = !cloud && !room
+      if (solved) matrix4FromRowMajor(solved).decompose(camera.position, camera.quaternion, camera.scale)
+      else {
+        const { position: p, rotation: q } = f.pose
+        camera.position.set(p.x, p.y, p.z)
+        camera.quaternion.set(q.x, q.y, q.z, q.w).normalize()
+      }
+      camera.fov =
+        lens?.height && lens.fy && lens.height > 0 && lens.fy > 0
+          ? THREE.MathUtils.clamp((2 * Math.atan(lens.height / (2 * lens.fy)) * 180) / Math.PI, 25, 125)
+          : (f.intrinsics.fovYDeg ?? 70)
+      camera.up.set(0, 1, 0).applyQuaternion(camera.quaternion)
+      controls.target
+        .copy(camera.position)
+        .addScaledVector(camera.getWorldDirection(new THREE.Vector3()), cloud ? 2 : 1.5)
+      controls.update()
+      resize()
+    },
+    dispose() {
+      closed = true
+      cancelAnimationFrame(next)
+      observer.disconnect()
+      document.removeEventListener('visibilitychange', refresh)
+      controls.dispose()
+      release(points)
+      release(surface)
+      release(samples)
+      if (fit) disposeSplat(fit)
+      const spark = scene.getObjectByName('spark-renderer') as
+        | (THREE.Object3D & { dispose?: () => void })
+        | undefined
+      spark?.dispose?.()
+      renderer.dispose()
+    },
+  }
+}

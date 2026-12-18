@@ -1,0 +1,124 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {
+  matchesRoom,
+  canReviewWalk,
+  reviewInput,
+  pathDiagram,
+  solvedViews,
+  groupedTags,
+  openingFrame,
+} from '../../../src/viewer/walk-model.ts'
+import { keyframePath } from '../../../src/viewer/mac-splat-plan.ts'
+
+const sessionId = 'sess-abc'
+const scanId = 'scan-kitchen'
+const tag = {
+  label: 'chair',
+  confidence: 0.67,
+  bbox: [0.1, 0.15, 0.6, 0.75] as [number, number, number, number],
+}
+const other = { ...tag, label: 'dog', confidence: 0.56 }
+const record = {
+  sessionId,
+  registeredScanId: scanId,
+  glbFilename: sessionId + '.glb',
+  keyframeIndices: [0, 1, 4, 9],
+  frameTags: [
+    { index: 0, detections: [tag, other] },
+    { index: 1, detections: [tag, tag] },
+    { index: 3, detections: [tag] },
+  ],
+}
+const frame = (index: number, epoch = 0) => ({
+  scanId,
+  rgbUrl: keyframePath(sessionId, index),
+  epoch,
+  posed: true,
+  poseSource: 'device',
+  pose: { position: { x: index, y: 1.6, z: -0.5 }, rotation: { x: 0, y: 0, z: 0, w: 1 } },
+})
+const raw = {
+  frames: [frame(1), frame(3), frame(0), frame(0), frame(4, 1), { ...frame(9), poseSource: 'estimated' }],
+}
+
+test('only the matching server walk may claim photos', () => {
+  assert.ok(canReviewWalk({ sessionId, filename: record.glbFilename }))
+  assert.ok(!canReviewWalk({ sessionId, filename: 'sess-other.glb' }))
+  assert.ok(!canReviewWalk({ sessionId: '../other', filename: '../other.glb' }))
+  for (const fields of [{ sessionId: 'sess-z' }, { registeredScanId: 'other' }, { glbFilename: 'other.glb' }]) {
+    assert.throws(() => reviewInput(scanId, sessionId, { ...record, ...fields }, raw))
+  }
+  assert.throws(() =>
+    reviewInput(scanId, sessionId, record, [
+      { ...frame(1), scanId: 'other' },
+      { ...frame(0), rgbUrl: 'https://example.invalid/kf-00000.jpg' },
+    ]),
+  )
+})
+test('join by retained index and count unique photos per tag without losing detections', () => {
+  const walk = reviewInput(scanId, sessionId, record, raw)
+  assert.deepEqual(
+    walk.frames.map((f) => f.index),
+    [0, 1, 4, 9],
+  )
+  assert.equal(walk.total, 4)
+  assert.equal(walk.counts.get('chair'), 2)
+  assert.equal(walk.counts.get('dog'), 1)
+  assert.equal(openingFrame(walk.frames).index, 1)
+  assert.deepEqual(
+    groupedTags(walk.frames[0]!.tags).map((g) => g.labels),
+    [['chair', 'dog']],
+  )
+  assert.deepEqual(
+    groupedTags([tag, { ...other, bbox: [0.7, 0.1, 0.9, 0.4] }]).map((g) => g.labels),
+    [['chair'], ['dog']],
+  )
+  assert.equal(walk.frames[0]!.tags.length, 2)
+})
+test('path excludes estimated views and never connects two epochs or hallucinates a stationary path', () => {
+  const { frames, tracked } = reviewInput(scanId, sessionId, record, raw)
+  assert.deepEqual(
+    tracked.map((f) => f.index),
+    [0, 1],
+  )
+  assert.match(pathDiagram(tracked)!, /2 recorded positions/)
+  assert.equal(pathDiagram(frames.slice(0, 3)), null)
+  assert.equal(pathDiagram([tracked[0]!, tracked[0]!]), null)
+  assert.equal(pathDiagram([tracked[0]!, frames[3]!]), null)
+})
+test('only solved views matched by filename enter the point cloud. Invert COLMAP world-to-camera and change axes', () => {
+  const { frames } = reviewInput(scanId, sessionId, record, raw)
+  const pose = {
+    file: 'kf-00004.jpg',
+    cameraToWorld: [
+      [1, 0, 0, 2],
+      [0, 1, 0, 4],
+      [0, 0, 1, -1],
+    ],
+  }
+  const solved = solvedViews(
+    [
+      null,
+      pose,
+      { ...pose, file: 'kf-00002.jpg' },
+      { ...pose, file: 'kf-00001.jpg', cameraToWorld: [[Infinity]] },
+    ],
+    frames,
+  )
+  assert.equal(solved.size, 1)
+  const matrix = solved.get(4)!
+  assert.deepEqual(
+    [0, 5, 10, 3, 7, 11].map((i) => matrix[i]),
+    [1, -1, -1, -2, -4, 1],
+  )
+})
+
+test('measured surface requires a matching tracking segment and capture coordinates', () => {
+  const walk = reviewInput(scanId, sessionId, record, raw)
+  const room = { epoch: 0, source: 'planes', poseSource: 'capture', scale: 'metric' }
+  assert.ok(matchesRoom(walk, room))
+  for (const fields of [{ epoch: 2 }, { poseSource: 'colmap' }, { source: 'points' }, { scale: 'relative' }]) {
+    assert.ok(!matchesRoom(walk, { ...room, ...fields }))
+  }
+})
