@@ -338,21 +338,67 @@ test('a setting changed again since leaves the stack with its Undo, and a failed
   assert.deepEqual(said, [[ROOM_COPY.notSaved, 'err'], [SETTING_CHANGED_SINCE, 'err']])
 })
 
-test('Ctrl+Z does nothing while a setting is on its way, which is not on the stack yet', () => {
-  const press = (settingSaves: number): number => {
+test('Ctrl+Z does nothing while a setting or an edit is on its way, as the Undo button waits for them', () => {
+  type Saves = { inFlight: boolean; pendingCount: number; refusedCount: number }
+  const idle: Saves = { inFlight: false, pendingCount: 0, refusedCount: 0 }
+  const press = (settingSaves: number, editSaves: Saves = idle): number => {
     let undone = 0
     const listeners: Array<(event: unknown) => void> = []
-    run(between('window.addEventListener(\'keydown\', (event) => {\n  if (!DESK_ON || event.key.toLowerCase() !== \'z\'', '/** The name of what the gizmo would move'), {
+    run(`let objectUndoBusy = false\n${topLevel('function undoWaits')}\n${between('window.addEventListener(\'keydown\', (event) => {\n  if (!DESK_ON || event.key.toLowerCase() !== \'z\'', '/** The name of what the gizmo would move')}`, {
       window: { addEventListener: (_type: string, listener: (event: unknown) => void) => listeners.push(listener) },
       DESK_ON: true,
       typing: () => false,
       doing: null,
       settingSaves,
+      editSaves,
       undoObjectEdit: async () => { undone++ },
     })
     listeners[0]!({ key: 'z', ctrlKey: true, metaKey: false, shiftKey: false, altKey: false, preventDefault: () => {} })
     return undone
   }
   assert.equal(press(0), 1)
-  assert.equal(press(1), 0)
+  assert.equal(press(1), 0, 'a setting on its way')
+  assert.equal(press(0, { ...idle, inFlight: true, pendingCount: 1 }), 0, 'an edit on its way')
+  assert.equal(press(0, { ...idle, pendingCount: 1 }), 0, 'an edit that waits to be sent again')
+  assert.equal(press(0, { ...idle, pendingCount: 1, refusedCount: 1 }), 1, 'a refused edit is never sent again, so Undo goes on')
+  // The button reads the same.
+  assert.match(topLevel('function renderObjectUndo'), /button\.disabled = undoWaits\(\)/)
+})
+
+/** sendScanToRoom with a stand-in server answering `status` (null: no answer), which switches places while it answers. */
+async function fileScanAnswered(status: number | null, switchTo: Project | null): Promise<{ problem: string | null; redrawn: number }> {
+  let redrawn = 0
+  const send = run<(scanId: string, areaId: string | null) => Promise<string | null>>(`
+    let currentProject = start
+    async function sendUnlessReferencesDiffer() {
+      if (switchTo) currentProject = switchTo
+      return status === null ? null : new Response('{}', { status })
+    }
+    ${topLevel('async function sendScanToRoom')}
+    return sendScanToRoom`, {
+    start: place({ areas: [{ areaId: 'study', name: 'Study' } as PlaceArea] }),
+    status,
+    switchTo,
+    fetch: () => { throw new Error('not reached') },
+    withAccessToken: (path: string) => path,
+    noQueueHeaders: () => ({}),
+    confirm: () => false,
+    assignQuestion: (message: string) => message,
+    world: { scans: [{ scanId: 's1' }] },
+    loadedScans: new Map(),
+    drawHomeLabels: () => {},
+    refreshWorldScans: async () => {},
+    refreshPanel: () => { redrawn++ },
+    ROOM_COPY,
+    ASSIGN_NEEDS_CONNECTION: 'needs a connection',
+  })
+  return { problem: await send('s1', 'study'), redrawn }
+}
+
+test('a scan filed while another place opened says how it went, and redraws nothing of the new place', async () => {
+  const office = place({ projectId: 'office', name: 'Office' })
+  assert.deepEqual(await fileScanAnswered(200, null), { problem: null, redrawn: 1 })
+  assert.deepEqual(await fileScanAnswered(200, office), { problem: null, redrawn: 0 })
+  assert.deepEqual(await fileScanAnswered(500, office), { problem: ROOM_COPY.notSaved, redrawn: 0 }, 'a failure is not said to be saved')
+  assert.deepEqual(await fileScanAnswered(null, office), { problem: 'needs a connection', redrawn: 0 })
 })

@@ -8370,9 +8370,14 @@ function undoTargetNode(entry: UndoEntry): THREE.Object3D | null {
 }
 
 /**
- * The top bar's Undo for this editor's changes to things (TAM-14). It waits while an edit is on its way to the server: that
- * edit is the newest and it is on the stack only once the server has stored it.
+ * Whether Undo waits: an edit or a setting is on its way to the server, or an edit waits to be sent again. That one is the
+ * newest and goes on the stack only once it is saved, so the one before it would be taken back in its place.
  */
+function undoWaits(): boolean {
+  return objectUndoBusy || settingSaves > 0 || editSaves.inFlight || editSaves.pendingCount > editSaves.refusedCount
+}
+
+/** The top bar's Undo for this editor's changes to things (TAM-14). It waits while a change is on its way (undoWaits). */
 function renderObjectUndo(): void {
   const button = document.getElementById('edit-undo-btn') as HTMLButtonElement | null
   if (!button) return
@@ -8384,7 +8389,7 @@ function renderObjectUndo(): void {
   const what = entry.what ?? (label ? `${entry.action}: ${label}` : entry.action)
   button.title = `${VIEW_COPY.undo} ${what}`
   button.setAttribute('aria-label', button.title)
-  button.disabled = objectUndoBusy || settingSaves > 0 || editSaves.inFlight || editSaves.pendingCount > editSaves.refusedCount
+  button.disabled = undoWaits()
 }
 
 /** Take back this editor's newest object edit (TAM-14). What is asked, and what is kept, is in ./object-undo.ts. */
@@ -8467,8 +8472,8 @@ document.getElementById('edit-undo-btn')?.addEventListener('click', () => void u
 window.addEventListener('keydown', (event) => {
   if (!DESK_ON || event.key.toLowerCase() !== 'z' || !(event.ctrlKey || event.metaKey) || event.shiftKey || event.altKey || typing(event)) return
   event.preventDefault()
-  // A setting on its way isn't on the stack yet, so the edit before it would be taken back in its place.
-  if (!doing && settingSaves === 0) void undoObjectEdit()
+  // As the button does: a change on its way isn't on the stack yet, so the one before it would be taken back in its place.
+  if (!doing && !undoWaits()) void undoObjectEdit()
 })
 
 /** The name of what the gizmo would move, for the Move banner. */
@@ -11114,7 +11119,9 @@ async function sendScanToRoom(scanId: string, areaId: string | null): Promise<st
     }),
     (message) => confirm(assignQuestion(message)),
   )
-  if (currentProject?.projectId !== place.projectId) return null
+  const problem = answer?.ok ? null : answer ? ROOM_COPY.notSaved : ASSIGN_NEEDS_CONNECTION
+  // Another place is open now: its rooms stay as they are, but how this one went is still said.
+  if (currentProject?.projectId !== place.projectId) return problem
   if (answer?.ok) {
     for (const scan of [world?.scans.find((one) => one.scanId === scanId), loadedScans.get(scanId)?.manifest]) {
       if (!scan) continue
@@ -11125,7 +11132,7 @@ async function sendScanToRoom(scanId: string, areaId: string | null): Promise<st
     await refreshWorldScans()
   }
   refreshPanel()
-  return answer?.ok ? null : answer ? ROOM_COPY.notSaved : ASSIGN_NEEDS_CONNECTION
+  return problem
 }
 
 function placePage(): PickedView {
