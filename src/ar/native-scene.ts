@@ -86,6 +86,7 @@ export class NativeScene implements SceneCapability {
   private readonly planes = new Map<string, NativePlaneRecord>()
   private readonly listeners = new Set<() => void>()
   private warnedMalformed = false
+  private latestEpoch = 0
 
   /** Whose planes these are: ARCore on Android, ARKit on iOS. */
   private readonly source: 'arcore' | 'arkit'
@@ -96,7 +97,9 @@ export class NativeScene implements SceneCapability {
 
   /** A `planes` event from the plugin, recorded in `epoch` (the provider's epoch at the event's frame time). */
   onPlanes(event: NativePlanesEvent | null | undefined, epoch: number): void {
-    if (!event || typeof event !== 'object') return
+    // A delayed batch must not replace a newer plane or retire its id via subsumed.
+    if (!event || typeof event !== 'object' || !Number.isSafeInteger(epoch) || epoch < this.latestEpoch) return
+    this.latestEpoch = epoch
     let dirty = false
     if (Array.isArray(event.subsumed)) {
       for (const id of event.subsumed) if (typeof id === 'string' && this.planes.delete(id)) dirty = true
@@ -111,7 +114,9 @@ export class NativeScene implements SceneCapability {
         continue
       }
       const before = this.planes.get(plane.id)
-      if (before && !changed(before, plane)) continue
+      // Reobserving an identical floor after relocalization is a fresh
+      // measurement. Apply the jitter filter only within one tracking frame.
+      if (before?.epoch === epoch && !changed(before, plane)) continue
       if (!before && this.planes.size >= MAX_NATIVE_PLANES) continue
       this.planes.set(plane.id, { ...plane, epoch })
       dirty = true
@@ -121,6 +126,7 @@ export class NativeScene implements SceneCapability {
 
   /** A new native session: its planes are another session's frame, so the old ones go. */
   clear(): void {
+    this.latestEpoch = 0
     if (this.planes.size === 0) return
     this.planes.clear()
     this.notify()

@@ -9,6 +9,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { MAX_NATIVE_POLYGON_VERTICES, NativeScene } from '../../../src/ar/native-scene.ts'
+import { phoneFloorHit } from '../../../src/ar/floor-mark.ts'
 import { NativeARProvider } from '../../../src/ar/native.ts'
 import type { NativePlane, NativePlanesEvent } from '../../../src/ar/native-bridge.ts'
 import { fakeCanvas, fakePlugin, providerOptions, ScriptedPhone } from './support/fake-scan-ar.ts'
@@ -96,6 +97,33 @@ test('listeners hear of a change, and not of an event that changed nothing past 
   assert.equal(heard, 3)
   assert.equal(scene.counts().planes, 0)
 })
+
+for (const source of ['arkit', 'arcore'] as const) {
+  test(source + ' refreshes even a stationary floor in a new epoch and ignores late old plane batches', () => {
+    for (const shift of [0, 0.002]) {
+      const scene = new NativeScene(source)
+      let updates = 0
+      scene.onChange(() => { updates++ })
+      const plane = (y: number) => planeOf('floor', 'HORIZONTAL_UPWARD_FACING', [0, y, -1])
+      scene.onPlanes(event([plane(0)]), 3)
+      scene.onPlanes(event([plane(shift)]), 4)
+      assert.equal(updates, 2)
+      const current = scene.snapshot()
+      assert.equal(current.planes[0]!.epoch, 4)
+      assert.equal(current.floorY, shift)
+      assert.ok(phoneFloorHit(current, 4, { x: 0, y: shift, z: -1 }))
+      assert.equal(phoneFloorHit(current, 3, { x: 0, y: shift, z: -1 }), null)
+      scene.onPlanes(event([plane(shift + 0.002)]), 4)
+      scene.onPlanes(event([plane(-1), ROOM[2]!]), 3)
+      scene.onPlanes(event([], ['floor']), 3)
+      assert.equal(updates, 2)
+      assert.deepEqual(scene.snapshot(), current)
+      scene.clear()
+      scene.onPlanes(event([plane(-1)]), 0)
+      assert.equal(scene.snapshot().floorY, -1)
+    }
+  })
+}
 
 test('a plane not in the plugin\'s shape is dropped, said once, and the rest are kept', (t) => {
   const warnings: string[] = []
@@ -192,6 +220,36 @@ test('an iPhone plugin that says it sends planes: ARKit\'s scene', async () => {
   plugin.emit('planes', event(ROOM))
   assert.equal(provider.sceneGraph?.snapshot().source, 'arkit')
   provider.stop()
+})
+
+test('ARKit relocalization requires a new floor observation, then accepts an unchanged floor in the new frame', async () => {
+  const plugin = fakePlugin()
+  plugin.capabilities = async () => ({ platform: 'ios', engine: 'arkit', supported: true, depth: false, planes: true })
+  const provider = new NativeARProvider(providerOptions(plugin))
+  await provider.start(fakeCanvas())
+  try {
+    const phone = new ScriptedPhone(plugin)
+    phone.walk(60)
+    const oldTime = phone.t
+    const floor = { ...ROOM[0]!, semantic: 'floor' }
+    const scene = provider.sceneGraph!
+    const aim = () => phoneFloorHit(scene.snapshot(), provider.getFrameEpoch!(), { x: 0, y: 0.02, z: -1 })
+    plugin.emit('planes', event([floor], undefined, oldTime))
+    assert.equal(aim()?.epoch, 0)
+    phone.walk(5, 0, 'limited.relocalizing')
+    phone.frameAfter(1 / 30)
+    assert.equal(provider.getFrameEpoch!(), 1)
+    assert.equal(aim(), null)
+    // Bridge delivery can lag behind the pose that established the current epoch.
+    plugin.emit('planes', event([], [floor.id], oldTime))
+    assert.equal(scene.counts().planes, 1)
+    plugin.emit('planes', event([floor, ROOM[2]!], undefined, phone.t))
+    assert.equal(aim()?.epoch, 1)
+    plugin.emit('planes', event([], [floor.id], oldTime))
+    assert.equal(aim()?.epoch, 1)
+  } finally {
+    provider.stop()
+  }
 })
 
 test('a plugin that says nothing of planes: no listener and no scene', async () => {

@@ -968,7 +968,9 @@ export class NativeARProvider implements ARProvider, ImageHitTestContract {
   /** A `planes` event, recorded in the epoch of the frame it was read in. */
   private onPlanes(scene: NativeScene, event: NativePlanesEvent): void {
     if (!this.sessionEvents || !this.nativeRunning || this.nativeScene !== scene) return
-    scene.onPlanes(event, this.epochAt(frameClockMs(event?.timestamp)))
+    const epoch = this.epochAt(frameClockMs(event?.timestamp))
+    // A pose can establish a new frame before its first plane batch arrives.
+    if (epoch === this.epochs.epoch) scene.onPlanes(event, epoch)
   }
 
   private onHits(event: NativeHitsEvent): void {
