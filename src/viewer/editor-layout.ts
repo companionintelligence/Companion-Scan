@@ -68,14 +68,20 @@ function keepPanels(win: Partial<Pick<Window, 'localStorage'>>, change: KeptPane
   } catch { /* A browser that keeps nothing starts the same each time. */ }
 }
 
-/** The left panel's tab as it was last left, or null. */
-export function keptSidebarTab(win: Partial<Pick<Window, 'localStorage'>> = window): string | null {
-  return keptPanels(win).tab ?? null
+/** A sheet, and a panel of a window too short for both, start closed each time, so neither is kept. */
+function keepsPanels(win: Partial<Pick<Window, 'matchMedia'>>): boolean {
+  const is = (query: string): boolean => win.matchMedia?.(query).matches === true
+  return !is(SHEET_LAYOUT_QUERY) && !is(SHORT_LAYOUT_QUERY)
 }
 
-/** Keeps the left panel's tab, and names it on the button that brings the sheet back on a phone. */
-export function nameSidebarTab(name: string, label: string, doc: Document = document, win: Partial<Pick<Window, 'localStorage'>> = window): void {
-  keepPanels(win, { tab: name })
+/** The left panel's tab as it was last left, or null, as on a phone, whose sheets keep nothing. */
+export function keptSidebarTab(win: Partial<Pick<Window, 'localStorage' | 'matchMedia'>> = window): string | null {
+  return keepsPanels(win) ? keptPanels(win).tab ?? null : null
+}
+
+/** Keeps the left panel's tab, but not on a phone, and names it on the button that brings the sheet back on a phone. */
+export function nameSidebarTab(name: string, label: string, doc: Document = document, win: Partial<Pick<Window, 'localStorage' | 'matchMedia'>> = window): void {
+  if (keepsPanels(win)) keepPanels(win, { tab: name })
   const reopen = doc.getElementById('sidebar-reopen-tab')
   const word = reopen?.querySelector('span')
   if (!reopen || !word) return
@@ -116,8 +122,7 @@ export function createEditorPanels(
   const rightClose = doc.getElementById('details-collapse-btn')!
   const is = (query: string): boolean => win.matchMedia?.(query).matches === true
   const sheets = (): boolean => is(SHEET_LAYOUT_QUERY)
-  // A sheet, and a panel of a window too short for both, start closed each time, so neither is kept.
-  const keeps = (): boolean => !sheets() && !is(SHORT_LAYOUT_QUERY)
+  const keeps = (): boolean => keepsPanels(win)
 
   const kept = keptPanels(win)
   const width = (side: Side, id: string): number => Math.min(side.most, Math.max(side.least, kept.widths?.[id] ?? side.first))
