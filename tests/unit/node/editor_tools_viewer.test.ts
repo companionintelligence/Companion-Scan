@@ -1,0 +1,187 @@
+/**
+ * What viewer.ts does for the row of tools, Show, Plan and the top bar (wave 30, docs/factory/30-editor-redesign/0006).
+ * viewer.ts runs its DOM code when imported, so node cannot load it: these take its functions and lines from the source,
+ * as tests/unit/node/move_mode.test.ts does. The modules it wires are tested by themselves in editor_tools.test.ts.
+ *
+ * Run: node --no-warnings --test tests/unit/node/editor_tools_viewer.test.ts
+ */
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { stripTypeScriptTypes } from 'node:module'
+import * as THREE from 'three'
+import { createPlanView } from '../../../src/viewer/plan-view.ts'
+
+const VIEWER = readFileSync(new URL('../../../src/viewer/viewer.ts', import.meta.url), 'utf8')
+const HTML = readFileSync(new URL('../../../viewer.html', import.meta.url), 'utf8')
+
+/** A top-level function of viewer.ts, types stripped, from its `function` line to the closing brace at column 0. */
+function viewerFunction(name: string): string {
+  const at = [`\nfunction ${name}(`, `\nasync function ${name}(`].map((head) => VIEWER.indexOf(head)).find((index) => index !== -1)
+  assert.ok(at !== undefined, `viewer.ts declares ${name}`)
+  return stripTypeScriptTypes(VIEWER.slice(at + 1, VIEWER.indexOf('\n}\n', at) + 3))
+}
+
+/** A statement of viewer.ts at column 0 that starts with `head`, up to the `})` that ends it. */
+function viewerStatement(head: string): string {
+  const at = VIEWER.indexOf(`\n${head}`)
+  assert.notEqual(at, -1, `viewer.ts has ${head}`)
+  return stripTypeScriptTypes(VIEWER.slice(at + 1, VIEWER.indexOf('\n})\n', at) + 3))
+}
+
+/** An object holding one method of an object literal at column 0: `name(...) {` at two spaces, to its `},`. */
+function viewerMethod(head: string): string {
+  const at = VIEWER.indexOf(`\n  ${head}`)
+  assert.notEqual(at, -1, `viewer.ts has ${head}`)
+  return stripTypeScriptTypes(`({\n${VIEWER.slice(at + 1, VIEWER.indexOf('\n  },\n', at) + 5)}})`)
+}
+
+// ─── Measuring ───────────────────────────────────────────────────────────────
+
+test('the phone\'s room view measures through the tools row, not through buttons that are gone', () => {
+  assert.doesNotMatch(HTML, /id="btn-measure-area"/)
+  assert.doesNotMatch(VIEWER, /btn-measure-area/)
+  const at = VIEWER.indexOf('\n    measure: {\n      start: (kind) => {')
+  assert.notEqual(at, -1, 'the room view host has its measure tools')
+  const host = VIEWER.slice(at, VIEWER.indexOf('undo:', at))
+  assert.match(host, /^ *setMeasuring\(kind\)$/m)
+  assert.match(host, /^ *stop: \(\) => setMeasuring\(null\),$/m)
+})
+
+// ─── Show ────────────────────────────────────────────────────────────────────
+
+test('under Newest a scan that arrives takes the place of its room\'s older one', () => {
+  assert.match(viewerFunction('integrateScanRoot'), /^ *if \(scanChoice === 'newest' && !previous\?\.loaded\) drawChosenScans\(\)$/m)
+})
+
+test('The ones you tick starts from every scan Show lets through and keeps the ticks when picked again', () => {
+  const ticked = new Set<string>()
+  const scans = [{ scanId: 'kitchen' }, { scanId: 'loading' }, { scanId: 'upstairs' }]
+  const { host, choice } = new Function('world', 'scanChosen', 'drawnScans', 'drawChosenScans', 'tickedScans',
+    `let scanChoice = 'all'
+    const host = ${viewerMethod('setScans(choice) {')}
+    return { host, choice: () => scanChoice }`,
+  )(
+    { scans },
+    () => true,
+    // Only the kitchen is drawn: one scan is still loading and one is on another floor.
+    () => [scans[0]],
+    () => {},
+    ticked,
+  ) as { host: { setScans(choice: string): void }; choice(): string }
+
+  host.setScans('ticked')
+  assert.equal(choice(), 'ticked')
+  assert.deepEqual([...ticked], ['kitchen', 'loading', 'upstairs'])
+  ticked.delete('upstairs')
+  host.setScans('ticked')
+  assert.deepEqual([...ticked], ['kitchen', 'loading'], 'picked again, the ticks stay')
+})
+
+test('unticking Show trained splat while Photo-real is picked brings the dots back', () => {
+  const handlers = new Map<string, (event: { target: { checked: boolean } }) => void>()
+  const document = { getElementById: (id: string) => ({ addEventListener: (_type: string, handler: (event: { target: { checked: boolean } }) => void) => handlers.set(id, handler) }) }
+  const calls: string[] = []
+  const state = new Function('document', 'selectedScanId', 'scanLayers', 'setScanSplatVisible', 'applyLayerVisibility',
+    `let photoRealAlone = true
+    ${viewerStatement("document.getElementById('splat-layer-toggle')?.addEventListener('change'")}
+    return () => photoRealAlone`,
+  )(
+    document,
+    null,
+    { hideSplats: () => {} },
+    (on: boolean) => calls.push(`splat ${on}`),
+    () => calls.push('redraw'),
+  ) as () => boolean
+
+  handlers.get('splat-layer-toggle')!({ target: { checked: false } })
+  assert.equal(state(), false)
+  assert.deepEqual(calls, ['splat false', 'redraw'])
+})
+
+test('model dots read before a scan\'s 3D file came move to the root it brings', () => {
+  const before = new THREE.Group()
+  const after = new THREE.Group()
+  const overlay = { pointsGroup: new THREE.Group(), pathGroup: new THREE.Group() }
+  before.add(overlay.pointsGroup, overlay.pathGroup)
+  const standModelDots = new Function('lingbotOverlays', 'loadedScans', `${viewerFunction('standModelDots')}return standModelDots`)(
+    new Map([['kitchen', overlay]]),
+    new Map([['kitchen', { root: after }]]),
+  ) as (scanId: string) => void
+
+  standModelDots('kitchen')
+  assert.equal(overlay.pointsGroup.parent, after)
+  assert.equal(overlay.pathGroup.parent, after)
+  standModelDots('cellar')
+
+  // The root a 3D file brings takes them and the trained splat, and dots read before are put back under their scan.
+  const integrate = viewerFunction('integrateScanRoot')
+  assert.match(integrate, /^ *standModelDots\(scan\.scanId\)$/m)
+  assert.match(integrate, /^ *standSplat\(scan, scanSplatLayers\.get\(scan\.scanId\) \?\? null\)$/m)
+  assert.match(viewerFunction('loadModelDots'), /if \(here\) \{\n *standModelDots\(scan\.scanId\)\n *return here\n *\}/)
+})
+
+// ─── Plan ────────────────────────────────────────────────────────────────────
+
+test('Plan\'s walls follow a scan that is moved, on each frame while Plan is on', () => {
+  const root = new THREE.Group()
+  const scene = new THREE.Scene()
+  scene.add(root)
+  const plan = createPlanView({ camera: () => new THREE.PerspectiveCamera(), renderer: () => ({ clippingPlanes: [] }) })
+  plan.show(scene, [{ root, floorY: 0, plan: { walls: [[{ u: 0, v: 0 }, { u: 4, v: 0 }]], openings: [], floors: [], refused: false } as never }], 1)
+  const walls = scene.children.find((child) => child !== root)!
+  root.position.set(3, 0, 0)
+  root.updateMatrixWorld(true)
+  plan.frame()
+  assert.equal(new THREE.Vector3().setFromMatrixPosition(walls.matrix).x, 3)
+  plan.hide()
+
+  const loop = viewerFunction('startRenderLoop')
+  assert.match(loop, /^ *if \(planOn\) planView\.frame\(\)$/m)
+  assert.ok(loop.indexOf('planView.frame()') < loop.indexOf('renderer.render('), 'before the frame is drawn')
+})
+
+// ─── The top bar ─────────────────────────────────────────────────────────────
+
+test('with sign-in off, More loses its way to the Account menu with the menu', async () => {
+  const removed: string[] = []
+  const element = (name: string) => ({ href: '', remove: () => removed.push(name) })
+  const document = {
+    getElementById: (id: string) => element(id),
+    querySelector: (selector: string) => element(selector),
+  }
+  const refreshAccountChip = new Function('document', 'location', 'apiUrl', 'apiCredentials', 'fetch', 'isNativeShell',
+    `let accountState = 'unknown'
+    ${viewerFunction('refreshAccountChip')}return refreshAccountChip`,
+  )(document, { search: '' }, (path: string) => path, () => 'include', async () => ({ status: 404, ok: false }), () => false) as () => Promise<void>
+
+  await refreshAccountChip()
+  assert.deepEqual(removed, ['account-chip', 'account-menu', '#rest-menu [data-opens="account-menu"]'])
+})
+
+test('Share has a name where its word is hidden', () => {
+  assert.match(HTML, /<button [^>]*id="btn-share"[^>]*aria-label="Share"/)
+})
+
+test('Ask an AI goes back to the plain setup page when a place is left or its links can\'t be read', async () => {
+  const clearShareLinks = new Function('closeShareQrCodes', 'closeShare', 'renderScannerShare',
+    `let agentsHref = '/agents.html?world=old&token=old-key'
+    ${viewerFunction('clearShareLinks')}return () => { clearShareLinks(); return agentsHref }`,
+  )(() => {}, () => {}, () => {}) as () => string
+  assert.equal(clearShareLinks(), '/agents.html')
+
+  const loadShareLinks = new Function('world', 'worldGen', 'activeProjectId', 'fetchDeviceAccess', 'fetchJson', 'console', 'errorMessage', 'renderScannerShare',
+    `let agentsHref = '/agents.html?world=old&token=old-key'
+    ${viewerFunction('loadShareLinks')}return async () => { await loadShareLinks(); return agentsHref }`,
+  )(
+    { shareSlug: 'project-home' },
+    1,
+    'home',
+    async () => null,
+    async () => { throw new Error('403') },
+    { info: () => {} },
+    (error: Error) => error.message,
+    () => {},
+  ) as () => Promise<string>
+  assert.equal(await loadShareLinks(), '/agents.html')
+})
