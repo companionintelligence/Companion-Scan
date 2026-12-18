@@ -6,7 +6,7 @@
  * always had, and nothing it does reaches this file. Its upload is the page's own fetch, from before the page queue
  * (src/page-upload-queue.ts) is put in front of it, so a native shell's page queue never holds a scan as well.
  */
-import { apiCredentials, apiUrl, isNativeShell, shellSessionToken } from '../shared/api-base.ts'
+import { apiUrl, sendWalkRequest } from '../shared/api-base.ts'
 import { destinationCurrent, primeDestination, verifyDestination, type ScanDestination } from '../shared/scan-destination.ts'
 import { CROP_FIELD_PREFIX } from '../shared/scan-crops.ts'
 import { SCAN_OUTBOX_DB_NAME } from '../shared/storage-keys.ts'
@@ -134,9 +134,7 @@ export function destinationFetch(send: typeof fetch, target: ScanDestination): t
     const headers = new Headers(init?.headers)
     const owner = target.subject
     headers.set('X-Scan-Owner', owner === null ? 'none' : owner === 'none' ? '%6Eone' : encodeURIComponent(owner))
-    const token = shellSessionToken()
-    if (token) headers.set('Authorization', 'Bearer ' + token)
-    return send(url.href, { ...init, headers, credentials: isNativeShell() ? 'omit' : apiCredentials(), redirect: 'error' })
+    return sendWalkRequest(send, url, { ...init, headers })
   }
 }
 

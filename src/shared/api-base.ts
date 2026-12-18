@@ -246,6 +246,25 @@ export function shellSessionToken(): string | null {
   return storedShellToken(server) ?? portalTokenFor(server)
 }
 
+/** The outbox may compare sessions, but must never serialize or return a bearer credential. */
+export function captureSession() {
+  const token = shellSessionToken()
+  return { signed: !!token, current: () => token === shellSessionToken() }
+}
+
+/** Limit replay to the active server and refuse even a same-scheme redirect. */
+export async function sendWalkRequest(send: typeof fetch, url: URL, init: RequestInit): Promise<Response> {
+  const base = apiBase() || globalThis.location?.origin
+  if (!base || appHasNoServer() || new URL(base).origin !== url.origin ||
+      !(url.pathname === '/upload-scan' || /^\/projects(?:\/[^/]+)?$/.test(url.pathname))) {
+    return new Response(null, { status: 403 })
+  }
+  const headers = new Headers(init.headers)
+  const token = shellSessionToken()
+  if (token) headers.set('Authorization', 'Bearer ' + token)
+  return send(url.href, { ...init, headers, credentials: isNativeShell() ? 'omit' : apiCredentials(), redirect: 'error' })
+}
+
 /** Bind an in-flight photo to the original server and shell sign-in. Keep
  * the credential here and send it only to this server's inference route. */
 export function bindPhotoUpload(base: string, fetchFn: typeof fetch) {

@@ -14,7 +14,10 @@ function context() {
   }
   const guard = destinationGuard({
     origin: () => active.origin,
-    session: () => active.session,
+    session: () => {
+      const token = active.session
+      return { signed: !!token, current: () => token === active.session }
+    },
     ready: () => Promise.resolve(),
     read: async (path) => {
       active.calls++

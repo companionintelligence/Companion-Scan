@@ -8,7 +8,7 @@ import {
   isNativeShell,
   SCAN_SERVER_CHANGE_EVENT,
   shellSessionReady,
-  shellSessionToken,
+  captureSession,
 } from './api-base.ts'
 
 export interface ScanDestination {
@@ -21,7 +21,7 @@ type Runtime = {
   origin(): string | null
   ready(): Promise<void>
   /** Only for checking a change during an asynchronous read. */
-  session(): string | null
+  session(): { signed: boolean; current(): boolean }
   read(path: string): Promise<Response>
 }
 
@@ -47,7 +47,7 @@ export function destinationGuard(env: Runtime) {
     if (!server) return null
     await env.ready()
     const session = env.session()
-    const valid = () => ticket === generation && server === env.origin() && session === env.session()
+    const valid = () => ticket === generation && server === env.origin() && session.current()
     if (!valid()) return null
     const reply = await env.read('/authenticate/whoami')
     if (!valid()) return null
@@ -93,7 +93,7 @@ export function destinationGuard(env: Runtime) {
     if (ticket !== generation || server !== env.origin()) return null
     const result = await prime()
     if (ticket !== generation || server !== env.origin()) return null
-    return result ?? (env.session() ? capture() : null)
+    return result ?? (env.session().signed ? capture() : null)
   }
   return { prime, start, capture, verify, current, forget }
 }
@@ -109,7 +109,7 @@ const guard = destinationGuard({
     }
   },
   ready: shellSessionReady,
-  session: shellSessionToken,
+  session: captureSession,
   read: (path) =>
     fetch(apiUrl(path), {
       credentials: isNativeShell() ? 'omit' : apiCredentials(),
