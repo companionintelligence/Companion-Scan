@@ -528,3 +528,87 @@ test('the Brush dataset drops repeated soft photos, preserves other directions a
     await fs.rm(tmp, { recursive: true })
   }
 })
+
+test('motion alone cannot drop a frame. A low-motion copy must also be sharp, same-lens and the same view', async () => {
+  const { tmp, sessionDir } = await makeSession([SHARP, SOFT, SHARP, SOFT, SOFT, SOFT, SOFT, SOFT])
+  try {
+    const pixels = Buffer.alloc(WIDTH * HEIGHT)
+    for (let y = 0; y < HEIGHT; y++) {
+      for (let x = 0; x < WIDTH; x++) {
+        pixels[y * WIDTH + x] = Math.round(x * 150 / WIDTH) + ((x + y) % 4 < 2 ? 100 : 0)
+      }
+    }
+    const records = []
+    const threshold = Math.max(WIDTH, HEIGHT) * 3 / 1280
+    for (let i = 0; i < 8; i++) {
+      const image = sharp(pixels, { raw: { width: WIDTH, height: HEIGHT, channels: 1 } })
+      if (i !== 0 && i !== 2) image.blur(2)
+      if (i === 7) image.flop()
+      await image.jpeg().toFile(sessionDir + '/' + name(i))
+      records.push({
+        file: name(i), index: i, epoch: 2, arRunId: 'one', pose: pose(i === 3 ? 50 : 0),
+        motionBlurPx: i === 0 ? threshold : i === 4 ? undefined : threshold * 3,
+        intrinsics: { width: WIDTH, height: HEIGHT, fx: i === 5 ? WIDTH * 2 : WIDTH, fy: WIDTH,
+          cx: WIDTH / 2, cy: HEIGHT / 2, perFrame: true },
+        ...(i === 6 ? { pose: { ...pose(), rotation: {x: 0, y: 0, z: 1, w: 0} } } : {}),
+      })
+    }
+    await fs.writeFile(sessionDir + '/keyframes.jsonl', records.map(r => JSON.stringify(r)).join('\n'))
+    assertEquals((await buildBrushDataset({sessionDir})).frameCount, 8, 'minimum population')
+    const auto = await buildBrushDataset({sessionDir, minFrames: 1})
+    assertEquals(auto.blurFilter?.droppedFrames.map(f => f.file), [name(1)])
+    assertEquals(await datasetFiles(auto.datasetDir), [0,2,3,4,5,6,7].map(name))
+    assertEquals((await fs.readdir(auto.imagesDir)).sort(), [0,2,3,4,5,6,7].map(name))
+    assert((await fs.stat(sessionDir + '/' + name(1))).size > 0)
+    assertEquals((await buildBrushDataset({sessionDir, minSharpness: 0, minFrames: 1})).frameCount, 8)
+    process.env.SPLAT_TRAIN_RELATIVE_SHARPNESS = '0'
+    assertEquals((await buildBrushDataset({sessionDir, minFrames: 1})).frameCount, 8)
+    delete process.env.SPLAT_TRAIN_RELATIVE_SHARPNESS
+    records[0].motionBlurPx = threshold * 2
+    await fs.writeFile(sessionDir + '/keyframes.jsonl', records.map(r => JSON.stringify(r)).join('\n'))
+    assertEquals((await buildBrushDataset({sessionDir, minFrames: 1})).frameCount, 8, 'no stable replacement')
+  } finally {
+    await fs.rm(tmp, { recursive: true })
+  }
+})
+
+test('automatic motion checks keep all 48 view groups, including the 12 without a sharp replacement', async () => {
+  const tmp = await makeTempDir({ prefix: 'splat-motion-' })
+  try {
+    const sessionDir = tmp + '/sess-motion'
+    await fs.mkdir(sessionDir)
+    const rows = []
+    const expected: string[] = []
+    const intrinsics = { width: WIDTH, height: HEIGHT, fx: WIDTH, fy: WIDTH, cx: WIDTH / 2, cy: HEIGHT / 2, perFrame: true }
+    for (let view = 0; view < 48; view++) {
+      const pixels = Buffer.alloc(WIDTH * HEIGHT)
+      for (let y = 0; y < HEIGHT; y++) {
+        for (let x = 0; x < WIDTH; x++) {
+          pixels[y * WIDTH + x] = Math.round(x * 110 / WIDTH) + ((x + y + view) % 8 < 4 ? 80 : 0) +
+            ((y + view * 3) % 120 < 60 ? 60 : 0)
+        }
+      }
+      for (const soft of view < 36 ? [false, true] : [true]) {
+        const index: number = rows.length, file = name(index)
+        const image = sharp(pixels, { raw: { width: WIDTH, height: HEIGHT, channels: 1 } })
+        if (soft) image.blur(3)
+        await image.jpeg({ quality: 90 }).toFile(sessionDir + '/' + file)
+        rows.push({
+          file, index, epoch: 0, arRunId: 'fixture', intrinsics, motionBlurPx: soft ? 2 : .1,
+          pose: pose((view % 8) * 45 + Number(soft), 0, Math.floor(view / 8) + (soft ? .52 : .50)),
+        })
+        if (!soft || view >= 36) expected.push(file)
+      }
+    }
+    await fs.writeFile(sessionDir + '/keyframes.jsonl', rows.map(r => JSON.stringify(r)).join('\n'))
+    assertEquals((await buildBrushDataset({sessionDir, minSharpness: 0})).frameCount, 84)
+    const measured = await buildBrushDataset({sessionDir})
+    assertEquals(measured.blurFilter?.droppedFrames.length, 36)
+    assertEquals(await datasetFiles(measured.datasetDir), expected)
+    const kept = rows.filter(r => expected.includes(r.file))
+    assertEquals(new Set(kept.map(r => viewBin(poseToMatrix(r.pose)))).size, 48)
+    assertEquals(kept.filter(r => r.motionBlurPx === 2).length, 12)
+  } finally {
+    await fs.rm(tmp, { recursive: true })
+  }
+})

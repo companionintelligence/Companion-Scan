@@ -9,6 +9,7 @@
  * Run: node --test tests/unit/server/splat_train_epochs.test.ts
  */
 import { test } from 'node:test'
+import { rejects } from 'node:assert/strict'
 import * as fs from 'node:fs/promises'
 import { assertEquals, assertFalse, assertStringIncludes } from './assert.ts'
 import { makeTempDir } from '../../../server/fs_util.ts'
@@ -140,4 +141,18 @@ mkdir -p "$out" && cp '${tools}/one.ply' "$out/splat_15000.ply"
     await server.stop()
     await fs.rm(tools, { recursive: true, force: true })
   }
+})
+
+test('same epoch numbers in separate AR runs are not a common set of splat cameras', async () => {
+  await withWalk([0, 0, 0, 1], async dir => {
+    const path = dir + '/keyframes.jsonl'
+    const rows = (await fs.readFile(path, 'utf8')).trim().split('\n').map(line => JSON.parse(line))
+    const save = () => fs.writeFile(path, rows.map(row => JSON.stringify(row)).join('\n'))
+    for (const [i, row] of rows.entries()) row.arRunId = i < 2 ? 'run-a' : 'run-b'
+    await save()
+    await rejects(() => buildBrushDataset({sessionDir:dir}), /different tracking runs/)
+    rows[2].arRunId = 'run-a'
+    await save()
+    assertEquals(await trainedOn(dir), { frames: [0,1,2], left: 1 })
+  })
 })

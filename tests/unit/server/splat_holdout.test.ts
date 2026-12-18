@@ -129,3 +129,23 @@ test('a training that holds frames out is not the plain training that may be wai
   assert.equal(dedupeKeyFor({ type: 'splat-train', scanId: 'scan-a', payload: { evalHoldout: 'true' } }), plain, 'anything but true is not asking')
   assert.equal(dedupeKeyFor({ type: 'splat-detect', scanId: 'scan-a', payload: { evalHoldout: true } }), 'target:scan-a', 'only a training holds frames out')
 })
+
+test('SplatKit scores require a consistent split, valid ranges and enough actual source frames', () => {
+  const early = '[eval-holdout] every 8 of all frames: 8 held-out / 22 of 52 remaining frames for training'
+  assert.deepEqual(parseSplitCounts(early), { every: 8, heldOut: 8, training: 22 })
+  for (const invalid of [
+    LOG.replace('52 training', '0 training'),
+    LOG.replace('8 held-out', '80 held-out'),
+    LOG.replace('8 held-out', '99999999999999999999 held-out'),
+    early.replace('22 of 52', '60 of 52'),
+    LOG + '\n' + LOG,
+  ]) assert.equal(parseSplitCounts(invalid), null)
+  assert.ok('holdoutError' in splatKitHoldout({...DONE, frames: 59}, LOG))
+  assert.ok('holdoutError' in splatKitHoldout({...DONE, frames: 59}, early))
+  assert.ok('holdout' in splatKitHoldout({...DONE, frames: 70}, LOG), 'capture count can exceed filtered views')
+  assert.ok('holdoutError' in splatKitHoldout(DONE, '[eval-holdout] every 2: 30 held-out / 30 training views'))
+  assert.ok('holdoutError' in splatKitHoldout({holdout:{heldOut:{psnr:-1,ssim:1.5}}},LOG))
+  const partial = splatKitHoldout({holdout:{heldOut:{psnr:24.1,ssim:-1.1}}},LOG)
+  assert.ok('holdout' in partial)
+  assert.equal(partial.holdout.ssim,null)
+})

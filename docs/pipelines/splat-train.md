@@ -242,8 +242,22 @@ Convention notes baked in from the spike:
 
 Photo and video ingest drop blurred frames as they write a session
 ([`splat-toolbox.md`](splat-toolbox.md), "Blur gate"). Live-captured keyframes
-reach the dataset builder unfiltered. Set a sharpness threshold and the builder
-leaves blurred ones out, for both backends:
+can include the least blurred photo from a fast movement. Brush and Spirula
+check such photos automatically when the camera supplied per-frame lens and
+motion readings. A candidate must exceed 3 pixels of motion blur per 1280
+pixels on its long edge. The builder also requires a retained, low-motion
+replacement with matching lens, pose, roll and image structure and more than
+four times the measured sharpness. The training manifest records
+`blurFilter.motionOnly` for this check. Assigning either sharpness setting
+overrides it. Set both to zero to keep every usable frame. The
+[synthetic JPEG tests](../../tests/unit/server/splat_blur_filter.test.ts)
+cover the selection and minimum count.
+
+If two AR runs reuse the selected tracking segment number, build a separate
+dataset for each walk. The [tracking tests](../../tests/unit/server/splat_train_epochs.test.ts)
+cover refusal of conflicting runs.
+
+To apply a broader filter, choose a sharpness threshold for either backend.
 
 ```bash
 SPLAT_TRAIN_MIN_SHARPNESS=60   # unset or 0 disables the absolute threshold
@@ -499,6 +513,13 @@ How the command's result becomes a manifest (`server/splat/splatkit_train.ts`):
   result says so, as it does for the other two trainers.
 
 ### Held-out scores (opt-in)
+
+The [holdout tests](../../tests/unit/server/splat_holdout.test.ts) cover both
+SplatKit split orders and check count consistency. A split with more views
+than captured or a mismatch in the sampled interval yields a holdout error.
+A score outside the valid SSIM range is treated as missing. These checks
+validate reported scores. They do not establish that two splats were scored
+on the same images.
 
 A `splat-train` job asked with `payload.evalHoldout === true` keeps every 8th frame out of training and scores the
 splat on them. It is off unless asked, because the splat then trains on 7 frames in 8, so it is not the one a person

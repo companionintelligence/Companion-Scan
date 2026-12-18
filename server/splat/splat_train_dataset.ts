@@ -40,8 +40,8 @@
  * The module is Node-runnable so it can be unit-tested without spawning Brush.
  * It does no network I/O.
  *
- * The absolute and relative sharpness filters (off by default) leave blurred live-captured
- * keyframes out of the dataset: splat_frame_selection.ts.
+ * Splat frame selection handles high-motion duplicates from native cameras.
+ * Absolute and general relative sharpness thresholds remain opt-in.
  */
 
 import { resolve } from 'node:path'
@@ -50,7 +50,7 @@ import { readBytes } from '../fs_util.ts'
 import type { SplatBlurFilterRecord, SplatPoseCoverage } from '../../src/world/types.ts'
 import type { KeyframeExposure } from '../../src/shared/keyframe-camera.ts'
 import { majorityEpoch, recordEpoch } from '../../src/shared/keyframe-epoch.ts'
-import { blurFilterSettings, filterSessionFrames } from './splat_frame_selection.ts'
+import { blurFilterSettings, filterSessionFrames, nativeMotionSettings, type FrameInput } from './splat_frame_selection.ts'
 import { numFromEnv } from '../run_with_deadline.ts'
 
 /**
@@ -117,6 +117,17 @@ export interface KeyframeRecord {
    */
   epoch?: unknown
   arRunId?: unknown
+}
+
+/** Only compare native lenses in the pixels that were actually uploaded.
+ * Keep this independent of any later solver or pose refinement. */
+function measuredMotion(rec: KeyframeRecord, w: number, h: number): FrameInput['motion'] {
+  const { intrinsics: k, motionBlurPx: px } = rec
+  if (k?.perFrame !== true || k.width !== w || k.height !== h ||
+      typeof px !== 'number' || !Number.isFinite(px) || px < 0) return
+  const { fx, fy, cx, cy } = k
+  if (!isPositive(fx) || !isPositive(fy) || !isPositive(cx) || !isPositive(cy) || cx >= w || cy >= h) return
+  return { px, w, h, fx, fy, cx, cy }
 }
 
 export interface NerfstudioFrame {
@@ -322,9 +333,15 @@ export async function buildBrushDataset(opts: BuildDatasetOptions): Promise<Buil
   // Capture poses share a coordinate frame only while tracking held, so the set takes them from the stretch with the most
   // posed frames: the rule of the other readers that place frames together (src/shared/keyframe-epoch.ts).
   const epoch = majorityEpoch(records.filter(recordHasPose).map(recordEpoch))
+  // Epoch numbers restart at zero in a new AR run. A cross-run mixture
+  // is ambiguous even if one epoch number has a clear majority. Neither
+  // the pose refiner nor the solver can silently re-register these cameras.
+  const runs = new Set(records.filter(r => recordHasPose(r) && recordEpoch(r) === epoch &&
+    r.file && KEYFRAME_FILE_RE.test(r.file)).map(r => r.arRunId ?? null))
+  if (runs.size > 1) throw Error('The recorded cameras belong to different tracking runs. Train each walk separately.')
   let otherEpoch = 0
   // `viewPose` is the pose before refinement, which is what the sharpness filter groups views by.
-  let posed: Array<{ file: string; fromSolver: boolean; refined: boolean; viewPose: number[][]; frame: NerfstudioFrame }> = []
+  let posed: Array<{ file: string; fromSolver: boolean; refined: boolean; viewPose: number[][]; motion?: FrameInput['motion']; frame: NerfstudioFrame }> = []
   let dropped = 0
   let droppedNoPose = 0
   for (const rec of records) {
@@ -394,6 +411,7 @@ export async function buildBrushDataset(opts: BuildDatasetOptions): Promise<Buil
       fromSolver: poseFromSolver,
       refined: better !== undefined,
       viewPose: transform,
+      motion: poseFromSolver ? undefined : measuredMotion(rec, w, h),
       frame: {
         file_path: `images/${file}`,
         transform_matrix: better ?? transform,
@@ -446,19 +464,16 @@ export async function buildBrushDataset(opts: BuildDatasetOptions): Promise<Buil
     }
   }
 
-  // Opt-in sharpness filter, over the frames that are otherwise usable. It
+  // Sharpness filter over the frames that are otherwise usable. It
   // never empties the dataset, so the checks above still hold after it.
   // It runs on the poses before refinement, so asking for refined poses changes
   // where the kept frames stand and never which frames are kept: a frame left
   // out as blurred stays out, refined pose or not.
   let blurFilter: SplatBlurFilterRecord | undefined
-  const settings = blurFilterSettings(opts)
+  const candidates = posed.map(({ file, viewPose: transform, motion }) => ({ file, transform, motion }))
+  const settings = blurFilterSettings(opts) ?? nativeMotionSettings(candidates, opts)
   if (settings) {
-    const filtered = await filterSessionFrames(
-      sessionDir,
-      posed.map((p) => ({ file: p.file, transform: p.viewPose })),
-      settings,
-    )
+    const filtered = await filterSessionFrames(sessionDir, candidates, settings)
     blurFilter = filtered.record
     const leftOut = posed.filter((_, i) => !filtered.keep[i])
     posed = posed.filter((_, i) => filtered.keep[i])
