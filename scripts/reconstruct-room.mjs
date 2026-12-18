@@ -336,7 +336,7 @@ if (s && cameras.length) {
   estimated = Math.min(1 - photo, coverage.estimatedAreaFraction)
   if (coverage.observed) {
     image = await sharp(s.rgb, { raw: { width: side, height: side, channels: 3 } })
-      .jpeg({ quality: 94, chromaSubsampling: '4:4:4' })
+      .jpeg({ quality: 97, chromaSubsampling: '4:4:4' })
       .toBuffer()
     if (!points) {
       points = measuredSamples(s, coverage.observed)

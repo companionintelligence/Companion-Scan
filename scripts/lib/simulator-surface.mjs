@@ -209,6 +209,11 @@ function supports(actual, inverseDepth) {
   return Math.abs(1 - actual * inverseDepth) < 0.00025 + 0.0015 * inverseDepth
 }
 
+function matchesRaster(camera, depth, mask) {
+  const pixels = camera.w * camera.h
+  return (depth == null || depth.length === pixels) && (mask == null || mask.length === pixels)
+}
+
 // Gather colour evidence from the same visible, unmasked pixels used for
 // projection. Re-read one verified photo at a time instead of retaining the
 // decoded sequence. Four bytes per atlas texel cost 36 MiB at 3072².
@@ -224,7 +229,9 @@ export async function projectViews(faces, s, views, load) {
   for (const gather of reference ? [true, false] : [false]) {
     for (const [i, c] of views.entries()) {
       const image = await load(c, i)
-      if (!image) continue
+      // An incomplete raster would otherwise make missing mask values
+      // read as clear. Exclude it from reference, texture and field fitting.
+      if (!image || !matchesRaster(c, image.depth, image.mask)) continue
       if (s)
         project(
           faces,
@@ -314,6 +321,7 @@ export function project(
     transform: t,
   } = cam
   const { pos, rgb, score, source, runner, runnerSource } = s
+  if (!matchesRaster(cam, visibility, mask)) return
   const depth = visibility ?? depthBuffer(faces, cam)
   const axis = new Vector3(t[0][2], t[1][2], t[2][2]).negate(),
     eye = new Vector3(ox, oy, oz),
@@ -358,7 +366,10 @@ export function project(
         // tiny pose changes don't cause a hard camera switch there.
         const border = Math.min(1, Math.min(X, w - X, Y, h - Y) / margin)
         const optical = Z / length
-        let value = (incidence * incidence * optical * optical * border) / Math.max(0.75, length)
+        // With the same lens, a camera twice as far away contributes
+        // roughly one quarter as many pixels to a patch. Bound that gain
+        // for close-ups so a moving foreground edge cannot dominate.
+        let value = (incidence * incidence * optical * optical * border) / Math.max(0.4, length * length)
         if (value * 1.04 < score[k] * 0.72) continue
         // The incidence angle alone misses off-axis shear and unequal focal
         // lengths. Prefer views with a round pixel footprint on the surface

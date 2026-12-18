@@ -62,6 +62,7 @@ Mobile app   ──upload .glb──►  API server   ──fork──►  brush
 | `BRUSH_SH_DEGREE` | `2` | Spherical-harmonic degree of the splats. |
 | `BRUSH_MAX_RES` | `1280` | Max image resolution loaded into training. |
 | `SPLAT_TRAIN_MIN_SHARPNESS` | *(unset: off)* | Server, both backends. Leaves keyframes under this sharpness out of the training dataset ([Blurred keyframes](#blurred-keyframes-opt-in)). |
+| `SPLAT_TRAIN_RELATIVE_SHARPNESS` | *(unset, off)* | Optional fraction of the sharpness of a retained near-duplicate. Valid above zero through 0.5. |
 | `SPLAT_TRAIN_MIN_FRAMES` | `30` | Server, both backends. The sharpness filter's frame floor; it also never leaves less than half. Read only when the filter is on. |
 
 See [Backends](#backends) for `SPLAT_BACKEND` and the `SPIRULA_*` variables.
@@ -245,9 +246,17 @@ reach the dataset builder unfiltered. Set a sharpness threshold and the builder
 leaves blurred ones out, for both backends:
 
 ```bash
-SPLAT_TRAIN_MIN_SHARPNESS=60   # unset or 0 (the default): every frame is used
+SPLAT_TRAIN_MIN_SHARPNESS=60   # unset or 0 disables the absolute threshold
 SPLAT_TRAIN_MIN_FRAMES=30      # the filter's frame floor (default 30)
 ```
+
+For a more conservative filter, set only `SPLAT_TRAIN_RELATIVE_SHARPNESS=0.25`.
+A frame then needs a retained replacement at over four times its sharpness
+in the same view group, within 0.12 pose units and eight degrees, with matching
+coarse brightness patterns. Low-contrast images and views without comparable
+neighbors stay in the dataset. Setting both thresholds combines their exclusions.
+The same minimum frame count and view coverage apply in both cases.
+See [the selection and dataset tests](../../tests/unit/server/splat_blur_filter.test.ts).
 
 Sharpness is ingest's own measure, the variance of the Laplacian on a grayscale
 copy no longer than 640 px (`frameSharpness`, `scripts/ingest-quality.mjs`).

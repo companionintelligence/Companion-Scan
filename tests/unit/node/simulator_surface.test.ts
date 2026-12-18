@@ -341,3 +341,33 @@ test('a steep surface takes only a two-origin colour estimate, never a direct ph
   assert.equal(await at(0.3, 60), false)
   assert.equal(await at(0.3, 2, true), false)
 })
+
+test('incomplete foreground masks and depth rasters cannot silently expose the room behind them', async () => {
+  const [f] = nativeFaces(mesh, triangle())
+  f.rows = [[0, 0]]
+  const pixels = Buffer.alloc(8 * 8 * 3, 180)
+  const s = samples([0, 0, -2])
+  const cameras = await projectViews([f], s, [camera, camera], async (_, i) => ({
+    pixels,
+    mask: new Uint8Array(i === 0 ? 4 : 64),
+    depth: new Float32Array(i === 1 ? 80 : 64).fill(2),
+  }))
+  assert.equal(cameras.length, 0)
+  assert.equal(s.source[0], 0)
+  const mask = new Uint8Array(64)
+  mask[3 * 8 + 3] = 1
+  project([f], s, camera, pixels, 0, null, mask)
+  assert.equal(s.source[0], 0)
+})
+
+test('a centre-facing close view receives the projected surface area gain', () => {
+  const [f] = nativeFaces(mesh, triangle())
+  f.rows = [[0, 0]]
+  const pixels = Buffer.alloc(8 * 8 * 3, 180)
+  const s = samples([0, 0, -2])
+  project([f], s, camera, pixels, 0)
+  const far = s.score[0]
+  assert.ok(far > 0)
+  project([f], s, { ...camera, position: [0, 0, -1] }, pixels, 1)
+  assert.equal(s.score[0] / far, 4)
+})
