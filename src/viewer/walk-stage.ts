@@ -40,9 +40,10 @@ export function walkStage(canvas: HTMLCanvasElement) {
       renderer.render(scene, camera)
       last = now
     }
-    if (now < until) next = requestAnimationFrame(render)
+    if (!next && now < until) next = requestAnimationFrame(render)
   }
   function refresh() {
+    if (closed) return
     until = performance.now() + 1600
     if (!next) next = requestAnimationFrame(render)
   }
@@ -178,6 +179,10 @@ export function walkStage(canvas: HTMLCanvasElement) {
         alternate = model
       } else fit = model
       attachSparkRenderer(renderer, scene)
+      // Sorting can finish after an idle frame, especially when comparing two
+      // models on a slow GPU. Present the new ordering even if the camera rests.
+      const spark = scene.getObjectByName('spark-renderer') as THREE.Object3D & { onDirty?: () => void }
+      spark.onDirty = refresh
       model.mesh.visible = false
       scene.add(model.mesh)
     },
