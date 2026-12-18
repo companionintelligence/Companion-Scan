@@ -20,6 +20,7 @@
  * imported by a test without starting the server. Node-API-free (ADR 0002); the rules themselves live in
  * src/world/scan-placement.ts so the editor applies the same ones before it asks.
  */
+import { stalePhoneSync } from './phone_sync.ts'
 import { cleanFactsPatch } from '../../src/shared/object-facts.ts'
 import { cleanTagFieldsPatch, type TagFieldsPatch } from '../../src/shared/tag-fields.ts'
 import {
@@ -360,9 +361,11 @@ export function sanitiseUploadMetadata(raw: string): SanitisedUpload {
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return { metadata: '{}', rejected: null }
 
   const meta = parsed as Record<string, unknown>
+  const stale = stalePhoneSync(meta)
+  if (stale) delete (meta.sceneGraph as Record<string, unknown>).syncAnchor
   const claimedFlag = 'projectTransformRejected' in meta
   delete meta['projectTransformRejected']
-  const unchanged = (): SanitisedUpload => ({ metadata: claimedFlag ? JSON.stringify(meta) : raw, rejected: null })
+  const unchanged = (): SanitisedUpload => ({ metadata: claimedFlag || stale ? JSON.stringify(meta) : raw, rejected: null })
 
   const candidate = meta['projectTransform']
   if (candidate === undefined || candidate === null) return unchanged()

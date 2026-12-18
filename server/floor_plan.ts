@@ -56,6 +56,7 @@
  * `_runFloorPlanJob` (server/main.ts) takes this way when the sidecar has a wall plane (`scenePlanHasWall`). A floor plane
  * with no wall is the patch the phone tracked and not the room, so it is drawn only for a scan with no cloud.
  */
+import { stalePhoneSync } from './world/phone_sync.ts'
 import { readSyncAnchor, type SyncAnchor } from '../src/shared/room-sync.ts'
 import * as fs from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
@@ -1009,7 +1010,7 @@ export function scenePlanSource(sidecar: Record<string, unknown>): ScenePlanSour
   }
   const source = typeof g['source'] === 'string' && SCENE_SOURCES.has(g['source']) ? g['source'] as SceneSource : undefined
   const height = (value: unknown) => (typeof value === 'number' && Math.abs(value) <= MAX_SCENE_COORD_M ? value : null)
-  const syncAnchor = readSyncAnchor(g['syncAnchor'],g['epoch'],height(g['floorY']),
+  const syncAnchor = stalePhoneSync(sidecar) ? undefined : readSyncAnchor(g['syncAnchor'],g['epoch'],height(g['floorY']),
     planes.filter(p=>p.label==='floor').map(p=>p.outline.map(v=>[v.x,v.z])))
   return {
     ...(syncAnchor ? {syncAnchor} : {}),
