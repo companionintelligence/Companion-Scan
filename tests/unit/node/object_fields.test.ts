@@ -409,7 +409,7 @@ test('G24: the viewer mounts the Fields panel on its save path, and shows it wit
   assert.doesNotMatch(panel, /fetch\(/, 'the panel saves only through the viewer\'s queue, with its revision (TAM-7)')
 
   const html = source('viewer.html')
-  assert.match(html, /<div class="edit-section" id="edit-fields-section" hidden>/)
+  assert.match(html, /<div class="ed-part" id="edit-fields-section" hidden>/)
   for (const id of ['own-fields-empty', 'own-fields', 'own-field-type', 'own-field-add', 'own-fields-status']) assert.match(html, new RegExp(`id="${id}"`))
   assert.match(html, new RegExp(`id="own-field-name" type="text" maxlength="${MAX_TAG_FIELD_KEY_CHARS}"`))
 })

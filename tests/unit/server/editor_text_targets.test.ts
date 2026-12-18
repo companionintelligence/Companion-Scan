@@ -1,24 +1,19 @@
 /**
- * The desktop editor's text and touch-target floors (viewer.html, styled by public/styles/app.css).
+ * The editor's text and touch-target floors (viewer.html and what script draws in it, styled by one block of
+ * public/styles/app.css).
  *
- *  - Text: 12px at least, and 14px under `@media (pointer: coarse)`, where a phone or tablet is held at arm's length.
- *    The page keeps both in one token, `--ci-text-min` (12px on the page, 14px on a touch screen), and a rule that
- *    sized its text under 14px reads it, alone or as `max(13px, var(--ci-text-min))`. Every `font-size` of the
- *    editor's rules in the stylesheet, the size in a `font` shorthand too, is worked out at both values here. A field
- *    (input, select, textarea) is held to the desktop floor only: under a coarse pointer the page's field floor sets
- *    fields to 16px, which tests/unit/node/viewport_zoom.test.ts holds.
- *  - Targets: under a coarse pointer every .job-btn, and the controls of the Scan layers panel and of the external
- *    splat loader, are at least 44px tall, and a scan layer's row 48px.
+ *  - Text: 13px at least with a mouse and 14px under `@media (pointer: coarse)`, where a phone or tablet is held at
+ *    arm's length. The block sizes text with its own tokens (--ed-name to --ed-label) and only --ed-second and
+ *    --ed-label are another size on a touch screen. Every `font` and `font-size` in the block is worked out at both
+ *    here. A field (input, select, textarea) is 16px on a touch screen, which tests/unit/node/viewport_zoom.test.ts holds.
+ *  - Targets: on a touch screen every .ed-btn is 48px tall. So is a scan layer's row. A field and what stands in a
+ *    row are 44px.
  *
- * The two map dialogs (Place on map for a scan and for a Place, the `geo-placement` and `place-georef` sections) are held
- * to the same floor, and so are the basemap's question and Leaflet's scale and credit on their map, which keep the size
- * they have with a mouse and read the token on a touch screen. What they come to where they are drawn is read in a
- * browser by tests/mock-editor-map-dialog-text.spec.ts and tests/editor-map-dialog-text.spec.ts (the WebKit projects).
+ * What the two map dialogs come to where they are drawn is read in a browser by tests/mock-editor-map-dialog-text.spec.ts
+ * and tests/editor-map-dialog-text.spec.ts (the WebKit projects).
  *
- * What this leaves out: the stylesheet's rules for the rest of what script draws (the Projects drawer's geo map, the
- * live feed, the measure labels, the inspector's notes and the map plane's panel, which has its own touch rule, are still
- * under the floor), sizes script writes into the DOM, and whether the layout fits, which needs a browser. A static read
- * of the CSS text, in the style of tests/unit/node/viewport_zoom.test.ts.
+ * What this leaves out: sizes script writes into the DOM and whether the layout fits, which needs a browser. A static
+ * read of the CSS text, in the style of tests/unit/node/viewport_zoom.test.ts.
  */
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
@@ -28,14 +23,17 @@ const read = (path: string): string => readFileSync(new URL(`../../../${path}`, 
 const html = read('viewer.html')
 const sheet = read('public/styles/app.css')
 
-const DESKTOP_MIN_PX = 12
+const DESKTOP_MIN_PX = 13
 const TOUCH_MIN_PX = 14
 const TOUCH_TARGET_PX = 44
+const TOUCH_BUTTON_PX = 48
 
 /**
- * Rules still under the floor, by selector, each with why. The test fails once one is fixed, so the entry goes with it.
+ * Rules under the floor, by selector, each with why. The test fails once one is fixed, so the entry goes with it.
  */
-const KNOWN_UNDER_FLOOR = new Map<string, string>([])
+const KNOWN_UNDER_FLOOR = new Map<string, string>([
+  ['#compass-widget::before', 'the N on the compass: one letter inside a 40px dial, whose button says which way it points'],
+])
 
 interface Rule {
   selector: string
@@ -45,13 +43,9 @@ interface Rule {
   line: number
 }
 
-/**
- * The editor's part of the stylesheet, from its tokens to the first component section (its tokens, its base rules, its
- * page rules and the classes that stand where its style attributes were), with comments blanked out, line breaks kept,
- * and where it starts in the file.
- */
+/** The editor's block of the stylesheet, with comments blanked out, line breaks kept, and where it starts in the file. */
 function styleText(css: string): { css: string; offset: number } {
-  return sectionText(css, '/* ===== TOKENS: viewer =====', '/* ===== COMPONENT: viewer-')
+  return sectionText(css, '/* ===== PAGE: viewer, the editor (wave 30) =====', ' * HEADSET ENTRY AND HELP')
 }
 
 /** The stretch of the stylesheet from the comment that starts with `from` to the one that starts with `to`, comments blanked as above. */
@@ -114,17 +108,14 @@ function rulesIn(css: string, offset: number, media: string[] = []): Rule[] {
 
 const style = styleText(sheet)
 const RULES = rulesIn(style.css, style.offset)
-/** The map dialogs' part of the stylesheet: the shared `geo-placement` rules and the `place-georef` ones, up to the map plane's panel. */
-const dialogStyle = sectionText(sheet, '/* ===== COMPONENT: geo-placement', '/* ===== COMPONENT: map-plane')
-const DIALOG_RULES = rulesIn(dialogStyle.css, dialogStyle.offset)
 
 /** A positive `(pointer: coarse)` query: the rules in it reach touch screens only. */
 const isCoarse = (media: string): boolean => /^@media\s*\(\s*pointer\s*:\s*coarse\s*\)$/i.test(media.trim())
 const touchOnly = (rule: Rule): boolean => rule.media.some(isCoarse)
 
-/** The size in a `font` shorthand, or undefined for one with none (`inherit`). */
+/** The size in a `font` shorthand, the block's own type token as it stands, or undefined for one with none (`inherit`). */
 function shorthandSize(value: string): string | undefined {
-  return /(?:^|\s)(max\([^()]*var\([^()]*\)\)|var\(--ci-text-min\)|\d*\.?\d+px)(?=\s*\/|\s+[^\s])/.exec(value)?.[1]
+  return /^var\(--ed-[\w-]+\)$/.exec(value)?.[0] ?? /(?:^|\s)(\d*\.?\d+px)(?=\s*\/|\s+[^\s])/.exec(value)?.[1]
 }
 
 /** Every value a rule gives `property`, in order, `!important` kept. */
@@ -133,7 +124,7 @@ function declared(body: string, property: string): string[] {
   return [...body.matchAll(pattern)].map((match) => match[1].trim())
 }
 
-/** Commas outside brackets split a list: `max(13px, var(--a))` is one item of `a, max(13px, var(--a))`. */
+/** Commas outside brackets split a list: `:is(a, b), c` is two selectors. */
 function splitTopLevel(text: string): string[] {
   const parts: string[] = []
   let depth = 0
@@ -150,22 +141,22 @@ function splitTopLevel(text: string): string[] {
   return parts
 }
 
-/**
- * The size `value` comes to, in px, when `--ci-text-min` is `textMin`: px, `var(--ci-text-min)`, `max()` of those,
- * or 0. Undefined for anything else, which the floors cannot be checked against.
- */
-export function sizeAt(value: string, textMin: number): number | undefined {
+/** The block's type tokens, with a mouse and as a touch screen has them. */
+const tokens = (touch: boolean): Map<string, string> => new Map(RULES
+  .filter((rule) => rule.selector === ':root' && (touch ? rule.media.every(isCoarse) : rule.media.length === 0))
+  .flatMap((rule) => [...rule.body.matchAll(/(--ed-[\w-]+)\s*:\s*([^;]+)/g)].map((m) => [m[1], m[2].trim()] as const)))
+const MOUSE = tokens(false)
+const TOUCH = tokens(true)
+
+/** The size `value` comes to, in px: px, 0 or a type token. Undefined for anything else, which the floors cannot be checked against. */
+export function sizeAt(value: string, type: ReadonlyMap<string, string>): number | undefined {
   const v = value.replace(/!important$/i, '').trim()
   if (/^0(?:px)?$/.test(v)) return 0
   const px = /^(\d*\.?\d+)px$/.exec(v)
   if (px) return Number(px[1])
-  if (/^var\(\s*--ci-text-min\s*\)$/.test(v)) return textMin
-  const max = /^max\((.*)\)$/s.exec(v)
-  if (max) {
-    const sizes = splitTopLevel(max[1]).map((part) => sizeAt(part, textMin))
-    return sizes.every((size) => size !== undefined) ? Math.max(...(sizes as number[])) : undefined
-  }
-  return undefined
+  const token = /^var\((--ed-[\w-]+)\)$/.exec(v)
+  const size = token ? shorthandSize(type.get(token[1]) ?? '') : undefined
+  return size === undefined ? undefined : sizeAt(size, type)
 }
 
 /** The last compound of each selector is a field's: `.scan-details-form input` is, `.ci-select` is not. */
@@ -175,9 +166,9 @@ function selectsFieldsOnly(selector: string): boolean {
 
 /** What is wrong with one `font-size`, or null. `0` hides a summary's words behind its icon, and is not text. */
 function sizeProblem(value: string, field: boolean, touch: boolean): string | null {
-  const desktop = sizeAt(value, DESKTOP_MIN_PX)
-  const coarse = sizeAt(value, TOUCH_MIN_PX)
-  if (desktop === undefined || coarse === undefined) return `\`${value}\` is not px, var(--ci-text-min) or max() of them`
+  const desktop = sizeAt(value, MOUSE)
+  const coarse = sizeAt(value, TOUCH)
+  if (desktop === undefined || coarse === undefined) return `\`${value}\` is not px or one of the block's type tokens`
   if (desktop === 0 && coarse === 0) return null
   if (!touch && desktop < DESKTOP_MIN_PX) return `${desktop}px with a mouse, under ${DESKTOP_MIN_PX}px`
   if (!field && coarse < TOUCH_MIN_PX) return `${coarse}px on a touch screen, under ${TOUCH_MIN_PX}px`
@@ -190,19 +181,13 @@ function declaredSizes(rule: Rule): string[] {
   return [...declared(rule.body, 'font-size'), ...shorthands]
 }
 
-/** The rules a coarse pointer adds, by selector, with their declarations together. */
-function coarseRule(selector: string): string {
-  const bodies = RULES.filter((rule) => touchOnly(rule) && splitTopLevel(rule.selector).includes(selector)).map((rule) => rule.body)
-  assert(bodies.length > 0, `a (pointer: coarse) rule names ${selector}`)
-  return bodies.join(';')
-}
-
-/** The last value a rule with exactly `selector` gives `property`, at the top level or in `media` alone. */
-function lastValue(selector: string, property: string, media: string[] = []): string | undefined {
-  const values = RULES
-    .filter((rule) => rule.selector === selector && rule.media.length === media.length && rule.media.every((m, i) => m === media[i]))
-    .flatMap((rule) => declared(rule.body, property))
-  return values.at(-1)
+/** The last value a coarse pointer gives `property` of what matches `selector`, as written alone or in an `:is()`. */
+function onTouch(selector: string, property: string): string | undefined {
+  const names = (rule: Rule): string[] => splitTopLevel(rule.selector).flatMap((one) => {
+    const list = /^:is\((.*)\)$/.exec(one)
+    return list ? splitTopLevel(list[1]) : [one]
+  })
+  return RULES.filter((rule) => touchOnly(rule) && names(rule).includes(selector)).flatMap((rule) => declared(rule.body, property)).at(-1)
 }
 
 const px = (value: string | undefined, what: string): number => {
@@ -211,18 +196,18 @@ const px = (value: string | undefined, what: string): number => {
   return Number(match[1])
 }
 
-test('G32: --ci-text-min is 12px, and 14px under a coarse pointer, and nothing else sets it', () => {
-  const top = RULES.filter((rule) => rule.selector === ':root' && rule.media.length === 0).flatMap((rule) => declared(rule.body, '--ci-text-min'))
-  assertEquals(top, ['12px'], 'the page\'s :root')
-  const touch = RULES.filter((rule) => rule.selector === ':root' && rule.media.length === 1 && isCoarse(rule.media[0])).flatMap((rule) => declared(rule.body, '--ci-text-min'))
-  assertEquals(touch, ['14px'], 'a :root in @media (pointer: coarse)')
-  const elsewhere = RULES.filter((rule) => rule.selector !== ':root' && declared(rule.body, '--ci-text-min').length > 0)
-  assertEquals(elsewhere.map((rule) => `${rule.line}: ${rule.selector}`), [], 'no rule sets it for part of the page')
-  assertEquals(sheet.match(/--ci-text-min\s*:/g)?.length, 2, 'and nothing else in the stylesheet does')
-  assertEquals(html.match(/--ci-text-min\s*:/g), null, 'nor the page')
+test('G32: the second line and the label are 13px, and 14px under a coarse pointer, and nothing else sets a type token', () => {
+  const sizes = (type: ReadonlyMap<string, string>): Array<number | undefined> =>
+    ['--ed-name', '--ed-heading', '--ed-row', '--ed-body', '--ed-control', '--ed-second', '--ed-label'].map((name) => sizeAt(`var(${name})`, type))
+  assertEquals(sizes(MOUSE), [20, 15, 14, 14, 14, 13, 13])
+  assertEquals(sizes(TOUCH), [20, 15, 14, 14, 14, 14, 14])
+  const elsewhere = RULES.filter((rule) => rule.selector !== ':root' && /--ed-(?:name|heading|row|body|control|second|label)\s*:/.test(rule.body))
+  assertEquals(elsewhere.map((rule) => `${rule.line}: ${rule.selector}`), [], 'no rule sets one for part of the page')
+  assertEquals(sheet.match(/--ed-second\s*:/g)?.length, 2, 'and nothing else in the stylesheet does')
+  assertEquals(html.match(/--ed-second\s*:/g), null, 'nor the page')
 })
 
-test('G32: no text in the editor\'s rules is under 12px, nor under 14px on a touch screen, but for the ones listed', () => {
+test('G32: no text in the editor\'s rules is under 13px, nor under 14px on a touch screen, but for the ones listed', () => {
   const problems: string[] = []
   const stillUnder = new Set<string>()
   let sizes = 0
@@ -242,92 +227,66 @@ test('G32: no text in the editor\'s rules is under 12px, nor under 14px on a tou
   assert(!/<style\b|\sstyle="/.test(html), 'viewer.html has no <style> block and no style attribute')
 })
 
-test('G32: no text in the map dialogs\' rules is under 12px, nor under 14px on a touch screen', () => {
-  const problems: string[] = []
-  let sizes = 0
-  for (const rule of DIALOG_RULES) {
-    for (const value of declaredSizes(rule)) {
-      sizes++
-      const problem = sizeProblem(value, selectsFieldsOnly(rule.selector), touchOnly(rule))
-      if (problem) problems.push(`app.css:${rule.line} ${rule.selector}: ${problem}`)
-    }
-  }
-  assert(sizes >= 8, `the dialogs' rules were read (${sizes} font sizes)`)
-  assertEquals(problems, [])
+test('the editor draws with the redesign\'s colours: none of the retired mint or of the old panel names is left in its rules', () => {
+  const old = /#72ddd4|#00a9a7|rgba?\(\s*114[\s,]+221[\s,]+212|var\(--(?:aqua|ci-)/i
+  assertEquals(RULES.filter((rule) => old.test(rule.body)).map((rule) => `${rule.line}: ${rule.selector}`), [])
+  assertEquals(html.match(/\bclass="[^"]*\b(?:job-btn|layer-meta|layer-tool|edit-section|vu-[\w-]+)/g), null, 'nor in the page')
 })
 
-test('G32: the map dialogs keep the sizes they have with a mouse', () => {
-  // The words of the form and the legend and History are 12px, the card and so its buttons 13px, and a title 15px.
-  const withAMouse = new Map<string, number>([
-    ['.geo-placement-card', 13],
-    ['.geo-placement-head h2', 15],
-    ['.geo-placement-form label', 12],
-    ['.geo-placement-note', 12],
-    ['.geo-placement-status', 12],
-    ['.place-georef-legend', 12],
-    ['.place-georef details summary', 12],
-    ['.place-georef .georef-history-row', 12],
-  ])
-  for (const [selector, expected] of withAMouse) {
-    const rules = DIALOG_RULES.filter((rule) => rule.selector === selector && !touchOnly(rule))
-    const given = rules.flatMap(declaredSizes)
-    assertEquals(given.length, 1, `${selector} has one size`)
-    assertEquals(sizeAt(given[0], DESKTOP_MIN_PX), expected, `${selector} with a mouse`)
-    assertEquals(sizeAt(given[0], TOUCH_MIN_PX), Math.max(expected, TOUCH_MIN_PX), `${selector} on a touch screen`)
-  }
-  // The basemap's question (11px) and Leaflet's scale and credit (12px) are not sized here with a mouse: they keep what
-  // their own stylesheets give them, and a touch screen reads the token for each.
-  const mapFurniture = ['.geo-placement .cs-basemap-status', '.geo-placement .leaflet-container']
-  assertEquals(DIALOG_RULES.filter((rule) => !touchOnly(rule) && splitTopLevel(rule.selector).some((one) => mapFurniture.includes(one))).map((rule) => rule.selector), [])
-  for (const selector of mapFurniture) {
-    const rules = DIALOG_RULES.filter((rule) => touchOnly(rule) && splitTopLevel(rule.selector).includes(selector))
-    assertEquals(rules.length, 1, `one (pointer: coarse) rule names ${selector}`)
-    assertEquals(declared(rules[0].body, 'font-size'), ['var(--ci-text-min)'], `${selector} on a touch screen`)
-  }
+test('words in red are the lighter red, a filled button shows its ring outside it and each place keeps its pin colour', () => {
+  // --destructive is 4:1 on a raised panel (#143e48); --ed-error, the same red lightened, is 5.5:1.
+  // An icon needs 3:1, so an svg keeps the canon's red.
+  const red = RULES.filter((rule) => !/\bsvg\b/.test(rule.selector) && /(?:^|[\s;{])color:\s*var\(--destructive\)/.test(rule.body)).map((rule) => `${rule.line}: ${rule.selector}`)
+  assertEquals(red, [], 'words in red take --ed-error')
+  assertMatch(sheet, /--ed-error: color-mix\(in srgb, var\(--destructive\) 70%, #fff\);/)
+  const ring = RULES.find((rule) => rule.selector.includes('.ed-btn.is-fill') && rule.selector.includes(':focus-visible'))
+  assert(ring && /outline-offset:\s*2px/.test(ring.body), 'a filled button is the ring\'s colour, so its ring is drawn outside it')
+  const pins = /const PIN_COLORS = \[([^\]]*)\]/.exec(read('src/viewer/geomap.ts'))?.[1].match(/#[0-9a-f]{6}/gi) ?? []
+  assertEquals(pins.length, 10)
+  pins.forEach((colour, n) => assert(RULES.some((rule) => rule.selector === `.viewer-geomap-swatch-${n}` && rule.body.includes(colour)), `swatch ${n} is ${colour}`))
 })
 
-test('sizeAt works out px, the token and max(), and refuses what it cannot', () => {
-  assertEquals(sizeAt('11px', 14), 11)
-  assertEquals(sizeAt('var(--ci-text-min)', 14), 14)
-  assertEquals(sizeAt('max(13px, var(--ci-text-min))', 12), 13)
-  assertEquals(sizeAt('max(13px, var(--ci-text-min))', 14), 14)
-  assertEquals(sizeAt('16px !important', 12), 16)
-  assertEquals(sizeAt('0', 14), 0)
-  assertEquals(sizeAt('0.8em', 14), undefined)
-  assertEquals(sizeAt('var(--other)', 14), undefined)
-  assertEquals(sizeAt('max(1em, var(--ci-text-min))', 14), undefined)
+test('a crowd of dots shows how many in the editor too: the count bubble has a place and a size there', () => {
+  assertMatch(read('src/viewer/viewer.ts'), /el\.className = 'room-view-bubble'/)
+  const bubble = RULES.find((rule) => rule.selector === '.room-view-bubble')
+  assert(bubble, 'the editor\'s block styles the bubble')
+  for (const part of ['position: absolute', 'left: var(--label-x)', 'top: var(--label-y)', 'height: 24px']) assert(bubble.body.includes(part), part)
+})
+
+test('sizeAt works out px and the type tokens, and refuses what it cannot', () => {
+  assertEquals(sizeAt('11px', TOUCH), 11)
+  assertEquals(sizeAt('var(--ed-second)', MOUSE), 13)
+  assertEquals(sizeAt('var(--ed-second)', TOUCH), 14)
+  assertEquals(sizeAt('16px !important', MOUSE), 16)
+  assertEquals(sizeAt('0', TOUCH), 0)
+  assertEquals(sizeAt('0.8em', TOUCH), undefined)
+  assertEquals(sizeAt('var(--other)', TOUCH), undefined)
   assertEquals(shorthandSize('600 10px/1.4 ui-monospace, monospace'), '10px')
-  assertEquals(shorthandSize('600 var(--ci-text-min)/1.4 ui-monospace'), 'var(--ci-text-min)')
+  assertEquals(shorthandSize('var(--ed-label)'), 'var(--ed-label)')
   assertEquals(shorthandSize('inherit'), undefined)
-  assertEquals(sizeProblem('11px', false, false), '11px with a mouse, under 12px')
-  assertEquals(sizeProblem('12px', false, false), '12px on a touch screen, under 14px')
-  assertEquals(sizeProblem('12px', true, false), null, 'a field is at 16px on a touch screen, by the field floor')
-  assertEquals(sizeProblem('11px', true, false), '11px with a mouse, under 12px')
+  assertEquals(sizeProblem('11px', false, false), '11px with a mouse, under 13px')
+  assertEquals(sizeProblem('13px', false, false), '13px on a touch screen, under 14px')
+  assertEquals(sizeProblem('13px', true, false), null, 'a field is at 16px on a touch screen, by the field floor')
+  assertEquals(sizeProblem('11px', true, false), '11px with a mouse, under 13px')
   assertEquals(sizeProblem('14px', false, true), null)
   assert(selectsFieldsOnly('.scan-details-form input, .scan-details-form textarea'))
   assert(!selectsFieldsOnly('.ci-select'))
   assert(!selectsFieldsOnly('input + span'))
 })
 
-test('G32: on a touch screen a job button and the Scan layers and external splat controls are 44px targets', () => {
-  const jobButton = coarseRule('.job-btn')
-  // !important: .register-actions .job-btn and #sensenova-section .job-btn set their own heights.
-  assert(px(declared(jobButton, 'min-height').at(-1), '.job-btn min-height') >= TOUCH_TARGET_PX, '.job-btn is 44px tall')
-  assertMatch(declared(jobButton, 'min-height').at(-1) ?? '', /!important$/)
-  assert(px(declared(jobButton, 'min-width').at(-1), '.job-btn min-width') >= TOUCH_TARGET_PX, 'and 44px wide, an icon one too')
-  // Links and labels are job buttons as well, and only padding centres their text in a taller box.
-  for (const side of ['padding-top', 'padding-bottom']) {
-    assert(px(declared(jobButton, side).at(-1), `.job-btn ${side}`) >= 12, `.job-btn ${side} is 12px`)
-    assertMatch(declared(jobButton, side).at(-1) ?? '', /!important$/)
+test('G32: on a touch screen a button is a 48px target, a layer\'s row too, and a field 44px', () => {
+  for (const button of ['.ed-btn', '.ed-btn.is-small']) assertEquals(px(onTouch(button, 'height'), button), TOUCH_BUTTON_PX)
+  assert((html.match(/class="[^"]*\bed-btn\b/g) ?? []).length > 40, 'the page has its buttons')
+  for (const id of ['splat-url-input', 'scan-layers-color']) {
+    const classes = new RegExp(`<[^>]*\\sid="${id}"[^>]*>`).exec(html)?.[0] ?? ''
+    const one = ['.ci-input', '.ci-select'].find((name) => new RegExp(`class="[^"]*${name.slice(1)}`).test(classes))
+    assert(one, `#${id} is one of the page's fields`)
+    assert(px(onTouch(one, 'min-height'), one) >= TOUCH_TARGET_PX, `#${id} is 44px tall`)
   }
-  // A display there would show the job buttons that carry `hidden` (the download links do until there is a file).
-  assertEquals(declared(jobButton, 'display'), [], 'the floor leaves display alone')
-  assert((html.match(/class="[^"]*\bjob-btn\b/g) ?? []).length > 40, 'the page has its job buttons')
-  for (const id of ['splat-url-input', 'scan-layers-color', 'scan-layers-point-size']) {
-    assertMatch(html, new RegExp(`\\sid="${id}"`), `the page has #${id}`)
-    assert(px(declared(coarseRule(`#${id}`), 'min-height').at(-1), `#${id} min-height`) >= TOUCH_TARGET_PX, `#${id} is 44px tall`)
-  }
+  assert(px(onTouch('#scan-layers-point-size', 'min-height'), 'the size of points') >= TOUCH_TARGET_PX)
   assertMatch(html, /\sid="scan-layers-list"/)
   assertMatch(read('src/viewer/scan-layers-panel.ts'), /row\.className = 'layer-item'/, 'the panel\'s rows are .layer-item')
-  assert(px(declared(coarseRule('#scan-layers-list .layer-item'), 'min-height').at(-1), 'a layer row') >= 48, 'a scan layer\'s row is 48px')
+  assert(px(onTouch('.layer-item', 'min-height'), 'a layer row') >= TOUCH_BUTTON_PX, 'a scan layer\'s row is 48px')
+  assertEquals(px(onTouch('.fp-toast .fp-btn', 'height'), 'the toast\'s Undo'), TOUCH_BUTTON_PX)
+  assert(px(onTouch('button.ed-pill', 'min-height'), 'a pill that can be pressed') >= TOUCH_TARGET_PX)
 })

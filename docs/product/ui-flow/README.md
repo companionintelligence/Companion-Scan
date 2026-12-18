@@ -1,20 +1,14 @@
 # UI / UX Flow — Screenshot Gallery
 
-Mobile (scanner/uploader) and desktop (Companion Scan Editor) screenshots of **every everyday-user
-flow**, captured automatically from the running app in the deterministic mock
+Mobile (scanner/uploader) screenshots of **every everyday-user
+flow** before wave 29, captured automatically from the running app in the deterministic mock
 runtime (`?mock=xr8`, `INFERENCE_MODE=mock`).
 
 These illustrate the narrative in [../UX_FLOW.md](../UX_FLOW.md); the exact
 control catalog lives in [../UI_MANUAL.md](../UI_MANUAL.md); the system design is
 in [../../architecture.md](../../architecture.md).
 
-> **Refreshing the gallery.** The [mobile](../../../tests/mock-ui-mobile.spec.ts) and [desktop](../../../tests/mock-ui-desktop.spec.ts) specs save to Playwright output by default. The [current gallery](../../ui-flow/README.md) lists the current filenames and setup instructions. Some of the mobile images on this page use earlier filenames. Review the generated files before replacing them.
->
-> To refresh matching files here against seeded test servers, run this from the repository root.
-> ```bash
-> SCAN_SCREENSHOT_DIR=docs/product/ui-flow \
->   npx playwright test --project=chromium-mock mock-ui-mobile mock-ui-desktop --workers=1
-> ```
+> **Refreshing the gallery.** The [current gallery](../../ui-flow/README.md) lists the current filenames and setup instructions. Some of the mobile images on this page use earlier filenames. Review the generated files before replacing them.
 
 ---
 
@@ -43,37 +37,6 @@ UX_FLOW **Phase 0 (Install / FTUE)** and **Phase 1 (Scan a room)**.
 
 ---
 
-## 🖥 Desktop — Companion Scan Editor (`/editor`, implemented by `viewer.html`)
+## The desktop editor
 
-UX_FLOW **Phase 2 (Structure)**, **Phase 3 (Process)**, and **Phase 4 (Export / Share)**.
-
-### Phase 2 — Structure the 4D map
-
-| Editor overview | Scans tab | Edit tab (scan selected) |
-|---|---|---|
-| ![editor overview](desktop/01-editor-overview.png) | ![scans tab](desktop/02-scans-tab.png) | ![edit tab selected](desktop/06-edit-tab-selected.png) |
-| The room point cloud placed in the ENU frame with detection labels, camera frustums, compass, scale bar, and coordinate readout. | The **Scans** list — each scan with its capture time, alignment, and quality/coverage status. | Selecting a scan attaches the transform gizmo and opens **Move / Rotate / Scale**, the 34-chip semantic tag grid, notes, and visibility. |
-
-| Layers tab | Render: Points | Render: Semantic |
-|---|---|---|
-| ![layers tab](desktop/04-layers-tab.png) | ![render points](desktop/07-render-points.png) | ![render semantic](desktop/08-render-semantic.png) |
-| Typed, toggleable layers (points, mesh, floor, detections, labels, camera path/frustums, RGB frames, depth, semantic masks) + the LingBot-Map and Splat sections. | `☁ Points` mode shows only the raw point cloud. | `🏷 Semantic` mode recolors geometry by semantic tag. |
-
-| Measure tool | Geomap drawer |
-|---|---|
-| ![measure](desktop/09-measure.png) | ![geomap](desktop/10-geomap.png) |
-| `📏 Measure` — click two points for a real metric distance (the world is metric ENU). | `🗺 Map` — every GPS-tagged scan pinned on a Leaflet map. |
-
-### Phase 3 — Reconstruction / detection jobs
-
-| Splat Toolbox | Edit tab (empty) |
-|---|---|
-| ![splat toolbox](desktop/05-splat-toolbox.png) | ![edit tab empty](desktop/06-edit-tab-empty.png) |
-| **Train splat** (Brush 3DGS), **Detect** objects over the splat (OWLv2), download `.ply`, and load external splats. | The Edit empty-state prompt before a scan or object is selected. |
-
-### Phase 4 — Export / share the world
-
-| Project details and guided processing |
-|---|
-| ![legacy project-details screenshot](desktop/03-world-tab.png) |
-| Place/project stats, role-scoped **Share** (view / comment / edit / scanner / owner), and the right-drawer guided processing flow. |
+Its pictures are in [docs/ui-flow/](../../ui-flow/README.md), made again whenever the editor changes.

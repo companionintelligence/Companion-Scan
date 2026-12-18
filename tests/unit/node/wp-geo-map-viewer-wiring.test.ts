@@ -15,6 +15,7 @@ import { stripTypeScriptTypes } from 'node:module'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { scanPlan, type PlanFileData, type ScanMapData } from '../../../src/viewer/schematic-map.ts'
+import { scanRowWords } from '../../../src/viewer/picked-panel-model.ts'
 import { planFootprint } from '../../../src/world/scan-geo.ts'
 import { SCAN_NAME_MAX_LENGTH, SCAN_NOTES_MAX_LENGTH } from '../../../server/world/scan_details.ts'
 
@@ -58,9 +59,9 @@ test('a scan\'s page offers "On the map" and "Name and notes" and its row shows 
   assert.match(viewer, /on\('scan-details', \(\) => \{ if \(selectedScanId\) void openScanDetailsForm\(document\.getElementById\('scan-details-form'\)!, selectedScanId\) \}\)/)
   const item = fn(viewer, 'buildScanItem')
   assert.match(item, /item\.addEventListener\('click', \(\) => openScan\(scan\.scanId\)\)/, 'the row opens the page')
-  assert.match(item, /class="scan-notes"\$\{scan\.notes \? '' : ' hidden'\}>\$\{escHtml\(scan\.notes \?\? ''\)\}/, 'the notes are escaped, and hidden when there are none')
-  // A hidden attribute loses to an author display rule, so the clamped notes need their own.
-  assert.match(styles, /\.scan-notes\[hidden\] \{ display: none; \}/)
+  assert.match(item, /class="ed-row-sub scan-notes"\$\{scan\.notes \? '' : ' hidden'\}>\$\{escHtml\(scan\.notes \?\? ''\)\}/, 'the notes are escaped, and hidden when there are none')
+  // A hidden attribute loses to an author display rule, so the page has one rule for all of them.
+  assert.match(styles, /:is\(\.is-hidden, \[hidden\]\) \{ display: none !important; \}/)
 })
 
 test('a save on the map puts the scan where the server placed it, marks that placement saved, stands the gizmo on it again, and reads the world again', () => {
@@ -90,7 +91,7 @@ test('every world the editor reads redraws the scan rows\' names and notes, so a
   assert.match(fn(viewer, 'drawTakenWorld'), /showWorldScanDetails\(\)/)
 
   // viewer.ts's own two functions, with their types erased, over stand-in rows.
-  const source = stripTypeScriptTypes(`${fn(viewer, 'showScanDetails')}\n}\n${fn(viewer, 'showWorldScanDetails')}\n}\n`)
+  const source = stripTypeScriptTypes(`${fn(viewer, 'showScanDetails')}\n}\n${fn(viewer, 'showWorldScanDetails')}\n}\n${fn(viewer, 'drawScanRow')}\n}\n`)
   const element = () => ({ textContent: '', hidden: false })
   const name = element()
   const notes = element()
@@ -98,7 +99,9 @@ test('every world the editor reads redraws the scan rows\' names and notes, so a
   const rows = new Map([['scan-a', { querySelector: (selector: string) => parts[selector] ?? null }]])
   const manifest: { name: string; notes?: string } = { name: 'kitchen', notes: 'old' }
   const world = { scans: [{ scanId: 'scan-a', name: 'Pantry' }] as Array<{ scanId: string; name: string; notes?: string }> }
-  const show = new Function('world', 'loadedScans', 'scanItems', `${source}\nreturn showWorldScanDetails`)(world, new Map([['scan-a', { manifest }]]), rows) as () => void
+  const show = new Function('world', 'loadedScans', 'scanItems', 'inventoryItems', 'scanLinedUp', 'scanRowWords', `${source}\nreturn showWorldScanDetails`)(
+    world, new Map([['scan-a', { manifest }]]), rows, () => [], () => false, scanRowWords,
+  ) as () => void
 
   show()
   assert.deepEqual([name.textContent, notes.textContent, notes.hidden], ['Pantry', '', true])
@@ -150,7 +153,8 @@ test('the name and notes form takes the server\'s caps, reads the revision befor
   // A conflict shows what the scan holds now and takes its revision, so a second Save is a deliberate overwrite.
   assert.match(form, /revision = outcome\.current\.revision\s*\n\s*showScanDetails\(outcome\.current\)/)
   const shown = fn(viewer, 'showScanDetails')
-  assert.match(shown, /nameEl\.textContent = details\.name/, 'the name is set as text, never as HTML')
+  assert.match(shown, /drawScanRow\(item, scan\)/)
+  assert.match(fn(viewer, 'drawScanRow'), /el\.textContent = text/, 'the name is set as text, never as HTML')
   assert.match(shown, /notesEl\.textContent = details\.notes \?\? ''/)
 })
 

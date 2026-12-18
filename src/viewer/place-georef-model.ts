@@ -101,7 +101,7 @@ export type PlaceWorld = Pick<WorldProject, 'localFrame' | 'originGeoPose' | 'ge
 // ─── The words ───────────────────────────────────────────────────────────────
 
 export const PLACE_ON_MAP_LABEL = 'Place on map'
-export const PLACE_ON_MAP_HINT = 'Drag the teal handle to move the Place\'s origin, its first marker, and the orange handle to turn the Place about it. The map is north-up and to scale.'
+export const PLACE_ON_MAP_HINT = 'Drag the middle handle to move the Place\'s origin, its first marker, and the yellow handle to turn the Place about it. The map is north-up and to scale.'
 export const NO_PLACE_TEXT = 'Choose a Place to put it on the map.'
 export const NO_START_TEXT = 'This Place has no location to start from. Type its latitude and longitude in Place location and save, then adjust it here.'
 /** Why a start from the world's origin cannot be saved as it is. */

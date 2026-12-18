@@ -377,10 +377,7 @@ pre-`resolve()` converter.
 
 1. Open the Companion Scan Editor (`/editor?project=<id>`).
 2. Select a scan that has streamed keyframes.
-3. In the right drawer, use **Reconstruct** to queue `Splat train` for the
-   selected scan.
-
-![Job dropdown with Splat train selected](splat-train/screenshots/viewer-job-dropdown-splat.png)
+3. On the right, press **Make it** beside Photo-real 3D.
 
 4. Confirm the training action. The local coordinator
    transitions `queued → processing → completed`. On success the job surfaces a
@@ -772,8 +769,8 @@ second RX 7900 XTX in ~6 minutes) loaded in the editor:
 
 ![Real trained splat rendering in the viewer](splat-train/screenshots/viewer-real-splat-loaded.png)
 
-The Trained Splat layer panel for a scan with a completed run, and the
-**Advanced queue** entry that launches one:
+The Trained Splat layer panel for a scan with a completed run and the **Advanced queue** entry that launches one,
+in the editor as it was before December 2026. Both are under **Advanced** on a scan now:
 
 ![Trained Splat layer panel](splat-train/screenshots/viewer-trained-splat-panel.png)
 

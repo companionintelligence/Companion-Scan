@@ -13,9 +13,10 @@
  *
  * Contents:
  *  1. SCAN PAGE (index.html) and main.ts
- *  2. VIEWER PAGE (viewer.html) and src/viewer
- *  3. SHARED COMPONENTS: src/ui, src/geo, src/ar
- *  4. SMALL PAGES: agents, ar-*, locar*, quest, scanner, webxr, xr-world, public/*
+ *  2. SHARED COMPONENTS: src/ui, src/geo, src/ar
+ *  3. SMALL PAGES: agents, ar-*, locar*, quest, scanner, webxr, xr-world, public/*
+ *  4. VIEWER PAGE (viewer.html) and src/viewer: the editor, in one block
+ *  5. HEADSET ENTRY AND HELP
  */
 
 
@@ -46,23 +47,8 @@
 
 /* ===== TOKENS: scan ===== */
 html:has(> body.page-scan) {
-        color-scheme: dark;
-        /* CI-Common design tokens (@companionintelligence/tokens, dark set).
-           This surface is dark-only (camera HUD), so the .dark values are the
-           canonical ones. --primary is the canon CI phthalo/sage — lint-canon gated. */
-        --primary: #c5e8dc;
-        --primary-foreground: #041620;
-        --background: #041620;
-        --card: #0c323c;
-        --border: #073038;
         --aqua: #00a9a7;
         --aqua-light: #72ddd4;
-        --success: #34d399;
-        --success-foreground: #052e16;
-        --warning: #fbbf24;
-        --destructive: #ef7070;
-        --radius: 5px;
-        --font-sans: 'Manrope', system-ui, sans-serif;
         /* App aliases (pre-token names used throughout this stylesheet) */
         --ci-bg: var(--background);
         --ci-bg-elevated: rgba(5, 23, 32, 0.88);
@@ -87,6 +73,20 @@ html:has(> body.page-scan) {
 
 /* ===== TOKENS: the redesign, on the scan page and in the editor (waves 29 and 30) ===== */
 html:has(> body:is(.page-scan, .page-viewer)) {
+        color-scheme: dark;
+        /* CI-Common design tokens (@companionintelligence/tokens, dark set): the .dark values are the canonical ones here.
+           --primary is the canon CI phthalo/sage, which lint-canon checks. */
+        --primary: #c5e8dc;
+        --primary-foreground: #041620;
+        --background: #041620;
+        --card: #0c323c;
+        --border: #073038;
+        --success: #34d399;
+        --success-foreground: #052e16;
+        --warning: #fbbf24;
+        --destructive: #ef7070;
+        --radius: 5px;
+        --font-sans: 'Manrope', system-ui, sans-serif;
         /* The redesign's colour roles, dark (wave 29, docs/factory/29-footprint-redesign/0001). Canon names where
            canon has the role, with the values of @companionintelligence/tokens 1.6.0's .dark set; the ones above
            already had them. Nothing outside the redesign reads these. The light values are under .fp-page below. */
@@ -2715,10 +2715,6 @@ html:has(> body.page-scan) .fp-stage {
         .page-scan :is(.fp-spin, .fp-switch.is-busy .fp-switch-thumb) { animation: none; }
       }
 
-/* ################################################################
- * VIEWER PAGE (viewer.html) and src/viewer
- * ################################################################ */
-
 /* ===== REDESIGN (wave 29): the camera during a walk (src/ui/fp/camera.ts, src/ui/overlay.ts) ===== */
 /* The kit's camera (A09 to A12): the top row at y 48 to 96, the coach from y 104, the 136 px footprint 12 px above the
    well, the well 80 px plus the inset. Everything on the feed is HUD glass. The HUD is a .fp-stage: Night in both themes.
@@ -2935,1600 +2931,6 @@ html:has(> body.page-scan) .fp-stage {
         .page-scan .fp-cam-finish { transition: none; }
       }
 
-/* ===== TOKENS: viewer ===== */
-html:has(> body.page-viewer) {
-        color-scheme: dark;
-        /* CI-Common design tokens (@companionintelligence/tokens, dark set). */
-        --primary: #c5e8dc;
-        --primary-foreground: #041620;
-        --background: #041620;
-        --card: #0c323c;
-        --border: #073038;
-        --aqua: #00a9a7;
-        --aqua-light: #72ddd4;
-        --success: #34d399;
-        --warning: #fbbf24;
-        --destructive: #ef7070;
-        --radius: 5px;
-        --font-sans: 'Manrope', system-ui, sans-serif;
-        /* App aliases */
-        --ci-ink: var(--background);
-        --ci-deep: #061c28;
-        --ci-panel: var(--card);
-        --ci-panel-2: #102a36;
-        --ci-paper: #eff0f0;
-        --ci-muted: rgba(239,240,240,0.58);
-        --ci-line: rgba(239,240,240,0.14);
-        --ci-mint: var(--aqua-light);
-        /* The smallest text in the editor: 12px, and 14px on a touch screen (the block below). A rule that sized its
-           text under that reads this instead, and one between the two keeps its size with max(). Held by
-           tests/unit/server/editor_text_targets.test.ts. */
-        --ci-text-min: 12px;
-      }
-
-      @media (pointer: coarse) {
-        html:has(> body.page-viewer) { --ci-text-min: 14px; }
-      }
-
-/* ===== BASE: viewer ===== */
-      /* The page element is listed too, and the defaults below are :where(), for the reasons given under BASE: scan. */
-      :where(.page-viewer), :where(.page-viewer) *, :where(.page-viewer) *::before, :where(.page-viewer) *::after { box-sizing: border-box; margin: 0; padding: 0; }
-
-      :where(.page-viewer) button,
-      :where(.page-viewer) a {
-        font: inherit;
-      }
-
-      :where(.page-viewer) button:focus-visible,
-      :where(.page-viewer) a:focus-visible {
-        outline: 2px solid color-mix(in oklab, var(--ci-mint) 72%, white);
-        outline-offset: 3px;
-      }
-
-      html:has(body.page-viewer), body.page-viewer {
-        width: 100%; height: 100%;
-        background: var(--ci-deep);
-        color: var(--ci-paper);
-        font-family: var(--font-sans);
-        overflow: hidden;
-        /* Editor chrome is not a document: no selection/callout/double-tap
-           zoom. Pinch-zoom of the page stays on (WCAG 1.4.4). Inputs opt
-           back in; the 3D canvas gets touch-action: none so OrbitControls
-           owns pinch over it instead of the page. */
-        -webkit-user-select: none;
-        user-select: none;
-        -webkit-touch-callout: none;
-        -webkit-tap-highlight-color: transparent;
-        touch-action: manipulation;
-      }
-
-      .page-viewer input, .page-viewer textarea, .page-viewer select, .page-viewer [contenteditable] {
-        -webkit-user-select: text;
-        user-select: text;
-      }
-
-
-/* ===== PAGE: viewer ===== */
-.page-viewer #viewport canvas {
-        touch-action: none;
-      }
-
-      .page-viewer #app {
-        display: flex;
-        flex-direction: column;
-        width: 100%; height: 100%;
-      }
-      .page-viewer #btn-livefeed[hidden] { display: none; }
-
-      /* ── Main layout ── */
-      .page-viewer #main-area {
-        display: flex;
-        flex: 1;
-        min-height: 0;
-        overflow: hidden;
-      }
-
-
-
-
-      /* ── Scan list panel ── */
-      .page-viewer .scan-item {
-        padding: 11px 14px;
-        border-bottom: 1px solid rgba(255,255,255,0.05);
-        cursor: pointer;
-        transition: background 0.15s ease-out, border-color 0.15s ease-out, transform 0.15s ease-out;
-      }
-      .page-viewer .scan-item:hover { background: rgba(255,255,255,0.05); }
-      .page-viewer .scan-item.active { background: rgba(114,221,212,0.09); border-left: 2px solid #72ddd4; }
-
-      .page-viewer .scan-name {
-        font-size: var(--ci-text-min);
-        font-weight: 600;
-        color: #fff;
-        white-space: nowrap;
-        overflow: hidden;
-        text-overflow: ellipsis;
-        margin-bottom: 3px;
-      }
-
-      .page-viewer .scan-meta {
-        font-size: var(--ci-text-min);
-        color: rgba(255,255,255,0.6);
-      }
-
-      /* What a person wrote about a scan (TAM-9), two lines of it in the list. */
-      .page-viewer .scan-notes {
-        margin-bottom: 3px;
-        font-size: var(--ci-text-min);
-        color: rgba(255,255,255,0.72);
-        white-space: pre-line;
-        overflow: hidden;
-        display: -webkit-box;
-        -webkit-line-clamp: 2;
-        -webkit-box-orient: vertical;
-      }
-      .page-viewer .scan-notes[hidden] { display: none; }
-
-      .page-viewer .place-actions {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 6px;
-        margin-top: 8px;
-      }
-
-      .page-viewer .place-name {
-        width: 100%;
-        min-height: 36px;
-        border: 1px solid var(--ci-line);
-        border-radius: 5px;
-        padding: 0 8px;
-        color: var(--ci-paper);
-        background: rgba(255,255,255,0.04);
-      }
-
-      .page-viewer .sidebar-tool {
-        min-height: 38px;
-        padding: 0 14px;
-        border-radius: 999px;
-        border: 1px solid var(--ci-line);
-        background: rgba(255,255,255,0.04);
-        color: rgba(255,255,255,0.72);
-        transition: transform 0.15s ease-out, background 0.2s ease-out, border-color 0.2s ease-out, color 0.2s ease-out, box-shadow 0.2s ease-out;
-      }
-
-      /* Hover only for a pointer that can leave: a tapped toggle would otherwise keep looking on. */
-      @media (hover: hover) {
-        .page-viewer .sidebar-tool:hover {
-          background: rgba(114,221,212,0.08);
-          border-color: rgba(114,221,212,0.26);
-          color: var(--ci-paper);
-          box-shadow: 0 0 0 5px rgba(114,221,212,0.05);
-        }
-      }
-
-      .page-viewer .sidebar-tool.active {
-        background: rgba(114,221,212,0.16);
-        border-color: rgba(114,221,212,0.42);
-        color: #72ddd4;
-      }
-
-      .page-viewer .scan-status {
-        margin-top: 3px;
-        font-size: var(--ci-text-min);
-        color: rgba(255,255,255,0.6);
-      }
-
-      /* What a scan's calibration does not prove, and the warning when its frame was made another way from the Place's.
-         The words carry the meaning; the colour only echoes it. */
-      .page-viewer .scan-calibration-note {
-        margin-top: 2px;
-        font-size: var(--ci-text-min);
-        color: rgba(255,255,255,0.6);
-      }
-      .page-viewer .scan-calibration-note[data-tone="warn"] { color: #ffb74d; }
-
-      /* The Advanced queue's line under its select: whether the job runs on the selected scan or the whole Place. */
-      .page-viewer #job-type-hint { margin: 6px 0 8px; }
-      .page-viewer #job-type-hint[data-tone="warn"] { color: #ffb74d; }
-      .page-viewer #processing-flow-status { margin: 8px 0 0; color: #ffb74d; }
-      .page-viewer #processing-flow-status[hidden] { display: none; }
-      .page-viewer #hidden-objects-section[hidden], .page-viewer #world-export-section[hidden], .page-viewer #sensenova-files[hidden], .page-viewer #world-export-detail[hidden] { display: none; }
-
-      /* Which reference a scan was made against (src/viewer/frame-banner.ts): a chip on the row and the Previous reference layer. */
-      .page-viewer .scan-frame-line { margin-top: 3px; }
-      .page-viewer .scan-frame-chip { display: inline-block; padding: 1px 7px; border: 1px solid rgba(255,255,255,0.3); border-radius: 999px; color: rgba(255,255,255,0.75); font-size: var(--ci-text-min); font-weight: 700; }
-      .page-viewer .scan-frame-chip[data-kind="previous-reference"] { border-color: rgba(255,183,77,0.6); color: #ffb74d; }
-      .page-viewer .scan-group-heading { padding: 10px 14px 4px; color: rgba(255,255,255,0.6); font-size: var(--ci-text-min); font-weight: 800; letter-spacing: 0.1em; text-transform: uppercase; }
-      /* A scan of a previous reference is set apart by the heading above it and a quieter name. The row is not dimmed as a whole: that left
-         the chip and the meta text below the contrast small text needs, and overrode the timeline's dimming of a scan outside the window. */
-      .page-viewer .scan-item.scan-previous-reference .scan-name { color: rgba(255,255,255,0.7); }
-
-      /* ── Edit panel ── */
-      /* #details-panel-host and #sidebar-body scroll. A second scroller in one of them would keep the wheel to itself. */
-      .page-viewer :is(#places-panel-content) {
-        padding: 10px;
-        display: flex;
-        flex-direction: column;
-        gap: 8px;
-      }
-
-      .page-viewer .edit-section {
-        background: rgba(255,255,255,0.04);
-        border: 1px solid rgba(255,255,255,0.07);
-        border-radius: 5px;
-        padding: 10px;
-      }
-
-      .page-viewer .edit-section-title {
-        font-size: var(--ci-text-min);
-        font-weight: 700;
-        color: rgba(255,255,255,0.65);
-        text-transform: uppercase;
-        letter-spacing: 0.06em;
-        margin-bottom: 8px;
-      }
-
-      .page-viewer #frame-tags { font-size: var(--ci-text-min); overflow-wrap: anywhere; }
-      .page-viewer #frame-tags:not([hidden]) { display: grid; gap: 8px; }
-      .page-viewer .frame-tags-summary { color: var(--ci-muted); }
-      .page-viewer .frame-tags-nav { display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap; }
-      .page-viewer #frame-tags ol { margin: 0; padding-inline-start: 1.5em; line-height: 1.6; }
-      .page-viewer .frame-tags-stage { position: relative; overflow: hidden; }
-      .page-viewer .frame-tags-stage img { display: block; width: 100%; height: auto; }
-      .page-viewer .frame-tags-stage span {
-        position: absolute; box-sizing: border-box; border: 2px solid #72ddd4; box-shadow: 0 0 0 1px #041620;
-        color: white; font-weight: 800; line-height: 1.2; text-shadow: 0 1px 2px #041620, 0 0 3px #041620;
-      }
-      .page-viewer .inventory-empty { padding:24px 10px; border:1px dashed rgba(255,255,255,.14); border-radius:5px; color:var(--ci-muted); font-size:var(--ci-text-min); line-height:1.5; text-align:center; }
-      .page-viewer .review-comments-list { display:flex; flex-direction:column; gap:7px; margin-top:9px; }
-      .page-viewer .layer-tool { border:1px solid rgba(255,255,255,.09); border-radius:5px; background:rgba(255,255,255,.035); overflow:hidden; }
-      /* The panels are flex columns that scroll. A section clips its own overflow, so a column may shrink it to nothing,
-         and it shrank the sections instead of scrolling: their buttons could not be reached (tests/mock-editor-panel-reach.spec.ts). */
-      .page-viewer .layer-tool { flex-shrink:0; }
-      .page-viewer .layer-tool[open] { border-color:rgba(114,221,212,.28); background:rgba(114,221,212,.045); }
-      .page-viewer .layer-tool > summary { min-height:54px; padding:9px 12px; display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:10px; cursor:pointer; list-style:none; }
-      .page-viewer .layer-tool > summary::-webkit-details-marker { display:none; }
-      .page-viewer .layer-tool > summary::after { content:'+'; width:26px; height:26px; display:grid; place-items:center; color:var(--ci-mint); border:1px solid rgba(114,221,212,.28); border-radius:50%; font-size:16px; line-height:1; }
-      .page-viewer .layer-tool[open] > summary::after { content:'−'; }
-      .page-viewer .layer-tool-name { display:block; color:var(--ci-paper); font-size:var(--ci-text-min); font-weight:800; }
-      .page-viewer .layer-tool-hint { display:block; margin-top:2px; color:var(--ci-muted); font-size:var(--ci-text-min); line-height:1.35; }
-      .page-viewer .layer-tool-body { padding:0 12px 12px; border-top:1px solid rgba(255,255,255,.07); }
-      /* Place location and heading (src/viewer/georeference-panel.ts) */
-      .page-viewer .georef-body { display:grid; gap:8px; padding-top:10px; }
-      .page-viewer .georef-body .catalogue-field .ci-input { min-height:34px; }
-      .page-viewer .georef-body [hidden] { display:none; }
-      .page-viewer #georef-claim { color:var(--ci-paper); }
-      .page-viewer #georef-earlier-frame, .page-viewer #georef-replaces-confirmed, .page-viewer #georef-old-scans, .page-viewer #georef-height-note { color:#ffb74d; }
-      .page-viewer #georef-message[data-tone="error"] { color:#ff8a80; }
-      .page-viewer .georef-actions { display:grid; gap:6px; }
-      /* Place on map, Clear location and History (G29: src/viewer/place-georef-history.ts). No text under 12px. */
-      .page-viewer #georef-place-on-map, .page-viewer #georef-clear { min-height:34px; font-size:var(--ci-text-min); }
-      .page-viewer .georef-history-list { list-style:none; margin:6px 0 0; padding:0; display:grid; gap:8px; }
-      .page-viewer .georef-history-row { display:grid; gap:2px; font-size:var(--ci-text-min); color:rgba(255,255,255,0.78); }
-      .page-viewer .georef-history-title { font-weight:700; color:#fff; }
-      .page-viewer .georef-history-row button { justify-self:start; min-height:32px; padding:0 10px; border-radius:7px; border:1px solid rgba(114,221,212,0.42); background:rgba(114,221,212,0.08); color:#fff; font:inherit; font-size:var(--ci-text-min); font-weight:700; cursor:pointer; }
-      .page-viewer .georef-history-row button[disabled] { opacity:0.45; cursor:default; }
-      @media (pointer: coarse) {
-        .page-viewer #georef-place-on-map, .page-viewer #georef-clear, .page-viewer .georef-history-row button { min-height:44px; }
-      }
-      .page-viewer #sensenova-section .job-btn { min-height:40px; font-size:var(--ci-text-min); }
-
-      /* Map-quality headline: tier stepper + processing line */
-      .page-viewer .quality-section {
-        border-color: rgba(114,221,212,0.22);
-        background: rgba(114,221,212,0.04);
-      }
-      /* Keep every tier legible in the 280px rail, even with larger touch text. */
-      .page-viewer .quality-stepper {
-        display: grid;
-        gap: 2px;
-      }
-      .page-viewer .quality-step {
-        display: flex;
-        align-items: center;
-        gap: 6px;
-        padding: 2px 5px;
-        border: 1px solid transparent;
-        border-radius: 5px;
-        color: var(--ci-muted);
-      }
-      .page-viewer .quality-step.reached { color: var(--ci-paper); }
-      .page-viewer .quality-step.current {
-        border-color: rgba(114,221,212,0.6);
-        background: rgba(114,221,212,0.14);
-        color: var(--ci-mint);
-      }
-      .page-viewer .quality-step-label {
-        font-size: var(--ci-text-min);
-        font-weight: 700;
-        line-height: 1.2;
-      }
-      .page-viewer .quality-step-tick {
-        flex: none;
-        width: 1em;
-        font-size: var(--ci-text-min);
-        color: var(--ci-mint);
-        line-height: 1.2;
-      }
-      .page-viewer .quality-step-tick:empty::before { content: '○'; color: var(--ci-muted); }
-      .page-viewer .quality-blurb {
-        font-size: var(--ci-text-min);
-        color: rgba(255,255,255,0.55);
-        line-height: 1.5;
-        margin-top: 8px;
-      }
-      .page-viewer .quality-next {
-        font-size: var(--ci-text-min);
-        color: #72ddd4;
-        margin-top: 4px;
-      }
-      /* Reconstruction verdict. Same left-rule treatment for all four tones so
-         a bad scan is not a different kind of widget from a good one — only the
-         rule and the headline change colour, which is what makes "needs
-         re-capturing" scannable next to a stack of "all photos placed". */
-      .page-viewer .quality-verdict {
-        margin-top: 8px;
-        padding: 7px 0 7px 9px;
-        border-left: 2px solid rgba(255,255,255,0.2);
-        font-size: var(--ci-text-min);
-        line-height: 1.5;
-      }
-      .page-viewer .quality-verdict[hidden] { display: none; }
-      .page-viewer .quality-verdict-headline { font-weight: 700; color: #fff; }
-      .page-viewer .quality-verdict-detail { color: rgba(255,255,255,0.55); margin-top: 3px; }
-      .page-viewer .quality-verdict[data-tone="ready"] { border-left-color: rgba(114,221,212,0.7); }
-      .page-viewer .quality-verdict[data-tone="ready"] .quality-verdict-headline { color: #72ddd4; }
-      .page-viewer .quality-verdict[data-tone="needs-review"] { border-left-color: rgba(255,213,79,0.7); }
-      .page-viewer .quality-verdict[data-tone="needs-review"] .quality-verdict-headline { color: #ffd54f; }
-      .page-viewer .quality-verdict[data-tone="needs-rescan"],
-      .page-viewer .quality-verdict[data-tone="blocked"] { border-left-color: rgba(255,138,128,0.75); }
-      .page-viewer .quality-verdict[data-tone="needs-rescan"] .quality-verdict-headline,
-      .page-viewer .quality-verdict[data-tone="blocked"] .quality-verdict-headline { color: #ff8a80; }
-      .page-viewer .quality-processing {
-        display: flex;
-        align-items: center;
-        gap: 7px;
-        font-size: var(--ci-text-min);
-        color: #ffd54f;
-        margin-top: 8px;
-        padding-top: 8px;
-        border-top: 1px solid rgba(255,255,255,0.08);
-      }
-      .page-viewer .quality-processing[hidden] { display: none; }
-      .page-viewer .quality-spinner {
-        width: 10px;
-        height: 10px;
-        border: 2px solid rgba(255,213,79,0.3);
-        border-top-color: #ffd54f;
-        border-radius: 50%;
-        flex: none;
-        animation: quality-spin 0.8s linear infinite;
-      }
-      @keyframes quality-spin { to { transform: rotate(360deg); } }
-
-      .page-viewer .tag-grid {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 4px;
-      }
-
-      .page-viewer .tag-chip {
-        padding: 3px 8px;
-        border-radius: 3px;
-        border: 1px solid rgba(255,255,255,0.12);
-        background: transparent;
-        color: rgba(255,255,255,0.5);
-        font-size: var(--ci-text-min);
-        cursor: pointer;
-        transition: all 0.12s;
-        white-space: nowrap;
-      }
-      .page-viewer .tag-chip:hover { background: rgba(255,255,255,0.08); color: #fff; }
-      .page-viewer .tag-chip.pending { opacity: 0.45; }
-      .page-viewer .tag-chip.active {
-        background: rgba(114,221,212,0.18);
-        border-color: rgba(114,221,212,0.5);
-        color: #72ddd4;
-        font-weight: 700;
-      }
-
-      .page-viewer .world-stat-grid {
-        display: grid;
-        grid-template-columns: 1fr 1fr;
-        gap: 6px;
-      }
-
-      .page-viewer .world-stat {
-        border: 1px solid rgba(255,255,255,0.07);
-        background: rgba(0,0,0,0.18);
-        border-radius: 5px;
-        padding: 8px;
-        min-width: 0;
-      }
-
-      .page-viewer .world-stat-value {
-        font-size: 16px;
-        font-weight: 800;
-        color: #fff;
-        line-height: 1.1;
-      }
-
-      .page-viewer .world-stat-label {
-        margin-top: 3px;
-        font-size: var(--ci-text-min);
-        color: rgba(255,255,255,0.65);
-      }
-
-      .page-viewer .world-link-row,
-      .page-viewer .layer-item,
-      .page-viewer .job-row {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 8px;
-        padding: 7px 0;
-        border-bottom: 1px solid rgba(255,255,255,0.06);
-        min-width: 0;
-      }
-
-      .page-viewer .world-link-row:last-child,
-      .page-viewer .layer-item:last-child,
-      .page-viewer .job-row:last-child { border-bottom: none; }
-
-      /* A job row's text column (src/viewer/job-row.ts) shrinks to the row, so a long outcome is cut off in it and does not push the time off the screen. */
-      .page-viewer .viewer-job-row-main { min-width: 0; }
-
-      /* A row whose QR is open owns the panel underneath it, so the hairline
-         that would separate them belongs to neither. */
-      .page-viewer .world-link-row:has(+ .world-link-qr:last-child) { border-bottom: none; }
-
-      .page-viewer .world-link-row span,
-      .page-viewer .layer-name,
-      .page-viewer .job-title {
-        font-size: var(--ci-text-min);
-        color: rgba(255,255,255,0.68);
-        overflow: hidden;
-        text-overflow: ellipsis;
-        white-space: nowrap;
-      }
-
-      /* One alignment check: the place-register proposal for a scan (src/viewer/register-proposal.ts). */
-      .page-viewer .register-card { display: grid; gap: 3px; padding: 8px 0; border-bottom: 1px solid rgba(255,255,255,0.06); }
-      .page-viewer .register-card:last-child { border-bottom: none; }
-      .page-viewer .register-headline { font-size: var(--ci-text-min); font-weight: 700; color: #72ddd4; }
-      .page-viewer .register-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
-      .page-viewer .register-actions .job-btn { min-height: 34px; padding: 0 12px; }
-      /* With the photo method on, a card has a block per method, the way the two differ, and what neither checked. */
-      .page-viewer .register-method { display: grid; gap: 3px; padding: 4px 0; }
-      .page-viewer .register-method-title { font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; }
-      .page-viewer .register-disagree { color: #ffb86b; }
-      .page-viewer .register-caveat { opacity: 0.8; }
-
-      .page-viewer .copy-link-btn,
-      .page-viewer .job-btn,
-      .page-viewer .transform-btn {
-        border: 1px solid rgba(114,221,212,0.28);
-        background: rgba(114,221,212,0.11);
-        color: #72ddd4;
-        border-radius: 3px;
-        padding: 5px 8px;
-        font-size: var(--ci-text-min);
-        font-weight: 700;
-        cursor: pointer;
-      }
-
-      .page-viewer .copy-link-btn:hover,
-      .page-viewer .job-btn:hover,
-      .page-viewer .transform-btn:hover { background: rgba(114,221,212,0.18); }
-
-      .page-viewer .world-link-actions {
-        display: flex;
-        align-items: center;
-        gap: 5px;
-        flex-shrink: 0;
-      }
-
-      .page-viewer .qr-link-btn {
-        border: 1px solid rgba(114,221,212,0.28);
-        background: rgba(114,221,212,0.11);
-        color: #72ddd4;
-        border-radius: 3px;
-        padding: 5px 8px;
-        font-size: var(--ci-text-min);
-        font-weight: 700;
-        cursor: pointer;
-      }
-      .page-viewer .qr-link-btn:hover { background: rgba(114,221,212,0.18); }
-      .page-viewer .qr-link-btn.primary {
-        border-color: rgba(114,221,212,0.6);
-        background: rgba(114,221,212,0.2);
-        color: #d7f5f2;
-      }
-      .page-viewer .qr-link-btn.primary:hover { background: rgba(114,221,212,0.3); }
-
-      /* The scanner link is the one whose whole purpose is to reach a phone, so
-         it sits above the role rows with its own explainer instead of being a
-         fourth entry in a list of five. */
-      .page-viewer .scanner-share { display: grid; gap: 8px; padding: 4px 10px 10px; }
-      .page-viewer .scanner-share-head { display: grid; min-width: 0; }
-      .page-viewer .scanner-share-head span { font: var(--ed-row); }
-      .page-viewer .scanner-share-head small { font: var(--ed-second); color: var(--muted-foreground); }
-      .page-viewer .scanner-share-head small[data-tone="check"] { color: var(--foreground); }
-      .page-viewer .scanner-share .world-link-actions { justify-content: flex-start; }
-
-      /* Share QR. The plate is fixed light with dark modules and does NOT flip
-         with the theme — decoders expect that contrast, and the CI palette here
-         reaches only the frame and the caption. See src/ui/qr-code.ts. */
-      .page-viewer .world-link-qr { display: grid; gap: 6px; justify-items: center; padding: 8px 0 10px; }
-      .page-viewer .qr-plate {
-        padding: 8px;
-        border: 2px solid rgba(114,221,212,0.62);
-        border-radius: 5px;
-        background: #ffffff;
-        line-height: 0;
-      }
-      .page-viewer .qr-plate svg { display: block; width: 100%; height: auto; max-width: 200px; }
-      /* The scanner code is the one a phone is actually pointed at, so it is
-         the biggest thing in the menu. */
-      .page-viewer .scanner-share .qr-plate svg { max-width: 240px; }
-      .page-viewer .qr-caption {
-        color: var(--ci-muted);
-        font-size: var(--ci-text-min);
-        font-weight: 600;
-        line-height: 1.4;
-        text-align: center;
-      }
-      .page-viewer .qr-caption b { color: var(--ci-mint); font-weight: 800; }
-
-      .page-viewer .transform-btn.active {
-        background: rgba(74,222,128,0.16);
-        border-color: rgba(74,222,128,0.35);
-        color: #4ade80;
-      }
-
-      /* Line up: its numbers, size and tints (src/viewer/stitch-tools.ts) */
-      .page-viewer #stitch-section[hidden],
-      .page-viewer #stitch-compare[hidden],
-      .page-viewer #stitch-match[hidden],
-      .page-viewer #stitch-proposal[hidden] { display: none; }
-      .page-viewer .stitch-proposal { margin-top: 8px; }
-      .page-viewer #stitch-section button:disabled,
-.page-viewer #stitch-compare button:disabled { opacity: 0.4; cursor: not-allowed; }
-      .page-viewer .stitch-row { display: grid; grid-template-columns: 1fr 76px; gap: 4px 8px; align-items: center; margin-top: 8px; }
-      .page-viewer .stitch-row label { font-size: var(--ci-text-min); color: rgba(255,255,255,0.75); }
-      .page-viewer .stitch-unit { color: rgba(255,255,255,0.45); }
-      .page-viewer .stitch-field {
-        min-width: 0;
-        width: 100%;
-        background: rgba(255,255,255,0.05);
-        border: 1px solid rgba(255,255,255,0.12);
-        border-radius: 3px;
-        color: #fff;
-        font-size: var(--ci-text-min);
-        padding: 5px 6px;
-        text-align: right;
-      }
-      .page-viewer .stitch-nudges { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; }
-      .page-viewer .stitch-nudges .transform-btn { padding: 4px 0; }
-      .page-viewer .stitch-snap-row { display: grid; grid-template-columns: 1fr auto; gap: 8px; align-items: center; margin-top: 10px; font-size: var(--ci-text-min); color: rgba(255,255,255,0.75); }
-      .page-viewer .stitch-actions { display: grid; grid-template-columns: 1fr; gap: 5px; margin-top: 10px; }
-      .page-viewer .stitch-size { margin-top: 10px; }
-      .page-viewer .stitch-size summary { cursor: pointer; font-size: var(--ci-text-min); font-weight: 700; color: rgba(255,255,255,0.65); }
-      .page-viewer .stitch-size-row { display: grid; grid-template-columns: 1fr 76px; gap: 6px 8px; align-items: center; margin-top: 6px; }
-      .page-viewer .stitch-size-row label { font-size: var(--ci-text-min); color: rgba(255,255,255,0.75); }
-      .page-viewer .stitch-size-row .job-btn { grid-column: 1 / -1; }
-      .page-viewer .stitch-swatches { display: flex; flex-wrap: wrap; gap: 6px; }
-      .page-viewer .stitch-swatch {
-        width: 24px;
-        height: 24px;
-        border-radius: 50%;
-        border: 2px solid rgba(255,255,255,0.25);
-        color: rgba(255,255,255,0.8);
-        font-size: var(--ci-text-min);
-        line-height: 1;
-        cursor: pointer;
-        background: var(--scan-tint, transparent);
-      }
-      .page-viewer .stitch-swatch[aria-pressed="true"] { border-color: #fff; box-shadow: 0 0 0 2px rgba(114,221,212,0.6); }
-      @media (pointer: coarse) {
-        .page-viewer .stitch-nudges .transform-btn,
-        .page-viewer .stitch-swatch { min-height: 40px; min-width: 40px; }
-        .page-viewer .stitch-swatch { width: 40px; height: 40px; }
-      }
-      /* A scan with a move that has not been saved, and a scan with a tint, in the list. */
-      .page-viewer .scan-item.scan-dirty .scan-status::before { content: '● Not saved · '; color: #ffb74d; font-weight: 700; }
-      /* The upload's placement was set aside by the server (ScanManifest.projectTransformRejected); the row's title says why. */
-      .page-viewer .scan-item.scan-flagged .scan-meta::after { content: ' · Calibration not used'; color: #ffb74d; }
-      .page-viewer .scan-item.scan-tinted .scan-name::before {
-        content: '';
-        display: inline-block;
-        width: 8px;
-        height: 8px;
-        margin-right: 6px;
-        border-radius: 50%;
-        background: var(--scan-tint);
-      }
-
-      .page-viewer .layer-toggle {
-        width: 16px;
-        height: 16px;
-        accent-color: #72ddd4;
-        flex-shrink: 0;
-      }
-
-      .page-viewer .layer-meta,
-      .page-viewer .job-meta {
-        font-size: var(--ci-text-min);
-        color: rgba(255,255,255,0.6);
-        line-height: 1.4;
-      }
-
-      /* A job's own outcome sentence, three lines at most; the whole sentence is the row's title. */
-      .page-viewer .job-result {
-        display: -webkit-box;
-        -webkit-box-orient: vertical;
-        -webkit-line-clamp: 3;
-        line-clamp: 3;
-        overflow: hidden;
-      }
-
-      /* Shared native select treatment. `color-scheme` and option colors keep
-         Chromium's popup in the same dark CI palette as its closed control. */
-      .page-viewer .ci-select {
-        min-height: 38px;
-        padding: 0 34px 0 10px;
-        border: 1px solid rgba(114,221,212,0.32);
-        border-radius: 5px;
-        appearance: none;
-        -webkit-appearance: none;
-        color-scheme: dark;
-        color: var(--ci-paper);
-        background-color: rgba(8,28,38,0.92);
-        background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16' fill='none' stroke='%2372ddd4' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4 6 4 4 4-4'/%3E%3C/svg%3E");
-        background-position: right 10px center;
-        background-repeat: no-repeat;
-        background-size: 16px;
-        box-shadow: inset 0 1px 0 rgba(255,255,255,0.035);
-        cursor: pointer;
-        font: inherit;
-        font-size: var(--ci-text-min);
-        font-weight: 700;
-      }
-      .page-viewer .ci-select:hover { border-color: rgba(114,221,212,0.56); background-color: rgba(114,221,212,0.1); }
-      .page-viewer .ci-select:focus-visible {
-        outline: none;
-        border-color: var(--ci-mint);
-        box-shadow: 0 0 0 3px rgba(114,221,212,0.18);
-      }
-      .page-viewer .ci-select option { color: var(--ci-paper); background: #082432; }
-      .page-viewer .ci-select option:checked { color: #061820; background: #72ddd4; }
-      .page-viewer .ci-select-block { width: 100%; }
-      .page-viewer .ci-select-spaced { margin-bottom: 6px; }
-
-      .page-viewer #job-type {
-        width: 100%;
-        margin-bottom: 7px;
-      }
-
-      /* ── Viewport ── */
-      /* isolation: the object chips take z-index from their depth (up to 1,000,000, viewer.ts), which escaped the
-         view and painted them over the toolbar's menus and, on a phone, over the bottom sheets. Inside their own
-         stacking context they still sort among themselves, and the view clips its overflow anyway. */
-      .page-viewer #viewport {
-        flex: 1;
-        position: relative;
-        overflow: hidden;
-        isolation: isolate;
-      }
-
-      .page-viewer #viewer-canvas {
-        width: 100%;
-        height: 100%;
-        display: block;
-      }
-
-      .page-viewer #viewer-placeholder {
-        position: absolute;
-        inset: 0;
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-        justify-content: center;
-        gap: 12px;
-        color: rgba(255,255,255,0.2);
-        font-size: 14px;
-        pointer-events: none;
-      }
-
-      /* The axes cross the empty-state instructions at the centre of the scene. */
-      .page-viewer #viewer-placeholder:has(.placeholder-action),
-      .page-viewer #viewport:has(#viewer-placeholder:not(.is-hidden)) #loading-overlay {
-        background: var(--ci-deep);
-      }
-
-      .page-viewer #viewer-placeholder .icon {
-        display: flex;
-        color: var(--ci-mint);
-      }
-      /* Keep the empty Place action above the tools and clear of the compass and scale. */
-      @media (max-width: 720px) and (min-height: 501px) and (max-height: 780px) {
-        .page-viewer #viewer-placeholder { padding: 0 0 calc(244px + env(safe-area-inset-bottom)) 68px; gap: 8px; }
-      }
-      @media (max-height: 500px) {
-        .page-viewer #viewer-placeholder { padding: 68px 0 80px; gap: 6px; }
-        .page-viewer #viewer-placeholder .icon { display: none; }
-      }
-
-      /* What is wrong or missing has to be readable, and its one button has to be tappable. */
-      .page-viewer #viewer-placeholder-text { color: rgba(255,255,255,0.82); font-size: 15px; font-weight: 700; text-align: center; padding: 0 24px; }
-      .page-viewer #viewer-placeholder-hint { color: rgba(255,255,255,0.65); opacity: 1; text-align: center; padding: 0 24px; }
-      .page-viewer .hint-coarse { display: none; }
-      @media (pointer: coarse) {
-        .page-viewer .hint-fine { display: none; }
-        .page-viewer .hint-coarse { display: inline; }
-      }
-      .page-viewer .placeholder-action {
-        display: inline-flex;
-        align-items: center;
-        gap: 8px;
-        min-height: 44px;
-        padding: 0 18px;
-        border: 1px solid rgba(114,221,212,0.55);
-        border-radius: 999px;
-        background: rgba(114,221,212,0.16);
-        color: var(--ci-mint);
-        font-size: 14px;
-        font-weight: 800;
-        cursor: pointer;
-        pointer-events: auto;
-      }
-
-      /* ── HUD overlays ── */
-
-      /* ── The banner over the view: what a tool is doing, or what is not saved (src/viewer/move-mode.ts). ── */
-      .page-viewer .mode-banner {
-        display: flex;
-        flex-wrap: wrap;
-        align-items: center;
-        justify-content: center;
-        gap: 8px;
-        max-width: 100%;
-        padding: 6px 6px 6px 12px;
-        background: rgba(8,28,38,0.95);
-        border: 1px solid rgba(114,221,212,0.5);
-        border-radius: 10px;
-        box-shadow: 0 8px 24px rgba(0,0,0,0.4);
-        color: #fff;
-        font-size: var(--ci-text-min);
-        font-weight: 700;
-      }
-      .page-viewer .mode-banner[hidden] { display: none; }
-      .page-viewer .mode-banner[data-tone="check"] { border-color: #ffb74d; }
-      .page-viewer .mode-banner-icon { display: inline-flex; font-size: 18px; color: var(--ci-mint); }
-      .page-viewer .mode-banner[data-tone="check"] .mode-banner-icon { color: #ffb74d; }
-      .page-viewer .mode-banner-text { min-width: 0; }
-      .page-viewer .mode-banner-actions { display: flex; gap: 6px; }
-      .page-viewer .mode-banner-btn {
-        display: inline-flex;
-        align-items: center;
-        gap: 5px;
-        min-height: 40px;
-        padding: 0 12px;
-        border: 1px solid rgba(255,255,255,0.2);
-        border-radius: 8px;
-        background: rgba(0,0,0,0.35);
-        color: #fff;
-        font-size: var(--ci-text-min);
-        font-weight: 700;
-        cursor: pointer;
-      }
-      .page-viewer .mode-banner-btn.is-primary { border-color: var(--ci-mint); background: var(--ci-mint); color: #04161f; }
-      .page-viewer .mode-banner-btn:disabled { opacity: 0.5; cursor: default; }
-      @media (pointer: coarse) {
-        .page-viewer .mode-banner-btn { min-height: 44px; min-width: 44px; }
-      }
-
-      /* ── One way to show a state: icon, word, tone (src/viewer/status-chip.ts) ── */
-      .page-viewer .status-chip {
-        display: inline-flex;
-        align-items: center;
-        gap: 4px;
-        padding: 1px 8px 1px 6px;
-        border: 1px solid currentColor;
-        border-radius: 999px;
-        font-size: var(--ci-text-min);
-        font-weight: 800;
-        line-height: 1.7;
-        white-space: nowrap;
-        color: rgba(255,255,255,0.7);
-      }
-      .page-viewer .status-chip-icon { display: inline-flex; font-size: var(--ci-text-min); }
-      .page-viewer .status-chip[data-tone="ok"] { color: #5ee0a0; }
-      .page-viewer .status-chip[data-tone="check"] { color: #ffc15e; }
-      .page-viewer .status-chip[data-tone="problem"] { color: #ff8f86; }
-      .page-viewer .status-chip[data-tone="busy"] { color: #7cc8ff; }
-      .page-viewer .status-chip[data-tone="info"] { color: var(--ci-mint); }
-
-      /* ── The checklist a scan row opens (src/viewer/scan-health-panel.ts) ── */
-      .page-viewer .scan-health { margin-top: 6px; cursor: default; }
-      .page-viewer .scan-health > summary {
-        position: relative;
-        padding-right: 12px;
-        display: flex;
-        flex-wrap: wrap;
-        align-items: center;
-        gap: 6px;
-        min-height: 30px;
-        list-style: none;
-        cursor: pointer;
-      }
-      .page-viewer .scan-health > summary::-webkit-details-marker { display: none; }
-      /* Kept at the right end: in a narrow row the count wraps, never the arrow on its own. */
-      .page-viewer .scan-health > summary::after { content: '▸'; position: absolute; right: 0; top: 50%; transform: translateY(-50%); color: var(--ci-muted); }
-      .page-viewer .scan-health[open] > summary::after { content: '▾'; }
-      .page-viewer .scan-health-count { color: #ffc15e; font-size: var(--ci-text-min); font-weight: 700; }
-      .page-viewer .scan-health-score { margin: 4px 0; color: var(--ci-muted); font-size: var(--ci-text-min); }
-      .page-viewer .health-list { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; }
-      .page-viewer .health-row {
-        display: grid;
-        gap: 4px;
-        padding: 6px 8px;
-        border-radius: 8px;
-        background: rgba(255,255,255,0.035);
-      }
-      .page-viewer .health-row-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-      .page-viewer .health-row-title { order: -1; font-size: var(--ci-text-min); font-weight: 700; color: #fff; }
-      .page-viewer .health-row-text { margin: 0; color: rgba(255,255,255,0.75); font-size: var(--ci-text-min); line-height: 1.4; }
-      .page-viewer .health-action {
-        display: inline-flex;
-        align-items: center;
-        justify-self: start;
-        gap: 6px;
-        min-height: 32px;
-        padding: 0 12px;
-        border: 1px solid rgba(114,221,212,0.45);
-        border-radius: 8px;
-        background: rgba(114,221,212,0.1);
-        color: var(--ci-mint);
-        font-size: var(--ci-text-min);
-        font-weight: 700;
-        cursor: pointer;
-      }
-      .page-viewer .health-why > summary { min-height: 28px; display: flex; align-items: center; color: var(--ci-muted); font-size: var(--ci-text-min); cursor: pointer; }
-      .page-viewer .health-limits { margin-top: 6px; color: var(--ci-muted); font-size: var(--ci-text-min); }
-      .page-viewer .health-limits > summary { min-height: 28px; cursor: pointer; }
-      .page-viewer .health-limits ul { margin: 0; padding-left: 16px; }
-      @media (pointer: coarse) {
-        .page-viewer .scan-health > summary,
-        .page-viewer .health-action,
-        .page-viewer .health-limits > summary,
-        .page-viewer .health-why > summary { min-height: 44px; }
-      }
-
-
-      /* ── HTML label overlays ── */
-      .page-viewer .label3d {
-        position: absolute;
-        pointer-events: none;
-        background: rgba(0,0,0,0.72);
-        border: 1px solid rgba(255,255,255,0.12);
-        border-radius: 3px;
-        padding: 3px 8px;
-        font-size: var(--ci-text-min);
-        font-weight: 600;
-        color: #fff;
-        white-space: nowrap;
-        transform: translate(-50%, -100%) translateY(-6px);
-        backdrop-filter: blur(4px);
-        /* Promote every chip to its own compositing layer, always.
-           Not a performance hint — a determinism one. A chip is the only text
-           in the app that sits ON TOP of the WebGL canvas, so without this the
-           compositor decides per process whether to promote it, and that
-           decision changes how its glyphs are rasterised: same box, same
-           metrics, text shifted about a fifth of a CSS pixel. That is invisible
-           on screen and fatal to the committed shots — it made the four
-           world-editor captures bistable, so a rerun on unchanged UI produced a
-           diff indistinguishable from a real UI change.
-           Measured on 2026-08-08, 5 fresh browsers per condition, one staged
-           world: chips hidden -> 1 distinct canvas; canvas hidden -> 1 distinct
-           overlay; both visible -> 3 distinct frames. Removing the backdrop
-           blur (3/5) and snapping each chip onto whole device pixels (3/5) both
-           failed; this fixes it (1/5) and leaves the chip looking identical. */
-        will-change: transform;
-      }
-
-      /* Pinned to a canvas edge by updateLabels(): align the chip AWAY from that
-         edge so the browser keeps the whole box on screen using its own width.
-         Centring on the anchor is what used to hang half a chip off the canvas
-         and slice "lamp 94%" down to "%"; doing it this way needs no measurement
-         in the render loop, which is what kept two captures identical. */
-      /* An unsure placement's chip. Amber text on the same chip geometry, so
-         the de-collision pass in updateLabels() — which estimates chip width
-         from the text alone and never measures — stays exact. Colour alone
-         would not be enough on its own; the marker is hollow and the word
-         "unsure" is in the text as well. */
-      .page-viewer .label3d.label3d-unsure {
-        color: #ffd7a0;
-        border-color: rgba(255,183,77,0.55);
-      }
-
-      .page-viewer .label3d[data-pin='left']  { transform: translate(0, -100%) translateY(-6px); }
-      .page-viewer .label3d[data-pin='right'] { transform: translate(-100%, -100%) translateY(-6px); }
-
-      .page-viewer #loading-overlay {
-        position: absolute;
-        inset: 0;
-        background: rgba(8,28,38,0.8);
-        display: none;
-        align-items: center;
-        justify-content: center;
-        flex-direction: column;
-        gap: 12px;
-        font-size: 14px;
-        color: rgba(255,255,255,0.6);
-      }
-      .page-viewer #loading-overlay.visible { display: flex; }
-
-      @keyframes spin { to { transform: rotate(360deg); } }
-      .page-viewer .spinner {
-        width: 26px; height: 26px;
-        border: 3px solid rgba(255,255,255,0.1);
-        border-top-color: #72ddd4;
-        border-radius: 50%;
-        animation: spin 0.8s linear infinite;
-      }
-
-      @media (max-width: 720px) {
-
-        .page-viewer #main-area {
-          flex-direction: column;
-        }
-
-
-
-        .page-viewer #viewport {
-          min-height: 0;
-        }
-      }
-      .page-viewer .transform-fields { display: grid; gap: 6px; margin: 8px 0 2px; }
-      .page-viewer .transform-fields[hidden] { display: none; }
-      .page-viewer .transform-field-row { display: grid; grid-template-columns: minmax(72px, auto) repeat(3, minmax(0, 1fr)); gap: 4px; align-items: center; }
-      .page-viewer .transform-field-label { color: var(--ci-muted); font-size: var(--ci-text-min); font-weight: 800; }
-      .page-viewer .transform-axis { width: 100%; min-width: 0; padding: 4px 6px; font-size: var(--ci-text-min); font-variant-numeric: tabular-nums; }
-      .page-viewer .transform-axis.is-invalid { border-color: rgba(239,154,154,.8); }
-
-      .page-viewer .processing-flow { display: grid; gap: 8px; }
-      .page-viewer .processing-step {
-        display: grid;
-        grid-template-columns: minmax(0, 1fr) auto;
-        gap: 8px;
-        align-items: center;
-        padding: 9px;
-        border: 1px solid rgba(255,255,255,.1);
-        border-radius: 5px;
-        background: rgba(255,255,255,.025);
-      }
-      .page-viewer .processing-step strong { display:block; color:var(--ci-paper); font-size:var(--ci-text-min); }
-      .page-viewer .processing-step span { display:block; margin-top:2px; color:var(--ci-muted); font-size:var(--ci-text-min); line-height:1.35; }
-      .page-viewer .processing-step button { width:96px; min-height:32px; padding:0 9px; font-size:var(--ci-text-min); text-align:center; }
-
-      .page-viewer .sidebar-tool {
-        min-height: 44px;
-        border-radius: var(--radius);
-        font-weight: 700;
-      }
-
-      .page-viewer .sidebar-tool:focus-visible {
-        outline: 2px solid var(--ci-mint);
-        outline-offset: 2px;
-      }
-
-
-
-      .page-viewer #project-hierarchy-editor {
-        margin: 10px 0;
-        padding: 0 12px;
-      }
-      .page-viewer #project-hierarchy-editor[hidden] { display: none !important; }
-      .page-viewer .project-hierarchy-card {
-        display: grid;
-        gap: 9px;
-        padding: 10px;
-        border: 1px solid rgba(114, 221, 212, 0.22);
-        border-radius: 5px;
-        background: rgba(114, 221, 212, 0.045);
-      }
-      .page-viewer .project-hierarchy-heading {
-        display: grid;
-        gap: 3px;
-      }
-      .page-viewer .project-hierarchy-heading strong {
-        color: var(--ci-paper);
-        font-size: var(--ci-text-min);
-        letter-spacing: 0.055em;
-        text-transform: uppercase;
-      }
-      .page-viewer .project-hierarchy-heading span,
-      .page-viewer .project-hierarchy-preview,
-      .page-viewer .project-hierarchy-status {
-        color: var(--ci-muted);
-        font-size: var(--ci-text-min);
-        line-height: 1.4;
-      }
-      .page-viewer .project-hierarchy-field {
-        display: grid;
-        gap: 4px;
-        color: var(--ci-paper);
-        font-size: var(--ci-text-min);
-        font-weight: 700;
-      }
-      .page-viewer .project-hierarchy-field[hidden] { display: none !important; }
-      .page-viewer .project-hierarchy-field input,
-      .page-viewer .project-hierarchy-field .ci-select {
-        width: 100%;
-        min-height: 34px;
-        box-sizing: border-box;
-        padding: 7px 9px;
-        border: 1px solid rgba(255, 255, 255, 0.13);
-        border-radius: 5px;
-        background: rgba(0, 0, 0, 0.18);
-        color: var(--ci-paper);
-        font: inherit;
-      }
-      .page-viewer .project-hierarchy-field input:focus,
-      .page-viewer .project-hierarchy-field .ci-select:focus {
-        outline: none;
-        border-color: rgba(114, 221, 212, 0.7);
-        box-shadow: 0 0 0 2px rgba(114, 221, 212, 0.12);
-      }
-      .page-viewer .project-hierarchy-preview {
-        padding: 7px 8px;
-        border-radius: 3px;
-        background: rgba(0, 0, 0, 0.18);
-      }
-      .page-viewer .project-hierarchy-status:not(:empty) { color: var(--ci-mint); }
-      .page-viewer .catalogue-field { display: grid; gap: 3px; min-width: 0; }
-      .page-viewer .catalogue-field > span {
-        color: var(--ci-muted);
-        font-size: var(--ci-text-min);
-        letter-spacing: 0.06em;
-        text-transform: uppercase;
-      }
-      .page-viewer .catalogue-field .ci-input,
-      .page-viewer .catalogue-field .ci-select { width: 100%; min-width: 0; box-sizing: border-box; }
-
-
-      .page-viewer #viewport { order: 1; min-width: 0; }
-      /* Clear of the closed drawer's tab, which sits over the view's right edge (a phone's tab is at the foot). */
-
-      .page-viewer .scan-item {
-        min-height: 64px;
-        padding: 12px 16px;
-      }
-
-      @media (max-width: 720px) {
-
-        .page-viewer #main-area {
-          display: block;
-          position: relative;
-        }
-
-        .page-viewer #viewport { height: 100%; }
-
-        .page-viewer #project-hierarchy-editor { margin: 8px 0; padding: 0 12px; }
-      }
-
-      /* ── A short screen (a phone held sideways, at any width): toggles along the top, compass and tools along the
-         foot ── */
-
-      /* The smallest phones held sideways have no room for the tools and the Move bar with a sheet open: the bar wins. */
-
-      /* ── A thing's More details: what it is, in Companion Memory's Thing fields (src/viewer/object-details-panel.ts) ── */
-      .page-viewer .details-origin { margin: -2px 0 8px; }
-      .page-viewer .details-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
-      .page-viewer .details-units { display: flex; align-items: center; gap: 6px; color: var(--ci-muted); font-size: var(--ci-text-min); font-weight: 700; }
-      .page-viewer .details-units-select { min-height: 28px; padding: 0 28px 0 8px; font-size: var(--ci-text-min); background-position: right 7px center; }
-      .page-viewer .details-fields { display: grid; gap: 8px; }
-      .page-viewer .details-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 3px 6px; align-items: center; }
-      .page-viewer .details-label { color: var(--ci-muted); font-size: var(--ci-text-min); font-weight: 700; }
-      .page-viewer .details-row.is-dirty .details-label::after { content: ' · changed'; color: #ffb74d; font-weight: 600; }
-      .page-viewer .details-inputs { grid-column: 1 / -1; display: flex; gap: 4px; align-items: center; min-width: 0; }
-      .page-viewer .details-input {
-        flex: 1 1 0;
-        min-width: 0;
-        box-sizing: border-box;
-        padding: 5px 7px;
-        border: 1px solid rgba(114,221,212,0.28);
-        border-radius: 3px;
-        background: rgba(8,28,38,0.92);
-        color: var(--ci-paper);
-        font: inherit;
-        font-size: var(--ci-text-min);
-      }
-      .page-viewer .details-input:focus-visible { outline: none; border-color: var(--ci-mint); box-shadow: 0 0 0 3px rgba(114,221,212,0.18); }
-      .page-viewer select.details-input { min-height: 28px; padding: 0 28px 0 8px; background-position: right 7px center; }
-      .page-viewer textarea.details-input { resize: vertical; min-height: 40px; }
-      .page-viewer .details-input[data-input="currency"] { flex: 0 0 54px; text-transform: uppercase; }
-      .page-viewer .details-input.is-proposed { border-color: rgba(206,147,216,0.75); background: rgba(206,147,216,0.12); }
-      .page-viewer .details-unit { flex: 0 0 auto; color: var(--ci-muted); font-size: var(--ci-text-min); font-weight: 700; }
-      .page-viewer .details-swatch { flex: 0 0 32px; width: 32px; height: 26px; padding: 0; border: 1px solid rgba(255,255,255,0.15); border-radius: 3px; background: transparent; cursor: pointer; }
-      .page-viewer .fact-badge { padding: 1px 5px; border: 1px solid rgba(176,190,197,0.35); border-radius: 3px; color: #b0bec5; font-size: var(--ci-text-min); font-weight: 800; letter-spacing: 0.04em; text-transform: uppercase; }
-      .page-viewer .fact-badge[data-source="user"] { color: #72ddd4; border-color: rgba(114,221,212,0.5); }
-      .page-viewer .fact-badge[data-source="measured"] { color: #a5d6a7; border-color: rgba(165,214,167,0.5); }
-      .page-viewer .fact-badge[data-source="vision"] { color: #ce93d8; border-color: rgba(206,147,216,0.45); }
-      .page-viewer .fact-badge[hidden],
-      .page-viewer .details-revert[hidden] { display: none; }
-      .page-viewer .details-revert { padding: 0 3px; border: 0; background: transparent; color: rgba(255,255,255,0.6); font-size: max(13px, var(--ci-text-min)); line-height: 1; cursor: pointer; }
-      .page-viewer .details-revert:hover { color: #fff; }
-      .page-viewer .details-actions { display: flex; gap: 6px; margin-top: 10px; }
-      .page-viewer .details-actions .job-btn { flex: 1 1 0; }
-      .page-viewer .details-status { margin-top: 6px; }
-      .page-viewer .details-status[data-tone="error"] { color: #ef9a9a; }
-      .page-viewer .details-status[data-tone="ok"] { color: #a5d6a7; }
-
-      /* ── A thing's own fields, under More details: a person's own fields on an object, each edited as its type (src/viewer/object-fields-panel.ts) ── */
-      .page-viewer .own-field-type { font-weight: 600; opacity: 0.75; }
-      .page-viewer .own-field-add { display: flex; gap: 4px; align-items: center; margin-top: 8px; }
-      .page-viewer .own-field-add select.details-input { flex: 0 0 auto; }
-
-      /* ── Naming an object added by hand (src/viewer/object-prompt.ts) ── */
-      .page-viewer .add-object-prompt {
-        position: absolute;
-        top: 56px;
-        left: 50%;
-        transform: translateX(-50%);
-        width: min(92%, 340px);
-        z-index: 1000003;
-        padding: 12px;
-        background: rgba(8,28,38,0.97);
-        border: 1px solid rgba(114,221,212,0.35);
-        border-radius: 5px;
-        box-shadow: 0 8px 32px rgba(0,0,0,0.6);
-      }
-      .page-viewer .add-object-prompt[hidden] { display: none; }
-      .page-viewer .add-object-title { margin-bottom: 8px; color: var(--ci-paper); font-size: var(--ci-text-min); font-weight: 800; }
-      .page-viewer .add-object-row { display: flex; gap: 6px; }
-      .page-viewer .add-object-row .details-input { min-height: 30px; }
-      .page-viewer .add-object-quick { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 8px; }
-
-      /* iOS Safari zooms the page into a focused field whose text is under 16px. The viewport tag used to
-         stop that (a page that cannot scale cannot zoom in); now that pinch-zoom is on, only the size does.
-         Touch screens only, so desktop sizes stay as designed. !important because field rules above set
-         a size at a higher specificity than a bare element selector (.ci-select, and font: inherit on
-         .project-hierarchy-field): this is a floor, not a style.
-         tests/unit/node/viewport_zoom.test.ts fails if a page with text fields loses it. */
-      @media (pointer: coarse) {
-        .page-viewer input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"], [type="color"], [type="button"], [type="submit"], [type="reset"], [type="image"], [type="hidden"]), .page-viewer select, .page-viewer textarea {
-          font-size: 16px !important;
-        }
-      }
-
-      /* Touch targets: on a touch screen every .job-btn, and the controls of the Scan layers panel and of the external
-         splat loader, are at least 44px tall, and a layer's row 48px. A job button gets there by its padding as well,
-         because some are links and labels, which do not centre their text in a taller box the way a button does, and
-         some carry `hidden` or a class that sets display. !important for the field floor's reason above: rules such as
-         .register-actions .job-btn set a height at a higher specificity; this is a floor, not a style.
-         tests/unit/server/editor_text_targets.test.ts holds it. */
-      @media (pointer: coarse) {
-        .page-viewer .job-btn {
-          min-width: 44px;
-          min-height: 44px !important;
-          padding-top: 12px !important;
-          padding-bottom: 12px !important;
-        }
-        .page-viewer #splat-url-input,
-        .page-viewer #scan-layers-color,
-        .page-viewer #scan-layers-point-size {
-          min-height: 44px;
-        }
-        .page-viewer #scan-layers-list .layer-item { min-height: 48px; }
-        .page-viewer #scan-layers-list .layer-toggle { width: 22px; height: 22px; }
-      }
-
-      /* "On this Mac" in the Splat tools (src/viewer/mac-splat-panel.ts). */
-      .page-viewer #mac-splat progress, .page-viewer #mac-splat input[type="checkbox"] { accent-color: var(--ci-mint); }
-      .page-viewer #mac-splat button:disabled { opacity: 0.45; cursor: default; }
-
-      /* A splat made on this phone: the splat alone, with its own bar (src/viewer/solved-splat.ts). */
-      body.page-viewer.solved-splat :is(#top-toolbar, #sidebar, #home-rail, #sidebar-reopen-tab, #details-drawer, #details-reopen-tab, #viewer-placeholder, #view-dock, #world-hud) {
-        display: none !important;
-      }
-      .page-viewer #solved-splat-bar {
-        position: absolute;
-        left: max(10px, env(safe-area-inset-left));
-        right: max(10px, env(safe-area-inset-right));
-        bottom: max(10px, env(safe-area-inset-bottom));
-        z-index: 1000000;
-        display: flex;
-        align-items: center;
-        flex-wrap: wrap;
-        gap: 10px;
-        padding: 8px 10px;
-        border: 1px solid var(--ci-line);
-        border-radius: 5px;
-        background: rgba(4,22,32,0.88);
-      }
-      .page-viewer #solved-splat-bar[hidden] { display: none; }
-      .page-viewer #solved-splat-back, .page-viewer #solved-splat-share, .page-viewer #solved-splat-send, .page-viewer #solved-splat-scan {
-        flex-shrink: 0;
-        display: inline-flex;
-        align-items: center;
-        min-height: 44px;
-        padding: 0 14px;
-        border: 1px solid var(--ci-line);
-        border-radius: 999px;
-        background: transparent;
-        color: var(--ci-paper);
-        font: inherit;
-        font-size: max(13px, var(--ci-text-min));
-        font-weight: 600;
-        text-decoration: none;
-        cursor: pointer;
-      }
-      .page-viewer #solved-splat-share[hidden], .page-viewer #solved-splat-send[hidden], .page-viewer #solved-splat-scan[hidden] { display: none; }
-      .page-viewer #solved-splat-scan { max-width: 40%; text-overflow: ellipsis; }
-      .page-viewer #solved-splat-send:disabled { opacity: 0.45; cursor: default; }
-      .page-viewer #solved-splat-status {
-        flex: 1;
-        min-width: 0;
-        color: var(--ci-paper);
-        font-size: var(--ci-text-min);
-        line-height: 1.4;
-      }
-
-/* ===== PAGE: viewer — added on main (photos panel, phone server, safe-area) ===== */
-/* The desktop app's phone server: its addresses can be typed into a phone, so they are selectable. */
-      .page-viewer .phone-server-url { font: 600 var(--ci-text-min)/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--ci-muted); word-break: break-all; user-select: text; }
-      .page-viewer .phone-server-note { font-size: var(--ci-text-min); font-weight: 600; line-height: 1.35; color: var(--ci-muted); }
-      .page-viewer .phone-server-error { color: #ffb4a8; }
-      .page-viewer .pv-chips { display: flex; flex-wrap: wrap; gap: 4px; }
-      .page-viewer .pv-chips .ci-select { font-size: var(--ci-text-min); max-width: 100%; }
-      .page-viewer .pv-chips .tag-chip.suggested { border-style: dashed; border-color: rgba(255,213,79,0.7); color: #ffd54f; }
-      /* The open group of the tag menu: underlined, whether or not it is the thing's category. */
-      .page-viewer .pv-chips .tag-chip.open { box-shadow: inset 0 -2px 0 rgba(114,221,212,0.7); color: #fff; }
-      @media (pointer: coarse)  {
-        .page-viewer .pv-chips .tag-chip { min-height: 32px; }
-      }
-
-/* The page covers the whole screen (viewport-fit=cover), so the toolbar keeps clear of the status bar itself. */
-
-/* ===== PAGE: viewer — utilities (formerly inline style="") ===== */
-.page-viewer .vu-mb-8 { margin-bottom:8px; }
-.page-viewer .vu-link-block-center { display:block;text-align:center;text-decoration:none; }
-.page-viewer .vu-mt-6 { margin-top:6px; }
-.page-viewer .vu-shrink-0 { flex-shrink:0; }
-/* The Scan layers panel's download link fills its row, as the other download links do. */
-.page-viewer #scan-layers-download { flex:1;text-align:center;text-decoration:none; }
-.page-viewer .vu-w-full { width:100%; }
-.page-viewer .vu-mt-8 { margin-top:8px; }
-.page-viewer .vu-check-row-spaced { display:flex;align-items:center;gap:8px;margin:12px 0 6px; }
-.page-viewer .vu-m-12-0-6 { margin:12px 0 6px; }
-.page-viewer .vu-check-row { display:flex;align-items:center;gap:8px; }
-.page-viewer .vu-link-flex-center { flex:1;text-align:center;text-decoration:none; }
-.page-viewer .vu-floor-plan-preview { margin-bottom:8px;background:#fbfbf8;border-radius:3px;overflow:hidden; }
-.page-viewer .vu-floor-plan-img { display:block;width:100%;max-height:220px;object-fit:contain; }
-.page-viewer .vu-btn-wrap { display:flex;flex-wrap:wrap;gap:6px; }
-.page-viewer .vu-flex-full { flex:1 1 100%; }
-.page-viewer .vu-w-full-mt-6 { width:100%;margin-top:6px; }
-.page-viewer .vu-m-12-0-8 { margin:12px 0 8px; }
-.page-viewer .vu-text-input-full { width:100%;box-sizing:border-box;margin-bottom:6px;background:rgba(255,255,255,0.05);border:1px solid rgba(255,255,255,0.1);border-radius:3px;color:#fff;font-size:var(--ci-text-min);padding:7px 8px;outline:none; }
-.page-viewer .vu-mt-6-wrap { margin-top:6px;overflow-wrap:anywhere; }
-.page-viewer .vu-mb-8-dim { margin-bottom:8px;opacity:0.75; }
-.page-viewer .vu-check-row-mb-6 { display:flex;align-items:center;gap:8px;margin-bottom:6px; }
-.page-viewer .vu-dim { opacity:0.75; }
-.page-viewer .vu-mt-4 { margin-top:4px; }
-.page-viewer .vu-warning-list { margin:6px 0 0;padding-left:16px; }
-.page-viewer .vu-btn-row-my-8 { display:flex;gap:6px;margin:8px 0; }
-.page-viewer .vu-flex-1 { flex:1; }
-/* Set by src/viewer/mac-splat-panel.ts on Cancel while Solve is hidden, so Cancel fills the row Solve leaves. */
-.page-viewer .is-grow { flex:1; }
-.page-viewer .vu-mb-10 { margin-bottom:10px; }
-.page-viewer .vu-btn-row { display:flex;gap:6px; }
-.page-viewer .vu-btn-row-mb-8 { display:flex;gap:6px;margin-bottom:8px; }
-.page-viewer .vu-check-row-mb-10 { display:flex;align-items:center;gap:8px;margin-bottom:10px; }
-.page-viewer .vu-mb-6 { margin-bottom:6px; }
-.page-viewer .vu-btn-row-mb-6 { display:flex;gap:6px;margin-bottom:6px; }
-.page-viewer .vu-text-input-flex { flex:1;min-width:0;background:rgba(255,255,255,0.05);border:1px solid rgba(255,255,255,0.1);border-radius:3px;color:#fff;font-size:var(--ci-text-min);padding:6px 8px;outline:none; }
-.page-viewer .vu-check-row-mt-6 { display:flex;align-items:center;gap:8px;margin-top:6px; }
-.page-viewer .vu-my-6 { margin:6px 0; }
-.page-viewer .vu-label-btn { display:block;text-align:center;cursor:pointer; }
-.page-viewer .is-hidden { display: none !important; }
-.page-viewer .vu-save-status { font-size:var(--ci-text-min);min-height:0;margin:0 0 8px; }
-.page-viewer .vu-w-full-mt-7 { width:100%;margin-top:7px; }
-.page-viewer .vu-hint-dim { font-size:var(--ci-text-min);opacity:0.6; }
-.page-viewer .vu-dim-60 { opacity:0.6; }
-
-/* ===== COMPONENT: viewer-geomap (src/viewer/geomap.ts) ===== */
-.page-viewer .viewer-geomap-drawer {
-  position: absolute;
-  top: 44px; right: 0; bottom: 0; left: 0;
-  height: auto;
-  background: #0a222e;
-  border-top: 1px solid rgba(255,255,255,0.12);
-  display: flex;
-  flex-direction: column;
-  z-index: 2000000;
-  transform: translateY(102%);
-  transition: transform 0.3s cubic-bezier(0.4,0,0.2,1);
-}
-.page-viewer #geomap-drawer.geomap-open { transform: translateY(0) !important; }
-/* The blank canvas the pins sit on when no basemap is drawn: the drawer's own colour. */
-.page-viewer #geomap-drawer .leaflet-container { background: #0a222e; }
-
-.page-viewer .geomap-pin-wrapper { background: transparent !important; border: none !important; }
-
-.page-viewer .geomap-pin {
-  width: 28px; height: 28px;
-  border-radius: 50% 50% 50% 0;
-  transform: rotate(-45deg);
-  border: 2px solid #fff;
-  display: flex; align-items: center; justify-content: center;
-  font-size: 11px; font-weight: 700; color: #fff;
-  box-shadow: 0 2px 8px rgba(0,0,0,0.5);
-  position: relative;
-}
-.page-viewer .geomap-pin-active {
-  outline: 4px solid rgba(114,221,212,0.4);
-  outline-offset: 3px;
-}
-.page-viewer .geomap-bearing-arrow {
-  position: absolute;
-  top: -8px;
-  left: 50%;
-  transform: translateX(-50%);
-  width: 0; height: 0;
-  border-left: 4px solid transparent;
-  border-right: 4px solid transparent;
-  border-bottom: 8px solid rgba(114,221,212,0.9);
-}
-.page-viewer .geomap-popup .leaflet-popup-content-wrapper {
-  background: rgba(8,28,38,0.97);
-  border: 1px solid rgba(255,255,255,0.12);
-  border-radius: 5px;
-  color: #fff;
-  font-family: -apple-system, BlinkMacSystemFont, sans-serif;
-  font-size: 12px;
-  padding: 0;
-  box-shadow: 0 8px 32px rgba(0,0,0,0.7);
-}
-.page-viewer .geomap-popup .leaflet-popup-tip { background: rgba(8,28,38,0.97); }
-.page-viewer .geomap-popup .leaflet-popup-content { margin: 0; }
-
-.page-viewer .viewer-geomap-header {
-  display: flex; align-items: center; justify-content: space-between;
-  padding: 8px 14px; border-bottom: 1px solid rgba(255,255,255,0.07);
-  background: rgba(0,0,0,0.4); flex-shrink: 0;
-}
-.page-viewer .viewer-geomap-title-group { display: flex; align-items: center; gap: 8px; }
-.page-viewer .viewer-geomap-icon { font-size: 14px; }
-.page-viewer .viewer-geomap-title { font-size: 12px; font-weight: 700; color: #fff; letter-spacing: 0.03em; }
-.page-viewer .viewer-geomap-count { font-size: 10px; color: rgba(255,255,255,0.35); }
-.page-viewer .viewer-geomap-close { background: transparent; border: none; color: rgba(255,255,255,0.4); font-size: 16px; cursor: pointer; padding: 2px 8px; border-radius: 3px; }
-.page-viewer .viewer-geomap-map { flex: 1; min-height: 0; }
-.page-viewer .viewer-geomap-empty {
-  position: absolute; left: 0; right: 0; top: 41px; bottom: 0;
-  display: flex; align-items: center; justify-content: center; flex-direction: column;
-  gap: 8px; text-align: center; color: rgba(239,240,240,0.62);
-  background: linear-gradient(180deg, rgba(8,28,38,0.62), rgba(4,22,32,0.72));
-  pointer-events: none; z-index: 401; font-size: 12px; padding: 18px;
-}
-.page-viewer .viewer-geomap-empty-badge { width: 42px; height: 42px; border-radius: 50%; border: 1px solid rgba(114,221,212,0.36); display: flex; align-items: center; justify-content: center; color: #72ddd4; }
-.page-viewer .viewer-geomap-empty-hint { font-size: 10px; color: rgba(239,240,240,0.36); max-width: 240px; line-height: 1.5; }
-.page-viewer .viewer-geomap-pin-label { transform: rotate(45deg); display: block; }
-.page-viewer .viewer-geomap-popup-body { padding: 12px 14px; min-width: 180px; }
-.page-viewer .viewer-geomap-popup-head { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
-.page-viewer .viewer-geomap-popup-dot { width: 10px; height: 10px; border-radius: 50%; flex-shrink: 0; }
-.page-viewer .viewer-geomap-popup-name { font-weight: 700; font-size: 13px; color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 160px; }
-.page-viewer .viewer-geomap-popup-address { font-size: 11px; color: rgba(255,255,255,0.55); margin-bottom: 6px; line-height: 1.4; }
-.page-viewer .viewer-geomap-popup-coords { font-size: 10px; color: rgba(255,255,255,0.35); line-height: 1.7; font-family: monospace; }
-.page-viewer .viewer-geomap-popup-link { display: inline-block; margin-top: 8px; font-size: 10px; color: rgba(114,221,212,0.8); text-decoration: none; }
-/* Fixed project palette (PIN_COLORS in geomap.ts); the pin and the popup dot take their colour from the class. */
-.page-viewer .viewer-geomap-swatch-0 { background: #72ddd4; }
-.page-viewer .viewer-geomap-swatch-1 { background: #81c784; }
-.page-viewer .viewer-geomap-swatch-2 { background: #ff8a65; }
-.page-viewer .viewer-geomap-swatch-3 { background: #ce93d8; }
-.page-viewer .viewer-geomap-swatch-4 { background: #ffcc80; }
-.page-viewer .viewer-geomap-swatch-5 { background: #80deea; }
-.page-viewer .viewer-geomap-swatch-6 { background: #c5e1a5; }
-.page-viewer .viewer-geomap-swatch-7 { background: #fff176; }
-.page-viewer .viewer-geomap-swatch-8 { background: #ef9a9a; }
-.page-viewer .viewer-geomap-swatch-9 { background: #90caf9; }
-
-/* ===== COMPONENT: viewer-livefeed (src/viewer/livefeed.ts) ===== */
-
-.page-viewer #livefeed-panel {
-  position: absolute;
-  bottom: 52px;
-  right: 12px;
-  width: 288px;
-  background: rgba(8,10,18,0.96);
-  border: 1px solid rgba(255,255,255,0.12);
-  border-radius: 5px;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-  box-shadow: 0 8px 40px rgba(0,0,0,0.7);
-  z-index: 200;
-  opacity: 0;
-  transition: opacity 0.2s ease;
-  touch-action: none;
-  user-select: none;
-}
-.page-viewer #livefeed-header {
-  display: flex; align-items: center; gap: 7px;
-  padding: 7px 10px;
-  border-bottom: 1px solid rgba(255,255,255,0.07);
-  cursor: grab; background: rgba(0,0,0,0.35);
-  flex-shrink: 0;
-}
-.page-viewer #livefeed-header:active { cursor: grabbing; }
-.page-viewer #livefeed-dot {
-  width: 8px; height: 8px; border-radius: 50%;
-  background: rgba(255,255,255,0.3);
-  flex-shrink: 0;
-}
-.page-viewer #livefeed-status-badge {
-  font-size: 11px; color: rgba(255,255,255,0.45);
-  flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-}
-.page-viewer #livefeed-close-btn {
-  background: transparent; border: none;
-  color: rgba(255,255,255,0.35); font-size: 14px; cursor: pointer;
-  padding: 2px 6px; border-radius: 3px; flex-shrink: 0;
-}
-.page-viewer #livefeed-close-btn:hover { color: #fff; }
-.page-viewer #livefeed-video-wrap {
-  position: relative; background: #000; flex: 1;
-  min-height: 0;
-}
-.page-viewer #livefeed-video {
-  width: 100%; height: 162px;
-  object-fit: cover; display: block;
-  background: #000;
-}
-.page-viewer #livefeed-placeholder {
-  position: absolute; inset: 0;
-  display: flex; flex-direction: column;
-  align-items: center; justify-content: center;
-  gap: 8px;
-  font-size: 12px; color: rgba(255,255,255,0.28);
-  pointer-events: none;
-}
-.page-viewer #livefeed-room-row {
-  display: flex; align-items: center; gap: 6px;
-  padding: 6px 10px;
-  border-top: 1px solid rgba(255,255,255,0.07);
-  flex-shrink: 0;
-}
-.page-viewer #livefeed-room-label {
-  font-size: 10px; color: rgba(255,255,255,0.3);
-  white-space: nowrap;
-}
-.page-viewer #livefeed-room-input {
-  flex: 1; background: rgba(255,255,255,0.05);
-  border: 1px solid rgba(255,255,255,0.1); border-radius: 5px;
-  color: #fff; font-size: 11px; padding: 3px 7px; outline: none;
-}
-.page-viewer #livefeed-connect-btn {
-  background: rgba(114,221,212,0.15);
-  border: 1px solid rgba(114,221,212,0.35);
-  color: #72ddd4; font-size: 11px; font-weight: 600;
-  padding: 3px 10px; border-radius: 5px; cursor: pointer;
-  white-space: nowrap;
-}
-.page-viewer #livefeed-connect-btn:hover { background: rgba(114,221,212,0.25); }
-.page-viewer #livefeed-connect-btn.live {
-  background: rgba(239,154,154,0.15);
-  border-color: rgba(239,154,154,0.35); color: #ef9a9a;
-}
-@keyframes livefeed-pulse {
-  0%, 100% { opacity: 1; }
-  50%       { opacity: 0.35; }
-}
-
-.page-viewer #livefeed-panel.is-open { opacity: 1; }
-.page-viewer #livefeed-panel.is-dragged { left: var(--livefeed-left); top: var(--livefeed-top); bottom: auto; right: auto; }
-.page-viewer #livefeed-status-badge.is-live { color: #4ade80; }
-.page-viewer #livefeed-status-badge.is-error { color: #ef9a9a; }
-.page-viewer #livefeed-dot.is-live { background: #4ade80; animation: livefeed-pulse 1.2s ease-in-out infinite; }
-.page-viewer #livefeed-dot.is-error { background: #ef9a9a; }
-.page-viewer .viewer-livefeed-title { font-size: 12px; font-weight: 700; color: #fff; letter-spacing: .03em; }
-.page-viewer .viewer-livefeed-icon { font-size: 22px; }
-
-/* ===== COMPONENT: viewer-measure labels (src/viewer/measure.ts, measure-area-tool.ts) ===== */
-/* --label-x / --label-y are the projected screen position, set per frame from script.
-   Stacking over the 3D view: object chips (below 999,999), then a measurement's readout (999,999), then the info cards
-   (1,000,000), then the docks, tool panels and prompts (from 1,000,001), so no card can cover a tool. */
-.page-viewer .viewer-measure-label {
-  position: absolute; left: var(--label-x); top: var(--label-y); transform: translate(-50%,-130%); padding: 5px 12px; border-radius: 999px;
-  background: var(--scan-hud-glass); color: var(--foreground); font: 600 14px/20px var(--font-sans); font-variant-numeric: tabular-nums;
-  pointer-events: none; z-index: 999999; white-space: nowrap;
-}
-.page-viewer .measure-area-label {
-  position: absolute; left: var(--label-x); top: var(--label-y); transform: translate(-50%,-50%); padding: 3px 9px; border-radius: 999px;
-  background: var(--scan-hud-glass); color: var(--foreground); font: 600 13px/18px var(--font-sans); font-variant-numeric: tabular-nums;
-  pointer-events: none; z-index: 999999; white-space: nowrap;
-}
-
-
-/* ===== PAGE: viewer — state classes toggled from src/viewer/*.ts (formerly inline style assignments) ===== */
-/* Dynamic values arrive as custom properties (--label-x/-y/-z, --fill-left/-width, --compass-rad, --scale-bar-width). */
-.page-viewer .is-dim { opacity: 0.6; }
-.page-viewer .vu-min-w-0 { min-width: 0; }
-.page-viewer .label3d { left: var(--label-x); top: var(--label-y); z-index: var(--label-z); }
-.page-viewer .is-flash-ok { color: #66bb6a !important; }
-.page-viewer .is-flash-error { color: #ef9a9a !important; }
-.page-viewer .vu-save-status.is-error { color: #ef9a9a; }
-.page-viewer .vu-save-status.is-ok { color: #66bb6a; }
-.page-viewer .vu-save-status.is-muted { color: rgba(255,255,255,0.6); }
-/* A save that lost to someone else's newer change (TAM-7). */
-.page-viewer .vu-save-status.is-warn { color: #ffcc80; }
-
-/* ===== COMPONENT: geo-placement (src/viewer/geo-placement-map.ts): the dialog a scan is placed on a map with; the Place on
-   map dialog (place-georef-map.ts) uses the same classes. ===== */
-.page-viewer .geo-placement {position:fixed;inset:0;z-index:2000;display:flex;align-items:center;justify-content:center;background:rgba(2,12,18,0.62);}
-.page-viewer .geo-placement[hidden] {display:none;}
-.page-viewer .geo-placement-card {width:min(1100px,calc(100vw - 24px));height:min(760px,calc(100vh - 24px));display:flex;flex-direction:column;border-radius:12px;overflow:hidden;background:#0a222e;color:#eff0f0;border:1px solid rgba(114,221,212,0.35);font:max(13px, var(--ci-text-min))/1.45 -apple-system,BlinkMacSystemFont,sans-serif;}
-.page-viewer .geo-placement-head {display:flex;align-items:center;gap:12px;padding:10px 14px;border-bottom:1px solid rgba(255,255,255,0.1);}
-.page-viewer .geo-placement-head h2 {flex:1;margin:0;font-size:15px;font-weight:700;}
-.page-viewer .geo-placement-body {flex:1;display:flex;min-height:0;}
-.page-viewer .geo-placement-map {flex:1;min-width:0;position:relative;background:#0a222e;}
-.page-viewer .geo-placement-form {width:290px;overflow:auto;padding:12px 14px;display:flex;flex-direction:column;gap:8px;border-left:1px solid rgba(255,255,255,0.1);}
-.page-viewer .geo-placement-form label {display:flex;flex-direction:column;gap:3px;font-size:var(--ci-text-min);color:rgba(239,240,240,0.8);}
-.page-viewer .geo-placement-form input,.page-viewer .geo-placement-form select {min-height:32px;padding:0 8px;border-radius:6px;border:1px solid rgba(255,255,255,0.22);background:rgba(255,255,255,0.06);color:#fff;font:inherit;}
-.page-viewer .geo-placement-row {display:flex;flex-wrap:wrap;gap:6px;}
-.page-viewer .geo-placement button {min-height:32px;padding:0 10px;border-radius:7px;border:1px solid rgba(255,255,255,0.26);background:rgba(255,255,255,0.08);color:#fff;font:inherit;font-weight:600;cursor:pointer;}
-.page-viewer .geo-placement button[disabled] {opacity:0.45;cursor:default;}
-.page-viewer .geo-placement button.geo-placement-save {background:#72ddd4;color:#062029;border-color:#72ddd4;}
-.page-viewer .geo-placement-note {font-size:var(--ci-text-min);color:rgba(239,240,240,0.72);}
-.page-viewer .geo-placement-status {min-height:18px;font-size:var(--ci-text-min);}
-.page-viewer .geo-placement-status[data-tone="ok"] {color:#8be0a4;}
-.page-viewer .geo-placement-status[data-tone="warn"] {color:#ffb74d;}
-.page-viewer .geo-placement-status[data-tone="error"] {color:#ff8a80;}
-.page-viewer .geo-placement-rose {position:absolute;left:10px;bottom:34px;z-index:900;width:64px;height:64px;pointer-events:none;}
-.page-viewer .geo-placement-handle {width:18px;height:18px;margin:-9px 0 0 -9px;border-radius:50%;background:#72ddd4;border:2px solid #062029;box-shadow:0 0 0 2px rgba(114,221,212,0.5);}
-.page-viewer .geo-placement-handle.turn {background:#ffb74d;box-shadow:0 0 0 2px rgba(255,183,77,0.5);}
-/* On a touch screen no text in the dialogs is under 14px, the editor's floor there (--ci-text-min), and the text the dialogs' own
-   rules size above reads it. The map's own text does too: the basemap's question and status (11px elsewhere) and Leaflet's scale
-   and credit (12px), which keep their sizes with a mouse. tests/unit/server/editor_text_targets.test.ts holds it. */
-@media (pointer: coarse) {
-  .page-viewer .geo-placement .cs-basemap-status, .page-viewer .geo-placement .leaflet-container {font-size:var(--ci-text-min);}
-}
-
-/* ===== COMPONENT: place-georef (src/viewer/place-georef-map.ts). No text under 12px, or 14px on a touch screen; buttons a finger can hit. ===== */
-.page-viewer .place-georef-warn {color:#ffb74d;}
-.page-viewer .place-georef-legend {list-style:none;margin:0;padding:0;display:grid;gap:3px;font-size:var(--ci-text-min);color:rgba(239,240,240,0.8);}
-.page-viewer .place-georef-legend li {display:flex;align-items:center;gap:6px;}
-.page-viewer .place-georef-swatch {flex:none;width:18px;height:0;border-top:2px solid #72ddd4;}
-.page-viewer .place-georef-swatch[data-role="by-hand"] {border-top:2px dashed #eff0f0;}
-.page-viewer .place-georef-swatch[data-role="stays"] {border-top:2px dotted #9aa5ab;}
-.page-viewer .place-georef details summary {cursor:pointer;font-size:var(--ci-text-min);font-weight:600;}
-.page-viewer .place-georef .georef-history-list {list-style:none;margin:6px 0 0;padding:0;display:grid;gap:8px;}
-.page-viewer .place-georef .georef-history-row {display:grid;gap:2px;font-size:var(--ci-text-min);}
-.page-viewer .place-georef .georef-history-title {font-weight:600;}
-.page-viewer .place-georef .georef-history-ended {color:rgba(239,240,240,0.72);}
-@media (pointer: coarse){.page-viewer .place-georef button {min-height:44px;}}
-
-/* ===== COMPONENT: map-plane, the desktop editor's panel (src/viewer/map-plane-panel.ts) ===== */
-.page-viewer #map-plane-panel {position:absolute;right:14px;bottom:62px;z-index:1000001;width:256px;max-width:calc(100% - 28px);box-sizing:border-box;padding:8px 10px;border-radius:10px;background:rgba(8,28,38,0.92);border:1px solid rgba(255,255,255,0.12);color:#eff0f0;font:12px/1.45 -apple-system,BlinkMacSystemFont,sans-serif;}
-.page-viewer #map-plane-panel[hidden] {display:none;}
-.page-viewer .map-plane-head {display:flex;align-items:center;justify-content:space-between;gap:8px;font-weight:700;}
-.page-viewer .map-plane-head label {display:flex;align-items:center;gap:6px;font-weight:400;color:rgba(239,240,240,0.8);}
-.page-viewer .map-plane-head input {width:84px;accent-color:#72ddd4;}
-.page-viewer .map-plane-status,.page-viewer .map-plane-credit,.page-viewer .map-plane-nudge-status {margin:4px 0 0;color:rgba(239,240,240,0.82);}
-.page-viewer .map-plane-status strong {color:#fff;}
-.page-viewer .map-plane-credit a {color:#72ddd4;}
-.page-viewer .map-plane-row {display:flex;flex-wrap:wrap;align-items:center;gap:4px;margin-top:5px;}
-.page-viewer .map-plane-row:empty {display:none;}
-.page-viewer #map-plane-panel button,.page-viewer #map-plane-panel select {min-height:26px;padding:0 8px;border-radius:6px;border:1px solid rgba(255,255,255,0.26);background:rgba(255,255,255,0.08);color:#fff;font:inherit;font-weight:600;cursor:pointer;}
-.page-viewer #map-plane-panel button[disabled] {opacity:0.45;cursor:default;}
-.page-viewer #map-plane-panel button.map-plane-save {background:#72ddd4;color:#062029;border-color:#72ddd4;}
-.page-viewer .map-plane-nudge {margin-top:6px;padding-top:6px;border-top:1px solid rgba(255,255,255,0.1);}
-.page-viewer .map-plane-nudge-status[data-tone="warn"] {color:#ffb74d;}
-.page-viewer .map-plane-nudge-status[data-tone="error"] {color:#ff8a80;}
-.page-viewer .map-plane-nudge-status[data-tone="ok"] {color:#8be0a4;}
-@media (pointer: coarse){.page-viewer #map-plane-panel {font-size:14px;}.page-viewer #map-plane-panel button,.page-viewer #map-plane-panel select {min-height:44px;}}
-
 /* ################################################################
  * SHARED COMPONENTS: src/ui, src/geo, src/ar
  * ################################################################ */
@@ -4592,8 +2994,8 @@ html:has(> body.page-viewer) {
   top: max(var(--vv-top, 0px), env(safe-area-inset-top, 0px));
   bottom: max(calc(100% - var(--vv-top, 0px) - var(--vv-h, 100%)), env(safe-area-inset-bottom, 0px));
   max-height: min(720px, calc(var(--vv-h, 100vh) - 32px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)));
-  padding: 0; border: 1px solid rgba(114,221,212,.32); border-radius: 5px;
-  background: var(--card, #0c323c); color: var(--primary, #c5e8dc);
+  padding: 0; border: 1px solid var(--scan-control-line, #4c9aa3); border-radius: 12px;
+  background: var(--card, #0c323c); color: var(--foreground, #e8f2f4);
   box-shadow: 0 18px 48px rgba(0,0,0,.45); font: inherit; overflow: hidden;
 }
 .cs-dialog::backdrop { background: rgba(4,22,32,.72); }
@@ -4606,11 +3008,11 @@ html:has(> body.page-viewer) {
 .cs-dialog-body { padding: 16px; overflow: auto; overflow-wrap: anywhere; display: grid; gap: 14px; font-size: 14px; line-height: 1.55; }
 .cs-dialog-body p { margin: 0; }
 .cs-dialog-body h3 { margin: 4px 0 0; font-size: 14px; font-weight: 700; color: #eff0f0; }
-.cs-dialog-body a { color: #72ddd4; }
+.cs-dialog-body a { color: var(--primary, #c5e8dc); }
 .cs-btn {
-  min-height: 44px; padding: 0 18px; border-radius: 999px; cursor: pointer;
-  border: 1px solid rgba(114,221,212,.7); background: transparent; color: #72ddd4;
-  font: inherit; font-size: 14px; font-weight: 700; -webkit-tap-highlight-color: transparent;
+  min-height: 44px; padding: 0 18px; border-radius: 12px; cursor: pointer;
+  border: 1px solid var(--scan-control-line, #4c9aa3); background: transparent; color: var(--primary, #c5e8dc);
+  font: inherit; font-size: 14px; font-weight: 600; -webkit-tap-highlight-color: transparent;
 }
 .cs-pair {
   display: inline-flex; align-items: center; justify-content: center; gap: 8px;
@@ -4628,14 +3030,13 @@ html:has(> body.page-viewer) {
   .page-scan #start-pair { width: auto; border-radius: 24px; padding-inline: 14px; }
   .page-scan #start-pair > span { display: inline; }
 }
-.cs-enter-code { display: flex; align-items: center; justify-content: center; min-height: 44px; color: var(--ci-accent); }
+.cs-enter-code { display: flex; align-items: center; justify-content: center; min-height: 44px; color: var(--primary, #c5e8dc); }
 .page-scan .ftue-row:has(.ftue-signin + .cs-pair) { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .page-scan .ftue-row .cs-enter-code { flex-basis: 100%; }
 .page-scan .ftue-row .ftue-signin { flex: 1; }
 .page-scan .ftue-control + .cs-pair { margin-left: 8px; vertical-align: middle; }
-.page-viewer #editor-pair { border-radius: 5px; font-size: var(--ci-text-min); padding-inline: 8px; }
 .cs-btn:disabled { opacity: .55; cursor: default; }
-.cs-btn-primary { background: #72ddd4; color: #041620; }
+.cs-btn-primary { background: var(--primary, #c5e8dc); color: #041620; }
 .cs-btn-quiet { border-color: rgba(239,240,240,.2); color: #eff0f0; }
 .cs-icon-btn { min-width: 44px; min-height: 44px; border: 0; background: transparent; color: #eff0f0; font-size: 18px; cursor: pointer; }
 .cs-server-form { display: grid; gap: 10px; width: 100%; text-align: left; }
@@ -4646,7 +3047,7 @@ html:has(> body.page-viewer) {
   width: 100%; min-width: 0; min-height: 44px; padding: 0 12px; border-radius: 5px; font: inherit; font-size: 16px;
   border: 1px solid rgba(239,240,240,.24); background: rgba(4,22,32,.7); color: #eff0f0;
 }
-.cs-server-form input:focus-visible, .cs-btn:focus-visible, .cs-icon-btn:focus-visible { outline: 2px solid #72ddd4; outline-offset: 2px; }
+.cs-server-form input:focus-visible, .cs-btn:focus-visible, .cs-icon-btn:focus-visible { outline: 2px solid var(--ring, #c5e8dc); outline-offset: 2px; }
 .cs-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 .cs-privacy-actions { display: flex; gap: 14px; flex-wrap: wrap; padding-top: 2px; font-size: 13px; }
 .cs-result { min-height: 1.5em; margin: 0; color: rgba(239,240,240,.78); }
@@ -4675,7 +3076,7 @@ html:has(> body.page-viewer) {
   font-size: clamp(34px, 11vw, 52px); font-weight: 800; letter-spacing: .08em; line-height: 1.1; text-align: center;
   color: #eff0f0; font-variant-numeric: tabular-nums; -webkit-user-select: all; user-select: all;
 }
-.cs-portal-address { font-size: 20px; font-weight: 700; text-align: center; color: #72ddd4; overflow-wrap: anywhere; }
+.cs-portal-address { font-size: 20px; font-weight: 700; text-align: center; color: var(--primary, #c5e8dc); overflow-wrap: anywhere; }
 .cs-portal-countdown { text-align: center; color: rgba(239,240,240,.78); font-variant-numeric: tabular-nums; }
 .cs-portal-setting summary { cursor: pointer; color: rgba(239,240,240,.78); min-height: 44px; display: flex; align-items: center; }
 .cs-portal-qr { margin: 0; display: grid; justify-items: center; gap: 6px; color: rgba(239,240,240,.78); }
@@ -4715,35 +3116,35 @@ img[id^='project-calibration-compare-img-'][style*='--ar-compare-max-h'] { max-h
   position: absolute;
   z-index: 900;
   box-sizing: border-box;
-  font: 11px/1.45 -apple-system, BlinkMacSystemFont, sans-serif;
+  font: 400 13px/18px var(--font-sans, system-ui, sans-serif);
 }
 .cs-basemap-status.geo-basemap-status--pill {
-  right: 8px; top: 8px; max-width: 70%; padding: 5px 9px; border-radius: 3px;
-  color: rgba(239, 240, 240, 0.88); background: rgba(8, 28, 38, 0.88); border: 1px solid rgba(255, 255, 255, 0.14);
+  right: 8px; top: 8px; max-width: 70%; padding: 6px 12px; border-radius: 8px;
+  color: #a3babf; background: rgba(4, 22, 32, 0.88); border: 0;
 }
 .cs-basemap-status.geo-basemap-status--card {
-  left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(300px, calc(100% - 20px)); padding: 10px 12px; border-radius: 5px;
-  color: #fff; background: rgba(8, 28, 38, 0.96); border: 1px solid rgba(114, 221, 212, 0.4);
+  left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(300px, calc(100% - 20px)); padding: 12px 14px; border-radius: 12px;
+  color: #e8f2f4; background: rgba(4, 22, 32, 0.96); border: 1px solid #4c9aa3;
 }
-.geo-basemap-status .geo-basemap-title { font-weight: 700; }
+.geo-basemap-status .geo-basemap-title { font-weight: 600; color: #e8f2f4; }
 .geo-basemap-status .geo-basemap-more { opacity: 0.82; }
 .geo-basemap-status .geo-basemap-btn {
-  margin: 6px 8px 0 0; min-height: 36px; padding: 0 12px; border-radius: 5px; border: 1px solid rgba(255, 255, 255, 0.28);
-  background: rgba(255, 255, 255, 0.08); color: #fff; font: inherit; font-weight: 700; cursor: pointer;
+  margin: 6px 8px 0 0; min-height: 36px; padding: 0 12px; border-radius: 10px; border: 1px solid #4c9aa3;
+  background: none; color: #e8f2f4; font: inherit; font-weight: 600; cursor: pointer;
 }
 
 /* ===== COMPONENT: geo-consent ===== */
 .geo-consent-card {
   position: fixed; left: 50%; top: calc(12px + env(safe-area-inset-top, 0px)); transform: translateX(-50%); z-index: 950;
-  width: min(340px, calc(100% - 32px)); box-sizing: border-box; padding: 12px 14px; border-radius: 5px;
-  font: 13px/1.45 -apple-system, BlinkMacSystemFont, sans-serif; color: #fff; background: rgba(8, 28, 38, 0.96);
-  border: 1px solid rgba(114, 221, 212, 0.4);
+  width: min(340px, calc(100% - 32px)); box-sizing: border-box; padding: 12px 14px; border-radius: 12px;
+  font: 400 14px/20px var(--font-sans, system-ui, sans-serif); color: #e8f2f4; background: rgba(4, 22, 32, 0.96);
+  border: 1px solid #4c9aa3;
 }
-.geo-consent-card .geo-consent-title { font-weight: 700; margin-bottom: 4px; }
-.geo-consent-card .geo-consent-note { margin-top: 6px; color: rgba(239, 240, 240, 0.7); font-size: 12px; }
+.geo-consent-card .geo-consent-title { font-weight: 600; margin-bottom: 4px; }
+.geo-consent-card .geo-consent-note { margin-top: 6px; color: #a3babf; font-size: 13px; }
 .geo-consent-card .geo-consent-btn {
-  margin: 8px 8px 0 0; min-height: 44px; padding: 0 14px; border-radius: 5px; border: 1px solid rgba(255, 255, 255, 0.28);
-  background: rgba(255, 255, 255, 0.08); color: #fff; font: inherit; font-weight: 700; cursor: pointer;
+  margin: 8px 8px 0 0; min-height: 44px; padding: 0 14px; border-radius: 10px; border: 1px solid #4c9aa3;
+  background: none; color: #e8f2f4; font: inherit; font-weight: 600; cursor: pointer;
 }
 
 /* ===== COMPONENT: ui-icons ===== */
@@ -4751,24 +3152,6 @@ img[id^='project-calibration-compare-img-'][style*='--ar-compare-max-h'] { max-h
 
 /* ===== COMPONENT: ui-sheet-drag ===== */
 .is-sheet-dragging { transition: none !important; transform: translateY(var(--ui-sheet-drag-y, 0px)) !important; }
-
-/* ===== COMPONENT: ui-tag-sheet ===== */
-#tag-sheet.ui-tag-sheet {
-  position: fixed; left: 12px; right: 12px; top: calc(var(--vv-top, 0px) + 64px); z-index: 60;
-  max-height: calc(var(--vv-h, 100vh) - 80px); overflow-y: auto; pointer-events: all;
-  background: rgba(5, 22, 31, 0.96); border: 1px solid rgba(114, 221, 212, 0.35); border-radius: 5px; padding: 12px;
-  box-shadow: var(--ci-shadow); color: var(--ci-text, #fff);
-}
-.ui-tag-sheet .ui-tag-sheet-title { font-size: 14px; font-weight: 800; margin-bottom: 8px; }
-/* The one tag menu (src/shared/thing-categories.ts TAG_MENU): the quick groups, the rest behind More, the open group's labels. */
-.ui-tag-sheet .tag-sheet-groups { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
-.ui-tag-sheet .tag-sheet-groups[hidden] { display: none; }
-.ui-tag-sheet .tag-sheet-group.active { border-color: rgba(114, 221, 212, 0.8); background: rgba(114, 221, 212, 0.18); color: #72ddd4; }
-.ui-tag-sheet .tag-sheet-choices { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
-.ui-tag-sheet .tag-sheet-choices:empty { display: none; }
-.ui-tag-sheet .ui-tag-sheet-row { display: flex; gap: 6px; }
-.ui-tag-sheet .tag-sheet-input { flex: 1; min-width: 0; }
-.ui-tag-sheet .tag-sheet-cancel { width: 100%; margin-top: 8px; }
 
 /* ===== COMPONENT: ui-keyframe-consent ===== */
 #keyframe-consent-row.ui-kfc-row { display: flex; flex-direction: column; gap: 4px; padding-top: 4px; border-top: 1px solid rgba(255, 255, 255, 0.06); }
@@ -5627,13 +4010,9 @@ html:has(:where(.page-smoke)), .page-smoke {
    another device" (src/viewer/device-entry.ts). Viewer and agents page variables are spelled out per page. */
 
 /* ── A copy the page could not make itself: the text, selected, to copy by hand. ── */
-.page-viewer .copy-fallback,
 .page-agents .copy-fallback { display: grid; grid-template-columns: minmax(0, 1fr) 44px; gap: 6px; align-items: start; width: 100%; }
-.page-viewer .copy-fallback-note,
 .page-agents .copy-fallback-note { grid-column: 1 / -1; line-height: 1.4; }
-.page-viewer .copy-fallback-note { color: var(--ci-muted); font-size: 11px; }
 .page-agents .copy-fallback-note { color: var(--muted); font-size: 13px; }
-.page-viewer .copy-fallback-text,
 .page-agents .copy-fallback-text {
   display: block;
   width: 100%;
@@ -5648,13 +4027,9 @@ html:has(:where(.page-smoke)), .page-smoke {
   line-height: 1.4;
   overflow-wrap: anywhere;
 }
-.page-viewer .copy-fallback-text { color: var(--ci-paper); }
 .page-agents .copy-fallback-text { color: var(--paper); }
-.page-viewer .copy-fallback.is-secret .copy-fallback-text,
 .page-agents .copy-fallback.is-secret .copy-fallback-text { color: transparent; text-shadow: 0 0 7px rgba(239,240,240,0.55); }
-.page-viewer .copy-fallback.is-secret .copy-fallback-text::selection,
 .page-agents .copy-fallback.is-secret .copy-fallback-text::selection { color: transparent; background: rgba(114,221,212,0.35); }
-.page-viewer .copy-fallback-close,
 .page-agents .copy-fallback-close {
   display: inline-flex;
   align-items: center;
@@ -5667,7 +4042,6 @@ html:has(:where(.page-smoke)), .page-smoke {
   font-size: 18px;
   cursor: pointer;
 }
-.page-viewer .copy-fallback-close { color: var(--ci-paper); }
 .page-agents .copy-fallback-close { color: var(--paper); }
 
 /* ===== PAGE: xr-world (headset editor): help with icons, link to the flat editor ===== */
@@ -5714,36 +4088,6 @@ html:has(:where(.page-smoke)), .page-smoke {
     display: none;
   }
 }
-
-/* ── Editor: fingers, short screens and notches ─────────────────────────────── */
-
-/* Fingers need room: the Edit panel's controls, the scan rows and the inspector get full-size targets. */
-@media (pointer: coarse) {
-  .page-viewer :is(.copy-link-btn) { min-height: 44px; }
-  .page-viewer .tag-chip { min-height: 40px; padding: 0 12px; font-size: 12px; }
-  .page-viewer .details-actions { flex-wrap: wrap; }
-}
-
-/* On a short screen (a phone on its side) a menu scrolls rather than running off the foot of it. */
-
-/* The page reaches under a phone's notch and home bar (viewport-fit=cover): controls stay clear of both. */
-
-/* Fit all five toggles above the compass on a short upright phone. */
-
-/* A small phone held sideways: the two drawer buttons go to the corners and the tools sit between them. */
-
-/* The Area panel stays clear of the view toggles, so labels can still be hidden while picking points. */
-
-/* The readout, the Room map, the Area panel and the photo viewer stay clear of the tab a shut left panel leaves. */
-
-/* On a narrow tablet the metrics and both lines of the mark crowd out the Place. */
-
-/* The narrowest phones give the Place's name the wordmark's room. */
-
-/* On a small screen the Move bar names the thing: the info card would only be in the way of its arrows. */
-
-/* A field's hint text is read, not decoration. */
-.page-viewer :is(input, textarea)::placeholder { color: rgba(255, 255, 255, 0.55); opacity: 1; }
 
 /* ── Marks as a walk begins (wave 29, A16 and A25; docs/factory/29-footprint-redesign/0010) ──────────────────────
    Today's calibration card (src/ar/project-calibration.ts) in the design's look. The plate takes the coach's place
@@ -6192,7 +4536,7 @@ body.line-up-body :is(#top-toolbar, #sidebar, #home-rail, #sidebar-reopen-tab, #
 .page-scan .fp-home .fp-simulation-link { margin-top: 12px; }
 
 /* Shared by replay, the spatial editor and headset entry screens. */
-.page-simulation, .page-viewer, .page-webxr, .page-quest, .page-xr-world, .cs-help-dialog {
+.page-simulation, .page-webxr, .page-quest, .page-xr-world, .cs-help-dialog {
   --studio-ink: #edf6f3;
   --studio-muted: #a8bdbd;
   --studio-sage: #c5e8dc;
@@ -6573,7 +4917,7 @@ body.line-up-body :is(#top-toolbar, #sidebar, #home-rail, #sidebar-reopen-tab, #
 .cs-browser-pair [role="alert"] { color: #ffb4a9; }
 .cs-browser-pair .cs-btn { font-size: 16px; min-height: 48px; }
 .cs-browser-pair .cs-server-form input { user-select: text; -webkit-user-select: text; text-transform: uppercase; }
-.cs-browser-pair h3 { border-top: 1px solid var(--ci-line); margin-top: 4px; padding-top: 14px; font-size: 16px; }
+.cs-browser-pair h3 { border-top: 1px solid var(--scan-sheet-edge, #1f4a55); margin-top: 4px; padding-top: 14px; font-size: 16px; }
 .cs-browser-pair .cs-portal-code { text-align: center; }
 .cs-browser-address { font-size: 14px; line-height: 1.35; text-align: center; }
 .cs-browser-qr { width: min(240px, 100%, max(180px, 31dvh)); justify-self: center; }
@@ -6609,238 +4953,295 @@ body.line-up-body :is(#top-toolbar, #sidebar, #home-rail, #sidebar-reopen-tab, #
 .page-agents #grant-panel .row { display:flex; flex-wrap:wrap; align-items:end; gap:12px; }
 .page-agents #grant-list .row { padding:10px 0; border-bottom:1px solid var(--line); font-size:13px; align-items:center; }
 .page-agents #grant-panel summary { cursor:pointer; }
-.page-agents #grant-result, .page-viewer #frame-tags li[aria-current] { color:#ffd25e; font-weight:600; }
-.page-viewer #frame-tags .frame-tags-stage span.cited { border:3px solid #ffd25e; background:rgba(251,199,60,.17); color:#fff; }
-.photo-proposal { margin-block: 12px; padding-block: 12px; border-top: 1px solid currentColor; }
-.photo-proposal input { width: 100%; margin-block: 8px; padding: 8px; font: inherit; }
-.photo-proposal .btn { margin: 4px 4px 4px 0; }
+.page-agents #grant-result { color:#ffd25e; font-weight:600; }
 
 .page-scan .fp-welcome-connect .fp-btn.is-secondary + .fp-btn.is-secondary,
 .page-scan .fp-set-account .fp-btn + .fp-btn.is-secondary { margin-top: 8px; }
 
-/* ===== COMPONENT: viewer (spatial authoring and headset controls) ===== */
-/* Spatial Editor. The viewport stays clear, drawers carry the forms and lists. */
-body.page-viewer {
-  --ci-ink: var(--studio-bg, #061c25);
-  --ci-panel: var(--studio-panel, #0e2b34);
-  --ci-panel-2: var(--studio-raised, #173942);
-  --ci-muted: var(--studio-muted, #a8bdbd);
-  --ci-paper: var(--studio-ink, #edf6f3);
-  --ci-line: var(--studio-rule, #28464e);
-  --ci-mint: var(--studio-sage, #c5e8dc);
-  --editor-type: max(13px, var(--ci-text-min));
-  --editor-hit: 35px;
-  background: var(--ci-ink);
-  color: var(--ci-paper);
-  font: 500 var(--editor-type)/1.45 'Manrope', system-ui, sans-serif;
-  -webkit-font-smoothing: antialiased;
-}
-@media (pointer: coarse) {
-  body.page-viewer { --editor-hit: 44px; }
-}
-.page-viewer :where(button, input, textarea, select) { font-family: inherit; }
-.page-viewer :where(summary, button, a):focus-visible { outline: 2px solid var(--ci-mint); outline-offset: -2px; }
-.page-viewer :where(*:not(svg)) { scrollbar-width: thin; scrollbar-color: #42616a transparent; }
-.page-viewer :is(.edit-section,.project-hierarchy-card) { background: transparent; border: 0; padding: 0; border-radius: 0; }
-.page-viewer .edit-section + .edit-section { padding-top: 15px; border-top: 1px solid var(--ci-line); }
-.page-viewer :is(.edit-section-title, .project-hierarchy-heading strong, .layer-tool-name) {
-  font-size: 15px; font-weight: 700; line-height: 1.35; text-transform: none;
-  letter-spacing: -.015em; color: var(--ci-paper);
-}
-.page-viewer :is(.layer-meta, .processing-step span, .job-meta, .job-result, .project-hierarchy-heading span, .inventory-empty, .scan-meta, .layer-tool-hint) {
-  font-size: var(--editor-type); line-height: 1.45; font-weight: 500; color: var(--ci-muted); overflow-wrap: anywhere;
-}
-.page-viewer :is(.ci-input, .ci-select, .details-input, .transform-axis) {
-  min-height: var(--editor-hit); min-width: 0; max-width: 100%; border: 1px solid #385a62; background-color: var(--ci-ink);
-  color: var(--ci-paper); font-family: inherit; line-height: 1.4; border-radius: 6px; padding: 7px 9px;
-}
-.page-viewer select.ci-select { padding-right: 32px; text-overflow: ellipsis; }
-.page-viewer :is(.job-btn, .sidebar-tool, .transform-btn, .scan-item button) {
-  border-radius: 6px; background-color: var(--ci-panel-2); border-color: #40606a;
-  color: var(--ci-paper); font-weight: 650; letter-spacing: 0; text-transform: none;
-  font-size: var(--editor-type); line-height: 1.32; min-height: var(--editor-hit); white-space: normal;
-}
-.page-viewer :is(.job-btn, .transform-btn, .scan-item button):enabled:hover {
-  color: var(--ci-mint); border-color: var(--ci-mint); background: #20454c;
-}
-.page-viewer :is(#review-comment-submit,.placeholder-action,.processing-step .job-btn,.job-btn.primary) {
-  color: var(--ci-ink); border: 1px solid var(--ci-mint); background: var(--ci-mint); font-weight: 700;
-}
-.page-viewer :is(.job-btn,.ci-input,.ci-select):disabled { opacity: .63; }
-.page-viewer :is(.job-row,.processing-step,.layer-row) { gap: 10px; min-width: 0; border-color: var(--ci-line); }
-.page-viewer .processing-flow { gap: 0; }
-.page-viewer .processing-step {
-  grid-template-columns: minmax(0,1fr) auto; align-items: start; background: transparent;
-  border-width: 1px 0 0; border-radius: 0; padding: 13px 0;
-}
-.page-viewer .processing-step strong, .page-viewer .job-title { font-size: 14px; color: var(--ci-paper); }
-.page-viewer .processing-step .job-btn { width: auto; min-width: 94px; padding: 6px 9px; }
-.page-viewer :is(.processing-step, .layer-row, .job-row, .layer-tool > summary) > * { min-width: 0; }
-.page-viewer .job-row { padding-block: 12px; }
-.page-viewer .review-comments-list .inventory-empty { padding-block: 4px; }
-.page-viewer .scan-item.active { background: var(--ci-panel-2); box-shadow: none; border-color: transparent; }
-.page-viewer .scan-name { font-size: var(--editor-type); color: var(--ci-paper); font-weight: 650; }
-.page-viewer .scan-item { padding: 15px 12px; gap: 9px; }
-.page-viewer input[type=checkbox] { accent-color: var(--ci-mint); }
-.page-viewer .layer-tool { border-color: var(--ci-line); background: transparent; }
-.page-viewer .catalogue-field > span { text-transform: none; letter-spacing: 0; color: var(--ci-muted); font-weight: 600; }
+/* ################################################################
+ * VIEWER PAGE (viewer.html) and src/viewer
+ * ################################################################ */
 
-/* Readouts, tools and facing sheets */
-.page-viewer #viewport { background: var(--ci-ink); }
-.page-viewer #viewer-placeholder:not(.is-hidden) { background: var(--ci-ink); padding: 20px; gap: 10px; }
-.page-viewer #viewer-placeholder .icon { opacity: 1; font-size: 28px; color: var(--ci-mint); }
-.page-viewer #viewer-placeholder-text { font-size: clamp(19px, 2vw, 24px); line-height: 1.25; font-weight: 650; color: var(--ci-paper); letter-spacing: -.025em; }
-.page-viewer #viewer-placeholder-hint { font-size: 14px; color: var(--ci-muted); line-height: 1.5; max-width: 360px; }
-.page-viewer #viewer-placeholder .placeholder-action { margin-top: 8px; padding: 11px 18px; border-radius: 7px; font-size: 14px; }
-@media (max-width: 379px) {
-  .page-viewer .processing-step { grid-template-columns: 1fr; }
-  .page-viewer .processing-step .job-btn { justify-self: start; }
-}
-
-/* The scene picker shares the catalogue's dimensions and the viewer's colour tokens. */
-#scene-authoring {
-  min-width: 0;
-  padding: 9px;
-  border: 1px solid var(--ci-line);
-  border-radius: 9px;
-  background: var(--ci-ink);
-  color: var(--ci-paper);
-  font-size: var(--editor-type);
-  line-height: 1.5;
-  overflow-wrap: anywhere;
-}
-#scene-authoring [hidden], #sa-layer [hidden], #sa-layer[hidden] { display: none !important; }
-#scene-authoring summary { cursor: pointer; font-weight: 700; }
-#scene-authoring > summary { color: var(--ci-mint); }
-#scene-authoring details { padding: 7px 0; border-top: 1px solid #284855; }
-#scene-authoring fieldset, #scene-authoring .sa-stack, #scene-authoring label {
-  display: grid;
-  min-width: 0;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 7px;
-  padding: 0;
-  margin: 6px 0 0;
-  border: 0;
-}
-#scene-authoring #sa-controls { margin: 0; }
-#scene-authoring label { gap: 3px; margin: 0; }
-#scene-authoring .sa-row, #scene-authoring .sa-row > label {
-  display: flex;
-  gap: 6px;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-}
-#scene-authoring .ci-input, #scene-authoring .ci-select { width: 100%; min-width: 0; min-height: var(--editor-hit); box-sizing: border-box; }
-#scene-authoring textarea { resize: vertical; line-height: 1.5; font-family: inherit; }
-#scene-authoring p, #sa-evidence, #sa-history, #sa-relations, #sa-saved, #sa-draft { color: var(--ci-muted); margin: 0; }
-#scene-authoring #sa-message[data-error=true] { color: #ffbf9f; }
-#sa-history, #sa-saved, #sa-evidence, #sa-relations { max-height: 180px; overflow: auto; }
-#sa-evidence:has(canvas) { max-height: min(42vh, 360px); }
-#sa-evidence canvas { display: block; max-width: 100%; max-height: 300px; margin: 6px auto; }
-#scene-authoring .sa-entry { display:flex; align-items:center; gap:6px; justify-content:space-between; padding: 5px 0; }
-#scene-authoring button {
-  background: var(--ci-panel-2);
-  color: inherit;
-  font: inherit;
-  cursor: pointer;
-  border: 1px solid #4c6570;
-  border-radius: 6px;
-  padding: 6px 8px;
-  min-height: var(--editor-hit);
-  font-weight: 600;
-}
-#scene-authoring button.sa-primary { background: var(--ci-mint); color: #04232a; border-color: transparent; }
-#scene-authoring button:disabled { opacity: .52; cursor: default; }
-#scene-authoring button:hover:not(:disabled) { border-color: #f4fcff; }
-#scene-authoring #sa-status { color: #ffcf81; }
-#scene-authoring #sa-status[data-confirmed=true] { color:#88e5c9; }
-#sa-layer { position: absolute; inset: 0; pointer-events: none; z-index: 4; overflow: hidden; }
-#sa-layer > * { position: absolute; top: 0; left: 0; translate: -50% -50%; }
-#sa-layer .sa-marker {
-  pointer-events: auto;
-  cursor: pointer;
-  padding: 0 4px;
-  height: 30px;
-  min-width: 30px;
-  color: white;
-  font: 700 12px/1 system-ui;
-  border: 2px solid #87e8d3;
-  background: #0a3543;
-  border-radius: 20px;
-  box-shadow: 0 1px 7px #000b;
-}
-#sa-layer .sa-marker.sa-candidate { border-color: #ffcf81; }
-#sa-layer .sa-marker[aria-pressed=true] { background:#a2f7e5; border-color:white; color:#072531; z-index: 1; }
-#sa-layer .sa-display {
-  background: #0b222df2;
-  color: #f7ffff;
-  box-shadow: 0 4px 16px #0007;
-  padding: 9px 12px;
-  border-radius: 9px;
-  font-size: 13px;
-  max-width: min(220px, 75%);
-  overflow-wrap: anywhere;
-  border: 1px solid #85e6ce;
-  display: grid;
-  gap: 3px;
-}
-#sa-layer .sa-display small { color:#a5e4dc; font-size:12px; }
-#sa-layer .sa-display.sa-preview { border: 2px dashed #ffcf81; }
-#sa-layer .sa-display.sa-preview::before { content: "Preview"; font-weight: 700; font-size: 11px; color:#ffcf81; }
-/* The activity feed reserves a single line for its time and a full line for each result. */
-.page-viewer #btn-queue-job { margin-top: 8px; }
-.page-viewer .layer-tool-body .vu-link-flex-center:not([hidden]) {
-  display: flex; align-items: center; justify-content: center; padding: 8px; margin: 8px 0;
-}
-.page-viewer #job-list .job-row { align-items: start; padding-block: 12px; display: grid; grid-template-columns: minmax(0, 1fr) auto; }
-.page-viewer #job-list .viewer-job-row-main { display: contents; }
-.page-viewer #job-list .job-title { font-weight: 700; font-size: 14px; color: var(--ci-paper); white-space: normal; }
-.page-viewer #job-list .viewer-job-row-main > :not(.job-title) { grid-column: 1 / -1; line-height: 1.45; }
-.page-viewer #job-list .job-row > .job-meta {
-  white-space: nowrap; font-variant-numeric: tabular-nums; grid-column: 2; grid-row: 1;
-}
-.page-viewer #job-list .job-row { row-gap: 4px; }
-.page-viewer #job-list .job-result { white-space: normal; overflow-wrap: anywhere; }
-.page-viewer #job-list .job-title::first-letter,
-.page-viewer #job-list .viewer-job-row-main > .job-meta:not(.job-result)::first-letter { text-transform: uppercase; }
-.page-viewer #sa-layer .sa-display { z-index: 2; }
-.page-viewer #sa-layer .sa-display, .page-viewer #sa-layer .sa-display small, .page-viewer #sa-layer .sa-display.sa-preview::before { font-size: var(--editor-type); }
-.page-viewer #sa-layer .sa-marker { font-size: var(--ci-text-min); }
-.page-viewer #sa-layer .sa-marker[aria-pressed=true] { color: var(--ci-ink); background: var(--ci-mint); }
-
-/* ===== The editor (wave 30) =====
-   On the redesign's tokens (--scan-*). What a ticket of the wave draws goes here, and what it replaces goes from the blocks
-   above. 20/26 for a name, 15/20 for a heading, 14/20 for a row and 13/18 for a second line. */
-.page-viewer {
+/* ===== PAGE: viewer, the editor (wave 30) =====
+   Everything /editor draws, on the redesign's tokens (--scan-*): 20/26 for a name, 15/20 for a heading, 14/20 for a row and
+   13/18 for a second line, which is 14/20 on a touch screen. What it shares with other pages (cs-*, geo-*, fp-*) has its
+   own section above. The phone's 3D view of a room is `body.room-view-on`.
+   No rule here sizes text under --ed-second but the compass's N (tests/unit/server/editor_text_targets.test.ts). */
+html:has(> body.page-viewer) {
   --ed-name: 600 20px/26px var(--font-sans);
   --ed-heading: 600 15px/20px var(--font-sans);
   --ed-row: 500 14px/20px var(--font-sans);
   --ed-body: 400 14px/20px var(--font-sans);
-  --ed-second: 400 13px/18px var(--font-sans);
   --ed-control: 600 14px/20px var(--font-sans);
+  --ed-second: 400 13px/18px var(--font-sans);
+  --ed-label: 600 13px/18px var(--font-sans);
   --ed-line: var(--scan-sheet-edge);
+  --ed-field-line: var(--scan-control-line);
+  /* The canon's red is 4:1 on a raised panel; words a person must read take it lighter, 5.5:1. */
+  --ed-error: color-mix(in srgb, var(--destructive) 70%, #fff);
   --ed-lift: 0 12px 32px -8px rgb(0 0 0 / 0.5), inset 0 1px 0 var(--ed-line);
   --ed-rail: 64px;
+  --ed-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16' fill='none' stroke='%23a3babf' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4 6 4 4 4-4'/%3E%3C/svg%3E");
 }
+@media (pointer: coarse) {
+  html:has(> body.page-viewer) { --ed-second: 400 14px/20px var(--font-sans); --ed-label: 600 14px/20px var(--font-sans); }
+}
+/* The reset and the defaults are :where(), so that a class wins over them wherever it stands in the file. */
+:where(.page-viewer), :where(.page-viewer) *, :where(.page-viewer) *::before, :where(.page-viewer) *::after { box-sizing: border-box; margin: 0; padding: 0; }
+:where(.page-viewer) :where(button, input, select, textarea, a) { font: inherit; }
+:where(.page-viewer) :where(button, a, summary):focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+.page-viewer :where(*:not(svg)) { scrollbar-width: thin; scrollbar-color: var(--scan-control-line) transparent; }
+/* The editor is not a document: no selection, callout or double-tap zoom on its controls. Pinch-zoom of the page stays on
+   (WCAG 1.4.4) and the 3D canvas alone takes the pinch over it. */
+html:has(body.page-viewer), body.page-viewer { width: 100%; height: 100%; background: var(--background); color: var(--foreground); font: var(--ed-body); overflow: hidden; -webkit-font-smoothing: antialiased; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
+.page-viewer :is(input, textarea, select, [contenteditable]) { -webkit-user-select: text; user-select: text; }
+.page-viewer #viewport canvas { touch-action: none; }
+.page-viewer :is(.is-hidden, [hidden]) { display: none !important; }
+.page-viewer #app { display: flex; flex-direction: column; width: 100%; height: 100%; }
+.page-viewer #main-area { position: relative; display: flex; flex: 1; min-height: 0; overflow: hidden; }
+.page-viewer #viewport { position: relative; order: 1; flex: 1; min-width: 0; min-height: 0; overflow: hidden; isolation: isolate; background: var(--background); }
+.page-viewer #viewer-canvas { display: block; width: 100%; height: 100%; }
 
 /* ---- words on controls: 36 px with a mouse, 32 in a row and 48 on a touch screen. An outline means it can be pressed. */
-.page-viewer .ed-btn { display: inline-flex; flex: none; align-items: center; justify-content: center; gap: 8px; height: 36px; margin: 0; padding: 0 12px; border: 1px solid transparent; border-radius: 10px; background: none; color: var(--foreground); font: var(--ed-control); letter-spacing: 0; white-space: nowrap; text-decoration: none; cursor: pointer; }
+.page-viewer .ed-btn { display: inline-flex; flex: none; align-items: center; justify-content: center; gap: 8px; height: 36px; margin: 0; padding: 0 12px; border: 1px solid transparent; border-radius: 10px; background: none; color: var(--foreground); font: var(--ed-control); letter-spacing: 0; text-decoration: none; white-space: nowrap; cursor: pointer; }
 .page-viewer .ed-btn:hover { background: var(--popover); }
 .page-viewer .ed-btn svg { flex: none; }
 .page-viewer .ed-btn.is-line { border-color: var(--scan-control-line); }
 .page-viewer .ed-btn.is-fill { background: var(--primary); color: var(--primary-foreground); }
-.page-viewer .ed-btn.is-small { height: 32px; font-size: 13px; }
+.page-viewer .ed-btn.is-small { height: 32px; font: var(--ed-label); }
 .page-viewer .ed-btn.is-text { padding: 0 8px; color: var(--primary); }
 .page-viewer .ed-btn.is-quiet { padding: 0 8px; color: var(--muted-foreground); }
 .page-viewer .ed-btn.is-wide { display: flex; width: 100%; justify-content: flex-start; padding: 0 10px; }
 .page-viewer .ed-btn.is-danger svg { color: var(--destructive); }
 .page-viewer .ed-btn:disabled { opacity: 0.55; cursor: default; }
-.page-viewer :is(.ed-btn, .ed-tab, .ed-row-main, .ed-grip, .ed-seg button, #home-rail button):focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
-.page-viewer :is(.ed-btn, .ed-row, .ed-note, .ed-here, .ed-seg, .ed-tab, #home-rail, #home-note)[hidden] { display: none; }
+/* No id in here: it would outweigh the filled button's ring below. The rail's buttons are [data-rail]. */
+.page-viewer :is(.ed-btn, .ed-tab, .ed-row-main, .ed-grip, .ed-seg button, [data-rail]):focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+/* A filled button is the ring's own colour, so its ring goes outside it. */
+.page-viewer :is(.ed-btn.is-fill, button:is(.geo-placement-save, .map-plane-save, .sa-primary)):focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+
+/* ---- a form: a part with its name, a field with its label, a tick and what a line says when something is up */
+.page-viewer .ed-part { display: grid; gap: 10px; min-width: 0; }
+.page-viewer .ed-part + .ed-part { margin-top: 4px; padding-top: 14px; border-top: 1px solid var(--ed-line); }
+.page-viewer .ed-part-name { margin: 0; font: var(--ed-heading); }
+.page-viewer .ed-part > *, .page-viewer .ed-stack > * { min-width: 0; }
+.page-viewer .ed-stack { display: grid; gap: 8px; }
+.page-viewer .ed-join { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.page-viewer .ed-join .ci-input { flex: 1 1 0; }
+.page-viewer .is-grow { flex: 1; }
+.page-viewer .ed-wrap { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.page-viewer :is(.ed-part, .ed-fold-body, .ed-stack, .layer-item, .register-card, .ed-pop) .ed-say { padding: 0; }
+.page-viewer :is(.ed-say, .ed-saved, [data-tone])[data-tone="warn"] { color: var(--warning); }
+.page-viewer :is(.ed-say, .ed-saved, [data-tone])[data-tone="error"] { color: var(--ed-error); }
+.page-viewer :is(.ed-say, .ed-saved, [data-tone])[data-tone="ok"] { color: var(--success); }
+.page-viewer ul.ed-say { padding-left: 18px; }
+/* An empty line takes no room. One that is read out when it changes stays in the page. */
+.page-viewer .ed-say:empty { display: none; }
+.page-viewer .ed-say:is([role="status"], [aria-live]):empty { display: block; position: absolute; }
+.page-viewer :is(.ci-input, .ci-select) { box-sizing: border-box; width: 100%; min-width: 0; max-width: 100%; min-height: 36px; margin: 0; padding: 7px 10px; border: 1px solid var(--ed-field-line); border-radius: 8px; background-color: var(--card); color: var(--foreground); font: var(--ed-body); }
+.page-viewer .ci-select { appearance: none; padding-right: 32px; background-image: var(--ed-chevron); background-position: right 10px center; background-size: 16px; background-repeat: no-repeat; font: var(--ed-row); text-overflow: ellipsis; cursor: pointer; }
+.page-viewer .ci-select option { background: var(--popover); color: var(--foreground); }
+.page-viewer :is(.ci-input, .ci-select):hover:enabled { border-color: var(--scan-control-line); }
+.page-viewer :is(.ci-input, .ci-select):focus-visible { outline: 2px solid var(--ring); outline-offset: -1px; }
+.page-viewer :is(.ci-input, .ci-select):disabled { opacity: 0.55; cursor: default; }
+.page-viewer :is(input, textarea)::placeholder { color: var(--muted-foreground); opacity: 1; }
+.page-viewer textarea.ci-input { resize: vertical; }
+.page-viewer .ci-input.is-invalid { border-color: var(--destructive); }
+.page-viewer :is(.ci-input.is-number, .transform-axis) { text-align: right; font-variant-numeric: tabular-nums; appearance: textfield; }
+.page-viewer :is(.ci-input.is-number, .transform-axis)::-webkit-inner-spin-button { appearance: none; }
+.page-viewer .ed-line .ci-select { width: auto; }
+.page-viewer .ed-check { display: flex; align-items: center; gap: 10px; min-height: 28px; font: var(--ed-row); cursor: pointer; }
+.page-viewer .ed-check input[type="range"] { flex: 1; min-width: 0; }
+.page-viewer :is(input[type="checkbox"]:not(.ed-switch), input[type="range"], progress) { accent-color: var(--primary); }
+.page-viewer input[type="checkbox"]:not(.ed-switch) { flex: none; width: 18px; height: 18px; margin: 0; }
+.page-viewer .ed-saved { flex: none; margin: 0; padding: 0 16px; font: var(--ed-second); color: var(--muted-foreground); }
+.page-viewer .ed-saved.is-error { color: var(--ed-error); }
+.page-viewer .ed-saved.is-warn { color: var(--warning); }
+.page-viewer .ed-saved.is-ok { color: var(--success); }
+.page-viewer .ed-btn.is-flash-ok { color: var(--success); }
+.page-viewer .ed-btn.is-flash-error { color: var(--ed-error); }
+/* A fold in a fold lines up with what is around it. */
+.page-viewer .ed-fold-body > .ed-fold { margin: 0 -16px; }
+.page-viewer .ed-fold-body > .ed-part { margin-top: 0; }
+.page-viewer .ed-plan-file { border-radius: 8px; background: #ffffff; overflow: hidden; }
+.page-viewer .ed-plan-file img { display: block; width: 100%; max-height: 220px; object-fit: contain; }
+
+/* ---- rows with a name and what to do with it: layers, splats and jobs */
+.page-viewer :is(.layer-item, .job-row) { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 2px 12px; min-height: 44px; padding: 6px 0; }
+.page-viewer :is(.layer-item, .job-row) + :is(.layer-item, .job-row) { border-top: 1px solid var(--ed-line); }
+.page-viewer label.layer-item { cursor: pointer; }
+.page-viewer :is(.layer-name, .job-title) { font: var(--ed-row); overflow-wrap: anywhere; }
+.page-viewer .job-row { align-items: baseline; }
+.page-viewer .viewer-job-row-main { display: contents; min-width: 0; }
+.page-viewer .viewer-job-row-main > :not(.job-title) { grid-column: 1 / -1; }
+.page-viewer .job-meta { font: var(--ed-second); color: var(--muted-foreground); overflow-wrap: anywhere; }
+.page-viewer .job-row > .job-meta { grid-column: 2; grid-row: 1; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.page-viewer :is(.job-title, .viewer-job-row-main > .job-meta:not(.job-result))::first-letter { text-transform: uppercase; }
+.page-viewer .job-result { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden; }
+.page-viewer :is(.job-row, .register-card, .ed-say) a { color: var(--primary); }
+
+/* ---- a scan in the list and the checklist its row opens (src/viewer/scan-health-panel.ts) */
+.page-viewer .scan-item { position: relative; }
+.page-viewer .scan-item + .scan-item::before { content: ""; position: absolute; left: 16px; right: 16px; top: 0; height: 1px; background: var(--ed-line); }
+.page-viewer .scan-item .ed-row-main { padding: 6px 0; cursor: pointer; }
+.page-viewer .scan-item.active > .ed-row { background: var(--card); }
+.page-viewer .scan-item.scan-tinted .scan-name::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 6px; border-radius: 50%; background: var(--scan-tint); }
+.page-viewer .scan-item.scan-dirty .scan-line::before { content: "Not saved. "; color: var(--warning); }
+.page-viewer .scan-item.scan-flagged .scan-line::after { content: " Calibration not used."; color: var(--warning); }
+.page-viewer .scan-item.scan-previous-reference .scan-name { color: var(--muted-foreground); }
+.page-viewer .scan-notes { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; white-space: pre-line; }
+.page-viewer .scan-frame-line { display: block; margin-top: 4px; }
+.page-viewer .scan-frame-chip { display: inline-block; padding: 1px 8px; border: 1px solid var(--ed-field-line); border-radius: 999px; font: var(--ed-label); color: var(--muted-foreground); }
+.page-viewer .scan-frame-chip[data-kind="previous-reference"] { border-color: currentColor; color: var(--warning); }
+.page-viewer .scan-group-heading { padding: 12px 16px 2px; font: var(--ed-label); color: var(--muted-foreground); }
+.page-viewer .scan-health { padding: 0 16px 8px; }
+.page-viewer .scan-health > summary { position: relative; display: flex; align-items: center; gap: 8px; min-height: 32px; padding-right: 20px; list-style: none; cursor: pointer; }
+.page-viewer .scan-health > summary::-webkit-details-marker { display: none; }
+.page-viewer .scan-health > summary::after { content: ""; position: absolute; right: 4px; top: calc(50% - 4px); width: 7px; height: 7px; border: solid var(--muted-foreground); border-width: 1.6px 1.6px 0 0; transform: rotate(45deg); }
+.page-viewer .scan-health[open] > summary::after { transform: rotate(135deg); }
+.page-viewer .scan-health-count { font: var(--ed-label); color: var(--warning); }
+.page-viewer :is(.scan-health-score, .scan-meta, .scan-calibration-note, .health-row-text, .health-why, .health-limits) { margin: 0; font: var(--ed-second); color: var(--muted-foreground); overflow-wrap: anywhere; }
+.page-viewer .scan-calibration-note[data-tone="warn"] { color: var(--warning); }
+.page-viewer .scan-health-body { display: grid; gap: 8px; padding-top: 8px; }
+.page-viewer .health-list { display: grid; margin: 0; padding: 0; list-style: none; }
+.page-viewer .health-row { display: grid; gap: 4px; justify-items: start; padding: 8px 0; border-top: 1px solid var(--ed-line); }
+.page-viewer .health-row-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; }
+.page-viewer .health-row-title { order: -1; font: var(--ed-row); }
+.page-viewer :is(.health-why, .health-limits) > summary { min-height: 24px; cursor: pointer; }
+.page-viewer .health-limits ul { margin: 0; padding-left: 18px; }
+.page-viewer .status-chip { display: inline-flex; flex: none; align-items: center; gap: 6px; height: 24px; box-sizing: border-box; padding: 0 10px 0 8px; border-radius: 12px; background: var(--card); color: var(--muted-foreground); font: var(--ed-label); white-space: nowrap; }
+.page-viewer .status-chip-label { color: var(--foreground); }
+.page-viewer .status-chip-icon { display: inline-flex; }
+.page-viewer .status-chip[data-tone="ok"] { color: var(--success); }
+.page-viewer .status-chip[data-tone="check"] { color: var(--warning); }
+.page-viewer .status-chip[data-tone="problem"] { color: var(--ed-error); }
+.page-viewer .status-chip:is([data-tone="busy"], [data-tone="info"]) { color: var(--info); }
+.page-viewer .scan-item.active .status-chip { background: var(--popover); }
+
+/* ---- a thing: its names to pick from, its facts and its own fields */
+.page-viewer :is(.tag-grid, .pv-chips, .add-object-quick) { display: flex; flex-wrap: wrap; gap: 6px; }
+.page-viewer .tag-chip { height: 28px; box-sizing: border-box; padding: 0 10px; border: 1px solid var(--ed-field-line); border-radius: 8px; background: none; color: var(--foreground); font: var(--ed-second); white-space: nowrap; cursor: pointer; }
+.page-viewer .tag-chip:hover { background: var(--popover); }
+.page-viewer .tag-chip.suggested { border-style: dashed; border-color: var(--warning); }
+.page-viewer .tag-chip.open { border-color: var(--scan-control-line); }
+.page-viewer .tag-chip.active { border-color: transparent; background: var(--primary); color: var(--primary-foreground); font-weight: 600; }
+.page-viewer .tag-chip.pending { opacity: 0.5; }
+.page-viewer .pv-chips .ci-select { width: auto; min-height: 28px; padding-block: 0; font: var(--ed-second); }
+.page-viewer .details-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.page-viewer .details-units { display: flex; align-items: center; gap: 8px; font: var(--ed-second); color: var(--muted-foreground); }
+.page-viewer .details-units .ci-select { width: auto; }
+.page-viewer .details-fields { display: grid; gap: 12px; }
+.page-viewer .details-fields:empty { display: none; }
+.page-viewer .details-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 4px 8px; align-items: center; }
+.page-viewer :is(.details-label, .project-hierarchy-field, .catalogue-field > span, .stitch-row label, .stitch-size-row label, .stitch-snap-row, .transform-field-label) { font: var(--ed-second); color: var(--muted-foreground); }
+.page-viewer .details-row.is-dirty .details-label::after { content: " Changed"; color: var(--warning); }
+.page-viewer .details-inputs { grid-column: 1 / -1; display: flex; align-items: center; gap: 6px; min-width: 0; }
+.page-viewer .details-input { flex: 1 1 0; }
+.page-viewer .details-input[data-input="currency"] { flex: 0 0 64px; text-transform: uppercase; }
+.page-viewer .details-input.is-proposed { border-style: dashed; border-color: var(--info); }
+.page-viewer .details-unit { flex: none; font: var(--ed-second); color: var(--muted-foreground); }
+.page-viewer .details-swatch { flex: none; width: 36px; height: 36px; padding: 3px; border: 1px solid var(--ed-field-line); border-radius: 8px; background: none; cursor: pointer; }
+.page-viewer .fact-badge { font: var(--ed-second); color: var(--muted-foreground); }
+.page-viewer .fact-badge[data-source="vision"] { color: var(--info); }
+.page-viewer .details-revert { width: 24px; height: 24px; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--muted-foreground); font: var(--ed-control); cursor: pointer; }
+.page-viewer .details-revert:hover { background: var(--popover); color: var(--foreground); }
+.page-viewer #own-field-type { flex: 0 0 auto; width: auto; }
+.page-viewer .add-object-prompt { position: absolute; top: 12px; left: 50%; z-index: 1000003; box-sizing: border-box; width: min(360px, calc(100% - 24px)); transform: translateX(-50%); padding: 12px; border-radius: 12px; background: var(--popover); box-shadow: var(--ed-lift); }
+.page-viewer .add-object-prompt form { display: grid; gap: 10px; }
+.page-viewer .add-object-title { font: var(--ed-heading); overflow-wrap: anywhere; }
+.page-viewer .add-object-prompt .tag-chip:hover { background: var(--card); }
+
+/* ---- a thing's numbers, a scan's and the line-up tints */
+.page-viewer .transform-fields { display: grid; gap: 8px; }
+.page-viewer .transform-field-row { display: grid; grid-template-columns: 80px repeat(3, minmax(0, 1fr)); align-items: center; gap: 6px; }
+.page-viewer #object-earth:not([hidden]) { display: grid; gap: 8px; }
+.page-viewer #object-earth label { display: grid; gap: 4px; margin-top: 8px; font: var(--ed-second); color: var(--muted-foreground); }
+.page-viewer #object-earth .ed-btn { width: 100%; margin-top: 10px; }
+.page-viewer :is(#object-earth, #scene-authoring, .place-georef) summary { font: var(--ed-control); cursor: pointer; }
+.page-viewer #stitch-section { display: grid; gap: 12px; }
+.page-viewer :is(.stitch-row, .stitch-size-row) { display: grid; grid-template-columns: minmax(0, 1fr) 96px; align-items: center; gap: 6px 8px; }
+.page-viewer .stitch-nudges { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+.page-viewer .stitch-nudges .ed-btn { padding: 0; font-variant-numeric: tabular-nums; }
+.page-viewer .stitch-size-row .ed-btn { grid-column: 1 / -1; }
+.page-viewer .stitch-snap-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.page-viewer .stitch-snap-row .ci-select { width: auto; }
+.page-viewer .stitch-proposal { display: grid; gap: 8px; }
+.page-viewer #stitch-compare { display: grid; gap: 12px; }
+.page-viewer .stitch-swatches { display: flex; flex-wrap: wrap; gap: 8px; }
+.page-viewer .stitch-swatch { width: 28px; height: 28px; padding: 0; border: 2px solid var(--ed-field-line); border-radius: 50%; background: var(--scan-tint, transparent); color: var(--muted-foreground); font: var(--ed-second); line-height: 1; cursor: pointer; }
+.page-viewer .stitch-swatch[aria-pressed="true"] { border-color: var(--background); box-shadow: 0 0 0 2px var(--primary); }
+
+/* ---- a scan's Advanced: how good the map is, the steps and what a check proposes */
+.page-viewer .quality-stepper { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 4px; }
+.page-viewer .quality-step { position: relative; display: grid; padding-top: 10px; font: var(--ed-second); color: var(--muted-foreground); }
+.page-viewer .quality-step::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 4px; border-radius: 2px; background: var(--popover); }
+.page-viewer .quality-step.reached::before { background: var(--primary); }
+.page-viewer .quality-step.current { color: var(--foreground); font: var(--ed-label); }
+.page-viewer :is(.quality-blurb, .quality-next, .quality-verdict-detail, .quality-processing) { font: var(--ed-second); color: var(--muted-foreground); }
+.page-viewer .quality-next { color: var(--foreground); }
+.page-viewer .quality-verdict { display: grid; gap: 2px; padding: 10px 12px; border-radius: 10px; background: var(--card); }
+.page-viewer .quality-verdict-headline { font: var(--ed-control); }
+.page-viewer .quality-verdict[data-tone="ready"] .quality-verdict-headline { color: var(--success); }
+.page-viewer .quality-verdict[data-tone="needs-review"] .quality-verdict-headline { color: var(--warning); }
+.page-viewer .quality-verdict:is([data-tone="needs-rescan"], [data-tone="blocked"]) .quality-verdict-headline { color: var(--ed-error); }
+.page-viewer .quality-processing { display: flex; align-items: center; gap: 8px; }
+.page-viewer :is(.quality-spinner, .spinner) { flex: none; box-sizing: border-box; width: 16px; height: 16px; border: 2px solid var(--primary); border-right-color: transparent; border-radius: 50%; animation: ed-spin 1.1s linear infinite; }
+.page-viewer .spinner { width: 26px; height: 26px; border-width: 3px; }
+.page-viewer .processing-flow { display: grid; gap: 10px; }
+.page-viewer .processing-step { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 12px; }
+.page-viewer .processing-step strong { display: block; font: var(--ed-row); }
+.page-viewer .processing-step span { display: block; font: var(--ed-second); color: var(--muted-foreground); }
+.page-viewer #processing-flow-status { color: var(--warning); }
+.page-viewer :is(#grounded-sam2-options, #object-mesh-options, #mac-splat, #mac-splat-result, #scan-layers-lidar-style, #located-downloads):not([hidden]) { display: grid; gap: 8px; min-width: 0; }
+.page-viewer #mac-splat progress { width: 100%; }
+.page-viewer #mac-splat .is-grow { flex: 1; }
+.page-viewer .register-card { display: grid; gap: 4px; padding: 10px 0; }
+.page-viewer .register-card + .register-card { border-top: 1px solid var(--ed-line); }
+.page-viewer .register-headline { font: var(--ed-control); }
+.page-viewer .register-method { display: grid; gap: 4px; padding-top: 6px; }
+.page-viewer .register-disagree { color: var(--warning); }
+
+/* ---- Place settings: where it is and what it is part of */
+.page-viewer .georef-body { gap: 10px; }
+.page-viewer :is(.catalogue-field, .project-hierarchy-field) { display: grid; gap: 4px; min-width: 0; }
+.page-viewer #georef-claim { color: var(--foreground); }
+.page-viewer :is(#georef-earlier-frame, #georef-replaces-confirmed, #georef-old-scans, #georef-height-note) { color: var(--warning); }
+.page-viewer .georef-history-list { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; }
+.page-viewer .georef-history-row { display: grid; justify-items: start; gap: 2px; font: var(--ed-second); color: var(--muted-foreground); }
+.page-viewer .georef-history-title { font: var(--ed-row); color: var(--foreground); }
+.page-viewer .project-hierarchy-card { display: grid; gap: 10px; }
+.page-viewer .project-hierarchy-heading { display: grid; gap: 2px; }
+.page-viewer .project-hierarchy-heading strong { font: var(--ed-heading); }
+.page-viewer :is(.project-hierarchy-heading span, .project-hierarchy-preview, .project-hierarchy-status) { font: var(--ed-second); color: var(--muted-foreground); }
+.page-viewer .project-hierarchy-status:empty { position: absolute; }
+
+/* ---- photos tagged on a headset (src/viewer/frame-tags.ts) */
+.page-viewer #frame-tags { padding: 12px 16px; font: var(--ed-second); overflow-wrap: anywhere; }
+.page-viewer .frame-tags-summary { color: var(--muted-foreground); }
+.page-viewer .frame-tags-nav { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.page-viewer #frame-tags ol { margin: 0; padding-inline-start: 1.5em; }
+.page-viewer .frame-tags-stage { position: relative; border-radius: 8px; overflow: hidden; }
+.page-viewer .frame-tags-stage img { display: block; width: 100%; height: auto; }
+.page-viewer .frame-tags-stage span { position: absolute; box-sizing: border-box; border: 2px solid var(--primary); box-shadow: 0 0 0 1px var(--background); color: #ffffff; font: var(--ed-label); text-shadow: 0 1px 2px var(--background), 0 0 3px var(--background); }
+.page-viewer #frame-tags li[aria-current] { color: var(--warning); font-weight: 600; }
+.page-viewer #frame-tags .frame-tags-stage span.cited { border: 3px solid var(--warning); background: color-mix(in srgb, var(--warning) 17%, transparent); }
+.page-viewer .photo-proposal { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--ed-line); }
+.page-viewer .photo-proposal :is(strong, p, .ci-input) { flex-basis: 100%; margin: 0; }
+
+/* ---- a link and its code (src/viewer/scanner-share.ts, phone-server.ts) */
+.page-viewer .scanner-share { display: grid; gap: 8px; padding: 4px 10px 10px; }
+.page-viewer .scanner-share-head { display: grid; gap: 2px; min-width: 0; }
+.page-viewer .scanner-share-head span { font: var(--ed-row); }
+.page-viewer :is(.scanner-share-head small, .phone-server-note, .qr-caption) { font: var(--ed-second); color: var(--muted-foreground); }
+.page-viewer .scanner-share-head small[data-tone="check"] { color: var(--foreground); }
+.page-viewer .phone-server-url { font: var(--ed-label); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--muted-foreground); word-break: break-all; user-select: text; }
+.page-viewer .phone-server-error { color: var(--ed-error); }
+.page-viewer .world-link-qr { display: grid; justify-items: center; gap: 8px; }
+.page-viewer .qr-plate { padding: 8px; border-radius: 10px; background: #ffffff; line-height: 0; }
+.page-viewer .qr-plate svg { display: block; width: 100%; height: auto; max-width: 240px; }
+.page-viewer .qr-caption { text-align: center; }
+.page-viewer .qr-caption b { color: var(--foreground); font-weight: 600; }
 
 /* ---- the two panels lie over the view, which is as wide as the window (src/viewer/editor-layout.ts) */
-.page-viewer #main-area { position: relative; }
 .page-viewer :is(#sidebar, #details-drawer, #home-rail) { position: absolute; top: 0; bottom: 0; z-index: 10; box-sizing: border-box; display: flex; flex-direction: column; background: var(--background); color: var(--foreground); font: var(--ed-body); letter-spacing: 0; }
 .page-viewer #sidebar { left: 0; width: var(--ed-left, 336px); border-right: 1px solid var(--ed-line); }
 .page-viewer #sidebar.is-over { z-index: 12; border-right: 0; box-shadow: 16px 0 40px -8px rgb(0 0 0 / 0.6), 1px 0 0 var(--ed-line); }
@@ -6873,7 +5274,7 @@ body.page-viewer {
 .page-viewer .ed-find input { flex: 1; min-width: 0; padding: 0; border: 0; outline: 0; background: none; color: var(--foreground); font: var(--ed-body); text-overflow: ellipsis; appearance: none; }
 .page-viewer .ed-find input::placeholder { color: var(--muted-foreground); opacity: 1; }
 .page-viewer .ed-find input::-webkit-search-cancel-button { display: none; }
-.page-viewer kbd { padding: 0 5px; border-radius: 4px; box-shadow: inset 0 0 0 1px var(--ed-line); font: 500 13px/18px var(--font-sans); color: var(--muted-foreground); }
+.page-viewer kbd { padding: 0 5px; border-radius: 4px; box-shadow: inset 0 0 0 1px var(--ed-line); font: var(--ed-second); font-weight: 500; color: var(--muted-foreground); }
 .page-viewer .ed-find:focus-within kbd { display: none; }
 .page-viewer #jobs-menu { flex: 0 10 auto; min-width: 48px; }
 .page-viewer #jobs-menu > summary { justify-content: flex-start; max-width: 100%; box-sizing: border-box; font-weight: 500; }
@@ -6895,7 +5296,7 @@ body.page-viewer {
 .page-viewer #jobs-list { width: 360px; }
 .page-viewer #help-menu .ed-menu { width: 320px; }
 .page-viewer #account-menu .ed-menu { width: 280px; }
-.page-viewer :is(.ed-menu, .ed-pop) .ed-btn:hover { background: var(--card); }
+.page-viewer :is(.ed-menu, .ed-pop) .ed-btn:not(.is-fill):hover { background: var(--card); }
 .page-viewer :is(.ed-menu, .ed-pop) hr { height: 1px; margin: 6px 10px; border: 0; background: var(--ed-line); }
 .page-viewer :is(.ed-menu, .ed-pop) .ed-row { padding: 4px 10px; border-radius: 8px; color: inherit; text-decoration: none; }
 .page-viewer :is(.ed-menu, .ed-pop) .ed-row + .ed-row::before, .page-viewer .ed-menu li + li > .ed-row::before { content: ""; position: absolute; left: 10px; right: 10px; top: 0; height: 1px; background: var(--ed-line); }
@@ -6912,9 +5313,16 @@ body.page-viewer {
 .page-viewer .ed-menu .ed-line { min-height: 34px; padding: 0 10px; }
 .page-viewer .ed-menu ul { margin: 0; padding: 0; list-style: none; }
 .page-viewer .ed-menu .ed-row .ed-row-words { flex: 1; }
-.page-viewer .ed-now { display: inline-flex; flex: none; align-items: center; gap: 6px; color: var(--primary); font: 600 13px/18px var(--font-sans); }
+.page-viewer .ed-now { display: inline-flex; flex: none; align-items: center; gap: 6px; color: var(--primary); font: var(--ed-label); }
 .page-viewer .help-touch { display: none; }
 .page-viewer #account-menu a { text-decoration: none; }
+
+/* ---- one layer alone, in Show (src/viewer/space-views.ts) */
+.page-viewer #space-views { position: relative; margin-top: 6px; padding-top: 6px; }
+.page-viewer #space-views::before { content: ""; position: absolute; left: 10px; right: 10px; top: 0; height: 1px; background: var(--ed-line); }
+.page-viewer :is(#space-views, #space-motion)[hidden] { display: none; }
+.page-viewer #space-views :is(output, #space-position) { min-width: 48px; color: var(--muted-foreground); text-align: right; font-variant-numeric: tabular-nums; }
+.page-viewer #space-views input[type="range"] { flex: 1; min-width: 80px; }
 
 /* ---- over the foot of the view: the compass and the scale, one row of tools and over that what the tool in use asks */
 .page-viewer #view-dock { position: absolute; inset: auto 12px 12px; z-index: 1000001; display: grid; gap: 8px; pointer-events: none; container: view-dock / inline-size; }
@@ -6927,13 +5335,12 @@ body.page-viewer {
 .page-viewer #compass-widget { position: relative; flex: none; width: 40px; height: 40px; border-radius: 50%; background: var(--scan-hud-glass); }
 .page-viewer #compass-widget::before { content: "N"; position: absolute; top: 2px; left: 50%; transform: translateX(-50%); font: 700 10px/12px var(--font-sans); color: var(--foreground); }
 .page-viewer #compass-arrow { position: absolute; left: 50%; top: 12px; width: 2px; height: 20px; border-radius: 1px; background: linear-gradient(var(--primary) 0 50%, var(--scan-control-line) 50% 100%); transform: translateX(-50%) rotate(var(--compass-rad, 0rad)); }
-.page-viewer #scale-widget { display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 10px; border-radius: 16px; background: var(--scan-hud-glass); font: 600 13px/18px var(--font-sans); white-space: nowrap; }
+.page-viewer #scale-widget { display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 10px; border-radius: 16px; background: var(--scan-hud-glass); font: var(--ed-label); white-space: nowrap; }
 .page-viewer #scale-bar { box-sizing: border-box; height: 8px; border: 2px solid var(--foreground); border-top: 0; }
 .page-viewer #scale-bar:not(.is-measured) { display: none; }
 .page-viewer #scale-bar.is-measured { width: var(--scale-bar-width); }
 .page-viewer #coord-readout { padding: 6px 10px; border-radius: 10px; background: var(--scan-hud-glass); font: var(--ed-second); color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
 .page-viewer #placement-flag { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 10px; background: var(--popover); font: var(--ed-second); box-shadow: var(--ed-lift); }
-.page-viewer :is(#coord-readout, #placement-flag, .ed-strip, .ed-tool, #show-menu, #top-toolbar > *)[hidden] { display: none; }
 /* With nothing drawn there is nothing to measure or turn. Show stays: a splat can be opened from it. */
 .page-viewer #viewport:has(#viewer-placeholder:not(.is-hidden)) :is(#world-hud, #tool-dock > button) { display: none; }
 /* Where both don't fit on one line the compass and the scale go over the tools. */
@@ -6999,7 +5406,7 @@ body.page-viewer {
 .page-viewer .ed-plan.is-over-room { cursor: pointer; }
 .page-viewer .ed-seg { display: flex; gap: 3px; padding: 3px; border-radius: 10px; background: var(--card); }
 .page-viewer #home-floors { flex: none; margin: 8px 16px 0; }
-.page-viewer .ed-seg button { flex: 1; min-width: 0; height: 30px; padding: 0 8px; border: 1px solid transparent; border-radius: 8px; background: none; color: var(--muted-foreground); font: 500 13px/18px var(--font-sans); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+.page-viewer .ed-seg button { flex: 1; min-width: 0; height: 30px; padding: 0 8px; border: 1px solid transparent; border-radius: 8px; background: none; color: var(--muted-foreground); font: var(--ed-second); font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
 .page-viewer .ed-seg button[aria-pressed="true"] { background: var(--popover); border-color: var(--scan-control-line); color: var(--foreground); font-weight: 600; }
 .page-viewer .ed-here { flex: none; margin: 8px 16px 0; }
 .page-viewer .ed-here-up { display: flex; justify-content: space-between; margin: 0 -8px; }
@@ -7040,12 +5447,12 @@ body.page-viewer {
 .page-viewer .ed-row-words { min-width: 0; }
 .page-viewer .ed-row-title { display: block; font: var(--ed-row); overflow-wrap: anywhere; }
 .page-viewer .ed-row-sub { display: block; font: var(--ed-second); color: var(--muted-foreground); overflow-wrap: anywhere; }
-.page-viewer .ed-group { display: flex; justify-content: space-between; margin: 0; padding: 10px 16px 2px; font: 600 13px/18px var(--font-sans); color: var(--muted-foreground); }
+.page-viewer .ed-group { display: flex; justify-content: space-between; margin: 0; padding: 10px 16px 2px; font: var(--ed-label); color: var(--muted-foreground); }
 .page-viewer .ed-thumb .fp-room-thumb { position: relative; display: block; width: 40px; height: 40px; border-radius: 8px; background: var(--card); overflow: hidden; }
 .page-viewer .ed-thumb .fp-room-thumb.is-none { display: grid; place-items: center; color: var(--muted-foreground); }
 .page-viewer .ed-thumb .fp-room-crop { position: absolute; max-width: none; }
 .page-viewer .ed-row:is(:hover, .is-on) .fp-room-thumb { background: var(--popover); }
-.page-viewer .ed-pill { display: inline-flex; flex: none; align-items: center; gap: 6px; height: 24px; padding: 0 10px; border-radius: 12px; background: var(--card); font: 600 13px/18px var(--font-sans); white-space: nowrap; }
+.page-viewer .ed-pill { display: inline-flex; flex: none; align-items: center; gap: 6px; height: 24px; padding: 0 10px; border-radius: 12px; background: var(--card); font: var(--ed-label); white-space: nowrap; }
 .page-viewer .ed-row:is(:hover, .is-on) .ed-pill { background: var(--popover); }
 .page-viewer .ed-pill .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--success); }
 .page-viewer .ed-pill.is-info .dot { background: var(--info); }
@@ -7061,7 +5468,7 @@ body.page-viewer {
 
 /* ---- the rail: the same panel, closed */
 .page-viewer #home-rail { left: 0; width: var(--ed-rail); align-items: center; gap: 4px; padding-top: 8px; border-right: 1px solid var(--ed-line); overflow: hidden auto; scrollbar-width: none; }
-.page-viewer #home-rail button { flex: none; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; width: 56px; height: 54px; padding: 0; border: 0; border-radius: 10px; background: none; color: var(--muted-foreground); font: 600 13px/16px var(--font-sans); cursor: pointer; }
+.page-viewer #home-rail button { flex: none; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; width: 56px; height: 54px; padding: 0; border: 0; border-radius: 10px; background: none; color: var(--muted-foreground); font: var(--ed-label); cursor: pointer; }
 .page-viewer #home-rail button:hover { background: var(--card); color: var(--foreground); }
 .page-viewer #home-rail .ed-rail-plan { display: grid; place-items: center; height: 24px; }
 /* ---- the right panel: what you picked (src/viewer/picked-panel.ts) */
@@ -7069,10 +5476,9 @@ body.page-viewer {
 .page-viewer #details-drawer-header > div { min-width: 0; }
 .page-viewer #details-drawer-header h2 { margin: 0; font: var(--ed-name); letter-spacing: -0.015em; overflow-wrap: anywhere; }
 .page-viewer #details-drawer-header p { margin: 0; font: var(--ed-second); color: var(--muted-foreground); }
-.page-viewer #details-panel-host { flex: 1; position: relative; min-height: 0; overflow: hidden auto; padding-bottom: 8px; scrollbar-width: thin; scrollbar-color: var(--scan-control-line) transparent; }
+.page-viewer #details-panel-host { flex: 1; position: relative; min-height: 0; overflow: hidden auto; padding-bottom: 8px; scroll-padding-block: 12px 64px; scrollbar-width: thin; scrollbar-color: var(--scan-control-line) transparent; }
 .page-viewer #picked-foot { flex: none; display: flex; flex-wrap: wrap; gap: 4px; padding: 10px 8px 10px 16px; border-top: 1px solid var(--ed-line); }
 .page-viewer #picked-foot .ed-btn { padding: 0 10px; }
-.page-viewer :is(.ed-page, #picked-foot, .ed-line, .ed-compose)[hidden] { display: none; }
 .page-viewer #edit-save-status { flex: none; margin: 0; padding: 0 16px; font: var(--ed-second); }
 .page-viewer .ed-photo { display: block; box-sizing: border-box; width: calc(100% - 32px); height: clamp(104px, 19vh, 200px); margin: 8px 16px 4px; padding: 0; border: 0; border-radius: 10px; background: var(--card); color: var(--muted-foreground); overflow: hidden; }
 .page-viewer button.ed-photo { cursor: pointer; }
@@ -7112,8 +5518,7 @@ body.page-viewer {
 .page-viewer :is(.ed-fold > summary, button.ed-row, button.ed-photo, button.ed-pill, .ed-numbers input, .ed-switch):focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
 .page-viewer .ed-fold-body { display: grid; gap: 12px; min-width: 0; padding: 4px 16px 16px; }
 .page-viewer .ed-fold-body > * { min-width: 0; }
-.page-viewer .ed-fold-body .ed-say { padding: 0; }
-.page-viewer .ed-fold-head, .page-viewer .pv-head { margin: 0; font: 600 13px/18px var(--font-sans); color: var(--muted-foreground); }
+.page-viewer .ed-fold-head, .page-viewer .pv-head { margin: 0; font: var(--ed-label); color: var(--muted-foreground); }
 .page-viewer .ed-line { position: relative; display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 48px; box-sizing: border-box; padding: 4px 16px; font: var(--ed-row); }
 .page-viewer .ed-line input[type="range"] { width: 128px; accent-color: var(--primary); }
 .page-viewer .ed-line .ci-select { max-width: 60%; }
@@ -7129,24 +5534,20 @@ body.page-viewer {
 .page-viewer .ed-numbers i { font-style: normal; }
 .page-viewer .ed-match { display: grid; gap: 4px; padding: 10px 16px 4px; }
 .page-viewer .ed-match .ed-say { padding: 0; }
-.page-viewer .ed-files { display: flex; flex-wrap: wrap; gap: 8px; }
-.page-viewer .ed-files .ed-btn { text-decoration: none; }
-.page-viewer .ed-say:empty { display: none; }
 
 /* ---- an open photo, with the names of what it shows. The 3D view stays behind it. */
 .page-viewer #photo-viewer { position: absolute; inset: 0; z-index: 1000002; display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 12px; box-sizing: border-box; pointer-events: none; }
-.page-viewer #photo-viewer[hidden] { display: none; }
 .page-viewer .pv-frame { flex: 1; min-height: 0; align-self: stretch; container-type: size; display: grid; place-items: center; }
 /* Exactly the photo's shape and as big as fits, so a name placed in percent of the box lands on its pixel. */
 .page-viewer .pv-stage { position: relative; width: min(100cqw, 100cqh * var(--pv-ratio, 1)); aspect-ratio: var(--pv-ratio, 1); border-radius: 10px; background: var(--card); box-shadow: 0 0 0 100vmax rgb(4 22 32 / 0.72); pointer-events: auto; }
 .page-viewer .pv-stage img { position: absolute; inset: 0; width: 100%; height: 100%; border-radius: 10px; object-fit: fill; display: block; cursor: crosshair; }
-.page-viewer .pv-marker { left: var(--pv-x, 50%); top: var(--pv-y, 50%); z-index: 1; margin: 0; cursor: pointer; pointer-events: auto; }
+.page-viewer .pv-marker.label3d { left: var(--pv-x, 50%); top: var(--pv-y, 50%); z-index: 1; margin: 0; cursor: pointer; pointer-events: auto; }
 .page-viewer .pv-marker.is-back { opacity: 0.6; }
-.page-viewer .pv-marker:is(:hover, :focus-visible) { z-index: 2; opacity: 1; }
+.page-viewer .pv-marker.label3d:is(:hover, :focus-visible) { z-index: 2; opacity: 1; }
 .page-viewer .pv-marker:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
-.page-viewer .pv-pending { pointer-events: none; }
+.page-viewer .pv-pending.label3d { pointer-events: none; }
 .page-viewer .ed-strip { position: relative; flex: none; display: flex; align-items: center; gap: 8px; max-width: 100%; box-sizing: border-box; padding: 4px; border-radius: 12px; background: var(--popover); box-shadow: var(--ed-lift); pointer-events: auto; }
-.page-viewer .ed-strip .ed-btn:hover { background: var(--card); }
+.page-viewer .ed-strip .ed-btn:not(.is-fill):hover { background: var(--card); }
 .page-viewer .ed-strip .ed-say { padding: 0 10px 0 4px; }
 .page-viewer .pv-count { font: var(--ed-control); white-space: nowrap; }
 .page-viewer #viewport:has(#photo-viewer:not([hidden])) :is(#view-dock, #room-here) { display: none; }
@@ -7162,10 +5563,33 @@ body.page-viewer {
 
 /* ---- one line asked for in a dialog (src/ui/ask-text.ts) */
 .cs-ask-text { display: grid; gap: 8px; justify-items: start; }
-.cs-ask-text label { font: 600 14px/20px var(--font-sans); }
+.cs-ask-text label { font: var(--ed-control); }
 .cs-ask-text input { box-sizing: border-box; width: 100%; min-height: 44px; padding: 8px 12px; border: 1px solid var(--scan-control-line, #4c9aa3); border-radius: 10px; background: var(--card, #0c323c); color: inherit; font: 400 16px/24px var(--font-sans); }
 .cs-ask-text p { margin: 0; color: var(--destructive, #ffb0bc); }
 .cs-ask-text p:empty { display: none; }
+
+/* ---- a scan's results (src/viewer/scan-results.ts) and the video made from its NeRF (src/viewer/space-views.ts). */
+.page-viewer :is(.scan-results, #space-video) { width: min(760px, 94vw); max-height: 88dvh; margin: auto; padding: 0; overflow: auto; overscroll-behavior: contain; overflow-wrap: anywhere; scrollbar-width: thin; border: 0; border-radius: var(--radius-xl); background: var(--popover); color: var(--foreground); font: var(--ed-body); box-shadow: var(--ed-lift); }
+.page-viewer :is(.scan-results, #space-video)::backdrop { background: rgb(0 0 0 / 0.6); }
+.page-viewer :is(.scan-results, #space-video) header { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; gap: 8px; padding: 12px 12px 12px 20px; background: var(--popover); border-bottom: 1px solid var(--ed-line); }
+.page-viewer :is(.scan-results, #space-video) h2 { margin: 0 auto 0 0; font: var(--ed-name); }
+.page-viewer .scan-results > div { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 24px; padding: 20px; }
+.page-viewer .scan-results section { min-width: 0; }
+.page-viewer .scan-results h3 { margin: 0 0 8px; font: var(--ed-heading); }
+.page-viewer .scan-results section h3:not(:first-child) { margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--ed-line); }
+.page-viewer .scan-results p { margin: 8px 0 12px; color: var(--muted-foreground); }
+.page-viewer .scan-results :is(strong, output) { font: var(--ed-control); }
+.page-viewer .scan-results section > .ed-btn { margin: 0 6px 6px 0; }
+.page-viewer .scan-results .result-measure { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 12px 0; }
+.page-viewer .scan-results .result-measure .ci-select { width: auto; max-width: 60%; }
+.page-viewer .scan-results output { flex: auto; font-variant-numeric: tabular-nums; }
+.page-viewer .scan-results svg { display: block; width: 100%; height: 224px; border-radius: 12px; background: var(--card); }
+.page-viewer .scan-results .room { fill: var(--secondary); }
+.page-viewer .scan-results line { cursor: pointer; stroke-linecap: round; }
+.page-viewer .scan-results line:is(.selected, :hover) { stroke: var(--primary); }
+.page-viewer .scan-results small { display: block; margin-top: 6px; color: var(--muted-foreground); font: var(--ed-second); }
+.page-viewer #space-video video { display: block; width: 100%; max-height: 65dvh; background: #000; }
+.page-viewer #space-video p { margin: 0; padding: 12px 20px; color: var(--muted-foreground); }
 
 /* ---- what just happened, with Undo (src/ui/fp/toast.ts) */
 .page-viewer .fp-toast-host { position: fixed; width: 0; height: 0; overflow: visible; }
@@ -7185,8 +5609,187 @@ body.page-viewer {
 .page-viewer .ed-pop-title { margin: 0; padding: 6px 10px 4px; font: var(--ed-heading); }
 .page-viewer #add-room { left: 12px; bottom: 60px; width: 320px; max-width: calc(100vw - 24px); max-height: calc(100vh - 132px); overflow: hidden auto; scrollbar-width: thin; }
 
+/* ---- over the view: what is missing, what is loading, a move's own strip and the numbers on a line */
+.page-viewer #viewer-placeholder { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 20px; background: var(--background); text-align: center; pointer-events: none; }
+.page-viewer #viewer-placeholder .icon { display: flex; color: var(--muted-foreground); }
+.page-viewer #viewer-placeholder-text { font: var(--ed-name); letter-spacing: -0.015em; }
+.page-viewer #viewer-placeholder-hint { max-width: 360px; color: var(--muted-foreground); }
+.page-viewer #viewer-placeholder .placeholder-action { margin-top: 8px; pointer-events: auto; }
+.page-viewer .hint-coarse { display: none; }
 @media (pointer: coarse) {
+  .page-viewer .hint-fine { display: none; }
+  .page-viewer .hint-coarse { display: inline; }
+}
+/* The foot of a phone has the tools and the two panels' buttons. */
+@media (max-width: 720px) and (min-height: 501px) and (max-height: 780px) {
+  .page-viewer #viewer-placeholder { padding-bottom: calc(180px + env(safe-area-inset-bottom)); }
+}
+@media (max-height: 500px) {
+  .page-viewer #viewer-placeholder { padding-bottom: 80px; }
+  .page-viewer #viewer-placeholder .icon { display: none; }
+}
+.page-viewer #loading-overlay { position: absolute; inset: 0; display: none; flex-direction: column; align-items: center; justify-content: center; gap: 12px; background: var(--scan-scrim); }
+.page-viewer #loading-overlay.visible { display: flex; }
+.page-viewer #viewport:has(#viewer-placeholder:not(.is-hidden)) #loading-overlay { background: var(--background); }
+.page-viewer .mode-banner { flex-wrap: wrap; justify-content: center; }
+.page-viewer .mode-banner > .mode-banner-icon { display: inline-flex; padding: 0 0 0 10px; color: var(--muted-foreground); }
+.page-viewer .mode-banner > .mode-banner-text { min-width: 0; padding: 4px 6px; }
+.page-viewer .mode-banner[data-tone="check"] .mode-banner-icon { color: var(--warning); }
+.page-viewer :is(.viewer-measure-label, .measure-area-label) { position: absolute; left: var(--label-x); top: var(--label-y); z-index: 999999; transform: translate(-50%, -50%); padding: 3px 10px; border-radius: 999px; background: var(--scan-hud-glass); color: var(--foreground); font: var(--ed-label); font-variant-numeric: tabular-nums; white-space: nowrap; pointer-events: none; }
+.page-viewer .viewer-measure-label { padding: 5px 12px; transform: translate(-50%, -130%); font: var(--ed-control); }
+.page-viewer .label3d { position: absolute; left: var(--label-x); top: var(--label-y); z-index: var(--label-z); white-space: nowrap; pointer-events: none; will-change: transform; }
+.page-viewer .label3d.is-dim { opacity: 0.6; }
+
+/* ---- the maps: places on the street map, a scan or the place put on one and the one under the scans */
+.page-viewer .viewer-geomap-drawer { position: absolute; inset: 0; z-index: 2000000; display: flex; flex-direction: column; background: var(--background); transform: translateY(102%); transition: transform 240ms var(--scan-ease); }
+.page-viewer #geomap-drawer.geomap-open { transform: none; }
+.page-viewer .viewer-geomap-header { flex: none; display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 0 12px 0 16px; border-bottom: 1px solid var(--ed-line); }
+.page-viewer .viewer-geomap-header h2 { font: var(--ed-heading); }
+.page-viewer .viewer-geomap-header .ed-btn { margin-left: auto; }
+.page-viewer .viewer-geomap-header .ed-say { padding: 0; }
+.page-viewer .viewer-geomap-map { flex: 1; min-height: 0; }
+.page-viewer #geomap-drawer .leaflet-container, .page-viewer .geo-placement-map { background: var(--card); font: var(--ed-second); }
+.page-viewer .leaflet-touch .leaflet-bar, .page-viewer .leaflet-bar { border: 1px solid var(--scan-control-line); border-radius: 10px; box-shadow: none; overflow: hidden; }
+.page-viewer .leaflet-bar a, .page-viewer .leaflet-bar a:hover { border-color: var(--ed-line); background: var(--popover); color: var(--foreground); }
+.page-viewer .leaflet-container .leaflet-control-attribution { background: var(--scan-hud-glass); color: var(--muted-foreground); }
+.page-viewer .leaflet-control-attribution a { color: var(--primary); }
+.page-viewer .viewer-geomap-empty { position: absolute; inset: 53px 0 0; z-index: 401; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; padding: 20px; background: var(--scan-scrim); text-align: center; pointer-events: none; }
+.page-viewer .viewer-geomap-empty strong { font: var(--ed-heading); }
+.page-viewer .geomap-pin-wrapper { border: 0; background: none; }
+.page-viewer .geomap-pin { display: flex; align-items: center; justify-content: center; width: 32px; height: 32px; border: 2px solid var(--background); border-radius: 50% 50% 50% 0; background: var(--foreground); color: var(--background); font: var(--ed-label); transform: rotate(-45deg); }
+/* Each place keeps its own colour on the map and in its popup (PIN_COLORS in src/viewer/geomap.ts). */
+.page-viewer .viewer-geomap-swatch-0 { background: #c5e8dc; }
+.page-viewer .viewer-geomap-swatch-1 { background: #81c784; }
+.page-viewer .viewer-geomap-swatch-2 { background: #ff8a65; }
+.page-viewer .viewer-geomap-swatch-3 { background: #ce93d8; }
+.page-viewer .viewer-geomap-swatch-4 { background: #ffcc80; }
+.page-viewer .viewer-geomap-swatch-5 { background: #80deea; }
+.page-viewer .viewer-geomap-swatch-6 { background: #c5e1a5; }
+.page-viewer .viewer-geomap-swatch-7 { background: #fff176; }
+.page-viewer .viewer-geomap-swatch-8 { background: #ef9a9a; }
+.page-viewer .viewer-geomap-swatch-9 { background: #90caf9; }
+.page-viewer .geomap-pin-active { box-shadow: 0 0 0 3px var(--primary); }
+.page-viewer .viewer-geomap-pin-label { transform: rotate(45deg); }
+.page-viewer .geomap-popup .leaflet-popup-content-wrapper, .page-viewer .geomap-popup .leaflet-popup-tip { border-radius: 10px; background: var(--popover); color: var(--foreground); box-shadow: none; }
+.page-viewer .geomap-popup .leaflet-popup-content { margin: 0; font: var(--ed-second); }
+.page-viewer .viewer-geomap-popup-body { display: grid; gap: 4px; min-width: 180px; padding: 12px 14px; }
+.page-viewer .viewer-geomap-popup-head { display: flex; align-items: center; gap: 8px; }
+.page-viewer .viewer-geomap-popup-dot { flex: none; width: 10px; height: 10px; border-radius: 50%; }
+.page-viewer .viewer-geomap-popup-name { font: var(--ed-heading); overflow-wrap: anywhere; }
+.page-viewer .viewer-geomap-popup-coords { color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
+.page-viewer :is(.viewer-geomap-popup-link, .map-plane-credit a) { color: var(--primary); }
+.page-viewer .geo-placement { position: fixed; inset: 0; z-index: 2000; display: flex; align-items: center; justify-content: center; background: rgb(4 22 32 / 0.72); }
+.page-viewer .geo-placement-card { display: flex; flex-direction: column; width: min(1100px, calc(100vw - 24px)); height: min(760px, calc(100vh - 24px)); border-radius: 14px; background: var(--background); color: var(--foreground); font: var(--ed-body); box-shadow: var(--ed-lift); overflow: hidden; }
+.page-viewer .geo-placement-head { flex: none; display: flex; align-items: center; gap: 12px; padding: 10px 12px 10px 16px; border-bottom: 1px solid var(--ed-line); }
+.page-viewer .geo-placement-head h2 { flex: 1; min-width: 0; font: var(--ed-heading); overflow-wrap: anywhere; }
+.page-viewer .geo-placement-body { flex: 1; display: flex; min-height: 0; }
+.page-viewer .geo-placement-map { position: relative; flex: 1; min-width: 0; }
+.page-viewer .geo-placement-form { display: flex; flex-direction: column; gap: 12px; width: 320px; padding: 12px 16px; border-left: 1px solid var(--ed-line); overflow: auto; }
+.page-viewer .geo-placement-form > * { flex: none; }
+.page-viewer .geo-placement-form label { display: grid; gap: 4px; font: var(--ed-second); color: var(--muted-foreground); }
+.page-viewer :is(.geo-placement-form, #map-plane-panel) :is(input:not([type="range"]), select) { min-height: 36px; padding: 0 10px; border: 1px solid var(--ed-field-line); border-radius: 8px; background: var(--card); color: var(--foreground); font: var(--ed-body); }
+.page-viewer :is(.geo-placement-form, #map-plane-panel) select:not([type="range"]) { padding-right: 32px; appearance: none; background: var(--card) var(--ed-chevron) right 10px center / 16px no-repeat; }
+.page-viewer :is(.geo-placement-row, .map-plane-row) { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.page-viewer :is(.geo-placement, #map-plane-panel, .georef-history-row, #scene-authoring) button { min-height: 32px; padding: 0 12px; border: 1px solid var(--scan-control-line); border-radius: 10px; background: none; color: var(--foreground); font: var(--ed-label); cursor: pointer; }
+.page-viewer :is(.geo-placement, #map-plane-panel, .georef-history-row, #scene-authoring) button:hover:enabled { background: var(--popover); }
+.page-viewer :is(.geo-placement, #map-plane-panel, .georef-history-row, #scene-authoring) button:disabled { opacity: 0.55; cursor: default; }
+.page-viewer button:is(.geo-placement-save, .map-plane-save, .sa-primary), .page-viewer button:is(.geo-placement-save, .map-plane-save, .sa-primary):hover:enabled { border-color: transparent; background: var(--primary); color: var(--primary-foreground); }
+.page-viewer :is(.geo-placement-note, .geo-placement-status, .place-georef-legend) { font: var(--ed-second); color: var(--muted-foreground); }
+.page-viewer .geo-placement-status { min-height: 18px; color: var(--foreground); }
+.page-viewer .geo-placement-rose { position: absolute; left: 10px; bottom: 34px; z-index: 900; width: 64px; height: 64px; pointer-events: none; }
+.page-viewer .geo-placement-handle { width: 18px; height: 18px; margin: -9px 0 0 -9px; border: 2px solid var(--background); border-radius: 50%; background: var(--primary); box-shadow: 0 0 0 2px color-mix(in srgb, var(--primary) 50%, transparent); }
+.page-viewer .geo-placement-handle.turn { background: var(--warning); box-shadow: 0 0 0 2px color-mix(in srgb, var(--warning) 50%, transparent); }
+.page-viewer .place-georef-warn { color: var(--warning); }
+.page-viewer .place-georef-legend { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; }
+.page-viewer .place-georef-legend li { display: flex; align-items: center; gap: 8px; }
+.page-viewer .place-georef-swatch { flex: none; width: 18px; height: 0; border-top: 2px solid var(--primary); }
+.page-viewer .place-georef-swatch[data-role="by-hand"] { border-top: 2px dashed var(--foreground); }
+.page-viewer .place-georef-swatch[data-role="stays"] { border-top: 2px dotted var(--muted-foreground); }
+.page-viewer .place-georef .georef-history-list { margin-top: 8px; }
+.page-viewer #map-plane-panel { position: absolute; right: 12px; bottom: 72px; z-index: 1000001; display: grid; gap: 8px; width: 288px; max-width: calc(100% - 24px); padding: 12px; border-radius: 12px; background: var(--popover); color: var(--foreground); font: var(--ed-second); box-shadow: var(--ed-lift); }
+.page-viewer #map-plane-panel[hidden], .page-viewer .map-plane-row:empty { display: none; }
+.page-viewer #map-plane-panel button:hover:enabled:not(.map-plane-save) { background: var(--card); }
+.page-viewer .map-plane-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; font: var(--ed-control); }
+.page-viewer .map-plane-head label { display: flex; align-items: center; gap: 8px; font: var(--ed-second); color: var(--muted-foreground); }
+.page-viewer .map-plane-head input { width: 84px; }
+.page-viewer :is(.map-plane-status, .map-plane-credit) { color: var(--muted-foreground); }
+.page-viewer .map-plane-status strong { color: var(--foreground); font-weight: 600; }
+.page-viewer .map-plane-nudge:not([hidden]) { display: grid; gap: 8px; padding-top: 8px; border-top: 1px solid var(--ed-line); }
+.page-viewer .map-plane-nudge [data-role="nudge-controls"]:not([hidden]) { display: grid; gap: 8px; }
+
+/* ---- a scan watched while it is walked (src/viewer/livefeed.ts) */
+.page-viewer #livefeed-panel { position: absolute; right: 12px; bottom: 72px; z-index: 200; display: flex; flex-direction: column; width: 300px; max-width: calc(100% - 24px); border-radius: 12px; background: var(--popover); color: var(--foreground); box-shadow: var(--ed-lift); overflow: hidden; opacity: 0; transition: opacity 200ms ease; touch-action: none; user-select: none; }
+.page-viewer #livefeed-panel.is-open { opacity: 1; }
+.page-viewer #livefeed-panel.is-dragged { inset: var(--livefeed-top) auto auto var(--livefeed-left); }
+.page-viewer #livefeed-header { display: flex; align-items: center; gap: 8px; padding: 6px 4px 6px 12px; cursor: grab; }
+.page-viewer #livefeed-header:active { cursor: grabbing; }
+.page-viewer #livefeed-header strong { font: var(--ed-control); white-space: nowrap; }
+.page-viewer #livefeed-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--muted-foreground); }
+.page-viewer #livefeed-dot.is-live { background: var(--success); }
+.page-viewer #livefeed-dot.is-error { background: var(--destructive); }
+.page-viewer #livefeed-status-badge { flex: 1; min-width: 0; padding: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.page-viewer #livefeed-status-badge.is-error { color: var(--ed-error); }
+.page-viewer #livefeed-video-wrap { position: relative; background: var(--background); }
+.page-viewer #livefeed-video { display: block; width: 100%; height: 170px; object-fit: cover; }
+.page-viewer #livefeed-placeholder { position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted-foreground); pointer-events: none; }
+.page-viewer #livefeed-room-row { display: flex; align-items: center; gap: 8px; padding: 8px 12px; }
+.page-viewer #livefeed-room-label { padding: 0; }
+
+/* ---- Spatial authoring under a thing's Advanced and what it draws over the view (src/viewer/scene-authoring.ts) */
+#scene-authoring { min-width: 0; padding-top: 12px; border-top: 1px solid var(--ed-line); font: var(--ed-second); overflow-wrap: anywhere; }
+#scene-authoring [hidden], #sa-layer [hidden], #sa-layer[hidden] { display: none !important; }
+#scene-authoring details { padding-top: 10px; border-top: 1px solid var(--ed-line); }
+#scene-authoring :is(fieldset, .sa-stack) { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; min-width: 0; margin: 0; padding: 0; border: 0; }
+#scene-authoring > .sa-stack { margin-top: 10px; }
+#scene-authoring label { display: grid; gap: 4px; min-width: 0; color: var(--muted-foreground); }
+#scene-authoring .sa-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+#scene-authoring .sa-row > label { display: flex; align-items: center; gap: 8px; color: var(--foreground); }
+#scene-authoring a { color: var(--primary); }
+#scene-authoring p, :is(#sa-evidence, #sa-history, #sa-relations, #sa-saved, #sa-draft) { margin: 0; color: var(--muted-foreground); }
+#scene-authoring #sa-message[data-error="true"] { color: var(--ed-error); }
+#scene-authoring #sa-status { color: var(--warning); }
+#scene-authoring #sa-status[data-confirmed="true"] { color: var(--success); }
+:is(#sa-history, #sa-saved, #sa-evidence, #sa-relations) { max-height: 180px; overflow: auto; }
+#sa-evidence:has(canvas) { max-height: min(42vh, 360px); }
+#sa-evidence canvas { display: block; max-width: 100%; max-height: 300px; margin: 6px auto; border-radius: 8px; }
+#scene-authoring .sa-entry { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 0; }
+#sa-layer { position: absolute; inset: 0; z-index: 4; overflow: hidden; pointer-events: none; }
+#sa-layer > * { position: absolute; top: 0; left: 0; translate: -50% -50%; }
+#sa-layer .sa-marker { min-width: 30px; height: 30px; padding: 0 6px; border: 2px solid var(--primary); border-radius: 15px; background: var(--scan-hud-glass); color: var(--foreground); font: var(--ed-label); pointer-events: auto; cursor: pointer; }
+#sa-layer .sa-marker.sa-candidate { border-color: var(--warning); }
+#sa-layer .sa-marker[aria-pressed="true"] { z-index: 1; border-color: var(--background); background: var(--primary); color: var(--primary-foreground); }
+#sa-layer .sa-display { z-index: 2; display: grid; gap: 2px; max-width: min(220px, 75%); padding: 9px 12px; border: 1px solid var(--scan-control-line); border-radius: 10px; background: var(--popover); color: var(--foreground); font: var(--ed-second); overflow-wrap: anywhere; }
+#sa-layer .sa-display small { color: var(--muted-foreground); font: inherit; }
+#sa-layer .sa-display.sa-preview { border: 2px dashed var(--warning); }
+#sa-layer .sa-display.sa-preview::before { content: "Preview"; color: var(--warning); font: var(--ed-label); }
+
+/* ---- a splat made on this phone, alone on the page (src/viewer/solved-splat.ts) */
+body.page-viewer.solved-splat :is(#top-toolbar, #sidebar, #home-rail, #sidebar-reopen-tab, #details-drawer, #details-reopen-tab, #viewer-placeholder, #view-dock, #world-hud) { display: none !important; }
+.page-viewer #solved-splat-bar { position: absolute; inset: auto max(12px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left)); z-index: 1000000; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px; border-radius: 12px; background: var(--popover); }
+.page-viewer #solved-splat-scan { flex: none; width: auto; max-width: 40%; }
+.page-viewer #solved-splat-status { flex: 1; min-width: 0; font: var(--ed-second); }
+
+/* ---- a copy made by hand, where the clipboard is out of reach (src/ui/copy-link.ts) */
+.page-viewer .copy-fallback { display: grid; grid-template-columns: minmax(0, 1fr) 44px; align-items: start; gap: 6px; width: 100%; }
+.page-viewer .copy-fallback-note { grid-column: 1 / -1; font: var(--ed-second); color: var(--muted-foreground); }
+/* Under 16px iOS zooms the page when the field takes focus. */
+.page-viewer .copy-fallback-text { display: block; width: 100%; min-height: 48px; padding: 8px; border: 1px solid var(--scan-control-line); border-radius: 8px; background: var(--background); color: var(--foreground); font: 400 16px/22px ui-monospace, Menlo, Consolas, monospace; overflow-wrap: anywhere; resize: vertical; }
+.page-viewer .copy-fallback.is-secret .copy-fallback-text { color: transparent; text-shadow: 0 0 7px rgb(232 242 244 / 0.55); }
+.page-viewer .copy-fallback.is-secret .copy-fallback-text::selection { color: transparent; background: rgb(197 232 220 / 0.35); }
+.page-viewer .copy-fallback-close { display: grid; place-items: center; width: 44px; height: 44px; border: 1px solid var(--scan-control-line); border-radius: 10px; background: none; color: var(--foreground); font: 400 18px/20px var(--font-sans); cursor: pointer; }
+
+/* ---- fingers: 48 px for what is pressed, 44 for a field and what stands in a row */
+@media (pointer: coarse) {
+  /* Under 16px iOS zooms the page when a field takes focus and leaves it there. */
+  .page-viewer input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"], [type="color"], [type="button"], [type="submit"], [type="reset"], [type="image"], [type="hidden"]), .page-viewer select, .page-viewer textarea { font-size: 16px !important; }
   .page-viewer .ed-btn, .page-viewer .ed-btn.is-small, .page-viewer .ed-here-up .ed-btn { height: 48px; }
+  .page-viewer :is(.ci-input, .ci-select, .tag-chip, .ed-check, #scan-layers-point-size, .scan-health > summary, .health-why > summary, .health-limits > summary), .page-viewer .pv-chips .ci-select { min-height: 44px; }
+  .page-viewer :is(.geo-placement, #map-plane-panel, .georef-history-row, #scene-authoring, #sa-layer) button { min-height: 48px; }
+  .page-viewer :is(.geo-placement-form, #map-plane-panel) :is(input, select) { min-height: 44px; }
+  .page-viewer :is(.details-revert, .details-swatch, .stitch-swatch) { width: 44px; height: 44px; }
+  .page-viewer .layer-item { min-height: 48px; }
+  .page-viewer input[type="checkbox"]:not(.ed-switch) { width: 22px; height: 22px; }
+  .page-viewer .geo-placement :is(.cs-basemap-status, .leaflet-container) { font-size: 14px; }
   .page-viewer .ed-tab, .page-viewer .ed-tool { height: 48px; }
   .page-viewer :is(.ed-find, .toolbar-project) { height: 44px; }
   .page-viewer .ed-menu .ed-line { min-height: 44px; }
@@ -7196,6 +5799,8 @@ body.page-viewer {
   .page-viewer .ed-facts .ed-btn { height: 44px; margin: -12px 0; }
   .page-viewer .ed-numbers input { height: 44px; }
   .page-viewer .ed-seg button { height: 44px; }
+  .page-viewer button.ed-pill { min-height: 44px; }
+  .page-viewer .fp-toast .fp-btn { height: 48px; }
   .page-viewer .ed-grip { width: 24px; }
   .page-viewer #sidebar-grip { right: -12px; }
   .page-viewer #details-grip { left: -12px; }
@@ -7223,7 +5828,7 @@ body.page-viewer {
   /* What a menu leaves free of the view is where a finger closes it. */
   .page-viewer #top-toolbar .ed-menu { max-height: min(50dvh, calc(100dvh - 84px - env(safe-area-inset-top) - env(safe-area-inset-bottom))); }
   .page-viewer #view-dock { inset: auto 8px calc(72px + env(safe-area-inset-bottom)); }
-  .page-viewer .ed-tool { flex-direction: column; gap: 2px; width: 66px; padding: 0; font: 600 13px/16px var(--font-sans); }
+  .page-viewer .ed-tool { flex-direction: column; gap: 2px; width: 66px; padding: 0; font: var(--ed-label); }
   .page-viewer .ed-tool .is-wide { display: none; }
   .page-viewer #show-menu { position: static; }
   .page-viewer #show-menu .ed-menu { left: 0; right: 0; bottom: 68px; width: auto; max-height: min(60dvh, 520px); }
@@ -7235,6 +5840,10 @@ body.page-viewer {
   .page-viewer :is(#sidebar-reopen-tab, #details-reopen-tab), .page-viewer #details-drawer.collapsed + #details-reopen-tab:not([hidden]) { display: inline-flex; top: auto; bottom: calc(12px + env(safe-area-inset-bottom)); width: calc(50% - 16px); height: 48px; }
   .page-viewer #sidebar-reopen-tab { left: 12px; }
   .page-viewer #details-reopen-tab { right: 12px; }
+  /* The map dialog: the map over its form. */
+  .page-viewer .geo-placement-body { flex-direction: column; }
+  .page-viewer .geo-placement-map { flex: 0 0 42%; min-height: 160px; }
+  .page-viewer .geo-placement-form { flex: 1; width: auto; min-height: 0; border: 0; border-top: 1px solid var(--ed-line); }
 }
 @media (max-height: 500px) {
   .page-viewer #main-area:has(> :is(#sidebar, #details-drawer):not(.collapsed)) #viewport:has(#banner-slot > :not([hidden])) #tool-dock { display: none; }
@@ -7259,7 +5868,7 @@ body.page-viewer {
 
 /* A thing is a dot with its name beside it, or a dot alone (drawRoomMarks, src/viewer/viewer.ts). The phone's 3D view draws
    the same at its own size. */
-.page-viewer .label3d.is-mark { --dot-gap: 13px; padding: 5px 12px; border: 1px solid transparent; border-radius: var(--radius-full); background: var(--scan-hud-glass); font: 600 14px/20px var(--font-sans); color: var(--foreground); }
+.page-viewer .label3d.is-mark { --dot-gap: 13px; padding: 5px 12px; border: 1px solid transparent; border-radius: var(--radius-full); background: var(--scan-hud-glass); font: var(--ed-control); color: var(--foreground); }
 .page-viewer .label3d.is-mark.label3d-room-unsure { border: 1px dashed var(--foreground); }
 .page-viewer .label3d.is-mark[data-side='right'] { transform: translate(var(--dot-gap), -50%); }
 .page-viewer .label3d.is-mark[data-side='left'] { transform: translate(calc(-100% - var(--dot-gap)), -50%); }
@@ -7274,9 +5883,10 @@ body.page-viewer {
 .page-viewer .label3d.is-mark.label3d-dot::before { content: none; }
 .page-viewer .label3d.is-mark.is-picked { background: var(--scan-sheet); }
 .page-viewer .label3d.is-mark.is-picked::before, .page-viewer .label3d.is-mark.is-picked.label3d-dot { background: var(--primary); }
+/* Where dots crowd, how many (drawRoomMarks in src/viewer/viewer.ts): the phone's count bubble, in the editor's type. */
+.page-viewer .room-view-bubble { position: absolute; left: var(--label-x); top: var(--label-y); z-index: 1; transform: translate(-50%, -50%); pointer-events: none; box-sizing: border-box; min-width: 24px; height: 24px; padding: 0 5px; border-radius: 12px; display: grid; place-items: center; background: var(--scan-hud-glass); box-shadow: 0 0 0 1.5px var(--primary); font: var(--ed-label); font-variant-numeric: tabular-nums; color: var(--foreground); }
 #room-here strong { font: var(--ed-heading); }
 .page-viewer #room-here { position: absolute; top: 12px; left: 12px; z-index: 5; display: flex; align-items: center; gap: 10px; min-height: 40px; padding: 0 14px 0 4px; border-radius: 12px; background: var(--scan-hud-glass); box-shadow: inset 0 0 0 1px var(--ed-line); color: var(--foreground); }
-.page-viewer #room-here[hidden] { display: none; }
 /* The panel over the view says all of this itself. */
 .page-viewer #sidebar.is-over ~ #viewport #room-here { display: none; }
 .page-viewer #room-here-apart { font: var(--ed-second); color: var(--muted-foreground); }
@@ -7284,6 +5894,10 @@ body.page-viewer {
 @media (pointer: coarse) {
   #room-plates .room-view-room-label { min-height: 44px; }
 }
+
+/* ################################################################
+ * HEADSET ENTRY AND HELP
+ * ################################################################ */
 
 /* Headset preview, browser scanner handoff and Help. */
 .page-quest .panel { background: transparent; border: 0; box-shadow: none; padding: 0; }
@@ -7474,36 +6088,6 @@ body:is(.page-webxr, .page-quest) {
 }
 .page-scan .ftue-row.ftue-pair-options { display: flex; flex-wrap: wrap; gap: 8px; }
 .page-scan .ftue-pair-options > .cs-pair { flex: 1 1 108px; padding-inline: 8px; }
-
-/* A scan's results (src/viewer/scan-results.ts) and the video made from its NeRF (src/viewer/space-views.ts). */
-.page-viewer :is(.scan-results, #space-video) { width: min(760px, 94vw); max-height: 88dvh; margin: auto; padding: 0; overflow: auto; overscroll-behavior: contain; overflow-wrap: anywhere; scrollbar-width: thin; border: 0; border-radius: var(--radius-xl); background: var(--popover); color: var(--foreground); font: var(--ed-body); box-shadow: var(--ed-lift); }
-.page-viewer :is(.scan-results, #space-video)::backdrop { background: rgb(0 0 0 / 0.6); }
-.page-viewer :is(.scan-results, #space-video) header { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; gap: 8px; padding: 12px 12px 12px 20px; background: var(--popover); border-bottom: 1px solid var(--ed-line); }
-.page-viewer :is(.scan-results, #space-video) h2 { margin: 0 auto 0 0; font: var(--ed-name); }
-.page-viewer .scan-results > div { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 24px; padding: 20px; }
-.page-viewer .scan-results section { min-width: 0; }
-.page-viewer .scan-results h3 { margin: 0 0 8px; font: var(--ed-heading); }
-.page-viewer .scan-results section h3:not(:first-child) { margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--ed-line); }
-.page-viewer .scan-results p { margin: 8px 0 12px; color: var(--muted-foreground); }
-.page-viewer .scan-results :is(strong, output) { font: var(--ed-control); }
-.page-viewer .scan-results section > .ed-btn { margin: 0 6px 6px 0; }
-.page-viewer .scan-results .result-measure { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 12px 0; }
-.page-viewer .scan-results .result-measure .ci-select { width: auto; max-width: 60%; }
-.page-viewer .scan-results output { flex: auto; font-variant-numeric: tabular-nums; }
-.page-viewer .scan-results svg { display: block; width: 100%; height: 224px; border-radius: 12px; background: var(--card); }
-.page-viewer .scan-results .room { fill: var(--secondary); }
-.page-viewer .scan-results line { cursor: pointer; stroke-linecap: round; }
-.page-viewer .scan-results line:is(.selected, :hover) { stroke: var(--primary); }
-.page-viewer .scan-results small { display: block; margin-top: 6px; color: var(--muted-foreground); font: var(--ed-second); }
-.page-viewer #space-video video { display: block; width: 100%; max-height: 65dvh; background: #000; }
-.page-viewer #space-video p { margin: 0; padding: 12px 20px; color: var(--muted-foreground); }
-
-/* One layer alone, in Show (src/viewer/space-views.ts). */
-.page-viewer #space-views { position: relative; margin-top: 6px; padding-top: 6px; }
-.page-viewer #space-views::before { content: ""; position: absolute; left: 10px; right: 10px; top: 0; height: 1px; background: var(--ed-line); }
-.page-viewer :is(#space-views, #space-motion)[hidden] { display: none; }
-.page-viewer #space-views :is(output, #space-position) { min-width: 48px; color: var(--muted-foreground); text-align: right; font-variant-numeric: tabular-nums; }
-.page-viewer #space-views input[type="range"] { flex: 1; min-width: 80px; }
 
 /* ===== PAGE: explore ===== */
 html:has(> body.page-explore) {

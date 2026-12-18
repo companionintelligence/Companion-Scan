@@ -21,7 +21,7 @@ Companion Scan Editor (`/editor`, implemented by `viewer.html` + `src/viewer/*`)
 All screenshots in `ui-manual/` were captured from a live instance (the API server in
 `INFERENCE_MODE=mock`, Vite dev server, seeded with the generated test-home corpus and
 the LingBot-Map fixture session) driven by Playwright — iPhone 15 viewport (393×852)
-for the scanner pages, 1440×900 for the editor. Because the shots come from the
+for the scanner pages. The editor's are in [docs/ui-flow/](../ui-flow/README.md). Because the shots come from the
 scripted XR8 mock, the "camera feed" shows the mock's colour-blob furniture palette
 (sofa = orange, tv = blue, table = brown, plant = green) rather than a real room.
 
@@ -382,7 +382,7 @@ results are also relayed to the box via `POST /client-logs` so a developer watch
 
 ## 10. Companion Scan Editor
 
-![Viewer overview](ui-manual/viewer-overview.png)
+![The editor with a place open](../ui-flow/desktop/01-editor-overview.png)
 
 `/editor?project=<id>` — the desktop surface where scans become a persistent,
 editable Place. The implementation remains `viewer.html`: the top bar has the Place,
@@ -437,7 +437,7 @@ plus **Done** in Move mode; a second finger cancels a drag, and Escape cancels a
 
 #### Measure
 
-![Measure tool active](ui-manual/viewer-measure-tool.png)
+![Measure, with the strip that says what to click next](../ui-flow/desktop/08-measure.png)
 
 **Distance**: click two points on the scan. A line is drawn between them and the strip says how long it is, with
 "Measured on the 3D dots, so it's rough." or "Measured on the 3D model." A third click starts a
@@ -588,18 +588,15 @@ the editor next to the seeded test homes.*
 
 ### Design intent
 
-- **Monospace/terminal styling** (`viewer.html:44`) deliberately contrasts with the
-  phone app's humanist face: this is the operator/workbench surface.
 - The left panel is where things are and the right panel is what they are. A press on a name in the
   view, on a photo, on the plan or in a list picks the same thing. The right panel says what it is.
 - Progressive LOD loading plus per-scan status text keeps a 24-scan world interactive
   within seconds while being honest about what's still streaming.
-- **Text and targets.** No text the page's stylesheet sizes is under 12 px, or under 14 px on a
-  touch screen (one token, `--ci-text-min`), the two Place on map dialogs and the text on
-  their maps included, and on a touch screen every job button and the
-  Scan layers and external splat controls are at least 44 px tall. Sizes that script writes
-  (the geo-map and live-feed panels, the area tool's labels) are not
-  covered yet (`tests/unit/server/editor_text_targets.test.ts`).
+- **One block of styles.** Everything the editor draws is styled in one part of `public/styles/app.css`
+  (`PAGE: viewer`), on the phone app's tokens: Night behind, Sage for what is on and Muted for second lines.
+- **Text and targets.** No text is under 13 px, or under 14 px on a touch screen, but for the N on the
+  compass. Seven type tokens hold every size (`--ed-name` to `--ed-label`). On a touch screen a button is
+  48 px tall and a field 44 px (`tests/unit/server/editor_text_targets.test.ts`).
 
 ### Improvement opportunities
 

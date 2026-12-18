@@ -109,7 +109,7 @@ export const ON_SCREEN: Record<ScreenName, ReadonlyArray<string | readonly [was:
     ['#share-entry-device', '#desk-sheets .fp-btn-pair button:last-child'], ['#share-agents', '#share-ask'],
   ],
   'an answer to Find a thing': [],
-  'Add a room': ['#scan-place-link', '#webxr-link', ['#workspace-menu .copy-link-btn', '#add-room .copy-link-btn']],
+  'Add a room': ['#scan-place-link', '#webxr-link', ['#workspace-menu .copy-link-btn', '#add-room .scanner-share .ed-btn.is-line']],
   Things: [],
   Photos: ['#photos-filter'],
   Notes: ['#review-comment-*'],

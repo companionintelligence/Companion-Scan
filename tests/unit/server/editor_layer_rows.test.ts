@@ -108,7 +108,7 @@ test('F-24: the Advanced queue needs a scan for the job types that read one', ()
 
 test('F-24: every scan-backed type the Advanced queue offers is guarded, and the queue reads the shared list', async () => {
   const html = await fs.readFile(new URL('../../../viewer.html', import.meta.url), 'utf8')
-  const select = html.slice(html.indexOf('<select class="ci-select ci-select-block" id="job-type"'), html.indexOf('</select>', html.indexOf('id="job-type"')))
+  const select = html.slice(html.indexOf('<select class="ci-select" id="job-type"'), html.indexOf('</select>', html.indexOf('id="job-type"')))
   const offered = [...select.matchAll(/<option value="([^"]+)"/g)].map((match) => match[1]!)
   assert(offered.length > 0)
   const source = await fs.readFile(new URL('../../../src/viewer/viewer.ts', import.meta.url), 'utf8')

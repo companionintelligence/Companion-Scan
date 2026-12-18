@@ -34,10 +34,10 @@ export function drawScannerShare(target: HTMLElement, scan: PhoneScan, reach: Ad
   note.dataset['tone'] = unreachable ? 'check' : scan.tone
   head.title = scan.url
   head.append(element('span', '', 'Scan with a phone'), note)
-  const actions = element('div', 'world-link-actions')
+  const actions = element('div', 'ed-wrap')
   const code = parts.qr(scan.url, scan.caption)
-  code.button.classList.add('primary')
-  const copy = element('button', 'copy-link-btn', 'Copy')
+  code.button.className = 'ed-btn is-fill is-small'
+  const copy = element('button', 'ed-btn is-line is-small', 'Copy')
   copy.type = 'button'
   parts.copy(copy, scan.url, scan.holdsKey)
   if (!unreachable) actions.append(code.button)

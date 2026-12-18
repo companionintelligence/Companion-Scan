@@ -174,8 +174,8 @@ export function mountRegisterProposals(host: RegisterProposalHost): RegisterProp
   ): HTMLElement {
     const suffix = labelled ? ` ${METHOD_WORDS[method]}` : ''
     const showing = ghost?.jobId === jobId && ghost.method === method
-    const actions = element('div', 'register-actions')
-    const show = element('button', 'job-btn', `${showing ? 'Hide' : 'Show'}${suffix}`)
+    const actions = element('div', 'ed-wrap')
+    const show = element('button', 'ed-btn is-line is-small', `${showing ? 'Hide' : 'Show'}${suffix}`)
     show.type = 'button'
     show.addEventListener('click', () => {
       if (ghost?.jobId === jobId && ghost.method === method) clearGhost()
@@ -183,7 +183,7 @@ export function mountRegisterProposals(host: RegisterProposalHost): RegisterProp
       else notes.delete(jobId)
       render()
     })
-    const apply = element('button', 'job-btn', `Apply${suffix}`)
+    const apply = element('button', 'ed-btn is-line is-small', `Apply${suffix}`)
     apply.type = 'button'
     apply.disabled = busy.has(jobId)
     apply.title = 'Moves this scan as shown. The original calibration is kept.'
@@ -225,9 +225,9 @@ export function mountRegisterProposals(host: RegisterProposalHost): RegisterProp
   /** A titled block of one method's headline and lines, with its buttons when it has a move that can be applied now. */
   function methodBlock(title: string | null, headline: string | null, lines: string[], actions: HTMLElement | null): HTMLElement {
     const block = element('div', 'register-method')
-    if (title) block.append(element('div', 'layer-meta register-method-title', title))
+    if (title) block.append(element('div', 'ed-part-name', title))
     if (headline) block.append(element('div', 'register-headline', headline))
-    for (const line of lines) block.append(element('div', 'layer-meta', line))
+    for (const line of lines) block.append(element('div', 'ed-say', line))
     if (actions) block.append(actions)
     return block
   }
@@ -254,8 +254,8 @@ export function mountRegisterProposals(host: RegisterProposalHost): RegisterProp
       // The card as it was before the photo method: one headline, its lines, Show and Apply.
       root.append(element('div', 'register-headline', states.get('scan-match') === 'applied' ? 'Applied' : wall.headline))
       // The caveat ends with the line that nothing moves until Apply, so the card says it once.
-      for (const line of wall.lines.filter((line) => line !== NOTHING_MOVES_LINE)) root.append(element('div', 'layer-meta', line))
-      root.append(element('div', 'layer-meta register-caveat', notCheckedText(result)))
+      for (const line of wall.lines.filter((line) => line !== NOTHING_MOVES_LINE)) root.append(element('div', 'ed-say', line))
+      root.append(element('div', 'ed-say register-caveat', notCheckedText(result)))
     } else {
       if (applied) root.append(element('div', 'register-headline', 'Applied'))
       const ready = (method: RegistrationMethod) => states.get(method) === 'ready'
@@ -272,12 +272,12 @@ export function mountRegisterProposals(host: RegisterProposalHost): RegisterProp
         ready('sfm') ? actionsFor(jobId, result, world, 'sfm', labelled) : null,
       ))
       const agreement = describeAgreement(result)
-      if (agreement) root.append(element('div', agreement.withinBound ? 'layer-meta register-agreement' : 'layer-meta register-agreement register-disagree', agreement.text))
+      if (agreement) root.append(element('div', agreement.withinBound ? 'ed-say register-agreement' : 'ed-say register-agreement register-disagree', agreement.text))
       // What no part of this card checked, once, for both methods: they are proposals, and neither looks at which room it is.
-      root.append(element('div', 'layer-meta register-caveat', notCheckedText(result)))
+      root.append(element('div', 'ed-say register-caveat', notCheckedText(result)))
     }
 
-    const note = element('div', 'layer-meta register-note')
+    const note = element('div', 'ed-say register-note')
     note.setAttribute('role', 'status')
     const remembered = notes.get(jobId)
     if (applied) {
@@ -295,7 +295,7 @@ export function mountRegisterProposals(host: RegisterProposalHost): RegisterProp
 
     // When the wall match proposed and the photo method was not run, a person may ask for it.
     if (!applied && result.sfm?.status === 'skipped' && result.sfm.reason === 'not-needed' && host.queuePhotoCheck) {
-      const ask = element('button', 'job-btn', 'Check with photos')
+      const ask = element('button', 'ed-btn is-line is-small', 'Check with photos')
       ask.type = 'button'
       ask.disabled = busy.has(jobId)
       ask.title = 'Also compares this scan\'s camera photos with the earlier scan\'s, which takes longer.'
@@ -316,7 +316,7 @@ export function mountRegisterProposals(host: RegisterProposalHost): RegisterProp
           render()
         })
       })
-      const actions = element('div', 'register-actions')
+      const actions = element('div', 'ed-wrap')
       actions.append(ask)
       root.append(actions)
     }

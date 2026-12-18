@@ -48,6 +48,22 @@ They are in the order a person meets them. The screens' words and states are tes
 | `21-new-place-keyboard.png` | The same sheet at **375×340**, a simulated keyboard. See below |
 | `measurements.json` | Where New place and its button end at each of the three sizes |
 
+## desktop/: the editor at 1440×900
+
+The [desktop spec](../../tests/mock-ui-desktop.spec.ts) takes them on the mock's own home, so the furniture is coloured blocks.
+
+| File | Screen |
+| --- | --- |
+| `01-editor-overview.png` | A place: the plan and the rooms on the left, the rooms in 3D |
+| `02-room-scans.png` | A room's scans, each with what to check |
+| `03-place-settings.png` | Place settings |
+| `04-scan.png` | A scan and what can be made from it |
+| `05-splat-toolbox.png` | The photo-real 3D tools, under Advanced on a scan |
+| `06-show.png` | Show: what the view draws |
+| `07-plan.png` | Plan: from straight above |
+| `08-measure.png` | Measure, with the strip that says what to do next |
+| `09-street-map.png` | The street map of the places |
+
 ## Does New place fit a small phone?
 
 Someone reported that the old form, Create New Place Project, didn't and it ended 23 px past the bottom once a

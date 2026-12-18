@@ -251,7 +251,7 @@ The everyday user must understand there are **four distinct capture pipelines**,
 
 ### Phase 2 — Structure into the 4D map (desktop editor)
 
-[![editor overview](ui-flow/desktop/01-editor-overview.png)](ui-flow/desktop/01-editor-overview.png)
+[![editor overview](../ui-flow/desktop/01-editor-overview.png)](../ui-flow/desktop/01-editor-overview.png)
 
 **User goal:** open the world, see scans placed correctly, and organize/label/compose them.
 
@@ -373,7 +373,7 @@ The two senses of "4D" are distinguished in ADR 0006.
 
 ### Phase 3 — Reconstruction / detection jobs (server queue)
 
-[![splat toolbox](ui-flow/desktop/05-splat-toolbox.png)](ui-flow/desktop/05-splat-toolbox.png)
+[![the photo-real 3D tools of a scan](../ui-flow/desktop/05-splat-toolbox.png)](../ui-flow/desktop/05-splat-toolbox.png)
 
 **User goal:** turn raw scans into richer artifacts (dense point clouds, splats, detected objects) without understanding the pipeline.
 
@@ -475,7 +475,7 @@ The two senses of "4D" are distinguished in ADR 0006.
 
 ### Phase 4 — Export / share the world
 
-[![project details and share controls](ui-flow/desktop/03-world-tab.png)](ui-flow/desktop/03-world-tab.png)
+[![Place settings](../ui-flow/desktop/03-place-settings.png)](../ui-flow/desktop/03-place-settings.png)
 
 **User goal:** hand a specific person a private, explorable copy — scoped to what they should see.
 

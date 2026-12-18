@@ -1498,7 +1498,7 @@ test('source shape: both maps draw their tiles through the basemap layer, and ne
   assert.match(geomap, /open\(\): void \{[\s\S]*?void this\._startBasemap\(\)/, 'and opening the drawer starts it')
   assert.doesNotMatch(geomap, /OpenStreetMap tile layer \(no API key required\)/, 'the stale line about the tile layer is gone')
   assert.doesNotMatch(geomap, /basemaps\.|cartocdn/i, 'and no host is named in the file')
-  assert.match(read('public/styles/app.css'), /#geomap-drawer [.]leaflet-container \{ background: #0a222e; \}/, 'the pins sit on the drawer\'s own colour, not Leaflet\'s light grey, when no tile is drawn')
+  assert.match(read('public/styles/app.css'), /#geomap-drawer [.]leaflet-container,[^{]*\{ background: var\(--card\);/, 'the pins sit on the drawer\'s own colour, not Leaflet\'s light grey, when no tile is drawn')
   assert.doesNotMatch(main, /dark tile layer from CartoDB/)
 })
 

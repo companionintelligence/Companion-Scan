@@ -45,13 +45,13 @@ What a ticket replaces goes in the same ticket: the old controls, their styles a
 
 | # | Ticket | Needs | Status |
 |---|---|---|---|
-| 0001 | [The left panel scrolls, the place's name opens the places, Back works](0001-reach-and-places.md) | none | built |
-| 0002 | [Go to a room: from the list, the view or the address](0002-go-to-a-room.md) | 0001 | built |
-| 0003 | [A calm first view](0003-calm-first-view.md) | 0002 | built |
-| 0004 | [The left panel: the plan, Rooms, Things, Scans, Photos and Notes; the rail](0004-the-left-panel.md) | 0003 | built |
-| 0005 | [The right panel for what is picked; Move, Line up, a photo](0005-the-right-panel.md) | 0004 | built |
-| 0006 | [One row of tools, Show and the top bar's menus](0006-one-row-of-tools.md) | 0005 | built |
-| 0007 | One block of styles, on the redesign's tokens | 0006 | planned |
+| 0001 | [The left panel scrolls, the place's name opens the places, Back works](0001-reach-and-places.md) | none | merged, #498 |
+| 0002 | [Go to a room: from the list, the view or the address](0002-go-to-a-room.md) | 0001 | merged, #499 |
+| 0003 | [A calm first view](0003-calm-first-view.md) | 0002 | merged, #500 |
+| 0004 | [The left panel: the plan, Rooms, Things, Scans, Photos and Notes; the rail](0004-the-left-panel.md) | 0003 | merged, #501 |
+| 0005 | [The right panel for what is picked; Move, Line up, a photo](0005-the-right-panel.md) | 0004 | merged, #502 |
+| 0006 | [One row of tools, Show and the top bar's menus](0006-one-row-of-tools.md) | 0005 | merged, #503 |
+| 0007 | [One block of styles, on the redesign's tokens](0007-one-block-of-styles.md) | 0006 | built |
 | 0008 | A link that can only look, or comment, says so | none | planned |
 | 0009 | Edits save themselves, with Undo | 0005 | planned |
 
