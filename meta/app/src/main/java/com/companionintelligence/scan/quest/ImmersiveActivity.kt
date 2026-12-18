@@ -44,6 +44,11 @@ import com.companionintelligence.scan.quest.scene.RoomSnapshot
 import com.companionintelligence.scan.quest.scene.structure
 import com.companionintelligence.scan.quest.scene.CaptureTrailOverlay
 import com.companionintelligence.scan.quest.scene.overlayMarks
+import com.companionintelligence.scan.quest.scene.OverlayMark
+import com.companionintelligence.scan.quest.scene.PressEdge
+import com.companionintelligence.scan.quest.scene.SyncTool
+import com.companionintelligence.scan.quest.scene.nearPanel
+import com.companionintelligence.scan.quest.scene.pickMark
 import com.meta.spatial.mruk.MRUKFeature
 import com.meta.spatial.runtime.ButtonBits
 import com.meta.spatial.core.Entity
@@ -281,7 +286,10 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
     private var selection: Long? = null
     private var lastOverlayMs = -500L
     private var lastOverlayLogMs = -2000L
-    private var aPressed = false
+    private val syncTool = SyncTool()
+    private var pointer: RigidPose? = null
+    private val rayPress = PressEdge()
+    private val gazePress = PressEdge()
     private val stopShortcut = StopShortcut()
     private var trailOverlay: CaptureTrailOverlay? = null
     private var sceneGeneration = 0L
@@ -400,7 +408,11 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
             val eye = freshHead()
             if (eye != null) room.update(now, eye.position) else room.invalidate()
             val frame = capture.sceneSnapshot(SystemClock.elapsedRealtimeNanos())
-            overlay?.update(if (eye != null) frame else null, selection, room.planes)
+            syncTool.check(epochs.current(), room.planes)
+            if (eye == null || !capture.isCapturing || captureRoom == null || !room.permitted() ||
+                captureRoom?.mismatch(epochs.current(), room.planes) != null) syncTool.clear()
+            val cursor = if (eye != null && capture.isCapturing) aimCursor(eye) else null
+            overlay?.update(if (eye != null) frame else null, selection, room.planes, syncTool.mark(), cursor)
             if (eye == null || !capture.isCapturing) trailOverlay?.hide()
             else trailOverlay?.update(capture.trail, epochs.current(), room.planes, eye.position)
             if (frame != null && now - lastOverlayLogMs >= 2000L) {
@@ -444,6 +456,7 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
         stopShortcut.reset()
         trailOverlay?.hide()
         // Losing focus must never approve sharing a room.
+        syncTool.clear()
         captureRoom = null
         if (roomQuestion != null) onRoomDecision(false)
         // The camera is not available in the background; a running capture ends and is finalized.
@@ -481,6 +494,7 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
         overlay = null
         trailOverlay?.close()
         trailOverlay = null
+        syncTool.clear()
         room.clear()
         super.onDestroy()
     }
@@ -800,6 +814,7 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
                 return
             }
         }
+        syncTool.clear()
         captureRoom = if (client == null) null else RoomCapture.begin(epochs.current(), trackedPlanes())
         selection = null
         sceneGeneration++
@@ -833,9 +848,11 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
         Log.i(TAG, "capture: stop requested")
         panel.show(ControlPanel.Page.MAIN)
         val atStart = captureRoom
+        val sync = syncTool.point
+        syncTool.clear()
         captureRoom = null
         val upload = uploader.status()
-        val map = atStart?.snapshot(epochs.current(), trackedPlanes(), room::freezeMesh)
+        val map = atStart?.snapshotWithPoint(epochs.current(), trackedPlanes(), sync, room::freezeMesh)
         if (map != null && upload.server != null && uploader.busy()) {
             // Keep the same authenticated uploader generation open as its last frames drain.
             roomQuestion = map
@@ -889,6 +906,7 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
     override fun onWithdraw() {
         main.removeCallbacks(skipRoom)
         roomQuestion = null
+        syncTool.clear()
         captureRoom = null
         capture.stop()
         forgetScene()
@@ -1095,9 +1113,24 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
         }
         val aDown = rightController != null && rightController.isActive &&
             (rightController.buttonState and ButtonBits.ButtonA) != 0
-        if (aDown && !aPressed && (panel.shownPage == ControlPanel.Page.MAIN ||
-                panel.shownPage == ControlPanel.Page.SCENE)) selectAtGaze(head)
-        aPressed = aDown
+        val picking = freshHead() != null && (panel.shownPage == ControlPanel.Page.MAIN ||
+            panel.shownPage == ControlPanel.Page.SCENE)
+        val hand = hands.pressing
+        val input = hand.of(leftController, rightController)
+        val tracked = hand.of(leftHand, rightHand)?.takeIf { input?.isActive == true }
+        val trigger = hand.of(ButtonBits.ButtonTriggerL, ButtonBits.ButtonTriggerR)
+        val down = input != null && (input.buttonState and trigger) != 0
+        pointer = if (!picking) null else tracked?.tryGetComponent<Transform>()?.transform?.let { p ->
+            val q = Quat(p.q.x.toDouble(), p.q.y.toDouble(), p.q.z.toDouble(), p.q.w.toDouble())
+            val pos = trackedPosition(tracked, input) ?: return@let null
+            if (!q.isFinite() || q.norm() !in .5..1.5) return@let null
+            RigidPose(pos, q.normalized()).takeUnless {
+                it.nearPanel(panelFollower.current, PANEL_WIDTH_M, PANEL_HEIGHT_M)
+            }
+        }
+        val press = rayPress.press(pointer != null, down)
+        if (gazePress.press(picking && physical, aDown)) selectAtRay(head, head)
+        else if (press) pointer?.let { selectAtRay(it, head) }
         val changes = directTouch.update(hands, held) { hand ->
             val e = hand.of(leftHand, rightHand)
             val c = hand.of(leftController, rightController)
@@ -1261,6 +1294,7 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
         pendingRoom = null
         capture.sceneGraph.clear()
         trailOverlay?.hide()
+        syncTool.clear()
         room.clear()
         selection = null
         sceneGeneration++
@@ -1340,21 +1374,50 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
         }
     }
 
-    /** A selects an estimated box before a measured plane. A box may still be a single-view guide. */
-    private fun selectAtGaze(head: RigidPose) {
-        val frame = capture.sceneSnapshot(SystemClock.elapsedRealtimeNanos())
-        val aim = head.rotation.rotate(Vec3.Z)
-        val hits = overlayMarks(frame, selection, room.planes).mapNotNull { mark ->
-            mark.intersect(head.position, aim)?.let { mark to it }
+    /** Explicitly armed for this walk only. Never place or send a default sync point. */
+    override fun onSyncPoint() {
+        val atStart = captureRoom ?: return
+        if (!capture.isCapturing || panel.shownPage != ControlPanel.Page.MAIN) return
+        val mapped = trackedPlanes()
+        val current = epochs.current()
+        if (atStart.mismatch(current, mapped) != null) return
+        syncTool.toggle(current, mapped)
+        rayPress.press(false, false)
+        gazePress.press(false, false)
+        panel.render(snapshot())
+    }
+
+    private fun aimCursor(head: RigidPose): OverlayMark? {
+        val ray = pointer ?: if (syncTool.placing) head else return null
+        val center = if (syncTool.placing) {
+            syncTool.hit(ray, room.planes)?.second?.plus(Vec3.Y * .015) ?: return null
+        } else {
+            val frame = capture.sceneSnapshot(SystemClock.elapsedRealtimeNanos()) ?: return null
+            val marks = overlayMarks(frame, selection, room.planes, head.position)
+            val target = pickMark(ray, head, marks, room.planes)?.takeIf { it.id > 0 } ?: return null
+            target.caption
         }
-        val boxes = hits.filter { it.first.id > 0 }
-        val picked = boxes.maxByOrNull { (mark, _) ->
-            val center = mark.center - head.position
-            center.dot(aim) / center.length().coerceAtLeast(0.001)
-        } ?: hits.minByOrNull { it.second }
-        selection = picked?.first?.id
+        val size = ((center - head.position).length() * .012).coerceIn(.012, .06)
+        val dx = head.rotation.rotate(Vec3.X) * size
+        val dy = head.rotation.rotate(Vec3.Y) * size
+        val path = listOf(dx, dy, -dx, -dy, dx).map { center + it }
+        return OverlayMark(Long.MIN_VALUE + 1, "", path, center, false)
+    }
+
+    private fun selectAtRay(ray: RigidPose, head: RigidPose) {
+        if (syncTool.placing) {
+            if (capture.isCapturing && panel.shownPage == ControlPanel.Page.MAIN) {
+                syncTool.select(ray, epochs.current(), trackedPlanes())
+                panel.render(snapshot())
+            }
+            return
+        }
+        val frame = capture.sceneSnapshot(SystemClock.elapsedRealtimeNanos())
+        val marks = overlayMarks(frame, selection, room.planes, head.position)
+        val picked = pickMark(ray, head, marks, room.planes)
+        selection = picked?.id
         panel.setSceneSelectionFromGaze(selection?.toString())
-        if (picked != null) Log.i(TAG, if (selection!! > 0) "scene: selected box" else "scene: selected plane")
+        if (picked != null) Log.i(TAG, if (picked.id > 0) "scene: selected box" else "scene: selected plane")
     }
 
     private fun sceneForPanel(scanning: Boolean, uploading: Boolean): ControlPanel.Scene {
@@ -1387,6 +1450,10 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
             frames = frames,
             roomLoaded = room.loaded,
             roomSurfaces = mapped.structure(),
+            syncAction = if (scanning && uploading && walk != null &&
+                walk.mismatch(epochs.current(), mapped) == null && mapped.any { it.label == "Floor" }) syncTool.button else null,
+            syncPrompt = syncTool.prompt,
+            syncPlaced = syncTool.point != null,
             viewer = viewer,
             roomIssue = when {
                 scanning && !uploading -> "Local only. No room upload."
