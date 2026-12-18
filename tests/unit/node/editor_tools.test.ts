@@ -42,6 +42,13 @@ test('Show: a switch says why it has nothing to draw and nothing once a scan has
   assert.equal(whyNotShown(switchOf('floorTiles'), facts()), null)
 })
 
+test('Show: a scan\'s own meshes have a switch under More layers', () => {
+  assert.deepEqual(switchOf('mesh'), { key: 'mesh', words: 'Meshes', layers: ['mesh'], none: 'No scan here has a mesh.' })
+  assert.ok(MORE_SWITCHES.includes(switchOf('mesh')))
+  assert.equal(whyNotShown(switchOf('mesh'), facts()), 'No scan here has a mesh.')
+  assert.equal(whyNotShown(switchOf('mesh'), facts({ drawn: ['mesh'] })), null)
+})
+
 test('Show: a layer still being read says so and one that could not be read does not pass for one nobody kept', () => {
   assert.equal(whyNotShown(switchOf('photos'), facts({ loading: ['cameraFrustums'], unread: ['rgbFrames'] })), 'Still opening.')
   assert.equal(whyNotShown(switchOf('photos'), facts({ unread: ['cameraFrustums'] })), 'The photos here couldn\'t be read.')

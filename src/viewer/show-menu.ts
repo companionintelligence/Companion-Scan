@@ -9,13 +9,14 @@
 import { VIEW_COPY } from '../ui/fp/view-copy.ts'
 import { h } from '../ui/fp/dom.ts'
 import { JOB_PROBLEM_COPY } from '../ui/fp/problem-copy.ts'
+import { LAYER_LABELS } from '../world/layers.ts'
 import type { LayerType } from '../world/types.ts'
 
 export type Look = 'dots' | 'model' | 'photoReal'
 export type DotColour = 'own' | 'height' | 'kind'
 export type ScanChoice = 'all' | 'newest' | 'room' | 'ticked'
 export type ShowKey = 'things' | 'names' | 'floorTiles' | 'path' | 'photos' | 'surfaces'
-  | 'shapes' | 'floorGrid' | 'streetMap' | 'marks' | 'lidar' | 'person' | 'wires'
+  | 'shapes' | 'mesh' | 'floorGrid' | 'streetMap' | 'marks' | 'lidar' | 'person' | 'wires'
 /**
  * Where a look stands in the rooms shown: there to draw, or why not. Not built yet, being built and didn't build are what
  * the scan's jobs say (`madeState`, src/project/room-model.ts); too big is a photo-real 3D this device refused.
@@ -44,6 +45,7 @@ export const SHOW_SWITCHES: readonly ShowSwitch[] = [
 /** More layers. The map under the scans is one too, with a switch of its own (./map-plane-panel.ts). */
 export const MORE_SWITCHES: readonly ShowSwitch[] = [
   { key: 'shapes', words: 'Shapes of things', layers: ['detections'], none: 'Nothing has been found here yet.' },
+  { key: 'mesh', words: LAYER_LABELS.mesh, layers: ['mesh'], none: 'No scan here has a mesh.' },
   { key: 'floorGrid', words: VIEW_COPY.floorGrid },
   { key: 'streetMap', words: 'Street map' },
   { key: 'marks', words: VIEW_COPY.lineUpMarks, layers: ['anchor'], none: 'No scan here was lined up with a mark.' },

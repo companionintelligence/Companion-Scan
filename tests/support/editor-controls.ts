@@ -90,7 +90,7 @@ export const ON_SCREEN: Record<ScreenName, ReadonlyArray<string | readonly [was:
   'the place menu': ['#place-menu [data-place]', '#place-menu-settings'],
   Show: [
     ['#view-toggle-points', '[data-look="dots"]'], ['#layer-toggle-points', '[data-look="dots"]'], ['#btn-toggle-cloud', '[data-look="dots"]'],
-    ['#view-toggle-mesh', '[data-look="model"]'], ['#layer-toggle-mesh', '[data-look="model"]'],
+    ['#view-toggle-mesh', '[data-look="model"]'], ['#layer-toggle-mesh', '[data-show="mesh"]'],
     ['#view-toggle-path', '[data-show="path"]'], ['#layer-toggle-cameraPath', '[data-show="path"]'],
     ['#view-toggle-frustums', '[data-show="photos"]'], ['#layer-toggle-cameraFrustums', '[data-show="photos"]'], ['#layer-toggle-rgbFrames', '[data-show="photos"]'],
     ['#view-toggle-detections', '[data-show="shapes"]'], ['#layer-toggle-detections', '[data-show="shapes"]'], ['#btn-toggle-bounds', '[data-show="shapes"]'],

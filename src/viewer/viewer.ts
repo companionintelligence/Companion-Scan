@@ -8075,7 +8075,7 @@ function colourDots(): void {
 }
 
 const SHOWN_LAYERS: Partial<Record<ShowKey, readonly LayerType[]>> = {
-  things: ['labels'], path: ['cameraPath'], photos: ['cameraFrustums', 'rgbFrames'], surfaces: ['floor'], shapes: ['detections'], marks: ['anchor'],
+  things: ['labels'], path: ['cameraPath'], photos: ['cameraFrustums', 'rgbFrames'], surfaces: ['floor'], shapes: ['detections'], mesh: ['mesh'], marks: ['anchor'],
   lidar: ['depth'], person: ['splat4d'],
 }
 const showHost: ShowHost = {

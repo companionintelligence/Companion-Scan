@@ -117,6 +117,10 @@ test('Photo-real that none of the rooms can draw leaves Show on the look that is
   assert.deepEqual(said, ['too big'])
 })
 
+test('Show\'s Meshes switch turns the scans\' mesh layer on and off', () => {
+  assert.match(VIEWER, /^const SHOWN_LAYERS: [^\n]*\n[^\n]* mesh: \['mesh'\],/m)
+})
+
 test('unticking Show trained splat while Photo-real is picked brings the dots back', () => {
   const handlers = new Map<string, (event: { target: { checked: boolean } }) => void>()
   const document = { getElementById: (id: string) => ({ addEventListener: (_type: string, handler: (event: { target: { checked: boolean } }) => void) => handlers.set(id, handler) }) }
