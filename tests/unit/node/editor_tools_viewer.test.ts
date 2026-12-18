@@ -1,7 +1,8 @@
 /**
  * What viewer.ts does for the row of tools, Show, Plan and the top bar (wave 30, docs/factory/30-editor-redesign/0006).
  * viewer.ts runs its DOM code when imported, so node cannot load it: these take its functions and lines from the source,
- * as tests/unit/node/move_mode.test.ts does. The modules it wires are tested by themselves in editor_tools.test.ts.
+ * as tests/unit/node/move_mode.test.ts does. The modules it wires are tested by themselves in editor_tools.test.ts. The
+ * last test holds the README to the menus the editor has.
  *
  * Run: node --no-warnings --test tests/unit/node/editor_tools_viewer.test.ts
  */
@@ -265,4 +266,19 @@ test('Ask an AI goes back to the plain setup page when a place is left or its li
     () => {},
   ) as () => Promise<string>
   assert.equal(await loadShareLinks(), '/agents.html')
+})
+
+// ─── The README ──────────────────────────────────────────────────────────────
+
+test('the README sends people to the menus the editor has', () => {
+  const readme = readFileSync(new URL('../../../README.md', import.meta.url), 'utf8')
+  assert.doesNotMatch(readme, /Navigate menu|under Navigate|Connect an AI agent/)
+  // The Scan server and Legal notices are in the Account menu of a desktop or phone app (./shell-menu.ts).
+  assert.match(readme, /The editor has the same form in its Account menu \(Set a Scan server, or Change the Scan server once one is set\)/)
+  assert.match(readme, /so its Account menu holds all of this: the Scan server, Legal notices and the account control that signs in\./)
+  const shell = readFileSync(new URL('../../../src/viewer/shell-menu.ts', import.meta.url), 'utf8')
+  for (const words of ['#account-menu .ed-menu', '\'Change the Scan server\'', '\'Set a Scan server\'', '\'Legal notices\'']) assert.ok(shell.includes(words), words)
+  // Share's row is "Ask an AI about Home" (src/ui/fp/share-copy.ts).
+  assert.match(readme, /Set up from Ask an AI in the editor's Share sheet \(`\/agents\.html`\)\./)
+  assert.match(readFileSync(new URL('../../../src/ui/fp/share-copy.ts', import.meta.url), 'utf8'), /return `Ask an AI about \$\{place\}`/)
 })
