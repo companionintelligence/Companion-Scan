@@ -92,6 +92,8 @@ const TRACKING_STALLED_TEXT = "Still not tracking. Check the camera isn't covere
 const GROUND_WAIT_TIMEOUT_MS = 20_000
 
 export interface CalibrationResult {
+  /** Live taps only. Never infer this directed pair from a fitted transform. */
+  floorPair?: { landmark: Vec3; headingMarker: Vec3 }
   calibration: ScanCalibration
   /**
    * Returned whenever the Place's durable frame **changed** and should be
@@ -1854,6 +1856,9 @@ export function runProjectCalibration(options: CalibrationOptions): Promise<Cali
       close({
         calibration,
         spatialFrame,
+        ...(!bypassed && !verdict.outsidePlaceFrame ? {
+          floorPair: { landmark: { ...landmark }, headingMarker: { ...(tappedAt.heading ?? headingMarker) } },
+        } : {}),
         ...(verdict.frameChanged ? { referencePhotos } : {}),
         ...(originBearingDeg !== null ? { originBearingDeg } : {}),
         ...epochField,

@@ -2889,6 +2889,22 @@ html:has(> body.page-scan) .fp-stage {
 .page-scan .fp-finish-hero > .fp-footprint { width: 100%; }
 .page-scan .fp-finish-hero svg { display: block; width: 100%; height: auto; max-height: 240px; }
 .page-scan .fp-finish-trouble { margin-top: 4px; }
+.page-scan .fp-finish-sync {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  margin-block: 8px;
+  padding: 10px 12px;
+  border-inline-start: 4px solid #d58b29;
+  border-radius: 8px;
+  background: var(--accent);
+  color: var(--foreground);
+}
+.page-scan .fp-finish-sync[data-state="ready"] { border-inline-start-color: #2aaa83; }
+.page-scan .fp-finish-sync-copy { flex: 1 1 180px; font: var(--scan-type-small, 15px/1.4 system-ui); }
+.page-scan .fp-finish-sync-heading { display: block; margin-bottom: 2px; }
+.page-scan .fp-finish-sync .fp-btn { min-height: 48px; }
 .page-scan .fp-finish-name { margin-top: 12px; }
 .page-scan .fp-finish-chips { margin-top: 8px; }
 .page-scan .fp-finish-hint { margin: 8px 0 0; }

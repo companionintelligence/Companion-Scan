@@ -25,6 +25,7 @@ import { RoomPhotoViews } from './capture/room-photo-views'
 import { RoomSweep } from './capture/room-sweep'
 import { roomCoverage, type RoomCoverage } from './capture/room-coverage'
 import { connectWalkTags, walkTag, type WalkTag } from './ar/walk-tags.ts'
+import { finishMarkReady, placeSync } from './ui/place-sync.ts'
 import { mountPhoneSync } from './ui/phone-sync.ts'
 import { ScanFrameEpochLog } from './ar/frame-epoch'
 import { ReanchorFlow, autosplitRequested } from './ar/reanchor-flow'
@@ -2243,7 +2244,9 @@ async function main() {
       if (!armed) cameraHud?.setAdding(null)
     },
   })
+  function clearPendingFloorPair() { startingPair.cancel() }
   const phoneSync = mountPhoneSync({
+    onArm: clearPendingFloorPair,
     canvas,
     scene: () => provider.sceneGraph,
     run: () => store.arRunId,
@@ -2266,7 +2269,21 @@ async function main() {
     },
     toast: (text) => walkToast(text, 'map-pin'),
   })
-  if (nativeActive) provider.onFrameDiscontinuity?.(phoneSync.reset)
+  const startingPair = placeSync({
+    scene: () => provider.sceneGraph,
+    run: () => store.arRunId,
+    epoch: () => scanFrameEpochs.currentEpoch,
+    blocked: () => !!tagBlocked() || !!finishSheet?.open || arStopped,
+    placed: phoneSync.placed,
+    store: (position, label) => storeManualTag(position, label, undefined, null),
+    remove: (key) => store.removeDetection(key),
+    adopt: phoneSync.adopt,
+    notify: (text) => walkToast(text, 'map-pin'),
+  })
+  if (nativeActive) provider.onFrameDiscontinuity?.(() => {
+    startingPair.cancel()
+    phoneSync.reset()
+  })
   walkActions.cancelAdding = () => { addThing.disarm(); phoneSync.disarm() }
   onAddManualTag((detail) => {
     void addManualTag(detail.worldPos, detail.label, detail.sceneObjectId, detail.category).then((line) => overlay.setStatus(line, 'sticky'))
@@ -2663,6 +2680,7 @@ async function main() {
     if (endingScan || finishSheet?.open) return
     let place = selectedProject
     const photos = photoGuide()
+    const canMark = nativeActive && walkKind !== 'object' && !!provider.sceneGraph && !readOnlyScanner
     const sheet = openFinishSheet(document, {
       photos, headset, xrEnded,
       sweep: photos || cameraHeld?.verdict || headsetPreview(provider) ? null : roomSweep.missing,
@@ -2684,6 +2702,19 @@ async function main() {
       // What the LiDAR layer kept, said where the person decides to save it: it goes into the 3D model, and so wherever that goes.
       lidarLine: readOnlyScanner ? null : lidarStopLine(lidarCloud.count, server === null ? 'phone' : 'server'),
     }, {
+      sync: canMark ? {
+        status: () => {
+          const scene = provider.sceneGraph
+          if (scene && phoneSync.placed() &&
+            finishMarkReady(scene, scanFrameEpochs.currentEpoch, [...walkDetections().values()])) return 'ready'
+          return sessionCalibration?.method === 'two-point-ground' || phoneSync.placed() ? 'unchecked' : 'missing'
+        },
+        place: xrEnded || arStopped ? undefined : (name) => {
+          walkRoomName = name || walkRoomName
+          addThing.disarm()
+          phoneSync.arm()
+        },
+      } : undefined,
       drawHero: (into) => {
         into.append(fpFootprint(document, walkFootprintRoom(), { preset: 'hero', directionTrusted: probeRuntimeLabel(provider, use8thWall) !== '8thwall' }))
       },
@@ -2732,6 +2763,7 @@ async function main() {
   async function saveWalk(sheet: FinishSheet, answer: FinishAnswer, placeOf: () => Project | null, setPlace: (place: Project) => void): Promise<void> {
     if (endingScan) return
     endingScan = true
+    startingPair.cancel()
     addThing.disarm()
     phoneSync.disarm()
     // A thing removed with its Undo still showing is removed now, so the save leaves it out.
@@ -3325,6 +3357,7 @@ async function main() {
   async function discardScan(): Promise<void> {
     if (endingScan) return
     endingScan = true
+    startingPair.cancel()
     addThing.disarm()
     phoneSync.disarm()
     if (autoSaveTimer) clearTimeout(autoSaveTimer)
@@ -3847,6 +3880,11 @@ async function main() {
       // upload sidecar and the manifest all carry it. See engine-config.ts.
       sessionCalibration = stampScale(calibration.calibration, provider, calibrationStartedAt)
       scanFrameEpochs.noteCalibrated(calibrationEpoch)
+      if (nativeActive && walkKind !== 'object' && calibration.floorPair &&
+          sessionCalibration.method === 'two-point-ground' && sessionCalibration.scaleMode === 'native-metric' &&
+          !sessionCalibration.floorCheckBypassed && !sessionCalibration.outsidePlaceFrame) {
+        startingPair.offer(calibration.floorPair, calibrationEpoch)
+      }
       setFrameHeadingNeedle(calibration.originBearingDeg ?? null)
       // `spatialFrame` means "the Place's durable frame CHANGED and must be
       // persisted" — a first calibration, an upgrade from the one-point tier,
@@ -3900,6 +3938,7 @@ async function main() {
 
   await calibrateScan()
   reanchor.arm()
+  await startingPair.check(performance.now())
 
   // ?debug=probe: one '[probe]' line per tap from here on, over the ?debug=remote relay. Armed after the calibration
   // step, so a tap logged here is a point the frame was not built from. Inert without the flag (./capture/probe-log).
@@ -4039,6 +4078,7 @@ async function main() {
    */
   function updateCamera(snap: QualitySnapshot, coverage?: RoomCoverage): void {
     if (!cameraHud) return
+    if (nativeActive) void startingPair.check(performance.now())
     const heldHint = reanchor.heldHint
     const base = currentQualitySummary()
     const verdict = cameraHeld?.verdict ?? displayedStatus(base.status, heldHint !== null)
