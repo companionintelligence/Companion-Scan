@@ -7,7 +7,7 @@
  * metres; a button is a rectangle in canvas pixels, and a ray finds one through the card's (u, v).
  *
  * With a scene (the room the headset knows, ./xr-scene.ts) or an Export button on the page, a second, lower row of
- * buttons goes above the scan's two: Set up room, Export and Add tag, as far as each applies, and the card counts the
+ * buttons goes above the scan controls: Set up room, Export and Add tag, as far as each applies, and the card counts the
  * room's planes, meshes and objects and says whether the camera is recording. Add tag puts the card in `tag` mode,
  * on the one tag menu (TAG_MENU, src/shared/thing-categories.ts; wave 27 ticket 0004): first it names a group, which
  * Previous and Next (or the thumbstick) step through and Open (or a trigger aimed off the card) opens; then it names the
@@ -26,6 +26,7 @@ export const PANEL_DISTANCE_M = 0.75
 export const PANEL_DROP_M = 0.2
 
 export type PanelAction =
+  | 'finish-scan'
   | 'toggle-scan'
   | 'capture'
   | 'consent-allow'
@@ -123,7 +124,7 @@ function row(y: number, h: number, buttons: Array<Pick<PanelButton, 'action' | '
   return buttons.map((b, k) => ({ ...b, x: MARGIN + k * (w + MARGIN), y, w, h }))
 }
 
-/** The scene and export buttons the scan mode offers above its own two, as far as each applies. */
+/** The scene and export buttons the scan mode offers above its own controls, as far as each applies. */
 function extraButtons(state: PanelState): Array<Pick<PanelButton, 'action' | 'label' | 'enabled'>> {
   const extras: Array<Pick<PanelButton, 'action' | 'label' | 'enabled'>> = []
   if (state.scene?.roomSetup === 'offered') extras.push({ action: 'room-setup', label: 'Set up room' })
@@ -147,27 +148,34 @@ export function panelButtons(state: PanelState): PanelButton[] {
       { action: 'consent-decline', label: state.consentDecline },
     ])
   }
+  const finish = { action: 'finish-scan', label: 'Finish & exit' } as const
+  const bottom = PANEL_PX.height - MARGIN - ROW_BUTTON_H
+  const top = bottom - ROW_GAP - ROW_BUTTON_H
   if (state.mode === 'tag') {
     const choosing = state.tag?.label == null
-    return row(y, BUTTON_H, [
-      { action: 'tag-prev', label: 'Previous' },
-      { action: 'tag-next', label: 'Next' },
-      choosing ? { action: 'tag-open', label: 'Open' } : { action: 'tag-back', label: 'Groups' },
-      { action: 'tag-done', label: 'Done' },
-    ])
+    return [
+      ...row(top, ROW_BUTTON_H, [
+        { action: 'tag-prev', label: 'Previous' },
+        { action: 'tag-next', label: 'Next' },
+        choosing ? { action: 'tag-open', label: 'Open' } : { action: 'tag-back', label: 'Groups' },
+      ]),
+      ...row(bottom, ROW_BUTTON_H, [{ action: 'tag-done', label: 'Done tagging' }, finish]),
+    ]
   }
   if (state.camera === 'no-images' && !state.streaming) {
     const available = extraButtons(state).filter(button => button.enabled !== false)
-    return available.length ? row(y, BUTTON_H, available) : []
+    return available.length
+      ? [...row(top, ROW_BUTTON_H, available), ...row(bottom, ROW_BUTTON_H, [finish])]
+      : row(y, BUTTON_H, [finish])
   }
   const scan: Array<Pick<PanelButton, 'action' | 'label' | 'enabled'>> = [
-    { action: 'toggle-scan', label: state.streaming ? 'Stop scan' : 'Start scan' },
+    { action: 'toggle-scan', label: state.streaming ? 'Stop photos' : 'Start photos' },
     { action: 'capture', label: state.captureBusy ? 'Capturing…' : 'Capture' },
+    finish,
   ]
   const extras = extraButtons(state)
   if (extras.length === 0) return row(y, BUTTON_H, scan)
-  const bottom = PANEL_PX.height - MARGIN - ROW_BUTTON_H
-  return [...row(bottom - ROW_GAP - ROW_BUTTON_H, ROW_BUTTON_H, extras), ...row(bottom, ROW_BUTTON_H, scan)]
+  return [...row(top, ROW_BUTTON_H, extras), ...row(bottom, ROW_BUTTON_H, scan)]
 }
 
 /** The button under a canvas point, or null. */
@@ -218,12 +226,13 @@ export function panelLines(state: PanelState): string[] {
       'Headset preview',
       'Camera images unavailable',
       ...(state.roomPlanes ? [state.roomPlanes] : []),
-      ...(state.scene ? [sceneLine(state.scene)] : ['Leave AR to import a video or photos.']),
+      ...(state.scene ? [sceneLine(state.scene)] : []),
+      'Finish & exit returns to the browser to review your scan.',
       ...note,
     ]
   }
   return [
-    state.streaming ? `Scanning: ${state.sent} frame${state.sent === 1 ? '' : 's'} sent` : 'Not scanning',
+    state.streaming ? `Photos for 3D: ${state.sent} sent` : 'Photos for 3D off',
     // Slot the plane labels into the routine Tracking line. Keep warnings and the
     // camera indicator legible, even when the room controls take a second row.
     ...(state.status && !(state.roomPlanes && state.status === 'Tracking') ? [state.status] : []),

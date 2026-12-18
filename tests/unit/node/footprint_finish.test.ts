@@ -174,6 +174,42 @@ function deps(over: Partial<FinishDeps> & { unreadNow?: number, emptyNow?: boole
 const sheetOf = (fakeDoc: FakeDocument) => fakeDoc.body.querySelector('dialog.fp-finish-sheet')!
 const buttonsOf = (el: FakeElement) => texts(el.querySelectorAll('.fp-sheet-actions button .fp-btn-label'))
 
+test('after leaving XR, Back asks before discarding and never resumes the camera', () => {
+  const { fakeDoc, doc, stack, history } = page()
+  const review = deps({ unreadNow: 1 })
+  const finish = openFinishSheet(doc, facts({ xrEnded: true, server: null, photosSent: 0 }), review.d, stack)
+  const sheet = sheetOf(fakeDoc)
+  assert.deepEqual(buttonsOf(sheet), ['Wait, then save', 'Save now', 'Discard scan'])
+  review.state.unread = 0
+  review.poke()
+  assert.deepEqual(buttonsOf(sheet), ['Save room', 'Discard scan'])
+  stack.back()
+  history.flush()
+  assert.equal(review.state.discarded, 1)
+  assert.equal(finish.open, true)
+  assert.deepEqual(review.saved, [])
+  sheet.querySelectorAll('.fp-sheet-actions button')[0]!.click()
+  assert.deepEqual(review.saved, [{ name: 'Living room', wait: false }])
+})
+
+test('an empty immersive preview can be discarded, and a read-only preview can exit with Back', () => {
+  const { fakeDoc, doc, stack } = page()
+  const empty = deps({ emptyNow: true })
+  openFinishSheet(doc, facts({ xrEnded: true }), empty.d, stack)
+  const sheet = sheetOf(fakeDoc)
+  assert.equal(sheet.querySelector('.fp-btn-reason')!.textContent, 'No scan to save. Discard this walk to return Home.')
+  sheet.querySelectorAll('.fp-sheet-actions button')[1]!.click()
+  assert.equal(empty.state.discarded, 1)
+
+  const tab = page()
+  let stops = 0
+  openFinishSheet(tab.doc, facts({ xrEnded: true, readOnly: true }), deps({ stop: () => { stops++ } }).d, tab.stack)
+  assert.equal(buttonsOf(sheetOf(tab.fakeDoc)).length, 1)
+  tab.stack.back()
+  tab.history.flush()
+  assert.equal(stops, 1)
+})
+
 test('Finish names the remaining room sweep without forcing another pass or claiming a measured floor', () => {
   for (const sweep of ['both', 'floor', 'ceiling'] as const) {
     const { fakeDoc, doc, stack } = page()
@@ -284,15 +320,28 @@ test('trouble lines show only for what happened, and a walk moved off the place 
   assert.equal(sheet.querySelector('.fp-finish-moved')!.textContent, 'This walk was lined up with Home. In Workshop it saves as Not lined up.')
 })
 
-test('an Object walk names the thing with no chips; a whole-home walk saves as Whole home', () => {
+test('an object save names the object without room prompts or chips and preserves the typed name', () => {
   const one = page()
-  openFinishSheet(one.doc, facts({ kind: 'object' }), deps().d, one.stack)
-  let sheet = sheetOf(one.fakeDoc)
-  assert.equal(sheet.querySelector('.fp-field-label')!.textContent, 'Name of the thing')
+  const { d, saved } = deps()
+  openFinishSheet(one.doc, facts({ kind: 'object', ready: false, sweep: 'both', roomName: 'Office' }), d, one.stack)
+  const sheet = sheetOf(one.fakeDoc)
+  assert.match(sheet.querySelector('.fp-sheet-title')!.textContent, /object from all sides/)
+  assert.equal(sheet.querySelector('.fp-field-label')!.textContent, 'Object name')
   assert.equal(sheet.querySelectorAll('.fp-chip').length, 0)
+  const input = sheet.querySelector('.fp-finish-name input') as unknown as FakeElement & { value: string }
+  assert.equal(input.value, '')
+  input.value = 'Vase'
+  assert.deepEqual(buttonsOf(sheet), ['Save object', 'Keep scanning', 'Discard scan'])
+  sheet.querySelectorAll('.fp-sheet-actions button')[0]!.click()
+  assert.deepEqual(saved, [{ name: 'Vase', wait: false }])
+})
+
+test('a whole-home walk saves as Whole home', () => {
   const two = page()
   openFinishSheet(two.doc, facts({ kind: 'whole-home' }), deps().d, two.stack)
-  sheet = sheetOf(two.fakeDoc)
+  const sheet = sheetOf(two.fakeDoc)
+  assert.equal(sheet.querySelector('.fp-field-label')!.textContent, 'Room name')
+  assert.deepEqual(buttonsOf(sheet), ['Save room', 'Keep scanning', 'Discard scan'])
   assert.equal((sheet.querySelector('.fp-finish-name input') as unknown as { value: string }).value, 'Whole home')
   assert.equal(hiddenOf(sheet.querySelector('.fp-finish-hint')!), true)
 })
@@ -439,7 +488,7 @@ test('Finish suggests an alternate camera angle, still allows saving, and leaves
     openFinishSheet(doc, facts({ ready: true, kind, photos, headset: true }), deps().d, stack)
     const sheet = sheetOf(fakeDoc)
     const title = sheet.querySelector('.fp-sheet-title')!.textContent
-    if (kind === 'object') assert.doesNotMatch(title, /sideways/)
+    if (kind === 'object') assert.doesNotMatch(title, /sideways|floor|ceiling|Looks complete/)
     else {
       assert.match(title, /sideways/)
       assert.deepEqual(buttonsOf(sheet), ['Save room', 'Keep scanning', 'Discard scan'])

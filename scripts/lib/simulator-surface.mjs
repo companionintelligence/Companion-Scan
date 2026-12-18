@@ -208,8 +208,58 @@ function supports(actual, inverseDepth) {
   return Math.abs(1 - actual * inverseDepth) < 0.00025 + 0.0015 * inverseDepth
 }
 
-/** @param {Float32Array|null|undefined} visibility */
-export function project(faces, s, cam, img, id, visibility = null, mask = null) {
+// Gather colour evidence from the same visible, unmasked pixels used for
+// projection. Re-read one verified photo at a time instead of retaining the
+// decoded sequence. Four bytes per atlas texel cost 36 MiB at 3072².
+export async function projectViews(faces, s, views, load) {
+  const reference = s && views.length >= 4 ? new Uint32Array(s.source.length) : null
+  const cameras = []
+  for (const gather of reference ? [true, false] : [false]) {
+    for (const [i, c] of views.entries()) {
+      const image = await load(c, i)
+      if (!image) continue
+      if (s) project(faces, s, c, image.pixels, cameras.length, image.depth, image.mask, reference, gather)
+      if (!gather) cameras.push(c)
+    }
+  }
+  return cameras
+}
+
+// The high byte records the viewing side and count. A two-sided observation
+// makes the reference ambiguous, so leave the geometric ranking unchanged.
+function gatherColour(reference, k, back, red, green, blue) {
+  const word = reference[k]
+  const count = (word >>> 24) & 127
+  if (count && word >>> 31 !== back) {
+    reference[k] = 127 << 24
+    return
+  }
+  if (count >= 126) return
+  const next = count + 1
+  reference[k] =
+    (back << 31) |
+    (next << 24) |
+    (Math.round((((word >>> 16) & 255) * count + red) / next) << 16) |
+    (Math.round((((word >>> 8) & 255) * count + green) / next) << 8) |
+    Math.round(((word & 255) * count + blue) / next)
+}
+
+/**
+ * @param {Float32Array|null|undefined} visibility
+ * @param {Uint8Array|null|undefined} mask
+ * @param {Uint32Array|null|undefined} reference
+ */
+export function project(
+  faces,
+  s,
+  cam,
+  img,
+  id,
+  visibility = null,
+  mask = null,
+  reference = null,
+  gather = false,
+) {
   const {
     w,
     h,
@@ -271,8 +321,7 @@ export function project(faces, s, cam, img, id, visibility = null, mask = null) 
         const rx = (X - cam.cx) / fx
         const ry = (cam.cy - Y) / fy
         const trace =
-          fx * fx * (1 + rx * rx - (nx - nz * rx) ** 2) +
-          fy * fy * (1 + ry * ry - (ny - nz * ry) ** 2)
+          fx * fx * (1 + rx * rx - (nx - nz * rx) ** 2) + fy * fy * (1 + ry * ry - (ny - nz * ry) ** 2)
         const area = (fx * fy * incidence) / optical
         const major = 0.5 * (trace + Math.sqrt(Math.max(0, trace * trace - 4 * area * area)))
         const roundness = Math.min(1, area / major)
@@ -310,6 +359,28 @@ export function project(faces, s, cam, img, id, visibility = null, mask = null) 
           (a * img[p + 1] + b * img[p + 4] + c * img[q + 1] + e * img[q + 4]) / support,
         )
         const blue = Math.round((a * img[p + 2] + b * img[p + 5] + c * img[q + 2] + e * img[q + 5]) / support)
+        if (reference) {
+          const back = offset < 0 ? 1 : 0
+          if (gather) {
+            if (support >= 0.8) gatherColour(reference, k, back, red, green, blue)
+            continue
+          }
+          const word = reference[k]
+          const count = (word >>> 24) & 127
+          if (count >= 4 && count < 127 && word >>> 31 === back) {
+            // A nearby reflection or a foreground object missing from the
+            // mesh can otherwise win on resolution alone. The mean only
+            // ranks source pixels. It is never painted onto the surface.
+            const residual =
+              (Math.abs(((word >>> 16) & 255) - red) +
+                Math.abs(((word >>> 8) & 255) - green) +
+                Math.abs((word & 255) - blue)) /
+              3
+            value /= 1 + Math.min(8, (residual / 25) ** 2)
+            if (value <= best && (!runner || value < best * 0.75 || value * 255 <= (runner[k] >>> 24) * best))
+              continue
+          }
+        }
         if (value <= best) {
           runner[k] = (Math.round((255 * value) / best) << 24) | (red << 16) | (green << 8) | blue
           runnerSource[k] = id + 1

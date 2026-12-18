@@ -9,7 +9,7 @@
  */
 import type { CaptureProfile } from '../../inference/prompt.ts'
 import { isNativeShell } from '../../shared/api-base.ts'
-import { enterCodeLink, isGuestLink, pairLink, phoneCodeButton, phonePairButton } from '../pair-entry.ts'
+import { enterCodeLink, isGuestLink, pairLink, phonePairChoices } from '../pair-entry.ts'
 import { formatBytes } from '../../inference/model-provisioning.ts'
 import type { ThemeChoice } from '../theme.ts'
 import { fpButton } from './button.ts'
@@ -381,10 +381,7 @@ export function openSettings(doc: Document, initial: SettingsView, handlers: Set
         const pair = next.server?.signIn ? pairLink(doc) : null
         if (pair) links.push(pair)
         if (account.state === 'signed-out') {
-          const scan = phonePairButton(doc)
-          if (scan) links.push(scan)
-          const manual = phoneCodeButton(doc)
-          if (manual) links.push(manual)
+          links.push(...phonePairChoices(doc))
           if (pair && !isNativeShell()) links.push(enterCodeLink(doc))
         }
       }

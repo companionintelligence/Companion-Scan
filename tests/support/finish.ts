@@ -18,19 +18,19 @@ export async function openFinish(page: Page): Promise<Locator> {
 }
 
 /**
- * Finish, then Save room: with `name` typed into Room name first when given. Save now stands in for Save room while
+ * Finish, then save the room or object, typing `name` into its field first when given. Save now stands in while
  * photos are still being read. Resolves once the save has begun; the sheet then shows A17.
  */
 export async function saveWalk(page: Page, options: { name?: string } = {}): Promise<Locator> {
   const sheet = await openFinish(page)
-  if (options.name !== undefined) await sheet.getByLabel('Room name').fill(options.name)
+  if (options.name !== undefined) await sheet.getByLabel(/^(Room|Object) name$/).fill(options.name)
   await saveFrom(sheet)
   return sheet
 }
 
-/** Save room (or Save now) on a Finish sheet already up. */
+/** Save the room or object (or Save now) on a Finish sheet already up. */
 export async function saveFrom(sheet: Locator): Promise<void> {
-  await sheet.locator('.fp-finish-actions').getByRole('button', { name: /^(Save room|Save now)$/ }).first().click()
+  await sheet.locator('.fp-finish-actions').getByRole('button', { name: /^Save (room|object|now)$/ }).first().click()
 }
 
 /** Keep scanning: the sheet closes and the walk goes on. */

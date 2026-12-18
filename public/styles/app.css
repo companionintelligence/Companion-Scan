@@ -4531,7 +4531,7 @@ body.line-up-body :is(#top-toolbar, #sidebar, #home-rail, #sidebar-reopen-tab, #
 .page-scan .fp-home .fp-simulation-link { margin-top: 12px; }
 
 /* Shared by replay, the spatial editor and headset entry screens. */
-.page-simulation, .page-viewer, .page-webxr, .page-quest, .page-xr-world, .cs-help-dialog {
+.page-simulation, .page-webxr, .page-quest, .page-xr-world, .cs-help-dialog {
   --studio-ink: #edf6f3;
   --studio-muted: #a8bdbd;
   --studio-sage: #c5e8dc;
@@ -4948,11 +4948,7 @@ body.line-up-body :is(#top-toolbar, #sidebar, #home-rail, #sidebar-reopen-tab, #
 .page-agents #grant-panel .row { display:flex; flex-wrap:wrap; align-items:end; gap:12px; }
 .page-agents #grant-list .row { padding:10px 0; border-bottom:1px solid var(--line); font-size:13px; align-items:center; }
 .page-agents #grant-panel summary { cursor:pointer; }
-.page-agents #grant-result, .page-viewer #frame-tags li[aria-current] { color:#ffd25e; font-weight:600; }
-.page-viewer #frame-tags .frame-tags-stage span.cited { border:3px solid #ffd25e; background:rgba(251,199,60,.17); color:#fff; }
-.photo-proposal { margin-block: 12px; padding-block: 12px; border-top: 1px solid currentColor; }
-.photo-proposal input { width: 100%; margin-block: 8px; padding: 8px; font: inherit; }
-.photo-proposal .btn { margin: 4px 4px 4px 0; }
+.page-agents #grant-result { color:#ffd25e; font-weight:600; }
 
 .page-scan .fp-welcome-connect .fp-btn.is-secondary + .fp-btn.is-secondary,
 .page-scan .fp-set-account .fp-btn + .fp-btn.is-secondary { margin-top: 8px; }
@@ -4975,7 +4971,9 @@ html:has(> body.page-viewer) {
   --ed-second: 400 13px/18px var(--font-sans);
   --ed-label: 600 13px/18px var(--font-sans);
   --ed-line: var(--scan-sheet-edge);
-  --ed-field-line: color-mix(in srgb, var(--scan-control-line) 55%, transparent);
+  --ed-field-line: var(--scan-control-line);
+  /* The canon's red is 4:1 on a raised panel; words a person must read take it lighter, 5.5:1. */
+  --ed-error: color-mix(in srgb, var(--destructive) 70%, #fff);
   --ed-lift: 0 12px 32px -8px rgb(0 0 0 / 0.5), inset 0 1px 0 var(--ed-line);
   --ed-rail: 64px;
   --ed-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16' fill='none' stroke='%23a3babf' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4 6 4 4 4-4'/%3E%3C/svg%3E");
@@ -5012,6 +5010,8 @@ html:has(body.page-viewer), body.page-viewer { width: 100%; height: 100%; backgr
 .page-viewer .ed-btn.is-danger svg { color: var(--destructive); }
 .page-viewer .ed-btn:disabled { opacity: 0.55; cursor: default; }
 .page-viewer :is(.ed-btn, .ed-tab, .ed-row-main, .ed-grip, .ed-seg button, #home-rail button):focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+/* A filled button is the ring's own colour, so its ring goes outside it. */
+.page-viewer :is(.ed-btn.is-fill, button:is(.geo-placement-save, .map-plane-save, .sa-primary)):focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 
 /* ---- a form: a part with its name, a field with its label, a tick and what a line says when something is up */
 .page-viewer .ed-part { display: grid; gap: 10px; min-width: 0; }
@@ -5025,7 +5025,7 @@ html:has(body.page-viewer), body.page-viewer { width: 100%; height: 100%; backgr
 .page-viewer .ed-wrap { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .page-viewer :is(.ed-part, .ed-fold-body, .ed-stack, .layer-item, .register-card, .ed-pop) .ed-say { padding: 0; }
 .page-viewer :is(.ed-say, .ed-saved, [data-tone])[data-tone="warn"] { color: var(--warning); }
-.page-viewer :is(.ed-say, .ed-saved, [data-tone])[data-tone="error"] { color: var(--destructive); }
+.page-viewer :is(.ed-say, .ed-saved, [data-tone])[data-tone="error"] { color: var(--ed-error); }
 .page-viewer :is(.ed-say, .ed-saved, [data-tone])[data-tone="ok"] { color: var(--success); }
 .page-viewer ul.ed-say { padding-left: 18px; }
 /* An empty line takes no room. One that is read out when it changes stays in the page. */
@@ -5048,11 +5048,11 @@ html:has(body.page-viewer), body.page-viewer { width: 100%; height: 100%; backgr
 .page-viewer :is(input[type="checkbox"]:not(.ed-switch), input[type="range"], progress) { accent-color: var(--primary); }
 .page-viewer input[type="checkbox"]:not(.ed-switch) { flex: none; width: 18px; height: 18px; margin: 0; }
 .page-viewer .ed-saved { flex: none; margin: 0; padding: 0 16px; font: var(--ed-second); color: var(--muted-foreground); }
-.page-viewer .ed-saved.is-error { color: var(--destructive); }
+.page-viewer .ed-saved.is-error { color: var(--ed-error); }
 .page-viewer .ed-saved.is-warn { color: var(--warning); }
 .page-viewer .ed-saved.is-ok { color: var(--success); }
 .page-viewer .ed-btn.is-flash-ok { color: var(--success); }
-.page-viewer .ed-btn.is-flash-error { color: var(--destructive); }
+.page-viewer .ed-btn.is-flash-error { color: var(--ed-error); }
 /* A fold in a fold lines up with what is around it. */
 .page-viewer .ed-fold-body > .ed-fold { margin: 0 -16px; }
 .page-viewer .ed-fold-body > .ed-part { margin-top: 0; }
@@ -5107,7 +5107,7 @@ html:has(body.page-viewer), body.page-viewer { width: 100%; height: 100%; backgr
 .page-viewer .status-chip-icon { display: inline-flex; }
 .page-viewer .status-chip[data-tone="ok"] { color: var(--success); }
 .page-viewer .status-chip[data-tone="check"] { color: var(--warning); }
-.page-viewer .status-chip[data-tone="problem"] { color: var(--destructive); }
+.page-viewer .status-chip[data-tone="problem"] { color: var(--ed-error); }
 .page-viewer .status-chip:is([data-tone="busy"], [data-tone="info"]) { color: var(--info); }
 .page-viewer .scan-item.active .status-chip { background: var(--popover); }
 
@@ -5176,7 +5176,7 @@ html:has(body.page-viewer), body.page-viewer { width: 100%; height: 100%; backgr
 .page-viewer .quality-verdict-headline { font: var(--ed-control); }
 .page-viewer .quality-verdict[data-tone="ready"] .quality-verdict-headline { color: var(--success); }
 .page-viewer .quality-verdict[data-tone="needs-review"] .quality-verdict-headline { color: var(--warning); }
-.page-viewer .quality-verdict:is([data-tone="needs-rescan"], [data-tone="blocked"]) .quality-verdict-headline { color: var(--destructive); }
+.page-viewer .quality-verdict:is([data-tone="needs-rescan"], [data-tone="blocked"]) .quality-verdict-headline { color: var(--ed-error); }
 .page-viewer .quality-processing { display: flex; align-items: center; gap: 8px; }
 .page-viewer :is(.quality-spinner, .spinner) { flex: none; box-sizing: border-box; width: 16px; height: 16px; border: 2px solid var(--primary); border-right-color: transparent; border-radius: 50%; animation: ed-spin 1.1s linear infinite; }
 .page-viewer .spinner { width: 26px; height: 26px; border-width: 3px; }
@@ -5216,6 +5216,10 @@ html:has(body.page-viewer), body.page-viewer { width: 100%; height: 100%; backgr
 .page-viewer .frame-tags-stage { position: relative; border-radius: 8px; overflow: hidden; }
 .page-viewer .frame-tags-stage img { display: block; width: 100%; height: auto; }
 .page-viewer .frame-tags-stage span { position: absolute; box-sizing: border-box; border: 2px solid var(--primary); box-shadow: 0 0 0 1px var(--background); color: #ffffff; font: var(--ed-label); text-shadow: 0 1px 2px var(--background), 0 0 3px var(--background); }
+.page-viewer #frame-tags li[aria-current] { color: var(--warning); font-weight: 600; }
+.page-viewer #frame-tags .frame-tags-stage span.cited { border: 3px solid var(--warning); background: color-mix(in srgb, var(--warning) 17%, transparent); }
+.page-viewer .photo-proposal { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--ed-line); }
+.page-viewer .photo-proposal :is(strong, p, .ci-input) { flex-basis: 100%; margin: 0; }
 
 /* ---- a link and its code (src/viewer/scanner-share.ts, phone-server.ts) */
 .page-viewer .scanner-share { display: grid; gap: 8px; padding: 4px 10px 10px; }
@@ -5224,7 +5228,7 @@ html:has(body.page-viewer), body.page-viewer { width: 100%; height: 100%; backgr
 .page-viewer :is(.scanner-share-head small, .phone-server-note, .qr-caption) { font: var(--ed-second); color: var(--muted-foreground); }
 .page-viewer .scanner-share-head small[data-tone="check"] { color: var(--foreground); }
 .page-viewer .phone-server-url { font: var(--ed-label); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--muted-foreground); word-break: break-all; user-select: text; }
-.page-viewer .phone-server-error { color: var(--destructive); }
+.page-viewer .phone-server-error { color: var(--ed-error); }
 .page-viewer .world-link-qr { display: grid; justify-items: center; gap: 8px; }
 .page-viewer .qr-plate { padding: 8px; border-radius: 10px; background: #ffffff; line-height: 0; }
 .page-viewer .qr-plate svg { display: block; width: 100%; height: auto; max-width: 240px; }
@@ -5286,7 +5290,7 @@ html:has(body.page-viewer), body.page-viewer { width: 100%; height: 100%; backgr
 .page-viewer #jobs-list { width: 360px; }
 .page-viewer #help-menu .ed-menu { width: 320px; }
 .page-viewer #account-menu .ed-menu { width: 280px; }
-.page-viewer :is(.ed-menu, .ed-pop) .ed-btn:hover { background: var(--card); }
+.page-viewer :is(.ed-menu, .ed-pop) .ed-btn:not(.is-fill):hover { background: var(--card); }
 .page-viewer :is(.ed-menu, .ed-pop) hr { height: 1px; margin: 6px 10px; border: 0; background: var(--ed-line); }
 .page-viewer :is(.ed-menu, .ed-pop) .ed-row { padding: 4px 10px; border-radius: 8px; color: inherit; text-decoration: none; }
 .page-viewer :is(.ed-menu, .ed-pop) .ed-row + .ed-row::before, .page-viewer .ed-menu li + li > .ed-row::before { content: ""; position: absolute; left: 10px; right: 10px; top: 0; height: 1px; background: var(--ed-line); }
@@ -5541,7 +5545,7 @@ html:has(body.page-viewer), body.page-viewer { width: 100%; height: 100%; backgr
 .page-viewer .pv-marker:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 .page-viewer .pv-pending.label3d { pointer-events: none; }
 .page-viewer .ed-strip { position: relative; flex: none; display: flex; align-items: center; gap: 8px; max-width: 100%; box-sizing: border-box; padding: 4px; border-radius: 12px; background: var(--popover); box-shadow: var(--ed-lift); pointer-events: auto; }
-.page-viewer .ed-strip .ed-btn:hover { background: var(--card); }
+.page-viewer .ed-strip .ed-btn:not(.is-fill):hover { background: var(--card); }
 .page-viewer .ed-strip .ed-say { padding: 0 10px 0 4px; }
 .page-viewer .pv-count { font: var(--ed-control); white-space: nowrap; }
 .page-viewer #viewport:has(#photo-viewer:not([hidden])) :is(#view-dock, #room-here) { display: none; }
@@ -5651,11 +5655,24 @@ html:has(body.page-viewer), body.page-viewer { width: 100%; height: 100%; backgr
 .page-viewer .viewer-geomap-empty strong { font: var(--ed-heading); }
 .page-viewer .geomap-pin-wrapper { border: 0; background: none; }
 .page-viewer .geomap-pin { display: flex; align-items: center; justify-content: center; width: 32px; height: 32px; border: 2px solid var(--background); border-radius: 50% 50% 50% 0; background: var(--foreground); color: var(--background); font: var(--ed-label); transform: rotate(-45deg); }
-.page-viewer .geomap-pin-active { background: var(--primary); box-shadow: 0 0 0 3px var(--primary); }
+/* Each place keeps its own colour on the map and in its popup (PIN_COLORS in src/viewer/geomap.ts). */
+.page-viewer .viewer-geomap-swatch-0 { background: #c5e8dc; }
+.page-viewer .viewer-geomap-swatch-1 { background: #81c784; }
+.page-viewer .viewer-geomap-swatch-2 { background: #ff8a65; }
+.page-viewer .viewer-geomap-swatch-3 { background: #ce93d8; }
+.page-viewer .viewer-geomap-swatch-4 { background: #ffcc80; }
+.page-viewer .viewer-geomap-swatch-5 { background: #80deea; }
+.page-viewer .viewer-geomap-swatch-6 { background: #c5e1a5; }
+.page-viewer .viewer-geomap-swatch-7 { background: #fff176; }
+.page-viewer .viewer-geomap-swatch-8 { background: #ef9a9a; }
+.page-viewer .viewer-geomap-swatch-9 { background: #90caf9; }
+.page-viewer .geomap-pin-active { box-shadow: 0 0 0 3px var(--primary); }
 .page-viewer .viewer-geomap-pin-label { transform: rotate(45deg); }
 .page-viewer .geomap-popup .leaflet-popup-content-wrapper, .page-viewer .geomap-popup .leaflet-popup-tip { border-radius: 10px; background: var(--popover); color: var(--foreground); box-shadow: none; }
 .page-viewer .geomap-popup .leaflet-popup-content { margin: 0; font: var(--ed-second); }
 .page-viewer .viewer-geomap-popup-body { display: grid; gap: 4px; min-width: 180px; padding: 12px 14px; }
+.page-viewer .viewer-geomap-popup-head { display: flex; align-items: center; gap: 8px; }
+.page-viewer .viewer-geomap-popup-dot { flex: none; width: 10px; height: 10px; border-radius: 50%; }
 .page-viewer .viewer-geomap-popup-name { font: var(--ed-heading); overflow-wrap: anywhere; }
 .page-viewer .viewer-geomap-popup-coords { color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
 .page-viewer :is(.viewer-geomap-popup-link, .map-plane-credit a) { color: var(--primary); }
@@ -5709,7 +5726,7 @@ html:has(body.page-viewer), body.page-viewer { width: 100%; height: 100%; backgr
 .page-viewer #livefeed-dot.is-live { background: var(--success); }
 .page-viewer #livefeed-dot.is-error { background: var(--destructive); }
 .page-viewer #livefeed-status-badge { flex: 1; min-width: 0; padding: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.page-viewer #livefeed-status-badge.is-error { color: var(--destructive); }
+.page-viewer #livefeed-status-badge.is-error { color: var(--ed-error); }
 .page-viewer #livefeed-video-wrap { position: relative; background: var(--background); }
 .page-viewer #livefeed-video { display: block; width: 100%; height: 170px; object-fit: cover; }
 .page-viewer #livefeed-placeholder { position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted-foreground); pointer-events: none; }
@@ -5727,7 +5744,7 @@ html:has(body.page-viewer), body.page-viewer { width: 100%; height: 100%; backgr
 #scene-authoring .sa-row > label { display: flex; align-items: center; gap: 8px; color: var(--foreground); }
 #scene-authoring a { color: var(--primary); }
 #scene-authoring p, :is(#sa-evidence, #sa-history, #sa-relations, #sa-saved, #sa-draft) { margin: 0; color: var(--muted-foreground); }
-#scene-authoring #sa-message[data-error="true"] { color: var(--destructive); }
+#scene-authoring #sa-message[data-error="true"] { color: var(--ed-error); }
 #scene-authoring #sa-status { color: var(--warning); }
 #scene-authoring #sa-status[data-confirmed="true"] { color: var(--success); }
 :is(#sa-history, #sa-saved, #sa-evidence, #sa-relations) { max-height: 180px; overflow: auto; }
@@ -5765,7 +5782,8 @@ body.page-viewer.solved-splat :is(#top-toolbar, #sidebar, #home-rail, #sidebar-r
   .page-viewer input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"], [type="color"], [type="button"], [type="submit"], [type="reset"], [type="image"], [type="hidden"]), .page-viewer select, .page-viewer textarea { font-size: 16px !important; }
   .page-viewer .ed-btn, .page-viewer .ed-btn.is-small, .page-viewer .ed-here-up .ed-btn { height: 48px; }
   .page-viewer :is(.ci-input, .ci-select, .tag-chip, .ed-check, #scan-layers-point-size, .scan-health > summary, .health-why > summary, .health-limits > summary), .page-viewer .pv-chips .ci-select { min-height: 44px; }
-  .page-viewer :is(.geo-placement, #map-plane-panel, .georef-history-row, #scene-authoring, #sa-layer) button, .page-viewer :is(.geo-placement-form, #map-plane-panel) :is(input, select) { min-height: 44px; }
+  .page-viewer :is(.geo-placement, #map-plane-panel, .georef-history-row, #scene-authoring, #sa-layer) button { min-height: 48px; }
+  .page-viewer :is(.geo-placement-form, #map-plane-panel) :is(input, select) { min-height: 44px; }
   .page-viewer :is(.details-revert, .details-swatch, .stitch-swatch) { width: 44px; height: 44px; }
   .page-viewer .layer-item { min-height: 48px; }
   .page-viewer input[type="checkbox"]:not(.ed-switch) { width: 22px; height: 22px; }
@@ -5779,6 +5797,8 @@ body.page-viewer.solved-splat :is(#top-toolbar, #sidebar, #home-rail, #sidebar-r
   .page-viewer .ed-facts .ed-btn { height: 44px; margin: -12px 0; }
   .page-viewer .ed-numbers input { height: 44px; }
   .page-viewer .ed-seg button { height: 44px; }
+  .page-viewer button.ed-pill { min-height: 44px; }
+  .page-viewer .fp-toast .fp-btn { height: 48px; }
   .page-viewer .ed-grip { width: 24px; }
   .page-viewer #sidebar-grip { right: -12px; }
   .page-viewer #details-grip { left: -12px; }

@@ -738,6 +738,8 @@ export class WebXRProvider implements ARProvider, ImageHitTestContract {
    */
   private onSessionEnd(session: XRSession): void {
     if (this.session !== session) return
+    // When Finish & exit initiated this event the panel already called end().
+    if (this.xrPanel?.finishing) this.session = null
     // stop() fails the captures still waiting, so tearing down is all that is left.
     this.stop()
   }

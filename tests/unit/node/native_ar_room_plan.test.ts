@@ -123,7 +123,8 @@ test('Room outline is a row of More only where Room is offered, and a tap turns 
   assert.match(row, /room\.id = 'room-model-btn'/)
   const main = read('src/main.ts')
   assert.match(main, /const roomOffered = roomModelOffered\(nativeProbe, nativeActive\)/)
-  assert.match(main, /roomOffered: \(\) => roomOffered,\n\s*room: toggleRoomModel,/)
+  assert.match(main, /const canOutlineRoom = \(\) => roomOffered && walkKind !== 'object'/)
+  assert.match(main, /roomOffered: canOutlineRoom,\n\s*roomOn: roomModelWanted,\n\s*room: toggleRoomModel,/)
   const toggle = main.slice(main.indexOf('function toggleRoomModel(): void {'), main.indexOf('// ── Person capture'))
   assert.match(toggle, /rememberRoomModel\(!roomModelWanted\(\)\)/)
   assert.ok(!read('index.html').includes('room-model-btn'), 'the rail\'s button went with it')
@@ -137,8 +138,8 @@ test('Save room takes the room before the save, only with Room on and a provider
   assert.ok(room > 0, 'Save room asks for the room')
   assert.ok(room < save.indexOf('await sendWalk('), 'before the save, so the save carries it')
   const capture = main.slice(main.indexOf('async function captureRoomForScan(): Promise<void> {'), main.indexOf('// Set once AR has stopped under the scan'))
-  assert.match(capture, /^async function captureRoomForScan\(\): Promise<void> \{\n\s*if \(!roomModelWanted\(\) \|\| !\(provider instanceof NativeARProvider\) \|\| !provider\.canCaptureRoom\(\)\) return\n/,
-    'nothing runs unless Room is on and the native provider can')
+  assert.match(capture, /^async function captureRoomForScan\(\): Promise<void> \{\n\s*if \(!canOutlineRoom\(\) \|\| !roomModelWanted\(\) \|\| !\(provider instanceof NativeARProvider\) \|\| !provider\.canCaptureRoom\(\)\) return\n/,
+    'nothing runs unless this walk allows an outline, Room is on and the native provider can')
   assert.match(capture, /roomForUpload = room\.room/)
   // Once the room capture has ended the session, the Person button says that AR stopped, as after a failure.
   assert.match(capture, /if \(room\.outcome !== 'unavailable'\) \{\n\s*arStopped = true\n\s*autoCapture\.paused = true\n(\s*\/\/.*\n)*\s*if \(!clipRecorder\) setPersonCaptureUI\(false, ''\)\n\s*\}/,

@@ -573,13 +573,15 @@ function viewerFunction(name: string): string {
 test('switching Place leaves Move mode: the next one is not opened ready to be moved', () => {
   const calls: string[] = []
   let unsaved = 0
-  const selectActiveProject = new Function(
+  const { selectActiveProject, filters } = new Function(
     'moveMode', 'geoMap', 'unsavedChangeCount', 'window', 'placeHistory', 'letGoOfMove', 'loadWorldProject',
     `let activeProjectId = 'p1', requestedRoomId, homePicked, followsNewestScan, selectedScanId, scanToPickAgain, selectedTransformTarget, picked
+    let scanChoice = 'ticked', deskFloor = 'floor1'
+    const tickedScans = new Set(['scan1'])
     ${viewerFunction('leavesUnsaved')}
     ${viewerFunction('openPlace')}
     ${viewerFunction('selectActiveProject')}
-    return selectActiveProject`,
+    return { selectActiveProject, filters: () => [scanChoice, deskFloor, ...tickedScans] }`,
   )(
     { exit: () => { calls.push('leave Move mode') } },
     { close: () => {} },
@@ -588,16 +590,18 @@ test('switching Place leaves Move mode: the next one is not opened ready to be m
     { visit: (projectId: string) => { calls.push(`history ${projectId}`) } },
     () => {},
     () => { calls.push('load') },
-  ) as (projectId: string) => void
+  ) as { selectActiveProject(projectId: string): void; filters(): Array<string | null> }
 
   selectActiveProject('p1')
   assert.deepEqual(calls, [], 'the Place already open is left as it is')
   unsaved = 1
   selectActiveProject('p2')
   assert.deepEqual(calls, [], 'so is one the person decided not to leave')
+  assert.deepEqual(filters(), ['ticked', 'floor1', 'scan1'])
   unsaved = 0
   selectActiveProject('p2')
   assert.deepEqual(calls, ['history p2', 'leave Move mode', 'load'])
+  assert.deepEqual(filters(), ['all', null], 'the new Place starts with its own floors and scans')
 })
 
 test('a tap on a label chip finds its object: the chip under the point, else for a finger the nearest one', () => {

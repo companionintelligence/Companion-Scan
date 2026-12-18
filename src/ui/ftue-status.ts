@@ -24,6 +24,7 @@ import { shellSignedIn } from '../shared/shell-sign-in.ts'
 import { signOut } from '../shared/sign-out.ts'
 import { serverAnsweredAt } from '../project/server-problem.ts'
 import { openScanPairDialog } from './scan-pair-dialog.ts'
+import { headsetGuidance } from './platform-advice.ts'
 import { enterCodeLink, ENTER_CODE_LABEL, isGuestLink, pairLink, SCAN_QR_LABEL, scanPairButton } from './pair-entry.ts'
 import { mountServerForm } from './server-setting.ts'
 import { ACCOUNT_MANAGEMENT_URL, openInAppSheet, openLegalNotices } from './legal-notices.ts'
@@ -360,7 +361,7 @@ export function drawFtueRows(list: HTMLElement, rows: FtueRow[]): void {
     }
     if (row.control?.action === 'scan-qr') {
       li.append(scanPairButton(list.ownerDocument, undefined, row.control.text))
-      if (row.manualPair) {
+      if (row.manualPair && !headsetGuidance(list.ownerDocument)) {
         const enter = list.ownerDocument.createElement('button')
         enter.type = 'button'
         enter.className = 'cs-btn cs-pair'

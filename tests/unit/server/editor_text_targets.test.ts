@@ -233,6 +233,19 @@ test('the editor draws with the redesign\'s colours: none of the retired mint or
   assertEquals(html.match(/\bclass="[^"]*\b(?:job-btn|layer-meta|layer-tool|edit-section|vu-[\w-]+)/g), null, 'nor in the page')
 })
 
+test('words in red are the lighter red, a filled button shows its ring outside it and each place keeps its pin colour', () => {
+  // --destructive is 4:1 on a raised panel (#143e48); --ed-error, the same red lightened, is 5.5:1.
+  // An icon needs 3:1, so an svg keeps the canon's red.
+  const red = RULES.filter((rule) => !/\bsvg\b/.test(rule.selector) && /(?:^|[\s;{])color:\s*var\(--destructive\)/.test(rule.body)).map((rule) => `${rule.line}: ${rule.selector}`)
+  assertEquals(red, [], 'words in red take --ed-error')
+  assertMatch(sheet, /--ed-error: color-mix\(in srgb, var\(--destructive\) 70%, #fff\);/)
+  const ring = RULES.find((rule) => rule.selector.includes('.ed-btn.is-fill') && rule.selector.includes(':focus-visible'))
+  assert(ring && /outline-offset:\s*2px/.test(ring.body), 'a filled button is the ring\'s colour, so its ring is drawn outside it')
+  const pins = /const PIN_COLORS = \[([^\]]*)\]/.exec(read('src/viewer/geomap.ts'))?.[1].match(/#[0-9a-f]{6}/gi) ?? []
+  assertEquals(pins.length, 10)
+  pins.forEach((colour, n) => assert(RULES.some((rule) => rule.selector === `.viewer-geomap-swatch-${n}` && rule.body.includes(colour)), `swatch ${n} is ${colour}`))
+})
+
 test('sizeAt works out px and the type tokens, and refuses what it cannot', () => {
   assertEquals(sizeAt('11px', TOUCH), 11)
   assertEquals(sizeAt('var(--ed-second)', MOUSE), 13)
@@ -267,4 +280,6 @@ test('G32: on a touch screen a button is a 48px target, a layer\'s row too, and 
   assertMatch(html, /\sid="scan-layers-list"/)
   assertMatch(read('src/viewer/scan-layers-panel.ts'), /row\.className = 'layer-item'/, 'the panel\'s rows are .layer-item')
   assert(px(onTouch('.layer-item', 'min-height'), 'a layer row') >= TOUCH_BUTTON_PX, 'a scan layer\'s row is 48px')
+  assertEquals(px(onTouch('.fp-toast .fp-btn', 'height'), 'the toast\'s Undo'), TOUCH_BUTTON_PX)
+  assert(px(onTouch('button.ed-pill', 'min-height'), 'a pill that can be pressed') >= TOUCH_TARGET_PX)
 })

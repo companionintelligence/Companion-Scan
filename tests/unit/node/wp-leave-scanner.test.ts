@@ -151,18 +151,21 @@ test('when ARKit stops the session under a scan, the scanner says why, and its a
   assert.equal([...handler.matchAll(/\breturn\b/g)].length, 3, 'and returns at those three checks only')
   // Finish opens its sheet after AR stopped too: the room is named and saved there. "Stop scanning?" is gone (0009).
   assert.doesNotMatch(main, /Stop scanning\?/)
-  // Set by the failure, and by Room's capture (captureRoomForScan, R-18), which ends the session on purpose before the save,
-  // and by nothing else.
+  // A failure stops tracking. Room capture and Finish & exit both release the session before review.
   const setters = [...main.matchAll(/\barStopped = true\b/g)].map((match) => match.index)
   const roomCapture = main.indexOf('async function captureRoomForScan(): Promise<void> {')
   assert.notEqual(roomCapture, -1, 'the scanner has the room capture')
   const roomCaptureEnd = main.indexOf('\n  }\n', roomCapture)
-  assert.equal(setters.length, 2, 'set only by the failure and by the room capture')
+  assert.equal(setters.length, 3, 'only failure, room capture and explicit XR exit stop tracking')
   assert.equal(setters.filter((index) => index > roomCapture && index < roomCaptureEnd).length, 1, "one of them is the room capture's")
-  assert.match(main, /endScanBtn\.addEventListener\('click', \(\) => void stopScan\(\)\)/, 'Stop and the sheet run the same ending')
+  const stopButton = main.indexOf("endScanBtn.addEventListener('click', () => {")
+  assert.notEqual(stopButton, -1)
+  const onStop = code(main.slice(stopButton, main.indexOf('\n  })', stopButton)))
+  assert.match(onStop, /if \(pressedByXrPanel\(endScanBtn\)\) \{\s*xrEnded = true\s*arStopped = true\s*autoCapture\.paused = true\s*disableCaptureControls\([^\n]+\)\s*\}\s*void stopScan\(\)\s*$/,
+    'only the XR panel marks tracking ended, then every Stop opens the same review as the failure sheet')
   // Keep scanning after AR stopped under Finish goes back paused, and Keep the scan open after AR stopped while the scan was
   // saving says so then, since the handler said nothing.
-  const stopScan = code(main.slice(main.indexOf('async function stopScan(): Promise<void> {'), main.indexOf("endScanBtn.addEventListener('click', () => void stopScan())")))
+  const stopScan = code(main.slice(main.indexOf('async function stopScan(): Promise<void> {'), stopButton))
   assert.match(stopScan, /closed: \(\) => \{\n\s*if \(finishSheet === sheet\) finishSheet = null\n\s*if \(!endingScan\) autoCapture\.paused = arStopped\n/)
   const reopen = code(main.slice(main.indexOf('function reopenWalk(): void {'), main.indexOf('\n  }\n', main.indexOf('function reopenWalk(): void {'))))
   for (const part of [stopScan, reopen]) assert.doesNotMatch(part, /autoCapture\.paused = false/, 'nothing in the ending unpauses auto-capture under a stopped AR')
