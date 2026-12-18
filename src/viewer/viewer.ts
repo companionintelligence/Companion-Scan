@@ -489,6 +489,9 @@ function drawBarSignIn(): void {
   const account = document.getElementById('account-menu')
   // Its other entries, a code for another browser, are in the menu alone.
   if (account) account.hidden = on && !document.getElementById('editor-pair')
+  // In a narrow window More opens Account (./editor-layout.ts): with no menu to open it goes too.
+  const more = document.querySelector<HTMLElement>('#rest-menu [data-opens="account-menu"]')
+  if (more) more.hidden = !account || account.hidden
 }
 
 /** An app signs in through the system browser. A web page goes to the server's sign-in and comes back. */
@@ -516,6 +519,7 @@ async function refreshAccountChip(): Promise<void> {
       accountState = 'off'
       chip.remove()
       if (!isNativeShell()) document.getElementById('account-menu')!.remove()
+      drawBarSignIn()
       return
     }
     // Keep both account actions separate from Place links, which can also show QR codes.

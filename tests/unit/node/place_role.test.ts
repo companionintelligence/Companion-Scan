@@ -178,6 +178,16 @@ test('a scan\'s Advanced keeps what it shows for a link that can only look, with
   for (const id of jobs) assert.equal(edit.get(id), true, id)
 })
 
+test('More has no Account while the Account menu is hidden or gone', () => {
+  const viewer = read('src/viewer/viewer.ts')
+  const draw = fn(viewer, 'drawBarSignIn')
+  assert.match(draw, /document\.querySelector<HTMLElement>\('#rest-menu \[data-opens="account-menu"\]'\)/)
+  assert.match(draw, /if \(more\) more\.hidden = !account \|\| account\.hidden/)
+  // Sign-in off: the menu is taken away, and More's Account with it.
+  assert.match(fn(viewer, 'refreshAccountChip'), /document\.getElementById\('account-menu'\)!\.remove\(\)\n {6}drawBarSignIn\(\)\n {6}return/)
+  assert.match(read('viewer.html'), /<button [^>]*data-opens="account-menu"/)
+})
+
 test('the server\'s part is said as it is: the routes that ask for a role and the ones that ask for none', () => {
   for (const path of ['src/viewer/place-role.ts', 'docs/product/UI_MANUAL.md']) {
     const text = read(path).replace(/\s+/g, ' ')
