@@ -62,6 +62,37 @@ class BoxEditorTest {
         assertEquals(detected, editor.merged(detected))
     }
 
+    @Test fun renamingAGuideRequiresPositioningBeforeAnyReviewedBoxCanBeSaved() {
+        val guide = chair.copy(estimated = false)
+        for (move in listOf(false, true)) {
+            editor.reset(3)
+            assertFalse(editor.rename(guide, "Seat"))
+            assertTrue(editor.prompt.orEmpty().contains("Move or Fit box"))
+            assertTrue(editor.edits.isEmpty() && editor.originals.isEmpty() && editor.deleted.isEmpty())
+            assertFalse(editor.canUndo || editor.active)
+            assertEquals(listOf(guide), editor.merged(listOf(guide)))
+            if (move) {
+                assertTrue(editor.move(guide))
+                tick(false)
+                tick(true)
+                tick(true, ray(.6, .5))
+                assertTrue(tick(false))
+            } else {
+                assertTrue(editor.fit(guide))
+                tick(false)
+                tick(true, ray(-.5, .1))
+                tick(false, ray(.4, .9))
+                assertTrue(tick(true, ray(.4, .9)))
+            }
+            val placed = editor.edits.single()
+            assertTrue(placed.estimated)
+            // A new detector observation must not replace the edited geometry.
+            assertTrue(editor.rename(guide, "Seat"))
+            assertEquals(placed.copy(label = "Seat"), editor.edits.single())
+            assertNull(editor.prompt)
+        }
+    }
+
     @Test fun updatesOverrideDriftingDetectionsAndDeletionKeepsExactlyOneOriginal() {
         val desk = chair.copy(id = 11, label = "Desk")
         val drifting = chair.copy(center = Vec3(1.0, 1.0, 1.0))

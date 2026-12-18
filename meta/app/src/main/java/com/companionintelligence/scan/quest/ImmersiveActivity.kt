@@ -120,7 +120,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
     private lateinit var settings: AppSettings
     private val poses = PoseRingBuffer()
-    private val epochs = EpochTracker()
+    private val epochs = EpochTracker(::endMappedSegment)
     private val uploader = KeyframeUploader(log = { Log.i(TAG, "[upload] $it") }, warn = { m, e -> Log.w(TAG, "[upload] $m", e) })
     private val panel = ControlPanel(this)
     private val main = Handler(Looper.getMainLooper())
@@ -329,6 +329,7 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
     private var captureRoom: RoomWalk? = null
     private var roomQuestion: RoomOffer? = null
     private var syncLost = false
+    private var interruptedByTracking = false
 
     @OptIn(SpatialSDKExperimentalSplatAPI::class)
     override fun registerFeatures(): List<SpatialFeature> = listOf(
@@ -922,7 +923,7 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
             }
             if (offer == null && consent.isGranted(server, identity.first)) {
                 val mapped = trackedPlanes()
-                val question = RoomOffer(server, identity, epochs.current(), mapped, room::freezeMesh)
+                val question = RoomOffer(server, identity, epochs.current(), mapped, room.recovery, room::freezeMesh)
                 roomQuestion = question
                 val unavailable = when {
                     !room.loaded -> room.status
@@ -932,7 +933,7 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
                 }
                 Log.i(TAG, "capture: reviewing room, mapped=${question.snapshot != null}")
                 panel.askAboutRoom(question.snapshot, server, unavailable,
-                    if (room.loaded) "Reload room" else room.action ?: "Check room",
+                    question.recovery,
                     destination = roomJoin.destination?.place)
                 return
             }
@@ -971,6 +972,7 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
         }
         syncTool.clear()
         syncLost = false
+        interruptedByTracking = false
         captureRoom = approved
         captureDestination = roomJoin.consume()
         if (approved != null) Log.i(TAG, "room: approved before capture")
@@ -1000,6 +1002,16 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
         if (!room.permitted()) return emptyList()
         room.update(SystemClock.uptimeMillis(), head.position, force = true)
         return room.planes
+    }
+
+    // A new stage origin invalidates the reviewed geometry. Close the queue
+    // before publishing a pose from that origin. Never attach the old room to
+    // a later segment or start another upload without reviewing the map again.
+    private fun endMappedSegment() {
+        if (captureRoom == null || !::capture.isInitialized || !capture.isCapturing) return
+        Log.i(TAG, "capture: tracking changed, ending mapped walk")
+        interruptedByTracking = true
+        onStopCapture()
     }
 
     override fun onStopCapture() {
@@ -1047,11 +1059,12 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
         Log.i(TAG, "capture: room choice, include=$add mapped=${offer.snapshot != null}")
         if (add && offer.snapshot == null) {
             // Loading or changing permissions may pause the activity. Do not start implicitly.
-            if (!scanBusy() && room.action != null) {
+            // Main shows the current room status, including errors and completed maps.
+            message = null
+            if (!scanBusy() && offer.mayRequest(room.recovery, room.planes)) {
                 if (room.loaded) room.clear()
                 onLoadRoom()
             }
-            message = "Loading the floor plan. Press Start scan again when the map appears."
         } else {
             beginCapture(offer, add, includeMesh)
         }
@@ -1736,6 +1749,7 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
                 walk.mismatch(epochs.current(), mapped) == null && mapped.any { it.label == "Floor" }) syncTool.button else null,
             syncPrompt = if (syncLost) "Sync point lost. Set it again." else syncTool.prompt,
             syncPlaced = syncTool.point != null,
+            interruptedByTracking = interruptedByTracking && !scanning,
             boxes = boxStatus(uploading && walk != null && walk.mismatch(epochs.current(), mapped) == null),
             viewer = viewer,
             roomIssue = when {

@@ -23,6 +23,7 @@ import com.companionintelligence.scan.quest.pose.Vec3
 import com.companionintelligence.scan.quest.scene.RoomCapture
 import com.companionintelligence.scan.quest.scene.RoomMesh
 import com.companionintelligence.scan.quest.scene.RoomPlane
+import com.companionintelligence.scan.quest.scene.RoomRecovery
 import com.companionintelligence.scan.quest.scene.SceneQuestion
 import com.companionintelligence.scan.quest.upload.KeyframeUploader
 import com.companionintelligence.scan.quest.upload.RoomResult
@@ -259,6 +260,11 @@ class ControlPanelScreensTest {
         press(root, "Edit box")
         shot("14-box-edit")
         val field = shown<android.widget.EditText>(root).single()
+        val extended = "🪑".repeat(48)
+        field.setText(extended + "X")
+        assertEquals(extended, field.text.toString())
+        field.text.replace(2, 4, "A🪑")
+        assertEquals("🪑A" + "🪑".repeat(46), field.text.toString())
         field.setText("Mug")
         render(selected)
         assertEquals("Mug", field.text.toString())
@@ -1104,6 +1110,28 @@ class ControlPanelScreensTest {
     }
 
     @Test
+    fun pendingRoomReviewReportsCurrentStatusWithoutStartingOrGrantingConsent() {
+        val c = context()
+        val calls = mutableListOf<String>()
+        val panel = ControlPanel(Recorder(calls)) { now }
+        val root = panel.build(c, settings(c))
+        val ready = PanelStatus.snapshot(PanelFixtures.ready())
+        panel.render(ready)
+        panel.askAboutRoom(null, PanelFixtures.SERVER, "Waiting for room", RoomRecovery.CHECK)
+        now += 500
+        panel.render(ready.copy(scene = ControlPanel.Scene(status = "Mapped kitchen", roomLoaded = true)))
+        lay(root)
+        val texts = shown<android.widget.TextView>(root).map { it.text.toString() }
+        assertTrue(texts.any { it.contains("Mapped kitchen") })
+        assertFalse(texts.any { it.contains("Waiting for room") })
+        assertTrue(calls.isEmpty())
+        assertEquals(ControlPanel.Page.ROOM, panel.shownPage)
+        press(root, "Check room")
+        assertEquals(ControlPanel.Page.MAIN, panel.shownPage)
+        assertEquals(listOf("room true"), calls)
+    }
+
+    @Test
     fun waitingNeverStartsOrDeclinesAndAnUnavailableRoomOffersRecovery() {
         val c = context()
         val calls = mutableListOf<String>()
@@ -1269,6 +1297,13 @@ class ControlPanelScreensTest {
         press(root, "Stop & save")
         assertEquals("stop", calls.last())
         assertFalse(calls.any { it.startsWith("room ") })
+        val interrupted = ControlPanel.Scene(interruptedByTracking = true)
+        panel.show(ControlPanel.Page.MAIN)
+        panel.render(PanelStatus.snapshot(PanelFixtures.saving()).copy(scene = interrupted))
+        assertTrue(shown<android.widget.TextView>(root).any { it.text.contains("Saving the first part") })
+        panel.render(ready.copy(scene = interrupted))
+        assertTrue(shown<android.widget.TextView>(root).any { it.text.contains("start a new walk") })
+        save("11e-tracking-reset")
     }
 
     @Test

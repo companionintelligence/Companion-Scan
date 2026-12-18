@@ -43,6 +43,7 @@ import com.companionintelligence.scan.quest.qr.QrView
 import com.companionintelligence.scan.quest.pose.RigidPose
 import com.companionintelligence.scan.quest.scene.RoomPlane
 import com.companionintelligence.scan.quest.scene.RoomSnapshot
+import com.companionintelligence.scan.quest.scene.RoomRecovery
 import com.companionintelligence.scan.quest.scene.RoomSummary
 import com.companionintelligence.scan.quest.scene.RoomWalk
 import com.companionintelligence.scan.quest.scene.SceneFocus
@@ -155,6 +156,7 @@ class ControlPanel(
         val syncAction: String? = null,
         val syncPrompt: String? = null,
         val syncPlaced: Boolean = false,
+        val interruptedByTracking: Boolean = false,
         val boxes: Boxes? = null,
     )
 
@@ -354,6 +356,7 @@ class ControlPanel(
     private var consentBody: TextView? = null
     private var roomBody: TextView? = null
     private var roomQuestion = ""
+    private var checkingRoom = false
     private var roomReadyAt = 0L
     private var roomAction = "Start + room"
     private var photosOnly: PanelButton? = null
@@ -460,6 +463,9 @@ class ControlPanel(
             clearSceneSelection()
         }
         last = s
+        if (page == Page.ROOM && checkingRoom) {
+            set(roomBody, "${s.scene.roomIssue ?: s.scene.status}\n$roomQuestion")
+        }
         val boxes = s.scene.boxes.takeIf { s.scanning }
         toolsButton?.let { button ->
             if (boxes == null) button.set("Details", PanelIcon.DETAILS, ButtonFill.NORMAL)
@@ -493,8 +499,12 @@ class ControlPanel(
             else -> Status("Prepare your scan", Tone.IDLE)
         }
         // Like the phone camera, keep one next view above the counts and controls.
-        set(headline, s.scene.syncPrompt ?: s.scanGuide ?: focus.value)
-        val headlineColor = when (focus.tone) {
+        val interrupted = s.scene.interruptedByTracking && !s.scanning && problem == null &&
+            !s.withdrawing && s.upload.tone != Tone.BAD
+        val resetHint = if (s.saving) "Tracking reset. Saving the first part…"
+            else "Tracking reset. Check the floor and start a new walk."
+        set(headline, if (interrupted) resetHint else s.scene.syncPrompt ?: s.scanGuide ?: focus.value)
+        val headlineColor = if (interrupted) Theme.CAUTION_TEXT else when (focus.tone) {
             Tone.BAD -> Theme.CAUTION_TEXT
             Tone.OK -> Theme.ACCENT
             else -> Theme.TITLE
@@ -771,7 +781,17 @@ class ControlPanel(
         private val note = ui.text("", Type.SMALL, Theme.NOTICE).apply { maxLines = 2 }
         private val name = ui.field("", "New object name").apply {
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
-            filters = arrayOf(android.text.InputFilter.LengthFilter(48))
+            // The upload and editor limit names to 48 Unicode code points.
+            // Android's LengthFilter would count supplementary characters twice.
+            filters = arrayOf(android.text.InputFilter { src, start, end, dest, from, to ->
+                val remaining = 48 - Character.codePointCount(dest, 0, from) -
+                    Character.codePointCount(dest, to, dest.length)
+                when {
+                    remaining <= 0 -> ""
+                    Character.codePointCount(src, start, end) <= remaining -> null
+                    else -> src.subSequence(start, Character.offsetByCodePoints(src, start, remaining))
+                }
+            })
             contentDescription = "Object name"
         }
         private fun command(action: BoxAction) {
@@ -1887,21 +1907,25 @@ class ControlPanel(
     }
 
     internal fun askAboutRoom(
-        map: RoomSnapshot?, server: String, unavailable: String = "", recovery: String = "Load room",
+        map: RoomSnapshot?, server: String, unavailable: String = "", recovery: RoomRecovery = RoomRecovery.LOAD,
         destination: String? = null,
     ) {
         roomReadyAt = clockMs() + START_TAP_GUARD_MS
         meshAvailable = map?.hasMesh == true
         addMesh?.visibility = if (meshAvailable) View.VISIBLE else View.GONE
-        roomAction = if (map == null) recovery else "Start + room"
+        checkingRoom = map == null && recovery == RoomRecovery.CHECK
+        roomAction = if (map == null) recovery.title else "Start + room"
         addRoom?.set(roomAction, PanelIcon.UPLOAD, ButtonFill.PRIMARY)
-        roomQuestion = if (map == null) {
+        roomQuestion = if (checkingRoom) {
+            "Check room returns to the map. Press Start scan again to review it.\n" +
+                "Photos only starts without a floor plan or sync point.\nServer: $server"
+        } else if (map == null) {
             "$unavailable\nLoad a room for a floor plan and sync point. Photos only starts without them.\nServer: $server"
         } else {
             val surfaces = if (map.count == 1) "one mapped surface" else "${map.count} mapped surfaces"
             val disclosure = if (meshAvailable) "\nA 3D mesh can reveal belongings." else ""
             "$surfaces · ${map.summary.review}\n" +
-                "Start + room sends outlines, boxes you edit, and any sync point and heading on Stop or pause. " +
+                "Start + room sends outlines, edited boxes and any sync point and heading on Stop or pause. Tracking resets stop the walk. " +
                 "Anyone with scan access can see the layout.$disclosure\nServer: $server"
         }
         if (destination != null) {
@@ -1911,7 +1935,7 @@ class ControlPanel(
         roomOutlines = map?.preview().orEmpty()
         roomPreview?.show(roomOutlines, null, null)
         roomPreview?.visibility = if (map == null) View.GONE else View.VISIBLE
-        set(roomBody, roomQuestion)
+        set(roomBody, if (checkingRoom) "$unavailable\n$roomQuestion" else roomQuestion)
         show(Page.ROOM)
     }
 

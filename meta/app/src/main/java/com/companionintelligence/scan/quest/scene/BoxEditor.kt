@@ -110,8 +110,15 @@ internal class BoxEditor {
     }
 
     fun rename(target: SceneAnchor, label: String): Boolean {
+        if (!active) prompt = null
         if (!validLabel(label)) return false
         val box = editable(target) ?: return false
+        // A bearing-only guide has a provisional display depth. A name alone
+        // must never turn that depth into a reviewed room box.
+        if (!box.estimated) {
+            prompt = "Use Move or Fit box to position this guide, then rename it."
+            return false
+        }
         val clean = cleanLabel(label)
         if (box.label == clean) return false
         return save(box.copy(label = clean), target)

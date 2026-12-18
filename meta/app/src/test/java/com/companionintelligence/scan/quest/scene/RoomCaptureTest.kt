@@ -3,6 +3,7 @@ package com.companionintelligence.scan.quest.scene
 import com.companionintelligence.scan.quest.PanelFixtures
 import com.companionintelligence.scan.quest.PanelStatus
 import com.companionintelligence.scan.quest.pose.CoordinateConversions
+import com.companionintelligence.scan.quest.pose.EpochTracker
 import com.companionintelligence.scan.quest.pose.PinholeIntrinsics
 import com.companionintelligence.scan.quest.pose.Quat
 import com.companionintelligence.scan.quest.pose.RigidPose
@@ -29,6 +30,20 @@ import java.io.File
 import java.util.concurrent.TimeUnit
 
 class RoomCaptureTest {
+    @Test fun roomRecoveryOnlyRunsTheActionReviewedAndProtectsLateFloors() {
+        for (shown in RoomRecovery.entries) {
+            val offer = RoomOffer("https://server/", null to null, 7, emptyList(), shown)
+            for (current in RoomRecovery.entries) {
+                assertEquals(shown == current && shown != RoomRecovery.CHECK, offer.mayRequest(current, emptyList()))
+            }
+            assertFalse(offer.mayRequest(RoomRecovery.RELOAD, planes))
+            assertNull(offer.approve(7, planes, true, false))
+        }
+        val ready = RoomOffer("https://server/", null to null, 7, planes, RoomRecovery.RELOAD)
+        assertFalse(ready.mayRequest(RoomRecovery.RELOAD, emptyList()))
+        assertTrue(ready.approve(7, planes, true, false) != null)
+    }
+
     private val floor = listOf(Vec3.ZERO, Vec3.X * 4.0, Vec3(4.0, 0.0, 3.0), Vec3.Z * 3.0)
     private val ceiling = floor.map { it + Vec3.Y * 2.5 }
     private val planes = buildList {
@@ -215,6 +230,34 @@ class RoomCaptureTest {
             response = ""","roomPlaneCount":7,"roomPlaneStatus":"saved","syncPointStatus":"saved" """)
         assertEquals(mark.document(), request["room"]!!.jsonObject["syncAnchor"])
         assertEquals("7 room planes saved · Sync point saved", status.room!!.message)
+    }
+
+    @Test
+    fun aTrackingBreakClosesOnlyTheReviewedSegmentBeforeTheNewOriginIsPublished() {
+        var active: RoomWalk? = null
+        val saved = mutableListOf<RoomWalk.Save>()
+        lateinit var tracker: EpochTracker
+        tracker = EpochTracker {
+            active?.let { saved += it.finish(tracker.current(), true, planes, mark, false) }
+            active = null
+        }
+        repeat(7) { tracker.bump(it * 1_000_000_000L) }
+        active = RoomOffer("https://server/", identity, 7, planes).approve(7, planes, true, false)!!
+        val prior = RigidPose.IDENTITY
+        val next = RigidPose(Vec3(0.566, 0.0, 0.0), Quat.fromAxisAngle(Vec3.Y, Math.toRadians(61.17)))
+        assertTrue(EpochTracker.isTrackingJump(prior, next, 11_111_111L))
+        val at = 10_333_000_000L
+        assertTrue(tracker.noteJump(at))
+        assertFalse(tracker.noteJump(at + 11_111_111L))
+        assertEquals(8, tracker.epochAt(at))
+        val room = saved.single().room!!
+        assertEquals(7, room.epoch)
+        val (status, request) = send(epochs = listOf(tracker.epochAt(at - 1)), approved = room,
+            response = ""","roomPlaneCount":7,"roomPlaneStatus":"saved","syncPointStatus":"saved" """)
+        assertTrue(status.room!!.complete)
+        assertEquals(mark.document(), request["room"]!!.jsonObject["syncAnchor"])
+        tracker.bump(at + 1_000_000_000L)
+        assertEquals(1, saved.size)
     }
 
     @Test

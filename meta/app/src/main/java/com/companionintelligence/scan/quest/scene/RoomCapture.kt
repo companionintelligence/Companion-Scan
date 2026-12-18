@@ -138,18 +138,30 @@ internal class ApprovedRoom(
     }
 }
 
+internal enum class RoomRecovery(val title: String) {
+    LOAD("Load room"), CHECK("Check room"), SETUP("Space Setup"), RETRY("Retry room"), RELOAD("Reload room")
+}
+
+private fun hasOneFloor(planes: List<RoomPlane>) =
+    (planes.singleOrNull { it.label == "Floor" }?.corners?.size ?: 0) >= 3
+
 /** An offer expires when dismissed, paused or used. The account key is local and never serialized. */
 internal class RoomOffer(
     val server: String,
     private val identity: Pair<String?, String?>,
     epoch: Int,
     planes: List<RoomPlane>,
+    val recovery: RoomRecovery = RoomRecovery.CHECK,
     mesh: () -> RoomMesh? = { null },
 ) {
-    private val source = RoomCapture.begin(epoch, planes)?.takeIf {
-        planes.singleOrNull { it.label == "Floor" }?.corners?.size?.let { size -> size >= 3 } == true
-    }
+    private val source = RoomCapture.begin(epoch, planes)?.takeIf { hasOneFloor(planes) }
     val snapshot = source?.snapshot(epoch, planes, mesh)
+
+    // A pending request can finish while the question is visible. Never turn a
+    // check into Space Setup or discard a floor that became tracked meanwhile.
+    fun mayRequest(current: RoomRecovery, planes: List<RoomPlane>) =
+        snapshot == null && recovery == current && recovery != RoomRecovery.CHECK &&
+            (current != RoomRecovery.RELOAD || !hasOneFloor(planes))
 
     fun matches(server: String, identity: Pair<String?, String?>) =
         server == this.server && identity == this.identity
