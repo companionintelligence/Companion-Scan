@@ -15,10 +15,13 @@ import type { ProjectLocationEntry } from './geomap.ts'
 /** Places this close to the open one are listed first, with how far they are. */
 export const NEAR_PLACE_M = 50
 
+/** Under the open place when the list of places couldn't be read, as on a link without a session. */
+export const PLACES_UNREAD = 'Other places couldn\'t be listed.'
+
 export interface PlaceMenuRow {
   projectId: string
   name: string
-  /** 5 rooms. / No rooms yet / 2 rooms. Same address. */
+  /** 5 rooms. / No rooms yet / 2 rooms. Same address. / No rooms yet. 11 m away. */
   meta: string
   current: boolean
 }
@@ -28,6 +31,8 @@ export interface PlaceMenuView {
   shared: Array<PlaceMenuRow & { role: string }>
   /** The scans no place holds, which the editor opens like a place. Null when there are none and it isn't open. */
   older: PlaceMenuRow | null
+  /** The list of places couldn't be read: the open place is there alone. */
+  unread: boolean
 }
 
 type Located = Pick<ProjectLocationEntry, 'projectId' | 'name' | 'lat' | 'lng' | 'address' | 'scanCount'>
@@ -42,11 +47,17 @@ function metresBetween(a: Located, b: Located): number | null {
 
 const addressKey = (place: Located): string => place.address?.trim().toLocaleLowerCase() ?? ''
 
-/** What the menu lists, from the server's two answers about places. The open place is first, then those near it. */
-export function placeMenuView(places: readonly Located[], projects: readonly Project[], activeId: string | null): PlaceMenuView {
-  const active = places.find((place) => place.projectId === activeId) ?? null
-  const view: PlaceMenuView = { own: [], shared: [], older: null }
-  const rows = places.map((place) => {
+/**
+ * What the menu lists, from the server's two answers about places. The open place is first, then those near it. `places`
+ * is null when its list couldn't be read. `open` is the open place as its world names it, listed when the list has no
+ * row for it, as the phone's place switcher lists the place Home shows (src/ui/fp/home-screen.ts).
+ */
+export function placeMenuView(places: readonly Located[] | null, projects: readonly Project[], activeId: string | null, open: Located | null = null): PlaceMenuView {
+  const read = places ?? []
+  const listed = open && open.projectId === activeId && !read.some((place) => place.projectId === open.projectId) ? [open, ...read] : read
+  const active = listed.find((place) => place.projectId === activeId) ?? null
+  const view: PlaceMenuView = { own: [], shared: [], older: null, unread: places === null }
+  const rows = listed.map((place) => {
     const project = projects.find((candidate) => candidate.projectId === place.projectId)
     const current = place.projectId === activeId
     const metres = active && !current ? metresBetween(active, place) : null
@@ -55,8 +66,12 @@ export function placeMenuView(places: readonly Located[], projects: readonly Pro
     const rooms = project?.areas?.filter((area) => area.kind === 'room').length ?? 0
     const meta = project ? placeMeta(rooms, null) : ''
     const role: MemberRole | undefined = project?.access && !project.access.owned ? project.access.role : undefined
-    return { place, current, order: current ? 0 : sameAddress ? 1 : near ? 2 : 3, metres, role, row: { projectId: place.projectId, name: place.name, meta: [meta, near].filter(Boolean).join(' '), current } }
-  }).sort((a, b) => a.order - b.order || (a.order === 2 ? (a.metres ?? 0) - (b.metres ?? 0) : 0) || a.place.name.localeCompare(b.place.name))
+    // The place's own name: a rename saved here updates the projects the editor holds, not its list of locations.
+    const name = project?.name ?? place.name
+    // Two sentences: the phone's No rooms yet stands alone, with no full stop.
+    const both = meta && near ? `${meta.endsWith('.') ? meta : `${meta}.`} ${near}` : meta || near
+    return { place, current, order: current ? 0 : sameAddress ? 1 : near ? 2 : 3, metres, role, row: { projectId: place.projectId, name, meta: both, current } }
+  }).sort((a, b) => a.order - b.order || (a.order === 2 ? (a.metres ?? 0) - (b.metres ?? 0) : 0) || a.row.name.localeCompare(b.row.name))
   for (const { place, current, role, row } of rows) {
     if (place.projectId === UNASSIGNED_PLACE_ID) {
       if (place.scanCount > 0 || current) view.older = { ...row, name: place.scanCount > 0 ? `${olderScans(place.scanCount)} not in a place` : 'Scans not in a place', meta: '' }
@@ -92,5 +107,6 @@ export function drawPlaceMenu(list: HTMLElement, view: PlaceMenuView, onOpen: (p
     ...view.own.map((row) => rowButton(doc, row, onOpen)),
     ...(view.shared.length ? [h(doc, 'li', 'ed-group', {}, [PLACES_COPY.shared]), ...view.shared.map((row) => rowButton(doc, row, onOpen))] : []),
     ...(view.older ? [rowButton(doc, view.older, onOpen)] : []),
+    ...(view.unread ? [h(doc, 'li', 'ed-say', {}, [PLACES_UNREAD])] : []),
   )
 }

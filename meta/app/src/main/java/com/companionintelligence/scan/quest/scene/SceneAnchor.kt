@@ -4,6 +4,7 @@ import com.companionintelligence.scan.quest.pose.Quat
 import com.companionintelligence.scan.quest.pose.RigidPose
 import com.companionintelligence.scan.quest.pose.Vec3
 import kotlin.math.abs
+import kotlin.math.atan2
 
 /**
  * A local, capture-only marker in Spatial STAGE. A repeated bearing starts as a display guide.
@@ -99,7 +100,9 @@ internal data class Bearing(val origin: Vec3, val ray: Vec3) {
         }
         return SceneAnchor(
             node.id, node.label, node.confidence, estimate != null, center,
-            prior?.rotation ?: camera.rotation,
+            // Spatial STAGE is gravity-aligned. Freeze only yaw, never the tilt or roll
+            // of the camera that happened to observe the item first.
+            prior?.rotation ?: Quat.fromAxisAngle(Vec3.Y, atan2(forward.x, forward.z)),
             if (prior != null && smooth) prior.halfSize + (size - prior.halfSize) * .16 else size,
         )
     }

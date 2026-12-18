@@ -86,6 +86,8 @@ export function xrSessionInit(mode: XrSessionMode, overlayRoot?: Element): XrSes
       PLANE_DETECTION_FEATURE,
       MESH_DETECTION_FEATURE,
       'dom-overlay',
+      // Some runtimes dispatch pinch events but hide the aiming ray unless this is enabled.
+      'hand-tracking',
       ...(mode.depth ? [DEPTH_SENSING_FEATURE] : []),
       ...(mode.cameraAccess ? [CAMERA_ACCESS_FEATURE] : []),
     ],

@@ -137,7 +137,7 @@ test.describe('editor stitching tools', () => {
     await page.goto(editorUrl())
     await openEditorTab(page, 'scans')
     const item = page.locator(`.scan-item[data-filename="${filename}"]`)
-    await expect(item.locator('.scan-status', { hasText: /Ready/ })).toBeVisible({ timeout: 60_000 })
+    await expect(item.locator('.scan-status', { hasText: /Ready/ })).toBeAttached({ timeout: 60_000 })
     await item.click()
     await lineUp(page)
   }

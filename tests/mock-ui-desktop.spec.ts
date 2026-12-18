@@ -63,38 +63,38 @@ test.describe('desktop editor flow screenshots', () => {
     await page.screenshot({ path: uiFlowPath('desktop', '05-splat-toolbox.png') })
   })
 
-  test('07 Show', async ({ page }) => {
+  test('06 Show', async ({ page }) => {
     await openEditor(page)
     await page.click('#show-menu > summary')
     await expect(page.locator('#show-panel')).toBeVisible()
     await page.waitForTimeout(800)
-    await page.screenshot({ path: uiFlowPath('desktop', '07-show.png') })
+    await page.screenshot({ path: uiFlowPath('desktop', '06-show.png') })
   })
 
-  test('08 Plan', async ({ page }) => {
+  test('07 Plan', async ({ page }) => {
     await openEditor(page)
     await page.click('#btn-plan')
     await expect(page.locator('#btn-plan')).toHaveAttribute('aria-pressed', 'true')
     await page.waitForTimeout(1500)
-    await page.screenshot({ path: uiFlowPath('desktop', '08-plan.png') })
+    await page.screenshot({ path: uiFlowPath('desktop', '07-plan.png') })
   })
 
 
-  test('09 Measure tool', async ({ page }) => {
+  test('08 Measure', async ({ page }) => {
     await openEditor(page)
     await page.click('#btn-measure')
     await expect(page.locator('#btn-measure')).toHaveAttribute('aria-pressed', 'true')
     await expect(page.locator('#measure-strip')).toBeVisible()
     await page.waitForTimeout(600)
-    await page.screenshot({ path: uiFlowPath('desktop', '09-measure.png') })
+    await page.screenshot({ path: uiFlowPath('desktop', '08-measure.png') })
   })
 
-  test('10 the street map', async ({ page }) => {
+  test('09 the street map', async ({ page }) => {
     await openEditor(page)
     await openShow(page)
     await showSwitch(page, 'streetMap').check()
     await expect(page.locator('#geomap-drawer')).toHaveClass(/geomap-open/)
     await page.waitForTimeout(1200)
-    await page.screenshot({ path: uiFlowPath('desktop', '10-geomap.png') })
+    await page.screenshot({ path: uiFlowPath('desktop', '09-street-map.png') })
   })
 })

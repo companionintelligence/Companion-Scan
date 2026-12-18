@@ -266,6 +266,8 @@ export function mountPlaceLocationHistory(host: PlaceLocationHistoryHost, elemen
       button.textContent = REVERT_LABEL
       button.dataset['version'] = String(row.georefVersion)
       button.dataset['restorable'] = String(row.restorable)
+      // It saves: the editor leaves it out for a link that can't change the Place (setMay, ./viewer.ts).
+      button.dataset['edit'] = ''
       button.addEventListener('click', () => void revert(row))
       item.append(title, line, ended, button)
       return item

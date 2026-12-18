@@ -23,7 +23,7 @@ const read = (path: string) => readFileSync(join(ROOT, path), 'utf8')
 const html = read('index.html')
 /** The scan page's rules: the one stylesheet, up to the viewer's section. Every rule is scoped under .page-scan. */
 const cssAll = read('public/styles/app.css')
-const css = cssAll.slice(0, cssAll.indexOf(' * VIEWER PAGE'))
+const css = cssAll.slice(0, cssAll.indexOf(' * SHARED COMPONENTS'))
 const panel = read('src/ui/panel.ts')
 
 /** The camera's buttons, built at run time (src/ui/fp/camera.ts). */

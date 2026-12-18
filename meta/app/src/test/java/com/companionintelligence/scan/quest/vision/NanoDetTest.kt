@@ -43,6 +43,13 @@ class NanoDetTest {
     }
 
     @Test
+    fun nearIdenticalClippedRegionsKeepJustTheStrongerClass() {
+        score(50, 24, 15, .8f)
+        score(51, 24, 16, .9f)
+        assertEquals(listOf("dog"), NanoDet.decode(NanoDet.Grid(416, 416), layers).map { it.label })
+    }
+
+    @Test
     fun ignoresPeopleEvenWithARunnerUpAndSkipsInvalidScoresAndBoxes() {
         score(5, 5, 0, 0.98f)
         score(5, 5, 56, 0.8f)

@@ -178,7 +178,7 @@ export function createScanHealthPanel(deps: HealthPanelDeps) {
     if (action) {
       const button = doc.createElement('button')
       button.type = 'button'
-      button.className = 'health-action'
+      button.className = 'ed-btn is-line is-small'
       button.innerHTML = icon(action.icon)
       const label = doc.createElement('span')
       label.textContent = action.label

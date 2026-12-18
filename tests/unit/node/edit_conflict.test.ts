@@ -515,6 +515,7 @@ function conflictLine(saves: PendingSaves, note: string): { text: string; classN
   const line = { textContent: '', className: '' }
   const code = stripTypeScriptTypes([
     sourceLine('const RETRY_COPY'),
+    sourceLine('const REFUSED_COPY'),
     topLevelFunction('refusalCopy'),
     sourceLine('let droppedEdits'),
     sourceLine('let editConflictNote'),
@@ -529,10 +530,10 @@ function conflictLine(saves: PendingSaves, note: string): { text: string; classN
 test('the Edit panel says whose change won, and whether anything else is still unsaved', async () => {
   const note = `Someone else renamed it to “Couch” first. ${CONFLICT_ADVICE}`
   const saves = new PendingSaves(() => {})
-  assert.deepEqual(conflictLine(saves, note), { text: `Not saved. ${note}`, className: 'vu-save-status is-warn' })
+  assert.deepEqual(conflictLine(saves, note), { text: `Not saved. ${note}`, className: 'ed-saved is-warn' })
   // Amber, not the red of a failed save: the page's styles are in app.css.
   const styles = readFileSync(new URL('../../../public/styles/app.css', import.meta.url), 'utf8')
-  assert.match(styles, /\.page-viewer \.vu-save-status\.is-warn \{ color: #ffcc80; \}/)
+  assert.match(styles, /\.page-viewer \.ed-saved\.is-warn \{ color: var\(--warning\); \}/)
   await quietly(() => saves.save('fields:y', async () => { throw new Error('offline') }))
   assert.equal(conflictLine(saves, note).text, `Not saved. ${note} Other changes are not saved yet.`)
 })

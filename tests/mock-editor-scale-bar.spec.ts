@@ -49,6 +49,21 @@ test('one scan with no recorded metres takes the whole bar out of metres', async
   await expect(label(page)).toHaveText(/units?$/)
 })
 
+test('turning the view doesn\'t change what the bar says', async ({ page }) => {
+  await openWith(page, [{ id: 'metric', name: 'Metric room', capturedAt: WHEN, scaleKind: 'metric' }])
+  const lookFrom = (from: [number, number, number]) => page.evaluate((at) => (window as unknown as {
+    __editorTest: { lookFrom: (scanId: string, from: [number, number, number], to: [number, number, number]) => boolean }
+  }).__editorTest.lookFrom('metric', at, [0, 0.5, 0]), from)
+  const bar = async () => `${await label(page).textContent()} in ${await page.locator('#scale-bar').evaluate((el) => getComputedStyle(el).getPropertyValue('--scale-bar-width'))}`
+  expect(await lookFrom([0, 4, 6])).toBe(true)
+  await page.waitForTimeout(300)
+  const ahead = await bar()
+  for (const from of [[6, 4, 0], [-6, 4, 0], [4.2426, 4, 4.2426]] as Array<[number, number, number]>) {
+    await lookFrom(from)
+    await expect.poll(bar, `from ${from.join(', ')}`).toBe(ahead)
+  }
+})
+
 test.describe('on a phone', () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })
 

@@ -14,6 +14,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
+import android.view.View
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -76,6 +77,8 @@ class ProbeActivity : ComponentActivity(), AuraCamera.Listener {
 
     private lateinit var options: Options
     private lateinit var status: TextView
+    private lateinit var guidance: TextView
+    private var stopAtMs = 0L
     private lateinit var runButton: Button
     private val main = Handler(Looper.getMainLooper())
 
@@ -124,22 +127,40 @@ class ProbeActivity : ComponentActivity(), AuraCamera.Listener {
         keyframeGate = RateGate(options.keyframeMs * 1_000_000L)
         val pad = (16 * resources.displayMetrics.density).toInt()
         runButton = Button(this).apply {
-            text = "Run probe"
-            setOnClickListener { startRun() }
+            text = "Record locally · ${options.seconds} s"
+            setOnClickListener {
+                if (!started) startRun()
+                else if (!stopped && stopAtMs > 0) stopRun("stopped by wearer")
+            }
         }
         status = TextView(this).apply {
             typeface = Typeface.MONOSPACE
             textSize = 13f
+            visibility = View.GONE
+        }
+        guidance = TextView(this).apply {
+            textSize = 20f
+            setPadding(0, pad, 0, pad)
+            text = "Camera and tracking check. Recordings stay on these glasses."
         }
         val title = TextView(this).apply {
-            text = "Scan Probe: camera 0 and the head pose on one clock"
+            text = "Scan Probe · Android XR"
             textSize = 18f
         }
         val column = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(pad, pad, pad, pad)
             addView(title)
+            addView(guidance)
             addView(runButton)
+            addView(Button(this@ProbeActivity).apply {
+                text = "Show diagnostics"
+                setOnClickListener {
+                    val reveal = status.visibility == View.GONE
+                    status.visibility = if (reveal) View.VISIBLE else View.GONE
+                    text = if (reveal) "Hide diagnostics" else "Show diagnostics"
+                }
+            })
             addView(status)
         }
         setContentView(ScrollView(this).apply { addView(column) })
@@ -190,7 +211,11 @@ class ProbeActivity : ComponentActivity(), AuraCamera.Listener {
             report("Session.create", outcome.create)
             outcome.configure?.let { report("configure: device tracking", it) }
             if (!outcome.sampling) report("head pose", "not sampled: the frames below have no pose")
+            if (stopped) return@launch
             openCamera()
+            stopAtMs = SystemClock.uptimeMillis() + options.seconds * 1000L
+            runButton.isEnabled = true
+            runButton.text = "Stop and save locally"
             main.postDelayed(stopTimer, options.seconds * 1000L)
         }
     }
@@ -220,6 +245,8 @@ class ProbeActivity : ComponentActivity(), AuraCamera.Listener {
         if (stopped) return
         stopped = true
         recording = false
+        runButton.isEnabled = false
+        runButton.text = "Finishing…"
         main.removeCallbacks(stopTimer)
         report("run ended", reason)
         camera?.close()
@@ -255,18 +282,33 @@ class ProbeActivity : ComponentActivity(), AuraCamera.Listener {
         val outcomes = keyframeOutcomes.values.groupingBy { if (RecordingFormat.KEYFRAME_FILE.matches(it)) "written" else it }.eachCount()
         report("keyframes", if (outcomes.isEmpty()) "none wanted" else outcomes.entries.joinToString { "${it.key} ${it.value}" })
         val r = recorder
+        var saved = false
         if (r == null) {
             report("recording", "none: its folder could not be made")
         } else {
             val json = probeJson(poseSummary, frameSummary, r)
             try {
                 r.finish(poseRecords, frameRecords, timings, keyframeOutcomes, json)
+                saved = true
                 report("recording", "${r.directory.absolutePath} (${r.keyframesWritten} keyframes, ${r.bytesWritten / 1000} kB)")
             } catch (e: IOException) {
                 report("recording", "not finished: ${e.message}")
             }
         }
         report("done", "launch the probe again for another run")
+        main.post {
+            if (!isDestroyed) {
+                val count = r?.keyframesWritten ?: 0
+                guidance.text = when {
+                    !saved -> "Recording incomplete. Check diagnostics."
+                    count == 0 -> "No camera views saved. Check diagnostics."
+                    else -> "$count views saved on this device."
+                }
+                runButton.text = "Close"
+                runButton.setOnClickListener { finish() }
+                runButton.isEnabled = true
+            }
+        }
         Log.i(TAG, "=== report ===\n" + synchronized(reportLines) { reportLines.joinToString("\n") { "${it.first}: ${it.second}" } })
     }
 
@@ -443,7 +485,16 @@ class ProbeActivity : ComponentActivity(), AuraCamera.Listener {
             !recording || stopped || intrinsics == null -> ""
             else -> (sweep.takeIf { it.epoch == epochs.current() } ?: CaptureSweep()).nextView() + "\n\n"
         }
-        status.text = guide + lines.joinToString("\n") + live
+        if (started && !stopped) {
+            val remaining = ((stopAtMs - SystemClock.uptimeMillis() + 999L) / 1000L).coerceAtLeast(0L)
+            val count = recorder?.keyframesWritten ?: 0
+            guidance.text = when {
+                stopAtMs == 0L -> "Preparing tracking and camera…"
+                guide.isEmpty() -> "Waiting for usable camera views · ${remaining}s"
+                else -> "${guide.trim()}\n$count views on device · ${remaining}s left"
+            }
+        }
+        status.text = lines.joinToString("\n") + live
     }
 
     private fun granted(permission: String) = checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED

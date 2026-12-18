@@ -6,7 +6,7 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { makeParts, photoWhere, recordLines, scanWhereLine, thingPanelTitle, thingParts, thingsToCheck, type MakeRowsView, type PanelPart, type PickedView, type ThingPanel } from '../../../src/viewer/picked-panel-model.ts'
+import { makeParts, photoWhere, recordLines, scanRowWords, scanWhereLine, thingPanelTitle, thingParts, thingsToCheck, type MakeRowsView, type PanelPart, type PickedView, type ThingPanel } from '../../../src/viewer/picked-panel-model.ts'
 import { createPickedPanel } from '../../../src/viewer/picked-panel.ts'
 import type { ViewThing } from '../../../src/viewer/room-view-model.ts'
 import { asDocument, FakeDocument } from '../../support/fake-dom.ts'
@@ -64,8 +64,19 @@ test('a scan and a photo say where they are', () => {
   assert.equal(scanWhereLine('Kitchen', 1), 'A scan of Kitchen. 1 thing.')
   assert.equal(scanWhereLine('Kitchen', 12), 'A scan of Kitchen. 12 things.')
   assert.equal(thingsToCheck(1), '1 thing to check')
+  // A link that can't answer is told what there is, not what to do.
+  assert.equal(thingsToCheck(3, false), '3 things in doubt')
+  assert.equal(thingsToCheck(1, false), '1 thing in doubt')
   assert.equal(photoWhere('Kitchen', new Date(2026, 11, 17, 9, 5).getTime(), NOW), 'Kitchen, today at 9:05')
   assert.equal(photoWhere('Kitchen', null, NOW), 'Kitchen')
+})
+
+test('a scan in the list goes by when it was made, unless it has a name of its own', () => {
+  const now = Date.parse('2027-01-16T12:00:00')
+  const scan = (name: string, capturedAt: string | null) => ({ name, filename: 'a.glb', capturedAt })
+  assert.deepEqual(scanRowWords(scan('room-scan-2027-01-15T21-19-33', '2027-01-15T21:19:33'), 8, false, now), { title: 'Yesterday at 21:19', line: '8 things. Not lined up.' })
+  assert.deepEqual(scanRowWords(scan('After the move', '2026-12-16T08:44:33'), 1, true, now), { title: 'After the move', line: '16 Dec 2026 at 8:44. 1 thing. Lined up.' })
+  assert.equal(scanRowWords(scan('room-scan-2027-01-15T21-19-33', null), 0, false, now).title, 'room-scan-2027-01-15T21-19-33', 'with no date its file says which one it is')
 })
 
 test('Make more has one row for each thing a scan can become, with what can be done about it', () => {
@@ -81,7 +92,10 @@ test('Make more has one row for each thing a scan can become, with what can be d
   const plan = makeParts(view({ shown: () => true })).find((part) => part.kind === 'row' && part.key === 'make-floorPlan')
   assert.ok(plan?.kind === 'row')
   assert.deepEqual([plan.sub, plan.action?.word], ['Ready. Built today at 8:00.', 'Hide'])
-  assert.deepEqual(rows(makeParts(view({ canEdit: false }))), [['make-model', null], ['make-photoReal', 'Building'], ['make-floorPlan', 'Show'], ['make-deeper', null]], 'looking needs no right to edit')
+  const looking = makeParts(view({ canEdit: false }))
+  assert.deepEqual(rows(looking), [['make-photoReal', 'Building'], ['make-floorPlan', 'Show']], 'who can\'t make any has what is made')
+  assert.deepEqual(looking[0], { kind: 'group', title: 'Made from this scan' })
+  assert.deepEqual(makeParts(view({ canEdit: false, rows: view().rows.slice(0, 1) })), [])
 })
 
 /** The panel's page in viewer.html, as far as it is drawn into. */

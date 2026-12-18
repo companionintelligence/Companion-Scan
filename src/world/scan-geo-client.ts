@@ -57,7 +57,8 @@ export type ScanDetailsSaveOutcome =
   | { status: 'saved'; details: ScanDetailsAnswer; unchanged: boolean }
   | { status: 'conflict'; current: ScanDetailsAnswer }
   | { status: 'invalid'; reasons: string[] }
-  | { status: 'failed'; reason: string; offline: boolean }
+  /** `httpStatus` is the server's answer, absent when there was none: whether trying again can help. */
+  | { status: 'failed'; reason: string; offline: boolean; httpStatus?: number }
 
 function geoPosePath(slug: string, scanId: string): string {
   return `/worlds/${encodeURIComponent(slug)}/scans/${encodeURIComponent(scanId)}/geo-pose`
@@ -221,5 +222,5 @@ export async function saveScanDetails(
     if (current) return { status: 'conflict', current }
   }
   if (response.status === 400) return { status: 'invalid', reasons: [typeof body?.['error'] === 'string' ? body['error'] : 'The server did not accept these details.'] }
-  return { status: 'failed', reason: failureReason(response, body, 'This scan or its Place was not found. It may have been deleted.'), offline: false }
+  return { status: 'failed', reason: failureReason(response, body, 'This scan or its Place was not found. It may have been deleted.'), offline: false, httpStatus: response.status }
 }

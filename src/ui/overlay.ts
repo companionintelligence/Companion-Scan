@@ -14,6 +14,8 @@
  * setupStatusOverlay(), and from there through ./status-line.ts.
  */
 import * as THREE from 'three'
+import { outlinePath } from './tag-outline.ts'
+import { pinnedTag } from '../ar/walk-tags.ts'
 import type { ARProvider } from '../ar/provider'
 import type { DetectionStore, StoredDetection } from '../scene/store'
 import { cameraViewRect, ndcToScreen } from './pin-geometry'
@@ -47,6 +49,7 @@ export class AROverlay {
   /** A thing removed with its Undo still on offer (src/main.ts): it has no mark until the removal is undone or done. */
   hidden: (key: string) => boolean = () => false
   /** Each drawn thing's name, for its mark's label: a tap on a mark opens its card (A12). */
+  private outline: SVGPathElement | null = null
   private readonly names = new Map<string, string>()
 
   constructor(
@@ -173,7 +176,7 @@ export class AROverlay {
       const { x, y, z } = det.worldPos
       proj.set(x, y, z).project(camera)
       // Behind the camera (NDC z > 1)
-      if (proj.z > 1) continue
+      if (!Number.isFinite(proj.x + proj.y + proj.z) || proj.z > 1 || proj.z < -1) continue
       const screen = ndcToScreen(proj.x, proj.y, view)
       const distance = camPos.distanceTo(new THREE.Vector3(x, y, z))
       if (distance > MAX_PIN_DISTANCE_M) continue
@@ -186,11 +189,34 @@ export class AROverlay {
         // A tag placed by hand, an object of the room setup or a find a person confirmed: never a question mark.
         unsure: thingIsUnsure(det, LOW_CONFIDENCE),
         hollow: det.placement === 'fallback',
+        pinned: pinnedTag(det),
         foundAt: det.captureTimestamp ?? 0,
       })
     }
     const glass = this._zoneGlass()
     const { dots, bubbles } = this.layout.layout(things, { width: w, height: h, ...glass }, nowMs)
+    // Restrict outlines to named, measured objects. Uncertain observations
+    // keep a question mark without a guessed solid extent.
+    const paths: string[] = []
+    for (const dot of dots) {
+      const d = dets.get(dot.key)
+      if (!d?.obb || d.obb.basis === 'bbox-at-distance' || !dot.name || dot.name.unsure || dot.hollow) continue
+      const path = outlinePath(d.obb,camera,view)
+      if (path) paths.push(path)
+    }
+    if (paths.length && !this.outline) {
+      const ns = 'http://www.w3.org/2000/svg'
+      const svg = document.createElementNS(ns, 'svg')
+      svg.setAttribute('class','fp-tag-outlines')
+      svg.setAttribute('aria-hidden','true')
+      this.outline = document.createElementNS(ns,'path')
+      svg.append(this.outline)
+      this.container.prepend(svg)
+    }
+    if (this.outline) {
+      const path=paths.join('')
+      if (this.outline.getAttribute('d') !== path) this.outline.setAttribute('d', path)
+    }
     this._draw(dots, bubbles)
   }
 

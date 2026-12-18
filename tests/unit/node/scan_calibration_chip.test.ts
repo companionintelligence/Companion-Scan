@@ -434,11 +434,11 @@ test('source shape: the scan list draws its meta lines with the chip module and 
   assert.match(viewer, /import \{ redrawScanMeta, scanMetaHtmlFor \} from '\.\/scan-calibration-chip'/)
   const build = viewer.slice(viewer.indexOf('function buildScanItem('), viewer.indexOf('\n}\n', viewer.indexOf('function buildScanItem(')))
   // The fourth argument says whether a person placed the scan (isHandPlaced): the line then reads "Placed by hand".
-  assert.match(build, /<div class="scan-meta-block">\$\{scanMetaHtmlFor\(scan, currentProject\?\.spatialFrame\?\.method, escHtml(?:, [^)]*\)?)?\)\}<\/div>/, "compared with the Place's stored frame, escaped with the viewer's own escape")
+  assert.match(build, /meta\.className = 'scan-meta-block'\n\s+meta\.innerHTML = scanMetaHtmlFor\(scan, currentProject\?\.spatialFrame\?\.method, escHtml(?:, [^)]*\)?)?\)\n/, "compared with the Place's stored frame, escaped with the viewer's own escape")
   const refresh = viewer.slice(viewer.indexOf('function refreshScanMeta('), viewer.indexOf('\n}\n', viewer.indexOf('function refreshScanMeta(')))
   assert.match(refresh, /redrawScanMeta\(\s*world\?\.scans \?\? \[\],\s*scanId => scanItems\.get\(scanId\)\?\.querySelector\('\.scan-meta-block'\),\s*currentProject\?\.spatialFrame\?\.method,\s*escHtml,(?:\s*\(scan\) => isHandPlaced\([^\n]*\),)?\s*\)/)
   // The element it looks for is the one the row builds: a redraw that looks for another finds nothing and changes nothing.
-  assert.equal(/querySelector\('\.([a-z-]+)'\)/.exec(refresh)?.[1], /<div class="([a-z-]+)">\$\{scanMetaHtmlFor/.exec(build)?.[1])
+  assert.equal(/querySelector\('\.([a-z-]+)'\)/.exec(refresh)?.[1], /meta\.className = '([a-z-]+)'/.exec(build)?.[1])
   const afterRefresh = viewer.slice(viewer.indexOf('async function refreshWorldScans'))
   assert.ok(afterRefresh.indexOf('refreshScanMeta()') > 0 && afterRefresh.indexOf('refreshScanMeta()') < afterRefresh.indexOf('const fresh ='), 'a refresh that learns a new Place frame redraws the lines before it adds new scans')
   assert.doesNotMatch(viewer, /accuracy \$\{scan\.accuracyM/, 'the GPS text is built in one place, the chip module')
@@ -446,7 +446,7 @@ test('source shape: the scan list draws its meta lines with the chip module and 
 
 test('every class the list markup writes has a rule in the viewer styles of app.css, and the warning tone has its own', () => {
   const css = read('public/styles/app.css')
-  const html = css.slice(css.indexOf(' * VIEWER PAGE'), css.indexOf(' * SHARED COMPONENTS'))
+  const html = css.slice(css.indexOf(' * VIEWER PAGE'), css.indexOf(' * HEADSET ENTRY AND HELP'))
   assert.ok(html.length > 1000, 'the viewer section of the stylesheet was found')
   const markup = scanMetaHtmlFor({ ...twoPoint({ calibrationStatus: 'provisional', calibrationResidualM: 0.2 }), capturedAt: null, accuracyM: null }, 'ground-tap-compass', real)
   const classes = new Set([...markup.matchAll(/class="([^"]+)"/g)].flatMap((m) => m[1]!.split(/\s+/)))

@@ -97,11 +97,11 @@ export function createPhoneServerPanel(options: PhoneServerPanelOptions): { setS
     const block = element('div', 'scanner-share phone-server')
     const head = element('div', 'scanner-share-head')
     head.append(element('span', '', 'Phone on this network'), element('small', '', status ? PHONE_SERVER_WARNING : PHONE_SERVER_HINT))
-    const actions = element('div', 'world-link-actions')
+    const actions = element('div', 'ed-wrap')
     const addresses = status?.urls.map((url) => element('code', 'phone-server-url', url)) ?? []
     block.append(head, ...addresses, actions)
     if (!status) {
-      const start = button('qr-link-btn primary', busy ? 'Starting…' : 'Start', () => { void run(true) })
+      const start = button('ed-btn is-fill is-small', busy ? 'Starting…' : 'Start', () => { void run(true) })
       if (!server()) {
         start.disabled = true
         block.append(element('small', 'phone-server-note', PHONE_SERVER_NO_SERVER))
@@ -109,14 +109,14 @@ export function createPhoneServerPanel(options: PhoneServerPanelOptions): { setS
       actions.append(start)
     } else if (status.urls.length === 0) {
       block.append(element('small', 'phone-server-note', 'This computer has no network address a phone could reach.'))
-      actions.append(button('copy-link-btn', 'Stop', () => { void stop() }))
+      actions.append(button('ed-btn is-line is-small', 'Stop', () => { void stop() }))
     } else {
       const link = phoneLink(status.urls[0]!, scannerLink)
       const code = qr(link.url, link.grantsAccess ? null : PHONE_SERVER_PLAIN_CAPTION)
-      code.button.classList.add('primary')
-      const copyButton = button('copy-link-btn', 'Copy', () => {})
+      code.button.className = 'ed-btn is-fill is-small'
+      const copyButton = button('ed-btn is-line is-small', 'Copy', () => {})
       copy(copyButton, link.url, link.grantsAccess)
-      actions.append(code.button, copyButton, button('copy-link-btn', 'Stop', () => { void stop() }))
+      actions.append(code.button, copyButton, button('ed-btn is-line is-small', 'Stop', () => { void stop() }))
       block.append(code.panel)
     }
     if (error) block.append(element('small', 'phone-server-note phone-server-error', error))

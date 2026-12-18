@@ -204,7 +204,7 @@ test('a row\'s button runs its step, and neither it nor opening the list chooses
   a.toggle()
   assert.equal(a.details.open, true)
   await view.reads[0]!.answer(serverReview())
-  const button = a.row('objects').byClass('health-action')[0]!
+  const button = a.row('objects').byClass('ed-btn')[0]!
   assert.equal(button.type, 'button')
   assert.equal(button.textContent, 'Link objects')
   button.click()
@@ -427,7 +427,7 @@ test('a redraw leaves the keyboard focus on the button that had it', async () =>
   const a = view.list(scanOf('a'))
   a.toggle()
   await view.reads[0]!.answer(serverReview())
-  const button = (): FakeElement => a.row('objects').byClass('health-action')[0]!
+  const button = (): FakeElement => a.row('objects').byClass('ed-btn')[0]!
   button().click() // "Check next" selects an object, and a selection redraws
   view.panel.refresh()
   await settle()

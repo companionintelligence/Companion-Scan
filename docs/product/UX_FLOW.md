@@ -251,7 +251,7 @@ The everyday user must understand there are **four distinct capture pipelines**,
 
 ### Phase 2 — Structure into the 4D map (desktop editor)
 
-[![editor overview](ui-flow/desktop/01-editor-overview.png)](ui-flow/desktop/01-editor-overview.png)
+[![editor overview](../ui-flow/desktop/01-editor-overview.png)](../ui-flow/desktop/01-editor-overview.png)
 
 **User goal:** open the world, see scans placed correctly, and organize/label/compose them.
 
@@ -264,7 +264,7 @@ The everyday user must understand there are **four distinct capture pipelines**,
   - The Place's name (`#toolbar-project`) opens the list of places (`#place-menu`, `src/viewer/place-menu.ts`): the open one ticked, then the ones at its address or within 50 m, then the rest, the ones shared with this account and the scans that are in no place. **Place settings** under them opens the right panel on the Place. Each switch is a step of the browser's history (`src/viewer/place-history.ts`), so Back returns to the place before, after the question about unsaved changes when there are some (`tests/unit/node/place_menu.test.ts`).
   - **Find a thing** (`#find-thing`, `src/viewer/find-box.ts`) looks in every room. The answers are listed under it with their rooms and marked in the view. Enter or a press goes to one. A comma or a space looks for several and a minus leaves a word out, as in `-wall -floor`. `/` goes to the box (`tests/mock-editor-tools.spec.ts`).
   - **What the server is making** (`#jobs-menu`, `src/viewer/jobs-line.ts`): "Building Kitchen's photo-real 3D", or what didn't build. A press lists them for the whole Place, with the reason and **Try again**. With neither, the line isn't there (`tests/unit/node/editor_tools.test.ts`).
-  - **Undo** is there after a change and **Save** while one hasn't reached the server.
+  - **Undo** is there after a change and says what it takes back (`src/viewer/object-undo.ts`). There is no Save: a field saves itself when it is left. While a change hasn't reached the server the top bar says **Not saved. Try again** and the editor sends it again by itself (`src/viewer/save-retry.ts`, `tests/mock-editor-saves.spec.ts`).
   - **Help** (`#help-menu`): how to move around and the keys. **Account** (`#account-menu`) is there on a server with sign-in. Inside a shell it also has the Scan server and Legal notices. In a narrow window both are behind **More**.
   - **Share** (`#btn-share`), in Phase 4.
   - **Add a room**, at the foot of the left panel, has the ways to scan (`#add-room`):
@@ -291,7 +291,7 @@ The everyday user must understand there are **four distinct capture pipelines**,
 - **The right panel** (`#details-drawer`, `src/viewer/picked-panel.ts` over the rules in `src/viewer/picked-panel-model.ts`) is there while something is picked and says what that is. It has no tabs. **Close** lets go of what is picked.
   - **A thing**: its photo, what it is, how sure the AI was, its brand, when it was last seen, its photos and its note. When the AI isn't sure, the panel asks: **Yes**, **Rename** or **Remove**.
     - **Move**, **Rename** and **Remove** are at the foot. Remove saves a Hide patch. The thing is then under **Removed things** in the Things list, with **Show it**.
-    - **More details**: the tag menu every scanner has (`src/viewer/tag-menu.ts`), the fields Companion Memory keeps, with **Fill with AI** and a person's own fields.
+    - **More details**: the tag menu every scanner has (`src/viewer/tag-menu.ts`), the fields Companion Memory keeps and a person's own fields. What **Fill with AI** proposes is kept or dropped by the person.
     - **Advanced**: its size, what the AI called it, its position and id, the Thing it is matched to, the scan's own tag and **Spatial authoring**.
   - **Moving a thing**: five numbers (right, ahead, up, turn, size) beside an arrow and a ring on the floor, in the view. The arrow keys move it 10 cm. Nothing is saved until **Done**. **Cancel** or Escape puts it back. **More numbers** has all nine of its axes and, where the scan has a location, its latitude and longitude.
   - **A scan**, by when it was made: whether it is lined up, the things to check, what can be made from it (3D model, photo-real 3D, floor plan, deeper analysis), the room it is in, **Name and notes**, **Line up by hand** and **On the map**. **Download** has its files. **Advanced** has Map Quality, **Guided Processing**, the **Advanced queue** (Phase 3), **World export** (Phase 4), **LingBot-Map**, **Floor plan**, **SenseNova Vision** and **Splat tools**. **Delete scan** is at the foot.
@@ -373,7 +373,7 @@ The two senses of "4D" are distinguished in ADR 0006.
 
 ### Phase 3 — Reconstruction / detection jobs (server queue)
 
-[![splat toolbox](ui-flow/desktop/05-splat-toolbox.png)](ui-flow/desktop/05-splat-toolbox.png)
+[![the photo-real 3D tools of a scan](../ui-flow/desktop/05-splat-toolbox.png)](../ui-flow/desktop/05-splat-toolbox.png)
 
 **User goal:** turn raw scans into richer artifacts (dense point clouds, splats, detected objects) without understanding the pipeline.
 
@@ -475,7 +475,7 @@ The two senses of "4D" are distinguished in ADR 0006.
 
 ### Phase 4 — Export / share the world
 
-[![project details and share controls](ui-flow/desktop/03-world-tab.png)](ui-flow/desktop/03-world-tab.png)
+[![Place settings](../ui-flow/desktop/03-place-settings.png)](../ui-flow/desktop/03-place-settings.png)
 
 **User goal:** hand a specific person a private, explorable copy — scoped to what they should see.
 
@@ -491,7 +491,7 @@ The two senses of "4D" are distinguished in ADR 0006.
   - On an install without strict world auth, `memory-push` sends data off the server, so it needs an editor token or a Companion sign-in (`jobNeedsCredential`, `server/world/job_request.ts`). Without one, the server refuses it with 401. The step still queues `export-world`, and the line under the steps (`#processing-flow-status`) repeats the server's reason (`src/viewer/guided-workflow.ts`; tested in `tests/unit/node/guided_workflow.test.ts`).
 - **World export** (Advanced on a scan's page, `#world-export-section`): once an `export-world` job has completed, **Download world GLB** links `GET /worlds/<slug>/export.glb`, carrying the page's world token, under that job's result sentence.
 
-**Guidance signals:** the line under the link's role and the toast that says it was copied.
+**Guidance signals:** the line under the link's role and the toast that says it was copied. Whoever opens a link that can only look or comment sees **Can look** or **Can comment** in the top bar and none of the controls that would be refused (`src/viewer/place-role.ts`, `tests/mock-editor-roles.spec.ts`). On the phone the 3D view leaves them out too.
 
 **Gaps:**
 - On the **phone** side the loop doesn't close: after `Export GLB` there's no `View in 3D →` link back to the world.

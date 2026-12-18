@@ -534,7 +534,7 @@ export function isPermanentEditError(error: unknown): boolean {
  * True when the world link refused an edit: a 401 or 403 from the patches route. Those come from
  * the link's own checks (no editor token, an invalid or expired world token, or a role below
  * editor), not from a Companion sign-in. The retry treatment is still isPermanentEditError's.
- * This only picks the copy the right panel and Save Tags show.
+ * This only picks the copy the right panel and the top bar show.
  */
 export function isLinkRefusalError(error: unknown): boolean {
   const status = (error as { status?: unknown } | null)?.status
@@ -585,7 +585,7 @@ export class PendingSaves {
   /** An edit was dropped for a conflict since the queue last drained: the drain reports 'conflict'. */
   private _conflicted = false
 
-  /** A draft saved outside this queue needs leave protection, but cannot be retried by Save Tags. */
+  /** A draft saved outside this queue needs leave protection, but can't be sent again by Try again. */
   readonly hasDraft: () => boolean
 
   constructor(notify: (state: EditSaveState) => void, hasDraft: () => boolean = () => false) {
@@ -598,7 +598,7 @@ export class PendingSaves {
     return this._pending.size
   }
 
-  /** Edits the server refused for good. Save Tags does not send these again. */
+  /** Edits the server refused for good. Try again does not send these. */
   get refusedCount(): number {
     let count = 0
     for (const entry of this._pending.values()) {
@@ -634,7 +634,7 @@ export class PendingSaves {
 
   /**
    * Queue a save. `key` names the edit and `edit` posts its current state. Pass no `edit`
-   * to retry only what is pending (Save Tags). Resolves true when the edit this save
+   * to retry only what is pending (Try again). Resolves true when the edit this save
    * queued reached the server, in this run or an earlier one. It resolves false when that
    * edit failed, was refused, or was dropped by a Place switch. A newer save for the same
    * key that replaces it first decides the answer. With no edit, it resolves true when

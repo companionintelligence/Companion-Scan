@@ -59,7 +59,7 @@ export function createFrameTagPanel(
     const path = review?.path(scanId)
     if (!path || !review || frames.length < 3) return
     const check = document.createElement('button')
-    check.className = 'btn secondary'
+    check.className = 'ed-btn is-line'
     check.textContent = 'Check for 3D matches'
     check.onclick = async () => {
       check.disabled = true
@@ -86,7 +86,7 @@ export function createFrameTagPanel(
             const at = frames.findIndex(f => f.index === obs.frameIndex)
             if (at < 0 || !frames[at]?.detections[obs.detectionIndex]) continue
             const view = document.createElement('button')
-            view.className = 'btn secondary'
+            view.className = 'ed-btn is-line is-small'
             view.textContent = 'View #' + obs.frameIndex
             view.onclick = () => {
               position = at
@@ -98,11 +98,12 @@ export function createFrameTagPanel(
             row.append(view)
           }
           const name = document.createElement('input')
+          name.className = 'ci-input'
           name.value = item.label
           name.maxLength = 80
           name.setAttribute('aria-label', 'Name for ' + item.label)
           const add = document.createElement('button')
-          add.className = 'btn primary'
+          add.className = 'ed-btn is-fill'
           add.textContent = 'Confirm one object'
           add.onclick = async () => {
             const label = name.value.trim()

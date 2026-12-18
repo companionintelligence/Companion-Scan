@@ -73,6 +73,18 @@ export const DETAILS_FIELDS: readonly DetailsFieldDef[] = [
  */
 export const CATEGORY_SUGGESTIONS: readonly ThingCategory[] = TAG_MENU.flatMap((group) => (group.category ? [group.category] : []))
 
+/** What is filled in, in words, for someone who can't change it. The panel says the name, the description, the brand and the condition itself. */
+export function detailsInWords(facts: ObjectFacts, units: DetailsUnits): Array<{ label: string; value: string }> {
+  const values = detailsValuesFrom(facts, undefined, units)
+  const said = new Set(['name', 'description', 'brand', 'condition'])
+  return DETAILS_FIELDS.filter((field) => !said.has(field.id)).flatMap((field) => {
+    const parts = field.inputs.map((input) => values[input].trim()).filter(Boolean)
+    if (parts.length === 0) return []
+    const unit = field.id === 'dimensions' || field.id === 'mass' || field.id === 'capacity' ? inputUnitLabel(field.inputs[0]!, units) : ''
+    return [{ label: field.label, value: [parts.join(field.id === 'dimensions' ? ' × ' : ' '), unit].filter(Boolean).join(' ') }]
+  })
+}
+
 /** The fact an input writes (the description writes none). */
 const INPUT_FACT: Partial<Record<DetailsInputId, ObjectFactKey>> = {
   name: 'name', category: 'category', brand: 'brand', model: 'model', condition: 'condition', colors: 'colors',

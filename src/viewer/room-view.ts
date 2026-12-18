@@ -101,6 +101,8 @@ export interface RoomViewHost {
   roomName(): string
   placeName(): string | null
   serverName(): string
+  /** Whether this link may change the place: without it a thing's sheet only says what is known. */
+  canEdit(): boolean
   /** Back to the Room page. */
   back(): void
   /** Share (A29, 0015), on this room or, in Home in 3D, on the place. */
@@ -333,6 +335,8 @@ export function mountRoomView(doc: Document, host: RoomViewHost, options: RoomVi
   const lineUpButton = fpButton(doc, { label: HOME_VIEW_COPY.lineUp, kind: 'secondary', onClick: () => { if (notShownRoom) home?.lineUp(notShownRoom.id) } })
   lineUpButton.classList.add('is-small')
   lineUpButton.id = 'room-view-line-up'
+  // Left out by the body's `data-may` (public/styles/app.css), which the share route's answer can change after ready().
+  lineUpButton.dataset['edit'] = ''
   const notShownCard = h(doc, 'div', 'room-view-card room-view-not-shown is-glass', { id: 'room-view-not-shown', role: 'note', hidden: '' }, [notShownWords, lineUpButton])
   const roomCardWords = h(doc, 'p', 'room-view-card-text', { id: 'room-view-room-words' }, [''])
   let pickedRoom: HomeViewRoom | null = null
@@ -514,7 +518,7 @@ export function mountRoomView(doc: Document, host: RoomViewHost, options: RoomVi
       make.id = 'room-view-make-floor-plan'
       planStage.append(h(doc, 'div', 'room-view-plan-empty', { id: 'room-view-plan-none' }, [
         h(doc, 'p', 'room-view-plan-title', {}, [VIEW_COPY.planNotBuilt]),
-        view.floorPlan === 'needs-model' ? null : make,
+        view.floorPlan === 'needs-model' || !host.canEdit() ? null : make,
       ]))
       return
     }
@@ -669,7 +673,7 @@ export function mountRoomView(doc: Document, host: RoomViewHost, options: RoomVi
     })
     const where = h(doc, 'p', 'room-view-thing-where', {}, [thingWhere(host.roomName(), host.placeName())])
     const body: Array<HTMLElement | null> = []
-    if (thing.hidden) {
+    if (thing.hidden && host.canEdit()) {
       const showIt = fpButton(doc, { label: VIEW_COPY.showIt, onClick: () => {
         host.thing.show(thing)
         sheet.close()
@@ -682,7 +686,7 @@ export function mountRoomView(doc: Document, host: RoomViewHost, options: RoomVi
       const value = h(doc, 'dd', '', {}, [row.value, row.note ? h(doc, 'span', 'room-view-thing-note-word', {}, [` ${row.note}`]) : null])
       const item = h(doc, 'div', `room-view-thing-row is-${row.key}`, {}, [h(doc, 'dt', '', {}, [row.label]), value])
       list.append(item)
-      const question = row.key === 'sure' ? thingQuestion(thing) : null
+      const question = row.key === 'sure' && host.canEdit() ? thingQuestion(thing) : null
       if (question) {
         const yes = fpButton(doc, { label: VIEW_COPY.yes, onClick: () => {
           yes.disabled = true
@@ -692,13 +696,15 @@ export function mountRoomView(doc: Document, host: RoomViewHost, options: RoomVi
         value.append(h(doc, 'p', 'room-view-thing-question', {}, [question]), h(doc, 'div', 'room-view-thing-answers', {}, [yes, rename]))
       }
     }
+    const notes = host.thing.notes(thing)
     const notesRow = h(doc, 'button', 'room-view-thing-row is-notes', { type: 'button', id: 'room-view-thing-notes' }, [
       h(doc, 'span', 'room-view-thing-label', {}, [VIEW_COPY.notes]),
-      h(doc, 'span', 'room-view-thing-link', {}, [host.thing.notes(thing) || VIEW_COPY.addNote]),
+      h(doc, 'span', 'room-view-thing-link', {}, [notes || VIEW_COPY.addNote]),
       iconEl(doc, 'chevron-right'),
     ])
     notesRow.addEventListener('click', () => void editNotes(thing))
-    list.append(notesRow)
+    if (host.canEdit()) list.append(notesRow)
+    else if (notes) list.append(h(doc, 'div', 'room-view-thing-row', {}, [h(doc, 'dt', '', {}, [VIEW_COPY.notes]), h(doc, 'dd', '', {}, [notes])]))
     body.push(list)
 
     const action = (label: string, icon: LucideName, id: string, run: () => void): HTMLButtonElement => {
@@ -712,12 +718,12 @@ export function mountRoomView(doc: Document, host: RoomViewHost, options: RoomVi
         sheet.close()
         host.thing.focus(thing)
       }),
-      action(VIEW_COPY.rename, 'pencil', 'rename', () => void renameThing(thing)),
-      action(VIEW_COPY.move, 'move', 'move', () => {
+      host.canEdit() ? action(VIEW_COPY.rename, 'pencil', 'rename', () => void renameThing(thing)) : null,
+      host.canEdit() ? action(VIEW_COPY.move, 'move', 'move', () => {
         sheet.close()
         startMoving(thing)
-      }),
-      thing.hidden ? null : action(VIEW_COPY.hide, 'eye-off', 'hide', () => {
+      }) : null,
+      thing.hidden || !host.canEdit() ? null : action(VIEW_COPY.hide, 'eye-off', 'hide', () => {
         sheet.close()
         host.thing.hide(thing)
       }),
@@ -742,7 +748,7 @@ export function mountRoomView(doc: Document, host: RoomViewHost, options: RoomVi
       showToast(doc, { message: thingRemoved(thing.name), kind: 'plain', icon: 'circle-check', action: { label: VIEW_COPY.undo, run: () => host.thing.undo() }, above: tools }, options.toastClock)
     } })
     remove.id = 'room-view-thing-remove'
-    body.push(h(doc, 'div', 'room-view-thing-foot', {}, [detailsToggle, detailsBody, remove]))
+    body.push(h(doc, 'div', 'room-view-thing-foot', {}, [detailsToggle, detailsBody, host.canEdit() ? remove : null]))
 
     const sheet = openSheet(doc, {
       title: thing.name,

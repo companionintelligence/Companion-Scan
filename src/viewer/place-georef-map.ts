@@ -76,9 +76,9 @@ const GRID_TARGET_PX = 90
 
 /** How each kind of scan is drawn: the legend's swatch and the outline share it. */
 const ROLE_STYLE: Readonly<Record<ScanOnDraftRole, { color: string; dashArray?: string }>> = {
-  follows: { color: '#72ddd4' },
-  'by-hand': { color: '#eff0f0', dashArray: '6 4' },
-  stays: { color: '#9aa5ab', dashArray: '2 4' },
+  follows: { color: '#c5e8dc' },
+  'by-hand': { color: '#e8f2f4', dashArray: '6 4' },
+  stays: { color: '#a3babf', dashArray: '2 4' },
 }
 
 export function createPlaceGeorefMap(host: PlaceGeorefMapHost, doc: Document = document): PlaceGeorefMap {
@@ -345,7 +345,7 @@ export function createPlaceGeorefMap(host: PlaceGeorefMapHost, doc: Document = d
     const placed = scansOnDraft(host.world(), draft, host.footprintOf)
     const radius = turnRadiusM(origin, placed.scans)
     drawn.clearLayers()
-    L.circle([draft.lat, draft.lng], { radius: draft.accuracyM, color: '#72ddd4', weight: 1, fillOpacity: 0.08, interactive: false }).addTo(drawn)
+    L.circle([draft.lat, draft.lng], { radius: draft.accuracyM, color: '#c5e8dc', weight: 1, fillOpacity: 0.08, interactive: false }).addTo(drawn)
     L.polygon(editor.headingWedge(radius * 1.2).map((p) => [p.lat, p.lng] as [number, number]), { color: '#ffb74d', weight: 1, fillOpacity: 0.14, interactive: false }).addTo(drawn)
     const turnAt = editor.turnHandle(radius)
     L.polyline([[draft.lat, draft.lng], [turnAt.lat, turnAt.lng]], { color: '#ffb74d', weight: 2, interactive: false }).addTo(drawn)

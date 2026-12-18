@@ -215,9 +215,9 @@ export class GeoMap {
     }
   }
 
-  private _setEmptyState(empty: boolean, message = 'No geotagged scans yet'): void {
+  private _setEmptyState(empty: boolean, message = 'No place is on the map yet'): void {
     const countEl = document.getElementById('geomap-count')
-    if (countEl) countEl.textContent = `${this._locations.length} project${this._locations.length === 1 ? '' : 's'}`
+    if (countEl) countEl.textContent = this._locations.length === 0 ? '' : `${this._locations.length} ${this._locations.length === 1 ? 'place' : 'places'}`
     if (!this._emptyEl) return
     this._emptyEl.classList.toggle('is-hidden', !empty)
     const msg = this._emptyEl.querySelector<HTMLElement>('[data-empty-message]')
@@ -233,12 +233,9 @@ export class GeoMap {
     const header = document.createElement('div')
     header.className = 'viewer-geomap-header'
     header.innerHTML = `
-      <div class="viewer-geomap-title-group">
-        <span class="viewer-geomap-icon">🗺</span>
-        <span class="viewer-geomap-title">Projects</span>
-        <span id="geomap-count" class="viewer-geomap-count"></span>
-      </div>
-      <button id="geomap-close" class="viewer-geomap-close">✕</button>
+      <h2>Street map</h2>
+      <span id="geomap-count" class="ed-say"></span>
+      <button id="geomap-close" class="ed-btn is-line is-small" type="button">Close</button>
     `
 
     // Map container
@@ -249,9 +246,8 @@ export class GeoMap {
     this._emptyEl.id = 'geomap-empty'
     this._emptyEl.className = 'viewer-geomap-empty'
     this._emptyEl.innerHTML = `
-      <div class="viewer-geomap-empty-badge">Map</div>
-      <div data-empty-message>No located projects yet</div>
-      <div class="viewer-geomap-empty-hint">Save a project location in the scanner to make it available here.</div>
+      <strong data-empty-message>No place is on the map yet</strong>
+      <p class="ed-say">A place gets there from its Place settings, under On the map.</p>
     `
 
     el.appendChild(header)
@@ -270,7 +266,7 @@ export class GeoMap {
 // ── HTML builders ──────────────────────────────────────────────────────────────
 
 const PIN_COLORS = [
-  '#72ddd4', '#81c784', '#ff8a65', '#ce93d8', '#ffcc80',
+  '#c5e8dc', '#81c784', '#ff8a65', '#ce93d8', '#ffcc80',
   '#80deea', '#c5e1a5', '#fff176', '#ef9a9a', '#90caf9',
 ]
 
@@ -317,12 +313,12 @@ function buildPopupHtml(loc: ProjectLocationEntry): string {
       ${loc.address ? `<div class="viewer-geomap-popup-address">${escHtml(loc.address)}</div>` : ''}
       <div class="viewer-geomap-popup-coords">
         ${loc.lat!.toFixed(5)}°, ${loc.lng!.toFixed(5)}°<br>
-        ${date ? `📅 ${date}<br>` : ''}
+        ${date ? `${date}<br>` : ''}
         ${loc.scanCount} scan${loc.scanCount === 1 ? '' : 's'}
       </div>
       <a href="${mapUrl}" target="_blank" rel="noopener noreferrer"
          class="viewer-geomap-popup-link">
-        View on maps ↗
+        Open in Google Maps
       </a>
     </div>
   `

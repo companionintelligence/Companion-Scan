@@ -193,16 +193,15 @@ test('the block gives the code and the copy button the keyless link, and says wh
   const note = target.byClass('scanner-share-head')[0]!.children[1]!
   assert.equal(note.textContent, scan.text)
   assert.equal(note.dataset['tone'], 'check')
-  assert.equal(target.byClass('qr-link-btn').length, 1)
-  assert.equal(target.byClass('copy-link-btn').length, 1)
+  assert.equal(target.byClass('world-link-qr').length, 1)
+  assert.deepEqual(target.byClass('ed-btn').map((button) => button.textContent || 'code'), ['code', 'Copy'])
 })
 
 test('a link that holds a key is copied as a secret, and a loopback address gets no code', () => {
   const kept = phoneScan(LINKS, ON_SCREEN, 'http://x', access('off', false, 'look'))
   assert.deepEqual(drawBlock(kept).copies, [{ url: kept.url, secret: true }])
   const local = drawBlock(phoneScan(LINKS, ON_SCREEN, 'http://x', access('on', true, 'change')), 'this-computer')
-  assert.equal(local.target.byClass('qr-link-btn').length, 0, 'no code a phone could not use')
-  assert.equal(local.target.byClass('copy-link-btn').length, 1)
+  assert.deepEqual(local.target.byClass('ed-btn').map((button) => button.textContent || 'code'), ['Copy'], 'no code a phone could not use')
   assert.equal(local.target.byClass('scanner-share-head')[0]!.children[1]!.textContent, SCAN_ADDRESS_ON_THIS_COMPUTER)
 })
 

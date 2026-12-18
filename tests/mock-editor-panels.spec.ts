@@ -4,7 +4,8 @@
  * tests/unit/node/home_panel.test.ts and editor_panels.test.ts have the rules.
  */
 import { test, expect, type Page } from '@playwright/test'
-import { openSampleHome, sampleHome, sampleHomeDrawn, WINDOWS } from './support/sample-home'
+import { roomGlb } from './support/room-glb'
+import { openSampleHome, ROOMS, sampleHome, sampleHomeDrawn, WINDOWS } from './support/sample-home'
 
 test.use({ serviceWorkers: 'block' })
 
@@ -121,6 +122,32 @@ test.describe('in a laptop window', () => {
     await expect(page).toHaveURL(/[?&]room=hall(&|$)/)
     // The other three drop back on the plan.
     await expect(page.locator('#home-plan .fp-place-room[opacity="0.6"]')).toHaveCount(3)
+  })
+
+  test('a room\'s floor is drawn from the full file once it has taken the preview\'s place', async ({ page }) => {
+    await sampleHome(page)
+    await openSampleHome(page)
+    const floor = page.locator('#home-plan .fp-place-room .fp-seen')
+    const full = await floor.count()
+    expect(full).toBeGreaterThan(0)
+
+    // The server made a quick preview of the Living room, which holds a corner of it. The full file takes a while longer.
+    const living = ROOMS.find((room) => room.scanId === 's-living')!
+    let send = (): void => {}
+    const asked = new Promise<void>((resolve) => { send = resolve })
+    await page.route(/\/scans\/s-living\.glb\/manifest$/, (route) => route.fulfill({ json: { artifacts: {
+      optimized: { filename: 's-living.full.glb', bytes: 9000, draco: false, quantized: false }, lods: [{ filename: 's-living.lod.glb', bytes: 900, points: 900, voxelM: 0.2 }],
+    } } }))
+    await page.route(/\/scans\/s-living\.lod\.glb$/, (route) => route.fulfill({ contentType: 'model/gltf-binary', body: roomGlb([], 1.5, 1.5) }))
+    await page.route(/\/scans\/s-living\.full\.glb$/, async (route) => {
+      await asked
+      await route.fulfill({ contentType: 'model/gltf-binary', body: roomGlb(living.things) })
+    })
+    await page.reload()
+    await expect(page.locator('#home-plan .fp-place-room')).toHaveCount(ROOMS.length, { timeout: 30_000 })
+    expect(await floor.count()).toBeLessThan(full)
+    send()
+    await expect(floor).toHaveCount(full)
   })
 
   test('a room is renamed and removed on the place as the server has it', async ({ page }) => {

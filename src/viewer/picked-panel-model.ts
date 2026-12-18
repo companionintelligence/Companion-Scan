@@ -10,7 +10,7 @@
  */
 import type { MakeKind, MakeRow } from '../project/room-model.ts'
 import { JOB_PROBLEM_COPY, jobProblemText } from '../ui/fp/problem-copy.ts'
-import { notOnServer, ROOM_COPY, scanWhen } from '../ui/fp/room-copy.ts'
+import { notOnServer, ROOM_COPY, scanLine, scanWhen } from '../ui/fp/room-copy.ts'
 import type { LucideName } from '../ui/icons.ts'
 import { thingQuestion, thingRows, viewThingUnsure, type ViewThing } from './room-view-model.ts'
 import { VIEW_COPY } from '../ui/fp/view-copy.ts'
@@ -74,6 +74,7 @@ export const PICKED_COPY = {
   seeThrough: 'See through it',
   show: 'Show',
   makeMore: 'Make more from this scan',
+  madeFrom: 'Made from this scan',
   thisScan: 'This scan',
   notBuilt: 'This scan isn\'t in the 3D view yet.',
   change: 'Change',
@@ -108,8 +109,22 @@ export function scanWhereLine(room: string, things: number): string {
   return `A scan of ${room}. ${things} ${things === 1 ? 'thing' : 'things'}.`
 }
 
-export function thingsToCheck(count: number): string {
-  return `${count} ${count === 1 ? 'thing' : 'things'} to check`
+/**
+ * A row of a room's Scans: "15 Jan at 21:19" and "8 things. Not lined up." One with a name of its own goes by that, with
+ * when it was made in the second line. The name a walk's file gets ("room-scan-2026-12-16T08-44-33") is not one.
+ */
+export function scanRowWords(scan: { name: string; filename: string; capturedAt: string | null | undefined }, things: number, linedUp: boolean, now: number): { title: string; line: string } {
+  const at = Date.parse(scan.capturedAt ?? '')
+  const when = Number.isFinite(at) ? scanWhen(at, now) : null
+  const own = /^(autosave-)?room-scan-\d{4}-\d\d-\d\dT/.test(scan.name) ? '' : scan.name
+  const title = own || when || scan.name || scan.filename
+  const state = linedUp ? ROOM_COPY.linedUp : ROOM_COPY.notLinedUp
+  return { title, line: [...(when && when !== title ? [`${when}.`] : []), scanLine(things), `${state}.`].join(' ') }
+}
+
+/** The scan page's pill for the things in doubt: to check, for somebody who may answer, and only what is there for the rest. */
+export function thingsToCheck(count: number, canEdit = true): string {
+  return `${count} ${count === 1 ? 'thing' : 'things'} ${canEdit ? 'to check' : 'in doubt'}`
 }
 
 const lowerFirst = (words: string): string => words.charAt(0).toLowerCase() + words.slice(1)
@@ -224,11 +239,13 @@ export interface MakeRowsView {
   show(kind: MakeKind): void
 }
 
-/** What can be made from a scan, each by what comes out of it. */
+/** What can be made from a scan, each by what comes out of it. Someone who can't make any has what's made already. */
 export function makeParts(view: MakeRowsView): PanelPart[] {
+  const rows = view.canEdit ? view.rows : view.rows.filter((row) => row.state === 'ready' || row.state === 'building')
+  if (!rows.length) return []
   return [
-    { kind: 'group', title: PICKED_COPY.makeMore },
-    ...view.rows.map((row): PanelPart => {
+    { kind: 'group', title: view.canEdit ? PICKED_COPY.makeMore : PICKED_COPY.madeFrom },
+    ...rows.map((row): PanelPart => {
       const { title, meta } = MAKE_COPY[row.kind]
       const base = { kind: 'row' as const, key: `make-${row.kind}`, title, sub: meta }
       const make = (word: string): PanelAction => ({ id: `make-${row.kind}`, word, look: 'text', run: () => view.make(row) })
@@ -245,12 +262,12 @@ export function makeParts(view: MakeRowsView): PanelPart[] {
         case 'failed': return {
           ...base,
           sub: `${JOB_PROBLEM_COPY.didntBuild}. ${jobProblemText(row.kind, row.problem?.reason ?? 'failed', view.server)}`,
-          ...(view.canEdit ? { action: make(JOB_PROBLEM_COPY.tryAgain) } : {}),
+          action: make(JOB_PROBLEM_COPY.tryAgain),
         }
         case 'needs-model': return { ...base, sub: `${ROOM_COPY.needsModel}.` }
         case 'needs-photos': return { ...base, sub: ROOM_COPY.noPhotosButOn }
         case 'not-here': return { ...base, sub: notOnServer(view.server) }
-        default: return { ...base, ...(view.canEdit ? { action: make(ROOM_COPY.makeIt) } : {}) }
+        default: return { ...base, action: make(ROOM_COPY.makeIt) }
       }
     }),
   ]

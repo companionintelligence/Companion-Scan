@@ -4,7 +4,7 @@
  * left panel used to clip what did not fit, so on a laptop most of Things and the list of places were out of reach, and
  * Tab pushed the panel up under the top bar for good.
  *
- * The panels are flex columns that scroll, and their `.layer-tool` sections clip their own overflow. A flex item that
+ * The panels are flex columns that scroll, and their `.ed-fold` sections clip their own overflow. A flex item that
  * clips may be shrunk to nothing, so the panel shrank the sections instead of scrolling: the Save and Confirm buttons of
  * "Place location and heading", most Scene layers switches and the floor plan's button were out of reach of the wheel.
  *

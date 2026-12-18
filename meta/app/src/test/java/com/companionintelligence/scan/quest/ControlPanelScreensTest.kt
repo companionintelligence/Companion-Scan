@@ -995,6 +995,19 @@ class ControlPanelScreensTest {
             scene = scene, tags = ControlPanel.Status("chair · cup", ControlPanel.Tone.OK),
             message = "Choose Add room when you stop.", warning = "Tracking interrupted",
         )
+        panel.render(live.copy(scene = scene.copy(syncAction = "Sync point"), warning = null))
+        save("02g-room-sync")
+        press(root, "Sync point")
+        assertEquals("sync", calls.last())
+        panel.render(live.copy(scene = scene.copy(syncAction = "Cancel",
+            syncPrompt = "Pinch a second floor spot at least 60 cm along the same wall."), warning = null))
+        save("02h-room-heading")
+        assertTrue(shown<android.widget.TextView>(root).any { it.text.contains("60 cm") })
+        press(root, "Cancel")
+        assertEquals("sync", calls.last())
+        panel.render(live.copy(scene = scene.copy(syncAction = "Clear sync", syncPlaced = true), warning = null))
+        save("02i-room-tagged")
+        assertTrue(shown<android.widget.TextView>(root).any { it.text.contains("Sync point set") })
         panel.render(live)
         save("02f-room-coverage")
         for (expected in listOf("4 walls · ceiling · 2 openings", "Tracking interrupted", "chair · cup")) {
@@ -1358,6 +1371,7 @@ class ControlPanelScreensTest {
         override fun onEnableCamera() { calls += "enable camera" }
         override fun onSceneSelection(frameIndex: Int?, itemId: String?) { calls += "scene $frameIndex $itemId" }
         override fun onLoadRoom() { calls += "load room" }
+        override fun onSyncPoint() { calls += "sync" }
         var done: ((SceneQuestion?) -> Unit)? = null
         override fun onPrepareVoice() { calls += "prepare mic" }
         override fun onAskVoice(done: (SceneQuestion?) -> Unit) {

@@ -51,11 +51,12 @@ test('a place opened from inside a room shows one of the place\'s lists, not the
 })
 
 test('a change the server refuses takes up the place it sends, so the next try is made on its revision', () => {
-  const save = functionBody(viewer, '\nasync function savePlace(')
+  // savePlace sends through sendPlace, which reads the answer.
+  const save = functionBody(viewer, '\nasync function sendPlace(')
   // Read from a copy, as readCreatedPlace reads the answer itself.
   assert.match(save, /response\?\.status === 409\s*\?\s*\(await response\.clone\(\)\.json\(\)[^\n]*\)\?\.current \?\? null/)
   const refused = save.slice(save.indexOf('if (!saved?.ok) {'))
-  assert.match(refused.slice(0, refused.indexOf('return ROOM_COPY.notSaved')), /changed\?\.projectId === place\.projectId && currentProject\?\.projectId === place\.projectId\) showSavedPlace\(changed, access\)/)
+  assert.match(refused.slice(0, refused.indexOf('return response && refusedForGood(response.status)')), /changed\?\.projectId === place\.projectId && currentProject\?\.projectId === place\.projectId\) showSavedPlace\(changed, access\)/)
   // What a saved place does is the same function, so the two cannot drift.
   assert.match(save, /showSavedPlace\(saved\.place, access\)/)
   assert.match(functionBody(viewer, '\nfunction showSavedPlace('), /currentProject = shown[\s\S]*refreshPanel\(\)/)
@@ -91,7 +92,7 @@ test('in a place of two floors a scan the address names, or one whose page a rel
   // Read before the newest scan is picked for a place opened with none.
   const kept = load.indexOf("const kept = asked || picked === 'scan' ? selectedScanId : null")
   assert.ok(kept >= 0 && kept < load.indexOf('keepSelection(newest?.scanId)'), 'the pick is read before the newest is picked')
-  assert.match(load, /deskReady\(kept\)/)
+  assert.match(load, /deskReady\(kept, asked \|\| pickedMeanwhile\)/)
   const ready = functionBody(viewer, '\nfunction deskReady(')
   // Its floor first, and the floor of the room scanned last only without one.
   assert.match(ready, /showFloor\(\(scan\?\.areaId \? floorOf\(currentProject, scan\.areaId\) : null\) \?\? newestFloor\(\) \?\? floors\[0\]!\.id\)/)
