@@ -300,12 +300,37 @@ test.describe('native AR runtime', () => {
       await expect(page.locator('#infer-dialog')).toBeVisible()
       await page.locator('#infer-dialog-close').click()
       await expect(panel).toBeVisible()
+      // The identity camera's upper field is now usable. Neither tags nor a
+      // cluster should be clipped by a fixed top exclusion left by the old HUD.
+      await page.evaluate(() => {
+        type Pin = { label: string, x: number, y: number, z: number }
+        const hooks = (window as unknown as { __playwright_hooks: { placeThings(pins: Pin[]): Promise<boolean> } }).__playwright_hooks
+        return hooks.placeThings([
+          { label: 'lamp', x: -0.4, y: 0.9, z: -2 },
+          { label: 'cup', x: 0.4, y: 0.9, z: -2 },
+          { label: 'glass', x: 0.42, y: 0.9, z: -2 },
+        ])
+      })
+      const dot = page.locator('#camera-hud .fp-ar[data-key="lamp:0"] .fp-ar-dot')
+      const cluster = page.locator('#camera-hud .fp-ar-count')
+      await expect(cluster).toHaveText('2')
+      for (const tag of [dot, cluster]) {
+        await expect(tag).toBeVisible()
+        const box = (await tag.boundingBox())!
+        const image = (await page.locator('#camerafeed').boundingBox())!
+        expect(box.y).toBeGreaterThanOrEqual(image.y)
+        expect(box.y + box.height).toBeLessThan(150)
+      }
       await page.screenshot({ path: info.outputPath('phone-camera.png') })
       await page.locator('.fp-sync-shortcut').click()
       await expect(page.locator('.fp-sync-place')).toBeVisible()
+      await expect(dot).toBeHidden()
+      await expect(cluster).toBeHidden()
       await check('bottom')
       await expect(page.locator('#camera-hud .fp-floor-guide')).toHaveCSS('top', '10px')
       await page.locator('.fp-cam-cancel').click()
+      await expect(dot).toBeVisible()
+      await expect(cluster).toBeVisible()
       await expect(page.locator('#stop-scan-btn')).toBeVisible()
       await page.setViewportSize({ width: 1440, height: 900 })
       await page.locator('#camerafeed').evaluate(canvas => {

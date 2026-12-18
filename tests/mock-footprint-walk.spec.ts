@@ -12,7 +12,7 @@
  */
 import { test, expect, type Page } from '@playwright/test'
 import { WALK_COPY } from '../src/ui/fp/walk-copy'
-import { startArScan } from './support/start-scan'
+import { startArScan, withoutSavedPlaces } from './support/start-scan'
 import { openScanMore } from './support/scan-more'
 
 test.use({
@@ -40,6 +40,7 @@ const toast = (page: Page) => page.locator('.fp-toast').last()
 
 test.describe('Things and More during a walk', () => {
   test.setTimeout(90_000)
+  test.beforeEach(withoutSavedPlaces)
 
   test('Things lists the finds, asks about the unsure one, and Yes moves it up', async ({ page }) => {
     await startArScan(page)

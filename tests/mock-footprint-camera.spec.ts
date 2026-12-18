@@ -16,7 +16,7 @@ import { AR_NAME_MS, AR_ZONE_BOTTOM_PX, AR_ZONE_TOP_PX } from '../src/ui/ar-mark
 import { CAMERA_COPY } from '../src/ui/fp/camera-copy'
 import { MAP_NOTE } from '../src/ui/fp/camera'
 import { FOOTPRINT_PAUSED } from '../src/ui/fp/footprint'
-import { startArScan } from './support/start-scan'
+import { startArScan, withoutSavedPlaces } from './support/start-scan'
 import { keepScanning, openFinish } from './support/finish.ts'
 import { pageZoom, pinch } from './support/touch'
 
@@ -71,6 +71,7 @@ async function boxesOf(page: Page, selector: string): Promise<Box[]> {
 
 test.describe('the camera during a walk', () => {
   test.setTimeout(120_000)
+  test.beforeEach(withoutSavedPlaces)
 
   test('no shutter at any moment of a walk that takes its own photos, from the first draw to Finish', async ({ page }) => {
     // Every state the shutter has been in since the camera was built, not only the ones a test happens to look at.
@@ -197,10 +198,11 @@ test.describe('the camera during a walk', () => {
     ]
     await place(page, things)
     await expect(page.locator('#things-btn')).toHaveAccessibleName('Things, 80', { timeout: 5_000 })
-    const marks = page.locator('#camera-hud .fp-cam-marks .fp-ar')
-    await expect(marks.first()).toBeAttached({ timeout: 5_000 })
-    await expect(page.locator('#camera-hud .fp-ar-count').first()).toBeAttached()
+    await expect(page.locator('#camera-hud .fp-ar-dot').first()).toBeVisible()
+    await expect(page.locator('#camera-hud .fp-ar-count').first()).toBeVisible()
 
+    const image = (await page.locator('#camerafeed').boundingBox())!
+    const overlay = await hud(page).getAttribute('data-layout') === 'overlay'
     const glass = await boxesOf(page, '#camera-hud .fp-cam-top, #camera-hud .fp-coach, #camera-hud .fp-cam-panel, #camera-hud .fp-cam-well, #camera-hud .fp-cam-shutter:not([hidden])')
     for (let i = 0; i < 6; i++) {
       const names = await boxesOf(page, '#camera-hud .fp-ar-name')
@@ -210,8 +212,16 @@ test.describe('the camera during a walk', () => {
         ...names,
       ]
       for (const box of drawn) {
-        expect(box.y, 'nothing in the top 150 px').toBeGreaterThanOrEqual(AR_ZONE_TOP_PX - 0.5)
-        expect(box.y + box.height, 'nothing in the bottom 200 px').toBeLessThanOrEqual(960 - AR_ZONE_BOTTOM_PX + 0.5)
+        expect(box.width).toBeGreaterThan(0)
+        expect(box.height).toBeGreaterThan(0)
+        expect(box.x, 'inside the camera left edge').toBeGreaterThanOrEqual(image.x - 0.5)
+        expect(box.y, 'inside the camera top edge').toBeGreaterThanOrEqual(image.y - 0.5)
+        expect(box.x + box.width, 'inside the camera right edge').toBeLessThanOrEqual(image.x + image.width + 0.5)
+        expect(box.y + box.height, 'inside the camera bottom edge').toBeLessThanOrEqual(image.y + image.height + 0.5)
+        if (overlay) {
+          expect(box.y, 'outside the top overlay').toBeGreaterThanOrEqual(AR_ZONE_TOP_PX - 0.5)
+          expect(box.y + box.height, 'outside the bottom overlay').toBeLessThanOrEqual(960 - AR_ZONE_BOTTOM_PX + 0.5)
+        }
         for (const part of glass) expect(overlaps(box, part), 'nothing over the HUD').toBe(false)
       }
       await page.waitForTimeout(500)
