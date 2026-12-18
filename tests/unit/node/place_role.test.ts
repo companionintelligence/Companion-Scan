@@ -1,8 +1,20 @@
 /** What a link may do in a place (src/viewer/place-role.ts), from the server's two answers that say it. */
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
 import { test } from 'node:test'
+import { fileURLToPath } from 'node:url'
 import { mayFromLink, mayFromShare, mayWith } from '../../../src/viewer/place-role.ts'
 import { detailsInWords } from '../../../src/viewer/object-details.ts'
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
+const read = (path: string): string => readFileSync(join(ROOT, path), 'utf8')
+/** A function of `source`, from its `function name(` to the brace that closes it at the start of a line. */
+function fn(source: string, name: string): string {
+  const start = source.search(new RegExp(`\\bfunction ${name}\\b`))
+  assert.ok(start >= 0, name)
+  return source.slice(start, source.indexOf('\n}\n', start) + 2)
+}
 
 test('an owner and an editor change a place, a commenter adds notes and the rest look', () => {
   assert.deepEqual((['owner', 'editor', 'commenter', 'viewer', 'scanner'] as const).map(mayWith), ['edit', 'edit', 'comment', 'look', 'look'])
@@ -41,4 +53,33 @@ test('what is filled in of a thing is said in words, without what its page has a
     { label: 'Value', value: '90 EUR' },
   ])
   assert.deepEqual(detailsInWords({}, 'metric'), [])
+})
+
+// ── What the page leaves out for a link that can only look or comment (src/viewer/viewer.ts, setMay) ─────────────────
+
+test('Spatial authoring\'s Remove on a saved overlay or relationship goes with the forms around it', () => {
+  // The forms carry `data-edit` in viewer.html. The Remove buttons are drawn into rows, each straight under its row.
+  const entry = fn(read('src/viewer/scene-authoring.ts'), 'entry')
+  assert.match(entry, /row\.className = 'sa-entry'/)
+  assert.match(entry, /row\.append\(remove\)/)
+  assert.match(read('public/styles/app.css'), /\.page-viewer\[data-may\] #scene-authoring \.sa-entry > button \{ display: none !important; \}/)
+})
+
+test('the corner card\'s Scan and Line up is an editor\'s, like the panel\'s own', () => {
+  const card = read('viewer.html').match(/<button[^>]*\bid="room-here-do"[^>]*>/)?.[0]
+  assert.ok(card)
+  assert.match(card, /\sdata-edit[\s>]/)
+})
+
+test('an empty place is drawn again when the share route changes the role', () => {
+  const viewer = read('src/viewer/viewer.ts')
+  assert.match(fn(viewer, 'setMay'), /if \(world\?\.scans\.length === 0\) showNoScans\(\)/)
+  assert.match(fn(viewer, 'showNoScans'), /if \(canEdit\(\)\) showPlaceholder\([^\n]*'Scan this Place'/)
+  assert.match(fn(viewer, 'loadWorldProject'), /if \(scopedWorld\.scans\.length === 0\) showNoScans\(\)/)
+})
+
+test('the share route is asked again when its request drops in the place\'s load burst', () => {
+  const load = fn(read('src/viewer/viewer.ts'), 'loadShareLinks')
+  assert.match(load, /await withTransientRetry\(\(\) => fetch\(sharePath\)\)/)
+  assert.doesNotMatch(load, /await fetch\(/)
 })
