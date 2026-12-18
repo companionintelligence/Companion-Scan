@@ -10111,10 +10111,32 @@ async function savePlace(change: (base: Project) => Project, again: boolean): Pr
   if (world) world.name = currentProject.name
   nameThePage(currentProject.name)
   renderPlaceMenu()
-  renderProjectHierarchyEditor()
+  redrawHierarchyKeepingTyped(place)
   drawHomeLabels()
   refreshPanel()
   return null
+}
+
+/**
+ * Part of a bigger place drawn again after another of the place's settings saved. A field whose words aren't what the
+ * place said before that save (`before`) is being typed in, and keeps them: nothing has saved them yet.
+ */
+function redrawHierarchyKeepingTyped(before: Project): void {
+  const drawn: Record<string, string> = {
+    'project-place-type': before.placeType ?? '',
+    'project-place-name': before.name,
+    'project-building-name': before.buildingName ?? hierarchyContextFromAncestors(before, 'building'),
+    'project-floor-name': before.floorName ?? hierarchyContextFromAncestors(before, 'floor'),
+  }
+  const typed = Object.entries(drawn).flatMap(([id, was]) => {
+    const field = document.getElementById(id) as HTMLInputElement | HTMLSelectElement | null
+    return field && field.value !== was ? [{ field, words: field.value }] : []
+  })
+  renderProjectHierarchyEditor()
+  if (typed.length === 0) return
+  for (const { field, words } of typed) field.value = words
+  syncProjectHierarchyFields()
+  updateProjectHierarchyPreview()
 }
 
 function saveAreas(change: (areas: readonly PlaceArea[]) => PlaceArea[], again: boolean): Promise<string | null> {

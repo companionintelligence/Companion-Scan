@@ -1,6 +1,7 @@
 /**
- * What viewer.ts does for the right panel (wave 30 ticket 0005): Escape in a move, a thing removed from its row, Spatial
- * authoring's panel and a thing's row on a photo's page. picked_panel.test.ts covers the panel itself.
+ * What viewer.ts does for the right panel (wave 30 ticket 0005): Escape and Cancel in a move, Yes on a thing the AI
+ * wasn't sure of, Place settings saved while words are typed in it, a thing removed from its row, Spatial authoring's
+ * panel and a thing's row on a photo's page. picked_panel.test.ts covers the panel itself.
  *
  * viewer.ts runs its DOM code when imported, so node cannot load it. These take its functions and members from the source
  * and run them with what they call standing in.
@@ -12,6 +13,7 @@ import { stripTypeScriptTypes } from 'node:module'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { PICKED_COPY, photoTitle, photoWhere, thingPanelTitle, type PanelPart, type PickedView } from '../../../src/viewer/picked-panel-model.ts'
+import { asDocument, FakeDocument, type FakeElement } from '../../support/fake-dom.ts'
 
 const VIEWER = readFileSync(new URL('../../../src/viewer/viewer.ts', import.meta.url), 'utf8')
 
@@ -122,6 +124,44 @@ test('Yes on a thing the AI wasn\'t sure of opens the next one of its scan and s
   yes('Not saved.')
   await new Promise((done) => setImmediate(done))
   assert.deepEqual(calls.splice(0), ['said Not saved.'], 'one that did not save stays open')
+})
+
+test('a place setting saved elsewhere leaves the words being typed under Part of a bigger place', async () => {
+  const doc = new FakeDocument()
+  const field = (tag: string, id: string): FakeElement => {
+    const element = doc.createElement(tag)
+    element.id = id
+    doc.body.append(element)
+    return element
+  }
+  field('section', 'project-hierarchy-editor')
+  field('p', 'project-hierarchy-status')
+  const [type, name, building, floor] = [field('select', 'project-place-type'), field('input', 'project-place-name'), field('input', 'project-building-name'), field('input', 'project-floor-name')]
+  const place = { projectId: 'p1', name: 'Flat 2', placeType: 'room', floorName: 'First floor', updatedAt: 1 }
+  const { savePlace, render } = new Function(
+    'document', 'withAccessToken', 'fetch', 'putPlaceChange', 'readCreatedPlace', 'ROOM_COPY', 'nameThePage', 'renderPlaceMenu', 'drawHomeLabels',
+    'refreshPanel', 'hierarchyContextFromAncestors', 'setHierarchySuggestions', 'hierarchyNameCandidates', 'syncProjectHierarchyFields',
+    'updateProjectHierarchyPreview', 'place',
+    `let currentProject = place, knownProjects = [place], world = null
+    ${viewerFunction('renderProjectHierarchyEditor')}
+    ${VIEWER.includes('\nfunction redrawHierarchyKeepingTyped(') ? viewerFunction('redrawHierarchyKeepingTyped') : ''}
+    ${viewerFunction('savePlace')}
+    return { savePlace, render: renderProjectHierarchyEditor }`,
+  )(
+    asDocument(doc), (path: string) => path,
+    // The server answers with the place as it now is.
+    async (_path: string, init: { body: string }) => ({ place: { ...JSON.parse(init.body), updatedAt: 2 } }),
+    (send: (update: unknown) => unknown, kept: unknown, change: (base: unknown) => unknown) => send(change(kept)),
+    (answer: { place: unknown }) => ({ ok: true, place: answer.place }), { notSaved: 'Not saved.' },
+    () => {}, () => {}, () => {}, () => {}, () => '', () => {}, () => [], () => {}, () => {}, place,
+  ) as { savePlace(change: (base: typeof place) => typeof place, again: boolean): Promise<string | null>; render(): void }
+
+  render()
+  assert.deepEqual([type.value, name.value, building.value, floor.value], ['room', 'Flat 2', '', 'First floor'])
+  // Somebody types the building's name, then renames the place under Name before saving the building.
+  building.value = 'Tower B'
+  assert.equal(await savePlace((base) => ({ ...base, name: 'Flat 2B' }), true), null)
+  assert.deepEqual([type.value, name.value, building.value, floor.value], ['room', 'Flat 2B', 'Tower B', 'First floor'])
 })
 
 test('a Thing removed from its row hides its object in the row\'s scan, as a removal in the view does', async () => {
