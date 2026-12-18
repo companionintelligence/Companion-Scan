@@ -13,7 +13,7 @@ import { runWithDeadline } from '../server/run_with_deadline.ts'
 import { fuseRegisteredDepth } from '../server/layers/lidar_layer.ts'
 import { questRoomMesh } from '../server/quest_room.ts'
 import { scenePlanSource } from '../server/floor_plan.ts'
-import { atlas, project, finish, colourFromPoints, depthBuffer, side } from './lib/simulator-surface.mjs'
+import { atlas, projectViews, finish, colourFromPoints, depthBuffer, side } from './lib/simulator-surface.mjs'
 import { solvedRows } from './lib/room-solved.mjs'
 import { withField } from './lib/embedded-field.mjs'
 import {
@@ -286,27 +286,20 @@ const temporal = await runTracking({
 })
 const selected = distributed(allCameras, 144)
 const s = faces.length && selected.length ? atlas(faces) : null
-const cameras = []
-for (const c of selected) {
+const cameras = await projectViews(faces, s, selected, async (c) => {
   const bytes = await boundedFile(join(session, c.file), 20 * 1024 ** 2)
-  if (hash(bytes) !== c.digest) continue
+  if (hash(bytes) !== c.digest) return null
   const pixels = await rgb(bytes)
     .raw()
     .toBuffer()
     .catch(() => null)
-  if (!pixels || pixels.length !== 3 * c.w * c.h) continue
-  cameras.push(c)
-  if (s)
-    project(
-      faces,
-      s,
-      c,
-      pixels,
-      cameras.length - 1,
-      depth || foreground.length ? guides(faces, c, depth?.cloud ?? [], true) : null,
-      temporal.masks.get(c.file),
-    )
-}
+  if (!pixels || pixels.length !== 3 * c.w * c.h) return null
+  return {
+    pixels,
+    depth: s && (depth || foreground.length) ? guides(faces, c, depth?.cloud ?? [], true) : null,
+    mask: temporal.masks.get(c.file),
+  }
+})
 const field = await fit(cameras, faces, depth?.cloud ?? [], temporal.masks).catch(() => ({
   note: 'NeRF fitting failed. Try again with more overlapping photos.',
 }))

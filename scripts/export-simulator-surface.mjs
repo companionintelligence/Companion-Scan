@@ -10,7 +10,7 @@ import {
   colourFromPoints,
   nativeFaces,
   atlas,
-  project,
+  projectViews,
   finish,
   minIncidence,
   side,
@@ -115,7 +115,7 @@ if (extraDir) {
     cameras.push(c)
   }
 }
-for (const [id, c] of cameras.entries()) {
+await projectViews(faces, s, cameras, async (c, id) => {
   const base = id < logged.length
   const raw = await readFile(join(base ? src : extraDir, c.file))
   const expected = base ? logged[id] : c
@@ -126,8 +126,8 @@ for (const [id, c] of cameras.entries()) {
     .raw()
     .toBuffer({ resolveWithObject: true })
   check(info.width === c.w && info.height === c.h && info.channels === 3, 'Source dimensions changed')
-  project(faces, s, c, data, id)
-}
+  return { pixels: data }
+})
 const coverage = finish(faces, s, cameras, estimate, !!corrected, complete)
 
 const meta = {
