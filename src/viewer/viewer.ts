@@ -7092,7 +7092,8 @@ function renderPlacementFlag(): void {
       reveal: openPlacePage,
     })
     host.addEventListener('click', (event) => {
-      if ((event.target as HTMLElement).closest('[data-action="replace-by-gps"]')) locationPanel?.open()
+      // The action is `data-edit`: it opens Place settings, where a link that can't change the Place has nothing to do.
+      if (canEdit() && (event.target as HTMLElement).closest('[data-action="replace-by-gps"]')) locationPanel?.open()
     })
   }
   void locationPanel?.refresh()
@@ -10989,12 +10990,22 @@ function placePage(): PickedView {
   // Scans that are in no place have nothing to set.
   for (const id of ['place-name', 'place-address', 'place-bigger', 'place-marks']) document.getElementById(id)!.hidden = !place
   kind.closest<HTMLElement>('.ed-line')!.hidden = !place
+  // The rows that change the place are `data-edit`. A link that can't change it reads what they say, as the phone's page has
+  // them (src/ui/fp/place-settings.ts), and the location's numbers can't be typed over.
+  for (const field of document.querySelectorAll<HTMLInputElement>('#georeference-section input')) field.readOnly = !canEdit()
+  const known = !canEdit() && place ? [{ kind: 'facts' as const, rows: [
+    { label: PLACE_SETTINGS_COPY.name, value: place.name },
+    { label: PLACE_SETTINGS_COPY.type, value: word ?? PLACE_SETTINGS_COPY.notSet },
+    { label: PLACE_SETTINGS_COPY.address, value: place.address?.trim() || PLACE_SETTINGS_COPY.notSet },
+    { label: PLACE_SETTINGS_COPY.bigger, value: parent ?? PLACE_SETTINGS_COPY.none },
+    { label: PLACE_SETTINGS_COPY.rooms, value: roomsText(rooms) },
+  ] }] : []
   return {
     page: 'place',
     key: place?.projectId ?? '',
     title: PLACE_SETTINGS_COPY.title,
     where: place?.name ?? world?.name ?? '',
-    top: [],
+    top: known,
     foot: canEdit() && place && canDeletePlace(place) ? [{ id: 'place-delete', word: PLACE_SETTINGS_COPY.deletePlace, icon: 'trash-2', look: 'danger', run: () => void removePlace(place) }] : [],
   }
 }

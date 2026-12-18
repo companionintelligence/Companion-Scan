@@ -935,15 +935,15 @@
             </section>
             <section class="ed-page" id="picked-place" aria-labelledby="picked-title" hidden>
               <div class="ed-page-top"></div>
-              <button class="ed-row is-link" id="place-name" type="button"><span class="ed-row-words"><span class="ed-row-title">Name</span><span class="ed-row-sub" id="place-name-now"></span></span></button>
-              <label class="ed-line" for="place-kind"><span>Type</span><select class="ci-select" id="place-kind"></select></label>
-              <button class="ed-row is-link" id="place-address" type="button"><span class="ed-row-words"><span class="ed-row-title">Address</span><span class="ed-row-sub" id="place-address-now"></span></span></button>
+              <button class="ed-row is-link" id="place-name" type="button" data-edit><span class="ed-row-words"><span class="ed-row-title">Name</span><span class="ed-row-sub" id="place-name-now"></span></span></button>
+              <label class="ed-line" for="place-kind" data-edit><span>Type</span><select class="ci-select" id="place-kind"></select></label>
+              <button class="ed-row is-link" id="place-address" type="button" data-edit><span class="ed-row-words"><span class="ed-row-title">Address</span><span class="ed-row-sub" id="place-address-now"></span></span></button>
               <details class="ed-fold" id="georeference-section">
                 <summary><span class="ed-row-words"><span class="ed-row-title">On the map</span><span class="ed-row-sub" id="place-map-now"></span></span></summary>
                 <div class="ed-fold-body georef-body">
                     <div id="georef-status" class="ed-say" aria-live="polite"></div>
                     <div id="georef-earlier-frame" class="ed-say" hidden></div>
-                    <button id="georef-place-on-map" class="ed-btn is-line" type="button" hidden>Place on map</button>
+                    <button id="georef-place-on-map" class="ed-btn is-line" type="button" data-edit hidden>Place on map</button>
                     <label class="catalogue-field"><span>Latitude</span><input class="ci-input" id="georef-lat" type="text" inputmode="text" autocomplete="off" spellcheck="false" /></label>
                     <label class="catalogue-field"><span>Longitude</span><input class="ci-input" id="georef-lng" type="text" inputmode="text" autocomplete="off" spellcheck="false" /></label>
                     <label class="catalogue-field"><span>Heading, degrees from true north</span><input class="ci-input" id="georef-heading" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" aria-describedby="georef-heading-help" /></label>
@@ -957,21 +957,21 @@
                     <datalist id="georef-geoid-models"><option value="EGM2008"></option><option value="EGM96"></option><option value="GEOID18"></option><option value="OSGM15"></option></datalist>
                     <div id="georef-height-note" class="ed-say" aria-live="polite" hidden></div>
                     <div id="georef-claim" class="ed-say" aria-live="polite"></div>
-                    <button id="georef-estimate" class="ed-btn is-line" type="button" disabled>No scans have a compass estimate yet</button>
+                    <button id="georef-estimate" class="ed-btn is-line" type="button" data-edit disabled>No scans have a compass estimate yet</button>
                     <div id="georef-estimate-note" class="ed-say" hidden></div>
                     <div id="georef-replaces-confirmed" class="ed-say" hidden></div>
                     <div id="georef-old-scans" class="ed-say" hidden></div>
                     <div class="ed-stack">
-                      <button id="georef-save" class="ed-btn is-line" type="button">Save as approximate</button>
-                      <button id="georef-confirm" class="ed-btn is-line" type="button">Confirm location and heading</button>
+                      <button id="georef-save" class="ed-btn is-line" type="button" data-edit>Save as approximate</button>
+                      <button id="georef-confirm" class="ed-btn is-line" type="button" data-edit>Confirm location and heading</button>
                     </div>
                     <div id="georef-message" class="ed-say" aria-live="polite"></div>
                     <div class="ed-stack">
-                      <button id="georef-clear" class="ed-btn is-line" type="button" disabled>Clear location</button>
+                      <button id="georef-clear" class="ed-btn is-line" type="button" data-edit disabled>Clear location</button>
                     </div>
                   </div>
               </details>
-              <details class="ed-fold" id="place-bigger">
+              <details class="ed-fold" id="place-bigger" data-edit>
                 <summary><span class="ed-row-words"><span class="ed-row-title">Part of a bigger place</span><span class="ed-row-sub" id="place-bigger-now"></span></span></summary>
                 <div class="ed-fold-body">
                   <section id="project-hierarchy-editor" aria-label="Place hierarchy">
@@ -1007,7 +1007,7 @@
                   </section>
                 </div>
               </details>
-              <button class="ed-row is-link" id="place-rooms" type="button"><span class="ed-row-words"><span class="ed-row-title">Rooms and floors</span><span class="ed-row-sub" id="place-rooms-now"></span></span></button>
+              <button class="ed-row is-link" id="place-rooms" type="button" data-edit><span class="ed-row-words"><span class="ed-row-title">Rooms and floors</span><span class="ed-row-sub" id="place-rooms-now"></span></span></button>
               <div class="ed-row" id="place-marks"><span class="ed-row-words"><span class="ed-row-title">Marks</span><span class="ed-row-sub" id="place-marks-now"></span></span></div>
               <details class="ed-fold" id="place-fixes">
                 <summary><span class="ed-row-words"><span class="ed-row-title">Suggested fixes</span><span class="ed-row-sub" id="place-fixes-now"></span></span></summary>

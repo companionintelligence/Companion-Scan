@@ -83,3 +83,25 @@ test('the share route is asked again when its request drops in the place\'s load
   assert.match(load, /await withTransientRetry\(\(\) => fetch\(sharePath\)\)/)
   assert.doesNotMatch(load, /await fetch\(/)
 })
+
+test('Place settings has nothing that changes the place for a link that can\'t, and says what is set instead', () => {
+  const html = read('viewer.html')
+  const page = html.slice(html.indexOf('id="picked-place"'), html.indexOf('id="picked-foot"'))
+  const tag = (pattern: string): string => {
+    const found = page.match(new RegExp(`<[a-z]+ [^>]*${pattern}[^>]*>`))?.[0]
+    assert.ok(found, pattern)
+    return found
+  }
+  for (const id of ['place-name', 'place-address', 'place-bigger', 'place-rooms', 'georef-place-on-map', 'georef-estimate', 'georef-save', 'georef-confirm', 'georef-clear']) {
+    assert.match(tag(`id="${id}"`), /\sdata-edit[\s>]/, id)
+  }
+  assert.match(tag('for="place-kind"'), /\sdata-edit[\s>]/, 'the Type line')
+  const viewer = read('src/viewer/viewer.ts')
+  const place = fn(viewer, 'placePage')
+  assert.match(place, /field\.readOnly = !canEdit\(\)/)
+  assert.match(place, /const known = !canEdit\(\) && place \? \[\{ kind: 'facts'/)
+  for (const label of ['name', 'type', 'address', 'bigger', 'rooms']) assert.match(place, new RegExp(`label: PLACE_SETTINGS_COPY\\.${label}, value: `), label)
+  assert.match(place, /top: known,/)
+  // The placement flag's action opens it: not for a link that can't change the place.
+  assert.match(fn(viewer, 'renderPlacementFlag'), /if \(canEdit\(\) && \(event\.target as HTMLElement\)\.closest\('\[data-action="replace-by-gps"\]'\)\) locationPanel\?\.open\(\)/)
+})

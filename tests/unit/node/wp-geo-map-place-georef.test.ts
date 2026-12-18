@@ -598,6 +598,7 @@ test('on the page, Go back is asked with the panel\'s or the dialog\'s draft fla
   await settled(() => list.querySelectorAll('button[data-version]').length === 1)
   const [goBack] = list.querySelectorAll('button[data-version]')
   assert.equal(goBack!.disabled, false, 'the earlier record can be restored')
+  assert.equal(goBack!.dataset['edit'], '', 'it saves, so the editor leaves it out for a link that can\'t change the Place')
   const [row] = historyRows(reply as Parameters<typeof historyRows>[0], { frameId: FRAME_ID })
 
   goBack!.dispatch('click')
