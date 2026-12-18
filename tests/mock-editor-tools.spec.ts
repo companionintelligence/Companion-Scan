@@ -184,8 +184,11 @@ test.describe('the tools and the top bar', () => {
     await showSwitch(page, 'things').check()
     await showSwitch(page, 'names').check()
     await expect(sofa).not.toHaveClass(/label3d-dot/)
-    await showSwitch(page, 'floorGrid').check()
+    // The scans' meshes are drawn until switched off, so More layers counts them from the start.
+    await expect(showSwitch(page, 'mesh')).toBeChecked()
     await expect(page.locator('#show-more-on')).toHaveText('1 on')
+    await showSwitch(page, 'floorGrid').check()
+    await expect(page.locator('#show-more-on')).toHaveText('2 on')
 
     await page.selectOption('#show-scans', 'ticked')
     await expect(page.locator('#show-ticks input')).toHaveCount(ROOMS.length)
