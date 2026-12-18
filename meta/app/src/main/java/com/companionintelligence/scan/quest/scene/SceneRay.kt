@@ -68,7 +68,7 @@ internal fun pickMark(
         if (m.id <= 0) return@mapNotNull null
         val scale = m.scale(viewer.position)
         val tab = RigidPose(m.caption, m.captionRotation(viewer.position))
-        ray.hitQuad(m.caption, tab, .36 * scale, .072 * scale)?.takeIf { it <= maxDistance }?.let { m to it }
+        ray.hitQuad(m.caption, tab, TAG_HIT_WIDTH * scale, TAG_HIT_HEIGHT * scale)?.takeIf { it <= maxDistance }?.let { m to it }
     }
     tabs.minByOrNull { it.second }?.let { return it.first }
     return marks.asSequence().filter { it.solid }

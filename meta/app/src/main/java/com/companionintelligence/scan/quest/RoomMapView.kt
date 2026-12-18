@@ -15,8 +15,8 @@ import kotlin.math.hypot
 import kotlin.math.min
 
 /**
- * Local Quest stage, drawn from above. Native +Z projects up. No connecting gaps, extrapolating
- * furniture depth, or computing floor area from a rectangular bound. Selection follows the plane list.
+ * Local Quest stage, drawn from above. Native +Z projects up. The room arrow turns independently
+ * of the view. Draw measured outlines only. Selection follows the plane list.
  */
 internal class RoomMapView(context: Context) : View(context) {
     private val dp = resources.displayMetrics.density
@@ -26,12 +26,17 @@ internal class RoomMapView(context: Context) : View(context) {
     private var surfaces = emptyList<RoomPlane>()
     private var head: RigidPose? = null
     private var selection: String? = null
+    var northDegrees: Float? = null
+        private set
 
-    fun show(planes: List<RoomPlane>, viewer: RigidPose?, selected: String?) {
-        if (surfaces == planes && head == viewer && selection == selected) return
+    fun show(planes: List<RoomPlane>, viewer: RigidPose?, selected: String?, roomNorth: Vec3? = null) {
+        val angle = roomNorth?.takeIf { it.isFinite() && hypot(it.x, it.z) in 1e-6..Double.MAX_VALUE }
+            ?.let { Math.toDegrees(atan2(it.x, it.z)).toFloat() }
+        if (surfaces == planes && head == viewer && selection == selected && northDegrees == angle) return
         surfaces = planes
         head = viewer
         selection = selected
+        northDegrees = angle
         invalidate()
     }
 
@@ -44,10 +49,13 @@ internal class RoomMapView(context: Context) : View(context) {
         val minZ = points.minOf { it.z }
         val maxZ = points.maxOf { it.z }
         val pad = 28f * dp
-        val scale = min((width - pad) / (maxX - minX).coerceAtLeast(.1),
+        // Give the arrow its own strip so it never covers a measured corner.
+        val arrow = northDegrees?.takeIf { width >= 180 * dp && height >= 96 * dp }
+        val mapWidth = if (arrow == null) width.toFloat() else width - 40f * dp
+        val scale = min((mapWidth - pad) / (maxX - minX).coerceAtLeast(.1),
             (height - pad) / (maxZ - minZ).coerceAtLeast(.1))
         if (!scale.isFinite() || scale <= 0) return
-        fun x(p: Vec3) = (width * .5 + (p.x - (minX + maxX) * .5) * scale).toFloat()
+        fun x(p: Vec3) = (mapWidth * .5 + (p.x - (minX + maxX) * .5) * scale).toFloat()
         fun y(p: Vec3) = (height * .5 - (p.z - (minZ + maxZ) * .5) * scale).toFloat()
 
         fun outline(plane: RoomPlane, color: Int, weight: Float, fill: Boolean = false) {
@@ -79,6 +87,24 @@ internal class RoomMapView(context: Context) : View(context) {
             outline(it, Theme.BUSY, 5f, it.label == "Ceiling" || (it.label == "Floor" && !it.extentOnly))
         }
 
+        if (arrow != null) {
+            canvas.save()
+            canvas.translate(width - 20f * dp, 42f * dp)
+            ink.style = Paint.Style.FILL
+            ink.color = Theme.TITLE
+            ink.textSize = 16f * dp
+            ink.textAlign = Paint.Align.CENTER
+            canvas.drawText("N", 0f, -20f * dp, ink)
+            canvas.rotate(arrow)
+            path.rewind()
+            path.moveTo(0f, -13f * dp)
+            path.lineTo(8f * dp, 10f * dp)
+            path.lineTo(0f, 6f * dp)
+            path.lineTo(-8f * dp, 10f * dp)
+            path.close()
+            canvas.drawPath(path, ink)
+            canvas.restore()
+        }
         val eye = head?.takeIf { it.isFinite() } ?: return
         val forward = eye.rotation.rotate(Vec3.Z)
         canvas.save()

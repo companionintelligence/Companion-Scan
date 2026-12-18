@@ -3,8 +3,8 @@ package com.companionintelligence.scan.quest.scene
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
-import android.graphics.Paint
-import android.graphics.Typeface
+import android.os.SystemClock
+import android.text.TextPaint
 import android.util.Log
 import com.companionintelligence.scan.quest.pose.Quat
 import com.companionintelligence.scan.quest.pose.Vec3
@@ -36,7 +36,15 @@ internal data class OverlayMark(
     val caption: Vec3,
     val selected: Boolean,
     private val anchor: SceneAnchor? = null,
+    val code: String? = null,
+    val pin: Vec3? = null,
 ) {
+    val tag: TagStyle = when {
+        code != null && !selected -> TagStyle(code, surfaceRgb(text), true, false)
+        code != null -> TagStyle("$code · $text", GOLD, false, true)
+        else -> TagStyle(text, if (selected || id < 0) GOLD else WHITE, false, selected)
+    }
+
     val solid get() = anchor == null || anchor.estimated || selected
     // Only a selected 3D object gets a tint. Its wireframe, hit target and fill use the same anchor.
     val fill get() = if (selected) anchor else null
@@ -66,16 +74,52 @@ internal data class OverlayMark(
         if (anchor != null) anchor.intersect(origin, direction) else intersection(path, origin, direction)
 }
 
-/** Build paths in Spatial STAGE coordinates. The original camera pose is part of each observation. */
-internal fun overlayMarks(
-    snapshot: SceneSnapshot?, selectedId: Long?, planes: List<RoomPlane>, eye: Vec3? = null,
-    editor: BoxEditor? = null,
-): List<OverlayMark> {
-    val marks = ArrayList<OverlayMark>(MAX_BOXES + MAX_PLANES)
-    fun valid(vertices: List<Vec3>) = vertices.size in 3..128 &&
+private fun valid(vertices: List<Vec3>) = vertices.size in 3..128 &&
         vertices.all { it.isFinite() && it.length() < 1_000.0 } &&
         vertices.indices.all { (vertices[it] - vertices[(it + 1) % vertices.size]).length() > 0.0001 }
 
+/** One room layout shared by pointer, selection and rendering on the scene thread. */
+internal class SurfaceLayout {
+    private var source = emptyList<RoomPlane>()
+    private var heading = Vec3.Z
+    private var selection: Long? = null
+    private var cached = emptyList<OverlayMark>()
+    var visible = emptyList<RoomPlane>()
+        private set
+
+    fun marks(planes: List<RoomPlane>, selectedId: Long?, north: Vec3): List<OverlayMark> {
+        val picked = selectedId?.takeIf { it < 0 }
+        if (planes == source && heading == north && selection == picked) return cached
+        val marks = ArrayList<OverlayMark>(MAX_PLANES)
+        // Always include the selected plane in a busy room. Its boundary belongs to
+        // the SDK, independently of whether this frame has any camera detections.
+        val selected = planes.firstOrNull { it.id == picked }
+        var remaining = MAX_PLANES
+        for (plane in listOfNotNull(selected).asSequence() + planes.asSequence().filterNot { it.id == picked }) {
+            if (plane.id >= 0 || plane.corners.size !in 3..129) continue
+            val p = plane.corners.let { if (it.first() == it.last()) it.dropLast(1) else it }
+            if (!valid(p)) continue
+            val guide = surfaceGuide(plane, planes, north) ?: continue
+            marks += OverlayMark(plane.id, plane.label, p + p.first(), guide.position, plane.id == picked,
+                code = guide.code)
+            if (--remaining == 0) break
+        }
+        // Preserve room order across selection changes so the dot batch stays cached.
+        visible = planes.filter { plane -> marks.any { it.id == plane.id } }
+        source = planes
+        heading = north
+        selection = picked
+        cached = marks
+        return cached
+    }
+}
+
+/** Build paths in Spatial STAGE coordinates. The original camera pose is part of each observation. */
+internal fun overlayMarks(
+    snapshot: SceneSnapshot?, selectedId: Long?, planes: List<RoomPlane>, eye: Vec3? = null,
+    editor: BoxEditor? = null, north: Vec3 = Vec3.Z, layout: SurfaceLayout = SurfaceLayout(),
+): List<OverlayMark> {
+    val marks = ArrayList<OverlayMark>(MAX_BOXES + MAX_PLANES)
     if (snapshot != null || editor != null) {
         val yaw = roomYaw(planes)
         val detected = snapshot?.anchors.orEmpty()
@@ -87,28 +131,22 @@ internal fun overlayMarks(
             if (eye != null && planes.blocks(eye, anchor.center)) continue
             val path = anchor.wireframe()
             if (!valid(path.dropLast(1))) continue
-            val above = anchor.center + Vec3.Y * (anchor.halfSize.y + .052)
-            val caption = if (eye != null && planes.blocks(eye, above)) anchor.center else above
+            val top = anchor.center + Vec3.Y * anchor.halfSize.y
+            // Lay the callout to one side of the pin without inheriting head pitch or roll.
+            // Ease the lateral offset to zero directly overhead where azimuth is undefined.
+            val right = if (eye == null) Vec3.ZERO else Vec3.Y.cross(top - eye)
+            val above = top + Vec3.Y * .115 + right * (.10 / maxOf(.32, right.length()))
+            val caption = if (eye != null && (planes.blocks(eye, above) || planes.blocks(eye, top))) anchor.center else above
             val label = when {
                 manual -> anchor.label
                 anchor.estimated -> "≈ ${anchor.label}"
                 else -> "Guide · ${anchor.label}"
             }
-            marks += OverlayMark(anchor.id, label, path, caption, anchor.id == selectedId, anchor)
+            marks += OverlayMark(anchor.id, label, path, caption, anchor.id == selectedId, anchor,
+                pin = if (caption == above) top else null)
         }
     }
-    // Always include the selected plane in a busy room. Its boundary belongs to
-    // the SDK, independently of whether this frame has any camera detections.
-    val selected = planes.firstOrNull { it.id == selectedId }
-    var remaining = MAX_PLANES
-    for (plane in listOfNotNull(selected).asSequence() + planes.asSequence().filterNot { it.id == selectedId }) {
-        if (plane.id >= 0 || plane.corners.size !in 3..129) continue
-        val p = plane.corners.let { if (it.first() == it.last()) it.dropLast(1) else it }
-        if (!valid(p)) continue
-        val center = p.fold(Vec3.ZERO) { sum, v -> sum + v } * (1.0 / p.size)
-        marks += OverlayMark(plane.id, plane.label, p + p.first(), center, plane.id == selectedId)
-        if (--remaining == 0) break
-    }
+    marks.addAll(layout.marks(planes, selectedId, north))
     return marks
 }
 
@@ -119,10 +157,14 @@ private fun Vec3.vector() = Vector3(x.toFloat(), y.toFloat(), z.toFloat())
  * system-wide anchors or Android panels are added to the user's interaction space.
  * Update at the panel cadence, passing null when no live snapshot remains.
  */
-internal class SceneOverlay(private val scene: Scene) : AutoCloseable {
+internal class SceneOverlay(private val scene: Scene, private val layout: SurfaceLayout) : AutoCloseable {
     // Separate pools keep the native paths and their materials stable when the
     // detection count changes, including one dedicated slot for the selection.
     private val slots = arrayOfNulls<Slot>(SLOT_COUNT)
+    private val arrivals = TagArrivals()
+    private var animating = false
+    private var dither: SurfaceDither? = null
+    private var ditherUnavailable = false
     private var fill: SelectionFill? = null
     private var fillUnavailable = false
     private var closed = false
@@ -130,12 +172,26 @@ internal class SceneOverlay(private val scene: Scene) : AutoCloseable {
     fun update(
         snapshot: SceneSnapshot?, selectedId: Long?, planes: List<RoomPlane>,
         sync: OverlayMark? = null, cursor: OverlayMark? = null, editor: BoxEditor? = null,
+        north: Vec3 = Vec3.Z,
     ) {
         if (closed) return
         try {
             val viewer = scene.getViewerPose()
             val eye = Vec3(viewer.t.x.toDouble(), viewer.t.y.toDouble(), viewer.t.z.toDouble())
-            val marks = overlayMarks(snapshot, selectedId, planes, eye, editor) + listOfNotNull(sync, cursor)
+            val now = SystemClock.uptimeMillis()
+            val marks = overlayMarks(snapshot, selectedId, planes, eye, editor, north, layout) + listOfNotNull(sync, cursor)
+            arrivals.update(now, marks)
+            animating = false
+            if (!ditherUnavailable && (planes.isNotEmpty() || dither != null)) {
+                try {
+                    (dither ?: SurfaceDither(scene).also { dither = it }).update(layout.visible)
+                } catch (failure: RuntimeException) {
+                    ditherUnavailable = true
+                    dither?.close()
+                    dither = null
+                    Log.w("SceneOverlay", "Surface dots unavailable (${failure.javaClass.simpleName})")
+                }
+            }
             var boxes = 0
             var surfaces = MAX_BOXES
             var selected = false
@@ -149,7 +205,7 @@ internal class SceneOverlay(private val scene: Scene) : AutoCloseable {
                         else -> boxes++
                     }
                     val slot = slots[index] ?: Slot(scene, index).also { slots[index] = it }
-                    slot.show(mark, eye)
+                    if (slot.show(mark, eye, arrivals.since(mark), now)) animating = true
                 }
             }
             for (i in boxes until MAX_BOXES) slots[i]?.hide()
@@ -176,11 +232,26 @@ internal class SceneOverlay(private val scene: Scene) : AutoCloseable {
         }
     }
 
+    /** Scene cadence for the reveal only. Do not resample vision or upload pixels here. */
+    fun animate(now: Long) {
+        if (closed || !animating) return
+        try {
+            animating = false
+            for (slot in slots) if (slot?.animate(now) == true) animating = true
+        } catch (failure: RuntimeException) {
+            Log.w("SceneOverlay", "Tag animation unavailable (${failure.javaClass.simpleName})")
+            close()
+        }
+    }
+
     override fun close() {
         if (closed) return
         closed = true
         for (slot in slots) slot?.close()
         slots.fill(null)
+        layout.marks(emptyList(), null, Vec3.Z)
+        dither?.close()
+        dither = null
         fill?.close()
         fill = null
     }
@@ -220,7 +291,7 @@ internal class SceneOverlay(private val scene: Scene) : AutoCloseable {
     }
 
     /** Reuse the native paths, texture and mesh even when tracker IDs continually change. */
-    private class Slot(scene: Scene, index: Int) : AutoCloseable {
+    private class Slot(private val scene: Scene, private val index: Int) : AutoCloseable {
         private val highlight = index >= MAX_BOXES + MAX_PLANES
         private val tint = when {
             highlight -> Color.rgb(255, 204, 75)
@@ -231,31 +302,33 @@ internal class SceneOverlay(private val scene: Scene) : AutoCloseable {
         private val stroke = SceneMaterial(strokeTexture).apply { setUnlit(true) }
         private val thickness = when {
             highlight -> .006f
-            index >= MAX_BOXES -> .005f
+            index >= MAX_BOXES -> .0025f
             else -> .003f
         }
         private val path = LineMesh(stroke, thickness, "scan_outline_$index").apply { create(scene) }
         private var shown = false
         private var lastPath: List<Vec3>? = null
-        private var caption: String? = null
+        private var caption: TagStyle? = null
+        private var pin: Pin? = null
+        private var start: Long? = null
+        private var baseScale = 1f
+        private var underline = 0f
+        private var alpha = 1f
         private val bitmap = Bitmap.createBitmap(320, 64, Bitmap.Config.ARGB_8888)
         private val canvas = Canvas(bitmap)
         private val pixels = ByteBuffer.allocateDirect(bitmap.byteCount)
-        private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            textAlign = Paint.Align.CENTER
-            typeface = Typeface.DEFAULT_BOLD
-            color = Color.rgb(4, 22, 32)
-        }
+        private val paint = TextPaint(TextPaint.ANTI_ALIAS_FLAG)
         private val texture = SceneTexture(bitmap)
-        private val material = SceneMaterial(texture).apply {
+        private val material = SceneMaterial(texture, AlphaMode.TRANSLUCENT).apply {
             setUnlit(true)
             setSidedness(MaterialSidedness.DOUBLE_SIDED)
         }
-        // singleSidedQuad takes half-extents. Its UV origin is at the upper left.
-        private val quad = SceneMesh.singleSidedQuad(0.18f, 0.036f, material)
+        private val quad = SceneMesh.singleSidedQuad(TAG_WIDTH / 2, TAG_HEIGHT / 2, material)
         private val sign = SceneObject(scene, quad, "scan_caption_$index", null)
 
-        fun show(mark: OverlayMark, eye: Vec3) {
+        fun show(mark: OverlayMark, eye: Vec3, born: Long?, now: Long): Boolean {
+            start = born
+            if (mark.pin == null) pin?.hide()
             if (!shown || lastPath != mark.path) {
                 path.setPath(mark.path.map { it.vector() })
                 lastPath = mark.path
@@ -267,15 +340,13 @@ internal class SceneOverlay(private val scene: Scene) : AutoCloseable {
             if (mark.text.isEmpty()) {
                 sign.setIsVisible(false)
                 shown = true
-                return
+                return false
             }
-            if (caption != mark.text) {
-                val text = mark.text
-                caption = text
-                canvas.drawColor(tint)
-                paint.textSize = 40f
-                paint.textSize *= minOf(1f, (bitmap.width - 24f) / paint.measureText(text).coerceAtLeast(1f))
-                canvas.drawText(text, bitmap.width / 2f, (bitmap.height - paint.ascent() - paint.descent()) / 2f, paint)
+            val style = mark.tag
+            if (caption != style) {
+                bitmap.eraseColor(Color.TRANSPARENT)
+                underline = style.draw(canvas, paint)
+                caption = style
                 pixels.clear()
                 bitmap.copyPixelsToBuffer(pixels)
                 pixels.rewind()
@@ -284,20 +355,42 @@ internal class SceneOverlay(private val scene: Scene) : AutoCloseable {
             sign.setPosition(mark.caption.vector())
             val q = mark.captionRotation(eye)
             sign.setRotationQuat(Quaternion(q.w.toFloat(), q.x.toFloat(), q.y.toFloat(), q.z.toFloat()))
-            val scale = mark.scale(eye).toFloat()
-            sign.setScale(Vector3(scale, scale, scale))
-            sign.setIsVisible(true)
+            baseScale = mark.scale(eye).toFloat()
+            if (mark.pin != null) {
+                val end = mark.caption + q.rotate(Vec3(-underline.toDouble(), -TAG_HEIGHT * .4, 0.0) * baseScale.toDouble())
+                (pin ?: Pin(scene, index, highlight).also { pin = it }).place(mark.pin, end)
+            }
+            sign.setScale(Vector3(baseScale, baseScale, baseScale))
             shown = true
+            val active = render(now)
+            sign.setIsVisible(true)
+            return active
+        }
+
+        fun animate(now: Long) = shown && start != null && render(now)
+
+        private fun render(now: Long): Boolean {
+            val elapsed = start?.let { now - it } ?: REVEAL_MS
+            if (elapsed >= REVEAL_MS) start = null
+            pin?.render(elapsed, baseScale)
+            val fade = reveal(elapsed, 190, REVEAL_MS)
+            if (fade != alpha) {
+                material.setAlbedoColor(Color.valueOf(1f, 1f, 1f, fade))
+                alpha = fade
+            }
+            return start != null
         }
 
         fun hide() {
             if (!shown) return
+            pin?.hide()
             path.setVisible(false)
             sign.setIsVisible(false)
             shown = false
         }
 
         override fun close() {
+            pin?.close()
             runCatching { path.destroy() }
             runCatching { stroke.destroy() }
             runCatching { strokeTexture.destroy() }
@@ -307,5 +400,58 @@ internal class SceneOverlay(private val scene: Scene) : AutoCloseable {
             runCatching { texture.destroy() }
             bitmap.recycle()
         }
+    }
+}
+
+/** The leader is anchored on the box, including while the caption faces the viewer. */
+private class Pin(scene: Scene, index: Int, selected: Boolean) : AutoCloseable {
+    private val texture = SceneTexture(Color.valueOf(Color.BLACK or (if (selected) GOLD else WHITE)))
+    private val material = SceneMaterial(texture).apply { setUnlit(true) }
+    private val sphere = SceneMesh.sphere(.008f, material)
+    private val line = SceneMesh.box(Vector3(-.0013f, 0f, -.0013f), Vector3(.0013f, 1f, .0013f), material)
+    private val dot = SceneObject(scene, sphere, "scan_dot_$index", null)
+    private val stem = SceneObject(scene, line, "scan_leader_$index", null)
+    private var length = 0f
+    private var shown = false
+
+    fun place(top: Vec3, end: Vec3) {
+        val axis = end - top
+        val distance = axis.length()
+        length = distance.toFloat()
+        // Shortest rotation taking local +Y to the rising segment.
+        val q = Quat(axis.z, 0.0, -axis.x, distance + axis.y).normalized()
+        val base = top.vector()
+        dot.setPosition(base)
+        stem.setPosition(base)
+        stem.setRotationQuat(Quaternion(q.w.toFloat(), q.x.toFloat(), q.y.toFloat(), q.z.toFloat()))
+        if (!shown) {
+            dot.setIsVisible(true)
+            stem.setIsVisible(true)
+        }
+        shown = true
+    }
+
+    fun render(elapsed: Long, scale: Float) {
+        if (!shown) return
+        val radius = scale * (.12f + .88f * reveal(elapsed, 0, 155))
+        dot.setScale(Vector3(radius, radius, radius))
+        val reach = length * reveal(elapsed, 75, 280)
+        stem.setScale(Vector3(scale, maxOf(.0001f, reach), scale))
+    }
+
+    fun hide() {
+        if (!shown) return
+        dot.setIsVisible(false)
+        stem.setIsVisible(false)
+        shown = false
+    }
+
+    override fun close() {
+        runCatching { dot.destroy() }
+        runCatching { stem.destroy() }
+        runCatching { sphere.destroy() }
+        runCatching { line.destroy() }
+        runCatching { material.destroy() }
+        runCatching { texture.destroy() }
     }
 }

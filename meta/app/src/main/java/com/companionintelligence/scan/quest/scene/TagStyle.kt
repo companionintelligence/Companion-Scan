@@ -1,0 +1,83 @@
+package com.companionintelligence.scan.quest.scene
+
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Typeface
+import android.text.TextPaint
+import android.text.TextUtils
+
+// Full texture dimensions. Most labels occupy only the middle of this transparent quad.
+// Picking keeps a larger, steady target even while the text is appearing.
+internal const val TAG_WIDTH = .26f
+internal const val TAG_HEIGHT = .052f
+internal const val TAG_HIT_WIDTH = .36
+internal const val TAG_HIT_HEIGHT = .072
+internal const val WHITE = 0xFFFFFF
+internal const val GOLD = 0xFFCC4B
+
+internal data class TagStyle(val label: String, val accent: Int, val compact: Boolean, val selected: Boolean) {
+    /** Distance in metres from the label centre to the start of the underline at unit scale. */
+    fun draw(canvas: Canvas, paint: TextPaint): Float {
+        val x = canvas.width * .5f
+        val y = canvas.height * .5f
+        val radius = y - 3f
+        paint.typeface = Typeface.DEFAULT_BOLD
+        paint.textAlign = Paint.Align.CENTER
+        paint.textSize = if (compact) 40f else 35f
+        val line = TextUtils.ellipsize(label, paint, canvas.width - 42f, TextUtils.TruncateAt.END).toString()
+        val width = if (compact && line.length == 1) radius else maxOf(radius, paint.measureText(line) / 2f + 18f)
+        val baseline = y - (paint.ascent() + paint.descent()) * .5f
+        if (accent == WHITE) {
+            // White type with a soft dark edge stays readable on both bright and dark passthrough.
+            val half = width - 10f
+            paint.style = Paint.Style.FILL
+            paint.color = Color.WHITE
+            paint.setShadowLayer(4f, 0f, 1.5f, Color.BLACK)
+            canvas.drawText(line, x, baseline - 3f, paint)
+            paint.strokeWidth = 2.5f
+            canvas.drawLine(x - half, y * 1.8f, x + half, y * 1.8f, paint)
+            paint.clearShadowLayer()
+            return half * TAG_WIDTH / canvas.width
+        }
+        paint.style = Paint.Style.FILL
+        paint.color = Color.argb(224, 5, 29, 34)
+        canvas.drawRoundRect(x - width, y - radius, x + width, y + radius, radius, radius, paint)
+        paint.style = Paint.Style.STROKE
+        paint.strokeWidth = if (selected) 4f else 2.5f
+        paint.color = Color.BLACK or accent
+        canvas.drawRoundRect(x - width, y - radius, x + width, y + radius, radius, radius, paint)
+        paint.style = Paint.Style.FILL
+        if (!compact && !selected) paint.color = Color.rgb(239, 255, 250)
+        canvas.drawText(line, x, baseline, paint)
+        return 0f
+    }
+}
+
+internal const val REVEAL_MS = 440L
+
+/** Grow the pin, extend its leader, then bring up the caption. No looping movement. */
+internal fun reveal(elapsed: Long, start: Long, end: Long): Float {
+    val t = ((elapsed - start).toFloat() / (end - start)).coerceIn(0f, 1f)
+    return t * t * (3f - 2f * t)
+}
+
+/** A ray selection changes render slots. Animate a new track once, never the slot it moved into. */
+internal class TagArrivals {
+    private class Entry(var born: Long, var seen: Long)
+    private val entries = mutableMapOf<Long, Entry>()
+
+    fun update(now: Long, marks: List<OverlayMark>) {
+        entries.values.removeAll { now - it.seen > 650L }
+        for (mark in marks) {
+            if (mark.pin == null) continue
+            val item = entries.getOrPut(mark.id) { Entry(now, now) }
+            item.seen = now
+            // A selected object shows immediately and must not fade back out when deselected.
+            if (mark.selected) item.born = now - REVEAL_MS
+        }
+    }
+
+    fun since(mark: OverlayMark): Long? =
+        if (mark.selected || mark.pin == null) null else entries[mark.id]?.born
+}
