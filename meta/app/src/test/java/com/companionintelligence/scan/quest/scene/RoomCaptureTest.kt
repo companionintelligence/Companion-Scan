@@ -3,6 +3,7 @@ package com.companionintelligence.scan.quest.scene
 import com.companionintelligence.scan.quest.PanelFixtures
 import com.companionintelligence.scan.quest.PanelStatus
 import com.companionintelligence.scan.quest.pose.CoordinateConversions
+import com.companionintelligence.scan.quest.pose.EpochTracker
 import com.companionintelligence.scan.quest.pose.PinholeIntrinsics
 import com.companionintelligence.scan.quest.pose.Quat
 import com.companionintelligence.scan.quest.pose.RigidPose
@@ -29,6 +30,20 @@ import java.io.File
 import java.util.concurrent.TimeUnit
 
 class RoomCaptureTest {
+    @Test fun roomRecoveryOnlyRunsTheActionReviewedAndProtectsLateFloors() {
+        for (shown in RoomRecovery.entries) {
+            val offer = RoomOffer("https://server/", null to null, 7, emptyList(), shown)
+            for (current in RoomRecovery.entries) {
+                assertEquals(shown == current && shown != RoomRecovery.CHECK, offer.mayRequest(current, emptyList()))
+            }
+            assertFalse(offer.mayRequest(RoomRecovery.RELOAD, planes))
+            assertNull(offer.approve(7, planes, true, false))
+        }
+        val ready = RoomOffer("https://server/", null to null, 7, planes, RoomRecovery.RELOAD)
+        assertFalse(ready.mayRequest(RoomRecovery.RELOAD, emptyList()))
+        assertTrue(ready.approve(7, planes, true, false) != null)
+    }
+
     private val floor = listOf(Vec3.ZERO, Vec3.X * 4.0, Vec3(4.0, 0.0, 3.0), Vec3.Z * 3.0)
     private val ceiling = floor.map { it + Vec3.Y * 2.5 }
     private val planes = buildList {
@@ -218,6 +233,34 @@ class RoomCaptureTest {
     }
 
     @Test
+    fun aTrackingBreakClosesOnlyTheReviewedSegmentBeforeTheNewOriginIsPublished() {
+        var active: RoomWalk? = null
+        val saved = mutableListOf<RoomWalk.Save>()
+        lateinit var tracker: EpochTracker
+        tracker = EpochTracker {
+            active?.let { saved += it.finish(tracker.current(), true, planes, mark, false) }
+            active = null
+        }
+        repeat(7) { tracker.bump(it * 1_000_000_000L) }
+        active = RoomOffer("https://server/", identity, 7, planes).approve(7, planes, true, false)!!
+        val prior = RigidPose.IDENTITY
+        val next = RigidPose(Vec3(0.566, 0.0, 0.0), Quat.fromAxisAngle(Vec3.Y, Math.toRadians(61.17)))
+        assertTrue(EpochTracker.isTrackingJump(prior, next, 11_111_111L))
+        val at = 10_333_000_000L
+        assertTrue(tracker.noteJump(at))
+        assertFalse(tracker.noteJump(at + 11_111_111L))
+        assertEquals(8, tracker.epochAt(at))
+        val room = saved.single().room!!
+        assertEquals(7, room.epoch)
+        val (status, request) = send(epochs = listOf(tracker.epochAt(at - 1)), approved = room,
+            response = ""","roomPlaneCount":7,"roomPlaneStatus":"saved","syncPointStatus":"saved" """)
+        assertTrue(status.room!!.complete)
+        assertEquals(mark.document(), request["room"]!!.jsonObject["syncAnchor"])
+        tracker.bump(at + 1_000_000_000L)
+        assertEquals(1, saved.size)
+    }
+
+    @Test
     fun joinedWalkRetriesSameFrozenMapMarkAndDestinationEvenIfAndroidAlsoPauses() {
         val withMesh = RoomOffer("https://server/", identity, 7, planes) {
             RoomMesh.freeze(vertices, triangle, RigidPose.IDENTITY)
@@ -255,6 +298,30 @@ class RoomCaptureTest {
             assertTrue(skipped.notice!!.contains("Sync point"))
         }
         assertNull(room.finish(7, true, planes, null, false).notice)
+    }
+
+    @Test
+    fun editedBoxesFreezeAtStopReflectTheScanBasisAndNeedTheirOwnReceipt() {
+        val item = SceneAnchor(61, "Table", 1f, true, Vec3(.4, .75, 2.0),
+            Quat.fromAxisAngle(Vec3.Y, .5), Vec3(.6, .75, .35))
+        val edited = mutableListOf(item)
+        val approved = snapshot.approve(true, 7, true)!!.withBoxes(edited).withPoint(mark)!!
+        edited.clear()
+        val ok = ""","roomPlaneCount":7,"roomPlaneStatus":"saved","syncPointStatus":"saved" """
+        val (saved, request) = send(approved = approved, response = ok + ""","roomBoxCount":1""")
+        val boxes = request["room"]!!.jsonObject["boxes"]!!.jsonArray
+        val box = boxes.single().jsonObject
+        assertEquals(JsonPrimitive("quest-61"), box["id"])
+        assertEquals(JsonPrimitive(7), box["epoch"])
+        assertEquals("[0.4,0.75,-2.0]", box["center"].toString())
+        assertEquals("[1.2,1.5,0.7]", box["size"].toString())
+        assertEquals(-.5, box["yaw"].toString().toDouble(), .000001)
+        assertTrue(saved.room!!.complete)
+        assertTrue(saved.room!!.message.contains("1 box saved"))
+        val (priorServer, _) = send(approved = approved, response = ok)
+        assertFalse(priorServer.room!!.complete)
+        assertTrue(priorServer.room!!.message.contains("Boxes unconfirmed"))
+        assertFalse(snapshot.approve(true, 7, true)!!.document().containsKey("boxes"))
     }
 
     @Test

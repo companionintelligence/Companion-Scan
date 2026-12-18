@@ -503,6 +503,76 @@ test('sync receipt: Quest confirms the mark separately from the planes, even on 
   } finally { await server.stop() }
 })
 
+test('Quest reviewed boxes: save once with the approved room and never replace later edits on retry', async () => {
+  const server = await startServer()
+  try {
+    const { meta, finalize } = await questFixture()
+    const id = await openSession(server)
+    const base = '/sessions/' + id
+    const path = server.dirs.scans + '/' + id + '.json'
+    const tag = { label: 'chair', confidence: .84, bbox: [.1, 0, .6, 1] }
+    assertEquals((await postQuestCamera(server, base, { ...meta, frameTags: [tag] })).status, 200)
+    const box = { id: 'quest-685', epoch: 7, reviewedByUser: true, label: 'Island', center: [1, .5, -2], size: [1, 1, .5], yaw: Math.PI / 2 }
+    const syncAnchor = { label: 'Sync point', epoch: 7, position: { x: .5, y: 0, z: -.5 }, forward: { x: 1, y: 0, z: 0 } }
+    const send = async (boxes: unknown, epoch = 7) => {
+      const room = { ...finalize.room, epoch, syncAnchor, boxes }
+      const reply = await server.request('POST', base + '/finalize', { ...finalize, room })
+      assertEquals(reply.status, 200, reply.text)
+      return reply.json()
+    }
+    const read = async () => JSON.parse(await fs.readFile(path, 'utf8'))
+    const detached = (await server.request('POST', base + '/finalize', {
+      ...finalize, room: undefined, boxes: [box], roomBoxCount: 1,
+    })).json()
+    assertFalse('roomBoxCount' in detached || 'detections' in await read())
+    const stale = await send([box], 8)
+    assertEquals(stale.roomPlaneStatus, 'epoch-mismatch')
+    assertFalse('roomBoxCount' in stale || 'detections' in await read())
+    const old = { objectId: 'native', label: 'Oven', worldPos: { x: 3, y: 1, z: -2 }, notes: 'Keep this' }
+    await fs.writeFile(path, JSON.stringify({ ...await read(), detections: [old] }))
+    const invalid = await send([box, { ...box, id: 'bad', size: [-1, 1, .1] }])
+    assertEquals([invalid.roomPlaneStatus, invalid.syncPointStatus], ['saved', 'saved'])
+    assertFalse('roomBoxCount' in invalid)
+    assertFalse('roomBoxCount' in await send([{ ...box, id: 'native' }]))
+    assertEquals((await read()).detections, [old])
+    const ok = await send([{ ...box, vendorId: 'discard-me' }])
+    assertEquals([ok.roomPlaneCount, ok.syncPointStatus, ok.roomBoxCount], [7, 'saved', 1])
+    assertFalse('boxes' in ok || 'detections' in ok)
+    const stored = await read()
+    assertEquals(stored.frameTags, [{ index: 0, detections: [tag] }])
+    assertFalse(JSON.stringify(stored).includes('discard-me'))
+    assertEquals(stored.detections.length, 2)
+    assertEquals(stored.detections[0], old)
+    const item = stored.detections[1]
+    assertEquals([item.objectId, item.label, item.obb.basis, item.reviewedByUser], ['quest-685', 'Island', 'manual', true])
+    assertEquals(item.obb.center, { x: 1, y: .5, z: -2 })
+    assertEquals(item.obb.size, { x: 1, y: 1, z: .5 })
+    assert(Math.abs(item.obb.rotation.y - Math.SQRT1_2) < 1e-8)
+    item.label = 'Edited in the viewer'
+    await fs.writeFile(path, JSON.stringify(stored))
+    assertEquals((await send([box])).roomBoxCount, 1)
+    for (const boxes of [undefined, [], [{ ...box, label: 'Replace' }], [box, box]]) {
+      assertFalse('roomBoxCount' in await send(boxes))
+    }
+    assertEquals((await read()).detections, stored.detections)
+    // Once a solve supplies a GLB, the existing tagged export must pick up the
+    // reviewed editor value, not regenerate the stale label from the upload.
+    await fs.writeFile(`${server.dirs.scans}/${id}.glb`, glb())
+    const download = await server.get('/worlds/default/scans/' + ok.registeredScanId + '/tagged.glb')
+    assertEquals(download.status, 200)
+    const { readScanGlb } = await import('../../../server/world_export.ts')
+    const doc = await readScanGlb(new Uint8Array(await download.arrayBuffer()))
+    const selected = doc.getRoot().listNodes().filter(n => n.getExtras().objectId === 'quest-685')
+    assertEquals(selected.length, 1)
+    assertEquals(selected[0].getTranslation(), box.center)
+    assertEquals(selected[0].getScale(), box.size)
+    assertEquals(selected[0].getExtras().label, 'Edited in the viewer')
+    assertEquals(selected[0].getExtras().reviewedByUser, true)
+    assertEquals((await server.request('DELETE', base + '?withScans=1')).status, 200)
+    assertFalse(await exists(path))
+  } finally { await server.stop() }
+})
+
 test('Quest room: the native payload draws an aligned metric plan even with one frame, survives retries and withdraws', async () => {
   const server = await startServer()
   try {
@@ -511,6 +581,7 @@ test('Quest room: the native payload draws an aligned metric plan even with one 
     const base = `/sessions/${id}`
     const name = `${server.dirs.scans}/${id}`
     const tag = { label: 'chair', confidence: 0.84, bbox: [0.1, 0, 0.6, 1] }
+    finalize.room.boxes = [{ id: 'quest-1', epoch: 7, reviewedByUser: true, label: 'Bench', center: [1, .5, -2], size: [1, 1, .5], yaw: Math.PI / 2 }]
     const upload = await postQuestCamera(server, base, { ...meta, frameTags: [tag] })
     assertEquals(upload.status, 200, upload.text)
     const send = (body = finalize) => server.request('POST', base + '/finalize', body)
@@ -519,6 +590,7 @@ test('Quest room: the native payload draws an aligned metric plan even with one 
       assertEquals(saved.status, 200, saved.text)
       assertEquals(saved.json().roomPlaneStatus, 'saved')
       assertEquals(saved.json().roomPlaneCount, 7)
+      assertEquals(saved.json().roomBoxCount, 1)
       assertFalse('room' in saved.json())
       assertEquals(saved.json().frameTags, [{ index: 0, detections: [tag] }])
     }
@@ -534,6 +606,9 @@ test('Quest room: the native payload draws an aligned metric plan even with one 
     assertEquals([plan.source, plan.frame, plan.units, plan.areaM2, plan.ceilingHeightM, plan.wallCount],
       ['meta-openxr', 'scan', 'm', 12, 2.5, 4])
     assertEquals(plan.rooms[0].polygon, [[0, 0], [4, 0], [4, 3], [0, 3]])
+    assertEquals(plan.objects[0].label, 'Bench')
+    assertEquals(plan.objects[0].footprintBasis, 'manual')
+    assertEquals(plan.objects[0].footprint, [[1.25, 2.5], [.75, 2.5], [.75, 1.5], [1.25, 1.5]])
     assertEquals([plan.openings[0].wallIndex, plan.openings[0].widthM, plan.openings[0].y1], [2, 0.9, 3])
     assertEquals((await server.get(`/scans/${id}.floor-plan.svg`)).status, 200)
     assertEquals((await send()).json().roomPlaneCount, 7)
@@ -541,7 +616,9 @@ test('Quest room: the native payload draws an aligned metric plan even with one 
     assertEquals((await postQuestCamera(server, base, { ...meta, epoch: 8 })).status, 409)
     const other = structuredClone(finalize)
     other.room.planes.pop()
-    assertEquals((await send(other)).json().roomPlaneStatus, 'conflict')
+    const conflict = (await send(other)).json()
+    assertEquals(conflict.roomPlaneStatus, 'conflict')
+    assertFalse('roomBoxCount' in conflict)
     const sidecar = JSON.parse(await fs.readFile(name + '.json', 'utf8'))
     assertEquals(sidecar.sceneGraph.planes.length, 7)
     assertEquals(sidecar.sceneGraph.epoch, 7)
@@ -561,6 +638,7 @@ test('Quest room: refuse detached or mixed-epoch maps while retaining the walk, 
       const id = await openSession(server)
       const base = `/sessions/${id}`
       const body = structuredClone(finalize)
+      body.room.boxes = [{ id: 'quest-1', epoch: 7, reviewedByUser: true, label: 'Lamp', center: [1, .5, -2], size: [.2, 1, .5], yaw: 0 }]
       if (reason !== 'no-scan') assertEquals((await postQuestCamera(server, base, meta)).status, 200)
       if (reason === 'invalid') body.room.alignedToScan = false
       if (reason === 'epoch-mismatch') {
@@ -569,6 +647,7 @@ test('Quest room: refuse detached or mixed-epoch maps while retaining the walk, 
       const result = (await server.request('POST', base + '/finalize', body)).json()
       assertEquals(result.roomPlaneStatus, reason)
       assertEquals(result.roomPlaneCount, reason === 'saved' ? 7 : 0)
+      assertEquals(result.roomBoxCount, reason === 'saved' ? 1 : undefined)
       if (reason !== 'no-scan') {
         const saved = JSON.parse(await fs.readFile(`${server.dirs.scans}/${id}.json`, 'utf8'))
         assertEquals(saved.sessionId, id)

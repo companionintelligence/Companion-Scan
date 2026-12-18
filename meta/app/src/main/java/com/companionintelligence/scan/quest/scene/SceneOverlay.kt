@@ -10,6 +10,7 @@ import com.companionintelligence.scan.quest.pose.Quat
 import com.companionintelligence.scan.quest.pose.Vec3
 import com.meta.spatial.core.Quaternion
 import com.meta.spatial.core.Vector3
+import com.meta.spatial.runtime.AlphaMode
 import com.meta.spatial.runtime.MaterialSidedness
 import com.meta.spatial.runtime.Scene
 import com.meta.spatial.runtime.SceneMaterial
@@ -24,7 +25,7 @@ import kotlin.math.sqrt
 
 // Reference distance for label readability.
 private const val DISPLAY_DISTANCE = 1.5
-private const val MAX_BOXES = SceneGraph.MAX_ANCHORS
+private const val MAX_BOXES = SceneGraph.MAX_ANCHORS + 32
 private const val MAX_PLANES = 16
 private const val SLOT_COUNT = MAX_BOXES + MAX_PLANES + 3
 
@@ -37,6 +38,8 @@ internal data class OverlayMark(
     private val anchor: SceneAnchor? = null,
 ) {
     val solid get() = anchor == null || anchor.estimated || selected
+    // Only a selected 3D object gets a tint. Its wireframe, hit target and fill use the same anchor.
+    val fill get() = if (selected) anchor else null
 
     fun scale(eye: Vec3): Double {
         val distance = (caption - eye).length() / DISPLAY_DISTANCE
@@ -64,22 +67,33 @@ internal data class OverlayMark(
 }
 
 /** Build paths in Spatial STAGE coordinates. The original camera pose is part of each observation. */
-internal fun overlayMarks(snapshot: SceneSnapshot?, selectedId: Long?, planes: List<RoomPlane>, eye: Vec3? = null): List<OverlayMark> {
+internal fun overlayMarks(
+    snapshot: SceneSnapshot?, selectedId: Long?, planes: List<RoomPlane>, eye: Vec3? = null,
+    editor: BoxEditor? = null,
+): List<OverlayMark> {
     val marks = ArrayList<OverlayMark>(MAX_BOXES + MAX_PLANES)
     fun valid(vertices: List<Vec3>) = vertices.size in 3..128 &&
         vertices.all { it.isFinite() && it.length() < 1_000.0 } &&
         vertices.indices.all { (vertices[it] - vertices[(it + 1) % vertices.size]).length() > 0.0001 }
 
-    if (snapshot != null) {
+    if (snapshot != null || editor != null) {
         val yaw = roomYaw(planes)
-        for (source in snapshot.anchors.take(MAX_BOXES)) {
-            val anchor = source.aligned(yaw).bounded(planes) ?: continue
+        val detected = snapshot?.anchors.orEmpty()
+        for (source in (editor?.merged(detected) ?: detected).take(MAX_BOXES)) {
+            // A user fit already has a frozen upright basis. Do not turn or truncate it
+            // when the measured plane set changes.
+            val manual = editor != null && (editor.edits.any { it.id == source.id } || editor.preview === source)
+            val anchor = if (manual) source else source.aligned(yaw).bounded(planes) ?: continue
             if (eye != null && planes.blocks(eye, anchor.center)) continue
             val path = anchor.wireframe()
             if (!valid(path.dropLast(1))) continue
             val above = anchor.center + Vec3.Y * (anchor.halfSize.y + .052)
             val caption = if (eye != null && planes.blocks(eye, above)) anchor.center else above
-            val label = if (anchor.estimated) "≈ ${anchor.label}" else "Guide · ${anchor.label}"
+            val label = when {
+                manual -> anchor.label
+                anchor.estimated -> "≈ ${anchor.label}"
+                else -> "Guide · ${anchor.label}"
+            }
             marks += OverlayMark(anchor.id, label, path, caption, anchor.id == selectedId, anchor)
         }
     }
@@ -109,17 +123,19 @@ internal class SceneOverlay(private val scene: Scene) : AutoCloseable {
     // Separate pools keep the native paths and their materials stable when the
     // detection count changes, including one dedicated slot for the selection.
     private val slots = arrayOfNulls<Slot>(SLOT_COUNT)
+    private var fill: SelectionFill? = null
+    private var fillUnavailable = false
     private var closed = false
 
     fun update(
         snapshot: SceneSnapshot?, selectedId: Long?, planes: List<RoomPlane>,
-        sync: OverlayMark? = null, cursor: OverlayMark? = null,
+        sync: OverlayMark? = null, cursor: OverlayMark? = null, editor: BoxEditor? = null,
     ) {
         if (closed) return
         try {
             val viewer = scene.getViewerPose()
             val eye = Vec3(viewer.t.x.toDouble(), viewer.t.y.toDouble(), viewer.t.z.toDouble())
-            val marks = overlayMarks(snapshot, selectedId, planes, eye) + listOfNotNull(sync, cursor)
+            val marks = overlayMarks(snapshot, selectedId, planes, eye, editor) + listOfNotNull(sync, cursor)
             var boxes = 0
             var surfaces = MAX_BOXES
             var selected = false
@@ -141,6 +157,18 @@ internal class SceneOverlay(private val scene: Scene) : AutoCloseable {
             if (sync == null) slots[slots.lastIndex - 1]?.hide()
             if (cursor == null) slots[slots.lastIndex - 2]?.hide()
             if (!selected) slots.last()?.hide()
+            if (!fillUnavailable) {
+                try {
+                    val bounds = marks.firstOrNull { it.fill != null }?.fill
+                    if (bounds == null) fill?.hide()
+                    else (fill ?: SelectionFill(scene).also { fill = it }).show(bounds)
+                } catch (failure: RuntimeException) {
+                    fillUnavailable = true
+                    fill?.close()
+                    fill = null
+                    Log.w("SceneOverlay", "Selection tint unavailable (${failure.javaClass.simpleName})")
+                }
+            }
         } catch (failure: RuntimeException) {
             // An optional visual aid failing must not stop capture or the controls.
             Log.w("SceneOverlay", "Overlay unavailable (${failure.javaClass.simpleName})")
@@ -153,6 +181,42 @@ internal class SceneOverlay(private val scene: Scene) : AutoCloseable {
         closed = true
         for (slot in slots) slot?.close()
         slots.fill(null)
+        fill?.close()
+        fill = null
+    }
+
+    /** Reuse one translucent unit cube through selection changes and during a live two-hand fit. */
+    private class SelectionFill(scene: Scene) : AutoCloseable {
+        private val texture = SceneTexture(Color.valueOf(Color.argb(46, 255, 204, 75)))
+        private val material = SceneMaterial(texture, AlphaMode.TRANSLUCENT).apply {
+            setUnlit(true)
+            setSidedness(MaterialSidedness.FRONT_SIDED)
+        }
+        private val mesh = SceneMesh.box(Vector3(-.5f, -.5f, -.5f), Vector3(.5f, .5f, .5f), material)
+        private val volume = SceneObject(scene, mesh, "scan_selected_box", null)
+        private var last: SceneAnchor? = null
+
+        fun show(box: SceneAnchor) {
+            if (last == box) return
+            val q = box.rotation
+            volume.setPosition(box.center.vector())
+            volume.setRotationQuat(Quaternion(q.w.toFloat(), q.x.toFloat(), q.y.toFloat(), q.z.toFloat()))
+            volume.setScale((box.halfSize * 2.0).vector())
+            if (last == null) volume.setIsVisible(true)
+            last = box
+        }
+
+        fun hide() {
+            if (last != null) volume.setIsVisible(false)
+            last = null
+        }
+
+        override fun close() {
+            runCatching { volume.destroy() }
+            runCatching { mesh.destroy() }
+            runCatching { material.destroy() }
+            runCatching { texture.destroy() }
+        }
     }
 
     /** Reuse the native paths, texture and mesh even when tracker IDs continually change. */

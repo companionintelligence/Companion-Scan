@@ -2,6 +2,11 @@ package com.companionintelligence.scan.quest.scene
 
 import com.companionintelligence.scan.quest.pose.Vec3
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.add
+import kotlinx.serialization.json.put
+import kotlin.math.atan2
 
 // Use an allowlist. MRUK can also contain desks, screens, storage, other belongings and user labels.
 private val structural = setOf("Floor", "Ceiling", "Wall", "Door", "Door frame", "Window", "Window frame")
@@ -93,7 +98,29 @@ internal class RoomSnapshot(val epoch: Int, surfaces: List<RoomPlane>, private v
 }
 
 /** Encoded on the upload worker. The geometry uses the same Z reflection as the submitted camera poses. */
-internal class ApprovedRoom(val epoch: Int, private val planes: List<RoomPlane>, private val mesh: RoomMesh? = null, val sync: SyncPoint? = null) {
+internal class ApprovedRoom(
+    val epoch: Int, private val planes: List<RoomPlane>, private val mesh: RoomMesh? = null,
+    val sync: SyncPoint? = null, private val boxes: List<SceneAnchor> = emptyList(),
+) {
+    val boxCount get() = boxes.size
+
+    /** Freeze only the final, explicit edits. Raw detector guesses and deleted markers stay out. */
+    fun withBoxes(edited: List<SceneAnchor>) = ApprovedRoom(epoch, planes, mesh, sync, edited.toList())
+
+    private fun reviewedBoxes() = buildJsonArray {
+        for (box in boxes) add(buildJsonObject {
+            val forward = box.rotation.rotate(Vec3.Z)
+            put("id", "quest-${box.id}")
+            put("label", box.label)
+            put("epoch", epoch)
+            put("reviewedByUser", true)
+            put("center", buildJsonArray { add(box.center.x); add(box.center.y); add(-box.center.z) })
+            put("size", buildJsonArray { add(2 * box.halfSize.x); add(2 * box.halfSize.y); add(2 * box.halfSize.z) })
+            // Reflect both the world and the local basis (Z), so yaw changes sign.
+            put("yaw", -atan2(forward.x, forward.z))
+        })
+    }
+
     val hasMesh get() = mesh != null
     val count get() = planes.size
     fun covers(camera: Vec3) = planes.any {
@@ -101,14 +128,22 @@ internal class ApprovedRoom(val epoch: Int, private val planes: List<RoomPlane>,
     }
 
     fun withPoint(point: SyncPoint): ApprovedRoom? =
-        if (point.valid(epoch, planes)) ApprovedRoom(epoch, planes, mesh, point) else null
+        if (point.valid(epoch, planes)) ApprovedRoom(epoch, planes, mesh, point, boxes) else null
 
     fun document(includeMesh: Boolean = true): JsonObject {
         val room = roomDocument(planes, epoch)
         val base = if (sync != null && sync.valid(epoch, planes)) JsonObject(room + ("syncAnchor" to sync.document())) else room
-        return if (includeMesh && mesh != null) JsonObject(base + ("mesh" to mesh.document(epoch))) else base
+        val annotated = if (boxes.isEmpty()) base else JsonObject(base + ("boxes" to reviewedBoxes()))
+        return if (includeMesh && mesh != null) JsonObject(annotated + ("mesh" to mesh.document(epoch))) else annotated
     }
 }
+
+internal enum class RoomRecovery(val title: String) {
+    LOAD("Load room"), CHECK("Check room"), SETUP("Space Setup"), RETRY("Retry room"), RELOAD("Reload room")
+}
+
+private fun hasOneFloor(planes: List<RoomPlane>) =
+    (planes.singleOrNull { it.label == "Floor" }?.corners?.size ?: 0) >= 3
 
 /** An offer expires when dismissed, paused or used. The account key is local and never serialized. */
 internal class RoomOffer(
@@ -116,12 +151,17 @@ internal class RoomOffer(
     private val identity: Pair<String?, String?>,
     epoch: Int,
     planes: List<RoomPlane>,
+    val recovery: RoomRecovery = RoomRecovery.CHECK,
     mesh: () -> RoomMesh? = { null },
 ) {
-    private val source = RoomCapture.begin(epoch, planes)?.takeIf {
-        planes.singleOrNull { it.label == "Floor" }?.corners?.size?.let { size -> size >= 3 } == true
-    }
+    private val source = RoomCapture.begin(epoch, planes)?.takeIf { hasOneFloor(planes) }
     val snapshot = source?.snapshot(epoch, planes, mesh)
+
+    // A pending request can finish while the question is visible. Never turn a
+    // check into Space Setup or discard a floor that became tracked meanwhile.
+    fun mayRequest(current: RoomRecovery, planes: List<RoomPlane>) =
+        snapshot == null && recovery == current && recovery != RoomRecovery.CHECK &&
+            (current != RoomRecovery.RELOAD || !hasOneFloor(planes))
 
     fun matches(server: String, identity: Pair<String?, String?>) =
         server == this.server && identity == this.identity

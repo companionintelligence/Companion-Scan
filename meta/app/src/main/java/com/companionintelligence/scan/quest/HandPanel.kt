@@ -8,29 +8,13 @@ import kotlin.math.asin
 import kotlin.math.atan2
 import kotlin.math.exp
 
-/**
- * Where the control panel goes, as plain math, the way Companion Scan's Unity app places its hand panel
- * (companion-unity `HandPanelPlacement` and `HandPanelAnchor`): above the panel's hand (the left hand, or the right one
- * while a stylus is set for the left: PanelHands), its lower edge [LIFT] over the hand and its centre [OUTWARD] beyond
- * it, away from the head along the floor, turned to face the eyes in yaw and pitch and never rolled, so it reads level
- * however the wrist turns. The same numbers serve either hand. With no hand tracked it sits in front of the eyes.
- *
- * A panel's +Z points away from the viewer, as in [com.companionintelligence.scan.quest.pose.CoordinateConversions.yawFacing].
+/** The local hand entity is the wrist proxy for both tracked hands and controllers.
+ * Offset the panel towards the forearm. Keep text level regardless of wrist roll.
+ * Local +Z points away from the viewer, as in CoordinateConversions.yawFacing.
  */
 object HandPanelPlacement {
-    /**
-     * The panel's lower edge above the hand's pose, in metres. Unity's `lift` is 0.07 over the palm (the grip pose);
-     * at 0.07 over the Spatial SDK hand pose the owner found this panel too high (2026-12-05), so it sits lower.
-     */
     const val LIFT = 0.02
-
-    /**
-     * How far beyond the hand the panel's centre sits, away from the head along the floor. Unity's is 0.08
-     * (`HandPanelPlacement.DefaultOutward`: 0.02 towards the head until the owner asked on 2026-11-29 for the panel 0.10
-     * farther from the body); this app's first build used the same 0.08, which the owner found too far from the hand
-     * (2026-12-05).
-     */
-    const val OUTWARD = 0.03
+    const val TOWARD_WRIST = 0.035
 
     /** With no hand tracked: how far in front of the eyes, along the floor, and how far below them (Unity: 0.65 m, 0.2 m). */
     const val FRONT_DISTANCE = 0.65
@@ -39,7 +23,7 @@ object HandPanelPlacement {
     /** Above [hand], for a panel [panelHeight] metres tall, facing [head]. */
     fun aboveHand(hand: Vec3, head: Vec3, panelHeight: Double): RigidPose {
         val flat = flatUnit(hand - head) ?: Vec3.ZERO
-        val centre = hand + Vec3(0.0, LIFT + panelHeight / 2, 0.0) + flat * OUTWARD
+        val centre = hand + Vec3(0.0, LIFT + panelHeight / 2, 0.0) - flat * TOWARD_WRIST
         return RigidPose(centre, facing(centre, head))
     }
 
@@ -72,115 +56,112 @@ object HandPanelPlacement {
     }
 }
 
-/**
- * Moves the panel over its hand each frame, as Companion Scan's Unity `HandPanelAnchor` does. The panel's hand is the
- * left one, or the right one while a stylus is set for the left (PanelHands); the pressing hand is the other, with the
- * stylus when there is one:
- * - it follows the panel's hand smoothly ([FOLLOW_S]);
- * - while the pressing hand (or the stylus in it) is close to it ([REACH_M]) it holds still, since a panel that moves
- *   while it is reached for gets missed presses, unless its own hand moves away by more than [BREAK_HOLD_M];
- * - when the panel's hand has not been tracked for [LOST_GRACE_MS], it goes in front of the eyes once and stays there
- *   until the hand is back. A controller counts as the hand: the panel then hovers above that controller.
- *
- * Plain math, no Spatial SDK types: ImmersiveActivity reads the poses and writes [update]'s result to the panel.
+/** The wrist holds the panel. The opposite hand operates it. A briefly occluded wrist
+ * keeps its last location. A sustained loss, resting controller or turn away moves the
+ * controls into reach, on the chosen side for capture and box editing.
  */
 class HandPanelFollower(private val panelHeight: Double) {
     private var pose: RigidPose? = null
-    private var lastTrackedMs = Long.MIN_VALUE / 2
+    private var lastTrackedMs = 0L
     private var holdFrom: Vec3? = null
-    private var inFront = false
     private var dock: Dock? = null
 
-    private enum class Dock { QR, RECORDING, REVIEW, START }
+    private enum class Dock { WRIST, QR, RECORDING, REVIEW, START, PAIR, FRONT }
 
-    /** Where the panel is now (null before the first placement), for the position log. */
     val current: RigidPose? get() = pose
 
-    /** Starts over: the next update places the panel afresh (after a recenter, say). */
     fun reset() {
         pose = null
         dock = null
         holdFrom = null
-        inFront = false
     }
 
-    /**
-     * The panel's pose for this frame, or null to leave it where it is. [panelHand] is where the hand the panel floats
-     * over is, and [pressingHand] where the hand that presses it is (the stylus, when one is set); each is null when that
-     * hand is not tracked. [dtS] is the time since the last frame, in seconds.
-     */
-    fun update(nowMs: Long, dtS: Double, head: RigidPose, panelHand: Vec3?, pressingHand: Vec3?, pairing: Boolean = false,
-        readingQr: Boolean = false, recording: Boolean = false, review: Boolean = false,
-        startScreen: Boolean = false, interacting: Boolean = false,
+    fun update(
+        nowMs: Long, dtS: Double, head: RigidPose, panelHand: Vec3?, pressingHand: Vec3?,
+        pairing: Boolean = false, readingQr: Boolean = false, recording: Boolean = false,
+        review: Boolean = false, startScreen: Boolean = false, interacting: Boolean = false,
+        wrist: Hand = Hand.LEFT, editing: Boolean = false,
     ): RigidPose? {
-        // Keep the original hit target throughout down/move/up, including transitions between
-        // hand tracking and a controller. Never pin a panel that is no longer being interacted with.
-        if (interacting && pose != null) return null
+        val current = pose
+        // Preserve the hit target through down/move/up, including a page transition.
+        if (interacting && current != null) return null
         val forward = head.rotation.rotate(Vec3.Z)
-        val hand = panelHand?.minus(head.position)
-        // Controllers are often resting on a desk or hanging out of sight. Keep Stop accessible.
-        val reachable = hand != null && hand.length() in 0.23..0.85 &&
-            (hand + Vec3.Y * (panelHeight / 2 + HandPanelPlacement.LIFT)).let {
-                it.dot(forward) > 0.83 * it.length()
-            }
-        val mode = when {
+        val right = head.rotation.rotate(Vec3.X)
+        val up = head.rotation.rotate(Vec3.Y)
+        val side = wrist.of(-1.0, 1.0)
+        val modal = when {
             readingQr -> Dock.QR
+            pairing -> Dock.PAIR
             review -> Dock.REVIEW
-            recording && !reachable -> Dock.RECORDING
-            startScreen && !recording -> Dock.START
             else -> null
         }
-        if (mode != dock) {
-            reset()
-            dock = mode
+
+        fun visible(centre: Vec3): Boolean {
+            val v = centre - head.position
+            val distance = v.length()
+            return distance in 0.20..0.90 && v.dot(forward) > 0.61 * distance
         }
-        val current = pose
-        if (mode != null) {
-            // Follow a tilted gaze as well as yaw. QR uses only the bottom strip, below the code.
-            val right = head.rotation.rotate(Vec3.X)
-            val up = head.rotation.rotate(Vec3.Y)
-            val offset = when (mode) {
-                Dock.QR -> forward * 0.67 - up * 0.23
-                Dock.RECORDING -> forward * 0.65 - right * 0.24 - up * 0.21
-                Dock.REVIEW, Dock.START -> forward * 0.62 - up * 0.11
+
+        if (modal == null && panelHand != null && (panelHand - head.position).length() in 0.23..0.85) {
+            var target = HandPanelPlacement.aboveHand(panelHand, head.position, panelHeight)
+            if (visible(target.position)) {
+                lastTrackedMs = nowMs
+                val attached = dock == Dock.WRIST
+                dock = Dock.WRIST
+                if (editing) {
+                    // Leave the central gaze ray clear to select the box. The panel's
+                    // half diagonal is ~16 cm. Only offset a wrist across the sightline.
+                    val delta = target.position - head.position
+                    val x = delta.dot(right)
+                    if (kotlin.math.abs(x) < 0.18 && kotlin.math.abs(delta.dot(up)) < 0.18) {
+                        val centre = target.position + right * (side * 0.18 - x)
+                        target = RigidPose(centre, HandPanelPlacement.facing(centre, head.position))
+                    }
+                }
+                if (attached && current != null) {
+                    if (pressingHand != null && (pressingHand - current.position).length() < REACH_M) {
+                        val from = holdFrom ?: panelHand.also { holdFrom = it }
+                        if ((panelHand - from).length() < BREAK_HOLD_M) return null
+                    }
+                    if (editing && (current.position - target.position).length() < 0.03) return null
+                }
+                holdFrom = null
+                val next = if (!attached || current == null) target else lerpPose(current, target, follow(dtS))
+                pose = next
+                return next
             }
-            val centre = head.position + offset
-            val next = RigidPose(centre, HandPanelPlacement.facing(centre, head.position))
-            // Room decisions and Stop hold still for a pointing hand. Use a smaller dead zone
-            // while reading a QR so the guidance strip cannot drift over a low screen.
-            val tolerance = if (mode == Dock.QR) 0.065 else 0.22
-            if (current != null && (current.position - centre).length() < tolerance) return null
-            pose = next
-            return next
         }
-        // A resting controller can be on a desk or behind the wearer. Keep sign-in
-        // steady below the sight line, recentering only after a substantial move.
-        if (pairing) {
-            val next = HandPanelPlacement.inFront(head.position, head.rotation.rotate(Vec3.Z))
-            if (inFront && current != null && (next.position - current.position).length() < 0.38) return null
-            holdFrom = null
-            pose = next
-            inFront = true
-            return next
+
+        if (modal == null && dock == Dock.WRIST && current != null &&
+            nowMs - lastTrackedMs < LOST_GRACE_MS && visible(current.position)
+        ) return null
+
+        val mode = modal ?: when {
+            recording || editing -> Dock.RECORDING
+            startScreen -> Dock.START
+            else -> Dock.FRONT
         }
-        if (panelHand != null) {
-            lastTrackedMs = nowMs
-            inFront = false
-            if (current != null && pressingHand != null && (pressingHand - current.position).length() < REACH_M) {
-                val from = holdFrom ?: panelHand.also { holdFrom = it }
-                if ((panelHand - from).length() < BREAK_HOLD_M) return null
+        val next = when (mode) {
+            Dock.PAIR, Dock.FRONT -> HandPanelPlacement.inFront(head.position, forward)
+            else -> {
+                val offset = when (mode) {
+                    Dock.QR -> forward * 0.67 - up * 0.23
+                    Dock.RECORDING -> forward * 0.65 + right * (side * 0.24) - up * 0.21
+                    else -> forward * 0.62 - up * 0.11
+                }
+                val centre = head.position + offset
+                RigidPose(centre, HandPanelPlacement.facing(centre, head.position))
             }
-            holdFrom = null
-            val target = HandPanelPlacement.aboveHand(panelHand, head.position, panelHeight)
-            val next = if (current == null) target else lerpPose(current, target, follow(dtS))
-            pose = next
-            return next
         }
+        val tolerance = when (mode) {
+            Dock.QR -> 0.065
+            Dock.PAIR -> 0.38
+            else -> 0.22
+        }
+        if (mode == dock && current != null && (current.position - next.position).length() < tolerance) return null
         holdFrom = null
-        if (current != null && (inFront || nowMs - lastTrackedMs < LOST_GRACE_MS)) return null
-        val next = HandPanelPlacement.inFront(head.position, head.rotation.rotate(Vec3.Z))
+        dock = mode
         pose = next
-        inFront = true
         return next
     }
 

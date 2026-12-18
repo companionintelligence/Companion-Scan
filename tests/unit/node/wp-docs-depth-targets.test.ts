@@ -116,6 +116,20 @@ test('WebXR: depth-sensing is asked for only with xrscene=on and xrdepth=on, and
 
 test('Quest: the app sends no depth, and its consent screen says so', () => {
   const mentioning = filesUnder('meta/app/src/main', ['.kt', '.kts', '.java', '.xml']).filter((path) => {
+    // A box inferred from two corners on one face has an estimated dimension.
+    // Pin each occurrence so a new sensor read or upload in this file still fails.
+    if (path.endsWith('/scene/BoxEditor.kt')) {
+      assert.deepEqual(read(path).split(/\r?\n/).filter(line => /depth/i.test(line)).map(line => line.trim()), [
+        '// A bearing-only guide has a provisional display depth. A name alone',
+        '// must never turn that depth into a reviewed room box.',
+        '"Mark the opposite corner. Depth on one surface is approximate." else "Mark the opposite corner."',
+        '/** A fitted box uses opposite depths of its selected local face. A new box',
+        'val depth = (width * .5).coerceIn(.08, .6)',
+        'center += normal * if ((eye - center).dot(normal) >= 0) depth * .5 else -depth * .5',
+        'size += axis * depth',
+      ])
+      return false
+    }
     // Exclude only exact statements about absent depth and the map drawing constraint.
     const source = read(path)
       .replace(' * furniture depth, or computing floor area from a rectangular bound. Selection follows the plane list.', '')
@@ -130,7 +144,7 @@ test('Quest: the app sends no depth, and its consent screen says so', () => {
   )
   assert.match(read(mentioning[0]!), /Choose room outlines before scanning.*Stop or pause.*optional 3D mesh can reveal belongings/)
   const review = read('meta/app/src/main/java/com/companionintelligence/scan/quest/ControlPanel.kt')
-  assert.match(review, /Start \+ room sends outlines and any sync point and heading on Stop or pause/)
+  assert.match(review, /Start \+ room sends outlines, edited boxes and any sync point and heading on Stop or pause\. Tracking resets stop the walk\./)
   assert.match(review, /Start \+ room \+ 3D mesh/)
   assert.match(read(mentioning[0]!), /Depth images and device details stay on the headset/, 'the consent screen says no depth is sent')
 })

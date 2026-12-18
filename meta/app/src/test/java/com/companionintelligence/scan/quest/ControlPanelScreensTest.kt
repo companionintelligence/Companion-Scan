@@ -23,6 +23,7 @@ import com.companionintelligence.scan.quest.pose.Vec3
 import com.companionintelligence.scan.quest.scene.RoomCapture
 import com.companionintelligence.scan.quest.scene.RoomMesh
 import com.companionintelligence.scan.quest.scene.RoomPlane
+import com.companionintelligence.scan.quest.scene.RoomRecovery
 import com.companionintelligence.scan.quest.scene.SceneQuestion
 import com.companionintelligence.scan.quest.upload.KeyframeUploader
 import com.companionintelligence.scan.quest.upload.RoomResult
@@ -69,7 +70,7 @@ class ControlPanelScreensTest {
             "Prepare your scan",
             typed = PanelFixtures.TYPED,
         )
-        shows("01g-main-stylus-left", PanelFixtures.stylus(Stylus.LEFT_HAND), "The panel follows your right hand, or waits in front of you.")
+        shows("01g-main-stylus-left", PanelFixtures.stylus(Stylus.LEFT_HAND), "The panel follows your right wrist, or waits in front of you.")
         shows("02-main-recording", PanelFixtures.recording(), "${ControlPanel.DOT} REC 01:23")
         shows("03-main-saving", PanelFixtures.saving(), "Saving…")
         val completed = PanelFixtures.saving().let { it.copy(upload = it.upload.copy(
@@ -107,7 +108,7 @@ class ControlPanelScreensTest {
         shows(
             "06e-settings-mx-ink-found-left",
             PanelFixtures.mxInkFound(Stylus.OFF, Hand.LEFT),
-            "MX Ink found in your left hand. Turn Stylus on to move the panel to your right hand.",
+            "MX Ink found in your left hand. Turn Stylus on to move the panel to your right wrist.",
             ControlPanel.Page.SETTINGS,
         ) { scrollTo(it, ControlPanel.STYLUS_TITLE) }
         shows("07-sign-in-code", PanelFixtures.signInCode(), "WDJB-MJHT", ControlPanel.Page.ACCOUNT)
@@ -232,6 +233,64 @@ class ControlPanelScreensTest {
         assertEquals(square, bounds(button(root, "Saving…")))
         panel.startFromController()
         assertEquals(listOf("enable camera", "start"), calls)
+    }
+
+    @Test
+    fun editingAnObjectPreservesTypingRequiresConfirmationAndKeepsStopAvailable() {
+        val c = context()
+        val calls = mutableListOf<String>()
+        val panel = ControlPanel(Recorder(calls))
+        val root = panel.build(c, settings(c))
+        val live = PanelStatus.snapshot(PanelFixtures.recording())
+        val selected = ControlPanel.Boxes(7, "Cup", "0.12 × 0.18 × 0.10 m", canUndo = true,
+            changeCount = 2, savesWithRoom = true)
+        fun render(state: ControlPanel.Boxes) {
+            panel.render(live.copy(scene = live.scene.copy(boxes = state)))
+            lay(root)
+        }
+        fun shot(file: String) {
+            val (w, h) = lay(root)
+            val image = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+            root.draw(Canvas(image))
+            dir.mkdirs()
+            File(dir, "$file.png").outputStream().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            image.recycle()
+        }
+        render(selected)
+        press(root, "Edit box")
+        shot("14-box-edit")
+        val field = shown<android.widget.EditText>(root).single()
+        val extended = "🪑".repeat(48)
+        field.setText(extended + "X")
+        assertEquals(extended, field.text.toString())
+        field.text.replace(2, 4, "A🪑")
+        assertEquals("🪑A" + "🪑".repeat(46), field.text.toString())
+        field.setText("Mug")
+        render(selected)
+        assertEquals("Mug", field.text.toString())
+        press(root, "Rename")
+        assertEquals("RENAME 7 Mug", calls.single())
+        press(root, "Delete")
+        assertEquals(1, calls.size)
+        press(root, "Cancel")
+        press(root, "Delete")
+        press(root, "Confirm")
+        assertEquals("DELETE 7 Mug", calls.last())
+        render(selected.copy(id = null, label = ""))
+        assertEquals("", field.text.toString())
+        assertFalse(button(root, "Fit box").isEnabled)
+        press(root, "Undo")
+        render(selected)
+        press(root, "Fit box")
+        render(selected.copy(busy = true, prompt = "Mark the opposite corner."))
+        assertFalse(button(root, "Delete").isEnabled)
+        shot("14a-box-fit")
+        press(root, "Cancel")
+        assertEquals("CANCEL 7 Cup", calls.last())
+        press(root, "Stop & save")
+        assertEquals("stop", calls.last())
+        panel.render(PanelStatus.snapshot(PanelFixtures.saving()))
+        assertEquals(ControlPanel.Page.MAIN, panel.shownPage)
     }
 
     @Test
@@ -595,6 +654,56 @@ class ControlPanelScreensTest {
     }
 
     @Test
+    fun wristSelectionRemainsVisibleAcrossStylusOverrides() {
+        val calls = mutableListOf<String>()
+        val context = context()
+        val panel = ControlPanel(Recorder(calls))
+        val root = panel.build(context, settings(context))
+        panel.render(PanelStatus.snapshot(PanelFixtures.ready()))
+        panel.show(ControlPanel.Page.SETTINGS)
+        assertTrue(button(root, "Left wrist").isSelected)
+        press(root, "Right wrist")
+        press(root, "Right wrist")
+        assertEquals(listOf("wrist right"), calls)
+        val right = PanelFixtures.ready().copy(panelWrist = Hand.RIGHT)
+        panel.render(PanelStatus.snapshot(right))
+        assertTrue(button(root, "Right wrist").isSelected)
+        assertTrue(shown<android.widget.TextView>(root).any { "Raise your right wrist" in it.text.toString() })
+        panel.render(PanelStatus.snapshot(right.copy(stylus = Stylus.RIGHT_HAND)))
+        assertTrue(button(root, "Right wrist").isSelected)
+        assertTrue(shown<android.widget.TextView>(root).any { "follows your left wrist" in it.text.toString() })
+        press(root, "Left wrist")
+        assertTrue(button(root, "Left wrist").isSelected)
+        assertEquals(listOf("wrist right", "wrist left"), calls)
+    }
+
+    @Test
+    fun pressingAndCancellingASettingsControlHoldsThenReleasesTheWrist() {
+        val context = context()
+        val panel = ControlPanel(Recorder(mutableListOf()))
+        val root = panel.build(context, settings(context))
+        panel.render(PanelStatus.snapshot(PanelFixtures.ready()))
+        panel.show(ControlPanel.Page.SETTINGS)
+        lay(root)
+        val button = button(root, "Right wrist")
+        val box = android.graphics.Rect(0, 0, button.width, button.height)
+        (root as android.view.ViewGroup).offsetDescendantRectToMyCoords(button, box)
+        assertTrue(box.centerY() in 0 until root.height)
+        fun dispatch(action: Int) {
+            val event = android.view.MotionEvent.obtain(10L, 10L, action, box.exactCenterX(), box.exactCenterY(), 0)
+            try {
+                root.dispatchTouchEvent(event)
+            } finally {
+                event.recycle()
+            }
+        }
+        dispatch(android.view.MotionEvent.ACTION_DOWN)
+        assertTrue(panel.touchingPanel)
+        dispatch(android.view.MotionEvent.ACTION_CANCEL)
+        assertFalse(panel.touchingPanel)
+    }
+
+    @Test
     fun theStylusRowSaysWhatItIsForAndAPressChangesTheSettingAtOnce() {
         val calls = mutableListOf<String>()
         val context = context()
@@ -610,7 +719,7 @@ class ControlPanelScreensTest {
             "Logitech MX Ink",
             "same hand as in the Quest's own MX Ink settings",
             "Point the stylus at a button and press the middle button.",
-            "The panel follows your other hand, or waits in front of you.",
+            "The panel follows your other wrist, or waits in front of you.",
         )
         for (words in says) assertTrue("\"$words\" in: $row", words in row)
         // This build reads neither the tip's pressure nor the tip on a real surface, so the row speaks of neither; and
@@ -647,15 +756,18 @@ class ControlPanelScreensTest {
         lay(root)
         assertTrue(notice().text.toString(), notice().text.endsWith(ControlPanel.HELP))
 
+        assertTrue("Raise your left wrist." in notice().text.toString())
+        panel.render(PanelStatus.snapshot(PanelFixtures.ready().copy(panelWrist = Hand.RIGHT)))
+        assertTrue("Raise your right wrist." in notice().text.toString())
         panel.render(PanelStatus.snapshot(PanelFixtures.stylus(Stylus.LEFT_HAND)))
         val left = notice().text.toString()
-        for (words in listOf("Point the stylus at a button and press the middle button.", "The panel follows your right hand, or waits in front of you.")) {
+        for (words in listOf("Point the stylus at a button and press the middle button.", "The panel follows your right wrist, or waits in front of you.")) {
             assertTrue("\"$words\" in: $left", words in left)
         }
         assertFalse("a stylus does not pinch: $left", "pinch" in left)
         assertFalse("a touch of the tip is not promised: $left", "tip" in left)
         panel.render(PanelStatus.snapshot(PanelFixtures.stylus(Stylus.RIGHT_HAND)))
-        assertTrue(notice().text.toString(), notice().text.endsWith("The panel follows your left hand, or waits in front of you."))
+        assertTrue(notice().text.toString(), notice().text.endsWith("The panel follows your left wrist, or waits in front of you."))
 
         // Under a message and a warning, the stylus line still fits whole, at no less than the notice's least size: 15 sp,
         // the status text's, which is 27 px at 288 dpi.
@@ -676,7 +788,7 @@ class ControlPanelScreensTest {
         val panel = ControlPanel(Recorder(mutableListOf()))
         val root = panel.build(context, settings(context))
         fun notice() = shown<android.widget.TextView>(root).single { "The panel follows" in it.text.toString() || it.text.endsWith(ControlPanel.HELP) }.text.toString()
-        fun follows(hand: String) = "The panel follows your $hand hand, or waits in front of you."
+        fun follows(hand: String) = "The panel follows your $hand wrist, or waits in front of you."
         // Set for the right hand, with the stylus found in the left: the panel goes over the right hand.
         panel.render(PanelStatus.snapshot(PanelFixtures.mxInkFound(Stylus.RIGHT_HAND, Hand.LEFT)))
         lay(root)
@@ -718,7 +830,7 @@ class ControlPanelScreensTest {
         // two lines at most.
         panel.render(PanelStatus.snapshot(PanelFixtures.mxInkFound(Stylus.OFF, Hand.LEFT)))
         lay(root)
-        val left = "MX Ink found in your left hand. Turn Stylus on to move the panel to your right hand."
+        val left = "MX Ink found in your left hand. Turn Stylus on to move the panel to your right wrist."
         assertEquals(listOf(left), found())
         assertEquals("whole", 0, line().getEllipsisCount(line().lineCount - 1))
         assertEquals("whole", left.length, line().getLineEnd(line().lineCount - 1))
@@ -998,6 +1110,28 @@ class ControlPanelScreensTest {
     }
 
     @Test
+    fun pendingRoomReviewReportsCurrentStatusWithoutStartingOrGrantingConsent() {
+        val c = context()
+        val calls = mutableListOf<String>()
+        val panel = ControlPanel(Recorder(calls)) { now }
+        val root = panel.build(c, settings(c))
+        val ready = PanelStatus.snapshot(PanelFixtures.ready())
+        panel.render(ready)
+        panel.askAboutRoom(null, PanelFixtures.SERVER, "Waiting for room", RoomRecovery.CHECK)
+        now += 500
+        panel.render(ready.copy(scene = ControlPanel.Scene(status = "Mapped kitchen", roomLoaded = true)))
+        lay(root)
+        val texts = shown<android.widget.TextView>(root).map { it.text.toString() }
+        assertTrue(texts.any { it.contains("Mapped kitchen") })
+        assertFalse(texts.any { it.contains("Waiting for room") })
+        assertTrue(calls.isEmpty())
+        assertEquals(ControlPanel.Page.ROOM, panel.shownPage)
+        press(root, "Check room")
+        assertEquals(ControlPanel.Page.MAIN, panel.shownPage)
+        assertEquals(listOf("room true"), calls)
+    }
+
+    @Test
     fun waitingNeverStartsOrDeclinesAndAnUnavailableRoomOffersRecovery() {
         val c = context()
         val calls = mutableListOf<String>()
@@ -1123,7 +1257,7 @@ class ControlPanelScreensTest {
             scene = scene, tags = ControlPanel.Status("chair · cup", ControlPanel.Tone.OK),
             message = "Room included.", warning = "Tracking interrupted",
         )
-        panel.render(live.copy(scene = scene.copy(syncAction = "Sync point"), warning = null))
+        panel.render(live.copy(scene = scene.copy(syncAction = "Sync point", boxes = ControlPanel.Boxes(savesWithRoom = true)), warning = null))
         save("02g-room-sync")
         assertTrue(shown<android.widget.TextView>(root).any { it.text.contains("Set a sync point") })
         press(root, "Sync point")
@@ -1163,6 +1297,13 @@ class ControlPanelScreensTest {
         press(root, "Stop & save")
         assertEquals("stop", calls.last())
         assertFalse(calls.any { it.startsWith("room ") })
+        val interrupted = ControlPanel.Scene(interruptedByTracking = true)
+        panel.show(ControlPanel.Page.MAIN)
+        panel.render(PanelStatus.snapshot(PanelFixtures.saving()).copy(scene = interrupted))
+        assertTrue(shown<android.widget.TextView>(root).any { it.text.contains("Saving the first part") })
+        panel.render(ready.copy(scene = interrupted))
+        assertTrue(shown<android.widget.TextView>(root).any { it.text.contains("start a new walk") })
+        save("11e-tracking-reset")
     }
 
     @Test
@@ -1509,6 +1650,9 @@ class ControlPanelScreensTest {
         override fun onConfirmPair() { calls += "confirm pairing" }
         override fun onCancelPair() { calls += "cancel pairing" }
         override fun onEnableCamera() { calls += "enable camera" }
+        override fun onBoxAction(action: ControlPanel.BoxAction, target: Long?, label: String) {
+            calls += "$action $target $label"
+        }
         override fun onSceneSelection(frameIndex: Int?, itemId: String?) { calls += "scene $frameIndex $itemId" }
         override fun onLoadRoom() { calls += "load room" }
         override fun onSyncPoint() { calls += "sync" }
@@ -1566,6 +1710,10 @@ class ControlPanelScreensTest {
 
         override fun onStylusChanged(stylus: Stylus) {
             calls += "stylus ${stylus.stored}"
+        }
+
+        override fun onPanelWristChanged(wrist: Hand) {
+            calls += "wrist ${wrist.word}"
         }
     }
 

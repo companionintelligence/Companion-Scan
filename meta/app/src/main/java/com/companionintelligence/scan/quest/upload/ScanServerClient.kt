@@ -265,7 +265,14 @@ class ScanServerClient(
                     }
                     val complete = (room.sync == null || record["syncPointStatus"] == JsonPrimitive("saved")) &&
                         (!room.hasMesh || (sentMesh && record["roomMeshStatus"] == JsonPrimitive("saved")))
-                    RoomResult(room.count, planes + sync + detail, complete)
+                    val boxesSaved = record["roomBoxCount"] == JsonPrimitive(room.boxCount)
+                    val boxes = when {
+                        room.boxCount == 0 -> ""
+                        !boxesSaved -> " · Boxes unconfirmed"
+                        room.boxCount == 1 -> " · 1 box saved"
+                        else -> " · ${room.boxCount} boxes saved"
+                    }
+                    RoomResult(room.count, planes + sync + boxes + detail, complete && (room.boxCount == 0 || boxesSaved))
                 }
                 record["roomPlaneStatus"] == JsonPrimitive("epoch-mismatch") ->
                     RoomResult(0, "Room skipped. Tracking changed.")

@@ -162,7 +162,7 @@ import {
 } from './wp-a-client-logs.ts'
 import { degenerateCloudRefusal, lingBotManifestForViewer } from './wp-a-cloud-verdict.ts'
 import { countKeyframeLines, KEYFRAME_FILE_RE, KEYFRAME_SESSION_DEFAULT_MAX_BYTES, type KeyframeDepthOutcome, storedKeyframeIndices, writeKeyframe } from './wp-a-keyframes.ts'
-import { questRoom, questRoomMesh, type RoomStatus } from './quest_room.ts'
+import { questBoxUpdate, questRoom, questRoomMesh, type RoomStatus } from './quest_room.ts'
 import { QuestEnrichment, questDigest } from './quest_enrichment.ts'
 import { frameDetections, questFrameSnapshot, sessionFrameTags, savedFrameTags, type QuestFrameTags } from './quest_frame_tags.ts'
 import { SENSOR_DEPTH_FILE_RE } from './keyframe_sensor_depth.ts'
@@ -3013,7 +3013,8 @@ app.post('/sessions/:id/finalize', async (c) => {
     // A valid floor can survive a rejected mark. Only confirm the mark after the sidecar write or identical replay.
     const sentSyncPoint = quest && body.room !== null && typeof body.room === 'object' && Object.hasOwn(body.room, 'syncAnchor')
     let savedSyncPoint = false
-    const rawMesh = (body.room as { mesh?: unknown } | null | undefined)?.mesh
+    const { mesh: rawMesh, boxes: rawBoxes } = (body.room ?? {}) as { mesh?: unknown; boxes?: unknown }
+    let roomBoxCount = 0
     let roomMeshStatus: RoomStatus | undefined
     if (wantsSessionScan) {
       const targetSlug = projectId ? projectWorldSlug(projectId) : 'default'
@@ -3042,15 +3043,20 @@ app.post('/sessions/:id/finalize', async (c) => {
               attach = previous.roomMesh === undefined
               roomMeshStatus = attach || JSON.stringify(previous.roomMesh) === JSON.stringify(mesh) ? 'saved' : 'conflict'
             }
-            if (previous.sceneGraph === undefined || attach) {
-              await writeJsonAtomic(scanMetaPath(scan.filename), { ...previous, sceneGraph: room, ...(attach ? { roomMesh: mesh } : {}) })
+            const boxes = questBoxUpdate(rawBoxes, room.epoch, previous)
+            if (previous.sceneGraph === undefined || attach || boxes?.patch) {
+              await writeJsonAtomic(scanMetaPath(scan.filename), {
+                ...previous, sceneGraph: room, ...(attach ? { roomMesh: mesh } : {}), ...boxes?.patch,
+              })
+              if (boxes?.patch) scan.detectionCount = boxes.patch.detectionCount
             }
+            roomBoxCount = boxes?.count ?? 0
             savedSyncPoint = room.syncAnchor !== undefined
             roomPlaneCount = room.planes.length
             roomPlaneStatus = 'saved'
             // The plan is in metres already. It must also run for a short or unsolved walk.
-            if (FLOORPLAN_AUTO && !world.jobs.some(j => j.type === 'floor-plan' && j.scanId === scan.scanId &&
-                j.payload?.source === 'quest-room' && j.status === 'completed')) {
+            if (FLOORPLAN_AUTO && (boxes?.patch || !world.jobs.some(j => j.type === 'floor-plan' && j.scanId === scan.scanId &&
+                j.payload?.source === 'quest-room' && j.status === 'completed'))) {
               const queued = findOrCreateWorldJob(world, 'floor-plan', scan.scanId, { source: 'quest-room' })
               if (queued.created) plan = queued.job
             }
@@ -3121,6 +3127,7 @@ app.post('/sessions/:id/finalize', async (c) => {
     broadcast({ type: EVENT.SESSION_FINALIZED, sessionId, keyframeCount, glbFilename }, broadcastScope)
     return c.json(wantsRoom ? {
       ...record, roomPlaneCount, roomPlaneStatus,
+      ...(roomBoxCount ? { roomBoxCount } : {}),
       ...(sentSyncPoint ? { syncPointStatus: savedSyncPoint ? 'saved' : 'rejected' } : {}),
       ...(rawMesh !== undefined ? { roomMeshStatus: roomMeshStatus ?? roomPlaneStatus } : {}),
     } : record)

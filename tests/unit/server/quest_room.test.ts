@@ -1,7 +1,8 @@
 import { test } from 'node:test'
 import { deepStrictEqual as equal, ok } from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { questCamera, questRoom } from '../../../server/quest_room.ts'
+import { questBoxUpdate, questCamera, questRoom, questRoomBoxes } from '../../../server/quest_room.ts'
+import { readSidecarDetections } from '../../../server/world/sidecar_detections.ts'
 import { buildScenePlan, scenePlanSource } from '../../../server/floor_plan.ts'
 import { planeOutline } from '../../../src/ar/scene-geometry.ts'
 
@@ -9,6 +10,51 @@ const fixture = JSON.parse(readFileSync(new URL('../../fixtures/quest-room.json'
 const camera = questCamera(fixture.meta)!
 const original = fixture.finalize.room
 const parse = (raw: unknown) => questRoom(raw, [camera])
+
+const box = { id: 'quest-1', epoch: 7, reviewedByUser: true, label: '茶几', center: [1, .5, -2], size: [.02, 1, 20], yaw: -Math.PI / 2 }
+
+test('Quest manual boxes retain the reflected frame and use the standard sidecar shape', () => {
+  const detections = questRoomBoxes([{ ...box, epoch: 7, rawImage: 'discard', confidence: .1 }], 7)
+  ok(detections)
+  equal(readSidecarDetections(detections), detections)
+  const [d] = detections
+  equal([d.worldPos, d.obb?.center], Array(2).fill({ x: 1, y: .5, z: -2 }))
+  equal([d.label, d.objectId, d.labelSource, d.origin, d.placement, d.obb?.basis, d.reviewedByUser],
+    ['茶几', 'quest-1', 'user', 'user', 'manual', 'manual', true])
+  equal(d.worldRot, d.obb?.rotation)
+  ok(Math.abs(d.worldRot!.y + Math.SQRT1_2) < 1e-8)
+  ok(!JSON.stringify(detections).includes('discard'))
+  const limit = Array.from({ length: 32 }, (_, i) => ({
+    ...box, id: 'quest-' + i, label: '🍳'.repeat(48), center: [-100, 100, 0], yaw: i ? Math.PI : -Math.PI,
+  }))
+  equal(questRoomBoxes(limit, 7)?.length, 32)
+  equal(questRoomBoxes([...limit, { ...box, id: 'extra' }], 7), null)
+})
+
+test('Quest manual boxes fail as one optional group with no mutation or partial acknowledgments', () => {
+  for (const raw of [null, undefined, true, {}, [], [box, box], [null], [box, false]]) {
+    equal(questRoomBoxes(raw, 7), null)
+  }
+  for (const invalid of [
+    { epoch: 8 }, { epoch: undefined }, { reviewedByUser: false }, { reviewedByUser: undefined }, { id: '' }, { id: '../x' }, { id: 'q'.repeat(129) },
+    { label: ' ' }, { label: 'a\nb' }, { label: 'a\u0085b' }, { label: '\u2028' }, { label: '\ud800' },
+    { label: '🍳'.repeat(49) }, { center: [1, 2] }, { center: [NaN, 0, 0] }, { center: [-100.01, 0, 0] },
+    { size: [1, .019, 2] }, { size: [20.001, 2, 2] }, { size: ['1', 1, 1] }, { yaw: null },
+    { yaw: NaN }, { yaw: Math.PI + 1e-7 }, { yaw: -Infinity },
+  ]) equal(questRoomBoxes([box, { ...box, id: 'second', ...invalid }], 7), null)
+})
+
+test('Quest box receipts prevent restoring a deleted detection, even on reordered retries', () => {
+  const second = { ...box, id: 'quest-2' }
+  const first = questBoxUpdate([box, second], 7, {})
+  ok(first?.patch)
+  const edited = { ...first.patch, detections: [], detectionCount: 0 }
+  equal(questBoxUpdate([second, box], 7, edited), { count: 2, patch: null })
+  equal(questBoxUpdate([box], 7, edited), null)
+  equal(questBoxUpdate([{ ...box, epoch: 8 }, { ...second, epoch: 8 }], 8, edited), null)
+  equal(questBoxUpdate([box], 7, { detections: 'unrecognized' }), null)
+  equal(questBoxUpdate([{ ...box, id: 'table_001' }], 7, { detections: [{ label: 'table' }] }), null)
+})
 
 test('Kotlin room: retain metric outlines, plane poses and opening orientation, never IDs or extra metadata', () => {
   const room = structuredClone(original)

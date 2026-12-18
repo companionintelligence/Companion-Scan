@@ -76,7 +76,7 @@ class MxInkTest {
         // stylus in the right hand already presses the panel over the left, and one in the left hand is in its way.
         val expected = mapOf(
             "active, MX Ink in the right hand" to listOf("$found.", found, found),
-            "active, MX Ink in the left hand" to listOf("$foundLeft. Turn Stylus on to move the panel to your right hand.", foundLeft, foundLeft),
+            "active, MX Ink in the left hand" to listOf("$foundLeft. Turn Stylus on to move the panel to your right wrist.", foundLeft, foundLeft),
             "active, MX Ink docked" to listOf(null, null, null),
             "active, MX Ink in neither hand" to listOf(null, null, null),
             "not loaded" to listOf(null, null, null),
@@ -88,7 +88,10 @@ class MxInkTest {
             }
             assertEquals(name, lines, shown)
         }
-        // The line speaks of neither pressure nor levels: no feature uses the tip's force yet.
+        assertEquals("$foundLeft.", ControlPanel.mxInkLine(Stylus.OFF, Hand.LEFT, Hand.RIGHT))
+        assertEquals("$found. Turn Stylus on to move the panel to your left wrist.",
+            ControlPanel.mxInkLine(Stylus.OFF, Hand.RIGHT, Hand.RIGHT))
+        // Status names the hand, without pressure or level readouts.
         for (line in expected.values.flatten().filterNotNull()) {
             for (words in listOf("pressure", "level", "force")) assertFalse("\"$words\" in: $line", words in line.lowercase())
         }
@@ -100,13 +103,13 @@ class MxInkTest {
             val snapshot = PanelStatus.snapshot(PanelFixtures.inputs(stylus = stylus, mxInk = finding(name)))
             return ControlPanel.help(snapshot.stylus, snapshot.stylusHand)
         }
-        val followsRight = "${ControlPanel.STYLUS_PRESS} The panel follows your right hand, or waits in front of you."
-        val followsLeft = "${ControlPanel.STYLUS_PRESS} The panel follows your left hand, or waits in front of you."
+        val followsRight = "${ControlPanel.STYLUS_PRESS} The panel follows your right wrist, or waits in front of you."
+        val followsLeft = "${ControlPanel.STYLUS_PRESS} The panel follows your left wrist, or waits in front of you."
         assertEquals(followsRight, help(Stylus.RIGHT_HAND, "active, MX Ink in the left hand"))
         assertEquals(followsLeft, help(Stylus.LEFT_HAND, "active, MX Ink in the right hand"))
-        assertEquals("docked: no stylus in a hand", ControlPanel.HELP, help(Stylus.LEFT_HAND, "active, MX Ink docked"))
-        assertEquals(ControlPanel.HELP, help(Stylus.RIGHT_HAND, "active, MX Ink in neither hand"))
-        assertEquals(ControlPanel.HELP, help(Stylus.OFF, "active, MX Ink in the right hand"))
+        assertEquals("docked: no stylus in a hand", "Raise your left wrist. ${ControlPanel.HELP}", help(Stylus.LEFT_HAND, "active, MX Ink docked"))
+        assertEquals("Raise your left wrist. ${ControlPanel.HELP}", help(Stylus.RIGHT_HAND, "active, MX Ink in neither hand"))
+        assertEquals("Raise your left wrist. ${ControlPanel.HELP}", help(Stylus.OFF, "active, MX Ink in the right hand"))
         assertEquals("the setting alone, as before the layer", followsRight, help(Stylus.LEFT_HAND, "not loaded"))
         assertEquals(ControlPanel.help(Stylus.LEFT_HAND), help(Stylus.LEFT_HAND, "not loaded"))
     }

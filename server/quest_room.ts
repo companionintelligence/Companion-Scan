@@ -1,7 +1,10 @@
 /** A Quest Space Setup boundary can accompany a walk only in the camera's original STAGE.
  * The headset has already reflected Z for BOTH. The shared floor-plan renderer projects (x,-z).
  * A standalone Save map file has no such relationship and is deliberately not accepted. */
+import { createHash } from 'node:crypto'
+import { isObjectId, legacyObjectName } from '../src/shared/object-id.ts'
 import { readSyncAnchor, type SyncAnchor } from '../src/shared/room-sync.ts'
+import type { SidecarDetection } from './world/sidecar_detections.ts'
 import {
   add, cross, isUsablePose, length, normalize, orientationOfNormal, pointInPolygon, polygonArea,
   poseInverseApply, scale, sub, unitQuat,
@@ -162,6 +165,65 @@ export function questRoom(raw: unknown, cameras: Array<ReturnType<typeof questCa
   const syncAnchor = readSyncAnchor(raw.syncAnchor, raw.epoch, floorY, floors)
   return { version: 1, source: 'meta-openxr', referenceSpace: 'stage', epoch: raw.epoch,
     floorY, ceilingY, planes, meshes: [], volumes: [], ...(syncAnchor ? { syncAnchor } : {}) }
+}
+
+function boxVector(value: unknown, min: number, max: number): Vec3 | null {
+  if (!Array.isArray(value) || value.length !== 3) return null
+  const [x, y, z] = value
+  if (![x, y, z].every(n => Number.isFinite(n) && n >= min && n <= max)) return null
+  return { x, y, z }
+}
+
+type ReviewedBox = SidecarDetection & { objectId: string }
+
+/** Only a hand-edited room.boxes entry may become a manual 3D tag. Never promote
+ * frameTags or inferred geometry. Room positions and yaw already reflect Z. */
+export function questRoomBoxes(value: unknown, epoch: number): ReviewedBox[] | null {
+  if (!Number.isSafeInteger(epoch) || epoch < 0 || !Array.isArray(value) || !value.length || value.length > 32) return null
+  const seen = new Set<string>()
+  const boxes: ReviewedBox[] = []
+  for (const item of value) {
+    if (!object(item)) return null
+    const { id, label, yaw } = item
+    if (!isObjectId(id) || seen.has(id) || item.epoch !== epoch || item.reviewedByUser !== true ||
+        typeof label !== 'string' || !label.trim() || label.length > 96 || [...label].length > 48 ||
+        /[\p{Cc}\p{Cs}\p{Zl}\p{Zp}\p{Bidi_Control}]/u.test(label) ||
+        typeof yaw !== 'number' || !Number.isFinite(yaw) || Math.abs(yaw) > Math.PI) return null
+    const center = boxVector(item.center, -100, 100)
+    const size = boxVector(item.size, .02, 20)
+    if (!center || !size) return null
+    const rotation = { x: 0, y: Math.sin(yaw / 2), z: 0, w: Math.cos(yaw / 2) }
+    seen.add(id)
+    boxes.push({
+      objectId: id, label: label.trim(), origin: 'user', labelSource: 'user', placement: 'manual',
+      reviewedByUser: true, confidence: 1, worldPos: center, worldRot: rotation,
+      obb: { center, size, rotation, basis: 'manual' },
+    })
+  }
+  return boxes
+}
+
+/** Acknowledge an identical replay without restoring deleted objects or overwriting
+ * changes made since that save. Store the receipt atomically with the detections. */
+export function questBoxUpdate(value: unknown, epoch: number, previous: Record<string, unknown>) {
+  const boxes = questRoomBoxes(value, epoch)
+  if (!boxes) return null
+  const canonical = [...boxes].sort((a, b) => a.objectId < b.objectId ? -1 : a.objectId > b.objectId ? 1 : 0)
+  const receipt = createHash('sha256').update(JSON.stringify([epoch, canonical])).digest('hex')
+  if (previous.questRoomBoxReceipt !== undefined) {
+    return previous.questRoomBoxReceipt === receipt ? { count: boxes.length, patch: null } : null
+  }
+  const existing = previous.detections === undefined ? [] : previous.detections
+  if (!Array.isArray(existing)) return null
+  const ids = new Set(boxes.map(box => box.objectId))
+  for (const [i, item] of existing.entries()) {
+    if (!object(item)) continue
+    const id = isObjectId(item.objectId) ? item.objectId
+      : typeof item.label === 'string' ? legacyObjectName(item.label, i + 1) : null
+    if (id && ids.has(id)) return null
+  }
+  const detections = [...existing, ...boxes]
+  return { count: boxes.length, patch: { detections, detectionCount: detections.length, questRoomBoxReceipt: receipt } }
 }
 
 /** An optional, explicitly shared MRUK mesh. Coordinates already include

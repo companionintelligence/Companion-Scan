@@ -59,6 +59,28 @@ class DirectTouchKeeperTest {
     private fun frame(stylus: Stylus) = update(stylus, leftSlot, rightSlot)
 
     @Test
+    fun switchingWristsMovesPokeToTheOppositeHandAndRestoresAfterStylusUse() {
+        fun apply(wrist: Hand, pen: Hand? = null) =
+            keeper.update(PanelHands.holding(pen, wrist), pen) { it.of(leftSlot, rightSlot) }
+        apply(Hand.LEFT)
+        assertFalse(leftHand.directTouchEnabled)
+        assertTrue(rightHand.directTouchEnabled)
+        apply(Hand.RIGHT)
+        assertTrue(leftHand.directTouchEnabled)
+        assertFalse(rightHand.directTouchEnabled)
+        rightSlot = rightController
+        apply(Hand.RIGHT, Hand.RIGHT)
+        assertTrue(rightController.directTouchEnabled)
+        assertFalse(leftHand.directTouchEnabled)
+        apply(Hand.RIGHT)
+        assertFalse(rightController.directTouchEnabled)
+        assertTrue(leftHand.directTouchEnabled)
+        rightSlot = rightHand
+        apply(Hand.RIGHT)
+        assertFalse(rightHand.directTouchEnabled)
+    }
+
+    @Test
     fun thePanelsHandLosesItsPokeOnceAndTheOtherHandKeepsItsOwn() {
         val left = Holder(isController = false, on = true)
         val right = Holder(isController = false, on = true)

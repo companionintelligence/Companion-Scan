@@ -25,21 +25,26 @@ package com.companionintelligence.scan.quest.pose
  * Epochs are looked up by time, so a frame taken just before a bump keeps the old epoch even if it is processed
  * after it.
  */
-class EpochTracker {
+class EpochTracker(private val beforeChange: () -> Unit = {}) {
+    // Serialize origin changes separately from lookups. The capture controller can
+    // close its queue on the old origin without blocking camera-thread epochAt.
+    private val writer = Any()
     private val changes = ArrayList<Long>()
 
-    @Synchronized
-    fun bump(atRealtimeNs: Long) {
-        val last = changes.lastOrNull()
-        changes.add(if (last != null && atRealtimeNs <= last) last + 1 else atRealtimeNs)
+    fun bump(atRealtimeNs: Long) = synchronized(writer) {
+        beforeChange()
+        synchronized(this) {
+            val last = changes.lastOrNull()
+            changes.add(if (last != null && atRealtimeNs <= last) last + 1 else atRealtimeNs)
+        }
+        Unit
     }
 
     /**
      * A tracking jump at [atRealtimeNs]: bumps the epoch unless the last bump was less than [REFRACTORY_NS] before it, in
      * which case it is the same discontinuity still settling. Returns whether it bumped.
      */
-    @Synchronized
-    fun noteJump(atRealtimeNs: Long): Boolean {
+    fun noteJump(atRealtimeNs: Long): Boolean = synchronized(writer) {
         val last = changes.lastOrNull()
         if (last != null && atRealtimeNs - last < REFRACTORY_NS) return false
         bump(atRealtimeNs)

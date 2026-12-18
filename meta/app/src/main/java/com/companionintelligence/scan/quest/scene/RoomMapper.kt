@@ -38,13 +38,20 @@ internal class RoomMapper(private val activity: Activity, private val feature: M
     var status = "Load room to see mapped planes."
         private set
     val loaded get() = state == State.READY
+    val recovery: RoomRecovery
+        get() = when (state) {
+            State.OFF -> RoomRecovery.LOAD
+            State.BUSY -> RoomRecovery.CHECK
+            State.EMPTY -> RoomRecovery.SETUP
+            State.ERROR -> RoomRecovery.RETRY
+            State.READY -> RoomRecovery.RELOAD
+        }
+
     val action: String?
         get() = when (state) {
-            State.OFF -> "Load room"
             State.BUSY -> null
-            State.EMPTY -> "Space Setup"
-            State.ERROR -> "Retry room"
             State.READY -> "Hide room"
+            else -> recovery.title
         }
 
     fun permitted() = activity.checkSelfPermission(USE_SCENE) == PackageManager.PERMISSION_GRANTED

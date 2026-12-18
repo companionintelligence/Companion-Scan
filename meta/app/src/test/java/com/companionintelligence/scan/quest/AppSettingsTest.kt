@@ -363,6 +363,21 @@ class AppSettingsTest {
     }
 
     @Test
+    fun panelWristPersistsIndependentlyOfTheStylusAndDefaultsToLeft() {
+        assertEquals(Hand.LEFT, settings().panelWrist)
+        settings().panelWrist = Hand.RIGHT
+        settings().stylus = Stylus.RIGHT_HAND
+        assertEquals(Hand.RIGHT, settings().panelWrist)
+        assertEquals("right", prefs.getString("panelWrist", null))
+        settings().panelWrist = Hand.LEFT
+        assertEquals(Hand.LEFT, settings().panelWrist)
+        prefs.edit().putString("panelWrist", "unknown").commit()
+        assertEquals(Hand.LEFT, settings().panelWrist)
+        prefs.edit().putInt("panelWrist", 1).commit()
+        assertEquals(Hand.LEFT, settings().panelWrist)
+    }
+
+    @Test
     fun theStylusIsOffUntilSetAndKeptForTheNextLaunch() {
         assertEquals("a first run", Stylus.OFF, settings().stylus)
         settings().stylus = Stylus.LEFT_HAND

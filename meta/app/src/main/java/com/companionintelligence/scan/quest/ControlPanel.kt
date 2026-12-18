@@ -28,6 +28,7 @@ import android.text.style.ForegroundColorSpan
 import android.text.style.ReplacementSpan
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
@@ -42,6 +43,7 @@ import com.companionintelligence.scan.quest.qr.QrView
 import com.companionintelligence.scan.quest.pose.RigidPose
 import com.companionintelligence.scan.quest.scene.RoomPlane
 import com.companionintelligence.scan.quest.scene.RoomSnapshot
+import com.companionintelligence.scan.quest.scene.RoomRecovery
 import com.companionintelligence.scan.quest.scene.RoomSummary
 import com.companionintelligence.scan.quest.scene.RoomWalk
 import com.companionintelligence.scan.quest.scene.SceneFocus
@@ -93,6 +95,7 @@ class ControlPanel(
         fun onEnableCamera()
         /** Current object in a camera frame, or a plane when frameIndex is null. Null item clears the highlight. */
         fun onSceneSelection(frameIndex: Int?, itemId: String?) {}
+        fun onBoxAction(action: BoxAction, target: Long?, label: String) {}
         fun onLoadRoom() {}
         fun onSyncPoint() {}
         fun onReviewBox() {}
@@ -119,6 +122,7 @@ class ControlPanel(
 
         /** Settings' Stylus row, pressed on another choice: kept, and applied at once. */
         fun onStylusChanged(stylus: Stylus)
+        fun onPanelWristChanged(wrist: Hand)
     }
 
     /** A status row's state, shown by its icon's colour as Unity's lights are: grey, green, amber, red. The value says it too. */
@@ -152,6 +156,21 @@ class ControlPanel(
         val syncAction: String? = null,
         val syncPrompt: String? = null,
         val syncPlaced: Boolean = false,
+        val interruptedByTracking: Boolean = false,
+        val boxes: Boxes? = null,
+    )
+
+    enum class BoxAction { CREATE, MOVE, FIT, RENAME, DELETE, UNDO, CANCEL, CLEAR }
+
+    data class Boxes(
+        val id: Long? = null,
+        val label: String = "",
+        val dimensions: String = "",
+        val prompt: String? = null,
+        val busy: Boolean = false,
+        val canUndo: Boolean = false,
+        val changeCount: Int = 0,
+        val savesWithRoom: Boolean = false,
     )
 
     /** The Details page: every status line in full. */
@@ -212,6 +231,7 @@ class ControlPanel(
         val withdrawing: Boolean,
         /** Settings' Stylus row: off, or the hand a stylus is held in. The main page's help line says how it presses. */
         val stylus: Stylus = Stylus.OFF,
+        val panelWrist: Hand = Hand.LEFT,
         /**
          * The hand that holds the stylus now (Stylus.heldHand), or null for none: [stylus]'s hand, unless the MX Ink layer
          * found the stylus elsewhere or docked. The help line names the panel's hand from it.
@@ -271,7 +291,7 @@ class ControlPanel(
     data class Consent(val title: String, val body: String)
 
     /** The panel's pages; internal so that the screenshot test can open each. */
-    internal enum class Page { MAIN, SETTINGS, DETAILS, SCENE, ACCOUNT, PAIR, JOIN, CONSENT, ROOM, LICENCES }
+    internal enum class Page { MAIN, SETTINGS, DETAILS, SCENE, EDIT, ACCOUNT, PAIR, JOIN, CONSENT, ROOM, LICENCES }
 
     /**
      * The account page's views that change with the sign-in. Each button keeps its own column, so no column changes what
@@ -303,6 +323,8 @@ class ControlPanel(
     private var stopHint: TextView? = null
     private var syncButton: PanelButton? = null
     private var detailsStop: PanelButton? = null
+    private var toolsButton: PanelButton? = null
+    private var editPage: EditPage? = null
     private var tagRow: Row? = null
     private var walkMap: RoomMapView? = null
     private var roomRow: Row? = null
@@ -334,6 +356,7 @@ class ControlPanel(
     private var consentBody: TextView? = null
     private var roomBody: TextView? = null
     private var roomQuestion = ""
+    private var checkingRoom = false
     private var roomReadyAt = 0L
     private var roomAction = "Start + room"
     private var photosOnly: PanelButton? = null
@@ -351,6 +374,11 @@ class ControlPanel(
     private var stylusButtons: List<Pair<Stylus, PanelButton>> = emptyList()
     /** The choice the Stylus row shows now. */
     private var shownStylus = Stylus.OFF
+    private var wristButtons: List<Pair<Hand, PanelButton>> = emptyList()
+    private var shownWrist = Hand.LEFT
+    private var wristHint: TextView? = null
+    internal var touchingPanel = false
+        private set
     /** The line under the Stylus row that says where the MX Ink layer found the stylus, gone while it found none. */
     private var mxInkFoundLine: TextView? = null
     private var detailRows: List<Pair<View, TextView>> = emptyList()
@@ -362,7 +390,22 @@ class ControlPanel(
         browserButtons.clear()
         shownBadge = null
         shownNotice = null
-        val root = LinearLayout(context).apply {
+        val root = object : LinearLayout(context) {
+            // Hold the wrist steady through a poke, ray press or scroll on any page.
+            override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+                val handled = super.dispatchTouchEvent(event)
+                when (event.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> touchingPanel = handled
+                    MotionEvent.ACTION_CANCEL, MotionEvent.ACTION_UP -> touchingPanel = false
+                }
+                return handled
+            }
+
+            override fun onDetachedFromWindow() {
+                touchingPanel = false
+                super.onDetachedFromWindow()
+            }
+        }.apply {
             orientation = LinearLayout.VERTICAL
             val side = ui.px(Dimen.FRAME + Dimen.PAD)
             setPadding(side, ui.px(Dimen.FRAME + Dimen.TITLE_INSET), side, ui.px(Dimen.FRAME + Dimen.CONTENT_BOTTOM))
@@ -396,6 +439,7 @@ class ControlPanel(
             Page.LICENCES to licencesPage(ui),
             Page.DETAILS to detailsPage(ui),
             Page.SCENE to ScenePage(ui).also { scenePage = it }.root,
+            Page.EDIT to EditPage(ui).also { editPage = it }.root,
             Page.ACCOUNT to accountPage(ui),
             Page.PAIR to pairingPage(ui, settings),
             Page.JOIN to JoinPage(ui).also { joinPage = it }.root,
@@ -419,6 +463,17 @@ class ControlPanel(
             clearSceneSelection()
         }
         last = s
+        if (page == Page.ROOM && checkingRoom) {
+            set(roomBody, "${s.scene.roomIssue ?: s.scene.status}\n$roomQuestion")
+        }
+        val boxes = s.scene.boxes.takeIf { s.scanning }
+        toolsButton?.let { button ->
+            if (boxes == null) button.set("Details", PanelIcon.DETAILS, ButtonFill.NORMAL)
+            else button.set(if (boxes.id == null) "Boxes" else "Edit box", PanelIcon.SHOW, ButtonFill.NORMAL)
+        }
+        if (page == Page.EDIT) {
+            if (boxes == null) show(Page.MAIN) else editPage?.render(boxes)
+        }
         if (page == Page.SCENE) scenePage?.update()
         val mapped = s.scene.roomSurfaces
         walkMap?.let { map ->
@@ -444,8 +499,12 @@ class ControlPanel(
             else -> Status("Prepare your scan", Tone.IDLE)
         }
         // Like the phone camera, keep one next view above the counts and controls.
-        set(headline, s.scene.syncPrompt ?: s.scanGuide ?: focus.value)
-        val headlineColor = when (focus.tone) {
+        val interrupted = s.scene.interruptedByTracking && !s.scanning && problem == null &&
+            !s.withdrawing && s.upload.tone != Tone.BAD
+        val resetHint = if (s.saving) "Tracking reset. Saving the first part…"
+            else "Tracking reset. Check the floor and start a new walk."
+        set(headline, if (interrupted) resetHint else s.scene.syncPrompt ?: s.scanGuide ?: focus.value)
+        val headlineColor = if (interrupted) Theme.CAUTION_TEXT else when (focus.tone) {
             Tone.BAD -> Theme.CAUTION_TEXT
             Tone.OK -> Theme.ACCENT
             else -> Theme.TITLE
@@ -563,6 +622,7 @@ class ControlPanel(
         clearButton?.isEnabled = s.canClearAddress
         set(splatNote, s.details.splat)
         renderStylus(s.stylus)
+        renderWrist(s.panelWrist, s.stylusHand)
         renderMxInk(s)
         detailRows.zip(s.details.lines()).forEach { (row, text) ->
             set(row.second, text)
@@ -577,6 +637,7 @@ class ControlPanel(
     internal fun show(p: Page) {
         disarm()
         if (page == Page.SCENE && p != page) scenePage?.reset()
+        if (page == Page.EDIT && p != page) editPage?.reset()
         if (page == Page.JOIN && p != page) {
             joinPage?.erase()
             actions.onCancelJoin()
@@ -592,6 +653,7 @@ class ControlPanel(
         page = p
         pages.forEach { (key, view) -> view.visibility = if (key == p) View.VISIBLE else View.GONE }
         if (p == Page.SCENE) scenePage?.followSelection()
+        if (p == Page.EDIT) last?.scene?.boxes?.let { editPage?.render(it) }
         renderReader()
         renderTitle()
     }
@@ -641,6 +703,7 @@ class ControlPanel(
             Page.LICENCES -> "Licences"
             Page.DETAILS -> "Details"
             Page.SCENE -> "Scene"
+            Page.EDIT -> "Object boxes"
             Page.ACCOUNT -> s?.account?.title ?: PanelStatus.SIGN_IN_TITLE
             Page.PAIR -> when (pairState?.step) {
                 WebPairing.Step.CONFIRM -> "Check the server"
@@ -653,7 +716,7 @@ class ControlPanel(
         }
         set(title, text)
         titleIcon?.icon = when (page) {
-            Page.MAIN, Page.SCENE -> PanelIcon.APP
+            Page.MAIN, Page.SCENE, Page.EDIT -> PanelIcon.APP
             Page.SETTINGS -> PanelIcon.SETTINGS
             Page.DETAILS, Page.LICENCES -> PanelIcon.DETAILS
             Page.ACCOUNT, Page.PAIR, Page.JOIN -> PanelIcon.ACCOUNT
@@ -703,6 +766,127 @@ class ControlPanel(
         actions.onSceneSelection(null, null)
     }
 
+    /** Keep the name field and button hit targets stable while the live scene is refreshing. */
+    private inner class EditPage(ui: Ui) {
+        private var shown: Boxes? = null
+        private var confirmDelete: Long? = null
+        private val heading = ui.text("", Type.TITLE, Theme.TITLE, bold = true).apply {
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+        }
+        private val hint = ui.text("", Type.BODY, Theme.BODY).apply {
+            maxLines = 3
+            ui.autoSize(this, Type.STATUS_MIN, Type.BODY)
+        }
+        private val note = ui.text("", Type.SMALL, Theme.NOTICE).apply { maxLines = 2 }
+        private val name = ui.field("", "New object name").apply {
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+            // The upload and editor limit names to 48 Unicode code points.
+            // Android's LengthFilter would count supplementary characters twice.
+            filters = arrayOf(android.text.InputFilter { src, start, end, dest, from, to ->
+                val remaining = 48 - Character.codePointCount(dest, 0, from) -
+                    Character.codePointCount(dest, to, dest.length)
+                when {
+                    remaining <= 0 -> ""
+                    Character.codePointCount(src, start, end) <= remaining -> null
+                    else -> src.subSequence(start, Character.offsetByCodePoints(src, start, remaining))
+                }
+            })
+            contentDescription = "Object name"
+        }
+        private fun command(action: BoxAction) {
+            val state = shown ?: return
+            if (page != Page.EDIT || last?.scanning != true) return
+            confirmDelete = null
+            actions.onBoxAction(action, state.id, name.text.toString().trim())
+        }
+        private val saveName = ui.button("Rename", PanelIcon.CHECK) { command(BoxAction.RENAME) }
+        private val add = ui.button("New box", PanelIcon.APP, ButtonFill.PRIMARY) { command(BoxAction.CREATE) }
+        private val move = ui.button("Move", PanelIcon.SHOW) { command(BoxAction.MOVE) }
+        private val fit = ui.button("Fit box", PanelIcon.APP) { command(BoxAction.FIT) }
+        private val undo = ui.button("Undo", PanelIcon.RESET) { command(BoxAction.UNDO) }
+        private val clear = ui.button("Deselect", PanelIcon.CLOSE) { command(BoxAction.CLEAR) }
+        private val remove = ui.button("Delete", PanelIcon.CLOSE, ButtonFill.CAUTION) {
+            val state = shown ?: return@button
+            if (state.id == null || state.busy) return@button
+            if (confirmDelete == state.id) command(BoxAction.DELETE)
+            else {
+                confirmDelete = state.id
+                render(state)
+            }
+        }
+        private val back = ui.button("Back", PanelIcon.BACK) {
+            if (shown?.busy == true) command(BoxAction.CANCEL)
+            else if (confirmDelete != null) {
+                confirmDelete = null
+                shown?.let { render(it) }
+            } else show(Page.MAIN)
+        }
+        private val details = ui.button("Details", PanelIcon.DETAILS) { show(Page.DETAILS) }
+        val root = LinearLayout(ui.context).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(heading, ui.rowParams(39f))
+            addView(hint, ui.rowParams(65f))
+            addView(ui.grid(name to GridRow.Cell(0, 2), saveName to GridRow.Cell(2)), ui.rowParams(Dimen.SMALL))
+            addView(ui.grid(add to GridRow.Cell(0), move to GridRow.Cell(1), fit to GridRow.Cell(2)), ui.rowParams(Dimen.BUTTON, 12f))
+            addView(ui.grid(undo to GridRow.Cell(0), clear to GridRow.Cell(1), remove to GridRow.Cell(2)), ui.rowParams(Dimen.BUTTON, 12f))
+            addView(note, LinearLayout.LayoutParams(MATCH, 0, 1f).apply { topMargin = ui.px(10f) })
+            addView(ui.grid(
+                back to GridRow.Cell(0), details to GridRow.Cell(1),
+                ui.button("Stop & save", PanelIcon.STOP, ButtonFill.DANGER) {
+                    if (last?.scanning == true) actions.onStopCapture()
+                } to GridRow.Cell(2),
+            ), ui.rowParams(Dimen.BUTTON))
+        }
+
+        fun reset() {
+            name.clearFocus()
+            name.setText("")
+            confirmDelete = null
+            shown = null
+        }
+
+        fun render(state: Boxes) {
+            if (shown?.id != state.id || shown?.label != state.label || shown == null) {
+                confirmDelete = null
+                name.setText(state.label)
+                name.clearFocus()
+            }
+            shown = state
+            val selected = state.id != null
+            val confirming = confirmDelete != null
+            val free = !state.busy && !confirming
+            set(heading, when {
+                confirming -> "Delete this box?"
+                selected -> listOf(state.label, state.dimensions).filter { it.isNotEmpty() }.joinToString(" · ")
+                else -> "Select or add a box"
+            })
+            set(hint, when {
+                confirming -> "Remove the marker for ${state.label}. The original camera photos stay in the scan."
+                state.prompt != null -> state.prompt
+                selected -> "Move the box or fit two opposite corners. Pinch, use the trigger or press the pen button."
+                else -> "Point at a tag and pinch or press the trigger. For a new object, enter a name and choose New box."
+            })
+            set(note, when {
+                !state.savesWithRoom -> "Preview only. Start with a mapped room to save boxes."
+                state.changeCount == 0 -> "Edited boxes will upload with the room when you save."
+                state.changeCount == 1 -> "1 edited box ready to save with the room."
+                else -> "${state.changeCount} edited boxes ready to save with the room."
+            })
+            add.isEnabled = free
+            name.isEnabled = free
+            saveName.isEnabled = free && selected
+            move.isEnabled = free && selected
+            fit.isEnabled = free && selected
+            undo.isEnabled = free && state.canUndo
+            clear.isEnabled = free && selected
+            details.isEnabled = free
+            remove.isEnabled = selected && !state.busy
+            remove.set(if (confirming) "Confirm" else "Delete", PanelIcon.CLOSE, ButtonFill.CAUTION)
+            back.set(if (free) "Back" else "Cancel", PanelIcon.BACK, ButtonFill.NORMAL)
+        }
+    }
+
     /** Freeze holds only the inspected frame. Capture, upload and the clock continue normally. */
     private inner class ScenePage(private val ui: Ui) {
         private val scene get() = last?.scene ?: Scene()
@@ -739,6 +923,7 @@ class ControlPanel(
             }
             update()
         }
+        private val edit = ui.button("Edit box", PanelIcon.SHOW) { show(Page.EDIT) }
         private val clear = ui.button("Clear", PanelIcon.CLOSE) {
             clearSceneSelection()
             update()
@@ -950,6 +1135,7 @@ class ControlPanel(
                 addView(ask, GridRow.Cell(1))
                 addView(guide, GridRow.Cell(1))
                 addView(clear, GridRow.Cell(2))
+                addView(edit, GridRow.Cell(2))
                 addView(voice, GridRow.Cell(2))
                 addView(stop, GridRow.Cell(3))
                 addView(load, GridRow.Cell(3))
@@ -1005,7 +1191,12 @@ class ControlPanel(
             if (asking && planes && chosen == null && planeSelected) leaveQuestions()
             history.visibility = if (asking || planes) View.GONE else View.VISIBLE
             content.visibility = if (asking) View.GONE else View.VISIBLE
-            clear.visibility = content.visibility
+            val box = scene.boxes
+            val editable = !asking && !planes && last?.scanning == true && box != null &&
+                (held == null || (box.id != null && box.id.toString() == sceneSelection))
+            edit.visibility = if (editable) View.VISIBLE else View.GONE
+            edit.set(if (box?.id == null) "Boxes" else "Edit box", PanelIcon.SHOW, ButtonFill.NORMAL)
+            clear.visibility = if (editable) View.GONE else content.visibility
             ask.visibility = content.visibility
             askView.visibility = if (asking) View.VISIBLE else View.GONE
             guide.visibility = askView.visibility
@@ -1120,6 +1311,26 @@ class ControlPanel(
         button.isEnabled = last?.canWithdraw == true
     }
 
+    private fun renderWrist(choice: Hand, stylusHand: Hand?) {
+        shownWrist = choice
+        for ((option, button) in wristButtons) {
+            val chosen = option == choice
+            button.set(
+                wristLabel(option), if (chosen) PanelIcon.CHECK else PanelIcon.SETTINGS,
+                if (chosen) ButtonFill.PRIMARY else ButtonFill.NORMAL,
+            )
+            button.isSelected = chosen
+        }
+        val hands = PanelHands.holding(stylusHand, choice)
+        set(wristHint, if (stylusHand != null) {
+            "While using MX Ink, the panel follows your ${hands.panel.word} wrist."
+        } else {
+            "Raise your ${choice.word} wrist. Tap or point with your ${hands.pressing.word} hand."
+        })
+    }
+
+    private fun wristLabel(hand: Hand) = hand.of("Left wrist", "Right wrist")
+
     // ── The Stylus row ──────────────────────────────────────────────────────────────────────────────────────
 
     /** A press on the Stylus row: another choice is shown at once and handed on; the one shown already does nothing. */
@@ -1151,7 +1362,7 @@ class ControlPanel(
     /** The line under the Stylus row ([mxInkLine]): shown only while the MX Ink layer has found the stylus in a hand. */
     private fun renderMxInk(s: Snapshot) {
         val view = mxInkFoundLine ?: return
-        val line = mxInkLine(s.stylus, s.mxInkFound)
+        val line = mxInkLine(s.stylus, s.mxInkFound, s.panelWrist)
         set(view, line ?: "")
         view.visibility = if (line == null) View.GONE else View.VISIBLE
     }
@@ -1333,7 +1544,10 @@ class ControlPanel(
         )
         tools.addView(
             ui.grid(
-                ui.button("Details", PanelIcon.DETAILS) { show(Page.DETAILS) } to GridRow.Cell(0),
+                ui.button("Details", PanelIcon.DETAILS) {
+                    val edit = last?.let { it.scanning && it.scene.boxes != null } == true
+                    show(if (edit) Page.EDIT else Page.DETAILS)
+                }.also { toolsButton = it } to GridRow.Cell(0),
                 ui.button("Settings", PanelIcon.SETTINGS) { show(Page.SETTINGS) }
                     .also { settingsButton = it } to GridRow.Cell(1),
                 ui.button("Sync point", PanelIcon.SHOW) { actions.onSyncPoint() }.apply {
@@ -1363,7 +1577,20 @@ class ControlPanel(
      */
     private fun settingsPage(ui: Ui, settings: AppSettings): View {
         val column = LinearLayout(ui.context).apply { orientation = LinearLayout.VERTICAL }
-        column.addView(ui.section("Account", first = true))
+        column.addView(ui.section("Panel wrist", first = true))
+        wristButtons = Hand.entries.map { choice ->
+            choice to ui.button(wristLabel(choice), PanelIcon.SETTINGS) {
+                if (shownWrist != choice) {
+                    renderWrist(choice, last?.stylusHand)
+                    actions.onPanelWristChanged(choice)
+                }
+            }
+        }
+        column.addView(ui.grid(*wristButtons.mapIndexed { i, (_, button) -> button to GridRow.Cell(i) }.toTypedArray(), columns = 2),
+            ui.rowParams(Dimen.SMALL, top = Dimen.GAP))
+        wristHint = ui.text("", Type.SMALL, Theme.BODY).also { column.addView(it) }
+        renderWrist(settings.panelWrist, settings.stylus.hand)
+        column.addView(ui.section("Account"))
         val who = ui.text("", Type.SMALL, Theme.BODY).apply {
             maxLines = 2
             ellipsize = TextUtils.TruncateAt.END
@@ -1680,21 +1907,25 @@ class ControlPanel(
     }
 
     internal fun askAboutRoom(
-        map: RoomSnapshot?, server: String, unavailable: String = "", recovery: String = "Load room",
+        map: RoomSnapshot?, server: String, unavailable: String = "", recovery: RoomRecovery = RoomRecovery.LOAD,
         destination: String? = null,
     ) {
         roomReadyAt = clockMs() + START_TAP_GUARD_MS
         meshAvailable = map?.hasMesh == true
         addMesh?.visibility = if (meshAvailable) View.VISIBLE else View.GONE
-        roomAction = if (map == null) recovery else "Start + room"
+        checkingRoom = map == null && recovery == RoomRecovery.CHECK
+        roomAction = if (map == null) recovery.title else "Start + room"
         addRoom?.set(roomAction, PanelIcon.UPLOAD, ButtonFill.PRIMARY)
-        roomQuestion = if (map == null) {
+        roomQuestion = if (checkingRoom) {
+            "Check room returns to the map. Press Start scan again to review it.\n" +
+                "Photos only starts without a floor plan or sync point.\nServer: $server"
+        } else if (map == null) {
             "$unavailable\nLoad a room for a floor plan and sync point. Photos only starts without them.\nServer: $server"
         } else {
             val surfaces = if (map.count == 1) "one mapped surface" else "${map.count} mapped surfaces"
             val disclosure = if (meshAvailable) "\nA 3D mesh can reveal belongings." else ""
             "$surfaces · ${map.summary.review}\n" +
-                "Start + room sends outlines and any sync point and heading on Stop or pause. " +
+                "Start + room sends outlines, edited boxes and any sync point and heading on Stop or pause. Tracking resets stop the walk. " +
                 "Anyone with scan access can see the layout.$disclosure\nServer: $server"
         }
         if (destination != null) {
@@ -1704,7 +1935,7 @@ class ControlPanel(
         roomOutlines = map?.preview().orEmpty()
         roomPreview?.show(roomOutlines, null, null)
         roomPreview?.visibility = if (map == null) View.GONE else View.VISIBLE
-        set(roomBody, roomQuestion)
+        set(roomBody, if (checkingRoom) "$unavailable\n$roomQuestion" else roomQuestion)
         show(Page.ROOM)
     }
 
@@ -1926,7 +2157,7 @@ class ControlPanel(
 
     private fun renderNotice(s: Snapshot) {
         val hint = when {
-            !s.scanning -> help(s.stylus, s.stylusHand)
+            !s.scanning -> help(s.stylus, s.stylusHand, s.panelWrist)
             s.scene.roomIssue == RoomWalk.OUTSIDE ->
                 "If the outline is wrong, redo Quest Space Setup and reload the room before scanning again."
             s.scene.syncPrompt != null -> "Repeat the same two marks in order."
@@ -1973,10 +2204,10 @@ class ControlPanel(
          * supported in Spatial SDK. With the setting off, or the layer finding no stylus in a hand (none held, or docked),
          * the panel has the hands it has without one, and [HELP] is right.
          */
-        fun help(stylus: Stylus, held: Hand? = stylus.hand): String = if (stylus == Stylus.OFF || held == null) {
-            HELP
+        fun help(stylus: Stylus, held: Hand? = stylus.hand, wrist: Hand = Hand.LEFT): String = if (stylus == Stylus.OFF || held == null) {
+            "Raise your ${wrist.word} wrist. $HELP"
         } else {
-            "$STYLUS_PRESS The panel follows your ${PanelHands.holding(held).panel.word} hand, or waits in front of you."
+            "$STYLUS_PRESS The panel follows your ${PanelHands.holding(held).panel.word} wrist, or waits in front of you."
         }
 
         /**
@@ -1988,13 +2219,13 @@ class ControlPanel(
          * the line says that turning Stylus on moves the panel to the other hand. It says nothing of the tip's pressure,
          * which the layer reads and no feature uses yet.
          */
-        fun mxInkLine(stylus: Stylus, found: Hand?): String? {
+        fun mxInkLine(stylus: Stylus, found: Hand?, wrist: Hand = Hand.LEFT): String? {
             if (found == null) return null
             val line = "MX Ink found in your ${found.word} hand"
             return when {
                 stylus != Stylus.OFF -> line
-                found == PanelHands.holding(null).panel ->
-                    "$line. Turn Stylus on to move the panel to your ${PanelHands.holding(found).panel.word} hand."
+                found == wrist ->
+                    "$line. Turn Stylus on to move the panel to your ${PanelHands.holding(found).panel.word} wrist."
                 else -> "$line."
             }
         }
@@ -2013,7 +2244,7 @@ class ControlPanel(
         const val STYLUS_PRESS = "Point the stylus at a button and press the middle button."
         const val STYLUS_ROW =
             "For a Logitech MX Ink. Choose the same hand as in the Quest's own MX Ink settings. $STYLUS_PRESS " +
-                "The panel follows your other hand, or waits in front of you."
+                "The panel follows your other wrist, or waits in front of you."
         val STYLUS_LABELS = mapOf(Stylus.OFF to "Off", Stylus.RIGHT_HAND to "Right hand", Stylus.LEFT_HAND to "Left hand")
 
         private const val WARNINGS = "Warnings"

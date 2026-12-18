@@ -42,6 +42,10 @@ import com.companionintelligence.scan.quest.vision.OnnxVisionModel
 import com.companionintelligence.scan.quest.scene.RoomMapper
 import com.companionintelligence.scan.quest.scene.RoomPlane
 import com.companionintelligence.scan.quest.scene.SceneOverlay
+import com.companionintelligence.scan.quest.scene.SceneAnchor
+import com.companionintelligence.scan.quest.scene.BoxEditor
+import com.companionintelligence.scan.quest.scene.bounded
+import com.companionintelligence.scan.quest.scene.roomYaw
 import com.companionintelligence.scan.quest.scene.SceneQuestion
 import com.companionintelligence.scan.quest.scene.SceneSpeech
 import com.companionintelligence.scan.quest.scene.roomJson
@@ -116,7 +120,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
     private lateinit var settings: AppSettings
     private val poses = PoseRingBuffer()
-    private val epochs = EpochTracker()
+    private val epochs = EpochTracker(::endMappedSegment)
     private val uploader = KeyframeUploader(log = { Log.i(TAG, "[upload] $it") }, warn = { m, e -> Log.w(TAG, "[upload] $m", e) })
     private val panel = ControlPanel(this)
     private val main = Handler(Looper.getMainLooper())
@@ -233,8 +237,9 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
     private var lastPanelMs = 0L
     private var lastPanelLogMs = 0L
 
-    /** Settings' Stylus row as it is now (AppSettings.stylus): which hand the panel follows, and which presses it. */
+    /** The preferred wrist stays selected when MX Ink temporarily changes the pressing hand. */
     private var stylus = Stylus.OFF
+    private var panelWrist = Hand.LEFT
 
     /** The MX Ink layer as the app reads it (MxInk.kt), once a frame ([readMxInk]): it can find the stylus's hand. */
     private val mxInk: MxInkSource = MxInkLayer
@@ -293,6 +298,20 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
     private var lastOverlayMs = -500L
     private var lastOverlayLogMs = -2000L
     private val syncTool = SyncTool()
+    private val boxEditor = BoxEditor()
+    private var boxEpoch = -1
+    private var editHint: String? = null
+
+    private fun resetBoxes(epoch: Int) {
+        boxEpoch = epoch
+        boxEditor.reset(epoch)
+        editHint = null
+        selection = null
+    }
+
+    private fun liveEditor() = boxEditor.takeIf {
+        ::capture.isInitialized && capture.isCapturing && boxEpoch == epochs.current()
+    }
     private var pointer: RigidPose? = null
     private val rayPress = PressEdge()
     private val gazePress = PressEdge()
@@ -310,6 +329,7 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
     private var captureRoom: RoomWalk? = null
     private var roomQuestion: RoomOffer? = null
     private var syncLost = false
+    private var interruptedByTracking = false
 
     @OptIn(SpatialSDKExperimentalSplatAPI::class)
     override fun registerFeatures(): List<SpatialFeature> = listOf(
@@ -319,10 +339,8 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
     )
 
     /**
-     * A hand-sized panel, Companion Scan's Unity hand panel's size (ScanApp.HandPanelSize, 300 by 260 mm), so the two
-     * apps' panels match: [PANEL_WIDTH_M] by [PANEL_HEIGHT_M] laid out at [PANEL_WIDTH_DP] by [PANEL_HEIGHT_DP]
-     * (2,000 dp a metre, 2 dp a Unity millimetre) at DpDisplayOptions' default 288 dpi, so text stays sharp at arm's
-     * length. Until 2026-12-05 it was 0.9 by 1.2 m, too large to use over a hand.
+     * The compact wrist panel keeps the same display resolution and aspect.
+     * Ray exclusion below uses the same physical dimensions as the rendered surface.
      */
     override fun registerPanels(): List<PanelRegistration> = listOf(
         ViewPanelRegistration(
@@ -340,6 +358,7 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
     override fun onCreate(savedInstanceState: Bundle?) {
         settings = AppSettings(this)
         stylus = settings.stylus
+        panelWrist = settings.panelWrist
         super.onCreate(savedInstanceState)
         vision = OnnxVisionModel(File(filesDir, "models")) { assets.open("nanodet.onnx").use { it.readBytes() } }
         capture = CaptureController(poses, epochs, uploader, vision, qrReader::frame)
@@ -416,9 +435,13 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
         samplePose()
         ticks++
         readMxInk()
+        if (::capture.isInitialized && capture.isCapturing && boxEpoch != epochs.current()) {
+            resetBoxes(epochs.current())
+            editHint = "Tracking reset. Recheck the room before adding boxes."
+        }
         updatePanel()
         val now = SystemClock.uptimeMillis()
-        if (::capture.isInitialized && now - lastOverlayMs >= 100L) {
+        if (::capture.isInitialized && now - lastOverlayMs >= (if (boxEditor.active) 33L else 100L)) {
             lastOverlayMs = now
             val eye = freshHead()
             if (eye != null) room.update(now, eye.position) else room.invalidate()
@@ -433,7 +456,9 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
             }
             if (hadSync && syncTool.point == null) syncLost = true
             val cursor = if (eye != null && capture.isCapturing) aimCursor(eye) else null
-            overlay?.update(if (eye != null) frame else null, selection, room.planes, syncTool.mark()?.takeIf { room.planes.isNotEmpty() }, cursor)
+            val highlight = if (boxEditor.active) boxEditor.selectedId else selection
+            overlay?.update(if (eye != null) frame else null, highlight, room.planes,
+                syncTool.mark()?.takeIf { room.planes.isNotEmpty() }, cursor, if (eye != null) liveEditor() else null)
             if (eye == null || !capture.isCapturing) trailOverlay?.hide()
             else trailOverlay?.update(capture.trail, epochs.current(), room.planes, eye.position)
             if (frame != null && now - lastOverlayLogMs >= 2000L) {
@@ -898,7 +923,7 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
             }
             if (offer == null && consent.isGranted(server, identity.first)) {
                 val mapped = trackedPlanes()
-                val question = RoomOffer(server, identity, epochs.current(), mapped, room::freezeMesh)
+                val question = RoomOffer(server, identity, epochs.current(), mapped, room.recovery, room::freezeMesh)
                 roomQuestion = question
                 val unavailable = when {
                     !room.loaded -> room.status
@@ -908,7 +933,7 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
                 }
                 Log.i(TAG, "capture: reviewing room, mapped=${question.snapshot != null}")
                 panel.askAboutRoom(question.snapshot, server, unavailable,
-                    if (room.loaded) "Reload room" else room.action ?: "Check room",
+                    question.recovery,
                     destination = roomJoin.destination?.place)
                 return
             }
@@ -947,10 +972,11 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
         }
         syncTool.clear()
         syncLost = false
+        interruptedByTracking = false
         captureRoom = approved
         captureDestination = roomJoin.consume()
         if (approved != null) Log.i(TAG, "room: approved before capture")
-        selection = null
+        resetBoxes(epochs.current())
         sceneGeneration++
         startShortcut.reset()
         stopShortcut.reset()
@@ -978,6 +1004,16 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
         return room.planes
     }
 
+    // A new stage origin invalidates the reviewed geometry. Close the queue
+    // before publishing a pose from that origin. Never attach the old room to
+    // a later segment or start another upload without reviewing the map again.
+    private fun endMappedSegment() {
+        if (captureRoom == null || !::capture.isInitialized || !capture.isCapturing) return
+        Log.i(TAG, "capture: tracking changed, ending mapped walk")
+        interruptedByTracking = true
+        onStopCapture()
+    }
+
     override fun onStopCapture() {
         if (!capture.isCapturing) return
         Log.i(TAG, "capture: stop requested")
@@ -997,7 +1033,11 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
         captureRoom = null
         syncTool.clear()
         syncLost = false
-        uploader.finish(save?.room, save?.notice, captureDestination)
+        val roomToSave = save?.room?.let { approved ->
+            if (approved.epoch == boxEpoch) approved.withBoxes(boxEditor.edits) else approved
+        }
+        uploader.finish(roomToSave, save?.notice, captureDestination)
+        resetBoxes(-1)
         captureDestination = null
         if (save != null) Log.i(TAG, when {
             save.room == null -> "room: skipped"
@@ -1019,11 +1059,12 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
         Log.i(TAG, "capture: room choice, include=$add mapped=${offer.snapshot != null}")
         if (add && offer.snapshot == null) {
             // Loading or changing permissions may pause the activity. Do not start implicitly.
-            if (!scanBusy() && room.action != null) {
+            // Main shows the current room status, including errors and completed maps.
+            message = null
+            if (!scanBusy() && offer.mayRequest(room.recovery, room.planes)) {
                 if (room.loaded) room.clear()
                 onLoadRoom()
             }
-            message = "Loading the floor plan. Press Start scan again when the map appears."
         } else {
             beginCapture(offer, add, includeMesh)
         }
@@ -1050,6 +1091,7 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
      * being opened. A local dataset stays on the headset: nothing of it was sent.
      */
     override fun onWithdraw() {
+        resetBoxes(-1)
         captureDestination = null
         roomQuestion = null
         syncTool.clear()
@@ -1103,11 +1145,13 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
         splats.setMirror(on)
     }
 
-    /**
-     * Kept, and applied from the next frame: the panel's hand, the hand that presses it and direct touch (updatePanel,
-     * which places the panel afresh when its hand changes), the controller models ([showControllerModels]) and the main
-     * page's help line (snapshot).
-     */
+    /** Apply the preferred wrist on the next frame, after the Settings tap ends. */
+    override fun onPanelWristChanged(wrist: Hand) {
+        if (panelWrist == wrist) return
+        settings.panelWrist = wrist
+        panelWrist = wrist
+    }
+
     override fun onStylusChanged(stylus: Stylus) {
         if (stylus == this.stylus) return
         settings.stylus = stylus
@@ -1217,11 +1261,8 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
     }
 
     /**
-     * Once per frame: the panel hovers over its hand (or that hand's controller), the left one, or the right one while a
-     * stylus is in the left (Stylus.heldHand, PanelHands), or waits in front of the eyes while that hand is not tracked
-     * (HandPanelFollower). The hands are the local player's AvatarBody, read the way Meta's Spatial Scanner sample reads
-     * them for its wrist-attached panels (WristAttachedSystem). Direct touch is kept here too (DirectTouchKeeper): off
-     * for the panel's hand, on for the stylus.
+     * Use the local AvatarBody hand or controller for each side. The chosen wrist carries the panel.
+     * An active stylus always operates it from the other side. DirectTouchKeeper prevents self-pokes.
      */
     private fun updatePanel() {
         val entity = panelEntity ?: return
@@ -1235,7 +1276,9 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
             .firstOrNull { it.isLocal() && it.getComponent<AvatarBody>().isPlayerControlled }
             ?.getComponent<AvatarBody>()
         val held = stylus.heldHand(mxInkFinding)
-        val hands = PanelHands.holding(held)
+        val desired = PanelHands.holding(held, panelWrist)
+        val touching = panel.touchingPanel || panel.pressingCaptureControl
+        val hands = if (touching) panelHands ?: desired else desired
         if (hands != panelHands) {
             // Placed afresh over its new hand: left to follow, the panel would hold still where it is, since the hand that
             // now presses it is the one it was over, until the new hand moved away by HandPanelFollower.BREAK_HOLD_M.
@@ -1265,13 +1308,16 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
         }
         val aDown = rightController != null && rightController.isActive &&
             (rightController.buttonState and ButtonBits.ButtonA) != 0
-        val picking = freshHead() != null && (panel.shownPage == ControlPanel.Page.MAIN ||
-            panel.shownPage == ControlPanel.Page.SCENE)
+        val editing = panel.shownPage == ControlPanel.Page.EDIT && liveEditor() != null
+        val picking = freshHead() != null && !touching && (editing ||
+            panel.shownPage == ControlPanel.Page.MAIN || panel.shownPage == ControlPanel.Page.SCENE)
         val hand = hands.pressing
         val input = hand.of(leftController, rightController)
         val tracked = hand.of(leftHand, rightHand)?.takeIf { input?.isActive == true }
         val trigger = hand.of(ButtonBits.ButtonTriggerL, ButtonBits.ButtonTriggerR)
-        val down = input != null && (input.buttonState and trigger) != 0
+        val pen = mxInkReading?.takeIf { it.ownActionsSynced }?.hand(hand)?.takeIf { it.active && it.holdsStylus }
+        val down = input != null && ((input.buttonState and trigger) != 0 ||
+            (pen != null && (pen.middleForce >= .5f || pen.tipForce > .1f)))
         pointer = if (!picking) null else tracked?.tryGetComponent<Transform>()?.transform?.let { p ->
             val q = Quat(p.q.x.toDouble(), p.q.y.toDouble(), p.q.z.toDouble(), p.q.w.toDouble())
             val pos = trackedPosition(tracked, input) ?: return@let null
@@ -1280,8 +1326,26 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
                 it.nearPanel(panelFollower.current, PANEL_WIDTH_M, PANEL_HEIGHT_M)
             }
         }
-        val press = rayPress.press(pointer != null, down)
-        if (gazePress.press(picking && physical, aDown)) selectAtRay(head, head)
+        val gesture = editing && boxEditor.active
+        val press = rayPress.press(!gesture && pointer != null, down)
+        val gaze = gazePress.press(!gesture && picking && physical, aDown)
+        if (gesture) {
+            // A second pinch (or trigger) fits the actual span of the two tracked grips.
+            // No ray aimed through a panel, or held over a tracking loss, can commit a change.
+            val other = hands.panel
+            val partner = other.of(leftController, rightController)
+            val otherTrigger = other.of(ButtonBits.ButtonTriggerL, ButtonBits.ButtonTriggerR)
+            val secondDown = partner?.isActive == true && (partner.buttonState and otherTrigger) != 0
+            val second = other.of(leftHand, rightHand)?.takeIf { partner?.isActive == true }
+                ?.let { trackedPosition(it, partner) }?.let { RigidPose(it, Quat.IDENTITY) }
+            val tip = if (pen != null && pen.tipForce > .1f) pen.tipInAim?.let { t ->
+                pointer?.let { it.position + it.rotation.rotate(Vec3(t.x.toDouble(), t.y.toDouble(), -t.z.toDouble())) }
+            } else null
+            if (boxEditor.update(epochs.current(), pointer, down, room.planes, second, secondDown, point = tip)) {
+                selectEditedBox()
+                panel.render(snapshot())
+            }
+        } else if (gaze) selectAtRay(head, head)
         else if (press) pointer?.let { selectAtRay(it, head) }
         val changes = directTouch.update(hands, held) { hand ->
             val e = hand.of(leftHand, rightHand)
@@ -1304,8 +1368,10 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
             readingQr = panel.readingQr,
             recording = ::capture.isInitialized && capture.isCapturing,
             review = panel.shownPage == ControlPanel.Page.ROOM || panel.shownPage == ControlPanel.Page.CONSENT,
-            startScreen = panel.shownPage == ControlPanel.Page.MAIN && held == null,
-            interacting = panel.pressingCaptureControl,
+            startScreen = panel.shownPage == ControlPanel.Page.MAIN,
+            interacting = (touching && input?.isActive == true) || (gesture && down && pointer != null),
+            wrist = hands.panel,
+            editing = panel.shownPage == ControlPanel.Page.EDIT,
         ) ?: return
         val q = next.rotation
         entity.setComponent(
@@ -1462,8 +1528,65 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
     }
 
     override fun onSceneSelection(frameIndex: Int?, itemId: String?) {
+        editHint = null
         selection = itemId?.toLongOrNull()
         if (selection != null) Log.i(TAG, if (frameIndex == null) "scene: selected plane (panel)" else "scene: selected box (panel)")
+    }
+
+    private fun selectedBox(): SceneAnchor? {
+        val id = selection?.takeIf { it > 0 } ?: return null
+        val editor = liveEditor() ?: return null
+        editor.edits.firstOrNull { it.id == id }?.let { return it }
+        if (id in editor.deleted) return null
+        return capture.sceneSnapshot(SystemClock.elapsedRealtimeNanos())?.anchors
+            ?.firstOrNull { it.id == id }?.aligned(roomYaw(room.planes))?.bounded(room.planes)
+    }
+
+    private fun selectEditedBox() {
+        editHint = null
+        selection = boxEditor.selectedId
+        panel.setSceneSelectionFromGaze(selection?.toString())
+    }
+
+    override fun onBoxAction(action: ControlPanel.BoxAction, target: Long?, label: String) {
+        val editor = liveEditor() ?: return
+        if (panel.shownPage != ControlPanel.Page.EDIT || syncTool.placing) return
+        val box = selectedBox()?.takeIf { it.id == target }
+        val accepted = when (action) {
+            ControlPanel.BoxAction.CANCEL -> editor.cancel()
+            ControlPanel.BoxAction.CLEAR -> {
+                selection = null
+                panel.setSceneSelectionFromGaze(null)
+                true
+            }
+            ControlPanel.BoxAction.CREATE -> editor.create(label.ifBlank { "Object" })
+            ControlPanel.BoxAction.UNDO -> editor.undo()
+            ControlPanel.BoxAction.FIT -> box != null && editor.fit(box)
+            ControlPanel.BoxAction.MOVE -> box != null && editor.move(box)
+            ControlPanel.BoxAction.RENAME -> box != null && editor.rename(box, label)
+            ControlPanel.BoxAction.DELETE -> box != null && editor.delete(box)
+        }
+        editHint = when {
+            accepted -> null
+            editor.prompt != null -> editor.prompt
+            action == ControlPanel.BoxAction.RENAME -> "Choose a different, non-empty name."
+            else -> "Select a current box and try again."
+        }
+        if (accepted && !editor.active && action != ControlPanel.BoxAction.CLEAR &&
+            action != ControlPanel.BoxAction.CANCEL) selectEditedBox()
+        panel.render(snapshot())
+    }
+
+    private fun boxStatus(saves: Boolean): ControlPanel.Boxes? {
+        val editor = liveEditor()?.takeUnless { syncTool.placing } ?: return null
+        val box = selectedBox()
+        val size = editor.preview?.halfSize ?: box?.halfSize
+        return ControlPanel.Boxes(
+            id = box?.id, label = box?.label.orEmpty(),
+            dimensions = size?.let { String.format(Locale.US, "%.2f × %.2f × %.2f m", it.x * 2, it.y * 2, it.z * 2) }.orEmpty(),
+            busy = editor.active, prompt = editHint ?: editor.prompt,
+            canUndo = editor.canUndo, changeCount = editor.edits.size, savesWithRoom = saves,
+        )
     }
 
     override fun onReviewBox() {
@@ -1544,11 +1667,13 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
 
     private fun aimCursor(head: RigidPose): OverlayMark? {
         val ray = pointer ?: if (syncTool.placing) head else return null
-        val center = if (syncTool.placing) {
+        val center = if (boxEditor.active) {
+            boxEditor.cursor ?: return null
+        } else if (syncTool.placing) {
             syncTool.hit(ray, room.planes)?.second?.plus(Vec3.Y * .015) ?: return null
         } else {
-            val frame = capture.sceneSnapshot(SystemClock.elapsedRealtimeNanos()) ?: return null
-            val marks = overlayMarks(frame, selection, room.planes, head.position)
+            val frame = capture.sceneSnapshot(SystemClock.elapsedRealtimeNanos())
+            val marks = overlayMarks(frame, selection, room.planes, head.position, liveEditor())
             val target = pickMark(ray, head, marks, room.planes)?.takeIf { it.id > 0 } ?: return null
             target.caption
         }
@@ -1572,8 +1697,9 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
             return
         }
         val frame = capture.sceneSnapshot(SystemClock.elapsedRealtimeNanos())
-        val marks = overlayMarks(frame, selection, room.planes, head.position)
+        val marks = overlayMarks(frame, selection, room.planes, head.position, liveEditor())
         val picked = pickMark(ray, head, marks, room.planes)
+        editHint = null
         selection = picked?.id
         panel.setSceneSelectionFromGaze(selection?.toString())
         if (picked != null) Log.i(TAG, if (picked.id > 0) "scene: selected box" else "scene: selected plane")
@@ -1582,12 +1708,15 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
     private fun sceneForPanel(scanning: Boolean, uploading: Boolean): ControlPanel.Scene {
         val current = capture.sceneSnapshot(SystemClock.elapsedRealtimeNanos())
         val history = capture.sceneGraph.history().asReversed()
+        val editor = liveEditor()
         val samples = if (scanning) history.filter { it.timestampNs != current?.timestampNs } + listOfNotNull(current)
             else history
         val frames = samples.map { sample ->
             ControlPanel.SceneFrame(
                 index = ((sample.timestampNs / 1_000_000L - scanStartedMs).coerceAtLeast(0L) / 100L).toInt() + 1,
-                objects = if (sample === current && scanning) sample.anchors.map { anchor ->
+                objects = if (sample === current && scanning) (editor?.merged(sample.anchors) ?: sample.anchors).map { anchor ->
+                    if (editor?.edits?.any { it.id == anchor.id } == true)
+                        return@map ControlPanel.SceneItem(anchor.id.toString(), anchor.label, "Edited 3D box")
                     val placement = if (anchor.estimated) "Estimated 3D box" else "Placement guide"
                     ControlPanel.SceneItem(anchor.id.toString(), anchor.label,
                         "${(anchor.confidence * 100).toInt()}% · $placement", sample.nodes.firstOrNull { it.id == anchor.id }?.bbox)
@@ -1599,8 +1728,11 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
             )
         }.toMutableList()
         // Do not call a previous detection live while tracking is stale or the room is empty.
-        if (scanning && current == null && frames.isNotEmpty()) {
-            frames.add(ControlPanel.SceneFrame(frames.last().index + 1, emptyList()))
+        if (scanning && current == null && (frames.isNotEmpty() || !editor?.edits.isNullOrEmpty())) {
+            val saved = editor?.edits.orEmpty().map {
+                ControlPanel.SceneItem(it.id.toString(), it.label, "Edited 3D box")
+            }
+            frames.add(ControlPanel.SceneFrame((frames.lastOrNull()?.index ?: 0) + 1, saved))
         }
         val viewer = freshHead()
         val mapped = if (viewer != null && room.loaded && room.permitted()) room.planes else emptyList()
@@ -1617,6 +1749,8 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
                 walk.mismatch(epochs.current(), mapped) == null && mapped.any { it.label == "Floor" }) syncTool.button else null,
             syncPrompt = if (syncLost) "Sync point lost. Set it again." else syncTool.prompt,
             syncPlaced = syncTool.point != null,
+            interruptedByTracking = interruptedByTracking && !scanning,
+            boxes = boxStatus(uploading && walk != null && walk.mismatch(epochs.current(), mapped) == null),
             viewer = viewer,
             roomIssue = when {
                 scanning && !uploading -> "Local only. No room upload."
@@ -1702,6 +1836,7 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
                 signInKeeping = keepingHeld.get(),
                 startWaiting = startWait.waiting,
                 stylus = stylus,
+                panelWrist = panelWrist,
                 mxInk = mxInkFinding,
             ),
         ).copy(
@@ -1725,8 +1860,8 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
          * The panel's size over the hand, in metres, and its layout, in dp (registerPanels). Internal for the panel's
          * screenshot test (ControlPanelScreensTest), which draws it at this size.
          */
-        const val PANEL_WIDTH_M = 0.30
-        const val PANEL_HEIGHT_M = 0.26
+        const val PANEL_WIDTH_M = 0.24
+        const val PANEL_HEIGHT_M = 0.208
         const val PANEL_WIDTH_DP = 600f
         const val PANEL_HEIGHT_DP = 520f
 
