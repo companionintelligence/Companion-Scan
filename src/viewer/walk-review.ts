@@ -376,10 +376,20 @@ export function openWalk(host: Host, initial: Layer) {
           f,
           layer === 'points' ? (direct ? 'capture' : solved.get(f.index)) : undefined,
           lens,
-          showOther && mode ? mode : layer === 'room' ? (showSamples ? 'samples' : 'mesh') : undefined,
+          showOther && mode
+            ? mode === 'combined' && showSamples
+              ? 'combined-points'
+              : mode
+            : layer === 'room'
+              ? showSamples
+                ? 'samples'
+                : 'mesh'
+              : undefined,
         )
         if (showOther && mode) {
           note.textContent += ' · ' + otherNote
+          if (mode === 'combined')
+            note.textContent += showSamples ? ' · Points only' : ' · Original surface + points'
           return
         }
         if (layer === 'room') {
@@ -462,7 +472,16 @@ export function openWalk(host: Host, initial: Layer) {
           ? 'Show combined'
           : 'Show comparison'
       save.hidden = !(available && mode === 'combined' && showOther)
-      samples.hidden = layer !== 'room' || !sampleCount || showOther
+      samples.hidden = layer !== 'room' || !sampleCount || (showOther && mode !== 'combined')
+      samples.textContent =
+        showOther && mode === 'combined'
+          ? showSamples
+            ? 'Show surface'
+            : 'Points only'
+          : showSamples
+            ? 'Surface mesh'
+            : 'Surface points'
+      save.title = showSamples ? 'Export aligned points' : 'Export reference surface and aligned points'
       choose.hidden = layer !== 'room' || !others.length || !sampleCount
       compare.hidden = layer !== 'room' && layer !== 'splat'
       compare.title =
@@ -545,6 +564,7 @@ export function openWalk(host: Host, initial: Layer) {
             added.toLocaleString() +
             ' new points'
           mode = 'combined'
+          showSamples = false
         }
         if (allowed() && mine === version) {
           showOther = true
@@ -590,7 +610,7 @@ export function openWalk(host: Host, initial: Layer) {
     reset.onclick = () => move(0)
     samples.onclick = () => {
       showSamples = !showSamples
-      samples.textContent = showSamples ? 'Surface mesh' : 'Surface points'
+      comparisonTools()
       move(0)
     }
     dialog.addEventListener('keydown', (e) => {

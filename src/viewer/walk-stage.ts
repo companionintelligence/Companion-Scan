@@ -122,7 +122,7 @@ export function walkStage(canvas: HTMLCanvasElement) {
       }
     },
     async download() {
-      if (merged) await exportCombined(merged)
+      if (merged?.visible) await exportCombined(merged, surface.visible ? surface : undefined)
     },
     async cloud(bytes: ArrayBuffer) {
       if (points.children.length) return
@@ -190,14 +190,14 @@ export function walkStage(canvas: HTMLCanvasElement) {
       f: Frame,
       solved: number[] | 'capture' | undefined,
       lens?: { fy?: number; height?: number },
-      room?: 'mesh' | 'samples' | 'combined' | 'second' | 'alternate',
+      room?: 'mesh' | 'samples' | 'combined' | 'combined-points' | 'second' | 'alternate',
     ) {
       const cloud = !!solved
       points.visible = cloud
-      surface.visible = room === 'mesh'
+      surface.visible = room === 'mesh' || room === 'combined'
       samples.visible = room === 'samples'
       second.visible = room === 'second'
-      if (merged) merged.visible = room === 'combined'
+      if (merged) merged.visible = room === 'combined' || room === 'combined-points'
       if (alternate) alternate.mesh.visible = room === 'alternate'
       if (fit) fit.mesh.visible = !cloud && !room
       if (Array.isArray(solved))

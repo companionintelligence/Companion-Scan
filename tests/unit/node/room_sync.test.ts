@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { fitRooms, readSyncAnchor, placePoint, type SyncAnchor } from '../../../src/shared/room-sync.ts'
-import { combinePoints } from '../../../src/viewer/walk-fusion.ts'
+import { combinePoints, combinedLayers } from '../../../src/viewer/walk-fusion.ts'
 import * as THREE from 'three'
 import type { FloorPlanFile } from '../../../src/world/types.ts'
 const anchor: SyncAnchor = {
@@ -162,4 +162,23 @@ test('a partial native floor needs both marks and independent matching wall span
     { syncAnchor: { ...phoneAnchor, forward: { x: 0, y: 0, z: -1 } } },
   ])
     assert.equal(fitRooms(quest, { ...phone, ...change }), null)
+})
+
+test('combined export snapshots the visible surface without moving either source or exposing hidden depth', () => {
+  const base = new THREE.Group()
+  const surface = new THREE.Mesh(new THREE.BoxGeometry())
+  const hidden = new THREE.Points()
+  hidden.visible = false
+  const camera = new THREE.PerspectiveCamera()
+  base.add(surface, hidden, camera)
+  const points = new THREE.Points()
+  const model = combinedLayers(points, base)
+  base.visible = false
+  const types: string[] = []
+  model.traverseVisible((o) => types.push(o.type))
+  assert.deepEqual(types, ['Group', 'Points', 'Group', 'Mesh'])
+  assert.equal(points.parent, null)
+  assert.equal(surface.parent, base)
+  assert.equal(camera.visible, true)
+  assert.equal(combinedLayers(points).children.length, 1)
 })
