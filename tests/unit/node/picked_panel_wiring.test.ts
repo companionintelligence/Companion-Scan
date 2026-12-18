@@ -1,8 +1,8 @@
 /**
  * What viewer.ts does for the right panel (wave 30 ticket 0005): Escape and Cancel in a move, Line up's buttons, Yes on
  * a thing the AI wasn't sure of, Place settings saved while words are typed in it, a note written on a scan, a thing
- * removed from its row, Spatial authoring's panel and a thing's row on a photo's page. picked_panel.test.ts covers the
- * panel itself.
+ * removed from its row, Spatial authoring's panel, a thing's row on a photo's page and where a toast sits.
+ * picked_panel.test.ts covers the panel itself.
  *
  * viewer.ts runs its DOM code when imported, so node cannot load it. These take its functions and members from the source
  * and run them with what they call standing in.
@@ -13,6 +13,7 @@ import { readFileSync } from 'node:fs'
 import { stripTypeScriptTypes } from 'node:module'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { showToast, type ToastOptions } from '../../../src/ui/fp/toast.ts'
 import { LINE_UP_COPY } from '../../../src/ui/fp/view-copy.ts'
 import { LINE_UP_NUDGE_M } from '../../../src/viewer/line-up-model.ts'
 import { PICKED_COPY, photoTitle, photoWhere, thingPanelTitle, type PanelPart, type PickedView } from '../../../src/viewer/picked-panel-model.ts'
@@ -254,6 +255,27 @@ test('Line up\'s Turn and Nudge have the phone\'s words and steps', () => {
   ) as (way: string) => void
   nudge('right')
   assert.deepEqual(steps, [{ right: LINE_UP_NUDGE_M, ahead: -LINE_UP_NUDGE_M }])
+})
+
+test('a toast sits over the view\'s tools, or at the foot of the screen when they are hidden', () => {
+  const doc = new FakeDocument()
+  const dock = doc.createElement('div')
+  dock.id = 'view-dock'
+  doc.body.append(dock)
+  // The window is 960 px high (FakeWindow). A clock that never runs keeps the toast up.
+  const still = { setTimeout: () => 0, clearTimeout: () => {}, now: () => 0 }
+  const say = new Function('document', 'showToast', 'panels', `${viewerFunction('say')}return say`)(
+    asDocument(doc), (on: Document, options: ToastOptions) => showToast(on, options, still), { cover: () => ({ left: 0, right: 0 }) },
+  ) as (options: ToastOptions) => void
+  const over = (): string => doc.querySelector('.fp-toast')!.style.getPropertyValue('--fp-toast-over')
+
+  dock.rect = { top: 880, left: 12, width: 900, height: 68 }
+  say({ message: 'Sofa moved' })
+  assert.equal(over(), '80px', 'over the tools, as the editor has them')
+  // The phone's view hides the tools, and so does an open photo.
+  dock.rect = null
+  say({ message: 'Can\'t reach Beta' })
+  assert.equal(over(), '', 'the foot of the screen, not above its top')
 })
 
 test('a Thing removed from its row hides its object in the row\'s scan, as a removal in the view does', async () => {

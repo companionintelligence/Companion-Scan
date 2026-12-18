@@ -10429,7 +10429,10 @@ function thingPage({ node, row }: PickedThing): PickedView {
 
 /** A toast in the middle of what the panels leave of the view, over its tools. */
 function say(options: ToastOptions): void {
-  const { element } = showToast(document, { above: document.getElementById('view-dock')!, ...options })
+  const dock = document.getElementById('view-dock')!
+  // The phone's view and an open photo hide the tools. Measured then, the toast would sit above the top of the window: it
+  // takes the phone's own place instead, at the foot of the screen.
+  const { element } = showToast(document, { ...(dock.getClientRects().length > 0 ? { above: dock } : {}), ...options })
   const { left, right } = panels.cover()
   element.style.setProperty('--ed-shift', `${(left - right) / 2}px`)
 }
