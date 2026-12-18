@@ -1154,6 +1154,11 @@ function initWorldScene(): void {
   spaceViews.reset(false)
   openedRow = null
   clearLabels()
+  // The rooms' names stand over the scans dropped here. The next place's are drawn once its scans are (deskReady), and a
+  // place with none to draw never gets there. A place opened whole doesn't keep the corner of the one left either.
+  for (const label of homeLabels) label.el.remove()
+  homeLabels = []
+  if (DESK_ON && homePicked === null) document.getElementById('room-here')!.hidden = true
   loadedScans.clear()
   scanItems.clear()
   // Loads queued for the Place being replaced must not run behind the new scene's loads.
@@ -9851,11 +9856,11 @@ function viewRooms(): Array<{ room: HomeViewRoom, scanIds: string[] }> {
 function scansBox(scanIds: readonly string[]): Box | null {
   const box = percentileBox(pointsOf(scanIds))
   if (box) return box
-  // A scan with surfaces and no dots.
+  // A scan with surfaces and no dots. Its geometry only: the camera path, frustums and photos hang under its root too.
   const all = new THREE.Box3()
   for (const id of scanIds) {
     const loaded = loadedScans.get(id)
-    if (loaded?.loaded) all.union(new THREE.Box3().setFromObject(loaded.root))
+    if (loaded?.loaded) all.union(scanGeometryBounds(loaded.root))
   }
   return all.isEmpty() ? null : { min: all.min.toArray(), max: all.max.toArray() }
 }
@@ -9867,13 +9872,18 @@ function roomStandsOn(scanIds: readonly string[]): string[] {
   return linedUp.length > 0 ? linedUp : scanIds.slice(0, 1)
 }
 
-/** Where a room's plate goes: the middle of its dots. In the editor it stays over its scan while that is moved. */
+/**
+ * Where a room's plate goes: the middle of its dots. In the editor it stays over its scan while that is moved: the first
+ * one the room stands on, so a newer scan not yet lined up doesn't take the name away from where the room is.
+ */
 function plateAt(scanIds: readonly string[]): (() => THREE.Vector3 | null) | null {
-  const box = scansBox(HOME_VIEW_ON ? scanIds : scanIds.slice(0, 1))
+  const stands = roomStandsOn(scanIds)
+  const on = scanIds.find((id) => stands.includes(id)) ?? scanIds[0]!
+  const box = scansBox(HOME_VIEW_ON ? scanIds : [on])
   if (!box) return null
   const middle = new THREE.Vector3((box.min[0] + box.max[0]) / 2, (box.min[1] + box.max[1]) / 2, (box.min[2] + box.max[2]) / 2)
   if (HOME_VIEW_ON) return () => middle
-  const loaded = loadedScans.get(scanIds[0]!)!
+  const loaded = loadedScans.get(on)!
   const inScan = loaded.root.worldToLocal(middle.clone())
   return () => (scanRendered(loaded) ? loaded.root.localToWorld(middle.copy(inScan)) : null)
 }
@@ -9987,10 +9997,12 @@ const HOME_REACH_M = 40
 function placeBox(): Box | null {
   const rooms = deskRooms()
   const newest = [...homeRooms()].sort((a, b) => (b.scannedAt ?? 0) - (a.scannedAt ?? 0)).find((room) => rooms.some((entry) => entry.room.id === room.id))
-  const boxes = rooms.flatMap(({ room, scanIds }) => {
-    const box = scansBox(room.id === NO_ROOM_ID ? scanIds : roomStandsOn(scanIds))
+  // Scans in no room lie anywhere, so each is near the newest room or not by itself: one box round them all could reach
+  // streets and still have its middle at home.
+  const boxes = rooms.flatMap(({ room, scanIds }) => (room.id === NO_ROOM_ID ? scanIds.map((id) => [id]) : [roomStandsOn(scanIds)]).flatMap((ids) => {
+    const box = scansBox(ids)
     return box ? [{ id: room.id, box, x: (box.min[0] + box.max[0]) / 2, z: (box.min[2] + box.max[2]) / 2 }] : []
-  })
+  }))
   const middle = boxes.find((entry) => entry.id === newest?.id) ?? boxes[0]
   if (!middle) return null
   const near = boxes.filter((entry) => Math.hypot(entry.x - middle.x, entry.z - middle.z) <= HOME_REACH_M).map((entry) => entry.box)
