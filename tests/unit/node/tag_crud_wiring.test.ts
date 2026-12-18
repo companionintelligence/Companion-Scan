@@ -93,7 +93,9 @@ test('TAM-7: the editor\'s object saves name the revision they were made on, and
   // Started with the world the Place loads with, and the staged revisions dropped with the edits on a Place switch.
   assert.match(functionBody(viewer, 'async function loadWorldProject('), /world = scopedWorld\n(?:\s*\/\/[^\n]*\n)*\s+editBases\.loaded\(scopedWorld\)/)
   assert.match(functionBody(viewer, 'function initWorldScene(): void {'), /objectFields\.clear\(\)\n\s+editBases\.clear\(\)/)
-  assert.match(viewer, /expectedUpdatedAt: currentProject\.updatedAt,/)
+  // A Place's save that isn't made again goes out with the version the editor read. One that is goes through putPlaceChange,
+  // as the phone's does (below).
+  assert.match(functionBody(viewer, 'async function sendPlace('), /again \? await putPlaceChange\(send, kept, change\) : await send\(\{ \.\.\.change\(kept\), expectedUpdatedAt: place\.updatedAt \}\)/)
   assert.match(places, /body: JSON\.stringify\(\{ \.\.\.project, expectedUpdatedAt: project\.updatedAt \}\)/)
   // The phone's one Place write is Place settings' (docs/factory/29-footprint-redesign/0005), through
   // src/project/place-write.ts: it names the version it was made on and makes the change again on the Place a 409 returns.
@@ -177,8 +179,10 @@ test('TAM-14: the Undo button is in the top bar, which nothing closes and asks t
   const undo = functionBody(viewer, 'async function undoObjectEdit(): Promise<void> {')
   assert.match(undo, /\/patches\/revert`/)
   assert.match(undo, /await requestObjectRevert\(/)
-  // A change to a Thing is never sent to the revert route: the button says it cannot be undone, and is off.
-  assert.match(undo, /if \(!entry \|\| !entry\.undoable \|\| !world \|\| objectUndoBusy\) return/)
+  // A change the server keeps no patch of is saved back instead (undoSetting).
+  assert.match(undo, /if \(entry\.back\) return undoSetting\(entry, entry\.back\)/)
   const render = functionBody(viewer, 'function renderObjectUndo(): void {')
-  assert.match(render, /button\.title = entry\.undoable \? [^\n]* : `Can't undo \$\{what\}\. \$\{THING_UNDO_NOTE\}`[\s\S]*?button\.disabled = !entry\.undoable \|\| /)
+  // It waits for a setting on its way too, which goes on the stack once it is saved (undoWaits, setting_saves.test.ts).
+  assert.match(render, /button\.disabled = undoWaits\(\)/)
+  assert.match(functionBody(viewer, 'function undoWaits(): boolean {'), /return objectUndoBusy \|\| settingSaves > 0 \|\| editSaves\.inFlight \|\| /)
 })

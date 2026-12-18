@@ -61,40 +61,40 @@ test.describe('the first view', () => {
         await expect(page.locator('.label3d-room-unsure')).toHaveText('Toy?')
         await expect(marks(page).filter({ hasText: /Table|Fridge|Bed/ })).toHaveCount(0)
       })
+
+      test('a dot says its name under the mouse, and a click on it picks the thing and draws its shape', async ({ page }) => {
+        await sampleHome(page)
+        await openSampleHome(page, '&room=living')
+        await expect(dots(page)).toHaveCount(2)
+        await page.waitForTimeout(500)
+        const dot = dots(page).first()
+        const name = (await dot.textContent())!
+        const at = (await dot.boundingBox())!
+        await page.mouse.move(at.x + at.width / 2, at.y + at.height / 2)
+        await expect(names(page).filter({ hasText: name })).toHaveCount(1)
+        await page.mouse.click(at.x + at.width / 2, at.y + at.height / 2)
+        await expect(page.locator('.label3d.is-picked')).toHaveText(name)
+        expect((await shapes(page)).map((label) => label.toLowerCase())).toEqual([name.replace('?', '').toLowerCase()])
+        // Esc lets go of it and stays in the room.
+        await page.keyboard.press('Escape')
+        await expect.poll(() => shapes(page)).toEqual([])
+        await expect(page.locator('#home-here h1')).toHaveText('Living room')
+      })
+
+      test('a click in the whole home goes to the room and Shapes of things draws every one', async ({ page }) => {
+        await sampleHome(page)
+        await openSampleHome(page)
+        // The middle of the Kitchen's table, which isn't drawn and has no mark.
+        const spot = await page.evaluate(() => (window as never as { __editorTest: { viewPixelOf(scanId: string, x: number, y: number, z: number): { x: number, y: number } } }).__editorTest.viewPixelOf('s-kitchen', 0.5, 0.75, 0.3))
+        await page.mouse.click(spot.x, spot.y)
+        await expect(page.locator('#home-here h1')).toHaveText('Kitchen')
+
+        await openShow(page)
+        await showSwitch(page, 'shapes').check()
+        expect(await shapes(page)).toEqual(['TV', 'bed', 'coat rack', 'desk', 'fridge', 'lamp', 'plant', 'shelf', 'sofa', 'table', 'toy'])
+        await showSwitch(page, 'shapes').uncheck()
+        expect(await shapes(page)).toEqual([])
+      })
     })
   }
-
-  test('a dot says its name under the mouse, and a click on it picks the thing and draws its shape', async ({ page }) => {
-    await sampleHome(page)
-    await openSampleHome(page, '&room=living')
-    await expect(dots(page)).toHaveCount(2)
-    await page.waitForTimeout(500)
-    const dot = dots(page).first()
-    const name = (await dot.textContent())!
-    const at = (await dot.boundingBox())!
-    await page.mouse.move(at.x + at.width / 2, at.y + at.height / 2)
-    await expect(names(page).filter({ hasText: name })).toHaveCount(1)
-    await page.mouse.click(at.x + at.width / 2, at.y + at.height / 2)
-    await expect(page.locator('.label3d.is-picked')).toHaveText(name)
-    expect((await shapes(page)).map((label) => label.toLowerCase())).toEqual([name.replace('?', '').toLowerCase()])
-    // Esc lets go of it and stays in the room.
-    await page.keyboard.press('Escape')
-    await expect.poll(() => shapes(page)).toEqual([])
-    await expect(page.locator('#home-here h1')).toHaveText('Living room')
-  })
-
-  test('a click in the whole home goes to the room and Shapes of things draws every one', async ({ page }) => {
-    await sampleHome(page)
-    await openSampleHome(page)
-    // The middle of the Kitchen's table, which isn't drawn and has no mark.
-    const spot = await page.evaluate(() => (window as never as { __editorTest: { viewPixelOf(scanId: string, x: number, y: number, z: number): { x: number, y: number } } }).__editorTest.viewPixelOf('s-kitchen', 0.5, 0.75, 0.3))
-    await page.mouse.click(spot.x, spot.y)
-    await expect(page.locator('#home-here h1')).toHaveText('Kitchen')
-
-    await openShow(page)
-    await showSwitch(page, 'shapes').check()
-    expect(await shapes(page)).toEqual(['TV', 'bed', 'coat rack', 'desk', 'fridge', 'lamp', 'plant', 'shelf', 'sofa', 'table', 'toy'])
-    await showSwitch(page, 'shapes').uncheck()
-    expect(await shapes(page)).toEqual([])
-  })
 })

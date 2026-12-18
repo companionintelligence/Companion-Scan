@@ -45,7 +45,11 @@ export const SCREENS = {
     await page.locator('#find-thing').fill('Sofa')
     await expect(page.locator('#find-results [role="option"]').first()).toBeVisible()
   },
-  'Add a room': (page) => page.locator('#btn-add-room').click(),
+  // Add a room asks for the new room's name. The ways to scan one are under a room's Scan, here the room with no scan.
+  'Add a room': async (page) => {
+    await openEditorTab(page, 'rooms')
+    await page.locator('#rooms-list .ed-row', { hasText: 'Kids room' }).getByRole('button', { name: /^Scan/ }).click()
+  },
   Things: (page) => openEditorTab(page, 'things'),
   Photos: (page) => openEditorTab(page, 'photos'),
   Notes: (page) => openEditorTab(page, 'notes'),
@@ -109,7 +113,7 @@ export const ON_SCREEN: Record<ScreenName, ReadonlyArray<string | readonly [was:
     ['#share-entry-device', '#desk-sheets .fp-btn-pair button:last-child'], ['#share-agents', '#share-ask'],
   ],
   'an answer to Find a thing': [],
-  'Add a room': ['#scan-place-link', '#webxr-link', ['#workspace-menu .copy-link-btn', '#add-room .copy-link-btn']],
+  'Add a room': ['#scan-place-link', '#webxr-link', ['#workspace-menu .copy-link-btn', '#add-room .scanner-share .ed-btn.is-line']],
   Things: [],
   Photos: ['#photos-filter'],
   Notes: ['#review-comment-*'],
@@ -117,8 +121,8 @@ export const ON_SCREEN: Record<ScreenName, ReadonlyArray<string | readonly [was:
   'A thing': [
     '#details-collapse-btn', ['#inspector-close', '#details-collapse-btn'], ['#edit-obj-rename', '#thing-rename'], ['#edit-rename-btn', '#thing-rename'],
     ['#edit-hide-object', '#thing-remove'], ['#details-delete', '#thing-remove'], ['#btn-move', '#thing-move'],
-    ['#edit-notes', '#thing-add-note'], ['#edit-save-notes', '#thing-add-note'],
-    '#details-units', '#details-fill-ai', '#details-input-*', '#details-swatch', '#details-save', '#details-discard',
+    ['#edit-notes', '#thing-add-note'],
+    '#details-units', '#details-fill-ai', '#details-input-*', '#details-swatch',
     '#own-field-*', '[data-tag=*', '#edit-clear-tag', 'summary: Spatial authoring', '#sa-numbers', '#sa-reload', '#sa-publish',
   ],
   'Moving a thing': [
@@ -138,7 +142,7 @@ export const ON_SCREEN: Record<ScreenName, ReadonlyArray<string | readonly [was:
   ],
   'A photo': [], // It had no controls in a panel of its own.
   'Place settings': [
-    ['summary: Place location and heading', 'summary: On the map'], '#georef-*', 'summary: History', '#project-*',
+    ['summary: Place location and heading', 'summary: On the map'], '#georef-*', 'summary: History', '#project-place-type', '#project-place-name', '#project-floor-name', '#project-building-name',
   ],
   'Measuring an area': [['#btn-measure-area', '#measure-area']],
 }
@@ -173,7 +177,11 @@ export const NEEDS: Readonly<Record<string, ReadonlyArray<string | readonly [was
 export const GONE: Readonly<Record<string, string>> = {
   '#view-show-all': 'Show, whose switches are few enough to see at once',
   '#view-hide-all': 'Show, whose switches are few enough to see at once',
-  '#btn-flush-tags': 'Save in the top bar',
+  '#btn-flush-tags': 'a change saves itself and Not saved, Try again in the top bar sends one that didn\'t get there',
+  '#edit-save-notes': 'the note saves itself when it is left, Done closes it',
+  '#details-save': 'each of a thing\'s details saves itself when it is left',
+  '#details-discard': 'Undo',
+  '#project-hierarchy-save': 'each of the place\'s fields saves itself when it is left',
   '#schematic-map-scope': 'Scans, in Show',
   '#schematic-map-zoom-in': 'The wheel or two fingers, on Plan as in 3D',
   '#schematic-map-zoom-out': 'The wheel or two fingers, on Plan as in 3D',

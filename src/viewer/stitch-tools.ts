@@ -680,7 +680,7 @@ export function createStitchTools(host: StitchHost): StitchTools {
       for (const step of row.steps) {
         const button = document.createElement('button')
         button.type = 'button'
-        button.className = 'transform-btn'
+        button.className = 'ed-btn is-line is-small'
         button.dataset['nudge'] = row.axis
         button.dataset['step'] = String(step)
         button.textContent = `${step > 0 ? '+' : '−'}${Math.abs(step)}`

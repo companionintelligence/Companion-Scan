@@ -32,11 +32,14 @@ import {
   setObjectHidden,
   type ObjectFieldsPatch,
 } from './object-edits'
-import { mountDetailsPanel, type DetailsPanel } from './object-details-panel'
+import { mountDetailsPanel, readUnits, type DetailsPanel } from './object-details-panel'
 import { mountOwnFieldsPanel, type OwnFieldsPanel } from './object-fields-panel'
-import { describeObject } from './object-details'
+import { describeObject, detailsInWords } from './object-details'
+import { ownFieldText } from './object-fields'
+import { readTagFields } from '../shared/tag-fields.ts'
 import { pictureHiddenNodes, scannedInView } from './object-picture'
 import { createPlanView, PLAN_CUT_M, PLAN_FOV_DEG, type PlanScan } from './plan-view'
+import { canReviewWalk, type Layer as WalkLayer } from './walk-model.ts'
 import { showScanResults } from './scan-results'
 import { mountSpaceViews, type SpaceSelection } from './space-views.ts'
 import { explorePath } from './space-media.ts'
@@ -54,7 +57,7 @@ import { jobLines, mountJobsLine } from './jobs-line'
 import { mountToolStrips, pressed } from './tool-strips'
 import { installKeyboardAvoidance } from '../ui/keyboard'
 import { addressReach } from '../agents/agent-setup'
-import { fetchDeviceAccess, phoneScan, type PhoneScan } from './device-link.ts'
+import { fetchDeviceAccess, phoneScan, phoneScanInRoom, type PhoneScan } from './device-link.ts'
 import { drawScannerShare } from './scanner-share.ts'
 import { mountShowMenu, tooBigToShow, type DotColour, type LayerFacts, type Look, type ScanChoice, type ShowHost, type ShowKey } from './show-menu'
 import { MeasureTool } from './measure'
@@ -66,8 +69,9 @@ import { canDeletePlace, deletePlace, PLACE_KIND_BY_WORD, typeWord } from '../pr
 import { ProjectStore } from '../project/project-store.ts'
 import { serverStages, type ServerStages } from '../shared/server-capabilities.ts'
 import { putPlaceChange, type PlaceUpdate } from '../project/place-write.ts'
-import { homeModel, NO_ROOM_ID, placeMarks, scanLinedUp, suggestedFixes, type HomeRoom } from '../project/home-model.ts'
-import { HOME_COPY, seenIn } from '../ui/fp/home-copy.ts'
+import { newRoomArea, withRoom } from '../project/new-room.ts'
+import { homeModel, NO_ROOM_ID, placeMarks, scanBuilt, scanLinedUp, suggestedFixes, type HomeRoom } from '../project/home-model.ts'
+import { HOME_COPY, seenIn, SHARED_ROLE_WORDS } from '../ui/fp/home-copy.ts'
 import { removeRoomBody, removeRoomTitle, ROOM_COPY, roomRemoved, scanWhen } from '../ui/fp/room-copy.ts'
 import { deletePlaceBody, deletePlaceTitle, marksText, PLACE_SETTINGS_COPY, placeDeletedText, placeNotDeletedText, roomsText } from '../ui/fp/settings-copy.ts'
 import { h } from '../ui/fp/dom.ts'
@@ -119,9 +123,10 @@ import { assignQuestion, ASSIGN_NEEDS_CONNECTION, sendUnlessReferencesDiffer } f
 import { boxCorners, createFloorHandles, type FloorHandles } from './floor-handles.ts'
 import { readMoveNumbers, screenWay, stepInScan, writeMoveNumber, type MoveNumber, type ScreenWay } from './move-numbers.ts'
 import { createPickedPanel, type PickedPanel } from './picked-panel.ts'
-import { lineUpHint, makeParts, moveTitle, MOVE_HINT, PICKED_COPY, photoTitle, photoWhere, recordLines, scanWhereLine, thingPanelTitle, thingParts, thingsToCheck, type PickedPage, type PickedView, type ThingRecord } from './picked-panel-model.ts'
+import { lineUpHint, makeParts, moveTitle, MOVE_HINT, PICKED_COPY, photoTitle, photoWhere, recordLines, scanRowWords, scanWhereLine, thingPanelTitle, thingParts, thingsToCheck, type PickedPage, type PickedView, type ThingRecord } from './picked-panel-model.ts'
 import { createTagMenu, type TaggedThing, type TagMenu } from './tag-menu.ts'
 import { drawPlaceMenu, placeMenuView } from './place-menu'
+import { mayFromLink, mayFromShare, mayFromToken, type PlaceMay } from './place-role'
 import { createGeoPlacementMap } from './geo-placement-map'
 import type { LiveFeed } from './livefeed'
 import { loadSemanticAsset, createMediumPolyAsset } from './assets'
@@ -195,7 +200,7 @@ import { type LocationPanel, mountLocationPanel } from './georeference-panel'
 import { createPlaceGeorefMap } from './place-georef-map'
 import { compassNeedleRad } from '../world/enu'
 import { boundsFootprint, planFootprint, type FootprintShape } from '../world/scan-geo'
-import { fetchScanDetails, saveScanDetails, type ScanDetailsAnswer, type ScanGeoClientEnv } from '../world/scan-geo-client'
+import { fetchScanDetails, saveScanDetails, type ScanDetailsAnswer, type ScanDetailsSaveOutcome, type ScanGeoClientEnv } from '../world/scan-geo-client'
 import { createEditorMapPlane } from './map-plane-panel'
 import { LAYER_ORDER, LAYERS_HIDDEN_BY_DEFAULT } from '../world/layers'
 import { buildAnchorPin } from '../world/anchor-marker'
@@ -258,7 +263,8 @@ import { OBJECT_MESH_ENGINES, type ObjectMeshEngine } from '../shared/object-mes
 import { isServerSessionId } from '../shared/session-id'
 import { JobRequestRefused, guidedStatusLine, queueGuidedJobs, refusalMessage } from './guided-workflow'
 import { requestRevert } from './patch-revert'
-import { ObjectUndoStack, requestObjectRevert, THING_UNDO_NOTE, undoLeavesStack, type UndoEntry } from './object-undo'
+import { ObjectUndoStack, requestObjectRevert, UNDO_COPY, undoLeavesStack, type UndoEntry } from './object-undo'
+import { createSaveRetry } from './save-retry'
 import { createStitchTools, type StitchTools } from './stitch-tools'
 import { chooseNeighbour, createServerNeighbourMatch, footprintOf, sharedFloor, type NeighbourCandidate } from './neighbour-match.ts'
 import { mountLineUpView, type LineUpAnswer, type LineUpHost, type LineUpView } from './line-up-view.ts'
@@ -379,6 +385,8 @@ interface ShareLinksResponse {
   worldId: string
   shareSlug: string
   links: Record<string, string>
+  /** The caller's role: the one the links were cut for, or in a refusal the one that was too low. */
+  role?: string
 }
 
 const query = new URLSearchParams(location.search)
@@ -438,6 +446,67 @@ function scanFileUrl(path: string): string {
   return withAccessToken(scanFilePath(path, scanAccess()))
 }
 
+/**
+ * What this page's person may do in the place (./place-role.ts) and the place it was found out for. Until the world
+ * answers, a link's own token says it: a link that can only look or comment is shown nothing it can't use while the
+ * place loads. A page with no link's token starts at everything, as a server that lets anyone edit gives it.
+ */
+let may: PlaceMay = mayFromToken(accessToken)
+let mayIn: string | null = null
+const canEdit = (): boolean => may === 'edit'
+
+/** The top bar's pill and the body's `data-may`, which leaves out the controls marked `data-edit` in viewer.html. */
+function drawMay(): void {
+  if (canEdit()) delete document.body.dataset['may']
+  else document.body.dataset['may'] = may
+  const pill = document.getElementById('bar-role')!
+  pill.hidden = canEdit()
+  pill.textContent = (may === 'comment' ? SHARED_ROLE_WORDS.commenter : SHARED_ROLE_WORDS.viewer) ?? ''
+}
+drawMay()
+
+/**
+ * Takes what may be done here: the top bar says it, the controls marked `data-edit` in viewer.html go by the body's
+ * `data-may` and the panels draw again without the rest.
+ */
+function setMay(next: PlaceMay): void {
+  const changed = next !== may
+  may = next
+  drawMay()
+  drawBarSignIn()
+  if (!changed) return
+  if (!canEdit()) {
+    setAddToolActive(false)
+    endMove('back')
+  }
+  refreshPanel()
+  schedulePicked()
+  // An empty place was drawn with what the link said. The share route's answer comes after it.
+  if (world?.scans.length === 0) showNoScans()
+}
+
+/** Who can only look and isn't signed in has Sign in where Account is: their own account may do more here. */
+function drawBarSignIn(): void {
+  const on = !canEdit() && accountState === 'signed-out' && !isNativeShell()
+  document.getElementById('bar-sign-in')!.hidden = !on
+  const account = document.getElementById('account-menu')
+  // Its other entries, a code for another browser, are in the menu alone.
+  if (account) account.hidden = on && !document.getElementById('editor-pair')
+  // In a narrow window More opens Account (./editor-layout.ts): with no menu to open it goes too.
+  const more = document.querySelector<HTMLElement>('#rest-menu [data-opens="account-menu"]')
+  if (more) more.hidden = !account || account.hidden
+}
+
+/** An app signs in through the system browser. A web page goes to the server's sign-in and comes back. */
+function goSignIn(): void {
+  if (isNativeShell()) {
+    void beginShellSignIn().catch((error: unknown) => say({ message: errorMessage(error), kind: 'err' }))
+    return
+  }
+  leavingToSignIn()
+  location.assign(apiUrl(`/authenticate/oidc?redirect=${encodeURIComponent(`/editor${location.search}`)}`))
+}
+
 /** What the server said of this person's sign-in: nothing yet, 'off' where sign-in is, 'signed-out', or 'signed-in'. */
 let accountState: 'unknown' | 'off' | 'signed-out' | 'signed-in' = 'unknown'
 
@@ -453,6 +522,7 @@ async function refreshAccountChip(): Promise<void> {
       accountState = 'off'
       chip.remove()
       if (!isNativeShell()) document.getElementById('account-menu')!.remove()
+      drawBarSignIn()
       return
     }
     // Keep both account actions separate from Place links, which can also show QR codes.
@@ -463,10 +533,14 @@ async function refreshAccountChip(): Promise<void> {
         if (!entry) return
         entry.id = 'editor-pair'
         chip.before(entry)
+        drawBarSignIn()
         if (response.status === 401 && !isNativeShell()) chip.after(enterCodeLink(document))
       })
     }
-    if (response.status === 401) accountState = 'signed-out'
+    if (response.status === 401) {
+      accountState = 'signed-out'
+      drawBarSignIn()
+    }
     if (!response.ok) return
     accountState = 'signed-in'
     const account = await response.json() as { name?: string | null; email?: string | null }
@@ -535,6 +609,8 @@ const frameReference = createFrameReference({
   },
 })
 let projectLocations: ProjectLocationEntry[] = []
+/** Whether GET /project-locations answered when the place last opened. A link without a session can't read it. */
+let placesListed = true
 let knownProjects: Project[] = []
 let currentProject: Project | null = null
 // Serializes loadScanIntoWorld() calls per scanId. The initial world load
@@ -558,11 +634,47 @@ const loadedTransforms = new WeakMap<THREE.Object3D, NonNullable<EditPatch['tran
 const stoodFrom = new WeakMap<THREE.Object3D, THREE.Vector3>()
 /** The last thing the saves reported, for what shows it besides the right panel. */
 let editSaveState: EditSaveState = 'saved'
-// Patch saves from the right panel. A failed save stays pending and the next save retries it.
+/**
+ * Saves of the place's, a room's or a scan's settings on their way to the server, which are not in editSaves. Undo waits
+ * for them as it waits for editSaves: the change on its way goes on the stack only once it is saved.
+ */
+let settingSaves = 0
+async function savingSetting<T>(save: () => Promise<T>): Promise<T> {
+  settingSaves++
+  renderObjectUndo()
+  drawSave()
+  try {
+    return await save()
+  } finally {
+    settingSaves--
+    renderObjectUndo()
+    drawSave()
+  }
+}
+/**
+ * Settings saves that didn't go through, under what each saves, with what sends it again: null for one the server refused
+ * for good, which isn't sent again. Each is a change not saved until that setting is saved, by Try again in the top bar
+ * (drawSave) or a later change of it. A Place switch drops them with editSaves' edits.
+ */
+const unsavedSettings = new Map<string, (() => Promise<unknown>) | null>()
+
+/** How a settings save under `key` went: saved (`problem` null), or kept for Try again, which calls `again`. */
+function settingAnswered(key: string, problem: string | null, again: () => Promise<unknown>): void {
+  // Taken out first, so the newest is the last that Try again sends.
+  unsavedSettings.delete(key)
+  if (problem) unsavedSettings.set(key, problem === REFUSED_COPY ? null : again)
+  drawSave()
+}
+/** Whether an edit waits that the server may still take: a refused one isn't sent again. */
+const savesWaiting = (): boolean => editSaves.pendingCount > editSaves.refusedCount
+const saveRetry = createSaveRetry(() => { if (savesWaiting()) void editSaves.save(null) })
+window.addEventListener('online', () => saveRetry.now())
+// Patch saves from the right panel. A failed save stays pending and is sent again by itself (./save-retry.ts).
 // initWorldScene() clears it, because the edits belong to the scene being replaced. Undo waits for the saves, so the
 // edit it takes back is the newest (renderObjectUndo).
 const editSaves = new PendingSaves((state) => {
   editSaveState = state
+  if (state !== 'saving') saveRetry.ran(savesWaiting())
   showEditSaveState(state)
   drawSave()
   renderObjectUndo()
@@ -587,8 +699,12 @@ const editBases = new EditBases()
 const floorPlanFiles = new Map<string, { plan: PlanFileData | null; loading: boolean }>()
 /** What the editor's first view leaves out, as the phone's does: the walked path, where photos were taken and the floors. */
 const DESK_HIDDEN: ReadonlySet<LayerType> = new Set<LayerType>(['cameraPath', 'cameraFrustums', 'floor'])
+/** Whether a layer is on when the page opens, and in the editor when it opens another place. */
+function layerStartsOn(type: LayerType): boolean {
+  return !LAYERS_HIDDEN_BY_DEFAULT.has(type) && !(DESK_ON && DESK_HIDDEN.has(type))
+}
 const globalLayerVisible = LAYER_ORDER.reduce((acc, type) => {
-  acc[type] = !LAYERS_HIDDEN_BY_DEFAULT.has(type) && !(DESK_ON && DESK_HIDDEN.has(type))
+  acc[type] = layerStartsOn(type)
   return acc
 }, {} as Record<LayerType, boolean>)
 
@@ -1015,9 +1131,14 @@ function initRenderer(): void {
       clearSelection()
       // Home in 3D: a tap on a room's dots picks the room, and one on empty floor puts the rooms back (A24).
       if (HOME_VIEW_ON) pickHomeRoom(homeRoomAt(ndx, ndy))
-      // On a computer a click on another room's dots goes there. Empty floor only lets go of what was selected.
-      const room = DESK_ON ? homeRoomAt(ndx, ndy) ?? elsewhere : null
-      if (room && room !== homePicked) goToRoom(room)
+      // On a computer a click on another room's dots goes there. Empty floor only lets go of what was selected. A scan in
+      // no room has no room to go to, so a click on its dots picks the scan, as its row in the list does.
+      const dots = DESK_ON ? homeScanAt(ndx, ndy) : null
+      if (dots?.room === NO_ROOM_ID) openScan(dots.scanId)
+      else {
+        const room = DESK_ON ? dots?.room ?? elsewhere : null
+        if (room && room !== homePicked) goToRoom(room)
+      }
     }
   })
 }
@@ -1155,6 +1276,11 @@ function initWorldScene(): void {
   spaceViews.reset(false)
   openedRow = null
   clearLabels()
+  // The rooms' names stand over the scans dropped here. The next place's are drawn once its scans are (deskReady), and a
+  // place with none to draw never gets there. A place opened whole doesn't keep the corner of the one left either.
+  for (const label of homeLabels) label.el.remove()
+  homeLabels = []
+  if (DESK_ON && homePicked === null) document.getElementById('room-here')!.hidden = true
   loadedScans.clear()
   scanItems.clear()
   // Loads queued for the Place being replaced must not run behind the new scene's loads.
@@ -1171,11 +1297,14 @@ function initWorldScene(): void {
   forgetThingPictures()
   sceneAuthoring.reset()
   editSaves.clear()
+  saveRetry.reset()
   editSaveState = 'saved'
   objectFields.clear()
   editBases.clear()
   objectUndo.clear()
+  unsavedSettings.clear()
   showEditSaveState('idle')
+  drawSave()
   for (const layer of scanSplatLayers.values()) disposeScanSplatLayer(layer)
   scanSplatLayers.clear()
   refusedSplatScans.clear()
@@ -1397,7 +1526,8 @@ function updateLabels(): void {
   const roomSpots: RoomSpot[] = []
   for (const label of labels) {
     // The phone's 3D view marks its things and nothing else. The editor marks the things of the room it is in.
-    if (!isLabelVisible(label) || (ROOM_VIEW_ON && !label.room) || (DESK_ON && label.target && !thingMarked(label.target))) {
+    const thing = DESK_ON ? markedThing(label) : undefined
+    if (!isLabelVisible(label) || (ROOM_VIEW_ON && !label.room) || (thing && !thingMarked(thing))) {
       label.el.classList.add('is-hidden')
       continue
     }
@@ -1517,13 +1647,13 @@ function drawRoomMarks(spots: RoomSpot[], plates: ScreenBox[], width: number, he
     ? spots.map((spot) => ({ spot, far: Math.hypot(spot.x - deskMouse!.x, spot.y - deskMouse!.y) })).sort((a, b) => a.far - b.far)[0]
     : undefined
   const pointed = near && near.far <= DESK_HOVER_PX ? near.spot.label : null
-  const order = (label: Label3D): number => (picked !== null && label.target === picked ? -2 : label === pointed ? -1 : label.room!.rank)
+  const order = (label: Label3D): number => (picked !== null && markedThing(label) === picked ? -2 : label === pointed ? -1 : label.room!.rank)
   const things: RoomMarkThing[] = spots
     .sort((a, b) => order(a.label) - order(b.label))
     .map(({ label, x, y }) => {
       const { key, named } = label.room!
       byKey.set(key, label)
-      if (DESK_ON) label.el.classList.toggle('is-picked', label.target === picked)
+      if (DESK_ON) label.el.classList.toggle('is-picked', markedThing(label) === picked)
       return { key, x, y, nameWidth: order(label) < 0 || (named && !namesOff) ? estimateChipWidth(label.el.textContent ?? '') : null }
     })
   const { dots, bubbles } = placeRoomMarks(things, { width, height, top: LABEL_MIN_TOP, nameHeight: DESK_ON ? DESK_CHIP_HEIGHT : ROOM_CHIP_HEIGHT, avoid: plates })
@@ -1588,6 +1718,7 @@ function isLabelVisible(label: Label3D): boolean {
 
 async function loadWorldProject(): Promise<void> {
   const gen = ++worldGen
+  worldLoadFailed = false
   showLoading(true, 'Loading world...')
   roomView?.loading(true)
   scanToPickAgain = selectedScanId ?? scanToPickAgain
@@ -1599,17 +1730,24 @@ async function loadWorldProject(): Promise<void> {
     if (gen !== worldGen) return
     const [loadedWorld, locations, projects] = await Promise.all([
       fetchJson<WorldProject>(activeWorldUrl()),
-      fetchJson<ProjectLocationEntry[]>('/project-locations').catch(() => []),
+      fetchJson<ProjectLocationEntry[]>('/project-locations').catch(() => null),
       fetchJson<Project[]>('/projects').catch(() => []),
     ])
     if (gen !== worldGen) return
-    projectLocations = locations
+    projectLocations = locations ?? []
+    placesListed = locations !== null
     knownProjects = projects
+    closeWalk?.()
     const scopedWorld = scopeWorldToActiveProject(loadedWorld)
     world = scopedWorld
     // Every scan loads with this world's patches (applyStoredPatches), or with a newer world's taken since.
     editBases.loaded(scopedWorld)
     sceneAuthoring.loaded(scopedWorld)
+    // The share route's answer says it better (loadShareLinks), so a place read again keeps what that said.
+    if (mayIn !== scopedWorld.shareSlug) {
+      mayIn = scopedWorld.shareSlug
+      setMay(mayFromLink(loadedWorld.members ?? [], accessToken))
+    }
     currentProject = projects.find(project => project.projectId === activeProjectId) ?? null
     if (roomView) {
       roomArea = findRoomArea()
@@ -1617,9 +1755,8 @@ async function loadWorldProject(): Promise<void> {
     }
     refreshExpectedAnchorPins()
     nameThePage(scopedWorld.name)
-    if (scopedWorld.scans.length === 0) {
-      showPlaceholder('No scans here yet', 'Scan a room with your phone or headset, and it appears here.', { label: 'Scan this Place', icon: 'camera', run: openScanner })
-    } else document.getElementById('viewer-placeholder')!.classList.add('is-hidden')
+    if (scopedWorld.scans.length === 0) showNoScans()
+    else document.getElementById('viewer-placeholder')!.classList.add('is-hidden')
 
     buildScanList(scopedWorld.scans)
     stitch?.refresh()
@@ -1628,7 +1765,9 @@ async function loadWorldProject(): Promise<void> {
     renderProjectHierarchyEditor()
     renderPlaceMenu()
     void readThingPhotos()
-    refreshPanel()
+    // A place switched to from inside a room opens whole, and the room's Scans is no list of the whole place.
+    if (DESK_ON && !panelTabs(homePicked).includes(panelTab)) switchSidebarTab(panelTab, false)
+    else refreshPanel()
     void geoMap.updatePins(projectLocations, activeProjectId)
     void loadShareLinks()
     // The external splats this Place keeps, listed to be shown on request (./place-splat-layers.ts).
@@ -1648,12 +1787,14 @@ async function loadWorldProject(): Promise<void> {
       // A headset's photo with its tags (./frame-tags.ts).
       switchSidebarTab('photos')
     } else if (asked && query.get('edit') === '1') pickPage('scan')
+    const walkLayer=query.get('walk')
+    if (DESK_ON && asked && pick && (walkLayer==='photo'||walkLayer==='plan'||walkLayer==='points'||walkLayer==='splat'||walkLayer==='room')) {
+      void reviewWalk(pick,walkLayer)
+    }
     scanToPickAgain = null
 
-    if (scopedWorld.scans.length === 0) {
-      roomView?.failed('No scans here yet. Scan a room with your phone or headset, and it appears here.')
-      return
-    }
+    // showNoScans, above, has said so in the view, the list of scans and the phone's 3D view.
+    if (scopedWorld.scans.length === 0) return
 
     const results = await Promise.allSettled(scopedWorld.scans.map(scan => enqueueScanLoad(scan, scene!)))
     if (gen !== worldGen) return
@@ -1668,12 +1809,15 @@ async function loadWorldProject(): Promise<void> {
       const newest = scopedWorld.scans
         .filter(scan => loadedScans.get(scan.scanId)?.loaded)
         .sort((a, b) => (Date.parse(b.capturedAt ?? '') || 0) - (Date.parse(a.capturedAt ?? '') || 0))[0]
+      // The scan the address named, or the one whose page a reload kept open: deskReady shows its floor and frames it.
+      const kept = asked || picked === 'scan' ? selectedScanId : null
       // A scan or a thing picked while the scans were loading stays picked: the job buttons run on it.
-      if (selectedScanId || selectedTransformTarget) keepSelection(newest?.scanId)
+      const pickedMeanwhile = Boolean(selectedScanId || selectedTransformTarget)
+      if (pickedMeanwhile) keepSelection(newest?.scanId)
       else if (newest) selectScan(newest.scanId, true)
       else fitCamera(worldGroup)
       roomReady()
-      deskReady()
+      deskReady(kept, asked || pickedMeanwhile)
       lineUpReady()
     } else {
       showPlaceholder('Nothing could be drawn', 'Open Scans to see what each scan is waiting for, or which one failed.', { label: 'Try again', icon: 'refresh', run: () => void loadWorldProject() })
@@ -1700,20 +1844,44 @@ function showPlaceholder(text: string, hint: string, action?: { label: string; i
   if (!action) return
   const button = document.createElement('button')
   button.type = 'button'
-  button.className = 'placeholder-action'
+  button.className = 'placeholder-action ed-btn is-fill'
   button.innerHTML = `${icon(action.icon)}<span></span>`
   button.querySelector('span')!.textContent = action.label
   button.addEventListener('click', action.run)
   placeholder.appendChild(button)
 }
 
+/** What an empty place says under "No scans here yet": how to fill it, to somebody who may, and what comes, to the rest. */
+function noScansHint(): string {
+  return canEdit() ? 'Scan a room with your phone or headset, and it appears here.' : 'Scans made of this place appear here.'
+}
+
+/**
+ * A place with no scans says so, in the view, the list of scans and the phone's 3D view. Somebody who may change it has Scan
+ * this Place under that.
+ */
+function showNoScans(): void {
+  if (canEdit()) showPlaceholder('No scans here yet', noScansHint(), { label: 'Scan this Place', icon: 'camera', run: openScanner })
+  else showPlaceholder('No scans here yet', noScansHint())
+  setText('scan-list-empty', `No scans here yet. ${noScansHint()}`)
+  roomView?.failed(`No scans here yet. ${noScansHint()}`)
+}
+
 function openScanner(): void {
   location.assign(activeProjectId ? `/?project=${encodeURIComponent(activeProjectId)}` : '/')
 }
 
+/** True while no Place is open because the one asked for could not be read: the left panel then lists nothing. */
+let worldLoadFailed = false
+
 /** A Place that did not load says why in plain words, never the server's raw answer. */
 function showWorldLoadFailure(status: number | undefined, gen: number): void {
-  if (!world) setText('toolbar-project-name', 'No Place open')
+  if (!world) {
+    setText('toolbar-project-name', 'No Place open')
+    worldLoadFailed = true
+    endHint(false)
+    homePanel?.refresh()
+  }
   if (roomView) {
     roomView.failed(status === 401 ? 'This server only shows it to people who are signed in.' : status === 403 ? 'This link cannot open this Place.' : status === 404 ? 'This Place is not on this server.' : status ? `The server answered ${status}.` : 'The Scan server did not answer.')
   }
@@ -1739,16 +1907,9 @@ async function offerSignIn(gen: number): Promise<void> {
   if (!placeholder || placeholder.querySelector('.placeholder-action')) return
   const button = document.createElement('button')
   button.type = 'button'
-  button.className = 'placeholder-action'
+  button.className = 'placeholder-action ed-btn is-fill'
   button.textContent = 'Sign in'
-  button.addEventListener('click', () => {
-    // An app signs in through the system browser; a web page goes to the server's sign-in and comes back.
-    if (isNativeShell()) void beginShellSignIn().catch((error: unknown) => say({ message: errorMessage(error), kind: 'err' }))
-    else {
-      leavingToSignIn()
-      location.assign(apiUrl(`/authenticate/oidc?redirect=${encodeURIComponent(`/editor${location.search}`)}`))
-    }
-  })
+  button.addEventListener('click', goSignIn)
   placeholder.appendChild(button)
 }
 
@@ -1777,13 +1938,28 @@ function scopeWorldToActiveProject(source: WorldProject): WorldProject {
   }
 }
 
-/** Changes not on the server: pending saves, and moves not yet saved (a move whose save failed is one change). */
+/**
+ * Changes not on the server: pending saves, moves not yet saved (a move whose save failed is one change), settings
+ * (unsavedSettingCount) and what can't be read (unreadableCount).
+ */
 function unsavedChangeCount(): number {
-  return unsavedChanges(editSaves, stitch?.unsaved().map((object) => object.uuid) ?? [])
+  return unsavedChanges(editSaves, stitch?.unsaved().map((object) => object.uuid) ?? []) + unsavedSettingCount() + unreadableCount()
+}
+
+/** A thing's fields holding what can't be read: kept as typed and marked, but not sent, so not saved. */
+function unreadableCount(): number {
+  return detailsPanel.unreadable() + fieldsPanel.unreadable()
+}
+
+/** Settings not on the server: saves that didn't go through and a scan's words that wait for Use yours or Keep theirs. */
+function unsavedSettingCount(): number {
+  return unsavedSettings.size + document.querySelectorAll('.scan-details-form [data-whose]:not([hidden])').length
 }
 
 /** The question a switch of places asks first: it drops the edits that have not reached the server, a move not saved too. */
 function leavesUnsaved(): boolean {
+  // A field saves itself when it is left, so what is being typed is counted too (Back leaves no field first).
+  if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
   const unsaved = unsavedChangeCount()
   return unsaved === 0 || window.confirm(`${unsaved} ${unsaved === 1 ? 'change is' : 'changes are'} not saved. Switch Places anyway?`)
 }
@@ -1816,6 +1992,16 @@ function openPlace(projectId: string, roomId: string | null = null): void {
   letGoOfMove()
   moveMode?.exit()
   geoMap.close()
+  // Each place opens calm: what the last one had switched on is off again and the things have their names. Dots coloured
+  // by kind keep the things' shapes they colour (setColour). The grid stays as it was left (initWorldScene).
+  if (DESK_ON) {
+    shapesBefore = false
+    for (const type of LAYER_ORDER) {
+      const on = layerStartsOn(type) || (type === 'detections' && dotColour === 'kind')
+      if (globalLayerVisible[type] !== on) setLayerVisible(type, on)
+    }
+    document.body.classList.remove('room-view-no-names')
+  }
   void loadWorldProject()
 }
 
@@ -1832,7 +2018,11 @@ const placeHistory = createPlaceHistory({
 function renderPlaceMenu(): void {
   const list = document.getElementById('place-menu-list')
   if (!list) return
-  drawPlaceMenu(list, placeMenuView(projectLocations, knownProjects, activeProjectId), (projectId) => {
+  // The open place as its world names it: listed, ticked, when the list of places has no row for it.
+  const open = world && activeProjectId && world.projectId === activeProjectId
+    ? { projectId: activeProjectId, name: world.name, lat: null, lng: null, address: null, scanCount: world.scans.length }
+    : null
+  drawPlaceMenu(list, placeMenuView(placesListed ? projectLocations : null, knownProjects, activeProjectId, open), (projectId) => {
     closePlaceMenu()
     selectActiveProject(projectId)
   })
@@ -1968,10 +2158,12 @@ function renderProjectHierarchyEditor(): void {
   if (!currentProject) return
   const project = currentProject
 
+  // Each field saves itself, so the answer to one can come while the next is being typed in.
+  const fill = (field: HTMLInputElement, value: string): void => { if (document.activeElement !== field) field.value = value }
   type.value = project.placeType ?? ''
-  name.value = project.name
-  building.value = project.buildingName ?? hierarchyContextFromAncestors(project, 'building')
-  floor.value = project.floorName ?? hierarchyContextFromAncestors(project, 'floor')
+  fill(name, project.name)
+  fill(building, project.buildingName ?? hierarchyContextFromAncestors(project, 'building'))
+  fill(floor, project.floorName ?? hierarchyContextFromAncestors(project, 'floor'))
   setHierarchySuggestions('project-building-name-options', hierarchyNameCandidates('building'))
   setHierarchySuggestions('project-floor-name-options', hierarchyNameCandidates('floor'))
   syncProjectHierarchyFields()
@@ -1979,84 +2171,54 @@ function renderProjectHierarchyEditor(): void {
   updateProjectHierarchyPreview()
 }
 
+/** Saves what the form says of the bigger place this one is in, if it says something else than the place does. */
 async function saveProjectHierarchy(): Promise<void> {
-  const type = document.getElementById('project-place-type') as HTMLSelectElement | null
-  const name = document.getElementById('project-place-name') as HTMLInputElement | null
-  const floor = document.getElementById('project-floor-name') as HTMLInputElement | null
-  const building = document.getElementById('project-building-name') as HTMLInputElement | null
-  const status = document.getElementById('project-hierarchy-status')
-  const button = document.getElementById('project-hierarchy-save') as HTMLButtonElement | null
-  if (!currentProject || !type || !name || !floor || !building) return
-
-  const nextName = name.value.trim()
-  const nextType = type.value as Project['placeType'] | ''
-  const nextBuildingName = nextType === 'building'
-    ? nextName
-    : building.value.trim()
-  const nextFloorName = nextType === 'floor'
-    ? nextName
-    : nextType === 'room'
-      ? floor.value.trim()
-      : ''
-  if (!nextName) {
-    if (status) status.textContent = 'Enter a name before saving this Place.'
-    name.focus()
+  const value = (id: string): string => (document.getElementById(id) as HTMLInputElement | HTMLSelectElement).value.trim()
+  const status = document.getElementById('project-hierarchy-status')!
+  const project = currentProject
+  if (!project) return
+  const name = value('project-place-name')
+  if (!name) {
+    status.textContent = PLACE_SETTINGS_COPY.nameMissing
     return
   }
-
-  if (button) button.disabled = true
-  if (status) status.textContent = 'Saving Place structure...'
-  try {
-    const response = await fetch(withAccessToken(`/projects/${encodeURIComponent(currentProject.projectId)}`), {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        ...currentProject,
-        // The Place as this editor read it (TAM-7): someone else's save since is a 409, not overwritten. A body field, as
-        // the georeference's expectedVersion is: a shell's editor calls the server from another origin, and the server's
-        // CORS admits no If-Match header.
-        expectedUpdatedAt: currentProject.updatedAt,
-        name: nextName,
-        placeType: nextType || undefined,
-        parentProjectId: nextType ? matchingParentProjectId(nextType, nextBuildingName, nextFloorName) : null,
-        buildingName: nextBuildingName || undefined,
-        floorName: nextFloorName || undefined,
-        roomName: nextType === 'room' ? nextName : undefined,
-      }),
-    })
-    if (response.status === 409) {
-      // Someone else saved the Place after this editor read it: their version is shown, and the person saves again.
-      const answer = await response.json().catch(() => null) as { current?: Project } | null
-      if (answer?.current) {
-        currentProject = answer.current
-        knownProjects = knownProjects.map(project => project.projectId === answer.current!.projectId ? answer.current! : project)
-        renderProjectHierarchyEditor()
-      }
-      if (status) status.textContent = 'Someone else changed this Place after you opened it. Their version is shown: make your change again.'
-      return
-    }
-    if (!response.ok) throw new Error(await response.text())
-    const updated = await response.json() as Project
-    currentProject = updated
-    knownProjects = knownProjects.map(project => project.projectId === updated.projectId ? updated : project)
-    if (world) world.name = updated.name
-    nameThePage(updated.name)
-    renderProjectHierarchyEditor()
-    renderPlaceMenu()
-    refreshPanel()
-    if (status) status.textContent = 'Place structure saved.'
-  } catch (error) {
-    if (status) status.textContent = `Could not save: ${errorMessage(error)}`
-  } finally {
-    if (button) button.disabled = false
+  const placeType = value('project-place-type') as Project['placeType'] | ''
+  const buildingName = placeType === 'building' ? name : value('project-building-name')
+  const floorName = placeType === 'floor' ? name : placeType === 'room' ? value('project-floor-name') : ''
+  const next: Pick<Project, 'placeType' | 'parentProjectId' | 'buildingName' | 'floorName' | 'roomName'> = {
+    placeType: placeType || undefined,
+    parentProjectId: placeType ? matchingParentProjectId(placeType, buildingName, floorName) : null,
+    buildingName: buildingName || undefined,
+    floorName: floorName || undefined,
+    roomName: placeType === 'room' ? name : undefined,
   }
+  const renamed = name !== project.name
+  // Only what the form says differently from the place as this editor read it is sent, so a field somebody else changed
+  // meanwhile stays as they left it: the save is made again on their version when they saved first (putPlaceChange).
+  const read = { ...project, parentProjectId: project.parentProjectId ?? null }
+  const changed = Object.fromEntries(Object.entries(next).filter(([key, value]) => read[key as keyof typeof next] !== value)) as Partial<typeof next>
+  if (!renamed && Object.keys(changed).length === 0) {
+    // The form says what the place has: nothing of it waits for Try again.
+    settingAnswered(PLACE_FORM_KEY, null, saveProjectHierarchy)
+    return
+  }
+  status.textContent = 'Saving…'
+  // Try again saves what the form says then, which has everything of it not saved yet.
+  const what = renamed ? UNDO_COPY.placeName : 'placeType' in changed ? UNDO_COPY.placeLevel : UNDO_COPY.placePart
+  const problem = await editPlace(what, (base) => ({ ...base, ...changed, ...(renamed ? { name } : {}) }),
+    { key: PLACE_FORM_KEY, again: saveProjectHierarchy })
+  if (currentProject?.projectId === project.projectId) status.textContent = problem ?? 'Saved.'
 }
+
+/** What the place settings' form waits under when it isn't saved (unsavedSettings). */
+const PLACE_FORM_KEY = 'place:form'
 
 /** The editor's left panel (./home-panel.ts). The phone's pages of this editor have none. */
 let homePanel: HomePanel | null = null
 const homePanelHost: HomePanelHost = {
   placeName: () => currentProject?.name ?? world?.name ?? 'Home',
   ready: () => world !== null,
+  failed: () => worldLoadFailed,
   rooms: () => panelState().rooms,
   floors: () => panelState().floors,
   floor: () => deskFloor,
@@ -2078,8 +2240,10 @@ const homePanelHost: HomePanelHost = {
     return lead ? placementVerdictFor(lead) : null
   },
   notes: panelNotes,
-  canEdit: () => true,
+  canEdit,
+  canComment: () => may !== 'look',
   lineUp: (room) => startRoomLineUp(room.id),
+  addRoom,
   scan: openAddRoom,
   more: roomMenu,
   photo: async (photo) => {
@@ -2182,7 +2346,9 @@ function roomFloor(roomId: string, scanIds: readonly string[]): RoomTiles | null
   const of = scanIds.map((id) => {
     const loaded = loadedScans.get(id)!
     loaded.root.updateWorldMatrix(true, false)
-    return `${id} ${loaded.points.length} ${loaded.root.matrixWorld.elements.map((n) => n.toFixed(3)).join()}`
+    // Its points, not its clouds: the quick preview a scan opens with is one cloud and so is the full file after it.
+    const points = loaded.points.reduce((sum, cloud) => sum + (cloud.geometry.getAttribute('position')?.count ?? 0), 0)
+    return `${id} ${points} ${loaded.root.matrixWorld.elements.map((n) => n.toFixed(3)).join()}`
   }).join(' ')
   const kept = roomFloors.get(roomId)
   if (kept?.of === of) return kept.tiles
@@ -2197,7 +2363,13 @@ function refreshPanel(): void {
   scheduleScanHealth()
   const selected = world?.scans.find((scan) => scan.scanId === selectedScanId) ?? null
   if (photosTabOpen()) void showFrameTags(selected?.sessionId ?? null, selected?.scanId)
-  for (const [scanId, item] of scanItems) item.hidden = homePicked !== null && !inRoomHere(scanId)
+  // One read of the edits for every row: each read walks every loaded scan.
+  let edits: ResolvedEdits | undefined
+  for (const [scanId, item] of scanItems) {
+    item.hidden = homePicked !== null && !inRoomHere(scanId)
+    const scan = world?.scans.find((one) => one.scanId === scanId)
+    if (scan && !item.hidden) drawScanRow(item, scan, edits ??= resolvedEdits())
+  }
   homePanel?.refresh()
   findBox?.refresh()
   drawJobsLine()
@@ -2345,9 +2517,7 @@ function buildScanList(scans: ScanManifest[]): void {
 
   if (scans.length === 0) {
     listEl.innerHTML = `
-      <div id="scan-list-empty">
-        No scans here yet.<br>Scan a room with your phone or headset, and it appears here.
-      </div>`
+      <p id="scan-list-empty" class="ed-say">No scans here yet. ${noScansHint()}</p>`
     // A Place with no scans has no banner to show: the last Place's must not stay on the screen.
     frameReference.sync()
     return
@@ -2380,22 +2550,41 @@ function buildScanItem(scan: ScanManifest): HTMLElement {
   item.dataset['scanId'] = scan.scanId
   item.dataset['filename'] = scan.filename
 
-  const details = document.createElement('div')
-  // What the capture check found is the chip below (./scan-health.ts), which the load status does not overwrite.
-  const qualityLabel = scan.status.replace('-', ' ')
-  details.innerHTML = `
-    <div class="scan-name" title="${escHtml(scan.filename)}">${escHtml(scan.name || scan.filename.replace(/\.glb$/, ''))}</div>
-    <div class="scan-notes"${scan.notes ? '' : ' hidden'}>${escHtml(scan.notes ?? '')}</div>
-    <div class="scan-meta-block">${scanMetaHtmlFor(scan, currentProject?.spatialFrame?.method, escHtml, isHandPlaced(world?.editPatches ?? [], scan))}</div>
-    <div class="scan-status" data-review-status="${escHtml(scan.status)}">${escHtml(qualityLabel)}</div>
-  `
-  // The capture verdict and the checklist stay, whatever the load status says afterwards.
+  item.innerHTML = `
+    <div class="ed-row"><button type="button" class="ed-row-main"><span class="ed-row-words">
+      <span class="ed-row-title scan-name" title="${escHtml(scan.filename)}"></span>
+      <span class="ed-row-sub scan-line"></span>
+      <span class="ed-row-sub scan-notes"${scan.notes ? '' : ' hidden'}>${escHtml(scan.notes ?? '')}</span>
+      <span class="ed-row-sub scan-status" data-review-status="${escHtml(scan.status)}"></span>
+    </span></button></div>`
+  drawScanRow(item, scan)
+  // What the capture check found, and how the scan was placed, are in the checklist the row opens (./scan-health.ts).
   const health = scanHealthPanel?.elementFor(document, scan)
-  if (health) details.appendChild(health)
-
-  item.append(details)
+  const meta = document.createElement('div')
+  meta.className = 'scan-meta-block'
+  meta.innerHTML = scanMetaHtmlFor(scan, currentProject?.spatialFrame?.method, escHtml, isHandPlaced(world?.editPatches ?? [], scan))
+  health?.querySelector('summary')?.after(meta)
+  if (health) item.append(health)
   item.addEventListener('click', () => openScan(scan.scanId))
+  writeScanStatus(item, scan.status.replace('-', ' '))
   return item
+}
+
+/** A scan's title and line in the list. Its things and whether it is lined up change while the editor is open. */
+function drawScanRow(item: HTMLElement, scan: ScanManifest, edits?: ResolvedEdits): void {
+  const words = scanRowWords(scan, inventoryItems(scan.scanId, edits).length, scanLinedUp(scan, world), Date.now())
+  for (const [part, text] of [['.scan-name', words.title], ['.scan-line', words.line]] as const) {
+    const el = item.querySelector<HTMLElement>(part)
+    if (el && el.textContent !== text) el.textContent = text
+  }
+}
+
+/** What loading a scan has come to. A row says it only until the scan is there. */
+function writeScanStatus(item: HTMLElement, status: string): void {
+  const line = item.querySelector<HTMLElement>('.scan-status')
+  if (!line) return
+  line.textContent = status
+  line.hidden = /^(ready|optimized)\b/i.test(status)
 }
 
 async function removeScanFromServer(
@@ -2534,8 +2723,8 @@ function showScanDetails(details: Pick<ScanDetailsAnswer, 'scanId' | 'name' | 'n
     else delete row.notes
   }
   const item = scanItems.get(details.scanId)
-  const nameEl = item?.querySelector<HTMLElement>('.scan-name')
-  if (nameEl) nameEl.textContent = details.name
+  const scan = world?.scans.find((one) => one.scanId === details.scanId)
+  if (item && scan) drawScanRow(item, scan)
   const notesEl = item?.querySelector<HTMLElement>('.scan-notes')
   if (notesEl) {
     notesEl.textContent = details.notes ?? ''
@@ -2544,8 +2733,8 @@ function showScanDetails(details: Pick<ScanDetailsAnswer, 'scanId' | 'name' | 'n
 }
 
 /**
- * The form under a scan's row that names it and keeps notes about it (TAM-9). It reads the name, the notes and their
- * revision first, and a save names that revision: one made meanwhile somewhere else is shown, not overwritten unseen.
+ * The form with a scan's name and notes. Each saves itself when it is left and Undo puts back what was there. Where
+ * somebody else changed the same one meanwhile, the form says so and asks whose stays.
  */
 async function openScanDetailsForm(item: HTMLElement, scanId: string): Promise<void> {
   if (!world) return
@@ -2554,24 +2743,26 @@ async function openScanDetailsForm(item: HTMLElement, scanId: string): Promise<v
   const form = document.createElement('form')
   form.className = 'scan-details-form ed-compose'
   form.noValidate = true
+  form.dataset['scan'] = scanId
   // The lengths are the server's caps (SCAN_NAME_MAX_LENGTH and SCAN_NOTES_MAX_LENGTH, server/world/scan_details.ts).
   form.innerHTML = `
     <label for="scan-name">Name</label><input id="scan-name" name="name" maxlength="120" autocomplete="off" disabled>
     <label for="scan-notes">Notes</label><textarea id="scan-notes" name="notes" rows="3" maxlength="4000" disabled></textarea>
     <p class="ed-say scan-details-status" role="status" aria-live="polite">Reading the name and notes…</p>
-    <div class="ed-pair"><button class="ed-btn is-fill is-small" type="submit" disabled>Save</button><button class="ed-btn is-line is-small" type="button" data-action="cancel">Cancel</button></div>`
-  // The form's clicks and keys are its own: a click on the row would select the scan again and move the camera to it.
-  form.addEventListener('click', (event) => event.stopPropagation())
+    <div class="ed-pair" data-whose hidden><button class="ed-btn is-line is-small" type="button" data-keep="mine">Use yours</button><button class="ed-btn is-line is-small" type="button" data-keep="theirs">Keep theirs</button></div>
+    <button class="ed-btn is-line is-small" type="submit" disabled>Done</button>`
   form.addEventListener('keydown', (event) => {
     event.stopPropagation()
     if (event.key === 'Escape') form.remove()
   })
-  form.querySelector('[data-action="cancel"]')?.addEventListener('click', () => form.remove())
   item.appendChild(form)
-  const nameInput = form.querySelector<HTMLInputElement>('input[name="name"]')!
-  const notesInput = form.querySelector<HTMLTextAreaElement>('textarea[name="notes"]')!
-  const saveButton = form.querySelector<HTMLButtonElement>('button[type="submit"]')!
+  const inputs = {
+    name: form.querySelector<HTMLInputElement>('input[name="name"]')!,
+    notes: form.querySelector<HTMLTextAreaElement>('textarea[name="notes"]')!,
+  }
+  const done = form.querySelector<HTMLButtonElement>('button[type="submit"]')!
   const status = form.querySelector<HTMLElement>('.scan-details-status')!
+  const whose = form.querySelector<HTMLElement>('[data-whose]')!
 
   const read = await fetchScanDetails(slug, scanId, scanGeoEnv())
   if (!form.isConnected) return
@@ -2579,41 +2770,150 @@ async function openScanDetailsForm(item: HTMLElement, scanId: string): Promise<v
     status.textContent = 'Could not read this scan\'s name and notes. Check the connection and try again.'
     return
   }
-  let revision = read.revision
-  nameInput.value = read.name
-  notesInput.value = read.notes ?? ''
-  for (const control of [nameInput, notesInput, saveButton]) control.disabled = false
+  let kept: Pick<ScanDetailsAnswer, 'name' | 'notes' | 'revision'> = read
+  inputs.name.value = read.name
+  inputs.notes.value = read.notes ?? ''
+  for (const control of [inputs.name, inputs.notes, done]) control.disabled = false
   status.textContent = ''
-  nameInput.focus()
+  inputs.name.focus()
 
+  type Field = keyof typeof inputs
+  const typed = (field: Field): string => field === 'name' || inputs[field].value.trim() === '' ? inputs[field].value.trim() : inputs[field].value
+  /** Takes what the server has now. A field nobody typed in shows it, so Done doesn't send the old words over it. */
+  const take = (now: typeof kept): void => {
+    for (const field of ['name', 'notes'] as const) {
+      if (typed(field) === (kept[field] ?? '')) inputs[field].value = now[field] ?? ''
+    }
+    kept = now
+  }
+  /** How a save of `field` went, kept for Try again in the top bar while its Place is on screen (settingAnswered). */
+  const answered = (field: Field, problem: string | null): void => {
+    if (world?.shareSlug === slug) settingAnswered(`scan-${field}:${scanId}`, problem, () => { queue(field); return saving })
+  }
+  /**
+   * The words of each field that lost to somebody else's newer ones. They aren't sent again, by Done or Try again, until
+   * Use yours is pressed or something else is typed: whose stay is the person's to say.
+   */
+  const refused: Partial<Record<Field, string>> = {}
+  /** Asks whose words stay in `field`. */
+  const ask = (field: Field): void => {
+    status.textContent = field === 'name'
+      ? `Someone else changed the name to "${kept.name}" while this was open.`
+      : 'Someone else changed the notes while this was open.'
+    whose.hidden = false
+    whose.dataset['whose'] = field
+  }
+  /** Saves one of the two and resolves with whether it is as the form has it. */
+  const save = async (field: Field, again = true): Promise<boolean> => {
+    const value = typed(field)
+    if (value === (kept[field] ?? '')) {
+      answered(field, null)
+      return true
+    }
+    if (refused[field] === value) {
+      ask(field)
+      return false
+    }
+    if (field === 'name' && !value) {
+      status.textContent = 'A scan needs a name.'
+      return false
+    }
+    status.textContent = 'Saving…'
+    const before = kept[field] ?? ''
+    const outcome = await saveScanField(slug, scanId, kept.revision, field, value)
+    if (outcome.status === 'saved') {
+      // Undo belongs to the Place on screen: a save answered after a switch to another one isn't put on its stack.
+      if (world?.shareSlug === slug) {
+        const saved = outcome.details[field]
+        objectUndo.putBack(field === 'name' ? UNDO_COPY.scanName : UNDO_COPY.scanNotes, () => putScanFieldBack(slug, scanId, field, before, saved))
+        renderObjectUndo()
+      }
+      answered(field, null)
+      take(outcome.details)
+      status.textContent = 'Saved.'
+      // Something new typed over words that lost answers the question.
+      delete refused[field]
+      if (whose.dataset['whose'] === field) whose.hidden = true
+      return true
+    }
+    if (outcome.status === 'conflict') {
+      // Someone else saved meanwhile. If what they changed was the other one, this one is saved on top of theirs.
+      const mine = outcome.current[field] === kept[field]
+      take(outcome.current)
+      if (mine && again) return save(field, false)
+      refused[field] = value
+      ask(field)
+      // Not saved while the form asks (unsavedSettingCount), and Try again can't answer it.
+      answered(field, null)
+      return false
+    }
+    status.textContent = outcome.status === 'invalid' ? outcome.reasons.join(' ') : outcome.reason
+    // One the server refused for good isn't sent again until it is changed.
+    answered(field, outcome.status === 'invalid' || refusedForGood(outcome.httpStatus) ? REFUSED_COPY : outcome.reason)
+    return false
+  }
+  // An Undo of this scan's name or notes (putScanFieldBack) is shown here too, with the revision it was given.
+  form.addEventListener('scan-details', (event) => take((event as CustomEvent<ScanDetailsAnswer>).detail))
+  // One after the other, so each is sent with the revision the last one was given. Each counts as on its way from the
+  // moment it is queued, so leaving the page while it waits its turn asks first.
+  let saving = Promise.resolve(true)
+  const queue = (field: Field): void => {
+    const previous = saving
+    saving = savingSetting(async () => {
+      await previous
+      return save(field)
+    })
+  }
+  for (const field of ['name', 'notes'] as const) inputs[field].addEventListener('change', () => queue(field))
+  whose.addEventListener('click', (event) => {
+    const keep = (event.target as Element).closest<HTMLElement>('[data-keep]')?.dataset['keep']
+    if (!keep) return
+    const field = whose.dataset['whose'] as Field
+    whose.hidden = true
+    delete refused[field]
+    if (keep === 'theirs') {
+      inputs[field].value = kept[field] ?? ''
+      status.textContent = ''
+    } else queue(field)
+    inputs[field].focus()
+  })
   form.addEventListener('submit', (event) => {
     event.preventDefault()
-    void (async () => {
-      const name = nameInput.value.trim()
-      if (!name) {
-        status.textContent = 'A scan needs a name.'
-        return
-      }
-      saveButton.disabled = true
-      status.textContent = 'Saving…'
-      const notes = notesInput.value.trim() === '' ? null : notesInput.value
-      const outcome = await saveScanDetails(slug, scanId, revision, { name, notes }, scanGeoEnv())
-      saveButton.disabled = false
-      if (!form.isConnected) return
-      if (outcome.status === 'saved') {
-        showScanDetails(outcome.details)
-        form.remove()
-        void refreshWorldScans()
-      } else if (outcome.status === 'conflict') {
-        // Someone else saved meanwhile: the row shows theirs, the form keeps these, and a second Save replaces theirs.
-        revision = outcome.current.revision
-        showScanDetails(outcome.current)
-        status.textContent = `This scan was renamed or its notes changed elsewhere while this was open: it is now "${outcome.current.name}". Save again to replace that with what is here, or Cancel to keep it.`
-      } else {
-        status.textContent = outcome.status === 'invalid' ? outcome.reasons.join(' ') : outcome.reason
-      }
-    })()
+    saving = saving.then(async () => await save('name') && await save('notes'))
+    void saving.then((all) => { if (all) form.remove() })
   })
+}
+
+/** Saves a scan's name or its notes and shows what the server has now, also where somebody else's newer one stays. */
+async function saveScanField(slug: string, scanId: string, revision: number, field: 'name' | 'notes', value: string): Promise<ScanDetailsSaveOutcome> {
+  const change = field === 'name' ? { name: value } : { notes: value === '' ? null : value }
+  const outcome = await savingSetting(() => saveScanDetails(slug, scanId, revision, change, scanGeoEnv()))
+  const now = outcome.status === 'saved' ? outcome.details : outcome.status === 'conflict' ? outcome.current : null
+  if (now && world?.shareSlug === slug) {
+    showScanDetails(now)
+    if (outcome.status === 'saved') void refreshWorldScans()
+    drawPicked()
+  }
+  return outcome
+}
+
+/**
+ * Undo of a scan's name or notes: what was there before (`value`) is saved again, while the scan still has what this editor
+ * saved (`saved`). Somebody else's change since is theirs, as it is for a thing (src/world/object-revert.ts).
+ */
+async function putScanFieldBack(slug: string, scanId: string, field: 'name' | 'notes', value: string, saved: string | null): Promise<string | null> {
+  const now = await fetchScanDetails(slug, scanId, scanGeoEnv())
+  if (!now) return ROOM_COPY.notSaved
+  if ((now[field] ?? '') !== (saved ?? '')) return SETTING_CHANGED_SINCE
+  const outcome = await saveScanField(slug, scanId, now.revision, field, value)
+  if (outcome.status === 'conflict') return ROOM_COPY.notSaved
+  if (outcome.status === 'invalid' || (outcome.status === 'failed' && refusedForGood(outcome.httpStatus))) return REFUSED_COPY
+  if (outcome.status !== 'saved') return outcome.reason
+  // A form open on the scan shows it and takes its revision, so its next save isn't taken for somebody else's.
+  for (const open of document.querySelectorAll<HTMLElement>('.scan-details-form')) {
+    if (open.dataset['scan'] === scanId) open.dispatchEvent(new CustomEvent('scan-details', { detail: outcome.details }))
+  }
+  return null
 }
 
 /**
@@ -2930,6 +3230,12 @@ function upgradeSemanticMeshes(root: THREE.Object3D, scanId: string): void {
       continue
     }
 
+    // The editor keeps a thing's box, a captured one too, for picking until Shapes of things is on or it is picked.
+    if (DESK_ON) {
+      drawThing(node, shapeDrawn(lod))
+      drawThing(lod, shapeDrawn(lod))
+    }
+
     // Keep the same LOD edit target and its saved overrides, but never swap a captured
     // texture for a generic model as the camera gets closer.
     if (hasCaptureTexture(mesh)) {
@@ -2940,10 +3246,7 @@ function upgradeSemanticMeshes(root: THREE.Object3D, scanId: string): void {
     const medium = createMediumPolyAsset(label)
     medium.userData = lod.userData
     lod.addLevel(medium, 4)
-    if (DESK_ON) {
-      drawThing(node, shapeDrawn(lod))
-      drawThing(lod, shapeDrawn(lod))
-    }
+    if (DESK_ON) drawThing(medium, shapeDrawn(lod))
 
     void loadSemanticAsset(label).then((high) => {
       high.userData = lod.userData
@@ -3182,10 +3485,11 @@ function collectLayerNodes(root: THREE.Object3D): Map<LayerType, Set<THREE.Objec
       leaveDepthOutOfRays(obj)
     } else if (obj instanceof THREE.Mesh) {
       // The runtime's room planes are the Planes layer, its meshes the Meshes layer (./scene-nodes.ts). The marker of an
-      // object added by hand is an object's mesh, whatever its label says ("floor lamp").
+      // object added by hand and a detected thing's box, wires and stand-ins are an object's meshes, whatever its label
+      // says ("floor lamp"). Filed with the floors, which the editor starts hidden, a thing would never be drawn.
       const structure = sceneNodeOf(obj, root)
       if (structure) addLayerNode(layers, structure.type === 'xr_plane' ? 'floor' : 'mesh', obj)
-      else if (isUserObject(obj)) addLayerNode(layers, 'mesh', obj)
+      else if (isUserObject(obj) || data['label'] || hasLabelledAncestor(obj, root)) addLayerNode(layers, 'mesh', obj)
       else if (name.includes('floor')) addLayerNode(layers, 'floor', obj)
       else addLayerNode(layers, 'mesh', obj)
     } else if (obj instanceof THREE.Line || obj instanceof THREE.LineSegments) {
@@ -3735,7 +4039,6 @@ function renderQualityStepper(current: QualityTier): void {
       step.setAttribute('aria-current', 'step')
     }
     step.innerHTML = `
-      <div class="quality-step-tick">${i <= currentIdx ? '●' : ''}</div>
       <div class="quality-step-label">${escHtml(QUALITY_TIER_LABELS[tier])}</div>
     `
     stepper.appendChild(step)
@@ -4995,7 +5298,10 @@ async function addSplat(source: SplatSource, from: { typed?: string; kept?: Plac
   }
   if (kept) keptSplatRows.delete(kept.targetId)
   renderSplatList()
-  if (kept || !keep) {
+  if (!kept && !canEdit()) {
+    // Keeping it writes to the Place, which this link may not: it is shown to this window alone.
+    setSplatStatus('Shown in this window only: this link can\'t keep anything in the Place.')
+  } else if (kept || !keep) {
     setSplatStatus(source.kind === 'file'
       ? 'Shown in this window only: a splat loaded from a file is not kept in the Place. Load it from an address to keep it.'
       : '')
@@ -5090,7 +5396,7 @@ function renderSplatList(): void {
   list.innerHTML = ''
 
   if (loadedSplats.size === 0 && keptSplatRows.size === 0) {
-    list.innerHTML = '<div class="layer-meta">No splats loaded.</div>'
+    list.innerHTML = '<p class="ed-say">No splats loaded.</p>'
     return
   }
 
@@ -5104,27 +5410,28 @@ function renderSplatList(): void {
     row.className = 'layer-item'
 
     const left = document.createElement('div')
-    left.classList.add('vu-min-w-0')
     left.innerHTML = `
       <div class="layer-name">${escHtml(loaded.label)}</div>
-      <div class="layer-meta">${loaded.mesh.numSplats.toLocaleString()} splats${escHtml(note)}${where}</div>
+      <div class="ed-say">${loaded.mesh.numSplats.toLocaleString()} splats${escHtml(note)}${where}</div>
     `
 
     const actions = document.createElement('div')
-    actions.style.cssText = 'display:flex;gap:6px;flex-shrink:0;'
+    actions.className = 'ed-pair'
     if (kept) {
       const hide = document.createElement('button')
-      hide.className = 'job-btn'
+      hide.className = 'ed-btn is-line is-small'
       hide.textContent = 'Hide'
       hide.title = 'Take it off this screen; the Place still keeps it'
       hide.addEventListener('click', () => hideSplat(loaded.id))
       actions.append(hide)
     }
     const remove = document.createElement('button')
-    remove.className = 'job-btn'
-    remove.textContent = '✕'
+    remove.className = 'ed-btn is-line is-small'
+    remove.textContent = 'Remove'
     remove.title = kept ? 'Remove splat and take it out of this Place' : 'Remove splat'
     remove.setAttribute('aria-label', remove.title)
+    // Taking a kept splat out of the Place writes to it: Hide is how a link that can't change the Place puts it away.
+    if (kept) remove.dataset['edit'] = ''
     remove.addEventListener('click', () => removeSplat(loaded.id))
     actions.append(remove)
 
@@ -5139,30 +5446,30 @@ function renderSplatList(): void {
     row.className = 'layer-item'
 
     const left = document.createElement('div')
-    left.style.minWidth = '0'
     const name = document.createElement('div')
     name.className = 'layer-name'
     name.textContent = kept.label
     name.title = kept.url
     const meta = document.createElement('div')
-    meta.className = 'layer-meta'
+    meta.className = 'ed-say'
     meta.textContent = entry.loading
       ? 'Loading…'
       : entry.message ?? `Kept in this Place · from ${splatAddressSource(kept.url)} · not loaded in this window`
     left.append(name, meta)
 
     const actions = document.createElement('div')
-    actions.style.cssText = 'display:flex;gap:6px;flex-shrink:0;'
+    actions.className = 'ed-pair'
     const show = document.createElement('button')
-    show.className = 'job-btn'
+    show.className = 'ed-btn is-line is-small'
     show.textContent = 'Show'
     show.disabled = entry.loading
     show.addEventListener('click', () => void addSplat({ kind: 'url', url: apiUrl(kept.url) }, { kept }))
     const remove = document.createElement('button')
-    remove.className = 'job-btn'
-    remove.textContent = '✕'
+    remove.className = 'ed-btn is-line is-small'
+    remove.textContent = 'Remove'
     remove.title = 'Take it out of this Place'
     remove.setAttribute('aria-label', remove.title)
+    remove.dataset['edit'] = ''
     remove.disabled = entry.loading
     remove.addEventListener('click', () => {
       if (window.confirm(takeOutOfPlaceQuestion(kept.label, false))) void forgetKeptSplat(kept)
@@ -5204,6 +5511,8 @@ function selectEditableObject(obj: THREE.Object3D, open = true): void {
   renderJobTypeHint()
   scanLayers.render()
   applyLayerVisibility()
+  // The left panel's Things list marks the picked row, and a pick in the view with the right panel already open opens nothing else.
+  refreshPanel()
 }
 
 /**
@@ -5271,11 +5580,9 @@ function syncThingForms(obj: THREE.Object3D | null): void {
   tagMenu?.show(thing ? taggedThing(thing) : null)
   if (!thing) return
   objectPanel.sync(thing)
-  const tagInfo = editor.getTagInfo(thing)
-  const data = editor.getInspectorData(thing)
   const note = document.getElementById('edit-notes') as HTMLTextAreaElement
-  if (document.activeElement !== note) note.value = tagInfo?.notes ?? data.notes ?? ''
-  const tag = tagInfo?.tag ?? data.tag
+  if (document.activeElement !== note) note.value = noteOf(thing)
+  const tag = editor.getTagInfo(thing)?.tag ?? editor.getInspectorData(thing).tag
   for (const chip of document.querySelectorAll<HTMLElement>('#tag-grid .tag-chip')) chip.classList.toggle('active', chip.dataset['tag'] === tag)
   updateTransformReadout()
 }
@@ -5682,6 +5989,7 @@ async function ensureFloorPlanFiles(scanIds: string[]): Promise<void> {
 
 /** Turns Add a thing on or off. Measuring is turned off while it is on: both take the next click. */
 function setAddToolActive(on: boolean): void {
+  if (on && !canEdit()) return
   if (on) setMeasuring(null)
   addTool.setActive(on)
   drawTools()
@@ -5759,7 +6067,7 @@ async function addUserObject(
   const gen = worldGen
   const askLabel = roomPlaceLabel
   const label = askLabel ? await askLabel() : await promptObjectLabel({
-    where: where ?? `in ${asked.manifest.name || asked.manifest.filename}`,
+    where: where ?? `in ${roomOrScan(asked.manifest)}`,
     suggestions: newObjectSuggestions(),
   })
   if (askLabel) {
@@ -6184,7 +6492,8 @@ const showFrameTags = createFrameTagPanel(
   (path, signal) => fetch(withAccessToken(path), { signal, cache: 'no-store', redirect: 'error' }),
   path => signedMediaUrl(path, accessToken),
   {
-    path: scanId => world ? '/worlds/' + encodeURIComponent(world.shareSlug) + '/photo-candidates/' + encodeURIComponent(scanId) : null,
+    // Confirm one object saves a thing, so somebody who can't change the place isn't offered the check.
+    path: scanId => world && canEdit() ? '/worlds/' + encodeURIComponent(world.shareSlug) + '/photo-candidates/' + encodeURIComponent(scanId) : null,
     async approve(item, label) {
       if (!world || selectedScanId !== item.scanId || !world.scans.some(s => s.scanId === item.scanId)) throw new Error('Scan changed')
       await postEditPatch({
@@ -6317,7 +6626,7 @@ function renderJobs(jobs: WorldJob[]): void {
   list.innerHTML = ''
 
   if (jobs.length === 0) {
-    list.innerHTML = '<div class="layer-meta">No jobs queued yet.</div>'
+    list.innerHTML = '<p class="ed-say">No jobs queued yet.</p>'
     return
   }
 
@@ -6390,10 +6699,15 @@ function closeShareQrCodes(): void {
   }
 }
 
+/** The place's link for a phone, as the share links gave it, and the room Add a room was opened for, which it names too. */
+let placeScan: PhoneScan | undefined
+let scanRoom: string | null = null
+
 /** Empties Add a room of the place's link. A switch of places calls this, so the last one's key does not stay up. */
 function clearShareLinks(): void {
   closeShareQrCodes()
   closeShare()
+  scanRoom = null
   renderScannerShare(undefined)
 }
 
@@ -6431,7 +6745,7 @@ function buildQrDisclosure(url: string, roleLabel: string, showLabel: string, si
 
   const button = document.createElement('button')
   button.type = 'button'
-  button.className = 'qr-link-btn'
+  button.className = 'ed-btn is-line is-small'
   button.textContent = showLabel
   button.title = `Show a scannable code for the ${roleLabel} link`
   button.setAttribute('aria-expanded', 'false')
@@ -6456,7 +6770,7 @@ function buildQrDisclosure(url: string, roleLabel: string, showLabel: string, si
         <div class="qr-caption">${caption !== undefined ? escHtml(caption) : `Anyone who scans this gets <b>${escHtml(roleLabel)}</b> access to this place. Links do not expire and cannot be revoked.`}</div>
       `
     } catch (error) {
-      panel.innerHTML = `<div class="layer-meta">QR unavailable: ${escHtml(errorMessage(error))}</div>`
+      panel.innerHTML = `<p class="ed-say">QR unavailable: ${escHtml(errorMessage(error))}</p>`
     }
     panel.hidden = false
     button.textContent = 'Hide code'
@@ -6477,9 +6791,14 @@ async function loadShareLinks(): Promise<void> {
   try {
     // What a phone with no key gets is asked while the links load: it decides what the phone-scan link holds (./device-link.ts).
     const access = fetchDeviceAccess(world.shareSlug)
-    const payload = await fetchJson<ShareLinksResponse>(`/worlds/${encodeURIComponent(world.shareSlug)}/share`)
+    const sharePath = withAccessToken(`/worlds/${encodeURIComponent(world.shareSlug)}/share`)
+    // Asked in the place's load burst, so a dropped request is asked again, as fetchJson does.
+    const response = await withTransientRetry(() => fetch(sharePath))
+    const payload = await response.json().catch(() => ({})) as Partial<ShareLinksResponse>
     // Links for a Place that has since been switched away from do not fill this menu.
     if (gen !== worldGen) return
+    setMay(mayFromShare(response.status, payload.role, may))
+    if (!response.ok || !payload.links) throw new Error(String(response.status))
     agentsHref = agentsPageHref(payload.links, location.search)
     const scan = payload.links['scanner'] ? phoneScan(payload.links, onScreen.toString(), apiBase() || location.origin, await access) : undefined
     if (gen !== worldGen) return
@@ -6494,9 +6813,11 @@ async function loadShareLinks(): Promise<void> {
 
 /**
  * The link a phone scans into this place with, in Add a room. Its QR stays behind an explicit click. The link names the
- * place and holds no key where a sign-in does the job (./device-link.ts, `phoneScan`).
+ * place and holds no key where a sign-in does the job (./device-link.ts, `phoneScan`), and the room to scan, if any.
  */
-function renderScannerShare(scan: PhoneScan | undefined): void {
+function renderScannerShare(place: PhoneScan | undefined): void {
+  placeScan = place
+  const scan = place && phoneScanInRoom(place, scanRoom)
   const target = document.getElementById('scanner-share-host')
   if (!target) return
   target.replaceChildren()
@@ -6733,6 +7054,8 @@ function layerFacts(): LayerFacts {
 // ─── Layer visibility ────────────────────────────────────────────────────────
 
 function applyLayerVisibility(): void {
+  // A thing hidden, shown again or left out by Find a thing changes which five are named (decorateRoomChips).
+  marksStale = true
   spaceViews.unwind()
   // Dots hide the wires of the surfaces behind them.
   const dots = editor.mode !== 'wireframe'
@@ -6788,7 +7111,7 @@ function applyLayerVisibility(): void {
 function setLayerVisible(type: LayerType, visible: boolean): void {
   globalLayerVisible[type] = visible
   if (DESK_ON && type === 'detections') {
-    for (const label of labels) if (label.target) drawThing(label.target, shapeDrawn(label.target))
+    for (const label of labels) if (label.target) drawShapeOf(label)
   }
   applyLayerVisibility()
 }
@@ -7000,7 +7323,8 @@ function renderPlacementFlag(): void {
       reveal: openPlacePage,
     })
     host.addEventListener('click', (event) => {
-      if ((event.target as HTMLElement).closest('[data-action="replace-by-gps"]')) locationPanel?.open()
+      // The action is `data-edit`: it opens Place settings, where a link that can't change the Place has nothing to do.
+      if (canEdit() && (event.target as HTMLElement).closest('[data-action="replace-by-gps"]')) locationPanel?.open()
     })
   }
   void locationPanel?.refresh()
@@ -7032,11 +7356,15 @@ function updateScaleWidget(): void {
   const MIN_PX = 58
   const MAX_PX = 130
 
+  // Measured along the screen, at what the camera looks at. Along a side of the room the bar shrank as the view turned
+  // towards it while the label under it grew to 20 m over a room of 5 m.
+  const across = new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 0)
+
   let meters = 0
   let px = 0
   let closest = Infinity
   for (const rung of RUNGS) {
-    const width = projectedPixelDistance(controls.target, controls.target.clone().add(new THREE.Vector3(rung, 0, 0)))
+    const width = projectedPixelDistance(controls.target, controls.target.clone().addScaledVector(across, rung))
     if (!(width > 0)) continue
     if (width >= MIN_PX && width <= MAX_PX) {
       meters = rung
@@ -7051,9 +7379,8 @@ function updateScaleWidget(): void {
     }
   }
 
-  // Nothing measured — a camera looking straight down the axis being measured
-  // projects every rung to zero width. Hold the last good reading rather than
-  // draw a bar with no length under a unit it does not stand for.
+  // Nothing measured: the view has no width yet, or the camera stands on its target. Hold the last good reading rather
+  // than draw a bar with no length under a unit it does not stand for.
   if (!meters) return
 
   scaleBar.style.setProperty('--scale-bar-width', `${Math.min(MAX_PX, px).toFixed(0)}px`)
@@ -7124,6 +7451,8 @@ function focusItem(item: InventoryItem): void {
   framed = null
   if (planOn) slideTo(target)
   else {
+    // A turn to the thing's room, or a reframe as the panel let go, would carry the view back off the thing.
+    glide.stop()
     const direction = new THREE.Vector3()
     camera.getWorldDirection(direction)
     if (direction.lengthSq() === 0) direction.set(0, 0, -1)
@@ -7230,7 +7559,9 @@ function openRoomMarkAt(clientX: number, clientY: number, slackPx: number): bool
 
 function openRoomThing(label: Label3D): void {
   const target = label.target ?? label.object
-  if (target && (DESK_ON || (roomView && !roomView.isPlacing && !roomView.isMoving))) pickFromView(target)
+  // A thing being moved keeps the view to itself until Done or Cancel (A22), as it does a click on the canvas.
+  if (!target || roomView?.isMoving || doing) return
+  if (DESK_ON || (roomView && !roomView.isPlacing)) pickFromView(target)
 }
 
 /** A bubble's things as a list, biggest first: "7 things here". */
@@ -7300,8 +7631,8 @@ function scanForObject(obj: THREE.Object3D): LoadedScan | null {
 
 function setScanStatus(scanId: string, status: string): void {
   scheduleScanHealth()
-  const statusEl = scanItems.get(scanId)?.querySelector<HTMLElement>('.scan-status')
-  if (statusEl) statusEl.textContent = status
+  const item = scanItems.get(scanId)
+  if (item) writeScanStatus(item, status)
 }
 
 function showLoading(visible: boolean, text = 'Loading scan...'): void {
@@ -7416,7 +7747,16 @@ let droppedEdits = 0
 let editConflictNote = ''
 
 /** The copy when an unsaved edit can still be sent again. */
-const RETRY_COPY = 'Not saved. Save again to retry.'
+const RETRY_COPY = 'Not saved yet. Trying again by itself.'
+
+/** The copy when the server refused a change for good, an edit or a setting: sending it again would be refused again. */
+const REFUSED_COPY = 'Not saved. The server refused this change.'
+
+/** Whether the server refused a setting's save for good: a 4xx other than 408 and 429 (isPermanentEditError) or 409. */
+function refusedForGood(status: number | undefined): boolean {
+  // A 409 says the setting changed meanwhile: it is made again on the newer version, or the next try is.
+  return status !== 409 && isPermanentEditError({ status })
+}
 
 /**
  * The copy when the server refused an unsaved edit. A refused edit is never sent again, so a retry
@@ -7427,7 +7767,7 @@ const RETRY_COPY = 'Not saved. Save again to retry.'
  */
 function refusalCopy(): string {
   if (editSaves.pendingCount > editSaves.refusedCount) return RETRY_COPY
-  if (editSaves.linkRefusedCount !== editSaves.refusedCount) return 'Not saved. The server refused this change.'
+  if (editSaves.linkRefusedCount !== editSaves.refusedCount) return REFUSED_COPY
   // With sign-in on, an account may save to any Place here, so a person the server has not signed in is refused for that,
   // whatever link they opened, and the way forward is to sign in.
   return accountState === 'signed-out' ? 'Not saved. Sign in to save changes.' : 'Not saved. This link cannot save changes.'
@@ -7445,23 +7785,25 @@ function showEditSaveState(state: EditSaveState | 'idle'): void {
   if (state !== 'idle') droppedEdits = 0
   if (droppedEdits > 0) {
     line.textContent = `✕ ${droppedEdits} ${droppedEdits === 1 ? 'change was' : 'changes were'} not saved before the Place reloaded.`
-    line.className = 'vu-save-status is-error'
+    line.className = 'ed-saved is-error'
     return
   }
   if (state === 'conflict') {
     // A save lost to someone else's newer change, which is drawn now (TAM-7). It is not pending: nothing retries it.
     line.textContent = `Not saved. ${editConflictNote}${editSaves.pendingCount > 0 ? ' Other changes are not saved yet.' : ''}`
-    line.className = 'vu-save-status is-warn'
+    line.className = 'ed-saved is-warn'
     return
   }
   line.textContent = { saving: 'Saving…', saved: 'Saved', failed: notSavedCopy(), idle: '' }[state]
-  line.className = `vu-save-status ${state === 'failed' ? 'is-error' : state === 'saved' ? 'is-ok' : 'is-muted'}`
+  line.className = `ed-saved ${state === 'failed' ? 'is-error' : state === 'saved' ? 'is-ok' : 'is-muted'}`
 }
 
 // Unsaved edits live only in memory, so a reload or a leave would lose them. Ask first while an
 // edit is pending or still posting. With nothing pending the page is left alone.
 window.addEventListener('beforeunload', (event) => {
-  if (editSaves.pendingCount === 0 && !editSaves.inFlight && !editSaves.hasDraft()) return
+  // A field saves itself when it is left, so what is being typed is on its way too.
+  if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
+  if (editSaves.pendingCount === 0 && !editSaves.inFlight && !editSaves.hasDraft() && settingSaves === 0 && unsavedSettingCount() === 0 && unreadableCount() === 0) return
   event.preventDefault()
   event.returnValue = ''
 })
@@ -7518,11 +7860,13 @@ for (const tab of document.querySelectorAll<HTMLButtonElement>('#sidebar-tabs .e
 document.getElementById('project-place-type')?.addEventListener('change', () => {
   syncProjectHierarchyFields()
   updateProjectHierarchyPreview()
+  void saveProjectHierarchy()
 })
-document.getElementById('project-place-name')?.addEventListener('input', updateProjectHierarchyPreview)
-document.getElementById('project-floor-name')?.addEventListener('input', updateProjectHierarchyPreview)
-document.getElementById('project-building-name')?.addEventListener('input', updateProjectHierarchyPreview)
-document.getElementById('project-hierarchy-save')?.addEventListener('click', () => void saveProjectHierarchy())
+for (const id of ['project-place-name', 'project-floor-name', 'project-building-name']) {
+  const field = document.getElementById(id) as HTMLInputElement | null
+  field?.addEventListener('input', updateProjectHierarchyPreview)
+  field?.addEventListener('change', () => void saveProjectHierarchy())
+}
 
 const tagGrid = document.getElementById('tag-grid')!
 for (const tag of SEMANTIC_TAGS) {
@@ -7553,15 +7897,26 @@ document.getElementById('edit-clear-tag')?.addEventListener('click', () => {
   syncThingForms(obj)
 })
 
-document.getElementById('thing-note')?.addEventListener('submit', (event) => {
-  event.preventDefault()
+function noteOf(node: THREE.Object3D): string {
+  return String(editor.getTagInfo(node)?.notes ?? editor.getInspectorData(node).notes ?? '')
+}
+
+/** Saves the picked thing's note as it is typed now. An emptied one is a clear. */
+function saveNote(): void {
   const obj = selectedTransformTarget
   if (!obj || obj.userData['scope'] === 'scan-root') return
-  const note = document.getElementById('edit-notes') as HTMLTextAreaElement
-  // A note on an untagged object is stored without a tag, so it claims no category. An emptied note is a clear.
-  void saveObjectFields(obj, { notes: note.value.trim() ? note.value : null })
-  ;(event.currentTarget as HTMLFormElement).hidden = true
+  const typed = (document.getElementById('edit-notes') as HTMLTextAreaElement).value
+  const note = typed.trim() ? typed : null
+  if ((note ?? '') === noteOf(obj)) return
+  void saveObjectFields(obj, { notes: note })
   drawPicked()
+}
+
+document.getElementById('edit-notes')?.addEventListener('change', saveNote)
+document.getElementById('thing-note')?.addEventListener('submit', (event) => {
+  event.preventDefault()
+  saveNote()
+  ;(event.currentTarget as HTMLFormElement).hidden = true
 })
 
 document.getElementById('btn-reset-camera')!.addEventListener('click', () => {
@@ -7575,17 +7930,39 @@ document.getElementById('btn-reset-camera')!.addEventListener('click', () => {
   }
 })
 
-/** Save in the top bar is there only while a change hasn't reached the server. */
+/**
+ * The top bar says when a change isn't saved, an edit or a setting (unsavedSettings), sends it again on a press or says why
+ * it can't.
+ */
 function drawSave(): void {
-  document.getElementById('btn-save-changes')!.hidden = editSaves.pendingCount === 0 || editSaves.inFlight
+  const button = document.getElementById('btn-save-changes')!
+  button.hidden = (editSaves.pendingCount === 0 && unsavedSettings.size === 0) || editSaves.inFlight || settingSaves > 0
+  if (button.hidden) return
+  document.getElementById('save-changes-say')!.textContent = savesWaiting() || settingsWait() ? 'Not saved. Try again' : 'Not saved'
+  button.title = unsavedCopy()
+}
+
+/** Whether a setting that isn't saved can be sent again: one the server refused for good isn't. */
+function settingsWait(): boolean {
+  return [...unsavedSettings.values()].some(Boolean)
+}
+
+/** What is said of the changes that aren't saved: the edits' (notSavedCopy), or else the settings'. */
+function unsavedCopy(): string {
+  if (editSaves.pendingCount > 0) return notSavedCopy()
+  return settingsWait() ? ROOM_COPY.notSaved : REFUSED_COPY
 }
 
 document.getElementById('btn-save-changes')!.addEventListener('click', () => {
   const gen = worldGen
-  void editSaves.save(null).then((saved) => {
+  void (async () => {
+    const saved = editSaves.pendingCount === 0 || await editSaves.save(null)
+    // Then the settings, one after the other, while their Place is on screen. A refused one is not sent again.
+    for (const again of [...unsavedSettings.values()]) if (again && gen === worldGen) await again()
+    if (gen !== worldGen) return
     // A refused edit is not sent again, so only a pending one can be tried again.
-    if (gen === worldGen) say(saved ? { message: 'Saved.', kind: 'ok' } : { message: notSavedCopy(), kind: 'err' })
-  })
+    say(saved && unsavedSettings.size === 0 ? { message: 'Saved.', kind: 'ok' } : { message: unsavedCopy(), kind: 'err' })
+  })()
 })
 
 document.getElementById('job-type')?.addEventListener('change', renderJobTypeHint)
@@ -7618,7 +7995,9 @@ document.getElementById('btn-queue-job')?.addEventListener('click', () => {
   })
 })
 
-document.getElementById('review-comment-submit')?.addEventListener('click', () => {
+// Add is the form's submit button, so the form has to keep the browser from sending itself and reloading the page.
+document.getElementById('review-comment-form')?.addEventListener('submit', (event) => {
+  event.preventDefault()
   void addReviewComment()
 })
 
@@ -7760,10 +8139,11 @@ const strips = mountToolStrips({
 let hinting = DESK_ON && !hintSeen(EDITOR_HINT_KEY)
 strips.hint(hinting)
 
-function endHint(): void {
+/** `seen` is false where there was nothing to look around in: the next visit says it again. */
+function endHint(seen = true): void {
   if (!hinting) return
   hinting = false
-  markHintSeen(EDITOR_HINT_KEY)
+  if (seen) markHintSeen(EDITOR_HINT_KEY)
   strips.hint(false)
 }
 
@@ -8137,7 +8517,7 @@ const drawJobsLine = mountJobsLine({
     return scan ? roomOrScan(scan) : null
   }, roomServerName(), Date.now()),
   serverName: roomServerName,
-  canEdit: homePanelHost.canEdit,
+  canEdit,
   again(line) {
     selectScan(line.scanId, false)
     void makeMore({ kind: line.kind, state: 'failed', job: line.job })
@@ -8154,6 +8534,7 @@ function closeShare(): void {
   void deskSheets.clear()
 }
 
+document.getElementById('bar-sign-in')!.addEventListener('click', goSignIn)
 document.getElementById('btn-share')!.addEventListener('click', () => {
   void openShareSheet({
     scanId: homePicked === null ? null : deskRooms().find((entry) => entry.room.id === homePicked)?.scanIds[0] ?? null,
@@ -8202,9 +8583,14 @@ function undoTargetNode(entry: UndoEntry): THREE.Object3D | null {
 }
 
 /**
- * The top bar's Undo for this editor's changes to things (TAM-14). It waits while an edit is on its way to the server: that
- * edit is the newest and it is on the stack only once the server has stored it.
+ * Whether Undo waits: an edit or a setting is on its way to the server, or an edit waits to be sent again. That one is the
+ * newest and goes on the stack only once it is saved, so the one before it would be taken back in its place.
  */
+function undoWaits(): boolean {
+  return objectUndoBusy || settingSaves > 0 || editSaves.inFlight || editSaves.pendingCount > editSaves.refusedCount
+}
+
+/** The top bar's Undo for this editor's changes to things (TAM-14). It waits while a change is on its way (undoWaits). */
 function renderObjectUndo(): void {
   const button = document.getElementById('edit-undo-btn') as HTMLButtonElement | null
   if (!button) return
@@ -8213,17 +8599,17 @@ function renderObjectUndo(): void {
   if (!entry) return
   const node = undoTargetNode(entry)
   const label = node ? String(node.userData['label'] ?? '').trim() : ''
-  const what = label ? `${entry.action}: ${label}` : entry.action
-  // The last change was to a Thing, which Undo cannot take back (./object-undo.ts): said so and no older edit offered.
-  button.title = entry.undoable ? `${VIEW_COPY.undo} ${what}` : `Can't undo ${what}. ${THING_UNDO_NOTE}`
-  button.setAttribute('aria-label', entry.undoable ? button.title : `Can't undo ${what}`)
-  button.disabled = !entry.undoable || objectUndoBusy || editSaves.inFlight || editSaves.pendingCount > editSaves.refusedCount
+  const what = entry.what ?? (label ? `${entry.action}: ${label}` : entry.action)
+  button.title = `${VIEW_COPY.undo} ${what}`
+  button.setAttribute('aria-label', button.title)
+  button.disabled = undoWaits()
 }
 
 /** Take back this editor's newest object edit (TAM-14). What is asked, and what is kept, is in ./object-undo.ts. */
 async function undoObjectEdit(): Promise<void> {
   const entry = objectUndo.newest()
-  if (!entry || !entry.undoable || !world || objectUndoBusy) return
+  if (!entry || !world || objectUndoBusy) return
+  if (entry.back) return undoSetting(entry, entry.back)
   const node = undoTargetNode(entry)
   // The replay that draws the undo sets the object's stored moves again, so a move of it not saved yet would be lost.
   if (node && stitch?.isUnsaved(node)) {
@@ -8245,9 +8631,9 @@ async function undoObjectEdit(): Promise<void> {
       stillCurrent: () => gen === worldGen,
       take: (answered, patch) => {
         world = scopeWorldToActiveProject(answered)
-        // The undo's scan, which draws it (every scan, when the move took its Thing along), and any other editor's
-        // patches the answer brought.
-        drawTakenWorld(patch, [entry.thingMoved ? null : entry.scanId])
+        // The undo's scan, which draws it (every scan, when the edit reached its Thing). Any other editor's
+        // patches the answer brought are drawn too.
+        drawTakenWorld(patch, [entry.everyScan ? null : entry.scanId])
         // A selected object the undo changed shows its fields again. One the undo took away (an add) is let go.
         if (node && editor.selectedObject === node) {
           if (objectHidden(node)) clearSelection()
@@ -8270,6 +8656,30 @@ async function undoObjectEdit(): Promise<void> {
   }
 }
 
+/**
+ * Why Undo doesn't take back a setting: it was changed again after this editor's change, by somebody else or another way.
+ * Asking again would be refused again, so the change leaves the stack, as an object edit the server refuses for good does.
+ */
+const SETTING_CHANGED_SINCE = 'It was changed again since. Change it back by hand.'
+
+/**
+ * Undo of a change the server keeps no patch of: what was there before is saved again. One that can't be, because the
+ * setting changed since or the server refused it for good (REFUSED_COPY), leaves the stack as undoLeavesStack has an
+ * object edit's do. One that didn't reach the server, or met a server error, stays for another try.
+ */
+async function undoSetting(entry: UndoEntry, back: () => Promise<string | null>): Promise<void> {
+  const gen = worldGen
+  objectUndoBusy = true
+  renderObjectUndo()
+  const problem = await back()
+  objectUndoBusy = false
+  if (gen === worldGen) {
+    if (!problem || problem === SETTING_CHANGED_SINCE || problem === REFUSED_COPY) objectUndo.remove(entry.patchId)
+    sayUndo(problem ?? 'Undone.', problem ? 'err' : 'plain')
+  }
+  renderObjectUndo()
+}
+
 function sayUndo(message: string, kind: 'plain' | 'err' = 'plain'): void {
   // The phone's 3D view says it itself.
   if (DESK_ON) say({ message, kind })
@@ -8279,7 +8689,8 @@ document.getElementById('edit-undo-btn')?.addEventListener('click', () => void u
 window.addEventListener('keydown', (event) => {
   if (!DESK_ON || event.key.toLowerCase() !== 'z' || !(event.ctrlKey || event.metaKey) || event.shiftKey || event.altKey || typing(event)) return
   event.preventDefault()
-  if (!doing) void undoObjectEdit()
+  // As the button does: a change on its way isn't on the stack yet, so the one before it would be taken back in its place.
+  if (!doing && !undoWaits()) void undoObjectEdit()
 })
 
 /** The name of what the gizmo would move, for the Move banner. */
@@ -8468,7 +8879,7 @@ function closeSheets(): void {
 
 /** The one next step a checklist row offers. */
 function healthAction(scan: ScanManifest, row: HealthRow): HealthAction | null {
-  if (row.state === 'ok') return null
+  if (row.state === 'ok' || !canEdit()) return null
   if (row.id === 'objects' && row.state === 'check') return { label: 'Check next', icon: 'target', run: () => checkNextObject(scan.scanId) }
   if (row.id === 'placement') {
     return { label: 'Move it', icon: 'move', run: () => startLineUp(scan.scanId) }
@@ -8581,7 +8992,10 @@ async function connectServerEvents(): Promise<void> {
       }
     } catch { /* malformed event — ignore */ }
   })
-  ws.addEventListener('open', () => strips.trouble(false))
+  ws.addEventListener('open', () => {
+    strips.trouble(false)
+    saveRetry.now()
+  })
   ws.addEventListener('close', () => {
     void askServer()
     // A link holder with no session is refused by /events too, so it is not asked again every three seconds.
@@ -9041,9 +9455,13 @@ const photoInventory = createPhotoInventory({
   objects: photoObjects,
   // One URL token for a session's folder of keyframes in a shell, as the frame textures use (src/shared/url-token.ts).
   photoUrl: (rgbUrl) => signedMediaUrl(rgbUrl, accessToken, 'folder'),
-  canEdit: () => true,
+  canEdit,
   pickedId: () => (pickedPage() === 'thing' && selectedTransformTarget ? stableObjectId(selectedTransformTarget) : null),
-  chosen: dropPicked,
+  chosen: () => {
+    // The panel over the view would lie over the photo.
+    panels.letGo()
+    dropPicked()
+  },
   openThing: (node) => selectEditableObject(node),
   compare(scanId, frame, stage) {
     const loaded = loadedScans.get(scanId)
@@ -9358,26 +9776,37 @@ function tileGroup(tiles: RoomTiles): THREE.Group {
 function decorateRoomChips(): void {
   marksStale = false
   const groups = new Map<string, Array<{ id: string, size: number, confidence?: number, label: Label3D, unsure: boolean }>>()
-  const rooms = DESK_ON ? new Set(homeRooms().map((room) => room.id)) : null
+  // In the editor a room is the scans that show where it is (roomStandsOn), the ones thingMarked marks while the view is in
+  // it. A scan that lies beside its room has its own five names.
+  const standsOn = DESK_ON
+    ? new Map(viewRooms().flatMap(({ room, scanIds }) => roomStandsOn(scanIds).map((scanId) => [scanId, room.id] as const)))
+    : null
+  if (standsOn) {
+    deskRoomScans.clear()
+    for (const [scanId, roomId] of standsOn) if (roomId === homePicked) deskRoomScans.add(scanId)
+  }
   for (const label of labels) {
-    const target = label.target ?? (DESK_ON ? undefined : label.object)
+    const target = markedThing(label)
     if (!target || (!DESK_ON && label.scanId && !roomScanIds.has(label.scanId))) continue
     const data = editor.getInspectorData(target)
-    const box = new THREE.Box3().setFromObject(target)
+    // The thing's own box, as the phone's view has it: in the editor its LOD also holds stand-in models of a size of their own.
+    const box = scanGeometryBounds(target)
     const size = box.isEmpty() ? 0 : box.getSize(new THREE.Vector3()).length()
     const named = data.labelSource === 'user'
     const unsure = viewThingUnsure({ confidence: data.confidence, named, byHand: data.origin === 'user' })
     const fresh = label.el.dataset['roomThing'] === undefined
     // The five biggest are named: of the phone's room, or of each room in the editor.
-    const scan = rooms && label.scanId ? loadedScans.get(label.scanId)?.manifest : undefined
-    const group = rooms && scan ? homeRoomOf(scan, rooms) : ''
+    const group = standsOn && label.scanId ? standsOn.get(label.scanId) ?? `scan:${label.scanId}` : ''
     if (!groups.has(group)) groups.set(group, [])
     groups.get(group)!.push({ id: label.el.dataset['roomThing'] ?? (label.el.dataset['roomThing'] = String(markCount++)), size, confidence: data.confidence, label, unsure })
     // A finger's tap goes through the canvas (openRoomMarkAt). This is a screen reader's.
     if (fresh) label.el.addEventListener('click', () => openRoomThing(label))
   }
+  // In the editor a thing taken out, or one Find a thing leaves out, gives its name to the next biggest.
+  const shown = (label: Label3D): boolean =>
+    !DESK_ON || (!(label.object && hiddenByPatch(label.object)) && matchesObjectFilter(label.text, objectFilter))
   for (const things of groups.values()) {
-    const named = namedThingIds(things)
+    const named = namedThingIds(things.filter((thing) => shown(thing.label)))
     things.sort((a, b) => b.size - a.size || (b.confidence ?? 1) - (a.confidence ?? 1))
     for (const [rank, thing] of things.entries()) {
       thing.label.room = { key: thing.id, rank, named: named.has(thing.id) }
@@ -9403,6 +9832,8 @@ const deskRoomScans = new Set<string>()
 let deskMouse: { x: number, y: number } | null = null
 /** The picked thing whose shape is drawn while the others' aren't. */
 let shapeOf: THREE.Object3D | null = null
+/** What was picked when drawPickedShape last looked: a thing, or a scan or panoptic marker that has no shape to keep. */
+let shapeAsked: THREE.Object3D | null = null
 
 /**
  * Whether the editor marks a thing: the picked one, what Find a thing asks for and the things of the room the view is
@@ -9415,6 +9846,14 @@ function thingMarked(target: THREE.Object3D): boolean {
   return scanId !== undefined && deskRoomScans.has(scanId)
 }
 
+/**
+ * The thing a chip marks: the object it names. On the phone that is whatever node a chip is on. In the editor it is a
+ * placed object's marker too (./panoptic-layer.ts), which has no edit target, so its chip is a mark like a thing's.
+ */
+function markedThing(label: Label3D): THREE.Object3D | undefined {
+  return label.target ?? (!DESK_ON || label.object?.userData['panopticTier'] !== undefined ? label.object : undefined)
+}
+
 function roomOfThing(target: THREE.Object3D): string | null {
   const scan = scanForObject(target)?.manifest
   return scan ? homeRoomOf(scan, new Set(homeRooms().map((room) => room.id))) : null
@@ -9425,13 +9864,23 @@ function shapeDrawn(target: THREE.Object3D): boolean {
   return DESK_ON && (globalLayerVisible.detections || target === shapeOf)
 }
 
+/**
+ * Draws a thing's shape or keeps it for picking only: its labelled node, which holds the wires the exporter hung on it,
+ * and the LOD with its box and models.
+ */
+function drawShapeOf(label: Label3D): void {
+  const drawn = shapeDrawn(label.target!)
+  for (const node of new Set([label.object, label.target])) if (node) drawThing(node, drawn)
+}
+
+/** The picked thing's shape is drawn. Only a thing's: anything else that can be picked is drawn as it always was. */
 function drawPickedShape(): void {
-  const picked = selectedTransformTarget && selectedTransformTarget.userData['scope'] !== 'scan-root' ? selectedTransformTarget : null
-  if (picked === shapeOf) return
+  if (selectedTransformTarget === shapeAsked) return
+  shapeAsked = selectedTransformTarget
   const before = shapeOf
+  const picked = shapeAsked && labels.some((label) => label.target === shapeAsked) ? shapeAsked : null
   shapeOf = picked
-  if (before) drawThing(before, shapeDrawn(before))
-  if (picked) drawThing(picked, true)
+  for (const label of labels) if (label.target && (label.target === before || label.target === picked)) drawShapeOf(label)
 }
 
 /** Turns the view to a box, from the side it is looked at now, so the turn is the shortest one. */
@@ -9875,11 +10324,11 @@ function viewRooms(): Array<{ room: HomeViewRoom, scanIds: string[] }> {
 function scansBox(scanIds: readonly string[]): Box | null {
   const box = percentileBox(pointsOf(scanIds))
   if (box) return box
-  // A scan with surfaces and no dots.
+  // A scan with surfaces and no dots. Its geometry only: the camera path, frustums and photos hang under its root too.
   const all = new THREE.Box3()
   for (const id of scanIds) {
     const loaded = loadedScans.get(id)
-    if (loaded?.loaded) all.union(new THREE.Box3().setFromObject(loaded.root))
+    if (loaded?.loaded) all.union(scanGeometryBounds(loaded.root))
   }
   return all.isEmpty() ? null : { min: all.min.toArray(), max: all.max.toArray() }
 }
@@ -9891,13 +10340,19 @@ function roomStandsOn(scanIds: readonly string[]): string[] {
   return linedUp.length > 0 ? linedUp : scanIds.slice(0, 1)
 }
 
-/** Where a room's plate goes: the middle of its dots. In the editor it stays over its scan while that is moved. */
+/**
+ * Where a room's plate goes: the middle of its dots. In the editor it stays over its scan while that is moved: the first
+ * one the room stands on, so a newer scan not yet lined up doesn't take the name away from where the room is.
+ */
 function plateAt(scanIds: readonly string[]): (() => THREE.Vector3 | null) | null {
-  const box = scansBox(HOME_VIEW_ON ? scanIds : scanIds.slice(0, 1))
+  const stands = roomStandsOn(scanIds)
+  const on = scanIds.find((id) => stands.includes(id)) ?? scanIds[0]!
+  // The phone's Home in 3D names a room over its dots and leaves one with none unnamed.
+  const box = HOME_VIEW_ON ? percentileBox(pointsOf(scanIds)) : scansBox([on])
   if (!box) return null
   const middle = new THREE.Vector3((box.min[0] + box.max[0]) / 2, (box.min[1] + box.max[1]) / 2, (box.min[2] + box.max[2]) / 2)
   if (HOME_VIEW_ON) return () => middle
-  const loaded = loadedScans.get(scanIds[0]!)!
+  const loaded = loadedScans.get(on)!
   const inScan = loaded.root.worldToLocal(middle.clone())
   return () => (scanRendered(loaded) ? loaded.root.localToWorld(middle.copy(inScan)) : null)
 }
@@ -9957,6 +10412,8 @@ function placeHomeLabels(width: number, height: number): ScreenBox[] {
 /** Picks a room: it stays at full strength and the others' dots drop to 60%. Null puts them all back. */
 function pickHomeRoom(id: string | null): void {
   homePicked = id
+  // A scan put in another room, lined up or drawn changes the rooms' five names too.
+  marksStale = true
   deskRoomScans.clear()
   const entries = HOME_VIEW_ON ? homeViewRooms() : viewRooms()
   const drawn = entries.some(({ room }) => room.id === id)
@@ -9991,17 +10448,23 @@ function dimHomePoints(cloud: THREE.Points, dim: boolean): void {
 
 /** The drawn room whose dots are nearest along a tap's ray, or null for a tap on empty floor. */
 function homeRoomAt(ndx: number, ndy: number): string | null {
+  return homeScanAt(ndx, ndy)?.room ?? null
+}
+
+/** The nearest dots along a tap's ray: the drawn room and the scan they are of, or null for a tap on empty floor. */
+function homeScanAt(ndx: number, ndy: number): { room: string, scanId: string } | null {
   if (!camera) return null
   const raycaster = new THREE.Raycaster()
   raycaster.params.Points = { threshold: 0.05 }
   aimRay(raycaster, ndx, ndy, camera)
-  let best: { id: string, distance: number } | null = null
+  let best: { room: string, scanId: string, distance: number } | null = null
   for (const { room, scanIds } of viewRooms()) {
-    const clouds = scanIds.flatMap((scanId) => loadedScans.get(scanId)?.points ?? [])
-    const hit = raycaster.intersectObjects(clouds, false)[0]
-    if (hit && (!best || hit.distance < best.distance)) best = { id: room.id, distance: hit.distance }
+    for (const scanId of scanIds) {
+      const hit = raycaster.intersectObjects(loadedScans.get(scanId)?.points ?? [], false)[0]
+      if (hit && (!best || hit.distance < best.distance)) best = { room: room.id, scanId, distance: hit.distance }
+    }
   }
-  return best?.id ?? null
+  return best && { room: best.room, scanId: best.scanId }
 }
 
 /** Rooms this far from the newest one are not part of the home's picture: a scan's place by GPS can be streets away. */
@@ -10011,10 +10474,12 @@ const HOME_REACH_M = 40
 function placeBox(): Box | null {
   const rooms = deskRooms()
   const newest = [...homeRooms()].sort((a, b) => (b.scannedAt ?? 0) - (a.scannedAt ?? 0)).find((room) => rooms.some((entry) => entry.room.id === room.id))
-  const boxes = rooms.flatMap(({ room, scanIds }) => {
-    const box = scansBox(room.id === NO_ROOM_ID ? scanIds : roomStandsOn(scanIds))
+  // Scans in no room lie anywhere, so each is near the newest room or not by itself: one box round them all could reach
+  // streets and still have its middle at home.
+  const boxes = rooms.flatMap(({ room, scanIds }) => (room.id === NO_ROOM_ID ? scanIds.map((id) => [id]) : [roomStandsOn(scanIds)]).flatMap((ids) => {
+    const box = scansBox(ids)
     return box ? [{ id: room.id, box, x: (box.min[0] + box.max[0]) / 2, z: (box.min[2] + box.max[2]) / 2 }] : []
-  })
+  }))
   const middle = boxes.find((entry) => entry.id === newest?.id) ?? boxes[0]
   if (!middle) return null
   const near = boxes.filter((entry) => Math.hypot(entry.x - middle.x, entry.z - middle.z) <= HOME_REACH_M).map((entry) => entry.box)
@@ -10055,10 +10520,37 @@ function goToRoom(id: string | null, remember = true): void {
   if (box) lookAt(box)
 }
 
+/**
+ * Add a room: its name, then the room added to the place's areas as the phone adds one (src/project/new-room.ts) and gone
+ * to, where it has no scan yet and its Scan opens the ways to scan it. A world that is no place's has no areas to add to.
+ */
+function addRoom(): void {
+  if (!currentProject) {
+    openAddRoom(null)
+    return
+  }
+  askText({
+    title: PANEL_COPY.addRoom,
+    label: ROOM_COPY.roomName,
+    value: '',
+    action: ROOM_COPY.add,
+    missing: ROOM_COPY.noName,
+    save: async (name) => {
+      const area = newRoomArea(name)
+      const problem = await savePlace((base) => withRoom(base, area), true)
+      if (problem === null) goToRoom(area.areaId)
+      return problem
+    },
+  })
+}
+
 /** The ways to add a room or to scan one again: a phone's code, files on this computer or a headset. */
 function openAddRoom(room: PanelRoom | null): void {
   const pop = document.getElementById('add-room')!
   document.getElementById('add-room-title')!.textContent = room === null ? PANEL_COPY.addRoom : `${PANEL_COPY.scan} ${room.name}`
+  // The phone's link opens on the room, so what it scans goes into it. Scans with no room have no room to open.
+  scanRoom = room === null || room.id === NO_ROOM_ID ? null : room.id
+  renderScannerShare(placeScan)
   pop.showPopover()
 }
 document.getElementById('add-room')!.addEventListener('toggle', (event) => {
@@ -10072,12 +10564,13 @@ document.getElementById('add-room')!.addEventListener('toggle', (event) => {
 function roomMenu(room: PanelRoom): ReturnType<HomePanelHost['more']> {
   const area = currentProject?.areas?.find((one) => one.areaId === room.id)
   const lead = homeRooms().find((one) => one.id === room.id)?.latestScanId
-  const file = lead ? loadedScans.get(lead) : undefined
+  // Once the server has built it, as on the phone: the file is the server's, whether or not the view could draw it.
+  const file = lead ? world?.scans.find((one) => one.scanId === lead) : undefined
   return [
-    ...(area ? [{ word: ROOM_COPY.rename, icon: 'pencil' as const, run: () => renameRoom(area) }] : []),
-    { word: room.scans === 0 ? PANEL_COPY.scan : ROOM_COPY.scanAgain, icon: 'footprints' as const, run: () => openAddRoom(room) },
-    ...(file?.loaded ? [{ word: ROOM_COPY.download, icon: 'download' as const, run: () => void downloadRoom(file.manifest) }] : []),
-    ...(area ? [{ word: ROOM_COPY.removeRoom, icon: 'trash-2' as const, danger: true, run: () => void removeRoom(area) }] : []),
+    ...(area && canEdit() ? [{ word: ROOM_COPY.rename, icon: 'pencil' as const, run: () => renameRoom(area) }] : []),
+    ...(canEdit() ? [{ word: room.scans === 0 ? PANEL_COPY.scan : ROOM_COPY.scanAgain, icon: 'footprints' as const, run: () => openAddRoom(room) }] : []),
+    ...(file && scanBuilt(file, world?.jobs ?? []) ? [{ word: ROOM_COPY.download, icon: 'download' as const, run: () => void downloadRoom(file) }] : []),
+    ...(area && canEdit() ? [{ word: ROOM_COPY.removeRoom, icon: 'trash-2' as const, danger: true, run: () => void removeRoom(area) }] : []),
   ]
 }
 
@@ -10097,7 +10590,11 @@ async function downloadRoom(scan: ScanManifest): Promise<void> {
 }
 
 /** Writes a change on the place as the server has it. Resolves with why it didn't, or null. */
-async function savePlace(change: (base: Project) => Project, again: boolean): Promise<string | null> {
+function savePlace(change: (base: Project) => Project, again: boolean): Promise<string | null> {
+  return savingSetting(() => sendPlace(change, again))
+}
+
+async function sendPlace(change: (base: Project) => Project, again: boolean): Promise<string | null> {
   const place = currentProject
   if (!place) return ROOM_COPY.notSaved
   const { access, ...kept } = place
@@ -10108,17 +10605,74 @@ async function savePlace(change: (base: Project) => Project, again: boolean): Pr
   }).catch(() => null)
   // A removal isn't made again on a place that changed since it was asked about.
   const response = again ? await putPlaceChange(send, kept, change) : await send({ ...change(kept), expectedUpdatedAt: place.updatedAt })
+  // The place as it is now, which the server sends with its 409. Read from a copy: readCreatedPlace reads the answer.
+  const changed = !again && response?.status === 409
+    ? (await response.clone().json().catch(() => null) as { current?: Project } | null)?.current ?? null
+    : null
   const saved = response ? await readCreatedPlace(response) : null
-  if (!saved?.ok) return ROOM_COPY.notSaved
+  if (!saved?.ok) {
+    // Taken up, so that the next try is made on it and not refused again for the same stale revision.
+    if (changed?.projectId === place.projectId && currentProject?.projectId === place.projectId) showSavedPlace(changed, access, place)
+    return response && refusedForGood(response.status) ? REFUSED_COPY : ROOM_COPY.notSaved
+  }
   if (currentProject?.projectId !== place.projectId) return null
-  currentProject = { ...saved.place, ...(access ? { access } : {}) }
-  knownProjects = knownProjects.map((project) => (project.projectId === place.projectId ? currentProject! : project))
-  if (world) world.name = currentProject.name
-  nameThePage(currentProject.name)
+  showSavedPlace(saved.place, access, place)
+  return null
+}
+
+/**
+ * The place as the server holds it, now the editor's, with the access this page was given. `before` is the place the
+ * settings were drawn from, so a field being typed in keeps its words (redrawHierarchyKeepingTyped).
+ */
+function showSavedPlace(next: Project, access: Project['access'], before: Project): void {
+  const shown: Project = { ...next, ...(access ? { access } : {}) }
+  currentProject = shown
+  knownProjects = knownProjects.map((project) => (project.projectId === shown.projectId ? shown : project))
+  if (world) world.name = shown.name
+  setText('toolbar-project-name', shown.name)
+  nameThePage(shown.name)
   renderPlaceMenu()
-  redrawHierarchyKeepingTyped(place)
+  redrawHierarchyKeepingTyped(before)
   drawHomeLabels()
   refreshPanel()
+}
+
+/**
+ * Changes a setting of the place and lets Undo put it back as it was. One not saved waits under `retry.key` for Try again,
+ * which calls `retry.again`: this change once more, unless the caller has its own.
+ */
+async function editPlace(
+  what: string,
+  change: (base: Project) => Project,
+  retry = { key: `place:${what}`, again: (): Promise<unknown> => editPlace(what, change) },
+): Promise<string | null> {
+  const before = currentProject
+  const problem = await savePlace(change, true)
+  // The place as the server answered this change.
+  const saved = currentProject
+  // Undo and Try again belong to the place on screen: a save answered after a switch to another one isn't kept.
+  if (!before || !saved || saved.projectId !== before.projectId) return problem
+  settingAnswered(retry.key, problem, retry.again)
+  if (problem) return problem
+  const after = change(before)
+  const changed = (Object.keys({ ...before, ...after }) as Array<keyof Project>).filter((key) => before[key] !== after[key])
+  // What was there before goes back only while the place still has what this change gave it: a later change of the same
+  // setting, somebody else's included, isn't written over (SETTING_CHANGED_SINCE).
+  const stillSaved = (place: Project): boolean => changed.every((key) => JSON.stringify(place[key]) === JSON.stringify(saved[key]))
+  objectUndo.putBack(what, async () => {
+    if (!currentProject || currentProject.projectId !== saved.projectId || !stillSaved(currentProject)) return SETTING_CHANGED_SINCE
+    let since = false
+    const problem = await savePlace((base) => {
+      // Made again on the version a 409 brings, which can have somebody else's change of it.
+      if (!stillSaved(base)) {
+        since = true
+        return base
+      }
+      return { ...base, ...Object.fromEntries(changed.map((key) => [key, before[key] ?? (key === 'parentProjectId' ? null : undefined)])) }
+    }, true)
+    return since ? SETTING_CHANGED_SINCE : problem
+  })
+  renderObjectUndo()
   return null
 }
 
@@ -10149,13 +10703,37 @@ function saveAreas(change: (areas: readonly PlaceArea[]) => PlaceArea[], again: 
 }
 
 function renameRoom(area: PlaceArea): void {
+  /** Saves the room's new name. One not saved waits for Try again in the top bar too, as the dialog can be closed. */
+  const save = async (name: string): Promise<string | null> => {
+    const place = currentProject?.projectId
+    const problem = await saveAreas((areas) => areas.map((one) => (one.areaId === area.areaId ? { ...one, name } : one)), true)
+    // Undo and Try again belong to the Place on screen: a save answered after a switch to another one isn't kept.
+    if (currentProject?.projectId !== place) return problem
+    settingAnswered(`room:${area.areaId}`, problem, () => save(name))
+    if (!problem && name !== area.name) {
+      const saved = currentProject?.areas?.find((one) => one.areaId === area.areaId)?.name
+      objectUndo.putBack(UNDO_COPY.roomName, async () => {
+        // The old name goes back only while the room still has the one given here, and is still there.
+        const given = (areas: readonly PlaceArea[]): boolean => areas.some((one) => one.areaId === area.areaId && one.name === saved)
+        if (!given(currentProject?.areas ?? [])) return SETTING_CHANGED_SINCE
+        let since = false
+        const back = await saveAreas((areas) => {
+          since = !given(areas)
+          return since ? [...areas] : areas.map((one) => (one.areaId === area.areaId ? { ...one, name: area.name } : one))
+        }, true)
+        return since ? SETTING_CHANGED_SINCE : back
+      })
+      renderObjectUndo()
+    }
+    return problem
+  }
   askText({
     title: ROOM_COPY.rename,
     label: ROOM_COPY.roomName,
     value: area.name,
     action: ROOM_COPY.save,
     missing: ROOM_COPY.noName,
-    save: (name) => saveAreas((areas) => areas.map((one) => (one.areaId === area.areaId ? { ...one, name } : one)), true),
+    save,
   })
 }
 
@@ -10255,6 +10833,8 @@ function pickPage(page: Picked, sheet = false): void {
 function openScan(scanId: string, focus = true): void {
   endMove('back')
   photoInventory.close()
+  // A list opened over the view goes once something is picked from it.
+  panels.letGo()
   openedRow = null
   selectScan(scanId, false)
   pickPage('scan', true)
@@ -10373,6 +10953,14 @@ function thingRecord(node: THREE.Object3D): ThingRecord {
   }
 }
 
+/** What is known of a thing beyond its page, its own fields among it, for someone who can't change it. */
+function knownOf(node: THREE.Object3D): Array<{ label: string; value: string }> {
+  return [
+    ...detailsInWords(nodeFacts(node).facts, readUnits()),
+    ...Object.entries(readTagFields(node.userData['fields']) ?? {}).map(([label, field]) => ({ label, value: ownFieldText(field) })),
+  ]
+}
+
 function thingPage({ node, row }: PickedThing): PickedView {
   const scan = (node ? scanForObject(node)?.manifest : world?.scans.find((one) => one.scanId === row!.item.scanId)) ?? null
   const seenIn = row?.catalogue.scanIds ?? (scan ? [scan.scanId] : [])
@@ -10386,7 +10974,11 @@ function thingPage({ node, row }: PickedThing): PickedView {
   const { named, found, position, id: recorded } = thingDetails(node, thing)
   document.getElementById('thing-record')!.replaceChildren(...[...(node ? recordLines(thingRecord(node)) : []), named, found, position, recorded].flatMap((line) => (line ? [h(document, 'p', '', {}, [line])] : [])))
   document.getElementById('thing-by-numbers')!.hidden = !node
-  document.getElementById('thing-more')!.hidden = !node
+  const details = document.getElementById('thing-known')!
+  const read = node && !canEdit() ? knownOf(node) : []
+  details.hidden = read.length === 0
+  details.replaceChildren(...read.map(({ label, value }) => h(document, 'div', '', {}, [h(document, 'dt', '', {}, [label]), h(document, 'dd', '', {}, [value])])))
+  document.getElementById('thing-more')!.hidden = !node || (!canEdit() && read.length === 0)
   const room = scan ? roomNameOf(scan) : null
   return {
     page: 'thing',
@@ -10395,7 +10987,7 @@ function thingPage({ node, row }: PickedThing): PickedView {
     where: thingWhere(room === HOME_COPY.noRoom ? null : room, currentProject?.name ?? null),
     top: thingParts({
       thing,
-      canEdit: true,
+      canEdit: canEdit(),
       now: Date.now(),
       scans: seenIn.length,
       photos: id ? photos.length : null,
@@ -10408,7 +11000,7 @@ function thingPage({ node, row }: PickedThing): PickedView {
         read: () => thingPicture(node),
         open: scan && photos.length > 0 ? () => photoInventory.show(scan.scanId, photos[0]!) : null,
       } : known ? { read: () => homePanelHost.photo(known), open: null } : null,
-      notes: node ? String(editor.getTagInfo(node)?.notes ?? editor.getInspectorData(node).notes ?? '') : null,
+      notes: node ? noteOf(node) : null,
       editNote: openNoteForm,
       addBrand: node ? openBrand : null,
       // Answered: the scan's next thing the AI isn't sure of opens.
@@ -10419,7 +11011,7 @@ function thingPage({ node, row }: PickedThing): PickedView {
       rename,
       remove,
     }),
-    foot: viewThingUnsure(thing) ? [] : [
+    foot: viewThingUnsure(thing) || !canEdit() ? [] : [
       ...(node ? [{ id: 'thing-move', word: PICKED_COPY.move, icon: 'move' as const, run: startMove }] : []),
       { id: 'thing-rename', word: VIEW_COPY.rename, icon: 'pencil', run: rename },
       { id: 'thing-remove', word: VIEW_COPY.remove, icon: 'trash-2', look: 'danger', run: remove },
@@ -10514,7 +11106,7 @@ function movingCorners(): THREE.Vector3[] | null {
 function startMove(): void {
   const node = pickedThing()?.node
   const scan = node ? scanForObject(node) : null
-  if (!node || !scan || !floorHandles || doing) return
+  if (!node || !scan || !floorHandles || doing || !canEdit()) return
   const onPhoto = photoInventory.openPhoto
   doing = {
     kind: 'move', name: viewThingOf(node).name, scanId: scan.manifest.scanId, scale0: loadedTransforms.get(node)?.scale?.x ?? node.scale.x,
@@ -10539,6 +11131,7 @@ function startRoomLineUp(roomId: string): void {
 }
 
 function startLineUp(scanId: string): void {
+  if (!canEdit()) return
   const loaded = loadedScans.get(scanId)
   if (!loaded?.loaded || !scanRendered(loaded) || !floorHandles || !stitch) {
     say({ message: PICKED_COPY.notBuilt, kind: 'err' })
@@ -10812,6 +11405,20 @@ function scanTitle(scan: ScanManifest): string {
   return Number.isFinite(at) ? scanWhen(at, Date.now()) : scan.name || scan.filename
 }
 
+let closeWalk: (() => void) | undefined
+async function reviewWalk(scanId:string, layer: WalkLayer) {
+  const project = world
+  const scan = project?.scans.find(s=>s.scanId === scanId)
+  if (!project || !scan || !canReviewWalk(scan) || accessToken || scansRefused) return
+  const current = () => world === project && !accessToken && !scansRefused
+  const {openWalk} = await import('./walk-review.ts')
+  if (!current()) return
+  closeWalk?.()
+  closeWalk = openWalk({
+    scan, slug: project.shareSlug, jobs: project.jobs, walks: project.scans, current, file: fetchScanFile, api: (path,init)=>fetch(path,init),
+  },layer)
+}
+
 function scanPage(): PickedView | null {
   const current = world
   const scan = current?.scans.find((one) => one.scanId === selectedScanId)
@@ -10819,8 +11426,12 @@ function scanPage(): PickedView | null {
   const linedUp = scanLinedUp(scan, current)
   const doubts = objectDoubts(scan.scanId).filter((doubt) => doubt.findings.some((finding) => finding.severity !== 'info')).length
   const here = loadedScans.get(scan.scanId)?.loaded === true
+  // Another scan's name and notes don't stay open under this one.
+  const open = document.querySelector<HTMLElement>('#scan-details-form .scan-details-form')
+  if (open && open.dataset['scan'] !== scan.scanId) open.remove()
   document.getElementById('scan-details-now')!.textContent = [scan.name || scan.filename, scan.notes].filter(Boolean).join('. ')
   drawScanRooms(scan)
+  document.getElementById('review-walk')!.hidden=!!accessToken || scansRefused || !canReviewWalk(scan)
   document.getElementById('scan-line-up')!.hidden = !here
   document.getElementById('scan-download-glb')!.hidden = !here
   return {
@@ -10831,13 +11442,15 @@ function scanPage(): PickedView | null {
     top: [
       { kind: 'pills', pills: [
         linedUp ? { word: ROOM_COPY.linedUp, look: 'ok' } : { word: ROOM_COPY.notLinedUp, look: 'warn' },
-        ...(doubts > 0 ? [{ word: thingsToCheck(doubts), look: 'warn' as const, run: () => checkNextObject(scan.scanId) }] : []),
+        ...(doubts > 0 ? [{ word: thingsToCheck(doubts, canEdit()), look: 'warn' as const, run: () => checkNextObject(scan.scanId) }] : []),
       ] },
       ...(here ? [] : [{ kind: 'text' as const, text: PICKED_COPY.notBuilt }]),
+      // Name and notes has them where they can be changed.
+      ...(!canEdit() && scan.notes?.trim() ? [{ kind: 'text' as const, text: scan.notes.trim() }] : []),
       ...(stages ? makeParts({
         rows: makeRows(stages, current.jobs, { scanId: scan.scanId, filename: scan.filename, capturedAt: null, things: null, upload: null, built: here }, walkWithoutPhotos(scan)),
         server: roomServerName(),
-        canEdit: true,
+        canEdit: canEdit(),
         now: Date.now(),
         madeAt: (kind) => madeAt(kind, current.jobs, scan.scanId),
         shown: (kind) => madeShown(kind, scan.scanId),
@@ -10846,7 +11459,7 @@ function scanPage(): PickedView | null {
       }) : []),
       { kind: 'group', title: PICKED_COPY.thisScan },
     ],
-    foot: [{ id: 'scan-delete', word: ROOM_COPY.deleteScan, icon: 'trash-2', look: 'danger', run: () => void removeScanFromServer(scan, scanTitle(scan)) }],
+    foot: !canEdit() ? [] : [{ id: 'scan-delete', word: ROOM_COPY.deleteScan, icon: 'trash-2', look: 'danger', run: () => void removeScanFromServer(scan, scanTitle(scan)) }],
   }
 }
 
@@ -10894,7 +11507,7 @@ function showMade(kind: MakeKind, scanId: string): void {
 /** The rooms a scan can be put in, with its own chosen. */
 function drawScanRooms(scan: ScanManifest): void {
   const select = document.getElementById('scan-room') as HTMLSelectElement
-  const rooms = homeRooms().filter((room) => room.id !== NO_ROOM_ID).map((room) => homeViewRoom(room))
+  const rooms = panelState().rooms.filter((room) => room.id !== NO_ROOM_ID)
   const words = [{ id: '', name: HOME_COPY.noRoom }, ...rooms]
   const drawn = JSON.stringify([scan.scanId, words])
   if (select.dataset['drawn'] !== drawn) {
@@ -10905,10 +11518,17 @@ function drawScanRooms(scan: ScanManifest): void {
   select.disabled = !currentProject
 }
 
-/** Files a scan under another room. One measured against another reference is asked about first (./frame-mismatch.ts). */
-async function putScanInRoom(scanId: string, areaId: string | null): Promise<void> {
+/**
+ * Files a scan under another room and resolves with why it didn't, or null. One measured against another reference is
+ * asked about first (./frame-mismatch.ts).
+ */
+function putScanInRoom(scanId: string, areaId: string | null): Promise<string | null> {
+  return savingSetting(() => sendScanToRoom(scanId, areaId))
+}
+
+async function sendScanToRoom(scanId: string, areaId: string | null): Promise<string | null> {
   const place = currentProject
-  if (!place) return
+  if (!place) return ROOM_COPY.notSaved
   const area = place.areas?.find((one) => one.areaId === areaId)
   const answer = await sendUnlessReferencesDiffer(
     (acceptFrameMismatch) => fetch(withAccessToken(`/projects/${encodeURIComponent(place.projectId)}/scans/${encodeURIComponent(scanId)}`), {
@@ -10918,7 +11538,9 @@ async function putScanInRoom(scanId: string, areaId: string | null): Promise<voi
     }),
     (message) => confirm(assignQuestion(message)),
   )
-  if (currentProject?.projectId !== place.projectId) return
+  const problem = answer?.ok ? null : !answer ? ASSIGN_NEEDS_CONNECTION : refusedForGood(answer.status) ? REFUSED_COPY : ROOM_COPY.notSaved
+  // Another place is open now: its rooms stay as they are, but how this one went is still said.
+  if (currentProject?.projectId !== place.projectId) return problem
   if (answer?.ok) {
     for (const scan of [world?.scans.find((one) => one.scanId === scanId), loadedScans.get(scanId)?.manifest]) {
       if (!scan) continue
@@ -10927,8 +11549,9 @@ async function putScanInRoom(scanId: string, areaId: string | null): Promise<voi
     }
     drawHomeLabels()
     await refreshWorldScans()
-  } else sayIfNot(answer ? ROOM_COPY.notSaved : ASSIGN_NEEDS_CONNECTION)
+  }
   refreshPanel()
+  return problem
 }
 
 function placePage(): PickedView {
@@ -10955,13 +11578,23 @@ function placePage(): PickedView {
   // Scans that are in no place have nothing to set.
   for (const id of ['place-name', 'place-address', 'place-bigger', 'place-marks']) document.getElementById(id)!.hidden = !place
   kind.closest<HTMLElement>('.ed-line')!.hidden = !place
+  // The rows that change the place are `data-edit`. A link that can't change it reads what they say, as the phone's page has
+  // them (src/ui/fp/place-settings.ts), and the location's numbers can't be typed over.
+  for (const field of document.querySelectorAll<HTMLInputElement>('#georeference-section input')) field.readOnly = !canEdit()
+  const known = !canEdit() && place ? [{ kind: 'facts' as const, rows: [
+    { label: PLACE_SETTINGS_COPY.name, value: place.name },
+    { label: PLACE_SETTINGS_COPY.type, value: word ?? PLACE_SETTINGS_COPY.notSet },
+    { label: PLACE_SETTINGS_COPY.address, value: place.address?.trim() || PLACE_SETTINGS_COPY.notSet },
+    { label: PLACE_SETTINGS_COPY.bigger, value: parent ?? PLACE_SETTINGS_COPY.none },
+    { label: PLACE_SETTINGS_COPY.rooms, value: roomsText(rooms) },
+  ] }] : []
   return {
     page: 'place',
     key: place?.projectId ?? '',
     title: PLACE_SETTINGS_COPY.title,
     where: place?.name ?? world?.name ?? '',
-    top: [],
-    foot: place && canDeletePlace(place) ? [{ id: 'place-delete', word: PLACE_SETTINGS_COPY.deletePlace, icon: 'trash-2', look: 'danger', run: () => void removePlace(place) }] : [],
+    top: known,
+    foot: canEdit() && place && canDeletePlace(place) ? [{ id: 'place-delete', word: PLACE_SETTINGS_COPY.deletePlace, icon: 'trash-2', look: 'danger', run: () => void removePlace(place) }] : [],
   }
 }
 
@@ -10974,7 +11607,7 @@ function renamePlace(): void {
     action: PLACE_SETTINGS_COPY.save,
     missing: PLACE_SETTINGS_COPY.nameMissing,
     maxLength: 120,
-    save: (name) => savePlace((base) => ({ ...base, name }), true),
+    save: (name) => editPlace(UNDO_COPY.placeName, (base) => ({ ...base, name })),
   })
 }
 
@@ -10988,8 +11621,8 @@ function editPlaceAddress(): void {
     action: PLACE_SETTINGS_COPY.save,
     missing: 'Type the address.',
     maxLength: 300,
-    save: (text) => savePlace((base) => ({ ...base, address: text }), true),
-    ...(address ? { other: { word: 'No address', run: () => savePlace(({ address: _address, ...base }) => base, true) } } : {}),
+    save: (text) => editPlace(UNDO_COPY.placeAddress, (base) => ({ ...base, address: text })),
+    ...(address ? { other: { word: 'No address', run: () => editPlace(UNDO_COPY.placeAddress, ({ address: _address, ...base }) => base) } } : {}),
   })
 }
 
@@ -11018,8 +11651,11 @@ async function removePlace(place: Project): Promise<void> {
   picked = null
   say({ message: placeDeletedText(place.name), kind: 'ok' })
   const next = projectLocations.find((one) => one.projectId !== place.projectId)
-  if (next) openPlace(next.projectId)
-  else location.assign(location.pathname)
+  if (next) {
+    // In the deleted place's entry, so Back doesn't return to it.
+    placeHistory.replace(next.projectId)
+    openPlace(next.projectId)
+  } else location.assign(location.pathname)
 }
 
 /** The panel's own controls: what its forms don't bind themselves. */
@@ -11035,6 +11671,7 @@ function mountPickedPanel(): void {
     startMove()
     if (sheetLayout()) panels.setRight(true)
   })
+  on('review-walk', () => { if (selectedScanId) void reviewWalk(selectedScanId,'photo') })
   on('scan-results', () => {
     const chosen = world?.scans.find(candidate => candidate.scanId === selectedScanId)
     if (!chosen) return
@@ -11076,11 +11713,30 @@ function mountPickedPanel(): void {
     switchSidebarTab('rooms')
   })
   document.getElementById('scan-room')!.addEventListener('change', (event) => {
-    if (selectedScanId) void putScanInRoom(selectedScanId, (event.target as HTMLSelectElement).value || null)
+    const scanId = selectedScanId
+    if (!scanId) return
+    const place = currentProject?.projectId
+    const areaOf = (): string | null => world?.scans.find((scan) => scan.scanId === scanId)?.areaId ?? null
+    const before = areaOf()
+    const chosen = (event.target as HTMLSelectElement).value || null
+    const file = (): Promise<void> => putScanInRoom(scanId, chosen).then((problem) => {
+      sayIfNot(problem)
+      // Undo and Try again belong to the Place on screen: filed after a switch to another one, the scan's Undo would
+      // file it there.
+      if (currentProject?.projectId !== place) return
+      settingAnswered(`scan-room:${scanId}`, problem, file)
+      if (problem) return
+      // The scan goes back only while it is still in the room chosen here.
+      objectUndo.putBack(UNDO_COPY.scanRoom, () => (currentProject?.projectId === place && areaOf() === chosen
+        ? putScanInRoom(scanId, before)
+        : Promise.resolve(SETTING_CHANGED_SINCE)))
+      renderObjectUndo()
+    })
+    void file()
   })
   document.getElementById('place-kind')!.addEventListener('change', (event) => {
     const placeKind = PLACE_KIND_BY_WORD[(event.target as HTMLSelectElement).value]
-    if (placeKind) void savePlace((base) => ({ ...base, placeKind }), true).then(sayIfNot)
+    if (placeKind) void editPlace(UNDO_COPY.placeType, (base) => ({ ...base, placeKind })).then(sayIfNot)
   })
   for (const input of document.querySelectorAll<HTMLInputElement>('#move-numbers input')) {
     input.addEventListener('change', () => {
@@ -11162,18 +11818,31 @@ window.addEventListener('keydown', (event) => {
   else if (homePicked !== null) goToRoom(null)
 })
 
-/** The editor's scans are drawn: the rooms get their names, and the one the address names is gone to. */
-function deskReady(): void {
+/** The place the editor last gave its first view. A scan that comes or goes loads it again, and the view stays as it was. */
+let firstViewOf: string | null | undefined
+
+/**
+ * The editor's scans are drawn: the rooms get their names, and the one the address names is gone to. `kept` is a picked
+ * scan: it is shown on its floor, which need not be the floor of the room scanned last, and framed. `framed` says the load
+ * framed a scan already: one of this place the address named, or what was picked while the scans loaded, which stays.
+ */
+function deskReady(kept: string | null, framed: boolean): void {
   if (!DESK_ON) return
   const asked = requestedRoomId
   requestedRoomId = null
+  const first = firstViewOf !== activeProjectId
+  firstViewOf = activeProjectId
   refreshPanel()
   const { floors } = panelState()
-  if (floors.length > 0) showFloor(newestFloor() ?? floors[0]!.id)
+  const scan = kept === null ? undefined : world?.scans.find((one) => one.scanId === kept)
+  if (floors.length > 0) showFloor((scan?.areaId ? floorOf(currentProject, scan.areaId) : null) ?? newestFloor() ?? floors[0]!.id)
   drawHomeLabels()
-  // The first view of a place is all of it, at once. A scan the address asks for has been framed already.
+  // Framed after the floor, whose switch frames the whole place.
+  const box = scan && loadedScans.get(scan.scanId)?.loaded ? scansBox([scan.scanId]) : null
+  // The first view of a place is all of it, at once, rooms or none, unless a scan is picked or the load framed one.
   if (asked && panelState().rooms.some((room) => room.id === asked)) goToRoom(asked, false)
-  else if (homeLabels.length > 0 && !query.has('scan')) goToRoom(null, false)
+  else if (box) lookAt(box)
+  else if (first && !framed) goToRoom(null, false)
   glide.finish()
   viewSlide.finish()
   onResize()
@@ -11324,7 +11993,7 @@ function openShareSheet(from: Pick<ShareHost, 'scanId' | 'askHref'>, stack?: Bac
       placeName: homePanelHost.placeName(),
       serverName: roomServerName(),
       serverUrl,
-      canEdit: true,
+      canEdit: canEdit(),
       token: accessToken,
       request: (method, path, body) => fetch(withAccessToken(path), {
         method,
@@ -11346,6 +12015,7 @@ function mountRoomViewHost(): void {
     roomName: () => roomArea?.name ?? findRoomArea()?.name ?? '',
     placeName: () => currentProject?.name ?? null,
     serverName: roomServerName,
+    canEdit,
     // A scan in no room is on the page of the place's scans with no room, as Home lists it. Home in 3D's Back is Home.
     back: () => location.assign(HOME_VIEW_ON ? '/' : roomPageHref(activeProjectId ?? '', roomArea?.areaId ?? NO_ROOM_ID)),
     share: shareFromView,
@@ -11502,7 +12172,7 @@ function mountRoomViewHost(): void {
       },
       notes: (thing) => {
         const obj = roomObjectOf(thing)
-        return obj ? String(editor.getTagInfo(obj)?.notes ?? editor.getInspectorData(obj).notes ?? '') : ''
+        return obj ? noteOf(obj) : ''
       },
       saveNotes: async (thing, text) => {
         const obj = roomObjectOf(thing)

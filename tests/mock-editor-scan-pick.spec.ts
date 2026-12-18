@@ -91,7 +91,7 @@ test('a scan deleted in another editor leaves the picked one picked, though the 
   await tinyPlaceLoaded(page)
   await openEditorTab(page, 'scans')
   // A row's words have the panel's width.
-  expect((await row(page, 'Kitchen').locator('.scan-name').boundingBox())!.width).toBeGreaterThan(250)
+  expect((await row(page, 'Kitchen').locator('.ed-row-main').boundingBox())!.width).toBeGreaterThan(250)
   await row(page, 'Kitchen').click()
   await expect(selected(page)).toHaveText('Kitchen')
 

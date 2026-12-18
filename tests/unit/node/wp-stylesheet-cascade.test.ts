@@ -125,7 +125,7 @@ test('the pages\' font default and focus ring weigh less than a component\'s own
     for (const selector of fonts.flatMap((rule) => rule.selectors)) {
       assert.ok(compare(specificity(selector), component) < 0, `${selector} outweighs .cs-btn: a dialog's buttons and a map's controls lose their own font`)
     }
-    const rings = RULES.filter((rule) => rule.selectors.some((selector) => selector.includes(page) && /(?:^|[\s)])(?:button|a):focus-visible$/.test(selector)))
+    const rings = RULES.filter((rule) => rule.selectors.some((selector) => selector.includes(page) && /(?:^|[\s)])(?:button|a|:where\(button\b[^)]*\)):focus-visible$/.test(selector)))
     assert.ok(rings.length > 0, `${page} has a focus ring for its buttons and links`)
     for (const selector of rings.flatMap((rule) => rule.selectors)) {
       assert.ok(compare(specificity(selector), componentRing) < 0, `${selector} outweighs .cs-btn:focus-visible: a component's own ring loses to it`)

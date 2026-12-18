@@ -42,8 +42,8 @@ const SCRIPT = join(ROOT, 'scripts/check-viewport-zoom.mjs')
 const read = (rel: string) => readFileSync(join(ROOT, rel), 'utf8')
 const STYLES = read('public/styles/app.css')
 /** The rules of the one stylesheet that belong to a page: its part of the file (scan, then viewer, then shared and small pages). */
-const scanStyles = STYLES.slice(0, STYLES.indexOf(' * VIEWER PAGE'))
-const viewerStyles = STYLES.slice(STYLES.indexOf(' * VIEWER PAGE'), STYLES.indexOf(' * SHARED COMPONENTS'))
+const scanStyles = STYLES.slice(0, STYLES.indexOf(' * SHARED COMPONENTS'))
+const viewerStyles = STYLES.slice(STYLES.indexOf(' * VIEWER PAGE'), STYLES.indexOf(' * HEADSET ENTRY AND HELP'))
 /**
  * A page as the checker reads it: its markup plus its rules in a <style> block. The pages link /styles/app.css and carry
  * no <style> of their own, and every rule there is scoped under the page's body class. The class is taken off here, so

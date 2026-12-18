@@ -71,6 +71,7 @@ test('a move started from a photo opens the photo again on Cancel, as Escape doe
     'pickedThing', 'scanForObject', 'floorHandles', 'photoInventory', 'viewThingOf', 'loadedTransforms', 'setMeasuring', 'setAddToolActive',
     'faceThing', 'moveMode', 'closeSheets', 'updateTransformReadout', 'drawPicked', 'goToRoom', 'openScan', 'calls',
     `let doing = null, picked = 'thing', homePicked = null, planOn = false
+    const canEdit = () => true
     function endMove(how) {
       if (!doing) return
       calls.push('end ' + how)
@@ -147,10 +148,13 @@ test('a place setting saved elsewhere leaves the words being typed under Part of
     'refreshPanel', 'hierarchyContextFromAncestors', 'setHierarchySuggestions', 'hierarchyNameCandidates', 'syncProjectHierarchyFields',
     'updateProjectHierarchyPreview', 'place',
     `let currentProject = place, knownProjects = [place], world = null
+    const setText = () => {}, refusedForGood = () => false, REFUSED_COPY = 'Refused.'
     ${viewerFunction('renderProjectHierarchyEditor')}
     ${VIEWER.includes('\nfunction redrawHierarchyKeepingTyped(') ? viewerFunction('redrawHierarchyKeepingTyped') : ''}
-    ${viewerFunction('savePlace')}
-    return { savePlace, render: renderProjectHierarchyEditor }`,
+    ${viewerFunction('showSavedPlace')}
+    ${viewerFunction('sendPlace')}
+    // savePlace sends through sendPlace, inside savingSetting.
+    return { savePlace: sendPlace, render: renderProjectHierarchyEditor }`,
   )(
     asDocument(doc), (path: string) => path,
     // The server answers with the place as it now is.

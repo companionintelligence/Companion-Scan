@@ -4,7 +4,8 @@
  * tests/unit/node/home_panel.test.ts and editor_panels.test.ts have the rules.
  */
 import { test, expect, type Page } from '@playwright/test'
-import { openSampleHome, sampleHome, sampleHomeDrawn, WINDOWS } from './support/sample-home'
+import { roomGlb } from './support/room-glb'
+import { openSampleHome, ROOMS, sampleHome, sampleHomeDrawn, WINDOWS } from './support/sample-home'
 
 test.use({ serviceWorkers: 'block' })
 
@@ -75,6 +76,10 @@ for (const size of WINDOWS) {
       await row(page, 'Desk', 'things').click()
       await expect(page.locator('#sidebar'), 'a pick puts it away').toBeHidden()
       await expect(page.locator('#room-here-name')).toHaveText('Living room')
+      await page.locator('#home-rail button', { hasText: 'Scans' }).click()
+      await expect(page.locator('#sidebar')).toHaveClass(/is-over/)
+      await page.locator('#tab-scans .scan-item').first().click()
+      await expect(page.locator('#sidebar'), 'and so does a scan').toBeHidden()
 
       await page.locator('#home-rail button', { hasText: 'Notes' }).click()
       await button(page).click()
@@ -119,6 +124,32 @@ test.describe('in a laptop window', () => {
     await expect(page.locator('#home-plan .fp-place-room[opacity="0.6"]')).toHaveCount(3)
   })
 
+  test('a room\'s floor is drawn from the full file once it has taken the preview\'s place', async ({ page }) => {
+    await sampleHome(page)
+    await openSampleHome(page)
+    const floor = page.locator('#home-plan .fp-place-room .fp-seen')
+    const full = await floor.count()
+    expect(full).toBeGreaterThan(0)
+
+    // The server made a quick preview of the Living room, which holds a corner of it. The full file takes a while longer.
+    const living = ROOMS.find((room) => room.scanId === 's-living')!
+    let send = (): void => {}
+    const asked = new Promise<void>((resolve) => { send = resolve })
+    await page.route(/\/scans\/s-living\.glb\/manifest$/, (route) => route.fulfill({ json: { artifacts: {
+      optimized: { filename: 's-living.full.glb', bytes: 9000, draco: false, quantized: false }, lods: [{ filename: 's-living.lod.glb', bytes: 900, points: 900, voxelM: 0.2 }],
+    } } }))
+    await page.route(/\/scans\/s-living\.lod\.glb$/, (route) => route.fulfill({ contentType: 'model/gltf-binary', body: roomGlb([], 1.5, 1.5) }))
+    await page.route(/\/scans\/s-living\.full\.glb$/, async (route) => {
+      await asked
+      await route.fulfill({ contentType: 'model/gltf-binary', body: roomGlb(living.things) })
+    })
+    await page.reload()
+    await expect(page.locator('#home-plan .fp-place-room')).toHaveCount(ROOMS.length, { timeout: 30_000 })
+    expect(await floor.count()).toBeLessThan(full)
+    send()
+    await expect(floor).toHaveCount(full)
+  })
+
   test('a room is renamed and removed on the place as the server has it', async ({ page }) => {
     const home = await sampleHome(page)
     const puts = () => home.writes.filter((write) => write.method === 'PUT').map((write) => (write.body as { areas: Array<{ areaId: string, name: string }> }).areas)
@@ -141,16 +172,27 @@ test.describe('in a laptop window', () => {
     expect(puts().at(-1)!.map((area) => area.areaId)).not.toContain('kids')
   })
 
-  test('Add a room has the ways to scan one', async ({ page }) => {
-    await sampleHome(page)
+  test('Add a room adds one by its name and goes to it, and a room\'s Scan has the ways to scan it', async ({ page }) => {
+    const home = await sampleHome(page)
+    const puts = () => home.writes.filter((write) => write.method === 'PUT').map((write) => (write.body as { areas: Array<{ areaId: string, name: string }> }).areas)
+    await page.route(/\/projects\/home$/, (route) => (route.request().method() === 'PUT' ? route.fulfill({ json: { ...route.request().postDataJSON() as object, revision: 2 } }) : route.fallback()))
     await openSampleHome(page)
-    await page.locator('#btn-add-room').click()
+    await rows(page).filter({ hasText: 'Kids room' }).getByRole('button', { name: /^Scan/ }).click()
     const pop = page.locator('#add-room')
     await expect(pop).toBeVisible()
+    await expect(page.locator('#add-room-title')).toHaveText('Scan Kids room')
     await expect(pop.locator('a')).toContainText(['From a video or photos', 'With a headset'])
     await page.keyboard.press('Escape')
     await expect(pop).toBeHidden()
-    await rows(page).filter({ hasText: 'Kids room' }).getByRole('button', { name: /^Scan/ }).click()
-    await expect(page.locator('#add-room-title')).toHaveText('Scan Kids room')
+
+    await page.locator('#btn-add-room').click()
+    await page.locator('dialog[open] input').fill('Study')
+    await page.locator('dialog[open] button', { hasText: 'Add' }).click()
+    await expect(head(page)).toHaveText('Study')
+    await expect(page.locator('#home-here')).toContainText('No scan yet.')
+    expect(puts().at(-1)!.map((area) => area.name)).toEqual(['Living room', 'Kitchen', 'Hall', 'Bedroom', 'Kids room', 'Study'])
+    await page.locator('#home-note button', { hasText: 'Scan' }).click()
+    await expect(pop).toBeVisible()
+    await expect(page.locator('#add-room-title')).toHaveText('Scan Study')
   })
 })

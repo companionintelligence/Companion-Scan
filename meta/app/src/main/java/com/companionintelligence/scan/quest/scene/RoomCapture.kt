@@ -63,15 +63,18 @@ internal class RoomCapture private constructor(private val epoch: Int, private v
     }
 
     /** Freeze the exact outlines for review. An unapproved snapshot is never passed to the uploader. */
-    fun snapshot(currentEpoch: Int, planes: List<RoomPlane>, mesh: () -> RoomMesh? = { null }): RoomSnapshot? {
+    fun snapshot(currentEpoch: Int, planes: List<RoomPlane>, mesh: () -> RoomMesh? = { null }) =
+        snapshotWithPoint(currentEpoch, planes, null, mesh)
+
+    fun snapshotWithPoint(currentEpoch: Int, planes: List<RoomPlane>, sync: SyncPoint?, mesh: () -> RoomMesh?): RoomSnapshot? {
         if (mismatch(currentEpoch, planes) != null) return null
         val surfaces = planes.structure()
         if (surfaces.size !in 1..96) return null
-        return RoomSnapshot(epoch, surfaces, mesh())
+        return RoomSnapshot(epoch, surfaces, mesh(), sync?.takeIf { it.valid(epoch, surfaces) })
     }
 }
 
-internal class RoomSnapshot(val epoch: Int, surfaces: List<RoomPlane>, private val mesh: RoomMesh? = null) {
+internal class RoomSnapshot(val epoch: Int, surfaces: List<RoomPlane>, private val mesh: RoomMesh? = null, val sync: SyncPoint? = null) {
     val hasMesh get() = mesh != null
     private val planes = surfaces.map { it.copy(corners = it.corners.toList()) }
     val count get() = planes.size
@@ -84,16 +87,17 @@ internal class RoomSnapshot(val epoch: Int, surfaces: List<RoomPlane>, private v
     /** A tap approves only the frozen map in the same tracking interval. Never persist a grant. */
     fun approve(add: Boolean, currentEpoch: Int, permitted: Boolean, includeMesh: Boolean = false): ApprovedRoom? {
         if (!add || !permitted || currentEpoch != epoch) return null
-        return ApprovedRoom(epoch, planes, if (includeMesh) mesh else null)
+        return ApprovedRoom(epoch, planes, if (includeMesh) mesh else null, sync)
     }
 }
 
 /** Encoded on the upload worker. The geometry uses the same Z reflection as the submitted camera poses. */
-internal class ApprovedRoom(val epoch: Int, private val planes: List<RoomPlane>, private val mesh: RoomMesh? = null) {
+internal class ApprovedRoom(val epoch: Int, private val planes: List<RoomPlane>, private val mesh: RoomMesh? = null, val sync: SyncPoint? = null) {
     val hasMesh get() = mesh != null
     val count get() = planes.size
     fun document(includeMesh: Boolean = true): JsonObject {
-        val base = roomDocument(planes, epoch)
+        val room = roomDocument(planes, epoch)
+        val base = if (sync != null && sync.valid(epoch, planes)) JsonObject(room + ("syncAnchor" to sync.document())) else room
         return if (includeMesh && mesh != null) JsonObject(base + ("mesh" to mesh.document(epoch))) else base
     }
 }

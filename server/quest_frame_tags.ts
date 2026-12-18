@@ -5,7 +5,7 @@ import { basename } from 'node:path'
 import { isNotFound } from './fs_util.ts'
 import { questCamera } from './quest_room.ts'
 import { queueKeyframeWrite } from './wp-a-keyframes.ts'
-import { addFrame, frameDetections, ordered, savedFrameTags, type QuestFrameTags } from '../src/shared/quest-frame-tags.ts'
+import { addFrame, frameDetections, roomDetections, ordered, savedFrameTags, type QuestFrameTags } from '../src/shared/quest-frame-tags.ts'
 export { frameDetections, savedFrameTags, type QuestFrameTags } from '../src/shared/quest-frame-tags.ts'
 
 const MAX_LOG_BYTES = 16 * 1024 * 1024
@@ -49,16 +49,19 @@ export async function questResults(dir: string): Promise<QuestResults | null> {
   }
 }
 
+// The generic normalizer maps the headset's dining table to table.
+const roomClass = (label: string) => label === 'dining table' ? 'table' : label
+
 /** Preserve every native observation, including its exact coordinates and order. */
 function combined(native: unknown, extra: unknown) {
   const kept = frameDetections(native)
-  for (const item of frameDetections(extra)) {
+  for (const item of roomDetections(extra)) {
     if (kept.length >= 8) break
     const [x, y, r, b] = item.bbox
     const duplicate = kept.some(({ label, bbox: [x2, y2, r2, b2] }) => {
       const intersection = Math.max(0, Math.min(r, r2) - Math.max(x, x2)) * Math.max(0, Math.min(b, b2) - Math.max(y, y2))
       const union = (r - x) * (b - y) + (r2 - x2) * (b2 - y2) - intersection
-      return intersection >= union * (item.label === label ? 0.45 : 0.85)
+      return intersection >= union * (roomClass(item.label) === roomClass(label) ? 0.45 : 0.85)
     })
     if (!duplicate) kept.push(item)
   }
@@ -96,7 +99,7 @@ export function questFrameSnapshot(dir: string, limit: number, checkRoom = false
             digests?.set(index, digest)
             if (cache === undefined) cache = await questResults(dir).catch(() => null)
             addFrame(frames, index, combined(meta.frameTags, cache?.results[digest]), limit)
-          } else addFrame(frames, index, meta.frameTags, limit)
+          } else addFrame(frames, index, frameDetections(meta.frameTags), limit)
         } catch { /* Ignore one malformed line, including any untrusted text in the parse error. */ }
       }
       return { keyframeCount, frameTags: ordered(frames), ...(checkRoom ? { cameras } : {}) }

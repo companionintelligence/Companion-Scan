@@ -1,7 +1,7 @@
 /**
  * PendingSaves: the Edit panel's save queue (src/viewer/editor.ts).
  *
- * Covers the rule behind the "Saving… / Saved / Not saved. Save again to retry." status line: an edit
+ * Covers the rule behind the "Saving… / Saved / Not saved yet. Trying again by itself." status line: an edit
  * that fails stays pending and is posted again by the next save, saves run one at a time,
  * and a Place switch (clear) stops anything still in flight from posting.
  *

@@ -9,7 +9,8 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { homeModel, NO_ROOM_ID } from '../../../src/project/home-model.ts'
 import {
-  apartLine, floorOf, panelRooms, placeFloors, planBlocks, roomHereLine, roomRowLine, thingGroups, thingLine, type PanelRoom, type PanelThing,
+  apartLine, floorOf, noRoomsLine, notScannedLine, panelRooms, placeFloors, planBlocks, roomHereLine, roomRowLine, thingGroups, thingLine,
+  type PanelRoom, type PanelThing,
 } from '../../../src/viewer/home-panel-model.ts'
 import type { PlacedRoom } from '../../../src/ui/fp/footprint.ts'
 import type { PlaceArea, Project, ScanManifest, WorldProject } from '../../../src/world/types.ts'
@@ -99,4 +100,11 @@ test('the blocks go in as many rows as draw them biggest', () => {
   assert.equal(new Set(planBlocks([], squares, { width: 400, height: 100 }).map((room) => room.y)).size, 1, 'one row in a wide box')
   assert.equal(new Set(planBlocks([], squares, { width: 200, height: 200 }).map((room) => room.y)).size, 2, 'two in a square one')
   assert.equal(new Set(planBlocks([], squares, { width: 60, height: 300 }).map((room) => room.y)).size, 4, 'a column in a tall one')
+})
+
+test('an empty place and a room nobody has scanned ask to be scanned only by somebody who may', () => {
+  assert.equal(noRoomsLine(true), 'Each room you scan joins this plan.')
+  assert.equal(noRoomsLine(false), 'Each room scanned here joins this plan.')
+  assert.equal(notScannedLine(true), 'Scan it and its things appear here.')
+  assert.equal(notScannedLine(false), 'Its things appear here once it is scanned.')
 })

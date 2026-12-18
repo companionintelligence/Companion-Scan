@@ -29,6 +29,12 @@ function button(text: string, action: () => void) {
   return el
 }
 
+/** Leads to what only somebody who can edit the place has (`data-edit`, public/styles/app.css). */
+function forEditing(el: HTMLElement) {
+  el.dataset['edit'] = ''
+  return el
+}
+
 function drawPlan(plan: Inspection) {
   const wrap = element('div')
   const points = [...plan.edges.flatMap((e) => [e.a, e.b]), ...plan.areas.flat()]
@@ -194,7 +200,7 @@ export function showScanResults(opts: Options): () => void {
                 : ' Check floor, ceiling and corner coverage. Tracking alone cannot confirm room dimensions.'),
         ),
       )
-      info.append(button('Floor plan tools', () => show('plan')))
+      info.append(forEditing(button('Floor plan tools', () => show('plan'))))
       const pipeline = element('section')
       pipeline.append(element('h3', 'Camera positions'))
       const verdict = solve && reconstructionVerdictFor(solve)
@@ -255,8 +261,8 @@ export function showScanResults(opts: Options): () => void {
         ),
       )
       pipeline.append(
-        button('Splat tools', () => show('splat')),
-        button('Studio jobs', () => show('studio')),
+        forEditing(button('Splat tools', () => show('splat'))),
+        forEditing(button('Studio jobs', () => show('studio'))),
       )
       content.replaceChildren(info, pipeline)
     } catch {

@@ -40,7 +40,7 @@
  * The module is Node-runnable so it can be unit-tested without spawning Brush.
  * It does no network I/O.
  *
- * `SPLAT_TRAIN_MIN_SHARPNESS` (off by default) leaves blurred live-captured
+ * The absolute and relative sharpness filters (off by default) leave blurred live-captured
  * keyframes out of the dataset: splat_frame_selection.ts.
  */
 
@@ -196,7 +196,8 @@ export interface BuildDatasetOptions {
   /**
    * Leave out keyframes whose sharpness (variance of the Laplacian) is under
    * this, as far as coverage and `minFrames` allow. Falls back to env
-   * SPLAT_TRAIN_MIN_SHARPNESS; unset or 0 means every frame is used.
+   * SPLAT_TRAIN_MIN_SHARPNESS. Set this option to 0 to bypass both filters.
+   * SPLAT_TRAIN_RELATIVE_SHARPNESS can act on repeated views independently.
    */
   minSharpness?: number
   /** The sharpness filter's frame floor. Falls back to env SPLAT_TRAIN_MIN_FRAMES, then 30. */

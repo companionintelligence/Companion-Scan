@@ -1,6 +1,6 @@
 /**
- * Undo for an object's edits (TAM-14): what POST /worlds/:slug/patches/revert stores when the patch it names is an
- * object's (scope 'object'), where it only took back scan placements before.
+ * Undo for an object's edits (TAM-14) and for a Thing's (wave 30's 0009): what POST /worlds/:slug/patches/revert stores
+ * when the patch it names has scope 'object' or 'thing', where it only took back scan placements before.
  *
  * The undo is recorded as an ordinary object patch naming the one it undoes (EditPatch.revertsPatchId), which sets back
  * what that patch changed, so every reader that replays the log in order (the editor, the Memory push, the export) lands
@@ -25,6 +25,11 @@
  * object counts, and so does a later edit of another sighting of its Thing, since both reach the object through the same
  * fold; a later edit that was itself undone does not.
  *
+ * **A Thing's edit** is what the editor saves for an object a Thing claims: the Thing's name, tag, notes, description,
+ * facts and own fields reach it in every scan it is in. Its undo is a Thing's patch too and sets back what the Thing held
+ * before, which every copy then follows, or clears it, which gives each copy its own scan's value again. A Thing's move is
+ * undone with the move of the object it was saved beside (resolveEdits), not by itself.
+ *
  * Node-API-free (ADR 0002).
  */
 import { objectKey, resolveEdits, type EditedScan, type ResolvedThingTag } from '../shared/thing_tags.ts'
@@ -37,9 +42,9 @@ export type ObjectRevertPlan =
   | { ok: true; reverted: EditPatch; patch: Omit<EditPatch, 'patchId' | 'actorId' | 'createdAt'> }
   | { ok: false; status: 404 | 409; message: string }
 
-/** Whether `patchId` names an object's patch in `patches`: the requests this module answers. */
+/** Whether `patchId` names an object's or a Thing's patch in `patches`: the requests this module answers. */
 export function namesObjectPatch(patches: readonly EditPatch[], patchId: string | null): boolean {
-  return patchId !== null && patches.some((patch) => patch.patchId === patchId && patch.scope === 'object')
+  return patchId !== null && patches.some((patch) => patch.patchId === patchId && (patch.scope === 'object' || patch.scope === 'thing'))
 }
 
 const TEXT_FIELDS = ['label', 'category', 'notes', 'description'] as const
@@ -58,6 +63,14 @@ function reachesObject(
   patch: EditPatch,
   target: EditPatch,
 ): boolean {
+  if (target.scope === 'thing') {
+    if (patch.scope === 'thing') return patch.targetId === target.targetId
+    // An edit of one of its copies (another walk's, say) reaches it too: the Thing's undo sets back a field for every copy,
+    // and a `null` there would clear that copy's later value along with the Thing's.
+    if (patch.scope !== 'object' || !patch.scanId) return false
+    const key = objectKey(patch.scanId, patch.targetId)
+    return (world.thingObservations ?? []).some((sighting) => sighting.thingId === target.targetId && objectKey(sighting.scanId, sighting.targetId) === key)
+  }
   if (sameTarget(patch, target)) return true
   if (!target.scanId) return false
   const things = new Set((world.things ?? []).map((thing) => thing.thingId))
@@ -80,11 +93,11 @@ function reachesObject(
  */
 function objectFieldsChanged(patch: EditPatch, target: EditPatch): Set<string> {
   const fields = changedFields(patch)
-  if (!sameTarget(patch, target)) for (const field of ['transform', 'visible', 'create']) fields.delete(field)
+  if (target.scope === 'thing' || !sameTarget(patch, target)) for (const field of ['transform', 'visible', 'create']) fields.delete(field)
   return fields
 }
 
-/** The values the object of `target` showed after `before`: what a person had set on it, as resolveEdits reads it. */
+/** The values the object or the Thing of `target` had after `before`: what a person had set on it, as resolveEdits reads it. */
 function tagBefore(
   world: Pick<WorldProject, 'things' | 'thingObservations'> & { scans?: readonly EditedScan[] },
   before: readonly EditPatch[],
@@ -94,12 +107,14 @@ function tagBefore(
   // A patch that names no scan (an older client's) is read from the object's own patches alone: without a scan, no Thing's
   // patch can be told to reach it.
   const scanId = target.scanId ?? ''
-  const scans = target.scanId ? [...(world.scans ?? [])] : []
+  const whole = target.scope === 'thing' || scanId !== ''
+  const scans = whole ? [...(world.scans ?? [])] : []
   if (!scans.some((scan) => scan.scanId === scanId)) scans.push({ scanId, filename: scanId })
-  const read = target.scanId ? { ...world, editPatches: before } : { editPatches: own.map((patch) => ({ ...patch, scanId: undefined })) }
+  const read = whole ? { ...world, editPatches: before } : { editPatches: own.map((patch) => ({ ...patch, scanId: undefined })) }
   // Hides are left out: a hidden sighting gives nothing, and it is the values that are asked for, not what shows.
   const editPatches = read.editPatches.map(({ visible: _visible, ...patch }) => patch)
-  return resolveEdits({ ...read, editPatches }, scans).objects.get(objectKey(scanId, target.targetId))?.tag ?? {}
+  const edits = resolveEdits({ ...read, editPatches }, scans)
+  return (target.scope === 'thing' ? edits.things.get(target.targetId) : edits.objects.get(objectKey(scanId, target.targetId)))?.tag ?? {}
 }
 
 function fieldEntry(fields: Record<string, TagField> | undefined, key: string): TagField | undefined {
@@ -119,9 +134,12 @@ export function planObjectRevert(
 ): ObjectRevertPlan {
   const index = world.editPatches.findIndex((patch) => patch.patchId === request.patchId)
   const target = index >= 0 ? world.editPatches[index]! : null
-  if (!target || target.scope !== 'object') return { ok: false, status: 404, message: 'That edit is not in this Place.' }
+  if (!target || (target.scope !== 'object' && target.scope !== 'thing')) return { ok: false, status: 404, message: 'That edit is not in this Place.' }
+  const ofThing = target.scope === 'thing'
+  // Its copies' edits are set aside when a Thing goes, so there is nothing of it to put back.
+  if (ofThing && !(world.things ?? []).some((thing) => thing.thingId === target.targetId)) return { ok: false, status: 404, message: 'That thing is no longer in this Place.' }
 
-  const changed = changedFields(target)
+  const changed = objectFieldsChanged(target, target)
   const later = world.editPatches.slice(index + 1).filter((patch) => reachesObject(world, patch, target))
   if (later.some((patch) => patch.revertsPatchId === target.patchId)) {
     return { ok: false, status: 409, message: 'That edit was already undone.' }
@@ -143,11 +161,12 @@ export function planObjectRevert(
     worldId: world.worldId,
     ...(target.scanId ? { scanId: target.scanId } : {}),
     targetId: target.targetId,
-    scope: 'object',
+    scope: target.scope,
+    ...(ofThing && target.originTargetId ? { originTargetId: target.originTargetId } : {}),
     revertsPatchId: target.patchId,
   }
 
-  if (target.create) {
+  if (target.create && !ofThing) {
     // An object added by hand goes again, as the editor deletes one. Its other fields go with it.
     patch.visible = false
     return { ok: true, reverted: target, patch }
@@ -172,12 +191,12 @@ export function planObjectRevert(
     for (const key of Object.keys(target.fields)) fields[key] = fieldEntry(prior.fields, key) ?? null
     if (Object.keys(fields).length > 0) patch.fields = fields
   }
-  if (typeof target.visible === 'boolean') {
+  if (typeof target.visible === 'boolean' && !ofThing) {
     let visible = true
     for (const earlier of own) if (typeof earlier.visible === 'boolean') visible = earlier.visible
     patch.visible = visible
   }
-  if (target.transform) {
+  if (target.transform && !ofThing) {
     let earlier: TransformPatch | undefined
     for (const candidate of own) if (candidate.transform) earlier = candidate.transform
     // A place with neither a matrix nor a position puts the object nowhere: it is no place at all.

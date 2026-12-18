@@ -321,25 +321,24 @@ export class LiveFeed {
     el.innerHTML = `
       <div id="livefeed-header">
         <div id="livefeed-dot"></div>
-        <span class="viewer-livefeed-title">Live Feed</span>
-        <span id="livefeed-status-badge">Idle</span>
-        <button id="livefeed-close-btn">✕</button>
+        <strong>Live view</strong>
+        <span id="livefeed-status-badge" class="ed-say">Idle</span>
+        <button id="livefeed-close-btn" class="ed-btn is-quiet is-small" type="button">Close</button>
       </div>
       <div id="livefeed-video-wrap">
         <video id="livefeed-video" autoplay playsinline muted></video>
         <div id="livefeed-placeholder">
-          <span class="viewer-livefeed-icon">📡</span>
           Waiting for phone stream…
         </div>
       </div>
       <div id="livefeed-room-row">
-        <span id="livefeed-room-label">Room</span>
+        <span id="livefeed-room-label" class="ed-say">Room</span>
         <!-- Value assigned as a DOM property below, not baked in here: a
              hardcoded "default" displayed a room the code was not using, and
              the Connect handler reads this field back — so the wrong label
              became the real room the moment anyone clicked it. -->
-        <input id="livefeed-room-input" type="text" maxlength="40" spellcheck="false">
-        <button id="livefeed-connect-btn">Connect</button>
+        <input id="livefeed-room-input" class="ci-input" type="text" maxlength="40" spellcheck="false">
+        <button id="livefeed-connect-btn" class="ed-btn is-line is-small" type="button">Connect</button>
       </div>
     `
 
@@ -355,13 +354,11 @@ export class LiveFeed {
       if (this._connected) {
         this.disconnect()
         connectBtn.textContent = 'Connect'
-        connectBtn.classList.remove('live')
       } else {
         const roomInput = el.querySelector<HTMLInputElement>('#livefeed-room-input')!
         this._roomId = roomInput.value.trim() || 'default'
         this.connect()
         connectBtn.textContent = 'Disconnect'
-        connectBtn.classList.add('live')
       }
     })
 

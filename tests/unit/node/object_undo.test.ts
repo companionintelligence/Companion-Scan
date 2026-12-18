@@ -13,7 +13,6 @@ import {
   MAX_UNDO_ENTRIES,
   ObjectUndoStack,
   requestObjectRevert,
-  THING_UNDO_NOTE,
   undoActionOf,
   undoLeavesStack,
 } from '../../../src/viewer/object-undo.ts'
@@ -62,31 +61,39 @@ test('only this editor\'s own object saves are kept, once each, and Undo takes t
   assert.equal(stack.record(patch({ patchId: '' })), null)
   assert.equal(stack.record(null), null)
   assert.equal(stack.size, 2)
-  assert.deepEqual(stack.newest(), { patchId: hide.patchId, targetId: hide.targetId, scanId: 'scan-a', action: 'delete', moved: false, undoable: true })
+  assert.deepEqual(stack.newest(), { patchId: hide.patchId, targetId: hide.targetId, scanId: 'scan-a', action: 'delete', moved: false })
   stack.remove(hide.patchId)
   assert.equal(stack.newest()?.patchId, rename.patchId)
   stack.clear()
   assert.equal(stack.newest(), null)
 })
 
-test('a change to a Thing stays on top as one Undo cannot take back, so no older edit is offered as the last one', () => {
+test('a change to a Thing is undone like any other and drawn again in every scan', () => {
   const stack = new ObjectUndoStack()
-  const renameP = patch({ targetId: 'scan-a:lamp-1:lod', label: 'Reading lamp' })
-  stack.record(renameP)
-  // The Edit panel saves an object a Thing claims as the Thing's patch, made on that object.
+  // The right panel saves an object a Thing claims as the Thing's patch, made on that object.
   const thingRename = patch({ scope: 'thing', targetId: 'thing-1', originTargetId: 'scan-a:sofa-1:lod', label: 'Couch' })
   assert.deepEqual(stack.record(thingRename), {
-    patchId: thingRename.patchId, targetId: 'scan-a:sofa-1:lod', scanId: 'scan-a', action: 'rename', moved: false, undoable: false,
+    patchId: thingRename.patchId, targetId: 'scan-a:sofa-1:lod', scanId: 'scan-a', action: 'rename', moved: false, everyScan: true,
   })
-  assert.equal(stack.newest()?.patchId, thingRename.patchId, 'the lamp\'s rename is not offered behind it')
-  assert.match(THING_UNDO_NOTE, /cannot take it back/)
-  // A later object edit can be undone as usual; once it is, the Thing's change is the newest again.
-  const hide = patch({ visible: false })
-  assert.equal(stack.record(hide)?.undoable, true)
-  stack.remove(hide.patchId)
-  assert.equal(stack.newest()?.undoable, false)
-  // A Thing moved on the map is a Thing's change too, and no object move to send back.
-  assert.equal(stack.record(patch({ scope: 'thing', scanId: undefined, targetId: 'thing-2', transform: { position: { x: 1, y: 0, z: 0 } } }))?.moved, false)
+  assert.equal(stack.newest()?.patchId, thingRename.patchId)
+  // A Thing's move by itself is no edit of this panel: it has no object to put back.
+  assert.equal(stack.record(patch({ scope: 'thing', scanId: undefined, targetId: 'thing-2', transform: { position: { x: 1, y: 0, z: 0 } } })), null)
+  assert.equal(stack.size, 1)
+})
+
+test('what the server has no patch of goes back by saving it again, in its turn', async () => {
+  const stack = new ObjectUndoStack()
+  stack.record(patch({ label: 'Couch' }))
+  const saved: string[] = []
+  const name = stack.putBack('the place\'s name', async () => { saved.push('Home'); return null })
+  const type = stack.putBack('the place\'s type', async () => 'Not saved.')
+  assert.notEqual(name.patchId, type.patchId)
+  assert.deepEqual([stack.newest()?.what, await stack.newest()!.back!()], ['the place\'s type', 'Not saved.'])
+  stack.remove(type.patchId)
+  assert.equal(await stack.newest()!.back!(), null)
+  assert.deepEqual(saved, ['Home'])
+  stack.remove(name.patchId)
+  assert.equal(stack.newest()?.action, 'rename')
 })
 
 test('a move is marked, so its undo sends where the object sat in its scan; an added object\'s place is not a move', () => {
@@ -179,12 +186,10 @@ test('the Thing move saved with a moved object\'s is part of that move, so Undo 
   const thingMove = patch({ scope: 'thing', targetId: 'thing-1', originTargetId: 'scan-a:chair-1:lod', transform: at })
   assert.equal(stack.record(thingMove)?.patchId, move.patchId)
   assert.equal(stack.size, 1)
-  assert.deepEqual([stack.newest()?.undoable, stack.newest()?.thingMoved], [true, true])
-  // A Thing renamed after it is a Thing's change of its own, and so is a move of another object's Thing.
-  assert.equal(stack.record(patch({ scope: 'thing', targetId: 'thing-1', originTargetId: 'scan-a:chair-1:lod', label: 'Stool' }))?.undoable, false)
-  stack.clear()
-  stack.record(move)
-  assert.equal(stack.record(patch({ scope: 'thing', targetId: 'thing-2', originTargetId: 'scan-a:sofa-1:lod', transform: at }))?.undoable, false)
+  assert.equal(stack.newest()?.everyScan, true)
+  // A Thing renamed after it is an edit of its own.
+  assert.equal(stack.record(patch({ scope: 'thing', targetId: 'thing-1', originTargetId: 'scan-a:chair-1:lod', label: 'Stool' }))?.action, 'rename')
+  assert.equal(stack.size, 2)
 })
 
 test('a toast never undoes an earlier save or a newer edit, even after switching Places', () => {

@@ -106,7 +106,7 @@ function unpickable<T extends THREE.Object3D>(object: T): T {
   return object
 }
 
-const GRID_COLOR = 0x72ddd4
+const GRID_COLOR = 0xc5e8dc
 const ARROW_COLOR = 0xffd166
 
 export class MapPlane {

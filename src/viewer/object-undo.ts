@@ -15,13 +15,12 @@
  *     the stack, because asking again would be refused again. Any other failure keeps it for another try;
  *   - an undo the service worker queued because the network is down runs when the network is back, so it leaves the
  *     stack too, and the person is told it has not run yet;
- *   - a change to a Thing (scope 'thing': the right panel saves an object a Thing claims that way and the Things tab
- *     does) reaches the Thing in every scan it is in, and the revert route undoes an object's own patches only. It goes
- *     on the stack all the same, as one Undo cannot take back (`undoable: false`): the button says so (THING_UNDO_NOTE)
- *     instead of offering an older edit as if it were the last one, which the server could refuse for good once the
- *     Thing's change came after it;
+ *   - a change to a Thing (scope 'thing': the right panel saves an object a Thing claims that way) reaches the Thing in
+ *     every scan it is in and is undone in all of them;
  *   - but the Thing's move the editor saves with a moved object's is no edit of its own: it is part of that move's
- *     entry, and undoing the object's patch takes it back (resolveEdits, src/shared/thing_tags.ts).
+ *     entry, and undoing the object's patch takes it back (resolveEdits, src/shared/thing_tags.ts);
+ *   - what the server keeps no patches of (the Place's name, type, building, floor and address, a scan's room, name and
+ *     notes) goes back by saving what was there before (`putBack`).
  */
 import { isQueuedOffline } from '../shared/offline-queue.ts'
 import { changedFields } from '../world/patch-revision.ts'
@@ -40,6 +39,7 @@ export type UndoAction =
   | 'description'
   | 'details'
   | 'edit'
+  | 'setting'
 
 export interface UndoEntry {
   patchId: string
@@ -48,14 +48,26 @@ export interface UndoEntry {
   action: UndoAction
   /** The edit moved the object: its undo sends where the object sat in its scan, for the case it was the first move. */
   moved: boolean
-  /** False for a change to a Thing, which Undo cannot take back (the header). */
-  undoable: boolean
-  /** The move moved the object's Thing too, which its copies in other scans follow: its undo redraws them all. */
-  thingMoved?: boolean
+  /** The edit reached the object's Thing, which its copies in other scans follow: its undo redraws them all. */
+  everyScan?: boolean
+  /** For a 'setting': what was changed, in words. */
+  what?: string
+  /** Saves what was there before. Resolves with why it couldn't, or null. */
+  back?: () => Promise<string | null>
 }
 
-/** Why the Undo button cannot take back a change to a Thing: on the button, as its title. */
-export const THING_UNDO_NOTE = 'This was a change to a Thing, which reaches it in every scan it is in. Undo cannot take it back: change it back by hand.'
+/** What a 'setting' is called in the Undo button: "Undo the place's name". */
+export const UNDO_COPY = {
+  placeName: 'the place\'s name',
+  placeType: 'the kind of place',
+  placeAddress: 'the address',
+  placePart: 'what the place is part of',
+  placeLevel: 'whether it is a building, floor or room',
+  roomName: 'the room\'s name',
+  scanRoom: 'the scan\'s room',
+  scanName: 'the scan\'s name',
+  scanNotes: 'the scan\'s notes',
+} as const
 
 /** How many of this editor's edits Undo keeps. Older ones can still be put right by hand. */
 export const MAX_UNDO_ENTRIES = 50
@@ -80,6 +92,7 @@ export function undoActionOf(patch: Pick<EditPatch, 'create' | 'visible' | 'tran
  */
 export class ObjectUndoStack {
   private entries: UndoEntry[] = []
+  private settings = 0
 
   get size(): number {
     return this.entries.length
@@ -95,18 +108,28 @@ export class ObjectUndoStack {
     const last = this.entries.at(-1)
     if (thing && last?.moved && patch.originTargetId === last.targetId && (patch.scanId ?? null) === last.scanId
       && patch.transform?.scanPosition && undoActionOf(patch) === 'move') {
-      last.thingMoved = true
+      last.everyScan = true
       return last
     }
-    const entry: UndoEntry = {
+    const action = undoActionOf(patch)
+    if (thing && action === 'move') return null
+    return this.push({
       patchId: patch.patchId,
       // A Thing's change names the object it was made on, when it was, so the button can name that object.
       targetId: thing ? patch.originTargetId ?? patch.targetId : patch.targetId,
       scanId: patch.scanId ?? null,
-      action: undoActionOf(patch),
+      action,
       moved: !thing && Boolean(patch.transform) && !patch.create,
-      undoable: !thing,
-    }
+      ...(thing ? { everyScan: true } : {}),
+    })
+  }
+
+  /** Keep a change the server has no patch of. `back` saves what was there before. */
+  putBack(what: string, back: () => Promise<string | null>): UndoEntry {
+    return this.push({ patchId: `setting-${++this.settings}`, targetId: '', scanId: null, action: 'setting', moved: false, what, back })
+  }
+
+  private push(entry: UndoEntry): UndoEntry {
     this.entries.push(entry)
     if (this.entries.length > MAX_UNDO_ENTRIES) this.entries.splice(0, this.entries.length - MAX_UNDO_ENTRIES)
     return entry
@@ -124,7 +147,7 @@ export class ObjectUndoStack {
     undo: () => void, stale: () => void,
   ): (() => void) | null {
     const saved = this.newest()
-    if (!saved?.undoable || saved === previous || saved.action !== action ||
+    if (!saved || saved === previous || saved.action !== action ||
         saved.targetId !== targetId || saved.scanId !== scanId) return null
     return () => this.newest() === saved ? undo() : stale()
   }

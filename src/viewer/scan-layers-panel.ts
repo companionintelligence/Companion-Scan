@@ -572,12 +572,11 @@ export function createScanLayersPanel(host: ScanLayersHost): ScanLayersPanel {
       row.className = 'layer-item'
       row.dataset['scanLayer'] = layer.key
       const left = document.createElement('div')
-      left.style.minWidth = '0'
       const name = document.createElement('div')
       name.className = 'layer-name'
       name.textContent = SCAN_LAYER_LABELS[layer.type]
       const meta = document.createElement('div')
-      meta.className = 'layer-meta'
+      meta.className = 'ed-say'
       meta.textContent = rowMeta(layer)
       left.append(name, meta)
       const toggle = document.createElement('input')

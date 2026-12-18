@@ -121,6 +121,7 @@ COPY scripts/lib/simulator-gltf.mjs ./scripts/lib/simulator-gltf.mjs
 COPY scripts/lib/mesh-inpaint.mjs ./scripts/lib/mesh-inpaint.mjs
 COPY scripts/lib/embedded-field.mjs ./scripts/lib/embedded-field.mjs
 COPY scripts/lib/room-geometry.mjs ./scripts/lib/room-geometry.mjs
+COPY scripts/lib/room-patches.mjs ./scripts/lib/room-patches.mjs
 COPY scripts/lib/room-solved.mjs ./scripts/lib/room-solved.mjs
 COPY src/explore/embedded.ts ./src/explore/embedded.ts
 COPY scripts/ingest-photos.mjs ./scripts/ingest-photos.mjs

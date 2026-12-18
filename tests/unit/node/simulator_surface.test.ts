@@ -307,3 +307,67 @@ test('masked, missing and opposite-side views cannot supply the colour reference
     assert.equal(s.rgb[0], 205)
   }
 })
+
+test('a steep surface takes only a two-origin colour estimate, never a direct photo or a masked observation', async () => {
+  const at = async (baseline: number, difference: number, masked = false) => {
+    const [face] = nativeFaces(mesh, triangle())
+    const axis = new Vector3(0, 1, 0)
+    const origin = new Vector3(0, 0, -2)
+    const angle = Math.acos(0.42)
+    for (const p of [face.a, face.b, face.c, face.center])
+      p.sub(origin).applyAxisAngle(axis, angle).add(origin)
+    for (const d of [face.du, face.dv, face.normal]) d.applyAxisAngle(axis, angle)
+    face.rows = [[0, 0]]
+    const s = { ...samples([0, 0, -2]), checkPairs: true, pairs: undefined as Uint32Array | undefined }
+    const views = [0, baseline, 0, baseline].map((y) => ({
+      ...camera,
+      cx: 80,
+      cy: 80,
+      fx: 128,
+      fy: 128,
+      w: 160,
+      h: 160,
+      position: [0, y, 0],
+    }))
+    await projectViews([face], s, views, async (_c: object, i: number) => ({
+      pixels: Buffer.alloc(160 * 160 * 3, 130 + (i % 2) * difference),
+      mask: masked && i % 2 ? new Uint8Array(160 * 160).fill(1) : null,
+    }))
+    assert.equal(s.source[0], 0)
+    return s.pairs![0] >>> 24 === 255
+  }
+  assert.equal(await at(0.3, 2), true)
+  assert.equal(await at(0.01, 2), false)
+  assert.equal(await at(0.3, 60), false)
+  assert.equal(await at(0.3, 2, true), false)
+})
+
+test('incomplete foreground masks and depth rasters cannot silently expose the room behind them', async () => {
+  const [f] = nativeFaces(mesh, triangle())
+  f.rows = [[0, 0]]
+  const pixels = Buffer.alloc(8 * 8 * 3, 180)
+  const s = samples([0, 0, -2])
+  const cameras = await projectViews([f], s, [camera, camera], async (_, i) => ({
+    pixels,
+    mask: new Uint8Array(i === 0 ? 4 : 64),
+    depth: new Float32Array(i === 1 ? 80 : 64).fill(2),
+  }))
+  assert.equal(cameras.length, 0)
+  assert.equal(s.source[0], 0)
+  const mask = new Uint8Array(64)
+  mask[3 * 8 + 3] = 1
+  project([f], s, camera, pixels, 0, null, mask)
+  assert.equal(s.source[0], 0)
+})
+
+test('a centre-facing close view receives the projected surface area gain', () => {
+  const [f] = nativeFaces(mesh, triangle())
+  f.rows = [[0, 0]]
+  const pixels = Buffer.alloc(8 * 8 * 3, 180)
+  const s = samples([0, 0, -2])
+  project([f], s, camera, pixels, 0)
+  const far = s.score[0]
+  assert.ok(far > 0)
+  project([f], s, { ...camera, position: [0, 0, -1] }, pixels, 1)
+  assert.equal(s.score[0] / far, 4)
+})
