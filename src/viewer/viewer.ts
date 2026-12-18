@@ -1014,9 +1014,14 @@ function initRenderer(): void {
       clearSelection()
       // Home in 3D: a tap on a room's dots picks the room, and one on empty floor puts the rooms back (A24).
       if (HOME_VIEW_ON) pickHomeRoom(homeRoomAt(ndx, ndy))
-      // On a computer a click on another room's dots goes there. Empty floor only lets go of what was selected.
-      const room = DESK_ON ? homeRoomAt(ndx, ndy) ?? elsewhere : null
-      if (room && room !== homePicked) goToRoom(room)
+      // On a computer a click on another room's dots goes there. Empty floor only lets go of what was selected. A scan in
+      // no room has no room to go to, so a click on its dots picks the scan, as its row in the list does.
+      const dots = DESK_ON ? homeScanAt(ndx, ndy) : null
+      if (dots?.room === NO_ROOM_ID) openScan(dots.scanId)
+      else {
+        const room = DESK_ON ? dots?.room ?? elsewhere : null
+        if (room && room !== homePicked) goToRoom(room)
+      }
     }
   })
 }
@@ -9977,17 +9982,23 @@ function dimHomePoints(cloud: THREE.Points, dim: boolean): void {
 
 /** The drawn room whose dots are nearest along a tap's ray, or null for a tap on empty floor. */
 function homeRoomAt(ndx: number, ndy: number): string | null {
+  return homeScanAt(ndx, ndy)?.room ?? null
+}
+
+/** The nearest dots along a tap's ray: the drawn room and the scan they are of, or null for a tap on empty floor. */
+function homeScanAt(ndx: number, ndy: number): { room: string, scanId: string } | null {
   if (!camera) return null
   const raycaster = new THREE.Raycaster()
   raycaster.params.Points = { threshold: 0.05 }
   aimRay(raycaster, ndx, ndy, camera)
-  let best: { id: string, distance: number } | null = null
+  let best: { room: string, scanId: string, distance: number } | null = null
   for (const { room, scanIds } of viewRooms()) {
-    const clouds = scanIds.flatMap((scanId) => loadedScans.get(scanId)?.points ?? [])
-    const hit = raycaster.intersectObjects(clouds, false)[0]
-    if (hit && (!best || hit.distance < best.distance)) best = { id: room.id, distance: hit.distance }
+    for (const scanId of scanIds) {
+      const hit = raycaster.intersectObjects(loadedScans.get(scanId)?.points ?? [], false)[0]
+      if (hit && (!best || hit.distance < best.distance)) best = { room: room.id, scanId, distance: hit.distance }
+    }
   }
-  return best?.id ?? null
+  return best && { room: best.room, scanId: best.scanId }
 }
 
 /** Rooms this far from the newest one are not part of the home's picture: a scan's place by GPS can be streets away. */

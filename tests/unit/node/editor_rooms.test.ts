@@ -13,6 +13,7 @@ import { stripTypeScriptTypes } from 'node:module'
 import * as THREE from 'three'
 import { NO_ROOM_ID, scanLinedUp } from '../../../src/project/home-model.ts'
 import type { Box } from '../../../src/viewer/room-view-model.ts'
+import { aimRay } from '../../../src/viewer/view-ray.ts'
 
 const VIEWER = readFileSync(new URL('../../../src/viewer/viewer.ts', import.meta.url), 'utf8')
 
@@ -86,6 +87,67 @@ test('a scan with surfaces and no dots is measured by its geometry, not by the p
   const body = viewerFunction('scansBox')
   assert.match(body, /all\.union\(scanGeometryBounds\(loaded\.root\)\)/)
   assert.doesNotMatch(body, /setFromObject/)
+})
+
+// ─── A click on dots ─────────────────────────────────────────────────────────
+
+/** Dots at one spot, as a scan's point cloud. */
+function dotsAt(x: number, y: number, z: number): THREE.Points {
+  const geometry = new THREE.BufferGeometry()
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute([x, y, z], 3))
+  return new THREE.Points(geometry)
+}
+
+test('a click on dots names the room and the scan they are of, the nearest along the ray', () => {
+  const camera = new THREE.PerspectiveCamera(60, 1, 0.1, 100)
+  camera.position.set(0, 0, 5)
+  camera.lookAt(0, 0, 0)
+  camera.updateMatrixWorld(true)
+  // Two scans nobody filed, and the kitchen's dots behind one of them.
+  const loadedScans = new Map([['a', { points: [dotsAt(-1, 0, 0)] }], ['b', { points: [dotsAt(0, 0, 0)] }], ['k1', { points: [dotsAt(0, 0, -2)] }]])
+  const rooms = [{ room: { id: 'kitchen' }, scanIds: ['k1'] }, { room: { id: NO_ROOM_ID }, scanIds: ['a', 'b'] }]
+  const { homeScanAt, homeRoomAt } = new Function(
+    'THREE', 'camera', 'aimRay', 'viewRooms', 'loadedScans',
+    `${viewerFunction('homeRoomAt')}${viewerFunction('homeScanAt')}return { homeScanAt, homeRoomAt }`,
+  )(THREE, camera, aimRay, () => rooms, loadedScans) as {
+    homeScanAt(ndx: number, ndy: number): { room: string, scanId: string } | null
+    homeRoomAt(ndx: number, ndy: number): string | null
+  }
+  const onA = new THREE.Vector3(-1, 0, 0).project(camera)
+  assert.deepEqual(homeScanAt(onA.x, onA.y), { room: NO_ROOM_ID, scanId: 'a' })
+  assert.deepEqual(homeScanAt(0, 0), { room: NO_ROOM_ID, scanId: 'b' })
+  assert.equal(homeRoomAt(0, 0), NO_ROOM_ID, 'the phone\'s Home in 3D gets the room alone')
+  assert.equal(homeScanAt(0.9, 0.9), null)
+  assert.equal(homeRoomAt(0.9, 0.9), null)
+})
+
+/** What the end of the view's click does with the dots under it, run on stand-ins. */
+function clickOnDots(dots: { room: string, scanId: string } | null, { homePicked = null as string | null, elsewhere = null as string | null } = {}): string[] {
+  const from = VIEWER.indexOf('if (HOME_VIEW_ON) pickHomeRoom(homeRoomAt(ndx, ndy))')
+  assert.notEqual(from, -1, 'the click tries the rooms\' dots last')
+  const tail = stripTypeScriptTypes(VIEWER.slice(from, VIEWER.indexOf('\n    }\n  })', from)))
+  const calls: string[] = []
+  new Function(
+    'DESK_ON', 'HOME_VIEW_ON', 'NO_ROOM_ID', 'homePicked', 'elsewhere', 'ndx', 'ndy', 'homeScanAt', 'homeRoomAt', 'openScan', 'goToRoom', 'pickHomeRoom', tail,
+  )(
+    true, false, NO_ROOM_ID, homePicked, elsewhere, 0, 0, () => dots, () => dots?.room ?? null,
+    (scanId: string) => calls.push(`pick scan ${scanId}`), (room: string | null) => calls.push(`go to ${room}`), () => calls.push('phone'),
+  )
+  return calls
+}
+
+test('a click on the dots of a scan in no room picks that scan, without going to a room or adding a step to the history', () => {
+  assert.deepEqual(clickOnDots({ room: NO_ROOM_ID, scanId: 'b' }), ['pick scan b'])
+  assert.deepEqual(clickOnDots({ room: NO_ROOM_ID, scanId: 'b' }, { homePicked: 'kitchen' }), ['pick scan b'])
+  // Picking a scan is its row's way: the room and the address stay.
+  assert.doesNotMatch(viewerFunction('openScan'), /goToRoom|placeHistory|homePicked/)
+})
+
+test('a click on a room\'s dots still goes to the room, as one on a thing of a room the view is not in does', () => {
+  assert.deepEqual(clickOnDots({ room: 'kitchen', scanId: 'k1' }), ['go to kitchen'])
+  assert.deepEqual(clickOnDots({ room: 'kitchen', scanId: 'k1' }, { homePicked: 'kitchen' }), [])
+  assert.deepEqual(clickOnDots(null, { elsewhere: 'hall' }), ['go to hall'])
+  assert.deepEqual(clickOnDots(null), [])
 })
 
 // ─── The whole place ─────────────────────────────────────────────────────────
