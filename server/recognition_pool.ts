@@ -18,6 +18,19 @@ export function recognitionSlots(value?: string): number {
   return /^[2-4]$/.test(value?.trim() ?? '') ? Number(value) : 1
 }
 
+/**
+ * Only the photo sent to an additional Hub can be reduced. Keep pixel axes and
+ * the full aspect ratio so normalized boxes still refer to the original photo.
+ */
+export async function burstImage(bytes: Uint8Array, maxEdge: number): Promise<Uint8Array> {
+  if (!Number.isInteger(maxEdge) || maxEdge < 640 || maxEdge > 2048) return bytes
+  const { default: sharp } = await import('sharp')
+  const image = sharp(bytes, { limitInputPixels: 32_000_000 })
+  const { width, height } = await image.metadata()
+  if (Math.max(width, height) <= maxEdge) return bytes
+  return image.resize(maxEdge, maxEdge, { fit: 'inside', withoutEnlargement: true }).jpeg({ quality: 85 }).toBuffer()
+}
+
 async function keyFromFile(file: string) {
   const handle = await open(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0))
   try {
@@ -56,6 +69,7 @@ export class RecognitionPool {
   private worker?: Worker
   private loading?: Promise<void>
   private retryAt = 0
+  private readonly burstMaxEdge: number
   private readonly primary: Worker
   private readonly slots: number
   private readonly connect?: () => Promise<Worker>
@@ -66,6 +80,7 @@ export class RecognitionPool {
   constructor(engine: Pick<InferenceEngine, 'infer' | 'mode' | 'compact' | 'inFlight'>, env: Env,
     connect: () => Promise<Worker> = () => burstEngine(env)) {
     this.primary = engine
+    this.burstMaxEdge = Number(env('SCAN_BURST_MAX_EDGE'))
     this.slots = engine.mode === 'ollama' && !engine.compact ? recognitionSlots(env('SCAN_INFERENCE_CONCURRENCY')) : 1
     if (this.slots > 1 && ['SCAN_BURST_HUB_URL', 'SCAN_BURST_KEY_FILE', 'SCAN_BURST_MODEL'].some((k) => env(k))) {
       this.connect = connect
@@ -104,7 +119,11 @@ export class RecognitionPool {
   async preview(bytes: Uint8Array) {
     if (!this.previewReady || this.previews >= 2) throw new InferenceBusyError('Preview unavailable')
     this.previews++
-    try { return await previewDetections(bytes) } finally { this.previews-- }
+    try {
+      // Use the same confidence floor as server/prompt.ts for hints. A weak
+      // second guess on the same object can otherwise appear as another item.
+      return (await previewDetections(bytes)).filter((item) => item.confidence >= 0.45)
+    } finally { this.previews-- }
   }
 
   async infer(bytes: Uint8Array, request: InferRequest): Promise<RawDetection[]> {
@@ -119,8 +138,10 @@ export class RecognitionPool {
         return await this.primary.infer(bytes, request)
       }
       const started = Date.now()
+      // A corrupt photo must not mark a healthy Hub unavailable.
+      const image = await burstImage(bytes, this.burstMaxEdge)
       try {
-        return await worker.infer(bytes, request)
+        return await worker.infer(image, request)
       } catch (error) {
         if (this.worker === worker) this.coolDown()
         // Only a fast rejection leaves the primary a full 55 s inside /infer's 60 s deadline.

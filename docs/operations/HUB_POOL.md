@@ -89,7 +89,12 @@ SCAN_INFERENCE_CONCURRENCY=4
 SCAN_BURST_HUB_URL=https://additional-hub.example/api/inference/pool
 SCAN_BURST_KEY_FILE=/run/secrets/scan-inference
 SCAN_BURST_MODEL=gemma4:e4b
+SCAN_BURST_MAX_EDGE=960
 ```
+
+The optional `SCAN_BURST_MAX_EDGE` limits the longest side of a recognition copy sent to the extra Hub, in pixels
+(640–2048). Omit it to keep full resolution. Smaller copies can miss small objects. The saved photo, reconstruction
+inputs and close-up descriptions keep their original resolution. Quick hints use the scanner’s 0.45 confidence floor.
 
 When the primary is free it handles the next photo. While it is busy, overlapping photos can go to the second Hub.
 Close-up descriptions stay on the primary. Use the same tested model on both Hubs for consistent labels when possible.
@@ -99,7 +104,7 @@ deadline. The extra Hub is eligible to probe again after 30 seconds. See [routin
 
 Verify `inferenceConcurrency` and, when enabled, `inferencePreview` on the signed-in
 `GET /capabilities?versions=0` response. Save waits for complete results from each photo, including those that finish
-out of order. Keep the app open until saving finishes. To disable the second destination, remove its three settings,
+out of order. Keep the app open until saving finishes. To disable the second destination, remove its settings,
 reset the slot count to one and restart. Revoke that key on the second Hub separately. Disconnecting the primary
 Hub link does not revoke a manually provisioned key.
 

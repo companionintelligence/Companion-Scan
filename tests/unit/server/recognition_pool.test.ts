@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { InferenceBusyError, type RawDetection, type InferRequest } from '../../../server/inference.ts'
-import { RecognitionPool, burstEngine, recognitionSlots } from '../../../server/recognition_pool.ts'
+import { RecognitionPool, burstEngine, burstImage, recognitionSlots } from '../../../server/recognition_pool.ts'
 import { startServer } from './server_core_harness.ts'
 import { readFile } from 'node:fs/promises'
 
@@ -32,6 +32,16 @@ test('local and compact processing stay serial for each scanner, a configured Hu
   assert.deepEqual(new RecognitionPool(primary, options).capabilities(), { inferenceConcurrency: 4 })
   assert.equal(new RecognitionPool({ ...primary, compact: true }, options).capabilities().inferenceConcurrency, 1)
   assert.equal(new RecognitionPool({ ...primary, mode: 'onnx' }, options).capabilities().inferenceConcurrency, 1)
+})
+
+test('only an opted-in large recognition copy changes size, preserving image coordinates', async () => {
+  const { default: sharp } = await import('sharp')
+  const input = await sharp({ create: { width: 1000, height: 2000, channels: 3, background: 'green' } }).png().toBuffer()
+  for (const cap of [0, 32, 3000, 1024.5, NaN, 2048]) assert.equal(await burstImage(input, cap), input)
+  const photo = await burstImage(input, 960)
+  const copy = await sharp(photo).metadata()
+  assert.deepEqual([copy.width, copy.height], [480, 960])
+  assert.equal((await sharp(input).metadata()).height, 2000)
 })
 
 test('the first photo stays on the primary, distinct overlapping photos can finish first, with a process-wide limit', async () => {
@@ -128,4 +138,5 @@ test('/infer preview is opt-in and works while the detailed model is offline', a
   assert.equal(reply.status, 200, reply.text)
   assert.equal(reply.headers.get('x-scan-engine'), 'nanodet')
   assert.ok(Array.isArray(reply.json()))
+  assert.ok(reply.json<RawDetection[]>().every((item) => item.confidence >= 0.45))
 })
