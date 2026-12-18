@@ -246,6 +246,13 @@ test('words in red are the lighter red, a filled button shows its ring outside i
   pins.forEach((colour, n) => assert(RULES.some((rule) => rule.selector === `.viewer-geomap-swatch-${n}` && rule.body.includes(colour)), `swatch ${n} is ${colour}`))
 })
 
+test('a crowd of dots shows how many in the editor too: the count bubble has a place and a size there', () => {
+  assertMatch(read('src/viewer/viewer.ts'), /el\.className = 'room-view-bubble'/)
+  const bubble = RULES.find((rule) => rule.selector === '.room-view-bubble')
+  assert(bubble, 'the editor\'s block styles the bubble')
+  for (const part of ['position: absolute', 'left: var(--label-x)', 'top: var(--label-y)', 'height: 24px']) assert(bubble.body.includes(part), part)
+})
+
 test('sizeAt works out px and the type tokens, and refuses what it cannot', () => {
   assertEquals(sizeAt('11px', TOUCH), 11)
   assertEquals(sizeAt('var(--ed-second)', MOUSE), 13)

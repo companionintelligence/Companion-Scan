@@ -5877,6 +5877,8 @@ body.page-viewer.solved-splat :is(#top-toolbar, #sidebar, #home-rail, #sidebar-r
 .page-viewer .label3d.is-mark.label3d-dot::before { content: none; }
 .page-viewer .label3d.is-mark.is-picked { background: var(--scan-sheet); }
 .page-viewer .label3d.is-mark.is-picked::before, .page-viewer .label3d.is-mark.is-picked.label3d-dot { background: var(--primary); }
+/* Where dots crowd, how many (drawRoomMarks in src/viewer/viewer.ts): the phone's count bubble, in the editor's type. */
+.page-viewer .room-view-bubble { position: absolute; left: var(--label-x); top: var(--label-y); z-index: 1; transform: translate(-50%, -50%); pointer-events: none; box-sizing: border-box; min-width: 24px; height: 24px; padding: 0 5px; border-radius: 12px; display: grid; place-items: center; background: var(--scan-hud-glass); box-shadow: 0 0 0 1.5px var(--primary); font: var(--ed-label); font-variant-numeric: tabular-nums; color: var(--foreground); }
 #room-here strong { font: var(--ed-heading); }
 .page-viewer #room-here { position: absolute; top: 12px; left: 12px; z-index: 5; display: flex; align-items: center; gap: 10px; min-height: 40px; padding: 0 14px 0 4px; border-radius: 12px; background: var(--scan-hud-glass); box-shadow: inset 0 0 0 1px var(--ed-line); color: var(--foreground); }
 /* The panel over the view says all of this itself. */
