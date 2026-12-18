@@ -274,7 +274,7 @@ test('no event of the scan session is sent once the session has begun to end, an
   // that coordinate frame: the session may have ended, or started again, while they were cast.
   assert.match(
     code(body(swift, castHitGrid)),
-    /DispatchQueue\.main\.async \{[^}]*guard self\.sendsSessionEvents, session === self\.arView\?\.session, number == self\.sessionNumber else \{ return \}\s*self\.notifyListeners\("hits"/,
+    /DispatchQueue\.main\.async \{[^}]*guard self\.sendsSessionEvents, session === self\.arView\?\.session, number == self\.sessionNumber else \{ return \}\s*guard self\.pendingReset == nil, let latest = session\.currentFrame, case \.normal = latest\.camera\.trackingState,\s*latest\.timestamp >= timestamp, latest\.timestamp - timestamp <= self\.hitsInterval else \{ return \}\s*self\.notifyListeners\("hits"/,
   )
   assert.equal([...swift.matchAll(/\bcastHitGrid\(/g)].length, 2, 'declared once and called once')
   // sendPlanes and castHitGrid are called from the frame update alone, after its checks.
@@ -416,6 +416,17 @@ test('a start the Android plugin was still handing to the UI thread when the pag
     javaBody('    private void startOnUiThread(PluginCall call, boolean wantDepth, int hitGrid, int generation) {'),
     /int generation\) \{\s*if \(generation != pageGeneration\) \{\s*call\.reject\("The page that started AR has gone\."\);\s*return;\s*\}\s*ScanARRenderer current = renderer;/,
   )
+})
+
+test('Android checks the page, renderer and pause generation on UI before accepting a camera frame', () => {
+  const capture = javaBody('    public void captureFrame(PluginCall call) {')
+  assert.match(capture, /final int page = pageGeneration;\s*final ScanARRenderer current = renderer;/)
+  assert.match(capture, /final int run = current\.captureGeneration\(\);[^]*mainHandler\.post\(\(\) -> \{\s*if \(!acceptCapture\(call, current, page, run\)\) return;[^]*current\.capture\(/)
+  assert.match(capture, /\(result, error\) -> mainHandler\.post\(\(\) -> \{\s*if \(!acceptCapture\(call, current, page, run\)\) return;[^]*call\.resolve\(result\)/)
+  const guard = javaBody('    private boolean acceptCapture(PluginCall call, ScanARRenderer current, int page, int run) {')
+  assert.match(guard, /if \(page != pageGeneration\) return false;\s*if \(renderer != current \|\| current\.captureGeneration\(\) != run \|\| !activityResumed\) \{\s*call\.reject\([^)]*\);\s*return false;/)
+  const renderer = read('mobile/android/app/src/main/java/com/companionintelligence/scan/ScanARRenderer.java')
+  assert.match(renderer, /void pauseSession\(\) \{\s*captureGeneration\+\+;/)
 })
 
 const CAPACITOR_ANDROID = 'mobile/node_modules/@capacitor/android/capacitor/src/main/java/com/getcapacitor'

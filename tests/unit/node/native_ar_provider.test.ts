@@ -544,7 +544,9 @@ test('a platform without world maps gets no map, and the state says unsupported'
   plugin.capabilities = async () => ({ platform: 'android', engine: 'arcore', supported: true, depth: false, worldMap: false })
   const provider = new NativeARProvider(options(plugin, { worldMap: 'room-7' }))
   await provider.start(fakeCanvas())
-  assert.deepEqual(plugin.startOptions, [{ depth: false, hitGrid: 20 }], 'the native side is not asked for a map it cannot keep')
+  assert.deepEqual(plugin.startOptions, [{ depth: false, hitGrid: 10 }], 'the native side is not asked for a map it cannot keep')
+  await provider.hitTestAsync(0.54, 0.68)
+  assert.deepEqual(plugin.hitCalls, [{ x: 0.54, y: 0.68 }], 'ARCore tap still reaches the precise requested position')
   assert.equal(provider.worldMapState(), 'unsupported')
   await assert.rejects(provider.saveWorldMap('room-7'), /not available on this platform/)
 })
@@ -1126,7 +1128,7 @@ test('asked for on a phone without the scanner, or on one that does not say, not
     plugin.capabilities = async () => ({ ...capabilities })
     const provider = new NativeARProvider(options(plugin, { lidar: true }))
     await provider.start(fakeCanvas())
-    assert.deepEqual(plugin.startOptions, [{ depth: false, hitGrid: 20 }], JSON.stringify(capabilities))
+    assert.deepEqual(plugin.startOptions, [{ depth: false, hitGrid: capabilities.engine === 'arcore' ? 10 : 20 }], JSON.stringify(capabilities))
     assert.equal(plugin.listenerCount('lidar'), 0, JSON.stringify(capabilities))
     assert.equal(provider.lidarActive(), false)
   }
@@ -1273,6 +1275,85 @@ test('the floor reticle needs a fresh normal pose after an interruption, timeout
     assert.equal(provider.floorView?.(), null)
     pose(4)
     assert.ok(provider.floorView?.())
+  } finally {
+    provider.stop()
+  }
+})
+
+test('native decals render the latest pose and clear once when lost or removed, without an idle WebGL pass', async () => {
+  const plugin = fakePlugin()
+  let now = 0
+  let next!: () => void
+  const seen: number[] = []
+  let clears = 0
+  const renderer = {
+    ...fakeRenderer(),
+    render(_scene: THREE.Scene, camera: THREE.Camera) {
+      camera.updateMatrixWorld()
+      seen.push(camera.matrixWorld.elements[12]!)
+    },
+    clear() { clears++ },
+  }
+  const provider = new NativeARProvider(options(plugin, {
+    now: () => now, createRenderer: () => renderer,
+    schedule: (fn: () => void) => { next = fn; return 1 },
+  }))
+  await provider.start(fakeCanvas())
+  const pose = (timestamp: number, x: number) => plugin.emit('pose', {
+    timestamp, transform: translation(x, 1.5, 0), projection: perspective(60, 0.75), tracking: 'normal',
+  })
+  pose(1, 0)
+  next()
+  assert.deepEqual(seen, [], 'no WebGL work while the scene is empty')
+  const decal = new THREE.Mesh()
+  const scene = provider.getScene()!
+  scene.add(decal)
+  pose(1.02, 0.1)
+  pose(1.04, 0.2)
+  next()
+  assert.deepEqual(seen, [0.2], 'render only the latest pose')
+  next()
+  assert.deepEqual(seen, [0.2], 'a faster display does not redraw a duplicate camera sample')
+  now = 250
+  next()
+  next()
+  assert.deepEqual(seen, [0.2], 'never render stale poses')
+  assert.equal(clears, 1)
+  pose(1.3, 0.3)
+  next()
+  assert.deepEqual(seen, [0.2, 0.3])
+  scene.remove(decal)
+  next()
+  next()
+  assert.equal(clears, 2, 'clear removed decals once')
+  provider.stop()
+})
+
+test('bridge latency consumes pose freshness without removing the event from native tracking history', async () => {
+  const plugin = fakePlugin()
+  let now = 50
+  const provider = new NativeARProvider(options(plugin, { now: () => now }))
+  await provider.start(fakeCanvas())
+  try {
+    const pose = (timestamp: number, ageMs?: unknown) => plugin.emit('pose', {
+      timestamp, ageMs, tracking: 'normal', projection: perspective(60, 0.75), transform: translation(timestamp / 10, 1.5, 0),
+    })
+    pose(1, 205)
+    assert.equal(provider.floorView?.(), null, 'already stale when received')
+    assert.equal(provider.getPose().position.x, 0.1, 'the native tracker still saw the frame')
+    pose(2, 175)
+    assert.ok(provider.floorView?.(), 'a fresh sample can predate the page clock origin')
+    now += 26
+    assert.equal(provider.floorView?.(), null, 'native queue delay and local waiting both count')
+    pose(2, 0)
+    assert.equal(provider.floorView?.(), null, 'duplicate delivery cannot extend the lease')
+    let t = 3
+    for (const age of [-1, NaN, Infinity, null, '0']) {
+      pose(t++, age)
+      assert.equal(provider.floorView?.(), null, 'invalid age cannot authorize placement')
+    }
+    pose(t)
+    assert.ok(provider.floorView?.(), 'older plugins without timing metadata still work')
   } finally {
     provider.stop()
   }

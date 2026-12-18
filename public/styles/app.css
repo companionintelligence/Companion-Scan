@@ -2806,7 +2806,7 @@ html:has(> body.page-scan) .fp-stage {
 .page-scan .fp-camera #capture-btn:is(.busy, .auto-on) svg { visibility: hidden; }
 .page-scan .fp-tag-outlines { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; fill: none; stroke: #9bf4dc; stroke-width: 1.5; }
 .page-scan .fp-cam-marks.is-suspended { display: none; }
-.page-scan .fp-ar { position: absolute; left: var(--x); top: var(--y); width: 0; height: 0; }
+.page-scan .fp-ar { position: absolute; left: 0; top: 0; width: 0; height: 0; }
 .page-scan .fp-ar-dot {
         position: absolute; left: -7px; top: -7px; box-sizing: border-box; width: 14px; height: 14px; border-radius: 50%;
         background: var(--primary); border: 2px solid var(--scan-stage);
@@ -6886,7 +6886,7 @@ html:has(> body.page-explore) {
    transparent layer never competes with the action bar or the naming card. */
 .page-scan .fp-floor-guide {
   position: fixed; pointer-events: none; overflow: hidden;
-  left: var(--floor-left); top: var(--floor-top); width: var(--floor-width); height: var(--floor-height);
+  left: var(--feed-left); top: var(--feed-top); width: var(--feed-width); height: var(--feed-height);
   --floor-ink: #ffc45f;
 }
 .page-scan .fp-floor-guide[data-signal="ready"] { --floor-ink: #52edce; }
@@ -7000,4 +7000,106 @@ html:has(> body.page-explore) {
 .page-scan .fp-finish-sheet.has-sync .fp-finish-actions > .fp-btn:not(:first-of-type) { font: var(--scan-type-secondary); padding-inline: 10px; }
 @media (max-height: 650px) {
   .page-scan .fp-finish-sheet.has-sync:not(.is-saving) .fp-finish-hero { display: none; }
+}
+
+/* Keep the whole fitted sensor image. Only the control groups move. A full-bleed
+   camera or a thin strip keeps the overlay layout above. */
+.page-scan .fp-cam-head, .page-scan .fp-cam-dock { display: contents; }
+.page-scan .fp-camera .fp-cam-aim {
+  left: calc(var(--feed-left, 0px) + var(--feed-width, 100%) / 2);
+  top: calc(var(--feed-top, 0px) + var(--feed-height, 100%) / 2);
+}
+.page-scan .fp-camera .fp-cam-marks .is-glass {
+  /* Re-blurring the camera under every moving name hurts frame pacing. */
+  background: rgb(4 22 32 / 90%); -webkit-backdrop-filter: none; backdrop-filter: none;
+}
+.page-scan .fp-camera:is([data-layout="rows"], [data-layout="sides"]) {
+  --edge: max(10px, (100% - 560px) / 2);
+}
+.page-scan .fp-camera:is([data-layout="rows"], [data-layout="sides"]) :is(.fp-cam-head, .fp-cam-dock) {
+    position: absolute; box-sizing: border-box; display: flex; align-items: center;
+    background: var(--background); container-type: size;
+  }
+.page-scan .fp-camera:is([data-layout="rows"], [data-layout="sides"]) :is(.fp-cam-top, .fp-coach, .fp-cam-lined, .fp-cam-panel, .fp-cam-well, .fp-sync-shortcut, #capture-btn) {
+    position: static; box-sizing: border-box; margin: 0; min-width: 0;
+  }
+.page-scan .fp-camera:is([data-layout="rows"], [data-layout="sides"]) :is(.fp-cam-head, .fp-cam-dock) :is(.is-glass, #capture-btn) {
+    -webkit-backdrop-filter: none; backdrop-filter: none;
+  }
+.page-scan .fp-camera:is([data-layout="rows"], [data-layout="sides"]) :is(.fp-cam-timer, .fp-cam-well, .fp-coach) { background: transparent; }
+.page-scan .fp-camera:is([data-layout="rows"], [data-layout="sides"]) :is(.fp-cam-btn, .fp-cam-panel, .fp-cam-sending, .fp-sync-shortcut, .fp-cam-things) { background: var(--card); }
+.page-scan .fp-camera:is([data-layout="rows"], [data-layout="sides"]) .fp-cam-top { flex-shrink: 0; }
+.page-scan .fp-camera:is([data-layout="rows"], [data-layout="sides"]) .fp-cam-btn { min-height: 40px; }
+.page-scan .fp-camera:is([data-layout="rows"], [data-layout="sides"]) .fp-coach { transform: none; padding: 0; overflow-wrap: anywhere; }
+.page-scan .fp-camera:is([data-layout="rows"], [data-layout="sides"]) .fp-coach-line { font-size: 17px; line-height: 21px; }
+.page-scan .fp-camera:is([data-layout="rows"], [data-layout="sides"]) .fp-room-planes { margin-top: 3px; font-size: 13px; line-height: 17px; }
+.page-scan .fp-camera:is([data-layout="rows"], [data-layout="sides"]) .fp-cam-panel { border: 1px solid #305259; border-radius: 14px; flex-shrink: 0; }
+.page-scan .fp-camera:is([data-layout="rows"], [data-layout="sides"]) .fp-cam-panel :is(.fp-footprint, svg) { width: 100%; height: 100%; min-width: 0; min-height: 0; }
+.page-scan .fp-camera:is([data-layout="rows"], [data-layout="sides"]) .fp-cam-panel { grid-template: minmax(0,1fr) / minmax(0,1fr); }
+.page-scan .fp-camera:is([data-layout="rows"], [data-layout="sides"]) .fp-cam-well { padding: 0; gap: 8px; }
+.page-scan .fp-camera:is([data-layout="rows"], [data-layout="sides"]) .fp-cam-well > button { min-width: 0; min-height: 44px; height: 100%; flex: 1; justify-content: center; padding: 0 6px; }
+.page-scan .fp-camera:is([data-layout="rows"], [data-layout="sides"]) .fp-cam-count { min-width: 0; text-align: center; }
+.page-scan .fp-camera:is([data-layout="rows"], [data-layout="sides"]) .fp-cam-things { gap: 6px; }
+.page-scan .fp-camera:is([data-layout="rows"], [data-layout="sides"]) .fp-cam-finish:not(.is-ready) { border-color: #9fc6c3; background: #112d35; }
+.page-scan .fp-camera:is([data-layout="rows"], [data-layout="sides"]) .fp-sync-shortcut { border-color: #375960; padding: 4px 10px; gap: 8px; max-width: none; }
+.page-scan .fp-camera:is([data-layout="rows"], [data-layout="sides"]) .fp-sync-message { min-width: 0; gap: 1px; }
+.page-scan .fp-camera:is([data-layout="rows"], [data-layout="sides"]) .fp-sync-caption { color: #c0d6db; font-size: 12px; line-height: 15px; }
+.page-scan .fp-camera:is([data-layout="rows"], [data-layout="sides"]) #capture-btn { position: relative; inset: auto; flex: none; width: 52px; height: 52px; box-shadow: none; }
+.page-scan .fp-camera[data-layout="rows"] :is(.fp-cam-head, .fp-cam-dock) { left: 0; width: 100%; padding-inline: var(--edge); }
+.page-scan .fp-camera[data-layout="rows"] .fp-cam-head {
+    top: 0; height: var(--feed-top); padding-top: var(--fp-cam-top);
+    flex-direction: column; justify-content: space-evenly;
+  }
+.page-scan .fp-camera[data-layout="rows"] .fp-cam-top { width: 100%; gap: 5px; height: 44px; }
+.page-scan .fp-camera[data-layout="rows"] .fp-cam-timer { padding-inline: 4px; }
+.page-scan .fp-camera[data-layout="rows"] .fp-coach { max-width: 100%; }
+.page-scan .fp-camera[data-layout="rows"] .fp-cam-dock {
+    bottom: 0; height: var(--feed-bottom); padding-bottom: var(--fp-cam-bottom);
+    flex-wrap: wrap; justify-content: space-between; align-content: space-evenly; column-gap: 8px;
+  }
+.page-scan .fp-camera[data-layout="rows"] .fp-cam-panel { width: clamp(46px, 46cqh, 108px); aspect-ratio: 1; height: auto; }
+.page-scan .fp-camera[data-layout="rows"] .fp-sync-shortcut { flex: 1; min-height: clamp(44px, 46cqh, 76px); }
+.page-scan .fp-camera[data-layout="rows"] .fp-cam-well { flex: 1 1 0; height: clamp(44px, 41cqh, 56px); }
+.page-scan .fp-camera[data-layout="rows"] .fp-cam-dock:has(:is(.fp-sync-shortcut, #capture-btn):not([hidden])) .fp-cam-well { flex-basis: 100%; }
+.page-scan .fp-camera[data-layout="rows"].is-adding .fp-cam-well { flex-basis: 100%; }
+@container (height < 150px) {
+  .page-scan .fp-camera[data-layout="rows"] .fp-coach-ctx { display: none; }
+  .page-scan .fp-camera[data-layout="rows"] .fp-coach-line { font-size: 16px; line-height: 19px; }
+  .page-scan .fp-camera[data-layout="rows"] .fp-coach-hint { font-size: 13px; line-height: 16px; }
+}
+@container (height < 112px) {
+  .page-scan .fp-camera[data-layout="rows"] .fp-sync-caption { display: none; }
+  .page-scan .fp-camera[data-layout="rows"] #capture-btn { width: 44px; height: 44px; }
+  .page-scan .fp-camera[data-layout="rows"] .fp-coach-line { font-size: 15px; line-height: 18px; }
+  .page-scan .fp-camera[data-layout="rows"] .fp-cam-top { height: 40px; }
+}
+@container (width < 370px) {
+  .page-scan .fp-camera[data-layout="rows"] .fp-cam-things svg { display: none; }
+  .page-scan .fp-camera[data-layout="rows"] .fp-cam-top:has(.fp-cam-paused:not([hidden]), .fp-cam-live.is-visible) .fp-cam-sending .fp-pill-label {
+        position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%);
+      }
+  .page-scan .fp-camera[data-layout="rows"] .fp-sync-caption { display: none; }
+}
+.page-scan .fp-camera[data-layout="sides"] :is(.fp-cam-head, .fp-cam-dock) {
+    top: 0; height: 100%; flex-direction: column; justify-content: center; gap: clamp(8px, 2vh, 22px);
+    padding: max(6px, var(--fp-cam-top)) 6px max(6px, var(--fp-cam-bottom));
+  }
+.page-scan .fp-camera[data-layout="sides"] .fp-cam-head { left: 0; width: var(--feed-left); padding-left: max(6px, env(safe-area-inset-left)); }
+.page-scan .fp-camera[data-layout="sides"] .fp-cam-dock { right: 0; width: var(--feed-right); padding-right: max(6px, env(safe-area-inset-right)); }
+.page-scan .fp-camera[data-layout="sides"] .fp-cam-top, .page-scan .fp-camera[data-layout="sides"] .fp-cam-well { flex-direction: column; width: 100%; max-width: 216px; height: auto; }
+.page-scan .fp-camera[data-layout="sides"] .fp-cam-spacer { display: none; }
+.page-scan .fp-camera[data-layout="sides"] :is(.fp-cam-sending, .fp-cam-paused) { white-space: normal; padding: 4px 6px; height: auto; }
+.page-scan .fp-camera[data-layout="sides"] .fp-coach { max-width: min(100%, 236px); }
+.page-scan .fp-camera[data-layout="sides"] .fp-cam-panel { width: min(100%, 26cqh, 162px); height: auto; aspect-ratio: 1; }
+.page-scan .fp-camera[data-layout="sides"] .fp-sync-shortcut { flex-direction: column; width: 100%; max-width: 216px; text-align: center; gap: 4px; padding: 8px 3px; }
+.page-scan .fp-camera[data-layout="sides"] .fp-cam-well > button { flex: none; width: 100%; height: clamp(44px, 10cqh, 56px); }
+@container (width < 150px) {
+  .page-scan .fp-camera[data-layout="sides"] .fp-cam-things svg, .page-scan .fp-camera[data-layout="sides"] .fp-cam-finish-icon { display: none; }
+  .page-scan .fp-camera[data-layout="sides"] .fp-coach-line { font-size: 15px; line-height: 19px; }
+  .page-scan .fp-camera[data-layout="sides"] .fp-cam-well button { font-size: 15px; }
+}
+@container (height < 520px) {
+  .page-scan .fp-camera[data-layout="sides"] .fp-sync-caption, .page-scan .fp-camera[data-layout="sides"] .fp-coach-ctx, .page-scan .fp-camera[data-layout="sides"] .fp-sync-shortcut svg { display: none; }
+  .page-scan .fp-camera[data-layout="sides"] .fp-sync-shortcut { min-height: 44px; justify-content: center; }
+  .page-scan .fp-camera[data-layout="sides"] .fp-cam-panel { width: min(100%, 20cqh); }
 }

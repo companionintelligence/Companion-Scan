@@ -2332,8 +2332,8 @@ async function main() {
     },
     store: (position, label) => storeManualTag(position, label, undefined, null),
     hasTag: (key) => {
-      const tag = store.currentRunDetections().get(key)
-      return tag?.origin === 'user' && tag.label === 'Sync point'
+      const tag = store.getDetection(key)
+      return tag?.origin === 'user' && store.isCurrentRun(tag) && tag.label === 'Sync point'
     },
     remove: (key) => store.removeDetection(key),
     hint: (line, title) => {
@@ -2359,7 +2359,7 @@ async function main() {
     phoneSync.reset()
   })
   const syncControls = nativeActive && cameraHud
-    ? mountSyncControls(document, cameraHud.element, canvas, provider, phoneSync) : null
+    ? mountSyncControls(document, cameraHud.element, provider, phoneSync) : null
   walkActions.cancelAdding = () => { addThing.disarm(); phoneSync.disarm() }
   onAddManualTag((detail) => {
     void addManualTag(detail.worldPos, detail.label, detail.sceneObjectId, detail.category).then((line) => overlay.setStatus(line, 'sticky'))
@@ -3766,12 +3766,6 @@ async function main() {
 
     // Live geometry is available only when the experimental flag is enabled.
     rtc?.sendPoints(inserted)
-    rtc?.sendJson({
-      t: 'pose',
-      p: [frame.pose.position.x, frame.pose.position.y, frame.pose.position.z],
-      q: [frame.pose.rotation.x, frame.pose.rotation.y, frame.pose.rotation.z, frame.pose.rotation.w],
-    })
-
     if (added > 0) {
       // First points arriving means SLAM has locked — update status once
       if (pointCloud.count === added) {
@@ -4264,11 +4258,18 @@ async function main() {
    * question, as the points are kept (0006), and the panel is drawn again at most every `FOOTPRINT_REDRAW_MS`.
    */
   function observeFootprint(now: number = performance.now()): void {
+    // Feed coverage at up to 30 Hz, independent of a 60/120 Hz display.
+    // Account for elapsed time once, never for time spent without tracking.
+    if (lastObserveAt !== null && now - lastObserveAt < 1000 / 30 - 1) return
     const dt = lastObserveAt === null ? 0 : (now - lastObserveAt) / 1000
-    lastObserveAt = now
-    if (provider.isTracking() && trackingIsUsable(provider.trackingStatus()) && !reanchor.recordingHeld) {
-      const pose = provider.getPose()
-      if (poseIsFinite(pose)) {
+    lastObserveAt = null
+    if (provider.isTracking() && trackingIsUsable(provider.trackingStatus()) && !reanchor.recordingHeld && !endingScan && !arStopped) {
+      const read = provider.floorView
+      const pose = read ? read.call(provider)?.pose : provider.getPose()
+      if (pose && poseIsFinite(pose)) {
+        lastObserveAt = now
+        // Live viewers need the latest usable pose between the slower geometry batches.
+        if (rtc?.isRunning) rtc.sendPose(pose, now)
         footprintTiles.observe({
           position: pose.position,
           rotation: pose.rotation,

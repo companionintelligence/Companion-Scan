@@ -654,3 +654,32 @@ test('object walks show arc progress without assuming room planes, and hide it d
   hud.update(state({ coach: coachLine(walk({ photos, lostSustained: true })), photos }))
   assert.equal(shown(q('#room-arc-progress')), false)
 })
+
+test('a short camera image has a usable mark zone, clipped to both the image and the real controls', () => {
+  const zone: ArZone = {
+    width: 900, height: 320,
+    image: { left: 200, top: 0, right: 700, bottom: 320 },
+    avoid: [{ left: 250, top: 280, right: 350, bottom: 320 }],
+  }
+  const { dots } = new ArMarkLayout(measure).layout([
+    thing('right-bar', 720, 180), thing('left-bar', 120, 180), thing('button', 300, 302),
+    thing('side', 675, 42), thing('middle', 450, 170),
+  ], zone, 0)
+  assert.deepEqual(dots.map((d) => d.key), ['middle', 'side'])
+  assert.equal(dots[1]!.name?.side, 'left', 'the pill cannot spill into a side rail')
+})
+
+test('small projection jitter does not toggle a count bubble or flip a label from side to side', () => {
+  const layout = new ArMarkLayout(measure)
+  const draw = (delta: number, now: number) => layout.layout([
+    thing('x', 100, 300), thing('y', 100 + delta, 300), thing('desk', 310 - delta, 500),
+  ], ZONE, now)
+  assert.equal(draw(23, 0).bubbles.length, 1)
+  assert.equal(draw(25, 16).bubbles.length, 1)
+  assert.equal(draw(30, 32).bubbles.length, 0)
+  assert.equal(draw(25, 48).bubbles.length, 0, 'a new cluster still requires less than 24 px')
+  const side = (x: number, now: number) => layout.layout([thing('lamp', x, 400)], ZONE, now).dots[0]!.name?.side
+  assert.equal(side(300, 64), 'left')
+  assert.equal(side(250, 80), 'left', 'keep the side while both fit')
+  assert.equal(side(80, 96), 'right', 'switch when the old side no longer fits')
+})

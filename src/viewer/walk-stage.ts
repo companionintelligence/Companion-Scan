@@ -30,35 +30,34 @@ export function walkStage(canvas: HTMLCanvasElement) {
   scene.add(second)
   let merged: THREE.Points | undefined, alternate: LoadedSplat | undefined
   let fit: LoadedSplat | undefined
-  let closed = false,
-    next = 0,
-    until = 0,
-    last = 0
-  const render = (now: number) => {
-    next = 0
+  let closed = false
+  let next: number | undefined
+  let width = 0, height = 0
+  // OrbitControls, slider input and Spark may each invalidate the same frame.
+  // Present their latest state on the next paint, with no polling between changes.
+  function render() {
+    next = undefined
     if (closed || canvas.hidden || document.hidden) return
-    if (now - last > 32) {
-      renderer.render(scene, camera)
-      last = now
+    const w = canvas.clientWidth, h = canvas.clientHeight
+    if (!w || !h) return
+    // WebGLRenderer.setSize resets the drawing buffer even for identical sizes.
+    if (width !== w || height !== h) {
+      width = w
+      height = h
+      renderer.setSize(w, h, false)
+      camera.aspect = w / h
     }
-    if (!next && now < until) next = requestAnimationFrame(render)
+    camera.updateProjectionMatrix()
+    renderer.render(scene, camera)
   }
   function refresh() {
-    if (closed) return
-    until = performance.now() + 1600
-    if (!next) next = requestAnimationFrame(render)
+    if (!closed && next === undefined) next = requestAnimationFrame(render)
   }
-  const resize = () => {
-    if (!canvas.clientHeight || !canvas.clientWidth) return
-    renderer.setSize(canvas.clientWidth, canvas.clientHeight, false)
-    camera.aspect = canvas.clientWidth / canvas.clientHeight
-    camera.updateProjectionMatrix()
-    refresh()
-  }
-  const observer = new ResizeObserver(resize)
+  const observer = new ResizeObserver(refresh)
   observer.observe(canvas)
   controls.addEventListener('change', refresh)
   document.addEventListener('visibilitychange', refresh)
+  canvas.addEventListener('webglcontextrestored', refresh)
   scene.add(points, surface, samples)
 
   function release(view: THREE.Object3D) {
@@ -230,13 +229,15 @@ export function walkStage(canvas: HTMLCanvasElement) {
         .copy(camera.position)
         .addScaledVector(camera.getWorldDirection(new THREE.Vector3()), cloud ? 2 : 1.5)
       controls.update()
-      resize()
+      refresh()
     },
     dispose() {
       closed = true
-      cancelAnimationFrame(next)
+      if (next !== undefined) cancelAnimationFrame(next)
       observer.disconnect()
       document.removeEventListener('visibilitychange', refresh)
+      canvas.removeEventListener('webglcontextrestored', refresh)
+      controls.removeEventListener('change', refresh)
       controls.dispose()
       release(points)
       release(surface)

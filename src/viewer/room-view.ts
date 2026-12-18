@@ -913,10 +913,13 @@ export function mountRoomView(doc: Document, host: RoomViewHost, options: RoomVi
     frame(needleRad, northKnown, scaleText) {
       compass.style.setProperty('--needle', `${needleRad}rad`)
       compass.classList.toggle('is-start', !northKnown)
-      compassWord.textContent = northKnown ? VIEW_COPY.north : VIEW_COPY.start
-      compass.setAttribute('aria-label', northKnown ? 'Turn north up' : 'Turn start up')
+      const word = northKnown ? VIEW_COPY.north : VIEW_COPY.start
+      const action = northKnown ? 'Turn north up' : 'Turn start up'
+      const reading = compassAndScale(needleRad, northKnown, scaleText)
+      if (compassWord.textContent !== word) compassWord.textContent = word
+      if (compass.getAttribute('aria-label') !== action) compass.setAttribute('aria-label', action)
       if (scaleText && scaleWord.textContent !== scaleText) scaleWord.textContent = scaleText
-      orient.setAttribute('aria-label', compassAndScale(needleRad, northKnown, scaleText))
+      if (orient.getAttribute('aria-label') !== reading) orient.setAttribute('aria-label', reading)
     },
     touched() {
       // A drag under a tool counts too: the hint is for the first one, wherever it happens.

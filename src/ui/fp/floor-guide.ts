@@ -58,7 +58,7 @@ const NS = 'http://www.w3.org/2000/svg'
 
 /** Project rings in the horizontal world plane. Screen-space circles flatten
  * incorrectly at oblique angles, so every vertex uses the display lens. */
-export function floorDrawing(frame: ProjectableFrame, first: Vec3 | null, end: Vec3 | null) {
+export function floorDrawing(frame: ProjectableFrame, first: Vec3 | null, end: Vec3 | null, compact = false) {
   const project = (p: Vec3) => projectToFrame(frame, p, { marginPx: 3000, nearM: 0.12, farM: 8 })
   const path = (points: Vec3[]) => {
     let d = '', pen = 'M'
@@ -91,10 +91,10 @@ export function floorDrawing(frame: ProjectableFrame, first: Vec3 | null, end: V
       arrow += path([at(1 - 0.24 / len, 0.08), at(1 - 0.12 / len), at(1 - 0.24 / len, -0.08)])
     }
   }
-  return { first: first && project(first), end: end && project(end), origin: ring(first), facing: ring(end), arrow }
+  return { first: first && project(first), end: end && project(end), origin: ring(first), facing: compact ? '' : ring(end), arrow }
 }
 
-export function mountFloorGuide(doc: Document, host: HTMLElement, canvas: HTMLElement, provider: View) {
+export function mountFloorGuide(doc: Document, host: HTMLElement, provider: View) {
   const layer = h(doc, 'div', 'fp-floor-guide')
   layer.hidden = true
   const svg = doc.createElementNS(NS, 'svg')
@@ -113,15 +113,21 @@ export function mountFloorGuide(doc: Document, host: HTMLElement, canvas: HTMLEl
   const facing = line('fp-floor-facing')
   const one = h(doc, 'div', 'fp-floor-pin', { 'aria-hidden': 'true' }, ['1'])
   const two = h(doc, 'div', 'fp-floor-pin', { 'aria-hidden': 'true' }, ['2'])
+  one.hidden = two.hidden = true
   const reticle = h(doc, 'div', 'fp-floor-target')
   const label = h(doc, 'div', 'fp-floor-label', { role: 'status' })
   layer.append(svg, one, two, reticle, label)
   host.append(layer)
   const pin = (el: HTMLElement, pixel: { u: number; v: number } | null) => {
-    el.hidden = !pixel
-    if (pixel) { el.style.setProperty('--floor-u', pixel.u / 10 + '%'); el.style.setProperty('--floor-v', pixel.v / 10 + '%') }
+    if (el.hidden !== !pixel) el.hidden = !pixel
+    if (!pixel) return
+    el.style.setProperty('--floor-u', (pixel.u / 10).toFixed(2) + '%')
+    el.style.setProperty('--floor-v', (pixel.v / 10).toFixed(2) + '%')
   }
 
+  // An AR sample can serve several display refreshes. Re-check freshness
+  // every draw, but project the same sample and anchors only once.
+  let previous: (number | boolean | undefined)[] | null = null
   let room: SceneGraphSummary | null = null
   let until = 0
   let roomEpoch = -1
@@ -130,11 +136,13 @@ export function mountFloorGuide(doc: Document, host: HTMLElement, canvas: HTMLEl
   let hint = ''
   let scene: View['sceneGraph']
   function draw(state: FloorPreview | null, compact = false): Target | null {
-    if (!state) { layer.hidden = true; return null }
+    if (!state) {
+      if (!layer.hidden) layer.hidden = true
+      return null
+    }
     const status = provider.trackingStatus()
     const frame = status === 'NORMAL' ? provider.floorView?.() ?? null : null
     const epoch = provider.getFrameEpoch?.() ?? 0
-    const rect = canvas.getBoundingClientRect()
     const now = performance.now()
     if (!frame && (status !== lastStatus || now >= nextHint)) {
       hint = floorRecoveryHint(status, status === 'LIMITED' ? provider.getTrackingDiagnostics?.().reason : undefined)
@@ -148,22 +156,39 @@ export function mountFloorGuide(doc: Document, host: HTMLElement, canvas: HTMLEl
       until = now + 200
     }
     const target = floorTarget(frame, room, epoch, state, hint)
-    layer.hidden = compact && (!frame || target.signal !== 'set')
-    layer.dataset.signal = target.signal
+    const hidden = compact && (!frame || target.signal !== 'set')
+    if (layer.hidden !== hidden) layer.hidden = hidden
+    if (layer.dataset.signal !== target.signal) layer.dataset.signal = target.signal
     layer.classList.toggle('is-compact', compact)
-    layer.style.setProperty('--floor-left', rect.left + 'px')
-    layer.style.setProperty('--floor-top', rect.top + 'px')
-    layer.style.setProperty('--floor-width', rect.width + 'px')
-    layer.style.setProperty('--floor-height', rect.height + 'px')
-    label.hidden = compact || !state.aiming
-    reticle.hidden = !state.aiming
+    const noLabel = compact || !state.aiming
+    if (label.hidden !== noLabel) label.hidden = noLabel
+    if (reticle.hidden !== !state.aiming) reticle.hidden = !state.aiming
     if (label.textContent !== target.label) label.textContent = target.label
-    const shape = frame && floorDrawing(frame, state.first, state.aiming ? target.point : state.second)
-    pin(one, shape?.first ?? null)
-    pin(two, compact || state.aiming ? null : shape?.end ?? null)
-    origin.setAttribute('d', shape?.origin ?? '')
-    facing.setAttribute('d', compact ? '' : shape?.facing ?? '')
-    direction.setAttribute('d', shape?.arrow ?? '')
+
+    const first = state.first
+    const end = state.aiming ? target.point : state.second
+    if (!frame || hidden || (!first && !end)) {
+      if (previous) {
+        pin(one, null); pin(two, null)
+        for (const el of [origin, facing, direction]) el.removeAttribute('d')
+        previous = null
+      }
+      return target
+    }
+    const { position: p, rotation: q } = frame.pose
+    const k = frame.intrinsics
+    const sample = [epoch, compact, state.aiming, p.x, p.y, p.z, q.x, q.y, q.z, q.w,
+      k.width, k.height, k.fx, k.fy, k.cx, k.cy,
+      first?.x, first?.y, first?.z, end?.x, end?.y, end?.z]
+    const prior = previous
+    if (prior && sample.every((v, i) => v === prior[i])) return target
+    previous = sample
+    const shape = floorDrawing(frame, first, end, compact)
+    pin(one, shape.first)
+    pin(two, compact || state.aiming ? null : shape.end)
+    origin.setAttribute('d', shape.origin)
+    facing.setAttribute('d', shape.facing)
+    direction.setAttribute('d', shape.arrow)
     return target
   }
   return { draw }

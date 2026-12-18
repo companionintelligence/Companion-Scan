@@ -146,7 +146,7 @@ test('points are sent about twice a second, while tracking is normal, from the f
   const update = bodyOf(plugin, /public func session\(_ session: ARSession, didUpdate frame: ARFrame\)\s*/)
   assert.match(
     update,
-    /if lidarRequested, sentPose, now - lastLidarAt >= lidarInterval, case \.normal = frame\.camera\.trackingState \{\s*lastLidarAt = now\s*sendLidar\(from: frame\)\s*\}/,
+    /if lidarRequested, sentPose, now - lastLidarAt >= ScanTrackingRecovery\.batchInterval\(lidarInterval, live: live\),\s*case \.normal = frame\.camera\.trackingState \{\s*lastLidarAt = now\s*sendLidar\(from: frame\)\s*\}/,
     'a point is placed by the pose of the frame it was read in, which is only trusted while tracking is normal',
   )
   assert.equal([...plugin.matchAll(/sendLidar\(/g)].length, 1, 'one caller, and it is that one')
@@ -171,16 +171,18 @@ test('points are sent about twice a second, while tracking is normal, from the f
 test('a batch goes out only on a frame whose pose was just sent, so the page has seen the pose, and any jump it shows, before the points', () => {
   const plugin = withoutComments(read(PLUGIN))
   const update = bodyOf(plugin, /public func session\(_ session: ARSession, didUpdate frame: ARFrame\)\s*/)
-  // The page finds a discontinuity from the poses and files a batch under the epoch of the poses it has seen. Poses are sent at most
-  // 30 times a second, so on a 60 fps frame about half have none: a batch sent from one of those, the first after tracking came
-  // back, would be filed in the epoch before the jump, at the coordinates after it.
+  // The page finds a discontinuity from the poses and files a batch under the epoch of the poses it has seen. A batch sent from a frame
+  // without a matching pose after recovery could be indexed under the epoch before the jump.
   assert.match(
     update,
-    /var sentPose = false\s*if now - lastPoseAt >= poseInterval \{\s*lastPoseAt = now\s*sentPose = true\s*notifyListeners\("pose"/,
+    /var sentPose = false\s*if ScanTrackingRecovery\.poseDue\(now, after: lastPoseAt\) \{\s*lastPoseAt = now\s*sentPose = true\s*notifyListeners\("pose"/,
     'the flag is set where the pose is sent',
   )
   assert.equal([...update.matchAll(/sentPose = true/g)].length, 1, 'and nowhere else')
-  assert.equal([...update.matchAll(/\bsentPose\b/g)].length, 4, 'declared, set, and read by the LiDAR and planes conditions only')
+  assert.match(update, /guard sentPose else \{ return \}\s*updateCameraLock\(for: frame\)\s*let live = ScanTrackingRecovery\.canCast\(now, latest: latest\)/, 'metering continues even for delayed poses')
+  assert.match(update, /ScanTrackingRecovery\.batchInterval\(pointsInterval, live: live\)[^]*flatPoints\(/, 'point samples can slow down without stopping')
+  assert.match(update, /"ageMs": max\(0, latest - now\) \* 1000/, 'the page can discount pose delivery delay')
+  assert.equal([...update.matchAll(/\bsentPose\b/g)].length, 5, 'declaration, assignment, sample guard and the LiDAR and planes conditions')
   assert.ok(update.indexOf('sendLidar(from: frame)') > update.indexOf('notifyListeners("pose"'), 'the points follow the pose in the same callback, so the bridge delivers them in that order')
   // The first frame of a restarted session sends its pose whatever the cadence, so its first batch has one before it too.
   assert.match(update, /notifyListeners\("reset", data: reset\)\s*lastPoseAt = 0/)

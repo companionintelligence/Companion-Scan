@@ -1,7 +1,7 @@
 /**
  * Where the camera's names and dots go (the design's "AR names and dots", A10 and A12): a dot on each thing, a name
  * pill on three at most, each shrinking to its dot 3 s after it appeared, count bubbles where dots crowd and nothing in
- * the top 150 px, the bottom 200 px or over the HUD's glass.
+ * the camera margins or over the HUD's controls.
  *
  * Pure: it takes where the things project on screen and returns what to draw. ./overlay.ts projects and draws.
  */
@@ -15,6 +15,8 @@ export const AR_NAME_REST_MS = 6_000
 export const AR_MAX_NAMES = 3
 /** Dots closer than this merge into a count bubble. */
 export const AR_MERGE_PX = 24
+/** A few pixels of separation keep a bubble intact through small pose noise. */
+const RELEASE_PX = AR_MERGE_PX + 4
 /** Nothing is drawn above this, or 8 px under the coach, whichever is lower. */
 export const AR_ZONE_TOP_PX = 150
 /** Nothing is drawn in the bottom this many px. */
@@ -38,6 +40,8 @@ export interface Rect {
 export interface ArZone {
   width: number
   height: number
+  /** The displayed camera image, clipped to the viewport. Without it keep the original HUD bands. */
+  image?: Rect
   /** The coach plate's bottom edge, when it shows. */
   coachBottom?: number | null
   /** The HUD's glass: nothing may sit on it. */
@@ -97,6 +101,7 @@ export const overlaps = (a: Rect, b: Rect): boolean => a.left < b.right && b.lef
 
 /** The AR zone: the rows between the top and bottom bands. */
 export function zoneBounds(zone: ArZone): { top: number, bottom: number } {
+  if (zone.image) return { top: Math.max(0, zone.image.top), bottom: Math.min(zone.height, zone.image.bottom) }
   const top = Math.max(AR_ZONE_TOP_PX, zone.coachBottom != null ? zone.coachBottom + 8 : 0)
   return { top, bottom: zone.height - AR_ZONE_BOTTOM_PX }
 }
@@ -104,6 +109,7 @@ export function zoneBounds(zone: ArZone): { top: number, bottom: number } {
 /** Whether a rect lies inside the AR zone and off the HUD's glass. */
 function fits(rect: Rect, zone: ArZone, bounds: { top: number, bottom: number }): boolean {
   if (rect.left < 0 || rect.right > zone.width || rect.top < bounds.top || rect.bottom > bounds.bottom) return false
+  if (zone.image && (rect.left < zone.image.left || rect.right > zone.image.right)) return false
   return !zone.avoid.some((glass) => overlaps(rect, glass))
 }
 
@@ -126,36 +132,51 @@ export function middle(group: ReadonlyArray<{ x: number, y: number }>): { x: num
  * Dots that crowd, in groups: one of more than one is a count bubble at its middle. In order of key, so a group is the
  * same from frame to frame.
  */
-export function mergeCrowded<T extends { key: string, x: number, y: number }>(things: readonly T[]): T[][] {
-  const groups: T[][] = []
+export function mergeCrowded<T extends { key: string, x: number, y: number }>(
+  things: readonly T[], previous?: ReadonlyMap<string, string>,
+): T[][] {
+  // Update each group's centre only as its membership changes. Recomputing
+  // both centres from all members on every comparison stalls dense rooms.
+  type Group = { members: T[], sumX: number, sumY: number, x: number, y: number }
+  const groups: Group[] = []
+  function append(group: Group, thing: T) {
+    group.members.push(thing)
+    group.sumX += thing.x
+    group.sumY += thing.y
+    group.x = group.sumX / group.members.length
+    group.y = group.sumY / group.members.length
+  }
   for (const thing of [...things].sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0))) {
+    const last = previous?.get(thing.key)
     const near = groups.find((group) => {
-      const at = middle(group)
-      return Math.hypot(thing.x - at.x, thing.y - at.y) < AR_MERGE_PX
+      const dx = thing.x - group.x, dy = thing.y - group.y
+      if (Math.abs(dx) >= RELEASE_PX || Math.abs(dy) >= RELEASE_PX) return false
+      const threshold = last && last === previous?.get(group.members[0]!.key) ? RELEASE_PX : AR_MERGE_PX
+      return dx * dx + dy * dy < threshold * threshold
     })
-    if (near) near.push(thing)
-    else groups.push([thing])
+    if (near) append(near, thing)
+    else groups.push({ members: [thing], x: thing.x, y: thing.y, sumX: thing.x, sumY: thing.y })
   }
-  // A group's middle moves as it grows, so two marks can still end up over each other: any two that would overlap
-  // merge too, until none do. A bubble never covers a dot or another bubble.
-  const radius = (group: readonly T[]): number => (group.length > 1 ? BUBBLE_R : DOT_R)
-  const clash = (a: readonly T[], b: readonly T[]): boolean => {
-    const ma = middle(a)
-    const mb = middle(b)
-    return Math.hypot(ma.x - mb.x, ma.y - mb.y) < radius(a) + radius(b)
-  }
+  // The centre moves as a bubble grows. Coalesce any newly touching groups,
+  // revisiting earlier neighbours after a merge.
+  const radius = (g: Group) => g.members.length > 1 ? BUBBLE_R : DOT_R
   for (let merged = true; merged;) {
     merged = false
     for (let i = 0; i < groups.length; i++) {
+      const a = groups[i]!
       for (let j = i + 1; j < groups.length; j++) {
-        if (!clash(groups[i]!, groups[j]!)) continue
-        groups[i]!.push(...groups.splice(j, 1)[0]!)
+        const b = groups[j]!
+        const dx = a.x - b.x, dy = a.y - b.y
+        const min = radius(a) + radius(b)
+        if (dx * dx + dy * dy >= min * min) continue
+        for (const member of b.members) append(a, member)
+        groups.splice(j, 1)
         merged = true
         j = i
       }
     }
   }
-  return groups
+  return groups.map(g => g.members)
 }
 
 /**
@@ -163,6 +184,8 @@ export function mergeCrowded<T extends { key: string, x: number, y: number }>(th
  */
 export class ArMarkLayout {
   private readonly namedAt = new Map<string, number>()
+  private readonly grouped = new Map<string, string>()
+  private readonly lastSide = new Map<string, NameSide>()
   private readonly measure: MeasureText
 
   constructor(measure: MeasureText = tableTextWidth) {
@@ -184,7 +207,9 @@ export class ArMarkLayout {
 
     const bubbles: ArBubble[] = []
     const singles: ArThing[] = []
-    for (const group of mergeCrowded(inZone)) {
+    const groups = mergeCrowded(inZone, this.grouped)
+    this.grouped.clear()
+    for (const group of groups) {
       if (group.length === 1) {
         singles.push(group[0]!)
         continue
@@ -192,13 +217,18 @@ export class ArMarkLayout {
       const keys = group.map((thing) => thing.key).sort()
       const { x, y } = middle(group)
       const rect = { left: x - BUBBLE_R, top: y - BUBBLE_R, right: x + BUBBLE_R, bottom: y + BUBBLE_R }
-      if (fits(rect, zone, bounds)) bubbles.push({ key: keys.join('|'), keys, x, y, count: group.length })
+      if (fits(rect, zone, bounds)) {
+        const key = keys.join('|')
+        bubbles.push({ key, keys, x, y, count: group.length })
+        for (const member of keys) this.grouped.set(member, key)
+      }
     }
 
     // Names: the ones already showing keep their place until their 3 s are up. Then the longest without a name, the
     // newest and the nearest the centre, one at a time while a pill fits.
+    const visible = new Set(singles.map(thing => thing.key))
     for (const [key, at] of this.namedAt) {
-      if (!singles.some((thing) => thing.key === key) && now - at >= AR_NAME_MS) this.namedAt.delete(key)
+      if (now - at >= AR_NAME_MS && !visible.has(key)) this.namedAt.delete(key)
     }
     const showing = (key: string): boolean => {
       const at = this.namedAt.get(key)
@@ -208,7 +238,7 @@ export class ArMarkLayout {
       const at = this.namedAt.get(key)
       return at === undefined || now - at >= AR_NAME_MS + AR_NAME_REST_MS
     }
-    const cx = zone.width / 2
+    const cx = zone.image ? (zone.image.left + zone.image.right) / 2 : zone.width / 2
     const cy = (bounds.top + bounds.bottom) / 2
     const centre = (thing: ArThing): number => Math.hypot(thing.x - cx, thing.y - cy)
     const lastNamed = (thing: ArThing): number => this.namedAt.get(thing.key) ?? Number.NEGATIVE_INFINITY
@@ -227,10 +257,14 @@ export class ArMarkLayout {
       if (names.size >= AR_MAX_NAMES) break
       const width = this.pillWidth(thing)
       const ownDot = { left: thing.x - DOT_R, top: thing.y - DOT_R, right: thing.x + DOT_R, bottom: thing.y + DOT_R }
-      const side = (['right', 'left', 'above', 'below'] as const).find((way) => {
+      // A label that just moved to the left stays there until it no longer
+      // fits. Re-trying the right edge first each frame made pills jump.
+      const prior = this.lastSide.get(thing.key)
+      const fitsSide = (way: NameSide) => {
         const rect = pillRect(thing.x, thing.y, width, way)
         return fits(rect, zone, bounds) && !taken.some((other) => !sameRect(other, ownDot) && overlaps(rect, other))
-      })
+      }
+      const side = prior && fitsSide(prior) ? prior : (['right', 'left', 'above', 'below'] as const).find(fitsSide)
       // No room for it now: it stays a dot, and a name already showing gives up the rest of its time.
       if (!side) continue
       taken.push(pillRect(thing.x, thing.y, width, side))
@@ -243,6 +277,8 @@ export class ArMarkLayout {
       })
     }
 
+    this.lastSide.clear()
+    for (const [key, name] of names) this.lastSide.set(key, name.side)
     const dots = singles.map((thing): ArDot => ({
       key: thing.key,
       x: thing.x,

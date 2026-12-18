@@ -56,7 +56,7 @@ test('a bar of a length that is a product of floats is spelled as a round one', 
 
 test('source shape: the bar reads the scans on screen, and the page does not start by claiming a metre', () => {
   const viewer = readFileSync(new URL('../../../src/viewer/viewer.ts', import.meta.url), 'utf8')
-  assert.match(viewer, /scaleLabel\.textContent = scaleWords\(scaleBarLabel\(meters, scales\)\)/)
+  assert.match(viewer, /const label = scaleWords\(scaleBarLabel\(meters, scales\)\)\s+if \(scaleLabel\.textContent !== label\) scaleLabel\.textContent = label/)
   assert.match(viewer, /scansOnScreen\(\)\.map\(\(loaded\) => classifyPointScale\(/)
   const html = readFileSync(new URL('../../../viewer.html', import.meta.url), 'utf8')
   assert.doesNotMatch(html, /<span id="scale-label">[^<]*\b1 m\b/)

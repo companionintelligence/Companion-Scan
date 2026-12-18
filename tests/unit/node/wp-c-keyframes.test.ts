@@ -159,8 +159,9 @@ function stubProvider(tracking: boolean, status: TrackingStatus): StubProvider {
 }
 
 /** Keyframes are on a 1.2 s cadence and the poll runs every 350 ms. Tests drive one tick at a time. */
-function streamerFor(p: StubProvider): KeyframeStreamer {
+function streamerFor(p: StubProvider, runId?: () => string | null): KeyframeStreamer {
   return new KeyframeStreamer(p as unknown as ARProvider, {
+    ...(runId ? { runId } : {}),
     minIntervalMs: 0,
     pollIntervalMs: 3_600_000,
   })
@@ -797,4 +798,133 @@ test('web object walks use denser overlapping views and room walks return to def
   await tick(s)
   await settle()
   assert.equal(uploadedMeta.length, 2)
+})
+
+/** A native JPEG was requested on the last tracking tick. Release it after Finish. */
+async function lastPicture(runId?: () => string | null) {
+  reset()
+  const provider = stubProvider(true, 'NORMAL')
+  let release!: () => void
+  const ready = new Promise<void>(resolve => { release = resolve })
+  const s = streamerFor(Object.assign(provider, {
+    async captureKeyframe() {
+      provider.captures++
+      await ready
+      return {
+        jpeg: new Uint8Array([1, 2, 3]), width: 4, height: 4, sourceWidth: 4, sourceHeight: 4,
+        pose: provider.getPose(), timestamp: 10, epoch: 3,
+      }
+    },
+  }), runId)
+  await s.start()
+  const pending = tick(s)
+  assert.equal(provider.captures, 1)
+  return { s, release, pending, provider }
+}
+
+test('Finish waits for the already requested JPEG and its upload before finalizing', async (t) => {
+  const { s, release, pending, provider } = await lastPicture()
+  t.after(() => { releaseHeldUploads(); release(); return s.abandon() })
+  holdingUploads = true
+  const stopping = s.stop({ glbFilename: 'walk.glb' })
+  assert.equal(s.active, false)
+  assert.equal(postsTo('/finalize'), 0)
+  release()
+  await pending
+  await tick(s)
+  assert.equal(provider.captures, 1)
+  assert.equal(uploadsTo('sess-1'), 1)
+  assert.equal(uploadedMeta[0].epoch, 3)
+  assert.equal(postsTo('/finalize'), 0)
+  releaseHeldUploads()
+  await stopping
+  assert.deepEqual(calls.map(c => c.url), ['/sessions', '/sessions/sess-1/keyframes', '/sessions/sess-1/finalize'])
+})
+
+test('a hidden page finalizes immediately and cannot attach its late JPEG to the next session', async (t) => {
+  const { s, release, pending } = await lastPicture()
+  t.after(() => { doc.visibilityState = 'visible'; release(); return s.abandon() })
+  doc.visibilityState = 'hidden'
+  const stopping = s.stop()
+  assert.equal(postsTo('/finalize'), 1)
+  await stopping
+  doc.visibilityState = 'visible'
+  await s.start()
+  release()
+  await pending
+  assert.equal(postsTo('/keyframes'), 0)
+})
+
+test('hiding the page during Finish ends the drain before the JPEG returns', { timeout: 1500 }, async (t) => {
+  let visibilityChanged!: () => void
+  t.mock.method(doc, 'addEventListener', (event: string, listener: () => void) => {
+    if (event === 'visibilitychange') visibilityChanged = listener
+  })
+  const { s, release, pending } = await lastPicture()
+  t.after(() => { doc.visibilityState = 'visible'; release(); return s.abandon() })
+  const stopping = s.stop()
+  assert.equal(postsTo('/finalize'), 0)
+  doc.visibilityState = 'hidden'
+  visibilityChanged()
+  await stopping
+  assert.equal(postsTo('/finalize'), 1)
+  release()
+  await pending
+  assert.equal(postsTo('/keyframes'), 0)
+})
+
+test('withdrawal during Finish revokes the pending JPEG without waiting for its encoder', { timeout: 1500 }, async (t) => {
+  const { s, release, pending } = await lastPicture()
+  t.after(() => { release(); return s.abandon() })
+  const stopping = s.stop()
+  const cancelled = s.abandon()
+  await Promise.all([stopping, cancelled])
+  assert.equal(postsTo('/finalize'), 1)
+  release()
+  await pending
+  assert.equal(postsTo('/keyframes'), 0)
+})
+
+test('a late encoder shares the five-second upload deadline and cannot add a frame after it', async (t) => {
+  const { s, release, pending } = await lastPicture()
+  t.after(() => { release(); return s.abandon() })
+  let now = Date.now()
+  t.mock.method(Date, 'now', () => now)
+  const stopping = s.stop()
+  assert.equal(postsTo('/finalize'), 0)
+  now += 5000
+  release()
+  await pending
+  await stopping
+  assert.equal(postsTo('/finalize'), 1)
+  assert.equal(postsTo('/keyframes'), 0)
+})
+
+test('a stuck encoder cannot delay Finish beyond the upload budget', async (t) => {
+  const { s, release, pending } = await lastPicture()
+  t.after(() => { release(); return s.abandon() })
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() })
+  const stopping = s.stop()
+  t.mock.timers.tick(4999)
+  await Promise.resolve()
+  assert.equal(postsTo('/finalize'), 0)
+  t.mock.timers.tick(1)
+  await Promise.resolve()
+  assert.equal(postsTo('/finalize'), 1)
+  await stopping
+  release()
+  await pending
+  assert.equal(postsTo('/keyframes'), 0)
+})
+
+test('a stop caused by switching scans cannot stamp the late JPEG with the next run', async (t) => {
+  let run = 'kitchen'
+  const { s, release, pending } = await lastPicture(() => run)
+  t.after(() => { release(); return s.abandon() })
+  run = 'hall'
+  const stopping = s.stop()
+  release()
+  await Promise.all([stopping, pending])
+  assert.equal(postsTo('/keyframes'), 0)
+  assert.equal(postsTo('/finalize'), 1)
 })

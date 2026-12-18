@@ -253,6 +253,56 @@ test.describe('native AR runtime', () => {
     // 3:4 in 393x852 is the full width, 524 high and 164 down: black above and below it.
     test.use({ viewport: { width: 393, height: 852 } })
 
+    test('the preview stays unobstructed while tracking, syncing and changing camera aspect', async ({ page }, info) => {
+      await installFakeScanAR(page, { failStart: null, roomPlanes: true })
+      await mockHome(page)
+      await startArScan(page, { url: '/?ar=native&mock=xr8' })
+      await skipMarks(page)
+      await expect(page.locator('.fp-sync-shortcut')).toBeVisible()
+      // Give the transparent stand-in the same boundary as a real preview.
+      await page.locator('#camerafeed').evaluate(async canvas => {
+        const background = new Image()
+        background.src = '/test-fixtures/room.jpg'
+        await background.decode()
+        canvas.style.background = 'url(/test-fixtures/room.jpg) center / cover'
+      })
+      const check = async (layout: string) => {
+        await expect(page.locator('#camera-hud')).toHaveAttribute('data-layout', layout)
+        const overlaps = () => page.evaluate(() => {
+          const image = document.querySelector('#camerafeed')!.getBoundingClientRect()
+          const controls = [...document.querySelectorAll('#camera-hud :is(.fp-cam-top, .fp-coach, .fp-cam-panel, .fp-sync-shortcut, .fp-cam-well, #capture-btn)')]
+          const boxes = controls.map(el => ({ el, box: el.getBoundingClientRect() })).filter(c => c.box.height && c.box.width)
+          const issues: string[] = []
+          for (const { el, box } of boxes) {
+            const crosses = (b: DOMRect) => Math.min(b.right, box.right) - Math.max(b.left, box.left) > 1 &&
+              Math.min(b.bottom, box.bottom) - Math.max(b.top, box.top) > 1
+            if (crosses(image) || box.left < -1 || box.top < -1 || box.bottom > innerHeight + 1 || box.right > innerWidth + 1) issues.push(el.className)
+            for (const c of boxes) if (c.el !== el && crosses(c.box)) issues.push(el.className + ' meets ' + c.el.className)
+          }
+          return issues
+        })
+        await expect.poll(overlaps).toEqual([])
+      }
+      await check('rows')
+      await page.screenshot({ path: info.outputPath('phone-camera.png') })
+      await page.locator('.fp-sync-shortcut').click()
+      await expect(page.locator('.fp-sync-place')).toBeVisible()
+      await check('rows')
+      await page.locator('.fp-cam-cancel').click()
+      await expect(page.locator('#stop-scan-btn')).toBeVisible()
+      await page.setViewportSize({ width: 1440, height: 900 })
+      await page.locator('#camerafeed').evaluate(canvas => {
+        for (const [k, v] of Object.entries({ x: 120, y: 0, w: 1200, h: 900 })) canvas.style.setProperty('--ar-native-' + k, v + 'px')
+      })
+      await check('sides')
+      await page.screenshot({ path: info.outputPath('wide-camera.png') })
+      await page.locator('#camerafeed').evaluate(canvas => {
+        canvas.style.setProperty('--ar-native-x', '0px')
+        canvas.style.setProperty('--ar-native-w', '1440px')
+      })
+      await expect(page.locator('#camera-hud')).toHaveAttribute('data-layout', 'overlay')
+    })
+
     test('a tap is read in the picture\'s own box, and one on the black above or below it is not a tap', async ({ page }) => {
       await installFakeScanAR(page, { failStart: null })
       await mockHome(page)
