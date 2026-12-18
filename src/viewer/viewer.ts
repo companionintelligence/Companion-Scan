@@ -9884,7 +9884,8 @@ function roomStandsOn(scanIds: readonly string[]): string[] {
 function plateAt(scanIds: readonly string[]): (() => THREE.Vector3 | null) | null {
   const stands = roomStandsOn(scanIds)
   const on = scanIds.find((id) => stands.includes(id)) ?? scanIds[0]!
-  const box = scansBox(HOME_VIEW_ON ? scanIds : [on])
+  // The phone's Home in 3D names a room over its dots and leaves one with none unnamed.
+  const box = HOME_VIEW_ON ? percentileBox(pointsOf(scanIds)) : scansBox([on])
   if (!box) return null
   const middle = new THREE.Vector3((box.min[0] + box.max[0]) / 2, (box.min[1] + box.max[1]) / 2, (box.min[2] + box.max[2]) / 2)
   if (HOME_VIEW_ON) return () => middle

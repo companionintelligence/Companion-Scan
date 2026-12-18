@@ -12,7 +12,7 @@ import { readFileSync } from 'node:fs'
 import { stripTypeScriptTypes } from 'node:module'
 import * as THREE from 'three'
 import { NO_ROOM_ID, scanLinedUp } from '../../../src/project/home-model.ts'
-import type { Box } from '../../../src/viewer/room-view-model.ts'
+import { percentileBox, type Box } from '../../../src/viewer/room-view-model.ts'
 import { aimRay } from '../../../src/viewer/view-ray.ts'
 
 const VIEWER = readFileSync(new URL('../../../src/viewer/viewer.ts', import.meta.url), 'utf8')
@@ -43,22 +43,22 @@ const scan = (scanId: string, linedUp: boolean) => ({ scanId, ...(linedUp ? { ca
 
 // ─── A room's name ───────────────────────────────────────────────────────────
 
-/** plateAt from viewer.ts, in the editor or on the phone, over scans whose roots stand where `at` says. */
-function plates(scans: ReturnType<typeof scan>[], boxes: Record<string, Box>, { phone = false, at = {} as Record<string, number> } = {}) {
-  const loadedScans = new Map(scans.map(({ scanId }) => {
-    const root = new THREE.Group()
-    root.position.x = at[scanId] ?? 0
-    return [scanId, { root, visible: true, offFloor: false }]
-  }))
+/**
+ * plateAt from viewer.ts, in the editor or on the phone. `boxes` is what scansBox measures each scan as and `dots` the points
+ * each scan has, if any.
+ */
+function plates(scans: ReturnType<typeof scan>[], boxes: Record<string, Box>, { phone = false, dots = {} as Record<string, number[]> } = {}) {
+  const loadedScans = new Map(scans.map(({ scanId }) => [scanId, { root: new THREE.Group(), visible: true, offFloor: false }]))
   const asked: string[][] = []
   const scansBox = (ids: readonly string[]) => {
     asked.push([...ids])
     return boxesOf(boxes)(ids)
   }
+  const pointsOf = (ids: Iterable<string>) => new Float32Array([...ids].flatMap((id) => dots[id] ?? []))
   const plateAt = new Function(
-    'THREE', 'world', 'scanLinedUp', 'loadedScans', 'scansBox', 'HOME_VIEW_ON', 'scanRendered',
+    'THREE', 'world', 'scanLinedUp', 'loadedScans', 'scansBox', 'percentileBox', 'pointsOf', 'HOME_VIEW_ON', 'scanRendered',
     `${viewerFunction('roomStandsOn')}${viewerFunction('plateAt')}return plateAt`,
-  )(THREE, { scans, editPatches: [] }, scanLinedUp, loadedScans, scansBox, phone, (loaded: { visible: boolean }) => loaded.visible) as
+  )(THREE, { scans, editPatches: [] }, scanLinedUp, loadedScans, scansBox, percentileBox, pointsOf, phone, (loaded: { visible: boolean }) => loaded.visible) as
     (scanIds: readonly string[]) => (() => THREE.Vector3 | null) | null
   return { plateAt, asked, root: (id: string) => loadedScans.get(id)!.root }
 }
@@ -87,6 +87,17 @@ test('a scan with surfaces and no dots is measured by its geometry, not by the p
   const body = viewerFunction('scansBox')
   assert.match(body, /all\.union\(scanGeometryBounds\(loaded\.root\)\)/)
   assert.doesNotMatch(body, /setFromObject/)
+})
+
+test('the phone\'s Home in 3D names a lined-up room over its dots and leaves one with none unnamed', () => {
+  // The attic's scan has surfaces and no dots: the editor measures it by its geometry, the phone draws no name for it.
+  const scans = [scan('hall', true), scan('attic', true)]
+  const hallDots = [-2, 0, -1, 2, 2.4, 1, 0, 1.2, 0]
+  const { plateAt, asked } = plates(scans, { hall: roomBox(0), attic: roomBox(8) }, { phone: true, dots: { hall: hallDots } })
+  assert.equal(plateAt(['attic']), null)
+  const box = percentileBox(new Float32Array(hallDots))!
+  assert.deepEqual(plateAt(['hall'])!()!.toArray(), [0, 1, 2].map((axis) => (box.min[axis]! + box.max[axis]!) / 2))
+  assert.deepEqual(asked, [], 'the phone goes by the dots alone')
 })
 
 // ─── A click on dots ─────────────────────────────────────────────────────────
