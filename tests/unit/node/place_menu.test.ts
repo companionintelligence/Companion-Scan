@@ -5,9 +5,11 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { placeMenuView } from '../../../src/viewer/place-menu.ts'
+import { readFileSync } from 'node:fs'
+import { drawPlaceMenu, placeMenuView, PLACES_UNREAD } from '../../../src/viewer/place-menu.ts'
 import { createPlaceHistory, placeAddress, roomAddress } from '../../../src/viewer/place-history.ts'
 import type { Project } from '../../../src/world/types.ts'
+import { asDocument, FakeDocument } from '../../support/fake-dom.ts'
 
 const at = (projectId: string, name: string, more: Partial<{ lat: number; lng: number; address: string; scanCount: number }> = {}) =>
   ({ projectId, name, lat: null, lng: null, address: null, scanCount: 1, ...more })
@@ -70,6 +72,34 @@ test('scans no place holds are one row, there only when there are some or it is 
   assert.equal(placeMenuView(places(0), [], 'home').older, null)
   assert.equal(placeMenuView(places(1), [], 'home').older?.name, '1 older scan not in a place')
   assert.deepEqual(placeMenuView(places(0), [], 'proj-default').older, { projectId: 'proj-default', name: 'Scans not in a place', meta: '', current: true })
+})
+
+test('the open place is listed, ticked, when the list of places couldn\'t be read, and the menu says the others couldn\'t be', () => {
+  const open = at('home', 'Home', { scanCount: 3 })
+  const view = placeMenuView(null, [], 'home', open)
+  assert.deepEqual([view.own, view.shared, view.older, view.unread], [[{ projectId: 'home', name: 'Home', meta: '', current: true }], [], null, true])
+  // The scans no place holds, open from a link, are their row.
+  const loose = placeMenuView(null, [], 'proj-default', at('proj-default', 'Unassigned', { scanCount: 3 }))
+  assert.deepEqual([loose.own, loose.older?.name, loose.older?.current], [[], '3 older scans not in a place', true])
+  // A list that was read and has no row for the open place gets it first, as the phone's switcher does.
+  const read = placeMenuView([at('a', 'Attic')], [project('home', 2)], 'home', open)
+  assert.deepEqual([read.own.map((row) => [row.name, row.meta, row.current]), read.unread], [[['Home', '2 rooms.', true], ['Attic', '', false]], false])
+  // The world of a place left behind isn't the open one.
+  assert.deepEqual(placeMenuView(null, [], 'other', open).own, [])
+  assert.equal(placeMenuView([open], [], 'home', open).own.length, 1)
+
+  const doc = new FakeDocument()
+  const list = doc.createElement('ul')
+  drawPlaceMenu(list as unknown as HTMLElement, view, () => {})
+  assert.deepEqual(list.children.map((item) => item.textContent), ['HomeOpen', PLACES_UNREAD])
+  assert.equal(PLACES_UNREAD, 'Other places couldn\'t be listed.')
+})
+
+test('the editor tells the menu when the list of places couldn\'t be read, and which place is open', () => {
+  const viewer = readFileSync(new URL('../../../src/viewer/viewer.ts', import.meta.url), 'utf8')
+  assert.match(viewer, /fetchJson<ProjectLocationEntry\[\]>\('\/project-locations'\)\.catch\(\(\) => null\),\n[^\n]*\n\s*\]\)\n\s*if \(gen !== worldGen\) return\n\s*projectLocations = locations \?\? \[\]\n\s*placesListed = locations !== null\n/)
+  assert.match(viewer, /placeMenuView\(placesListed \? projectLocations : null, knownProjects, activeProjectId, open\)/)
+  assert.match(viewer, /const open = world && activeProjectId && world\.projectId === activeProjectId\n\s*\? \{ projectId: activeProjectId, name: world\.name, lat: null, lng: null, address: null, scanCount: world\.scans\.length \}/)
 })
 
 test('an address names one place, and keeps the link\'s token', () => {

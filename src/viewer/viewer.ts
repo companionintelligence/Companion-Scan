@@ -535,6 +535,8 @@ const frameReference = createFrameReference({
   },
 })
 let projectLocations: ProjectLocationEntry[] = []
+/** Whether GET /project-locations answered when the place last opened. A link without a session can't read it. */
+let placesListed = true
 let knownProjects: Project[] = []
 let currentProject: Project | null = null
 // Serializes loadScanIntoWorld() calls per scanId. The initial world load
@@ -1598,11 +1600,12 @@ async function loadWorldProject(): Promise<void> {
     if (gen !== worldGen) return
     const [loadedWorld, locations, projects] = await Promise.all([
       fetchJson<WorldProject>(activeWorldUrl()),
-      fetchJson<ProjectLocationEntry[]>('/project-locations').catch(() => []),
+      fetchJson<ProjectLocationEntry[]>('/project-locations').catch(() => null),
       fetchJson<Project[]>('/projects').catch(() => []),
     ])
     if (gen !== worldGen) return
-    projectLocations = locations
+    projectLocations = locations ?? []
+    placesListed = locations !== null
     knownProjects = projects
     const scopedWorld = scopeWorldToActiveProject(loadedWorld)
     world = scopedWorld
@@ -1831,7 +1834,11 @@ const placeHistory = createPlaceHistory({
 function renderPlaceMenu(): void {
   const list = document.getElementById('place-menu-list')
   if (!list) return
-  drawPlaceMenu(list, placeMenuView(projectLocations, knownProjects, activeProjectId), (projectId) => {
+  // The open place as its world names it: listed, ticked, when the list of places has no row for it.
+  const open = world && activeProjectId && world.projectId === activeProjectId
+    ? { projectId: activeProjectId, name: world.name, lat: null, lng: null, address: null, scanCount: world.scans.length }
+    : null
+  drawPlaceMenu(list, placeMenuView(placesListed ? projectLocations : null, knownProjects, activeProjectId, open), (projectId) => {
     closePlaceMenu()
     selectActiveProject(projectId)
   })
