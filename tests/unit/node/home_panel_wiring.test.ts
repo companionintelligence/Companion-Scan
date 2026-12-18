@@ -2,7 +2,7 @@
  * How the editor's left panel is wired into src/viewer/viewer.ts (docs/factory/30-editor-redesign/0004): what a pick, a
  * switch of place and a refused change do to it. viewer.ts touches the DOM when it loads, so, like tag_crud_wiring.test.ts,
  * this reads the source for the lines a regression would break. What the panel lists is home_panel.test.ts, and the panel's
- * sizes and keys are editor_panels.test.ts.
+ * sizes and keys are editor_panels.test.ts. tests/mock-editor-panels.spec.ts does Add a room in Chromium.
  *
  * Run: node --no-warnings --test tests/unit/node/home_panel_wiring.test.ts
  */
@@ -12,6 +12,10 @@ import { readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { panelTabs } from '../../../src/viewer/home-panel.ts'
+import { panelRooms, roomHereLine } from '../../../src/viewer/home-panel-model.ts'
+import { homeModel } from '../../../src/project/home-model.ts'
+import { newRoomArea, withRoom } from '../../../src/project/new-room.ts'
+import type { Project, WorldProject } from '../../../src/world/types.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
 const read = (path: string): string => readFileSync(join(ROOT, path), 'utf8')
@@ -61,4 +65,23 @@ test('Add in Notes adds the note without sending the form, which reloaded the pa
   assert.match(html, /<form class="ed-compose" id="review-comment-form">[\s\S]*?<button id="review-comment-submit"[^>]*type="submit"/)
   assert.match(viewer, /getElementById\('review-comment-form'\)\?\.addEventListener\('submit', \(event\) => \{\s*event\.preventDefault\(\)\s*void addReviewComment\(\)/)
   assert.doesNotMatch(viewer, /getElementById\('review-comment-submit'\)\?\.addEventListener\('click'/, 'one handler, so a note is not added twice')
+})
+
+test('Add a room asks for the name, adds the room to the place as the phone does and goes to it', () => {
+  assert.match(read('src/viewer/home-panel.ts'), /add\.addEventListener\('click', \(\) => host\.addRoom\(\)\)/)
+  const add = functionBody(viewer, '\nfunction addRoom(')
+  assert.match(add, /askText\(\{[\s\S]*label: ROOM_COPY\.roomName,[\s\S]*action: ROOM_COPY\.add,/)
+  // The same PUT as Rename, with its revision and its one retry (savePlace's `again`).
+  assert.match(add, /const area = newRoomArea\(name\)\s*const problem = await savePlace\(\(base\) => withRoom\(base, area\), true\)\s*if \(problem === null\) goToRoom\(area\.areaId\)\s*return problem/)
+  // A world that is no place's has no areas, so there Add a room has only the ways to scan.
+  assert.match(add, /if \(!currentProject\) \{\s*openAddRoom\(null\)/)
+
+  // Where it goes, the room says it has no scan yet, and its Scan opens the ways to scan it.
+  const home = { projectId: 'p', name: 'Home', floors: [], scanIds: [], areas: [{ areaId: 'site', name: 'Home', kind: 'site' }, { areaId: 'k', name: 'Kitchen', kind: 'room', parentAreaId: 'site' }] } as unknown as Project
+  const added = withRoom(home, newRoomArea('Study'))
+  const listed = panelRooms(added, homeModel(added, { worldId: 'w', name: 'Home', scans: [], jobs: [], things: [], chains: [] } as unknown as WorldProject), { things: () => null, scans: () => 0 })
+  const study = listed.find((room) => room.name === 'Study')
+  assert.ok(study, 'the new room is listed')
+  assert.equal(roomHereLine(study, Date.now()), 'No scan yet.')
+  assert.match(read('src/viewer/home-panel.ts'), /if \(room\.scans === 0\) return button\(PANEL_COPY\.scan, 'is-line is-small', \(\) => host\.scan\(room\)\)/)
 })

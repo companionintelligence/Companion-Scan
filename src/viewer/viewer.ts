@@ -66,6 +66,7 @@ import { canDeletePlace, deletePlace, PLACE_KIND_BY_WORD, typeWord } from '../pr
 import { ProjectStore } from '../project/project-store.ts'
 import { serverStages, type ServerStages } from '../shared/server-capabilities.ts'
 import { putPlaceChange, type PlaceUpdate } from '../project/place-write.ts'
+import { newRoomArea, withRoom } from '../project/new-room.ts'
 import { homeModel, NO_ROOM_ID, placeMarks, scanLinedUp, suggestedFixes, type HomeRoom } from '../project/home-model.ts'
 import { HOME_COPY, seenIn } from '../ui/fp/home-copy.ts'
 import { removeRoomBody, removeRoomTitle, ROOM_COPY, roomRemoved, scanWhen } from '../ui/fp/room-copy.ts'
@@ -2081,6 +2082,7 @@ const homePanelHost: HomePanelHost = {
   notes: panelNotes,
   canEdit: () => true,
   lineUp: (room) => startRoomLineUp(room.id),
+  addRoom,
   scan: openAddRoom,
   more: roomMenu,
   photo: async (photo) => {
@@ -10037,6 +10039,30 @@ function goToRoom(id: string | null, remember = true): void {
   }
   const box = room ? scansBox(roomStandsOn(room.scanIds)) : id === null ? placeBox() : null
   if (box) lookAt(box)
+}
+
+/**
+ * Add a room: its name, then the room added to the place's areas as the phone adds one (src/project/new-room.ts) and gone
+ * to, where it has no scan yet and its Scan opens the ways to scan it. A world that is no place's has no areas to add to.
+ */
+function addRoom(): void {
+  if (!currentProject) {
+    openAddRoom(null)
+    return
+  }
+  askText({
+    title: PANEL_COPY.addRoom,
+    label: ROOM_COPY.roomName,
+    value: '',
+    action: ROOM_COPY.add,
+    missing: ROOM_COPY.noName,
+    save: async (name) => {
+      const area = newRoomArea(name)
+      const problem = await savePlace((base) => withRoom(base, area), true)
+      if (problem === null) goToRoom(area.areaId)
+      return problem
+    },
+  })
 }
 
 /** The ways to add a room or to scan one again: a phone's code, files on this computer or a headset. */
