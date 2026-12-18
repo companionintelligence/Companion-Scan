@@ -42,8 +42,8 @@ jobs:
           TESTS: ${{ steps.tests.outcome }}
         run: |
           {
-            printf '### Critical scan recovery\\n\\n'
-            printf 'Commit %s\\n' "$GITHUB_SHA"
-            printf 'Upload replay, session protection, privacy, deletion and synthetic pipeline: %s\\n' "${TESTS:-skipped}"
-            printf 'Physical devices and live production: skipped (isolated CI)\\n'
+            printf '### Critical scan recovery\n\n'
+            printf 'Commit %s\n' "$GITHUB_SHA"
+            printf 'Upload replay, session protection, privacy, deletion and synthetic pipeline: %s\n' "${TESTS:-skipped}"
+            printf 'Physical devices and live production: skipped (isolated CI)\n'
           } >> "$GITHUB_STEP_SUMMARY"
