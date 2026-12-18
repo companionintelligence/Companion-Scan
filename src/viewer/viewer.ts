@@ -1731,8 +1731,11 @@ async function loadWorldProject(): Promise<void> {
   const gen = ++worldGen
   worldLoadFailed = false
   // The place is named once it is known: a place switched to, or one read again. The first one's name comes with its record.
-  if (DESK_ON) opening.start(placeRead !== null || currentProject ? homePanelHost.placeName() : null)
-  else showLoading(true, 'Loading world...')
+  if (DESK_ON) {
+    opening.start(placeRead !== null || currentProject ? homePanelHost.placeName() : null)
+    // The strip of the rooms that didn't open was the last load's. It sits over the view, so it goes with that load.
+    drawRoomsStrip()
+  } else showLoading(true, 'Loading world...')
   roomView?.loading(true)
   scanToPickAgain = selectedScanId ?? scanToPickAgain
   initWorldScene()
@@ -1844,10 +1847,11 @@ async function loadWorldProject(): Promise<void> {
       roomReady()
       deskReady(kept, asked || pickedMeanwhile)
       lineUpReady()
-    } else if (DESK_ON) {
-      // None came: what happened, Try again for all of them and what each room's file got back.
+    } else if (DESK_ON && opening.out().length > 0) {
+      // None came: what happened, Try again for all of them and what each room's file got back. Scans still being built
+      // aren't counted. When they are all there is, the words below say so.
       const out = opening.out()
-      showPlaceholder(roomDidntOpen(homePanelHost.placeName()), noneArrived(out.length || scopedWorld.scans.length),
+      showPlaceholder(roomDidntOpen(homePanelHost.placeName()), noneArrived(out.length),
         { label: 'Try again', icon: 'refresh', run: () => void loadWorldProject() },
         { failed: true, details: out.map(({ room, why }) => [room.name, why] as const) })
     } else {
@@ -1894,10 +1898,23 @@ function firstDrawn(scan: ScanManifest): Promise<boolean> {
       opening.scanIn(scan.scanId)
       resolve(true)
     }).then(() => resolve(drawn), () => {
-      if (!drawn) opening.scanOut(scan.scanId, openFailureWhy(loadedScans.get(scan.scanId)?.error ?? ''))
+      // A scan whose preview is drawn stays in the view, whatever its full file got back.
+      if (!drawn) {
+        const error = loadedScans.get(scan.scanId)?.error ?? ''
+        // A scan still being built has no file yet: its row says so and Try again would get the same answer
+        // (loadScanIntoWorld's missingGeometry).
+        if (scan.status === 'processing' || isMissingFile(error)) opening.scanNone(scan.scanId)
+        else opening.scanOut(scan.scanId, openFailureWhy(error))
+      }
       resolve(drawn)
     })
   })
+}
+
+/** A scan that came after the place opened was drawn: its room, as Home lists it, is in. */
+function joinOpening(scanId: string): void {
+  const room = openingRooms().find((one) => one.scanIds.includes(scanId))
+  if (room) opening.joined(scanId, room)
 }
 
 /** A room came in, failed or is asked for again: its row, the strip over the tools and what search can say. */
@@ -2018,7 +2035,9 @@ let worldLoadFailed = false
 
 /** A Place that did not load says why in plain words, never the server's raw answer. */
 function showWorldLoadFailure(status: number | undefined, gen: number): void {
-  if (!world) {
+  // A place switched to whose record didn't come is not open either: `world` still holds the one left, which the panel
+  // and search no longer show (placeIsRead).
+  if (!placeIsRead()) {
     setText('toolbar-project-name', 'No Place open')
     worldLoadFailed = true
     endHint(false)
@@ -2391,9 +2410,11 @@ const homePanelHost: HomePanelHost = {
     const lead = deskRooms().find((entry) => entry.room.id === room.id)?.scanIds[0]
     return lead ? placementVerdictFor(lead) : null
   },
-  notes: panelNotes,
+  // While another place is switched to, `world` is still the one left. Its notes aren't this place's. A note written
+  // then would be saved to it (addReviewComment).
+  notes: () => (placeIsRead() ? panelNotes() : []),
   canEdit,
-  canComment: () => may !== 'look',
+  canComment: () => placeIsRead() && may !== 'look',
   lineUp: (room) => startRoomLineUp(room.id),
   addRoom,
   scan: openAddRoom,
@@ -3146,11 +3167,15 @@ async function loadScanIntoWorld(scan: ScanManifest, target: THREE.Scene, drawn?
 
     const fullRoot = await loadGlbRoot(source.glbPath)
     if (isStale()) { disposeDetachedRoot(fullRoot); return }
+    // The editor opens on the previews (deskReady), so the rooms' plates and the dimming of the rooms not picked were set
+    // on the root this replaces. They are set again on this one.
+    const replacesPreview = told
     integrateScanRoot(scan, fullRoot)
     setScanStatus(scan.scanId, optimized
       ? `Ready - optimized ${formatKB(optimized.bytes)}${optimized.draco ? ' - draco' : ''}`
       : 'Ready')
     tell()
+    if (replacesPreview && DESK_ON && !opening.opening) drawHomeLabels()
   } catch (error) {
     // A failure from a Place that is no longer on screen is not this Place's to show.
     if (isStale()) return
@@ -3283,8 +3308,9 @@ function integrateScanRoot(scan: ScanManifest, root: THREE.Group): void {
   }
   assignStableObjectIds(root, scan.scanId)
   applyStoredPatches(root, scan)
-  // The matrix just applied is the one the server holds, unless the root this replaces had a move that was not saved.
-  stitch?.adopt(root, previous?.root ?? null)
+  // The matrix just applied is the one the server holds, unless the root this replaces had a move that was not saved,
+  // or a thing in it did: the editor opens on the previews, so a thing can be moved before its full file takes over.
+  stitch?.adopt(root, previous?.root ?? null, (object) => findObjectByTargetId(root, stableObjectId(object)))
 
   const layerNodes = collectLayerNodes(root)
   const points = collectPoints(root)
@@ -8700,6 +8726,8 @@ const findBox: FindBox | null = !DESK_ON ? null : createFindBox({
     .filter(({ room }) => room.scanIds.every((scanId) => inventoryItems(scanId).length === 0))
     .map(({ room }) => room.name)),
   find(words) {
+    // Until the place's record is in, `world` can be the place left, whose things aren't this one's.
+    if (!placeIsRead()) return []
     const { rows, things, rooms } = panelState()
     const found = new Set(filterCatalogue([...rows.values()].map((row) => row.catalogue), { query: words }).map((one) => one.id))
     const names = new Map(rooms.map((room) => [room.id, room.name]))
@@ -9276,7 +9304,8 @@ async function refreshWorldScans(): Promise<void> {
       const item = buildScanItem(scan)
       scanItems.set(scan.scanId, item)
       listEl.prepend(item)
-      void enqueueScanLoad(scan, scene!).catch(() => { /* status chip shows the error */ })
+      // A scan of a room that didn't open, or of a new room, puts the room in once it is drawn (./place-opening.ts).
+      void enqueueScanLoad(scan, scene!, DESK_ON ? () => joinOpening(scan.scanId) : undefined).catch(() => { /* status chip shows the error */ })
     }
     frameReference.sync()
   } catch (error) {

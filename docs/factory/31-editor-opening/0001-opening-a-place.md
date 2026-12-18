@@ -59,6 +59,12 @@ when every room is in or has failed. A room that didn't open says so on its row,
   search waiting. These come from rare events. A new scan still arrives without one (`refreshWorldScans`).
   (2026-12-18)
 - Q: More than eight rooms? A: The view counts them in ("12 of 30 rooms in.") instead of a chip each. (design)
+- Q: A room whose scan is still being built, so its file isn't made yet? A: It isn't opening: no chip, not counted, no
+  strip. Its row says what it waits for, as before. A place with nothing built yet keeps the words it had: "Nothing could
+  be drawn". (review, 2026-12-18)
+- Q: A new scan of a room that didn't open? A: The room is in once the scan is drawn. (review, 2026-12-18)
+- Q: A thing moved on a preview before its full file comes? A: The move goes over to the same thing in the full file and
+  is still not saved, so Done saves it. Line up already kept a scan's move that way. (review, 2026-12-18)
 
 ## Files impacted
 
@@ -66,8 +72,9 @@ New: `public/editor-start.js`, `src/viewer/place-opening.ts`, `tests/unit/node/e
 `tests/unit/node/place_opening.test.ts`, `tests/mock-editor-opening.spec.ts`, this wave's folder.
 Changed: `viewer.html`, `public/styles/app.css`, `src/viewer/viewer.ts`, `src/viewer/editor-layout.ts`,
 `src/viewer/home-panel.ts`, `src/viewer/home-panel-model.ts`, `src/viewer/find-box.ts`, `src/viewer/world-rules.ts`,
-`src/ui/fp/view-copy.ts`, `src/ui/fp/home-copy.ts`, `tests/support/fake-dom.ts`,
-`tests/unit/node/editor_first_view.test.ts`, `docs/factory/atlas.html`.
+`src/ui/fp/view-copy.ts`, `src/ui/fp/home-copy.ts`, `src/viewer/stitch-session.ts`, `src/viewer/stitch-tools.ts`,
+`tests/support/fake-dom.ts`, `tests/unit/node/editor_first_view.test.ts`, `tests/unit/node/stitch_session.test.ts`,
+`tests/unit/node/stitch_tools_dom.test.ts`, `tests/unit/node/stitch_wiring.test.ts`, `docs/factory/atlas.html`.
 
 ## Schema required
 
@@ -89,15 +96,21 @@ None.
 - [x] A place picked from the menu is named at once and nothing of the one left stays listed
 - [x] Reduced motion stops the band and the spinner
 - [x] The phone's pages leave the opening at once
+- [x] A room still being built is not a room that didn't open
+- [x] A thing moved before its room's full file comes keeps the move until Done
 
 ## Tests
 
 - [x] `tests/mock-editor-opening.spec.ts`: the first paint at four window sizes and that nothing moves when the script takes
-  over; rooms held back; one room failing and Try again; a place with Things on record; none came; switching places;
-  reduced motion; the phone's room view
+  over; rooms held back; one room failing and Try again; a room still being built; a place with nothing built; a thing
+  moved on the preview; a place with Things on record; none came; switching places; reduced motion; the phone's room
+  view
 - [x] `tests/unit/node/editor_start.test.ts`: `editor-start.js` against `startsOpen` for every window and kept state, its
   widths, the icons written into `viewer.html`
-- [x] `tests/unit/node/place_opening.test.ts`: when a room is in or out, the words, the still line, Try again
+- [x] `tests/unit/node/place_opening.test.ts`: when a room is in or out, the words, the still line, Try again, a room
+  still being built, a scan that comes after
+- [x] `tests/unit/node/stitch_session.test.ts` and `stitch_tools_dom.test.ts`: a thing's unsaved move goes to its
+  counterpart when a root is rebuilt. It still counts as unsaved.
 - [x] Every `mock-editor-*` spec and the phone's room view specs still pass
 
 ## Acceptance Criteria

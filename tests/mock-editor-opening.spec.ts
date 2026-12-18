@@ -7,7 +7,9 @@
  *   VITE_URL=https://localhost:5231 npx playwright test --project=chromium-mock mock-editor-opening
  */
 import { test, expect, type Page, type Route } from '@playwright/test'
-import { homePlace, ROOMS, sampleHome, sampleHomeDrawn, WINDOWS } from './support/sample-home'
+import { homePlace, homeWorld, ROOMS, sampleHome, sampleHomeDrawn, WINDOWS } from './support/sample-home'
+import { roomGlb } from './support/room-glb'
+import { unfold } from './support/editor-page'
 
 test.use({ serviceWorkers: 'block' })
 
@@ -141,6 +143,67 @@ test.describe('a place opening', () => {
       await expect(page.locator('#rooms-list .ed-row[data-room="bedroom"] .ed-row-sub')).not.toHaveClass(/is-error|ed-wait/)
       await page.locator('#find-thing').fill('sofa')
       await expect(page.locator('#find-results .ed-say')).toHaveText('1 thing called sofa')
+    })
+
+    test('a room still being built is no room that failed: its row says what it waits for and nothing asks to try again', async ({ page }) => {
+      // The Bedroom's scan was taken in but its 3D file isn't made yet, so the server answers 404 for it.
+      const scans = (homeWorld()['scans'] as Array<Record<string, unknown>>).map((scan) => (scan['scanId'] === 's-bedroom' ? { ...scan, status: 'processing' } : scan))
+      await sampleHome(page, { world: { scans } })
+      await page.route((url) => GLB.exec(url.pathname)?.[1] === 's-bedroom', (route) => route.fulfill({ status: 404, json: { error: 'Not found' } }))
+      await page.goto('/editor?project=home&mock=editor')
+      await expect(page.locator('#loading-overlay')).toBeHidden({ timeout: 60_000 })
+      await expect(page.locator('#rooms-list .ed-row[data-room="bedroom"]')).not.toContainText("Didn't open in 3D.")
+      await expect(page.locator('#strip-rooms')).toBeHidden()
+      await expect(page.locator('#viewer-placeholder')).toBeHidden()
+      await page.locator('#find-thing').fill('bed')
+      await expect(page.locator('#find-results [role="status"]')).not.toContainText("didn't open")
+    })
+
+    test('a place none of whose rooms is built yet keeps the words it had: nothing failed', async ({ page }) => {
+      await sampleHome(page)
+      await page.route((url) => GLB.test(url.pathname), (route) => route.fulfill({ status: 404, json: { error: 'Not found' } }))
+      await page.goto('/editor?project=home&mock=editor')
+      const view = page.locator('#viewer-placeholder')
+      await expect(view).toBeVisible({ timeout: 60_000 })
+      await expect(view).toContainText('Nothing could be drawn')
+      await expect(view).not.toHaveClass(/is-failed/)
+      await expect(page.locator('#strip-rooms')).toBeHidden()
+    })
+
+    test('a thing moved on the preview stays moved when the full file takes over: Done saves it', async ({ page }) => {
+      const home = await sampleHome(page)
+      // The Living room has a quick preview with its things in. The full file waits until the sofa has been moved.
+      const living = ROOMS.find((room) => room.scanId === 's-living')!
+      let send = (): void => {}
+      const asked = new Promise<void>((resolve) => { send = resolve })
+      await page.route(/\/scans\/s-living\.glb\/manifest$/, (route) => route.fulfill({ json: { artifacts: {
+        optimized: { filename: 's-living.full.glb', bytes: 9000, draco: false, quantized: false }, lods: [{ filename: 's-living.lod.glb', bytes: 900, points: 900, voxelM: 0.2 }],
+      } } }))
+      await page.route(/\/scans\/s-living\.lod\.glb$/, (route) => route.fulfill({ contentType: 'model/gltf-binary', body: roomGlb(living.things, 1.5, 1.5) }))
+      await page.route(/\/scans\/s-living\.full\.glb$/, async (route) => {
+        await asked
+        await route.fulfill({ contentType: 'model/gltf-binary', body: roomGlb(living.things) })
+      })
+      await page.goto('/editor?project=home&mock=editor')
+      await sampleHomeDrawn(page)
+      const floor = page.locator('#home-plan .fp-place-room .fp-seen')
+      const onPreview = await floor.count()
+
+      await page.locator('#find-thing').fill('sofa')
+      await page.locator('#find-results [role="option"]').first().click()
+      await page.click('#thing-by-numbers')
+      await unfold(page, '#picked-move', ['move-more'])
+      await page.fill('#xf-position-x', '0.5')
+      await page.press('#xf-position-x', 'Enter')
+
+      send()
+      // The full file is in once the plan draws more of the room's floor than the preview held.
+      await expect.poll(() => floor.count(), { timeout: 30_000 }).toBeGreaterThan(onPreview)
+      await expect(page.locator('#xf-position-x')).toHaveValue('0.5')
+      await page.click('#move-done')
+      const saved = () => home.writes.filter((write) => write.method === 'POST' && JSON.stringify(write.body).includes('sofa'))
+      await expect.poll(() => saved().length, { timeout: 15_000 }).toBe(1)
+      expect((saved()[0]!.body as { transform: { position: { x: number } } }).transform.position.x).toBeCloseTo(0.5, 6)
     })
 
     test('a place keeps its things on record, so search still finds those of a room that did not open', async ({ page }) => {

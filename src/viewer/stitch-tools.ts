@@ -52,6 +52,7 @@ import {
 import {
   PivotSession,
   UnsavedTracker,
+  isInside,
   matrixOf,
   pointCentroid,
   type GizmoLike,
@@ -168,9 +169,10 @@ export interface StitchTools {
   reset(): void
   /**
    * A scan root was built, or rebuilt in place of `previous` (a preview swapped for the full scan). Its saved
-   * matrix is the one it was given, unless `previous` had a move that was not saved: then the move is kept.
+   * matrix is the one it was given, unless `previous` had a move that was not saved: then the move is kept. So is an
+   * unsaved move of a thing inside it, on the thing's counterpart in `root` (`counterpart`).
    */
-  adopt(root: THREE.Object3D, previous: THREE.Object3D | null): void
+  adopt(root: THREE.Object3D, previous: THREE.Object3D | null, counterpart?: (object: THREE.Object3D) => THREE.Object3D | null): void
   /**
    * The server now holds `matrix` for `target`: the matrix that was posted, which is not the one on screen when the
    * person moved the scan again while the save was in flight. Without `matrix`, what `target` shows.
@@ -419,12 +421,13 @@ export function createStitchTools(host: StitchHost): StitchTools {
    *
    * `adopting` is a scan root that is being handed over and may not be in the scene yet: forgetting objects that
    * are not in the scene is what keeps a reloaded scan from holding the page hostage, and it must not forget the
-   * root that is about to replace one.
+   * root that is about to replace one, nor a thing in it that took an unsaved move from the root it replaces.
    */
   let markerSignature = ''
   function renderMarkers(force = false, adopting: THREE.Object3D | null = null): void {
     const unsaved = new Set<string>()
-    for (const object of tracker.dirty((candidate) => candidate === adopting || inScene(candidate))) {
+    const live = (candidate: THREE.Object3D): boolean => candidate === adopting || (adopting !== null && isInside(candidate, adopting)) || inScene(candidate)
+    for (const object of tracker.dirty(live)) {
       const scanId = host.scanIdOf(object)
       if (scanId) unsaved.add(scanId)
     }
@@ -805,10 +808,11 @@ export function createStitchTools(host: StitchHost): StitchTools {
       renderPanel()
       renderMarkers(true)
     },
-    adopt(root, previous) {
+    adopt(root, previous, counterpart) {
       // Carry first: it needs the predecessor's baseline. The viewer calls this before the new root is in the scene, and
       // refreshing the markers forgets what is not in the scene, so the root is named as one that is on its way in.
       if (!tracker.carry(previous, root)) tracker.track(root)
+      if (previous && counterpart) tracker.carryWithin(previous, counterpart)
       // A match on the root being replaced goes with its move.
       if (pending && previous && pending.root === previous) pending = { ...pending, root }
       // The root's own mark, not host.scanIdOf: a scan's first root is not in the viewer's loaded-scan map yet.

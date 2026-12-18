@@ -58,8 +58,10 @@ test('every place that hands the gizmo a target goes through the pivot proxy, an
 
 test('a rebuilt scan root is adopted after its stored patches are applied and before the scan is registered, with the root it replaces (in or out of the scene: the tools take either)', () => {
   const integrate = fn(viewer, 'integrateScanRoot')
-  const adopt = /stitch\?\.adopt\(root, previous\?\.root \?\? null\)/
+  const adopt = /stitch\?\.adopt\(root, previous\?\.root \?\? null[,)]/
   inOrder(integrate, 'applyStoredPatches(root, scan)', adopt, 'adopt follows applyStoredPatches')
+  // A thing moved in the preview and not saved keeps its move: its counterpart is the one with its stable id.
+  assert.match(integrate, /stitch\?\.adopt\(root, previous\?\.root \?\? null, \(object\) => findObjectByTargetId\(root, stableObjectId\(object\)\)\)/)
   inOrder(integrate, adopt, 'loadedScans.set(scan.scanId', 'adopt comes before the loaded-scan entry is replaced')
 })
 

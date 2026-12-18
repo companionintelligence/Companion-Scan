@@ -816,6 +816,36 @@ const leaveGuard = (r: Rig): { defaultPrevented: boolean } => {
   return leaving
 }
 
+test('a thing moved in a scan whose preview gives way to its full file keeps the move on its counterpart: the page still asks before leaving', () => {
+  const r = rig()
+  const old = r.roots.get('scan-a')!
+  const sofa = new THREE.Object3D()
+  old.add(sofa)
+  r.tools.attach(sofa)
+  sofa.position.x += 0.5
+  r.tools.refresh()
+  assert.equal(r.tools.unsavedCount(), 1)
+
+  // As integrateScanRoot hands the full file over: out of the scene, with the sofa's counterpart in it.
+  const group = old.parent!
+  group.remove(old)
+  const rebuilt = new THREE.Group()
+  rebuilt.userData['scope'] = 'scan-root'
+  rebuilt.userData['scanId'] = 'scan-a'
+  const sofaNext = new THREE.Object3D()
+  rebuilt.add(sofaNext)
+  poseRoot(rebuilt, r.world.scans.find((scan) => scan.scanId === 'scan-a')!.localToWorld)
+  r.tools.adopt(rebuilt, old, (object) => (object === sofa ? sofaNext : null))
+  group.add(rebuilt)
+  r.roots.set('scan-a', rebuilt)
+  r.tools.attach(sofaNext) // the viewer picks the counterpart again
+
+  assert.equal(sofaNext.position.x, sofa.position.x, 'the full file shows the move')
+  assert.equal(r.tools.isUnsaved(sofaNext), true, 'and it is not saved yet')
+  assert.equal(r.tools.unsavedCount(), 1)
+  assert.equal(leaveGuard(r).defaultPrevented, true)
+})
+
 for (const [inSceneFirst, order] of [[false, 'handed over before it is in the scene, as the viewer does today'], [true, 'handed over once it is in the scene']] as const) {
   test(`a scan root rebuilt while it has an unsaved move keeps the move, the marker and the leave guard, ${order}`, () => {
     const r = rig()

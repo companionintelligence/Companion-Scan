@@ -74,6 +74,42 @@ test('a scan drawn stays drawn when its full file fails after', () => {
   assert.equal(opening.of('kitchen'), 'in')
 })
 
+test('a room still being built is not counted, does not fail and keeps no place in the words', () => {
+  const { opening, el, chips } = page()
+  opening.start('Maple House')
+  opening.rooms('Maple House', ROOMS)
+  // The Bedroom's only scan has no file yet. One of the Living room's two hasn't either.
+  opening.scanNone('s4')
+  opening.scanNone('s2')
+  assert.equal(el('loading-text').textContent, 'Opening Maple House in 3D. 2 rooms.')
+  assert.deepEqual(chips(), ['Living room', 'Kitchen'])
+  assert.equal(opening.of('bed'), 'in', 'its row is drawn as it was, with what it waits for')
+  opening.scanIn('s1')
+  opening.scanOut('s3', 'the server answered 500.')
+  assert.deepEqual(chips(), ['Living room in', 'Kitchen out'])
+  assert.deepEqual(opening.out().map(({ room }) => room.name), ['Kitchen'])
+  assert.deepEqual(opening.all().map((room) => room.name), ['Living room', 'Kitchen'], 'the strip counts the rooms opening')
+  opening.scanNone('s1')
+  assert.equal(opening.of('living'), 'in', 'a scan already drawn stays drawn')
+})
+
+test('a scan that comes after the place opened puts its room in, a room that didn\'t open as well', () => {
+  const { opening, changes } = page()
+  opening.start('Maple House')
+  opening.rooms('Maple House', ROOMS)
+  for (const id of ['s1', 's2', 's3']) opening.scanIn(id)
+  opening.scanOut('s4', 'the server answered 500.')
+  opening.end()
+  assert.equal(opening.of('bed'), 'out')
+  const before = changes()
+  opening.joined('s9', ROOMS[2]!)
+  assert.equal(opening.of('bed'), 'in')
+  assert.deepEqual(opening.out(), [])
+  assert.equal(changes(), before + 1, 'the row, the strip and search hear of it')
+  opening.joined('s10', { id: 'study', name: 'Study', scanIds: ['s10'] })
+  assert.deepEqual([opening.of('study'), opening.of('living')], ['in', 'in'], 'a new room is in and the others stay as they were')
+})
+
 test('a big place is counted in, not named room by room', () => {
   const { opening, chips } = page()
   const many = Array.from({ length: MOST_CHIPS + 4 }, (_, index) => ({ id: `r${index}`, name: `Room ${index}`, scanIds: [`s${index}`] }))

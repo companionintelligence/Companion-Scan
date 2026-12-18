@@ -18,15 +18,17 @@ export interface OpeningRoom {
 
 /** Where a room has got to: on its way, drawn, or none of its scans arrived. */
 export type RoomOpening = 'waiting' | 'in' | 'out'
+/** Where a scan has got to: drawn, failed, or it has no file to draw yet (it is still being built). */
+type ScanOpening = 'in' | 'out' | 'none'
 
 /** Up to this many rooms the view names each one. A bigger place is counted in. */
 export const MOST_CHIPS = 8
 /** How long a place opens before the view says it is still opening, in ms. The phone app waits as long. */
 export const STILL_AFTER_MS = 10_000
 
-/** A room's state from its scans'. */
-export function roomOpening(room: OpeningRoom, scans: ReadonlyMap<string, 'in' | 'out'>): RoomOpening {
-  const states = room.scanIds.map((id) => scans.get(id))
+/** A room's state from its scans'. A scan with nothing built yet isn't opening: its row says what it waits for. */
+export function roomOpening(room: OpeningRoom, scans: ReadonlyMap<string, ScanOpening>): RoomOpening {
+  const states = room.scanIds.map((id) => scans.get(id)).filter((state) => state !== 'none')
   if (states.length === 0) return 'in'
   if (states.some((state) => state === undefined)) return 'waiting'
   return states.includes('in') ? 'in' : 'out'
@@ -43,13 +45,17 @@ export interface PlaceOpening {
   scanIn(scanId: string): void
   /** A scan failed before anything of it was drawn, with what its file got back. */
   scanOut(scanId: string, why: string): void
+  /** A scan has no file to draw yet: it is still being built. A room with nothing else isn't opening and isn't counted. */
+  scanNone(scanId: string): void
+  /** A scan that came after the place opened has been drawn: its room is in, one that didn't open as well. */
+  joined(scanId: string, room: OpeningRoom): void
   /** These scans are asked for again: their rooms wait once more. */
   again(scanIds: readonly string[]): void
   /** Where a room has got to. A room not opening (no scan, or another place's) is in. */
   of(roomId: string): RoomOpening
   /** The rooms that didn't open, each with what its first scan's file got back. */
   out(): Array<{ room: OpeningRoom, why: string }>
-  /** Every room with a scan, as the record listed them. */
+  /** Every room opening in 3D: the record's rooms with a scan, but for those with nothing built yet. */
   all(): readonly OpeningRoom[]
   /** The view opens, or the place couldn't be read: the words go and search and the tools come on. */
   end(): void
@@ -62,7 +68,9 @@ export function createPlaceOpening(changed: () => void, doc: Document = document
   const at = <T extends HTMLElement = HTMLElement>(id: string): T | null => doc.getElementById(id) as T | null
   let place: string | null = null
   let rooms: readonly OpeningRoom[] = []
-  const scans = new Map<string, 'in' | 'out'>()
+  const scans = new Map<string, ScanOpening>()
+  /** The rooms the view counts: one whose every scan has nothing built yet has nothing to open. */
+  const opens = (): OpeningRoom[] => rooms.filter((room) => !room.scanIds.every((id) => scans.get(id) === 'none'))
   const why = new Map<string, string>()
   let opening = false
   let still = false
@@ -83,17 +91,18 @@ export function createPlaceOpening(changed: () => void, doc: Document = document
     if (!opening) return
     const line = at('loading-text')
     // Its rooms are counted once its record has listed them.
-    const words = place === null ? '' : rooms.length > 0 ? openingPlace(place, rooms.length, null) : openingNamed(place)
+    const counted = opens()
+    const words = place === null ? '' : counted.length > 0 ? openingPlace(place, counted.length, null) : openingNamed(place)
     // A live region: the same words written again would be said again.
     if (line && line.textContent !== words) line.textContent = words
     const list = at('opening-rooms')
     if (list) {
-      const states = rooms.map((room) => roomOpening(room, scans))
-      list.hidden = rooms.length === 0
-      if (rooms.length > MOST_CHIPS) {
-        list.replaceChildren(h(doc, 'li', 'ed-room-chip is-count', {}, [roomsIn(states.filter((state) => state !== 'waiting').length, rooms.length)]))
+      const states = counted.map((room) => roomOpening(room, scans))
+      list.hidden = counted.length === 0
+      if (counted.length > MOST_CHIPS) {
+        list.replaceChildren(h(doc, 'li', 'ed-room-chip is-count', {}, [roomsIn(states.filter((state) => state !== 'waiting').length, counted.length)]))
       } else {
-        list.replaceChildren(...rooms.map((room, index) => {
+        list.replaceChildren(...counted.map((room, index) => {
           const state = states[index]
           const mark = state === 'in' ? iconEl(doc, 'check', 14) : state === 'out' ? iconEl(doc, 'circle-alert', 14) : null
           return h(doc, 'li', `ed-room-chip${state === 'waiting' ? '' : ` is-${state}`}`, { 'data-room': room.id }, [mark, room.name])
@@ -147,6 +156,20 @@ export function createPlaceOpening(changed: () => void, doc: Document = document
       why.set(scanId, words)
       settled()
     },
+    scanNone(scanId) {
+      if (scans.get(scanId) === 'in') return
+      scans.set(scanId, 'none')
+      why.delete(scanId)
+      settled()
+    },
+    joined(scanId, room) {
+      const known = rooms.find((one) => one.id === room.id)
+      if (!known) rooms = [...rooms, { ...room, scanIds: [scanId] }]
+      else if (!known.scanIds.includes(scanId)) rooms = rooms.map((one) => (one === known ? { ...one, scanIds: [...one.scanIds, scanId] } : one))
+      scans.set(scanId, 'in')
+      why.delete(scanId)
+      settled()
+    },
     again(scanIds) {
       for (const id of scanIds) {
         scans.delete(id)
@@ -159,11 +182,11 @@ export function createPlaceOpening(changed: () => void, doc: Document = document
       return room ? roomOpening(room, scans) : 'in'
     },
     out() {
-      return rooms
+      return opens()
         .filter((room) => roomOpening(room, scans) === 'out')
         .map((room) => ({ room, why: room.scanIds.map((id) => why.get(id)).find((words) => words !== undefined) ?? '' }))
     },
-    all: () => rooms,
+    all: opens,
     end() {
       stopTimer()
       still = false

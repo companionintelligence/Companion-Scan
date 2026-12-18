@@ -246,6 +246,12 @@ export function pointCentroid(root: THREE.Object3D, clouds: readonly THREE.Point
   return centroidOf(flat, flat.length / 3)
 }
 
+/** Whether `object` hangs somewhere under `root`. */
+export function isInside(object: THREE.Object3D, root: THREE.Object3D): boolean {
+  for (let current = object.parent; current; current = current.parent) if (current === root) return true
+  return false
+}
+
 /**
  * For each object a person may drag, the matrix it last had on the server. An object whose matrix
  * differs is "unsaved": it shows a marker and the page asks before it is left.
@@ -317,6 +323,19 @@ export class UnsavedTracker {
     this.baselines.delete(previous)
     this.baselines.set(next, baseline)
     return true
+  }
+
+  /**
+   * The same for what is inside the rebuilt root: a thing moved and not saved takes its move to its counterpart in the
+   * new root, which `counterpart` finds by the id both share. A thing with none there is forgotten, as `dirty` would.
+   */
+  carryWithin(previous: THREE.Object3D, counterpart: (object: THREE.Object3D) => THREE.Object3D | null): number {
+    let carried = 0
+    for (const object of [...this.baselines.keys()]) {
+      if (object === previous || !isInside(object, previous)) continue
+      if (this.carry(object, counterpart(object) ?? object)) carried++
+    }
+    return carried
   }
 
   clear(): void {
