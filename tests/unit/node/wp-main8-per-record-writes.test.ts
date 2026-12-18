@@ -172,7 +172,7 @@ test('MAIN8-2: the live count covers the live session only, so a load leaves the
 
 // ── MAIN8-1 and MAIN8-2: the wiring in main.ts ───────────────────────────────────
 
-test('source shape: MAIN8-1: the per-record check has no live-session condition, and only the upsert keeps one', () => {
+test('source shape: MAIN8-1: the per-record check has no live-session condition, but routing and upsert require the current walk', () => {
   const main = read('src/main.ts')
   assert.match(
     main,
@@ -180,7 +180,8 @@ test('source shape: MAIN8-1: the per-record check has no live-session condition,
     'the per-record check is record identity only',
   )
   assert.equal(main.split('isSameRecord(').length - 1, 1, 'isSameRecord is used only by the per-record check')
-  assert.equal(main.split('isSameCapture(').length - 1, 1, 'isSameCapture is used only by the upsert')
+  assert.equal(main.split('isSameCapture(').length - 1, 2, 'the queue and the upsert both require a live capture')
+  assert.match(main, /const sameWalk = \(\) => store.arRunId === photoRun && apiBase\(\) === photoServer &&\s*isSameCapture\(store.getCapture\(photoId\), storedCapture, store.sessionId\)/)
   assert.match(
     main,
     /if \(isSameCapture\(pendingRecord, storedCapture, store\.sessionId\)\) \{\s*await store\.upsert\(merged, thumbMap, folded\)/,

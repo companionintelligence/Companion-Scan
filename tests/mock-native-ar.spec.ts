@@ -12,7 +12,7 @@
  * Run: npx playwright test --project=chromium-mock mock-native-ar
  */
 import { test, expect, type Page } from '@playwright/test'
-import { AUTO_CAPTURE_KEY, ROOM_MODEL_KEY, SCAN_OUTBOX_DB_NAME, SCAN_SERVER_KEY } from '../src/shared/storage-keys'
+import { AUTO_CAPTURE_KEY, ROOM_MODEL_KEY, SCAN_OUTBOX_DB_NAME, SCAN_SERVER_KEY, SHELL_SESSION_KEY } from '../src/shared/storage-keys'
 import { WALK_COPY } from '../src/ui/fp/walk-copy'
 import { openScanHistory, openScanMore } from './support/scan-more'
 import { openScanSheet } from './support/scan-sheet'
@@ -543,6 +543,105 @@ test.describe('native AR runtime', () => {
     await expect(page.locator('.fp-toast').last()).toContainText(' saved', { timeout: 60_000 })
     expect(tries, 'one timeout and both photos successfully processed').toBe(3)
     expect(uploads, 'one export after the queue drains').toBe(1)
+  })
+
+  test('a paired phone shows a quick preview but only counts and saves full recognition', async ({ page }, info) => {
+    await page.setViewportSize({ width: 393, height: 852 })
+    await installFakeScanAR(page, { failStart: null })
+    await page.addInitScript(([server, session]) => {
+      localStorage.setItem(server, location.origin)
+      localStorage.setItem(session, 'mock-shell')
+    }, [SCAN_SERVER_KEY, SHELL_SESSION_KEY])
+    await mockHome(page)
+    await page.route('**/capabilities?versions=0', (route) => route.fulfill({
+      json: { inferenceConcurrency: 2, inferencePreview: 'nanodet', pipelines: [{ id: 'capture-inference', status: 'ready' }] },
+    }))
+    let release = (): void => {}
+    const held = new Promise<void>((resolve) => { release = resolve })
+    const uploads: Buffer[] = []
+    const seen: string[] = []
+    await page.route('**/infer', async (route) => {
+      const preview = route.request().postDataBuffer()?.includes('name="mode"\r\n\r\npreview')
+      seen.push(preview ? 'preview' : 'full')
+      if (!preview) await held
+      await route.fulfill({ json: [{ label: preview ? 'chair' : 'kettle', bbox: [0.1, 0.1, 0.6, 0.6], confidence: 0.93 }] })
+    })
+    await page.route('**/upload-scan', async (route) => {
+      uploads.push(route.request().postDataBuffer()!)
+      await route.fulfill({ json: { filename: 'room-scan-preview.glb' } })
+    })
+    await startArScan(page, { url: '/?ar=native&mock=xr8' })
+    await skipMarks(page)
+    await page.locator('#capture-btn').click()
+    const context = page.locator('#camera-hud .fp-coach-ctx')
+    const count = page.locator('#things-btn .fp-cam-count')
+    await expect(context).toHaveText('Preview · chair')
+    await expect(context).toBeVisible()
+    await expect(count).toHaveText('0')
+    await page.screenshot({ path: info.outputPath('phone-preview.png') })
+    const sheet = await openFinish(page)
+    await sheet.getByRole('button', { name: 'Save room', exact: true }).click()
+    await expect(sheet.locator('.fp-finish-queue')).toHaveText('Finding objects · 1 photo left')
+    release()
+    await expect.poll(() => uploads.length, { timeout: 15_000 }).toBe(1)
+    expect(seen.sort()).toEqual(['full', 'preview'])
+    expect(uploads[0].includes('"label":"kettle"')).toBe(true)
+    expect(uploads[0].includes('"label":"chair"')).toBe(false)
+  })
+
+  test('a pooled server handles two photos at once and saves all three even when the first finishes last', async ({ page }) => {
+    await installFakeScanAR(page, { failStart: null })
+    await page.addInitScript((key) => localStorage.setItem(key, location.origin), SCAN_SERVER_KEY)
+    await mockHome(page)
+    await page.route('**/capabilities?versions=0', (route) => route.fulfill({
+      json: { inferenceConcurrency: 2, pipelines: [{ id: 'capture-inference', status: 'ready' }] },
+    }))
+    const releases: Array<() => void> = []
+    const labels = ['toaster', 'kettle', 'plate']
+    const uploads: Buffer[] = []
+    await page.route('**/infer', async (route) => {
+      const label = labels[releases.length]
+      await new Promise<void>((resolve) => releases.push(resolve))
+      await route.fulfill({ json: [{ label, bbox: [0.1, 0.1, 0.6, 0.6], confidence: 0.93, description: label }] })
+    })
+    await page.route('**/upload-scan', async (route) => {
+      uploads.push(route.request().postDataBuffer()!)
+      await route.fulfill({ json: { filename: 'room-scan-pool.glb' } })
+    })
+    await startArScan(page, { url: '/?ar=native&mock=xr8' })
+    await skipMarks(page)
+    for (let i = 1; i <= 3; i++) {
+      await page.locator('#capture-btn').click()
+      await expect.poll(async () => (await scanAR(page)).captures).toBe(i)
+    }
+    const sheet = await openFinish(page)
+    await sheet.getByRole('button', { name: 'Save room', exact: true }).click()
+    const count = sheet.locator('.fp-finish-queue')
+    const found = sheet.locator('.fp-finish-labels')
+    await expect(count).toHaveText('Finding objects · 3 photos left')
+    await expect.poll(() => releases.length).toBe(2)
+    releases[1]()
+    await expect(found).toContainText(/kettle/i)
+    await expect.poll(() => releases.length).toBe(3)
+    releases[2]()
+    await expect(count).toHaveText('Finding objects · 1 photo left')
+    await expect(found).toContainText(/plate/i)
+    expect(uploads).toHaveLength(0)
+    releases[0]()
+    await expect.poll(() => uploads.length, { timeout: 15_000 }).toBe(1)
+    // The upload contains both the model and its JSON sidecar. Each saved sighting must name its
+    // original shutter index even though worker completion order was 2, 3, 1.
+    const body = uploads[0].toString('latin1')
+    const at = body.indexOf('name="metadata"')
+    const start = body.indexOf('\r\n\r\n', at) + 4
+    const metadata = JSON.parse(body.slice(start, body.indexOf('\r\n--', start)))
+    expect(metadata.detections).toHaveLength(labels.length)
+    for (const [i, label] of labels.entries()) {
+      expect(metadata.detections).toContainEqual(expect.objectContaining({
+        label, captureIndex: i + 1,
+        captureObservations: [expect.objectContaining({ label, captureIndex: i + 1 })],
+      }))
+    }
   })
 
   test('the drawer close buttons start below the status bar', async ({ page }) => {

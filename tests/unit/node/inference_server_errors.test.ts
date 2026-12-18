@@ -98,3 +98,35 @@ test('a shell with a Scan server saved asks that server, and keeps the error it 
   await assert.rejects(inferViaServer(new Blob(['frame'], { type: 'image/jpeg' })), { code: 'http' })
   assert.equal(String(request.mock.calls[0]?.arguments[0]), 'https://scan.example.ts.net/infer')
 })
+
+test('a transport retry cannot send the captured image to a newly selected server', async (t) => {
+  asShell(t, 'https://one.example')
+  const request = t.mock.method(globalThis, 'fetch', async () => {
+    t.mock.method(globalThis.localStorage, 'getItem', () => 'https://two.example')
+    return new Response('gateway down', { status: 502 })
+  })
+  await assert.rejects(inferViaServer(new Blob(['photo'])), /Scan server changed/)
+  assert.equal(request.mock.callCount(), 1)
+  assert.equal(String(request.mock.calls[0].arguments[0]), 'https://one.example/infer')
+})
+
+test('a busy pool gets a single bounded retry, including when Retry-After is hidden by CORS', async (t) => {
+  const waits: number[] = []
+  t.mock.method(globalThis, 'setTimeout', (resume: () => void, delay: number) => {
+    waits.push(delay)
+    resume()
+  })
+  for (const [header, expected, recovers] of [['3', 3000, true], ['0', 1000, false], ['9999999', 10000, false], [null, 5000, true]] as const) {
+    let attempts = 0
+    const send = t.mock.method(globalThis, 'fetch', async () => {
+      if (++attempts > 1 && recovers) return Response.json([])
+      return Response.json({ code: 'busy' }, { status: 503, headers: header ? { 'Retry-After': header } : {} })
+    })
+    const outcome = inferViaServer(new Blob(['photo']))
+    if (recovers) assert.deepEqual(await outcome, [])
+    else await assert.rejects(outcome, { code: 'unavailable', status: 503 })
+    assert.equal(attempts, 2)
+    assert.deepEqual(waits.splice(0), [expected])
+    send.mock.restore()
+  }
+})

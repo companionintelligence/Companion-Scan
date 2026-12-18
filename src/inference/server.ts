@@ -52,10 +52,21 @@ function parseErrorBody(text: string): { error?: string; code?: string } {
 }
 
 /** Map a non-ok /infer response to a typed error plus whether a retry is worthwhile. */
-function classifyHttpError(status: number, bodyText: string): { error: InferServerError; retry: boolean } {
+function classifyHttpError(status: number, bodyText: string, retryAfter: string | null): {
+  error: InferServerError; retry: boolean; busyDelayMs?: number
+} {
   const body = parseErrorBody(bodyText)
   const message = body.error ?? bodyText
   if (status === 503) {
+    if (body.code === 'busy') {
+      // Scan advertises seconds. A shell may not be able to read Retry-After across origins.
+      const seconds = retryAfter && /^\d+$/.test(retryAfter) ? Number(retryAfter) : 5
+      return {
+        error: new InferServerError('Recognition is busy', 'unavailable', status),
+        retry: true,
+        busyDelayMs: Math.max(1, Math.min(10, seconds)) * 1000,
+      }
+    }
     if (body.code === 'model-loading') {
       return { error: new InferServerError(`Inference server 503: ${message}`, 'model-loading', status), retry: true }
     }
@@ -99,11 +110,15 @@ async function postForDetections(imageBlob: Blob, profile: CaptureProfile): Prom
   // Keep the original wire format for the default. The server validates the other built-in names.
   if (profile !== 'home') form.append('profile', profile)
 
+  // A settings change during backoff must never redirect an earlier photo to a new server.
+  const destination = apiUrl('/infer')
+  let retriedBusy = false
   for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
-    let failure: { error: InferServerError; retry: boolean }
+    if (apiUrl('/infer') !== destination) throw new InferServerError('Scan server changed', 'unavailable')
+    let failure: ReturnType<typeof classifyHttpError>
 
     try {
-      const response = await fetch(apiUrl('/infer'), {
+      const response = await fetch(destination, {
         method: 'POST',
         body: form,
         signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
@@ -125,7 +140,7 @@ async function postForDetections(imageBlob: Blob, profile: CaptureProfile): Prom
         return []
       }
 
-      failure = classifyHttpError(response.status, await response.text())
+      failure = classifyHttpError(response.status, await response.text(), response.headers.get('Retry-After'))
     } catch (err) {
       if (err instanceof DOMException && (err.name === 'AbortError' || err.name === 'TimeoutError')) {
         // AbortSignal.timeout fired before the server answered
@@ -140,8 +155,12 @@ async function postForDetections(imageBlob: Blob, profile: CaptureProfile): Prom
 
     if (!failure.retry || attempt === MAX_ATTEMPTS - 1) throw failure.error
 
-    // Exponential backoff with jitter before the next attempt
-    const delay = 800 * 2 ** attempt + Math.random() * 400
+    // A busy pool gets at most one retry inside the existing total attempt budget.
+    if (failure.busyDelayMs !== undefined) {
+      if (retriedBusy) throw failure.error
+      retriedBusy = true
+    }
+    const delay = failure.busyDelayMs ?? (800 * 2 ** attempt + Math.random() * 400)
     await new Promise((resolve) => setTimeout(resolve, delay))
   }
 

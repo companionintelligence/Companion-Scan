@@ -61,7 +61,7 @@ import type { FrameQuality, LightingLevel, QualitySnapshot } from './capture/qua
 import { cameraAllowed } from './ar/camera-access.ts'
 import { probeVerdict, startFailureVerdict, type PreflightVerdict, type StartProblem } from './ar/preflight'
 import { engineExpected, type XR8Load } from './ar/engine-state'
-import type { CaptureProfile } from './inference/prompt.ts'
+import type { CaptureProfile, RawDetection } from './inference/prompt.ts'
 import { InferenceRouter, WebGpuInferenceError } from './inference/router'
 import { InferServerError } from './inference/server'
 import { getProvisioningStatus, provisionModel, removeProvisionedModel, estimateModelCacheBytes } from './inference/model-provisioning'
@@ -113,6 +113,8 @@ import { mountStartPrivacyLink } from './ui/legal-notices.ts'
 import { canKeepModels, keepModel, mountKeptModels, shareKeptModel } from './ui/kept-models.ts'
 import { mountScanOutbox } from './ui/scan-outbox-ui.ts'
 import { deviceModelSource } from './ui/fp/device-model.ts'
+import { PhotoRecognition } from './capture/photo-recognition.ts'
+import { createPhotoPreview } from './inference/preview.ts'
 import { finishAfterPhotos } from './capture/photo-finish.ts'
 import { openFinishSheet, type FinishAnswer, type FinishSheet } from './ui/fp/finish-sheet.ts'
 import type { WalkKind } from './ui/fp/room-name.ts'
@@ -155,7 +157,7 @@ import { COACH_COPY, HEADSET_COACH, Coach, SendingWatch, type CoachLine } from '
 import { FootprintTiles, footprintFloorY, gapDirection, toPlan, type GapDirection, type WallSegment } from './capture/footprint-tiles.ts'
 import { LOW_CONFIDENCE } from './viewer/scan-health.ts'
 import { segmentOfOutline } from './viewer/schematic-map.ts'
-import { serverBuilds3d, serverStages } from './shared/server-capabilities.ts'
+import { serverBuilds3d, serverInferenceConcurrency, serverStages } from './shared/server-capabilities.ts'
 import type { WaitingScan } from './project/home-model.ts'
 import { roomForSave, type NewRoom } from './project/new-room.ts'
 import { refreshAccountState, watchAccountState } from './ui/account-chip.ts'
@@ -1039,8 +1041,11 @@ async function main() {
   let pendingAutosaveEntry: Promise<ScanEntry> | null = null
   let autoSaveQueued = false
   let captureInFlight = false
-  // Photos are identified one at a time behind the shutter, so a slow model does not stop the walk's photos. Past
-  // MAX_UNREAD_PHOTOS waiting, auto-capture holds until one is read: more would only pile up.
+  // Server recognition can overlap. Finish follows every outstanding photo, including its writes and failure handling.
+  const recognition = new PhotoRecognition()
+  const previewPhoto = createPhotoPreview()
+  let previewHint: { text: string; until: number; current(): boolean } | undefined
+  let recognitionServer: string | undefined
   let identification: Promise<void> = Promise.resolve()
   let unread = 0 // photos taken and not yet identified
   const MAX_UNREAD_PHOTOS = 6
@@ -1596,6 +1601,11 @@ async function main() {
     }
 
     captureInFlight = true
+    // Bind the destination and model choice when the shutter fires, before any camera or queue delay.
+    const photoServer = apiBase()
+    const photoEngine = router.path
+    const photoProfile = captureProfile
+    const photoRun = store.arRunId
     setCaptureBusy(true)
     followRoomScene()
 
@@ -1657,11 +1667,8 @@ async function main() {
       // Not awaited: the write stays off the shutter's critical path, which
       // already has no flash, haptic or sound to cover latency
       // (../docs/product/UI_MANUAL.md:169-176). It is reconciled before the detections land.
-      // `engine: router.path` records which path this capture was actually
-      // sent to — wave 05 ticket 0004 provenance — read here rather than
-      // after router.infer() resolves so a captured-but-failed-on-device
-      // record still says "webgpu" (what was attempted), not "server".
-      const capturePersisted = store.putCapture({ captureIndex, timestamp, pose, blob, engine: router.path })
+      // Even after a failure, the record identifies the chosen path (wave 05 ticket 0004 provenance).
+      const capturePersisted = store.putCapture({ captureIndex, timestamp, pose, blob, engine: photoEngine })
       // putCapture stores the record before its first await, so it is already held here.
       storedCapture = store.getCapture(pendingCaptureId)
 
@@ -1692,25 +1699,38 @@ async function main() {
       if (quality.lowLight)   overlay.setStatus('⚠ Low light\n• Add lighting', 'sticky', { toast: false })
       if (quality.reflective) overlay.setStatus('⚠ Reflective surface\n• Shift the angle', 'sticky', { toast: false })
 
-      // The photo is taken and kept: the shutter and auto-capture are free while it is identified, in its turn.
+      // Read the same per-server report as Home. Start serially even if the report is still on its way.
+      if (photoEngine === 'server' && recognitionServer !== photoServer && apiBase() === photoServer) {
+        recognitionServer = photoServer
+        recognition.serverSlots = 1
+        if (!appHasNoServer()) void serverInferenceConcurrency(photoServer).then((count) => {
+          if (recognitionServer === photoServer) recognition.serverSlots = count
+        })
+      }
       const photoId = pendingCaptureId
-      const photoServer = apiBase()
-      const photoProfile = captureProfile
-      const identify = async (): Promise<void> => {
-        const pendingCaptureId = photoId
-        // Cleared or deleted while it waited: nothing to identify it for.
-        if (!stillThisCapture(pendingCaptureId)) return
-        if (apiBase() !== photoServer) throw new Error('Server changed during photo recognition')
+      const sameWalk = () => store.arRunId === photoRun && apiBase() === photoServer &&
+        isSameCapture(store.getCapture(photoId), storedCapture, store.sessionId)
+      let identified = false
+      const identify = async () => {
+        // A queued on-device photo must never become a server request after a settings change.
+        if (!sameWalk() || router.path !== photoEngine) throw new Error('Scan or detection setting changed')
         const rawDets = await router.infer(blob, photoProfile).catch(async (error: unknown) => {
           // A 504 is a single expired model call. The normal network client already retries
           // transport failures. Retry once after a brief pause, bound to this photo and server.
           if (!(error instanceof InferServerError) || error.status !== 504) throw error
           await new Promise((resolve) => setTimeout(resolve, 1_500))
-          if (apiBase() !== photoServer || !isSameCapture(store.getCapture(photoId), storedCapture, store.sessionId)) throw error
+          if (!sameWalk() || router.path !== photoEngine) throw error
           return router.infer(blob, photoProfile)
         })
-
-        const worldDets = await resolveDetections(rawDets, timestamp, {
+        identified = true
+        return rawDets
+      }
+      const place = async (rawDets: RawDetection[]): Promise<void> => {
+        const pendingCaptureId = photoId
+        if (!sameWalk()) throw new Error('Scan changed during recognition')
+        // Stamp the observation too. Replies from different workers can arrive in either order.
+        const sightings = rawDets.map((det) => ({ ...det, captureIndex }))
+        const worldDets = await resolveDetections(sightings, timestamp, {
           provider,
           asyncHitTest,
           cameraPose: pose,
@@ -1722,14 +1742,12 @@ async function main() {
         })
         console.log(`[main] World detections (${worldDets.length}):`, JSON.stringify(worldDets))
 
-        // Tag each resolved detection with the index its frame was stored under
-        for (const wd of worldDets) wd.captureIndex = captureIndex
-
         // Each object gets the frame cropped to ITS OWN box — handing every row the
         // same whole-frame thumbnail (which is what this did) made the review panel
         // look like a list of duplicate images rather than a list of objects.
         const crops: string[] = []
         for (const wd of worldDets) crops.push(await capture.captureDetectionThumbnail(blob, wd.bbox))
+        if (!sameWalk()) throw new Error('Scan changed during placement')
         // Keyed by the record each object lands in (the merge's `targets`): its own new key, or the record it updates (an
         // object of the room setup, a tag placed by hand, a relabelled pin), so the picture and the capture record name
         // that record. No await between the merge and the upsert below, so the upsert writes over what the merge saw.
@@ -1739,7 +1757,9 @@ async function main() {
         worldDets.forEach((wd, i) => {
           const key = targets[i] ?? `${wd.label}:${bucket(wd.worldPos)}`
           captureKeys.add(key)
-          if (!thumbMap.has(key)) thumbMap.set(key, crops[i])
+          // A slow older photo contributes evidence without replacing a newer photo's thumbnail.
+          const newer = merged.get(key)?.observations?.some((view) => (view.captureIndex ?? 0) > captureIndex)
+          if (!thumbMap.has(key) && !newer) thumbMap.set(key, crops[i])
         })
 
         // A capture erased while it was being analysed has no record left in the store,
@@ -1754,16 +1774,17 @@ async function main() {
 
         // While auto-capture runs, the objects count and the status line say what was found; a card after every photo
         // would cover the camera.
-        if (!autoCapture.enabled && !endingScan && !finishSheet?.open) showInferDialog(worldDets)
+        if (captureIndex === captureCount && sameWalk() && !autoCapture.enabled && !endingScan && !finishSheet?.open) showInferDialog(worldDets)
 
         // Attach the detections to the record that already holds the frame, so the
         // success path ends with exactly one record per capture rather than two.
         await capturePersisted
         if (stillThisCapture(pendingCaptureId)) await store.attachDetections(pendingCaptureId, [...captureKeys])
 
+        if (!sameWalk()) return
         await store.saveSnapshot()
         void checkStorageQuota(store, overlay)
-        queueAutoSave()
+        if (sameWalk()) queueAutoSave()
       }
       unread++
       // The count, unless a warning about this photo is up, or a lone shutter tap that already reads "Analysing…".
@@ -1771,16 +1792,29 @@ async function main() {
       // warning); after a person's own tap it is held like the rest.
       const countPriority = (): StatusPriority => (autoCapture.enabled ? 'normal' : 'sticky')
       if (!quality.lowLight && !quality.reflective && (autoCapture.enabled || unread > 1)) overlay.setStatus(tallyLine(scanTally()), countPriority())
-      identification = identification.then(identify).then(
+      // A preview is just a temporary guess. Only the full result adds to Things or the saved room.
+      const current = () => !identified && captureIndex === captureCount && !endingScan && !finishSheet?.open &&
+        !photosPaused && router.path === 'server' && sameWalk() && store.getCapture(photoId)?.status === 'pending'
+      if (photoEngine === 'server' && !appHasNoServer() && current()) {
+        void previewPhoto({
+          blob, mode: photoEngine, base: photoServer, stillCurrent: current,
+          show: (labels) => { previewHint = { text: `Preview · ${labels.join(', ')}`, until: performance.now() + 1_500, current } },
+        })
+      }
+      const settled = recognition.run(photoEngine, identify, place).then(
         () => {
           unread--
-          if (!endingScan) overlay.setStatus(tallyLine(scanTally()), countPriority())
+          if (sameWalk() && !endingScan) overlay.setStatus(tallyLine(scanTally()), countPriority())
         },
         async (e: unknown) => {
-          unread--
-          await captureFailed(e)
+          try {
+            await captureFailed(e, sameWalk())
+          } finally {
+            unread--
+          }
         },
       ).catch((error: unknown) => console.error('[capture] the queue could not settle a photo', error))
+      identification = Promise.all([identification, settled]).then(() => {})
     } catch (e) {
       await captureFailed(e)
     } finally {
@@ -1790,7 +1824,7 @@ async function main() {
     }
 
     /** Why a photo failed, recorded and said, whether it failed being taken or being identified. */
-    async function captureFailed(e: unknown): Promise<void> {
+    async function captureFailed(e: unknown, report = true): Promise<void> {
       // The frame is already stored. Record why its inference failed and keep
       // it — that is what makes a failure cost a label instead of the
       // photograph. Null only when capture.capture() itself threw, in which
@@ -1798,7 +1832,7 @@ async function main() {
       // record is correct before the HUD copy below runs.
       if (pendingCaptureId) {
         const id = pendingCaptureId
-        if (stillThisCapture(id)) void store.markCaptureFailed(id, e instanceof Error ? e.message : String(e))
+        if (stillThisCapture(id)) await store.markCaptureFailed(id, e instanceof Error ? e.message : String(e))
         // Retaining the frame is only worth it when the frame is the good half of
         // the capture. A server or engine error leaves a perfectly readable
         // photograph that re-inference can still use; a frame the quality monitor
@@ -1807,11 +1841,12 @@ async function main() {
         // captured during a server outage is discarded too. That is the intended
         // trade: an unreadable frame is not worth 140 KB of a user's quota.
         if (frameQuality) {
-          void frameQuality
+          await frameQuality
             .then((q) => (isFrameUnusable(q) && stillThisCapture(id) ? store.discardFrame(id, 'quality') : undefined))
             .catch(() => { /* frame could not be analysed — doubt keeps the photograph */ })
         }
       }
+      if (!report) return
       if (e instanceof InferServerError) {
         // Server-path inference failures carry a typed code — map each to
         // actionable HUD guidance instead of a generic "failed" message.
@@ -4001,6 +4036,8 @@ async function main() {
     verdictShown = trackingOnly ? 'needs-rescan' : guidedVerdict
     // With the phone's place unknown nothing can be pinned to the room, so no mark shows (A11c1).
     arOverlay.setSuspended(line.id === 'lost-place')
+    // Use the existing header so guidance, surface coverage and Undo remain visible.
+    if (previewHint && (now >= previewHint.until || !previewHint.current())) previewHint = undefined
     cameraHud.update({
       ...(coverage ? { coverage } : {}),
       sweep, photos,
@@ -4009,7 +4046,7 @@ async function main() {
       sending,
       coach: line,
       hint: heldHint,
-      context: contextText(selectedProject?.name ?? null, helperProjectId !== null, walkKind === 'object'),
+      context: previewHint?.text ?? contextText(selectedProject?.name ?? null, helperProjectId !== null, walkKind === 'object'),
       things: walkDetections().size,
       verdict: verdictShown,
       points: pointCloud.count,
