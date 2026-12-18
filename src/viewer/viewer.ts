@@ -671,8 +671,9 @@ const sceneAuthoring = mountSceneAuthoring({
     member.role === 'owner' && member.token === accessToken && !member.revokedAt &&
     (!member.expiresAt || Date.parse(member.expiresAt) > Date.now())),
   visible: (scanId) => scanRendered(loadedScans.get(scanId)),
+  // It is under Advanced on a picked thing's page, in the right panel. On a phone that sheet may be down.
   reveal() {
-    if (panels.left === 'rail') panels.setLeft('open')
+    panels.setRight(true)
   },
   focus(position) {
     closeSheets()
@@ -8297,8 +8298,14 @@ function initMoveMode(): void {
     saveProblem: () => editSaveState !== 'failed' ? null : editSaves.refusedCount > 0 ? refusalCopy() : RETRY_COPY,
     setMode: (mode) => gizmo.setMode(mode),
     mode: () => handles?.shown ? 'both' : gizmo.mode,
-    // Escape or the banner's Done ended it. On a computer Escape puts it back. The banner has its own buttons for that.
-    changed: (chosen) => { if (!chosen && doing) endMove(sheetLayout() ? 'leave' : 'back') },
+    // Escape or the banner's Done ended it. On a computer Escape is Cancel: a room being lined up goes back to its room
+    // and page too. On a phone the banner has its own buttons for that.
+    changed: (chosen) => {
+      if (!chosen && doing) {
+        if (sheetLayout()) endMove('leave')
+        else cancelMove()
+      }
+    },
     // The right panel has the move. On a phone it is a sheet and closed the banner speaks for it.
     said: () => movesSaving > 0 || (doing !== null && (!sheetLayout() || panels.rightOpen)),
   })
@@ -10423,7 +10430,8 @@ async function removeThing({ node, row }: PickedThing, name: string): Promise<vo
   const gen = worldGen
   const before = objectUndo.newest()
   const inView = photoInventory.openPhoto !== null
-  const gone = { scope: 'object' as const, targetId: row?.item.id ?? '', scanId: row?.item.scanId, visible: false }
+  // A Thing's row is keyed by the Thing. What is hidden is its object in the row's scan, as a removal in the view hides it.
+  const gone = { scope: 'object' as const, targetId: row ? itemTargetId(row.item) : '', scanId: row?.item.scanId, visible: false }
   const targetId = node ? stableObjectId(node) : gone.targetId
   const scanId = node ? scanForObject(node)?.manifest.scanId : gone.scanId
   const saved = node ? await hideObject(node) : await queueEditPatch(visibilitySaveKey(gone), gone)
@@ -10714,7 +10722,12 @@ function photoPage(): PickedView | null {
         const thing = viewThingOf(node)
         return {
           kind: 'row' as const, key: thing.id, title: thingPanelTitle(thing), ...(thingLine(thing) ? { sub: thingLine(thing)! } : {}),
-          photo: () => thingPicture(node), run: () => selectEditableObject(node),
+          photo: () => thingPicture(node),
+          // Its name on the photo lights up, as when it is pressed there.
+          run: () => {
+            selectEditableObject(node)
+            photoInventory.refresh()
+          },
         }
       })),
       { kind: 'group', title: PICKED_COPY.in3d },
