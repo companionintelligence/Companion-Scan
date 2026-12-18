@@ -26,7 +26,7 @@ import { RoomSweep } from './capture/room-sweep'
 import { roomCoverage, type RoomCoverage } from './capture/room-coverage'
 import { connectWalkTags, walkTag, type WalkTag } from './ar/walk-tags.ts'
 import { mountPhoneSync } from './ui/phone-sync.ts'
-import { ScanFrameEpochLog, epochOf } from './ar/frame-epoch'
+import { ScanFrameEpochLog } from './ar/frame-epoch'
 import { ReanchorFlow, autosplitRequested } from './ar/reanchor-flow'
 import type { FinishOutcome } from './ar/reanchor-flow'
 import { createReanchorView } from './ar/reanchor-banner'
@@ -2247,7 +2247,7 @@ async function main() {
     canvas,
     scene: () => provider.sceneGraph,
     run: () => store.arRunId,
-    epoch: () => epochOf(provider),
+    epoch: () => scanFrameEpochs.currentEpoch,
     blocked: tagBlocked,
     sample: async (x, y) => {
       if (!trackingIsUsable(provider.trackingStatus())) return null

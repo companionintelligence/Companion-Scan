@@ -18,6 +18,10 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import * as THREE from 'three'
 import { exportToGLB, reviewedByUser } from '../../../src/export/gltf.ts'
+import { NativeScene } from '../../../src/ar/native-scene.ts'
+import { floorMark, rememberFloorMark } from '../../../src/ar/floor-mark.ts'
+import { phoneFloorHit } from '../../../src/ui/phone-sync.ts'
+import { manualTagDetection } from '../../../src/scene/manual-tag.ts'
 import { exportSessionSummary } from '../../../src/export/summary.ts'
 import {
   MAX_SCENE_MESH_VERTICES, floorYOfScene, nodeNamePart, sceneGraphForSidecar, sceneMeshesGroup, triangulatePolygon,
@@ -490,4 +494,29 @@ test('the summary lists each object\'s facts, and where a tag came from instead 
   assert.match(text, /\| Description \| Facts \|/)
   assert.match(text, /grey sofa · 2 × 0\.9 × 0\.8 m · 40 kg · grey/)
   assert.match(text, /\*\*lamp\*\* \| tagged \|/)
+})
+
+test('Finish uploads the measured native phone direction and frame with its user tag, until deleted', async () => {
+  for (const engine of ['arkit', 'arcore'] as const) {
+    const scene = new NativeScene(engine)
+    scene.onPlanes({ timestamp: 10, planes: [{
+      id: 'f', type: 'HORIZONTAL_UPWARD_FACING', position: [0, -1.5, -1], rotation: [0, 0, 0, 1],
+      polygon: [-2, -2, 2, -2, 2, 2, -2, 2],
+    }] }, 4)
+    const first = phoneFloorHit(scene.snapshot(), 4, { x: 0, y: -1.48, z: 0 })!
+    const second = phoneFloorHit(scene.snapshot(), 4, { x: 0, y: -1.5, z: -2 })!
+    const mark = floorMark(first, second)!
+    rememberFloorMark(scene, mark)
+    const tag = manualTagDetection({ worldPos: mark.position, label: mark.label, now: 123, sessionId: 'sess-x' })!
+    const { gltf, metadata } = await exported([['point', tag]], scene)
+    const room = metadata.sceneGraph as SceneGraphSummary & { syncAnchor?: unknown; epoch?: number }
+    assert.equal(room.floorY, -1.5)
+    assert.equal(room.epoch, 4)
+    assert.deepEqual(room.syncAnchor, {
+      position: { x: 0, y: -1.5, z: 0 }, forward: { x: 0, y: 0, z: -1 }, epoch: 4, label: 'Sync point',
+    })
+    assert.ok(gltf.nodes!.some((n) => n.extras?.label === 'Sync point' && n.extras.origin === 'user'))
+    const deleted = await exported([], scene)
+    assert.equal('syncAnchor' in (deleted.metadata.sceneGraph as object), false)
+  }
 })
