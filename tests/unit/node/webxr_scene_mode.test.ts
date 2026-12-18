@@ -100,7 +100,7 @@ test('a headset opening Scan directly asks for optional hit-test in one AR reque
   await starting
   assert.deepEqual(xr.requests.map(r => r.mode), ['immersive-ar'])
   assert.deepEqual(xr.requests[0]!.options.requiredFeatures, [])
-  assert.deepEqual(xr.requests[0]!.options.optionalFeatures, ['local-floor', 'hit-test', 'anchors', 'plane-detection', 'mesh-detection', 'dom-overlay'])
+  assert.deepEqual(xr.requests[0]!.options.optionalFeatures, ['local-floor', 'hit-test', 'anchors', 'plane-detection', 'mesh-detection', 'dom-overlay', 'hand-tracking'])
   assert.ok(logs.some(l => l.includes('mode scene;') && l.includes('blend alpha-blend')))
   provider.stop()
 })
@@ -155,7 +155,7 @@ test('scene mode requires nothing, asks for the room, and logs what the browser 
   const { provider, logs } = await started(t, world, '?ar=webxr&xrscene=on')
   const options = xr.requests[0]!.options
   assert.deepEqual(options.requiredFeatures, [])
-  assert.deepEqual(options.optionalFeatures, ['local-floor', 'hit-test', 'anchors', 'plane-detection', 'mesh-detection', 'dom-overlay'])
+  assert.deepEqual(options.optionalFeatures, ['local-floor', 'hit-test', 'anchors', 'plane-detection', 'mesh-detection', 'dom-overlay', 'hand-tracking'])
   assert.ok(options.domOverlay, 'the overlay root is still given')
   assert.equal(options.depthSensing, undefined)
   assert.ok(logs.some((l) => l.startsWith('[webxr] session: mode scene;') && l.includes('granted [local-floor, plane-detection, mesh-detection, anchors]')))

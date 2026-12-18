@@ -27,6 +27,7 @@ export const TRIGGER_FILES = [
   'server/nanodet.ts',
   'server/recognition_pool.ts',
   'server/quest_enrichment.ts',
+  'server/quest_detection.ts',
   'server/quest_frame_tags.ts',
   'src/shared/quest-frame-tags.ts',
   'meta/app/src/main/assets/nanodet.onnx',

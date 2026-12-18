@@ -550,5 +550,18 @@ test('compact mode bounds work, preserves the frame aspect and frees a busy slot
   assertEquals(await engine.infer(bytes), [])
   response = DETECT_REPLY
   assertEquals((await engine.infer(bytes)).length, 2)
+  await engine.infer(bytes, { questFrame: true })
+  assert(stub.seen.at(-1)!.body.messages[0].content.includes('up to 3'))
   assertEquals(engine.inFlight, 0)
+})
+
+test('a Quest photo uses a short prompt and cannot checkpoint a reply that ended at the token cap', async () => {
+  for (const end of [{ done_reason: 'length' }, { done: false }]) {
+    const stub = stubOllama([{ name: 'gemma4:e4b' }], () => ({ response: DETECT_REPLY, ...end }))
+    const engine = await ollamaEngine('gemma4:e4b', stub)
+    await assertRejects(() => engine.infer(IMAGE, { questFrame: true }), InvalidDetectionReply)
+    assert(stub.seen[0]!.body.prompt.includes('"box_2d"'))
+    // The ordinary photo flow still keeps complete entries before a token cutoff.
+    assertEquals((await engine.infer(IMAGE)).map(d => d.label), ['sofa', 'lamp'])
+  }
 })

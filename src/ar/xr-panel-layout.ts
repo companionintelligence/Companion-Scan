@@ -39,6 +39,7 @@ export type PanelAction =
   | 'room-setup'
   | 'export'
   | 'add-tag'
+  | 'tag-sync'
   | 'tag-prev'
   | 'tag-next'
   | 'tag-open'
@@ -74,6 +75,7 @@ export interface PanelScene {
  * chosen), and what the pointer ray is on now (its tag, or null when it is on nothing).
  */
 export interface PanelTag {
+  sync?: 'offer'|'origin'|'heading'
   group: string
   /** 1-based, of `groups`. */
   groupNumber: number
@@ -176,13 +178,18 @@ export function panelButtons(state: PanelState): PanelButton[] {
   const top = bottom - ROW_GAP - ROW_BUTTON_H
   if (state.mode === 'tag') {
     const choosing = state.tag?.label == null
+    if (state.tag?.sync === 'origin' || state.tag?.sync === 'heading') {
+      return row(bottom, ROW_BUTTON_H, [{ action: 'tag-back', label: 'Cancel sync' }, finish])
+    }
     return [
       ...row(top, ROW_BUTTON_H, [
         { action: 'tag-prev', label: 'Previous' },
         { action: 'tag-next', label: 'Next' },
         choosing ? { action: 'tag-open', label: 'Open' } : { action: 'tag-back', label: 'Groups' },
       ]),
-      ...row(bottom, ROW_BUTTON_H, [{ action: 'tag-done', label: 'Done tagging' }, finish]),
+      ...row(bottom, ROW_BUTTON_H, [
+        ...(state.tag?.sync==='offer' ? [{action:'tag-sync' as const,label:'Set sync'}] : []),
+        { action: 'tag-done', label: 'Done tagging' }, finish]),
     ]
   }
   // When the scanner has mounted the camera HUD, give the wearer the same control
@@ -253,6 +260,12 @@ export function panelLines(state: PanelState): string[] {
   const note = state.note ? [state.note] : []
   if (state.mode === 'tag') {
     const tag = state.tag ?? { group: '', groupNumber: 0, groups: 0, label: null, aim: null }
+    if (tag.sync==='origin'||tag.sync==='heading') return [
+      tag.sync==='origin' ? '1 / 2 · Sync point' : '2 / 2 · Direction',
+      tag.sync==='origin' ? 'Pinch a repeatable floor corner.' : 'Pinch along the same wall, at least 50 cm away.',
+      'Use the same corner and direction on each walk.',
+      ...(note.length ? note : [tag.aim==='floor' ? 'Floor found' : 'Aim at the measured floor']),
+    ]
     if (tag.label === null) {
       return [
         `Add tag: ${tag.group}`,

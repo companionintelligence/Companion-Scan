@@ -59,6 +59,8 @@ export interface ArThing {
   hollow: boolean
   /** When it was found, for newest first. */
   foundAt: number
+  /** Personal tags stay selectable by name even after automatic labels rotate out. */
+  pinned?: boolean
 }
 
 export type NameSide = 'right' | 'left' | 'above' | 'below'
@@ -213,7 +215,8 @@ export class ArMarkLayout {
     const queue = singles
       .filter((thing) => !showing(thing.key) && rested(thing.key))
       .sort((a, b) => lastNamed(a) - lastNamed(b) || b.foundAt - a.foundAt || centre(a) - centre(b))
-    const order = [...singles.filter((thing) => showing(thing.key)), ...queue]
+    const pinned = singles.filter(thing => thing.pinned).sort((a,b) => centre(a) - centre(b))
+    const order = [...pinned, ...singles.filter(t => !t.pinned && showing(t.key)), ...queue.filter(t => !t.pinned)]
 
     const taken: Rect[] = [
       ...singles.map((t) => ({ left: t.x - DOT_R, top: t.y - DOT_R, right: t.x + DOT_R, bottom: t.y + DOT_R })),
