@@ -200,7 +200,8 @@ export function walkStage(canvas: HTMLCanvasElement) {
       if (merged) merged.visible = room === 'combined'
       if (alternate) alternate.mesh.visible = room === 'alternate'
       if (fit) fit.mesh.visible = !cloud && !room
-      if (Array.isArray(solved)) matrix4FromRowMajor(solved).decompose(camera.position, camera.quaternion, camera.scale)
+      if (Array.isArray(solved))
+        matrix4FromRowMajor(solved).decompose(camera.position, camera.quaternion, camera.scale)
       else {
         const { position: p, rotation: q } = f.pose
         camera.position.set(p.x, p.y, p.z)
@@ -231,8 +232,7 @@ export function walkStage(canvas: HTMLCanvasElement) {
       if (alternate) disposeSplat(alternate)
       if (fit) disposeSplat(fit)
       const spark = scene.getObjectByName('spark-renderer') as
-        | (THREE.Object3D & { dispose?: () => void })
-        | undefined
+        (THREE.Object3D & { dispose?: () => void }) | undefined
       spark?.dispose?.()
       renderer.dispose()
     },

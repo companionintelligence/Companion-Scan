@@ -47,7 +47,11 @@ test('only the matching server walk may claim photos', () => {
   assert.ok(canReviewWalk({ sessionId, filename: record.glbFilename }))
   assert.ok(!canReviewWalk({ sessionId, filename: 'sess-other.glb' }))
   assert.ok(!canReviewWalk({ sessionId: '../other', filename: '../other.glb' }))
-  for (const fields of [{ sessionId: 'sess-z' }, { registeredScanId: 'other' }, { glbFilename: 'other.glb' }]) {
+  for (const fields of [
+    { sessionId: 'sess-z' },
+    { registeredScanId: 'other' },
+    { glbFilename: 'other.glb' },
+  ]) {
     assert.throws(() => reviewInput(scanId, sessionId, { ...record, ...fields }, raw))
   }
   assert.throws(() =>
@@ -119,7 +123,12 @@ test('measured surface requires a matching tracking segment and capture coordina
   const walk = reviewInput(scanId, sessionId, record, raw)
   const room = { epoch: 0, source: 'planes', poseSource: 'capture', scale: 'metric' }
   assert.ok(matchesRoom(walk, room))
-  for (const fields of [{ epoch: 2 }, { poseSource: 'colmap' }, { source: 'points' }, { scale: 'relative' }]) {
+  for (const fields of [
+    { epoch: 2 },
+    { poseSource: 'colmap' },
+    { source: 'points' },
+    { scale: 'relative' },
+  ]) {
     assert.ok(!matchesRoom(walk, { ...room, ...fields }))
   }
 })
@@ -134,14 +143,23 @@ test('the stronger matches view drops conflicting and low-scoring labels, explic
 
 test('a finalized direct upload links photos to its exact filename, session and scan', () => {
   const filename = '1797600123456_room-scan-2026-12-18T15-04-44.glb'
-  const upload = { ...record, glbFilename: filename, registeredScanId: undefined, finalizedAt: '2026-12-18T15:04:45Z' }
+  const upload = {
+    ...record,
+    glbFilename: filename,
+    registeredScanId: undefined,
+    finalizedAt: '2026-12-18T15:04:45Z',
+  }
   const review = (change = {}, photos: unknown = raw) =>
     reviewInput(scanId, sessionId, { ...upload, ...change }, photos, filename)
   assert.equal(review().tracked.length, 2)
   for (const patch of [
-    { glbFilename: record.glbFilename }, { registeredScanId: 'other' }, { sessionId: 'sess-other' },
-    { finalizedAt: null }, { followsGlbFilename: filename },
-  ]) assert.throws(() => review(patch))
+    { glbFilename: record.glbFilename },
+    { registeredScanId: 'other' },
+    { sessionId: 'sess-other' },
+    { finalizedAt: null },
+    { followsGlbFilename: filename },
+  ])
+    assert.throws(() => review(patch))
   assert.throws(() => review({}, [{ ...frame(0), scanId: 'other' }]))
   assert.throws(() => review({}, [{ ...frame(0), rgbUrl: keyframePath('sess-other', 0) }]))
   assert.throws(() => reviewInput(scanId, sessionId, { ...record, registeredScanId: undefined }, raw))

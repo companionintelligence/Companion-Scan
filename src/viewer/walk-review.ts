@@ -134,8 +134,14 @@ export function openWalk(host: Host, initial: Layer) {
       if (!w.sessionId || !canReviewWalk(w)) throw Error('Scan changed')
       const [record, raw] = await Promise.all([
         api('/sessions/' + encodeURIComponent(w.sessionId)),
-        api('/worlds/' + encodeURIComponent(slug) + '/frames/' +
-          encodeURIComponent(w.scanId) + '?limit=' + SESSION_MAX_FRAMES),
+        api(
+          '/worlds/' +
+            encodeURIComponent(slug) +
+            '/frames/' +
+            encodeURIComponent(w.scanId) +
+            '?limit=' +
+            SESSION_MAX_FRAMES,
+        ),
       ])
       return { walk: reviewInput(w.scanId, w.sessionId, record, raw, w.filename), record }
     }
@@ -382,7 +388,11 @@ export function openWalk(host: Host, initial: Layer) {
           return
         }
         note.textContent +=
-          layer === 'splat' ? ' · Trained tracking segment · Drag to orbit' : direct ? ' · Device camera · Drag to orbit' : ' · Solved camera · Drag to orbit'
+          layer === 'splat'
+            ? ' · Trained tracking segment · Drag to orbit'
+            : direct
+              ? ' · Device camera · Drag to orbit'
+              : ' · Solved camera · Drag to orbit'
       }
     }
     async function switchTo(next: Layer) {
@@ -397,7 +407,13 @@ export function openWalk(host: Host, initial: Layer) {
       for (const [id, b] of buttons) b.setAttribute('aria-pressed', String(id === next))
       for (const [id, b] of tagButtons)
         b.setAttribute('aria-pressed', String(id === filter && next === 'photo'))
-      samples.hidden = canvas.hidden = photo.hidden = plan.hidden = reset.hidden = find('footer').hidden = true
+      samples.hidden =
+        canvas.hidden =
+        photo.hidden =
+        plan.hidden =
+        reset.hidden =
+        find('footer').hidden =
+          true
       note.textContent = ''
       message('Loading ' + labels[next].toLowerCase() + '…')
       try {
@@ -411,7 +427,9 @@ export function openWalk(host: Host, initial: Layer) {
         }
         shown =
           next === 'points'
-            ? direct ? walk.tracked : frames.filter((f) => solved.has(f.index))
+            ? direct
+              ? walk.tracked
+              : frames.filter((f) => solved.has(f.index))
             : next === 'splat' || next === 'room'
               ? walk.tracked
               : frames.filter((f) => !filter || f.tags.some((t) => t.label === filter))
@@ -434,7 +452,9 @@ export function openWalk(host: Host, initial: Layer) {
     }
     function comparisonTools() {
       const available =
-        layer === 'room' ? mode === 'second' || mode === 'combined' : layer === 'splat' && mode === 'alternate'
+        layer === 'room'
+          ? mode === 'second' || mode === 'combined'
+          : layer === 'splat' && mode === 'alternate'
       toggle.hidden = !available
       toggle.textContent = showOther
         ? 'Show original'
@@ -491,7 +511,8 @@ export function openWalk(host: Host, initial: Layer) {
           const epoch = roomArtifact(r.latest!, r.model)?.metadata?.epoch
           issue = 'No reliable alignment. Mark the same floor point and direction in both walks.'
           const other = walkBase(w)
-          if (!other || !matchesRoom((await loadWalk(w)).walk, roomArtifact(r.latest!, r.model)?.metadata)) throw Error()
+          if (!other || !matchesRoom((await loadWalk(w)).walk, roomArtifact(r.latest!, r.model)?.metadata))
+            throw Error()
           if (!allowed() || mine !== version) return
           const [a, b] = await Promise.all(
             [base, other].map(async (path) => {
@@ -513,10 +534,14 @@ export function openWalk(host: Host, initial: Layer) {
           const added = await stage.combine(await readBodyWithin(res, device), epoch, fit, a.syncAnchor)
           otherNote =
             'Combined · ' +
-            (fit.refinedByWalls ? 'sync point + walls' : fit.method) +
+            (fit.partial
+              ? 'sync point + partial floor'
+              : fit.refinedByWalls
+                ? 'sync point + walls'
+                : fit.method) +
             ' · ' +
             Math.round(fit.errorM * 100) +
-            ' cm plan mismatch · ' +
+            (fit.partial ? ' cm max wall offset · ' : ' cm plan mismatch · ') +
             added.toLocaleString() +
             ' new points'
           mode = 'combined'

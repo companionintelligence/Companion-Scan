@@ -33,8 +33,10 @@ export function reviewInput(
     session.sessionId !== sessionId ||
     session.glbFilename !== filename ||
     (session.registeredScanId !== scanId && (!direct || session.registeredScanId != null)) ||
-    (direct && (session.followsGlbFilename != null || typeof session.finalizedAt !== 'string' ||
-      !Number.isFinite(Date.parse(session.finalizedAt)))) ||
+    (direct &&
+      (session.followsGlbFilename != null ||
+        typeof session.finalizedAt !== 'string' ||
+        !Number.isFinite(Date.parse(session.finalizedAt)))) ||
     !Array.isArray(session.keyframeIndices)
   )
     throw Error('Scan changed')
@@ -141,7 +143,10 @@ export function pathDiagram(frames: Frame[]) {
   const scale = Math.min(760 / w, 350 / h)
   const points = xs.map(
     (x, i) =>
-      [Math.round(450 + (x - left - w / 2) * scale), Math.round(290 + (zs[i]! - top - h / 2) * scale)] as const,
+      [
+        Math.round(450 + (x - left - w / 2) * scale),
+        Math.round(290 + (zs[i]! - top - h / 2) * scale),
+      ] as const,
   )
   const [start, end] = [points[0]!, points[points.length - 1]!]
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 540" fill="#15343d" font-family="system-ui,sans-serif">
