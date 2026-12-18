@@ -29,13 +29,14 @@ async function until(test: () => Promise<boolean> | boolean, server: RunningServ
 
 async function fixture(t: TestContext, enabled = true, appDir?: string, slots = '4') {
   const images: Buffer[] = []
+  const replies: Response[] = []
   const gate = Promise.withResolvers<void>()
   const hub = await serveFetch(async req => {
     if (req.url.endsWith('/api/tags')) return Response.json({ models: [{ name: 'gemma4:e4b' }] })
     const { images: sent } = await req.json() as { images: string[] }
     const attempt = images.push(Buffer.from(sent[0], 'base64'))
     await gate.promise
-    return Response.json({ response: JSON.stringify([
+    return replies.shift() ?? Response.json({ response: JSON.stringify([
       { ...native, confidence: 0.95 }, { ...extra, label: attempt === 1 ? extra.label : 'bottle', description: 'untrusted detail' },
       { label: 'person', confidence: 0.98, bbox: [0.6, 0.02, 0.91, 0.46] },
     ]) })
@@ -63,7 +64,7 @@ async function fixture(t: TestContext, enabled = true, appDir?: string, slots = 
   }
   const finalize = (caller = user) => server.post(path + '/finalize', quest, caller)
   const saved = async () => JSON.parse((await server.get(path, user)).text)
-  return { server, images, gate, user, stranger, id, path, dir, scan, upload, finalize, saved }
+  return { server, images, replies, gate, user, stranger, id, path, dir, scan, upload, finalize, saved }
 }
 
 test('evenly spaced samples retain the first and last unique photo and handle a one-frame budget', () => {
@@ -149,6 +150,33 @@ test('a retry replacing a JPEG while the Hub works never gets the previous resul
   assert.deepEqual((await f.saved()).frameTags, expected)
   assert.deepEqual(JSON.parse(await readFile(f.scan, 'utf8')).frameTags, expected)
   assert.equal(f.images.length, 2)
+})
+
+test('only an explicit Save retries a failed Hub request and preserves empty and nonempty successes', async t => {
+  const f = await fixture(t, true, undefined, '1')
+  for (const [index, color] of ['red', 'blue', 'green'].entries()) await f.upload(await image(color), index)
+  f.replies.push(
+    Response.json({ response: '[]' }),
+    new Response('Hub unavailable', { status: 503 }),
+    Response.json({ response: JSON.stringify([extra]) }),
+  )
+  f.gate.resolve()
+  assert.equal((await f.finalize()).status, 200)
+  const idle = async () => JSON.parse(await readFile(f.dir + '/.quest-enrichment.json', 'utf8')).pending === false
+  await until(idle, f.server)
+  assert.deepEqual((await f.saved()).questEnrichment, { status: 'partial', processed: 2, failed: 1, total: 3 })
+  assert.equal(f.images.length, 3)
+  assert.equal((await f.finalize()).status, 200)
+  await until(idle, f.server)
+  assert.equal(f.images.length, 4)
+  assert.deepEqual(f.images[3], f.images[1])
+  const saved = await f.saved()
+  assert.deepEqual(saved.questEnrichment, { status: 'complete', processed: 3, failed: 0, total: 3 })
+  assert.deepEqual(saved.frameTags, [
+    { index: 0, detections: [native] },
+    { index: 1, detections: [native, { ...extra, label: 'bottle' }] },
+    { index: 2, detections: [native, extra] },
+  ])
 })
 
 test('malformed JPEG stays local and leaves all native tags, with a partial status', async t => {

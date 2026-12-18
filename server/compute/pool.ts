@@ -7,6 +7,7 @@ import { X509Certificate } from 'node:crypto'
 import type { IncomingMessage } from 'node:http'
 import { isIP } from 'node:net'
 import { join } from 'node:path'
+import { budgetFromEnv } from '../run_with_deadline.ts'
 import { preparePacket, receivePacket, type Source, type Stage } from './transfer.ts'
 
 interface Peer { name: string; ip: string; stages: Stage[] }
@@ -94,12 +95,17 @@ export async function dispatch(stage: Stage, options: Record<string, unknown>, s
       const probe = AbortSignal.any([timeout, AbortSignal.timeout(1500), ...(cancel ? [cancel] : [])])
       if (!await ready(conn, stage, probe)) continue
       const body = await preparePacket(stage, 'inputs', options, sources)
-      const limit = AbortSignal.timeout(stage === 'colmap' ? 90 * 60_000 : 3 * 3600_000)
+      const ceiling = stage === 'colmap' ? 90 * 60_000 : 3 * 3600_000
+      const budget = budgetFromEnv(stage === 'colmap' ? 'COLMAP_TIMEOUT_MS' : 'BRUSH_TIMEOUT_MS', ceiling)
+      const limit = AbortSignal.timeout(Math.min(ceiling, budget))
       const signal = cancel ? AbortSignal.any([limit, cancel]) : limit
       sent = true
       const result = await submit(conn, stage, dest, body, signal)
-      console.log('[compute]', stage, 'served by', peer.name, 'in', Date.now() - started, 'ms')
-      return result
+      // Transfer alone cannot prove which engine produced the accepted geometry.
+      return {
+        packet: result,
+        accepted: () => console.log('[compute]', stage, 'served by', peer.name, 'in', Date.now() - started, 'ms'),
+      }
     } catch {
       cancel?.throwIfAborted()
       retry.set(peer.name, Date.now() + 30_000)

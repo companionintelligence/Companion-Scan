@@ -119,6 +119,7 @@ async function postForDetections(imageBlob: Blob, profile: CaptureProfile): Prom
 
     try {
       const response = await fetch(destination, {
+        redirect: 'error',
         method: 'POST',
         body: form,
         signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),

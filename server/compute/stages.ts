@@ -36,13 +36,14 @@ export async function remoteSolve(work: string, frameNames: string[], records: K
     const images = parseImagesBin(await fs.readFile(join(out, 'images.bin')))
     if (images.length < 2 || images.some((i) => !allowed.delete(i.name) || !i.qvec.every(Number.isFinite) ||
         Math.abs(Math.hypot(...i.qvec) - 1) > 1e-4 || !i.tvec.every(Number.isFinite))) return null
-    const m = reply.options.matching as ColmapMatchingRecord
+    const m = reply.packet.options.matching as ColmapMatchingRecord
     if (!Number.isSafeInteger(m.pairCount) || m.pairCount < 1 ||
         (m.kind !== 'exhaustive' && (m.kind !== 'sequence' || !Number.isSafeInteger(m.sequenceWindow)))) return null
     const dir = join(work, 'remote-model')
     signal?.throwIfAborted()
     await fs.rm(dir, { force: true, recursive: true })
     await fs.rename(out, dir)
+    reply.accepted()
     return { dir, matching: { kind: m.kind, pairCount: m.pairCount, sequenceWindow: m.sequenceWindow } }
   } catch {
     signal?.throwIfAborted()
@@ -107,12 +108,13 @@ export async function remoteTrain(sessionDir: string, dataset: BuildDatasetResul
     await fs.mkdir(out, { mode: 0o700 })
     const before = await revision(sources)
     const reply = await dispatch('brush', { trainIters, shDegree, maxResolution, maxSplats, evalEvery }, sources, out, signal)
-    if (!reply || reply.files[0].name !== 'splat_' + trainIters + '.ply') return null
-    const name = reply.files[0].name
+    if (!reply || reply.packet.files[0].name !== 'splat_' + trainIters + '.ply') return null
+    const name = reply.packet.files[0].name
     if (await revision(sources).catch(() => null) !== before) throw new ChangedDataset('Frames changed during remote training')
     if (!await validBrushExport(join(out, name))) return null
     signal?.throwIfAborted()
     await fs.rename(join(out, name), join(exportDir, name))
+    reply.accepted()
     return { code: 0, stderr: '' }
   } catch (error) {
     signal?.throwIfAborted()

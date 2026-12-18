@@ -126,6 +126,9 @@ test('a busy pool gets a single bounded retry, including when Retry-After is hid
     if (recovers) assert.deepEqual(await outcome, [])
     else await assert.rejects(outcome, { code: 'unavailable', status: 503 })
     assert.equal(attempts, 2)
+    for (const call of send.mock.calls) {
+      assert.equal((call.arguments[1] as RequestInit).redirect, 'error')
+    }
     assert.deepEqual(waits.splice(0), [expected])
     send.mock.restore()
   }

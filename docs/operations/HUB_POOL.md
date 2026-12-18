@@ -125,6 +125,8 @@ workers. This is a server-wide setting. Keep it off on a shared install without 
   `total` to see whether the sample completed. A completed request can return no additional labels.
   Native boxes keep their order. Each image can hold up to eight boxes from the headset vocabulary, excluding people.
   They are observations in the photo, without a measured position in the room.
+- If the Hub was unavailable and the result is `partial`, save the same walk again after recovery.
+  Failed images get another attempt. Successful results stay cached, including images with no labels.
 - A restart with enrichment enabled resumes pending work from the private session folder. To suspend this
   processing, unset `SCAN_QUEST_ENRICH` and restart. A request already sent to a Hub cannot be recalled.
   Deleting a walk removes its queue and drops late results.

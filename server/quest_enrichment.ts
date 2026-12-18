@@ -33,7 +33,7 @@ export function questDigest(bytes: Uint8Array) {
   return createHash('sha256').update(bytes).digest('hex')
 }
 
-/** Even coverage across a long walk. One model call per unique JPEG within this walk. */
+/** Even coverage across a long walk. Sample each unique JPEG at most once per pass. */
 export function sampleQuestFrames(digests: Map<number, string>, cap: number): Frame[] {
   const unique = new Map<string, Frame>()
   for (const [index, digest] of [...digests].sort(([a], [b]) => a - b)) {
@@ -77,6 +77,11 @@ export class QuestEnrichment {
       const prior = await questResults(dir)
       if (prior && prior.ownerSub !== ownerSub) return
       const state: QuestResults = { sessionId, ownerSub, pending: true, results: prior?.results ?? {} }
+      // Only an explicit Save retries failures. Resume keeps the checkpoint, including
+      // failures, and [] is a successful recognition with no additional labels.
+      for (const [digest, tags] of Object.entries(state.results)) {
+        if (tags === null) delete state.results[digest]
+      }
       await this.opts.writeJsonAtomic(`${dir}/${QUEST_RESULTS}`, state)
       this.schedule(sessionId)
     } catch { console.warn('[quest] Could not queue background recognition') }
