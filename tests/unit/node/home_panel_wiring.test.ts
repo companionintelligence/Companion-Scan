@@ -85,3 +85,19 @@ test('Add a room asks for the name, adds the room to the place as the phone does
   assert.equal(roomHereLine(study, Date.now()), 'No scan yet.')
   assert.match(read('src/viewer/home-panel.ts'), /if \(room\.scans === 0\) return button\(PANEL_COPY\.scan, 'is-line is-small', \(\) => host\.scan\(room\)\)/)
 })
+
+test('in a place of two floors a scan the address names, or one whose page a reload kept, is shown on its floor and framed', () => {
+  const load = functionBody(viewer, '\nasync function loadWorldProject(')
+  // Read before the newest scan is picked for a place opened with none.
+  const kept = load.indexOf("const kept = asked || picked === 'scan' ? selectedScanId : null")
+  assert.ok(kept >= 0 && kept < load.indexOf('keepSelection(newest?.scanId)'), 'the pick is read before the newest is picked')
+  assert.match(load, /deskReady\(kept\)/)
+  const ready = functionBody(viewer, '\nfunction deskReady(')
+  // Its floor first, and the floor of the room scanned last only without one.
+  assert.match(ready, /showFloor\(\(scan\?\.areaId \? floorOf\(currentProject, scan\.areaId\) : null\) \?\? newestFloor\(\) \?\? floors\[0\]!\.id\)/)
+  // Framed after the floor's switch framed the whole place, and before the whole place is gone to.
+  const frame = ready.indexOf('else if (box) lookAt(box)')
+  assert.ok(frame > ready.indexOf('showFloor('), 'after the floor')
+  assert.ok(frame < ready.indexOf('goToRoom(null, false)'), 'instead of the whole place')
+  assert.match(ready, /const box = scan && loadedScans\.get\(scan\.scanId\)\?\.loaded \? scansBox\(\[scan\.scanId\]\) : null/)
+})

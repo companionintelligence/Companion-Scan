@@ -1670,12 +1670,14 @@ async function loadWorldProject(): Promise<void> {
       const newest = scopedWorld.scans
         .filter(scan => loadedScans.get(scan.scanId)?.loaded)
         .sort((a, b) => (Date.parse(b.capturedAt ?? '') || 0) - (Date.parse(a.capturedAt ?? '') || 0))[0]
+      // The scan the address named, or the one whose page a reload kept open: deskReady shows its floor and frames it.
+      const kept = asked || picked === 'scan' ? selectedScanId : null
       // A scan or a thing picked while the scans were loading stays picked: the job buttons run on it.
       if (selectedScanId || selectedTransformTarget) keepSelection(newest?.scanId)
       else if (newest) selectScan(newest.scanId, true)
       else fitCamera(worldGroup)
       roomReady()
-      deskReady()
+      deskReady(kept)
       lineUpReady()
     } else {
       showPlaceholder('Nothing could be drawn', 'Open Scans to see what each scan is waiting for, or which one failed.', { label: 'Try again', icon: 'refresh', run: () => void loadWorldProject() })
@@ -11146,17 +11148,24 @@ window.addEventListener('keydown', (event) => {
   else if (homePicked !== null) goToRoom(null)
 })
 
-/** The editor's scans are drawn: the rooms get their names, and the one the address names is gone to. */
-function deskReady(): void {
+/**
+ * The editor's scans are drawn: the rooms get their names, and the one the address names is gone to. `kept` is a picked
+ * scan: it is shown on its floor, which need not be the floor of the room scanned last, and framed.
+ */
+function deskReady(kept: string | null): void {
   if (!DESK_ON) return
   const asked = requestedRoomId
   requestedRoomId = null
   refreshPanel()
   const { floors } = panelState()
-  if (floors.length > 0) showFloor(newestFloor() ?? floors[0]!.id)
+  const scan = kept === null ? undefined : world?.scans.find((one) => one.scanId === kept)
+  if (floors.length > 0) showFloor((scan?.areaId ? floorOf(currentProject, scan.areaId) : null) ?? newestFloor() ?? floors[0]!.id)
   drawHomeLabels()
-  // The first view of a place is all of it, at once. A scan the address asks for has been framed already.
+  // Framed after the floor, whose switch frames the whole place.
+  const box = scan && loadedScans.get(scan.scanId)?.loaded ? scansBox([scan.scanId]) : null
+  // The first view of a place is all of it, at once, unless a scan is picked.
   if (asked && panelState().rooms.some((room) => room.id === asked)) goToRoom(asked, false)
+  else if (box) lookAt(box)
   else if (homeLabels.length > 0 && !query.has('scan')) goToRoom(null, false)
   glide.finish()
   viewSlide.finish()
