@@ -122,10 +122,10 @@ test('source shape: the modal draws the shared label on its button and shows the
   assert.match(modal, /show\(fallbackBtn, mode !== 'offer' && onePointOfferNow\(\)\)/, 'visibility is the decision')
   // WP-08: a modal that runs as an upgrade (a first calibration over a reference it is about to replace) never offers
   // the one-point tier, which would replace a two-point reference with a weaker one. That guard comes first; after it
-  // the decision is fed exactly what it always was.
+  // the guided flow also protects the chosen second mark from a delayed one-point click.
   assert.match(
     modal,
-    /function onePointOfferNow\(\): boolean \{\n(?:\s+\/\/.*\n)*\s+if \(isUpgrade\(options\.generation\)\) return false\n\s+return onePointOffered\(\{\n\s+stage,\n\s+hasLandmark: !!points\.landmark,\n\s+storedMethod: existingFrame \? existingFrame\.method : null,\n\s+\}\)\n\s+\}/,
+    /function onePointOfferNow\(\): boolean \{\n(?:\s+\/\/.*\n)*\s+if \(isUpgrade\(options\.generation\)\) return false\n\s+if \(guide && points\.heading\) return false\n\s+return onePointOffered\(\{\n\s+stage,\n\s+hasLandmark: !!points\.landmark,\n\s+storedMethod: existingFrame \? existingFrame\.method : null,\n\s+\}\)\n\s+\}/,
     'fed the method of the stored frame, and null only when there is no stored frame: a frame with no method is not "no frame"; an upgrade is refused first',
   )
   assert.match(

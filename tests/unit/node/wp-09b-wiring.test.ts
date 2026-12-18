@@ -262,7 +262,16 @@ test('the calibration result carries the epoch the flow began in, on both tiers,
   const begins = modal.indexOf('const epochField = ')
   assert.ok(begins > 0 && begins < modal.indexOf('const trackingWaitStartedAt'), 'read as the flow begins, before any tap')
   // The origin's compass bearing (the decal's heading, wave 12) rides in the same result, between the photos and the epoch.
-  assert.match(modal, /close\(\{\s*calibration,\s*spatialFrame,\s*\.\.\.\(verdict\.frameChanged \? \{ referencePhotos \} : \{\}\),\s*\.\.\.\(originBearingDeg !== null \? \{ originBearingDeg \} : \{\}\),\s*\.\.\.epochField,?\s*\}\)/)
+  const pairResult = [
+    'close({ calibration, spatialFrame,',
+    '...(options.floorAim && !bypassed && !verdict.outsidePlaceFrame ? {',
+    'floorPair: { landmark: { ...landmark }, headingMarker: { ...(tappedAt.heading ?? headingMarker) } },',
+    '} : {}),',
+    '...(verdict.frameChanged ? { referencePhotos } : {}),',
+    '...(originBearingDeg !== null ? { originBearingDeg } : {}),',
+    '...epochField, })',
+  ].join(' ')
+  assert.ok(modal.replace(/\s+/g, ' ').includes(pairResult), 'only measured floor taps accompany the calibration epoch')
   assert.match(modal, /close\(\{ calibration: outcome\.calibration, spatialFrame: outcome\.spatialFrame, \.\.\.epochField \}\)/)
   assert.equal(modal.split('epochField').length, 4, 'declared once and spread into the two results')
 })

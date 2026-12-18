@@ -1399,6 +1399,7 @@ export function runProjectCalibration(options: CalibrationOptions): Promise<Cali
   function onePointOfferNow(): boolean {
     // An upgrade replaces the reference, and a one-point scan would replace it with a weaker one (WP-08).
     if (isUpgrade(options.generation)) return false
+    if (guide && points.heading) return false
     return onePointOffered({
       stage,
       hasLandmark: !!points.landmark,
@@ -1497,7 +1498,7 @@ export function runProjectCalibration(options: CalibrationOptions): Promise<Cali
     show(improveBtn, mode !== 'offer' && improveShown(options.generation, { stage, hasLandmark: !!points.landmark, stored: existingFrame }))
     show(keepBtn, mode !== 'offer' && keepShown(options.generation))
     // Not offered on a Place that has a two-point frame: a one-point scan would sit in another frame (one-point-offer.ts).
-    show(fallbackBtn, mode !== 'offer' && onePointOfferNow() && !(guide && points.heading))
+    show(fallbackBtn, mode !== 'offer' && onePointOfferNow())
     commitBtn.disabled = !farEnough || checkBlocked()
     // Leaving marks, the check point is the third mark, after the second is named; a later room keeps today's words for it.
     if (mode === 'marks') {
