@@ -73,6 +73,7 @@ function panelCopy(saves: PendingSaves): string {
   const line = { textContent: '', style: { color: '' } }
   const code = stripTypeScriptTypes([
     sourceLine('const RETRY_COPY'),
+    sourceLine('const REFUSED_COPY'),
     sourceLine('let accountState'),
     topLevelFunction('refusalCopy'),
     topLevelFunction('notSavedCopy'),

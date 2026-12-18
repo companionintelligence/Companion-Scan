@@ -2758,7 +2758,8 @@ async function putScanFieldBack(slug: string, scanId: string, field: 'name' | 'n
   if ((now[field] ?? '') !== (saved ?? '')) return SETTING_CHANGED_SINCE
   const outcome = await saveScanField(slug, scanId, now.revision, field, value)
   if (outcome.status === 'conflict') return ROOM_COPY.notSaved
-  if (outcome.status !== 'saved') return outcome.status === 'invalid' ? outcome.reasons.join(' ') : outcome.reason
+  if (outcome.status === 'invalid' || (outcome.status === 'failed' && refusedForGood(outcome.httpStatus))) return REFUSED_COPY
+  if (outcome.status !== 'saved') return outcome.reason
   // A form open on the scan shows it and takes its revision, so its next save isn't taken for somebody else's.
   for (const open of document.querySelectorAll<HTMLElement>('.scan-details-form')) {
     if (open.dataset['scan'] === scanId) open.dispatchEvent(new CustomEvent('scan-details', { detail: outcome.details }))
@@ -7565,6 +7566,15 @@ let editConflictNote = ''
 /** The copy when an unsaved edit can still be sent again. */
 const RETRY_COPY = 'Not saved yet. Trying again by itself.'
 
+/** The copy when the server refused a change for good, an edit or a setting: sending it again would be refused again. */
+const REFUSED_COPY = 'Not saved. The server refused this change.'
+
+/** Whether the server refused a setting's save for good: a 4xx other than 408 and 429 (isPermanentEditError) or 409. */
+function refusedForGood(status: number | undefined): boolean {
+  // A 409 says the setting changed meanwhile: it is made again on the newer version, or the next try is.
+  return status !== 409 && isPermanentEditError({ status })
+}
+
 /**
  * The copy when the server refused an unsaved edit. A refused edit is never sent again, so a retry
  * is still promised while any edit can be sent. With only refusals left, a 401 or 403 means the
@@ -7574,7 +7584,7 @@ const RETRY_COPY = 'Not saved yet. Trying again by itself.'
  */
 function refusalCopy(): string {
   if (editSaves.pendingCount > editSaves.refusedCount) return RETRY_COPY
-  if (editSaves.linkRefusedCount !== editSaves.refusedCount) return 'Not saved. The server refused this change.'
+  if (editSaves.linkRefusedCount !== editSaves.refusedCount) return REFUSED_COPY
   // With sign-in on, an account may save to any Place here, so a person the server has not signed in is refused for that,
   // whatever link they opened, and the way forward is to sign in.
   return accountState === 'signed-out' ? 'Not saved. Sign in to save changes.' : 'Not saved. This link cannot save changes.'
@@ -8449,7 +8459,11 @@ async function undoObjectEdit(): Promise<void> {
  */
 const SETTING_CHANGED_SINCE = 'It was changed again since. Change it back by hand.'
 
-/** Undo of a change the server keeps no patch of: what was there before is saved again. */
+/**
+ * Undo of a change the server keeps no patch of: what was there before is saved again. One that can't be, because the
+ * setting changed since or the server refused it for good (REFUSED_COPY), leaves the stack as undoLeavesStack has an
+ * object edit's do. One that didn't reach the server, or met a server error, stays for another try.
+ */
 async function undoSetting(entry: UndoEntry, back: () => Promise<string | null>): Promise<void> {
   const gen = worldGen
   objectUndoBusy = true
@@ -8457,7 +8471,7 @@ async function undoSetting(entry: UndoEntry, back: () => Promise<string | null>)
   const problem = await back()
   objectUndoBusy = false
   if (gen === worldGen) {
-    if (!problem || problem === SETTING_CHANGED_SINCE) objectUndo.remove(entry.patchId)
+    if (!problem || problem === SETTING_CHANGED_SINCE || problem === REFUSED_COPY) objectUndo.remove(entry.patchId)
     sayUndo(problem ?? 'Undone.', problem ? 'err' : 'plain')
   }
   renderObjectUndo()
@@ -10292,7 +10306,7 @@ async function sendPlace(change: (base: Project) => Project, again: boolean): Pr
   // A removal isn't made again on a place that changed since it was asked about.
   const response = again ? await putPlaceChange(send, kept, change) : await send({ ...change(kept), expectedUpdatedAt: place.updatedAt })
   const saved = response ? await readCreatedPlace(response) : null
-  if (!saved?.ok) return ROOM_COPY.notSaved
+  if (!saved?.ok) return response && refusedForGood(response.status) ? REFUSED_COPY : ROOM_COPY.notSaved
   if (currentProject?.projectId !== place.projectId) return null
   currentProject = { ...saved.place, ...(access ? { access } : {}) }
   knownProjects = knownProjects.map((project) => (project.projectId === place.projectId ? currentProject! : project))
@@ -11119,7 +11133,7 @@ async function sendScanToRoom(scanId: string, areaId: string | null): Promise<st
     }),
     (message) => confirm(assignQuestion(message)),
   )
-  const problem = answer?.ok ? null : answer ? ROOM_COPY.notSaved : ASSIGN_NEEDS_CONNECTION
+  const problem = answer?.ok ? null : !answer ? ASSIGN_NEEDS_CONNECTION : refusedForGood(answer.status) ? REFUSED_COPY : ROOM_COPY.notSaved
   // Another place is open now: its rooms stay as they are, but how this one went is still said.
   if (currentProject?.projectId !== place.projectId) return problem
   if (answer?.ok) {

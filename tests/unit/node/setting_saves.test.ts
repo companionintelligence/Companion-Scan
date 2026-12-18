@@ -11,8 +11,12 @@ import { readFileSync } from 'node:fs'
 import { stripTypeScriptTypes } from 'node:module'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { readCreatedPlace } from '../../../src/project/frame-sync.ts'
+import { putPlaceChange } from '../../../src/project/place-write.ts'
 import { ROOM_COPY } from '../../../src/ui/fp/room-copy.ts'
+import { isPermanentEditError } from '../../../src/viewer/editor.ts'
 import { ObjectUndoStack, UNDO_COPY } from '../../../src/viewer/object-undo.ts'
+import { saveScanDetails } from '../../../src/world/scan-geo-client.ts'
 import type { PlaceArea, Project } from '../../../src/world/types.ts'
 
 const viewerSource = readFileSync(new URL('../../../src/viewer/viewer.ts', import.meta.url), 'utf8')
@@ -52,6 +56,8 @@ function run<T>(code: string, scope: Record<string, unknown>): T {
 const settled = (): Promise<void> => new Promise((resolve) => setImmediate(resolve))
 
 const SETTING_CHANGED_SINCE = run<string>(`${sourceLine('const SETTING_CHANGED_SINCE')}\nreturn SETTING_CHANGED_SINCE`, {})
+const REFUSED_COPY = run<string>(`${sourceLine('const REFUSED_COPY')}\nreturn REFUSED_COPY`, {})
+const refusedForGood = run<(status: number | undefined) => boolean>(`${topLevel('function refusedForGood')}\nreturn refusedForGood`, { isPermanentEditError })
 
 const place = (over: Partial<Project> = {}): Project => ({ projectId: 'home', name: 'Home', updatedAt: 1, ...over } as Project)
 
@@ -279,6 +285,7 @@ test('Undo of a scan\'s notes saves the old ones only while the scan has what th
   const answers: unknown[] = []
   let server = { scanId: 's1', filename: 's1.glb', revision: 4, name: 'Kitchen', notes: 'New tiles' as string | null }
   const saves: Array<[number, string, string]> = []
+  let refusal: unknown = null
   const openForms = [{ dataset: { scan: 's2' } }, { dataset: { scan: 's1' } }].map((form) => ({
     ...form,
     dispatchEvent: (event: { type: string; detail: unknown }) => answers.push([form.dataset.scan, event.type, event.detail]),
@@ -288,12 +295,15 @@ test('Undo of a scan\'s notes saves the old ones only while the scan has what th
       fetchScanDetails: async () => server,
       saveScanField: async (_slug: string, _scanId: string, revision: number, field: string, value: string) => {
         saves.push([revision, field, value])
+        if (refusal) return refusal
         server = { ...server, revision: revision + 1, notes: value }
         return { status: 'saved', details: server, unchanged: false }
       },
       scanGeoEnv: () => ({}),
       ROOM_COPY,
       SETTING_CHANGED_SINCE,
+      REFUSED_COPY,
+      refusedForGood,
       document: { querySelectorAll: () => openForms },
       CustomEvent: class { type: string; detail: unknown; constructor(type: string, init: { detail: unknown }) { this.type = type; this.detail = init.detail } },
     })
@@ -306,6 +316,15 @@ test('Undo of a scan\'s notes saves the old ones only while the scan has what th
   server = { ...server, revision: 6, notes: 'Their notes' }
   assert.equal(await putBack('home', 's1', 'notes', 'Old tiles', 'New tiles'), SETTING_CHANGED_SINCE)
   assert.equal(saves.length, 1)
+
+  // Refused for good, it says so and its Undo leaves the stack (undoSetting). A server error keeps it for another try.
+  server = { ...server, notes: 'New tiles' }
+  refusal = { status: 'failed', reason: 'You can only look.', offline: false, httpStatus: 403 }
+  assert.equal(await putBack('home', 's1', 'notes', 'Old tiles', 'New tiles'), REFUSED_COPY)
+  refusal = { status: 'invalid', reasons: ['Notes are too long.'] }
+  assert.equal(await putBack('home', 's1', 'notes', 'Old tiles', 'New tiles'), REFUSED_COPY)
+  refusal = { status: 'failed', reason: 'The server had a problem.', offline: false, httpStatus: 503 }
+  assert.equal(await putBack('home', 's1', 'notes', 'Old tiles', 'New tiles'), 'The server had a problem.')
 })
 
 test('a scan\'s form shows what an Undo saved and keeps a save for Undo only while its place is on screen', () => {
@@ -323,7 +342,7 @@ function settingUndo() {
     const worldGen = 1
     ${topLevel('async function undoSetting')}
     return undoSetting`,
-  { objectUndo, sayUndo: (message: string, kind = 'plain') => said.push([message, kind]), renderObjectUndo: () => {}, SETTING_CHANGED_SINCE })
+  { objectUndo, sayUndo: (message: string, kind = 'plain') => said.push([message, kind]), renderObjectUndo: () => {}, SETTING_CHANGED_SINCE, REFUSED_COPY })
   return { undo, objectUndo, said }
 }
 
@@ -335,7 +354,62 @@ test('a setting changed again since leaves the stack with its Undo, and a failed
   const changed = objectUndo.putBack(UNDO_COPY.scanNotes, async () => SETTING_CHANGED_SINCE)
   await undo(changed, changed.back!)
   assert.equal(objectUndo.newest(), kept, 'asking again would meet the same answer')
-  assert.deepEqual(said, [[ROOM_COPY.notSaved, 'err'], [SETTING_CHANGED_SINCE, 'err']])
+  const refused = objectUndo.putBack(UNDO_COPY.roomName, async () => REFUSED_COPY)
+  await undo(refused, refused.back!)
+  assert.equal(objectUndo.newest(), kept, 'refused for good, so asking again would be refused again')
+  assert.deepEqual(said, [[ROOM_COPY.notSaved, 'err'], [SETTING_CHANGED_SINCE, 'err'], [REFUSED_COPY, 'err']])
+})
+
+test('a setting\'s save is refused for good by a 4xx other than 408, 409 and 429, and kept for another try otherwise', () => {
+  for (const status of [400, 401, 403, 404, 413, 422]) assert.equal(refusedForGood(status), true, String(status))
+  for (const status of [undefined, 200, 408, 409, 429, 500, 502, 503]) assert.equal(refusedForGood(status), false, String(status))
+})
+
+/** sendPlace with a stand-in server answering each write with the next of `statuses` (null: no answer). */
+async function placeSent(statuses: Array<number | null>): Promise<string | null> {
+  const send = run<(change: (base: Project) => Project, again: boolean) => Promise<string | null>>(`
+    let currentProject = start
+    let knownProjects = []
+    const world = null
+    ${topLevel('async function sendPlace')}
+    return sendPlace`, {
+    start: place(),
+    fetch: async () => {
+      const status = statuses.shift()
+      if (status === null || status === undefined) throw new TypeError('Failed to fetch')
+      const body = status === 200 ? place({ name: 'Flat', floors: [] } as Partial<Project>) : status === 409 ? { current: place({ updatedAt: 2 }) } : {}
+      return new Response(JSON.stringify(body), { status })
+    },
+    withAccessToken: (path: string) => path,
+    putPlaceChange,
+    readCreatedPlace,
+    refusedForGood,
+    REFUSED_COPY,
+    ROOM_COPY,
+    setText: () => {},
+    nameThePage: () => {},
+    renderPlaceMenu: () => {},
+    renderProjectHierarchyEditor: () => {},
+    drawHomeLabels: () => {},
+    refreshPanel: () => {},
+  })
+  return send((base) => ({ ...base, name: 'Flat' }), true)
+}
+
+test('a place setting the server refuses for good says so, and one that may go through later asks for another try', async () => {
+  assert.equal(await placeSent([200]), null)
+  for (const status of [400, 403, 404]) assert.equal(await placeSent([status]), REFUSED_COPY, String(status))
+  assert.equal(await placeSent([500]), ROOM_COPY.notSaved)
+  assert.equal(await placeSent([null]), ROOM_COPY.notSaved, 'no answer')
+  assert.equal(await placeSent([409, 409]), ROOM_COPY.notSaved, 'changed again while it was made again')
+})
+
+test('a scan\'s details the server refuses for good carry its answer, so their Undo can leave the stack', async () => {
+  const answering = (status: number) => ({ fetchFn: async () => new Response(JSON.stringify({ error: 'No.' }), { status }), url: (path: string) => path })
+  const forbidden = await saveScanDetails('home', 's1', 3, { notes: 'Old tiles' }, answering(403))
+  assert.deepEqual([forbidden.status, forbidden.status === 'failed' && forbidden.httpStatus], ['failed', 403])
+  const offline = await saveScanDetails('home', 's1', 3, { notes: 'Old tiles' }, { fetchFn: async () => { throw new TypeError('Failed to fetch') }, url: (path: string) => path })
+  assert.deepEqual([offline.status, offline.status === 'failed' && offline.httpStatus], ['failed', undefined])
 })
 
 test('Ctrl+Z does nothing while a setting or an edit is on its way, as the Undo button waits for them', () => {
@@ -390,6 +464,8 @@ async function fileScanAnswered(status: number | null, switchTo: Project | null)
     refreshWorldScans: async () => {},
     refreshPanel: () => { redrawn++ },
     ROOM_COPY,
+    REFUSED_COPY,
+    refusedForGood,
     ASSIGN_NEEDS_CONNECTION: 'needs a connection',
   })
   return { problem: await send('s1', 'study'), redrawn }
@@ -401,4 +477,6 @@ test('a scan filed while another place opened says how it went, and redraws noth
   assert.deepEqual(await fileScanAnswered(200, office), { problem: null, redrawn: 0 })
   assert.deepEqual(await fileScanAnswered(500, office), { problem: ROOM_COPY.notSaved, redrawn: 0 }, 'a failure is not said to be saved')
   assert.deepEqual(await fileScanAnswered(null, office), { problem: 'needs a connection', redrawn: 0 })
+  // Refused for good: its Undo leaves the stack (undoSetting).
+  assert.deepEqual(await fileScanAnswered(403, null), { problem: REFUSED_COPY, redrawn: 1 })
 })

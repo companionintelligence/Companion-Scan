@@ -515,6 +515,7 @@ function conflictLine(saves: PendingSaves, note: string): { text: string; classN
   const line = { textContent: '', className: '' }
   const code = stripTypeScriptTypes([
     sourceLine('const RETRY_COPY'),
+    sourceLine('const REFUSED_COPY'),
     topLevelFunction('refusalCopy'),
     sourceLine('let droppedEdits'),
     sourceLine('let editConflictNote'),
