@@ -1627,7 +1627,9 @@ async function loadWorldProject(): Promise<void> {
     renderProjectHierarchyEditor()
     renderPlaceMenu()
     void readThingPhotos()
-    refreshPanel()
+    // A place switched to from inside a room opens whole, and the room's Scans is no list of the whole place.
+    if (DESK_ON && !panelTabs(homePicked).includes(panelTab)) switchSidebarTab(panelTab, false)
+    else refreshPanel()
     void geoMap.updatePins(projectLocations, activeProjectId)
     void loadShareLinks()
     // The external splats this Place keeps, listed to be shown on request (./place-splat-layers.ts).
@@ -5203,6 +5205,8 @@ function selectEditableObject(obj: THREE.Object3D, open = true): void {
   renderJobTypeHint()
   scanLayers.render()
   applyLayerVisibility()
+  // The left panel's Things list marks the picked row, and a pick in the view with the right panel already open opens nothing else.
+  refreshPanel()
 }
 
 /**
@@ -7118,6 +7122,8 @@ function focusItem(item: InventoryItem): void {
   framed = null
   if (planOn) slideTo(target)
   else {
+    // A turn to the thing's room, or a reframe as the panel let go, would carry the view back off the thing.
+    glide.stop()
     const direction = new THREE.Vector3()
     camera.getWorldDirection(direction)
     if (direction.lengthSq() === 0) direction.set(0, 0, -1)
@@ -7612,7 +7618,9 @@ document.getElementById('btn-queue-job')?.addEventListener('click', () => {
   })
 })
 
-document.getElementById('review-comment-submit')?.addEventListener('click', () => {
+// Add is the form's submit button, so the form has to keep the browser from sending itself and reloading the page.
+document.getElementById('review-comment-form')?.addEventListener('submit', (event) => {
+  event.preventDefault()
   void addReviewComment()
 })
 
@@ -10084,18 +10092,32 @@ async function savePlace(change: (base: Project) => Project, again: boolean): Pr
   }).catch(() => null)
   // A removal isn't made again on a place that changed since it was asked about.
   const response = again ? await putPlaceChange(send, kept, change) : await send({ ...change(kept), expectedUpdatedAt: place.updatedAt })
+  // The place as it is now, which the server sends with its 409. Read from a copy: readCreatedPlace reads the answer.
+  const changed = !again && response?.status === 409
+    ? (await response.clone().json().catch(() => null) as { current?: Project } | null)?.current ?? null
+    : null
   const saved = response ? await readCreatedPlace(response) : null
-  if (!saved?.ok) return ROOM_COPY.notSaved
+  if (!saved?.ok) {
+    // Taken up, so that the next try is made on it and not refused again for the same stale revision.
+    if (changed?.projectId === place.projectId && currentProject?.projectId === place.projectId) showSavedPlace(changed, access)
+    return ROOM_COPY.notSaved
+  }
   if (currentProject?.projectId !== place.projectId) return null
-  currentProject = { ...saved.place, ...(access ? { access } : {}) }
-  knownProjects = knownProjects.map((project) => (project.projectId === place.projectId ? currentProject! : project))
-  if (world) world.name = currentProject.name
-  nameThePage(currentProject.name)
+  showSavedPlace(saved.place, access)
+  return null
+}
+
+/** The place as the server holds it, now the editor's, with the access this page was given. */
+function showSavedPlace(next: Project, access: Project['access']): void {
+  const shown: Project = { ...next, ...(access ? { access } : {}) }
+  currentProject = shown
+  knownProjects = knownProjects.map((project) => (project.projectId === shown.projectId ? shown : project))
+  if (world) world.name = shown.name
+  nameThePage(shown.name)
   renderPlaceMenu()
   renderProjectHierarchyEditor()
   drawHomeLabels()
   refreshPanel()
-  return null
 }
 
 function saveAreas(change: (areas: readonly PlaceArea[]) => PlaceArea[], again: boolean): Promise<string | null> {
