@@ -39,6 +39,8 @@
         <div id="find-box">
           <label class="ed-find"><input id="find-thing" type="search" role="combobox" aria-autocomplete="list" aria-controls="find-answers" aria-expanded="false" autocomplete="off" placeholder="Find a thing" aria-label="Find a thing" title="A comma or a space between two names finds both. A minus in front leaves one out, as in -wall -floor." /><kbd aria-hidden="true">/</kbd></label>
           <div id="find-results" class="ed-menu" hidden></div>
+          <!-- On a phone the box takes the bar while it is used. Cancel puts the bar back (find-box.ts). -->
+          <button type="button" id="find-cancel" class="ed-btn is-quiet">Cancel</button>
         </div>
         <div id="toolbar-spacer"></div>
         <!-- What a link that can't change the place may do here. The controls it can't use are marked data-edit (setMay, src/viewer/viewer.ts). -->
