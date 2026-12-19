@@ -59,7 +59,7 @@ const said = (over: Partial<CoachInput> = {}): string => coachLine(walk(over)).t
 
 test('the coach\'s sentences are the design\'s, each ending with a period', () => {
   assert.equal(COACH_COPY.tooDark, 'Too dark to scan. Turn on a light.')
-  assert.equal(COACH_COPY.lostPlace, 'The phone lost its place. Hold still for a moment.')
+  assert.equal(COACH_COPY.lostPlace, 'Tracking lost. Hold still a moment.')
   assert.equal(COACH_COPY.loading, 'Getting the camera ready. The first time can take a minute.')
   assert.equal(COACH_COPY.complete, 'Looks complete. Finish when you\'re ready.')
   assert.equal(notReachingText('beta-red'), 'Photos for 3D aren\'t reaching beta-red. Check the connection.')
@@ -482,6 +482,8 @@ test('the HUD\'s words: the timer, Sending, More, Things and Finish', () => {
   hud.update(state())
   const timer = q('.fp-cam-timer')
   assert.equal(timer.getAttribute('role'), 'timer')
+  assert.ok(timer.classList.contains('fp-sr-only'))
+  assert.equal(timer.querySelector('.fp-pill-dot'), null)
   assert.equal(timer.textContent, '1:12')
   assert.equal(timer.getAttribute('aria-label'), 'Recording, 1 minute 12 seconds')
   assert.equal(q('.fp-cam-sending').textContent, CAMERA_COPY.sending)
@@ -597,7 +599,7 @@ test('the footprint panel draws the walk; a tap opens the Floor map sheet with i
 })
 
 test('headset coaching respects preview limits, tracking loss and the original phone instructions', () => {
-  assert.equal(said({ sinceFirstPoseMs: null }), 'Move the phone slowly from side to side.')
+  assert.equal(said({ sinceFirstPoseMs: null }), 'Move the camera slowly from side to side.')
   assert.equal(said({ headset: true, sinceFirstPoseMs: null }), 'Look slowly from side to side.')
   assert.match(said({ headset: true, lostSustained: true }), /Headset tracking lost/)
   assert.match(said({ headset: true, sweep: 'floor' }), /floor/)
@@ -626,8 +628,50 @@ test('the phone and in-headset prompts distinguish missing image angles from mea
   assert.equal(q('#room-sweep-hint').textContent, coach.text)
   assert.ok(!q('#stop-scan-btn').classList.contains('is-ready'))
   fake(hud.panel).click()
-  assert.equal(doc.querySelector('.fp-room-planes')!.textContent, coverage.summary)
+  assert.equal(q('#room-plane-counts').textContent, coverage.summary)
+  assert.equal(doc.querySelector('.fp-cam-map .fp-room-planes')!.textContent, coverage.summary)
   assert.match(doc.querySelector('.fp-room-angles')!.textContent!, /Level 0\/8/)
+})
+
+test('the alignment message yields to tracking recovery and clears between walks', () => {
+  const { hud, q } = mounted()
+  hud.show()
+  hud.update(state())
+  hud.linedUp('Lined up with Home')
+  const coach = q('.fp-coach')
+  assert.ok(coach.classList.contains('is-confirming'))
+  hud.update(state({ coach: coachLine(walk({ lostSustained: true })) }))
+  assert.ok(!coach.classList.contains('is-confirming'))
+  assert.ok(!shown(q('.fp-cam-lined')))
+  hud.update(state())
+  assert.ok(coach.classList.contains('is-confirming'))
+  hud.hide()
+  hud.show()
+  assert.ok(!coach.classList.contains('is-confirming'))
+  assert.equal(q('.fp-cam-lined').textContent, '')
+  hud.hide()
+})
+
+test('the radar keeps measured counts through coaching hints and discards stale numbers when tracking fails', () => {
+  const { hud, q } = mounted()
+  hud.show()
+  const coverage = {
+    summary: 'Planes · Floor 1 · Walls 12 · Ceiling 0', counts: { floors: 1, walls: 12, ceilings: 0 },
+    photos: '6 photos sent for 3D.', next: 'Missing ceiling.',
+  }
+  hud.update(state({ coverage, hint: 'Tap the floor where you started.' }))
+  const counts = q('.fp-cam-panel #room-plane-counts')
+  assert.ok(shown(counts))
+  assert.equal(counts.textContent, coverage.summary)
+  assert.equal(counts.querySelectorAll('.fp-radar-metric').length, 3)
+  assert.equal(hud.panel.getAttribute('aria-describedby'), 'room-plane-counts')
+  hud.update(state({ coverage: { summary: 'Waiting for tracking', next: '', photos: coverage.photos } }))
+  assert.equal(counts.textContent, 'Waiting for tracking')
+  assert.equal(counts.querySelectorAll('.fp-radar-metric').length, 0)
+  hud.update(state())
+  assert.ok(!shown(counts))
+  assert.equal(hud.panel.getAttribute('aria-describedby'), null)
+  hud.hide()
 })
 
 test('the first real photo cancels a stale completion prompt, and finishing angles suggests a second vantage point', () => {

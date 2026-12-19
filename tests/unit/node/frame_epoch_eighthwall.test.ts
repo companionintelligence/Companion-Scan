@@ -181,19 +181,24 @@ test('walk view fits the full sensor above or left of the controls without readi
   const original = globalThis.window
   t.after(() => { globalThis.window = original })
   let reads = 0
+  const insets: Record<string, string> = { '--scan-safe-top': '46px', '--scan-safe-bottom': '34px', '--scan-safe-right': '47px' }
   const viewport = {
     ...window, innerWidth: 390, innerHeight: 844, devicePixelRatio: 3,
     getComputedStyle() {
       reads++
-      return { getPropertyValue: (name: string) => name === '--scan-safe-bottom' ? '34px' : name === '--scan-safe-right' ? '47px' : '' }
+      return { getPropertyValue: (name: string) => insets[name] ?? '' }
     },
   }
   Object.assign(globalThis, { window: viewport })
   const s = await session(t, { canvas: feed })
   t.after(() => s.provider.stop())
-  s.module.onStart!({ videoWidth: 1080, videoHeight: 1920 })
-  // The bottom band is 266 + 34. The remaining 544px fit the 9:16 feed at exactly 306px wide.
-  assert.deepEqual([feed.width, feed.height, feed.style.margin], [918, 1632, '0px auto auto'])
+  s.module.onStart!({ videoWidth: 1080, videoHeight: 1440 })
+  // A 4:3 phone camera uses the full width without clipping the raw frame.
+  assert.deepEqual([feed.width, feed.height, feed.style.width, feed.style.margin], [1170, 1560, '390px', '46px auto auto'])
+  assert.equal(s.provider.getCameraAspect(), 3 / 4)
+  s.module.onDeviceOrientationChange!({ videoWidth: 1080, videoHeight: 1920 })
+  // Below the 46px inset and above the 220 + 34px dock, 544px fit the 9:16 feed at exactly 306px wide.
+  assert.deepEqual([feed.width, feed.height, feed.style.margin], [918, 1632, '46px auto auto'])
   assert.equal(s.provider.getCameraAspect(), 9 / 16)
   assert.deepEqual(s.provider.imagePointToHitTestPoint(0.25, 0.6, undefined, undefined), { x: 0.25, y: 0.6 })
   const before = reads
@@ -202,6 +207,7 @@ test('walk view fits the full sensor above or left of the controls without readi
   assert.equal(reads, before)
   assert.equal(feed.style.width, '306px')
 
+  delete insets['--scan-safe-top']
   Object.assign(viewport, { innerWidth: 844, innerHeight: 390 })
   s.module.onDeviceOrientationChange!({ videoWidth: 1920, videoHeight: 1080 })
   assert.deepEqual([feed.width, feed.height, feed.style.margin], [1515, 852, 'auto auto auto 0px'])
@@ -216,7 +222,7 @@ test('walk view fits the full sensor above or left of the controls without readi
   })
   Object.assign(viewport, { innerWidth: 320, innerHeight: 480 })
   s.module.onDeviceOrientationChange!({ videoWidth: 1080, videoHeight: 1920 })
-  assert.deepEqual([feed.width, feed.height], [446, 792])
+  assert.deepEqual([feed.width, feed.height, feed.style.margin], [446, 792, '0px auto auto'])
   const writes = widthWrites
   s.warm(120)
   assert.equal(widthWrites, writes, 'fractional sizes must not be rewritten on every frame')

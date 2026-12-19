@@ -557,12 +557,6 @@ async function main() {
     startPressed = true
     // The camera shows at once, in its loading state over Home (A09b), until AR has started or given up.
     showCameraLoading(selectedProject?.name ?? null)
-    // This runs from the Scan a room tap (or the first run's Start), a real user gesture, which keeps Safari's
-    // motion permission request eligible.
-    type PermAPI = { requestPermission?(): Promise<string> }
-    const p1 = (DeviceOrientationEvent as unknown as PermAPI).requestPermission?.()
-    const p2 = (DeviceMotionEvent as unknown as PermAPI).requestPermission?.()
-
     // The start screen is torn down only once `provider.start()` has actually
     // resolved (section 5), not here. Removing it up front meant a device with
     // no working AR runtime landed on a dark screen holding a raw exception,
@@ -573,9 +567,16 @@ async function main() {
     if (startStatus) startStatus.textContent = 'Starting AR…'
     overlay.setStatus('Starting AR…')
 
-    const permissionChecks = [p1, p2].filter((p): p is Promise<string> => p !== undefined)
     let motion: 'allowed' | 'refused' | 'needs-tap' = 'allowed'
     try {
+      // Desktop WebKit may omit both event constructors. Ask each available
+      // API before the first await to keep Safari's original tap active.
+      type PermAPI = { requestPermission?(): Promise<string> }
+      const orientation = typeof DeviceOrientationEvent === 'undefined'
+        ? undefined : (DeviceOrientationEvent as unknown as PermAPI).requestPermission?.()
+      const movement = typeof DeviceMotionEvent === 'undefined'
+        ? undefined : (DeviceMotionEvent as unknown as PermAPI).requestPermission?.()
+      const permissionChecks = [orientation, movement].filter((p): p is Promise<string> => p !== undefined)
       const outcomes = await Promise.all(permissionChecks)
       const refused = outcomes.filter((outcome) => outcome !== 'granted')
       if (refused.length > 0) {

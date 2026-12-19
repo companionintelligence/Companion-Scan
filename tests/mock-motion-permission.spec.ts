@@ -80,6 +80,24 @@ test.describe('motion permission', () => {
     await expect(page.locator('#cant-start')).toHaveCount(0)
   })
 
+  test('a browser with neither sensor event constructor starts the walk', async ({ page }) => {
+    await page.addInitScript(() => {
+      Reflect.deleteProperty(window, 'DeviceOrientationEvent')
+      Reflect.deleteProperty(window, 'DeviceMotionEvent')
+    })
+    await startArScan(page)
+    await expect(page.locator('#cant-start')).toHaveCount(0)
+  })
+
+  test('without orientation events the remaining motion permission is still required', async ({ page }) => {
+    await page.addInitScript(() => {
+      Reflect.deleteProperty(window, 'DeviceOrientationEvent')
+      Object.assign(DeviceMotionEvent, { requestPermission: () => Promise.resolve('denied') })
+    })
+    await startAR(page)
+    await expect(page.locator('#cant-start')).toHaveAttribute('data-problem', 'motion', { timeout: 15_000 })
+  })
+
   test('a platform without the API starts the walk', async ({ page }) => {
     // Android and desktop have no requestPermission at all. There is nothing
     // to grant, so nothing to warn about — the filter that drops the absent

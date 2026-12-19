@@ -415,15 +415,15 @@ test.describe('UI element positions', () => {
     }, selectors)
   }
 
-  test('the camera: the timer and More along the top, the coach under them, the map at the bottom left over the well', async ({ page }) => {
-    const [timer, more, coach, panel, well] = await cameraBoxes(page, ['.fp-cam-timer', '#scan-more-btn', '.fp-coach', '.fp-cam-panel', '.fp-cam-well'])
+  test('the camera: the upload status and More along the top, the coach under them, the map at the bottom left over the well', async ({ page }) => {
+    const [sending, more, coach, panel, well] = await cameraBoxes(page, ['.fp-cam-sending', '#scan-more-btn', '.fp-coach', '.fp-cam-panel', '.fp-cam-well'])
     const vw = page.viewportSize()?.width ?? 400
     const vh = page.viewportSize()?.height ?? 800
-    expect(timer!.x).toBeLessThan(vw / 2)
-    expect(timer!.bottom).toBeLessThan(80)
+    expect(sending!.x).toBeLessThan(vw / 2)
+    expect(sending!.bottom).toBeLessThan(80)
     expect(more!.right).toBeGreaterThan(vw / 2)
     expect(more!.bottom).toBeLessThan(80)
-    expect(coach!.y).toBeGreaterThanOrEqual(Math.max(timer!.bottom, more!.bottom))
+    expect(coach!.y).toBeGreaterThanOrEqual(Math.max(sending!.bottom, more!.bottom))
     expect(Math.abs(coach!.x + coach!.width / 2 - vw / 2), 'the coach is centred').toBeLessThan(2)
     expect(panel!.width).toBe(136)
     expect(panel!.x).toBeLessThan(vw / 2)
@@ -474,6 +474,8 @@ test.describe('UI element positions', () => {
     // More is a sheet over the camera (A14) whose rows are built again on each opening, so they are read inside it.
     await openScanMore(page)
     const sheet = page.locator('dialog.fp-more-sheet[open]')
+    // Wait for the opening translation before comparing adjacent subpixel edges in WebKit.
+    await sheet.evaluate(async el => { await Promise.all(el.getAnimations().map(animation => animation.finished)) })
     const sheetBox = await sheet.boundingBox()
     if (!sheetBox) throw new Error('More has no box')
     const rows = await sheet.locator('.fp-list .fp-row').evaluateAll((els) => els.map((el) => {

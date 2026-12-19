@@ -217,7 +217,7 @@ test.describe('native AR runtime', () => {
   test.use({ serviceWorkers: 'block' })
 
   test('live phone coverage distinguishes a missing ceiling and refreshes the open map', async ({ page }, info) => {
-    await page.setViewportSize({ width: 360, height: 740 })
+    await page.setViewportSize({ width: 360, height: 800 })
     await installFakeScanAR(page, { failStart: null, roomPlanes: true })
     await mockHome(page)
     await startArScan(page, { url: '/?ar=native&mock=xr8' })
@@ -225,16 +225,44 @@ test.describe('native AR runtime', () => {
     const emit = (ceiling: boolean) => page.evaluate(top => {
       (window as unknown as { __emitPlanes(present: boolean): void }).__emitPlanes(top)
     }, ceiling)
+    // The same 360 × 480 preview and safe areas as the Android portrait camera.
+    await page.locator('#camerafeed').evaluate(canvas => canvas.style.setProperty('--ar-native-y', '68px'))
+    const hud = page.locator('#camera-hud')
+    await hud.evaluate(el => el.style.setProperty('--fp-cam-bottom', '24px'))
+    await expect(hud).toHaveAttribute('data-layout', 'bottom')
     await emit(false)
     const counts = page.locator('#room-plane-counts')
     await expect(counts).toHaveText('Planes · Floor 1 · Walls 1 · Ceiling 0')
     await expect(counts).toBeVisible()
     const panel = page.locator('#camera-hud .fp-cam-panel')
-    expect((await counts.boundingBox())!.y + (await counts.boundingBox())!.height).toBeLessThan((await panel.boundingBox())!.y)
+    await expect(panel.locator('.fp-cam-legend #room-plane-counts')).toBeVisible()
+    await expect(panel.locator('.fp-radar-scale')).toContainText(/\d+ (?:c?m)/)
+    await expect(panel).toHaveAccessibleDescription('Planes · Floor 1 · Walls 1 · Ceiling 0')
+    await expect(hud.locator('.fp-cam-timer')).toHaveCSS('clip-path', 'inset(50%)')
+    await expect(hud.locator('.fp-cam-timer .fp-pill-dot')).toHaveCount(0)
+    const rect = async (selector: string) => (await page.locator(selector).boundingBox())!
+    const [feed, radar, coach, sync, items, finish, more] = await Promise.all([
+      '#camerafeed', '.fp-cam-panel', '.fp-coach', '.fp-sync-shortcut', '#things-btn', '#stop-scan-btn', '#scan-more-btn',
+    ].map(rect))
+    expect(feed!.width).toBe(360)
+    expect(coach!.y).toBeGreaterThanOrEqual(feed!.y + feed!.height)
+    expect(coach!.y + coach!.height).toBeLessThanOrEqual(radar!.y)
+    expect(coach!.x + coach!.width).toBeLessThanOrEqual(more!.x)
+    expect(radar!.height).toBeGreaterThan(radar!.width)
+    expect(radar!.y).toBeCloseTo(sync!.y, 0)
+    expect(radar!.y + radar!.height).toBeCloseTo(finish!.y + finish!.height, 0)
+    for (const action of [sync!, items!, finish!]) {
+      expect(action.height).toBeGreaterThanOrEqual(44)
+      expect(action.x - radar!.x - radar!.width).toBeCloseTo(8, 0)
+    }
+    expect(items!.y - sync!.y - sync!.height).toBeCloseTo(finish!.y - items!.y - items!.height, 0)
     await page.screenshot({ path: info.outputPath('phone-coverage.png') })
     await panel.click()
     const signal = page.locator('dialog.fp-cam-map .fp-room-coverage')
     await expect(signal).toContainText('Missing ceiling')
+    const map = page.locator('dialog.fp-cam-map .fp-footprint')
+    await expect.poll(async () => (await map.locator('svg').boundingBox())!.width)
+      .toBeLessThanOrEqual((await map.boundingBox())!.width + 1)
     await expect(signal).toContainText('0 photos sent for 3D')
     await page.screenshot({ path: info.outputPath('phone-map.png'), animations: 'disabled' })
     await emit(true)
@@ -356,7 +384,7 @@ test.describe('native AR runtime', () => {
         await expect(page.locator('#camera-hud')).toHaveAttribute('data-layout', layout)
         const overlaps = () => page.evaluate(() => {
           const image = document.querySelector('#camerafeed')!.getBoundingClientRect()
-          const controls = [...document.querySelectorAll('#camera-hud :is(.fp-cam-top, .fp-coach, .fp-cam-panel, .fp-sync-shortcut, .fp-cam-well, #capture-btn, #infer-dialog.visible)')]
+          const controls = [...document.querySelectorAll('#camera-hud :is(.fp-cam-badges > button, #scan-more-btn, .fp-coach, .fp-cam-panel, .fp-sync-shortcut, .fp-cam-well > button, #capture-btn, #infer-dialog.visible)')]
           const boxes = controls.map(el => ({ el, box: el.getBoundingClientRect() })).filter(c => c.box.height && c.box.width)
           const issues: string[] = []
           for (const { el, box } of boxes) {
@@ -374,7 +402,7 @@ test.describe('native AR runtime', () => {
       await page.locator('#camerafeed').evaluate(canvas => canvas.style.setProperty('--ar-native-y', '10px'))
       await check('bottom')
       const panel = page.locator('#camera-hud .fp-cam-panel')
-      await expect(panel).toHaveCSS('width', '136px')
+      expect((await panel.boundingBox())!.width).toBeGreaterThanOrEqual(150)
       // Stand in for a server action that finishes before any photo result.
       await page.locator('#infer-dialog').evaluate(dialog => {
         dialog.querySelector('#infer-dialog-body')!.textContent = 'Room measured'
@@ -425,14 +453,14 @@ test.describe('native AR runtime', () => {
       await check('sides')
       await page.locator('#camerafeed').evaluate(canvas => canvas.style.setProperty('--ar-native-x', '0px'))
       await check('right')
-      await expect(panel).toHaveCSS('width', '216px')
+      expect((await panel.boundingBox())!.width).toBeGreaterThanOrEqual(216)
       await page.screenshot({ path: info.outputPath('wide-camera.png') })
       await page.setViewportSize({ width: 852, height: 393 })
       await page.locator('#camerafeed').evaluate(canvas => {
         for (const [k, v] of Object.entries({ x: 0, y: 0, w: 524, h: 393 })) canvas.style.setProperty('--ar-native-' + k, v + 'px')
       })
       await check('right')
-      await expect(panel).toHaveCSS('width', '148px')
+      expect((await panel.boundingBox())!.height).toBeGreaterThanOrEqual(180)
       await page.locator('#camerafeed').evaluate(canvas => {
         canvas.style.setProperty('--ar-native-w', '852px')
       })

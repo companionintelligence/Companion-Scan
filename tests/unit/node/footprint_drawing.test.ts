@@ -255,6 +255,58 @@ test('each preset draws at its size', () => {
   assert.equal(panel.info.tile, 12, 'ten tiles across the panel, 5 m')
 })
 
+test('the radar uses its whole map cell and keeps the legend to scale even on a paused rotation', () => {
+  const d = doc()
+  const view = new FootprintView(d, 'panel')
+  const scale = d.createElement('span')
+  let resized!: (width: number, height: number) => void
+  let disconnected = false
+  Object.assign(d.defaultView!, {
+    ResizeObserver: class {
+      constructor(callback: ResizeObserverCallback) {
+        resized = (width, height) => callback([{ contentRect: { width, height } } as ResizeObserverEntry], this)
+      }
+      observe(element: Element) { assert.equal(element, view.el) }
+      unobserve() {}
+      disconnect() { disconnected = true }
+    },
+  })
+  const stop = view.observePanel(scale)
+  const svg = () => fake(view.el).querySelector('svg')!
+  const ruler = () => fake(scale).querySelector('.fp-radar-ruler')!.style.getPropertyValue('width')
+  resized(145, 181)
+  view.draw({ name: '', cols: 0, rows: 0, tiles: [] }, {}, 0)
+  assert.equal(scale.textContent, '1 m')
+  assert.equal(ruler(), '26px', '5 m across before the first tracked pose')
+  const room: FootprintRoom = { name: 'Hall', cols: 9, rows: 14, tiles: new Array(9 * 14).fill('seen') }
+  const info = view.draw(room, { state: 'paused' }, 11_000)
+  assert.equal(svg().getAttribute('viewBox'), '0 0 145 181')
+  assert.equal(svg().querySelector('.fp-scale-bar'), null, 'no second scale taking space inside the map')
+  assert.equal(info.tile, 12, 'all 14 rows fit, with no wasted strip for the scale')
+  assert.equal(ruler(), '24px')
+  const current = svg()
+  resized(0, 0)
+  resized(145, 181)
+  assert.equal(svg(), current, 'hidden or unchanged dimensions do not redraw the walk')
+  resized(180, 236)
+  assert.equal(svg().getAttribute('viewBox'), '0 0 180 236')
+  assert.equal(svg().getAttribute('aria-label'), info.label)
+  assert.equal(svg().getAttribute('data-state'), 'paused')
+  assert.equal(scale.textContent, '1 m')
+  assert.equal(ruler(), '32px', 'a wider phone still fits a metre')
+  resized(188, 256)
+  assert.equal(scale.textContent, '50 cm')
+  assert.equal(ruler(), '17px', 'the shorter bar is exactly one tile')
+  resized(166.5, 96)
+  assert.equal(svg().getAttribute('viewBox'), '0 0 166.5 96')
+  assert.equal(scale.textContent, '1 m')
+  assert.equal(ruler(), '12px', 'the height now limits the tile size')
+  stop()
+  assert.ok(disconnected)
+  resized(300, 400)
+  assert.equal(svg().getAttribute('viewBox'), '0 0 166.5 96', 'a queued resize after disconnect cannot redraw')
+})
+
 test('the camera panel fits 5 to 7 m and then follows you', () => {
   const big: FootprintRoom = {
     name: 'Hall',

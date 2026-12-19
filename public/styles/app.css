@@ -2740,7 +2740,7 @@ html:has(> body.page-scan) .fp-stage {
         height: 48px; display: flex; align-items: center; gap: 8px;
       }
 .page-scan .fp-cam-spacer { flex: 1; }
-.page-scan .fp-cam-timer .fp-pill-label { font-variant-numeric: tabular-nums; }
+.page-scan .fp-cam-badges { display: contents; }
 .page-scan .fp-cam-live:not(.is-visible) { display: none; }
 .page-scan .fp-cam-btn {
         position: relative; display: inline-flex; align-items: center; gap: 8px;
@@ -2802,12 +2802,19 @@ html:has(> body.page-scan) .fp-stage {
 .page-scan .fp-cam-finish-icon { display: inline-flex; }
 .page-scan .fp-cam-finish-icon:empty { display: none; }
 /* The map sheet (A10b): the footprint at full width, then the legend. */
-.page-scan .fp-cam-map .fp-footprint.is-map { display: flex; justify-content: center; }
+.page-scan .fp-cam-map { max-height: calc(var(--vv-h, 100dvh) * 0.92); }
+.page-scan .fp-cam-map .fp-footprint.is-map {
+  display: flex; justify-content: center; contain: size; aspect-ratio: 1;
+  width: 100%; min-width: 0; min-height: 0; max-height: max(180px, 92dvh - 346px);
+}
 .page-scan .fp-cam-map .fp-legend { margin-top: 16px; }
 /* Names and dots on things (src/ui/overlay.ts): under the HUD's glass, never on it (src/ui/ar-marks.ts). */
 .page-scan .fp-cam-marks { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
 .page-scan .fp-camera #capture-btn svg { position: absolute; inset: 0; margin: auto; color: white; pointer-events: none; }
 .page-scan .fp-camera #capture-btn:is(.busy, .auto-on) svg { visibility: hidden; }
+.page-scan #capture-btn .fp-spin { display: none; }
+.page-scan #capture-btn.busy:not(.auto-on) .fp-spin { display: block; position: absolute; inset: 0; margin: auto; color: white; }
+
 .page-scan .fp-tag-outlines { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; fill: none; stroke: #9bf4dc; stroke-width: 1.5; }
 .page-scan .fp-cam-marks.is-suspended { display: none; }
 .page-scan .fp-ar { position: absolute; left: 0; top: 0; width: 0; height: 0; }
@@ -7038,7 +7045,7 @@ html:has(> body.page-explore) {
 .page-scan .fp-camera[data-layout]:not(:where([data-layout="overlay"])) :is(.fp-cam-head, .fp-cam-dock) :is(.is-glass, #capture-btn) {
     -webkit-backdrop-filter: none; backdrop-filter: none;
   }
-.page-scan .fp-camera[data-layout]:not(:where([data-layout="overlay"])) :is(.fp-cam-timer, .fp-cam-well, .fp-coach) { background: transparent; }
+.page-scan .fp-camera[data-layout]:not(:where([data-layout="overlay"])) :is(.fp-cam-well, .fp-coach) { background: transparent; }
 .page-scan .fp-camera[data-layout]:not(:where([data-layout="overlay"])) :is(.fp-cam-btn, .fp-cam-panel, .fp-cam-sending, .fp-sync-shortcut, .fp-cam-things) { background: var(--card); }
 .page-scan .fp-camera[data-layout]:not(:where([data-layout="overlay"])) .fp-cam-top { flex-shrink: 0; }
 .page-scan .fp-camera[data-layout]:not(:where([data-layout="overlay"])) .fp-cam-btn { min-height: 40px; }
@@ -7047,7 +7054,7 @@ html:has(> body.page-explore) {
 .page-scan .fp-camera[data-layout]:not(:where([data-layout="overlay"])) .fp-room-planes { margin-top: 3px; font-size: 13px; line-height: 17px; }
 .page-scan .fp-camera[data-layout]:not(:where([data-layout="overlay"])) .fp-cam-panel { border: 1px solid #305259; border-radius: 14px; flex-shrink: 0; }
 .page-scan .fp-camera[data-layout]:not(:where([data-layout="overlay"])) .fp-cam-panel :is(.fp-footprint, svg) { width: 100%; height: 100%; min-width: 0; min-height: 0; }
-.page-scan .fp-camera[data-layout]:not(:where([data-layout="overlay"])) .fp-cam-panel { grid-template: minmax(0,1fr) / minmax(0,1fr); }
+.page-scan .fp-camera[data-layout]:not(:where([data-layout="overlay"])) .fp-cam-panel { grid-template: minmax(0,1fr) auto / minmax(0,1fr); }
 .page-scan .fp-camera[data-layout]:not(:where([data-layout="overlay"])) .fp-cam-well { padding: 0; gap: 8px; }
 .page-scan .fp-camera[data-layout]:not(:where([data-layout="overlay"])) .fp-cam-well > button { min-width: 0; min-height: 44px; height: 100%; flex: 1; justify-content: center; padding: 0 6px; }
 .page-scan .fp-camera[data-layout]:not(:where([data-layout="overlay"])) .fp-cam-count { min-width: 0; text-align: center; }
@@ -7063,7 +7070,6 @@ html:has(> body.page-explore) {
     flex-direction: column; justify-content: space-evenly;
   }
 .page-scan .fp-camera[data-layout="rows"] .fp-cam-top { width: 100%; gap: 5px; height: 44px; }
-.page-scan .fp-camera[data-layout="rows"] .fp-cam-timer { padding-inline: 4px; }
 .page-scan .fp-camera[data-layout="rows"] .fp-coach { max-width: 100%; }
 .page-scan .fp-camera[data-layout="rows"] .fp-cam-dock {
     bottom: 0; height: var(--feed-bottom); padding-bottom: var(--fp-cam-bottom);
@@ -7131,113 +7137,293 @@ html:has(> body.page-explore) {
   width: var(--feed-right); height: 100%;
   padding-top: calc(6px + var(--fp-cam-top)); padding-right: calc(10px + env(safe-area-inset-right));
 }
+/* The ruler uses the SVG's measured tile size. Keep the legend outside the
+   drawing so it never covers the path, even on a long walk. */
+.page-scan .fp-camera #infer-dialog:not(.visible) { display: none; }
+.page-scan .fp-camera .fp-cam-panel {
+  grid-template: minmax(0, 1fr) auto / minmax(0, 1fr);
+  color: var(--primary); container: radar / size;
+}
+.page-scan .fp-cam-panel .fp-footprint {
+  width: 100%; height: 100%; min-width: 0; min-height: 0; overflow: hidden;
+}
+.page-scan .fp-cam-legend {
+  display: grid; width: 100%; padding: 4px 3px; box-sizing: border-box;
+  border-top: 1px solid #305259; font: 500 11px/17px var(--font-sans); font-variant-numeric: tabular-nums;
+}
+.page-scan .fp-camera .fp-cam-panel .fp-room-planes {
+  grid-area: 1 / 1; margin: 0; font: inherit; text-wrap: balance;
+}
+.page-scan .fp-cam-panel .fp-room-planes.has-counts { display: grid; grid-template-columns: repeat(2, 1fr); }
+.page-scan .fp-radar-metric { white-space: nowrap; }
+.page-scan .fp-radar-metric strong { color: var(--foreground); font-weight: 700; }
+.page-scan .fp-radar-scale {
+  display: inline-flex; gap: 4px; align-items: center; justify-content: center;
+  white-space: nowrap; height: 17px; font-size: 11px;
+}
+.page-scan .has-counts:not([hidden]) + .fp-radar-scale { grid-area: 1 / 1; place-self: end; width: 50%; }
+.page-scan .fp-radar-ruler {
+  display: block; flex: none; height: 8px; border-inline: 1px solid currentColor;
+  background: linear-gradient(currentColor, currentColor) center / 100% 1px no-repeat; box-sizing: border-box;
+}
+@container radar (width >= 154px) and (height >= 172px) {
+  .page-scan .fp-cam-legend { font-size: 12px; line-height: 19px; }
+  .page-scan .fp-radar-scale { height: 19px; }
+}
+/* The legacy split-band layouts can leave only a thumbnail. Its accessible
+   description and the full map still carry the surface details. */
+@container radar (width < 118px) or (height < 110px) {
+  .page-scan .fp-cam-legend { display: none; }
+}
+
+/* A single instruction between the upload and More controls. The radar
+   occupies the full height of the adjacent action stack. */
 @container camera (width > 0px) {
   .page-scan .fp-cam-grid {
-    --map-size: min(136px, 39cqw, 100cqh - 110px);
-    --action-h: clamp(44px, 20cqh, 54px);
-    display: grid; width: min(100cqw, 580px); height: min(100cqh, 360px);
-    align-items: center; row-gap: 6px;
-    grid-template-columns: var(--map-size) minmax(0, 1fr) auto;
-    grid-template-rows: 44px minmax(0, 1fr) auto var(--action-h);
-    grid-template-areas: "status status status" "plan advice advice" "plan sync shutter" "actions actions actions";
+    --gap: 8px;
+    display: grid; width: min(100cqw, 580px); height: min(100cqh, 270px);
+    grid-template: minmax(44px, auto) minmax(0, 1fr) / minmax(0, 1fr);
+    gap: var(--gap);
   }
-  .page-scan .fp-cam-grid .fp-cam-top { grid-area: status; height: 44px; gap: 5px; min-width: 0; }
-  .page-scan .fp-cam-grid .fp-cam-btn { height: 44px; padding-inline: 12px; gap: 5px; }
-  .page-scan .fp-cam-grid .fp-cam-timer { padding-inline: 2px; }
-  .page-scan .fp-cam-grid .fp-cam-panel { grid-area: plan; width: var(--map-size); height: var(--map-size); justify-self: center; }
+  .page-scan .fp-cam-head {
+    display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center;
+    gap: 6px; min-height: 0;
+  }
+  .page-scan .fp-cam-grid .fp-cam-top { display: contents; }
+  .page-scan .fp-cam-grid .fp-cam-spacer { display: none; }
+  .page-scan .fp-cam-grid .fp-cam-badges {
+    display: flex; align-items: center; gap: 4px; grid-area: 1 / 1; min-width: 44px;
+  }
+  .page-scan .fp-cam-grid .fp-cam-btn { grid-area: 1 / 3; }
+  .page-scan .fp-cam-grid :is(.fp-cam-btn, .fp-pill.is-tap) {
+    min-width: 44px; height: 44px; justify-content: center; padding-inline: 10px; gap: 5px; border-radius: 12px;
+  }
+  .page-scan .fp-cam-grid :is(.fp-cam-btn, .fp-pill.is-tap)::after { content: none; }
+  .page-scan .fp-cam-grid .fp-cam-sending-icon { display: flex; }
+  .page-scan .fp-cam-grid .fp-cam-lined .fp-pill {
+    max-width: 100%; box-sizing: border-box; white-space: normal; height: auto;
+    min-height: 28px; padding: 2px 4px; overflow-wrap: anywhere;
+  }
+  .page-scan .fp-cam-grid .fp-cam-lined .fp-pill-label { min-width: 0; }
+  .page-scan .fp-cam-grid .fp-cam-lined svg { flex: none; }
+  .page-scan .fp-cam-grid .fp-cam-sending-icon svg { width: 20px; height: 20px; }
   .page-scan .fp-camera .fp-cam-grid :is(.fp-coach, .fp-cam-lined) {
-    grid-area: advice; width: auto; max-width: none; max-height: 100%; margin-inline-start: 10px;
+    grid-area: 1 / 2; width: 100%; max-width: none; max-height: max(44px, 100cqh - 156px);
     overflow-y: auto; pointer-events: auto; scrollbar-width: thin;
   }
-  .page-scan .fp-cam-grid:has(.fp-cam-lined:not(:empty)) .fp-coach:not(.is-block),
-  .page-scan .fp-cam-grid:has(.fp-coach.is-block) .fp-cam-lined { display: none; }
-  .page-scan .fp-camera .fp-cam-grid .fp-sync-shortcut {
-    grid-area: sync; min-height: 44px; gap: 6px; margin-inline-start: 10px; justify-content: center;
-  }
-  .page-scan .fp-camera .fp-cam-grid #capture-btn { grid-area: shutter; margin-left: 6px; width: 48px; height: 48px; }
-  .page-scan .fp-cam-grid:not(:has(.fp-sync-shortcut:not([hidden]))) #capture-btn {
-    grid-column: 2 / -1; justify-self: center; margin-left: 0;
-  }
-  .page-scan .fp-camera[data-layout="right"] .fp-cam-grid:not(:has(.fp-sync-shortcut:not([hidden]))) #capture-btn {
-    grid-column: 1 / -1;
-  }
+  /* A paused walk needs recovery instructions before any routine guidance. */
+  .page-scan .fp-cam-grid .fp-coach:has(.fp-coach-hint:not([hidden])) :is(.fp-coach-ctx, .fp-coach-line),
+  .page-scan .fp-cam-grid .fp-coach.is-confirming { display: none; }
   .page-scan .fp-cam-grid .fp-coach-ctx { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .page-scan .fp-camera .fp-cam-grid .fp-cam-well { grid-area: actions; height: var(--action-h); width: 100%; }
+  .page-scan .fp-camera .fp-cam-grid .fp-coach-line { font-size: 16px; line-height: 19px; }
+  .page-scan .fp-cam-grid .fp-coach-hint { margin-top: 0; font-size: 13px; line-height: 16px; color: var(--foreground); }
+  .page-scan .fp-cam-dock {
+    display: grid; min-height: 0; gap: var(--gap);
+    grid-template-columns: minmax(120px, 42%) minmax(0, 1fr) auto;
+    grid-template-rows: repeat(3, minmax(44px, 1fr));
+    grid-template-areas: "plan sync sync" "plan things shutter" "plan finish finish";
+  }
+  .page-scan .fp-camera .fp-cam-grid .fp-cam-panel { grid-area: plan; width: 100%; height: 100%; }
+  .page-scan .fp-cam-grid .fp-cam-well { display: contents; }
+  .page-scan .fp-cam-grid .fp-cam-things { grid-area: things; }
+  .page-scan .fp-cam-dock:not(:has(#capture-btn:not([hidden]))) .fp-cam-things { grid-column-end: -1; }
+  .page-scan .fp-cam-grid .fp-cam-finish { grid-area: finish; }
+  .page-scan .fp-camera .fp-cam-grid .fp-cam-well > button { width: 100%; font-size: 15px; border-radius: 12px; }
+  .page-scan .fp-camera .fp-cam-grid .fp-cam-count {
+    font: 700 13px/22px var(--font-sans); font-variant-numeric: tabular-nums;
+    background: #20464d; color: var(--primary); border-radius: 7px; padding: 0 6px;
+  }
+  .page-scan .fp-camera .fp-cam-grid .fp-sync-shortcut {
+    grid-area: sync; min-height: 44px; gap: 7px; padding: 0 6px; border-radius: 12px; justify-content: center;
+  }
+  .page-scan .fp-camera .fp-cam-grid #capture-btn {
+    grid-area: shutter; width: clamp(44px, 23cqh, 56px); height: 100%;
+    background: var(--card); border: 1px solid #375960; border-radius: 12px;
+  }
+  .page-scan .fp-cam-grid #capture-btn:not(.auto-on)::before { content: none; }
+  .page-scan .fp-cam-grid #capture-btn.auto-on::before { inset: 0; border: 0; border-radius: inherit; font-size: 11px; }
+  .page-scan .fp-cam-grid #capture-btn.auto-busy::after { inset: 0; border-radius: inherit; animation: none; }
+  .page-scan .fp-cam-grid #capture-btn svg { width: 23px; height: 23px; }
   .page-scan .fp-camera .fp-cam-grid .fp-cam-finish:not(:disabled) {
     background: var(--primary); border-color: var(--primary); color: var(--primary-foreground);
   }
-  .page-scan .fp-camera.is-adding .fp-cam-grid .fp-coach { grid-area: 2 / 1 / -2 / -1; margin: 0; }
+  .page-scan .fp-cam-dock:not(:has(.fp-sync-shortcut:not([hidden]))) {
+    grid-template-rows: repeat(2, minmax(44px, 1fr));
+    grid-template-areas: "plan things shutter" "plan finish finish";
+  }
+  /* Place and redo use the full width. The guide stays on the camera. */
+  .page-scan .fp-camera.is-adding .fp-cam-grid { grid-template-rows: 1fr 56px; }
+  .page-scan .fp-camera.is-adding .fp-cam-dock { display: block; }
+  .page-scan .fp-camera.is-adding .fp-cam-grid .fp-coach { max-height: 100%; }
+  .page-scan .fp-camera.is-adding .fp-cam-grid .fp-cam-well {
+    display: flex; width: 100%; height: 100%; padding: 0;
+  }
   .page-scan .fp-camera .fp-cam-grid #infer-dialog {
-    display: none; position: static; grid-area: 2 / 1 / -2 / -1;
-    max-height: 100%; min-height: 0; background: var(--card);
+    display: none; position: static; grid-area: 1 / 1; max-height: 100%; min-height: 0; background: var(--card);
   }
   .page-scan .fp-camera .fp-cam-grid #infer-dialog.visible { display: flex; flex-direction: column; }
-  .page-scan .fp-cam-grid:has(#infer-dialog.visible) :is(.fp-cam-panel, .fp-coach, .fp-cam-lined, .fp-sync-shortcut, #capture-btn) { display: none; }
+  .page-scan .fp-cam-grid:has(#infer-dialog.visible) { grid-template-rows: minmax(0, 1fr) 52px; }
+  .page-scan .fp-cam-grid:has(#infer-dialog.visible) .fp-cam-head,
+  .page-scan .fp-cam-grid:has(#infer-dialog.visible) :is(.fp-cam-panel, .fp-sync-shortcut, #capture-btn) { display: none; }
+  .page-scan .fp-cam-grid:has(#infer-dialog.visible) .fp-cam-dock { display: flex; }
+  .page-scan .fp-camera .fp-cam-grid:has(#infer-dialog.visible) .fp-cam-well { display: flex; width: 100%; height: 100%; }
 }
-/* On small phones the hint and surface counts have priority over the room name. */
-@container camera (width < 430px) {
-  .page-scan .fp-camera .fp-cam-grid .fp-coach-line { font-size: 16px; line-height: 19px; }
-  .page-scan .fp-cam-grid .fp-coach-hint { font-size: 13px; line-height: 16px; }
-  .page-scan .fp-cam-grid:has(#capture-btn:not([hidden])) .fp-sync-caption { display: none; }
-}
-@container camera (width < 400px) {
+@container camera (width < 480px) {
+  .page-scan .fp-cam-grid :is(.fp-cam-more-word, .fp-cam-sending .fp-pill-label, .fp-cam-paused .fp-pill-label) {
+    position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
+  }
   .page-scan .fp-cam-grid .fp-coach-ctx { display: none; }
+  .page-scan .fp-cam-grid .fp-sync-caption { display: none; }
 }
-@container camera (width < 345px) {
-  .page-scan .fp-cam-grid .fp-cam-btn { padding-inline: 8px; }
-  .page-scan .fp-cam-grid .fp-cam-things svg, .page-scan .fp-cam-grid .fp-cam-finish-icon { display: none; }
-  .page-scan .fp-camera .fp-cam-grid .fp-cam-well button { font-size: 15px; }
-  .page-scan .fp-cam-grid :is(.fp-cam-sending, .fp-cam-paused) .fp-pill-label {
-    position: absolute; width: 1px; height: 1px; overflow: hidden;
-  }
-  .page-scan .fp-camera[data-layout="bottom"] .fp-cam-grid .fp-sync-caption,
-  .page-scan .fp-camera[data-layout="bottom"] .fp-cam-grid:has(#capture-btn:not([hidden])) .fp-sync-shortcut svg { display: none; }
-  .page-scan .fp-camera .fp-cam-grid .fp-sync-shortcut { padding-inline: 5px; }
-  .page-scan .fp-cam-grid .fp-sync-title { font-size: 14px; line-height: 17px; }
+@container camera (width < 360px) {
+  .page-scan .fp-cam-grid .fp-cam-paused { padding-inline: 2px; }
+  .page-scan .fp-cam-grid .fp-cam-live { font-size: 11px; padding-inline: 5px; }
+  .page-scan .fp-camera .fp-cam-grid .fp-coach-line { font-size: 15px; line-height: 18px; }
 }
-/* A short camera dock still needs both lines of coverage above the sync button. */
-@container camera (width < 345px) and (height < 240px) {
-  .page-scan .fp-camera[data-layout="bottom"] .fp-cam-grid { row-gap: 3px; }
-  .page-scan .fp-camera[data-layout="bottom"] .fp-cam-grid .fp-coach-line { font-size: 15px; line-height: 17px; }
-  .page-scan .fp-camera[data-layout="bottom"] .fp-cam-grid .fp-room-planes { margin-top: 1px; line-height: 14px; }
+@container camera (width < 336px) {
+  .page-scan .fp-cam-grid:has(#capture-btn:not([hidden])) .fp-cam-things svg { display: none; }
 }
-/* With all badges active, retain each icon and its accessible name. */
-@container camera (width < 490px) {
-  .page-scan .fp-cam-top:has(.fp-cam-paused:not([hidden]), .fp-cam-live.is-visible) .fp-cam-sending .fp-pill-label,
-  .page-scan .fp-cam-top:has(.fp-cam-live.is-visible) .fp-cam-paused .fp-pill-label {
-    position: absolute; width: 1px; height: 1px; overflow: hidden;
+@container camera (width < 320px) {
+  .page-scan .fp-cam-grid { --gap: 6px; }
+  .page-scan .fp-cam-grid .fp-sync-title { font-size: 14px; }
+  .page-scan .fp-camera .fp-cam-grid .fp-cam-well > button { padding-inline: 3px; font-size: 14px; }
+}
+@container camera (width < 380px) {
+  .page-scan .fp-cam-head:has(.fp-cam-live.is-visible) .fp-coach .fp-coach-line {
+    font-size: 14px; line-height: 16px; text-wrap: pretty;
   }
 }
-@container camera (width < 305px) {
-  .page-scan .fp-cam-grid .fp-cam-top { gap: 3px; }
-  .page-scan .fp-cam-grid .fp-cam-top:has(.fp-cam-paused:not([hidden]), .fp-cam-live.is-visible) .fp-cam-btn svg { display: none; }
-  .page-scan .fp-cam-grid .fp-cam-top .fp-pill { padding-inline: 4px; gap: 4px; }
+@container camera (width < 300px) {
+  .page-scan .fp-camera .fp-cam-grid #capture-btn { width: 44px; }
+  .page-scan .fp-camera .fp-cam-grid #things-btn { gap: 4px; }
+  .page-scan .fp-camera .fp-cam-grid .fp-cam-count { padding-inline: 3px; }
 }
-/* A short landscape rail gives sync and manual capture their own row. */
-@container camera (height < 460px) {
+@container camera (width < 265px) and (height < 410px) {
+  .page-scan .fp-cam-grid:has(#capture-btn:not([hidden])) .fp-cam-things svg { display: block; }
+  .page-scan .fp-cam-grid:has(#capture-btn:not([hidden])) .fp-cam-things-word { display: none; }
+}
+/* Long landscape sessions use the extra height for the map. */
+@container camera (height >= 410px) {
   .page-scan .fp-camera[data-layout="right"] .fp-cam-grid {
-    --map-size: min(148px, 54cqw, 100cqh - 166px);
-    grid-template-areas: "status status status" "plan advice advice" "sync sync shutter" "actions actions actions";
+    width: min(100cqw, 360px); height: min(100cqh, 640px);
   }
-  .page-scan .fp-camera[data-layout="right"] .fp-cam-grid .fp-sync-shortcut { margin: 0; }
-  .page-scan .fp-camera[data-layout="right"] .fp-cam-grid .fp-room-planes:not([hidden]) { display: block; }
-  .page-scan .fp-camera[data-layout="right"] .fp-cam-grid .fp-sync-caption { display: none; }
-}
-/* Taller rails stack the map and instruction above full-width actions. */
-@container camera (height >= 460px) {
-  .page-scan .fp-camera[data-layout="right"] .fp-cam-grid {
-    --map-size: min(216px, 100cqw, 100cqh - 300px);
-    width: min(100cqw, 340px); height: min(100cqh, 650px);
+  .page-scan .fp-camera[data-layout="right"] .fp-cam-dock {
     grid-template-columns: minmax(0, 1fr) auto;
-    grid-template-rows: 44px auto minmax(0, 1fr) auto var(--action-h);
-    grid-template-areas: "status status" "plan plan" "advice advice" "sync shutter" "actions actions";
+    grid-template-rows: minmax(110px, 1fr) repeat(3, 52px);
+    grid-template-areas: "plan plan" "sync sync" "things shutter" "finish finish";
   }
-  .page-scan .fp-camera[data-layout="right"] .fp-cam-grid :is(.fp-sync-shortcut, .fp-coach, .fp-cam-lined) { margin: 0; }
+  .page-scan .fp-camera[data-layout="right"] .fp-cam-dock:not(:has(.fp-sync-shortcut:not([hidden]))) {
+    grid-template-rows: minmax(110px, 1fr) repeat(2, 52px);
+    grid-template-areas: "plan plan" "things shutter" "finish finish";
+  }
+  .page-scan .fp-camera[data-layout="right"] .fp-cam-grid .fp-cam-things svg { display: block; }
 }
-@container camera (height >= 600px) {
-  .page-scan .fp-camera[data-layout="right"] .fp-cam-grid { --action-h: 116px; }
-  .page-scan .fp-camera[data-layout="right"] .fp-cam-grid:has(.fp-sync-retake:not([hidden])) { --action-h: 160px; }
-  .page-scan .fp-camera[data-layout="right"] .fp-cam-grid .fp-coach-ctx { display: block; }
-  .page-scan .fp-camera[data-layout="right"] .fp-cam-well { flex-direction: column; }
-  .page-scan .fp-camera[data-layout="right"] .fp-cam-well button { width: 100%; }
+
+/* A full-bleed desktop camera keeps the center clear for selecting tags.
+   Let the shutter and sync controls join the main actions only when present. */
+@media (min-width: 900px) and (min-height: 560px) and (orientation: landscape) {
+  .page-scan .fp-camera[data-layout="overlay"] .fp-cam-head {
+    position: absolute; inset: calc(var(--fp-cam-top) + 16px) 16px auto;
+    display: grid; justify-items: center; row-gap: 8px;
+  }
+  .page-scan .fp-camera[data-layout="overlay"] :is(.fp-cam-top, .fp-coach, .fp-cam-lined) {
+    position: static; grid-area: 1 / 1;
+  }
+  .page-scan .fp-camera[data-layout="overlay"] .fp-cam-top { width: 100%; }
+  .page-scan .fp-camera[data-layout="overlay"] .fp-cam-badges {
+    display: flex; align-items: center; flex-wrap: wrap; gap: 6px; max-width: calc(24% - 8px); align-self: flex-start;
+  }
+  .page-scan .fp-camera[data-layout="overlay"] .fp-cam-btn { height: 48px; }
+  .page-scan .fp-camera[data-layout="overlay"] .fp-coach {
+    transform: none; padding: 10px 20px; max-width: min(560px, 52%);
+  }
+  .page-scan .fp-camera[data-layout="overlay"] .fp-coach-line { font-size: 18px; line-height: 24px; }
+  .page-scan .fp-camera[data-layout="overlay"] .fp-cam-lined { grid-row: 2; }
+  .page-scan .fp-camera[data-layout="overlay"] .fp-cam-dock {
+    position: absolute; inset: auto 16px calc(var(--fp-cam-bottom) + 16px);
+    display: flex; justify-content: flex-end; align-items: flex-end; gap: 12px;
+  }
+  .page-scan .fp-camera[data-layout="overlay"] .fp-cam-panel {
+    position: static; margin-right: auto; flex: none;
+    width: clamp(148px, 21vh, 192px); height: auto; aspect-ratio: 5 / 6;
+  }
+  .page-scan .fp-camera[data-layout="overlay"] :is(.fp-sync-shortcut, .fp-cam-well) {
+    position: static; height: 68px; box-sizing: border-box;
+  }
+  .page-scan .fp-camera[data-layout="overlay"] .fp-sync-shortcut { max-width: 264px; padding-block: 4px; }
+  @media (max-width: 1024px) {
+    .page-scan .fp-camera[data-layout="overlay"] .fp-sync-caption { display: none; }
+  }
+  .page-scan .fp-camera[data-layout="overlay"] #capture-btn { position: relative; inset: auto; flex: none; width: 68px; height: 68px; }
+  .page-scan .fp-camera[data-layout="overlay"] .fp-cam-well {
+    gap: 8px; padding: 8px; border-radius: var(--radius-xl); min-width: 304px;
+  }
+  .page-scan .fp-camera[data-layout="overlay"] .fp-cam-well > button { height: 52px; min-width: 0; }
+  .page-scan .fp-camera[data-layout="overlay"] .fp-cam-things {
+    justify-content: center; background: var(--card); padding-inline: 16px; gap: 8px;
+  }
+  .page-scan .fp-camera[data-layout="overlay"] .fp-cam-count { min-width: 0; }
+  .page-scan .fp-camera[data-layout="sides"] .fp-cam-panel {
+    width: min(100%, 27cqh, 196px); aspect-ratio: 5 / 6;
+  }
+  @container (width < 150px) {
+    .page-scan .fp-camera[data-layout="sides"] .fp-cam-things {
+      flex-direction: column; gap: 0; line-height: 18px;
+    }
+  }
+  .page-scan .fp-camera:is([data-layout="overlay"], [data-layout="sides"]) .fp-cam-finish:not(:disabled) {
+    background: var(--primary); border-color: var(--primary); color: var(--primary-foreground);
+  }
+  .page-scan .fp-camera[data-layout="overlay"] #infer-dialog {
+    left: auto; right: 16px; bottom: calc(var(--fp-cam-bottom) + 96px); width: min(40vw, 420px);
+  }
+}
+
+/* Desktop dialogs use the available height and keep the heading and actions
+   on screen. Touch devices retain bottom sheets with their drag handles. */
+@media (min-width: 900px) and (min-height: 560px) and (orientation: landscape) and (pointer: fine) {
+  .page-scan:has(.fp-camera:is([data-layout="overlay"], [data-layout="sides"]):not([hidden])) .fp-sheet[open] {
+    top: var(--vv-top, 0px); margin: auto; max-height: calc(var(--vv-h, 100dvh) - 64px);
+    border-radius: var(--radius-2xl); animation: fp-fade-in var(--scan-dur-fade) linear;
+  }
+  .page-scan:has(.fp-camera:is([data-layout="overlay"], [data-layout="sides"]):not([hidden])) .fp-sheet.is-closing {
+    animation: fp-fade-out var(--scan-dur-fade) linear forwards;
+  }
+  .page-scan:has(.fp-camera:is([data-layout="overlay"], [data-layout="sides"]):not([hidden])) .fp-sheet-grab {
+    visibility: hidden; height: 10px;
+  }
+  .page-scan:has(.fp-camera:is([data-layout="overlay"], [data-layout="sides"]):not([hidden])) .fp-cam-map {
+    max-width: min(840px, 100dvh + 64px);
+  }
+  .page-scan:has(.fp-camera:is([data-layout="overlay"], [data-layout="sides"]):not([hidden])) .fp-cam-map .fp-sheet-body {
+    display: grid; grid-template-columns: minmax(0, 1fr) 224px;
+    grid-template-rows: auto 1fr; gap: 16px; padding-right: 24px;
+  }
+  .page-scan:has(.fp-camera:is([data-layout="overlay"], [data-layout="sides"]):not([hidden])) .fp-cam-map .fp-footprint.is-map { grid-area: 1 / 1 / 3; align-self: start; max-height: calc(100dvh - 160px); }
+  .page-scan:has(.fp-camera:is([data-layout="overlay"], [data-layout="sides"]):not([hidden])) .fp-cam-map .fp-room-coverage { margin: 0; text-align: left; }
+  .page-scan:has(.fp-camera:is([data-layout="overlay"], [data-layout="sides"]):not([hidden])) .fp-cam-map .fp-legend { margin-top: 0; border-top: 1px solid var(--border); padding-top: 16px; }
+}
+
+/* Let a rotated phone show the whole map beside its legend. Keep room for
+   system gestures and the Close button even on a short display. */
+@media (orientation: landscape) and (min-width: 520px) and (max-height: 559px) {
+  .page-scan .fp-cam-map .fp-sheet-body {
+    display: grid; grid-template-columns: minmax(0, 1fr) minmax(210px, 46%); grid-template-rows: auto 1fr;
+    gap: 8px 16px; padding-bottom: 8px;
+  }
+  .page-scan .fp-cam-map .fp-footprint.is-map {
+    grid-area: 1 / 1 / 3; align-self: start; max-height: calc(92dvh - 88px - env(safe-area-inset-bottom));
+  }
+  .page-scan .fp-cam-map .fp-room-coverage { text-align: left; margin: 0; }
+  .page-scan .fp-cam-map .fp-room-planes { margin: 0; }
+  .page-scan .fp-cam-map .fp-legend { margin-top: 0; }
+  .page-scan .fp-cam-map .fp-legend-items { gap: 3px; }
+  .page-scan .fp-cam-map .fp-legend-up { margin-top: 6px; }
+}
+
+/* The walk has no usable controls until the first camera session starts. */
+.page-scan .fp-camera.is-loading :is(.fp-cam-top, .fp-cam-dock, .fp-cam-lined) { display: none; }
+.page-scan .fp-camera.is-loading .fp-cam-head { display: contents; }
+.page-scan .fp-camera.is-loading .fp-cam-grid .fp-coach {
+  grid-area: 1 / 1 / -1 / -1; place-self: center; max-height: 100%;
 }

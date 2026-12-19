@@ -5,7 +5,7 @@
  * The geometry is the design kit's `footprint.js`, ported line for line so the drawings match the mockups: tile
  * gutters and corners by tile size, the 2 px trail on a casing, you as an arrow with a 60 degree wedge at 30%, things
  * as dots in a ring of the tile colour, the 1 m bar, names that never overlap, the Paused plate and the dashed outline
- * of a room not lined up. Presets set each size: `panel` (the camera's 136 px panel), `map` (the Floor map sheet),
+ * of a room not lined up. Presets set each size: `panel` (the camera's radar, 136 px by default), `map` (the Floor map sheet),
  * `hero` (Finish, 200 px tall), `plan` (the Room page and Plan, 240 px tall), `art` (A01) and `thumb` (48 px rows).
  *
  * SVG built from numbers. Colours are classes, styled in public/styles/app.css under `.page-scan`, so the theme and a
@@ -13,6 +13,7 @@
  * never a live region: a live map's name changes at most every 10 s (`FootprintLabel`).
  */
 import {
+  FOOTPRINT_TILE_M,
   gapDirection,
   seenShare,
   type FootprintGrid,
@@ -697,6 +698,13 @@ export function fpFootprint(doc: Document, room: FootprintRoom, options: Footpri
   return h(doc, 'div', `fp-footprint is-${options.preset ?? 'plan'}`, {}, [svg])
 }
 
+interface CameraPanel {
+  width: number
+  height: number
+  scale: (tile: number) => void
+  redraw?: () => void
+}
+
 /**
  * A footprint that redraws, for a live walk: the same element throughout, its name changed at most every 10 s and
  * never announced (no live region).
@@ -706,6 +714,7 @@ export class FootprintView {
   private readonly doc: Document
   private readonly preset: FootprintPreset
   private readonly label = new FootprintLabel()
+  private panel?: CameraPanel
 
   constructor(doc: Document, preset: FootprintPreset = 'panel') {
     this.doc = doc
@@ -713,9 +722,58 @@ export class FootprintView {
     this.el = h(doc, 'div', `fp-footprint is-${preset}`)
   }
 
+  /**
+   * Fit the radar to its own grid cell. The ruler lives beside the plane counts, outside the SVG.
+   * Observe only the map, so rotating a paused walk redraws it without a layout read on each frame.
+   */
+  observePanel(scaleElement: HTMLElement): () => void {
+    const ruler = h(this.doc, 'span', 'fp-radar-ruler', { 'aria-hidden': 'true' })
+    const label = h(this.doc, 'span')
+    scaleElement.replaceChildren(ruler, label)
+    const defaults = resolve({ preset: 'panel', scale: false })
+    const panel: CameraPanel = {
+      width: defaults.w!,
+      height: defaults.h!,
+      scale: (tile) => {
+        // Before the first pose, use the same 5 m fit as the first tile of a walk.
+        if (!tile) tile = sizeOf({ ...defaults, w: panel.width, h: panel.height }, 1, 1, manropeMeasure(this.doc)).t
+        const metre = tile / FOOTPRINT_TILE_M
+        // Keep a metre across phone sizes. On wider panels shorten the bar for the longer centimetre label.
+        const cm = metre <= 32 ? 100 : metre <= 52 ? 50 : metre <= 104 ? 25 : 10
+        const text = cm === 100 ? FOOTPRINT_SCALE_LABEL : `${cm} cm`
+        if (label.textContent !== text) label.textContent = text
+        ruler.style.setProperty('width', `${r2(metre * cm / 100)}px`)
+      },
+    }
+    this.panel = panel
+    panel.scale(0)
+    const Observer = this.doc.defaultView?.ResizeObserver
+    const observer = Observer && new Observer(([entry]) => {
+      if (!entry || this.panel !== panel) return
+      const { width, height } = entry.contentRect
+      if (width <= 2 * defaults.pad || height <= 2 * defaults.pad) return
+      if (width === panel.width && height === panel.height) return
+      panel.width = width
+      panel.height = height
+      if (panel.redraw) panel.redraw()
+      else panel.scale(0)
+    })
+    observer?.observe(this.el)
+    return () => {
+      observer?.disconnect()
+      if (this.panel === panel) this.panel = undefined
+    }
+  }
+
   /** Draws `room` as it is at `nowMs`. */
   draw(room: FootprintRoom, options: Omit<FootprintOptions, 'preset'>, nowMs: number): FootprintInfo {
-    const { svg, info } = drawFootprint(this.doc, room, { ...options, preset: this.preset })
+    const panel = this.panel
+    const frame = panel && { width: panel.width, height: panel.height, scale: false }
+    const { svg, info } = drawFootprint(this.doc, room, { ...options, preset: this.preset, ...frame })
+    if (panel) {
+      panel.redraw = () => this.draw(room, options, nowMs)
+      panel.scale(info.tile)
+    }
     const state = svg.getAttribute('data-state')
     if (!options.alt && (state === 'live' || state === 'paused' || state === 'ready')) {
       info.label = this.label.next(info.label, nowMs)

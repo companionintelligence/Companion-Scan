@@ -111,8 +111,8 @@ const COACH_ICONS: Partial<Record<CoachLine['icon'] & string, LucideName>> = {
 
 /** Builds the HUD into `host` (`#ar-overlay`), hidden until `show()`. */
 export function mountCamera(doc: Document, host: Element, handlers: CameraHandlers): CameraHud {
-  const timer = h(doc, 'span', 'fp-pill is-neutral is-glass is-rec fp-cam-timer', { role: 'timer', 'aria-label': timerLabel(0) }, [
-    h(doc, 'span', 'fp-pill-dot', { 'aria-hidden': 'true' }),
+  // Keep elapsed time available on demand to screen readers without an on-screen recording badge.
+  const timer = h(doc, 'span', 'fp-sr-only fp-cam-timer', { role: 'timer', 'aria-label': timerLabel(0) }, [
     h(doc, 'span', 'fp-pill-label', {}, [timerText(0)]),
   ])
   const sendingIcon = h(doc, 'span', 'fp-cam-sending-icon')
@@ -129,7 +129,7 @@ export function mountCamera(doc: Document, host: Element, handlers: CameraHandle
     id: 'scan-more-btn',
     type: 'button',
     'aria-haspopup': 'dialog',
-  }, [iconEl(doc, 'ellipsis'), CAMERA_COPY.more])
+  }, [iconEl(doc, 'ellipsis'), h(doc, 'span', 'fp-cam-more-word', {}, [CAMERA_COPY.more])])
   more.addEventListener('click', () => handlers.more())
 
   const context = h(doc, 'div', 'fp-coach-ctx')
@@ -138,7 +138,7 @@ export function mountCamera(doc: Document, host: Element, handlers: CameraHandle
   hint.hidden = true
   const arcProgress = h(doc, 'div', 'fp-room-planes', { id: 'room-arc-progress', 'aria-live': 'off' })
   arcProgress.hidden = true
-  const surfaces = h(doc, 'div', 'fp-room-planes', { id: 'room-plane-counts', 'aria-live': 'off' })
+  const surfaces = h(doc, 'span', 'fp-room-planes', { id: 'room-plane-counts', 'aria-live': 'off' })
   surfaces.hidden = true
   const mapCounts = h(doc, 'div', 'fp-room-planes')
   const mapNext = h(doc, 'div', 'fp-room-next')
@@ -146,14 +146,22 @@ export function mountCamera(doc: Document, host: Element, handlers: CameraHandle
   const mapViews = h(doc, 'div', 'fp-room-photos fp-room-angles')
   const mapSignal = h(doc, 'div', 'fp-room-coverage', {}, [mapCounts, mapNext, mapPhotos, mapViews])
   mapSignal.hidden = true
-  const coach = h(doc, 'div', 'fp-coach is-glass', { 'aria-live': 'polite' }, [context, sentence, hint, surfaces, arcProgress])
+  const coach = h(doc, 'div', 'fp-coach is-glass', { 'aria-live': 'polite' }, [context, sentence, hint, arcProgress])
 
   const panelView = new FootprintView(doc, 'panel')
-  const panel = h(doc, 'button', 'fp-cam-panel is-glass', { type: 'button', 'aria-label': CAMERA_COPY.mapButton }, [panelView.el])
+  const scale = h(doc, 'span', 'fp-radar-scale')
+  const legend = h(doc, 'span', 'fp-cam-legend', {}, [surfaces, scale])
+  const panel = h(doc, 'button', 'fp-cam-panel is-glass', {
+    type: 'button', 'aria-label': CAMERA_COPY.mapButton,
+  }, [panelView.el, legend])
+  const metric = (name: string, value: number) => h(doc, 'span', 'fp-radar-metric', {}, [
+    h(doc, 'span', 'fp-sr-only', {}, [name === 'Floor' ? 'Planes · ' : ' · ']),
+    name + ' ', h(doc, 'strong', '', {}, [String(value)]),
+  ])
 
   // Today's shutter, for a tester who turned Auto photos off in Developer tools (decision 6). Its look is today's.
   const shutter = h(doc, 'button', 'fp-cam-shutter', { id: 'capture-btn', type: 'button', 'aria-label': 'Capture' })
-  shutter.append(iconEl(doc, 'camera', 28))
+  shutter.append(iconEl(doc, 'camera', 28), h(doc, 'span', 'fp-spin', { 'aria-hidden': 'true' }))
   shutter.hidden = true
   // The experimental live feed's badge (WEBRTC_LIVE_ENABLED): shown while it streams, a tap stops it.
   const live = h(doc, 'button', 'fp-pill is-success is-glass is-tap fp-cam-live', { id: 'rtc-stream-btn', type: 'button', 'aria-label': CAMERA_COPY.liveLabel }, [
@@ -173,7 +181,8 @@ export function mountCamera(doc: Document, host: Element, handlers: CameraHandle
   status.hidden = true
   // ?debug=pose's readout of the camera's pose, as before.
   const pose = h(doc, 'div', '', { id: 'pose-readout', 'aria-hidden': 'true' })
-  const top = h(doc, 'div', 'fp-cam-top', {}, [timer, sending, pausedPill, live, h(doc, 'span', 'fp-cam-spacer'), more])
+  const badges = h(doc, 'div', 'fp-cam-badges', {}, [sending, pausedPill, live])
+  const top = h(doc, 'div', 'fp-cam-top', {}, [timer, badges, h(doc, 'span', 'fp-cam-spacer'), more])
 
   const count = h(doc, 'span', 'fp-cam-count', {}, ['0'])
   const things = h(doc, 'button', 'fp-cam-things', { id: 'things-btn', type: 'button', 'aria-haspopup': 'dialog', 'aria-label': thingsLabel(0) }, [
@@ -215,6 +224,7 @@ export function mountCamera(doc: Document, host: Element, handlers: CameraHandle
   const head = h(doc, 'div', 'fp-cam-head', {}, [top, coach, lined])
   const dock = h(doc, 'div', 'fp-cam-dock', {}, [panel, shutter, well])
   const controls = h(doc, 'div', 'fp-cam-controls', {}, [h(doc, 'div', 'fp-cam-grid', {}, [head, result, dock])])
+  let stopObserving: (() => void) | undefined
   let detach: (() => void) | undefined
   const element = h(doc, 'div', 'fp-stage fp-camera', { id: 'camera-hud', 'data-verdict': 'needs-rescan' }, [
     marks, pose, aim, controls, status,
@@ -241,8 +251,20 @@ export function mountCamera(doc: Document, host: Element, handlers: CameraHandle
     shownSending = key
     sending.hidden = key === 'none'
     sending.classList.toggle('is-warning', key === 'not-sending')
-    sendingIcon.replaceChildren(iconEl(doc, key === 'offline' ? 'cloud-off' : 'cloud-upload', 16))
-    sendingWord.textContent = key === 'offline' ? CAMERA_COPY.offline : key === 'not-sending' ? CAMERA_COPY.notSending : CAMERA_COPY.sending
+    sending.classList.toggle('is-neutral', key !== 'not-sending')
+    const icon = key === 'offline' ? 'cloud-off' : key === 'not-sending' ? 'triangle-alert' : 'cloud-upload'
+    sendingIcon.replaceChildren(iconEl(doc, icon, 16))
+    const description = key === 'offline' ? CAMERA_COPY.offline : key === 'not-sending' ? CAMERA_COPY.notSending : CAMERA_COPY.sending
+    sending.title = description
+    sendingWord.textContent = description
+  }
+
+  // Keep the shared instruction slot mutually exclusive, including the frame
+  // in which tracking recovers and an alignment confirmation arrives.
+  const showAlignment = (): void => {
+    const available = !coach.classList.contains('is-block') && hint.hidden && adding === null
+    lined.hidden = !available
+    coach.classList.toggle('is-confirming', available && linedTimer !== null)
   }
 
   const setCoach = (state: CameraState): void => {
@@ -256,11 +278,22 @@ export function mountCamera(doc: Document, host: Element, handlers: CameraHandle
       const text = state.photos.arc.complete ? 'Object arc complete' : `Object arc · ${state.photos.arc.views}/8 views`
       if (arcProgress.textContent !== text) arcProgress.textContent = text
     }
-    surfaces.hidden = !arcProgress.hidden || !coverage || adding !== null || blocking || !!state.hint || state.loading
+    // A hint can change at every pose. Keep the map and its scale stable as the coach changes.
+    const hideLegend = !coverage || state.loading
+    if (surfaces.hidden !== hideLegend) {
+      surfaces.hidden = hideLegend
+      if (hideLegend) panel.removeAttribute('aria-describedby')
+      else panel.setAttribute('aria-describedby', 'room-plane-counts')
+    }
     mapSignal.hidden = !coverage
     if (coverage) {
-      if (surfaces.textContent !== coverage.summary) {
-        surfaces.textContent = coverage.summary
+      if (mapCounts.textContent !== coverage.summary) {
+        const counts = coverage.counts
+        surfaces.classList.toggle('has-counts', !!counts)
+        if (counts) surfaces.replaceChildren(
+          metric('Floor', counts.floors), metric('Walls', counts.walls), metric('Ceiling', counts.ceilings),
+        )
+        else surfaces.textContent = coverage.summary
         mapCounts.textContent = coverage.summary
       }
       if (mapNext.textContent !== coverage.next) mapNext.textContent = coverage.next
@@ -271,6 +304,7 @@ export function mountCamera(doc: Document, host: Element, handlers: CameraHandle
     }
     const label = adding === null ? state.context : addingTitle
     const key = `${line.id}|${line.text}|${blocking ? '' : label}`
+    const changed = key !== shownCoach || state.hint !== shownHint
     if (key !== shownCoach) {
       shownCoach = key
       coach.classList.toggle('is-block', blocking)
@@ -298,6 +332,7 @@ export function mountCamera(doc: Document, host: Element, handlers: CameraHandle
       hint.hidden = !state.hint
       hint.textContent = state.hint ?? ''
     }
+    if (changed && linedTimer !== null) showAlignment()
   }
 
   const setReady = (on: boolean): void => {
@@ -310,9 +345,10 @@ export function mountCamera(doc: Document, host: Element, handlers: CameraHandle
   }
 
   let mapZoom = new PlanZoom()
+  let mapSize: Pick<FootprintOptions, 'width' | 'height'> = {}
   const drawMapSheet = (nowMs: number): void => {
     if (!mapView || !lastRoom) return
-    const { tile } = mapView.draw(lastRoom.room, { ...lastRoom.options, view: mapZoom.view }, nowMs)
+    const { tile } = mapView.draw(lastRoom.room, { ...lastRoom.options, ...mapSize, view: mapZoom.view }, nowMs)
     mapZoom.drawn(tile)
   }
 
@@ -321,16 +357,31 @@ export function mountCamera(doc: Document, host: Element, handlers: CameraHandle
     mapView = new FootprintView(doc, 'map')
     mapZoom = new PlanZoom()
     mapZoom.attach(mapView.el, () => drawMapSheet(performance.now()))
+    // Size to the sheet's content, including when the phone rotates while paused.
+    // A layout read on every pose would stall the camera.
+    const Observer = doc.defaultView?.ResizeObserver
+    const resize = Observer && new Observer(([entry]) => {
+      if (!entry || entry.target !== mapView?.el || entry.contentRect.width <= 0) return
+      const width = Math.floor(entry.contentRect.width)
+      const height = Math.floor(entry.contentRect.height)
+      if (!height || (width === mapSize.width && height === mapSize.height)) return
+      mapSize = { width, height }
+      drawMapSheet(performance.now())
+    })
     const legend = fpFootprintLegend(doc)
     mapSheet = openSheet(doc, {
       title: CAMERA_COPY.mapTitle,
       body: [mapSignal, mapView.el, legend],
       className: 'fp-cam-map',
       onClose: () => {
+        resize?.disconnect()
         mapSheet = null
         mapView = null
       },
     })
+    mapSize = mapView.el.clientWidth && mapView.el.clientHeight
+      ? { width: mapView.el.clientWidth, height: mapView.el.clientHeight } : {}
+    resize?.observe(mapView.el)
     drawMapSheet(performance.now())
   }
   panel.addEventListener('click', openMap)
@@ -341,8 +392,17 @@ export function mountCamera(doc: Document, host: Element, handlers: CameraHandle
     show() {
       element.hidden = false
       detach ??= followCamera(doc, element)
+      stopObserving ??= panelView.observePanel(scale)
     },
     hide() {
+      if (linedTimer !== null) {
+        clearTimeout(linedTimer)
+        linedTimer = null
+        lined.replaceChildren()
+        showAlignment()
+      }
+      stopObserving?.()
+      stopObserving = undefined
       detach?.()
       detach = undefined
       element.hidden = true
@@ -398,7 +458,9 @@ export function mountCamera(doc: Document, host: Element, handlers: CameraHandle
       linedTimer = setTimeout(() => {
         lined.replaceChildren()
         linedTimer = null
+        showAlignment()
       }, LINED_UP_MS)
+      showAlignment()
     },
     setAdding(line, title) {
       addingTitle = title ?? WALK_COPY.addThing
