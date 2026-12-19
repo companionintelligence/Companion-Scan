@@ -208,7 +208,13 @@ export function walkStage(canvas: HTMLCanvasElement) {
           disposeSplat(alternate)
         }
         alternate = model
-      } else fit = model
+      } else {
+        if (fit) {
+          scene.remove(fit.mesh)
+          disposeSplat(fit)
+        }
+        fit = model
+      }
       attachSparkRenderer(renderer, scene)
       // Sorting can finish after an idle frame, especially when comparing two
       // models on a slow GPU. Present the new ordering even if the camera rests.

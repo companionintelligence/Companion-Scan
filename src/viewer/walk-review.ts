@@ -10,6 +10,7 @@ import {
   matchesRoom,
   roomFrames,
   reviewInput,
+  readWalkSplat,
   solvedViews,
   visibleTags,
   openingFrame,
@@ -46,6 +47,7 @@ export function openWalk(host: Host, initial: Layer) {
   const id = scan.sessionId
   const base = walkBase(scan)
   if (!id || !base || !host.current()) return
+  const walkSessionId = id
   const direct = scan.filename !== id + '.glb'
   const dialog = document.createElement('dialog')
   dialog.className = 'walk-review'
@@ -351,6 +353,7 @@ export function openWalk(host: Host, initial: Layer) {
       if (!r.ok) throw Error('Missing layer')
       return r
     }
+    let splatRevision: string | undefined
     async function load(layer: Layer) {
       if (layer === 'photo') return
       if (layer === 'plan') {
@@ -420,22 +423,13 @@ export function openWalk(host: Host, initial: Layer) {
         const bytes = await readBodyWithin(await one('.glb'), device)
         if (allowed()) await stage.cloud(bytes)
       } else {
-        const info = await (await one('.splat-train.manifest.json')).json()
-        if (
-          info.status !== 'ok' ||
-          info.quality?.degenerate ||
-          info.poseFrame !== 'capture' ||
-          !walk.tracked.length
-        )
-          throw Error('No tracked fit')
-        if (
-          !Number.isSafeInteger(info.gaussianCount) ||
-          info.gaussianCount < 1 ||
-          splatCountProblem(info.gaussianCount, device)
-        )
-          throw Error('Budget')
-        const bytes = await readBodyWithin(await one('.splat.ply'), device)
-        if (allowed()) await stage.splat(bytes)
+        const result = await readWalkSplat(walk, scan.scanId, walkSessionId, SPLAT_BUDGETS[device].maxSplats,
+          async () => (await one('.splat-train.manifest.json')).json(),
+          async () => readBodyWithin(await one('.splat.ply'), device), splatRevision)
+        if (result && allowed()) {
+          await stage.splat(result.bytes)
+          splatRevision = result.revision
+        }
       }
     }
     const message = (text: string) => {
@@ -575,6 +569,8 @@ export function openWalk(host: Host, initial: Layer) {
       message('Loading ' + labels[next].toLowerCase() + '…')
       try {
         await (loaded[next] ??= load(next))
+        // Keep a single in-flight read. A later selection must recheck the manifest.
+        if (next === 'splat') delete loaded.splat
         if (!allowed() || token !== version) return
         message('')
         if (next === 'plan') {
@@ -605,7 +601,9 @@ export function openWalk(host: Host, initial: Layer) {
         message(
           (e as Error).message === 'no-plan'
             ? 'No floor plan was saved for this walk. Load room data on the headset before scanning to include measured walls, floor and ceiling.'
-            : 'This layer could not be opened here. Check Scan results in the editor.',
+            : next === 'splat'
+              ? 'No stable splat matched this walk. Check tracking and try again after training finishes.'
+              : 'This layer could not be opened here. Check Scan results in the editor.',
         )
       }
     }
