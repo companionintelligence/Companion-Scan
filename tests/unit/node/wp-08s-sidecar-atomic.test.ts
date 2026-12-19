@@ -30,7 +30,9 @@ test('the atomic writer writes a temporary file beside the target and renames it
 
 test('every place that rewrites a scan sidecar goes through it', () => {
   // The five scan writers cover ingest, calibration, reassignment, merging and the consented Quest room.
-  assert.equal(main.split('writeJsonAtomic(').length - 1, 10, 'the definition, five scan writers and four Quest session or frame writers')
+  assert.equal(main.split('writeJsonAtomic(').length - 1, 11, 'the definition, five scan writers, four Quest session or frame writers and one mask receipt')
+  assert.match(main, /await writeJsonAtomic\(dir \+ '\/session\.json', \{ \.\.\.record, maskJobId: value\.jobId \}\)/,
+    'pinning the mask job preserves the saved session and atomically adds its receipt')
   assert.match(main,
     /writeJsonAtomic\(scanMetaPath\(scan\.filename\), \{\s*\.\.\.previous, sceneGraph: room, \.\.\.\(attach \? \{ roomMesh: mesh \} : \{\}\), \.\.\.boxes\?\.patch,\s*\}\)/,
     'attaching a room preserves the existing sidecar and atomically writes the map, optional mesh and reviewed boxes together')
