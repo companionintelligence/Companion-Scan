@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { reconstructionGrants, verifyReconstructionInput } from '../../../server/world/reconstruction_grants.ts'
+import { currentReconstructionSource, reconstructionGrants, verifyReconstructionInput } from '../../../server/world/reconstruction_grants.ts'
 import type { WorldProject, WorldJob } from '../../../src/world/types.ts'
 
 function fixture(failWrite = false) {
@@ -118,4 +118,18 @@ test('quoted jobs retain the input revision through dispatch; a changed or missi
   const other=await f.grant()
   assert.equal((await f.request('submit',other)).status,409)
   assert.deepEqual(f.stats(),[1,0])
+})
+
+test('a stale Place row, missing session or one-sided Quest registration cannot authorize compute',async()=>{
+  const {w} = fixture()
+  const scan = w.scans[0]
+  const meta = {sessionId:scan.sessionId,projectId:'here'}
+  w.projectId = 'here'
+  assert.equal(await currentReconstructionSource(w,scan,meta,''),true)
+  assert.equal(await currentReconstructionSource(w,scan,null,''),false)
+  assert.equal(await currentReconstructionSource(w,scan,{...meta,sessionId:'different'},''),false)
+  assert.equal(await currentReconstructionSource(w,scan,{...meta,source:'quest-passthrough'},'absent-session'),false)
+  assert.equal(await currentReconstructionSource(w,scan,{...meta,projectId:'moved'},''),false)
+  w.projectId = null
+  assert.equal(await currentReconstructionSource(w,scan,meta,''),false)
 })

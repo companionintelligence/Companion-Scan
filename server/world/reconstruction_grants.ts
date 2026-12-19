@@ -2,6 +2,8 @@
  * exactly one existing scan and operation. No input bytes or file paths leave
  * this API. Restart invalidates grants, not the world's persisted jobs. */
 import { Hono, type Context } from 'hono'
+import { photoSessionMatches } from '../photo_session.ts'
+import { belongsToWorldProject, scanProjectId } from './world_membership.ts'
 import { readTextCapped } from '../wp-a-body.ts'
 import { randomBytes } from 'node:crypto'
 import { activeMemberForToken, worldRequestTokens } from './world_access.ts'
@@ -16,7 +18,7 @@ type Grant = {
 type Host = {
   get(slug:string):Promise<WorldProject|null|undefined>
   edit(slug:string, mutate:(world:WorldProject)=>Promise<WorldJob|null>):Promise<WorldJob|null>
-  fingerprint(scan:ScanManifest):Promise<{key:string; frames:number}|null>
+  fingerprint(scan:ScanManifest, world:WorldProject):Promise<{key:string; frames:number}|null>
   queue(world:WorldProject, type:Operation, scanId:string):{job:WorldJob; created:boolean}
   start(slug:string, jobId:string):Promise<void>
   cancel(slug:string, jobId:string):Promise<void>
@@ -26,8 +28,17 @@ type Host = {
 // A queue delay or a long fit must not consume the client's entire status
 // window. Once submitted, a grant can only refer to its persisted job.
 const TRACKING_MS = 24 * 60 * 60_000
+// During a Place handover the old manifest can outlive the sidecar filing.
+// Require a two-way session link before reading the keyframe log.
+export async function currentReconstructionSource(world:WorldProject, scan:ScanManifest,
+  meta:Record<string,unknown>|null, dir:string) {
+  if (!meta || !scan.sessionId || meta.sessionId !== scan.sessionId ||
+      !belongsToWorldProject(world.projectId ?? null, scanProjectId(meta))) return false
+  return meta.source !== 'quest-passthrough' || await photoSessionMatches(dir, scan, meta)
+}
+
 export async function verifyReconstructionInput(scan:ScanManifest, payload:WorldJob['payload'],
-  fingerprint:Host['fingerprint']) {
+  fingerprint:(scan:ScanManifest)=>ReturnType<Host['fingerprint']>) {
   const expected = payload?.['reconstructionFingerprint']
   if (expected === undefined) return // ordinary jobs have no quoted revision
   if (typeof expected !== 'string' || (await fingerprint(scan))?.key !== expected)
@@ -77,7 +88,7 @@ export function reconstructionGrants(host:Host) {
       Object.keys(body).some(k => k !== 'operation' && k !== 'scanId')) return c.json({error:'Choose one scan and operation.'},400)
     const scan = w.scans.find(s=>s.scanId === body.scanId)
     if (!scan || !scan.sessionId) return c.json({error:'Missing scan session.'},404)
-    const input = await host.fingerprint(scan)
+    const input = await host.fingerprint(scan,w)
     if (!input || input.frames < 1) return c.json({error:'No saved frames.'},409)
     for (const [k,v] of grants) if (!v.submitting && v.expires <= now()) grants.delete(k)
     if (grants.size >= 256) return c.json({error:'Too many active quotes.'},429)
@@ -93,7 +104,7 @@ export function reconstructionGrants(host:Host) {
     const job = await host.edit(g.slug,async w => {
       if (!scoped(w,g)) return null
       const scan = w.scans.find(s=>s.scanId === g.scanId)
-      if (!scan || (await host.fingerprint(scan))?.key !== g.fingerprint || !scoped(w,g)) return null
+      if (!scan || (await host.fingerprint(scan,w))?.key !== g.fingerprint || !scoped(w,g)) return null
       const queued = host.queue(w,g.operation,g.scanId)
       created = queued.created
       // Attaching to another revision (or to an ordinary, unbound job)
