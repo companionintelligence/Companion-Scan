@@ -1,5 +1,7 @@
 # Companion Scan desktop shell
 
+[Scan a room](../docs/product/SCAN_A_ROOM.md#browser) shows the desktop **browser** controls. For the installed editor, start with a saved walk and [compare its floor plan](../docs/product/SCAN_A_ROOM.md#compare-walks). Run the [desktop keyboard checks](../tests/mock-footprint-desktop.spec.ts) in a browser and test the [phone server](../tests/unit/node/desktop_phone_server.test.ts) separately.
+
 Tauri 2 wraps the bundled Scan web app for Windows, macOS and Linux. The app, **Companion
 Scan Editor**, is the Place Scan Editor and viewer. It connects to the Scan server whose https address the
 person sets in it (the editor asks for one when none is set); it does not run the Scan
@@ -93,8 +95,9 @@ is the scanner link the server gave, with its key, as the share codes are.
   scanner has no service worker: uploads wait in the page's own queue while the network is away.
 
 Tried on 2026-12-07 on a Mac, with the built scanner and a stand-in Scan server, from a desktop
-Chromium: the pages, the engine, uploads and the live-update socket worked. No phone has opened
-it, and no Windows or Linux build of it has been made.
+Chromium. The pages, engine, uploads and live-update socket worked. The
+[18 December desktop builds](https://github.com/companionintelligence/Companion-Scan/actions/runs/50436936982)
+include Windows, Linux and universal macOS packages. Test a real phone against each host separately.
 
 On 2026-12-07/08 a test copy of the whole app ran on a Mac against a local server container. Start
 showed the address and QR code, and the scanner answered over loopback; the network addresses did

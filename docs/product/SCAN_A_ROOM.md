@@ -1,0 +1,72 @@
+# Scan a room and check the result
+
+Try one room first. Pick a floor corner and a second, easy-to-find spot about two metres away. If you use a second device, use those spots in the same order. The first gives the scans a common starting point and the second sets the direction.
+
+[Phone](#phone) · [Quest](#quest) · [Browser](#browser) · [Check the save](#check-the-save) · [Compare walks](#compare-walks)
+
+The pictures show test scenes and example data from the [display checks](../testing/SCAN_CONTROLS.md). A fixture can show where to tap. It cannot tell you how well the camera tracks or recognises objects.
+
+## Before you start
+
+1. **Sign in.** On a computer signed in to your Scan server, open **Sign in another device** (`/pair.html`). Keep that tab open. **Enlarge QR code** keeps the invitation. Scan it with the phone camera and open the app link, or choose **Scan QR** on Quest. On a returning Quest, look under **Settings** when signed out.
+2. **Check the request.** For **Quick approval**, match the six digits before approving on the computer. For **Scan server** or **CI-Portal**, follow the link and compare the letters. If the camera cannot read the QR, use the eight letters below it. Generate a fresh invitation for each device. See [pairing checks](../../tests/mock-qr-sign-in.spec.ts) and [Quest sign-in](../targets/meta-quest.md#sign-in-and-scan).
+3. **Pick the destination.** For a phone and Quest together, use the same server and account. On the phone choose **Start or join a room → Start room**, select the Place and choose **Get room code**. On Quest open **Settings → Join room** and check the destination before continuing. These eight **digits** select a room for one walk. You still need both floor marks for alignment. See [room codes](../paired-room.md) and [join tests](../../tests/unit/node/shared_room.test.ts).
+
+## Phone
+
+<table>
+  <tr>
+    <td width="35%" valign="top"><img src="../images/screens/scan-controls/phone.png" width="270" alt="Phone camera above the guidance, with a floor arrow, a coverage map at left and scan controls at right"></td>
+    <td valign="top">
+      <p><strong>Start with the floor.</strong> Start a room walk and move the phone slowly from side to side. For reconstruction, check <strong>More → Photos for 3D</strong> and review where the images will go before enabling it.</p>
+      <p><strong>Set the direction.</strong> Where <strong>Sync point</strong> is available, aim the ring at your first spot. Tap when the ring is ready. Aim at the second spot at least 60 cm away, then tap again. Look for <strong>Sync point set</strong>. If you see <strong>Floor changed</strong>, redo the first point on the new floor.</p>
+      <p><strong>Read the map.</strong> In portrait the suggestion sits below the picture. Screen readers can announce elapsed time. The map at left shows the path, scale and available surface counts. Tap to enlarge. Here, <strong>Ceiling 0</strong> is a cue to tilt up and pause. <strong>Room planes unavailable</strong> means the scanner has no surface counts to show.</p>
+      <p><strong>Check a label.</strong> Open <strong>Things</strong> to review suggestions. The shutter appears for manual photos. In landscape, look for the controls to the right of the camera.</p>
+    </td>
+  </tr>
+</table>
+
+[Camera and floor guide tests](../../tests/mock-native-ar.spec.ts) · [Shutter and guidance](../../tests/mock-footprint-camera.spec.ts) · [Walk options](../../tests/mock-footprint-walk.spec.ts)
+
+## Quest
+
+<img src="../images/screens/scan-controls/quest.png" width="510" alt="Quest wrist panel with 39 frames sent, 3 queued, a measured room preview and the red Stop and save square at left">
+
+1. Open **Settings** and choose **Left wrist** or **Right wrist**. Raise that wrist and point with the other hand. While idle choose **Load room**. If necessary complete **Space Setup** and check that the outline fits the room.
+2. Press the square **Start scan** at far left or press **X**. When a map is available, review the server and choose **Start + room** to include measured planes when saving. Mesh sharing has its own choice. **Photos only** leaves out the map, mesh and sync point.
+3. With the room included, choose **Sync point**. Pinch the same two floor spots in order. Open **Room map** to compare your location with the walls. Where space allows, the [small grid dots](../../meta/app/src/main/java/com/companionintelligence/scan/quest/RoomMapView.kt) are half a metre apart. If the outline cuts through the room, finish this walk and redo Space Setup before the next one.
+4. Walk around an object and pause at a second angle. Aim at its label and pinch or pull the trigger. Use **Scene** to inspect objects and planes, or **Edit box** to adjust a selection. Treat the box as an estimate. Use measured outlines for room dimensions.
+
+[Wrist and box controls](../targets/meta-quest.md#wrist-controls-and-object-boxes) · [Panel checks](../../meta/app/src/test/java/com/companionintelligence/scan/quest/ControlPanelScreensTest.kt) · [Room capture checks](../../meta/app/src/test/java/com/companionintelligence/scan/quest/scene/RoomCaptureTest.kt)
+
+## Browser
+
+| Desktop web scanner | Immersive WebXR panel |
+|---|---|
+| ![Desktop test scene with coverage at lower left and actions grouped at lower right](../images/screens/scan-controls/browser.png) | ![WebXR panel showing guidance, Things, Sync point and Finish and exit](../images/screens/scan-controls/webxr.png) |
+| Use the map at lower left. Open **Things** at lower right or **More** at the top. Press Escape to return to the control that opened the panel. The [installed desktop app](../../desktop/README.md) is for editing and viewing. | In a supported headset browser, point and pinch or use the trigger. **Finish & exit** returns you to the browser to review and save. Available actions depend on the session. |
+
+[Desktop keyboard checks](../../tests/mock-footprint-desktop.spec.ts) · [WebXR panel checks](../../tests/mock-webxr-session-panel.spec.ts) · [Headset browser sign-in](../../tests/mock-xr-browser-sign-in.spec.ts)
+
+## Check the save
+
+Walk past the same features from several angles. Include the floor, adjoining walls, ceiling edges and doorways. Pause at each angle so the views overlap.
+
+| If you see | What to do |
+|---|---|
+| **Finish** on the phone | Check the Place and room. For a paired walk, look for **Sync point ready** and choose **Save with sync point**. For an ordinary walk use **Save room** when offered. |
+| **Tracking changed** or **Floor marks unverified** | Use **Mark two floor spots** again if offered. **Save without sync** keeps a separate walk. On Quest, if tracking resets, check the floor before starting a new walk. |
+| **Stop & save** on Quest | Press the same left square or **B**. Wait for the save. For a joined, marked walk, check **Place confirmed**, **room planes saved** and **Sync point saved** separately. |
+| The phone kept a refused upload locally | Check **Scans on this phone** and retry against the original server. If local storage is full and the walk stays open, keep the app open while you restore connectivity. |
+
+[Phone save states](../../tests/unit/node/footprint_finish.test.ts) · [Retry and local storage](../../tests/mock-native-ar.spec.ts) · [Quest confirmation checks](../targets/meta-quest.md#join-a-room-from-your-phone)
+
+## Compare walks
+
+Open **Capture status** at `/capture/console` on the signed-in server. Check the mark, direction and floor plan for each walk. A photo count alone cannot establish alignment.
+
+In `/editor`, select the scan and open **Items → Photo tags** to check suggestions against the pictures. Use **Review scan → Compare walks**, pick the other walk and choose **Overlay**. Compare arrows, shared walls, paths and any excluded photos. If the plans disagree, choose **Keep separate** and repeat the questionable pass.
+
+When both models are ready and **Combine in 3D** is available, compare **Show original** with **Show combined**. **Save combined GLB** downloads a separate copy. Keep the original walks.
+
+[Tag review](../../tests/mock-editor-frame-tags.spec.ts) · [Comparison and export checks](../../tests/mock-editor-paired-walks.spec.ts) · [Reconstruction options](../targets/room-reconstruction.md)

@@ -28,6 +28,7 @@ COPY scripts/copy-draco.mjs ./scripts/copy-draco.mjs
 COPY scripts/copy-ort-wasm.mjs ./scripts/copy-ort-wasm.mjs
 # vite.config.ts imports the HTTPS certificate check it shares with the device preflight; without it the config does
 # not load. tests/unit/node/wp-docker-server-imports.test.ts holds this stage to vite.config.ts's imports.
+COPY scripts/lib/check-runtime-assets.mjs ./scripts/lib/check-runtime-assets.mjs
 COPY scripts/lib/tailscale-cert.mjs ./scripts/lib/tailscale-cert.mjs
 RUN node scripts/copy-draco.mjs && node scripts/copy-ort-wasm.mjs && npx vite build
 

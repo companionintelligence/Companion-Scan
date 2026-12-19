@@ -1,5 +1,7 @@
 # Android XR probe (XREAL Aura)
 
+Looking for the scanner? Start with the [XREAL checklist](../docs/testing/FIRST_RUN_XREAL_AURA.md) and [WebXR controls](../docs/product/SCAN_A_ROOM.md#browser). Record [browser panel checks](../tests/mock-webxr-session-panel.spec.ts) separately from this camera probe.
+
 A small Android app, **Scan Probe** on the launcher, that tests whether an XREAL Aura can capture the way the Quest app does: Camera2 frames from the
 glasses' camera, each paired with the glasses' pose on the same clock. It writes a short recording in the shape of a Scan
 capture session. It is the spike for wave 17 ticket

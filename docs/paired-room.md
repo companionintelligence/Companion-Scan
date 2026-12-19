@@ -1,5 +1,7 @@
 # Scan the same room twice
 
+For illustrated phone, Quest and browser controls, see [Scan a room](product/SCAN_A_ROOM.md). Use the [capture checklist](testing/SCAN_CONTROLS.md#verify-the-saved-room) to verify both saves before combining.
+
 Sign in to the **same account and server** on both devices. On the phone, open
 **Settings → Check capture setup** to check the server, Place and available
 processing. Make sure both devices can see the same two floor spots. Use a

@@ -1,5 +1,7 @@
 # Device test kit
 
+Use [Check the scanner controls](SCAN_CONTROLS.md) for a short pass after preflight, including the phone map, keyboard focus, wrist controls and saved-room comparison.
+
 Start here before any phone, tablet, headset or Mac test. Run the preflight first, on the box that serves the app or from a dev machine.
 
 ```bash
