@@ -3,6 +3,7 @@
  * further away. Comparing centres alone also confuses adjacent thin items.
  */
 import { conjugateQuat, rotateVectorByQuat } from '../../src/shared/pose-math.ts'
+import type { Quat, Vec3 } from '../../src/world/types.ts'
 import type { ScanTags } from '../scan_tags.ts'
 
 type Candidate = ScanTags['candidates'][number]
@@ -20,6 +21,22 @@ const BOUNDARY_ROUNDOFF_M = 1e-12
 // No partial matching at the work limit. A later box could make an earlier match ambiguous.
 const MAX_CELL_TESTS = 2_000_000
 const MIN_CELLS = 6
+
+/** Two thin surfaces can occupy the same 5 cm cell. Use the measured
+ * (unquantized) extent as a veto: any separating box axis proves a gap.
+ * Allow one depth unit for rounding when projecting into scan space. */
+function separated(centre: Vec3, extent: Vec3, box: Vec3, size: Vec3, inverse: Quat): boolean {
+  const local = rotateVectorByQuat(inverse, { x: centre.x - box.x, y: centre.y - box.y, z: centre.z - box.z })
+  // The projected extent is the sum of the absolute projected edge lengths.
+  const x = rotateVectorByQuat(inverse, { x: extent.x, y: 0, z: 0 })
+  const y = rotateVectorByQuat(inverse, { x: 0, y: extent.y, z: 0 })
+  const z = rotateVectorByQuat(inverse, { x: 0, y: 0, z: extent.z })
+  for (const axis of ['x', 'y', 'z'] as const) {
+    const span = Math.abs(x[axis]) + Math.abs(y[axis]) + Math.abs(z[axis])
+    if (Math.abs(local[axis]) > (size[axis] + span) / 2 + 0.001 + BOUNDARY_ROUNDOFF_M) return true
+  }
+  return false
+}
 
 /** Both directions must name just one plausible partner. A smaller patch
  * (at least three cells and 35% of a mask) may veto a merge, but is never
@@ -76,6 +93,7 @@ export function splatMaskLinks(candidates: readonly Candidate[]): Map<string, Li
       const diagonal = Math.hypot(size.x, size.y, size.z)
       if (diagonal > 2 * visible + CELL_M || visible > 1.5 * diagonal + CELL_M ||
           Math.hypot(mask.worldPos.x - x, mask.worldPos.y - y, mask.worldPos.z - z) > diagonal / 2 + CELL_M) continue
+      if (separated(mask.worldPos, mask.size, box.worldPos, size, inverse)) continue
       links.set(box.objectId, { maskId: mask.objectId, insideCells, supportedCells })
     }
   }

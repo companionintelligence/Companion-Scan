@@ -173,7 +173,7 @@ test('oven surface cells at the half-voxel boundary survive an equivalent yaw an
   // The simulated kitchen oven ends at z=0.65. Its front-face samples
   // quantize to z=0.675. All 48 cells are exactly half a cell outside.
   box.worldPos = { x: 3.96, y: 0.47, z: 0.625 }
-  mask.worldPos = { x: 4.15, y: 0.45, z: 0.675 }
+  mask.worldPos = { x: 4.15, y: 0.45, z: 0.65 }
   mask.size = { x: 0.2, y: 0.6, z: 0 }
   mask.cells5cm = Array.from({ length: 48 }, (_, i) => [81 + i % 4, 3 + Math.floor(i / 4), 13, 2])
   const depth = 0.65 - 0.60
@@ -191,4 +191,21 @@ test('oven surface cells at the half-voxel boundary survive an equivalent yaw an
   box.worldPos.x += shift
   box.worldPos.z -= 0.001
   assert.equal(splatMaskLinks(tags.candidates).size, 0)
+})
+
+test('a thin door at the same 5 cm cells as the oven cannot claim its box', async t => {
+  const [mask, box] = (await (await fixture(t)).read()).candidates
+  box.label = mask.label = 'oven door'
+  box.worldPos = { x: 3.96, y: 0.47, z: 0.625 }
+  box.size = { x: 0.05, y: 0.74, z: 0.66 }
+  box.rotation = sideOn
+  mask.worldPos = { x: 3.95643, y: 0.45812, z: 0.67318 }
+  mask.size = { x: 0.53761, y: 0.46365, z: 0.01466 }
+  mask.cells5cm = Array.from({ length: 80 }, (_, i) => [74 + i % 10, 5 + Math.floor(i / 10), 13, 2])
+  // The visible extent starts at z=0.66585 while the oven ends at 0.65.
+  assert.equal(splatMaskLinks([mask, box]).size, 0)
+  // The door's own 3 cm box overlaps the same unrounded measurements.
+  box.worldPos.z = 0.665
+  box.size = { x: 0.03, y: 0.48, z: 0.56 }
+  assert.equal(splatMaskLinks([mask, box]).size, 1)
 })
