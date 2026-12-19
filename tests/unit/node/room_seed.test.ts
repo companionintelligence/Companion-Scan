@@ -124,6 +124,13 @@ test('simulated depth keeps foreground occlusion, one coordinate frame and no so
   const meta = { source: 'Meta XR Simulator', simulated: true, trainingEye: 'left', poses: records.length }
   await writeFile(join(input, 'replay.json'), JSON.stringify(meta))
   await writeFile(join(input, 'room.json'), JSON.stringify({ ...room, arRunId: undefined }))
+  const alternate = join(session, 'alternate')
+  const selected = [records[0]!.file, records[2]!.file]
+  await assert.rejects(replayMaskDepth(input, join(session, 'bad'), 2, [selected[0], '../outside.jpg']))
+  await assert.rejects(replayMaskDepth(input, join(session, 'duplicate'), 2, [selected[0], selected[0]]))
+  await replayMaskDepth(input, alternate, 2, selected)
+  const listed = await readFile(join(alternate, 'keyframes.jsonl'), 'utf8')
+  assert.deepEqual(listed.trim().split('\n').map(line => JSON.parse(line).file), selected)
   const result = await replayMaskDepth(input, output, 3)
   assert.equal(result.frames, 3)
   assert.equal(result.depthSource, 'simulator-mesh')
