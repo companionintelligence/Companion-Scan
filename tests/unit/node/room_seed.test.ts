@@ -1,0 +1,109 @@
+import assert from 'node:assert/strict'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { test, type TestContext } from 'node:test'
+import sharp from 'sharp'
+import { measuredSeed } from '../../../scripts/lib/room-seed.mjs'
+import { SPLAT_HOLDOUT_EVERY } from '../../../server/splat/splat_holdout.ts'
+
+// A blue 25 cm square at 1 m casts a visibility shadow on a green wall at 2 m.
+// Render the JPEGs analytically so the expected colors are independent of the rasterizer.
+const lens = { width: 128, height: 96, fx: 128, fy: 128, cx: 64, cy: 48 }
+const room = {
+  schema: 'companion-scan-room-v1', source: 'quest-space-setup', units: 'm',
+  coordinates: 'local-stage-right-handed-y-up', alignedToScan: true, epoch: 3, arRunId: 'walk-a',
+  planes: [{ label: 'Floor', boundary: 'contour', corners: [[-2,0,-2], [2,0,-2], [2,0,2], [-2,0,2]] }],
+  mesh: {
+    epoch: 3,
+    positions: [
+      -1.5,0,-2, 1.5,0,-2, 1.5,2,-2, -1.5,2,-2,
+      -0.125,0.875,-1, 0.125,0.875,-1, 0.125,1.125,-1, -0.125,1.125,-1,
+    ],
+    indices: [0,1,2, 0,2,3, 4,5,6, 4,6,7],
+  },
+}
+
+async function image(x: number, red: boolean) {
+  const { width, height, fx, fy, cx, cy } = lens
+  const data = Buffer.alloc(3 * width * height)
+  for (let v = 0; v < height; v++) for (let u = 0; u < width; u++) {
+    const square = Math.abs(x + (u + 0.5 - cx) / fx) < 0.125 && Math.abs((cy - v - 0.5) / fy) < 0.125
+    data[3 * (v * width + u) + (red ? 0 : square ? 2 : 1)] = 255
+  }
+  return sharp(data, { raw: { width, height, channels: 3 } }).jpeg({ quality: 98, chromaSubsampling: '4:4:4' }).toBuffer()
+}
+
+async function fixture(t: TestContext, positions: number[], outlier = false) {
+  const session = await mkdtemp(join(tmpdir(), 'measured-seed-'))
+  t.after(() => rm(session, { recursive: true, force: true }))
+  const records = []
+  let training = 0
+  for (let index = 0; index <= SPLAT_HOLDOUT_EVERY; index++) {
+    const held = index % SPLAT_HOLDOUT_EVERY === 0
+    const x = held ? 0.125 : positions[training++ % positions.length]
+    const file = 'kf-' + String(index).padStart(5, '0') + '.jpg'
+    await writeFile(join(session, file), await image(x, held || (outlier && index === 1)))
+    records.push({ file, index, epoch: 3, arRunId: 'walk-a', intrinsics: lens,
+      pose: { position: { x, y: 1, z: 0 }, rotation: { x: 0, y: 0, z: 0, w: 1 } } })
+  }
+  return { session, records }
+}
+
+test('only visible measured surfaces receive color, independently of both held-out images', async t => {
+  const { records, session } = await fixture(t, [-0.0625, 0.0625])
+  const points = await measuredSeed(records, session, room)
+  let square = 0, wall = 0
+  for (const { xyz: [x, y, z], rgb: [r, g, b] } of points) {
+    assert(r < 30)
+    if (z === -1) {
+      assert(b > 220 && g < 30 && Math.abs(x) < 0.125 && Math.abs(y-1) < 0.125)
+      square++
+    } else {
+      assert(z === -2 && g > 220 && b < 30)
+      assert(Math.abs(x) >= 0.1875 || Math.abs(y-1) >= 0.25, 'occluded wall sample')
+      wall++
+    }
+  }
+  assert(square > 10 && wall > 100)
+  for (const r of records) if (r.index % SPLAT_HOLDOUT_EVERY === 0) await rm(join(session, r.file))
+  assert.deepEqual(await measuredSeed(records, session, room), points)
+})
+
+test('identical cameras and a 4.8 cm baseline cannot confirm any measured point', async t => {
+  for (const positions of [[0], [-0.024, 0.024]]) {
+    const { records, session } = await fixture(t, positions)
+    assert.deepEqual(await measuredSeed(records, session, room), [])
+  }
+})
+
+test('a stationary start cannot veto a later pair separated by 6.25 cm', async t => {
+  const { records, session } = await fixture(t, [0, 0, 0, -0.03125, 0.03125])
+  assert((await measuredSeed(records, session, room)).length > 100)
+})
+
+test('distinct camera positions alone cannot confirm conflicting colors', async t => {
+  const { records, session } = await fixture(t, [-0.0625, 0.0625])
+  for (const r of records) if (r.pose.position.x < 0) {
+    await writeFile(join(session, r.file), await image(r.pose.position.x, true))
+  }
+  assert.deepEqual(await measuredSeed(records, session, room), [])
+})
+
+test('two agreeing training views can recover after a red outlier', async t => {
+  const { records, session } = await fixture(t, [0, -0.0625, 0.0625], true)
+  const points = await measuredSeed(records, session, room)
+  assert(points.length > 100)
+  for (const p of points) assert(p.rgb[0] < 30)
+})
+
+test('a mismatched mesh, camera epoch or tracking run rejects the entire seed', async t => {
+  const { records, session } = await fixture(t, [-0.0625, 0.0625])
+  await assert.rejects(measuredSeed(records, session, { ...room, mesh: { ...room.mesh, epoch: 4 } }), /epoch/)
+  for (const patch of [{ epoch: 4 }, { arRunId: 'walk-b' }, { arRunId: undefined }]) {
+    const changed = records.map(r => r.index === 1 ? { ...r, ...patch } : r)
+    await assert.rejects(measuredSeed(changed, session, room), /epoch|tracking run/)
+  }
+  await assert.rejects(measuredSeed(records, session, { ...room, arRunId: 'walk-b' }), /tracking run/)
+  await assert.rejects(measuredSeed(records, session, { ...room, mesh: { ...room.mesh, arRunId: 'walk-b' } }), /tracking run/)
+})

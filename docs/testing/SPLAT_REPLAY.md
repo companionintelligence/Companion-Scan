@@ -34,3 +34,18 @@ See [the scoring tests](../../tests/unit/server/splat_holdout.test.ts), [trainer
 | [SuperSplat](https://github.com/playcanvas/supersplat) | Compare reversible object isolation with manual splat selection. | Measure time to find a false detection and count accidental edits. Check that restoring the scene leaves the source intact. |
 
 These are candidate experiments. The replay command uses Brush. No alternate trainer or generative repair is required.
+
+## Compare a measured mesh seed
+
+A third, experimental fit adds samples from the visible room mesh to the recorded-pose control. Use the room file from the same replay as the input photos. Start with a fresh output folder. The control and candidate must use the same training budget.
+
+```sh
+node scripts/test-virtual-room.mjs tracked-xr "$run/mesh" "$run/images" --mesh-seed "$REPLAY/room.json"
+node scripts/test-virtual-room.mjs train "$run/mesh" --check-views
+node scripts/test-virtual-room.mjs finish "$run/mesh"
+node scripts/test-virtual-room.mjs compare-seeds "$run/tracked" "$run/mesh"
+```
+
+[Seed tests](../../tests/unit/node/room_seed.test.ts) cover occlusion, held-out color exclusion, camera spacing, stationary frames and tracking changes. [The comparison](../../scripts/test-virtual-room.mjs) requires identical calibration, transforms, sparse points, ordered photos and settings. Renders use the Brush split with frames 0 and 8 withheld from a 16-frame training fit. Sparse triangulation can still see those images. A rejected fit can be compared but must not be finished or promoted.
+
+[The photo check](../../tests/unit/server/splat_detail.test.ts) reports the worst cell in a 4 × 4 grid across matched final renders. It compares mean absolute sRGB channel differences, scaled to 0–100, against the resized source photograph. View numbers start at 1 in the editor. This is a locator for visible differences. It does not identify the cause. The job skips extra renders beyond 512 photos or a 96-million-pixel budget across evaluation views. Missing, incomplete or unrecognized render sets leave the trainer scores intact. Workers return numeric summaries only.
