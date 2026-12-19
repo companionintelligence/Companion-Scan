@@ -19,8 +19,8 @@ def number(n):
 
 
 def convert(plan, filename):
-    import numpy as np
     import ifcopenshell
+    import numpy as np
     import ifcopenshell.validate
     from ifcopenshell.api import aggregate, context, feature, geometry, project, pset, root, spatial, unit
     from shapely.geometry import Polygon, Point
@@ -154,6 +154,12 @@ if __name__ == "__main__":
     try:
         with open(sys.argv[1], encoding="utf-8") as source:
             convert(json.load(source), sys.argv[2])
+    except ModuleNotFoundError as error:
+        # The optional mask-only runtime shares this interpreter but omits IFC dependencies.
+        if error.name not in {"ifcopenshell", "numpy", "shapely"}:
+            raise
+        print(error, file=sys.stderr)
+        sys.exit(78)
     except (ValueError, TypeError, KeyError, IndexError) as error:
         print(error, file=sys.stderr)
         sys.exit(65)

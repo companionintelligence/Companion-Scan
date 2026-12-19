@@ -10,6 +10,7 @@ import { REPO_WORKER } from './subprocess.ts'
 const worker = fileURLToPath(new URL('scripts/floor_plan_ifc.py', REPO_ROOT))
 const problem = (status: number, error: string) =>
   Response.json({ error }, { status, headers: { 'Cache-Control': 'private, no-store' } })
+const missingRuntime = () => problem(503, 'Run npm run setup:scan-tags on the server.')
 
 export async function floorPlanIfc(base: string): Promise<Response> {
   const path = base + '.floor-plan.json'
@@ -17,7 +18,7 @@ export async function floorPlanIfc(base: string): Promise<Response> {
   if (!scan?.isFile() || !plan?.isFile() || plan.mtimeMs < scan.mtimeMs) return problem(404, 'Generate a floor plan for this scan first.')
   if (plan.size > 8 << 20) return problem(413, 'Plan too large.')
   const python = await locateTool(runnerToolLookup('scan-tags-python'))
-  if (!python.found || !python.path) return problem(503, 'Run npm run setup:scan-tags on the server.')
+  if (!python.found || !python.path) return missingRuntime()
   const dir = await makeTempDir({ prefix: 'scan-ifc-' })
   try {
     const output = dir + '/room.ifc'
@@ -25,6 +26,7 @@ export async function floorPlanIfc(base: string): Promise<Response> {
       ...REPO_WORKER, args: [worker, path, output], stdout: 'piped', stderr: 'piped',
     }, 90_000)
     if (result.timeoutReason) return problem(504, 'IFC export timed out.')
+    if (result.code === 78) return missingRuntime()
     if (result.code === 65) return problem(422, 'IFC needs a metric scan-frame plan with valid walls and heights.')
     if (result.code !== 0) return problem(500, 'IFC generation failed. Check setup:scan-tags.')
     return new Response(await readBytes(output), { headers: {

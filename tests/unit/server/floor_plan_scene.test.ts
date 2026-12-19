@@ -28,6 +28,7 @@ import { scanIdFor } from '../../../server/scan_id.ts'
 import type { FloorPlanFile, FloorPlanManifest, WorldJob } from '../../../src/world/types.ts'
 import { type RunningServer, startServer } from './server_core_harness.ts'
 import { makeTempDir } from '../../../server/fs_util.ts'
+import { whichPath } from '../../../server/exec_probe.ts'
 import * as fs from 'node:fs/promises'
 import { test } from 'node:test'
 
@@ -475,6 +476,26 @@ async function settledJobs(server: RunningServer): Promise<WorldJob[]> {
   }
   throw new Error(`the jobs did not settle\n${server.log()}`)
 }
+
+test('a mask-only interpreter without IfcOpenShell reports how to enable IFC export', async (t) => {
+  const python = await whichPath('python3') ?? await whichPath('python')
+  if (!python) return t.skip('Requires Python to run the IFC worker')
+  const env = { SCAN_TAGS_PYTHON: python, FLOORPLAN_AUTO: '0', PYTHONPATH: '' }
+  const server = await startServer(env, async ({ root }) => {
+    // Shadow a real IfcOpenShell installation if present.
+    env.PYTHONPATH = root
+    await fs.writeFile(root + '/ifcopenshell.py', 'raise ModuleNotFoundError("no IfcOpenShell in the slim runtime", name="ifcopenshell")\n')
+  })
+  try {
+    const filename = await upload(server, 'mask-only.glb', roomSidecar())
+    const plan = buildScenePlan(scenePlanSource(roomSidecar())!)
+    await fs.writeFile(server.scansDir + '/' + filename.slice(0, -4) + '.floor-plan.json', JSON.stringify(plan))
+    const response = await server.get('/scans/' + filename + '/floor-plan.ifc')
+    assertEquals(response.status, 503, response.text)
+    assertStringIncludes(response.text, 'npm run setup:scan-tags')
+    assertEquals(response.headers.get('cache-control'), 'private, no-store')
+  } finally { await server.stop() }
+})
 
 test('a metric scan exports an IFC4 room with quantities and hosted openings, and refuses unitless geometry', {
   skip: !process.env.SCAN_TAGS_PYTHON && 'Set SCAN_TAGS_PYTHON to the setup:scan-tags interpreter',
