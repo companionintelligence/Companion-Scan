@@ -812,6 +812,10 @@
                       <label for="grounded-sam2-prompt" class="ed-say">Objects in camera frames, separated by commas</label>
                       <input id="grounded-sam2-prompt" class="ci-input" type="text" maxlength="200"
                         placeholder="Leave blank for common room objects" />
+                      <div id="mask-forward-option">
+                        <label><input id="mask-forward" type="checkbox" aria-describedby="mask-forward-help" /> Prioritize forward views for furniture</label>
+                        <p class="ed-say" id="mask-forward-help">Use up to 16 photos instead of 8 for masks. This can miss floor and ceiling objects. Reconstruction keeps all photos.</p>
+                      </div>
                       <label><input id="mask-bioclip" type="checkbox" /> Suggest plant and animal names with BioCLIP 2</label>
                       <p class="ed-say">3D tags require registered depth and camera poses. Review suggested names before use.</p>
                     </div>

@@ -165,6 +165,7 @@ const photoMethod: Reading = (value) => (requestsPhotoMethod({ method: value }) 
 const REQUEST_FLAGS: Partial<Record<WorldJobType, ReadonlyArray<readonly [field: string, suffix: string]>>> = {
   // Refined poses, and every 8th frame held out and scored: neither is the plain training that may be waiting.
   'splat-train': [['useRefinedPoses', ':refined'], ['evalHoldout', ':holdout']],
+  'grounded-sam2': [['preferForward', ':forward']],
   // A GeoPose in the export is off unless the job asks for it.
   'export-world': [['includeGeoPose', ':geopose']],
 }

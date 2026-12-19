@@ -7169,11 +7169,14 @@ document.getElementById('object-mesh-refresh')?.addEventListener('click', () => 
 
 async function queueJob(type: WorldJobType | 'memory-summary'): Promise<void> {
   if (!world) return
+  const maskEngine = type === 'grounded-sam2' ? document.querySelector<HTMLSelectElement>('#mask-engine')?.value : undefined
   const maskOptions = type === 'object-mesh' ? {
     engine: document.querySelector<HTMLSelectElement>('#object-mesh-engine')?.value,
     objectId: document.querySelector<HTMLSelectElement>('#object-mesh-input')?.value,
   } : type === 'grounded-sam2' ? {
-    engine: document.querySelector<HTMLSelectElement>('#mask-engine')?.value,
+    engine: maskEngine,
+    ...(maskEngine === 'grounded-sam2' && document.querySelector<HTMLInputElement>('#mask-forward')?.checked
+      ? { preferForward: true, maxFrames: 16 } : {}),
     bioclip: document.querySelector<HTMLInputElement>('#mask-bioclip')?.checked,
   } : {}
   const prompt = type === 'grounded-sam2' && maskOptions.engine !== 'megadetector-sam2'
@@ -7197,6 +7200,8 @@ document.querySelector<HTMLSelectElement>('#mask-engine')?.addEventListener('cha
   const prompt = document.querySelector<HTMLInputElement>('#grounded-sam2-prompt')
   if (!prompt) return
   const engine = (event.target as HTMLSelectElement).value
+  const forward = document.getElementById('mask-forward-option')
+  if (forward) forward.hidden = engine !== 'grounded-sam2'
   prompt.disabled = engine === 'megadetector-sam2'
   if (prompt.disabled) prompt.value = ''
   prompt.placeholder = prompt.disabled ? 'Animals only, one sighting per frame' :
