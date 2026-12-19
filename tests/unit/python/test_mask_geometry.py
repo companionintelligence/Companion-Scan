@@ -113,6 +113,89 @@ class GeometryTests(unittest.TestCase):
         self.assertEqual([o["label"] for o in tags], ["cabinet"])
         self.assertIn("overlapping-object", self.frames[0]["instances"][1]["review"])
 
+    def test_crosscheck_repeated_sam_masks_need_geometry_quality_and_independence(self):
+        from room_crosscheck import review_groups, SAM
+        for case, expected in (("stable", 1), ("border", 0), ("conflict", 0),
+                               ("retry", 0), ("weak", 0), ("static-good-pair", 0)):
+            with self.subTest(case=case):
+                self.frames.clear()
+                self.add_frame(spans=((6, 16),))
+                second = (10, 20) if case == "border" else (4, 14)
+                self.add_frame(x=1.1, image_sha=("a" if case == "retry" else "b")*64, spans=(second,))
+                if case == "static-good-pair":
+                    self.add_frame(image_sha="c"*64, spans=((6, 16),))
+                for f in self.frames:
+                    f["instances"][0].update(label="cabinet", maskSource=SAM, detectorScore=0.43, predictedIoU=0.94)
+                second = self.frames[1]["instances"][0]
+                if case == "conflict":
+                    second["alternativeLabels"] = ["chair"]
+                if case in ("weak", "static-good-pair"):
+                    second["predictedIoU"] = 0.70
+                tags = lift(self.folder, self.frames, review_groups=review_groups)
+                self.assertEqual(len(tags), expected)
+                json.dumps(tags)
+
+    def test_crosscheck_same_label_fragments_keep_both_adjacent_objects(self):
+        from room_crosscheck import review_groups, SAM
+        # The two crops of the left seat share only 30% of their surface.
+        # Their wider middle views overlap enough to identify the duplicate,
+        # while the adjacent right seat is separate in every image.
+        for i, start in enumerate((6, 10, 13, 17)):
+            shift = 2*i
+            self.add_frame(x=1+shift*0.05, image_sha=str(i)*64,
+                           spans=((start-shift, start+10-shift), (28-shift, 38-shift)))
+            for item in self.frames[-1]["instances"]:
+                item.update(label="chair", maskSource=SAM, predictedIoU=0.94)
+        tags = lift(self.folder, self.frames, review_groups=review_groups)
+        self.assertEqual(len(tags), 2)
+        self.assertEqual(sorted(len(t["views"]) for t in tags), [2, 4])
+        self.assertEqual(sum("overlapping-object" in f["instances"][0]["review"] for f in self.frames), 2)
+        self.assertTrue(all(not f["instances"][1]["review"] for f in self.frames))
+
+    def test_crosscheck_partial_surfaces_require_reciprocal_projection(self):
+        from room_crosscheck import review_groups, SAM
+        # Cameras see the entire bed, but depth registration only resolves
+        # the left or right portion. The two depth strips share two columns.
+        for same_object in (True, False):
+            with self.subTest(same_object=same_object):
+                self.frames.clear()
+                path = self.folder / "keyframes.jsonl"
+                path.write_text("")
+                for i in range(4):
+                    offset = 2*i
+                    start = 8 if i < 2 or same_object else 17
+                    self.add_frame(x=1+offset*0.05, image_sha=str(i)*64,
+                                   spans=((start-offset, start+20-offset),))
+                    item = self.frames[-1]["instances"][0]
+                    item.update(label="bed", maskSource=SAM, predictedIoU=0.95)
+                rows = [json.loads(line) for line in path.read_text().splitlines()]
+                for i, row in enumerate(rows):
+                    values = np.zeros((40, 40), dtype="<u2")
+                    start = (8 if i < 2 else 17) - 2*i
+                    values[:, start:start+11] = 2000
+                    raw = zlib.compress(values.tobytes())
+                    (self.folder / row["depth"]["file"]).write_bytes(raw)
+                    row["depthSha256"] = hashlib.sha256(raw).hexdigest()
+                path.write_text("".join(json.dumps(row)+"\n" for row in rows))
+                tags = lift(self.folder, self.frames, review_groups=review_groups)
+                self.assertEqual(len(tags), 1 if same_object else 2)
+                self.assertTrue(all(len(tag["views"]) == 2 for tag in tags))
+                self.assertTrue(all(max(cell[3] for cell in tag["cells5cm"]) == 2 for tag in tags))
+
+    def test_triplet_needs_an_independent_third_mask(self):
+        from room_crosscheck import review_groups, SAM
+        for retry in (True, False):
+            with self.subTest(retry=retry):
+                self.frames.clear()
+                for i in range(3):
+                    shift = i*2
+                    self.add_frame(x=1+shift*0.05, image_sha=str(1 if retry and i==2 else i)*64,
+                                   spans=((8-shift, 18-shift),))
+                    self.frames[-1]["instances"][0].update(
+                        label="painting", maskSource=SAM, predictedIoU=0.87, detectorScore=0.41)
+                tags = lift(self.folder, self.frames, review_groups=review_groups)
+                self.assertEqual(len(tags), 0 if retry else 1)
+
     def test_two_nearby_chairs_and_reprojected_depth(self):
         self.add_frame()
         self.add_frame(sensor=True)
@@ -210,6 +293,14 @@ class GeometryTests(unittest.TestCase):
         self.add_frame()
         self.add_frame(epoch=2)
         self.assertFalse(lift(self.folder, self.frames))
+
+    def test_unsettled_pose_does_not_produce_a_world_tag(self):
+        self.add_frame()
+        path = self.folder / "keyframes.jsonl"
+        row = json.loads(path.read_text())
+        path.write_text(json.dumps(dict(row, poseUnavailable=True))+"\n")
+        self.assertFalse(lift(self.folder, self.frames))
+        self.assertEqual(self.frames[0]["instances"][0]["review"], ["invalid-pose"])
 
     def test_different_viewpoints_without_shared_cells_are_separate(self):
         self.add_frame()

@@ -2,11 +2,12 @@
 import base64
 import io
 import json
+from itertools import combinations
 
 import numpy as np
 from PIL import Image
 
-from mask_geometry import pose
+from mask_geometry import lens, overlap, pose
 from scan_tag_models import RF_SMALL, REVISIONS
 
 RF = "rf-detr-seg-small"
@@ -71,44 +72,144 @@ def combine(frame, evidence, limit):
 
 def review(group, frames, rows):
     """Two different photos at least 5 cm apart. Repetition alone can reinforce hallucinations."""
-    observations = []
+    observations = {}
     for name, index in group["views"].items():
         frame = frames[name]
         point, _ = pose(rows[name][0]["pose"])
-        observations.append((frame["sha256"], point, frame["instances"][index]))
-    if not any(a != b and np.linalg.norm(p-q) >= 0.05 for a, p, _ in observations for b, q, _ in observations):
+        observations[name] = (frame["sha256"], point, frame["instances"][index])
+    pairs = [(a, b) for (a, (u, p, _)), (b, (v, q, _)) in combinations(observations.items(), 2)
+             if u != v and np.linalg.norm(p-q) >= 0.05]
+    if not pairs:
         return "needs-another-view"
-    if any("confirmedBy" in mask for _, _, mask in observations):
+    if any("confirmedBy" in mask for _, _, mask in observations.values()):
         return None
-    strong = {digest for digest, _, mask in observations if mask["detectorScore"] >= 0.55}
-    # Prompted room fixtures often receive low text scores. Require stable masks on four distinct photos.
-    stable = {digest for digest, _, mask in observations if mask["maskSource"] == SAM
+    strong = {digest for digest, _, mask in observations.values() if mask["detectorScore"] >= 0.55}
+    stable = {name for name, (_, _, mask) in observations.items() if mask["maskSource"] == SAM
               and mask["detectorScore"] >= 0.30 and mask["predictedIoU"] >= 0.85}
-    if len(stable) < 4 and any("alternativeLabels" in m for _, _, m in observations) and len(strong) < 4:
+    if len(strong) >= 4 or len({observations[name][0] for name in stable}) >= 4:
+        return None
+    if any("alternativeLabels" in m for _, _, m in observations.values()):
         return "conflicting-label"
-    if len(strong) < 2 and len(stable) < 4:
-        return "weak-evidence"
-    return None
+    if len(strong) >= 2:
+        return None
+
+    # A weaker prompted label can still describe a fixture. Require direct
+    # support between the qualifying photos, never a chain via a third crop.
+    cells = group["_cells"]
+    for a, b in pairs:
+        if a not in stable or b not in stable:
+            continue
+        masks = [observations[n][2] for n in (a, b)]
+        common = overlap(cells[a], cells[b])
+        if common >= 0.55 and all(m["detectorScore"] >= 0.40 and m["predictedIoU"] >= 0.90 for m in masks):
+            return None
+        if (common >= 0.75 and max(m["detectorScore"] for m in masks) >= 0.40 and
+                any(observations[c][0] not in (observations[a][0], observations[b][0])
+                    and min(overlap(cells[c], cells[n]) for n in (a, b)) >= 0.55 for c in stable)):
+            return None
+    return "weak-evidence"
+
+
+def projected_views(cells, group, frames, rows, cache):
+    """Count views in which the measured surface falls inside another silhouette."""
+    points = (np.asarray(cells)[:, :3] + 0.5) * 0.05
+    hits = set()
+    for name, index in group["views"].items():
+        frame, row = frames[name], rows[name][0]
+        intrinsics = row["depth"]["intrinsics"] if frame["depthSource"] == "color-frame" else row["intrinsics"]
+        w, h = frame["width"], frame["height"]
+        fx, fy, cx, cy = lens(intrinsics, w, h)
+        position, rotation = pose(row["pose"])
+        x, y, z = rotation.inv().apply(points-position).T
+        u = (cx + fx*x/np.maximum(-z, 0.1))/w
+        v = (cy - fy*y/np.maximum(-z, 0.1))/h
+        visible = (z < -0.1) & (u >= 0) & (u < 1) & (v >= 0) & (v < 1)
+        if visible.sum() < 0.50 * len(points):
+            continue
+        key = (name, index)
+        if key not in cache:
+            cache[key] = footprint(frame["instances"][index], (w, h))
+        mask = cache[key]
+        pixels = mask[(v[visible]*mask.shape[0]).astype(int), (u[visible]*mask.shape[1]).astype(int)]
+        if pixels.mean() >= 0.70:
+            hits.add(frame["sha256"])
+    return hits
+
+
+def duplicate(a, b, shared, frames, rows, cache):
+    """Only suppress a competing tag. Never extend its peer's measured geometry."""
+    if shared < 3:
+        return False
+    na, nb = len(a["cells5cm"]), len(b["cells5cm"])
+    iou = shared / (na + nb - shared)
+    if iou >= 0.70:
+        return True
+    if a["label"] != b["label"]:
+        # Conflicting names for the same area. A small object resting on
+        # furniture should survive even if its whole footprint is contained.
+        return iou >= 0.50 or (iou >= 0.25 and any(
+            y["label"] in frames[n]["instances"][i].get("alternativeLabels", ())
+            for x, y in ((a, b), (b, a)) for n, i in x["views"].items()))
+
+    together = a["views"].keys() & b["views"].keys()
+    if any(overlap(a["_cells"][n], b["_cells"][n]) <= 0.10 for n in together):
+        return False
+    # Require substantial overlap on each axis. Adjacent wall art can share
+    # many 5 cm cells along the edge without covering the same visible extent.
+    def aligned(axis):
+        small, large = sorted((a["visibleSizeM"][axis], b["visibleSizeM"][axis]))
+        distance = abs(a["worldPos"][axis] - b["worldPos"][axis])
+        # Cover at least 40% of the smaller span, with half a voxel for quantization.
+        return distance <= 0.5 * (small + large) - 0.40 * small + 0.025
+
+    if shared >= 0.30 * min(na, nb) and all(aligned(axis) for axis in "xyz"):
+        return True
+    if together:
+        return False
+    # Opposite sides of a large object can have very little common depth.
+    # Require reciprocal reprojection in at least three different photos.
+    ab = projected_views(a["cells5cm"], b, frames, rows, cache)
+    if not ab:
+        return False
+    ba = projected_views(b["cells5cm"], a, frames, rows, cache)
+    return bool(ba) and len(ab | ba) >= 3
 
 
 def review_groups(groups, frames, rows):
     """Disambiguate masks that described the same 3D volume under different labels."""
-    kept = []
-    occupied = []
-    # Prefer repeated evidence. Overlap relative to the union protects small items on a large surface.
-    for group in sorted(groups, key=lambda g: (-len(g["views"]), -g["confidence"])):
-        reason = review(group, frames, rows)
-        if not reason:
-            cells = {tuple(cell[:3]) for cell in group["cells5cm"]}
-            for other in occupied:
-                shared = len(cells & other)
-                if shared >= 3 and shared >= 0.70 * (len(cells) + len(other) - shared):
-                    reason = "overlapping-object"
-                    break
-            else:
-                kept.append(group)
-                occupied.append(cells)
-                continue
+    def reject(group, reason):
         for name, index in group["views"].items():
             frames[name]["instances"][index]["review"].append(reason)
-    return kept
+
+    candidates = []
+    for group in sorted(groups, key=lambda g: (-len(g["views"]), -g["confidence"])):
+        reason = review(group, frames, rows)
+        if reason:
+            reject(group, reason)
+        else:
+            candidates.append(group)
+    cache = {}
+    def confirmations(group):
+        return len({frames[n]["sha256"] for n, i in group["views"].items() if
+                    "confirmedBy" in frames[n]["instances"][i]})
+
+    # Resolve conflicting names by independent confirmations, then confidence.
+    # Within a label prefer corroborated, broader surfaces over narrow crops.
+    for same in (False, True):
+        kept = []
+        if same:
+            # A second distinct confirmation outranks a broad unverified crop.
+            # Beyond that, extra shots of one side should not beat full coverage.
+            candidates.sort(key=lambda g: (-min(2, confirmations(g)), -len(g["cells5cm"])))
+        else:
+            candidates.sort(key=lambda g: (-confirmations(g), -g["confidence"] if confirmations(g) else 0))
+        for group in candidates:
+            cells = {tuple(cell[:3]) for cell in group["cells5cm"]}
+            if any((other["label"] == group["label"]) == same and
+                   duplicate(group, other, len(cells & occupied), frames, rows, cache)
+                   for other, occupied in kept):
+                reject(group, "overlapping-object")
+            else:
+                kept.append((group, cells))
+        candidates = [g for g, _ in kept]
+    return sorted(candidates, key=lambda g: (-len(g["views"]), -g["confidence"]))
