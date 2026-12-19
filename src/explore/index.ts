@@ -384,6 +384,16 @@ function renderList() {
       button('Clear', () => choose()),
     )
   }
+  const next = s.bundle?.returnView
+  const missed = next && s.anchors.find(a => a.role === 'surface' && a.id === next.id)
+  if (missed && next) {
+    if (!selected) detail.append(button('Show gap · ' + label(missed), () => choose(missed)))
+    else if (selected === missed) {
+      const tilt = next.aim[1] - next.from[1]
+      detail.append(element('small', 'From the blue dot, aim ' + (tilt > .5 ? 'up ' : tilt < -.5 ? 'down ' : '') +
+        'toward the gold mark. ' + (next.trail.length ? 'Dashes show your earlier camera path.' : '')))
+    }
+  }
   categories.replaceChildren()
   for (const kind of ['object', 'surface'] as const) {
     const text = kind === 'object' ? 'Objects ' + s.objects : 'Surfaces ' + s.surfaces
@@ -402,7 +412,9 @@ function renderList() {
   const { whole, hits } = matches(s, search.value)
   for (const a of (whole ? s.anchors : hits).filter((a) => a.role === role)) {
     const row = button('', () => choose(a === selected ? undefined : a), a === selected)
-    row.append(element('span', label(a)), element('small', dimensions(a, spaceUnit(s))))
+    const fraction = a.role === 'surface' ? s.bundle?.surfacePhotos?.get(a.id) : undefined
+    row.append(element('span', label(a)), element('small', dimensions(a, spaceUnit(s)) +
+      (fraction === undefined ? '' : ' · ' + Math.floor(fraction * 100) + '% photographed')))
     inventory.append(row)
   }
   if (!inventory.childElementCount)

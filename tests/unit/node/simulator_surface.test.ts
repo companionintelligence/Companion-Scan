@@ -371,3 +371,17 @@ test('a centre-facing close view receives the projected surface area gain', () =
   project([f], s, { ...camera, position: [0, 0, -1] }, pixels, 1)
   assert.equal(s.score[0] / far, 4)
 })
+
+test('room return guidance credits direct colour only and breaks at a camera jump', async () => {
+  const { photoGaps } = await import('../../../scripts/lib/room-return.mjs')
+  const floor = { id:'floor', tag:'FLOOR', role:'surface', center:[0,0,0], size:[4,0,4], rotation:[0,0,0,1] }
+  const triangle = { area:1, coverage:.25, estimated:.75, normal:new Vector3(0,1,0), center:new Vector3(0,0,0) }
+  const views = [{position:[0,1.8,0]},{position:[0,1.8,.5]}]
+  const result = photoGaps([triangle],[floor],views)
+  assert.equal(result.surfaces[0].fraction,.25)
+  assert.equal(result.next.id,'floor')
+  assert.deepEqual(result.next.trail,views.map(v=>v.position).reverse())
+  assert.deepEqual(photoGaps([triangle],[floor],[...views,{position:[8,1.8,0]}]).next.trail,[])
+  assert.equal(photoGaps([{...triangle,coverage:1}],[floor],views).next,undefined)
+  assert.equal(photoGaps([{...triangle,center:new Vector3(0,1,0)}],[floor],views),undefined)
+})

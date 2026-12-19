@@ -313,8 +313,9 @@ if (step === 'tracked-xr') {
 if (step === 'train') {
   const checkViews = process.argv[4] === '--check-views'
   const extended = checkViews && process.argv[5] === '--extended'
-  assert(process.argv.length === (extended ? 6 : checkViews ? 5 : 4),
-    'Expected train <directory> [--check-views [--extended]]')
+  const medium = checkViews && process.argv[5] === '--medium'
+  assert(process.argv.length === (extended || medium ? 6 : checkViews ? 5 : 4),
+    'Expected train <directory> [--check-views [--medium|--extended]]')
   const { runSplatTrain } = await import('../server/splat/splat_train.ts')
   const { sessionId, registered, compositor, method } = await load('geometry.json')
   assert(/^sess-[a-z0-9-]+$/.test(sessionId))
@@ -332,7 +333,7 @@ if (step === 'train') {
   const lines = records.map(({ pose, ...rest }) => JSON.stringify(rest))
   await fs.writeFile(sessionDir + '/keyframes.jsonl', lines.join('\n') + '\n')
   const train = await runSplatTrain({ sessionDir, outputPlyPath: root + '/room.splat.ply',
-    ...(checkViews ? { trainIters: extended ? 4000 : 1600, maxResolution: 432, maxSplats: 50000, shDegree: 1, evalHoldout: true }
+    ...(checkViews ? { trainIters: extended ? 4000 : medium ? 2400 : 1600, maxResolution: 432, maxSplats: 50000, shDegree: 1, evalHoldout: true }
                   : compositor ? { trainIters: 6500, maxResolution: 880, maxSplats: 180000 }
                   : { trainIters: 1600, maxResolution: 640, maxSplats: 120000 }),
     provenance: { sessionId, scanId } })

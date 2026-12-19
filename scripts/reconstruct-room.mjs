@@ -14,6 +14,7 @@ import { fuseRegisteredDepth } from '../server/layers/lidar_layer.ts'
 import { questRoomMesh } from '../server/quest_room.ts'
 import { scenePlanSource } from '../server/floor_plan.ts'
 import { atlas, projectViews, finish, colourFromPoints, depthBuffer, side } from './lib/simulator-surface.mjs'
+import { photoGaps } from './lib/room-return.mjs'
 import { planePatches } from './lib/room-patches.mjs'
 import { solvedRows } from './lib/room-solved.mjs'
 import { withField } from './lib/embedded-field.mjs'
@@ -382,6 +383,8 @@ const summary = {
     ['metric', 'estimated-metric'].includes(tracking.scale) && !solved.length
       ? faces.reduce((sum, f) => sum + f.area, 0)
       : undefined,
+  photoGaps: !solved.length && ['metric', 'estimated-metric'].includes(tracking.scale)
+    ? photoGaps(faces, planes.anchors, cameras) : undefined,
   planePatchTriangles: patches.length,
   planePatchAreaM2: patches.reduce((sum, f) => sum + f.area, 0),
   pairedEstimateFraction: pairArea / (faces.reduce((sum, f) => sum + f.area, 0) || 1),

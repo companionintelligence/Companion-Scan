@@ -54,6 +54,30 @@ export function planMap(r: Space, selected?: Anchor, select?: (a: Anchor) => voi
       shape('circle', [[a.center[0], a.center[2]]], 'pin', a)
     }
   }
+  const gap = r.bundle?.returnView
+  if (gap && selected?.id === gap.id && selected.role === 'surface') {
+    const draw = (points:number[][], color:string, dashed:boolean) => {
+      const line = document.createElementNS(NS, 'polyline')
+      line.setAttribute('points', points.map(p => p[0]+','+p[2]).join(' '))
+      line.setAttribute('fill','none')
+      line.setAttribute('stroke',color)
+      line.setAttribute('stroke-width',String(unit*.72))
+      if (dashed) line.setAttribute('stroke-dasharray',unit*1.4+' '+unit)
+      line.setAttribute('pointer-events','none')
+      svg.append(line)
+    }
+    if (gap.trail.length > 1) draw(gap.trail, '#50b9f8', true)
+    draw([gap.from, gap.aim], '#f4b63d', false)
+    for (const point of [gap.from, gap.aim]) {
+      const dot = document.createElementNS(NS,'circle')
+      dot.setAttribute('cx', String(point[0]))
+      dot.setAttribute('cy', String(point[2]))
+      dot.setAttribute('r', String(unit*(point === gap.from ? 2 : 1.4)))
+      dot.setAttribute('fill', point === gap.from ? '#50b9f8' : '#f4b63d')
+      dot.setAttribute('pointer-events','none')
+      svg.append(dot)
+    }
+  }
   return svg
 }
 

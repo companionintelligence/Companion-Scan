@@ -17,6 +17,7 @@ interface CoverageInput {
   trackingOnly: boolean
   photosSent: number
   setupAvailable: boolean
+  framingHint?: string
 }
 
 export function roomCoverage(input: CoverageInput): RoomCoverage {
@@ -47,6 +48,7 @@ export function roomCoverage(input: CoverageInput): RoomCoverage {
     : !floors ? 'Missing floor. Look along the base of each wall.'
     : !ceilings ? 'Missing ceiling. Look up along the wall edges.'
     : !walls ? 'Missing walls. Follow the corners around the room.'
+    : !input.trackingOnly && input.framingHint ? input.framingHint
     : `${openings} ${openings === 1 ? 'opening' : 'openings'} detected. Check every corner. A plane may cover only part of a surface.`
   return { counts: { floors, walls, ceilings }, summary, next, photos }
 }
