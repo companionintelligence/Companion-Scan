@@ -25,6 +25,9 @@ export function summarizePositions(rows) {
   const valid = rows.filter(r => !r.wrongRoom)
   const yes = valid.filter(r => r.accepted)
   const wrong = rows.filter(r => r.wrongRoom)
+  // Apply the provisional pilot limits per query as well as reporting P90.
+  // Truth is only available in this offline scorer. It never authorizes a pose.
+  const aligned = yes.filter(r => r.distance <= .5 && r.heading <= 10).length
   const percentile = (set, key, fraction) => {
     if (!set.length) return null
     const values = set.map(row => row[key]).sort((a, b) => a - b)
@@ -34,7 +37,7 @@ export function summarizePositions(rows) {
   const warm = rows.filter(r => !r.first)
   const reasons = {}
   for (const r of valid) if (!r.accepted) reasons[r.reason] = (reasons[r.reason] ?? 0) + 1
-  return { valid: valid.length, accepted: yes.length, wrongRoom: wrong.length,
+  return { valid: valid.length, accepted: yes.length, aligned, misaligned: yes.length-aligned, wrongRoom: wrong.length,
     wrongAccepted: wrong.filter(r => r.accepted).length, refusals: reasons,
     p90Metres: percentile(yes, 'distance', .9), p90HeadingDeg: percentile(yes, 'heading', .9),
     p90RotationDeg: percentile(yes, 'rotation', .9), warmQueries: warm.length,
@@ -140,11 +143,16 @@ async function run(python, maps, visits, limit = '16', mode = 'even') {
             const accepted = match.outcome === 'accepted'
             rows.push({ room, queryRoom: name, pair: i / 2, first: !wrongRoom && i === 0,
               wrongRoom, accepted, elapsedMs, reason: match.reason,
+              ...(accepted ? { geometry: match.provenance.frames.map(f => f.geometry) } : {}),
               ...(accepted && !wrongRoom ? scorePose(pair[1].devicePose, match.pose) : {}) })
           }
         }
       } finally { await clearRgbdReference(scan.sessionId) }
-      summary[room] = { references: references.length, sampling: mode, closePairs, ...summarizePositions(rows.filter(row => row.room === room)) }
+      const manifest = digest(JSON.stringify({
+        map: references.map(row => [row.imageSha256,row.depthSha256,row.pose,row.intrinsics]),
+        visits: [...own,...negative].map(f => [digest(f.image.base64),f.devicePose,f.intrinsics])
+      }))
+      summary[room] = { manifest, references: references.length, sampling: mode, closePairs, ...summarizePositions(rows.filter(row => row.room === room)) }
       console.error(room, JSON.stringify(summary[room]))
     }
     console.log(JSON.stringify({ simulated: true, maxReferences: Number(limit), mode, engine: 'rgbd-sift-pnp', results: summarizePositions(rows), summary, rows }, null, 2))

@@ -27,7 +27,7 @@ test('refusals count against coverage, wrong-room matches count separately and o
     { ...row, first: true, elapsedMs: 3000 }, { ...row, accepted: false, reason: 'weak-match' },
     { ...row, wrongRoom: true, elapsedMs: 300, distance: 100 }, { ...row, wrongRoom: true, accepted: false },
   ])
-  assert.deepEqual(result, { valid: 2, accepted: 1, wrongRoom: 2, wrongAccepted: 1, refusals: { 'weak-match': 1 },
+  assert.deepEqual(result, { valid: 2, accepted: 1, aligned: 1, misaligned: 0, wrongRoom: 2, wrongAccepted: 1, refusals: { 'weak-match': 1 },
     p90Metres: .1, p90HeadingDeg: 3, p90RotationDeg: 4, warmQueries: 3, p50Ms: 150, p95Ms: 300 })
   assert.equal(summarizePositions([{ ...row, accepted: false, reason: 'no-match' }]).p90Metres, null)
   assert.throws(() => summarizePositions([{ ...row, distance: NaN }]))
@@ -47,4 +47,15 @@ test('a broken raw camera rotation cannot turn into a confident match during nor
   const good = pose(2, 106)
   assert.throws(() => relativeFrames([{ devicePose: good }, { devicePose: bad }]), /Invalid raw camera pose/)
   assert.throws(() => scorePose(bad, good), /Invalid camera pose for scoring/)
+})
+
+test('a confident match with the wrong heading or position never counts as an aligned return', () => {
+  const matched = { accepted:true, wrongRoom:false, distance:.5, heading:10, rotation:10, elapsedMs:7 }
+  const results = summarizePositions([matched, {...matched,distance:.501}, {...matched,heading:20},
+    {...matched,wrongRoom:true}, {...matched,accepted:false,reason:'weak-match'}])
+  assert.equal(results.accepted,3)
+  assert.equal(results.valid,4)
+  assert.equal(results.aligned,1)
+  assert.equal(results.misaligned,2)
+  assert.equal(results.wrongAccepted,1)
 })
