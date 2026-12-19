@@ -4,7 +4,7 @@ import fs, { mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from 'no
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
-import { ScanUploadReplays, uploadReplayKey, UPLOAD_REPLAY_WINDOW_MS } from '../../../server/scan_upload_replay.ts'
+import { hasReplacementProof, recordReplacementProof, ScanUploadReplays, uploadReplayKey, UPLOAD_REPLAY_MAX_KEYS, UPLOAD_REPLAY_WINDOW_MS } from '../../../server/scan_upload_replay.ts'
 import { signSession } from '../../../server/portal_auth.ts'
 import { companionSession, SIGN_IN_ON, startServer, TEST_EMAIL, TEST_SESSION_SECRET } from './server_core_harness.ts'
 import { emptyGlb } from './georef_server_support.ts'
@@ -183,7 +183,18 @@ test('an invalidation that cannot allocate a temporary file removes the stale sn
   assert.equal(restarted.size, 0)
 })
 
-test('a stale pre-restore journal after a restart cannot certify a withdrawn edit', async (t) => {
+test('stored replacement history is bounded and contains no raw ids', () => {
+  const metadata: Record<string, unknown> = {}
+  for (let i = 0; i <= UPLOAD_REPLAY_MAX_KEYS; i++) recordReplacementProof(metadata, 'edit-' + i)
+  assert.equal((metadata['replacementProofs'] as string[]).length, UPLOAD_REPLAY_MAX_KEYS)
+  assert.equal(hasReplacementProof(metadata, 'edit-0'), false)
+  assert.equal(hasReplacementProof(metadata, 'edit-1'), true)
+  assert.equal(hasReplacementProof(metadata, 'edit-' + UPLOAD_REPLAY_MAX_KEYS), true)
+  assert.equal(JSON.stringify(metadata).includes('edit-'), false)
+})
+
+for (const reuseCount of [false, true]) test('a stale pre-restore journal cannot certify a withdrawn edit' +
+  (reuseCount ? ' even after the count is reused and the server restarts again' : ' after a restart'), async (t) => {
   const appDir = await mkdtemp(join(tmpdir(), 'scan-restore-'))
   const start = () => startServer(SIGN_IN_ON, undefined, { appDir })
   let server = await start()
@@ -193,20 +204,25 @@ test('a stale pre-restore journal after a restart cannot certify a withdrawn edi
   })
   const bearer = await companionSession()
   const sessionId = (await server.post('/sessions', {}, { bearer })).json<{ sessionId: string }>().sessionId
-  const send = (revision: number) => {
+  const send = (revision: number, replacementProofs?: string[]) => {
     const body = new FormData()
     body.append('file', new Blob([glb]), 'room.glb')
-    body.append('metadata', JSON.stringify({ sessionId, poseCount: 3, pointCount: 0, revision }))
+    body.append('metadata', JSON.stringify({ sessionId, poseCount: 3, pointCount: 0, revision, replacementProofs }))
     return server.request('POST', '/upload-scan', { body, bearer, headers: { 'Idempotency-Key': 'walk-' + revision } })
   }
-  const first = await send(0)
+  const first = await send(0, ['x'.repeat(43)])
   const { filename } = first.json<{ filename: string }>()
+  const metadata = async () => JSON.parse(await readFile(join(server.scansDir, filename.replace(/\.glb$/, '.json')), 'utf8'))
+  assert.equal((await metadata()).replacementProofs, undefined, 'an upload cannot set its own proofs')
   assert.equal((await server.post('/sessions/' + sessionId + '/finalize', { glbFilename: filename }, { bearer })).status, 200)
   const accepted = await send(1)
   const withdrawn = await send(2)
   assert.equal(accepted.json<{ replaced: boolean }>().replaced, true)
   assert.equal(withdrawn.json<{ replaced: boolean }>().replaced, true)
   assert.deepEqual((await send(1)).json(), accepted.json(), 'a later valid edit must not be overwritten by a retry')
+  const proofs: string[] = (await metadata()).replacementProofs
+  assert.equal(proofs.length, 2)
+  assert.equal(proofs.includes(withdrawn.json<{ replacementId: string }>().replacementId), false)
   const cache = join(server.scansDir, '.upload-replays')
   const old = await readFile(cache)
   const undo = await server.request('DELETE', '/scans/' + filename, { bearer })
@@ -217,9 +233,27 @@ test('a stale pre-restore journal after a restart cannot certify a withdrawn edi
   await writeFile(cache, old)
   server = await start()
   assert.deepEqual((await send(1)).json(), accepted.json())
+  if (reuseCount) {
+    // Another edit takes the same sidecar counter that the withdrawn edit once had, then passes it.
+    // Model a failed cache rewrite by leaving the original journal on disk through a second restart.
+    assert.equal((await send(3, proofs)).status, 200, 'echoing stale metadata cannot bring a withdrawn proof back')
+    assert.equal((await send(4)).status, 200)
+    await server.stop()
+    await writeFile(cache, old)
+    server = await start()
+    assert.deepEqual((await send(1)).json(), accepted.json(), 'an earlier accepted edit remains in this history')
+  }
   const retry = await send(2)
   assert.equal(retry.status, 200, retry.text)
   assert.equal(retry.headers.get('Idempotent-Replayed'), null)
   assert.notEqual(retry.json<{ replacementId: string }>().replacementId, withdrawn.json<{ replacementId: string }>().replacementId)
-  assert.equal(JSON.parse(await readFile(join(server.scansDir, filename.replace(/\.glb$/, '.json')), 'utf8')).revision, 2)
+  assert.equal((await metadata()).revision, 2)
+  if (reuseCount) {
+    const revisions = [5, 6]
+    const replies = await Promise.all(revisions.map(v => send(v)))
+    for (const [i, v] of revisions.entries()) {
+      assert.equal(replies[i].status, 200)
+      assert.deepEqual((await send(v)).json(), replies[i].json(), 'concurrent resaves keep both receipts')
+    }
+  }
 })

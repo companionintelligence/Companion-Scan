@@ -184,7 +184,7 @@ test('an upload\'s transform is set aside and flagged, never refused: no 4xx on 
   assert.match(route, /let storedSidecar = sanitised\?\.metadata \?\? null\n/)
   assert.match(route, /sidecar: storedSidecar \? parseJsonObject\(storedSidecar\) : null,/, 'the resave check reads the sanitised text')
   assert.match(route, /mergeReplacementSidecar\(replacing\.previous, parseJsonObject\(storedSidecar\) \?\? \{\}, /, 'a resave merges the sanitised text over the earlier sidecar')
-  assert.match(route, /const sidecar = withOwner\(merged, ownerFromRecord\(replacing\.previous\) \?\? owner\) \?\? merged\n/)
+  assert.match(route, /const sidecar = async [^\n]+[\s\S]*?storedSidecar = withOwner\(merged, ownerFromRecord\(replacing\.previous\) \?\? owner\) \?\? merged\n\s+return storedSidecar\n/)
   assert.match(route, /scanReplacements\.replace\(\{[\s\S]*?\n\s+sidecar,\n/, 'and stores that')
   assert.match(route, /sidecar: withOwner\(sanitised\?\.metadata \?\? null, owner\)/, 'a new upload stores the sanitised text')
   assert.equal(route.match(/\bsidecar:/g)?.length, 2, 'the resave check and a new upload: a path that writes another sidecar is to be checked here the same way')

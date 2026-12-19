@@ -84,7 +84,7 @@ const KEPT_FIELDS = [
  * the sign-in review, written by the upload route). The merge keeps the earlier sidecar's value as it is; the route then
  * sets it by its own rule (server/main.ts, at the call of mergeReplacementSidecar).
  */
-const SERVER_FIELDS: ReadonlySet<string> = new Set(['owner', 'replacedAt', 'replacements'])
+const SERVER_FIELDS: ReadonlySet<string> = new Set(['owner', 'replacedAt', 'replacements', 'replacementProofs'])
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -228,8 +228,8 @@ export type ReplaceStep = 'bytes-written' | 'kept-aside' | 'sidecar-written' | '
 export interface ReplaceRequest {
   filename: string
   bytes: Uint8Array
-  /** The sidecar to store, already merged (mergeReplacementSidecar), as text. */
-  sidecar: string
+  /** The sidecar to store, or a merge against the current copy while holding this filename's lock. */
+  sidecar: string | ((replacementId: string) => Promise<string>)
   /** The RoomPlan room the upload carried, as text, or null to keep the earlier one. */
   room: string | null
   /**
@@ -405,6 +405,7 @@ export class ScanReplacements {
       let room: Aside = 'untouched'
       let crops: Aside = 'untouched'
       const replacementId = crypto.randomUUID()
+      const sidecar = typeof request.sidecar === 'string' ? request.sidecar : await request.sidecar(replacementId)
       let keptUntil = 0
       try {
         const handle = await fs.open(part, 'w')
@@ -436,7 +437,7 @@ export class ScanReplacements {
         // A second resave inside the window keeps aside the copy the first one stored: the state its own take-back restores.
         this.kept.set(filename, { replacementId, room, crops, timer: this.windowTimer(filename, replacementId, keptUntil - Date.now()) })
         await request.observe?.('kept-aside')
-        await this.writeOver(sidecarName, request.sidecar)
+        await this.writeOver(sidecarName, sidecar)
         sidecarWritten = true
         if (request.room !== null) {
           await this.writeOver(roomName, request.room)
