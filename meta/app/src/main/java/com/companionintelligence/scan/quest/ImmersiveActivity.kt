@@ -70,6 +70,7 @@ import com.meta.spatial.core.Query
 import com.meta.spatial.core.SpatialFeature
 import com.meta.spatial.core.SpatialSDKExperimentalAPI
 import com.meta.spatial.core.Vector3
+import com.meta.spatial.runtime.PanelShapeLayerBlendType
 import com.meta.spatial.runtime.ReferenceSpace
 import com.meta.spatial.splat.SpatialSDKExperimentalSplatAPI
 import com.meta.spatial.splat.SplatFeature
@@ -81,8 +82,10 @@ import com.meta.spatial.toolkit.ControllerType
 import com.meta.spatial.toolkit.DpDisplayOptions
 import com.meta.spatial.toolkit.Panel
 import com.meta.spatial.toolkit.PanelRegistration
+import com.meta.spatial.toolkit.PanelRenderMode
 import com.meta.spatial.toolkit.QuadShapeOptions
 import com.meta.spatial.toolkit.Transform
+import com.meta.spatial.toolkit.UIPanelRenderOptions
 import com.meta.spatial.toolkit.UIPanelSettings
 import com.meta.spatial.toolkit.ViewPanelRegistration
 import com.meta.spatial.vr.LocomotionSystem
@@ -353,6 +356,9 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
             { _, context -> panel.build(context, settings) },
             {
                 UIPanelSettings(
+                    rendering = UIPanelRenderOptions(
+                        PanelRenderMode.Layer(layerBlendType = PanelShapeLayerBlendType.ALPHA_BLEND),
+                    ),
                     shape = QuadShapeOptions(width = PANEL_WIDTH_M.toFloat(), height = PANEL_HEIGHT_M.toFloat()),
                     display = DpDisplayOptions(width = PANEL_WIDTH_DP, height = PANEL_HEIGHT_DP),
                 )

@@ -442,6 +442,56 @@ class ControlPanelScreensTest {
     }
 
     @Test
+    fun theWristLensOpensOnlyBelowCopyAndStaysSmokedWhenScrolling() {
+        val context = context()
+        val panel = ControlPanel(Recorder(mutableListOf())) { now }
+        val root = panel.build(context, settings(context))
+        panel.render(PanelStatus.snapshot(PanelFixtures.ready()))
+        val (width, height) = lay(root)
+        val image = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        fun redraw() {
+            lay(root)
+            image.eraseColor(0)
+            root.draw(Canvas(image))
+        }
+        fun alphaAt(x: Int, y: Int) = image.getPixel(x, y) ushr 24
+        val x = width / 3
+        val gap = height * 55 / 100
+        redraw()
+        assertEquals("passthrough corner", 0, alphaAt(0, 0))
+        assertTrue("guidance backing", alphaAt(x, height / 5) >= 240)
+        assertTrue("clear space under the short prompt", alphaAt(x, gap) in 150..215)
+        assertEquals("key stays opaque", 255, alphaAt(width / 6, height * 4 / 5))
+        panel.show(ControlPanel.Page.SETTINGS)
+        redraw()
+        assertTrue("scrolling controls have no clear band", alphaAt(x, gap) >= 240)
+        panel.show(ControlPanel.Page.MAIN)
+        redraw()
+        assertTrue("the same pane reopens", alphaAt(x, gap) in 150..215)
+    }
+
+    @Test
+    fun aRayLightsTheKeyAndPressingItRecessesTheFaceWithoutMovingTheTarget() {
+        val (root, idle) = draw("16-key-rest", PanelFixtures.ready())
+        val (pointed, hover) = draw("16a-key-aim", PanelFixtures.ready()) {
+            button(it, "Start scan").isHovered = true
+        }
+        val (pressed, down) = draw("16b-key-down", PanelFixtures.ready()) {
+            button(it, "Start scan").apply { isHovered = true; isPressed = true }
+        }
+        val start = button(root, "Start scan")
+        for (other in listOf(pointed, pressed)) {
+            val key = button(other, "Start scan")
+            assertEquals(start.width, key.width)
+            assertEquals(start.height, key.height)
+            assertEquals(start.left, key.left)
+            assertEquals(start.top, key.top)
+        }
+        assertFalse(idle.sameAs(hover))
+        assertFalse(hover.sameAs(down))
+    }
+
+    @Test
     fun aButtonShowsEachStateInItsFill() {
         val context = context()
         val panel = ControlPanel(Recorder(mutableListOf()))

@@ -52,6 +52,7 @@ import type {
   WorldProject,
 } from '../world/types.ts'
 import type { Pose } from '../ar/provider.ts'
+import { paintGlass, paintKey, ALERT_INK } from '../ar/xr-panel-glass.ts'
 import { PANEL_PX, PANEL_SIZE_M, panelPointToWorld, rayPanelHit, type PanelPlacement } from '../ar/xr-panel-layout'
 import { TAG_MENU } from '../shared/thing-categories'
 import { icon, type IconName } from '../ui/icons'
@@ -201,16 +202,6 @@ const BUTTON_FILL: Readonly<Record<string, string>> = {
 }
 const CARD_FONT = 'Manrope, "Avenir Next", system-ui, sans-serif'
 
-function roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number): void {
-  ctx.beginPath()
-  ctx.moveTo(x + r, y)
-  ctx.arcTo(x + w, y, x + w, y + h, r)
-  ctx.arcTo(x + w, y + h, x, y + h, r)
-  ctx.arcTo(x, y + h, x, y, r)
-  ctx.arcTo(x, y, x + w, y, r)
-  ctx.closePath()
-}
-
 /** `text` in at most `width` pixels, cut short with an ellipsis. */
 function fitText(ctx: CanvasRenderingContext2D, text: string, width: number): string {
   if (ctx.measureText(text).width <= width) return text
@@ -321,15 +312,9 @@ class EditorCard {
     const key = JSON.stringify([text, state.status, state.tone, buttons, hover])
     if (key === this.drawn) return
     this.drawn = key
-    const { width, height } = PANEL_PX
-    ctx.clearRect(0, 0, width, height)
-    roundRect(ctx, 2, 2, width - 4, height - 4, 36)
-    ctx.fillStyle = 'rgba(4, 22, 32, 0.95)'
-    ctx.fill()
-    ctx.lineWidth = 4
-    ctx.strokeStyle = 'rgba(114, 221, 212, 0.6)'
-    ctx.stroke()
-
+    const { width } = PANEL_PX
+    const top = Math.min(...buttons.map((button) => button.y))
+    paintGlass(ctx, top)
     ctx.textAlign = 'start'
     ctx.textBaseline = 'middle'
     const selected = state.label !== null
@@ -339,12 +324,11 @@ class EditorCard {
     ctx.fillText(fitText(ctx, text.title, width - 148), 108, 54)
 
     // The status, then as many hint lines as the buttons leave room for. An error may take a third line: it is not cut.
-    const top = Math.min(...buttons.map((button) => button.y))
     ctx.textBaseline = 'top'
     ctx.font = `600 34px ${CARD_FONT}`
     const failed = state.tone === 'error'
     if (failed) this.icon(ctx, 'warning', '#ff8a80', 40, 96, 38)
-    ctx.fillStyle = failed ? '#ff8a80' : '#ffffff'
+    ctx.fillStyle = failed ? ALERT_INK : '#ffffff'
     let y = 98
     const room = Math.max(1, Math.floor((top - 98) / 42))
     for (const line of wrapText(ctx, state.status, width - (failed ? 130 : 80), Math.min(room, failed ? 3 : 2))) {
@@ -368,14 +352,10 @@ class EditorCard {
   private button(ctx: CanvasRenderingContext2D, button: EditorButton, hot: boolean): void {
     const { x, y, w, h } = button
     const named = button.action.startsWith('label:')
-    roundRect(ctx, x, y, w, h, 22)
-    ctx.fillStyle = button.enabled ? BUTTON_FILL[named ? 'label' : button.action]! : '#1c2b33'
-    ctx.fill()
-    if (hot || button.current) {
-      ctx.lineWidth = 7
-      ctx.strokeStyle = hot ? '#ffffff' : '#ffd166'
-      ctx.stroke()
-    }
+    paintKey(ctx, button, hot, {
+      fill: BUTTON_FILL[named ? 'label' : button.action],
+      outline: button.current ? '#ffd166' : undefined,
+    })
     const ink = button.enabled ? '#ffffff' : 'rgba(239, 240, 240, 0.42)'
     ctx.textBaseline = 'middle'
     ctx.textAlign = 'start'
