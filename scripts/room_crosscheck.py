@@ -389,6 +389,28 @@ def storage_pairs(groups, frames, rows):
                    cells5cm=[[*v, int(v in x) + int(v in y)] for v in sorted(x | y)])
 
 
+def duplicate_rank(group, frames, rows, confirmed):
+    """Rank already accepted same-label alternatives. Lower is better."""
+    size = len(group["cells5cm"])
+    evidence = 0
+    if group["label"] in STORAGE | {"bed", "sofa"}:
+        # A narrow view of bulky furniture can hide most of its extent.
+        # Prefer coverage at equal corroboration. With only one detector,
+        # prefer consistent geometry over the largest possible footprint.
+        if confirmed:
+            evidence = size
+        else:
+            cells = group["_cells"]
+            points = {n: pose(rows[n][0]["pose"])[0] for n in group["views"]}
+            for a, b in combinations(points, 2):
+                if frames[a]["sha256"] == frames[b]["sha256"] or np.linalg.norm(points[a]-points[b]) < 0.05:
+                    continue
+                shared = len(cells[a] & cells[b])
+                if shared:
+                    evidence = max(evidence, shared / (len(cells[a]) + len(cells[b]) - shared))
+    return -min(2, confirmed), -evidence, -confirmed/len(group["views"]), -size
+
+
 def review_groups(groups, frames, rows):
     """Disambiguate masks that described the same 3D volume under different labels."""
     def reject(group, reason):
@@ -418,8 +440,7 @@ def review_groups(groups, frames, rows):
         if same:
             # A second distinct confirmation outranks a broad unverified crop.
             # Beyond that, extra shots of one side should not beat full coverage.
-            candidates.sort(key=lambda g: (-min(2, confirmations(g)), -confirmations(g)/len(g["views"]),
-                                           -len(g["cells5cm"])))
+            candidates.sort(key=lambda g: duplicate_rank(g, frames, rows, confirmations(g)))
         else:
             candidates.sort(key=lambda g: (-confirmations(g), -g["confidence"] if confirmations(g) else 0))
         for group in candidates:

@@ -152,6 +152,28 @@ class GeometryTests(unittest.TestCase):
         self.assertEqual(sum("overlapping-object" in f["instances"][0]["review"] for f in self.frames), 2)
         self.assertTrue(all(not f["instances"][1]["review"] for f in self.frames))
 
+    def test_duplicate_rank_prefers_coverage_after_two_confirmations(self):
+        from room_crosscheck import duplicate_rank
+        def rank(label, size, count, views):
+            group = dict(label=label, cells5cm=range(size), views=range(views))
+            return duplicate_rank(group, {}, {}, count)
+        self.assertLess(rank("sofa", 100, 2, 3), rank("sofa", 60, 3, 3))
+        self.assertLess(rank("sofa", 60, 2, 3), rank("sofa", 100, 1, 2))
+        # A fitted planar surface retains the confirmation ratio tiebreak.
+        self.assertLess(rank("table", 60, 3, 3), rank("table", 100, 2, 3))
+
+    def test_duplicate_rank_uses_independent_symmetric_voxel_agreement(self):
+        from room_crosscheck import duplicate_rank
+        def rank(points, digest="b", offset=0.1):
+            cells = {0:set(range(100)), 1:set(points)}
+            frames = {0:dict(sha256="a"), 1:dict(sha256=digest)}
+            rows = {n:(dict(pose={**self.pose, "position":dict(x=n*offset, y=0, z=0)}), "") for n in cells}
+            group = dict(label="cabinet", views=cells, _cells=cells, cells5cm=list(cells[0] | cells[1]))
+            return duplicate_rank(group, frames, rows, 0)
+        self.assertLess(rank(range(10, 110)), rank(range(300)))
+        self.assertLess(rank(range(10, 110)), rank(range(100), digest="a"))
+        self.assertLess(rank(range(10, 110)), rank(range(100), offset=0.01))
+
     def _fixture(self, label, observations, *, conflict=(), clipped=False, repeat=False):
         """Synthetic 5 cm depth cells in distinct keyframes, after lifting."""
         from collections import Counter
