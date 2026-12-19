@@ -268,10 +268,49 @@ def triangulate(left, i, right, j):
     return xyz, keep
 
 
+def corroborated(result, candidates, pairs, xy, K, w, h):
+    """Check the pooled answer against the original, uncollapsed hypotheses.
+    Two copies of the same wall can nominate the very same query pixels."""
+    # Unlike measured depth, a pair of moving cameras can share the same pose
+    # offset. Demand a residual budget of one pixel RMS per image coordinate.
+    if not result['reprojectionErrorPx'] <= np.sqrt(2.):
+        return False
+    centre, rot = pose(result)
+    pixels = np.array([m[1] for m in candidates])
+    xyz = np.array([m[2] for m in candidates])
+    projection = (xyz-centre) @ rot.as_matrix() @ np.diag([1., -1., -1.]) @ K.T
+    z = projection[:, 2]
+    err = projection[:, :2]-xy[pixels]*z[:, None]
+    agree = (z > 0) & (np.sum(err**2, axis=1) <= 4.**2*z**2)
+
+    # No single reference can be essential. Require ten distinct query pixels
+    # corroborating the pose even after removing every pair using that image.
+    votes = {}
+    for idx, (a, b) in zip(pixels[agree], np.asarray(pairs)[agree]):
+        pixel = tuple(xy[idx].astype(int))
+        if pixel not in votes:
+            votes[pixel] = {a, b}
+        else:
+            votes[pixel].intersection_update((a, b))
+    used = {i for required in votes.values() for i in required}
+    if not votes or any(sum(i not in required for required in votes.values()) < 10 for i in used):
+        return False
+
+    # Fit a second pose independently to the unexplained alternatives, not
+    # merely to the first winner per descriptor. Refuse contradictory poses.
+    remaining = [m for m, hit in zip(candidates, agree) if not hit]
+    alternative = solve(remaining, xy, K, w, h, ranked=True)
+    if alternative:
+        other, orientation = pose(alternative)
+        if np.linalg.norm(other-centre) > .25 or np.degrees((orientation.inv()*rot).magnitude()) > 5:
+            return False
+    return True
+
+
 def stereo_solve(raw, intrinsics, views, K, w, h):
     """A depth sample from a sparse mesh may belong to the background instead of
     the object. Try the feature in two registered views before refusing the query."""
-    if len(views) < 2:
+    if len(views) < 3:
         return None
     query = calibrated_features(raw, intrinsics)
     if query is None:
@@ -296,7 +335,7 @@ def stereo_solve(raw, intrinsics, views, K, w, h):
                     counts[i] += 1
                     scores[i, cells[idx]] = max(scores[i, cells[idx]], 1-ratio)
     chosen = complementary(scores, counts)
-    candidates = []
+    candidates, pairs = [], []
     for k, i in enumerate(chosen):
         for j in chosen[:k]:
             ids = np.flatnonzero((nearest[i] >= 0) & (nearest[j] >= 0))
@@ -305,8 +344,11 @@ def stereo_solve(raw, intrinsics, views, K, w, h):
             xyz, keep = triangulate(views[i], nearest[i, ids], views[j], nearest[j, ids])
             good = ids[keep]
             candidates.extend(zip(ratios[i, good]*ratios[j, good], good, xyz[keep]))
+            pairs.extend([(i, j)]*len(good))
     result = solve(candidates, xy, K, w, h, ranked=True)
-    return (result, len(chosen)) if result else None
+    if result is None or not corroborated(result, candidates, pairs, xy, K, w, h):
+        return None
+    return result, len(chosen)
 
 
 def localize(frame, ref):
