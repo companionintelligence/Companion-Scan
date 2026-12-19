@@ -37,6 +37,7 @@ export async function reconstructRoom(options: {
   filename: string
   sessionDir?: string
   metadata: Record<string, unknown>
+  beforePublish?: () => Promise<void>
   signal?: AbortSignal
 }): Promise<RoomStats> {
   const { scansDir, filename, sessionDir, metadata, signal } = options
@@ -88,6 +89,8 @@ export async function reconstructRoom(options: {
     const stat = await lstat(file)
     if (result.version !== 1 || !stat.isFile() || stat.size < 40 || stat.size > 96 * 1024 * 1024)
       throw Error('The room model is too large or incomplete. Try a shorter walk.')
+    signal?.throwIfAborted()
+    await options.beforePublish?.()
     signal?.throwIfAborted()
     await rename(file, target)
     return result

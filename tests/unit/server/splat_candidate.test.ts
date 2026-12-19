@@ -15,7 +15,7 @@ const fit = {
 test('only comparable image scores veto a replacement, geometry failure always does', () => {
   const worse = {...fit,holdout:{...fit.holdout,psnr:30}}
   assert.match(regression(fit,worse)!,/detail/)
-  assert.match(regression(fit,{...fit,holdout:undefined})!,/finish/)
+  assert.match(regression(fit,{status:'ok'})!,/check photos/)
   assert.equal(regression(fit,{...worse,evaluationSet:'changed'}),undefined)
   assert.match(regression(fit,{...fit,quality:{degenerate:true}})!,/geometry/)
   assert.equal(regression(fit,fit),undefined)
@@ -28,7 +28,7 @@ test('failed, cancelled or incomplete candidates leave the prior pair intact', a
   const manifest = join(dir,'walk.splat-train.manifest.json')
   await writeFile(ply,'old')
   await writeFile(manifest,JSON.stringify(fit))
-  for (const mode of ['failed','degenerate','cancelled','truncated','worse','accepted']) {
+  for (const mode of ['failed','degenerate','cancelled','truncated','worse','cleanup','accepted']) {
     const controller = new AbortController()
     const attempt = stagedTrain(dir,'walk',controller.signal,async stem => {
       const candidate = mode === 'worse' ? {...fit,holdout:{...fit.holdout,ssim:.8}} :
@@ -37,7 +37,7 @@ test('failed, cancelled or incomplete candidates leave the prior pair intact', a
       if (mode !== 'truncated') await writeFile(stem+'.splat-train.manifest.json',JSON.stringify(candidate))
       if (mode === 'cancelled') controller.abort()
       return {status:mode === 'failed' ? 'error':'ok',manifest:candidate}
-    })
+    },undefined,async () => { if (mode === 'cleanup') throw Error('test cleanup failure') })
     if (mode === 'accepted') {
       await attempt
       assert.equal(await readFile(ply,'utf8'),'new')

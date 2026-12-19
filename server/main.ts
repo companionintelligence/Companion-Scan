@@ -301,7 +301,7 @@ import { readObjectTracks } from './agent_mcp/object_tracks.ts'
 import { captureArchive, CaptureExportError, hasCaptureMetadata } from './room/capture-export.ts'
 import { canExportCapture, readRoomModel, roomArtifacts, roomExportIdentity, ROOM_EXPORTS, type RoomExport } from './room/exports.ts'
 import { reconstructRoom, roomFile, ROOM_SUFFIX } from './room/reconstruct.ts'
-import { reconstructionGrants } from './world/reconstruction_grants.ts'
+import { reconstructionGrants, verifyReconstructionInput } from './world/reconstruction_grants.ts'
 import { createHash } from 'node:crypto'
 import { stagedTrain } from './splat/splat_candidate.ts'
 import { runSplatTrain } from './splat/splat_train.ts'
@@ -7521,16 +7521,32 @@ async function removeSessionDataElsewhere(sessionId: string): Promise<number> {
   return copies + maps + await removeSessionSummaries(SUMMARIES_DIR, sessionId)
 }
 
+// Both the cancellation and the publication claim use the Place lock. Only
+// one can win, even if the request arrives as the worker returns its bytes.
+function publicationClaim(slug:string, jobId:string, payload:WorldJob['payload']) {
+  if (!payload?.reconstructionFingerprint) return
+  return async () => {
+    const ok = await commitWorldJob(slug, jobId, job => {
+      if (job.status !== 'processing' || !job.payload) return false
+      job.payload.reconstructionPublishing = true
+      return true
+    })
+    if (!ok) throw Error('Reconstruction stopped before publication.')
+  }
+}
+
 async function _runRoomReconstructJob(slug: string, jobId: string, signal?: AbortSignal): Promise<void> {
   try {
     const start = await claimJobScan(slug, jobId)
     if (!start) return
+    await verifyReconstructionInput(start.scan, start.payload, reconstructionFingerprint)
     const { scan } = start
     const filename = safeScanName(scan.filename)
     if (!filename || !filename.endsWith('.glb') || isDerivedScanFile(filename)) throw Error('Invalid scan filename.')
     const sessionDir = scan.sessionId ? await resolveSessionDirFor(scan.sessionId) : null
     const metadata = await readScanMeta(filename, await loadSessionIndex(SESSIONS_DIR))
-    const result = await reconstructRoom({ scansDir: SCANS_DIR, filename, sessionDir: sessionDir ?? undefined, metadata, signal })
+    const result = await reconstructRoom({ scansDir: SCANS_DIR, filename, sessionDir: sessionDir ?? undefined, metadata, signal,
+      beforePublish: publicationClaim(slug, jobId, start.payload) })
     const capture = !!sessionDir && result.cameras > 0 && await hasCaptureMetadata(sessionDir)
     await commitWorldJob(slug, jobId, (job) => {
       if (job.status !== 'processing' || signal?.aborted) return
@@ -7552,6 +7568,7 @@ async function _runSplatTrainJob(slug: string, jobId: string, signal?: AbortSign
   try {
     const start = await claimSessionJob(slug, jobId)
     if (!start) return
+    await verifyReconstructionInput(start.scan, start.payload, reconstructionFingerprint)
     const { scan, sessionId, sessionPath, payload } = start
 
     const base = scan.filename.replace(/\.glb$/, '')
@@ -7582,12 +7599,12 @@ async function _runSplatTrainJob(slug: string, jobId: string, signal?: AbortSign
         : SPLAT_BACKEND === 'splatkit'
         ? await runSplatKitTrain(trainOpts)
         : await runSplatTrain(trainOpts)
+    }, publicationClaim(slug, jobId, payload), async result => {
+      // Do not discard our rollback links until derivative cleanup succeeds.
+      if (result.status === 'ok') {
+        await removeSplatDerivativesOfPreviousRun({ scansDir: SCANS_DIR, base, trainWroteCompressed: Boolean(result.compressedPlyPath) })
+      }
     })
-    // A splat that trained replaces the one an earlier run made, so the .sog and manifest that run finished no longer
-    // describe the file on disk. They go now, before the commit. A run that did not train keeps them.
-    if (result.status === 'ok') {
-      await removeSplatDerivativesOfPreviousRun({ scansDir: SCANS_DIR, base, trainWroteCompressed: Boolean(result.compressedPlyPath) })
-    }
 
     const chainedFinishJobId = await commitWorldJob(slug, jobId, (currentJob, current) => {
       let chained: string | null = null
@@ -9491,23 +9508,25 @@ app.post('/worlds/:slug/comments', async (c) => {
   return c.json(comment, 201)
 })
 
+async function reconstructionFingerprint(scan: ScanManifest) {
+  if (!scan.sessionId || whatOfScanIsBeingDeleted(scan)) return null
+  const dir = await resolveSessionDirFor(scan.sessionId)
+  if (!dir) return null
+  const log = dir + '/keyframes.jsonl'
+  const stat = await fs.lstat(log).catch(() => null)
+  if (!stat?.isFile() || stat.size > 32 * 1024 ** 2) return null
+  const rows = await fs.readFile(log,'utf8')
+  return { frames:rows.split('\n').filter(Boolean).length, key:createHash('sha256')
+    .update(JSON.stringify([scan.sessionId,scan.filename,scan.localToWorld])).update(rows).digest('hex') }
+}
+
 // Opt-in compute credentials are separate from read-only MCP access.
 if (process.env.SCAN_RECONSTRUCTION_GRANTS === '1') {
   app.route('/worlds', reconstructionGrants({
     get: findWorld,
     scope: process.env.SCAN_COMPUTE_DIR ? 'configured compute pool' : 'configured server workers',
     edit: async (slug, mutate) => (await updateWorld(slug, mutate, {create:false})).value,
-    fingerprint: async (scan) => {
-      if (!scan.sessionId || whatOfScanIsBeingDeleted(scan)) return null
-      const dir = await resolveSessionDirFor(scan.sessionId)
-      if (!dir) return null
-      const log = dir + '/keyframes.jsonl'
-      const stat = await fs.lstat(log).catch(() => null)
-      if (!stat?.isFile() || stat.size > 32 * 1024 ** 2) return null
-      const rows = await fs.readFile(log,'utf8')
-      return { frames:rows.split('\n').filter(Boolean).length, key:createHash('sha256')
-        .update(JSON.stringify([scan.sessionId,scan.filename,scan.localToWorld])).update(rows).digest('hex') }
-    },
+    fingerprint: reconstructionFingerprint,
     queue: (world, type, scanId) => findOrCreateWorldJob(world,type,scanId,
       type === 'splat-train' ? {evalHoldout:true} : undefined),
     start: completeJobSoon,

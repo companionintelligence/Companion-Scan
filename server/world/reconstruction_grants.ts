@@ -11,6 +11,7 @@ type Operation = 'room-reconstruct' | 'splat-train'
 type Grant = {
   slug:string; worldId:string; issuer:string; scanId:string; fingerprint:string
   operation:Operation; expires:number; jobId?:string; owned?:boolean
+  submitting?:Promise<WorldJob|null>
 }
 type Host = {
   get(slug:string):Promise<WorldProject|null|undefined>
@@ -22,6 +23,17 @@ type Host = {
   scope:string
   now?:()=>number
 }
+// A queue delay or a long fit must not consume the client's entire status
+// window. Once submitted, a grant can only refer to its persisted job.
+const TRACKING_MS = 24 * 60 * 60_000
+export async function verifyReconstructionInput(scan:ScanManifest, payload:WorldJob['payload'],
+  fingerprint:Host['fingerprint']) {
+  const expected = payload?.['reconstructionFingerprint']
+  if (expected === undefined) return // ordinary jobs have no quoted revision
+  if (typeof expected !== 'string' || (await fingerprint(scan))?.key !== expected)
+    throw Error('The quoted scan changed while waiting for a worker. Request a new quote.')
+}
+
 const CANCELLED = 'Cancelled by the reconstruction client.'
 export function reconstructionGrants(host:Host) {
   const grants = new Map<string,Grant>()
@@ -46,7 +58,7 @@ export function reconstructionGrants(host:Host) {
     return { jobId:j.jobId, operation:j.type, status:j.error === CANCELLED ? 'cancelled' :
       j.outcome === 'skipped' ? 'skipped' : j.status, progress:j.progress, updatedAt:j.updatedAt, terminal }
   }
-  api.use('*',async(c,next) => {
+  api.use('/:slug/compute/*',async(c,next) => {
     c.header('Cache-Control','no-store')
     if (c.req.query('token') != null) return c.json({error:'Use a bearer credential.'},400)
     await next()
@@ -67,7 +79,7 @@ export function reconstructionGrants(host:Host) {
     if (!scan || !scan.sessionId) return c.json({error:'Missing scan session.'},404)
     const input = await host.fingerprint(scan)
     if (!input || input.frames < 1) return c.json({error:'No saved frames.'},409)
-    for (const [k,v] of grants) if (v.expires <= now()) grants.delete(k)
+    for (const [k,v] of grants) if (!v.submitting && v.expires <= now()) grants.delete(k)
     if (grants.size >= 256) return c.json({error:'Too many active quotes.'},429)
     const key = 'fit_'+randomBytes(32).toString('base64url')
     const expires = now()+30*60_000
@@ -76,25 +88,41 @@ export function reconstructionGrants(host:Host) {
     return c.json({capability:key,expires,operation,frames:input.frames, jobs:1, execution:host.scope,
       checkViews:operation === 'splat-train', cost:null, autoFinish:operation === 'splat-train' && process.env.SPLAT_FINISH_AUTO !== '0'})
   })
-  api.post('/:slug/compute/submit',async c => {
-    const grant = await read(c)
-    if (!grant) return c.json({error:'Missing or expired quote.'},403)
-    const {g} = grant
+  async function submit(g:Grant) {
     let created = false
     const job = await host.edit(g.slug,async w => {
       if (!scoped(w,g)) return null
-      if (g.jobId) return w.jobs.find(j=>j.jobId===g.jobId && j.scanId === g.scanId) ?? null
       const scan = w.scans.find(s=>s.scanId === g.scanId)
-      if (!scan || (await host.fingerprint(scan))?.key !== g.fingerprint) return null
+      if (!scan || (await host.fingerprint(scan))?.key !== g.fingerprint || !scoped(w,g)) return null
       const queued = host.queue(w,g.operation,g.scanId)
       created = queued.created
-      g.jobId = queued.job.jobId
-      g.owned = created
+      // Attaching to another revision (or to an ordinary, unbound job)
+      // would lose the dispatch-time revision check.
+      if (created) queued.job.payload = {...queued.job.payload,reconstructionFingerprint:g.fingerprint}
+      else if (queued.job.payload?.['reconstructionFingerprint'] !== g.fingerprint) return null
       return queued.job
     })
-    if (!job) return c.json({error:'The input changed or the job expired. Request a new quote.'},409)
+    if (!job) return null
+    // Commit the binding only after the world write succeeded. A failed
+    // write can then be retried with the same unconsumed quote.
+    g.jobId = job.jobId
+    g.owned = created
+    g.expires = now() + TRACKING_MS
     if (created) await host.start(g.slug,job.jobId)
-    return c.json({...summary(job),deduped:!created,cancellable:g.owned},created?202:200)
+    return job
+  }
+  api.post('/:slug/compute/submit',async c => {
+    const grant = await read(c)
+    if (!grant) return c.json({error:'Missing or expired quote.'},403)
+    const {g,w} = grant
+    const first = !g.jobId && !g.submitting
+    if (first) g.submitting = submit(g).finally(()=>{delete g.submitting})
+    const job = g.submitting ? await g.submitting :
+      w.jobs.find(j=>j.jobId===g.jobId && j.scanId===g.scanId && j.type===g.operation)
+    if (!job) return c.json({error:'The input changed or the job expired. Request a new quote.'},409)
+    const created = first && g.owned
+    return c.json({...summary(job),deduped:!created,cancellable:g.owned && !summary(job).terminal,
+      expires:g.expires},created?202:200)
   })
   api.get('/:slug/compute/:action',async c => {
     const grant = await read(c)
@@ -118,7 +146,7 @@ export function reconstructionGrants(host:Host) {
     const stopped = await host.edit(g.slug,async w => {
       if (!scoped(w,g)) return null
       const job = w.jobs.find(j=>j.jobId === g.jobId && j.type === g.operation && j.scanId === g.scanId)
-      if (!job || summary(job).terminal) return null
+      if (!job || summary(job).terminal || job.payload?.reconstructionPublishing === true) return null
       job.status = 'failed'
       job.error = job.result = CANCELLED
       job.updatedAt = new Date(now()).toISOString()

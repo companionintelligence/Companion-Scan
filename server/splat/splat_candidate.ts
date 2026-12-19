@@ -17,8 +17,11 @@ export function regression(old: Fit, fresh: Fit): string | undefined {
   if (fresh.quality?.degenerate) return 'The new model failed its geometry checks.'
   if (old.status !== 'ok' || old.quality?.degenerate) return
   const a = old.holdout, b = fresh.holdout
-  if (!a || !old.evaluationSet || old.evaluationSet !== fresh.evaluationSet) return
-  if (!b || (a.psnr != null && b.psnr == null) || (a.ssim != null && b.ssim == null) ||
+  if (!a) return
+  if (!b || (old.evaluationSet && !fresh.evaluationSet))
+    return 'The previous fit has check photos. Enable photo checks before retraining.'
+  if (!old.evaluationSet || old.evaluationSet !== fresh.evaluationSet) return
+  if ((a.psnr != null && b.psnr == null) || (a.ssim != null && b.ssim == null) ||
       (a.detail && !b.detail)) return 'The new fit did not finish the same photo checks.'
   if ((a.psnr != null && b.psnr != null && b.psnr < a.psnr - .25) ||
       (a.ssim != null && b.ssim != null && b.ssim < a.ssim - .005) ||
@@ -40,7 +43,8 @@ async function regular(file: string) {
 // cancelled retrain must not overwrite even the old manifest. Prepare all
 // outputs first and roll back publication on filesystem errors.
 export async function stagedTrain<T extends Candidate>(dir: string, base: string,
-  signal: AbortSignal | undefined, train: (stem: string) => Promise<T>): Promise<T> {
+  signal: AbortSignal | undefined, train: (stem: string) => Promise<T>,
+  beginPublish?: () => Promise<void>, onPublish?: (result:T) => Promise<void>): Promise<T> {
   if (!base || /[/\\\0]/.test(base) || base === '.' || base === '..') throw Error('Invalid splat name')
   const folder = await mkdtemp(join(dir, '.fit-'))
   const stem = join(folder, base)
@@ -60,13 +64,15 @@ export async function stagedTrain<T extends Candidate>(dir: string, base: string
       ...(result.compressedPlyPath ? ['.compressed.ply'] : []),
       ...(await regular(stem+'.splat-train.log') ? ['.splat-train.log'] : []), manifest]
     const backups = new Set<string>()
+    const backup = await mkdtemp(join(folder,'previous-'))
     for (const ext of files) {
       if (!await regular(stem+ext)) throw Error('Incomplete splat outputs')
       if (await regular(live+ext)) {
-        await link(live+ext, join(folder,'old'+ext))
+        await link(live+ext, join(backup,'file'+ext))
         backups.add(ext)
       }
     }
+    await beginPublish?.()
     const changed: string[] = []
     try {
       for (const ext of files) {
@@ -75,14 +81,15 @@ export async function stagedTrain<T extends Candidate>(dir: string, base: string
         changed.push(ext)
       }
       signal?.throwIfAborted()
+      await onPublish?.(result)
     } catch (e) {
       for (const ext of changed.reverse()) {
-        if (backups.has(ext)) await rename(join(folder,'old'+ext),live+ext)
+        if (backups.has(ext)) await rename(join(backup,'file'+ext),live+ext)
         else await rm(live+ext,{force:true})
       }
       throw e
     }
-    if (result.status === 'ok' && !files.includes('.splat-train.log')) await rm(live+'.splat-train.log',{force:true})
+    if (result.status === 'ok' && !files.includes('.splat-train.log')) await rm(live+'.splat-train.log',{force:true}).catch(()=>{})
     return result
   } finally {
     await rm(folder,{recursive:true,force:true})
