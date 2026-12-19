@@ -55,6 +55,24 @@ class GeometryViewTest(unittest.TestCase):
         self.assertTrue(all(-_rotation(q)[2, 2] > 0 for _, q in poses))
         self.assertTrue(all(np.dot(a[1], b[1]) >= 0 for a, b in zip(poses, poses[1:])))
 
+    def test_concave_room_sweeps_stay_in_the_recess_and_use_the_tall_landmark(self):
+        outline = [[0, 0], [4, 0], [4, 3], [2.3, 3], [2.3, 6], [0, 6]]
+        ref = dict(floor=dict(xz=outline, elevationM=0), heightM=3)
+        storage = [box("STORAGE", [.05, 0, 5.3], [.32, 1.8, .6]),
+                   box("STORAGE", [3.2, 0, 1.9], [.54, .9, .53]),
+                   dict(label="WINDOW_FRAME", origin=[2.3, 1.5, 5.])]
+        mesh = cube(hi=(4, 3, 6))
+        poses = plan(ref, storage, mesh)
+        self.assertEqual(len(poses), 32)
+        for head, rotation in poses:
+            self.assertTrue(.2 < head[0] < 2.1 and head[2] > 3.)
+            ray = [.21, .9, 5.6]-np.array(head)
+            np.testing.assert_allclose(-_rotation(rotation)[:, 2], ray/np.linalg.norm(ray), atol=1e-6)
+        ref['floor']['xz'] = outline[::-1]
+        self.assertEqual(poses, plan(ref, storage, mesh))
+        with self.assertRaises(ValueError):
+            plan(ref, storage+[box("DESK", [0., 0., 3.8], [2.3, 2.1, .9])], mesh)
+
     def test_perimeter_views_look_across_opposing_walls_and_adapt_to_changed_furniture(self):
         ref, anchors, mesh = tapered()
         poses = plan(ref, anchors, mesh)

@@ -124,6 +124,41 @@ def _aisle(foot, base, furniture, art):
             yield np.array([x, y, z]), target
 
 
+def _bay(foot, base, furniture):
+    """Sweep across the narrower arm of a concave room, facing a tall landmark."""
+    # For an L outline the inner corner marks where the two arms meet.
+    poly = foot[:, [0, 2]]
+    edge = np.roll(poly, -1, axis=0)-poly
+    prev = np.roll(edge, 1, axis=0)
+    turn = prev[:, 0]*edge[:, 1]-prev[:, 1]*edge[:, 0]
+    area = np.sum(poly[:, 0]*edge[:, 1]-poly[:, 1]*edge[:, 0])
+    corners = np.flatnonzero(turn*np.sign(area) < -.05)
+    if len(corners) != 1:
+        return None
+    inner = foot[corners[0]]
+    tallest = max(furniture, key=lambda box: box.hi[1]-box.lo[1])
+    target = tallest.aim()
+    # The narrow arm fits between the inset corner and its opposite wall.
+    # Sweep perpendicular to the longest dimension of the floor.
+    along = max((0, 2), key=lambda i: np.ptp(foot[:, i]))
+    across = 2-along
+    outside = foot[:, across].min() if target[across] < inner[across] else foot[:, across].max()
+    sign = np.sign(inner[along]-target[along])
+    lo, hi = sorted((outside, inner[across]))
+    if hi-lo < 1.6 or not sign:
+        raise ValueError("Insufficient space in recessed arm")
+    views = []
+    for n, (distance, level) in enumerate([(1.15, 1.32), (1.5, 1.63), (1.9, 1.38), (2.35, 1.57)]):
+        lane = np.linspace(lo+.38, hi-.38, 8)
+        for x in lane[::-1] if n % 2 else lane:
+            head = target.copy()
+            head[across] = x
+            head[along] += sign*distance
+            head[1] = base+level
+            views.append((head, target))
+    return views
+
+
 def _perimeter(foot, base, furniture, lamps, units, art):
     """Two cross-room and two oblique views of the shelving and wall landmarks."""
     rear = min(furniture, key=lambda b: b.lo[2])
@@ -225,7 +260,7 @@ def plan(reference, spaces, triangles):
     furniture, lamps, units, boxes = _anchors(corners, axes)
     art = [_numeric(item.get("origin"), (3,), "wall art") @ axes
            for item in spaces if item.get("label") == "WALL_ART"]
-    views = (_aisle(footprint @ axes, base, furniture, art) if narrow else
+    views = _bay(footprint @ axes, base, furniture) or (_aisle(footprint @ axes, base, furniture, art) if narrow else
              _perimeter(footprint @ axes, base, furniture, lamps, units, art))
     poses = []
     for head, target in views:
