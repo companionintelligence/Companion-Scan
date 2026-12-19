@@ -126,7 +126,8 @@ export async function simulatorPackage({ session, surface, arc, fit, simulation 
     stageSha256: createHash('sha256').update(stageFile).digest('hex'),
     splatViews: cameras.length,
     splatSource:
-      'Separate simulator sweep. Fixed camera poses checked against the original stage. See splat-cameras.json.',
+      (JSON.stringify(originals) === JSON.stringify(frames) ? 'Same simulator sweep.' : 'Separate simulator sweep.') +
+      ' Fixed camera poses checked against the original stage. See splat-cameras.json.',
     simulation: simulation ? 'Synthetic shell collision test only. No movable objects.' : 'Omitted',
   }
   for (const n of ['gaussians.ply', 'splat-cameras.json', 'splat-cameras.svg'])
