@@ -22,5 +22,15 @@ for (const name of Object.keys(SLIM_FILES)) {
     await rm(tmp, { force: true })
   }
 }
+// The graphs are optional build assets. Keep their license and source with the served files.
+const apache = await readFile(new URL('../node_modules/@huggingface/transformers/LICENSE', import.meta.url), 'utf8')
+if (!apache.includes('Apache License') || !apache.includes('Version 2.0, January 2004')) {
+  throw new Error('Apache 2.0 license text is missing. Check the installed dependencies.')
+}
+await writeFile(new URL('LICENSE.txt', target), [
+  'SlimSAM by Chen et al. https://github.com/czg1225/SlimSAM',
+  'ONNX export https://huggingface.co/Xenova/slimsam-77-uniform/tree/' + SLIM_REV,
+  'Unmodified vision encoder and prompt encoder / mask decoder.', apache,
+].join('\n'))
 await writeFile(new URL('ready.json', target), JSON.stringify({ revision: SLIM_REV }))
 console.log('Verified both SlimSAM graphs. Rebuild the editor to ship local mask previews.')

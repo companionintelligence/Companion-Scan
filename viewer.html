@@ -813,6 +813,10 @@
                         <label for="grounded-sam2-prompt" class="ed-say" id="mask-prompt-label">Object names, separated by commas</label>
                         <input id="grounded-sam2-prompt" class="ci-input" type="text" maxlength="200"
                           placeholder="Leave blank for common room objects" />
+                        <div id="mask-filters" class="ed-join" hidden>
+                          <button type="button" class="ed-btn is-line" id="mask-room">Room objects</button>
+                          <button type="button" class="ed-btn is-line" id="mask-surfaces">Room surfaces</button>
+                        </div>
                       </div>
                       <div id="mask-forward-option">
                         <label class="ed-check"><input id="mask-forward" type="checkbox" aria-describedby="mask-forward-help" /> Prioritize forward views for furniture</label>

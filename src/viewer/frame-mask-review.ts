@@ -1,9 +1,10 @@
+import { offerLocalMask } from './local-mask.ts'
 import { apiUrl } from '../shared/api-base.ts'
 import { maskEngineName, type MaskEngineId } from '../shared/mask-engines.ts'
 import { isServerSessionId } from '../shared/session-id.ts'
 import { maskPngBytes, maskResource, tintMask } from './scene-mask-review.ts'
 
-type Instance = { label: string; detectorScore: number; review: string[]; maskPng: string }
+type Instance = { centroidPx?: number[]; label: string; detectorScore: number; review: string[]; maskPng: string }
 type Frame = { file: string; sha256: string; width: number; height: number; instances: Instance[] }
 type Scope = { sessionId: string; scanId: string; engine: MaskEngineId }
 
@@ -83,6 +84,8 @@ export async function reviewFrameMasks(scope: Scope) {
   const select = controls.querySelector('select:last-child') as HTMLSelectElement
   const canvas = dialog.querySelector('canvas')!
   const toggle = dialog.querySelector<HTMLButtonElement>('section button')!
+  const local = document.createElement('div')
+  dialog.querySelector('section')!.append(local)
   const ctx = canvas.getContext('2d')!
   let request = new AbortController()
   let photo: { frame: Frame; pixels: ImageData } | undefined
@@ -120,6 +123,7 @@ export async function reviewFrameMasks(scope: Scope) {
       const text = name + ' · ' + maskName(item)
       canvas.hidden = toggle.hidden = true
       toggle.onclick = null
+      local.replaceChildren()
       status.textContent = 'Verifying photo…'
       try {
         const png = maskPngBytes(item.maskPng, frame.width, frame.height)
@@ -142,6 +146,11 @@ export async function reviewFrameMasks(scope: Scope) {
           mask.close()
         }
         canvas.hidden = toggle.hidden = false
+        const point = item.centroidPx
+        if (Array.isArray(point) && point.length === 2 && point.every(Number.isFinite) &&
+          point[0] >= 0 && point[0] < frame.width && point[1] >= 0 && point[1] < frame.height) {
+          void offerLocalMask(local, original, { x: point[0] / frame.width, y: point[1] / frame.height }, signal)
+        }
         status.textContent = item.review.includes('surface') ? 'Surface mask · Photo only'
           : item.review.includes('no-depth') ? 'Photo only · No depth data for this view'
           : item.review.length ? 'Photo only · Excluded from 3D placement'

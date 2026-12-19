@@ -76,18 +76,21 @@ test('indoor masks prefer forward views in capture order and fill spare slots wi
   }
 })
 
-for (const mode of ['missing', 'room', 'wildlife']) {
+for (const mode of ['missing', 'room', 'wildlife', ...MASK_ENGINES.filter(m => m.kind === 'coco').map(m => m.id)]) {
+  const fixed = isCocoEngine(mode)
   const real = mode !== 'missing'
   const wildlife = mode === 'wildlife'
-  const sample = wildlife ? process.env.MEGADETECTOR_TEST_FRAMES : process.env.GROUNDED_SAM2_TEST_FRAMES
-  test(wildlife ? 'MegaDetector on four camera trap frames through the HTTP job queue'
+  const sample = fixed ? process.env.SCAN_MASK_TEST_FRAMES : wildlife ? process.env.MEGADETECTOR_TEST_FRAMES : process.env.GROUNDED_SAM2_TEST_FRAMES
+  test(fixed ? maskEngineName(mode) + ' on the TUM desk through the authenticated mask queue'
+    : wildlife ? 'MegaDetector on four camera trap frames through the HTTP job queue'
     : real ? 'Grounded SAM 2 on seven TUM Freiburg 1 Desk frames through the HTTP job queue'
     : 'Grounded SAM 2 reports missing tools and leaves previous results and panoptic data alone', {
-    skip: real && !sample && (wildlife ? 'Set MEGADETECTOR_TEST_FRAMES to the prepared squirrel validation frames'
+    skip: real && !sample && (fixed ? 'Set SCAN_MASK_TEST_FRAMES with all five models staged' : wildlife ? 'Set MEGADETECTOR_TEST_FRAMES to the prepared squirrel validation frames'
       : 'Set GROUNDED_SAM2_TEST_FRAMES to the prepared TUM sample directory'),
   }, async () => {
     const server = await startServer({
       ...SIGN_IN_ON, OMP_NUM_THREADS: '4',
+      ...(fixed && process.env.SCAN_TAGS_PYTHON ? { SCAN_TAGS_PYTHON: process.env.SCAN_TAGS_PYTHON } : {}),
       GROUNDED_SAM2_PYTHON: real ? process.env.GROUNDED_SAM2_PYTHON ?? '' : '/no/grounded-sam2/python',
       ...(real && process.env.HF_HOME ? { HF_HOME: process.env.HF_HOME } : {}),
     })
@@ -114,7 +117,7 @@ for (const mode of ['missing', 'room', 'wildlife']) {
       assertEquals((await server.get(path, auth)).status, 404)
       await fs.writeFile(join(dir, 'panoptic.segments.json'), '{"previous":true}')
       if (!real || wildlife) await fs.writeFile(join(dir, 'grounded-sam2.json'), '{"previous":true}')
-      const payload = wildlife ? { engine: 'megadetector-sam2', bioclip: true } : options
+      const payload = fixed ? { engine: mode, maxFrames: 7 } : wildlife ? { engine: 'megadetector-sam2', bioclip: true } : options
       const queued = await server.post('/worlds/default/jobs', { type, scanId, payload }, auth)
       assertEquals(queued.status, 202, queued.text)
       const job = await waitForJob(server, 'default', queued.json<{ jobId: string }>().jobId, { ...auth, timeoutMs: real ? 600_000 : 30_000 })
@@ -153,14 +156,19 @@ for (const mode of ['missing', 'room', 'wildlife']) {
       const data = result.json<{ frames: { width: number; height: number; instances: { label: string; maskPng: string }[] }[] }>()
       assertEquals(data.frames.length, 7)
       const masks = data.frames.flatMap(f => f.instances)
-      assert(masks.some(m => m.label === 'monitor') && masks.some(m => m.label === 'keyboard'))
+      if (fixed) {
+        const meta = job.artifacts?.[0]?.metadata as { engine?: string; medianFrameMs?: number; device?: string }
+        assertEquals(meta.engine, mode)
+        assert(Number.isFinite(meta.medianFrameMs) && !!meta.device)
+      }
+      assert(masks.some(m => m.label === (fixed ? 'tv' : 'monitor')) && masks.some(m => m.label === 'keyboard'))
       for (const frame of data.frames) for (const mask of frame.instances) {
         const png = Buffer.from(mask.maskPng, 'base64')
         assertEquals(png.subarray(0, 8).toString('hex'), '89504e470d0a1a0a')
         assertEquals([png.readUInt32BE(16), png.readUInt32BE(20)], [frame.width, frame.height])
       }
       console.log(JSON.stringify(job.artifacts?.[0]?.metadata))
-      if (process.env.GROUNDED_SAM2_TEST_RESULT) {
+      if (!fixed && process.env.GROUNDED_SAM2_TEST_RESULT) {
         await fs.writeFile(process.env.GROUNDED_SAM2_TEST_RESULT, result.body, { flag: 'wx' })
       }
     } finally {

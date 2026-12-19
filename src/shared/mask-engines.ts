@@ -16,6 +16,10 @@ export const MASK_ENGINES = [
     description: 'Animal sightings only. Use BioCLIP for optional identification suggestions.' },
 ] as const
 
+// Explicit filters only. The default continues to include every supported label.
+export const ROOM_OBJECTS = 'chair, couch, bed, dining table, potted plant, tv, laptop, keyboard, bottle, cup, microwave, oven, sink, refrigerator, book, vase'
+export const ROOM_SURFACES = 'floor, wall, ceiling'
+
 export type MaskEngineId = typeof MASK_ENGINES[number]['id']
 
 export function isMaskEngine(id: unknown): id is MaskEngineId {

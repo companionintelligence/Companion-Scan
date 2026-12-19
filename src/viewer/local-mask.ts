@@ -11,6 +11,7 @@ export async function offerLocalMask(container: HTMLElement, photo: ImageData, p
   } catch { return }
   const toggle = document.createElement('button')
   toggle.type = 'button'
+  toggle.className = 'ed-btn is-line'
   toggle.textContent = 'Try local mask · 40 MB'
   toggle.setAttribute('aria-expanded', 'false')
   const area = document.createElement('div')
@@ -20,11 +21,15 @@ export async function offerLocalMask(container: HTMLElement, photo: ImageData, p
   canvas.width = photo.width
   canvas.height = photo.height
   canvas.style.cursor = 'crosshair'
+  // Client coordinates below must map to the full image, with no letterbox.
+  canvas.style.width = '100%'
+  canvas.style.height = 'auto'
+  canvas.style.maxHeight = 'none'
   canvas.tabIndex = 0
   canvas.setAttribute('aria-label', 'Local mask preview. Tap the photo or move the target with arrow keys and press Enter.')
   const ctx = canvas.getContext('2d')!
   area.hidden = true
-  area.append(status, canvas)
+  area.append(status)
   container.append(toggle, area)
 
   let worker: Worker | undefined
@@ -63,7 +68,7 @@ export async function offerLocalMask(container: HTMLElement, photo: ImageData, p
     }
   }
   function run() {
-    if (busy || signal.aborted) return
+    if (import.meta.env?.VITE_DISABLE_PWA || busy || signal.aborted) return
     busy = true
     const start = performance.now()
     const first = !worker
@@ -116,7 +121,12 @@ export async function offerLocalMask(container: HTMLElement, photo: ImageData, p
     area.hidden = !area.hidden
     toggle.setAttribute('aria-expanded', String(!area.hidden))
     toggle.textContent = area.hidden ? 'Try local mask · 40 MB' : 'Close local mask'
-    if (area.hidden) stop()
-    else run()
+    if (area.hidden) {
+      stop()
+      canvas.remove()
+    } else {
+      area.append(canvas)
+      run()
+    }
   }
 }

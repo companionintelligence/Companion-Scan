@@ -8,7 +8,11 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-import numpy as np
+try:
+    import numpy as np
+    from PIL import Image
+except ModuleNotFoundError:
+    np = None
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -63,6 +67,7 @@ class MaskModels(unittest.TestCase):
             self.assertEqual(list(folder.iterdir()), [weights])
             self.assertEqual(weights.read_bytes(), b"corrupt")
 
+    @unittest.skipIf(np is None, "NumPy and Pillow are needed for image tests")
     def test_rf_binary_masks_keep_overlaps_and_sparse_ids_while_filtering_and_resizing(self):
         categories = {0: "N/A", 62: "chair", 63: "couch"}
         self.assertEqual(models.category_ids(categories, [], False), {62, 63})
@@ -80,6 +85,7 @@ class MaskModels(unittest.TestCase):
         self.assertEqual([m["bboxPx"] for m in masks], [[0, 0, 3, 2], [2, 0, 5, 2]])
         self.assertTrue(all(m["label"] == "chair" and m["areaPx"] == 12 and not m["review"] for m in masks))
 
+    @unittest.skipIf(np is None, "NumPy and Pillow are needed for image tests")
     def test_panoptic_segment_ids_surface_families_and_object_priority(self):
         categories = {56: "chair", 87: "floor-wood", 122: "floor-other-merged", 131: "wall-other-merged"}
         self.assertEqual(models.category_ids(categories, ["floor"], True), {87, 122})

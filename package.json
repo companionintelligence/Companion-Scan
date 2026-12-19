@@ -128,6 +128,7 @@
     "bench:models": "node scripts/bench-models.mjs",
     "setup:unsplat": "node server/unsplat/install.mjs .runtime/unsplat",
     "setup:scan-tags": "npm run setup:grounded-sam2 && node scripts/setup-grounded-sam2.mjs --scan-tags",
+    "bench:masks": "node scripts/bench-mask-engines.mjs",
     "setup:slimsam": "node scripts/setup-slimsam.mjs",
     "setup:mask-engine": "node scripts/setup-grounded-sam2.mjs --mask-engine",
     "setup:grounded-sam2": "node scripts/setup-grounded-sam2.mjs",

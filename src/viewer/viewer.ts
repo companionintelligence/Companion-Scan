@@ -68,7 +68,7 @@ import { mountRoomView, type HomeViewHost, type HomeViewRoom, type MeasureView, 
 import { madeAt, madeState, makeRows, PHOTO_CROP_SHARE, photoCrop, rowObjectId, shapeOnly, walkWithoutPhotos, type InventoryThing, type MakeKind, type MakeRow } from '../project/room-model.ts'
 import { canDeletePlace, deletePlace, PLACE_KIND_BY_WORD, typeWord } from '../project/place-list.ts'
 import { ProjectStore } from '../project/project-store.ts'
-import { serverStages, type ServerStages } from '../shared/server-capabilities.ts'
+import { readServerStages, serverReport, type ServerStages } from '../shared/server-capabilities.ts'
 import { putPlaceChange, type PlaceUpdate } from '../project/place-write.ts'
 import { newRoomArea, withRoom } from '../project/new-room.ts'
 import { homeModel, NO_ROOM_ID, placeMarks, scanBuilt, scanLinedUp, suggestedFixes, type HomeRoom } from '../project/home-model.ts'
@@ -191,7 +191,7 @@ import { createScanHealthPanel, type ScanHealthPanel, type HealthAction } from '
 import { editorScanFindings, findLikelyDuplicates, hasMeasuredBox, healthObject, objectFindings, type Aabb, type HealthObject, type HealthRow } from './scan-health'
 import { type CaptureReview, type CaptureReviewFinding } from '../shared/capture-review'
 import { jobRowMarkup } from './job-row'
-import { bindMaskControls } from './mask-controls'
+import { bindMaskControls, showMaskAvailability } from './mask-controls'
 import { reviewFrameMasks } from './frame-mask-review'
 import { isMaskEngine, maskEngineName } from '../shared/mask-engines'
 import { originDecalPlan, transformPoint } from '../world/geo'
@@ -12107,8 +12107,9 @@ function mountPickedPanel(): void {
   const advanced = document.getElementById('thing-advanced') as HTMLDetailsElement
   advanced.addEventListener('toggle', () => sceneAuthoring.tab(advanced.open))
   transformControls?.addEventListener('dragging-changed', (event) => { if (!event.value) readMatch() })
-  void serverStages('', (input, init) => fetch(withAccessToken(String(input)), init)).then((read) => {
-    stages = read
+  void serverReport(apiBase(), (input, init) => fetch(withAccessToken(String(input)), init)).then((report) => {
+    stages = readServerStages(report)
+    showMaskAvailability(document.getElementById('grounded-sam2-options')!, report)
     refreshPanel()
   }, () => { /* With no answer there is nothing to offer. */ })
 }

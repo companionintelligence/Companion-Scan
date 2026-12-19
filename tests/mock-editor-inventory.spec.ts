@@ -255,7 +255,17 @@ test.describe('editor inventory fixes with a loaded world', () => {
       await expect(budget).toBeEnabled()
       await expect(budget).toHaveValue('4')
     }
+    await picker.selectOption('eomt-small-coco')
+    await page.getByRole('button', { name: 'Room surfaces' }).click()
+    await expect(prompt).toHaveValue('floor, wall, ceiling')
+    await picker.selectOption('rf-detr-seg-small')
+    await expect(prompt).toHaveValue('')
+    await expect(page.locator('#mask-surfaces')).toBeHidden()
+    await page.locator('#mask-room').click()
+    await expect(prompt).toHaveValue(/chair, couch, bed/)
     await prompt.fill('chair, cup')
+    await picker.selectOption('eomt-small-coco')
+    await expect(prompt).toHaveValue('floor, wall, ceiling')
     await picker.selectOption('grounded-sam2')
     await expect(prompt).toHaveValue('desk lamp')
     await expect(budget).toHaveValue('16')
@@ -273,10 +283,13 @@ test.describe('editor inventory fixes with a loaded world', () => {
 
   test('EoMT can segment all classes without a custom prompt on a narrow screen', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 })
+    await page.route('**/capabilities*', route => route.fulfill({ json: { pipelines: [], maskModelFiles: ['eomt-small-coco'] } }))
     const captured = await openEditor(page)
     await openScanPanel(page)
     await page.locator('#queue-section > summary').click()
     await page.selectOption('#job-type', 'grounded-sam2')
+    await expect(page.locator('#mask-engine option[value="rf-detr-seg-small"]')).toContainText('Needs setup')
+    await expect(page.locator('#mask-engine option[value="eomt-small-coco"]')).toHaveText('EoMT Small')
     await page.fill('#grounded-sam2-prompt', 'desk lamp')
     await page.selectOption('#mask-engine', 'eomt-small-coco')
     const panel = page.locator('#grounded-sam2-options')
@@ -307,7 +320,7 @@ test.describe('editor inventory fixes with a loaded world', () => {
     const frame = {
       file: 'kf-00001.jpg', width: 80, height: 60, sha256,
       instances: [
-        { label: 'floor-wood', review: ['surface', 'no-depth'], detectorScore: 0.91, maskPng: png },
+        { label: 'floor-wood', centroidPx: [40, 48], review: ['surface', 'no-depth'], detectorScore: 0.91, maskPng: png },
         { label: 'chair', review: ['no-depth'], detectorScore: 0.8, maskPng: png },
       ],
     }
@@ -343,6 +356,20 @@ test.describe('editor inventory fixes with a loaded world', () => {
     const canvas = dialog.locator('canvas')
     await expect(dialog).toContainText('Surface mask')
     await expect(canvas).toHaveAccessibleName(/wood floor · 91% score highlighted/)
+    // Optional end-to-end run with both verified SlimSAM graphs served by this checkout.
+    if (process.env.SCAN_SLIMSAM_TEST === '1') {
+      test.setTimeout(120_000)
+      await dialog.getByRole('button', { name: /Try local mask/ }).click()
+      const preview = dialog.getByLabel(/Local mask preview/)
+      await expect(preview).toBeVisible()
+      await expect(dialog).toContainText('Tap another point', { timeout: 90_000 })
+      await preview.press('ArrowLeft')
+      await expect(dialog).toContainText('Press Enter')
+      await preview.press('Enter')
+      await expect(dialog).toContainText('Tap another point')
+      await dialog.getByRole('button', { name: 'Close local mask' }).click()
+      await expect(preview).toHaveCount(0)
+    }
     const green = () => canvas.evaluate(c => (c as HTMLCanvasElement).getContext('2d')!.getImageData(22, 52, 1, 1).data[1])
     expect(await green()).toBeGreaterThan(100)
     await dialog.getByText('Hide mask').click()

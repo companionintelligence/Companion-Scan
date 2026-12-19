@@ -481,6 +481,9 @@ export default defineConfig({
     ...(BUNDLE_REPORT ? { plugins: () => [bundleReport(BUNDLE_REPORT)] } : {}),
   },
   optimizeDeps: {
+    // Workers import this subpath lazily. Discovering it on the first mask
+    // would trigger a full Vite reload and discard the open editor dialog.
+    include: ['onnxruntime-web/webgpu'],
     exclude: ['@huggingface/transformers'],
   },
 })

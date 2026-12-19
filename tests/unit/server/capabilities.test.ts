@@ -20,6 +20,7 @@ import { assertStringIncludes } from './assert.ts'
 import { whichPath, type ExecPlatform } from '../../../server/exec_probe.ts'
 import {
   assessPipelines,
+  maskModelFiles,
   deriveAccelerator,
   formatCapabilityReport,
   parseTorchProbe,
@@ -804,4 +805,13 @@ test('probe: never throws when nothing at all is installed', async () => {
 
 test('runCapture: a binary that cannot be spawned is null, not a throw', async () => {
   assertEquals(await runCapture('/definitely/not/a/real/binary', [], 1000), null)
+})
+
+test('mask staging hints require the complete local triplet and remain separate from verified inference', async () => {
+  const staged = await maskModelFiles(async file => file.includes('rf-detr-seg-medium') ||
+    file.includes('coco_panoptic_eomt_small_640_2x') || file.endsWith('model.safetensors'))
+  assertEquals(staged, ['rf-detr-seg-medium', 'eomt-small-coco'])
+  assertEquals(await maskModelFiles(async () => false), [])
+  const entry = assessPipelines([row('scan-tags-python', true)]).find(p => p.id === 'scan-tag-masks')
+  assertEquals(entry?.status, 'ready')
 })

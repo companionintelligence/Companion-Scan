@@ -1,8 +1,7 @@
 # Grounded SAM 2 for camera frames
 
 Use this job to isolate objects named in a prompt. In the editor, select
-a scan with camera frames, open **World → Advanced queue**, choose **Grounded
-SAM 2 (object masks)**, enter names such as `monitor, keyboard, mouse` and click
+a scan with camera frames, open **World → Advanced queue**, choose **Object masks → Grounded SAM 2**, enter names such as `monitor, keyboard, mouse` and click
 **Queue Job**. A completed job links to **Download latest masks (.json)**.
 See the [editor test](../../tests/mock-editor-inventory.spec.ts) and
 [authenticated server test](../../tests/unit/server/grounded_sam2.test.ts).
@@ -10,7 +9,7 @@ See the [editor test](../../tests/mock-editor-inventory.spec.ts) and
 To look for missed objects, try **Prioritize forward views for furniture**. The editor requests
 up to 16 photos for this mask pass. It samples views across the room first,
 then fills spare slots with steeper shots. This can miss objects on the floor
-or ceiling. Leave it off for an even sample of up to eight photos. The option
+or ceiling. Leave it off for an even sample at the chosen limit (eight by default). The option
 does not remove any photos from the session. Missing, inconsistent or invalid
 camera poses fall back to an even sample at the requested limit.
 See the [sampler tests](../../tests/unit/server/grounded_sam2.test.ts) and
@@ -56,7 +55,7 @@ PyTorch build use `GROUNDED_SAM2_PYTHON` to select the interpreter and run
 `GET /capabilities`. The worker checks the checkpoints at job start.
 
 The [driver](../../server/grounded_sam2.ts) uses `GROUNDED_SAM2_DEVICE=auto`
-by default. Set it to `cpu`, `mps`, `cuda`, `cuda:N` or `xpu` for a specific
+by default. Set it to `cpu`, `mps`, `cuda`, `cuda:N`, `rocm[:N]` or `xpu[:N]` for a specific
 backend. The worker reports the device used. The job occupies the shared
 queue while running, with a 900,000 ms default worker budget configurable
 through `GROUNDED_SAM2_TIMEOUT_MS`. Missing interpreter, uncached checkpoints
@@ -77,11 +76,11 @@ Send an editor-authorized `POST /worlds/<slug>/jobs` with an existing scan ID.
 
 The [request rules](../../server/world/job_request.ts) distinguish jobs by scan,
 prompt, model options, frame limit and detection threshold. Payload fields are optional.
-Run `npm run setup:scan-tags` for the additional [model options](scan-tags.md).
+See [Choosing a mask model](mask-engines.md) for per-model setup and device selection.
 
 | Field | Default | Accepted values |
 | --- | --- | --- |
-| `engine` | `grounded-sam2` | `grounded-sam2`, `rf-detr-seg-nano` or [`megadetector-sam2`](scan-tags.md#animal-sightings). Omit the prompt for all RF-DETR categories or animal sightings. |
+| `engine` | `grounded-sam2` | Any [catalog ID](../../src/shared/mask-engines.ts). Omit the prompt for all RF-DETR or EoMT classes, or for animal sightings. |
 | `bioclip` | false | Boolean. Add tentative labels to supported plant or animal crops. |
 | `prompt` | Common room objects | 1–16 phrases, 200 characters total. Use short comma-separated names. |
 | `maxFrames` | 8 | Integer from 1 to 16. [Evenly sampled](../../server/panoptic/panoptic_scan.ts) in capture order by default. |
