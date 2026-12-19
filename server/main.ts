@@ -301,6 +301,9 @@ import { readObjectTracks } from './agent_mcp/object_tracks.ts'
 import { captureArchive, CaptureExportError, hasCaptureMetadata } from './room/capture-export.ts'
 import { canExportCapture, readRoomModel, roomArtifacts, roomExportIdentity, ROOM_EXPORTS, type RoomExport } from './room/exports.ts'
 import { reconstructRoom, roomFile, ROOM_SUFFIX } from './room/reconstruct.ts'
+import { reconstructionGrants } from './world/reconstruction_grants.ts'
+import { createHash } from 'node:crypto'
+import { stagedTrain } from './splat/splat_candidate.ts'
 import { runSplatTrain } from './splat/splat_train.ts'
 import { runSpirulaTrain } from './splat/spirula_train.ts'
 import { runSplatKitTrain } from './splat/splatkit_train.ts'
@@ -7538,31 +7541,34 @@ async function _runSplatTrainJob(slug: string, jobId: string, signal?: AbortSign
     const { scan, sessionId, sessionPath, payload } = start
 
     const base = scan.filename.replace(/\.glb$/, '')
-    const outputPlyPath = `${SCANS_DIR}/${base}.splat.ply`
-    const outputCompressedPlyPath = `${SCANS_DIR}/${base}.compressed.ply`
-    const manifestPath = `${SCANS_DIR}/${base}.splat-train.manifest.json`
-    // Both drivers take the same options and return the same shape — that is
-    // the whole point of spirula_train.ts mirroring splat_train.ts's contract,
-    // and it is what keeps the ~100 lines of world bookkeeping below
-    // backend-agnostic.
-    const trainOpts = {
-      sessionDir: sessionPath,
-      // Opt-in, from the request: the poses a pose-refine job accepted instead of the recorded ones.
-      useRefinedPoses: payload?.['useRefinedPoses'] === true,
-      // Opt-in, from the request: hold every 8th frame out and score the splat on them. Brush and SplatKit
-      // support this option (docs/pipelines/splat-train.md — Held-out scores).
-      evalHoldout: payload?.['evalHoldout'] === true,
-      outputPlyPath,
-      outputCompressedPlyPath,
-      manifestPath,
-      provenance: { sessionId, scanId: scan.scanId },
-      signal,
-    }
-    const result = SPLAT_BACKEND === 'spirula'
-      ? await runSpirulaTrain(trainOpts)
-      : SPLAT_BACKEND === 'splatkit'
-      ? await runSplatKitTrain(trainOpts)
-      : await runSplatTrain(trainOpts)
+    if (!safeScanName(scan.filename) || !scan.filename.endsWith('.glb')) throw Error('Invalid scan filename.')
+    const result = await stagedTrain(SCANS_DIR, base, signal, async (stem) => {
+      const outputPlyPath = `${stem}.splat.ply`
+      const outputCompressedPlyPath = `${stem}.compressed.ply`
+      const manifestPath = `${stem}.splat-train.manifest.json`
+      // Both drivers take the same options and return the same shape — that is
+      // the whole point of spirula_train.ts mirroring splat_train.ts's contract,
+      // and it is what keeps the ~100 lines of world bookkeeping below
+      // backend-agnostic.
+      const trainOpts = {
+        sessionDir: sessionPath,
+        // Opt-in, from the request: the poses a pose-refine job accepted instead of the recorded ones.
+        useRefinedPoses: payload?.['useRefinedPoses'] === true,
+        // Opt-in, from the request: hold every 8th frame out and score the splat on them. Brush and SplatKit
+        // support this option (docs/pipelines/splat-train.md — Held-out scores).
+        evalHoldout: payload?.['evalHoldout'] === true,
+        outputPlyPath,
+        outputCompressedPlyPath,
+        manifestPath,
+        provenance: { sessionId, scanId: scan.scanId },
+        signal,
+      }
+      return SPLAT_BACKEND === 'spirula'
+        ? await runSpirulaTrain(trainOpts)
+        : SPLAT_BACKEND === 'splatkit'
+        ? await runSplatKitTrain(trainOpts)
+        : await runSplatTrain(trainOpts)
+    })
     // A splat that trained replaces the one an earlier run made, so the .sog and manifest that run finished no longer
     // describe the file on disk. They go now, before the commit. A run that did not train keeps them.
     if (result.status === 'ok') {
@@ -7571,6 +7577,7 @@ async function _runSplatTrainJob(slug: string, jobId: string, signal?: AbortSign
 
     const chainedFinishJobId = await commitWorldJob(slug, jobId, (currentJob, current) => {
       let chained: string | null = null
+      if (signal?.aborted || currentJob.status !== 'processing') return null
       currentJob.progress = 1
       if (result.status === 'ok') {
         currentJob.status = 'completed'
@@ -7582,7 +7589,7 @@ async function _runSplatTrainJob(slug: string, jobId: string, signal?: AbortSign
           ? ''
           : refined.used
           ? ` Trained on refined poses for ${refined.frames} frame(s).`
-          : ` Refined poses were asked for and not used: ${refined.reason}.`) + holdoutNote(trainOpts.evalHoldout, result.manifest)
+          : ` Refined poses were asked for and not used: ${refined.reason}.`) + holdoutNote(payload?.['evalHoldout'] === true, result.manifest)
         currentJob.artifacts = jobArtifactsFor(currentJob, current)
         const plyName = `${base}.splat.ply`
         currentJob.artifacts ??= []
@@ -8332,7 +8339,9 @@ async function commitWorldJob<T>(
  */
 async function failWorldJob(slug: string, jobId: string, reason: string): Promise<void> {
   try {
-    await commitWorldJob(slug, jobId, (job) => { markJobFailed(job, reason) })
+    await commitWorldJob(slug, jobId, (job) => {
+      if (job.status !== 'failed' || job.error !== 'Cancelled by the reconstruction client.') markJobFailed(job, reason)
+    })
   } catch (err) {
     // Not thrown: this is the error path, and the original failure has been logged by the caller. The job stays
     // `processing` in the file, so say so: failLostWorldJobs writes it once the dispatch has ended, and again later.
@@ -9467,6 +9476,33 @@ app.post('/worlds/:slug/comments', async (c) => {
   }, { create: false })
   return c.json(comment, 201)
 })
+
+// Opt-in compute credentials are separate from read-only MCP access.
+if (process.env.SCAN_RECONSTRUCTION_GRANTS === '1') {
+  app.route('/worlds', reconstructionGrants({
+    get: findWorld,
+    scope: process.env.SCAN_COMPUTE_DIR ? 'configured compute pool' : 'configured server workers',
+    edit: async (slug, mutate) => (await updateWorld(slug, mutate, {create:false})).value,
+    fingerprint: async (scan) => {
+      if (!scan.sessionId || whatOfScanIsBeingDeleted(scan)) return null
+      const dir = await resolveSessionDirFor(scan.sessionId)
+      if (!dir) return null
+      const log = dir + '/keyframes.jsonl'
+      const stat = await fs.lstat(log).catch(() => null)
+      if (!stat?.isFile() || stat.size > 32 * 1024 ** 2) return null
+      const rows = await fs.readFile(log,'utf8')
+      return { frames:rows.split('\n').filter(Boolean).length, key:createHash('sha256')
+        .update(JSON.stringify([scan.sessionId,scan.filename,scan.localToWorld])).update(rows).digest('hex') }
+    },
+    queue: (world, type, scanId) => findOrCreateWorldJob(world,type,scanId,
+      type === 'splat-train' ? {evalHoldout:true} : undefined),
+    start: completeJobSoon,
+    cancel: async (slug, id) => {
+      await worldJobPump.stop(id, new Error('Reconstruction cancelled.'))
+      await commitWorldJob(slug, id, () => null)
+    },
+  }))
+}
 
 app.get('/worlds/:slug/jobs', async (c) => {
   const world = await findWorld(c.req.param('slug'))

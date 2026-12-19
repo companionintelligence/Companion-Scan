@@ -640,6 +640,8 @@ export interface SplatHoldoutScores {
 /** splat_train.ts's manifest — the Brush CLI driver. */
 export interface SplatTrainManifest extends PipelineManifestBase {
   tool: 'brush'
+  /** Fingerprint of checked input images, poses and lens data, for like-for-like retraining. */
+  evaluationSet?: string
   sessionDir: string
   /** Basename of the landed .ply (relative to SCANS_DIR), when status is 'ok'. */
   plyPath?: string
