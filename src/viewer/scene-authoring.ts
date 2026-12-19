@@ -1,4 +1,5 @@
 import { Vector3, type Camera } from 'three'
+import { offerLocalMask } from './local-mask.ts'
 import { offerMask } from './scene-mask-review.ts'
 import {
   SCENE_RELATIONS,
@@ -40,6 +41,7 @@ async function sourceCanvas(
   view: NonNullable<SceneObservation['sourceView']>,
   number: number,
   signal: AbortSignal,
+  onPhoto?: (photo: ImageData, point: { x: number; y: number }) => void,
 ) {
   const response = await fetch(url, { signal, referrerPolicy: 'no-referrer', cache: 'no-store', redirect: 'error' })
   if (!response.ok || !crypto.subtle) return null
@@ -68,6 +70,9 @@ async function sourceCanvas(
     canvas.height = Math.max(1, Math.round(image.height * scale))
     const ctx = canvas.getContext('2d')!
     ctx.drawImage(image, 0, 0, canvas.width, canvas.height)
+    if (!import.meta.env?.VITE_DISABLE_PWA) onPhoto?.(ctx.getImageData(0, 0, canvas.width, canvas.height), {
+      x: (x + right + 1) / (2 * image.width), y: (y + bottom + 1) / (2 * image.height),
+    })
     const size = Math.max(10, canvas.width / 19)
     const label = '#' + number
     ctx.font = 'bold ' + size + 'px sans-serif'
@@ -326,7 +331,9 @@ export function mountSceneAuthoring(options: ScenePanelOptions) {
       const url = options.url(
         '/sessions/' + encodeURIComponent(session) + '/keyframes/' + encodeURIComponent(view.file),
       )
-      const canvas = await sourceCanvas(url, view, number, abort.signal).catch(() => null)
+      const canvas = await sourceCanvas(url, view, number, abort.signal, (photo, point) => {
+        void offerLocalMask(output, photo, point, abort.signal)
+      }).catch(() => null)
       if (abort.signal.aborted) return
       output.replaceChildren(canvas ?? 'Frame unavailable or could not be verified.')
       if (canvas) {
