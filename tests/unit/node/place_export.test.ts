@@ -43,3 +43,16 @@ test('only verified binary responses become downloads, even for an already compl
     }, noop, noop), message)
   }
 })
+
+for (const editor of [false, true]) test('the ordinary Place download never silently returns opt-in GeoPose data to ' +
+  (editor ? 'an editor' : 'a viewer'), async () => {
+  const geo = { ...job, updatedAt: '2026-12-02', payload: { includeGeoPose: true } }
+  const calls: string[] = []
+  await assert.rejects(placeGlb(place, editor, async (path, init) => {
+    calls.push(path)
+    return Response.json(init.method === 'POST' ? geo : [
+      { ...job, jobId: 'older', updatedAt: '2026-12-01' }, geo,
+    ])
+  }, noop, noop), /GeoPose/)
+  assert.deepEqual(calls, ['/worlds/test/jobs'], 'no request for the shared file or an older job')
+})

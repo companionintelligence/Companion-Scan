@@ -96,6 +96,27 @@ test('export-world with includeLayers: each scan\'s layers on disk under its nod
   }
 })
 
+test('moving a scan after an upgrade cannot expose a legacy export via an unpinned link', async () => {
+  const server = await startServer({}, seed)
+  try {
+    await server.get('/worlds/default')
+    const { job } = await exportOnce(server)
+    const path = server.worldsDir + '/default.json'
+    const saved = JSON.parse(await fs.readFile(path, 'utf8'))
+    const published = saved.jobs.find((j: { jobId: string }) => j.jobId === job.jobId)
+    delete published.artifacts[0].metadata.sourceRevision
+    delete published.artifacts[0].metadata.sha256
+    await fs.writeFile(path, JSON.stringify(saved))
+    await fs.writeFile(server.scansDir + '/' + ROOM.replace('.glb', '.json'), JSON.stringify({ projectId: 'private' }))
+    const direct = await server.get('/worlds/default/export.glb')
+    assertEquals(direct.status, 409)
+    assertFalse(direct.headers.get('content-type')?.startsWith('model/gltf-binary') ?? false)
+    assertEquals((await server.get('/worlds/default/export.glb?jobId=' + job.jobId)).status, 409)
+  } finally {
+    await server.stop()
+  }
+})
+
 test('an export cannot outlive a replaced, restored, moved or deleted scan with the same filename', async () => {
   const server = await startServer({}, seed)
   try {

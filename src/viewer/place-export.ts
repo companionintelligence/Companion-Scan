@@ -45,6 +45,11 @@ export async function placeGlb(place: Place, edit: boolean, send: Send, wait: ()
     if (!job) throw new ExportProblem('Ask an editor to export this Place first.')
   }
   if (job?.status !== 'completed' || job.outcome === 'skipped') throw new ExportProblem('Export did not finish. Check the job list and try again.')
+  // The standard action never asks for the opt-in per-scan and object Earth poses. An older
+  // plain job is not a fallback because all builds share the same file.
+  if (job.payload?.['includeGeoPose'] === true) {
+    throw new ExportProblem('This export includes GeoPose locations. Ask an editor to export the Place again without GeoPose.')
+  }
   const details = job.artifacts?.find(item => item.type === 'world-glb')?.metadata
   if (!details?.['sourceRevision'] || !details['sha256']) throw new ExportProblem('This file needs a newer Scan server. Update the server and export again.')
   if (details['scanCount'] !== place.scans.length || !Array.isArray(details['missingScans']) || details['missingScans'].length) {

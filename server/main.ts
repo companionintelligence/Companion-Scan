@@ -9809,21 +9809,22 @@ app.get('/worlds/:slug/export.glb', async (c) => {
   if (world.sceneGraph && job && build?.sceneRevision !== world.sceneGraph.revision) {
     return c.json({ error: 'The saved graph changed. Run export-world again to get the current GLB.' }, 409)
   }
-  if (requested !== undefined && !build?.['sourceRevision']) {
+  // One file is shared by every generation of the Place. An orphan or a legacy export cannot
+  // prove it still belongs here after a private scan has moved, even for an unpinned link.
+  if (!build?.['sourceRevision'] || !build['sha256']) {
+    if (requested === undefined && !await exportFileStat(worldExportPath(slug)).catch(() => null)) {
+      return c.json({ error: 'World export has not been built. Queue an export-world job for this world first.' }, 404)
+    }
     return c.json({ error: 'This export is no longer current. Build the Place again.' }, 409)
   }
   const data = await readBytes(worldExportPath(slug)).catch(() => null)
   if (!data) return c.json({ error: 'World export has not been built. Queue an export-world job for this world first.' }, 404)
-  // Direct links to legacy exports have no revision. For new builds check the latest file too, so
-  // dropping the job ID cannot expose a removed scan or an old generation of the same scan.
-  if (build?.['sourceRevision']) {
-    const revision = await exportSourceRevision(world, job?.payload?.['includeLayers'] === true).catch(() => null)
-    if (!revision || build['sourceRevision'] !== revision) {
-      return c.json({ error: 'This export is no longer current. Build the Place again.' }, 409)
-    }
-    if (build['sha256'] !== createHash('sha256').update(data).digest('hex')) {
-      return c.json({ error: 'Another export replaced this file. Build the Place again.' }, 409)
-    }
+  const revision = await exportSourceRevision(world, job?.payload?.['includeLayers'] === true).catch(() => null)
+  if (!revision || build['sourceRevision'] !== revision) {
+    return c.json({ error: 'This export is no longer current. Build the Place again.' }, 409)
+  }
+  if (build['sha256'] !== createHash('sha256').update(data).digest('hex')) {
+    return c.json({ error: 'Another export replaced this file. Build the Place again.' }, 409)
   }
   return new Response(data, {
     headers: {

@@ -26,8 +26,8 @@ const BOOT_TIMEOUT_MS = 60_000
 const REQUEST_TIMEOUT_MS = 20_000
 const JOB_TIMEOUT_MS = 30_000
 
-/** What the export-world job leaves for the route to serve. The route reads bytes; their content is the composer's business. */
-const EXPORT_BYTES = new TextEncoder().encode('glTF-export-guard-test: whole-Place geometry and Thing positions')
+/** A file left by an old server or a failed job with no attributable export record. */
+const ORPHAN_BYTES = new TextEncoder().encode('glTF-export-guard-test: whole-Place geometry and Thing positions')
 
 /** Sign-in on, with an issuer on a port fetch refuses (port 9, on the Fetch standard's bad-port list), so discovery fails at once and nothing leaves the machine. */
 const SIGN_IN_ON: Record<string, string> = {
@@ -185,6 +185,7 @@ async function worldTokens(server: RunningServer, slug: string): Promise<Record<
     assertEquals((await server.get(`/worlds/${slug}`)).status, 404, `a read does not make ${slug}`)
     world.worldId = `world-${slug}`
     world.shareSlug = slug
+    world.jobs = []
     world.members = world.members.map((member) => ({
       ...member,
       memberId: `${member.role}-${crypto.randomUUID()}`,
@@ -195,14 +196,31 @@ async function worldTokens(server: RunningServer, slug: string): Promise<Record<
   return Object.fromEntries(world.members.map((member) => [member.role, member.token]))
 }
 
-/** Writes the file the export-world job writes (_runExportWorldJob: <WORLDS_DIR>/<slug>.world.glb). */
-async function leaveExport(server: RunningServer, slug: string): Promise<void> {
-  await fs.writeFile(`${server.worldsDir}/${slug}.world.glb`, EXPORT_BYTES)
+async function buildExport(server: RunningServer, slug: string, tokens: Record<string, string>) {
+  const queued = await server.post(`/worlds/${slug}/jobs`, { type: 'export-world' }, { token: tokens.editor })
+  assertEquals(queued.status, 202, queued.text)
+  const jobId = (JSON.parse(queued.text) as { jobId: string }).jobId
+
+  // Wait for the real job runner to write the file.
+  type Job = { jobId: string; status: string; result?: string; artifacts?: Array<{ type: string; url?: string }> }
+  let job: Job | undefined
+  const deadline = Date.now() + JOB_TIMEOUT_MS
+  while (Date.now() < deadline) {
+    const jobs = await server.get(`/worlds/${slug}/jobs`, { token: tokens.viewer })
+    assertEquals(jobs.status, 200, jobs.text)
+    job = (JSON.parse(jobs.text) as Job[]).find((item) => item.jobId === jobId)
+    if (job && (job.status === 'completed' || job.status === 'failed')) break
+    await new Promise((resolve) => setTimeout(resolve, 100))
+  }
+  assertEquals(job?.status, 'completed', `the export-world job: ${job?.result}\n${server.log()}`)
+  const url = job?.artifacts?.find((artifact) => artifact.type === 'world-glb')?.url
+  const bytes = new Uint8Array(await fs.readFile(`${server.worldsDir}/${slug}.world.glb`))
+  return { url, bytes }
 }
 
 /** A refusal must not carry the file, in its body or in how it is labelled. */
-function assertNotTheExport(reply: Reply, what: string): void {
-  assertNotEquals(reply.body, EXPORT_BYTES, `${what}: the response must not be the export`)
+function assertNotTheExport(reply: Reply, what: string, bytes: Uint8Array): void {
+  assertNotEquals(reply.body, bytes, `${what}: the response must not be the export`)
   assert(!reply.headers.get('content-type')?.startsWith('model/gltf-binary'), `${what}: not served as a glTF`)
 }
 
@@ -242,33 +260,37 @@ for (const mode of MODES) {
         assertEquals((await server.get(route, { token: tokens.viewer })).status, 404, why('viewer token, no export built yet'))
       }
 
-      await leaveExport(server, 'default')
+      await fs.writeFile(`${server.worldsDir}/default.world.glb`, ORPHAN_BYTES)
+      const orphan = await server.get(route, { token: tokens.viewer })
+      assertEquals(orphan.status, 409, why('a file without an export job must be rebuilt'))
+      assertNotTheExport(orphan, 'orphaned file', ORPHAN_BYTES)
+      const { bytes } = await buildExport(server, 'default', tokens)
 
       const anonymous = await server.get(route)
       if (mode.strict) {
         assertEquals(anonymous.status, 401, why('anonymous GET of a built export'))
-        assertNotTheExport(anonymous, 'anonymous')
+        assertNotTheExport(anonymous, 'anonymous', bytes)
         if (mode.scansNeedSession) {
           assertEquals(anonymous.status, scans.status, why('the export is no more open than the scan geometry it contains'))
         }
       } else {
         assertEquals(anonymous.status, 200, why('anonymous GET on an install that is open by design'))
-        assertEquals(anonymous.body, EXPORT_BYTES, why('the file the job wrote'))
+        assertEquals(anonymous.body, bytes, why('the file the job wrote'))
       }
 
       const wrong = await server.get(route, { token: 'not-a-token-of-this-world' })
       assertEquals(wrong.status, 403, why('a token that is not a member of this world'))
-      assertNotTheExport(wrong, 'wrong token')
+      assertNotTheExport(wrong, 'wrong token', bytes)
 
       // scanner is below viewer: it uploads captures and does not read the Place back.
       const scanner = await server.get(route, { token: tokens.scanner })
       assertEquals(scanner.status, 403, why('scanner token'))
-      assertNotTheExport(scanner, 'scanner token')
+      assertNotTheExport(scanner, 'scanner token', bytes)
 
       for (const role of ['viewer', 'commenter', 'editor', 'owner']) {
         const reply = await server.get(route, { token: tokens[role] })
         assertEquals(reply.status, 200, why(`${role} token`))
-        assertEquals(reply.body, EXPORT_BYTES, why(`${role} token gets the file the job wrote`))
+        assertEquals(reply.body, bytes, why(`${role} token gets the file the job wrote`))
         assertEquals(reply.headers.get('content-type'), 'model/gltf-binary', why(`${role}: content type`))
         assertEquals(
           reply.headers.get('content-disposition'),
@@ -280,7 +302,7 @@ for (const mode of MODES) {
 
       const bearer = await server.get(route, { bearer: tokens.viewer })
       assertEquals(bearer.status, 200, why('viewer token in an Authorization header'))
-      assertEquals(bearer.body, EXPORT_BYTES, why('viewer token in an Authorization header: the file'))
+      assertEquals(bearer.body, bytes, why('viewer token in an Authorization header: the file'))
       assertEquals(bearer.headers.get('cache-control'), 'private, no-store', why('bearer: no shared cache may keep it'))
 
       // The summary (server/world/place_summary.ts) is made from the same scan data, so it answers the same callers.
@@ -297,7 +319,7 @@ for (const mode of MODES) {
 
       // The token of one world opens nothing of another's.
       const other = await worldTokens(server, 'other-place')
-      await leaveExport(server, 'other-place')
+      await buildExport(server, 'other-place', other)
       assertEquals(
         (await server.get('/worlds/other-place/export.glb', { token: tokens.owner })).status,
         403,
@@ -314,23 +336,7 @@ test('export.glb: the artifact url an export-world job reports is the guarded ro
   const server = await startServer(SIGN_IN_ON)
   try {
     const tokens = await worldTokens(server, 'default')
-    const queued = await server.post('/worlds/default/jobs', { type: 'export-world' }, { token: tokens.editor })
-    assertEquals(queued.status, 202, queued.text)
-    const jobId = (JSON.parse(queued.text) as { jobId: string }).jobId
-
-    // Wait for the real job runner to write the file.
-    type Job = { jobId: string; status: string; result?: string; artifacts?: Array<{ type: string; url?: string }> }
-    let job: Job | undefined
-    const deadline = Date.now() + JOB_TIMEOUT_MS
-    while (Date.now() < deadline) {
-      const jobs = await server.get('/worlds/default/jobs', { token: tokens.viewer })
-      assertEquals(jobs.status, 200, jobs.text)
-      job = (JSON.parse(jobs.text) as Job[]).find((item) => item.jobId === jobId)
-      if (job && (job.status === 'completed' || job.status === 'failed')) break
-      await new Promise((resolve) => setTimeout(resolve, 100))
-    }
-    assertEquals(job?.status, 'completed', `the export-world job: ${job?.result}\n${server.log()}`)
-    const url = job?.artifacts?.find((artifact) => artifact.type === 'world-glb')?.url
+    const { url } = await buildExport(server, 'default', tokens)
     assertEquals(url, '/worlds/default/export.glb', 'the job names the route the other tests guard')
     assert(url)
 
