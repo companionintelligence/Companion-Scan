@@ -134,6 +134,7 @@ import { loadSemanticAsset, createMediumPolyAsset } from './assets'
 import { fetchLingBotMapArtifacts, type LingBotMapOverlay } from './lingbot-map'
 import { attachSparkRenderer, loadSplat, disposeSplat, type LoadedSplat, type SplatSource } from './splat-viewer'
 import { fetchScanSplatLayer, disposeScanSplatLayer, splatPlyUrl, splatManifestUrl, splatSogUrl, formatFinishStats, formatSplatReadyStatus, formatAlignmentStatus, isSplatRefused, formatSplatRefusal, describeSplatRefusal, SplatLoadError, type ScanSplatLayer, type SplatPlace } from './splat-layer'
+import { createSplatObjectReview } from './splat-object-review.ts'
 import { fetchScanDetectLayer, type ScanDetectLayer } from './splat-detect-layer'
 import {
   placementVerdictForRead,
@@ -984,6 +985,27 @@ async function ensureSplat4DLayer(scanId: string, scan: ScanManifest) {
 // Splat-detect object-box overlays attached per scan (splat-detect job output).
 const scanDetectLayers = new Map<string, ScanDetectLayer>()
 let scanDetectVisible = false
+const splatReviewPanel = document.querySelector<HTMLDetailsElement>('#splat-object-review')
+const splatReview = splatReviewPanel && createSplatObjectReview(splatReviewPanel, (box) => {
+  if (planOn) slideTo(box.getWorldPosition(new THREE.Vector3()))
+  else {
+    glide.stop()
+    fitCamera(box)
+  }
+}, applyLayerVisibility)
+
+function syncSplatReview(): void {
+  const id = selectedScanId
+  const layer = id ? scanDetectLayers.get(id) : undefined
+  const loaded = id ? scanSplatLayers.get(id)?.loaded : undefined
+  // Crop only the trained mesh, never an external file, a point cloud or a different scan's splat.
+  if (!layer || !layer.labels.length || !layer.boxesGroup.parent || !objectRenderable(layer.boxesGroup.parent)) {
+    splatReview?.sync()
+    return
+  }
+  splatReview?.sync(layer, loaded && loaded.mesh.parent === layer.boxesGroup.parent && objectRenderable(loaded.mesh)
+    ? loaded : undefined)
+}
 
 const boundEdgeMaterial = new THREE.LineBasicMaterial({
   color: 0x4fc3f7,
@@ -1317,6 +1339,7 @@ function initWorldScene(): void {
   for (const layer of scanSplatLayers.values()) disposeScanSplatLayer(layer)
   scanSplatLayers.clear()
   refusedSplatScans.clear()
+  splatReview?.sync()
   scanDetectLayers.clear()
   lingbotOverlays.clear()
   // Overlay caches belong to the Place they were loaded for. A layer kept across the switch
@@ -1725,7 +1748,7 @@ function isLabelVisible(label: Label3D): boolean {
   if (spaceViews.active || !globalLayerVisible.labels) return false
   // A hidden object's chip goes with it. This reads the patch state, not the node's `visible`, so it does not latch the
   // way gating a chip on its own object would (see Label3D.visibilityGate).
-  if (label.object && hiddenByPatch(label.object)) return false
+  if (label.object && (hiddenByPatch(label.object) || splatReview?.excludes(label.object))) return false
   // The Views-panel text filter. Applied here rather than at label creation so
   // typing re-filters the existing scene instead of forcing a world reload.
   if (!matchesObjectFilter(label.text, objectFilter)) return false
@@ -3294,6 +3317,7 @@ function integrateScanRoot(scan: ScanManifest, root: THREE.Group): void {
     worldGroup.remove(previous.root)
     removeLabelsForScan(scan.scanId)
     discardPanopticLayer(scan.scanId)
+    discardDetectLayer(scan.scanId)
     detectionBoundsObjects = detectionBoundsObjects.filter((obj) => {
       let current: THREE.Object3D | null = obj
       while (current) {
@@ -3351,6 +3375,7 @@ function integrateScanRoot(scan: ScanManifest, root: THREE.Group): void {
   // The model dots and the trained splat Show put under the root this replaces, or before there was one, move to it.
   standModelDots(scan.scanId)
   standSplat(scan, scanSplatLayers.get(scan.scanId) ?? null)
+  if (previous?.loaded && scan.scanId === selectedScanId) void refreshSplatDetectPanel(scan.scanId)
 
   editor.setScene(scene!)
   editor.setMode(editor.mode)
@@ -4961,6 +4986,7 @@ async function refreshSplatDetectPanel(scanId: string): Promise<void> {
     return
   }
 
+  if (scanId !== selectedScanId) return
   let layer = scanDetectLayers.get(scanId)
   if (!layer) {
     const gen = worldGen
@@ -4969,6 +4995,10 @@ async function refreshSplatDetectPanel(scanId: string): Promise<void> {
       const fetched = await fetchScanDetectLayer(scan, (url) => fetchScanFile(url, { cache: 'no-cache' }), splatPlace())
       // A Place switch while this loaded: its boxes and captions belong to the Place that was left.
       if (gen !== worldGen) {
+        if (fetched) disposeOverlayGeometry(fetched.boxesGroup)
+        return
+      }
+      if (scanId !== selectedScanId) {
         if (fetched) disposeOverlayGeometry(fetched.boxesGroup)
         return
       }
@@ -5002,12 +5032,14 @@ async function refreshSplatDetectPanel(scanId: string): Promise<void> {
       }
     } catch (e) {
       if (gen !== worldGen) return
+      if (scanId !== selectedScanId) return
       console.error('[viewer] detect layer fetch failed:', e)
       status.textContent = `Failed to load detections: ${e instanceof Error ? e.message : String(e)}`
       return
     }
   }
 
+  syncSplatReview()
   const m = layer.manifest
   if (m.status === 'ok') {
     status.textContent = layer.objectCount > 0
@@ -5034,6 +5066,7 @@ function discardDetectLayer(scanId: string): void {
   layer.boxesGroup.removeFromParent()
   disposeOverlayGeometry(layer.boxesGroup)
   scanDetectLayers.delete(scanId)
+  if (scanId === selectedScanId) splatReview?.sync()
 }
 
 function setScanDetectVisible(visible: boolean): void {
@@ -7304,6 +7337,7 @@ function applyLayerVisibility(): void {
   // Each scan layer follows its own row; LiDAR points follow the view mode as the point cloud does.
   scanLayers.applyVisibility(dots)
   syncTrainedSplats()
+  syncSplatReview()
 
   // The Place's stored (white) anchor pins hang off worldGroup, not off a scan
   // root, so no scan's layerNodes holds them and the loop above never reaches
@@ -7320,6 +7354,7 @@ function applyLayerVisibility(): void {
     // Guarded on the filter being active so this never fights the layer
     // toggles, which own object visibility the rest of the time.
     if (!objectFilter.isEmpty && label.object) label.object.visible = visible && !hiddenByPatch(label.object)
+    else if (label.object?.userData['detectIndex'] !== undefined) label.object.visible = !splatReview?.excludes(label.object)
   }
 
   // A view mode or layer switch can put materials back; a tinted or see-through scan keeps its style.
@@ -8189,10 +8224,8 @@ document.getElementById('splat-layer-toggle')?.addEventListener('change', (e) =>
   if (on && selectedScanId) scanLayers.hideSplats(selectedScanId)
   setScanSplatVisible(on)
   // Photo-real hid the dots of each room with a splat. With the splats hidden, the dots come back.
-  if (!on && photoRealAlone) {
-    photoRealAlone = false
-    applyLayerVisibility()
-  }
+  if (!on) photoRealAlone = false
+  applyLayerVisibility()
 })
 document.getElementById('splat-detect-toggle')?.addEventListener('change', (e) => {
   setScanDetectVisible((e.target as HTMLInputElement).checked)
@@ -9153,6 +9186,7 @@ async function connectServerEvents(): Promise<void> {
             discardDetectLayer(wj.scanId)
           }
           const existing = scanSplatLayers.get(wj.scanId)
+          if (selectedScanId === wj.scanId) splatReview?.sync()
           if (existing) disposeScanSplatLayer(existing)
           scanSplatLayers.delete(wj.scanId)
           if (selectedScanId === wj.scanId) void refreshSplatLayerPanel(wj.scanId)
@@ -11073,6 +11107,8 @@ function drawPicked(sheet = false): void {
   cancelAnimationFrame(pickedDraw)
   pickedDraw = 0
   const page = pickedPage()
+  // The crop must never outlive its return control.
+  if (page !== 'scan' && splatReviewPanel?.open) splatReviewPanel.open = false
   const view = page ? pageView(page) : null
   pickedPanel.show(view)
   drawTools()

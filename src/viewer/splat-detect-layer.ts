@@ -54,6 +54,10 @@ export type SplatDetectManifest = Omit<ServerSplatDetectManifest, 'schemaVersion
 
 export interface DetectLabelMarker {
   text: string
+  frameVotes?: number
+  score?: number
+  /** A zero extent uses a placeholder wireframe. It must never clip the splat. */
+  canCrop: boolean
   /** The box the caption names, which says where the caption stands. */
   object: THREE.Object3D
 }
@@ -104,13 +108,17 @@ export function buildDetectBoxes(objects: DetectObject[]): {
     box.scale.set(Math.abs(obj.scale.x) || 0.1, Math.abs(obj.scale.y) || 0.1, Math.abs(obj.scale.z) || 0.1)
     box.position.set(obj.position.x, obj.position.y, obj.position.z)
     if (obj.rotation) {
-      box.quaternion.set(obj.rotation.x, obj.rotation.y, obj.rotation.z, obj.rotation.w)
+      box.quaternion.set(obj.rotation.x, obj.rotation.y, obj.rotation.z, obj.rotation.w).normalize()
     }
     box.name = `detect-box-${i}-${obj.label}`
     box.userData['label'] = obj.label
     box.userData['detectIndex'] = i
     group.add(box)
-    labels.push({ text: obj.label, object: box })
+    labels.push({
+      text: obj.label, object: box, frameVotes: obj.frameVotes, score: obj.score,
+      canCrop: Object.values(obj.scale).every(n => n > 0)
+        && (!obj.rotation || Math.hypot(obj.rotation.x, obj.rotation.y, obj.rotation.z, obj.rotation.w) > 0),
+    })
   }
   return { group, labels }
 }

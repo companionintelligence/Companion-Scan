@@ -97,6 +97,24 @@ export async function loadSplat(source: SplatSource): Promise<LoadedSplat> {
   return { id: `splat-${nextSplatId++}`, label, mesh }
 }
 
+/**
+ * Spark treats an edit below a SplatMesh as local to that mesh. Its box SDF takes half-extents.
+ * The detector and this mesh are both in the trained file's frame. Applying the scan's fit here
+ * would transform the box twice. The inverse mask zeroes opacity outside the box at draw time.
+ */
+export function isolateSplatBox(loaded: LoadedSplat, box: THREE.Object3D, api = sparkModule): (() => void) | undefined {
+  const mesh = loaded.mesh
+  if (!api || !(mesh instanceof api.SplatMesh) || !mesh.editable || mesh.edits !== null) return
+  const edit = new api.SplatEdit({ name: 'splat-object-preview' })
+  const region = new api.SplatEditSdf({ type: api.SplatEditSdfType.BOX, invert: true, opacity: 0 })
+  region.position.copy(box.position)
+  region.quaternion.copy(box.quaternion)
+  region.scale.copy(box.scale).multiplyScalar(0.5)
+  edit.add(region)
+  mesh.add(edit)
+  return () => edit.removeFromParent()
+}
+
 export function disposeSplat(loaded: LoadedSplat): void {
   loaded.mesh.removeFromParent()
   loaded.mesh.dispose()
