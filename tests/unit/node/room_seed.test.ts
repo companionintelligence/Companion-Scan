@@ -144,3 +144,71 @@ test('simulated depth keeps foreground occlusion, one coordinate frame and no so
   await writeFile(join(input, 'replay.json'), JSON.stringify({ ...meta, simulated: false }))
   await assert.rejects(replayMaskDepth(input, join(session, 'invalid'), 3))
 })
+
+test('a sustained compositor lag changes only the derived RGB-D poses, leaving a gap at the transition', async t => {
+  const { checkSettled, replayAllMaskDepth, replayMaskDepth } = await import('../../../scripts/replay-mask-depth.mjs')
+  const { mkdir, readFile } = await import('node:fs/promises')
+  const { inflateSync } = await import('node:zlib')
+  const root = await mkdtemp(join(tmpdir(), 'stop-lag-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const session = join(root, 'sess-meta-posed')
+  await mkdir(session)
+  const stops = [-.125, .0625, -.0625, .125, -.125, 0, .125, -.0625, .125, 0, -.125]
+  const rows = []
+  for (const [index, x] of stops.entries()) {
+    const file = 'kf-' + String(index).padStart(5, '0') + '.jpg'
+    const jpeg = await image(index === 0 ? -.2 : index <= 6 ? stops[index - 1]! : x, false)
+    await writeFile(join(session, file), jpeg)
+    rows.push({ index, file, bytes: jpeg.length, epoch: 3, timestamp: index * 800, intrinsics: lens,
+      pose: { position: { x, y: 1, z: 0 }, rotation: { x: 0, y: 0, z: 0, w: 1 } } })
+  }
+  const source = rows.map(row => JSON.stringify(row)).join('\n')
+  await writeFile(join(session, 'keyframes.jsonl'), source)
+  await writeFile(join(root, 'room.json'), JSON.stringify({ ...room, arRunId: undefined }))
+  await writeFile(join(root, 'replay.json'), JSON.stringify({
+    source: 'Meta XR Simulator', simulated: true, trainingEye: 'left', poses: rows.length,
+  }))
+  const out = join(root, 'depth')
+  await assert.rejects(checkSettled(root), /Compositor lag at 1–6/)
+  const report = await replayAllMaskDepth(root, out)
+  assert.deepEqual(report.lagIntervals, [{ first: 1, last: 6, votes: 6 }])
+  assert.equal(report.frames, rows.length - 1)
+  await assert.rejects(replayMaskDepth(root, join(root, 'bad'), 1, [rows[0]!.file]), /unavailable pose/)
+  assert.equal(await readFile(join(session, 'keyframes.jsonl'), 'utf8'), source)
+  const emitted = (await readFile(join(out, 'keyframes.jsonl'), 'utf8')).trim().split('\n').map(line => JSON.parse(line))
+  assert.deepEqual(emitted.map(r => r.file), rows.slice(1).map(r => r.file))
+  for (const row of emitted) {
+    const shifted = row.index <= 6
+    const original = rows[row.index]!
+    const at = shifted ? row.index - 1 : row.index
+    assert.equal(row.simulatorPoseIndex, shifted ? at : undefined)
+    assert.deepEqual(row.pose, rows[at]!.pose)
+    assert.equal(row.timestamp, original.timestamp)
+    assert.deepEqual(await readFile(join(out, row.file)), await readFile(join(session, row.file)))
+    const u = Math.floor(lens.cx - lens.fx * stops[at]!)
+    const depth = inflateSync(await readFile(join(out, row.depth.file)))
+    assert.equal(depth.readUInt16LE((lens.cy * lens.width + u) * 2), 1000)
+  }
+  for (const row of rows) {
+    const jpeg = await image(row.pose.position.x, false)
+    await writeFile(join(session, row.file), jpeg)
+    row.bytes = jpeg.length
+  }
+  await writeFile(join(session, 'keyframes.jsonl'), rows.map(r => JSON.stringify(r)).join('\n'))
+  assert((await checkSettled(root)).supporting >= 4)
+})
+
+test('pose lag needs sustained evidence in both projections and never crosses a calibration gap', async () => {
+  const { lagIntervals } = await import('../../../scripts/lib/simulator-lag.mjs')
+  const first = { current: .2, previous: null }
+  const lag = { current: .15, previous: .72 }
+  const stable = { current: .72, previous: .15 }
+  const weak = { current: .23, previous: .28 }
+  const thin = { current: .08, previous: .3 }
+  assert.deepEqual(lagIntervals([first, lag, lag, lag, stable, lag, lag]), [])
+  assert.deepEqual(lagIntervals([first, lag, lag, first, lag, lag]), [])
+  assert.deepEqual(lagIntervals([first, lag, lag, { current: null, previous: .9 }, lag, lag]), [])
+  assert.deepEqual(lagIntervals([first, thin, thin, thin, thin, thin]), [])
+  assert.deepEqual(lagIntervals([first, lag, lag, weak, weak, weak, weak, lag, lag]), [])
+  assert.deepEqual(lagIntervals([first, lag, lag, weak, lag, lag, weak]), [{ first: 1, last: 5, votes: 4 }])
+})

@@ -4,7 +4,7 @@ import { copyFile, mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { sampleEvenly } from '../../server/sample_even.ts'
 import { isUsablePose } from '../../src/ar/scene-geometry.ts'
-import { replayMaskDepth } from '../replay-mask-depth.mjs'
+import { replayReferenceDepth } from '../replay-mask-depth.mjs'
 import { boundedFile } from './room-geometry.mjs'
 
 const read = async (folder, name) => JSON.parse(await boundedFile(join(folder, name), 1 << 20))
@@ -34,12 +34,12 @@ export async function prepareReferences(src, target, name, limit, eligible) {
     }
     const rows = await lines(join(dir, 'sess-meta-posed', 'keyframes.jsonl'))
     assert(rows.length <= 2000 && rows.every(r => isUsablePose(r.pose)), 'Invalid map pose')
-    for (const row of rows) if (eligible(row)) pool.push({ id, file: row.file })
+    for (const row of rows) if (!row.poseUnavailable && eligible(row)) pool.push({ id, file: row.file })
     assert(pool.length <= 2000, 'Reference set too large')
   }
   assert(pool.length >= 16, 'Too few eligible references')
   const picks = sampleEvenly(pool, limit)
-  if (!ids) return replayMaskDepth(src, target, picks.length, picks.map(p => p.file))
+  if (!ids) return replayReferenceDepth(src, target, picks.map(p => p.file))
 
   // Rasterize each source independently. The temporary feature index is
   // unordered in time. Keep the originating session and file for each sample.
@@ -49,7 +49,7 @@ export async function prepareReferences(src, target, name, limit, eligible) {
     const files = picks.filter(p => p.id === id).map(p => p.file)
     if (!files.length) continue
     const cache = target + '-stage-' + id
-    await replayMaskDepth(join(src, String(id), 'measured'), cache, files.length, files)
+    await replayReferenceDepth(join(src, String(id), 'measured'), cache, files)
     for (const row of await lines(join(cache, 'keyframes.jsonl'))) {
       const index = records.length
       const stem = 'kf-' + String(index).padStart(5, '0')
