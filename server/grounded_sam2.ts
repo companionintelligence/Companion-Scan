@@ -4,6 +4,7 @@ import * as fs from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { locateTool, runnerToolLookup } from './exec_probe.ts'
 import { sessionKeyframes } from './panoptic/panoptic_scan.ts'
+import { sampleEvenly } from './sample_even.ts'
 import { REPO_ROOT } from './repo-root.ts'
 import { budgetFromEnv, KILL_GRACE_MS, runWithDeadline } from './run_with_deadline.ts'
 import { REPO_WORKER } from './subprocess.ts'
@@ -21,13 +22,15 @@ export const DEFAULT_PROMPT = 'chair, table, sofa, monitor, laptop, keyboard, bo
 const SETUP = 'Run npm run setup:grounded-sam2 on the Scan server to install the worker dependencies and both checkpoints.'
 
 export function maskRequestProblem(payload: Record<string, unknown>): string | null {
-  if (Object.keys(payload).some(k => !['prompt', 'maxFrames', 'threshold', 'source', 'requestedAt', 'engine', 'bioclip'].includes(k))) {
-    return 'grounded-sam2 accepts prompt, maxFrames, threshold, engine and bioclip.'
+  if (Object.keys(payload).some(k => !['prompt', 'maxFrames', 'threshold', 'source', 'requestedAt', 'engine', 'bioclip', 'preferForward'].includes(k))) {
+    return 'grounded-sam2 accepts prompt, maxFrames, threshold, engine, bioclip and preferForward.'
   }
-  const { prompt, maxFrames, threshold, engine, bioclip } = payload
+  const { prompt, maxFrames, threshold, engine, bioclip, preferForward } = payload
   if (engine !== undefined && engine !== 'grounded-sam2' && engine !== 'rf-detr-seg-nano' && engine !== 'megadetector-sam2') return 'Unsupported mask engine.'
   if (engine === 'megadetector-sam2' && prompt !== undefined && prompt !== 'animal') return 'MegaDetector accepts animal sightings only. Omit the prompt.'
   if (bioclip !== undefined && typeof bioclip !== 'boolean') return 'bioclip must be a boolean.'
+  if (preferForward !== undefined && typeof preferForward !== 'boolean') return 'preferForward must be a boolean.'
+  if (preferForward && engine !== undefined && engine !== 'grounded-sam2') return 'Only Grounded SAM 2 supports forward views.'
   if (prompt !== undefined) {
     if (typeof prompt !== 'string' || prompt.length > 200 || /[\u0000-\u001f\u007f]/.test(prompt)) {
       return 'prompt must be a single line of up to 200 characters.'
@@ -46,14 +49,62 @@ export function maskRequestProblem(payload: Record<string, unknown>): string | n
   return null
 }
 
+// The camera looks down local -Z. Its vertical component in world coordinates
+// distinguishes a view across the room from a steep floor or ceiling shot.
+function forwardView(pose: unknown): boolean | null {
+  const { position: p, rotation: q } = (pose ?? {}) as { position?: Record<string, number>; rotation?: Record<string, number> }
+  if (!p || !q || ![p.x, p.y, p.z, q.x, q.y, q.z, q.w].every(Number.isFinite)) return null
+  const { x, y, z, w } = q
+  const norm = Math.hypot(x, y, z, w)
+  // Match the pose validity check in scripts/mask_geometry.py.
+  if (norm < 0.99 || norm > 1.01) return null
+  const vertical = 2 * (w * x - y * z) / (norm * norm)
+  return vertical > -0.65 && vertical < 0.50
+}
+
+/** Read only pose evidence. Never take a worker path or capture order from the log. */
+async function forwardFrames(sessionDir: string, files: string[]): Promise<Set<string> | null> {
+  const path = sessionDir + '/keyframes.jsonl'
+  try {
+    const stat = await fs.lstat(path)
+    if (!stat.isFile() || stat.size > 8 * 1024 * 1024) return null
+    const unseen = new Set(files)
+    const forward = new Set<string>()
+    for (const line of (await fs.readFile(path, 'utf8')).split(/\r?\n/)) {
+      if (!line.trim()) continue
+      const row = JSON.parse(line)
+      if (!unseen.delete(row.file)) return null
+      const across = forwardView(row.pose)
+      if (across === null) return null
+      if (across) forward.add(row.file)
+    }
+    return unseen.size ? null : forward
+  } catch {
+    return null
+  }
+}
+
+/** Only this offline mask job changes its picks. The session remains intact for geometry workers. */
+export async function maskKeyframes(sessionDir: string, limit: number, preferForward: boolean) {
+  const files = await sessionKeyframes(sessionDir, preferForward ? Infinity : limit)
+  if (!preferForward || files.length <= limit) return { frames: files, sampling: 'even' }
+  const forward = await forwardFrames(sessionDir, files)
+  if (!forward?.size) return { frames: sampleEvenly(files, limit), sampling: 'even' }
+  const across = files.filter(file => forward.has(file))
+  if (across.length >= limit) return { frames: sampleEvenly(across, limit), sampling: 'forward' }
+  const rest = sampleEvenly(files.filter(file => !forward.has(file)), limit - across.length)
+  const chosen = new Set([...across, ...rest])
+  return { frames: files.filter(file => chosen.has(file)), sampling: 'forward' }
+}
+
 type Result = { status: 'skipped'; remediation: string } |
-  { status: 'ok'; frames: number; instances: number; nearFullFrame: number; objects: number; suggestions: number; engine: string; device: string; bytes: number }
+  { status: 'ok'; frames: number; instances: number; nearFullFrame: number; objects: number; suggestions: number; engine: string; device: string; bytes: number; sampling?: string }
 
 /** The job pump serializes these runs. The session owns the last complete result, including an honest zero. */
 export async function runGroundedSam2(sessionDir: string, payload: Record<string, unknown> = {}, signal?: AbortSignal, scanId?: string): Promise<Result> {
   const problem = maskRequestProblem(payload)
   if (problem) throw new Error(problem)
-  const frames = await sessionKeyframes(sessionDir, Number(payload.maxFrames ?? 8))
+  const { frames, sampling } = await maskKeyframes(sessionDir, Number(payload.maxFrames ?? 8), payload.preferForward === true)
   if (!frames.length) return { status: 'skipped', remediation: 'Capture with Camera frames enabled and run again.' }
   const engine = String(payload.engine ?? 'grounded-sam2')
   const rf = engine === 'rf-detr-seg-nano'
@@ -104,7 +155,8 @@ export async function runGroundedSam2(sessionDir: string, payload: Record<string
     }
     signal?.throwIfAborted()
     await fs.rename(temp, sessionDir + '/' + (wildlife ? WILDLIFE_MASKS : GROUNDED_MASKS))
-    return { status: 'ok', frames: frames.length, instances, nearFullFrame, objects: data.objects.length, suggestions, engine: data.engine, device: data.device, bytes: stat.size }
+    return { status: 'ok', frames: frames.length, instances, nearFullFrame, objects: data.objects.length, suggestions, engine: data.engine, device: data.device, bytes: stat.size,
+      ...(payload.preferForward ? { sampling } : {}) }
   } finally {
     await fs.rm(temp, { force: true })
   }

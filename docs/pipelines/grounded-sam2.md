@@ -7,6 +7,15 @@ SAM 2 (object masks)**, enter names such as `monitor, keyboard, mouse` and click
 See the [editor test](../../tests/mock-editor-inventory.spec.ts) and
 [authenticated server test](../../tests/unit/server/grounded_sam2.test.ts).
 
+To look for missed objects, try **Prioritize forward views for furniture**. The editor requests
+up to 16 photos for this mask pass. It samples views across the room first,
+then fills spare slots with steeper shots. This can miss objects on the floor
+or ceiling. Leave it off for an even sample of up to eight photos. The option
+does not remove any photos from the session. Missing, inconsistent or invalid
+camera poses fall back to an even sample at the requested limit.
+See the [sampler tests](../../tests/unit/server/grounded_sam2.test.ts) and
+[editor queue tests](../../tests/mock-editor-inventory.spec.ts).
+
 The [worker](../../scripts/grounded_sam2_worker.py) implements the image path of
 [Grounded SAM 2](https://github.com/IDEA-Research/Grounded-SAM-2). It uses
 [Scan's detector](../../scripts/grounding_dino_server.py) in-process, then
@@ -75,7 +84,8 @@ Run `npm run setup:scan-tags` for the additional [model options](scan-tags.md).
 | `engine` | `grounded-sam2` | `grounded-sam2`, `rf-detr-seg-nano` or [`megadetector-sam2`](scan-tags.md#animal-sightings). Omit the prompt for all RF-DETR categories or animal sightings. |
 | `bioclip` | false | Boolean. Add tentative labels to supported plant or animal crops. |
 | `prompt` | Common room objects | 1–16 phrases, 200 characters total. Use short comma-separated names. |
-| `maxFrames` | 8 | Integer from 1 to 16. [Evenly sampled](../../server/panoptic/panoptic_scan.ts) in capture order. |
+| `maxFrames` | 8 | Integer from 1 to 16. [Evenly sampled](../../server/panoptic/panoptic_scan.ts) in capture order by default. |
+| `preferForward` | false | Boolean for Grounded SAM 2 only. With this option on, job artifact metadata reports `sampling` as `forward` or `even`. |
 | `threshold` | 0.30 | Detector score cutoff from 0.1 to 1.0. Lower values tend to admit more false positives. |
 
 Poll `GET /worlds/<slug>/jobs` for the returned job ID. A successful job's

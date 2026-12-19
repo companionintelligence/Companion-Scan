@@ -1,10 +1,11 @@
 import { test } from 'node:test'
 import * as fs from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { assert, assertEquals, assertFalse } from './assert.ts'
 import { companionSession, SIGN_IN_ON, startServer, waitForJob } from './server_core_harness.ts'
 import { dedupeKeyFor, parseJobRequest } from '../../../server/world/job_request.ts'
-import { DEFAULT_PROMPT, maskRequestProblem } from '../../../server/grounded_sam2.ts'
+import { DEFAULT_PROMPT, maskKeyframes, maskRequestProblem } from '../../../server/grounded_sam2.ts'
 
 const type = 'grounded-sam2'
 const prompt = 'monitor, keyboard, mouse, chair, bottle, cup, desk, plant'
@@ -25,9 +26,52 @@ test('Grounded SAM 2 accepts bounded requests and deduplicates only matching pro
     assertFalse(parseJobRequest({ type, payload }).ok)
   }
   const key = (payload: Record<string, unknown>) => dedupeKeyFor({ type, scanId: 'scan-a', payload })
+  assert(parseJobRequest({ type, scanId: 'scan-a', payload: { preferForward: true, maxFrames: 16 } }).ok)
+  assertEquals(key({ preferForward: false }), key({}))
+  assert(key(options) !== key({ ...options, preferForward: true }))
+  for (const payload of [{ preferForward: 'true' }, { ...wildlife, preferForward: true }, { engine: 'rf-detr-seg-nano', preferForward: true }]) {
+    assertFalse(parseJobRequest({ type, scanId: 'scan-a', payload }).ok)
+  }
   assert(key(wildlife) !== key({ bioclip: true }))
   for (const diff of [{ maxFrames: 1 }, { threshold: 0.5 }, { prompt: 'chair' }, { bioclip: true }, { engine: 'rf-detr-seg-nano' }]) {
     assert(key(options) !== key({ ...options, ...diff }))
+  }
+})
+
+test('indoor masks prefer forward views in capture order and fill spare slots without touching the session', async t => {
+  const dir = await fs.mkdtemp(join(tmpdir(), 'indoor-mask-'))
+  t.after(() => fs.rm(dir, { recursive: true, force: true }))
+  const log = join(dir, 'keyframes.jsonl')
+  // Pitch around X. The asymmetric window keeps -35 degrees but rejects +35.
+  const rows = [-80, -35, 0, 35, 5, 80, -10, -70].map((pitch, index) => {
+    const a = pitch * Math.PI / 360
+    const pose = { position: { x: index, y: 1, z: 0 }, rotation: { x: Math.sin(a), y: 0, z: 0, w: Math.cos(a) } }
+    return { file: 'kf-' + String(index).padStart(5, '0') + '.jpg', pose }
+  })
+  const files = rows.map(row => row.file)
+  const pick = (...indices: number[]) => indices.map(i => files[i])
+  await Promise.all(files.map(name => fs.writeFile(join(dir, name), 'jpeg')))
+  const standard = { frames: pick(0, 4, 7), sampling: 'even' }
+  assertEquals(await maskKeyframes(dir, 3, true), standard) // No metadata.
+  const lines = rows.map(row => JSON.stringify(row)).reverse()
+  const original = lines.join('\n')
+  await fs.writeFile(log, original)
+  assertEquals(await maskKeyframes(dir, 3, false), standard)
+  assertEquals(await maskKeyframes(dir, 3, true), { frames: pick(1, 4, 6), sampling: 'forward' })
+  assertEquals((await maskKeyframes(dir, 1, true)).frames, pick(2))
+  assertEquals((await maskKeyframes(dir, 6, true)).frames, pick(0, 1, 2, 4, 6, 7))
+  assertEquals((await maskKeyframes(dir, 16, true)).frames, files)
+  assertEquals(await fs.readFile(log, 'utf8'), original)
+  const row = rows[0]!
+  const invalid = [
+    '', '{', lines[0], JSON.stringify({ ...row, file: '../other.jpg' }),
+    JSON.stringify({ file: row.file }),
+    JSON.stringify({ ...row, pose: { ...row.pose, position: {} } }),
+    ...[0, '1', null, 5].map(w => JSON.stringify({ ...row, pose: { ...row.pose, rotation: { x: 0, y: 0, z: 0, w } } })),
+  ]
+  for (const replacement of invalid) {
+    await fs.writeFile(log, [...lines.slice(0, -1), replacement].join('\n'))
+    assertEquals(await maskKeyframes(dir, 3, true), standard)
   }
 })
 
