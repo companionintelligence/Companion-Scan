@@ -42,6 +42,50 @@ def features(raw):
     return gray.shape, np.array([k.pt for k in kp]) + 0.5, desc
 
 
+def ratio_matches(desc, train, limit):
+    """Return the same Lowe-ratio winners as exact L2 matching, in query order.
+
+    For unit RootSIFT descriptors, squared distance is 2 * (1 - dot).
+    The two best scores from *different* blocks give the true best score
+    and a lower bound on the runner-up, even if the two nearest neighbours
+    are in one block. Only prune impossible rows and points beyond that
+    bound. OpenCV computes the final two distances and handles all ties.
+    """
+    if len(train) < 2:
+        return
+    # Keep a generous margin above float32 dot-product roundoff (128 terms)
+    # and the tolerance on unit length. Non-unit rows take the original path.
+    margin = 2e-4
+    blocks = 8
+    bounded = (len(train) >= 256 and desc.shape[1] == 128 and
+               all(np.all(np.abs(np.einsum('ij,ij->i', d, d)-1.) < 1e-5)
+                   for d in (desc, train)))
+    for start in range(0, len(desc), 512):
+        query = desc[start:start+512]
+        ids = np.arange(len(query))
+        mask = None
+        if bounded:
+            similarity = query @ train.T
+            stop = len(train) // blocks * blocks
+            peaks = similarity[:, :stop].reshape(len(query), blocks, -1).max(axis=2)
+            if stop < len(train):
+                peaks[:, -1] = np.maximum(peaks[:, -1], similarity[:, stop:].max(axis=1))
+            best = peaks.max(axis=1)
+            peaks[ids, peaks.argmax(axis=1)] = -np.inf
+            runner = peaks.max(axis=1)
+            ids = np.flatnonzero(1.-best <= limit**2*(1.-runner) + margin)
+            if not len(ids):
+                continue
+            mask = (similarity[ids] >= runner[ids, None]-margin).view(np.uint8)
+            query = query[ids]
+        dist, indices = cv2.batchDistance(query, train, cv2.CV_32F, mask=mask, normType=cv2.NORM_L2, K=2)
+        # DMatch exposes single-precision distances as Python floats.
+        first, second = dist.T.astype(np.float64)
+        good = np.flatnonzero(first < limit*second)
+        if len(good):
+            yield start+ids[good], indices[good, 0], first[good], first[good]/second[good]
+
+
 def diverse_indices(rows):
     """Use complementary centres and optical axes, including the ends of the capture."""
     if len(rows) <= MAX_POOL:
@@ -389,18 +433,15 @@ def stereo_solve(raw, intrinsics, views, K, w, h):
     counts = np.zeros(len(views), dtype=int)
     nearest = np.full((len(views), len(xy)), -1, dtype=int)
     ratios = np.ones(nearest.shape)
-    matcher = cv2.BFMatcher(cv2.NORM_L2)
     for i, view in enumerate(views):
-        for a, b in matcher.knnMatch(desc, view.descriptors, k=2):
+        for ids, train, _, ratio in ratio_matches(desc, view.descriptors, .96):
             # A weaker neighbour may only contribute in a pair after both
             # rays pass triangulation. It never nominates a view on its own.
-            if a.distance < .96*b.distance:
-                idx = a.queryIdx
-                nearest[i, idx] = a.trainIdx
-                ratios[i, idx] = ratio = a.distance/b.distance
-                if ratio < .77:
-                    counts[i] += 1
-                    scores[i, cells[idx]] = max(scores[i, cells[idx]], 1-ratio)
+            nearest[i, ids] = train
+            ratios[i, ids] = ratio
+            strong = ratio < .77
+            counts[i] += np.count_nonzero(strong)
+            np.maximum.at(scores[i], cells[ids[strong]], 1.-ratio[strong])
     chosen = complementary(scores, counts)
     candidates, pairs = [], []
     for k, i in enumerate(chosen):
@@ -472,14 +513,11 @@ def localize(frame, ref):
     cells = bins[:, 1]*GRID + bins[:, 0]
     scores = np.zeros((len(ref.views), GRID*GRID))
     matched = []
-    matcher = cv2.BFMatcher(cv2.NORM_L2)
     for index, (train, points) in enumerate(ref.views):
         matches = []
-        for a, b in matcher.knnMatch(desc, train, k=2):
-            if a.distance < .77*b.distance:
-                matches.append((a.distance, a.queryIdx, points[a.trainIdx]))
-                cell = cells[a.queryIdx]
-                scores[index, cell] = max(scores[index, cell], 1-a.distance/b.distance)
+        for ids, neighbours, distances, ratios in ratio_matches(desc, train, .77):
+            matches.extend(zip(distances, ids, points[neighbours]))
+            np.maximum.at(scores[index], cells[ids], 1.-ratios)
         matched.append(matches)
     chosen = complementary(scores, list(map(len, matched)))
     result = solve([match for i in chosen for match in matched[i]], xy, K, w, h)
@@ -521,7 +559,13 @@ def answer(folder, data, prior, *, sparse=False):
     if not 2 <= len(data['frames']) <= 3:
         raise ValueError("Expected two or three queries")
     ref = reference(folder, prior, sparse=sparse)
-    results = [localize(f, ref) for f in data['frames']]
+    # position.ts evaluate() requires a pose for every submitted image.
+    # Once one is missing, keep the response shape but skip doomed solves.
+    results = [None] * len(data['frames'])
+    for i, frame in enumerate(data['frames']):
+        results[i] = localize(frame, ref)
+        if results[i] is None:
+            break
     if inventory(folder)[1] != ref.fingerprint:
         raise ValueError("Reference changed during query")
     print(json.dumps(dict(fingerprint=ref.fingerprint, views=len(ref.views), reused=ref is prior,
