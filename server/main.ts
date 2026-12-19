@@ -396,7 +396,7 @@ import { memorySnapshot } from './memory_snapshot.ts'
 import { namesObjectPatch, planObjectRevert } from '../src/world/object-revert.ts'
 import { planScanTagEdit } from './world/scan_tag_edit.ts'
 import { ScanReplacements, mergeReplacementSidecar, scanReplacedByUpload } from './world/scan_replace.ts'
-import { ScanUploadReplays, type UploadClaim, UPLOAD_KEY_HEADER, UPLOAD_REPLAYED_HEADER, uploadReplayKey } from './scan_upload_replay.ts'
+import { hasReplacementProof, recordReplacementProof, ScanUploadReplays, type UploadClaim, UPLOAD_KEY_HEADER, UPLOAD_REPLAYED_HEADER, uploadReplayKey } from './scan_upload_replay.ts'
 import { ROOM_PLAN_SUFFIX, uploadedRoomPlan } from './room_plan.ts'
 import { ROOM_PLAN_PART } from '../src/world/room-plan.ts'
 import { CROPS_DIR_SUFFIX, cropsOfForm, glbWithCropsAt, isCropFileName } from './scan_crops.ts'
@@ -1450,6 +1450,7 @@ function destinationMatches(c: Context, owner: ScanOwner | null): boolean {
 
 /** The uploads stored with an Idempotency-Key lately, so that a retry of one is not stored twice. */
 const scanUploads = new ScanUploadReplays()
+await scanUploads.resume(SCANS_DIR)
 
 /** The copies that uploads sent again for their capture session replaced lately (TAM-1, server/world/scan_replace.ts). */
 const scanReplacements = new ScanReplacements({ scansDir: SCANS_DIR })
@@ -1494,18 +1495,45 @@ app.post('/upload-scan', async (c) => {
     const roomRaw = form.get(ROOM_PLAN_PART)
     // A repeat of an upload this server stored, whose reply was lost on the way back, gets that upload's reply, and
     // nothing is stored or queued again (server/scan_upload_replay.ts).
+    const { crops, refused: cropsRefused } = await cropsOfForm(form)
+    const replayKey = uploadReplayKey(
+      c.req.header(UPLOAD_KEY_HEADER),
+      new Uint8Array(buffer),
+      typeof metaRaw === 'string' ? metaRaw : null,
+      typeof roomRaw === 'string' ? roomRaw : null,
+      owner?.sub ?? null,
+      crops,
+      roomRaw !== null && typeof roomRaw !== 'string',
+    )
     upload = await scanUploads.claim(
-      uploadReplayKey(
-        c.req.header(UPLOAD_KEY_HEADER),
-        new Uint8Array(buffer),
-        typeof metaRaw === 'string' ? metaRaw : null,
-        typeof roomRaw === 'string' ? roomRaw : null,
-      ),
+      replayKey,
       // A replacement that was taken back since (a delete put the earlier copy back) is not stored any more.
-      (earlier) => fs.stat(`${SCANS_DIR}/${earlier.filename}`).then(
-        () => !(earlier.replacementId && scanReplacements.wasUndone(earlier.replacementId)),
-        () => false,
-      ),
+      async (earlier, replacementCount) => {
+        // Don't wait out an active withdrawal and then mistake the missing file for permission to store it anew.
+        if (scanIsBeingDeleted(earlier.filename)) throw new Error('Upload is being withdrawn')
+        return scanReplacements.exclusive(earlier.filename, async () => {
+          if (scanIsBeingDeleted(earlier.filename)) throw new Error('Upload is being withdrawn')
+          if (earlier.replacementId && scanReplacements.wasUndone(earlier.replacementId)) return false
+          try {
+            if (!(await fs.lstat(`${SCANS_DIR}/${earlier.filename}`)).isFile()) return false
+          } catch (error) {
+            if (isNotFound(error)) return false
+            throw error
+          }
+          const metadata = await readScanSidecar(earlier.filename)
+          if ((owner || earlier.replacementId) && !metadata) throw new Error('Could not verify the stored upload')
+          if (earlier.replacementId && !hasReplacementProof(metadata, earlier.replacementId)) return false
+          // A crash after restoring the previous GLB and sidecar can leave the pre-restore journal on disk.
+          // Older accepted edits may have newer successors, but a lower generation cannot include this edit.
+          if (replacementCount !== undefined) {
+            const current = metadata?.['replacements']
+            if (typeof current !== 'number' || !Number.isSafeInteger(current) || current < replacementCount) return false
+          }
+          if (scanIsBeingDeleted(earlier.filename)) throw new Error('Upload is being withdrawn')
+          return ownerFromRecord(metadata)?.sub === owner?.sub &&
+            !(earlier.replacementId && scanReplacements.wasUndone(earlier.replacementId))
+        })
+      },
     )
     if (upload.replay) {
       console.log(`[scan] ${upload.replay.filename} was sent again with the same key and bytes: answered as before, nothing stored`)
@@ -1523,7 +1551,6 @@ app.post('/upload-scan', async (c) => {
     // The detections' photo crops, each its own `crop:<objectId>` part, stored as `<name>.crops/<objectId>.jpg`; the
     // GLB's references to them are written under the name the scan gets (server/scan_crops.ts). A refused crop never
     // refuses the scan.
-    const { crops, refused: cropsRefused } = await cropsOfForm(form)
     if (cropsRefused.length > 0) console.warn(`[scan] Left out ${cropsRefused.length} crop(s) of ${safeName}: ${cropsRefused.slice(0, 5).join('; ')}`)
     const cropIds = new Set(crops.keys())
 
@@ -1533,38 +1560,43 @@ app.post('/upload-scan', async (c) => {
     // or a session that belongs to another account (LOGIN-08).
     let storedSidecar = sanitised?.metadata ?? null
     let replacementId: string | null = null
+    let replacementCount: number | undefined
     let filename: string | null = null
-    const replacing = await scanReplacedByUpload({
+    const query = {
       scansDir: SCANS_DIR,
       sessionsDir: SESSIONS_DIR,
       sidecar: storedSidecar ? parseJsonObject(storedSidecar) : null,
       isDerived: isDerivedScanFile,
       beingDeleted: scanIsBeingDeleted,
       uploader: owner,
-    })
-    if (replacing && storedSidecar) {
-      // The merge never takes `owner` from the upload: it keeps the earlier copy's (scan_replace.ts SERVER_FIELDS). The
-      // uploader's is taken only when that copy had none (server/scan_owner.ts).
-      const merged = JSON.stringify(
-        mergeReplacementSidecar(replacing.previous, parseJsonObject(storedSidecar) ?? {}, new Date().toISOString()),
-        null,
-        2,
-      )
-      const sidecar = withOwner(merged, ownerFromRecord(replacing.previous) ?? owner) ?? merged
+    }
+    const target = await scanReplacedByUpload(query)
+    if (target && storedSidecar) {
+      // An earlier edit or its undo can finish before we acquire the lock. Merge only the current lineage,
+      // and recheck the owner and session instead of carrying a stale snapshot over the restored scan.
+      const sidecar = async (id: string) => {
+        const replacing = await scanReplacedByUpload(query)
+        if (!replacing || replacing.filename !== target.filename || !storedSidecar) throw new Error('Scan changed during upload')
+        const replacement = mergeReplacementSidecar(replacing.previous, parseJsonObject(storedSidecar) ?? {}, new Date().toISOString())
+        if (replayKey) recordReplacementProof(replacement, id)
+        replacementCount = Number(replacement['replacements'])
+        const merged = JSON.stringify(replacement, null, 2)
+        storedSidecar = withOwner(merged, ownerFromRecord(replacing.previous) ?? owner) ?? merged
+        return storedSidecar
+      }
       const outcome = await scanReplacements.replace({
-        filename: replacing.filename,
+        filename: target.filename,
         // The GLB names its crops under the scan's name, which the upload takes over, and the crops take the earlier ones'.
-        bytes: glbWithCropsAt(new Uint8Array(buffer), replacing.filename, cropIds),
+        bytes: glbWithCropsAt(new Uint8Array(buffer), target.filename, cropIds),
         crops,
         sidecar,
         room: room && 'text' in room ? room.text : null,
         stillTarget: async () =>
-          !scanIsBeingDeleted(replacing.filename) && await fs.stat(`${SCANS_DIR}/${replacing.filename}`).then(() => true, () => false),
+          !scanIsBeingDeleted(target.filename) && await fs.stat(`${SCANS_DIR}/${target.filename}`).then(() => true, () => false),
       })
       if (outcome) {
-        filename = replacing.filename
+        filename = target.filename
         replacementId = outcome.replacementId
-        storedSidecar = sidecar
         console.log(`[scan] Stored the upload over ${filename}: it was sent again for the session that made it`)
       }
     }
@@ -1618,7 +1650,7 @@ app.post('/upload-scan', async (c) => {
       ...(roomPlanFile ? { roomPlan: roomPlanFile } : {}),
       ...(roomPlanRejected ? { roomPlanRejected } : {}),
     }
-    upload.stored(reply)
+    if (!replacementId || !scanReplacements.wasUndone(replacementId)) await upload.stored(reply, replacementCount)
     return c.json(reply)
   } catch (err) {
     console.error('[scan upload error]', err)
@@ -2343,6 +2375,7 @@ function deleteScanAndReplaced(filename: string, deps: ScanDeletionDeps = scanDe
   return scanReplacements.exclusive(filename, async () => {
     const reply = await deleteScan(filename, deps)
     if (reply.status !== 400 && reply.status !== 500) await scanReplacements.forgetHeld(filename)
+    if (reply.status === 200) await scanUploads.forget(filename)
     return reply
   })
 }
@@ -2389,6 +2422,7 @@ app.delete('/scans/:filename', async (c) => {
       return c.json({ error: 'Could not put back the copy the last upload replaced, so nothing was deleted. Try again.' }, 500)
     }
     if (size !== null) {
+      await scanUploads.forget(filename, id => scanReplacements.wasUndone(id))
       const job = await reoptimizeScan(filename)
       broadcast({ type: EVENT.SCAN_ADDED, filename, size, replaced: true })
       console.log(`[scan] Put back the copy of ${filename} an upload replaced: it was deleted while the upload could be taken back`)
@@ -2435,6 +2469,7 @@ app.delete('/scans', async (c) => {
   })
   if (reply.status === 200) {
     await scanReplacements.forgetAll()
+    await scanUploads.forget()
     broadcast({ type: EVENT.SCANS_CLEARED, deleted: reply.body['deleted'] as number })
   }
   return c.json(reply.body, reply.status)
