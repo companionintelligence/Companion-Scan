@@ -42,7 +42,11 @@ internal data class OverlayMark(
     val tag: TagStyle = when {
         code != null && !selected -> TagStyle(code, surfaceRgb(text), true, false)
         code != null -> TagStyle("$code · $text", GOLD, false, true)
-        else -> TagStyle(text, if (selected || id < 0) GOLD else WHITE, false, selected)
+        anchor != null -> {
+            val kind = tagCategory(anchor.label)
+            TagStyle(text, if (selected) GOLD else kind.rgb, false, selected, kind)
+        }
+        else -> TagStyle(text, GOLD, false, selected)
     }
 
     val solid get() = anchor == null || anchor.estimated || selected
@@ -293,17 +297,13 @@ internal class SceneOverlay(private val scene: Scene, private val layout: Surfac
     /** Reuse the native paths, texture and mesh even when tracker IDs continually change. */
     private class Slot(private val scene: Scene, private val index: Int) : AutoCloseable {
         private val highlight = index >= MAX_BOXES + MAX_PLANES
-        private val tint = when {
-            highlight -> Color.rgb(255, 204, 75)
-            index >= MAX_BOXES -> Color.rgb(106, 193, 255)
-            else -> Color.rgb(220, 229, 248)
-        }
-        private val strokeTexture = SceneTexture(Color.valueOf(tint))
+        private var strokeRgb = if (highlight) GOLD else 0x72C6FF
+        private val strokeTexture = SceneTexture(Color.valueOf(Color.BLACK or strokeRgb))
         private val stroke = SceneMaterial(strokeTexture).apply { setUnlit(true) }
         private val thickness = when {
-            highlight -> .006f
-            index >= MAX_BOXES -> .0025f
-            else -> .003f
+            highlight -> .002f
+            index >= MAX_BOXES -> .0012f
+            else -> .001f
         }
         private val path = LineMesh(stroke, thickness, "scan_outline_$index").apply { create(scene) }
         private var shown = false
@@ -313,7 +313,8 @@ internal class SceneOverlay(private val scene: Scene, private val layout: Surfac
         private var start: Long? = null
         private var baseScale = 1f
         private var underline = 0f
-        private var alpha = 1f
+        private var labelCenter = Vec3.ZERO
+        private var pivot = Vec3.ZERO
         private val bitmap = Bitmap.createBitmap(320, 64, Bitmap.Config.ARGB_8888)
         private val canvas = Canvas(bitmap)
         private val pixels = ByteBuffer.allocateDirect(bitmap.byteCount)
@@ -328,6 +329,11 @@ internal class SceneOverlay(private val scene: Scene, private val layout: Surfac
 
         fun show(mark: OverlayMark, eye: Vec3, born: Long?, now: Long): Boolean {
             start = born
+            if (strokeRgb != mark.tag.accent) {
+                strokeRgb = mark.tag.accent
+                // Only the solid wire, dot and leader share this material.
+                stroke.setAlbedoColor(Color.valueOf(Color.BLACK or strokeRgb))
+            }
             if (mark.pin == null) pin?.hide()
             if (!shown || lastPath != mark.path) {
                 path.setPath(mark.path.map { it.vector() })
@@ -352,19 +358,17 @@ internal class SceneOverlay(private val scene: Scene, private val layout: Surfac
                 pixels.rewind()
                 texture.update(pixels, bitmap.width, bitmap.height, bitmap.rowBytes)
             }
-            sign.setPosition(mark.caption.vector())
+            labelCenter = mark.caption
+            pivot = labelCenter
             val q = mark.captionRotation(eye)
             sign.setRotationQuat(Quaternion(q.w.toFloat(), q.x.toFloat(), q.y.toFloat(), q.z.toFloat()))
             baseScale = mark.scale(eye).toFloat()
             if (mark.pin != null) {
-                val end = mark.caption + q.rotate(Vec3(-underline.toDouble(), -TAG_HEIGHT * .4, 0.0) * baseScale.toDouble())
-                (pin ?: Pin(scene, index, highlight).also { pin = it }).place(mark.pin, end)
+                pivot = labelCenter + q.rotate(Vec3(-underline.toDouble(), -TAG_HEIGHT * .4, 0.0) * baseScale.toDouble())
+                (pin ?: Pin(scene, index, stroke).also { pin = it }).place(mark.pin, pivot)
             }
-            sign.setScale(Vector3(baseScale, baseScale, baseScale))
             shown = true
-            val active = render(now)
-            sign.setIsVisible(true)
-            return active
+            return render(now)
         }
 
         fun animate(now: Long) = shown && start != null && render(now)
@@ -373,11 +377,16 @@ internal class SceneOverlay(private val scene: Scene, private val layout: Surfac
             val elapsed = start?.let { now - it } ?: REVEAL_MS
             if (elapsed >= REVEAL_MS) start = null
             pin?.render(elapsed, baseScale)
-            val fade = reveal(elapsed, 190, REVEAL_MS)
-            if (fade != alpha) {
-                material.setAlbedoColor(Color.valueOf(1f, 1f, 1f, fade))
-                alpha = fade
+            // Animate the transform only. A solid albedo on a textured sign can replace
+            // the entire glyph texture with an opaque rectangle on Quest.
+            val fraction = reveal(elapsed, 190, REVEAL_MS)
+            if (fraction > 0f) {
+                val size = baseScale * fraction
+                val center = if (fraction == 1f) labelCenter else pivot + (labelCenter - pivot) * fraction.toDouble()
+                sign.setScale(Vector3(size, size, size))
+                sign.setPosition(center.vector())
             }
+            sign.setIsVisible(fraction > 0f)
             return start != null
         }
 
@@ -404,11 +413,9 @@ internal class SceneOverlay(private val scene: Scene, private val layout: Surfac
 }
 
 /** The leader is anchored on the box, including while the caption faces the viewer. */
-private class Pin(scene: Scene, index: Int, selected: Boolean) : AutoCloseable {
-    private val texture = SceneTexture(Color.valueOf(Color.BLACK or (if (selected) GOLD else WHITE)))
-    private val material = SceneMaterial(texture).apply { setUnlit(true) }
+private class Pin(scene: Scene, index: Int, material: SceneMaterial) : AutoCloseable {
     private val sphere = SceneMesh.sphere(.008f, material)
-    private val line = SceneMesh.box(Vector3(-.0013f, 0f, -.0013f), Vector3(.0013f, 1f, .0013f), material)
+    private val line = SceneMesh.box(Vector3(-.0007f, 0f, -.0007f), Vector3(.0007f, 1f, .0007f), material)
     private val dot = SceneObject(scene, sphere, "scan_dot_$index", null)
     private val stem = SceneObject(scene, line, "scan_leader_$index", null)
     private var length = 0f
@@ -451,7 +458,5 @@ private class Pin(scene: Scene, index: Int, selected: Boolean) : AutoCloseable {
         runCatching { stem.destroy() }
         runCatching { sphere.destroy() }
         runCatching { line.destroy() }
-        runCatching { material.destroy() }
-        runCatching { texture.destroy() }
     }
 }

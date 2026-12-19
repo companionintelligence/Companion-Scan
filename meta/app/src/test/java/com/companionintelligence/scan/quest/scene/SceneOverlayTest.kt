@@ -61,7 +61,8 @@ class SceneOverlayTest {
         assertEquals(anchor.center.y + anchor.halfSize.y, a.pin!!.y, 1e-6)
         assertTrue((a.caption - a.pin).length() > .12)
         assertTrue(TAG_WIDTH < TAG_HIT_WIDTH && TAG_HEIGHT < TAG_HIT_HEIGHT)
-        assertEquals(WHITE, a.tag.accent)
+        assertEquals(TagCategory.FURNITURE.rgb, a.tag.accent)
+        assertEquals(a.tag.category, b.tag.category)
         assertEquals(GOLD, b.tag.accent)
     }
 

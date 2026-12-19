@@ -116,14 +116,6 @@ test('WebXR: depth-sensing is asked for only with xrscene=on and xrdepth=on, and
 
 test('Quest: the app sends no depth, and its consent screen says so', () => {
   const mentioning = filesUnder('meta/app/src/main', ['.kt', '.kts', '.java', '.xml']).filter((path) => {
-    // Disabling GPU buffer writes on the transparent dot mesh does not read a sensor.
-    if (path.endsWith('/scene/SurfaceDither.kt')) {
-      assert.deepEqual(read(path).split(/\r?\n/).filter(line => /depth/i.test(line)).map(line => line.trim()), [
-        'import com.meta.spatial.runtime.DepthWrite',
-        'it.setDepthWrite(DepthWrite.DISABLE)',
-      ])
-      return false
-    }
     // A box inferred from two corners on one face has an estimated dimension.
     // Pin each occurrence so a new sensor read or upload in this file still fails.
     if (path.endsWith('/scene/BoxEditor.kt')) {

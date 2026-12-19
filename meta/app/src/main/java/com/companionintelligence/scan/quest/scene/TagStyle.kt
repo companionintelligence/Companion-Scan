@@ -13,10 +13,12 @@ internal const val TAG_WIDTH = .26f
 internal const val TAG_HEIGHT = .052f
 internal const val TAG_HIT_WIDTH = .36
 internal const val TAG_HIT_HEIGHT = .072
-internal const val WHITE = 0xFFFFFF
 internal const val GOLD = 0xFFCC4B
 
-internal data class TagStyle(val label: String, val accent: Int, val compact: Boolean, val selected: Boolean) {
+internal data class TagStyle(
+    val label: String, val accent: Int, val compact: Boolean, val selected: Boolean,
+    val category: TagCategory? = null,
+) {
     /** Distance in metres from the label centre to the start of the underline at unit scale. */
     fun draw(canvas: Canvas, paint: TextPaint): Float {
         val x = canvas.width * .5f
@@ -24,20 +26,29 @@ internal data class TagStyle(val label: String, val accent: Int, val compact: Bo
         val radius = y - 3f
         paint.typeface = Typeface.DEFAULT_BOLD
         paint.textAlign = Paint.Align.CENTER
-        paint.textSize = if (compact) 40f else 35f
-        val line = TextUtils.ellipsize(label, paint, canvas.width - 42f, TextUtils.TruncateAt.END).toString()
-        val width = if (compact && line.length == 1) radius else maxOf(radius, paint.measureText(line) / 2f + 18f)
+        val gutter = if (category == null) 0f else 43f
+        val available = canvas.width - 42f - gutter
+        paint.textSize = if (compact) 40f else 36f
+        // Keep the object name legible even with the provisional placement prefix.
+        if (category != null && paint.measureText(label) > available) {
+            paint.textSize = maxOf(30f, paint.textSize * available / paint.measureText(label))
+        }
+        val line = TextUtils.ellipsize(label, paint, available, TextUtils.TruncateAt.END).toString()
+        val width = if (compact && line.length == 1) radius else maxOf(radius, (paint.measureText(line) + gutter) / 2f + 18f)
         val baseline = y - (paint.ascent() + paint.descent()) * .5f
-        if (accent == WHITE) {
-            // White type with a soft dark edge stays readable on both bright and dark passthrough.
-            val half = width - 10f
+        if (category != null) {
+            val r = 13f
             paint.style = Paint.Style.FILL
-            paint.color = Color.WHITE
-            paint.setShadowLayer(4f, 0f, 1.5f, Color.BLACK)
-            canvas.drawText(line, x, baseline - 3f, paint)
-            paint.strokeWidth = 2.5f
+            paint.color = Color.argb(236, 4, 22, 29)
+            canvas.drawRoundRect(x - width, 3f, x + width, y * 1.82f, r, r, paint)
+            paint.color = Color.BLACK or category.rgb
+            category.drawIcon(canvas, paint, x - width + 32f, y - 2f, 34f)
+            paint.color = if (selected) Color.BLACK or GOLD else Color.WHITE
+            canvas.drawText(line, x + gutter / 2f, baseline - 2f, paint)
+            paint.color = Color.BLACK or accent
+            paint.strokeWidth = if (selected) 4f else 2.5f
+            val half = width - r
             canvas.drawLine(x - half, y * 1.8f, x + half, y * 1.8f, paint)
-            paint.clearShadowLayer()
             return half * TAG_WIDTH / canvas.width
         }
         paint.style = Paint.Style.FILL

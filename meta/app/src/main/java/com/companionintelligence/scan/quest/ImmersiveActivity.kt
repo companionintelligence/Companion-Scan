@@ -1284,10 +1284,10 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
         val touching = panel.touchingPanel || panel.pressingCaptureControl
         val hands = if (touching) panelHands ?: desired else desired
         if (hands != panelHands) {
-            // Placed afresh over its new hand: left to follow, the panel would hold still where it is, since the hand that
-            // now presses it is the one it was over, until the new hand moved away by HandPanelFollower.BREAK_HOLD_M.
+            // Release the previous wrist's hold, keeping the actual visible pose
+            // for ray exclusion and the transition to the new wrist.
             if (panelHands != null) {
-                panelFollower.reset()
+                panelFollower.changeWrist()
                 Log.i(TAG, "[stylus] the panel follows the ${hands.panel.word} hand now")
             }
             panelHands = hands
@@ -1313,7 +1313,8 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
         val aDown = rightController != null && rightController.isActive &&
             (rightController.buttonState and ButtonBits.ButtonA) != 0
         val editing = panel.shownPage == ControlPanel.Page.EDIT && liveEditor() != null
-        val picking = freshHead() != null && !touching && (editing ||
+        val headTracked = freshHead() != null
+        val picking = headTracked && !touching && (editing ||
             panel.shownPage == ControlPanel.Page.MAIN || panel.shownPage == ControlPanel.Page.SCENE)
         val hand = hands.pressing
         val input = hand.of(leftController, rightController)
@@ -1364,6 +1365,9 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
         (held ?: mxInkFinding.found(stylus.hand) ?: stylus.hand)?.let {
             logStylus(now, it, held, leftHand, rightHand, leftController, rightController)
         }
+        // Shortcuts and release edges above still run when tracking is stale.
+        // Never carry a wrist pose into a stale head coordinate frame.
+        if (!headTracked) return
         val next = panelFollower.update(
             now, dt, head,
             panelHand = hands.panel.of(left, right),
@@ -1373,7 +1377,7 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
             recording = ::capture.isInitialized && capture.isCapturing,
             review = panel.shownPage == ControlPanel.Page.ROOM || panel.shownPage == ControlPanel.Page.CONSENT,
             startScreen = panel.shownPage == ControlPanel.Page.MAIN,
-            interacting = (touching && input?.isActive == true) || (gesture && down && pointer != null),
+            interacting = input?.isActive == true && (touching || (picking && down)),
             wrist = hands.panel,
             editing = panel.shownPage == ControlPanel.Page.EDIT,
         ) ?: return

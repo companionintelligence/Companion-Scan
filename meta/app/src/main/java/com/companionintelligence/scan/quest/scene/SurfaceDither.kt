@@ -1,11 +1,7 @@
 package com.companionintelligence.scan.quest.scene
 
-import android.graphics.Bitmap
-import android.graphics.Canvas
-import android.graphics.Paint
+import android.graphics.Color
 import com.companionintelligence.scan.quest.pose.Vec3
-import com.meta.spatial.runtime.AlphaMode
-import com.meta.spatial.runtime.DepthWrite
 import com.meta.spatial.runtime.MaterialSidedness
 import com.meta.spatial.runtime.Scene
 import com.meta.spatial.runtime.SceneMaterial
@@ -18,8 +14,13 @@ import kotlin.math.ceil
 import kotlin.math.floor
 
 private const val MAX_SURFACES = 16
-private const val MAX_SAMPLES = 512
-private const val HALF = .011 // m, including the transparent edge of the sprite
+// Keep the entire batch under 32768 vertices and 65536 indices, even in large rooms.
+private const val MAX_SAMPLES = 340
+private const val RADIUS = .013 // 22.5 mm across the flats, 26 mm across the tips
+private const val SIN_60 = .8660254037844386
+private val ringU = doubleArrayOf(1.0, .5, -.5, -1.0, -.5, .5)
+private val ringV = doubleArrayOf(0.0, SIN_60, SIN_60, 0.0, -SIN_60, -SIN_60)
+private val triangles = intArrayOf(0, 1, 2, 0, 2, 3, 0, 3, 4, 0, 4, 5)
 private val palette = intArrayOf(
     surfaceRgb("Floor"), surfaceRgb("Ceiling"), surfaceRgb("Wall"),
     surfaceRgb("Door frame"), surfaceRgb("Window frame"),
@@ -28,18 +29,23 @@ private val palette = intArrayOf(
 /** Sparse geometry instead of alpha blending every pixel of every wall. The
  * grid is a projection of STAGE zero, independent of view, selection and bounds. */
 internal class DitherGeometry {
-    private val positions = FloatArray(MAX_SURFACES * MAX_SAMPLES * 12)
-    private val uvs = FloatArray(MAX_SURFACES * MAX_SAMPLES * 8)
+    private val positions = FloatArray(MAX_SURFACES * MAX_SAMPLES * 18)
+    private val normals = Array(MAX_SURFACES * MAX_SAMPLES) { Vec3.ZERO }
+    private val colors = IntArray(MAX_SURFACES * MAX_SAMPLES)
     private val x = DoubleArray(129)
     private val y = DoubleArray(129)
     private var previous: List<RoomPlane> = emptyList()
     var count = 0
         private set
 
-    fun positions() = positions.copyOf(count * 12)
-    fun uvs() = uvs.copyOf(count * 8)
-    fun indices() = IntArray(count * 6) { i ->
-        i / 6 * 4 + when (i % 6) { 0, 3 -> 0; 1 -> 1; 2, 4 -> 2; else -> 3 }
+    fun positions() = positions.copyOf(count * 18)
+    fun colors() = IntArray(count * 6) { colors[it / 6] }
+    fun normals() = FloatArray(count * 18) { i ->
+        val n = normals[i / 18]
+        when (i % 3) { 0 -> n.x; 1 -> n.y; else -> n.z }.toFloat()
+    }
+    fun indices() = IntArray(count * 12) { i ->
+        i / 12 * 6 + triangles[i % 12]
     }
 
     /** MRUK replaces the list even when all the outlines are unchanged. */
@@ -55,8 +61,8 @@ internal class DitherGeometry {
     private fun add(plane: RoomPlane) {
         val points = plane.corners
         if (plane.id >= 0 || plane.extentOnly || points.size !in 3..129) return
-        val tile = palette.indexOf(surfaceRgb(plane.label))
-        if (tile < 0) return
+        val rgb = surfaceRgb(plane.label)
+        if (rgb !in palette) return
         val origin = points.first()
         var n = Vec3.ZERO
         var a = points.last() - origin
@@ -94,8 +100,8 @@ internal class DitherGeometry {
             step *= 1.25
         }
         val base = n * offset
-        val du = u * HALF
-        val dv = v * HALF
+        val du = u * RADIUS
+        val dv = v * RADIUS
         for (row in ceil(bottom / step).toInt()..floor(top / step).toInt()) {
             val cy = row * step
             val shift = if ((row and 1) == 0) 0.0 else .5
@@ -105,23 +111,23 @@ internal class DitherGeometry {
                 val px = base.x + cx * u.x + cy * v.x
                 val py = base.y + cx * u.y + cy * v.y
                 val pz = base.z + cx * u.z + cy * v.z
-                for (corner in 0..3) {
-                    val s = if (corner == 1 || corner == 2) 1.0 else -1.0
-                    val t = if (corner >= 2) 1.0 else -1.0
-                    val i = count * 4 + corner
+                normals[count] = n
+                colors[count] = 0xff000000.toInt() or rgb
+                for (corner in ringU.indices) {
+                    val s = ringU[corner]
+                    val t = ringV[corner]
+                    val i = count * 6 + corner
                     positions[i * 3] = (px + s * du.x + t * dv.x).toFloat()
                     positions[i * 3 + 1] = (py + s * du.y + t * dv.y).toFloat()
                     positions[i * 3 + 2] = (pz + s * du.z + t * dv.z).toFloat()
-                    uvs[i * 2] = ((tile + .5 + s * .5) / palette.size).toFloat()
-                    uvs[i * 2 + 1] = (.5 + t * .5).toFloat()
                 }
                 count++
             }
         }
     }
 
-    /** Even/odd containment plus clearance for the entire quad. Checking just
-     * the center (or four corners) can bridge a thin notch in a concave floor. */
+    /** Even/odd containment plus clearance for the entire disc. Checking just
+     * the center or corners can bridge a thin notch in a concave floor. */
     private fun inside(cx: Double, cy: Double, size: Int): Boolean {
         var odd = false
         var j = size - 1
@@ -133,7 +139,7 @@ internal class DitherGeometry {
                 val t = (((cx - x[j]) * dx + (cy - y[j]) * dy) / length2).coerceIn(0.0, 1.0)
                 val rx = cx - (x[j] + dx * t)
                 val ry = cy - (y[j] + dy * t)
-                if (rx * rx + ry * ry <= 2 * HALF * HALF) return false
+                if (rx * rx + ry * ry <= RADIUS * RADIUS) return false
                 if ((y[j] > cy) != (y[i] > cy) && x[j] + dx * (cy - y[j]) / dy > cx) odd = !odd
             }
             j = i
@@ -147,29 +153,21 @@ internal class SurfaceDither(private val scene: Scene) : AutoCloseable {
     private val geometry = DitherGeometry()
     private var texture: SceneTexture? = null
     private var material: SceneMaterial? = null
+    private var source: TriangleMesh? = null
+    private var allocated = 0
     private var mesh: SceneMesh? = null
     private var dots: SceneObject? = null
     private var closed = false
 
     private fun ink(): SceneMaterial {
         material?.let { return it }
-        val bitmap = Bitmap.createBitmap(32 * palette.size, 32, Bitmap.Config.ARGB_8888)
-        val atlas = try {
-            val canvas = Canvas(bitmap)
-            val brush = Paint(Paint.ANTI_ALIAS_FLAG)
-            for (i in palette.indices) {
-                brush.color = (100 shl 24) or palette[i]
-                canvas.drawCircle(16f + i * 32f, 16f, 12f, brush)
-            }
-            SceneTexture(bitmap).also { texture = it }
-        } finally {
-            bitmap.recycle()
-        }
-        return SceneMaterial(atlas, AlphaMode.TRANSLUCENT).also {
+        // The SDK multiplies the sampled texel by the vertex color. A solid
+        // white texel keeps the palette intact at every mip and viewing angle.
+        val white = SceneTexture(Color.valueOf(Color.WHITE)).also { texture = it }
+        return SceneMaterial(white).also {
             material = it
             it.setUnlit(true)
             it.setSidedness(MaterialSidedness.DOUBLE_SIDED)
-            it.setDepthWrite(DepthWrite.DISABLE)
         }
     }
 
@@ -180,23 +178,26 @@ internal class SurfaceDither(private val scene: Scene) : AutoCloseable {
             dots?.setIsVisible(false)
             return
         }
-        val indices = geometry.indices()
-        val triangles = TriangleMesh(count * 4, indices.size, intArrayOf(0, indices.size), arrayOf(ink()))
-        try {
-            triangles.updateGeometry(0, geometry.positions(), null, geometry.uvs(), null)
-            triangles.updatePrimitives(0, indices)
-            val existing = mesh
-            if (existing == null) {
-                val batch = SceneMesh.fromTriangleMesh(triangles, false)
-                mesh = batch
-                dots = SceneObject(scene, batch, "scan_surface_dots", null)
-            } else {
-                existing.updateWithTriangleMesh(triangles, false)
-                dots?.setIsVisible(true)
-            }
-        } finally {
-            triangles.destroy()
+        // Match Spatial SDK LineMesh: retain the CPU mesh, reallocate only on a
+        // topology change, and initialize all vertex channels on first upload.
+        val resize = count != allocated
+        if (resize) {
+            source?.destroy()
+            val size = count * 12
+            source = TriangleMesh(count * 6, size, intArrayOf(0, size), arrayOf(ink()))
+            allocated = count
         }
+        val data = checkNotNull(source)
+        val uv = if (resize) FloatArray(count * 12) { .5f } else null
+        data.updateGeometry(0, geometry.positions(), geometry.normals(), uv, geometry.colors())
+        if (resize) data.updatePrimitives(0, geometry.indices())
+        val existing = mesh
+        if (existing == null) {
+            val batch = SceneMesh.fromTriangleMesh(data, false)
+            mesh = batch
+            dots = SceneObject(scene, batch, "scan_surface_dots", null)
+        } else existing.updateWithTriangleMesh(data, false)
+        dots?.setIsVisible(true)
     }
 
     override fun close() {
@@ -204,6 +205,7 @@ internal class SurfaceDither(private val scene: Scene) : AutoCloseable {
         closed = true
         runCatching { dots?.destroy() }
         runCatching { mesh?.destroy() }
+        runCatching { source?.destroy() }
         runCatching { material?.destroy() }
         runCatching { texture?.destroy() }
     }

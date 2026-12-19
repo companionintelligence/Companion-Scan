@@ -4,6 +4,7 @@ import com.companionintelligence.scan.quest.pose.Quat
 import com.companionintelligence.scan.quest.pose.RigidPose
 import com.companionintelligence.scan.quest.pose.Vec3
 import com.companionintelligence.scan.quest.pose.lerpPose
+import kotlin.math.abs
 import kotlin.math.asin
 import kotlin.math.atan2
 import kotlin.math.exp
@@ -63,8 +64,13 @@ object HandPanelPlacement {
 class HandPanelFollower(private val panelHeight: Double) {
     private var pose: RigidPose? = null
     private var lastTrackedMs = 0L
+    private var acquiringMs: Long? = null
+    private var lastCandidateMs = 0L
     private var holdFrom: Vec3? = null
+    private var lastReachMs = 0L
     private var dock: Dock? = null
+    private var gliding = false
+    private var changingWrist = false
 
     private enum class Dock { WRIST, QR, RECORDING, REVIEW, START, PAIR, FRONT }
 
@@ -72,8 +78,16 @@ class HandPanelFollower(private val panelHeight: Double) {
 
     fun reset() {
         pose = null
+        changeWrist()
+    }
+
+    /** Leave the visible pose alone while a new wrist is being acquired. */
+    fun changeWrist() {
+        changingWrist = pose != null
         dock = null
         holdFrom = null
+        acquiringMs = null
+        gliding = false
     }
 
     fun update(
@@ -83,11 +97,13 @@ class HandPanelFollower(private val panelHeight: Double) {
         wrist: Hand = Hand.LEFT, editing: Boolean = false,
     ): RigidPose? {
         val current = pose
+        if (!head.isFinite() || head.rotation.norm() !in .5..1.5) return null
         // Preserve the hit target through down/move/up, including a page transition.
         if (interacting && current != null) return null
-        val forward = head.rotation.rotate(Vec3.Z)
-        val right = head.rotation.rotate(Vec3.X)
-        val up = head.rotation.rotate(Vec3.Y)
+        val rotation = head.rotation.normalized()
+        val forward = rotation.rotate(Vec3.Z)
+        val right = rotation.rotate(Vec3.X)
+        val up = rotation.rotate(Vec3.Y)
         val side = wrist.of(-1.0, 1.0)
         val modal = when {
             readingQr -> Dock.QR
@@ -96,52 +112,74 @@ class HandPanelFollower(private val panelHeight: Double) {
             else -> null
         }
 
-        fun visible(centre: Vec3): Boolean {
+        fun inReach(centre: Vec3): Boolean {
             val v = centre - head.position
             val distance = v.length()
             return distance in 0.20..0.90 && v.dot(forward) > 0.61 * distance
         }
 
-        if (modal == null && panelHand != null && (panelHand - head.position).length() in 0.23..0.85) {
-            var target = HandPanelPlacement.aboveHand(panelHand, head.position, panelHeight)
-            if (visible(target.position)) {
-                lastTrackedMs = nowMs
-                val attached = dock == Dock.WRIST
-                dock = Dock.WRIST
-                if (editing) {
-                    // Leave the central gaze ray clear to select the box. The panel's
-                    // half diagonal is ~16 cm. Only offset a wrist across the sightline.
-                    val delta = target.position - head.position
-                    val x = delta.dot(right)
-                    if (kotlin.math.abs(x) < 0.18 && kotlin.math.abs(delta.dot(up)) < 0.18) {
-                        val centre = target.position + right * (side * 0.18 - x)
-                        target = RigidPose(centre, HandPanelPlacement.facing(centre, head.position))
-                    }
-                }
-                if (attached && current != null) {
-                    if (pressingHand != null && (pressingHand - current.position).length() < REACH_M) {
-                        val from = holdFrom ?: panelHand.also { holdFrom = it }
-                        if ((panelHand - from).length() < BREAK_HOLD_M) return null
-                    }
-                    if (editing && (current.position - target.position).length() < 0.03) return null
-                }
-                holdFrom = null
-                val next = if (!attached || current == null) target else lerpPose(current, target, follow(dtS))
-                pose = next
-                return next
-            }
+        // A wider exit cone prevents toggling between wrist and standby at the
+        // edge of the view. Never animate from behind or through the wearer.
+        fun safe(centre: Vec3): Boolean {
+            val v = centre - head.position
+            val distance = v.length()
+            return distance in .17..1.05 && v.dot(forward) > .46 * distance
         }
 
-        if (modal == null && dock == Dock.WRIST && current != null &&
-            nowMs - lastTrackedMs < LOST_GRACE_MS && visible(current.position)
-        ) return null
+        fun blocksEdit(centre: Vec3): Boolean {
+            if (!editing) return false
+            val delta = centre - head.position
+            return abs(delta.dot(right)) < .179 && abs(delta.dot(up)) < .179
+        }
 
+        val wristPose = if (modal == null && panelHand != null && (panelHand - head.position).length() in 0.23..0.85) {
+            HandPanelPlacement.aboveHand(panelHand, head.position, panelHeight).takeIf { inReach(it.position) }
+        } else null
+        // One isolated hand sample after a long loss must not pull a steady menu
+        // back to the wrist. First placement and brief occlusions need no delay.
+        val acquire = wristPose != null && current != null && dock != Dock.WRIST
+        if (!acquire) acquiringMs = null
+        else {
+            if (acquiringMs == null || nowMs - lastCandidateMs !in 0L..120L) acquiringMs = nowMs
+            lastCandidateMs = nowMs
+        }
+        val keep = current != null && safe(current.position) && !blocksEdit(current.position)
+        val attached = wristPose != null && (acquiringMs?.let { nowMs - it >= ACQUIRE_MS } ?: true)
+        if (changingWrist && acquire && !attached && keep) return null
+        if (!attached && modal == null && dock == Dock.WRIST && keep &&
+            nowMs - lastTrackedMs in 0L until LOST_GRACE_MS
+        ) return null
         val mode = modal ?: when {
+            attached -> Dock.WRIST
             recording || editing -> Dock.RECORDING
             startScreen -> Dock.START
             else -> Dock.FRONT
         }
-        val next = when (mode) {
+        val target = when (mode) {
+            Dock.WRIST -> {
+                val tracked = requireNotNull(wristPose)
+                lastTrackedMs = nowMs
+                val goal = if (blocksEdit(tracked.position)) {
+                    val x = (tracked.position - head.position).dot(right)
+                    val centre = tracked.position + right * (side * .18 - x)
+                    RigidPose(centre, HandPanelPlacement.facing(centre, head.position))
+                } else tracked
+                // After a hand swap the operating hand is still under the old
+                // panel. It must not pin the menu there on the very next tick.
+                if (changingWrist && current != null && (current.position - goal.position).length() < .03) {
+                    changingWrist = false
+                }
+                if (!changingWrist && dock == Dock.WRIST && current != null && keep) {
+                    val near = pressingHand != null && (pressingHand - current.position).length() < REACH_M
+                    if (near) lastReachMs = nowMs
+                    if (near || (pressingHand == null && holdFrom != null && nowMs - lastReachMs in 0L..120L)) {
+                        val hand = requireNotNull(panelHand)
+                        val from = holdFrom ?: hand.also { holdFrom = it }
+                        if ((hand - from).length() < BREAK_HOLD_M) return null
+                    }
+                }
+                goal
+            }
             Dock.PAIR, Dock.FRONT -> HandPanelPlacement.inFront(head.position, forward)
             else -> {
                 val offset = when (mode) {
@@ -153,19 +191,46 @@ class HandPanelFollower(private val panelHeight: Double) {
                 RigidPose(centre, HandPanelPlacement.facing(centre, head.position))
             }
         }
-        val tolerance = when (mode) {
-            Dock.QR -> 0.065
-            Dock.PAIR -> 0.38
-            else -> 0.22
-        }
-        if (mode == dock && current != null && (current.position - next.position).length() < tolerance) return null
         holdFrom = null
+        val changed = mode != dock
+        val next = if (current == null || !keep || modal != null) {
+            // QR must clear the optical centre immediately. Leave modal buttons
+            // fixed while the person reads or confirms a sharing decision.
+            val tolerance = when (mode) {
+                Dock.QR -> .065
+                Dock.PAIR -> .38
+                else -> .22
+            }
+            if (!changed && modal != null && current != null && (current.position - target.position).length() < tolerance) return null
+            gliding = false
+            target
+        } else {
+            if (!dtS.isFinite() || dtS <= 0.0) return null
+            val distance = (current.position - target.position).length()
+            val quiet = when {
+                mode == Dock.WRIST && editing -> .03
+                mode == Dock.WRIST -> .004
+                gliding -> .006
+                else -> .055
+            }
+            // Ignore small hand tremors. Once standby starts moving, let it
+            // settle close to its destination instead of stopping at the edge.
+            val coarse = editing || (mode != Dock.WRIST && !gliding)
+            val aligned = abs(current.rotation.dot(target.rotation)) >= if (coarse) .999 else .99995
+            if (!changed && distance < quiet && aligned) {
+                gliding = false
+                return null
+            }
+            gliding = true
+            val smooth = lerpPose(current, target, follow(dtS))
+            if (safe(smooth.position) && !blocksEdit(smooth.position)) smooth else target
+        }
         dock = mode
         pose = next
         return next
     }
 
-    private fun follow(dtS: Double) = if (dtS <= 0.0) 1.0 else 1.0 - exp(-dtS.coerceAtMost(0.1) / FOLLOW_S)
+    private fun follow(dtS: Double) = 1.0 - exp(-dtS.coerceAtMost(.04) / FOLLOW_S)
 
     companion object {
         /** Unity's `followTime`: how quickly the panel catches up with the hand, in seconds. */
@@ -180,5 +245,6 @@ class HandPanelFollower(private val panelHeight: Double) {
 
         /** Unity's `lostGrace`: how long a lost hand is waited for before the panel goes in front. */
         const val LOST_GRACE_MS = 750L
+        private const val ACQUIRE_MS = 90L
     }
 }
