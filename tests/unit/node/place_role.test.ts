@@ -173,7 +173,7 @@ test('a scan\'s Advanced keeps what it shows for a link that can only look, with
   const jobs = [
     'quality-next', 'guided-section', 'btn-memory-summary', 'queue-section', 'btn-queue-job', 'job-target-plan', 'btn-floor-plan',
     'sensenova-section', 'btn-sensenova-run', 'mac-splat', 'btn-mac-splat-solve', 'btn-mac-splat-send', 'job-target-splat',
-    'btn-splat-train', 'splat-detect-prompt', 'btn-splat-detect',
+    'btn-splat-train', 'splat-check-views', 'splat-check-help', 'splat-detect-prompt', 'btn-splat-detect',
   ]
   for (const id of jobs) assert.equal(edit.get(id), true, id)
 })

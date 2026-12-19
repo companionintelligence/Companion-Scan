@@ -7549,8 +7549,8 @@ async function _runSplatTrainJob(slug: string, jobId: string, signal?: AbortSign
       sessionDir: sessionPath,
       // Opt-in, from the request: the poses a pose-refine job accepted instead of the recorded ones.
       useRefinedPoses: payload?.['useRefinedPoses'] === true,
-      // Opt-in, from the request: hold every 8th frame out and score the splat on them. Only SplatKit does so far
-      // (docs/pipelines/splat-train.md — Held-out scores); the other two ignore it.
+      // Opt-in, from the request: hold every 8th frame out and score the splat on them. Brush and SplatKit
+      // support this option (docs/pipelines/splat-train.md — Held-out scores).
       evalHoldout: payload?.['evalHoldout'] === true,
       outputPlyPath,
       outputCompressedPlyPath,

@@ -889,3 +889,31 @@ test('the train manifest says whose poses the splat was trained on, which decide
   assertEquals(await train(mixed, 'mixed'), 'mixed')
   await fs.rm(tmp, { recursive: true })
 })
+
+test('Brush holdout is opt-in, keeps short walks intact and writes only verified final scores', async () => {
+  for (const [frames, asked, exportStep] of [[16, true, 120], [7, true, 120], [16, false, 120], [16, true, 40]] as const) {
+    const tmp = await makeTempDir()
+    try {
+      const sessionDir = await makeSession(tmp, { frames })
+      const enabled = asked && frames >= 8
+      const result = await runSplatTrain({
+        sessionDir, brushBin: process.execPath, outputPlyPath: tmp + '/room.splat.ply',
+        trainIters: 120, evalEvery: 40, evalHoldout: asked,
+        _spawn: async (_bin, args, env) => {
+          assertEquals(args.includes('--eval-split-every'), enabled)
+          assertEquals(args[args.indexOf('--eval-every') + 1], enabled ? '120' : '40')
+          if (enabled) {
+            assertEquals(args[args.indexOf('--eval-split-every') + 1], '8')
+            assertEquals(env.RUST_LOG, 'brush_cli=info')
+          }
+          const target = args[args.indexOf('--export-path') + 1]
+          await fs.writeFile(`${target}/splat_${exportStep}.ply`, 'ply\nformat ascii 1.0\nelement vertex 1\nend_header\n')
+          return { code: 0, stderr: '', stdout: 'Loaded dataset with 14 training, 2 eval views\nEval iter 120: PSNR 22.149, ssim 0.911' }
+        },
+      })
+      assertEquals(result.status, 'ok')
+      assertEquals(result.manifest.holdout?.psnr, enabled && exportStep === 120 ? 22.15 : undefined)
+      assertEquals(!!result.manifest.holdoutError, asked && (!enabled || exportStep !== 120))
+    } finally { await fs.rm(tmp, { recursive: true }) }
+  }
+})

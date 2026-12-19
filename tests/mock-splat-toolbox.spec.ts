@@ -26,7 +26,7 @@
 import { test, expect } from '@playwright/test'
 import { pipelineScreenshot } from './support/pipeline-screenshot'
 import { openSplatTools, splatFixtureServed } from './support/splat-specs'
-import { openScanPanel } from './support/editor-page'
+import { openEditorTab, openScanPanel } from './support/editor-page'
 
 const SCAN_BASE = 'splat-fixture'
 
@@ -85,6 +85,10 @@ test.describe('Splat Toolbox consolidated panel + detect overlay', () => {
     await expect(page.locator('#splat-toolbox-section')).toBeVisible()
     await openSplatTools(page)
     await expect(page.locator('#btn-splat-train')).toBeVisible()
+    const check = page.getByRole('checkbox', { name: 'Check against photos' })
+    await expect(check).not.toBeChecked()
+    await check.check()
+    await expect(check).toBeChecked()
     await expect(page.locator('#btn-splat-detect')).toBeVisible()
     await expect(page.locator('#splat-detect-prompt')).toBeVisible()
     await expect(page.locator('#splat-layer-toggle')).toBeVisible()
@@ -103,27 +107,21 @@ test.describe('Splat Toolbox consolidated panel + detect overlay', () => {
     await pipelineScreenshot(page, 'splat-train', 'toolbox-panel.png')
   })
 
-  test('Train splat POSTs a splat-train job for the selected scan', async ({ page }) => {
+  test('Train splat sends the selected scan and the optional photo check', async ({ page }) => {
     await answerJobPosts(page)
     await page.goto('/viewer.html?world=default')
+    await openEditorTab(page, 'scans')
+    await page.locator('.scan-item', { hasText: SCAN_BASE }).first().click()
     await openScanPanel(page)
-
+    await openSplatTools(page)
+    await page.getByRole('checkbox', { name: 'Check against photos' }).check()
     const [request] = await Promise.all([
       page.waitForRequest((r) => r.url().includes('/jobs') && r.method() === 'POST'),
-      page.evaluate(async (scanBase) => {
-        // @ts-expect-error browser-runtime specifier, resolved by Vite in the page — not resolvable by tsc
-        const mod = await import('/src/viewer/splat-toolbox.ts') as typeof import('../src/viewer/splat-toolbox')
-        const body = JSON.stringify(mod.buildTrainJobRequest(`scan-${scanBase}`))
-        await fetch('/worlds/default/jobs', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body,
-        })
-      }, SCAN_BASE),
+      page.locator('#btn-splat-train').click(),
     ])
-    const payload = request.postDataJSON() as { type: string; scanId: string }
-    expect(payload.type).toBe('splat-train')
-    expect(payload.scanId).toBe(`scan-${SCAN_BASE}`)
+    expect(request.postDataJSON()).toMatchObject({
+      type: 'splat-train', scanId: `scan-${SCAN_BASE}`, payload: { evalHoldout: true },
+    })
   })
 
   test('Detect objects POSTs a splat-detect job with the typed prompt', async ({ page }) => {

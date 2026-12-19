@@ -6,8 +6,8 @@
  * the splat on those frames. It is opt-in because a held-out run trains on 7 frames in 8, so its splat is not the one a
  * person would otherwise get.
  *
- * Pure: a driver hands over what its trainer printed, and this reads it and builds the manifest's `holdout` field. Only
- * SplatKit (`scan-splat-solve`, which prints the scores itself) has a parser so far. Brush and Spirula ignore the request.
+ * Pure: a driver hands over what its trainer printed, and this reads it and builds the manifest's `holdout` field. Brush
+ * and SplatKit report held-out scores. Spirula does not yet support this option.
  */
 
 import type { SplatHoldoutScores } from '../../src/world/types.ts'
@@ -149,4 +149,45 @@ export function holdoutNote(
   }
   const scores = [held.psnr === null ? null : `PSNR ${held.psnr} dB`, held.ssim === null ? null : `SSIM ${held.ssim}`].filter((score) => score !== null)
   return ` Held out 1 frame in ${held.every} (${held.heldOutFrames} frames): ${scores.join(', ') || 'no score'}.`
+}
+
+/** Brush 1.0 (94ee1d8f) in non-interactive mode writes to stdout. Never
+ * forward raw trainer logs, paths or camera identifiers from a worker. */
+export function brushEvaluation(log: string, iteration: number) {
+  let training: number | undefined
+  let held: number | undefined
+  let result: { psnr: number; ssim: number } | undefined
+  for (const raw of log.split(/\r?\n/)) {
+    const line = raw.replace(/^\[[^\]\r\n]{1,96} INFO +brush_cli\] /, '')
+    if (line.startsWith('Loaded dataset with ')) {
+      const split = /^Loaded dataset with (\d+) training, (\d+) eval views$/.exec(line)
+      if (!split || training !== undefined) return null
+      training = Number(split[1])
+      held = Number(split[2])
+    }
+    if (line.startsWith(`Eval iter ${iteration}:`)) {
+      const scores = /^Eval iter \d+: PSNR ([0-9.eE+-]+), ssim ([0-9.eE+-]+)$/.exec(line)
+      if (!scores || training === undefined || result) return null
+      result = { psnr: Number(scores[1]), ssim: Number(scores[2]) }
+    }
+  }
+  return result && training !== undefined && held !== undefined
+    ? { iteration, training, held, ...result } : null
+}
+
+/** Revalidate every field on the coordinator, including worker responses.
+ * A previous checkpoint, partial load or unsupported worker cannot certify this export. */
+export function brushHoldout(evidence: unknown, frames: number, iteration: number) {
+  const e = evidence as Record<string, unknown> | null
+  const held = Math.ceil(frames / SPLAT_HOLDOUT_EVERY)
+  if (frames < SPLAT_HOLDOUT_EVERY) return { holdoutError: 'Brush needs at least eight views for this check' }
+  if (!e || e.iteration !== iteration || e.held !== held || e.training !== frames - held ||
+      typeof e.psnr !== 'number' || !Number.isFinite(e.psnr) || e.psnr < 0 ||
+      typeof e.ssim !== 'number' || !(Math.abs(e.ssim) <= 1)) {
+    return { holdoutError: 'Brush did not confirm the expected split and both scores for the final iteration' }
+  }
+  return { holdout: holdoutRecord({
+    every: SPLAT_HOLDOUT_EVERY, heldOutFrames: held, trainingFrames: frames - held,
+    psnr: e.psnr, ssim: e.ssim, lpips: null, computedBy: 'trainer', trainerVersion: null,
+  }) }
 }

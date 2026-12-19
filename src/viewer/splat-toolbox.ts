@@ -22,11 +22,12 @@ export interface SplatJobRequest {
 }
 
 /** Body for the Train-splat button: a splat-train job for the selected scan. */
-export function buildTrainJobRequest(scanId: string): SplatJobRequest {
+export function buildTrainJobRequest(scanId: string, checkViews = false): SplatJobRequest {
   return {
     type: 'splat-train',
     scanId,
-    payload: { source: 'viewer-toolbox', requestedAt: new Date().toISOString() },
+    payload: { source: 'viewer-toolbox', requestedAt: new Date().toISOString(),
+      ...(checkViews ? { evalHoldout: true } : {}) },
   }
 }
 

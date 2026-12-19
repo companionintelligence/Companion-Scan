@@ -9,6 +9,7 @@ import { join, resolve } from 'node:path'
 import * as fs from 'node:fs/promises'
 import { X509Certificate } from 'node:crypto'
 import { runColmapPoses } from '../colmap/colmap_poses.ts'
+import { brushEvaluation, SPLAT_HOLDOUT_EVERY } from '../splat/splat_holdout.ts'
 import { buildBrushArgs } from '../splat/splat_train.ts'
 import { runWithDeadline, KILL_GRACE_MS } from '../run_with_deadline.ts'
 import { preparePacket, receivePacket, type Packet } from './transfer.ts'
@@ -53,16 +54,22 @@ async function compute(root: string, packet: Packet, signal: AbortSignal) {
   await fs.mkdir(out)
   const brushBin = resolve('bin/brush-cli')
   const trainIters = integer('trainIters', 1, 100000)
+  const evalHoldout = options.evalHoldout === true && frames.length >= SPLAT_HOLDOUT_EVERY
   const args = buildBrushArgs(root, out, {
+    evalHoldout,
     brushBin, device: '', trainIters, shDegree: integer('shDegree', 0, 4),
     maxResolution: integer('maxResolution', 64, 4096), maxSplats: integer('maxSplats', 1, 5000000),
     evalEvery: integer('evalEvery', 1, 100000),
   })
-  const result = await runWithDeadline(brushBin, { args, stdout: 'null', stderr: 'null' },
+  const result = await runWithDeadline(brushBin, {
+    args, stdout: evalHoldout ? 'piped' : 'null', stderr: 'null',
+    ...(evalHoldout ? { env: { RUST_LOG: 'brush_cli=info' } } : {}),
+  },
     3 * 3600_000, KILL_GRACE_MS, signal)
   if (result.code !== 0 || result.timeoutReason) throw Error('Trainer failed')
   const name = 'splat_' + trainIters + '.ply'
-  return preparePacket('brush', 'outputs', {}, [{ name, path: join(out, name) }])
+  const scores = evalHoldout ? brushEvaluation(new TextDecoder().decode(result.stdout), trainIters) : null
+  return preparePacket('brush', 'outputs', scores ? { evaluation: scores } : {}, [{ name, path: join(out, name) }])
 }
 
 // A drain marker lets an operator retire a peer without cancelling an active fit.

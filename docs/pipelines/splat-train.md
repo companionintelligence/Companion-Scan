@@ -524,7 +524,9 @@ on the same images.
 A `splat-train` job asked with `payload.evalHoldout === true` keeps every 8th frame out of training and scores the
 splat on them. It is off unless asked, because the splat then trains on 7 frames in 8, so it is not the one a person
 would otherwise get, and a held-out run is its own job: it is not deduped with a plain run waiting for the same scan.
-The spec is `docs/factory/24-capture-and-solve-lessons/0002-splat-quality-scores.md`; only SplatKit does it so far.
+In the editor, select **Check against photos** beside **Train splat**. Check the job result for scores.
+A successful train replaces the previous splat. Use a copy for comparisons.
+See the [training driver tests](../../tests/unit/server/splat_train.test.ts) and [toolbox tests](../../tests/mock-splat-toolbox.spec.ts).
 
 - **SplatKit.** The command is run with `--holdout 8`. Its `done` event carries `holdout.heldOut.{psnr, ssim}` and
   `holdout.training.{psnr, ssim}`, and its log says how many frames it held out. The manifest gets `holdout`
@@ -533,7 +535,12 @@ The spec is `docs/factory/24-capture-and-solve-lessons/0002-splat-quality-scores
   `computedBy: 'trainer'`. A run that was asked and has no scores, or no frame counts, gets `holdoutError` instead,
   one sentence, and stays `ok`: the training worked. A run that was not asked has neither field and the same
   arguments as before.
-- **Brush and Spirula** ignore the request, and the job's result says that the scores were asked for and not measured.
+- **Brush.** With at least eight usable frames the trainer receives `--eval-split-every 8`.
+  The server checks the loaded view counts, the final iteration and both scores. Workers return only numeric
+  evaluation fields alongside the PLY. Short walks train on all frames. A short walk, an old worker without
+  metrics or an unrecognised log format yields a reason in `holdoutError`. The split is for image training.
+  COLMAP can still use all images for cameras and sparse points, so this test cannot establish metric accuracy.
+- **Spirula** continues to train without holding out photos and reports that no score was measured.
 - **The scores are raw**, not colour-corrected. The trainer prints a colour-corrected pair beside them, and Scan3D
   reports only the corrected kind, so the two do not compare. Compare scores only within one scene.
 - **On the Mac app,** the solve is run with `--holdout` only when `SPLATKIT_HOLDOUT` is set in the app's environment:
@@ -799,3 +806,5 @@ in the editor as it was before December 2026. Both are under **Advanced** on a s
 
 (The `viewer-splat-panel*.png` shots are captured automatically by
 `tests/mock-splat-train.spec.ts` on every run with the synthetic fixture.)
+
+See [the replay comparison](../testing/SPLAT_REPLAY.md) for matched image-only and recorded-camera runs.

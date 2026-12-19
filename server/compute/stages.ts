@@ -79,7 +79,7 @@ export async function validBrushExport(path: string) {
 }
 
 interface TrainParams {
-  trainIters: number; shDegree: number; maxResolution: number; maxSplats: number; evalEvery: number
+  trainIters: number; shDegree: number; maxResolution: number; maxSplats: number; evalEvery: number; evalHoldout?: boolean
 }
 export async function remoteTrain(sessionDir: string, dataset: BuildDatasetResult, exportDir: string,
   params: TrainParams, signal?: AbortSignal) {
@@ -107,7 +107,8 @@ export async function remoteTrain(sessionDir: string, dataset: BuildDatasetResul
     const out = join(scratch, 'result')
     await fs.mkdir(out, { mode: 0o700 })
     const before = await revision(sources)
-    const reply = await dispatch('brush', { trainIters, shDegree, maxResolution, maxSplats, evalEvery }, sources, out, signal)
+    const reply = await dispatch('brush', { trainIters, shDegree, maxResolution, maxSplats, evalEvery,
+      ...(params.evalHoldout ? { evalHoldout: true } : {}) }, sources, out, signal)
     if (!reply || reply.packet.files[0].name !== 'splat_' + trainIters + '.ply') return null
     const name = reply.packet.files[0].name
     if (await revision(sources).catch(() => null) !== before) throw new ChangedDataset('Frames changed during remote training')
@@ -115,7 +116,7 @@ export async function remoteTrain(sessionDir: string, dataset: BuildDatasetResul
     signal?.throwIfAborted()
     await fs.rename(join(out, name), join(exportDir, name))
     reply.accepted()
-    return { code: 0, stderr: '' }
+    return { code: 0, stderr: '', evaluation: reply.packet.options.evaluation }
   } catch (error) {
     signal?.throwIfAborted()
     if (error instanceof ChangedDataset) throw error

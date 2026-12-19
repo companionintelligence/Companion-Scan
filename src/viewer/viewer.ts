@@ -5297,7 +5297,7 @@ async function queueSplatToolboxJob(kind: 'train' | 'detect'): Promise<void> {
   }
   const prompt = (document.getElementById('splat-detect-prompt') as HTMLInputElement | null)?.value
   const request = kind === 'train'
-    ? buildTrainJobRequest(selectedScanId)
+    ? buildTrainJobRequest(selectedScanId, document.querySelector<HTMLInputElement>('#splat-check-views')?.checked)
     : buildDetectJobRequest(selectedScanId, prompt)
   const response = await fetch(withAccessToken(`/worlds/${encodeURIComponent(world.shareSlug)}/jobs`), {
     method: 'POST',
@@ -11110,6 +11110,13 @@ function drawPicked(sheet = false): void {
   // The crop must never outlive its return control.
   if (page !== 'scan' && splatReviewPanel?.open) splatReviewPanel.open = false
   const view = page ? pageView(page) : null
+  // Reserving photos changes a fit. Keep that choice local to this scan.
+  const checkViews = document.querySelector<HTMLInputElement>('#splat-check-views')
+  const target = page === 'scan' ? selectedScanId ?? '' : ''
+  if (checkViews && checkViews.dataset.scan !== target) {
+    checkViews.checked = false
+    checkViews.dataset.scan = target
+  }
   pickedPanel.show(view)
   drawTools()
   const onSheets = sheetLayout()
