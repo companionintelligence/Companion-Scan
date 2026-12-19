@@ -98,8 +98,9 @@ function phone() {
 const JPEG = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 0xff, 0xd9])
 
 /** A runtime that encodes its own keyframes; `blurs` gives each capture's estimate in turn (the last one repeats). */
-function encodingRuntime(blurs: Array<number | undefined> = [0.5]) {
+function encodingRuntime(blurs: Array<number | undefined> = [0.5], height = 1280) {
   const p = phone()
+  const width = .75 * height, scale = height / 1280
   const requests: KeyframeRequest[] = []
   const provider = {
     ...p.base,
@@ -109,14 +110,14 @@ function encodingRuntime(blurs: Array<number | undefined> = [0.5]) {
       const motionBlurPx = blurs[Math.min(requests.length - 1, blurs.length - 1)]
       return {
         jpeg: JPEG,
-        width: 960,
-        height: 1280,
+        width,
+        height,
         sourceWidth: 1440,
         sourceHeight: 1920,
         pose: p.pose(),
         timestamp: requests.length,
         epoch: 0,
-        intrinsics: { fx: 965, fy: 966, cx: 481, cy: 639, width: 960, height: 1280 },
+        intrinsics: { fx: 965 * scale, fy: 966 * scale, cx: 481 * scale, cy: 639 * scale, width, height },
         exposure: { durationS: 0.004, iso: 800, offsetEv: 0, locked: true, whiteBalanceLocked: true },
         ...(motionBlurPx !== undefined ? { motionBlurPx } : {}),
       }
@@ -204,11 +205,25 @@ test('a blurred frame is not sent and the move is not spent: the next poll takes
 
 test('the iOS app\'s larger frames keep the same blur allowance on the camera: up to 4.5 px of 1920 go at once', async (t) => {
   assert.equal(NATIVE_MAX_MOTION_BLUR_PX, 4.5)
-  const rt = encodingRuntime([NATIVE_MAX_MOTION_BLUR_PX])
+  const rt = encodingRuntime([NATIVE_MAX_MOTION_BLUR_PX], 1920)
   const s = await streaming(rt.provider)
   t.after(() => s.stop())
   await tick(s)
   assert.deepEqual([rt.requests.length, uploads.length], [1, 1], 'sent at once')
+})
+
+test('a smaller native JPEG uses its actual size for the blur gate, unless explicitly overridden', async () => {
+  for (const options of [{}, { maxMotionBlurPx: 4 }]) {
+    const rt = encodingRuntime([4, 3], 1280)
+    const s = await streaming(rt.provider, options)
+    try {
+      await tick(s)
+      await tick(s)
+      assert.deepEqual(uploads.map(u => u.meta['motionBlurPx']), 'maxMotionBlurPx' in options ? [4] : [3])
+    } finally {
+      await s.stop()
+    }
+  }
 })
 
 test(`a dim room cannot stop the stream: after ${MOTION_BLUR_TRIES} blurred frames the least blurred of them goes`, async (t) => {
@@ -219,6 +234,49 @@ test(`a dim room cannot stop the stream: after ${MOTION_BLUR_TRIES} blurred fram
   assert.equal(rt.requests.length, MOTION_BLUR_TRIES)
   assert.deepEqual(uploads.map((u) => u.meta['motionBlurPx']), [5])
   assert.equal(uploads[0]!.meta['timestamp'], 2, 'the frame itself, with the pose it was taken at')
+})
+
+test('a blurry fallback gets just one stationary retry and only a clear improvement uploads', async () => {
+  for (const retry of [7, undefined, .5]) {
+    const rt = encodingRuntime([9, 5, 7, 8, retry])
+    const s = await streaming(rt.provider)
+    try {
+      for (let i = 0; i < MOTION_BLUR_TRIES + 3; i++) await tick(s)
+      assert.equal(rt.requests.length, MOTION_BLUR_TRIES + 1)
+      assert.deepEqual(uploads.map(u => u.meta['motionBlurPx']), retry === .5 ? [5, .5] : [5])
+    } finally {
+      await s.stop()
+    }
+  }
+})
+
+test('an earlier fallback does not consume the later side view even if the user stops moving', async (t) => {
+  const rt = encodingRuntime([5, 9, 7, 8, .5])
+  const s = await streaming(rt.provider)
+  t.after(() => s.stop())
+  await tick(s)
+  rt.at.x = .4
+  for (let i = 0; i < MOTION_BLUR_TRIES; i++) await tick(s)
+  assert.deepEqual(uploads.map(u => (u.meta['pose'] as Pose).position.x), [0, .4])
+})
+
+test('a stale web camera frame cannot consume a move or duplicate the previous upload', async (t) => {
+  const rt = webRuntime()
+  const initial = rt.pose()
+  const capture = rt.provider.captureFrame
+  rt.provider.captureFrame = async () => {
+    const frame = await capture()
+    return rt.captures() === 2 ? { ...frame, pose: initial } : frame
+  }
+  const s = await streaming(rt.provider)
+  t.after(() => s.stop())
+  await tick(s)
+  rt.at.x = .4
+  await tick(s)
+  await tick(s)
+  await tick(s)
+  assert.equal(rt.captures(), 3)
+  assert.deepEqual(uploads.map(u => (u.meta['pose'] as Pose).position.x), [0, .4])
 })
 
 test(`nor can it wait past ${MOTION_BLUR_WAIT_MS} ms`, async (t) => {

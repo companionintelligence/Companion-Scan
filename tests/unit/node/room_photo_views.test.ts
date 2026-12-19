@@ -28,7 +28,10 @@ test('WebXR and native cameras need distinct views, then sideways movement with 
     assert.equal(add(frame(-50)).next, 'up')
     assert.equal(add(frame(60)).next, 'level')
     assert.equal(add(frame(-50, 90)).count.down, 1, 'a pan cannot give a second perspective')
-    for (let yaw = 45; yaw < 315; yaw += 45) assert.equal(add(frame(0, yaw)).next, 'level')
+    for (let yaw = 45; yaw < 315; yaw += 45) {
+      // A pan from one spot gets an early nudge, then resumes the sweep.
+      assert.equal(add(frame(0, yaw)).next, yaw === 135 ? 'side' : 'level')
+    }
     const sameSpot = add(frame(0, 315))
     assert.equal(sameSpot.next, 'side')
     assert.match(viewHint(sameSpot, true)!, /If clear/)
@@ -81,6 +84,43 @@ test('a straight approach to the wall does not satisfy the sideways furniture vi
   add(frame(50))
   add(frame(0, 0, 0, -0.5))
   assert.equal(views.guide(2, 'run')!.next, 'side')
+})
+
+test('a straight walk asks for a side landmark, then recognizes a step along the wall', () => {
+  for (const scaleMode of ['native-metric', 'webxr-metric', 'responsive-unconfigured'] as const) {
+    const views = new RoomPhotoViews()
+    const add = (f: AcceptedView) => {
+      views.accept({ ...f, scaleMode }, 2, 'run')
+      return views.guide(2, 'run')!
+    }
+    for (const z of [0, -.2, -.4, -.6]) add(frame(0, 0, 0, z))
+    assert.equal(add(frame(-60)).next, 'up')
+    const straight = add(frame(60))
+    if (scaleMode === 'responsive-unconfigured') {
+      assert.equal(straight.next, 'level')
+      continue
+    }
+    assert.equal(straight.next, 'landmark')
+    assert.match(viewHint(straight, false)!, /side wall.*doorway or corner/)
+    assert.equal(add(frame(0, 90, 0, -.6)).next, 'side')
+    assert.equal(add(frame(0, 90, 0, -1)).next, 'level')
+    assert.equal(views.guide(2, 'run', true), null)
+  }
+})
+
+test('a blurry fallback suggests settling without crediting the view or interrupting object guidance', () => {
+  const views = new RoomPhotoViews()
+  views.accept({ ...centered(0), motionBlurPx: 8 }, 2, 'run')
+  const guide = views.guide(2, 'run')!
+  assert.equal(guide.next, 'steady')
+  assert.match(viewHint(guide, true)!, /Pause.*turn slowly/)
+  assert.deepEqual(guide.count, { up: 0, down: 0, level: 0 })
+  assert.notEqual(views.guide(2, 'run', true)?.next, 'steady')
+  views.accept({ ...centered(1), epoch: 3 }, 2, 'run')
+  assert.equal(views.guide(2, 'run')?.next, 'steady')
+  views.accept(centered(2), 2, 'run')
+  assert.equal(views.guide(2, 'run')?.next, 'down')
+  assert.equal(views.guide(2, 'run')?.count.level, 1)
 })
 
 function centered(i: number): AcceptedView {

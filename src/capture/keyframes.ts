@@ -18,7 +18,8 @@
  * unspent and the next poll takes another, until one is sharp enough or
  * MOTION_BLUR_TRIES (or MOTION_BLUR_WAIT_MS) are used up, when the least
  * blurred of them goes, so a dim room or an unsteady hand never stops the
- * stream. Keyframes are also closer together there (DENSE_KEYFRAME_CADENCE).
+ * stream. If the user holds still, one more exposure can supply a sharper
+ * view at the usual cadence. Keyframes are also closer together there (DENSE_KEYFRAME_CADENCE).
  *
  * Mobile-budget guardrails:
  *   - bounded queue: capture is SKIPPED (not buffered) when uploads lag,
@@ -45,7 +46,7 @@ import { isQueuedOffline } from '../shared/offline-queue.ts'
 import { apiUrl } from '../shared/api-base.ts'
 import { rotationAngleDeg } from '../shared/pose-math.ts'
 import { asScaleMode, type ScaleMode } from '../world/scale-mode.ts'
-import { FRAME_JPEG_MAX_LONG_EDGE_PX, FRAME_JPEG_QUALITY, encodeFrameJpeg, fitLongEdge } from './frame-image.ts'
+import { FRAME_JPEG_MAX_LONG_EDGE_PX, FRAME_JPEG_QUALITY, encodeFrameJpeg, fitLongEdge, motionBlurLimitPx } from './frame-image.ts'
 import { coverageDepth, type CoverageDepth } from './coverage-depth.ts'
 import { encodeKeyframeDepth, type EncodedKeyframeDepth } from './keyframe-depth.ts'
 import { SIGN_IN_STATUSES } from '../page-upload-queue.ts'
@@ -71,9 +72,8 @@ export interface KeyframeStreamerOptions {
   /** Pose poll cadence (default 350 ms) */
   pollIntervalMs?: number
   /**
-   * The most estimated motion blur, in pixels of the JPEG, a keyframe is sent with at once (default
-   * NATIVE_MAX_MOTION_BLUR_PX, 4.5 px of 1920, where the runtime encodes its own keyframes, and MAX_MOTION_BLUR_PX,
-   * 3 px, elsewhere). Only a runtime that estimates it (ARProvider.captureKeyframe) is gated.
+   * The most estimated motion blur, in pixels of the JPEG, a keyframe is sent with at once. The default
+   * scales with the actual image size (3 px of 1280, 4.5 px of 1920). Only a runtime that estimates it is gated.
    */
   maxMotionBlurPx?: number
   /**
@@ -166,7 +166,7 @@ export const DENSE_KEYFRAMES_PER_SESSION = 300
  * The motion blur, pixels of a 1280 px JPEG, above which a keyframe waits for a sharper one (Splatelier drops over about
  * 3). The native iOS app's 1920 px keyframes are held to NATIVE_MAX_MOTION_BLUR_PX, this scaled to their size.
  */
-export const MAX_MOTION_BLUR_PX = 3
+export const MAX_MOTION_BLUR_PX = motionBlurLimitPx(FRAME_JPEG_MAX_LONG_EDGE_PX)
 /**
  * The size and quality of a keyframe the runtime encodes itself (the native iOS app): the camera's full frame, since
  * the splat solve and the server's reconstruction can use no more than what is uploaded. Blur is judged in pixels of
@@ -174,7 +174,7 @@ export const MAX_MOTION_BLUR_PX = 3
  */
 export const NATIVE_KEYFRAME_LONG_EDGE_PX = 1920
 export const NATIVE_KEYFRAME_JPEG_QUALITY = 0.9
-export const NATIVE_MAX_MOTION_BLUR_PX = (MAX_MOTION_BLUR_PX * NATIVE_KEYFRAME_LONG_EDGE_PX) / FRAME_JPEG_MAX_LONG_EDGE_PX
+export const NATIVE_MAX_MOTION_BLUR_PX = motionBlurLimitPx(NATIVE_KEYFRAME_LONG_EDGE_PX)
 /** The most frames taken for one move before the least blurred of them is sent. */
 export const MOTION_BLUR_TRIES = 4
 /** ...or the longest the wait lasts from its first blurred frame, in ms. */
@@ -328,7 +328,7 @@ export class KeyframeStreamer {
   private _failed = 0
   private _offlineUntil = 0
   private _lastKeyframeMs = 0
-  private _lastTrigger: { pose: Pose, epoch: number } | null = null
+  private _lastExposure: { pose: Pose, epoch: number, retryBlur: boolean } | null = null
   private _pollHandle: ReturnType<typeof setInterval> | null = null
   private _queue: QueuedKeyframe[] = []
   private _uploading = false
@@ -638,7 +638,7 @@ export class KeyframeStreamer {
     this._sent = 0
     this._skipped = 0
     this._failed = 0
-    this._lastTrigger = null
+    this._lastExposure = null
     this._lastKeyframeMs = 0
     this._blurred = null
     this._signInNeeded = false
@@ -777,12 +777,13 @@ export class KeyframeStreamer {
 
     const pose = this.provider.getPose()
     // Equal coordinates on either side of a tracking reset can describe entirely different views.
-    const last = this._lastTrigger
-    if (last && (!this.provider.getFrameEpoch || last.epoch === epochOf(this.provider)) &&
-        !this._exceedsDelta(last.pose, pose, cadence)) {
+    const last = this._lastExposure
+    const stationary = last && (!this.provider.getFrameEpoch || last.epoch === epochOf(this.provider)) &&
+      !this._exceedsDelta(last.pose, pose, cadence)
+    if (stationary) {
       // The move that was waiting for a sharp frame was undone.
       this._blurred = null
-      return
+      if (!last.retryBlur) return
     }
 
     // Backpressure: skip the keyframe entirely when uploads are behind, or when nothing can be sent for now and the
@@ -798,7 +799,9 @@ export class KeyframeStreamer {
     const capture: { deadline?: number } = {}
     this._capturing = capture
     const previousMs = this._lastKeyframeMs
-    const triggerPose = copyPose(pose)
+    // One chance to improve on a blurry fallback while the user holds still. Respect
+    // cadence and backpressure, and never loop or send another fallback in place.
+    if (stationary) last.retryBlur = false
     const startedAt = performance.now()
     this._lastKeyframeMs = startedAt
     try {
@@ -811,6 +814,11 @@ export class KeyframeStreamer {
         // Clear and load also stop the streamer. A new run's metadata cannot describe the old picture.
         if ((taken.meta.arRunId ?? null) !== requestedRun) return
       }
+      if (last && last.epoch === taken.meta.epoch && !this._exceedsDelta(last.pose, taken.meta.pose, cadence)) {
+        // The camera can still deliver the previous exposure after the live pose
+        // moved. Don't spend that move on a duplicate or credit it as a new angle.
+        if (!stationary || taken.motionBlurPx === undefined || this._isBlurred(taken)) return
+      }
       const send = this._gateMotionBlur(taken, startedAt)
       if (!send) {
         // Not sent, and the move is not spent: the next poll takes another.
@@ -818,8 +826,9 @@ export class KeyframeStreamer {
         return
       }
       const { blob, meta, depth } = send
-      // A failed capture must be retryable at the same angle, after the usual cadence.
-      this._lastTrigger = { pose: triggerPose, epoch: meta.epoch }
+      // The least blurred exposure can precede the last poll by an entire step.
+      // Measure the next move from the picture we actually queued.
+      this._lastExposure = { pose: copyPose(meta.pose), epoch: meta.epoch, retryBlur: this._isBlurred(send) }
       const queued: QueuedKeyframe = { blob, meta: { index: this._index++, ...meta }, sessionId, server: this._sessionServer, ...(depth ? { depth } : {}) }
       this._queue.push(queued)
       this._readBytes(queued)
@@ -857,15 +866,21 @@ export class KeyframeStreamer {
     }
   }
 
+  private _isBlurred(taken: TakenKeyframe): boolean {
+    if (taken.motionBlurPx === undefined) return false
+    const lens = taken.meta.intrinsics
+    const limit = this._given.maxMotionBlurPx ??
+      (lens ? motionBlurLimitPx(Math.max(lens.width, lens.height)) : this._opts.maxMotionBlurPx)
+    return !(taken.motionBlurPx >= 0 && taken.motionBlurPx <= limit)
+  }
+
   /**
    * What to send of `taken`, or null to wait for a sharper frame. A frame with no blur estimate, or one within the
    * limit, goes at once. A blurred one is waited out: the least blurred of the move's tries goes once there have been
    * MOTION_BLUR_TRIES of them or MOTION_BLUR_WAIT_MS since the first.
    */
   private _gateMotionBlur(taken: TakenKeyframe, now: number): TakenKeyframe | null {
-    const blur = taken.motionBlurPx
-    const limit = this._given.maxMotionBlurPx ?? (this.provider.captureKeyframe ? NATIVE_MAX_MOTION_BLUR_PX : this._opts.maxMotionBlurPx)
-    if (blur === undefined || blur <= limit) {
+    if (!this._isBlurred(taken)) {
       this._blurred = null
       return taken
     }
@@ -873,7 +888,7 @@ export class KeyframeStreamer {
     const wait = this._blurred && now - this._blurred.since < 2 * MOTION_BLUR_WAIT_MS &&
       this._blurred.best.meta.epoch === taken.meta.epoch &&
       this._blurred.best.meta.arRunId === taken.meta.arRunId ? this._blurred : null
-    const best = wait && wait.best.motionBlurPx! <= blur ? wait.best : taken
+    const best = wait && wait.best.motionBlurPx! <= taken.motionBlurPx! ? wait.best : taken
     const tries = (wait?.tries ?? 0) + 1
     const since = wait?.since ?? now
     if (tries < MOTION_BLUR_TRIES && now - since < MOTION_BLUR_WAIT_MS) {

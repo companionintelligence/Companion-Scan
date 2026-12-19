@@ -13,6 +13,11 @@
 /** Frames are downscaled so the long edge is at most this, in pixels: both encoders' default. */
 export const FRAME_JPEG_MAX_LONG_EDGE_PX = 1280
 
+/** The same camera motion spans more pixels in a larger JPEG. */
+export function motionBlurLimitPx(longEdgePx: number): number {
+  return 3 * longEdgePx / FRAME_JPEG_MAX_LONG_EDGE_PX
+}
+
 /** JPEG quality, 0-1: both encoders' default. */
 export const FRAME_JPEG_QUALITY = 0.8
 

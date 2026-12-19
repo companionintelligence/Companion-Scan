@@ -501,6 +501,19 @@ test('Finish suggests an alternate camera angle, still allows saving, and leaves
   }
 })
 
+test('a blurry or head-on pass offers another angle without blocking Save', () => {
+  for (const next of ['steady', 'landmark'] as const) {
+    const { fakeDoc, doc, stack } = page()
+    const photos = { next, count: { down: 1, up: 1, level: 1 } }
+    openFinishSheet(doc, facts({ ready: true, photos }), deps().d, stack)
+    const sheet = sheetOf(fakeDoc)
+    const title = sheet.querySelector('.fp-sheet-title')!.textContent
+    assert.match(title, next === 'steady' ? /Pause.*turn slowly/ : /side wall.*corner/)
+    assert.match(title, /Or save as it is/)
+    assert.deepEqual(buttonsOf(sheet), ['Save room', 'Keep scanning', 'Discard scan'])
+  }
+})
+
 test('Finish explains a short object baseline without blocking save or asking for smaller steps', () => {
   const { fakeDoc, doc, stack } = page()
   const photos = { next: 'arc' as const, object: true, count: { down: 0, up: 0, level: 1 },
