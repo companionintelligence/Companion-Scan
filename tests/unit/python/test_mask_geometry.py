@@ -152,6 +152,128 @@ class GeometryTests(unittest.TestCase):
         self.assertEqual(sum("overlapping-object" in f["instances"][0]["review"] for f in self.frames), 2)
         self.assertTrue(all(not f["instances"][1]["review"] for f in self.frames))
 
+    def test_duplicate_rank_prefers_coverage_after_two_confirmations(self):
+        from room_crosscheck import duplicate_rank
+        def rank(label, size, count, views):
+            group = dict(label=label, cells5cm=range(size), views=range(views))
+            return duplicate_rank(group, {}, {}, count)
+        self.assertLess(rank("sofa", 100, 2, 3), rank("sofa", 60, 3, 3))
+        self.assertLess(rank("sofa", 60, 2, 3), rank("sofa", 100, 1, 2))
+        # A fitted planar surface retains the confirmation ratio tiebreak.
+        self.assertLess(rank("table", 60, 3, 3), rank("table", 100, 2, 3))
+
+    def test_duplicate_rank_uses_independent_symmetric_voxel_agreement(self):
+        from room_crosscheck import duplicate_rank
+        def rank(points, digest="b", offset=0.1):
+            cells = {0:set(range(100)), 1:set(points)}
+            frames = {0:dict(sha256="a"), 1:dict(sha256=digest)}
+            rows = {n:(dict(pose={**self.pose, "position":dict(x=n*offset, y=0, z=0)}), "") for n in cells}
+            group = dict(label="cabinet", views=cells, _cells=cells, cells5cm=list(cells[0] | cells[1]))
+            return duplicate_rank(group, frames, rows, 0)
+        self.assertLess(rank(range(10, 110)), rank(range(300)))
+        self.assertLess(rank(range(10, 110)), rank(range(100), digest="a"))
+        self.assertLess(rank(range(10, 110)), rank(range(100), offset=0.01))
+
+    def _fixture(self, label, observations, *, conflict=(), clipped=False, repeat=False):
+        """Synthetic 5 cm depth cells in distinct keyframes, after lifting."""
+        from collections import Counter
+        from room_crosscheck import review_groups, SAM
+
+        frames, rows, cells = {}, {}, {}
+        for i, (points, score) in enumerate(observations):
+            name = f"kf-{i:05d}.jpg"
+            mask = dict(maskSource=SAM, detectorScore=score, predictedIoU=0.98,
+                        bboxPx=[0 if clipped else 1, 1, 20, 30], review=[])
+            if i in conflict:
+                mask["alternativeLabels"] = ["monitor"]
+            frames[name] = dict(sha256=f"{0 if repeat else i:064x}", instances=[mask], width=40, height=40)
+            rows[name] = (dict(scaleMode="native-metric",
+                               pose={**self.pose, "position":dict(x=1+i*0.1, y=0, z=0)}), "")
+            cells[name] = points
+        votes = Counter(p for points in cells.values() for p in points)
+        vertices = np.asarray(list(votes)) * 0.05
+        group = dict(label=label, confidence=max(s for _,s in observations), _cells=cells,
+                     views={n:0 for n in cells}, cells5cm=[[*p, n] for p,n in votes.items()],
+                     worldPos=dict(zip("xyz", (vertices.max(0) + vertices.min(0) + 0.05) / 2)),
+                     visibleSizeM=dict(zip("xyz", np.ptp(vertices, axis=0) + 0.05)))
+        return review_groups([group], frames, rows)
+
+    def test_tabletop_uses_repeated_broad_horizontal_plane_and_keeps_veto_cells(self):
+        top = {(x, 15, z) for x in range(20) for z in range(10)}
+        leg = {(0, y, 0) for y in range(15)}
+        table, = self._fixture("table", [(top | leg, 0.7), (top, 0.7)])
+        self.assertAlmostEqual(table["worldPos"]["y"], 0.75, delta=0.05)
+        self.assertLess(table["visibleSizeM"]["y"], 0.16)
+        self.assertIn([0, 0, 0, 1], table["cells5cm"])
+        # A narrow ledge at the top of a leg cannot move the box.
+        ledge = {(x, 15, 0) for x in range(40)}
+        table, = self._fixture("table", [(ledge | leg, 0.7), (ledge, 0.7)])
+        self.assertAlmostEqual(table["visibleSizeM"]["y"], 0.8)
+
+    def test_rotated_wall_art_needs_a_clean_independent_pair_to_override_one_dispute(self):
+        art = {(x, y, x) for x in range(16) for y in range(14)}
+        foreground = {(x, 7, z) for x in range(8) for z in range(25, 30)}
+        observations = [(art | foreground, 0.48), (art, 0.41), (art, 0.46)]
+        tag, = self._fixture("painting", observations, conflict=(1,))
+        self.assertAlmostEqual(tag["worldPos"]["z"], 0.4, delta=0.05)
+        self.assertFalse(self._fixture("painting", observations, conflict=(1, 2)))
+        self.assertFalse(self._fixture("painting", observations, repeat=True))
+        horizontal = {(x, 0, z) for x in range(16) for z in range(14)}
+        self.assertFalse(self._fixture("painting", [(horizontal, 0.38), (horizontal, 0.37)]))
+
+    def test_cabinet_recovery_requires_depth_relief_and_trims_a_single_view_extension(self):
+        door = {(x, y, 0) for x in range(16) for y in range(20)}
+        storage = door | {(x, y, 8) for x in (0, 15) for y in range(20)}
+        extra = {(x, y, 0) for x in range(16, 60) for y in range(20)}
+        self.assertFalse(self._fixture("cabinet", [(door, 0.38), (door, 0.36)]))
+        pair = [(storage | extra, 0.38), (storage, 0.36)]
+        self.assertFalse(self._fixture("cabinet", pair, conflict=(0,)))
+        cabinet, = self._fixture("cabinet", pair)
+        self.assertAlmostEqual(cabinet["worldPos"]["x"], 0.40)
+        self.assertAlmostEqual(cabinet["visibleSizeM"]["x"], 0.80)
+        self.assertIn([58, 10, 0, 1], cabinet["cells5cm"])
+        crop = {(x, y, 0) for x in range(6) for y in range(3)}
+        self.assertFalse(self._fixture("cabinet", [(crop, 0.46)]*2, clipped=True))
+        self.assertTrue(self._fixture("cabinet", [(crop, 0.46)]*2))
+
+    def test_dresser_and_cabinet_require_a_unique_geometric_pair(self):
+        from room_crosscheck import review_groups, SAM
+        body = {(x, y, z) for x in range(12) for y in range(12) for z in (0, 6)}
+        for case in ("clear", "one-conflict", "both-conflict", "ambiguous", "static",
+                     "retry", "same-photo", "flat", "partial", "nearby", "weak"):
+            with self.subTest(case=case):
+                frames, rows, groups = {}, {}, []
+                for i in range(3 if case == "ambiguous" else 2):
+                    name = str(i if case != "same-photo" else 0)
+                    label = "cabinet" if i else "dresser"
+                    frame = frames.setdefault(name, dict(sha256=str(0 if case == "retry" else i)*64, instances=[]))
+                    index = len(frame["instances"])
+                    mask = dict(maskSource=SAM, detectorScore=0.37, predictedIoU=0.93 if case == "weak" else 0.98,
+                                label=label, sourceLabel=label, review=[])
+                    if case == "both-conflict" or case == "one-conflict" and i == 0:
+                        mask["alternativeLabels"] = ["monitor"]
+                    frame["instances"].append(mask)
+                    x = 1 if case == "static" else 1 + i*0.25
+                    rows[name] = (dict(pose={**self.pose, "position":dict(x=x, y=0, z=0)}), "")
+                    cells = body
+                    if case == "flat":
+                        cells = {p for p in body if p[2] == 0}
+                    elif case == "partial" and i:
+                        cells = {p for p in body if p[0] < 5}
+                    groups.append(dict(label=label, views={name:index}, confidence=0.37,
+                                       worldPos=dict(x=i if case=="nearby" else 0, y=0, z=0),
+                                       _cells={name:cells}, cells5cm=[[*v, 1] for v in sorted(cells)]))
+                tags = review_groups(groups, frames, rows)
+                if case in ("clear", "one-conflict"):
+                    self.assertEqual([g["label"] for g in tags], ["cabinet"])
+                    self.assertEqual(tags[0]["views"], {"0":0, "1":0})
+                    self.assertEqual(tags[0]["cells5cm"], [[*v, 2] for v in sorted(body)])
+                    self.assertEqual(frames["0"]["instances"][0]["label"], "cabinet")
+                    self.assertEqual(frames["0"]["instances"][0]["sourceLabel"], "dresser")
+                else:
+                    self.assertFalse(tags)
+                    self.assertEqual(frames["0"]["instances"][0]["label"], "dresser")
+
     def test_crosscheck_partial_surfaces_require_reciprocal_projection(self):
         from room_crosscheck import review_groups, SAM
         # Cameras see the entire bed, but depth registration only resolves

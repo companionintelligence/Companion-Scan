@@ -71,6 +71,14 @@ Keep the coordinator’s local model environments available for fallback. Start 
 
 A 16-photo indoor job with sufficient registered depth first tries eight views, then selects further views from unresolved masks and uncovered surfaces. The selector uses up to 128 candidate photos. It falls back to even sampling if geometry is unavailable. The coordinator combines both passes before assigning 3D tags. See [selection tests](../../tests/unit/python/test_indoor_sampling.py) and [multi-view tests](../../tests/unit/python/test_mask_geometry.py).
 
+### Run masks on save
+
+After testing the pool with a manual job, set `SCAN_MASK_AUTO=1` on the coordinator and restart it. Enable this only for a server whose users have approved sending their selected photos, including embedded metadata, to the enrolled workers. Removing the setting stops new automatic jobs. The manual queue still works.
+
+For a new signed-in solo walk, enable camera frames, save and open the world's jobs. Look for **Indoor cross-check**. The server queues up to 16 photos when the walk is registered or linked to its uploaded GLB. Finalization returns `maskJobId` without waiting for inference. Read that job in the scan's world for completion, skipped setup or failure, then open the masks for review. A retry of the same save keeps the job ID. To repeat the analysis, queue it manually.
+
+The [save route tests](../../tests/unit/server/masks_on_save.test.ts) cover both save paths and concurrent retries. Sessions opened before enrollment, takes, trailing sessions, missing photos and mismatched owners stay out of the automatic queue. Masking still requires strict authentication and the pool settings above.
+
 ## Verify
 
 Run the synthetic benchmark from the checkout with the private coordinator settings and local tools. Each trial uses fresh files and checks the returned geometry. Compare wall time for the same number of successful jobs and check the actual worker names and fallback count. Short training runs test export and scheduling. They cannot establish how good a finished room looks.

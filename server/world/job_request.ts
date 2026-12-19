@@ -82,7 +82,7 @@ export const WORLD_JOB_RULES: Record<WorldJobType, JobRule> = {
   'splat-finish': { needsScan: true, startedBy: ['jobs-api', 'chain'], dedupe: 'target', readsSession: false },
   'sensenova-vision': { needsScan: true, startedBy: ['jobs-api'], dedupe: 'target', readsSession: true },
   'panoptic-scan': { needsScan: true, startedBy: ['jobs-api'], dedupe: 'target', readsSession: true },
-  'grounded-sam2': { needsScan: true, startedBy: ['jobs-api'], dedupe: 'target', readsSession: true },
+  'grounded-sam2': { needsScan: true, startedBy: ['jobs-api', 'upload'], dedupe: 'target', readsSession: true },
   'object-mesh': { needsScan: true, startedBy: ['jobs-api'], dedupe: 'target', readsSession: true },
   // After a panoptic-scan that found objects, and after a splat-align when segments are on disk.
   'panoptic-lift': { needsScan: true, startedBy: ['jobs-api', 'chain'], dedupe: 'target', readsSession: true },
@@ -315,6 +315,8 @@ export function floorPlanFollowsReconstruct(result: { status: string }, auto: bo
   return auto && result.status === 'ok'
 }
 
+export const MASK_SAVE_SOURCE = 'scan-save'
+
 // ── A request to queue a job ─────────────────────────────────────────────────
 
 /** The largest payload kept, as JSON. A real one is a few hundred bytes (a source, a time, a prompt). */
@@ -384,6 +386,7 @@ export function parseJobRequest(body: unknown): ParsedJobRequest {
     return refuse(`payload is over ${JOB_PAYLOAD_MAX_BYTES} bytes.`)
   }
   if (type === 'grounded-sam2') {
+    if (payload.source === MASK_SAVE_SOURCE) return refuse('The scan-save source is reserved for automatic masks.')
     const problem = maskRequestProblem(payload)
     if (problem) return refuse(problem)
   }

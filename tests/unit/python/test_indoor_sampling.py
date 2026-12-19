@@ -8,7 +8,7 @@ import unittest
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts"))
-from indoor_sampling import anchors, revisit, select
+from indoor_sampling import anchors, floor_revisit, revisit, select
 
 
 class SamplingTests(unittest.TestCase):
@@ -52,6 +52,43 @@ class SamplingTests(unittest.TestCase):
         self.assertEqual(revisit(views, ["a", "b", "c"], [], [0], 2), [0, 1])
         slots = [(["a"], [cell], .8, 1)]
         self.assertEqual(revisit(views, ["a", "b", "c"], slots, [0], 2), [0, 2])
+
+    def test_crowded_views_get_a_separated_downward_pair_within_budget(self):
+        level = np.array([0., 0., -1.])
+        down = np.array([0., -.6, -.8])
+        cells = {(i, 0, 0): .12 for i in range(13)}
+        # A level view scores higher for every target but shares the same clutter.
+        views = [(np.zeros(3), level, cells), (np.array([.2, 0, 0]), down, cells),
+                 (np.array([.4, 0, 0]), down, cells),
+                 (np.array([.3, 0, 0]), level, {key: 1. for key in cells})]
+        slots = [(["a"], [key], .65, 1) for key in cells]
+
+        def pick(uncertain, budget=3):
+            return revisit(views, ["a", "b", "c", "d"], uncertain, [0], budget)
+
+        self.assertEqual(pick(slots), [0, 1, 2])
+        self.assertEqual(pick(slots, 2), [0, 3])
+        self.assertIn(3, pick(slots[:-1]))
+        views[2] = (np.array([.21, 0, 0]), down, cells)
+        self.assertIn(3, pick(slots))  # repeated camera pose cannot support the pair
+
+    def test_elevated_survey_replaces_only_unsupported_revisits_with_low_and_overhead_pair(self):
+        cells = {(x, 2, 0): 1. for x in range(4)}
+        high = [(np.array([x, 5., 0.]), np.array([1., 0., 0.]), cells) for x in range(4)]
+        down = np.array([.6, -.8, 0.])
+        views = high + [(np.array([0., 1., 0.]), down, cells),
+                        (np.array([0., 3., 0.]), down, cells),
+                        (np.array([2., 1., 0.]), np.array([-.6, -.8, 0.]), cells)]
+        votes = np.zeros((len(views), 1))
+        original = [0, 1, 2, 3]
+        self.assertEqual(floor_revisit(views, [0], original, votes), [0, 4, 5, 6])
+        votes[2, 0] = .1
+        self.assertEqual(floor_revisit(views, [0], original, votes), [0, 2, 4, 5])
+        votes[3, 0] = .1
+        self.assertEqual(floor_revisit(views, [0], original, votes), original)
+        votes[:] = 0
+        views[5] = (views[5][0], down, {})
+        self.assertEqual(floor_revisit(views, [0], original, votes), original)
 
     def test_odd_budget_empty_masks_and_excluded_pose(self):
         self.rows[0]["poseUnavailable"] = True
