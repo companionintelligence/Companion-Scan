@@ -1920,7 +1920,7 @@ enum ScanCameraDock {
         guard aspect > 0, size.width > 0, size.height > 0 else { return .zero }
         let portrait = size.width <= size.height
         let trailing = portrait ? right : min(size.width * 0.46, (size.height < 520 ? 292 : 260) + right)
-        let lower = portrait ? min(size.height * 0.45, 266 + bottom) : bottom
+        let lower = portrait ? min(size.height * 0.45, 220 + bottom) : bottom
         let availableWidth = max(0, size.width - left - trailing)
         let availableHeight = max(0, size.height - top - lower)
         let height = min(availableHeight, availableWidth / aspect)

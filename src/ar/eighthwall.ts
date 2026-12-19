@@ -711,8 +711,8 @@ export class EighthWallProvider implements ARProvider, ImageHitTestContract {
    *     three.js fights us for these two properties.
    *
    * Against index.html's `position: fixed; inset: 0`, auto margins centre the
-   * image. The scanner pins the top or left margin to zero so all spare space
-   * on that axis joins the controls, leaving the other axis centred.
+   * image. The scanner pins the picture below the top safe inset in portrait
+   * or to the left in landscape, leaving all spare space on that axis for controls.
    */
   private _fitCanvas(canvas: HTMLCanvasElement): void {
     const dpr = window.devicePixelRatio || 1
@@ -727,15 +727,16 @@ export class EighthWallProvider implements ARProvider, ImageHitTestContract {
       if (canvas.matches?.('.page-scan #camerafeed')) {
         // Read the inset only when fitting a new feed or viewport. The hot
         // onUpdate path below only needs the cached CSS box.
-        const landscape = viewW > viewH
-        const inset = window.getComputedStyle(canvas).getPropertyValue(landscape ? '--scan-safe-right' : '--scan-safe-bottom')
-        const safe = Math.max(0, Number.parseFloat(inset) || 0)
-        if (landscape) {
-          cssW -= Math.min(viewW * 0.46, (viewH < 520 ? 292 : 260) + safe)
+        const style = window.getComputedStyle(canvas)
+        const safe = (side: string) => Math.max(0, Number.parseFloat(style.getPropertyValue('--scan-safe-' + side)) || 0)
+        if (viewW > viewH) {
+          cssW -= Math.min(viewW * 0.46, (viewH < 520 ? 292 : 260) + safe('right'))
           this._cssMargin = 'auto auto auto 0px'
         } else {
-          cssH -= Math.min(viewH * 0.45, 266 + safe)
-          this._cssMargin = '0px auto auto'
+          // Match ScanCameraDock.fit and ScanARRules.cameraRect for the portrait dock.
+          const top = safe('top')
+          cssH = Math.max(1, viewH - top - Math.min(viewH * 0.45, 220 + safe('bottom')))
+          this._cssMargin = `${top}px auto auto`
         }
       }
       // Fit inside: the axis that would overflow is the one we shrink.
@@ -773,6 +774,7 @@ export class EighthWallProvider implements ARProvider, ImageHitTestContract {
     // Cache its inline serialization so onUpdate doesn't rewrite them every tick.
     this._cssWidth = canvas.style.width
     this._cssHeight = canvas.style.height
+    this._cssMargin = canvas.style.margin
   }
 
   /**

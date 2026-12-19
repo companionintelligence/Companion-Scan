@@ -3,6 +3,8 @@ import type { ScenePlane } from '../world/types.ts'
 /** Plane counts describe the runtime's map, not how many walls form a closed room.
  * A head tilt is useful photo guidance but never contributes to these counts. */
 export interface RoomCoverage {
+  /** Absent while tracking or semantic labels are unavailable. */
+  counts?: { floors: number, walls: number, ceilings: number }
   summary: string
   next: string
   photos: string
@@ -46,5 +48,5 @@ export function roomCoverage(input: CoverageInput): RoomCoverage {
     : !ceilings ? 'Missing ceiling. Look up along the wall edges.'
     : !walls ? 'Missing walls. Follow the corners around the room.'
     : `${openings} ${openings === 1 ? 'opening' : 'openings'} detected. Check every corner. A plane may cover only part of a surface.`
-  return { summary, next, photos }
+  return { counts: { floors, walls, ceilings }, summary, next, photos }
 }

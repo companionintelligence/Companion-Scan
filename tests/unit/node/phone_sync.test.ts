@@ -155,6 +155,7 @@ test('the phone guide and the saved heading agree on the headset minimum, includ
   const target = (x: number) => floorTarget({
     ...display, pose: { ...display.pose, position: { ...display.pose.position, x } },
   }, r.scene.snapshot(), 3, r.flow.preview()!)
+  assert.match(r.messages.at(-1)!, /at least 60 cm away, ideally 2 m/)
   assert.equal(target(0.55).signal, 'blocked')
   assert.match(target(0.55).label, /5 cm farther/)
   await r.tap({ x: 0.55, y: -1.6, z: 0 })

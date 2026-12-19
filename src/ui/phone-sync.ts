@@ -132,7 +132,7 @@ export function mountPhoneSync(deps: PhoneSyncDeps) {
       if (!next) return hint('Hold still over clear floor and press again.')
       if (!walk.first) {
         walk.first = next.position
-        return hint('Point 1 set. Aim about 2 m away. Match the order on both devices.')
+        return hint(`Point 1 set. Aim at least ${MIN_SYNC_DISTANCE_M * 100} cm away, ideally 2 m. Use the same order on both devices.`)
       }
       const first = phoneFloorHit(room, epoch, walk.first)
       if (!first) {

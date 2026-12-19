@@ -405,7 +405,7 @@ test.describe('Finish, saving and sending', () => {
     const outbox = page.locator('.fp-page.fp-outbox')
     await expect(outbox.locator('.fp-topbar')).toContainText('Home')
     await expect(outbox.locator('.fp-page-title')).toHaveText('Scans on this phone')
-    await expect(outbox.locator('.fp-outbox-intro')).toHaveText('A scan stays on this phone until localhost has it. It\'s sent again when it can be. Nothing here is deleted unless you delete it.')
+    await expect(outbox.locator('.fp-outbox-intro')).toHaveText('Current server is localhost. Each scan waits on this phone for its original server and account. You can delete a local copy here.')
     const row = outbox.locator('.fp-outbox-row')
     await expect(row).toHaveCount(1)
     await expect(row.locator('.fp-row-title')).toHaveText(/^Kitchen, today at \d{1,2}:\d{2}$/)

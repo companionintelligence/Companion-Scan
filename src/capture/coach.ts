@@ -50,9 +50,9 @@ export type CoachIcon = 'moon' | 'locate-off' | 'circle-check' | 'spinner'
 /** The design's words, in section 5's order. Each line is one state of the coach. */
 export const COACH_COPY = {
   tooDark: 'Too dark to scan. Turn on a light.',
-  lostPlace: 'The phone lost its place. Hold still for a moment.',
+  lostPlace: 'Tracking lost. Hold still a moment.',
   loading: 'Getting the camera ready. The first time can take a minute.',
-  sideToSide: 'Move the phone slowly from side to side.',
+  sideToSide: 'Move the camera slowly from side to side.',
   slowDown: 'Slow down a little.',
   catchingUp: 'Your server is catching up. Keep walking.',
   longWalk: 'Long walk. Finish soon so it stays accurate.',

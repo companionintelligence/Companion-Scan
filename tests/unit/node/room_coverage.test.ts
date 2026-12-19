@@ -25,6 +25,7 @@ test('count only labeled, current-frame planes with a usable polygon and orienta
     { ...plane('ceiling'), orientation: 'vertical' }, { ...plane('ceiling'), areaM2: 0 },
     { ...plane('ceiling'), areaM2: NaN }, { ...plane('ceiling'), outline: [] },
   ] })
+  assert.deepEqual(result.counts, { floors: 1, walls: 1, ceilings: 0 })
   assert.equal(result.summary, 'Planes · Floor 1 · Walls 1 · Ceiling 0')
   assert.match(result.next, /Missing ceiling/)
   assert.equal(result.photos, '2 photos sent for 3D.')

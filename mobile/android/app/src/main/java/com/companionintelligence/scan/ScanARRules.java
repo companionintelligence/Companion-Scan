@@ -35,7 +35,7 @@ public final class ScanARRules {
         boolean portrait = width <= height;
         int trailing = portrait ? right
             : Math.round(Math.min(width * 0.46f, (height < 520 * density ? 292 : 260) * density + right));
-        int lower = portrait ? Math.round(Math.min(height * 0.45f, 266 * density + bottom)) : bottom;
+        int lower = portrait ? Math.round(Math.min(height * 0.45f, 220 * density + bottom)) : bottom;
         int availableWidth = Math.max(1, width - left - trailing);
         int availableHeight = Math.max(1, height - top - lower);
         float fittedHeight = Math.min(availableHeight, availableWidth / aspect);
