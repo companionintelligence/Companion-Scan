@@ -525,6 +525,17 @@ test('the Sending pill\'s states and its tap', () => {
   assert.equal(taps(), 1)
 })
 
+test('a pointer click makes the actual sheet trigger the focus return target even without browser click focus', () => {
+  const { doc, hud, q } = mounted()
+  hud.show()
+  hud.update(state())
+  for (const selector of ['.fp-cam-sending', '#scan-more-btn', '#things-btn', '#stop-scan-btn']) {
+    const button = q(selector)
+    button.click()
+    assert.ok(doc.activeElement === button, selector)
+  }
+})
+
 test('a blocking line is announced at once, without the context label, and pauses the map', () => {
   const { hud, q } = mounted()
   hud.update(state({ coach: coachLine(walk({ lighting: 'too-dark' })) }))

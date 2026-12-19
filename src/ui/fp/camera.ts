@@ -119,7 +119,6 @@ export function mountCamera(doc: Document, host: Element, handlers: CameraHandle
   const sendingWord = h(doc, 'span', 'fp-pill-label', {}, [CAMERA_COPY.sending])
   const sending = h(doc, 'button', 'fp-pill is-neutral is-glass has-icon is-tap fp-cam-sending', { type: 'button' }, [sendingIcon, sendingWord])
   sending.setAttribute('aria-haspopup', 'dialog')
-  sending.addEventListener('click', () => handlers.sending())
   const pausedPill = h(doc, 'span', 'fp-pill is-neutral is-glass has-icon fp-cam-paused', {}, [
     iconEl(doc, 'pause', 16),
     h(doc, 'span', 'fp-pill-label', {}, [WALK_COPY.photosPaused]),
@@ -130,7 +129,6 @@ export function mountCamera(doc: Document, host: Element, handlers: CameraHandle
     type: 'button',
     'aria-haspopup': 'dialog',
   }, [iconEl(doc, 'ellipsis'), h(doc, 'span', 'fp-cam-more-word', {}, [CAMERA_COPY.more])])
-  more.addEventListener('click', () => handlers.more())
 
   const context = h(doc, 'div', 'fp-coach-ctx')
   const sentence = h(doc, 'div', 'fp-coach-line')
@@ -196,6 +194,13 @@ export function mountCamera(doc: Document, host: Element, handlers: CameraHandle
     finishIcon,
     h(doc, 'span', 'fp-cam-finish-label', {}, [CAMERA_COPY.finish]),
   ])
+  // WebKit can leave focus on the previous control after a pointer click.
+  // Give openSheet the right return target before any of these handlers run.
+  for (const button of [sending, more, panel, things, finish]) {
+    button.addEventListener('click', () => button.focus({ preventScroll: true }))
+  }
+  sending.addEventListener('click', () => handlers.sending())
+  more.addEventListener('click', () => handlers.more())
   things.addEventListener('click', () => handlers.things())
   // Add a thing's way out, in the well's place while the mode is on.
   const cancel = h(doc, 'button', 'fp-btn is-secondary is-camera is-block fp-cam-cancel', { type: 'button' }, [
