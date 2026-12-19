@@ -1,5 +1,8 @@
 package com.companionintelligence.scan.quest
 
+import com.companionintelligence.scan.quest.pose.Quat
+import com.companionintelligence.scan.quest.pose.RigidPose
+import com.companionintelligence.scan.quest.pose.Vec3
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -57,6 +60,75 @@ class DirectTouchKeeperTest {
     private var rightSlot = rightHand
 
     private fun frame(stylus: Stylus) = update(stylus, leftSlot, rightSlot)
+
+    @Test
+    fun aDetachedPanelRestoresEitherWristAndReturningToTheWristSuppressesItAgain() {
+        for (wrist in Hand.entries) {
+            val hands = PanelHands.holding(null, wrist)
+            val keeper = DirectTouchKeeper()
+            val holding = Holder(isController = false, on = true)
+            val pressing = Holder(isController = false, on = true)
+            fun frame(detached: Boolean) = keeper.update(hands, null, detachedPanel = detached) {
+                if (it == wrist) holding else pressing
+            }
+            frame(false)
+            assertFalse(holding.directTouchEnabled)
+            assertEquals(1, frame(true).size)
+            assertTrue(holding.directTouchEnabled)
+            assertTrue(frame(true).isEmpty())
+            frame(false)
+            assertFalse(holding.directTouchEnabled)
+            assertEquals(3, holding.writes)
+            assertEquals(0, pressing.writes)
+        }
+    }
+
+    @Test
+    fun theSameReadyPageAcceptsEitherHandWhenDetachedAndProtectsItsWristOnReturn() {
+        val follower = HandPanelFollower(.208)
+        val head = RigidPose(Vec3(0.0, 1.6, 0.0), Quat.IDENTITY)
+        val wrist = Vec3(-.22, 1.29, .39)
+        fun tick(ms: Long, left: Vec3?) {
+            follower.update(ms, .01, head, left, null, startScreen = true)
+            keeper.update(PanelHands.of(Stylus.OFF), null, detachedPanel = !follower.onWrist) {
+                it.of(leftSlot, rightSlot)
+            }
+            assertTrue(rightHand.directTouchEnabled)
+        }
+        tick(0, wrist)
+        assertFalse(leftHand.directTouchEnabled)
+        tick(350, null) // Still held in the wrist grace period.
+        assertFalse(leftHand.directTouchEnabled)
+        for (t in 800L..1200L step 10) tick(t, null)
+        assertTrue(leftHand.directTouchEnabled)
+        val reach = follower.current!!.position - Vec3.Z * .10
+        for (t in 1210L..1500L step 10) tick(t, reach)
+        assertTrue(leftHand.directTouchEnabled)
+        for (t in 1510L..1900L step 10) tick(t, wrist)
+        assertFalse(leftHand.directTouchEnabled)
+        assertEquals(3, leftHand.writes)
+        assertEquals(0, rightHand.writes)
+    }
+
+    @Test
+    fun reviewDoesNotEnableAnUnknownOrInactiveEntityOrOverrideAnExternalChange() {
+        val hands = PanelHands.of(Stylus.OFF)
+        fun review() = keeper.update(hands, null, detachedPanel = true) { it.of(leftSlot, rightSlot) }
+        frame(Stylus.OFF)
+        leftHand.isActive = false
+        assertTrue(review().isEmpty())
+        leftSlot = leftController
+        assertTrue(review().isEmpty())
+        assertFalse(leftController.directTouchEnabled)
+        leftSlot = leftHand
+        leftHand.isActive = true
+        assertEquals(1, review().size)
+        assertTrue(leftHand.directTouchEnabled)
+        leftHand.changedElsewhere(false)
+        assertTrue(review().isEmpty())
+        assertFalse(leftHand.directTouchEnabled)
+        assertEquals(2, leftHand.writes)
+    }
 
     @Test
     fun switchingWristsMovesPokeToTheOppositeHandAndRestoresAfterStylusUse() {

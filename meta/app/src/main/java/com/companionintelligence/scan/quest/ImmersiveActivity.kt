@@ -63,6 +63,10 @@ import com.companionintelligence.scan.quest.scene.nearPanel
 import com.companionintelligence.scan.quest.scene.pickMark
 import com.meta.spatial.mruk.MRUKFeature
 import com.meta.spatial.runtime.ButtonBits
+import com.meta.spatial.runtime.PointerEventType
+import com.meta.spatial.runtime.SemanticType
+import com.meta.spatial.isdk.InteractionEventSourceBehavior
+import com.meta.spatial.isdk.IsdkSystem
 import com.meta.spatial.core.Entity
 import com.meta.spatial.core.Pose
 import com.meta.spatial.core.Quaternion
@@ -81,6 +85,7 @@ import com.meta.spatial.toolkit.Controller
 import com.meta.spatial.toolkit.ControllerType
 import com.meta.spatial.toolkit.DpDisplayOptions
 import com.meta.spatial.toolkit.Panel
+import com.meta.spatial.toolkit.PanelInputOptions
 import com.meta.spatial.toolkit.PanelRegistration
 import com.meta.spatial.toolkit.PanelRenderMode
 import com.meta.spatial.toolkit.QuadShapeOptions
@@ -238,6 +243,7 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
     private lateinit var splats: SplatViewer
 
     private var panelEntity: Entity? = null
+    private var removeContactObserver: (() -> Unit)? = null
     private val panelFollower = HandPanelFollower(PANEL_HEIGHT_M)
     private var lastPanelMs = 0L
     private var lastPanelLogMs = 0L
@@ -356,6 +362,9 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
             { _, context -> panel.build(context, settings) },
             {
                 UIPanelSettings(
+                    // Interaction SDK sends finger pokes and pinches as trigger events.
+                    // A and X are app shortcuts and must not also click the pointed-at control.
+                    input = PanelInputOptions(clickButtons = ButtonBits.ButtonTriggerL or ButtonBits.ButtonTriggerR),
                     rendering = UIPanelRenderOptions(
                         PanelRenderMode.Layer(layerBlendType = PanelShapeLayerBlendType.ALPHA_BLEND),
                     ),
@@ -411,7 +420,45 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
         showControllerModels()
         // Not grabbable: it follows a hand (updatePanel), and a grab would fight that.
         panelEntity = Entity.create(listOf(Panel(R.id.control_panel), Transform(Pose(Vector3(0f, 1.3f, 0.9f)))))
+            .also(::observePanel)
         if (cameraEnabled) enableCamera()
+    }
+
+    /** Observe the panel before the SDK converts a finger contact to an Android event. */
+    private fun observePanel(entity: Entity) {
+        removeContactObserver?.invoke()
+        removeContactObserver = null
+        val input = systemManager.tryFindSystem<IsdkSystem>()
+        if (input == null) {
+            onPanelInput("pointer unavailable")
+            return
+        }
+        val observer = input.registerInteractableObserver(entity) { event ->
+            val edge = when (event.type) {
+                PointerEventType.Select.id -> PanelContact.Edge.SELECT
+                PointerEventType.Unselect.id -> PanelContact.Edge.RELEASE
+                PointerEventType.Move.id -> if (panel.fingerOnPanel) PanelContact.Edge.MOVE else return@registerInteractableObserver
+                PointerEventType.Unhover.id -> PanelContact.Edge.LEAVE
+                PointerEventType.Cancel.id -> PanelContact.Edge.CANCEL
+                else -> return@registerInteractableObserver
+            }
+            val finger = input.getInteractionEventSourceBehavior(event) ==
+                InteractionEventSourceBehavior.COLLIDER_HOVER_CONTACT_ACTUATE &&
+                event.source.tryGetComponent<Controller>()?.let {
+                    it.isActive && it.type == ControllerType.HAND && it.directTouchEnabled
+                } == true
+            if (edge != PanelContact.Edge.MOVE && edge != PanelContact.Edge.LEAVE) {
+                onPanelInput((if (finger) "finger " else "pointer ") + edge.name.lowercase(Locale.ROOT))
+            }
+            if (edge == PanelContact.Edge.CANCEL || edge == PanelContact.Edge.LEAVE) {
+                panel.finger(event.source.id, edge, 0f, 0f)
+            } else if (finger && event.semanticType == SemanticType.Select.id && freshHead() != null) {
+                val uv = event.hitInfo.textureCoordinate
+                panel.finger(event.source.id, edge, uv.x, uv.y)
+            } else if (edge == PanelContact.Edge.SELECT && panel.fingerOnPanel) panel.cancelContact()
+        }
+        removeContactObserver = { input.unregisterInteractableObserver(observer) }
+        onPanelInput("pointer ready")
     }
 
     private fun enableCamera() {
@@ -525,6 +572,7 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
     }
 
     override fun onPause() {
+        panel.cancelContact()
         speech.cancel()
         // A Start that waits is forgotten: a pause ends a scan, so it must not start one on its own once the app is back.
         startWait.cancel()
@@ -551,6 +599,8 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
     }
 
     override fun onDestroy() {
+        removeContactObserver?.invoke()
+        removeContactObserver = null
         speech.cancel()
         pendingRoom = null
         roomQuestion = null
@@ -1072,6 +1122,14 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
         message = "Scan not started."
     }
 
+    override fun onReviewInput(event: String) {
+        Log.i(TAG, "capture: review $event")
+    }
+
+    override fun onPanelInput(event: String) {
+        Log.i(TAG, "capture: touch $event")
+    }
+
     override fun onRoomDecision(add: Boolean, includeMesh: Boolean) {
         val offer = roomQuestion ?: return
         roomQuestion = null
@@ -1296,7 +1354,7 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
             ?.getComponent<AvatarBody>()
         val held = stylus.heldHand(mxInkFinding)
         val desired = PanelHands.holding(held, panelWrist)
-        val touching = panel.touchingPanel || panel.pressingCaptureControl
+        val touching = panel.touchingPanel || panel.pressingCaptureControl || panel.fingerOnPanel
         val hands = if (touching) panelHands ?: desired else desired
         if (hands != panelHands) {
             // Release the previous wrist's hold, keeping the actual visible pose
@@ -1327,6 +1385,9 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
         }
         val aDown = rightController != null && rightController.isActive &&
             (rightController.buttonState and ButtonBits.ButtonA) != 0
+        // A separate hold after release on the mapped review only. Consume the
+        // completion frame so A cannot also pick an object in the new walk.
+        if (panel.updateRoomHold(physical && freshHead() != null && held != Hand.RIGHT, aDown)) return
         val editing = panel.shownPage == ControlPanel.Page.EDIT && liveEditor() != null
         val headTracked = freshHead() != null
         val picking = headTracked && !touching && (editing ||
@@ -1368,12 +1429,6 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
         } else if (gaze && syncing) syncRay(head)?.let { selectAtRay(it, head) }
         else if (gaze) selectAtRay(head, head)
         else if (press) pointer?.let { selectAtRay(it, head) }
-        val changes = directTouch.update(hands, held) { hand ->
-            val e = hand.of(leftHand, rightHand)
-            val c = hand.of(leftController, rightController)
-            if (e != null && c != null) ControllerTouch(e, c) else null
-        }
-        for (change in changes) Log.i(TAG, "[hand-panel] $change")
         val left = leftHand?.let { trackedPosition(it, leftController) }
         val right = rightHand?.let { trackedPosition(it, rightController) }
         logPanelPosition(now, head, hands.panel, left, right)
@@ -1383,7 +1438,10 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
         }
         // Shortcuts and release edges above still run when tracking is stale.
         // Never carry a wrist pose into a stale head coordinate frame.
-        if (!headTracked) return
+        if (!headTracked) {
+            panel.cancelContact()
+            return
+        }
         val next = panelFollower.update(
             now, dt, head,
             panelHand = hands.panel.of(left, right),
@@ -1393,10 +1451,17 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
             recording = ::capture.isInitialized && capture.isCapturing,
             review = panel.shownPage == ControlPanel.Page.ROOM || panel.shownPage == ControlPanel.Page.CONSENT,
             startScreen = panel.shownPage == ControlPanel.Page.MAIN,
-            interacting = input?.isActive == true && (touching || (picking && down)),
+            interacting = touching || (input?.isActive == true && picking && down),
             wrist = hands.panel,
             editing = panel.shownPage == ControlPanel.Page.EDIT || syncing,
-        ) ?: return
+        )
+        val changes = directTouch.update(hands, held, detachedPanel = !panelFollower.onWrist) { hand ->
+            val e = hand.of(leftHand, rightHand)
+            val c = hand.of(leftController, rightController)
+            if (e != null && c != null) ControllerTouch(e, c) else null
+        }
+        for (change in changes) Log.i(TAG, "[hand-panel] $change")
+        if (next == null) return
         val q = next.rotation
         entity.setComponent(
             Transform(
