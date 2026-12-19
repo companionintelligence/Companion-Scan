@@ -52,6 +52,7 @@ import { isObjectId } from '../shared/object-id.ts'
 import { agentsPageHref } from './agents-link'
 import { aimRay } from './view-ray'
 import { colourByHeight } from './dot-colour'
+import { mountPlaceExport } from './place-export'
 import { createFindBox, type FindBox, type FoundThing } from './find-box'
 import { jobLines, mountJobsLine } from './jobs-line'
 import { mountToolStrips, pressed } from './tool-strips'
@@ -486,6 +487,7 @@ function setMay(next: PlaceMay): void {
   drawMay()
   drawBarSignIn()
   if (!changed) return
+  placeExport?.refresh()
   if (!canEdit()) {
     setAddToolActive(false)
     endMove('back')
@@ -1773,6 +1775,7 @@ function isLabelVisible(label: Label3D): boolean {
 
 async function loadWorldProject(): Promise<void> {
   const gen = ++worldGen
+  placeExport?.reset()
   worldLoadFailed = false
   // The place is named once it is known: a place switched to, or one read again. The first one's name comes with its record.
   if (DESK_ON) {
@@ -2132,6 +2135,7 @@ function scopeWorldToActiveProject(source: WorldProject): WorldProject {
   const scans = source.projectId === activeProjectId
     ? source.scans
     : source.scans.filter((scan) => (scan.projectId ?? 'proj-default') === activeProjectId)
+  exportWhole = scans.length === source.scans.length
   const scanIds = new Set(scans.map(scan => scan.scanId))
   const thingObservations = source.thingObservations.filter(observation => scanIds.has(observation.scanId))
   const observedThingIds = new Set(thingObservations.map(observation => observation.thingId))
@@ -5404,8 +5408,19 @@ function renderSenseNovaPanel(): void {
   }
 }
 
+// A scoped view may contain fewer scans than the server would export. Never offer a broader download there.
+let exportWhole = false
+const placeExport = !DESK_ON ? null : mountPlaceExport({
+  place: () => placeIsRead() && exportWhole ? world : null,
+  canEdit,
+  unsaved: () => unsavedChangeCount() > 0 || editSaves.inFlight || settingSaves > 0,
+  send: (path, init) => fetch(withAccessToken(path), init),
+  notify: (message, error) => say({ message, kind: error ? 'err' : 'ok' }),
+})
+
 /** The world GLB link under Advanced on a scan's page, once an export-world job has completed (./job-results.ts, F-23). */
 function renderWorldExportLink(): void {
+  placeExport?.refresh()
   const section = document.getElementById('world-export-section')
   const link = document.getElementById('world-export-link') as HTMLAnchorElement | null
   const detail = document.getElementById('world-export-detail')
