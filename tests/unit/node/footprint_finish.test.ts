@@ -501,6 +501,16 @@ test('Finish suggests an alternate camera angle, still allows saving, and leaves
   }
 })
 
+test('Finish explains a short object baseline without blocking save or asking for smaller steps', () => {
+  const { fakeDoc, doc, stack } = page()
+  const photos = { next: 'arc' as const, object: true, count: { down: 0, up: 0, level: 1 },
+    arc: { views: 7, complete: false, retry: false, resample: true, correction: 'wider' as const } }
+  openFinishSheet(doc, facts({ ready: true, kind: 'object', photos }), deps().d, stack)
+  const sheet = sheetOf(fakeDoc)
+  assert.match(sheet.querySelector('.fp-sheet-title')!.textContent, /farther sideways.*save as it is/)
+  assert.deepEqual(buttonsOf(sheet), ['Save object', 'Keep scanning', 'Discard scan'])
+})
+
 test('the optional furniture edge pass never blocks Finish', () => {
   const { fakeDoc, doc, stack } = page()
   const photos = { next: 'shallow' as const, count: { down: 2, up: 2, level: 8 } }

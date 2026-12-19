@@ -731,6 +731,10 @@ test('a clustered object walk asks for another angle in the phone and immersive 
   hud.update(state({ coach, photos }))
   assert.match(readWalk(hud.element, 'walk', [], 0).coach, /smaller steps/)
   assert.equal(q('#room-arc-progress').textContent, 'Object arc · More angles')
+  const cropped = { ...photos, arc: { ...photos.arc, correction: 'center' as const } }
+  hud.update(state({ coach: coachLine(walk({ photos: cropped })), photos: cropped }))
+  assert.match(readWalk(hud.element, 'walk', [], 0).coach, /same spot centered/)
+  assert.equal(q('#room-arc-progress').textContent, 'Object arc · Recenter')
   const complete = { ...photos, next: null, arc: { views: 8, complete: true, retry: false } }
   hud.update(state({ coach: coachLine(walk({ photos: complete })), photos: complete }))
   assert.equal(q('#room-arc-progress').textContent, 'Object arc · 8/8 views')

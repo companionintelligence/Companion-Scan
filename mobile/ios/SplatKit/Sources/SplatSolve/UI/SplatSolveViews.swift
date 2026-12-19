@@ -331,9 +331,10 @@ private struct CaptureScreen: View {
     private var guidance: String? {
         let d = model.diagnostics
         guard model.screen == .capturing else { return nil }
-        if d.keptFrameCount >= model.settings.maxFrames { return "Enough frames. Tap Stop." }
-        if d.cameraStill { return "Keep moving around the subject" }
-        return nil
+        if d.keptFrameCount >= model.settings.maxFrames { return "Frame limit reached. Tap Stop to review." }
+        guard d.trackingStateDescription == "normal" else { return nil }
+        if d.cameraStill { return "If clear, move around the subject." }
+        return model.captureCoach.cue
     }
 
     private func banner(_ text: String, symbol: String) -> some View {

@@ -28,6 +28,7 @@ final class SplatSolveModel: ObservableObject {
 
     @Published private(set) var screen: Screen = .start
     @Published private(set) var diagnostics = CaptureDiagnostics()
+    private(set) var captureCoach = SplatCaptureCoach()
     @Published private(set) var captureSeconds = 0
     @Published private(set) var summary: CaptureSummary?
     @Published private(set) var progress: SolveProgress?
@@ -130,6 +131,7 @@ final class SplatSolveModel: ObservableObject {
             return
         }
         captureSession = session
+        captureCoach = SplatCaptureCoach()
         diagnostics = CaptureDiagnostics()
         startedAt = Date()
         captureSeconds = 0
@@ -140,7 +142,10 @@ final class SplatSolveModel: ObservableObject {
 
     private func pollCapture() {
         guard let session = captureSession, screen == .capturing else { return }
-        diagnostics = session.diagnostics
+        let snapshot = session.diagnostics
+        captureCoach.update(kept: snapshot.keptFrameCount, rejected: snapshot.qualityRejectedFrameCount,
+                            blurred: snapshot.qualityRejectedBlurCount, badlyExposed: snapshot.qualityRejectedExposureCount)
+        diagnostics = snapshot
         let seconds = Int(Date().timeIntervalSince(startedAt))
         if seconds != captureSeconds { captureSeconds = seconds }
         let available = os_proc_available_memory()
