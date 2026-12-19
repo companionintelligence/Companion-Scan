@@ -42,6 +42,8 @@ export interface Job {
 
 export interface OptimizeScanManifest {
   source: string
+  /** The copy the optimizer actually read. Absent on optimizations from older servers. */
+  sourceGeneration?: string
   createdAt: string
   stats: Record<string, number>
   stages: Array<{ name: string; ok: boolean; ms: number; note?: string }>

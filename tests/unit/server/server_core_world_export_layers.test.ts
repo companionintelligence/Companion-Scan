@@ -96,6 +96,54 @@ test('export-world with includeLayers: each scan\'s layers on disk under its nod
   }
 })
 
+test('an export cannot outlive a replaced, restored, moved or deleted scan with the same filename', async () => {
+  const server = await startServer({}, seed)
+  try {
+    assertEquals((await server.get('/worlds/default')).status, 200)
+    const pinned = (id: string) => server.get('/worlds/default/export.glb?jobId=' + encodeURIComponent(id))
+    const base = server.scansDir + '/' + ROOM.slice(0, -4)
+    const original = await fs.readFile(base + '.glb')
+    const changed = Buffer.from(original)
+    changed[changed.length - 1] ^= 1
+    const stamp = await fs.stat(base + '.glb')
+    const first = await exportOnce(server)
+    await fs.writeFile(base + '.glb', changed)
+    await fs.utimes(base + '.glb', stamp.atime, stamp.mtime)
+    assertEquals((await pinned(first.job.jobId)).status, 409)
+    assertEquals((await server.get('/worlds/default/export.glb')).status, 409)
+    await fs.writeFile(base + '.glb', original)
+    assertEquals((await pinned(first.job.jobId)).status, 409, 'Undo needs a new build too')
+
+    await fs.writeFile(base + '.opt.glb', original)
+    await fs.writeFile(base + '.manifest.json', JSON.stringify({ artifacts: { optimized: { filename: ROOM.replace('.glb', '.opt.glb') } } }))
+    const optimized = await exportOnce(server)
+    assertEquals((await pinned(optimized.job.jobId)).status, 200)
+    await fs.writeFile(base + '.opt.glb', changed)
+    assertEquals((await pinned(optimized.job.jobId)).status, 409)
+    // If an older optimizer finishes after a replacement, rebuilding must still export the current raw copy.
+    await fs.writeFile(base + '.opt.glb', 'invalid stale GLB')
+    await fs.writeFile(base + '.manifest.json', JSON.stringify({
+      sourceGeneration: 'older', artifacts: { optimized: { filename: ROOM.replace('.glb', '.opt.glb') } },
+    }))
+    const layered = await exportOnce(server, { includeLayers: true })
+    assert(layered.scanNode(ROOM), 'the current room is available from the raw GLB')
+    await fs.unlink(base + '.splat.glb')
+    assertEquals((await pinned(layered.job.jobId)).status, 409)
+
+    const moved = await exportOnce(server)
+    const sidecar = await fs.readFile(base + '.json')
+    await fs.writeFile(base + '.json', JSON.stringify({ projectId: 'private' }))
+    assertEquals((await pinned(moved.job.jobId)).status, 409)
+    assertEquals((await server.get('/worlds/default/export.glb')).status, 409)
+    await fs.writeFile(base + '.json', sidecar)
+    const deleted = await exportOnce(server)
+    await fs.unlink(base + '.glb')
+    assertEquals((await pinned(deleted.job.jobId)).status, 409, 'the leftover optimized copy cannot keep a scan alive')
+  } finally {
+    await server.stop()
+  }
+})
+
 test('a share link to a world whose scan records its owner: nothing it reads carries the owner\'s email', async () => {
   const server = await startServer(SIGN_IN_ON, async (dirs) => {
     await seed(dirs)

@@ -318,7 +318,7 @@ import { BundleBusyError, layerBundleOnce } from './layers/layer_bundle.ts'
 import { registerDeviceSplatRoute, type DeviceSplatRouteDeps } from './layers/device_splat_route.ts'
 import type { ExportLayerSource } from './layers/export_layers.ts'
 import { UncarriedSplatExtensionError } from './layers/khr_gaussian_splatting.ts'
-import { DEPTH_RECONSTRUCT_MANIFEST_SUFFIX, isDerivedScanFile as isDerivedScanGlb } from '../src/shared/scan-layers.ts'
+import { DEPTH_RECONSTRUCT_MANIFEST_SUFFIX, isDerivedScanFile as isDerivedScanGlb, layerFileName, layersIndexName } from '../src/shared/scan-layers.ts'
 import { runSenseNovaVision, senseNovaTask } from './sensenova_vision.ts'
 import { runPanopticScan } from './panoptic/panoptic_scan.ts'
 import { floorPlanReview } from './floor_plan_review.ts'
@@ -6253,10 +6253,20 @@ async function _runThingCorrespondenceJob(slug: string, jobId: string, signal?: 
  */
 async function scanGlbBytesForExport(filename: string): Promise<Uint8Array | null> {
   const base = filename.replace(/\.glb$/, '')
+  // A leftover optimization after a deletion is not a scan, and a manifest cannot select a different scan.
+  if (!safeScanName(filename) || !filename.endsWith('.glb')) return null
+  const source = await exportFileStat(`${SCANS_DIR}/${filename}`)
+  if (!source) return null
   let target = filename
   try {
     const manifest = JSON.parse(await fs.readFile(`${SCANS_DIR}/${base}.manifest.json`, 'utf8')) as OptimizeScanManifest
-    if (manifest.artifacts?.optimized?.filename) target = manifest.artifacts.optimized.filename
+    if (manifest.artifacts?.optimized?.filename === `${base}.opt.glb`) {
+      // Replace and Undo drop old outputs, but an optimizer already running can write its old copy later.
+      const optimized = await exportFileStat(`${SCANS_DIR}/${base}.opt.glb`)
+      if (optimized && (manifest.sourceGeneration === undefined
+        ? optimized.mtimeNs >= source.ctimeNs
+        : manifest.sourceGeneration === exportFileGeneration(source))) target = manifest.artifacts.optimized.filename
+    }
   } catch { /* no manifest: the viewer loads the raw upload */ }
   try {
     return await readBytes(`${SCANS_DIR}/${target}`)
@@ -6275,6 +6285,7 @@ async function exportLayerSources(scans: readonly ScanManifest[]): Promise<Map<s
   for (const scan of scans) {
     const sources: ExportLayerSource[] = []
     for (const record of (await presentScanLayers(SCANS_DIR, scan.filename)).layers) {
+      if (record.file !== layerFileName(scan.filename, record.type)) continue
       const path = `${SCANS_DIR}/${record.file}`
       let bytes: number
       try {
@@ -6290,13 +6301,54 @@ async function exportLayerSources(scans: readonly ScanManifest[]): Promise<Map<s
   return byScan
 }
 
-// One filename is shared across builds. Tie the editor's automatic download both to the actual bytes
-// and to the saved scans, placements and edits that produced them. Job status changes are irrelevant.
-function exportSourceRevision(world: WorldProject): string {
-  return createHash('sha256').update(JSON.stringify([
-    world.worldId, world.name, world.georefVersion, world.sceneGraph?.revision, world.patchRevision,
-    world.scans.map(scan => [scan.scanId, scan.filename, scan.capturedAt, scan.localToWorld, scan.areaId]),
-  ])).digest('hex')
+// A replacement, including Undo, can preserve the filename, size and mtime. Check the file's identity
+// and change time as well, without rereading every mesh and splat into memory on a download.
+async function exportFileStat(path: string) {
+  const stat = await fs.lstat(path, { bigint: true }).catch((err: NodeJS.ErrnoException) => {
+    if (err.code === 'ENOENT') return null
+    throw err
+  })
+  if (!stat) return null
+  if (!stat.isFile()) throw new Error('Invalid export input.')
+  return stat
+}
+
+function exportFileGeneration(stat: import('node:fs').BigIntStats): string {
+  return createHash('sha256').update([stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join('/')).digest('hex')
+}
+
+async function exportFileStamp(path: string): Promise<string | null> {
+  const stat = await exportFileStat(path)
+  return stat && exportFileGeneration(stat)
+}
+
+// The source of a tagged export includes the scan files, derived tags, placements and saved edits.
+// Keep filesystem details out of job metadata. Only the digest leaves the server.
+async function exportSourceRevision(world: WorldProject, includeLayers: boolean): Promise<string | null> {
+  const hash = createHash('sha256').update(JSON.stringify([
+    world.worldId, world.projectId ?? null, world.name, world.georefVersion, world.sceneGraph?.revision,
+    world.patchRevision, world.things, world.thingObservations, includeLayers,
+    world.jobs.filter(j => j.type === 'sensenova-vision' && j.status === 'completed').map(j => j.jobId),
+  ]))
+  for (const scan of world.scans) {
+    if (!safeScanName(scan.filename) || !scan.filename.endsWith('.glb') || whatOfScanIsBeingDeleted(scan)) return null
+    const base = SCANS_DIR + '/' + scan.filename.slice(0, -4)
+    const files = ['.glb', '.json', '.manifest.json', '.opt.glb', '.panoptic.detections.json', '.splat.ply',
+      '.splat-train.manifest.json', '.splat-detect.manifest.json', '.interactions.json'].map(ext => base + ext)
+    if (includeLayers) {
+      for (const file of [layersIndexName(scan.filename), layerFileName(scan.filename, 'lidar-points'), layerFileName(scan.filename, 'gaussian-splat')]) {
+        files.push(SCANS_DIR + '/' + file)
+      }
+    }
+    const session = sessionDir(scan.sessionId)
+    if (session) files.push(session + '/keyframes.jsonl', session + '/' + GROUNDED_MASKS, session + '/' + WILDLIFE_MASKS)
+    const stamps = await Promise.all(files.map(exportFileStamp))
+    const meta = await readScanSidecar(scan.filename)
+    if ((stamps[1] && !meta) || !belongsToWorldProject(world.projectId ?? null, scanProjectId(meta ?? {}))) return null
+    hash.update(JSON.stringify([scan.scanId, scan.filename, scan.name, scan.capturedAt, scan.localToWorld, scan.areaId,
+      scan.sessionId, scan.scaleMode, scan.scaleKind, stamps]))
+  }
+  return hash.digest('hex')
 }
 
 /**
@@ -6309,6 +6361,9 @@ async function _runExportWorldJob(slug: string, jobId: string, signal?: AbortSig
   try {
     // As a reader sees the world: a scan whose deletion has been asked for is neither read nor named (C-01).
     const world = listedWorld(await loadWorld(slug))
+    const includeLayers = world.jobs.find(candidate => candidate.jobId === jobId)?.payload?.['includeLayers'] === true
+    const sourceRevision = await exportSourceRevision(world, includeLayers)
+    if (!sourceRevision) throw new Error('The Place contains an unavailable scan. Refresh it and try again.')
     const scanGlbs = new Map<string, Document>()
     const unreadable: string[] = []
     const tags = new Map<string, ScanTags>()
@@ -6333,10 +6388,12 @@ async function _runExportWorldJob(slug: string, jobId: string, signal?: AbortSig
     // A GeoPose in the export is off unless the job asks for it (payload.includeGeoPose).
     const includeGeoPose = world.jobs.find(candidate => candidate.jobId === jobId)?.payload?.['includeGeoPose'] === true
     // So are the scans' layers (payload.includeLayers), each under its scan's node, within one splat budget (G16).
-    const includeLayers = world.jobs.find(candidate => candidate.jobId === jobId)?.payload?.['includeLayers'] === true
     const scanLayers = includeLayers ? await exportLayerSources(world.scans.filter((scan) => scanGlbs.has(scan.scanId))) : undefined
     const exported = await composeWorldExport(world, scanGlbs, { includeGeoPose, includeLayers, scanLayers, tags })
     stopIfOverdue(signal)
+    if (sourceRevision !== await exportSourceRevision(listedWorld(await loadWorld(slug)), includeLayers)) {
+      throw new Error('The scans changed while building the export. Try again.')
+    }
     const path = worldExportPath(slug)
     const tmp = `${path}.${crypto.randomUUID()}.tmp`
     try {
@@ -6364,7 +6421,7 @@ async function _runExportWorldJob(slug: string, jobId: string, signal?: AbortSig
         metadata: {
           bytes: exported.bytes.byteLength,
           sha256: createHash('sha256').update(exported.bytes).digest('hex'),
-          sourceRevision: exportSourceRevision(world),
+          sourceRevision,
           ...(world.sceneGraph ? {sceneRevision:world.sceneGraph.revision} : {}),
           scanCount: exported.scanCount,
           thingCount: exported.thingCount,
@@ -8184,6 +8241,8 @@ async function _runOptimizeScanJob(slug: string, jobId: string, signal?: AbortSi
 
     // ── Ported near-verbatim from jobs.ts's JobQueue._runOptimize() ──────────
     const sourcePath = `${SCANS_DIR}/${filename}`
+    const sourceGeneration = await exportFileStamp(sourcePath)
+    if (!sourceGeneration) throw new Error('The scan is no longer available.')
     const glb = await readBytes(sourcePath)
     console.log(`[world-jobs] optimizing ${filename} (${(glb.byteLength / 1024).toFixed(0)} KB)`)
 
@@ -8236,6 +8295,7 @@ async function _runOptimizeScanJob(slug: string, jobId: string, signal?: AbortSi
 
     const manifest: OptimizeScanManifest = {
       source: filename,
+      sourceGeneration,
       createdAt: new Date().toISOString(),
       stats: result.stats as unknown as Record<string, number>,
       stages: result.stages,
@@ -9740,24 +9800,30 @@ app.get('/worlds/:slug/export.glb', async (c) => {
   if (world.scans.some((scan) => scanIsBeingDeleted(scan.filename))) {
     return c.json({ error: 'World export is not available while a scan is being removed from this world. Try again shortly.' }, 404)
   }
-  if (world.sceneGraph) {
-    const published = world.jobs.filter(j=>j.type==='export-world' && j.status==='completed')
-      .sort((a,b)=>b.updatedAt.localeCompare(a.updatedAt))[0]?.artifacts?.find(a=>a.type==='world-glb')
-    if (published && published.metadata?.sceneRevision !== world.sceneGraph.revision)
-      return c.json({error:'The saved graph changed. Run export-world again to get the current GLB.'},409)
-  }
-  // The editor pins a build. Existing direct links without a job ID still request the latest file.
   const requested = c.req.query('jobId')
-  const build = requested === undefined ? undefined : world.jobs
-    .find(job => job.jobId === requested && job.type === 'export-world' && job.status === 'completed')
-    ?.artifacts?.find(artifact => artifact.type === 'world-glb')?.metadata
-  if (requested !== undefined && (!build || build['sourceRevision'] !== exportSourceRevision(listedWorld(world)))) {
+  const jobs = world.jobs.filter(job => job.type === 'export-world' && job.status === 'completed')
+  const job = requested === undefined
+    ? jobs.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0]
+    : jobs.find(job => job.jobId === requested)
+  const build = job?.artifacts?.find(artifact => artifact.type === 'world-glb')?.metadata
+  if (world.sceneGraph && job && build?.sceneRevision !== world.sceneGraph.revision) {
+    return c.json({ error: 'The saved graph changed. Run export-world again to get the current GLB.' }, 409)
+  }
+  if (requested !== undefined && !build?.['sourceRevision']) {
     return c.json({ error: 'This export is no longer current. Build the Place again.' }, 409)
   }
   const data = await readBytes(worldExportPath(slug)).catch(() => null)
   if (!data) return c.json({ error: 'World export has not been built. Queue an export-world job for this world first.' }, 404)
-  if (build && build['sha256'] !== createHash('sha256').update(data).digest('hex')) {
-    return c.json({ error: 'Another export replaced this file. Build the Place again.' }, 409)
+  // Direct links to legacy exports have no revision. For new builds check the latest file too, so
+  // dropping the job ID cannot expose a removed scan or an old generation of the same scan.
+  if (build?.['sourceRevision']) {
+    const revision = await exportSourceRevision(world, job?.payload?.['includeLayers'] === true).catch(() => null)
+    if (!revision || build['sourceRevision'] !== revision) {
+      return c.json({ error: 'This export is no longer current. Build the Place again.' }, 409)
+    }
+    if (build['sha256'] !== createHash('sha256').update(data).digest('hex')) {
+      return c.json({ error: 'Another export replaced this file. Build the Place again.' }, 409)
+    }
   }
   return new Response(data, {
     headers: {
