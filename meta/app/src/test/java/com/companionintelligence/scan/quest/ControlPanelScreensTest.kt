@@ -1211,6 +1211,125 @@ class ControlPanelScreensTest {
         assertEquals(ControlPanel.Page.MAIN, panel.shownPage)
     }
 
+    @Test
+    @Config(qualifiers = "w900dp-h900dp-xhdpi")
+    fun sdkFingerContactRecoversMissingAndroidTapsWithoutDoublingOrBypassingReview() {
+        val c = context()
+        val calls = mutableListOf<String>()
+        val panel = ControlPanel(Recorder(calls)) { now }
+        val root = panel.build(c, settings(c)) as ViewGroup
+        val activity = org.robolectric.Robolectric.buildActivity(android.app.Activity::class.java).setup()
+        try {
+            val (width, height) = lay(root)
+            activity.get().setContentView(root, ViewGroup.LayoutParams(width, height))
+            val ready = PanelStatus.snapshot(PanelFixtures.ready())
+            val looper = org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper())
+            fun settle() {
+                now += 120
+                looper.idleFor(java.time.Duration.ofMillis(120))
+                lay(root)
+            }
+            fun at(label: String): Pair<Float, Float> {
+                lay(root)
+                val b = button(root, label)
+                val rect = android.graphics.Rect(0, 0, b.width, b.height)
+                root.offsetDescendantRectToMyCoords(b, rect)
+                return rect.exactCenterX() / root.width to rect.exactCenterY() / root.height
+            }
+            fun finger(p: Pair<Float, Float>, edge: PanelContact.Edge, source: Long = 1L) =
+                panel.finger(source, edge, p.first, p.second)
+            fun tap(p: Pair<Float, Float>) {
+                finger(p, PanelContact.Edge.SELECT)
+                now += 40
+                finger(p, PanelContact.Edge.RELEASE)
+                finger(p, PanelContact.Edge.LEAVE)
+            }
+            fun native(p: Pair<Float, Float>, action: Int, time: Long = now) {
+                val e = MotionEvent.obtain(time, time, action, p.first * root.width, p.second * root.height, 0)
+                try { root.dispatchTouchEvent(e) } finally { e.recycle() }
+            }
+            panel.render(ready)
+            settle()
+            val start = at("Start scan")
+            finger(start, PanelContact.Edge.SELECT)
+            finger(start, PanelContact.Edge.CANCEL)
+            finger(start, PanelContact.Edge.RELEASE)
+            settle()
+            finger(start, PanelContact.Edge.SELECT)
+            finger(.05f to .01f, PanelContact.Edge.MOVE)
+            finger(start, PanelContact.Edge.RELEASE)
+            settle()
+            finger(start, PanelContact.Edge.SELECT)
+            finger(start, PanelContact.Edge.RELEASE, 2L)
+            settle()
+            panel.cancelContact()
+            assertTrue(calls.isEmpty())
+            tap(start)
+            native(start, MotionEvent.ACTION_DOWN)
+            native(start, MotionEvent.ACTION_UP)
+            settle()
+            assertEquals(listOf("start"), calls)
+            tap(start)
+            native(start, MotionEvent.ACTION_DOWN)
+            native(start, MotionEvent.ACTION_CANCEL)
+            settle()
+            assertEquals(listOf("start"), calls)
+            tap(start)
+            settle()
+            assertEquals(listOf("start", "start"), calls)
+            panel.askAboutRoom(questSnapshot(), PanelFixtures.SERVER)
+            settle()
+            val primary = at("Start + room")
+            tap(primary)
+            now += 500
+            panel.render(ready)
+            settle()
+            assertEquals(2, calls.size)
+            native(primary, MotionEvent.ACTION_DOWN)
+            assertTrue(panel.touchingPanel)
+            assertTrue(panel.pressingCaptureControl)
+            panel.cancelContact()
+            assertFalse(panel.touchingPanel)
+            assertFalse(panel.pressingCaptureControl)
+            native(primary, MotionEvent.ACTION_UP)
+            settle()
+            assertEquals(2, calls.size)
+            tap(primary)
+            panel.cancelContact() // lost tracking or paused before the Android grace period ended
+            settle()
+            assertEquals(2, calls.size)
+            val timeOfPress = now
+            tap(primary)
+            settle()
+            assertEquals("room true", calls.last())
+            panel.render(PanelStatus.snapshot(PanelFixtures.recording()))
+            settle()
+            val stop = at("Stop & save")
+            // A delayed delivery at the left of the old review row can land on Stop.
+            native(stop, MotionEvent.ACTION_DOWN, timeOfPress)
+            native(stop, MotionEvent.ACTION_UP, timeOfPress + 40)
+            settle()
+            assertEquals(3, calls.size)
+            tap(stop)
+            panel.render(ready) // the square now means Start
+            settle()
+            assertEquals(3, calls.size)
+            panel.render(PanelStatus.snapshot(PanelFixtures.recording()))
+            settle()
+            tap(stop)
+            settle()
+            assertEquals(listOf("start", "start", "room true", "stop"), calls)
+            panel.render(ready)
+            settle()
+            native(start, MotionEvent.ACTION_DOWN)
+            native(start, MotionEvent.ACTION_UP)
+            settle()
+            assertEquals(listOf("start", "start", "room true", "stop", "start"), calls)
+        } finally {
+            activity.pause().stop().destroy()
+        }
+    }
+
     private fun questPlanes(window: Boolean = false): List<RoomPlane> {
         val floor = listOf(Vec3.ZERO, Vec3.X * 4.0, Vec3(4.0, 0.0, 3.0), Vec3.Z * 3.0)
         val ceiling = floor.map { it + Vec3.Y * 2.6 }
@@ -1232,6 +1351,73 @@ class ControlPanelScreensTest {
 
     private fun questSnapshot(window: Boolean = false) = questPlanes(window).let { planes ->
         RoomCapture.begin(1, planes)!!.snapshot(1, planes)!!
+    }
+
+    @Test
+    fun mappedRoomStaysUpperLeftWithGuidanceBesideItAndFixedCaptureTargetsBelow() {
+        val c = context()
+        val calls = mutableListOf<String>()
+        val panel = ControlPanel(Recorder(calls)) { now }
+        val root = panel.build(c, settings(c)) as ViewGroup
+        val floor = questPlanes()
+        val scene = ControlPanel.Scene(
+            roomLoaded = true, roomSurfaces = floor,
+            planes = floor.map { ControlPanel.SceneItem(it.id.toString(), it.label, "Quest outline") },
+        )
+        val ready = PanelStatus.snapshot(PanelFixtures.ready())
+        fun bounds(v: View) = android.graphics.Rect(0, 0, v.width, v.height).also {
+            root.offsetDescendantRectToMyCoords(v, it)
+        }
+        fun checkSplit(copy: View, key: String): android.graphics.Rect {
+            val map = bounds(shown<RoomMapView>(root).single())
+            val text = bounds(copy)
+            val button = bounds(button(root, key))
+            assertTrue(map.left == button.left && map.width() >= root.width * .38f)
+            assertTrue(map.top < root.height * .16f && map.height() >= root.height * .40f)
+            assertTrue(map.right < text.left && text.right <= root.width)
+            assertTrue(map.top == text.top && map.bottom < button.top && text.bottom < button.top)
+            return map
+        }
+        panel.render(ready)
+        lay(root)
+        val square = bounds(button(root, "Start scan"))
+        assertTrue(shown<RoomMapView>(root).isEmpty())
+        panel.render(ready.copy(scene = scene))
+        lay(root)
+        val loaded = shown<android.widget.TextView>(root).single { it.text == "Room loaded" }
+        val readyMap = checkSplit(loaded, "Start scan")
+        assertEquals(square, bounds(button(root, "Start scan")))
+        assertTrue(shown<RoomMapView>(root).single().performClick())
+        assertEquals(ControlPanel.Page.SCENE, panel.shownPage)
+        panel.render(ready.copy(scene = scene))
+        panel.show(ControlPanel.Page.MAIN)
+        lay(root)
+        assertEquals(readyMap, bounds(shown<RoomMapView>(root).single()))
+
+        panel.askAboutRoom(questSnapshot(), PanelFixtures.SERVER, destination = "Long destination ".repeat(40))
+        lay(root)
+        val scroll = shown<ScrollView>(root).single()
+        val review = checkSplit(scroll, "Start + room")
+        val primary = bounds(button(root, "Start + room"))
+        scroll.scrollTo(0, scroll.getChildAt(0).height)
+        assertTrue(scroll.scrollY > 0)
+        assertEquals(primary, bounds(button(root, "Start + room")))
+        assertEquals(review, bounds(shown<RoomMapView>(root).single()))
+        panel.askAboutRoom(questSnapshot(), PanelFixtures.SERVER)
+        lay(root)
+        assertEquals(0, scroll.scrollY)
+        panel.show(ControlPanel.Page.MAIN)
+        val upload = "130 sent · 12 queued · 2 failed"
+        panel.render(PanelStatus.snapshot(PanelFixtures.recording()).copy(
+            scene = scene, scanGuide = "Walk slowly", keyframes = ControlPanel.Status(upload, ControlPanel.Tone.BUSY),
+        ))
+        lay(root)
+        val cue = shown<android.widget.TextView>(root).single { it.text == "Walk slowly" }
+        assertEquals(readyMap, checkSplit(cue, "Stop & save"))
+        val counts = shown<android.widget.TextView>(root).single { it.text.toString() == upload }
+        assertTrue(counts.lineCount > 0 && (0 until counts.lineCount).all { counts.layout.getEllipsisCount(it) == 0 })
+        assertEquals(square, bounds(button(root, "Stop & save")))
+        assertTrue(calls.isEmpty())
     }
 
     @Test
@@ -1257,6 +1443,9 @@ class ControlPanelScreensTest {
             val (width, height) = lay(root)
             val scroll = shown<ScrollView>(root).single()
             assertTrue(scroll.getChildAt(0).height <= scroll.height)
+            val map = shown<RoomMapView>(root).single()
+            assertTrue(map.width >= width * .38f && map.height >= height * .40f)
+            assertTrue(map.bottom < button(root, action).top)
             if (choice == action || joined) {
                 val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
                 root.draw(Canvas(bitmap))
@@ -1419,6 +1608,8 @@ class ControlPanelScreensTest {
             planes = map.map { ControlPanel.SceneItem(it.id.toString(), it.label, "Quest outline") },
             viewer = RigidPose(Vec3(2.4, 1.6, .8), Quat.IDENTITY),
         )
+        panel.render(ready.copy(scene = scene))
+        save("01i-mapped-room-ready")
         val live = PanelStatus.snapshot(PanelFixtures.recording()).copy(
             scene = scene, tags = ControlPanel.Status("chair · cup", ControlPanel.Tone.OK),
             message = "Room included.", warning = "Tracking interrupted",

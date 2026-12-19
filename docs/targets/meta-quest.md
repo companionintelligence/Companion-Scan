@@ -200,7 +200,11 @@ and [the notice generator tests](../../tests/unit/node/quest_notices.test.ts).
    hand. If you use the right controller, release **A**, then hold it until recording starts.
    This chooses outlines. Use the separate mesh button if you also want the 3D mesh.
    If you see **TAP AGAIN**, lift your finger and touch the button once more.
-   X cannot approve sharing. The map beside the counts opens the full room view.
+   X cannot approve sharing. The larger map at upper left opens the full room view during a walk.
+   Guidance and status sit to its right. When the panel floats free, either hand can tap it.
+   On your wrist, tap with the opposite hand. For controller input, point and use the trigger.
+   See the [panel input and layout tests](../../meta/app/src/test/java/com/companionintelligence/scan/quest/ControlPanelScreensTest.kt)
+   and [wrist and reach tests](../../meta/app/src/test/java/com/companionintelligence/scan/quest/HandPanelTest.kt).
    Walk slowly around the room with overlapping views. Pause where the floor meets a wall and
    again where the ceiling meets a wall. Move between viewpoints to give the solver parallax.
 6. Choose **Stop & save** in the same square or press **B** on the right controller. Check the upload count and wait for

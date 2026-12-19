@@ -10,7 +10,7 @@ package com.companionintelligence.scan.quest
  * only on the entity that earned it, and kept while the other entity holds the slot. (Until a review on 2026-12-06 they
  * were kept per side, and poke given back to the right hand could land on a controller picked up in its place, leaving
  * the hand's poke off for the rest of the session.)
- * - The panel's hand does not press the panel: with the panel just above it, its own fingers would touch it. Its direct
+ * - Only while the panel sits above the wrist is that hand prevented from pressing it with its own fingers. Its direct
  *   touch is turned off, as Unity's HandPanelAnchor turns off poke for the holding hand (until 2026-12-06 this was
  *   ImmersiveActivity.noPokeFromHoldingHand, for the left hand only).
  * - While a stylus is set, the controller on the stylus's side gets direct touch on: MX Ink arrives as a controller
@@ -48,7 +48,7 @@ class DirectTouchKeeper {
      * with no Controller, which is skipped this frame). Returns what it changed, in words, for the log.
      */
     fun update(
-        hands: PanelHands, stylus: Hand?, detachedReview: Boolean = false, touch: (Hand) -> Touch?,
+        hands: PanelHands, stylus: Hand?, detachedPanel: Boolean = false, touch: (Hand) -> Touch?,
     ): List<String> {
         val changes = ArrayList<String>(0)
         for (side in Hand.entries) {
@@ -57,9 +57,9 @@ class DirectTouchKeeper {
             val id = t.id
             val name = if (t.isController) "${side.word} controller direct touch" else "${side.word} hand poke"
             when {
-                // A detached review can be touched from either side. Let the restore path below
+                // A detached panel can be touched from either side. Let the restore path below
                 // release only the entities whose poke we suppressed while the panel was on a wrist.
-                !detachedReview && side == hands.panel -> if (t.directTouchEnabled) {
+                !detachedPanel && side == hands.panel -> if (t.directTouchEnabled) {
                     t.directTouchEnabled = false
                     // Turned on for the stylus until now: off is what it was, so there is nothing to give back later.
                     if (!turnedOn.remove(id)) turnedOff += id
