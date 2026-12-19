@@ -14,6 +14,8 @@ import { checkBrushDetail } from '../splat/splat_detail.ts'
 import { buildBrushArgs } from '../splat/splat_train.ts'
 import { runWithDeadline, KILL_GRACE_MS } from '../run_with_deadline.ts'
 import { preparePacket, receivePacket, type Packet } from './transfer.ts'
+import { isCocoEngine } from '../../src/shared/mask-engines.ts'
+import { REPO_WORKER } from '../subprocess.ts'
 import { isIP } from 'node:net'
 
 async function compute(root: string, packet: Packet, signal: AbortSignal) {
@@ -22,6 +24,22 @@ async function compute(root: string, packet: Packet, signal: AbortSignal) {
     const n = options[k]
     if (typeof n !== 'number' || !Number.isInteger(n) || n < lo || n > hi) throw Error('Invalid setting')
     return n
+  }
+  if (packet.stage === 'masks') {
+    const { engine, threshold } = options
+    if (typeof engine !== 'string' || !isCocoEngine(engine) || typeof threshold !== 'number' ||
+        !Number.isFinite(threshold) || threshold < 0.1 || threshold > 1 ||
+        Object.keys(options).some(k => !['engine', 'threshold'].includes(k))) throw Error('Invalid mask settings')
+    const path = join(root, 'masks.json')
+    const result = await runWithDeadline(resolve('bin/mask-python'), {
+      ...REPO_WORKER, stdout: 'piped', stderr: 'piped',
+      env: { HF_HUB_OFFLINE: '1', HF_HUB_DISABLE_TELEMETRY: '1', PYTHONDONTWRITEBYTECODE: '1' },
+      args: [resolve('scripts/grounded_sam2_worker.py'), '--engine', engine, '--session-dir', root,
+        '--out', path, '--prompt=', '--threshold', String(threshold), '--raw-masks',
+        '--device', process.env.SCAN_TAGS_DEVICE || 'auto', ...packet.files.flatMap(f => ['--frame', f.name])],
+    }, 90_000, KILL_GRACE_MS, signal)
+    if (result.code !== 0 || result.timeoutReason) throw Error('Mask worker failed')
+    return preparePacket('masks', 'outputs', {}, [{ name: 'masks.json', path }])
   }
   if (packet.stage === 'colmap') {
     const result = await runColmapPoses({
@@ -81,7 +99,8 @@ async function available(stage: string | string[] | undefined) {
   if (await fs.stat('DRAIN').then(() => true, () => false)) return false
   const disk = await fs.statfs('jobs')
   if (disk.bavail * disk.bsize < 16 * 1024 ** 3) return false
-  if (stage === 'brush') {
+  if (stage === 'masks' && process.env.SCAN_WORKER_MASKS !== '1') return false
+  if (stage === 'brush' || stage === 'masks') {
     for (const name of await fs.readdir('/sys/class/drm').catch(() => [])) {
       if (!/^card[0-9]+$/.test(name)) continue
       const busy = await fs.readFile('/sys/class/drm/' + name + '/device/gpu_busy_percent', 'utf8').catch(() => '')
@@ -116,12 +135,12 @@ async function run() {
       res.writeHead(!busy && capacity ? 204 : 503).end()
       return
     }
-    if (req.method !== 'POST' || (req.url !== '/colmap' && req.url !== '/brush')) { res.writeHead(404).end(); return }
-    const stage = req.url === '/colmap' ? 'colmap' : 'brush'
+    if (req.method !== 'POST' || (req.url !== '/colmap' && req.url !== '/brush' && req.url !== '/masks')) { res.writeHead(404).end(); return }
+    const stage = req.url === '/masks' ? 'masks' : req.url === '/colmap' ? 'colmap' : 'brush'
     busy = true
     const started = Date.now()
     const control = new AbortController()
-    const signal = AbortSignal.any([control.signal, AbortSignal.timeout(3 * 3600_000)])
+    const signal = AbortSignal.any([control.signal, AbortSignal.timeout(stage === 'masks' ? 120_000 : 3 * 3600_000)])
     res.once('close', () => { if (!res.writableFinished) control.abort() })
     let root: string | undefined
     let phase = 'receive'

@@ -7,7 +7,7 @@ import { join } from 'node:path'
 import { addAbortSignal, type Writable, type Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 
-export type Stage = 'colmap' | 'brush'
+export type Stage = 'colmap' | 'brush' | 'masks'
 type Direction = 'inputs' | 'outputs'
 export interface Source { name: string; path: string }
 interface Item { name: string; size: number }
@@ -23,6 +23,7 @@ const MAX_BYTES = 6 * 1024 ** 3
 const MAX_GEOMETRY = 1536 * 1024 ** 2
 const KFRAME = /^kf-[0-9]{1,8}\.jpg$/
 export function validName(name: string, stage: Stage, direction: Direction) {
+  if (stage === 'masks') return direction === 'inputs' ? KFRAME.test(name) : name === 'masks.json'
   if (direction === 'outputs') return stage === 'colmap'
     ? ['images.bin', 'cameras.bin', 'points3D.bin'].includes(name)
     : /^splat_[0-9]{1,7}\.ply$/.test(name)
@@ -34,19 +35,20 @@ export function validName(name: string, stage: Stage, direction: Direction) {
 function validate(packet: Packet, stage: Stage, direction: Direction) {
   if (packet?.version !== 1 || packet.stage !== stage || !Array.isArray(packet.files) ||
       packet.files.length > 2002 || !packet.options || typeof packet.options !== 'object') throw Error('Bad packet')
+  if (stage === 'masks' && packet.files.length > 16) throw Error('Too many mask frames')
   let sum = 0
   const names = new Set<string>()
   for (const file of packet.files) {
     const { name, size } = file
     if (typeof name !== 'string' || !validName(name, stage, direction) || names.has(name)) throw Error('Unexpected file')
-    const cap = name.endsWith('.jpg') ? 12_000_000 : name.includes('.json') ? 16_000_000 : MAX_GEOMETRY
+    const cap = name === 'masks.json' ? 32 * 1024 ** 2 : name.endsWith('.jpg') ? 12_000_000 : name.includes('.json') ? 16_000_000 : MAX_GEOMETRY
     if (!Number.isSafeInteger(size) || size < 1 || size > cap || (sum += size) > MAX_BYTES) throw Error('Invalid size')
     names.add(name)
   }
   if (direction === 'inputs') {
     if (stage === 'brush' && !names.has('transforms.json')) throw Error('Missing transforms')
     if (![...names].some((name) => name.endsWith('.jpg'))) throw Error('No frames')
-  } else if (names.size !== (stage === 'brush' ? 1 : 3)) throw Error('Missing result')
+  } else if (names.size !== (stage === 'colmap' ? 3 : 1)) throw Error('Missing result')
 }
 
 /** Files are ordinary files only. A dataset link must be resolved and checked by the caller. */

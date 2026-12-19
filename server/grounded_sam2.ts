@@ -8,6 +8,7 @@ import { sampleEvenly } from './sample_even.ts'
 import { REPO_ROOT } from './repo-root.ts'
 import { budgetFromEnv, KILL_GRACE_MS, runWithDeadline } from './run_with_deadline.ts'
 import { isMaskEngine, isCocoEngine, maskEngineName } from '../src/shared/mask-engines.ts'
+import { MaskSetupNeeded, poolMasks, runMaskBatches } from './compute/masks.ts'
 import { REPO_WORKER } from './subprocess.ts'
 
 export const GROUNDED_MASKS = 'grounded-sam2.json'
@@ -106,13 +107,13 @@ export async function maskKeyframes(sessionDir: string, limit: number, preferFor
 }
 
 type Result = { status: 'skipped'; remediation: string } |
-  { status: 'ok'; frames: number; instances: number; nearFullFrame: number; objects: number; suggestions: number; engine: string; device: string; bytes: number; sampling?: string; medianFrameMs?: number }
+  { status: 'ok'; frames: number; instances: number; nearFullFrame: number; objects: number; suggestions: number; engine: string; device: string; bytes: number; sampling?: string; remoteFrames?: number; medianFrameMs?: number }
 
 /** The job pump serializes these runs. The session owns the last complete result, including an honest zero. */
-export async function runGroundedSam2(sessionDir: string, payload: Record<string, unknown> = {}, signal?: AbortSignal, scanId?: string): Promise<Result> {
+export async function runGroundedSam2(sessionDir: string, payload: Record<string, unknown> = {}, signal?: AbortSignal, scanId?: string, strictAuth = false): Promise<Result> {
   const problem = maskRequestProblem(payload)
   if (problem) throw new Error(problem)
-  const { frames, sampling } = await maskKeyframes(sessionDir, Number(payload.maxFrames ?? 8), payload.preferForward === true)
+  let { frames, sampling } = await maskKeyframes(sessionDir, Number(payload.maxFrames ?? 8), payload.preferForward === true)
   if (!frames.length) return { status: 'skipped', remediation: 'Capture with Camera frames enabled and run again.' }
   const engine = String(payload.engine ?? 'grounded-sam2')
   const coco = isCocoEngine(engine)
@@ -128,34 +129,55 @@ export async function runGroundedSam2(sessionDir: string, payload: Record<string
   if (cross && (!rf?.found || !rf.path)) return { status: 'skipped', remediation: setup }
   const temp = sessionDir + '/.' + randomUUID() + '.tmp'
   const evidence = temp + '.rf'
-  const deadline = performance.now() + budgetFromEnv('GROUNDED_SAM2_TIMEOUT_MS', 15 * 60_000)
+  const budget = budgetFromEnv('GROUNDED_SAM2_TIMEOUT_MS', 15 * 60_000)
+  const deadline = performance.now() + budget
+  const pool = poolMasks(strictAuth, engine, payload)
+  let remoteFrames = 0
   try {
-    // Separate Transformers runtimes. Both passes share the same frame list, cancellation and deadline.
-    const stages = rf?.path ? [{ path: rf.path, first: true }] : []
-    stages.push({ path: python.path, first: false })
-    for (const { path, first } of stages) {
-      const args = [
-        WORKER, '--session-dir', sessionDir, '--out', first ? evidence : temp,
-        ...(scanId ? ['--scan-id=' + scanId] : []), ...(payload.bioclip && !first ? ['--bioclip'] : []),
-        ...(first ? ['--evidence-only'] : cross ? ['--rf-evidence', evidence] : []),
-        '--engine', first ? 'rf-detr-seg-small' : engine,
-        '--prompt=' + (first ? '' : String(payload.prompt ?? (wildlife ? 'animal' : coco ? '' : DEFAULT_PROMPT))),
-        '--threshold', String(payload.threshold ?? 0.3),
-        '--device', ((first || coco) && process.env.SCAN_TAGS_DEVICE) || process.env.GROUNDED_SAM2_DEVICE || 'auto',
-        ...frames.flatMap(name => ['--frame', name]),
-      ]
-      signal?.throwIfAborted()
-      const remaining = Math.ceil(deadline - performance.now())
-      if (remaining <= 0) throw new Error(name + ' timed out between mask passes')
-      const out = await runWithDeadline(path, {
-        ...REPO_WORKER, args, stdout: 'piped', stderr: 'piped',
-        env: { HF_HUB_OFFLINE: '1', HF_HUB_DISABLE_TELEMETRY: '1' },
-      }, remaining, KILL_GRACE_MS, signal)
-      if (out.timeoutReason) throw new Error(name + ' ' + out.timeoutReason)
-      if (out.code === 78) return { status: 'skipped', remediation: setup }
-      if (out.code !== 0) {
-        const detail = new TextDecoder().decode(out.stderr).trim().split('\n').at(-1)?.slice(0, 300)
-        throw new Error(name + ' failed. ' + (detail || 'Worker exited ' + out.code))
+    if (pool || (cross && !payload.bioclip)) {
+      const timeout = AbortSignal.timeout(budget)
+      const stop = signal ? AbortSignal.any([timeout, signal]) : timeout
+      try {
+        const batch = await runMaskBatches({
+          dir: sessionDir, engine, scanId, frames, limit: Number(payload.maxFrames ?? 8),
+          threshold: Number(payload.threshold ?? 0.3), python: python.path, fixedPython: rf?.path || python.path,
+          prompt: DEFAULT_PROMPT, signal: stop, dest: temp, pool,
+        })
+        frames = batch.frames
+        sampling = batch.sampling
+        remoteFrames = batch.remoteFrames
+      } catch (error) {
+        if (error instanceof MaskSetupNeeded) return { status: 'skipped', remediation: setup }
+        throw error
+      }
+    } else {
+      // Separate Transformers runtimes. Both passes share the same frame list, cancellation and deadline.
+      const stages = rf?.path ? [{ path: rf.path, first: true }] : []
+      stages.push({ path: python.path, first: false })
+      for (const { path, first } of stages) {
+        const args = [
+          WORKER, '--session-dir', sessionDir, '--out', first ? evidence : temp,
+          ...(scanId ? ['--scan-id=' + scanId] : []), ...(payload.bioclip && !first ? ['--bioclip'] : []),
+          ...(first ? ['--evidence-only'] : cross ? ['--rf-evidence', evidence] : []),
+          '--engine', first ? 'rf-detr-seg-small' : engine,
+          '--prompt=' + (first ? '' : String(payload.prompt ?? (wildlife ? 'animal' : coco ? '' : DEFAULT_PROMPT))),
+          '--threshold', String(payload.threshold ?? 0.3),
+          '--device', ((first || coco) && process.env.SCAN_TAGS_DEVICE) || process.env.GROUNDED_SAM2_DEVICE || 'auto',
+          ...frames.flatMap(name => ['--frame', name]),
+        ]
+        signal?.throwIfAborted()
+        const remaining = Math.ceil(deadline - performance.now())
+        if (remaining <= 0) throw new Error(name + ' timed out between mask passes')
+        const out = await runWithDeadline(path, {
+          ...REPO_WORKER, args, stdout: 'piped', stderr: 'piped',
+          env: { HF_HUB_OFFLINE: '1', HF_HUB_DISABLE_TELEMETRY: '1' },
+        }, remaining, KILL_GRACE_MS, signal)
+        if (out.timeoutReason) throw new Error(name + ' ' + out.timeoutReason)
+        if (out.code === 78) return { status: 'skipped', remediation: setup }
+        if (out.code !== 0) {
+          const detail = new TextDecoder().decode(out.stderr).trim().split('\n').at(-1)?.slice(0, 300)
+          throw new Error(name + ' failed. ' + (detail || 'Worker exited ' + out.code))
+        }
       }
     }
     const stat = await fs.lstat(temp)
@@ -181,7 +203,7 @@ export async function runGroundedSam2(sessionDir: string, payload: Record<string
     signal?.throwIfAborted()
     await fs.rename(temp, sessionDir + '/' + (wildlife ? WILDLIFE_MASKS : GROUNDED_MASKS))
     return { status: 'ok', frames: frames.length, instances, nearFullFrame, objects: data.objects.length, suggestions, engine: data.engine, device: data.device, bytes: stat.size,
-      medianFrameMs: medianMaskFrameMs(data.frames), ...(payload.preferForward ? { sampling } : {}) }
+      medianFrameMs: medianMaskFrameMs(data.frames), ...(payload.preferForward || cross ? { sampling } : {}), ...(pool ? { remoteFrames } : {}) }
   } finally {
     await Promise.all([fs.rm(temp, { force: true }), cross && fs.rm(evidence, { force: true })])
   }

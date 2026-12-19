@@ -1,0 +1,168 @@
+"""Bounded RGB-D sampling for indoor mask jobs. Geometry never supplies a label."""
+import argparse
+from collections import Counter
+import json
+from pathlib import Path
+import re
+
+import numpy as np
+
+from _exit_with_parent import exit_with_parent
+from mask_geometry import lift, pose, records, samples
+
+# Coarse cells absorb small depth differences. Final fusion still uses the original resolution.
+CELL = 0.23
+MAX_CELLS = 1024
+
+
+def coverage(folder, name, row):
+    lens = row["intrinsics"]
+    width, height = lens["width"], lens["height"]
+    if not (0 < width <= 16384 and 0 < height <= 16384):
+        raise ValueError("Invalid image size")
+    frame = dict(file=name, sha256=row.get("imageSha256"), width=width, height=height)
+    pixels, points, z, _ = samples(folder, frame, row, budget=6500)
+    pos, orientation = pose(row["pose"])
+    look = orientation.apply([0, 0, -1])
+    # Relative height works when the origin is at the camera instead of the floor.
+    good = (z >= .30) & (z <= 6) & (points[:, 1] > pos[1]-1.43) & (points[:, 1] < pos[1]+.84)
+    u = (pixels[good] % width + .5) / width - .5
+    v = (pixels[good] // width + .5) / height - .5
+    center = np.maximum(.05, 1-1.8*(u*u+v*v))
+    weights = center * np.minimum(1, 2.8/z[good]) * max(.05, 1-abs(look[1]))
+    cell_weights = {}
+    for key, value in zip(np.floor(points[good]/CELL).astype(int).tolist(), weights):
+        cell = tuple(key)
+        cell_weights[cell] = max(cell_weights.get(cell, 0), value)
+    if len(cell_weights) > MAX_CELLS:
+        cell_weights = dict(sorted(cell_weights.items(), key=lambda item: -item[1])[:MAX_CELLS])
+    return pos, look, cell_weights
+
+
+def anchors(views, count):
+    """Greedily cover new surfaces with independent pairs. Only the first partner is committed."""
+    cells = {}
+    encoded = []
+    for _, _, weights in views:
+        keys = np.array([cells.setdefault(cell, len(cells)) for cell in weights], dtype=np.int32)
+        encoded.append((keys, np.array(list(weights.values()))))
+    pairs = []
+    for i, (pos, look, _) in enumerate(views):
+        for j in range(i+1, len(views)):
+            other, direction, _ = views[j]
+            baseline = np.linalg.norm(other - pos)
+            alignment = look @ direction
+            if baseline < .055 or alignment < .40:
+                continue
+            shared, a, b = np.intersect1d(encoded[i][0], encoded[j][0], assume_unique=True, return_indices=True)
+            if len(shared) < 3:
+                continue
+            score = np.minimum(encoded[i][1][a], encoded[j][1][b])
+            pairs.append((i, j, shared, score, min(1, .85/baseline)*alignment))
+    used, chosen = set(), []
+    covered = np.zeros(len(cells))
+    for _ in range(count):
+        discount = 1/(1+covered**1.6)
+        best = max((pair for pair in pairs if not used.intersection(pair[:2])),
+                   key=lambda p: (discount[p[2]] @ p[3])*p[4], default=None)
+        if best is None:
+            return []
+        i, j, shared, scores, _ = best
+        chosen.append(i)
+        used.update([i, j])
+        covered[shared] += scores
+    return sorted(chosen)
+
+
+def uncertainties(folder, frames):
+    """Spend extra views on masks that need direct evidence from another angle."""
+    by_name = {f["file"]: f["instances"] for f in frames}
+    for obj in lift(folder, frames):
+        masks = [by_name[name][i] for name, i in obj["views"].items()]
+        confirmed = any("confirmedBy" in m for m in masks)
+        strong = sum(m["detectorScore"] >= .55 for m in masks)
+        if len(masks) >= 2 and (confirmed or strong >= 2):
+            continue
+        need = 1 if strong or confirmed else max(1, 4-len(masks))
+        cells = np.floor((np.array(obj["cells5cm"])[:, :3]+.5)*.05/CELL).astype(int)
+        yield list(obj["views"]), list(map(tuple, cells.tolist())), obj["confidence"], need
+
+
+def revisit(views, names, slots, chosen, limit):
+    votes = np.zeros((len(views), len(slots)))
+    for i, (pos, look, weights) in enumerate(views):
+        if i in chosen:
+            continue
+        for k, (sources, cells, score, _) in enumerate(slots):
+            quality = -1
+            for name in sources:
+                other, direction, _ = views[names.index(name)]
+                baseline = np.linalg.norm(other - pos)
+                if baseline >= .055:
+                    quality = max(quality, 0, (look @ direction)*min(1, .85/baseline))
+            overlap = sum(weights.get(cell, 0) for cell in cells)/len(cells)
+            if overlap > .20 and quality >= 0:
+                votes[i, k] = np.sqrt(overlap)*(.2+.8*quality)*(.35+score)
+    remaining = np.array([slot[3] for slot in slots], dtype=float)
+    counts = Counter(key for i in chosen for key in views[i][2])
+    while len(chosen) < limit:
+        credit = votes @ np.where(remaining > 0, 1/np.sqrt(np.maximum(1, remaining)), .10)
+        for i, (_, _, weights) in enumerate(views):
+            if i in chosen:
+                credit[i] = -1
+            else:
+                credit[i] += .005 * sum(v/(1+counts[cell]**1.4) for cell, v in weights.items())
+                # Reserve attention for surfaces not already centered in nearby views.
+                facing = views[i][1]
+                credit[i] *= (1 - .6*abs(facing[1])) / (1 + .45*sum(
+                    (facing @ views[k][1]) > .90 for k in chosen))
+                # A dense first sweep can otherwise consume every revisit. Keep support
+                # from a later approach to the same surface when most views are adjacent.
+                nearby = sum(abs(i-k) < len(views)/5 for k in chosen)
+                if nearby >= .65*len(chosen):
+                    credit[i] *= .25
+        best = int(np.argmax(credit))
+        remaining[votes[best] > .15] -= 1
+        counts.update(views[best][2].keys())
+        chosen.append(best)
+    return sorted(chosen)
+
+
+def select(folder, names, limit, evidence=None):
+    if (not 2 <= limit <= 16 or not limit < len(names) <= 128 or len(set(names)) != len(names)
+            or not all(re.fullmatch(r"kf-[0-9]+\.jpg", name) for name in names)):
+        return []
+    rows = records(folder)
+    if len({(str(r.get("arRunId", "")), str(r.get("epoch", 0))) for r, _ in rows.values()}) != 1:
+        return []
+    if any(name not in rows for name in names):
+        return []
+    names = [name for name in names if not rows[name][0].get("poseUnavailable")]
+    if len(names) < limit or not all(rows[name][0].get("depth") for name in names):
+        return []
+    views = [coverage(folder, name, rows[name][0]) for name in names]
+    if evidence is None:
+        indices = anchors(views, limit//2)
+    else:
+        if evidence.is_symlink() or not evidence.is_file() or evidence.stat().st_size > 32 << 20:
+            return []
+        frames = json.loads(evidence.read_bytes())["frames"]
+        if len(frames) != limit//2 or any(len(frame["instances"]) > 12 for frame in frames):
+            return []
+        chosen = [names.index(frame["file"]) for frame in frames]
+        if len(set(chosen)) != len(chosen):
+            return []
+        slots = list(uncertainties(folder, frames))
+        indices = revisit(views, names, slots, chosen, limit)
+    return [names[i] for i in indices]
+
+
+if __name__ == "__main__":
+    exit_with_parent("indoor-sampling")
+    parser = argparse.ArgumentParser()
+    parser.add_argument("session", type=Path)
+    parser.add_argument("limit", type=int)
+    parser.add_argument("frames", nargs="+")
+    parser.add_argument("--anchors", type=Path)
+    args = parser.parse_args()
+    print(json.dumps(select(args.session, args.frames, args.limit, args.anchors)))

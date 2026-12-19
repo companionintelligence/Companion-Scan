@@ -135,6 +135,7 @@ def main():
     parser.add_argument("--bioclip", action="store_true")
     parser.add_argument("--scan-id")
     parser.add_argument("--evidence-only", action="store_true")
+    parser.add_argument("--raw-masks", action="store_true", help="Return only 2D evidence for local fusion")
     parser.add_argument("--rf-evidence", type=Path)
     args = parser.parse_args()
     if len(args.frame) > 16 or any(not re.fullmatch(r"kf-[0-9]+\.(?:jpe?g|png)", f, re.I) for f in args.frame):
@@ -222,7 +223,7 @@ def main():
             raise ValueError("Mask output exceeds 32 MiB. Request fewer frames or labels.")
         data["frames"].append(frame)
         print(f"{file}: {len(frame['instances'])} instances ({frame['elapsedMs']} ms)", file=sys.stderr, flush=True)
-    if not args.evidence_only:
+    if not (args.evidence_only or args.raw_masks):
         data["objects"] = lift(args.session_dir, data["frames"], single_frame=wildlife,
                                review_groups=room.review_groups if cross else None)
     args.out.write_text(json.dumps(data, allow_nan=False), encoding="utf-8")

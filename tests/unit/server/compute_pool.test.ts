@@ -8,6 +8,7 @@ import { PassThrough, Readable, Writable } from 'node:stream'
 import { buffer } from 'node:stream/consumers'
 import { test, type TestContext } from 'node:test'
 import { rootCertificates } from 'node:tls'
+import { poolMasks } from '../../../server/compute/masks.ts'
 import { dispatch, localTrainer, readRoster } from '../../../server/compute/pool.ts'
 import { preparePacket, receivePacket } from '../../../server/compute/transfer.ts'
 
@@ -39,6 +40,8 @@ const input = { version: 1, stage: 'colmap', options: {}, files: [frame] }
 const live = new AbortController().signal
 
 for (const [stage, direction, names] of [
+  ['masks', 'inputs', [frame.name, 'kf-00042.jpg']],
+  ['masks', 'outputs', ['masks.json']],
   ['colmap', 'inputs', ['keyframes.jsonl', frame.name]],
   ['colmap', 'outputs', ['cameras.bin', 'images.bin', 'points3D.bin']],
   ['brush', 'inputs', ['transforms.json', 'sparse_pc.ply', 'images/' + frame.name]],
@@ -209,4 +212,45 @@ test('unconfigured dispatch stays local and a configured single GPU serializes f
   gate.resolve()
   await Promise.all([assert.rejects(first, /trainer failed/), last])
   assert.deepEqual(events, ['start', 'fail', 'finish'])
+})
+
+test('masks require strict auth, coordinator opt-in, an eligible fixed model and no custom prompt', t => {
+  const before = process.env.SCAN_MASK_POOL
+  t.after(() => {
+    if (before === undefined) delete process.env.SCAN_MASK_POOL
+    else process.env.SCAN_MASK_POOL = before
+  })
+  process.env.SCAN_MASK_POOL = '1'
+  configure(t)
+  const engine = 'room-crosscheck'
+  assert.equal(poolMasks(true, engine, {}), false)
+  configure(t, 'configured')
+  assert.equal(poolMasks(false, engine, {}), false)
+  for (const id of [engine, 'rf-detr-seg-small', 'eomt-small-coco']) {
+    assert.equal(poolMasks(true, id, {}), true)
+    assert.equal(poolMasks(true, id, { bioclip: true }), false)
+    assert.equal(poolMasks(true, id, { prompt: 'private label' }), false)
+  }
+  for (const id of ['grounded-sam2', 'megadetector-sam2', 'not-a-model']) {
+    assert.equal(poolMasks(true, id, {}), false)
+  }
+  delete process.env.SCAN_MASK_POOL
+  assert.equal(poolMasks(true, engine, {}), false)
+})
+
+test('mask transfers are limited to sixteen photos and one bounded response', async t => {
+  const root = await scratch(t)
+  const send = (files: typeof frame[], direction: 'inputs' | 'outputs' = 'inputs') => receivePacket(
+    Readable.from([wire({ ...input, stage: 'masks', files })]), root, 'masks', direction, live)
+  for (const name of ['keyframes.jsonl', 'kf-1.depth', 'transforms.json', '../kf-01.jpg', 'masks.json']) {
+    await assert.rejects(send([{ name, size: 1 }]), /Unexpected file/)
+  }
+  await assert.rejects(send(Array.from({ length: 17 }, (_, i) => ({ name: 'kf-' + i + '.jpg', size: 1 }))), /Too many/)
+  await assert.rejects(send([{ name: 'masks.json', size: 32 * 1024 ** 2 + 1 }], 'outputs'), /Invalid size/)
+  await assert.rejects(send([frame], 'outputs'), /Unexpected file/)
+  assert.deepEqual(await readdir(root), [])
+  configure(t, root)
+  await writeFile(join(root, 'pool.json'), JSON.stringify([worker]))
+  assert.equal(await dispatch('masks', {}, [], root), null)
+  assert.deepEqual(readRoster(JSON.stringify([{ ...worker, stages: ['masks'] }]))[0].stages, ['masks'])
 })
