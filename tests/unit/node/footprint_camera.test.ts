@@ -723,6 +723,21 @@ test('object walks show arc progress without assuming room planes, and hide it d
   assert.equal(shown(q('#room-arc-progress')), false)
 })
 
+test('a clustered object walk asks for another angle in the phone and immersive HUDs', () => {
+  const { hud, q } = mounted()
+  const photos = { count: { down: 0, level: 1, up: 0 }, next: 'arc' as const, object: true,
+    arc: { views: 7, complete: false, retry: false, resample: true } }
+  const coach = coachLine(walk({ photos, headset: true }))
+  hud.update(state({ coach, photos }))
+  assert.match(readWalk(hud.element, 'walk', [], 0).coach, /smaller steps/)
+  assert.equal(q('#room-arc-progress').textContent, 'Object arc · More angles')
+  const complete = { ...photos, next: null, arc: { views: 8, complete: true, retry: false } }
+  hud.update(state({ coach: coachLine(walk({ photos: complete })), photos: complete }))
+  assert.equal(q('#room-arc-progress').textContent, 'Object arc · 8/8 views')
+  hud.update(state({ coach: coachLine(walk({ photos, lighting: 'too-dark' })), photos }))
+  assert.equal(shown(q('#room-arc-progress')), false)
+})
+
 test('a short camera image has a usable mark zone, clipped to both the image and the real controls', () => {
   const zone: ArZone = {
     width: 900, height: 320,

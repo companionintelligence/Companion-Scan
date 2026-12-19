@@ -30,7 +30,7 @@ const STEEP = Math.sin(35 * Math.PI / 180)
 const LEVEL = Math.sin(20 * Math.PI / 180)
 const TURN = Math.cos(25 * Math.PI / 180)
 const STEP_M = 0.30
-const OVERLAP = Math.cos(40 * Math.PI / 180)
+const OVERLAP = Math.cos(20 * Math.PI / 180)
 const dot = (a: Ray, b: Ray) => a.x*b.x + a.y*b.y + a.z*b.z
 
 /** Avoid treating a camera roll, yaw at the zenith, or a repeated JPEG as a new view. */
@@ -51,9 +51,11 @@ function sideways(a: Sample, b: Sample): boolean {
   if (dot(a.ray, b.ray) < OVERLAP) return false
   const dx = b.position.x - a.position.x
   const dz = b.position.z - a.position.z
+  // Keep the pair local. A similar heading across the room can see very different surfaces.
+  if (Math.hypot(dx, b.position.y - a.position.y, dz) > 1) return false
   const x = a.ray.x + b.ray.x, z = a.ray.z + b.ray.z
-  const horizontal = Math.hypot(x, z)
-  return horizontal > 0.2 && Math.abs(dx*z - dz*x) >= STEP_M * horizontal
+  const lateral = Math.abs(dx*z - dz*x)
+  return lateral >= STEP_M * Math.hypot(x, z) && lateral >= Math.abs(dx*x + dz*z)
 }
 
 export function viewHint(guide: PhotoGuide, headset: boolean): string | null {
@@ -66,6 +68,7 @@ export function viewHint(guide: PhotoGuide, headset: boolean): string | null {
       : 'Tilt up. Trace the ceiling edge.'
     case 'arc':
       if (guide.arc?.retry) return 'View lost. Center the object and start a slow arc again.'
+      if (guide.arc?.resample) return 'If clear, take smaller steps around it. Keep it centered.'
       if (guide.arc?.views === 7) return 'Keep it centered. Move a little farther around it if clear.'
       return 'If clear, move slowly around one object. Keep it centered.'
     case 'level': return guide.turn
@@ -81,8 +84,13 @@ export function viewHint(guide: PhotoGuide, headset: boolean): string | null {
   }
 }
 
+// An eighth candidate may still need another angle. Do not leave the HUD at 7/8 forever.
+export function arcLabel(arc: ArcProgress): string {
+  return arc.resample ? 'Object arc · More angles' : `Object arc · ${arc.views}/8 views`
+}
+
 export function viewSummary({ count, arc, object }: PhotoGuide): string {
-  const progress = arc ? `Object arc · ${arc.views}/8 views` : ''
+  const progress = arc ? arcLabel(arc) : ''
   if (object) return progress
   return `Photo angles · Down ${count.down}/2 · Level ${count.level}/8 · Up ${count.up}/2` + (progress ? ` · ${progress}` : '')
 }
@@ -155,10 +163,14 @@ export class RoomPhotoViews {
     if (ray.y >= -0.5 && ray.y <= -0.20) this.shallow = true
     if (metric) {
       this.metric = true
-      if (!this.shifted && ray.y <= LEVEL) {
+      // A steep floor pass cannot supply the second angle on furniture.
+      if (!this.shifted && Math.abs(ray.y) <= .5) {
         this.shifted = this.recent.some(previous => sideways(previous, sample))
-        this.recent.push(sample)
-        if (this.recent.length > 16) this.recent.shift()
+        if (this.shifted) this.recent = []
+        else {
+          this.recent.push(sample)
+          if (this.recent.length > 16) this.recent.shift()
+        }
       }
     }
   }

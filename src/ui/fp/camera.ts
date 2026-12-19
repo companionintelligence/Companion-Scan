@@ -12,7 +12,7 @@
  * thing, a crosshair marks the middle of the view and the well holds one Cancel. The tap itself goes to the camera.
  */
 import type { CoachLine, CoachVerdict, SendingState } from '../../capture/coach.ts'
-import { viewSummary, type PhotoGuide } from '../../capture/room-photo-views.ts'
+import { arcLabel, viewSummary, type PhotoGuide } from '../../capture/room-photo-views.ts'
 import type { RoomCoverage } from '../../capture/room-coverage.ts'
 import type { MissingSweep } from '../../capture/room-sweep.ts'
 import type { WorldDetection } from '../../spatial/resolver.ts'
@@ -280,7 +280,7 @@ export function mountCamera(doc: Document, host: Element, handlers: CameraHandle
     const showArc = state.photos?.arc && (line.id === 'sweep-photo-arc' || state.photos.object)
     arcProgress.hidden = !showArc || adding !== null || blocking || !!state.hint || state.loading
     if (!arcProgress.hidden && state.photos?.arc) {
-      const text = state.photos.arc.complete ? 'Object arc complete' : `Object arc · ${state.photos.arc.views}/8 views`
+      const text = arcLabel(state.photos.arc)
       if (arcProgress.textContent !== text) arcProgress.textContent = text
     }
     // A hint can change at every pose. Keep the map and its scale stable as the coach changes.

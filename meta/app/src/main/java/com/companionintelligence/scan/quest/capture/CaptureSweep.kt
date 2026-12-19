@@ -28,6 +28,8 @@ data class CaptureSweep(
     val secondUp: Boolean = false,
     private val waist: Boolean = false,
     val arc: ViewArc? = null,
+    private val recent: List<RigidPose> = emptyList(),
+    private val sideView: Boolean = false,
 ) {
     val directions: Int get() = mask.countOneBits()
     val angles: CaptureAngles get() = CaptureAngles(floorOrigin != null, ceilingOrigin != null, epoch)
@@ -61,7 +63,10 @@ data class CaptureSweep(
         val angle = atan2(ray.x, ray.z)
         val reference = if (prior.origin == null) angle else prior.heading
         val sector = ((angle - reference) * 4.0 / Math.PI).roundToInt() and 7
+        val lateral = prior.sideView || prior.recent.any { sideways(it, at, ray) }
         return prior.copy(
+            sideView = lateral,
+            recent = if (lateral) emptyList() else prior.recent.takeLast(15) + camera,
             origin = prior.origin ?: at,
             heading = reference,
             lastSector = sector,
@@ -70,6 +75,19 @@ data class CaptureSweep(
             // A shallow downward view complements the steep floor views. No height assumption.
             waist = prior.waist || ray.y <= -.20,
         )
+    }
+
+    // Same local baseline as RoomPhotoViews and Aura. A move toward the wall counts as
+    // translation, but only a step across two comparable views can retire the sideways cue.
+    private fun sideways(first: RigidPose, at: Vec3, ray: Vec3): Boolean {
+        val a = first.rotation.normalized().rotate(Vec3.Z)
+        if (a.dot(ray) < cos(Math.toRadians(20.0))) return false
+        val d = at - first.position
+        if (d.length() > 1) return false
+        val x = a.x + ray.x
+        val z = a.z + ray.z
+        val lateral = abs(d.x * z - d.z * x)
+        return lateral >= .30 * hypot(x, z) && lateral >= abs(d.x * x + d.z * z)
     }
 
     private fun turn(): String {
@@ -85,7 +103,8 @@ data class CaptureSweep(
     fun guide(): String = when {
         directions == 0 -> "Turn slowly to include every wall. Keep part of the last view in sight."
         directions < 8 -> "Level views $directions/8. Turn ${turn()} slowly. Overlap each view."
-        !translated -> "If clear, step sideways for a second angle. Keep the same object in view."
+        !sideView && translated -> "Keep one spot in view. If clear, take a small step sideways."
+        !sideView -> "If clear, step sideways for a second angle. Keep the same object in view."
         else -> "Revisit gaps and pause at the starting corner."
     }
 
@@ -93,7 +112,7 @@ data class CaptureSweep(
         !tilts.down && !tilts.up -> "Look down at the floor, then up at the ceiling. Pause at each angle."
         !tilts.down -> "Look down and pause where the floor meets the wall."
         !tilts.up -> "Look up and pause where the ceiling meets the wall."
-        directions < 8 || !translated -> guide()
+        directions < 8 || !sideView -> guide()
         !secondDown -> "From another spot, look down across table tops to the floor."
         !secondUp -> "From another spot, trace the high wall edges up to the ceiling."
         !waist -> "Tilt down slightly. Follow waist-high edges around furniture."
@@ -119,6 +138,7 @@ class ViewArc private constructor(
     val count: Int get() = if (complete) 8 else samples.size.coerceAtMost(7)
     val hint: String get() = when {
         retry -> "View lost. Center the object and start a slow arc again."
+        !complete && samples.size >= 8 -> "If clear, take smaller steps around it. Keep it centered."
         count == 7 -> "Arc 7/8. Move farther around it if clear. Keep it centered."
         else -> "Arc $count/8. If clear, move slowly around one object. Keep it centered."
     }
@@ -164,15 +184,22 @@ class ViewArc private constructor(
         val t = (d.x * b.z - d.z * b.x) / det
         if (t !in .25..12.0 || abs(d.x * a.z - d.z * a.x) < .30 * hypot(a.x, a.z)) return false
         val target = first.at + a * t
+        // Mirror the normalized spacing checks in view-arc.ts and Aura.
         var progress = 0.0
+        var credited = 0.0
+        var distinct = 1
         for (view in views) {
             val offset = view.at - first.at
             val along = (offset.x * d.x + offset.z * d.z) / (d.x * d.x + d.z * d.z)
-            if (along < progress - .12) return false
+            if (!along.isFinite() || along < progress - .12 || along > progress + .30) return false
+            if (along >= credited + .05) {
+                credited = along
+                distinct++
+            }
             progress = maxOf(progress, along)
             val look = target - view.at
             if (look.length() <= 0 || look.dot(view.ray) < cos(Math.toRadians(14.0)) * look.length()) return false
         }
-        return true
+        return distinct >= 8
     }
 }

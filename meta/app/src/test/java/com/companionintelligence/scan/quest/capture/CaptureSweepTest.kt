@@ -92,4 +92,36 @@ class CaptureSweepTest {
         val slide = (0..10).fold(CaptureSweep()) { s, i -> s.including(pose(0.0, .08 * i), 2, i * 500.0, lens) }
         assertFalse(slide.arc!!.complete)
     }
+
+    @Test
+    fun translationNeedsLateralMovementAcrossOverlappingLevelViews() {
+        var sweep = CaptureSweep()
+        for (i in 0..7) sweep = sweep.including(pose(45.0 * i), 1)
+        for (p in listOf(
+            pose(0.0).copy(position = Vec3(.4, 1.6, .8)),
+            pose(0.0, 4.0), pose(0.0, .4, height = 2.6), pose(22.5, .4), pose(0.0, .4, pitch = 55.0),
+        )) {
+            assertTrue(sweep.including(p, 1).guide().contains("sideways"))
+        }
+        val moved = sweep.including(pose(0.0, .4), 1)
+        assertTrue(moved.guide().contains("starting corner"))
+        assertEquals(CaptureSweep(epoch = 2).including(pose(0.0), 2), moved.including(pose(0.0), 2))
+    }
+
+    @Test
+    fun twoClustersOfPhotosDoNotMakeAnObjectArc() {
+        val lens = PinholeIntrinsics(850.0, 850.0, 400.0, 400.0, 800, 800)
+        fun centered(i: Int) = pose(-Math.toDegrees(kotlin.math.atan2(.08 * i, 2.0)), .08 * i)
+        for (path in listOf(
+            listOf(0, 1, 2, 3, 4, 5, 6, 12),
+            listOf(0, 1, 2, 6, 7, 8, 9, 10),
+        )) {
+            var s = CaptureSweep()
+            path.forEachIndexed { i, offset -> s = s.including(centered(offset), 2, i * 500.0, lens) }
+            assertFalse(s.arc!!.complete)
+            assertTrue(s.arc!!.hint.contains("smaller steps"))
+            for (i in 1..8) s = s.including(centered(path.last() + i), 2, (i + 7) * 500.0, lens)
+            assertTrue(s.arc!!.complete)
+        }
+    }
 }
