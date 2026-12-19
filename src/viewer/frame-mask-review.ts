@@ -153,6 +153,10 @@ export async function reviewFrameMasks(scope: Scope) {
         }
         status.textContent = item.review.includes('surface') ? 'Surface mask · Photo only'
           : item.review.includes('no-depth') ? 'Photo only · No depth data for this view'
+          : item.review.includes('needs-another-view') ? 'Photo only · Move at least 5 cm and capture the same object again'
+          : item.review.includes('conflicting-label') ? 'Photo only · Labels disagree'
+          : item.review.includes('weak-evidence') ? 'Photo only · Low confidence across views'
+          : item.review.includes('overlapping-object') ? 'Photo only · Overlaps a stronger 3D tag'
           : item.review.length ? 'Photo only · Excluded from 3D placement'
           : 'Photo detection · Check 3D tags for placement'
       } catch {

@@ -99,17 +99,20 @@ def grounded(raw, labels, threshold, detector, processor, model, device, *, reco
     return width, height, instances
 
 
-def segment(path, run, suggest):
+def segment(path, run, suggest, combine=None):
     started = time.monotonic()
     if path.is_symlink() or not path.is_file() or path.stat().st_size > 32 * 1024 * 1024:
         raise ValueError("Expected a regular keyframe of at most 32 MiB")
     raw = path.read_bytes()
     width, height, instances = run(raw)
+    frame = {"file": path.name, "sha256": hashlib.sha256(raw).hexdigest(),
+             "width": width, "height": height, "instances": instances, "elapsedMs": 0}
+    if combine:
+        combine(frame)
     if suggest:
-        suggest(raw, instances)
-    return {"file": path.name, "sha256": hashlib.sha256(raw).hexdigest(),
-            "width": width, "height": height, "instances": instances,
-            "elapsedMs": round((time.monotonic() - started) * 1000)}
+        suggest(raw, frame["instances"])
+    frame["elapsedMs"] += round((time.monotonic() - started) * 1000)
+    return frame
 
 
 def main():
@@ -128,22 +131,30 @@ def main():
     parser.add_argument("--prompt", required=True)
     parser.add_argument("--threshold", type=float, required=True)
     parser.add_argument("--device", default="auto")
-    parser.add_argument("--engine", choices=["grounded-sam2", *extra.MASK_ENGINES, "megadetector-sam2"], default="grounded-sam2")
+    parser.add_argument("--engine", choices=["grounded-sam2", "room-crosscheck", *extra.MASK_ENGINES, "megadetector-sam2"], default="grounded-sam2")
     parser.add_argument("--bioclip", action="store_true")
     parser.add_argument("--scan-id")
+    parser.add_argument("--evidence-only", action="store_true")
+    parser.add_argument("--rf-evidence", type=Path)
     args = parser.parse_args()
     if len(args.frame) > 16 or any(not re.fullmatch(r"kf-[0-9]+\.(?:jpe?g|png)", f, re.I) for f in args.frame):
         parser.error("Expected up to 16 keyframe names")
     labels = parse_labels(args.prompt)
+    cross = args.engine == "room-crosscheck"
+    if cross != bool(args.rf_evidence) or (args.evidence_only and (args.engine != "rf-detr-seg-small" or labels or args.bioclip)):
+        parser.error("Expected a paired RF-DETR Small and Grounded SAM 2 job")
     wildlife = args.engine == "megadetector-sam2"
     if wildlife:
         if labels and labels != ["animal"]:
             parser.error("MegaDetector supports animal sightings only")
         labels = ["animal"]
-    if len(labels) > 16 or (not labels and args.engine == "grounded-sam2") or not 0.1 <= args.threshold <= 1:
+    if len(labels) > 16 or (not labels and (cross or args.engine == "grounded-sam2")) or not 0.1 <= args.threshold <= 1:
         parser.error("Expected 1 to 16 labels and a threshold between 0.1 and 1")
 
     from mask_geometry import lift
+    if cross:
+        import room_crosscheck as room
+        evidence = room.read_evidence(args.rf_evidence, args, MAX_OUTPUT)
     import torch
     from _torch_device import resolve_mask_device
     try:
@@ -189,6 +200,9 @@ def main():
         def run(raw):
             return grounded(raw, labels, args.threshold, detector, processor, model, device, record_proposal=wildlife)
 
+    if cross:
+        revisions.update(evidence["models"])
+        device_label = f'RF-DETR Small {evidence["device"]}, Grounded SAM 2 {device_label}'
     suggest = None
     if args.bioclip:
         try:
@@ -200,14 +214,17 @@ def main():
             "scanId": args.scan_id, "sessionId": args.session_dir.name,
             "labels": labels, "threshold": args.threshold, "maxInstancesPerFrame": MAX_INSTANCES, "frames": []}
     size = 0
-    for file in args.frame:
-        frame = segment(args.session_dir / file, run, suggest)
+    for index, file in enumerate(args.frame):
+        combine = (lambda frame: room.combine(frame, evidence["frames"][index], MAX_INSTANCES)) if cross else None
+        frame = segment(args.session_dir / file, run, suggest, combine)
         size += len(json.dumps(frame, allow_nan=False))
         if size > MAX_OUTPUT - 4096:
             raise ValueError("Mask output exceeds 32 MiB. Request fewer frames or labels.")
         data["frames"].append(frame)
         print(f"{file}: {len(frame['instances'])} instances ({frame['elapsedMs']} ms)", file=sys.stderr, flush=True)
-    data["objects"] = lift(args.session_dir, data["frames"], single_frame=wildlife)
+    if not args.evidence_only:
+        data["objects"] = lift(args.session_dir, data["frames"], single_frame=wildlife,
+                               review_groups=room.review_groups if cross else None)
     args.out.write_text(json.dumps(data, allow_nan=False), encoding="utf-8")
     return 0
 

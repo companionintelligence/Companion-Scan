@@ -215,7 +215,7 @@ def reconcile(groups, rows):
         yield group
 
 
-def lift(folder, frames, *, single_frame=False):
+def lift(folder, frames, *, single_frame=False, review_groups=None):
     """Group only matching labels with shared 5 cm surface voxels in distinct views.
     Every member must agree directly with an anchor, avoiding transitive chain merges.
     """
@@ -297,4 +297,6 @@ def lift(folder, frames, *, single_frame=False):
         result.append(dict(label=group["label"], worldPos=vec((low+high)/2), visibleSizeM=vec(high-low),
                            confidence=max(group["scores"]), views=group["views"],
                            cells5cm=[[*cell, votes[cell]] for cell in sorted(votes)]))
+    if review_groups:
+        return review_groups(result, {frame["file"]: frame for frame in frames}, rows)
     return result

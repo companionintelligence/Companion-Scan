@@ -2,6 +2,8 @@
 export const MASK_ENGINES = [
   { id: 'grounded-sam2', label: 'Grounded SAM 2', kind: 'prompt',
     description: 'Find objects by name, including items outside the standard COCO classes.' },
+  { id: 'room-crosscheck', label: 'Indoor cross-check', kind: 'indoor',
+    description: 'Compare RF-DETR Small and Grounded SAM 2. Capture overlapping views with depth. Uncertain detections stay in photos. Takes two passes.' },
   { id: 'rf-detr-seg-nano', label: 'RF-DETR-Seg Nano', kind: 'coco',
     description: 'Quick first pass over common objects. Lowest compute in the RF-DETR group.' },
   { id: 'rf-detr-seg-small', label: 'RF-DETR-Seg Small', kind: 'coco',

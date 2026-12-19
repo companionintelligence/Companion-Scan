@@ -9,6 +9,7 @@ allows more candidates, including possible mistakes. A score of 70% does not est
 | Task | Selection | Server engine |
 | --- | --- | --- |
 | Name objects such as a desk lamp | Grounded SAM 2, with a short prompt | `grounded-sam2` |
+| Check indoor tags across overlapping depth photos | Indoor cross-check | `room-crosscheck` |
 | Fast survey of everyday objects | RF-DETR-Seg Nano, 312 px | `rf-detr-seg-nano` |
 | First pass for room objects | RF-DETR-Seg Small, 384 px | `rf-detr-seg-small` |
 | Compare more detail at a higher compute budget | RF-DETR-Seg Medium, 432 px, or Large, 504 px | `rf-detr-seg-medium`, `rf-detr-seg-large` |
@@ -30,6 +31,20 @@ stay available in photos. They do not create 3D object tags. [Depth tests](../..
 cover the remaining pose and registration checks. Save the JSON or tagged GLB before comparing
 runs. A new successful room pass replaces the latest room masks for that session.
 
+## Check room tags across views
+
+Choose **Indoor cross-check** for a slower review of a static room. Capture each item from
+several positions at least 5 cm apart, with depth enabled. The server compares RF-DETR Small
+with Grounded SAM 2 using a fixed room prompt on the same photos. The two passes share one
+deadline. Each frame keeps up to 12 masks. Strong objects outside the prompt can still qualify.
+
+A 3D candidate needs two different photos with overlapping measured depth, plus agreement
+between models or enough consistent detections across views. Open **Review latest masks**
+to inspect the retained photo evidence. Objects seen only once may be missed. The
+[geometry tests](../../tests/unit/python/test_mask_geometry.py) cover repeated photos,
+overlapping candidates and strong unprompted objects. The [queue test](../../tests/unit/server/grounded_sam2.test.ts)
+uses seven photos without depth to check that no positions are invented.
+
 ## Install on a Scan server
 
 Use the [targeted installer](../../tests/unit/node/mask_setup.test.ts) once per desired engine.
@@ -41,6 +56,7 @@ Use the full `npm run setup:scan-tags` for the optional BioCLIP and IFC componen
 ```sh
 npm run setup:mask-engine -- rf-detr-seg-small
 npm run setup:mask-engine -- eomt-small-coco
+npm run setup:mask-engine -- room-crosscheck
 npm run --silent bench:masks -- /path/to/session rf-detr-seg-small eomt-small-coco
 ```
 

@@ -19,6 +19,12 @@ const extras = action === '--scan-tags' || isCocoEngine(engine)
 const venv = join(root, '.runtime', extras ? 'scan-tags' : 'grounded-sam2')
 const python = join(venv, process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python')
 const run = (bin, args) => execFileSync(bin, args, { cwd: root, stdio: 'inherit' })
+if (engine === 'room-crosscheck') {
+  for (const id of ['grounded-sam2', 'rf-detr-seg-small']) {
+    run(process.execPath, [fileURLToPath(import.meta.url), '--mask-engine', id])
+  }
+  process.exit(0)
+}
 if (!existsSync(python)) run('uv', ['venv', '--python', '3.12', venv])
 if (action === '--megadetector' || engine === 'megadetector-sam2') {
   run('uv', ['pip', 'install', '--python', python, '-r', 'scripts/requirements-grounded-sam2.txt', 'onnxruntime==1.24.3'])

@@ -50,3 +50,10 @@ test('existing setup commands keep their model families and isolated environment
   assert.match(tags.stdout, /requirements-scan-tags\.txt/)
   assert.match(tags.stdout, /scan_tag_models\.py --install\r?\n/)
 })
+
+test('indoor cross-check stages the two models in separate environments', () => {
+  const { status, stdout, stderr } = setup('--mask-engine', 'room-crosscheck')
+  assert.equal(status, 0, stderr)
+  assert.deepEqual(stdout.trim().split(/\r?\n/).map(s => s.split('--mask-engine ')[1]),
+    ['grounded-sam2', 'rf-detr-seg-small'])
+})

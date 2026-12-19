@@ -4,6 +4,7 @@ type Kind = typeof MASK_ENGINES[number]['kind']
 
 const groups: Record<Kind, string> = {
   prompt: 'Custom labels',
+  indoor: 'Room scan',
   coco: 'Common objects · COCO',
   wildlife: 'Animal sightings',
 }
@@ -57,7 +58,7 @@ export function bindMaskControls(root: HTMLElement) {
     current = model.kind
     help.textContent = model.description
     prompt.value = drafts.get(key) ?? ''
-    prompt.disabled = promptOption.hidden = current === 'wildlife'
+    prompt.disabled = promptOption.hidden = current === 'wildlife' || current === 'indoor'
     promptLabel.textContent = key === 'surface' ? 'COCO labels or surfaces such as wall, floor, ceiling'
       : current === 'coco'
       ? 'Exact COCO labels, separated by commas'
