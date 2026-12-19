@@ -208,6 +208,51 @@ test('moving both doors from one wall end keeps their original offsets and still
   assert.throws(() => reviewPlan(source,[{...corner,x:1}]),/past the wall/)
 })
 
+function touchingDoors(start: number) {
+  const source = neighboringRooms()
+  source.openings = [
+    { kind:'door', planeId:'first', wallIndex:1, widthM:1.2, bottomZ:0, topZ:2, x1:4, y1:start, x2:4, y2:start+1.2 },
+    { kind:'door', planeId:'second', wallIndex:1, widthM:1, bottomZ:0, topZ:2, x1:4, y1:start+1.2, x2:4, y2:Number((start+2.2).toFixed(3)) },
+  ]
+  return source
+}
+
+test('touching shared doors stay linked without accepting real overlap', () => {
+  const source = touchingDoors(.2)
+  const draft = reviewPlan(source,[{...corner,vertex:1,x:4.1,y:.25}])
+  for (const i of [0,1]) assert.deepEqual(sharedDoor(draft,i),[0,1])
+  assert.throws(() => reviewPlan(source,[{...door,index:1,offset:1.3995}]),/overlaps/)
+})
+
+test('IFC preserves both touching shared doors through a diagonal move, including a flush jamb',
+  { skip: !process.env.SCAN_PLAN_REVIEW_E2E }, async () => {
+    const dir = await mkdtemp(join(tmpdir(),'shared-doors-'))
+    try {
+      for (const [name,start,y] of [['touching',.2,.25],['flush',0,.3]] as const) {
+        const base = join(dir,name), data = JSON.stringify(touchingDoors(start))
+        await writeFile(base+'.glb','fixture')
+        await writeFile(base+'.floor-plan.json',data)
+        const revision = createHash('sha256').update(data).digest('hex')
+        const response = await floorPlanReview(base,{format:'ifc',revision,edits:[{...corner,vertex:1,x:4.1,y}]})
+        assert.equal(response.status,200)
+        await writeFile(base+'.ifc',new Uint8Array(await response.arrayBuffer()))
+      }
+      execFileSync(process.env.SCAN_TAGS_PYTHON!, ['-I','-c',`
+import ifcopenshell, ifcopenshell.util.element as util
+for name in ('touching', 'flush'):
+    f = ifcopenshell.open(name+'.ifc')
+    doors = f.by_type('IfcDoor')
+    assert sorted(d.Tag for d in doors) == ['first', 'second'], name
+    for d in doors:
+        assert abs(d.OverallWidth - (1.2 if d.Tag == 'first' else 1)) < 1e-8
+        wall = d.FillsVoids[0].RelatingOpeningElement.VoidsElements[0].RelatingBuildingElement
+        assert wall.Tag == '1'
+        quantities = util.get_psets(wall)['Qto_WallBaseQuantities']
+        assert abs(quantities['GrossSideArea'] - quantities['NetSideArea'] - 4.4) < 1e-8
+`], {cwd:dir})
+    } finally { await rm(dir,{recursive:true,force:true}) }
+  })
+
 test('two reviewed rooms preserve both areas and the corrected shared door in all three drawing formats',
   { skip: !process.env.SCAN_PLAN_REVIEW_E2E }, async () => {
     const dir = await mkdtemp(join(tmpdir(),'adjacent-plan-'))

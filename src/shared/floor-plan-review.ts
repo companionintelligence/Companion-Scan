@@ -8,6 +8,8 @@ export type PlanEdit =
   | { kind: 'corner'; room: number; vertex: number; x: number; y: number }
   | { kind: 'opening'; index: number; wall: number; offset: number }
 export const MAX_PLAN_EDITS = 128
+// Align endpoint and contact tolerances with the IFC void cuts in floor_plan_ifc.py.
+const JAMB_EPS_M = 1e-6
 const round = (n: number) => Math.round(n * 1000) / 1000
 const near = ([x, y]: Point, [u, v]: Point, limit: number) => Math.hypot(x - u, y - v) <= limit
 const length = (wall: FloorPlanWall) => Math.hypot(wall.x2 - wall.x1, wall.y2 - wall.y1)
@@ -67,7 +69,7 @@ function attach(plan: ReviewPlan, index: number, wall: number, offset: number, c
   const w = plan.walls[wall], o = plan.openings?.[index]
   if (!Number.isInteger(index) || !Number.isInteger(wall) || !o || !w || !Number.isFinite(offset)) throw Error('Choose an opening and wall.')
   const len = length(w), end = offset + width(o)
-  if (offset < 0 || end > len + 1e-6) throw Error('The opening would extend past the wall.')
+  if (offset < 0 || end > len + JAMB_EPS_M) throw Error('The opening would extend past the wall.')
   if ('topZ' in o && (o.bottomZ < (w.bottomZ ?? plan.floorZ ?? -Infinity) || o.topZ > (w.topZ ?? plan.ceilingZ ?? Infinity))) {
     throw Error('The opening is outside the height of this wall.')
   }
@@ -75,7 +77,7 @@ function attach(plan: ReviewPlan, index: number, wall: number, offset: number, c
     if (o === other || hostWall(other) !== wall) continue
     if ('topZ' in o && 'topZ' in other && (o.topZ <= other.bottomZ || o.bottomZ >= other.topZ)) continue
     const start = hostOffset(w, other)
-    if (end > start + .001 && offset < start + width(other) - .001) throw Error('This overlaps another opening.')
+    if (end > start + JAMB_EPS_M && offset < start + width(other) - JAMB_EPS_M) throw Error('This overlaps another opening.')
   }
   if ('wall' in o) { o.wall = wall; o.offset = offset } else o.wallIndex = wall
   const dx = (w.x2 - w.x1) / len, dy = (w.y2 - w.y1) / len
