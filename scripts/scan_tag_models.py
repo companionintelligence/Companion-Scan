@@ -1,4 +1,5 @@
 """Additional local models for instance masks and biological suggestions. Only setup uses the network."""
+import argparse
 import hashlib
 import io
 import os
@@ -6,12 +7,41 @@ from pathlib import Path
 import sys
 
 RF = "Roboflow/rf-detr-seg-nano"
+RF_SMALL = "Roboflow/rf-detr-seg-small"
+RF_MEDIUM = "Roboflow/rf-detr-seg-medium"
+RF_LARGE = "Roboflow/rf-detr-seg-large"
+EOMT = "tue-mps/coco_panoptic_eomt_small_640_2x"
+# Contiguous COCO panoptic IDs in this checkpoint, distinct from RF-DETR's sparse COCO IDs.
+SURFACES = range(80, 133)
+MASK_ENGINES = {
+    **{repo.split("/")[1]: repo for repo in (RF, RF_SMALL, RF_MEDIUM, RF_LARGE)},
+    "eomt-small-coco": EOMT,
+}
 BIO = "imageomics/bioclip-2"
-REVISIONS = {RF: "472badbc863609789ce1f69311244c670bdfd2b9", BIO: "2957b322090f9cb17ae72c71981c7218a28d81e0"}
+REVISIONS = {
+    RF: "472badbc863609789ce1f69311244c670bdfd2b9",
+    RF_SMALL: "f4dbd7b1421861b638a68ceb50dbde7d64395307",
+    RF_MEDIUM: "f9bac6edd3c55fb39f765c3425464dccfde0d503",
+    RF_LARGE: "ae012d516cf1fedb21df93fb384debe15df68f29",
+    EOMT: "10f5326794a8ce7e0e975791033ae1c13aec3767",
+    BIO: "2957b322090f9cb17ae72c71981c7218a28d81e0",
+}
 FILES = {
     RF: {"model.safetensors": "769bf8c0d180f3a4d0dc7fedfbfe561023d1b00754e669b6aac16d713b8c4050",
          "config.json": "b35addc90a2c9e919c2f381d777024315e3ba203df8f11ec76bcab4e70aa85ce",
          "preprocessor_config.json": "3482ec4d8f229bcbcc49a9f8483d731bb691cd6907bacbaffd8123ca20877e46"},
+    RF_SMALL: {"model.safetensors": "1cfe10da7c4f13453d4ebb061f73e856fbbf563ca2e09d9035e0826d7c982a5b",
+               "config.json": "ed122e9233d559ab8b8552e192cda5e57a87d2ccb30d7f926ead280f0ee819aa",
+               "preprocessor_config.json": "d7a4562ce4ebbbba4904e82edcb415f3f7637c0b9e98752d2cbc6a06bdf25740"},
+    RF_MEDIUM: {"model.safetensors": "0b1656792d51e2ecfaa49434248c0093bac883f9b75723e04a1ba23f45666d64",
+                "config.json": "06ec0a120caa83a73847f966cc0ac20b4faaf063a4876f830fc353d7dd561f4e",
+                "preprocessor_config.json": "54287bdd487c98a439f9c8c8039b69544dce6fc1735dca50ca4de4d5bbf27382"},
+    RF_LARGE: {"model.safetensors": "bbb71fab0e669e4f31a38fbbc44eced73ba1217ea2e731565897b1b7620cddf1",
+               "config.json": "76d1e45708f8f87d6d48d3033b20c08daae22dbda4c8a7c5491474468e86eca1",
+               "preprocessor_config.json": "b15339bf32be68cf4aa1905e14d7755aaf20457aa8c33dc15b38e837fa41393b"},
+    EOMT: {"model.safetensors": "516b0b23acace639cc27739593881dda1c0010b3bec06aae138b615717fb8855",
+           "config.json": "de222958bcd41d63e57059ffb42bfedbe6dddc6f8ac61529af8558e86667d2cc",
+           "preprocessor_config.json": "8088c2597646d2a84effdfd11682ce70fd5e950c787fa86b4f4d9be706ddeef7"},
     BIO: {"open_clip_model.safetensors": "b7b2bf6fbc95799e42630e394cf95803892ab447c1a8ab629dbc82fbeaf7dfef",
           "open_clip_config.json": "1bf947e96e943fe50efd5c3e26c37f843a2fa3c358967719a68c8a6d17ce68c8"},
 }
@@ -48,17 +78,68 @@ def directory(repo, install=False):
     return folder
 
 
-def rf_segmenter(device, labels, threshold, encode, limit):
+def category_ids(categories, labels, panoptic):
+    """Accept COCO names and surface families like 'floor', retaining specific output labels."""
+    accepted = set()
+    unknown = set(labels)
+    for index, name in categories.items():
+        if name == "N/A":  # unused IDs in RF-DETR
+            continue
+        names = {name}
+        if panoptic and index in SURFACES:
+            names.add(name.partition("-")[0])
+        unknown.difference_update(names)
+        if not labels or not names.isdisjoint(labels):
+            accepted.add(index)
+    if unknown:
+        raise ValueError("Unknown COCO class. Leave the prompt blank for all classes.")
+    return accepted
+
+
+def encode_segments(result, categories, accepted, panoptic, size, encode, limit):
+    import numpy as np
+    from PIL import Image
+
+    # A panoptic map stores one segment ID per pixel. RF-DETR returns one
+    # independent plane per proposal, so overlapping masks must stay intact.
+    segments = [(i, item) for i, item in enumerate(result["segments_info"]) if item["label_id"] in accepted]
+    segments.sort(key=lambda pair: (panoptic and pair[1]["label_id"] in SURFACES, -pair[1]["score"]))
+    masks = result["segmentation"]
+    if panoptic:
+        masks = masks.cpu().numpy()
+    instances = []
+    for i, item in segments:
+        mask = masks == item["id"] if panoptic else masks[i].cpu().numpy()
+        if mask.shape != size[::-1]:
+            mask = np.asarray(Image.fromarray(mask).resize(size, Image.Resampling.NEAREST))
+        instance = encode({"label": categories[item["label_id"]], "confidence": item["score"]}, mask, None)
+        if not instance:
+            continue
+        if panoptic and item["label_id"] in SURFACES:
+            # A material region is not a discrete object. Keep its pixels for review, never lift it.
+            instance["review"].append("surface")
+        instances.append(instance)
+        if len(instances) == limit:
+            break
+    return instances
+
+
+def fixed_segmenter(repo, device, labels, threshold, encode, limit):
     import torch
     from PIL import Image
-    from transformers import AutoImageProcessor, RfDetrForInstanceSegmentation
+    from transformers import AutoImageProcessor
 
-    folder = directory(RF)
+    panoptic = repo == EOMT
+    if panoptic:
+        from transformers import EomtForUniversalSegmentation as Model
+    else:
+        from transformers import RfDetrForInstanceSegmentation as Model
+    folder = directory(repo)
     processor = AutoImageProcessor.from_pretrained(folder, local_files_only=True)
-    model = RfDetrForInstanceSegmentation.from_pretrained(folder, local_files_only=True).to(device).eval()
-    vocabulary = set(model.config.id2label.values())
-    if set(labels) - vocabulary:
-        raise ValueError("Unknown RF-DETR COCO class. Leave the prompt blank for all classes.")
+    model = Model.from_pretrained(folder, local_files_only=True, use_safetensors=True, dtype=torch.float32)
+    model.to(device).eval()
+    categories = model.config.id2label
+    accepted = category_ids(categories, labels, panoptic)
 
     @torch.inference_mode()
     def run(raw):
@@ -67,25 +148,15 @@ def rf_segmenter(device, labels, threshold, encode, limit):
         inputs = processor(images=image, return_tensors="pt").to(device)
         output = model(**inputs)
         # Limit expansion of the mask logits. Restore one binary map at a time at the original resolution.
-        scale = min(1, 1024 / max(w, h))
+        scale = min(1, (640 if panoptic else 1024) / max(w, h))
         size = (max(1, round(h * scale)), max(1, round(w * scale)))
-        result = processor.post_process_instance_segmentation(
-            output, target_sizes=[size], threshold=threshold, return_binary_maps=True)[0]
-        instances = []
-        for i, item in enumerate(result["segments_info"]):
-            label = model.config.id2label[item["label_id"]]
-            if labels and label not in labels:
-                continue
-            mask = result["segmentation"][i].cpu().numpy()
-            if size != (h, w):
-                import numpy as np
-                mask = np.asarray(Image.fromarray(mask).resize((w, h), Image.Resampling.NEAREST))
-            instance = encode({"label": label, "confidence": item["score"]}, mask, None)
-            if instance:
-                instances.append(instance)
-            if len(instances) == limit:
-                break
-        return w, h, instances
+        if panoptic:
+            result = processor.post_process_panoptic_segmentation(
+                output, target_sizes=[size], threshold=threshold, stuff_classes=list(SURFACES))[0]
+        else:
+            result = processor.post_process_instance_segmentation(
+                output, target_sizes=[size], threshold=threshold, return_binary_maps=True)[0]
+        return w, h, encode_segments(result, categories, accepted, panoptic, (w, h), encode, limit)
     return run
 
 
@@ -136,7 +207,12 @@ def bioclip(device, *, min_side=20):
     return suggest
 
 
-if __name__ == "__main__" and sys.argv[1:] == ["--install"]:
-    for repo in REVISIONS:
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--install", action="store_true", required=True)
+    parser.add_argument("--engine", choices=MASK_ENGINES)
+    args = parser.parse_args()
+    # Keep the historical scan-tags setup small. Other checkpoints are opt-in.
+    for repo in ([MASK_ENGINES[args.engine]] if args.engine else [RF, BIO]):
         directory(repo, install=True)
         print("Verified " + repo)

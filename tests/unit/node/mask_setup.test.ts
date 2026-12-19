@@ -1,0 +1,52 @@
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { test } from 'node:test'
+import { MASK_ENGINES } from '../../../src/shared/mask-engines.ts'
+
+// Exercise the real installer CLI in isolation. Replace child processes before
+// importing it so a regression cannot start uv, fetch weights or touch a venv.
+function setup(...args: string[]) {
+  return spawnSync(process.execPath, ['--input-type=module', '-e', `
+    import child from 'node:child_process'
+    import { syncBuiltinESMExports } from 'node:module'
+    child.execFileSync = (_, args) => console.log(args.join(' '))
+    syncBuiltinESMExports()
+    process.argv.splice(1, 0, 'setup-grounded-sam2.mjs')
+    await import('./scripts/setup-grounded-sam2.mjs')
+  `, '--', ...args], { encoding: 'utf8', cwd: new URL('../../../', import.meta.url) })
+}
+
+test('each fixed-category engine installs only its selected checkpoint in the slim runtime', () => {
+  for (const { id, kind } of MASK_ENGINES) {
+    if (kind !== 'coco') continue
+    const { status, stdout, stderr } = setup('--mask-engine', id)
+    assert.equal(status, 0, stderr)
+    assert.match(stdout, /scan-tags.*requirements-mask-engines\.txt/)
+    assert.deepEqual(stdout.split(/\r?\n/).filter(line => line.includes('--install')),
+      ['scripts/scan_tag_models.py --install --engine ' + id])
+  }
+})
+
+test('the optional engine installer rejects omitted, unknown and extra arguments before running anything', () => {
+  for (const args of [[], ['local/path'], ['rf-detr-seg-medium', '--scan-tags']]) {
+    const { status, stdout, stderr } = setup('--mask-engine', ...args)
+    assert.equal(status, 2)
+    assert.equal(stdout, '')
+    assert.match(stderr, /setup:mask-engine/)
+  }
+})
+
+test('existing setup commands keep their model families and isolated environments', () => {
+  for (const [engine, args] of [['grounded-sam2', []], ['megadetector-sam2', ['--megadetector']]] as const) {
+    const legacy = setup(...args)
+    const targeted = setup('--mask-engine', engine)
+    assert.equal(legacy.status, 0, legacy.stderr)
+    assert.equal(targeted.status, 0, targeted.stderr)
+    assert.match(legacy.stdout, /requirements-grounded-sam2\.txt/)
+    assert.equal(legacy.stdout, targeted.stdout)
+  }
+  const tags = setup('--scan-tags')
+  assert.equal(tags.status, 0, tags.stderr)
+  assert.match(tags.stdout, /requirements-scan-tags\.txt/)
+  assert.match(tags.stdout, /scan_tag_models\.py --install\r?\n/)
+})

@@ -127,6 +127,7 @@
     "bench:models": "node scripts/bench-models.mjs",
     "setup:unsplat": "node server/unsplat/install.mjs .runtime/unsplat",
     "setup:scan-tags": "npm run setup:grounded-sam2 && node scripts/setup-grounded-sam2.mjs --scan-tags",
+    "setup:mask-engine": "node scripts/setup-grounded-sam2.mjs --mask-engine",
     "setup:grounded-sam2": "node scripts/setup-grounded-sam2.mjs",
     "setup:megadetector": "node scripts/setup-grounded-sam2.mjs --megadetector",
     "setup:models": "node scripts/setup-models.mjs",
