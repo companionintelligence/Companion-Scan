@@ -75,4 +75,4 @@ SCAN_VPS_SPARSE_DEPTH=1 node scripts/replay-indoor-position.mjs "$PYTHON" "$MAPS
 node scripts/compare-indoor-position.mjs revised.json sparse.json
 ```
 
-The optional sparse experiment uses wide-angle ORB features with multiple registered depth views. Leave it disabled pending more wrong-room, camera-timing and device measurements. A separate trial with new reference photographs must be reported separately because the input manifests change.
+The optional sparse experiment uses wide-angle ORB features with multiple registered depth views. In the matched run this aligned 44 of 72, adding seven L-shape returns, with zero wrong-room offers. P90 errors on accepted returns rose to 0.035 m and 0.58°. Leave it disabled pending more wrong-room, camera-timing and device measurements. A separate trial with new reference photographs must be reported separately because the input manifests change.
