@@ -24,7 +24,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts"))
 
-from _torch_device import resolve_torch_device  # noqa: E402
+from _torch_device import resolve_mask_device, resolve_torch_device  # noqa: E402
 
 
 def fake_torch(*, cuda: bool = False, hip: str | None = None,
@@ -65,6 +65,29 @@ ROCM = dict(cuda=True, hip="6.2.41133")
 APPLE = dict(mps_available=True, mps_built=True)
 XPU = dict(xpu=True)
 BARE = dict()
+
+
+class MaskResolution(unittest.TestCase):
+    def test_explicit_backend_never_silently_moves_to_cpu(self):
+        for pin in ("cuda", "mps", "xpu", "rocm:1", "cuda:-1", "cuda:", "xpu:01", "mps:1", "bad"):
+            with self.subTest(pin=pin), self.assertRaises(ValueError):
+                resolve_mask_device(fake_torch(), pin)
+        self.assertEqual(resolve_mask_device(fake_torch(), "auto").device, "cpu")
+        self.assertEqual(resolve_mask_device(fake_torch(**APPLE), "mps").device, "mps")
+        self.assertEqual(resolve_mask_device(fake_torch(**NVIDIA), "cpu").device, "cpu")
+
+    def test_indexed_masks_validate_visible_devices_and_rocm_vendor(self):
+        for hardware, backend, pin in [(NVIDIA, "cuda", "cuda"), (ROCM, "cuda", "rocm"), (XPU, "xpu", "xpu")]:
+            torch = fake_torch(**hardware)
+            getattr(torch, backend).device_count = lambda: 2
+            chosen = resolve_mask_device(torch, pin + ":1")
+            self.assertEqual(chosen.device, backend + ":1")
+            self.assertEqual(chosen.requested, pin + ":1")
+            self.assertEqual(chosen.is_rocm, pin == "rocm")
+            with self.assertRaises(ValueError):
+                resolve_mask_device(torch, pin + ":2")
+        with self.assertRaises(ValueError):
+            resolve_mask_device(fake_torch(**NVIDIA), "rocm")
 
 
 class AutoResolution(unittest.TestCase):

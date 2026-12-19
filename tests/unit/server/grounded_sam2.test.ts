@@ -5,7 +5,8 @@ import { join } from 'node:path'
 import { assert, assertEquals, assertFalse } from './assert.ts'
 import { companionSession, SIGN_IN_ON, startServer, waitForJob } from './server_core_harness.ts'
 import { dedupeKeyFor, parseJobRequest } from '../../../server/world/job_request.ts'
-import { DEFAULT_PROMPT, maskKeyframes, maskRequestProblem } from '../../../server/grounded_sam2.ts'
+import { isCocoEngine, MASK_ENGINES } from '../../../src/shared/mask-engines.ts'
+import { DEFAULT_PROMPT, medianMaskFrameMs, maskEngineName, maskKeyframes, maskRequestProblem } from '../../../server/grounded_sam2.ts'
 
 const type = 'grounded-sam2'
 const prompt = 'monitor, keyboard, mouse, chair, bottle, cup, desk, plant'
@@ -167,3 +168,29 @@ for (const mode of ['missing', 'room', 'wildlife']) {
     }
   })
 }
+
+test('all catalog engines select distinct jobs without allowing a client to override the worker or device', () => {
+  const ids = MASK_ENGINES.map(e => e.id)
+  assertEquals(new Set(ids).size, ids.length)
+  assertEquals(ids.filter(isCocoEngine), ['rf-detr-seg-nano', 'rf-detr-seg-small', 'rf-detr-seg-medium', 'rf-detr-seg-large', 'eomt-small-coco'])
+  const keys = new Set()
+  for (const { id: engine, label, kind } of MASK_ENGINES) {
+    const payload = { engine, threshold: 0.3 }
+    assert(parseJobRequest({ type, scanId: 'scan-a', payload }).ok)
+    keys.add(dedupeKeyFor({ type, scanId: 'scan-a', payload }))
+    assertEquals(maskEngineName(engine), label)
+    if (kind === 'coco') assert(maskRequestProblem({ ...payload, preferForward: true }))
+    for (const extra of [{ device: 'cuda' }, { model: 'outside' }, { engine: '../example' }]) {
+      assert(maskRequestProblem({ ...payload, ...extra }))
+    }
+  }
+  assertEquals(keys.size, ids.length)
+})
+
+test('mask speed uses the median of all measured frames and omits incomplete timing', () => {
+  const median = (...ms: unknown[]) => medianMaskFrameMs(ms.map(elapsedMs => ({ elapsedMs })))
+  assertEquals(median(72, 4000, 70, 71), 71.5)
+  assertEquals(median(0, 2, 90), 2)
+  for (const v of [undefined, '10', NaN, -1]) assertEquals(median(1, v), undefined)
+  assertEquals(median(), undefined)
+})

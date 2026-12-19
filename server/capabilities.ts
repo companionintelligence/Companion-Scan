@@ -373,7 +373,7 @@ export function toolSpecs(home: string): ToolSpec[] {
     }),
     row(L['scan-tags-python'], {
       label: 'Scan tags and IFC interpreter',
-      usedBy: 'RF-DETR-Seg Nano, BioCLIP 2 and architectural IFC4 exports',
+      usedBy: 'RF-DETR-Seg, EoMT, BioCLIP 2 and architectural IFC4 exports',
     }),
     row(L['grounded-sam2-python'], {
       label: 'Grounded SAM 2 interpreter',
@@ -929,6 +929,14 @@ export function assessPipelines(
       label: 'Splat training — Spirula (optional backend)',
       requires: ['spirula'],
       warn: () => vulkanWarnings('Spirula'),
+    },
+    {
+      id: 'scan-tag-masks',
+      label: 'RF-DETR-Seg and EoMT masks',
+      requires: ['scan-tags-python'],
+      warn: () => torchless('scan-tags-python')
+        ? ['The scan-tags interpreter has no torch. Install the runtime for your accelerator.']
+        : ['The worker checks the selected model weights at job start. Install with npm run setup:mask-engine -- <engine>.'],
     },
     {
       id: 'grounded-sam2',
