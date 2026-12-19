@@ -10,6 +10,7 @@ import * as fs from 'node:fs/promises'
 import { X509Certificate } from 'node:crypto'
 import { runColmapPoses } from '../colmap/colmap_poses.ts'
 import { brushEvaluation, SPLAT_HOLDOUT_EVERY } from '../splat/splat_holdout.ts'
+import { checkBrushDetail } from '../splat/splat_detail.ts'
 import { buildBrushArgs } from '../splat/splat_train.ts'
 import { runWithDeadline, KILL_GRACE_MS } from '../run_with_deadline.ts'
 import { preparePacket, receivePacket, type Packet } from './transfer.ts'
@@ -55,11 +56,12 @@ async function compute(root: string, packet: Packet, signal: AbortSignal) {
   const brushBin = resolve('bin/brush-cli')
   const trainIters = integer('trainIters', 1, 100000)
   const evalHoldout = options.evalHoldout === true && frames.length >= SPLAT_HOLDOUT_EVERY
+  const maxResolution = integer('maxResolution', 64, 4096)
   const args = buildBrushArgs(root, out, {
-    evalHoldout,
+    evalHoldout, evalFrames: frames.length,
     brushBin, device: '', trainIters, shDegree: integer('shDegree', 0, 4),
-    maxResolution: integer('maxResolution', 64, 4096), maxSplats: integer('maxSplats', 1, 5000000),
-    evalEvery: integer('evalEvery', 1, 100000),
+    maxResolution, maxSplats: integer('maxSplats', 1, 5000000),
+    evalEvery: evalHoldout ? trainIters : integer('evalEvery', 1, 100000),
   })
   const result = await runWithDeadline(brushBin, {
     args, stdout: evalHoldout ? 'piped' : 'null', stderr: 'null',
@@ -69,7 +71,8 @@ async function compute(root: string, packet: Packet, signal: AbortSignal) {
   if (result.code !== 0 || result.timeoutReason) throw Error('Trainer failed')
   const name = 'splat_' + trainIters + '.ply'
   const scores = evalHoldout ? brushEvaluation(new TextDecoder().decode(result.stdout), trainIters) : null
-  return preparePacket('brush', 'outputs', scores ? { evaluation: scores } : {}, [{ name, path: join(out, name) }])
+  const detail = scores ? await checkBrushDetail(root, out, trainIters, frames.length, maxResolution, signal) : undefined
+  return preparePacket('brush', 'outputs', scores ? { evaluation: { ...scores, detail } } : {}, [{ name, path: join(out, name) }])
 }
 
 // A drain marker lets an operator retire a peer without cancelling an active fit.

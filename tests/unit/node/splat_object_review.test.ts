@@ -2,9 +2,10 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import * as THREE from 'three'
 import * as spark from '@sparkjsdev/spark'
-import { buildDetectBoxes, parseDetectObjects } from '../../../src/viewer/splat-detect-layer.ts'
-import { boxSupport, detectionEvidence } from '../../../src/viewer/splat-object-review.ts'
+import { buildDetectBoxes, fetchScanDetectLayer, parseDetectObjects } from '../../../src/viewer/splat-detect-layer.ts'
+import { boxSupport, detectionEvidence, measureBoxSupport, supportText } from '../../../src/viewer/splat-object-review.ts'
 import { isolateSplatBox } from '../../../src/viewer/splat-viewer.ts'
+import type { ScanManifest } from '../../../src/world/types.ts'
 
 const sample = {
   label: 'stool', position: { x: 1, y: -0.5, z: 2 }, scale: { x: 2, y: 1, z: 0.5 },
@@ -73,13 +74,49 @@ test('an oriented box with no visible centers warns, while an incomplete sample 
     add(1, 2, 0)
     add(1.75, 2) // Outside after rotating about Y.
     assert.equal(boxSupport(loaded, box), 'empty')
+    assert.deepEqual(measureBoxSupport(loaded, box), { inside: 0, checked: 2, sampled: false })
     for (let i = 0; i < 8190; i++) add(5, 5)
     add(1, 2.75) // Inside but beyond the sample.
     assert.equal(boxSupport(loaded, box), 'unknown')
+    assert.deepEqual(measureBoxSupport(loaded, box), { inside: 0, checked: 8192, sampled: true })
+    assert.match(supportText(measureBoxSupport(loaded, box)), /Gaussians sampled/)
     mesh.packedSplats!.setSplat(0, new THREE.Vector3(1, -0.5, 2.75), new THREE.Vector3(1, 1, 1),
       new THREE.Quaternion(), 1, new THREE.Color())
     assert.equal(boxSupport(loaded, box), 'present')
+    assert.deepEqual(measureBoxSupport(loaded, box), { inside: 1, checked: 8192, sampled: true })
   } finally {
     mesh.dispose()
   }
+})
+
+test('detection boxes cannot be reused across retrains or unrelated sessions, while fresh and cloud boxes still load', async () => {
+  const scan = { scanId: 'kitchen', filename: 'kitchen.glb', sessionId: 'pass1' } as ScanManifest
+  const load = async (over: Record<string, unknown>) => {
+    const fetched: string[] = []
+    const layer = await fetchScanDetectLayer(scan, async url => {
+      fetched.push(url)
+      if (url.endsWith('splat-detect.manifest.json')) return Response.json({
+        scanId: 'kitchen', sessionId: 'pass1', status: 'ok', input: 'splat', createdAt: new Date(0), ...over,
+      })
+      if (url.endsWith('splat-train.manifest.json')) return Response.json({
+        scanId: 'kitchen', sessionId: 'pass1', status: 'ok', poseFrame: 'capture',
+        createdAt: new Date(100), timing: { elapsedMs: 50 },
+      })
+      if (url.endsWith('interactions.json')) return Response.json({ objects: [sample] })
+      throw Error(url)
+    })
+    assert.ok(layer)
+    return { layer, fetched }
+  }
+  for (const over of [{}, { createdAt: new Date(120) }, { scanId: 'bedroom' }, { sessionId: 'pass2' }]) {
+    const { layer, fetched } = await load(over)
+    assert.match(layer.unavailable!, /Run Detect objects again/)
+    assert.equal(layer.labels.length, 0)
+    assert.equal(layer.boxesGroup.children.length, 0)
+    assert.equal(fetched.some(url => url.endsWith('interactions.json')), false)
+  }
+  assert.equal((await load({ createdAt: new Date(150) })).layer.labels.length, 1)
+  const { layer, fetched } = await load({ input: 'lingbot-point-cloud' })
+  assert.equal(layer.labels.length, 1)
+  assert.equal(fetched.some(url => url.includes('splat-train')), false)
 })

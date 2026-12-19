@@ -133,8 +133,8 @@ import { LivePoints, setLivePose } from './live-preview.ts'
 import { loadSemanticAsset, createMediumPolyAsset } from './assets'
 import { fetchLingBotMapArtifacts, type LingBotMapOverlay } from './lingbot-map'
 import { attachSparkRenderer, loadSplat, disposeSplat, type LoadedSplat, type SplatSource } from './splat-viewer'
-import { fetchScanSplatLayer, disposeScanSplatLayer, splatPlyUrl, splatManifestUrl, splatSogUrl, formatFinishStats, formatSplatReadyStatus, formatAlignmentStatus, isSplatRefused, formatSplatRefusal, describeSplatRefusal, SplatLoadError, type ScanSplatLayer, type SplatPlace } from './splat-layer'
-import { createSplatObjectReview } from './splat-object-review.ts'
+import { fetchScanSplatLayer, disposeScanSplatLayer, splatPlyUrl, splatManifestUrl, splatSogUrl, formatFinishStats, formatPhotoCheck, formatSplatReadyStatus, formatAlignmentStatus, isSplatRefused, formatSplatRefusal, describeSplatRefusal, SplatLoadError, type ScanSplatLayer, type SplatPlace } from './splat-layer'
+import { createSplatObjectReview, drawPhotoCheck } from './splat-object-review.ts'
 import { fetchScanDetectLayer, type ScanDetectLayer } from './splat-detect-layer'
 import {
   placementVerdictForRead,
@@ -851,6 +851,9 @@ const scanLayers = createScanLayersPanel({
 
 // Trained-splat sidecars attached per scan (splat-train job output).
 const scanSplatLayers = new Map<string, ScanSplatLayer>()
+// A job can replace the data while another request for the same scan is still in flight.
+const splatRevisions = new Map<string, number>()
+const detectRevisions = new Map<string, number>()
 // Scans whose trained splat the load budget refused the last time they were asked. No layer is kept for them, and the
 // scan row, Map Quality and Show must not read that as "there is no splat" (noteSplatRefusal).
 const refusedSplatScans = new Set<string>()
@@ -998,6 +1001,10 @@ function syncSplatReview(): void {
   const id = selectedScanId
   const layer = id ? scanDetectLayers.get(id) : undefined
   const loaded = id ? scanSplatLayers.get(id)?.loaded : undefined
+  if (layer?.unavailable) {
+    splatReview?.sync(layer)
+    return
+  }
   // Crop only the trained mesh, never an external file, a point cloud or a different scan's splat.
   if (!layer || !layer.labels.length || !layer.boxesGroup.parent || !objectRenderable(layer.boxesGroup.parent)) {
     splatReview?.sync()
@@ -1338,6 +1345,8 @@ function initWorldScene(): void {
   drawSave()
   for (const layer of scanSplatLayers.values()) disposeScanSplatLayer(layer)
   scanSplatLayers.clear()
+  splatRevisions.clear()
+  detectRevisions.clear()
   refusedSplatScans.clear()
   splatReview?.sync()
   scanDetectLayers.clear()
@@ -4685,13 +4694,14 @@ async function loadTrainedSplat(scan: ScanManifest): Promise<ScanSplatLayer | nu
   const here = scanSplatLayers.get(scan.scanId)
   if (here) return here
   const gen = worldGen
+  const revision = splatRevisions.get(scan.scanId)
   // `no-cache`: the server lets a browser keep a splat manifest for five minutes (`private, max-age=300`), so a plain
   // fetch right after a job ends can answer with the manifest of the run before it. A train that failed at once, inside
   // five minutes of the last read, left "Trained splat ready" on screen.
   const layer = await fetchScanSplatLayer(scan, (url) => fetchScanFile(url, { cache: 'no-cache' }), scanFileUrl, { place: splatPlace() })
   const first = scanSplatLayers.get(scan.scanId)
   // Another place was opened, or the same splat was asked for twice: free this one rather than leave it on the GPU.
-  if (gen !== worldGen || first) {
+  if (gen !== worldGen || first || revision !== splatRevisions.get(scan.scanId)) {
     if (layer) disposeScanSplatLayer(layer)
     return first ?? null
   }
@@ -4727,6 +4737,8 @@ async function refreshSplatLayerPanel(scanId: string): Promise<void> {
   // Every await below is followed by a check against this: a Place switch while it was in
   // flight makes the result belong to the Place that was left.
   const gen = worldGen
+  const revision = splatRevisions.get(scanId)
+  const stale = () => gen !== worldGen || scanId !== selectedScanId || revision !== splatRevisions.get(scanId)
   // One reset for every exit below. These elements are reused across scan
   // selections, so an alignment tooltip or a download link left over from the
   // previous scan would describe a splat that is no longer on screen; only the
@@ -4756,9 +4768,9 @@ async function refreshSplatLayerPanel(scanId: string): Promise<void> {
       // No static splat is not the end of this panel: a person capture can have a 4D sequence and no static splat, and
       // the 4D person row can only drive a sequence that was attached below (F-19).
       layer = await loadTrainedSplat(scan) ?? undefined
-      if (gen !== worldGen) return
+      if (stale()) return
     } catch (e) {
-      if (gen !== worldGen) return
+      if (stale()) return
       console.error('[viewer] splat layer fetch failed:', e)
       showSplatToggleFor(null)
       status.textContent = splatLoadFailureText(e instanceof Error ? e.message : String(e))
@@ -4776,7 +4788,7 @@ async function refreshSplatLayerPanel(scanId: string): Promise<void> {
   // splat does this scan have?" — and a scan can carry both.
   try {
     const fourD = await ensureSplat4DLayer(scanId, scan)
-    if (gen !== worldGen) return
+    if (stale()) return
     if (fourD) {
       // 4D person, in Show, is this layer's one switch (F-19); "Show trained splat" is the static splat's.
       showSplatToggleFor(layer)
@@ -4794,6 +4806,7 @@ async function refreshSplatLayerPanel(scanId: string): Promise<void> {
     if (gen !== worldGen) return
     console.error('[viewer] 4D layer failed:', e)
   }
+  if (stale()) return
 
   if (!layer) {
     status.textContent = 'No photoreal splat for this scan yet — use “Train splat” below to build one.'
@@ -4832,6 +4845,7 @@ async function refreshSplatLayerPanel(scanId: string): Promise<void> {
         : ''
     const poorLine = splatState(m) === 'poor' ? m.remediation ?? 'Do not rely on what it shows.' : ''
     stats.textContent = [poorLine, trainedLine, finishLine, alignLine].filter(Boolean).join(' ')
+    drawPhotoCheck(stats, formatPhotoCheck(m))
     // Only an unmeasured splat needs the note; a measured one says its scale inside the panel as before.
     splatAlignmentNote = layer.alignment && layer.alignment.state !== 'aligned' && layer.alignment.state !== 'capture'
       ? alignLine
@@ -4990,6 +5004,7 @@ async function refreshSplatDetectPanel(scanId: string): Promise<void> {
   let layer = scanDetectLayers.get(scanId)
   if (!layer) {
     const gen = worldGen
+    const revision = detectRevisions.get(scanId)
     try {
       // `no-cache` for the reason the splat panel gives: what just ran has to be what is read.
       const fetched = await fetchScanDetectLayer(scan, (url) => fetchScanFile(url, { cache: 'no-cache' }), splatPlace())
@@ -4998,7 +5013,7 @@ async function refreshSplatDetectPanel(scanId: string): Promise<void> {
         if (fetched) disposeOverlayGeometry(fetched.boxesGroup)
         return
       }
-      if (scanId !== selectedScanId) {
+      if (scanId !== selectedScanId || revision !== detectRevisions.get(scanId)) {
         if (fetched) disposeOverlayGeometry(fetched.boxesGroup)
         return
       }
@@ -5032,7 +5047,7 @@ async function refreshSplatDetectPanel(scanId: string): Promise<void> {
       }
     } catch (e) {
       if (gen !== worldGen) return
-      if (scanId !== selectedScanId) return
+      if (scanId !== selectedScanId || revision !== detectRevisions.get(scanId)) return
       console.error('[viewer] detect layer fetch failed:', e)
       status.textContent = `Failed to load detections: ${e instanceof Error ? e.message : String(e)}`
       return
@@ -5041,7 +5056,10 @@ async function refreshSplatDetectPanel(scanId: string): Promise<void> {
 
   syncSplatReview()
   const m = layer.manifest
-  if (m.status === 'ok') {
+  if (layer.unavailable) {
+    status.textContent = layer.unavailable
+    if (toggle) toggle.checked = false
+  } else if (m.status === 'ok') {
     status.textContent = layer.objectCount > 0
       ? `${layer.objectCount.toLocaleString()} object${layer.objectCount === 1 ? '' : 's'} detected${m.prompt ? ` · ${m.prompt}` : ''}.`
       : 'Detect finished, but no objects matched the prompt.'
@@ -5055,6 +5073,7 @@ async function refreshSplatDetectPanel(scanId: string): Promise<void> {
 
 /** Take a scan's detect boxes and captions out of the world, so the next read places them afresh. */
 function discardDetectLayer(scanId: string): void {
+  detectRevisions.set(scanId, (detectRevisions.get(scanId) ?? 0) + 1)
   const layer = scanDetectLayers.get(scanId)
   if (!layer) return
   const boxes = new Set(layer.labels.map(marker => marker.object))
@@ -9185,6 +9204,7 @@ async function connectServerEvents(): Promise<void> {
           if (movesBoxes && scanDetectLayers.get(wj.scanId)?.manifest.input !== 'lingbot-point-cloud') {
             discardDetectLayer(wj.scanId)
           }
+          splatRevisions.set(wj.scanId, (splatRevisions.get(wj.scanId) ?? 0) + 1)
           const existing = scanSplatLayers.get(wj.scanId)
           if (selectedScanId === wj.scanId) splatReview?.sync()
           if (existing) disposeScanSplatLayer(existing)

@@ -16,6 +16,7 @@ import {
   describeSplatRefusal,
   formatAlignmentStatus,
   formatFinishStats,
+  formatPhotoCheck,
   formatSplatReadyStatus,
   formatSplatRefusal,
   isSplatRefused,
@@ -24,6 +25,7 @@ import {
   type SplatAlignment,
 } from '../../../src/viewer/splat-layer.ts'
 import { splatState } from '../../../src/viewer/quality-tier.ts'
+import { drawPhotoCheck } from '../../../src/viewer/splat-object-review.ts'
 import { splatLoadFailureText } from '../../../src/viewer/world-rules.ts'
 
 const source = readFileSync(new URL('../../../src/viewer/viewer.ts', import.meta.url), 'utf8')
@@ -82,6 +84,7 @@ function editor(held: Record<string, ScanSplatLayer>, ask: () => Promise<ScanSpl
   }
   /** Scans whose Scan layers row draws a splat (./scan-layers-panel.ts drawnSplat). */
   const covered = new Set<string>()
+  const disposed: ScanSplatLayer[] = []
   const scope = {
     splatState,
     scanLayers: { drawnSplat: (scanId: string) => (covered.has(scanId) ? {} : null) },
@@ -89,6 +92,8 @@ function editor(held: Record<string, ScanSplatLayer>, ask: () => Promise<ScanSpl
     describeSplatRefusal,
     formatAlignmentStatus,
     formatFinishStats,
+    formatPhotoCheck,
+    drawPhotoCheck,
     formatSplatReadyStatus,
     formatSplatRefusal,
     isSplatRefused,
@@ -97,8 +102,9 @@ function editor(held: Record<string, ScanSplatLayer>, ask: () => Promise<ScanSpl
     world: { scans: [{ scanId: 'a' }, { scanId: 'b' }] },
     worldGen: 0,
     scanSplatLayers: new Map(Object.entries(held)),
+    splatRevisions: new Map<string, number>(),
     fetchScanSplatLayer: ask,
-    disposeScanSplatLayer: () => {},
+    disposeScanSplatLayer: (layer: ScanSplatLayer) => disposed.push(layer),
     noteSplatRefusal: () => {},
     splatPlace: () => ({}),
     withAccessToken: (url: string) => url,
@@ -136,7 +142,7 @@ function editor(held: Record<string, ScanSplatLayer>, ask: () => Promise<ScanSpl
     topLevelFunction('loadTrainedSplat'),
     topLevelFunction('refreshSplatLayerPanel'),
     topLevelFunction('resetScanOverlayPanels'),
-  ].join('\n')) + '\nreturn { choose: refreshSplatLayerPanel, showSplat: setScanSplatVisible, leavePlace: resetScanOverlayPanels, sync: syncTrainedSplats }'
+  ].join('\n')) + '\nreturn { choose(id) { selectedScanId = id; return refreshSplatLayerPanel(id) }, showSplat: setScanSplatVisible, leavePlace: resetScanOverlayPanels, sync: syncTrainedSplats }'
   const run = new Function(...Object.keys(scope), code)(...Object.values(scope)) as {
     choose: (scanId: string) => Promise<void>
     showSplat: (visible: boolean) => void
@@ -146,6 +152,8 @@ function editor(held: Record<string, ScanSplatLayer>, ask: () => Promise<ScanSpl
   return {
     ...run,
     covered,
+    disposed,
+    revisions: scope.splatRevisions,
     toggle: () => element('splat-layer-toggle').checked,
     status: () => element('splat-layer-status').textContent,
     /** What the warning reads, or null while it is hidden. */
@@ -200,6 +208,34 @@ test('leaving the Place takes the warning with it', async () => {
   ui.showSplat(false)
   ui.showSplat(true)
   assert.equal(ui.warning(), null, 'nothing is chosen in the new Place')
+})
+
+test('a delayed splat from the previous scan cannot overwrite the current scan’s photo check or warning', async () => {
+  let answer!: (layer: ScanSplatLayer) => void
+  const ui = editor({ b: trainedSplat(FROM_THE_PHONE) }, () => new Promise(resolve => { answer = resolve }))
+  const delayed = ui.choose('a')
+  await ui.choose('b')
+  answer(trainedSplat(UNMEASURED))
+  await delayed
+  assert.equal(ui.warning(), null)
+})
+
+test('a late load from before a retrain cannot win the cache or restore its alignment warning', async () => {
+  const old = trainedSplat(UNMEASURED)
+  const fresh = trainedSplat(FROM_THE_PHONE)
+  const pending: Array<(layer: ScanSplatLayer) => void> = []
+  const ui = editor({}, () => new Promise(resolve => pending.push(resolve)))
+  const previous = ui.choose('a')
+  ui.revisions.set('a', 1)
+  const replacement = ui.choose('a')
+  pending[0]!(old)
+  await previous
+  assert.deepEqual(ui.disposed, [old])
+  assert.equal(ui.warning(), null)
+  pending[1]!(fresh)
+  await replacement
+  assert.equal(fresh.loaded!.mesh.visible, true)
+  assert.equal(ui.warning(), null)
 })
 
 test('no panel that can be closed holds the warning', () => {
