@@ -5,7 +5,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { execFileSync } from 'node:child_process'
-import { sectionSupport, reviewPlan, type ReviewPlan, type PlanEdit } from '../../../src/shared/floor-plan-review.ts'
+import { sharedDoor, cornerRooms, sectionSupport, reviewPlan, type ReviewPlan, type PlanEdit } from '../../../src/shared/floor-plan-review.ts'
 import { floorPlanReview } from '../../../server/floor_plan_review.ts'
 
 function room(): ReviewPlan {
@@ -122,3 +122,87 @@ test('a blank slice prompts inspection without erasing a measured wall or invent
   assert.equal(scores[2], 0)
   assert.equal(draft.wallCount, 4)
 })
+
+function neighboringRooms() {
+  const source = room()
+  source.rooms.push({polygon:[[4,0],[4,3],[7,3],[7,0]], areaM2:9, method:'scene-plane'})
+  source.walls.push({x1:4,y1:0,x2:7,y2:0,lengthM:3},{x1:7,y1:0,x2:7,y2:3,lengthM:3},
+    {x1:7,y1:3,x2:4,y2:3,lengthM:3})
+  source.wallCount = 7
+  source.areaM2 = 21
+  source.perimeterM = 26
+  return source
+}
+
+test('shared corners, opposite door boundaries and both room areas survive a move and undo', () => {
+  const source = neighboringRooms()
+  const divider: PlanEdit = { kind:'corner', room:0, vertex:1, x:4.5, y:0 }
+  const draft = reviewPlan(source,[door,divider])
+  assert.deepEqual(cornerRooms(draft,[4.5,0]),[0,1])
+  assert.deepEqual(sharedDoor(draft,0),[0,1])
+  assert.deepEqual(draft.rooms.map(r => r.areaM2),[12.75,8.25])
+  assert.equal(draft.areaM2,21)
+  assert.deepEqual(reviewPlan(source,[]),neighboringRooms())
+  assert.deepEqual(sharedDoor(source,0),[])
+  const moved = reviewPlan(draft,[{...door, wall:0}])
+  assert.deepEqual(sharedDoor(moved,0),[])
+  draft.openings![0]!.kind = 'window'
+  assert.deepEqual(sharedDoor(draft,0),[])
+})
+
+test('a simple polygon alone cannot validate overlap, a duplicate room or an unhosted door', () => {
+  const source = neighboringRooms()
+  source.rooms[1]!.polygon = [[5,0],[5,3],[7,3],[7,0]]
+  assert.throws(() => reviewPlan(source,[{...corner,vertex:1,x:6,y:1}]),/overlap rooms/)
+  source.rooms[1]!.polygon = [...source.rooms[0]!.polygon].reverse()
+  assert.deepEqual(sharedDoor(source,0),[])
+  const o = source.openings![0]!
+  if ('wallIndex' in o) delete o.wallIndex
+  assert.deepEqual(sharedDoor(source,0),[])
+})
+
+test('moving both doors from one wall end keeps their original offsets and still rejects a short wall', () => {
+  const source = room(), first = source.openings![0]!
+  source.openings!.push({...first,planeId:'second',x1:2.25,x2:3.25})
+  const draft = reviewPlan(source,[{...corner,x:.4}])
+  assert.deepEqual(draft.openings!.map(o => o.x1),[1.4,2.65])
+  assert.throws(() => reviewPlan(source,[{...corner,x:1}]),/past the wall/)
+})
+
+test('two reviewed rooms preserve both areas and the corrected shared door in all three drawing formats',
+  { skip: !process.env.SCAN_PLAN_REVIEW_E2E }, async () => {
+    const dir = await mkdtemp(join(tmpdir(),'adjacent-plan-'))
+    try {
+      const base = join(dir,'pair'), data = JSON.stringify(neighboringRooms())
+      await writeFile(base+'.glb','fixture')
+      await writeFile(base+'.floor-plan.json',data)
+      const revision = createHash('sha256').update(data).digest('hex')
+      for (const format of ['svg','dxf','ifc']) {
+        const response = await floorPlanReview(base,{format,revision,edits:[door,{...corner,vertex:1,x:4.5}]})
+        assert.equal(response.status,200,format)
+        await writeFile(base+'.'+format,new Uint8Array(await response.arrayBuffer()))
+      }
+      execFileSync(process.env.SCAN_TAGS_PYTHON!, ['-I','-c',`
+from pathlib import Path
+from xml.etree import ElementTree
+import ifcopenshell, ifcopenshell.util.element as util
+svg = ElementTree.parse("pair.svg")
+assert sorted(float(p.get("data-area")) for p in svg.findall(".//{*}polygon") if p.get("data-area")) == [8.25,12.75]
+d = svg.find('.//{*}line[@class="opening opening-door"]')
+assert d is not None and d.get("x1") != d.get("x2")
+pairs = Path('pair.dxf').read_text().splitlines()
+entities=[]
+for code,v in zip(pairs[::2],pairs[1::2]):
+    if int(code)==0: entities.append({})
+    if entities: entities[-1][int(code)] = v
+vertices = [(float(e[10]),float(e[20])) for e in entities if e.get(0)=='VERTEX']
+assert vertices.count((4.5,0))==2 and (7,3) in vertices
+door=next(e for e in entities if e.get(0)=='LINE' and e.get(8)=='OPENINGS')
+assert 4 < float(door[11]) < float(door[10]) < 4.5
+f=ifcopenshell.open("pair.ifc")
+assert sorted(util.get_psets(space)['Qto_SpaceBaseQuantities']['NetFloorArea'] for space in f.by_type('IfcSpace')) == [8.25,12.75]
+d=f.by_type('IfcDoor')[0]
+assert abs(d.OverallWidth-1)<1e-8 and d.FillsVoids[0].RelatingOpeningElement.VoidsElements[0].RelatingBuildingElement.Tag=='1'
+`], {cwd:dir})
+    } finally { await rm(dir,{recursive:true,force:true}) }
+  })
