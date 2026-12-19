@@ -210,6 +210,40 @@ test.describe('Floor plan: served files, the jobs API, and the editor\'s Floor p
     await expect(page.locator('#floor-plan-stats')).toContainText('area 12.0 m²')
   })
 
+  test('review identifies the rooms sharing a corner and a door through edits and undo', async ({ page }) => {
+    const outline = (polygon: number[][], areaM2: number) => ({polygon,areaM2,method:'scene-plane'})
+    const rooms = [outline([[0,0],[4,0],[4,3],[0,3]],12), outline([[4,0],[7,0],[7,3],[4,3]],9)]
+    const walls = rooms.flatMap(({polygon}) => polygon.map(([x1,y1],i) => {
+      const [x2,y2] = polygon[(i+1)%4]!
+      return {x1,y1,x2,y2,lengthM:Math.hypot(x1!-x2!,y1!-y2!)}
+    })).slice(0,7)
+    await page.route(/splat-fixture\.floor-plan\.json(\?|$)/, route => route.fulfill({json:{
+      schemaVersion:1, units:'m', frame:'scan', upAxis:'y', tool:'scene-planes', rooms,walls,
+      floorZ:0, ceilingZ:2.5, areaM2:21, perimeterM:26, wallCount:7, disclaimer:'fixture',
+      openings:[{kind:'door',wallIndex:1,planeId:'door-1',widthM:1,bottomZ:0,topZ:2,x1:4,x2:4,y1:.75,y2:1.75}],
+    }}))
+    await page.goto('/viewer.html?world=default')
+    await openEditorTab(page,'scans')
+    await page.locator(`.scan-item[data-scan-id="${SCAN_ID}"]`).click()
+    await openScanPanel(page)
+    await page.locator('#floor-plan-section summary').click()
+    await page.locator('#btn-floor-plan-review').click()
+    const panel = page.getByRole('dialog',{name:'Check floor plan'})
+    const picker = panel.getByLabel('Selection')
+    await picker.selectOption({label:'Room 1 · Corner 2'})
+    await expect(panel.locator('.pr-hint')).toContainText('Rooms 1 and 2')
+    await panel.getByLabel('X (m)').fill('4.5')
+    await panel.getByRole('button',{name:'Move corner'}).click()
+    await expect(panel.locator('.pr-dim')).toContainText('21.00 m²')
+    await picker.selectOption({label:'door 1'})
+    await expect(panel.locator('.pr-hint')).toContainText('between rooms 1 and 2')
+    await panel.screenshot({path:test.info().outputPath('plan-adjacent.png')})
+    await panel.getByRole('button',{name:'Undo'}).click()
+    await expect(panel.locator('.pr-dim')).toContainText('0 edits')
+    await expect(panel.locator('.pr-hint')).toContainText('between rooms 1 and 2')
+    await panel.getByRole('button',{name:'Close'}).click()
+  })
+
   test('Generate posts a floor-plan job for the selected scan', async ({ page }) => {
     // The POST is answered here, so the server never runs a job against the fixture scan; every other request goes on.
     const posted: Array<{ type?: string; scanId?: string; payload?: { source?: string } }> = []

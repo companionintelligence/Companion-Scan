@@ -1,5 +1,5 @@
 import './floor-plan-review.css'
-import { checkReviewPlan, MAX_PLAN_EDITS, hostOffset, hostWall, reviewPlan, sectionSupport, type ReviewPlan, type PlanEdit } from '../shared/floor-plan-review.ts'
+import { cornerRooms, sharedDoor, checkReviewPlan, MAX_PLAN_EDITS, hostOffset, hostWall, reviewPlan, sectionSupport, type ReviewPlan, type PlanEdit } from '../shared/floor-plan-review.ts'
 
 type Point = [number, number]
 
@@ -179,11 +179,19 @@ export async function reviewFloorPlan(file: Response, filename: string, current:
     find('.pr-hint').textContent = c
       ? 'Drag a corner or edit its coordinates. Nearby wall ends move together.'
       : 'Choose a wall and set the distance from Start. Width stays fixed.'
-    if (c) [x.valueAsNumber, y.valueAsNumber] = position(c)
-    else {
+    if (c) {
+      ;[x.valueAsNumber, y.valueAsNumber] = position(c)
+      const linked = cornerRooms(plan,position(c))
+      if (linked.length > 1) find('.pr-hint').textContent =
+        'Shared corner. Rooms '+linked.map(n => n+1).join(' and ')+' will change together.'
+    } else {
+      const adjacent = sharedDoor(plan,openingIndex())
+      if (adjacent.length) find('.pr-hint').textContent =
+        'Door between rooms '+adjacent.map(n => n+1).join(' and ')+'. Measure from Start.'
       wall.replaceChildren(...plan.walls.map((t,i) => new Option('Wall ' + (i+1) + ' · ' + t.lengthM.toFixed(2) + ' m',String(i))))
       const o = plan.openings![openingIndex()]
-      wall.selectedIndex = hostWall(o) ?? 0
+      const host = hostWall(o)
+      wall.selectedIndex = host !== undefined && plan.walls[host] ? host : 0
       offset.valueAsNumber = Math.max(0, Number(hostOffset(plan.walls[wall.selectedIndex], o).toFixed(3)))
     }
     undo.disabled = !edits.length || busy

@@ -27,7 +27,7 @@ test('refusals count against coverage, wrong-room matches count separately and o
     { ...row, first: true, elapsedMs: 3000 }, { ...row, accepted: false, reason: 'weak-match' },
     { ...row, wrongRoom: true, elapsedMs: 300, distance: 100 }, { ...row, wrongRoom: true, accepted: false },
   ])
-  assert.deepEqual(result, { valid: 2, accepted: 1, wrongRoom: 2, wrongAccepted: 1, refusals: { 'weak-match': 1 },
+  assert.deepEqual(result, { valid: 2, accepted: 1, aligned: 1, misaligned: 0, wrongRoom: 2, wrongAccepted: 1, refusals: { 'weak-match': 1 },
     p90Metres: .1, p90HeadingDeg: 3, p90RotationDeg: 4, warmQueries: 3, p50Ms: 150, p95Ms: 300 })
   assert.equal(summarizePositions([{ ...row, accepted: false, reason: 'no-match' }]).p90Metres, null)
   assert.throws(() => summarizePositions([{ ...row, distance: NaN }]))
@@ -47,4 +47,48 @@ test('a broken raw camera rotation cannot turn into a confident match during nor
   const good = pose(2, 106)
   assert.throws(() => relativeFrames([{ devicePose: good }, { devicePose: bad }]), /Invalid raw camera pose/)
   assert.throws(() => scorePose(bad, good), /Invalid camera pose for scoring/)
+})
+
+test('a confident match with the wrong heading or position never counts as an aligned return', () => {
+  const matched = { accepted:true, wrongRoom:false, distance:.5, heading:10, rotation:10, elapsedMs:7 }
+  const results = summarizePositions([matched, {...matched,distance:.501}, {...matched,heading:20},
+    {...matched,wrongRoom:true}, {...matched,accepted:false,reason:'weak-match'}])
+  assert.equal(results.accepted,3)
+  assert.equal(results.valid,4)
+  assert.equal(results.aligned,1)
+  assert.equal(results.misaligned,2)
+  assert.equal(results.wrongAccepted,1)
+})
+
+import { compareRuns } from '../../../scripts/compare-indoor-position.mjs'
+import { rooms } from '../../../scripts/replay-indoor-position.mjs'
+
+test('comparison rejects missing controls, duplicate pairs, invalid errors and changed manifests', () => {
+  const before = {
+    mode: 'novel', maxReferences: 32, simulated: true,
+    summary: Object.fromEntries(rooms.map(room => [room, { manifest:'a'.repeat(64), closePairs:0, references:32 }])),
+    rows: rooms.flatMap((room: string,index: number) => Array.from({ length:16 }, (_,i) => ({
+      room, pair: i%8, first: i===0, elapsedMs:5, wrongRoom: i>=8, accepted:i<8,
+      queryRoom: i<8 ? room : rooms[(index+1)%rooms.length], distance:.1, heading:1, rotation:3
+    })))
+  }
+  const after = structuredClone(before)
+  after.rows[0]!.heading = 20
+  after.rows[8]!.accepted = true
+  after.rows.reverse()
+  const result = compareRuns(before, after)
+  assert.equal(result.before.aligned,72)
+  assert.equal(result.after.aligned,71)
+  assert.equal(result.after.wrongAccepted,1)
+  assert.deepEqual(result.changes.Bedroom.lost,[0])
+  const corrupt = structuredClone(before)
+  corrupt.summary.Bedroom!.manifest = 'b'.repeat(64)
+  assert.throws(() => compareRuns(before, corrupt), /Different map/)
+  corrupt.summary.Bedroom!.manifest = 'a'.repeat(64)
+  corrupt.rows[0]!.distance = NaN
+  assert.throws(() => compareRuns(before, corrupt))
+  corrupt.rows[0]!.distance = .1
+  corrupt.rows[1]!.pair = 2
+  assert.throws(() => compareRuns(before, corrupt), /Duplicate/)
+  assert.throws(() => compareRuns(before, { ...before, rows: before.rows.slice(0,-1) }))
 })

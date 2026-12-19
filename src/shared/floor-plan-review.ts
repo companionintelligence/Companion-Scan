@@ -8,6 +8,8 @@ export type PlanEdit =
   | { kind: 'corner'; room: number; vertex: number; x: number; y: number }
   | { kind: 'opening'; index: number; wall: number; offset: number }
 export const MAX_PLAN_EDITS = 128
+// Align endpoint and contact tolerances with the IFC void cuts in floor_plan_ifc.py.
+const JAMB_EPS_M = 1e-6
 const round = (n: number) => Math.round(n * 1000) / 1000
 const near = ([x, y]: Point, [u, v]: Point, limit: number) => Math.hypot(x - u, y - v) <= limit
 const length = (wall: FloorPlanWall) => Math.hypot(wall.x2 - wall.x1, wall.y2 - wall.y1)
@@ -63,19 +65,19 @@ export function hostOffset(w: FloorPlanWall, o: Opening) {
   return ((w.x2 - w.x1) * x + (w.y2 - w.y1) * y) / length(w) - width(o) / 2
 }
 
-function attach(plan: ReviewPlan, index: number, wall: number, offset: number) {
+function attach(plan: ReviewPlan, index: number, wall: number, offset: number, checkOverlap = true) {
   const w = plan.walls[wall], o = plan.openings?.[index]
   if (!Number.isInteger(index) || !Number.isInteger(wall) || !o || !w || !Number.isFinite(offset)) throw Error('Choose an opening and wall.')
   const len = length(w), end = offset + width(o)
-  if (offset < 0 || end > len + 1e-6) throw Error('The opening would extend past the wall.')
+  if (offset < 0 || end > len + JAMB_EPS_M) throw Error('The opening would extend past the wall.')
   if ('topZ' in o && (o.bottomZ < (w.bottomZ ?? plan.floorZ ?? -Infinity) || o.topZ > (w.topZ ?? plan.ceilingZ ?? Infinity))) {
     throw Error('The opening is outside the height of this wall.')
   }
-  for (const other of plan.openings ?? []) {
+  if (checkOverlap) for (const other of plan.openings ?? []) {
     if (o === other || hostWall(other) !== wall) continue
     if ('topZ' in o && 'topZ' in other && (o.topZ <= other.bottomZ || o.bottomZ >= other.topZ)) continue
     const start = hostOffset(w, other)
-    if (end > start + .001 && offset < start + width(other) - .001) throw Error('This overlaps another opening.')
+    if (end > start + JAMB_EPS_M && offset < start + width(other) - JAMB_EPS_M) throw Error('This overlaps another opening.')
   }
   if ('wall' in o) { o.wall = wall; o.offset = offset } else o.wallIndex = wall
   const dx = (w.x2 - w.x1) / len, dy = (w.y2 - w.y1) / len
@@ -93,16 +95,19 @@ function apply(plan: ReviewPlan, edit: PlanEdit) {
     throw Error('Move a corner by at most 5 m.')
   }
   const to: Point = [round(edit.x), round(edit.y)]
+  // The maps below replace the arrays. Keep the old points to check partial shared boundaries.
+  const before = plan.rooms.map(room => room.polygon)
   let total = 0, area = 0
   for (const room of plan.rooms) {
     const old = signedArea(room.polygon)
-    room.polygon = room.polygon.map(p => near(p, from, .02) ? [...to] : p)
+    room.polygon = room.polygon.map(p => near(p, from, .02) ? to : p)
     const next = signedArea(room.polygon)
     if (old * next <= 0 || Math.abs(next) < .1) throw Error('The room would collapse or turn inside out.')
     total += perimeter(room.polygon)
     area += Math.abs(next)
     room.areaM2 = round(Math.abs(next))
   }
+  if (plan.rooms.length > 1) checkSeams(plan, to, before)
   plan.areaM2 = round(area)
   plan.perimeterM = round(total)
   // Short gaps between a fitted segment and its corner are normal. Bring all matching ends together.
@@ -115,9 +120,12 @@ function apply(plan: ReviewPlan, edit: PlanEdit) {
     if (stop) [w.x2, w.y2] = to
     if (length(w) < .03) throw Error('The wall would collapse.')
     w.lengthM = round(length(w))
-    for (const [n, o] of (plan.openings ?? []).entries()) {
-      if (hostWall(o) === i) attach(plan, n, i, Math.max(0, hostOffset(old, o)))
-    }
+    // Move every opening first. Projecting old coordinates onto the new wall
+    // while checking its first door can otherwise create a false overlap.
+    const hosted = (plan.openings ?? []).flatMap((o,n) => hostWall(o) === i
+      ? [{ n, offset: Math.max(0, hostOffset(old,o)) }] : [])
+    for (const {n,offset} of hosted) attach(plan,n,i,offset,false)
+    for (const {n,offset} of hosted) attach(plan,n,i,offset)
   }
 }
 
@@ -126,7 +134,21 @@ export function reviewPlan(source: ReviewPlan, edits: PlanEdit[]): ReviewPlan {
   checkReviewPlan(source)
   if (!Array.isArray(edits) || edits.length > MAX_PLAN_EDITS) throw Error('Export this draft before adding more edits.')
   const plan = structuredClone(source)
-  for (const edit of edits) apply(plan, edit)
+  // A corner edit can shorten the shared part of a wall even if the full wall still fits the door.
+  // Rehosting a door is a separate, explicit edit. Use the new pair for subsequent moves.
+  const pairs = plan.rooms.length > 1 && edits.length
+    ? (plan.openings ?? []).map((_, i) => sharedDoor(plan, i)) : []
+  for (const edit of edits) {
+    apply(plan, edit)
+    for (const [i, pair] of pairs.entries()) {
+      if (edit.kind === 'opening' && i !== edit.index) continue
+      const next = sharedDoor(plan, i)
+      if (edit.kind === 'corner' && pair.some((room, j) => next[j] !== room)) {
+        throw Error('This would disconnect a shared door. Move the door first.')
+      }
+      pairs[i] = next
+    }
+  }
   if (edits.length) plan.reviewed = true
   checkReviewPlan(plan)
   return plan
@@ -146,4 +168,92 @@ export function sectionSupport(plan: ReviewPlan): number[] {
     }
     return bins.reduce((sum, value) => sum + value, 0) / bins.length
   })
+}
+
+/** Room indices in this revision only. Floor adjacency never implies permission to walk through a door. */
+export function cornerRooms(plan: ReviewPlan, p: Point): number[] {
+  return plan.rooms.flatMap(({polygon},i) => polygon.some(q => near(q,p,.02)) ? [i] : [])
+}
+
+const cross = ([x,y]: Point,[u,v]: Point,[a,b]: Point) => (u-x)*(b-y)-(v-y)*(a-x)
+function onEdge(a: Point, b: Point, p: Point, tol: number) {
+  const dx = b[0]-a[0], dy = b[1]-a[1], len = Math.hypot(dx,dy)
+  if (len < .01 || Math.abs(cross(a,b,p)) > tol*len) return false
+  const t = ((p[0]-a[0])*dx + (p[1]-a[1])*dy)/len
+  return t >= -tol && t <= len+tol
+}
+
+/** A measured, hosted door shared by two opposite room boundaries. No windows or guessed gaps. */
+export function sharedDoor(plan: ReviewPlan, index: number): number[] {
+  const o = plan.openings?.[index]
+  if (!o || !('topZ' in o) || o.kind !== 'door' || o.wallIndex === undefined ||
+      !Number.isFinite(o.bottomZ) || !Number.isFinite(o.topZ) || o.topZ <= o.bottomZ) return []
+  const a: Point = [o.x1,o.y1], b: Point = [o.x2,o.y2]
+  const w = plan.walls[o.wallIndex]
+  if (!w || Math.abs(Math.hypot(b[0]-a[0],b[1]-a[1])-o.widthM) > .02 ||
+      ![a,b].every(p => onEdge([w.x1,w.y1],[w.x2,w.y2],p,.02))) return []
+  const matches: {room:number, side:number}[] = []
+  for (const [room, {polygon}] of plan.rooms.entries()) {
+    for (const [i,p] of polygon.entries()) {
+      const q = polygon[(i+1)%polygon.length]
+      if (!onEdge(p,q,a,.02) || !onEdge(p,q,b,.02)) continue
+      const dot = (q[0]-p[0])*(b[0]-a[0])+(q[1]-p[1])*(b[1]-a[1])
+      matches.push({room, side:Math.sign(dot*signedArea(polygon))})
+    }
+  }
+  return matches.length === 2 && matches[0].room !== matches[1].room && matches[0].side*matches[1].side < 0
+    ? matches.map(m => m.room) : []
+}
+
+function inside(poly: Point[], p: Point) {
+  let interior = false
+  for (let i=0;i<poly.length;i++) {
+    const a = poly[i], b = poly[(i+1)%poly.length]
+    if (onEdge(a,b,p,1e-7)) return false
+    if ((a[1]>p[1]) !== (b[1]>p[1]) && cross(a,b,p)/(b[1]-a[1]) > 0) interior = !interior
+  }
+  return interior
+}
+
+// At a T-junction a corner touches the middle of another room's wall. There is no matching
+// endpoint to move with it. Keep the junction on the same segment, even without a hosted door.
+function junction(a: Point, b: Point, p: Point) {
+  return onEdge(a,b,p,.02) && !near(a,p,.02) && !near(b,p,.02)
+}
+
+// Validate the two edited edges against every other room, including concave rooms.
+// Shared edges are legal if the interiors lie on opposite sides of the common edge.
+function checkSeams(plan: ReviewPlan, moved: Point, before: Point[][]) {
+  const failure = () => { throw Error('This change would overlap rooms. Check the shared wall.') }
+  for (const [room, {polygon}] of plan.rooms.entries()) {
+    const old = before[room]
+    const idx = polygon.indexOf(moved)
+    if (idx < 0) continue
+    const orientation = Math.sign(signedArea(polygon))
+    for (const [adjacent, {polygon: other}] of plan.rooms.entries()) {
+      if (other === polygon) continue
+      const prior = before[adjacent]
+      if (inside(other,moved)) failure()
+      if (other.some(p => inside(polygon,p))) failure()
+      const dir = Math.sign(signedArea(other))
+      for (const i of [(idx+polygon.length-1)%polygon.length,idx]) {
+        const a = polygon[i], b = polygon[(i+1)%polygon.length]
+        if (inside(other,[(a[0]+b[0])/2,(a[1]+b[1])/2])) failure()
+        for (let j=0;j<other.length;j++) {
+          const c = other[j], d = other[(j+1)%other.length]
+          // Either the long edge moved, or the short room's corner did.
+          if ((junction(old[i],old[(i+1)%old.length],prior[j]) && !junction(a,b,c)) ||
+              (i === idx && junction(prior[j],prior[(j+1)%prior.length],old[idx]) && !junction(c,d,moved))) {
+            throw Error('Keep the junction on the adjoining wall. Slide the corner along that wall.')
+          }
+          if (cross(a,b,c)*cross(a,b,d) < -1e-12 && cross(c,d,a)*cross(c,d,b) < -1e-12) failure()
+          if (Math.abs(cross(a,b,c)) > 1e-8 || Math.abs(cross(a,b,d)) > 1e-8) continue
+          const axis = Math.abs(b[0]-a[0]) > Math.abs(b[1]-a[1]) ? 0 : 1
+          const common = Math.min(Math.max(a[axis],b[axis]),Math.max(c[axis],d[axis])) -
+            Math.max(Math.min(a[axis],b[axis]),Math.min(c[axis],d[axis]))
+          if (common > 1e-7 && orientation*dir*(b[axis]-a[axis])*(d[axis]-c[axis]) > 0) failure()
+        }
+      }
+    }
+  }
 }

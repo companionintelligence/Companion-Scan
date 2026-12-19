@@ -19,6 +19,8 @@ import { isUserObject } from '../../../src/viewer/object-edits.ts'
 import { cameraOverlayLayer, scanGeometryBounds } from '../../../src/viewer/scan-geometry-bounds.ts'
 import { sceneNodeOf } from '../../../src/viewer/scene-nodes.ts'
 import { LAYER_ORDER, LAYERS_HIDDEN_BY_DEFAULT } from '../../../src/world/layers.ts'
+import { findTerms } from '../../../src/viewer/catalogue-filter.ts'
+import { roomNamesByFloor } from '../../../src/viewer/home-panel-model.ts'
 import { matchesObjectFilter, parseObjectFilter } from '../../../src/viewer/object-filter.ts'
 import { chipWords, namedThingIds, viewThingUnsure } from '../../../src/viewer/room-view-model.ts'
 import { NO_ROOM_ID } from '../../../src/project/home-model.ts'
@@ -212,12 +214,12 @@ function withStandIn(scanId: string, label: string, size: number, standIn: numbe
  * The editor's rooms: the kitchen stands on its newest scan, lined up, and has an older one that isn't, which lies beside
  * it. The hall has one scan.
  */
-function nameThings(chips: Chip[], filter = '') {
+function nameThings(chips: Chip[], filter = '', findScans: Set<string> | null = null) {
   const scans = [{ scanId: 's-new', areaId: 'kitchen' }, { scanId: 's-old', areaId: 'kitchen' }, { scanId: 's-hall', areaId: 'hall' }]
   const deskRoomScans = new Set<string>()
   const decorate = new Function(
     'THREE', 'labels', 'deskRoomScans', 'world', 'scanLinedUp', 'editor', 'namedThingIds', 'chipWords', 'thingTitle', 'viewThingUnsure',
-    'matchesObjectFilter', 'objectFilter', 'NO_ROOM_ID', 'loadedScans', 'scanGeometryBounds',
+    'matchesObjectFilter', 'objectFilter', 'findScans', 'NO_ROOM_ID', 'loadedScans', 'scanGeometryBounds',
     `const DESK_ON = true, homePicked = 'kitchen', roomScanIds = new Set()
     let marksStale = true, markCount = 0
     const viewRooms = () => [{ room: { id: 'kitchen' }, scanIds: ['s-new', 's-old'] }, { room: { id: 'hall' }, scanIds: ['s-hall'] }]
@@ -227,12 +229,13 @@ function nameThings(chips: Chip[], filter = '') {
     ${viewerFunction('homeRoomOf')}
     ${viewerFunction('hiddenByPatch')}
     ${viewerFunction('markedThing')}
+    ${viewerFunction('matchesFind')}
     ${viewerFunction('decorateRoomChips')}
     return decorateRoomChips`,
   )(
     THREE, chips, deskRoomScans, { scans }, (scan: { scanId: string }) => scan.scanId === 's-new',
     { getInspectorData: (target: THREE.Object3D) => ({ label: target.userData['label'], confidence: target.userData['confidence'] }) },
-    namedThingIds, chipWords, thingTitle, viewThingUnsure, matchesObjectFilter, parseObjectFilter(filter), NO_ROOM_ID,
+    namedThingIds, chipWords, thingTitle, viewThingUnsure, matchesObjectFilter, parseObjectFilter(filter), findScans, NO_ROOM_ID,
     new Map(scans.map((manifest) => [manifest.scanId, { manifest }])), scanGeometryBounds,
   ) as () => void
   decorate()
@@ -249,6 +252,36 @@ test('a room names the five biggest things of the scans it stands on, and a scan
   const { named, deskRoomScans } = nameThings(chips)
   assert.deepEqual(named, ['bed', 'box', 'coat', 'jar', 'pan', 'pot', 'sofa', 'tin'])
   assert.deepEqual(deskRoomScans, ['s-new'], 'the scans whose things are marked while the view is in the kitchen')
+})
+
+test('a room qualifier leaves marks only in matching scans', () => {
+  const chips = [sized('s-new', 'desk lamp', 2), sized('s-hall', 'floor lamp', 3)]
+  assert.deepEqual(nameThings(chips, 'lamp', new Set(['s-hall'])).named, ['floor lamp'])
+  assert.deepEqual(nameThings(chips, 'lamp', new Set()).named, [])
+})
+
+test('active search marks follow moves and floor renames without a second keystroke', () => {
+  const rooms = [{ id: 'study', name: 'Study', floor: 'low' }, { id: 'hall', name: 'Hall', floor: 'high' }]
+  const floors = [{ id: 'low', name: 'Floor 1' }, { id: 'high', name: 'Floor 10' }]
+  const scans = [{ scanId: 'a', areaId: 'study' }, { scanId: 'b', areaId: 'hall' }]
+  const refresh = new Function('rooms', 'floors', 'scans', 'findHere', 'roomNamesByFloor', 'NO_ROOM_ID', `
+    const world = { scans }, panelState = () => ({ rooms, floors })
+    let panelNow, findScans = null, paints = 0
+    const applyLayerVisibility = () => { paints++ }
+    const selectedScanId = null, scanItems = [], homePanel = null, findBox = null
+    const photosTabOpen = () => false, scheduleScanHealth = () => {}, drawJobsLine = () => {}
+    const drawOverFloors = () => {}, drawShow = () => {}, schedulePicked = () => {}
+    ${viewerFunction('homeRoomOf')}
+    ${viewerFunction('refreshFindScans')}
+    ${viewerFunction('refreshPanel')}
+    return () => { refreshPanel(); return [[...findScans], paints] }
+  `)(rooms, floors, scans, findTerms('lamp in Floor 1').here, roomNamesByFloor, NO_ROOM_ID)
+  assert.deepEqual(refresh(), [['a'], 1])
+  assert.deepEqual(refresh(), [['a'], 1], 'unchanged membership does not force another redraw')
+  scans[0]!.areaId = 'hall'
+  assert.deepEqual(refresh(), [[], 2])
+  floors[1]!.name = 'Floor 1'
+  assert.deepEqual(refresh(), [['a', 'b'], 3])
 })
 
 test('a thing taken out, or one Find a thing leaves out, gives its name to the next biggest', () => {

@@ -7,6 +7,9 @@ from _exit_with_parent import exit_with_parent
 
 THICKNESS = 0.10
 PANEL = 0.04
+# Matches the editor's linear tolerance. Projecting onto a reversed wall can
+# move two identical jamb coordinates to opposite sides of a floating point tie.
+JAMB_EPS_M = 1e-6
 
 
 def number(n):
@@ -103,9 +106,21 @@ def convert(plan, filename):
                 continue
             a, b = sorted(((u-x)*dx+(v-y)*dy, (u2-x)*dx+(v2-y)*dy))
             bottom, top = number(opening["bottomZ"]), number(opening["topZ"])
-            if a < 0 or b > length or b-a < 0.01 or not low <= bottom < top <= high:
+            if a < -JAMB_EPS_M or b > length + JAMB_EPS_M or not low <= bottom < top <= high:
                 continue
-            if any(a < end and b > start and bottom < hi and top > lo for start, end, lo, hi in intervals):
+            a, b = max(0.0, a), min(length, b)
+            # Snap numerical contact before cutting the void. A real overlap
+            # still excludes the second opening, including when order reverses.
+            for start, end, lo, hi in intervals:
+                if bottom >= hi or top <= lo:
+                    continue
+                if abs(a-end) <= JAMB_EPS_M:
+                    a = end
+                if abs(b-start) <= JAMB_EPS_M:
+                    b = start
+            if b-a < 0.01 - JAMB_EPS_M or any(
+                a < end and b > start and bottom < hi and top > lo for start, end, lo, hi in intervals
+            ):
                 continue
             intervals.append((a, b, bottom, top))
             hole = entity("OpeningElement", "Opening "+str(j+1))
