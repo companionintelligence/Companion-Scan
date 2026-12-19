@@ -2,9 +2,9 @@
 
 19 December 2026 · [Indoor feature matrix](INDOOR_MAPPING_MATRIX.md) · [Pilot criteria](../pipelines/openvps.md#pilot-acceptance)
 
-**Only 23 of 72 attempts succeeded after removing close reference views.** The ordinary 32-view run looks much better, but 69 of its 72 query pairs have a similar view in the reference set. None of the three tests produced a wrong-room offer on the same 72 negative pairs. Keep the existing placement until the user accepts a verified match. Offer manual floor selection and sync marks on refusal.
+**The [guarded matcher](#guarded-return-matching) aligned 37 of 72 returns, up from the original 23 after removing close views.** The ordinary 32-view run looks much better, but 69 of its 72 query pairs have a similar view in the reference set. None of the three tests produced a wrong-room offer on the same 72 negative pairs. Keep the existing placement until the user accepts a verified match. Offer manual floor selection and sync marks on refusal.
 
-## Matched runs
+## Original matched runs
 
 | Map sampling | Same room accepted | Wrong room accepted | P90 position and heading on accepted queries | Warm P50 and P95 |
 | --- | ---: | ---: | ---: | ---: |
@@ -48,3 +48,31 @@ These are recorded synthetic scenes with ideal relative tracking and unchanged g
 ## Next experiment
 
 Select reference images by visual diversity and spatial coverage without seeing query poses. Compare against the three controls above. Retain refusal thresholds and record each false offer, especially for look-alike rooms on different levels. Obtain at least 30 independent physical checkpoints across three passes with changed lighting and directions before enabling automatic suggestions. Apply the [positioning pilot criteria](../pipelines/openvps.md#pilot-acceptance) to device results.
+
+## Guarded return matching
+
+On the same 27–32 reference stress test, the original matcher aligned **23 of 72** returns and the revised matcher aligned **37 of 72**. Game Room went from **0 to 7 of 8**. All nine reference and visit manifests matched. Neither run offered a pose on any of the 72 wrong-room pairs. The [comparison tool](../../scripts/compare-indoor-position.mjs) counts a positive only when it meets both provisional limits, at most 0.50 m of position error and 10° of heading error. This offline score uses the withheld pose after the matcher has decided. The device never sees that answer.
+
+| Room | Original aligned | Revised aligned | Remaining refusals |
+| --- | ---: | ---: | ---: |
+| Bedroom | 0 | 5 | 3 |
+| Corridor | 0 | 0 | 8 |
+| Furniture-filled | 8 | 8 | 0 |
+| Game Room | 0 | 7 | 1 |
+| High ceiling | 7 | 8 | 0 |
+| L-shape | 0 | 0 | 8 |
+| Living Room | 0 | 0 | 8 |
+| Office | 8 | 8 | 0 |
+| Trapezoidal | 0 | 1 | 7 |
+
+- **Method.** A fresh Meta XR Simulator visit produced 16 stereo poses per room. All 144 left images matched the earlier visit byte for byte. The reference sweeps were unchanged. The matcher tries calibrated, paired map rays where projected mesh depth is weak. [Regression tests](../../tests/unit/python/test_vps_rgbd.py) exercise competing positions and insufficient independent views. A provisional version matched seven Living Room pairs with about 20° heading error. The stricter version refused them. Repeat the reference capture with stable image timing before drawing conclusions about that scene.
+- **Cost.** In this paired rerun warm P50/P95 changed from 524/1,374 ms to 1,037/2,692 ms. Accepted P90 position and heading changed from 0.026 m and 0.40° to 0.025 m and 0.31°. The CPU was also running other tests. These observations do not estimate phone latency.
+- **Repeat.** Use the same [replay runner](../../scripts/replay-indoor-position.mjs) on each worker version. The earlier table uses a historical runner without manifests. Recreate the baseline with the current scoring code and the original worker. The [comparison checks](../../tests/unit/node/indoor_position_replay.test.ts) reject changed inputs, duplicate visits and missing controls.
+
+```sh
+node scripts/compare-indoor-position.mjs original.json revised.json
+SCAN_VPS_SPARSE_DEPTH=1 node scripts/replay-indoor-position.mjs "$PYTHON" "$MAPS" "$VISITS" 32 novel > sparse.json
+node scripts/compare-indoor-position.mjs revised.json sparse.json
+```
+
+The optional sparse experiment uses wide-angle ORB features with multiple registered depth views. Leave it disabled pending more wrong-room, camera-timing and device measurements. A separate trial with new reference photographs must be reported separately because the input manifests change.
