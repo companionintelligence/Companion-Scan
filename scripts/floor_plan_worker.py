@@ -756,14 +756,17 @@ def _finite(value):
 
 
 def drawable_openings(openings):
-    """The openings that have a known kind and finite ends, width and confidence."""
+    """Keep observed and camera-estimated openings distinguishable."""
     return [o for o in openings or []
             if isinstance(o, dict) and o.get("kind") in OPENING_KINDS
-            and all(_finite(o.get(k)) for k in ("x1", "y1", "x2", "y2", "width", "confidence"))]
+            and all(_finite(o.get(k)) for k in ("x1", "y1", "x2", "y2"))
+            and (_finite(o.get("widthM")) or (_finite(o.get("width")) and _finite(o.get("confidence"))))]
 
 
 def opening_text(opening, units):
     suffix = " m" if units in METRIC_UNITS else ""
+    if _finite(opening.get("widthM")):
+        return f'{opening["kind"]} {opening["widthM"]:.2f}{suffix}'
     return f'{opening["kind"]} ~{opening["width"]:.2f}{suffix} (estimate {opening["confidence"] * 100:.0f}%)'
 
 
@@ -816,7 +819,7 @@ def render_svg(walls, rooms, bounds, units="cloud", openings=(), missing=()):
     (u0, v0), (u1, v1) = bounds
     notes = coverage_notes(missing)
     openings = drawable_openings(openings)
-    if openings or any(room_name_text(room) for room in rooms):
+    if any("widthM" not in o for o in openings) or any(room_name_text(room) for room in rooms):
         notes.insert(0, ESTIMATES_NOTE)
     # Keep the fixed disclaimer and coverage notes inside narrow plans, below the scale bar.
     w_px = max(520, (u1 - u0) * scale + 2 * pad)
@@ -849,7 +852,7 @@ def render_svg(walls, rooms, bounds, units="cloud", openings=(), missing=()):
     # Rooms: translucent mint fill
     for room in rooms:
         pts = " ".join(f"{X(x):.1f},{Y(y):.1f}" for x, y in room["polygon"])
-        parts.append(f'<polygon points="{pts}" fill="#8fe3bd" fill-opacity="0.35" '
+        parts.append(f'<polygon data-area="{polygon_area(room["polygon"]):.3f}" points="{pts}" fill="#8fe3bd" fill-opacity="0.35" '
                      f'stroke="#2f8f6b" stroke-width="1.5"/>')
     # Walls: dark strokes
     for w in walls:
@@ -1005,7 +1008,7 @@ def render_dxf(walls, rooms, bounds, units="cloud", openings=(), missing=()):
 
     (u0, v0), _ = bounds
     notes = ["Companion Scan floor plan", DISCLAIMERS[units], DXF_UNIT_NOTES[units], DXF_AXES_NOTE]
-    if openings or named:
+    if any("widthM" not in o for o in openings) or named:
         notes.append(ESTIMATES_NOTE)
     notes.extend(coverage_notes(missing))
     # The OPENINGS layer is in the table only when something is drawn on it.

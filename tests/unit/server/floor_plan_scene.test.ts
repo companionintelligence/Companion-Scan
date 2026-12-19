@@ -584,3 +584,19 @@ test('FLOORPLAN_AUTO=0 queues nothing on upload, and the Generate button still d
     await server.stop()
   }
 })
+
+test('a Quest mesh cut stays in plan coordinates and declines a different tracking epoch', () => {
+  const sidecar = roomSidecar()
+  const graph = sidecar.sceneGraph as { source: string; epoch: number; planes: {epoch:number}[] }
+  graph.epoch = 4
+  graph.source = 'meta-openxr'
+  for (const plane of graph.planes) plane.epoch = 4
+  const mesh = { epoch: 4, positions: [-2,0,-1.5, 2,0,-1.5, 2,2.5,-1.5, -2,2.5,-1.5], indices: [0,1,2, 2,3,0] }
+  const draw = () => buildScenePlan(scenePlanSource({ ...sidecar, roomMesh: mesh })!)
+  const cut = draw().section!
+  assertEquals([cut.height, cut.thickness, cut.source], [1.2, 0, 'mesh'])
+  assert(cut.points.length > 125)
+  assert(cut.points.every(([x,y]) => x >= -2 && x <= 2 && y === 1.5))
+  mesh.epoch++
+  assertEquals(draw().section, undefined)
+})

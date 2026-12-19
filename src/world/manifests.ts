@@ -361,8 +361,8 @@ export interface FloorPlanFile {
   bandPointCount?: number
   params?: { minWallM: number }
   possibleMultipleLevels?: boolean
-  /** Actual cloud samples within a thin horizontal band above the floor, in plan units. */
-  section?: { height: number; thickness: number; points: Array<[number, number]> }
+  /** Cloud band or horizontal mesh cut above the floor, in plan units. */
+  section?: { source?: 'mesh'; height: number; thickness: number; points: Array<[number, number]> }
   /** 'scene-planes': the runtime that reported the planes. */
   source?: SceneSource
   /** 'scene-planes': doors and windows, each a segment along its wall. */

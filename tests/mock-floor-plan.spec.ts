@@ -165,6 +165,51 @@ test.describe('Floor plan: served files, the jobs API, and the editor\'s Floor p
     expect(errors, `page errors: ${errors.join('; ')}`).toEqual([])
   })
 
+  test('refuses stale review commands before exporting a corrected drawing', async ({ request }) => {
+    const path = apiPath(`/scans/${SCAN_BASE}.glb/floor-plan-review`)
+    const edits = [{kind: 'corner', room: 0, vertex: 0, x: -.5, y: 0}]
+    const stale = await request.post(path, { data: {format:'svg', edits, revision:'stale'} })
+    expect(stale.status()).toBe(409)
+    const large = await request.post(path, { data: {format:'svg', edits, revision:'a'.repeat(34000)} })
+    expect(large.status()).toBe(413)
+  })
+
+  test('check a metric plan, move the shared wall ends, undo and export a copy', async ({ page }) => {
+    await page.goto('/viewer.html?world=default')
+    await openEditorTab(page, 'scans')
+    await page.locator(`.scan-item[data-scan-id="${SCAN_ID}"]`).click()
+    await openScanPanel(page)
+    await page.locator('#floor-plan-section summary').click()
+    await page.locator('#btn-floor-plan-review').click()
+    const panel = page.getByRole('dialog', { name: 'Check floor plan' })
+    await expect(panel).toBeVisible()
+    await panel.getByLabel('X (m)').fill('-0.5')
+    await panel.getByRole('button', { name: 'Move corner' }).click()
+    await expect(panel.locator('.pr-dim')).toContainText('12.75 m²')
+    await panel.getByRole('button', { name: 'Undo' }).click()
+    await expect(panel.locator('.pr-dim')).toContainText('12.00 m²')
+    await panel.getByRole('button', { name: 'Redo' }).click()
+    const [file] = await Promise.all([page.waitForEvent('download'), panel.getByRole('button', { name: 'JSON' }).click()])
+    const copy = JSON.parse(await (await import('node:fs/promises')).readFile(await file.path(), 'utf8'))
+    expect(copy.areaM2).toBe(12.75)
+    expect(copy.walls[0].lengthM).toBe(4.5)
+    expect(copy.walls.at(-1).x2).toBe(-.5)
+    expect(copy.reviewed).toBe(true)
+    if (process.env['SCAN_PLAN_REVIEW_E2E']) {
+      for (const format of ['SVG','DXF','IFC4']) {
+        const [copy] = await Promise.all([page.waitForEvent('download'), panel.getByRole('button', { name:format }).click()])
+        expect(await copy.failure()).toBeNull()
+      }
+    }
+    await panel.screenshot({ path: test.info().outputPath('plan-review.png') })
+    await page.setViewportSize({ width: 390, height: 844 })
+    await expect.poll(() => panel.evaluate(p => p.scrollWidth <= p.clientWidth)).toBe(true)
+    await panel.screenshot({ path: test.info().outputPath('plan-review-phone.png') })
+    await panel.getByRole('button', { name: 'Close' }).click()
+    await expect(panel).toHaveCount(0)
+    await expect(page.locator('#floor-plan-stats')).toContainText('area 12.0 m²')
+  })
+
   test('Generate posts a floor-plan job for the selected scan', async ({ page }) => {
     // The POST is answered here, so the server never runs a job against the fixture scan; every other request goes on.
     const posted: Array<{ type?: string; scanId?: string; payload?: { source?: string } }> = []

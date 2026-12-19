@@ -4520,6 +4520,25 @@ async function refreshFloorPlanPanel(scanId: string): Promise<void> {
 
 /** Show the drawing and its available downloads together, or clear the previous selection. */
 function showFloorPlanFiles(plan: { scan: ScanManifest; version: string; svgSrc: string; manifest: FloorPlanManifest } | null): void {
+  const review = document.getElementById('btn-floor-plan-review') as HTMLButtonElement | null
+  if (review) {
+    review.hidden = !plan || plan.manifest.units !== 'm' || !!accessToken || scansRefused
+    review.onclick = !plan ? null : async () => {
+      const current = () => floorPlanPanelScanId === plan.scan.scanId && canEdit() && !scansRefused && !accessToken
+      if (!current() || review.disabled) return
+      review.disabled = true
+      try {
+        const [{ reviewFloorPlan }, response] = await Promise.all([
+          import('./floor-plan-review.ts'), fetchScanFile(floorPlanJsonUrl(plan.scan, plan.version), { cache: 'no-cache' }),
+        ])
+        await reviewFloorPlan(response, plan.scan.filename, current)
+      } catch (error) {
+        if (current()) setText('floor-plan-status', errorMessage(error))
+      } finally {
+        review.disabled = false
+      }
+    }
+  }
   const preview = document.getElementById('floor-plan-preview')
   const image = document.getElementById('floor-plan-preview-img') as HTMLImageElement | null
   const svgLink = document.getElementById('floor-plan-download-svg') as HTMLAnchorElement | null

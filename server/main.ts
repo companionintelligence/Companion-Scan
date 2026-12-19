@@ -321,6 +321,7 @@ import { UncarriedSplatExtensionError } from './layers/khr_gaussian_splatting.ts
 import { DEPTH_RECONSTRUCT_MANIFEST_SUFFIX, isDerivedScanFile as isDerivedScanGlb } from '../src/shared/scan-layers.ts'
 import { runSenseNovaVision, senseNovaTask } from './sensenova_vision.ts'
 import { runPanopticScan } from './panoptic/panoptic_scan.ts'
+import { floorPlanReview } from './floor_plan_review.ts'
 import { floorPlanIfc } from './floor_plan_ifc.ts'
 import { readScanTags, type ScanTags } from './scan_tags.ts'
 import { ObjectMeshError, meshEngines, meshInputs, runObjectMesh } from './object_mesh.ts'
@@ -1794,6 +1795,19 @@ async function buildTagDownload(c: Context, build: () => Promise<Response>) {
     tagDownloads--
   }
 }
+
+// Session only. Accept edit operations against the exact scan revision, never a raw uploaded plan.
+app.post('/scans/:filename/floor-plan-review', async c => {
+  const filename = safeScanName(c.req.param('filename'))
+  if (!filename || !filename.endsWith('.glb') || isDerivedScanFile(filename)) return c.json({ error: 'Invalid filename' }, 400)
+  if (scanIsBeingDeleted(filename)) return c.json({ error: 'Scan unavailable' }, 404)
+  const text = await readTextCapped(c.req.raw, 32 * 1024)
+  if (text === null) return c.json({ error: 'Review too large.' }, 413)
+  if (!sentAsJson(c.req.raw, text)) return c.json(NOT_JSON_BODY, 415)
+  const body = parseJsonObject(text)
+  if (!body) return c.json({ error: 'Expected review operations.' }, 400)
+  return buildTagDownload(c, () => floorPlanReview(SCANS_DIR + '/' + filename.slice(0, -4), body))
+})
 
 app.get('/scans/:filename/floor-plan.ifc', async (c) => {
   const filename = safeScanName(c.req.param('filename'))

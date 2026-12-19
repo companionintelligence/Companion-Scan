@@ -66,6 +66,7 @@ import type {
   FloorPlanAlignment, FloorPlanFile, FloorPlanManifest, FloorPlanObject, FloorPlanOpening, FloorPlanRoom, FloorPlanUnits,
   FloorPlanWall, ObjectBox, Quat, ScanManifest, SceneSource, Vec3,
 } from '../src/world/types.ts'
+import { questRoomMesh, type QuestRoomMesh } from './quest_room.ts'
 import { renderFloorPlanSvg } from './floor_plan_svg.ts'
 import { readObjectBox, readQuat, readSidecarDetections, readVec3, type SidecarDetection } from './world/sidecar_detections.ts'
 import { asScaleMode, type ScaleKind, scaleKindOfMode, scaleKindOfScan } from '../src/world/scale-mode.ts'
@@ -876,6 +877,7 @@ export interface SceneVolumeInput {
 
 /** What a scene-plane plan is drawn from: the sidecar's planes and volumes, its heights, and its detections. */
 export interface ScenePlanSource {
+  measuredMesh?: QuestRoomMesh
   measuredEpoch?: number
   syncAnchor?: SyncAnchor
   /** The runtime the sidecar names; absent when it names none it is known to be. */
@@ -1017,11 +1019,13 @@ export function scenePlanSource(original: Record<string, unknown>): ScenePlanSou
   const epoch = [...epochs][0]
   const agreed = epochs.size === 1 && typeof epoch === 'number' && Number.isSafeInteger(epoch) && epoch >= 0 &&
     (g['epoch'] === undefined || g['epoch'] === epoch)
+  const mesh = agreed && source === 'meta-openxr' ? questRoomMesh(sidecar['roomMesh'], epoch) : undefined
   const phone = source === 'arkit' || source === 'arcore'
   const syncAnchor = (phone && !agreed) || stalePhoneSync(sidecar) ? undefined
     : readSyncAnchor(g['syncAnchor'], g['epoch'], height(g['floorY']),
       floors.map(p => p.outline.map(v => [v.x, v.z])))
   return {
+    ...(typeof mesh === 'object' ? { measuredMesh: mesh } : {}),
     ...(agreed ? { measuredEpoch: epoch } : {}),
     ...(syncAnchor ? {syncAnchor} : {}),
     ...(source ? { source } : {}),
@@ -1120,6 +1124,35 @@ function closedWallLoop(planes: ScenePlaneInput[], floor: ScenePlaneInput): Vec3
   } while (i !== 0 && polygon.length < walls.length)
   if (i !== 0 || polygon.length !== walls.length || !validOutline(polygon)) return null
   return polygon.map(([x, v]) => ({ x, y: floor.position.y, z: -v }))
+}
+
+/** Cut the measured mesh in the same tracking epoch as the floor. Preserve gaps between segments. */
+function meshSection(mesh: QuestRoomMesh, floor: number, ceiling: number | null): FloorPlanFile['section'] {
+  const height = ceiling === null ? 1.2 : Math.min(1.2, (ceiling - floor) / 2)
+  const y = floor + height
+  const { positions: p, indices } = mesh
+  const points: Point[] = []
+  // Two intersections per triangle. Interpolate the segment at about 3 cm, with bounded work per face.
+  for (let i = 0; i < indices.length; i += 3) {
+    const ends: Point[] = []
+    for (let k = 0; k < 3; k++) {
+      const a = 3 * indices[i + k]!, b = 3 * indices[i + (k + 1) % 3]!
+      if ((p[a + 1]! < y) === (p[b + 1]! < y)) continue
+      const t = (y - p[a + 1]!) / (p[b + 1]! - p[a + 1]!)
+      ends.push([p[a]! + t * (p[b]! - p[a]!), -p[a + 2]! - t * (p[b + 2]! - p[a + 2]!)])
+    }
+    if (ends.length !== 2) continue
+    const a = ends[0]!, b = ends[1]!
+    const samples = Math.min(256, Math.ceil(distance(a, b) / .03))
+    if (points.length + samples > 65536) return undefined
+    for (let j = 0; j < samples; j++) {
+      const t = (j + .5) / samples
+      points.push([round3(a[0] + (b[0]-a[0])*t), round3(a[1] + (b[1]-a[1])*t)])
+    }
+  }
+  if (!points.length) return undefined
+  const step = Math.ceil(points.length / 4096)
+  return { source: 'mesh', height: round3(height), thickness: 0, points: points.filter((_, i) => i % step === 0) }
 }
 
 /** Whether a scene's planes have a wall to draw. A floor plane alone is only the part of the floor that was tracked. */
@@ -1270,6 +1303,8 @@ export function buildScenePlan(scene: ScenePlanSource): FloorPlanFile {
     })
   }
 
+  const section = scene.measuredMesh && scene.measuredMesh.epoch === scene.measuredEpoch && floorZ !== null
+    ? meshSection(scene.measuredMesh, floorZ, ceilingZ) : undefined
   const extent = scene.planes.find(p => p.questExtent)
   const notice = !extent ? '' : extent.outline.length
     ? '. Estimated floor outline from a closed wall loop. Quest supplied only the floor bounds.'
@@ -1294,6 +1329,7 @@ export function buildScenePlan(scene: ScenePlanSource): FloorPlanFile {
     ...(scene.source ? { source: scene.source } : {}),
     ...(scene.measuredEpoch === undefined ? {} : { measuredEpoch: scene.measuredEpoch }),
     ...(scene.syncAnchor ? {syncAnchor:scene.syncAnchor} : {}),
+    ...(section ? {section} : {}),
     openings,
     objects,
   }
