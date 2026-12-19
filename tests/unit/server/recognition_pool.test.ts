@@ -152,7 +152,8 @@ test('extra Hub accepts only its own private credentials, exact model and HTTPS 
 })
 
 test('/infer preview is opt-in and works while the detailed model is offline', async (t) => {
-  const bytes = await readFile(new URL('../../../public/test-fixtures/room.jpg', import.meta.url))
+  // The bundled model sees both strong and marginal boxes in this panorama.
+  const bytes = await readFile(new URL('../../fixtures/simulation/church_meeting_room_4k.jpg', import.meta.url))
   const form = new FormData()
   form.append('image', new Blob([new Uint8Array(bytes)]), 'frame.jpg')
   form.append('mode', 'preview')
@@ -171,6 +172,15 @@ test('/infer preview is opt-in and works while the detailed model is offline', a
   assert.equal(reply.headers.get('x-scan-engine'), 'nanodet')
   assert.ok(Array.isArray(reply.json()))
   assert.ok(reply.json<RawDetection[]>().every((item) => item.confidence >= 0.45))
+  form.set('tracking', 'two-pass')
+  const extra = await enabled.request('POST', '/infer', { body: form })
+  assert.equal(extra.status, 200, extra.text)
+  const boxes = extra.json<RawDetection[]>()
+  assert.ok(boxes.some(item => item.confidence > 0.38 && item.confidence < 0.45))
+  assert.deepEqual(boxes.filter(item => item.confidence >= 0.45), reply.json())
+  form.set('tracking', 'unknown')
+  const legacy = await enabled.request('POST', '/infer', { body: form })
+  assert.deepEqual(legacy.json(), reply.json())
 })
 
 test('background images overlap on both Hubs and yield the last slot to the phone', async () => {

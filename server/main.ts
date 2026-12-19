@@ -1290,7 +1290,9 @@ app.post('/infer', async (c) => {
     }
     const started = Date.now()
     const detections = await Promise.race([
-      preview ? recognition.preview(new Uint8Array(buffer)) : recognition.infer(new Uint8Array(buffer), asked.request),
+      preview
+        ? recognition.preview(new Uint8Array(buffer), form.get('tracking') === 'two-pass')
+        : recognition.infer(new Uint8Array(buffer), asked.request),
       sleep(INFER_TIMEOUT_MS).then(() => 'timeout' as const),
     ])
     if (detections === 'timeout') {

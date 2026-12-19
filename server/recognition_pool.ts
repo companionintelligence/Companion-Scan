@@ -7,6 +7,7 @@ import { constants } from 'node:fs'
 import { open } from 'node:fs/promises'
 import { InferenceBusyError, InferenceEngine, InvalidDetectionReply, type InferRequest, type RawDetection } from './inference.ts'
 import { loadPreviewDetector, previewDetections } from './nanodet.ts'
+import { PREVIEW_HINT_MIN_SCORE } from '../src/shared/quest-frame-tags.ts'
 
 type Env = (name: string) => string | undefined
 type Worker = Pick<InferenceEngine, 'infer' | 'inFlight'>
@@ -142,13 +143,14 @@ export class RecognitionPool {
 
   get previewEnabled() { return this.previewReady }
 
-  async preview(bytes: Uint8Array) {
+  async preview(bytes: Uint8Array, includeMatchingCandidates = false) {
     if (!this.previewReady || this.previews >= 2) throw new InferenceBusyError('Preview unavailable')
     this.previews++
     try {
-      // Use the same confidence floor as server/prompt.ts for hints. A weak
-      // second guess on the same object can otherwise appear as another item.
-      return (await previewDetections(bytes)).filter((item) => item.confidence >= 0.45)
+      // Stateless. Only a client doing second-pass association gets weak
+      // candidates. Older clients show every returned label immediately.
+      const boxes = await previewDetections(bytes)
+      return includeMatchingCandidates ? boxes : boxes.filter((item) => item.confidence >= PREVIEW_HINT_MIN_SCORE)
     } finally { this.previews-- }
   }
 

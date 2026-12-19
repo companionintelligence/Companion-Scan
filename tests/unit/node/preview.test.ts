@@ -34,6 +34,33 @@ test('only an explicit nanodet capability enables previews', async () => {
   }
 })
 
+test('only sequential camera previews opt in to weak candidates, associating locally across adjacent hints', async () => {
+  const shown: string[][] = []
+  const replies = [0.8, 0.42, 0.42, 0.8, 0.42, 0.8, 0.42, 0.42]
+  const requests: FormData[] = []
+  const preview = createPhotoPreview(async (_, init) => {
+    if (init?.method !== 'POST') return available()
+    requests.push(init.body as FormData)
+    return Response.json([
+      { label: 'chair', bbox: [0.1, 0.1, 0.4, 0.4], confidence: replies.shift() },
+      { label: 'bed', bbox: [0.4, 0.4, 0.6, 0.6], confidence: 0.44 },
+    ])
+  })
+  const params = { ...photo, show: (labels: string[]) => shown.push(labels) }
+  const camera = {}
+  for (let index = 0; index < 7; index++) {
+    if (index === 6) preview.reset()
+    await preview({ ...params, frame: {
+      camera, session: 'one', run: 'walk', epoch: index >= 4 ? 1 : 0, width: 640, height: 480, index, timeMs: index * 2_500,
+      pose: { position: { x: 0, y: 0, z: 0 }, rotation: { x: 0, y: 0, z: 0, w: 1 } },
+    } })
+  }
+  await preview(params)
+  assert.deepEqual(shown, [['chair'], ['chair'], ['chair'], ['chair']])
+  assert.deepEqual(requests.map(body => body.get('tracking')), [...Array(7).fill('two-pass'), null])
+  assert.deepEqual([...requests[0].keys()], ['image', 'mode', 'tracking'])
+})
+
 test('the preview uses the same JPEG and cookie session, returning only two distinct labels', async () => {
   const calls: Array<[string, RequestInit | undefined]> = []
   const preview = createPhotoPreview(async (url, init) => {

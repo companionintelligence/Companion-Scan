@@ -73,6 +73,13 @@ cover the client behavior.
   `meta/app/src/main/assets` or set `SCAN_NANODET_PATH` to a copy of that exact ONNX file. A missing or invalid
   model leaves previews off. See [detector tests](../../tests/unit/server/nanodet.test.ts) and
   [preview tests](../../tests/unit/node/preview.test.ts).
+  The client uses [ByteTrack](https://github.com/FoundationVision/ByteTrack)-style two-pass matching on adjacent
+  photos. A box scoring at least 0.45 can start an image track. A lower score above 0.38 can bridge one dip
+  for a matching class away from frame edges. The client requires a current box and resets after a four-second
+  gap, a changed camera or a tracking discontinuity. It keeps no 3D identity and does no motion prediction.
+  Only previews requesting `tracking=two-pass` receive weak candidates.
+  [Association tests](../../tests/unit/node/preview-tracker.test.ts) and [route tests](../../tests/unit/server/recognition_pool.test.ts)
+  cover these limits.
 - For a single Hub with several workers offering the **same** vision model, set `SCAN_INFERENCE_CONCURRENCY` to
   the number of overlapping photos to allow, from 2 to 8. Invalid or unset values keep one request at a time
   per client. The server enforces the opted-in limit across clients. Compact and on-device inference stay serial.

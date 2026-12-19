@@ -1,9 +1,15 @@
 /** Quest NanoDet observations are in JPEG coordinates. They have no depth or world-space identity. */
-interface FrameDetection {
+export interface FrameDetection {
   label: string
   confidence: number
   bbox: [number, number, number, number]
 }
+
+// NanoDet may propose more candidates than the phone should show. Only a
+// matching track on the phone can make use of the gap between these floors.
+export const NANODET_MIN_SCORE = Math.fround(0.38)
+export const PREVIEW_HINT_MIN_SCORE = 0.45
+
 export interface QuestFrameTags {
   index: number
   detections: FrameDetection[]

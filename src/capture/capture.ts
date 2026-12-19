@@ -17,6 +17,8 @@ export interface CaptureResult {
     rotation: { x: number; y: number; z: number; w: number }
   }
   timestamp: number
+  /** Epoch of the image itself, before any async JPEG processing. */
+  frameEpoch?: number
   /** Raw camera-frame dimensions before JPEG downscaling. Bboxes are normalized against this aspect. */
   frameWidth: number
   frameHeight: number
@@ -61,7 +63,7 @@ export class CaptureModule {
       fallback: { maxBytes: MAX_BLOB_BYTES, quality: FALLBACK_QUALITY },
     })
 
-    return { blob, pose, timestamp, frameWidth: width, frameHeight: height }
+    return { blob, pose, timestamp, frameEpoch: frame.epoch, frameWidth: width, frameHeight: height }
   }
 
   /**
