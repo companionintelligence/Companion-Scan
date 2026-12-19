@@ -67,6 +67,21 @@ class MatchingTests(unittest.TestCase):
             self.assertEqual(list(solver.ratio_matches(query, train, .96)), [])
             exact.assert_not_called()
 
+    def test_independent_check_requires_fifty_distinct_points_before_pose_fit(self):
+        xy = np.array([[x*50.+10., y*45.+30.] for x in range(10) for y in range(5)])
+        points = np.column_stack([xy*.01, np.ones(len(xy))])
+        matches = [(1., i, p) for i, p in enumerate(points)]
+        with patch.object(solver.cv2, 'solvePnPRansac', return_value=(False, None, None, None)) as fit:
+            # At least 50 raw matches, but one repeats a 3D cell or query pixel.
+            for repeated in [(1., 49, points[0]+.0001), (1., 0, points[49])]:
+                solver.solve(matches[:-1]+[repeated], xy, np.eye(3), 640, 480, independent=True)
+            fit.assert_not_called()
+            solver.solve(matches, xy, np.eye(3), 640, 480, independent=True)
+            fit.assert_called_once()
+            # The initial pooled fit retains its existing lower threshold.
+            solver.solve(matches[:12], xy, np.eye(3), 640, 480)
+            self.assertEqual(fit.call_count, 2)
+
     def test_refusal_short_circuits_remaining_frames_and_revalidates_reference(self):
         ref = solver.Reference([None, None], set(), 'digest')
         data = dict(frames=[1, 2, 3])

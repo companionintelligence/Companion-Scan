@@ -209,7 +209,7 @@ def complementary(scores, counts, limit=MAX_VIEWS):
     return sorted(chosen)
 
 
-def solve(candidates, xy, K, w, h, *, ranked=False):
+def solve(candidates, xy, K, w, h, *, ranked=False, independent=False):
     # Repeated observations of the same feature cannot vote more than once.
     seen2, seen3, obj, img = set(), set(), [], []
     for _, idx, pt in sorted(candidates, key=lambda item: item[0]):
@@ -220,7 +220,9 @@ def solve(candidates, xy, K, w, h, *, ranked=False):
         seen3.add(cell)
         obj.append(pt)
         img.append(xy[idx])
-    if len(obj) < (50 if ranked else 12):
+    # checkRevisit only considers independent checks with at least 50
+    # inliers. Duplicate features cannot reach that gate by voting twice.
+    if len(obj) < (50 if ranked or independent else 12):
         return None
     X, uv = np.array(obj), np.array(img)
     # With paired rays, seed from the strongest descriptor ratios, then measure
@@ -548,7 +550,7 @@ def localize(frame, ref):
     checks = []
     for matches in matched:
         if len(matches) >= 50:
-            check = solve(matches, xy, K, w, h)
+            check = solve(matches, xy, K, w, h, independent=True)
             if check is not None:
                 checks.append(check)
     result.update(selectedViews=selected, checks=checks, geometry=geometry)
