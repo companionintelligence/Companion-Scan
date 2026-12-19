@@ -146,6 +146,58 @@ class ReferenceTests(unittest.TestCase):
                 ref = solver.Reference([depth]*len(choices), set(), 'test', choices)
                 self.assertIsNone(solver.localize(query, ref))
 
+    def test_sparse_depth_requires_opt_in_registered_depth_and_distinct_anchors(self):
+        rng = np.random.default_rng(93)
+        wall = rng.integers(0, 256, size=(320, 600), dtype=np.uint8)
+        camera = dict(width=400, height=320, fx=200., fy=200., cx=200., cy=160.)
+        K = np.array([[200., 0., 200.], [0., 200., 160.], [0., 0., 1.]])
+
+        def jpeg(offset):
+            return solver.cv2.imencode('.jpg', wall[:, offset:offset+400])[1].tobytes()
+
+        with tempfile.TemporaryDirectory() as root:
+            folder = Path(root)
+            rows = []
+            for i, x in enumerate((-.4, .4)):
+                name = f'kf-{i:05d}'
+                (folder/(name+'.jpg')).write_bytes(jpeg(100+round(x*100)))
+                (folder/(name+'.depth')).write_bytes(np.full((320, 400), 2000, dtype='<u2').tobytes())
+                rows.append(dict(
+                    file=name+'.jpg', intrinsics=camera,
+                    pose=dict(position=dict(x=x, y=0, z=0), rotation=dict(x=0, y=0, z=0, w=1)),
+                    depth=dict(file=name+'.depth', width=400, height=320, intrinsics=camera, type='uint16le',
+                               unit='millimetre', encoding='raw', registration='color-frame')))
+
+            def manifest():
+                (folder/'keyframes.jsonl').write_text('\n'.join(map(json.dumps, rows)))
+
+            manifest()
+            default = solver.reference(folder)
+            self.assertFalse(default.binary)
+            ref = solver.reference(folder, default, sparse=True)
+            self.assertEqual(len(ref.binary), 2)
+            self.assertIs(solver.reference(folder, ref, sparse=True), ref)
+
+            def check(photos):
+                return solver.sparse_solve(jpeg(110), camera, photos, K, 400, 320)
+
+            match, count = check(ref.binary)
+            self.assertEqual(count, 2)
+            self.assertGreaterEqual(match['inliers'], 50)
+            self.assertAlmostEqual(match['position']['x'], .1, delta=.05)
+            left, right = ref.binary
+            self.assertIsNone(check([left]))
+            self.assertIsNone(check([left, (right[0], right[1], left[2])]))
+            # Repeated wall with two equally well-supported positions.
+            shift = np.array([10., 0., 0.])
+            other = [(features, xyz+shift, centre+shift) for features, xyz, centre in ref.binary]
+            self.assertIsNone(check(ref.binary+other))
+            self.assertIsNone(check(other+ref.binary))
+            rows[0]['depth']['registration'] = 'unknown'
+            manifest()
+            with self.assertRaisesRegex(ValueError, 'unregistered-depth'):
+                solver.reference(folder, ref, sparse=True)
+
 
 if __name__ == '__main__':
     unittest.main()

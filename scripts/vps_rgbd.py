@@ -22,6 +22,7 @@ MAX_VIEWS = 16
 MAX_POOL = 32
 GRID = 8
 MAX_WIDE_FEATURES = 2800
+MAX_BINARY_FEATURES = 1800
 
 
 def grayscale(raw):
@@ -98,13 +99,15 @@ class Reference:
     hashes: set
     fingerprint: str
     stereo: list = field(default_factory=list)
+    binary: list = field(default_factory=list)
+    sparse: bool = False
 
 
-def reference(folder, prior=None):
+def reference(folder, prior=None, *, sparse=False):
     selected, fingerprint = inventory(folder)
-    if prior and prior.fingerprint == fingerprint:
+    if prior and prior.fingerprint == fingerprint and prior.sparse == sparse:
         return prior
-    views, hashes, stereo = [], set(), []
+    views, hashes, stereo, binary = [], set(), [], []
     for name, row, sha, depth_sha in selected:
         if sha in hashes:
             continue
@@ -122,18 +125,30 @@ def reference(folder, prior=None):
         if len(px) < 50:
             continue
         centres = np.column_stack((px % w, px // w)) + 0.5
-        distance, index = cKDTree(centres).query(xy)
-        valid = distance <= min(3., 0.85/np.sqrt(density))
+        tree = cKDTree(centres)
+        distance, index = tree.query(xy)
+        radius = min(3., 0.85/np.sqrt(density))
+        valid = distance <= radius
         if valid.sum() >= 50:
             views.append((desc[valid], xyz[index[valid]]))
             # Only build secondary features for verified, registered RGB-D references.
             if row.get('intrinsics'):
-                stereo_view = calibrated_features(raw, row['intrinsics'], row['pose'])
+                bundle = wide_image(raw, row['intrinsics'])
+                if bundle is None:
+                    continue
+                stereo_view = calibrated_features(raw, row['intrinsics'], row['pose'], bundle)
                 if stereo_view is not None:
                     stereo.append(stereo_view)
+                    points = binary_features(bundle) if sparse else None
+                    if points is not None:
+                        xy2, desc2 = points
+                        distance2, index2 = tree.query(xy2)
+                        ok = distance2 <= radius
+                        if ok.sum() >= 50:
+                            binary.append((desc2[ok], xyz[index2[ok]], stereo_view.centre))
     if len(views) < 2:
         raise ValueError('Insufficient reference features')
-    return Reference(views, hashes, fingerprint, stereo)
+    return Reference(views, hashes, fingerprint, stereo, binary, sparse)
 
 
 def complementary(scores, counts, limit=MAX_VIEWS):
@@ -204,7 +219,7 @@ class WideView:
     projection: np.ndarray
 
 
-def calibrated_features(raw, intrinsics, camera=None):
+def wide_image(raw, intrinsics):
     """Stereographic patches preserve local angles near the edges of a wide field of view.
     Map every feature back to its original pinhole pixel for all geometric checks."""
     gray = grayscale(raw)
@@ -233,6 +248,24 @@ def calibrated_features(raw, intrinsics, camera=None):
     image = cv2.remap(gray, map_x.astype('f'), map_y.astype('f'), cv2.INTER_LINEAR,
                       borderMode=cv2.BORDER_REPLICATE)
     mask = ((map_x >= 2) & (map_x <= w-3) & (map_y >= 2) & (map_y <= h-3)).astype('uint8')
+    return image, mask, pinhole, (fx, fy, cx, cy)
+
+
+def binary_features(bundle):
+    image, mask, pinhole, _ = bundle
+    orb = cv2.ORB_create(nfeatures=MAX_BINARY_FEATURES, fastThreshold=5, scaleFactor=1.25, edgeThreshold=12)
+    kp, desc = orb.detectAndCompute(image, mask*255)
+    if desc is None or len(desc) < 2:
+        return None
+    pixels = np.array([k.pt for k in kp[:MAX_BINARY_FEATURES]])
+    return np.asarray(pinhole(*pixels.T)).T+.5, desc[:MAX_BINARY_FEATURES]
+
+
+def calibrated_features(raw, intrinsics, camera=None, bundle=None):
+    bundle = bundle or wide_image(raw, intrinsics)
+    if bundle is None:
+        return None
+    image, mask, pinhole, (fx, fy, cx, cy) = bundle
     kp, desc = cv2.SIFT_create(nfeatures=MAX_WIDE_FEATURES, contrastThreshold=.017).detectAndCompute(image, mask)
     if desc is None or len(desc) < 2:
         return None
@@ -268,12 +301,12 @@ def triangulate(left, i, right, j):
     return xyz, keep
 
 
-def corroborated(result, candidates, pairs, xy, K, w, h):
+def corroborated(result, candidates, pairs, xy, K, w, h, *, anchors=None):
     """Check the pooled answer against the original, uncollapsed hypotheses.
     Two copies of the same wall can nominate the very same query pixels."""
     # Unlike measured depth, a pair of moving cameras can share the same pose
     # offset. Demand a residual budget of one pixel RMS per image coordinate.
-    if not result['reprojectionErrorPx'] <= np.sqrt(2.):
+    if not result['reprojectionErrorPx'] <= (2.5 if anchors is not None else np.sqrt(2.)):
         return False
     centre, rot = pose(result)
     pixels = np.array([m[1] for m in candidates])
@@ -285,13 +318,22 @@ def corroborated(result, candidates, pairs, xy, K, w, h):
 
     # No single reference can be essential. Require ten distinct query pixels
     # corroborating the pose even after removing every pair using that image.
+    observations = {}
     votes = {}
     for idx, (a, b) in zip(pixels[agree], np.asarray(pairs)[agree]):
         pixel = tuple(xy[idx].astype(int))
+        if anchors is not None:
+            observations.setdefault(a, set()).add(pixel)
         if pixel not in votes:
             votes[pixel] = {a, b}
         else:
             votes[pixel].intersection_update((a, b))
+    if anchors is not None:
+        # Rotating at one point is not independent support. Only voted-for
+        # registered pixels count, and the views must have a physical baseline.
+        supporting = [anchors[i] for i, points in observations.items() if len(points) >= 10]
+        if not any(np.linalg.norm(a-b) >= .1 for i, a in enumerate(supporting) for b in supporting[:i]):
+            return False
     used = {i for required in votes.values() for i in required}
     if not votes or any(sum(i not in required for required in votes.values()) < 10 for i in used):
         return False
@@ -346,7 +388,48 @@ def stereo_solve(raw, intrinsics, views, K, w, h):
             candidates.extend(zip(ratios[i, good]*ratios[j, good], good, xyz[keep]))
             pairs.extend([(i, j)]*len(good))
     result = solve(candidates, xy, K, w, h, ranked=True)
-    if result is None or not corroborated(result, candidates, pairs, xy, K, w, h):
+    if result is None:
+        return None
+    if not corroborated(result, candidates, pairs, xy, K, w, h):
+        return None, 0
+    return result, len(chosen)
+
+
+def sparse_solve(raw, intrinsics, views, K, w, h):
+    """Last resort for images short on SIFT features. Use only registered-depth
+    samples and corroborate on physically separated reference photos."""
+    if len(views) < 2:
+        return None
+    bundle = wide_image(raw, intrinsics)
+    if bundle is None:
+        return None
+    features = binary_features(bundle)
+    if features is None:
+        return None
+    xy, desc = features
+    bins = np.clip((xy * GRID / [w, h]).astype(int), 0, GRID-1)
+    cells = bins[:, 1]*GRID + bins[:, 0]
+    scores = np.zeros((len(views), GRID*GRID))
+    counts = np.zeros(len(views), dtype=int)
+    matcher = cv2.BFMatcher(cv2.NORM_HAMMING)
+    matched = []
+    for i, (train, xyz, _) in enumerate(views):
+        for a, b in matcher.knnMatch(desc, train, k=2):
+            if a.distance < .77*b.distance:
+                ratio = a.distance/b.distance
+                counts[i] += 1
+                cell = cells[a.queryIdx]
+                scores[i, cell] = max(scores[i, cell], 1-ratio)
+                matched.append((ratio, a.queryIdx, xyz[a.trainIdx], i))
+    chosen = complementary(scores, counts)
+    candidates = [(r, k, x) for r, k, x, i in matched if i in chosen]
+    result = solve(candidates, xy, K, w, h, ranked=True)
+    if not result or len(chosen) < 2:
+        return None
+    all_points = [(r, k, x) for r, k, x, i in matched]
+    pairs = [(i, i) for _, _, _, i in matched]
+    anchors = [centre for _, _, centre in views]
+    if not corroborated(result, all_points, pairs, xy, K, w, h, anchors=anchors):
         return None
     return result, len(chosen)
 
@@ -379,9 +462,15 @@ def localize(frame, ref):
     geometry = 'registered-depth'
     if result is None or result['inliers'] < 50:
         retry = stereo_solve(raw, k, ref.stereo, K, w, h)
-        if retry:
+        if retry is not None:
+            # A challenged pose is a veto. Never retry it with another descriptor.
             result, selected = retry
             geometry = 'triangulated'
+        elif ref.sparse and len(desc) < 800:
+            backup = sparse_solve(raw, k, ref.binary, K, w, h)
+            if backup:
+                result, selected = backup
+                geometry = 'wide-depth'
     if result is None:
         return None
     # A repeated texture can produce two strong but distant hypotheses. Independent PnP from
@@ -396,10 +485,10 @@ def localize(frame, ref):
     return result
 
 
-def answer(folder, data, prior):
+def answer(folder, data, prior, *, sparse=False):
     if not 2 <= len(data['frames']) <= 3:
         raise ValueError("Expected two or three queries")
-    ref = reference(folder, prior)
+    ref = reference(folder, prior, sparse=sparse)
     results = [localize(f, ref) for f in data['frames']]
     if inventory(folder)[1] != ref.fingerprint:
         raise ValueError("Reference changed during query")
@@ -412,12 +501,13 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('--session', type=Path, required=True)
     parser.add_argument('--serve', action='store_true')
+    parser.add_argument('--sparse-depth', action='store_true')
     args = parser.parse_args()
     if args.serve:
         cached = None
         # Exactly one reference in memory. A closed pipe ends the worker even on parent death.
         while line := sys.stdin.buffer.readline():
-            cached = answer(args.session, json.loads(line), cached)
+            cached = answer(args.session, json.loads(line), cached, sparse=args.sparse_depth)
             del line
     else:
-        answer(args.session, json.load(sys.stdin), None)
+        answer(args.session, json.load(sys.stdin), None, sparse=args.sparse_depth)
