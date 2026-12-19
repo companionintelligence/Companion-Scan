@@ -42,6 +42,7 @@ import com.companionintelligence.scan.quest.vision.OnnxVisionModel
 import com.companionintelligence.scan.quest.scene.RoomMapper
 import com.companionintelligence.scan.quest.scene.RoomPlane
 import com.companionintelligence.scan.quest.scene.SceneOverlay
+import com.companionintelligence.scan.quest.scene.SurfaceLayout
 import com.companionintelligence.scan.quest.scene.SceneAnchor
 import com.companionintelligence.scan.quest.scene.BoxEditor
 import com.companionintelligence.scan.quest.scene.bounded
@@ -298,6 +299,8 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
     private var lastOverlayMs = -500L
     private var lastOverlayLogMs = -2000L
     private val syncTool = SyncTool()
+    private val surfaceLayout = SurfaceLayout()
+    private val roomNorth get() = syncTool.point?.forward ?: Vec3.Z
     private val boxEditor = BoxEditor()
     private var boxEpoch = -1
     private var editHint: String? = null
@@ -393,7 +396,7 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
         super.onSceneReady()
         scene.setReferenceSpace(ReferenceSpace.STAGE)
         overlay?.close()
-        overlay = SceneOverlay(scene)
+        overlay = SceneOverlay(scene, surfaceLayout)
         trailOverlay?.close()
         trailOverlay = CaptureTrailOverlay(scene)
         systemManager.tryFindSystem<LocomotionSystem>()?.enableLocomotion(false)
@@ -458,14 +461,15 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
             val cursor = if (eye != null && capture.isCapturing) aimCursor(eye) else null
             val highlight = if (boxEditor.active) boxEditor.selectedId else selection
             overlay?.update(if (eye != null) frame else null, highlight, room.planes,
-                syncTool.mark()?.takeIf { room.planes.isNotEmpty() }, cursor, if (eye != null) liveEditor() else null)
+                syncTool.mark()?.takeIf { room.planes.isNotEmpty() }, cursor, if (eye != null) liveEditor() else null,
+                roomNorth)
             if (eye == null || !capture.isCapturing) trailOverlay?.hide()
             else trailOverlay?.update(capture.trail, epochs.current(), room.planes, eye.position)
             if (frame != null && now - lastOverlayLogMs >= 2000L) {
                 lastOverlayLogMs = now
                 Log.i(TAG, "scene: ${frame.anchors.size} boxes, ${room.planes.size} planes")
             }
-        }
+        } else overlay?.animate(now)
         if (now - lastUiMs >= UI_PERIOD_MS) {
             lastUiMs = now
             // Held while a scan runs or is saved: a code approved meanwhile, or a browser sign-in that finished, would sign in
@@ -1280,10 +1284,10 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
         val touching = panel.touchingPanel || panel.pressingCaptureControl
         val hands = if (touching) panelHands ?: desired else desired
         if (hands != panelHands) {
-            // Placed afresh over its new hand: left to follow, the panel would hold still where it is, since the hand that
-            // now presses it is the one it was over, until the new hand moved away by HandPanelFollower.BREAK_HOLD_M.
+            // Release the previous wrist's hold, keeping the actual visible pose
+            // for ray exclusion and the transition to the new wrist.
             if (panelHands != null) {
-                panelFollower.reset()
+                panelFollower.changeWrist()
                 Log.i(TAG, "[stylus] the panel follows the ${hands.panel.word} hand now")
             }
             panelHands = hands
@@ -1309,7 +1313,8 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
         val aDown = rightController != null && rightController.isActive &&
             (rightController.buttonState and ButtonBits.ButtonA) != 0
         val editing = panel.shownPage == ControlPanel.Page.EDIT && liveEditor() != null
-        val picking = freshHead() != null && !touching && (editing ||
+        val headTracked = freshHead() != null
+        val picking = headTracked && !touching && (editing ||
             panel.shownPage == ControlPanel.Page.MAIN || panel.shownPage == ControlPanel.Page.SCENE)
         val hand = hands.pressing
         val input = hand.of(leftController, rightController)
@@ -1360,6 +1365,9 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
         (held ?: mxInkFinding.found(stylus.hand) ?: stylus.hand)?.let {
             logStylus(now, it, held, leftHand, rightHand, leftController, rightController)
         }
+        // Shortcuts and release edges above still run when tracking is stale.
+        // Never carry a wrist pose into a stale head coordinate frame.
+        if (!headTracked) return
         val next = panelFollower.update(
             now, dt, head,
             panelHand = hands.panel.of(left, right),
@@ -1369,7 +1377,7 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
             recording = ::capture.isInitialized && capture.isCapturing,
             review = panel.shownPage == ControlPanel.Page.ROOM || panel.shownPage == ControlPanel.Page.CONSENT,
             startScreen = panel.shownPage == ControlPanel.Page.MAIN,
-            interacting = (touching && input?.isActive == true) || (gesture && down && pointer != null),
+            interacting = input?.isActive == true && (touching || (picking && down)),
             wrist = hands.panel,
             editing = panel.shownPage == ControlPanel.Page.EDIT,
         ) ?: return
@@ -1673,7 +1681,7 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
             syncTool.hit(ray, room.planes)?.second?.plus(Vec3.Y * .015) ?: return null
         } else {
             val frame = capture.sceneSnapshot(SystemClock.elapsedRealtimeNanos())
-            val marks = overlayMarks(frame, selection, room.planes, head.position, liveEditor())
+            val marks = overlayMarks(frame, selection, room.planes, head.position, liveEditor(), roomNorth, surfaceLayout)
             val target = pickMark(ray, head, marks, room.planes)?.takeIf { it.id > 0 } ?: return null
             target.caption
         }
@@ -1697,7 +1705,7 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
             return
         }
         val frame = capture.sceneSnapshot(SystemClock.elapsedRealtimeNanos())
-        val marks = overlayMarks(frame, selection, room.planes, head.position, liveEditor())
+        val marks = overlayMarks(frame, selection, room.planes, head.position, liveEditor(), roomNorth, surfaceLayout)
         val picked = pickMark(ray, head, marks, room.planes)
         editHint = null
         selection = picked?.id
@@ -1749,6 +1757,7 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
                 walk.mismatch(epochs.current(), mapped) == null && mapped.any { it.label == "Floor" }) syncTool.button else null,
             syncPrompt = if (syncLost) "Sync point lost. Set it again." else syncTool.prompt,
             syncPlaced = syncTool.point != null,
+            roomNorth = roomNorth,
             interruptedByTracking = interruptedByTracking && !scanning,
             boxes = boxStatus(uploading && walk != null && walk.mismatch(epochs.current(), mapped) == null),
             viewer = viewer,

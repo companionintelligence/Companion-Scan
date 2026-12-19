@@ -27,6 +27,74 @@ class SceneOverlayTest {
 
     private val anchor = Bearing(camera.position, node.centerRay).resolve(node, camera, null)!!
 
+    @Test fun revealFollowsTracksAcrossSelectionAndShortTrackingGaps() {
+        val box = overlayMarks(snapshot.copy(anchors = listOf(anchor)), null, emptyList()).single()
+        val fresh = box.copy(id = 11L)
+        val selected = box.copy(selected = true)
+        val times = TagArrivals()
+        times.update(1000, listOf(box))
+        assertEquals(1000L, times.since(box))
+        times.update(1100, listOf(fresh, box))
+        assertEquals(1000L, times.since(box))
+        assertEquals(1100L, times.since(fresh))
+        times.update(1200, listOf(selected))
+        assertNull(times.since(selected))
+        times.update(1480, listOf(box, fresh))
+        assertTrue(1480 - times.since(box)!! >= REVEAL_MS)
+        assertEquals(1100L, times.since(fresh))
+        times.update(2500, listOf(fresh))
+        assertEquals(2500L, times.since(fresh))
+        for ((start, end) in listOf(0L to 155L, 75L to 280L, 190L to REVEAL_MS)) {
+            val values = (-10L..600L).map { reveal(it, start, end) }
+            assertEquals(0f, values.first(), 0f)
+            assertEquals(1f, values.last(), 0f)
+            assertTrue(values.zipWithNext().all { (a, b) -> a <= b })
+        }
+    }
+
+    @Test fun tagFloatsOffTheObjectButThePinAndTheVolumeStayFixed() {
+        val held = snapshot.copy(anchors = listOf(anchor))
+        val a = overlayMarks(held, null, emptyList(), camera.position).single()
+        val b = overlayMarks(held, anchor.id, emptyList(), camera.position + Vec3.Z).single()
+        assertEquals(a.path, b.path)
+        assertEquals(a.pin, b.pin)
+        assertEquals(anchor.center.y + anchor.halfSize.y, a.pin!!.y, 1e-6)
+        assertTrue((a.caption - a.pin).length() > .12)
+        assertTrue(TAG_WIDTH < TAG_HIT_WIDTH && TAG_HEIGHT < TAG_HIT_HEIGHT)
+        assertEquals(TagCategory.FURNITURE.rgb, a.tag.accent)
+        assertEquals(a.tag.category, b.tag.category)
+        assertEquals(GOLD, b.tag.accent)
+    }
+
+    @Test fun reuseRoomLayoutUntilTheHeadingOrMapChangesAndReleaseItWhenHidden() {
+        val layout = SurfaceLayout()
+        val planes = listOf(wall, wall.copy(id = -2L, label = "Door frame"))
+        val original = layout.marks(planes, null, Vec3.Z)
+        assertTrue(original === layout.marks(planes.toList(), 2, Vec3.Z))
+        assertFalse(original === layout.marks(planes, null, Vec3.X))
+        assertEquals(-2L, layout.marks(planes, -2L, Vec3.X).first().id)
+        assertEquals(planes, layout.visible)
+        assertTrue(layout.marks(emptyList(), null, Vec3.Z).isEmpty())
+        assertTrue(layout.visible.isEmpty())
+    }
+
+    @Test fun localHeadingChangesOnlyTheBadgeAndExpandsThePickedSurface() {
+        val floor = RoomPlane(-2L, "Floor", listOf(
+            Vec3(-1.0, -.25, -1.0), Vec3(1.0, -.25, -1.0), Vec3(1.0, -.25, 1.0), Vec3(-1.0, -.25, 1.0),
+        ))
+        val planes = listOf(wall, floor)
+        val (a, f) = overlayMarks(null, null, planes)
+        val b = overlayMarks(null, wall.id, planes, north = Vec3.X).first()
+        assertEquals("F", f.tag.label)
+        assertEquals("N", a.tag.label)
+        assertEquals("W · Wall", b.tag.label)
+        assertEquals(a.path, b.path)
+        assertEquals(a.caption, b.caption)
+        assertEquals(a.text, b.text)
+        assertTrue(a.tag.compact)
+        assertFalse(b.tag.compact)
+    }
+
     @Test fun oneUnconfirmedPhotoNeverFlashesAndTheRoomStillRenders() {
         assertTrue(overlayMarks(snapshot, null, emptyList()).isEmpty())
         assertEquals(wall.id, overlayMarks(snapshot, node.id, listOf(wall)).single().id)

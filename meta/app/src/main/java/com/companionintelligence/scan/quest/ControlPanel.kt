@@ -41,6 +41,7 @@ import android.widget.TextView
 import com.companionintelligence.scan.quest.auth.WebPairing
 import com.companionintelligence.scan.quest.qr.QrView
 import com.companionintelligence.scan.quest.pose.RigidPose
+import com.companionintelligence.scan.quest.pose.Vec3
 import com.companionintelligence.scan.quest.scene.RoomPlane
 import com.companionintelligence.scan.quest.scene.RoomSnapshot
 import com.companionintelligence.scan.quest.scene.RoomRecovery
@@ -158,6 +159,8 @@ class ControlPanel(
         val syncPlaced: Boolean = false,
         val interruptedByTracking: Boolean = false,
         val boxes: Boxes? = null,
+        /** Local +Z until a sync arrow sets the room reference. */
+        val roomNorth: Vec3 = Vec3.Z,
     )
 
     enum class BoxAction { CREATE, MOVE, FIT, RENAME, DELETE, UNDO, CANCEL, CLEAR }
@@ -902,6 +905,13 @@ class ControlPanel(
         }
         private val image = SceneImage(ui.context) { choose(it, false) }
         private val map = RoomMapView(ui.context)
+        private val mapLegend = ui.text("", Type.SMALL, Theme.ACCENT).apply {
+            visibility = View.GONE
+            gravity = Gravity.CENTER_VERTICAL
+            maxLines = 1
+            includeFontPadding = false
+            ui.autoSize(this, Type.STATUS_MIN, Type.SMALL)
+        }
         private val status = ui.text("", Type.SMALL, Theme.BODY).apply {
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
@@ -1106,6 +1116,7 @@ class ControlPanel(
             orientation = LinearLayout.VERTICAL
             addView(status, ui.rowParams(32f))
             addView(history, ui.rowParams(Dimen.SMALL))
+            addView(mapLegend, ui.rowParams(26f))
             val leftColumn = LinearLayout(ui.context).apply {
                 orientation = LinearLayout.VERTICAL
                 addView(image, LinearLayout.LayoutParams(MATCH, 0, 1f))
@@ -1233,8 +1244,14 @@ class ControlPanel(
             image.show(if (planes) null else selected, if (planeSelected) null else sceneSelection)
             val showMap = planes && scene.roomSurfaces.isNotEmpty()
             map.visibility = if (showMap) View.VISIBLE else View.GONE
+            mapLegend.visibility = if (showMap && !asking) View.VISIBLE else View.GONE
             if (showMap) {
-                map.show(scene.roomSurfaces, scene.viewer, item?.id)
+                map.show(scene.roomSurfaces, scene.viewer, item?.id, if (scene.syncPlaced) scene.roomNorth else Vec3.Z)
+                set(mapLegend, when {
+                    map.northDegrees == null -> "Local N unavailable   ·   F floor   ·   C ceiling"
+                    scene.syncPlaced -> "Local N = sync arrow   ·   F floor   ·   C ceiling"
+                    else -> "Local N = Quest forward   ·   F floor   ·   C ceiling"
+                })
             } else map.show(emptyList(), null, null)
             val fullText = image.visibility == View.GONE && !showMap
             val detailHeight = if (fullText) MATCH else ui.px(66f)

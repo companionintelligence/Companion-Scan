@@ -3,11 +3,13 @@ package com.companionintelligence.scan.quest
 import com.companionintelligence.scan.quest.pose.Quat
 import com.companionintelligence.scan.quest.pose.RigidPose
 import com.companionintelligence.scan.quest.pose.Vec3
+import com.companionintelligence.scan.quest.pose.angleBetween
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlin.math.exp
 
 class HandPanelTest {
     private val eps = 1e-9
@@ -35,15 +37,24 @@ class HandPanelTest {
         for (side in Hand.entries) {
             val follower = HandPanelFollower(.208)
             val wrist = Vec3(side.of(-.22, .22), 1.3, .43)
-            val placed = follower.update(0, 0.0, head, wrist, null, recording = true, wrist = side)
+            val placed = follower.update(0, 0.0, head, wrist, null, recording = true, wrist = side)!!
             assertNull(follower.update(180, .01, head, null, null, recording = true, wrist = side))
             assertEquals(placed, follower.current)
-            val standby = follower.update(800, .01, head, null, null, recording = true, wrist = side)!!
-            assertEquals(side.of(-.24, .24), standby.position.x, eps)
-            assertTrue(standby.position.z > .5)
-            assertEquals(placed, follower.update(820, .01, head, wrist, null, recording = true, wrist = side))
+            val first = follower.update(800, .01, head, null, null, recording = true, wrist = side)!!
+            assertTrue(first.position.z > placed.position.z)
+            assertTrue((first.position - placed.position).length() < .05)
+            for (t in 810L..1200L step 10) follower.update(t, .01, head, null, null, recording = true, wrist = side)
+            val standby = follower.current!!
+            assertEquals(side.of(-.24, .24), standby.position.x, .006)
+            assertEquals(.65, standby.position.z, .006)
+            assertNull(follower.update(1210, .01, head, wrist, null, recording = true, wrist = side))
+            assertEquals(standby, follower.current)
+            for (t in 1220L..1700L step 10) follower.update(t, .01, head, wrist, null, recording = true, wrist = side)
+            val restored = follower.current!!
+            assertTrue((placed.position - restored.position).length() < .004)
+            assertTrue(angleBetween(placed.rotation, restored.rotation) < .02)
             val turned = head.copy(rotation = Quat.fromAxisAngle(Vec3.Y, 1.7))
-            val visible = follower.update(830, .01, turned, wrist, null, recording = true, wrist = side)!!
+            val visible = follower.update(1710, .01, turned, wrist, null, recording = true, wrist = side)!!
             assertTrue((visible.position - head.position).dot(turned.rotation.rotate(Vec3.Z)) > .5)
         }
     }
@@ -142,10 +153,8 @@ class HandPanelTest {
         val placed = update(1_000, stylus, right)!!
         assertEquals("over the right hand", HandPanelPlacement.aboveHand(right, head.position, 0.26).position, placed.position)
         // The stylus moving about, away from the panel, does not move it.
-        val still = update(1_011, stylus + Vec3(-0.1, 0.2, 0.0), right)!!
-        assertEquals(placed.position.x, still.position.x, eps)
-        assertEquals(placed.position.y, still.position.y, eps)
-        assertEquals(placed.position.z, still.position.z, eps)
+        assertNull(update(1_011, stylus + Vec3(-0.1, 0.2, 0.0), right))
+        assertEquals(placed, follower.current)
         // The stylus close to the panel: it holds still while the right hand moves a little.
         val near = placed.position + Vec3(0.0, 0.0, -0.1)
         assertNull(update(1_022, near, right + Vec3(0.05, 0.0, 0.0)))
@@ -160,7 +169,102 @@ class HandPanelTest {
         assertNull("within the grace", follower.update(1_500, 0.5, head, null, null))
         val front = follower.update(1_800, 0.3, head, null, null)
         assertNotNull("after it", front)
-        assertEquals(0.65, front!!.position.z, eps)
+        assertTrue("one slow frame does not teleport the panel", front!!.position.z < .55)
+        for (t in 1810L..2200L step 10) follower.update(t, .01, head, null, null)
+        assertEquals(0.65, follower.current!!.position.z, .006)
+    }
+
+    @Test fun intermittentHandSamplesCannotBounceAnIdleMenuBetweenDocks() {
+        val follower = HandPanelFollower(.208)
+        val start = follower.update(0, .01, head, null, null, startScreen = true)!!
+        for (t in 10L..500L step 10) {
+            val flicker = if (t % 50L == 0L) null else hand
+            assertNull(follower.update(t, .01, head, flicker, null, startScreen = true))
+            assertEquals(start, follower.current)
+        }
+        for (t in 510L..590L step 10) assertNull(follower.update(t, .01, head, hand, null, startScreen = true))
+        val moving = follower.update(600, .01, head, hand, null, startScreen = true)!!
+        assertTrue((moving.position - start.position).length() in .001..0.065)
+        assertTrue(angleBetween(moving.rotation, start.rotation) in .001..0.15)
+    }
+
+    @Test fun aWristNearTheEdgeHoldsThroughSmallAlternatingHeadTurns() {
+        val follower = HandPanelFollower(.208)
+        val wrist = Vec3(-.22, 1.3, .43)
+        val start = follower.update(0, .01, head, wrist, null, startScreen = true)
+        val towardEdge = head.copy(rotation = Quat.fromAxisAngle(Vec3.Y, .46))
+        for (t in 10L..1500L step 10) {
+            val eye = if (t % 40L == 0L) head else towardEdge
+            assertNull(follower.update(t, .01, eye, wrist, null, startScreen = true))
+            assertEquals(start, follower.current)
+        }
+    }
+
+    @Test fun fallbackPositionAndRotationFollowElapsedTimeAtDifferentRefreshRates() {
+        val turned = head.copy(rotation = Quat.fromAxisAngle(Vec3.Y, .55))
+        val target = HandPanelPlacement.inFront(head.position, turned.rotation.rotate(Vec3.Z))
+        for (ms in listOf(10L, 20L, 35L)) {
+            val follower = HandPanelFollower(.208)
+            val start = follower.update(0, 0.0, head, null, null)!!
+            for (t in ms..140L step ms) {
+                val next = follower.update(t, ms / 1000.0, turned, null, null)!!
+                val remaining = exp(-t / 1000.0 / HandPanelFollower.FOLLOW_S)
+                assertEquals((target.position - start.position).length() * remaining, (target.position - next.position).length(), eps)
+                assertEquals(angleBetween(start.rotation, target.rotation) * remaining, angleBetween(next.rotation, target.rotation), 1e-6)
+            }
+        }
+    }
+
+    @Test fun briefLossOfTheOperatingHandDoesNotMoveTheTargetDuringAReach() {
+        val follower = HandPanelFollower(.208)
+        val start = follower.update(0, .01, head, hand, null)!!
+        val near = start.position - Vec3.Z * .1
+        assertNull(follower.update(10, .01, head, hand, near))
+        val moved = hand + Vec3.X * .06
+        assertNull(follower.update(100, .01, head, moved, null))
+        assertEquals(start, follower.current)
+        assertNotNull(follower.update(150, .01, head, moved, null))
+    }
+
+    @Test fun invalidHeadAndFrameTimingDoNotPoisonTheCurrentPose() {
+        val follower = HandPanelFollower(.208)
+        val start = follower.update(0, .01, head, hand, null)!!
+        val bad = head.copy(position = Vec3(Double.NaN, 0.0, 0.0))
+        assertNull(follower.update(10, .01, bad, hand, null))
+        assertNull(follower.update(20, Double.NaN, head, hand + Vec3.X * .07, null))
+        assertEquals(start, follower.current)
+        follower.changeWrist()
+        assertEquals(start, follower.current)
+        follower.reset()
+        assertNull(follower.current)
+    }
+
+    @Test fun switchingWristsEasesAcrossEvenWhenTheOldHandIsStillUnderThePanel() {
+        val follower = HandPanelFollower(.208)
+        val left = Vec3(-.22, 1.3, .43)
+        val right = Vec3(.22, 1.3, .43)
+        val before = follower.update(0, .01, head, left, right)!!
+        follower.changeWrist()
+        var previous = before
+        for (t in 10L..600L step 10) {
+            follower.update(t, .01, head, right, left, wrist = Hand.RIGHT)
+            val next = follower.current!!
+            assertTrue(next.position.x >= previous.position.x)
+            assertTrue((next.position - previous.position).length() < .06)
+            previous = next
+        }
+        assertEquals(-before.position.x, previous.position.x, .004)
+    }
+
+    @Test fun editRayRemainsClearEvenDuringFallbackWithAnOccludedWrist() {
+        val follower = HandPanelFollower(.208)
+        val wrist = Vec3(0.0, 1.49, .43)
+        val start = follower.update(0, .01, head, wrist, null)!!
+        assertEquals(0.0, start.position.x, eps)
+        for (t in 10L..1200L step 10) {
+            follower.update(t, .01, head, if (t < 200L) wrist else null, null, editing = true)
+            assertTrue(follower.current!!.position.x < -.16)
+        }
     }
 
     @Test fun qrReaderClearsTheLineOfSightEvenWhenLookingDownAtTheCode() {
