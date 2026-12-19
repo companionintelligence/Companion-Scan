@@ -1,3 +1,5 @@
+import { projectToFrame, type ProjectableFrame } from '../shared/frame-projection.ts'
+import type { ScenePlane } from '../world/types.ts'
 import { ViewArc, type ArcLens, type ArcProgress } from './view-arc.ts'
 import type { Pose } from '../ar/provider'
 import type { ScaleMode } from '../world/scale-mode'
@@ -107,6 +109,7 @@ export function viewSummary({ count, arc, object }: PhotoGuide): string {
  * of how much of a surface the photos actually see.
  */
 export class RoomPhotoViews {
+  private lenses: ProjectableFrame[] = []
   private epoch = -1
   private run: string | null = null
   private samples: Record<'down' | 'up', Sample[]> = { down: [], up: [] }
@@ -120,6 +123,7 @@ export class RoomPhotoViews {
   private shifted = false
 
   reset(): void {
+    this.lenses = []
     this.epoch = -1
     this.run = null
     this.samples = { down: [], up: [] }
@@ -149,6 +153,13 @@ export class RoomPhotoViews {
     const sample = { ray, position: { ...frame.pose.position } }
     // Headings describe camera angles only. Arbitrary 8th Wall units cannot confirm a step.
     const metric = frame.scaleMode === 'native-metric' || frame.scaleMode === 'webxr-metric'
+    if (metric && frame.intrinsics) {
+      // Retain acknowledged lenses, never image bytes. Decimate the older
+      // sweep instead of forgetting the start of a long walk.
+      if (this.lenses.length >= 128) this.lenses = this.lenses.filter((_,i) => i % 2 === 0)
+      this.lenses.push({ pose: { position: sample.position, rotation: { ...frame.pose.rotation } },
+        intrinsics: { ...frame.intrinsics } })
+    }
     this.arc.accept(frame.pose, ray, metric, frame.capturedAt, frame.intrinsics)
     if (Math.abs(ray.y) >= STEEP) {
       const bucket = ray.y < 0 ? this.samples.down : this.samples.up
@@ -177,6 +188,40 @@ export class RoomPhotoViews {
           this.recent.push(sample)
           if (this.recent.length > 16) this.recent.shift()
         }
+      }
+    }
+  }
+
+  /** Framing hint only. Occlusion and colour are checked by the mesh worker. */
+  missingSurface(planes: readonly ScenePlane[] | undefined, epoch: number, run: string | null) {
+    if (this.epoch !== epoch || this.run !== run || !this.lenses.length || !planes) return
+    let wall = 0
+    for (const p of planes.slice(0, 64)) {
+      if ((p.epoch ?? 0) !== epoch || !(p.areaM2 > .25) || p.outline.length < 3 || !p.semanticLabel) continue
+      const label = p.semanticLabel
+      if (!['floor','ceiling','wall','table','desk','counter','shelf'].includes(label)) continue
+      if (label === 'wall') wall++
+      const center = { x:0, y:0, z:0 }
+      const n = p.outline.length
+      for (const [x,y,z] of p.outline) {
+        center.x += x/n
+        center.y += y/n
+        center.z += z/n
+      }
+      if (!Object.values(center).every(Number.isFinite)) continue
+      for (let i=0; i<4; i++) {
+        const corner = p.outline[Math.floor(n*i/4)]
+        const target = { x:.4*center.x+.6*corner[0], y:.4*center.y+.6*corner[1], z:.4*center.z+.6*corner[2] }
+        if (this.lenses.some(lens => {
+          const hit = projectToFrame(lens,target,{ farM: 16 })
+          if (!hit) return false
+          const x = hit.u/lens.intrinsics.width, y = hit.v/lens.intrinsics.height
+          return Math.min(x,y,1-x,1-y) > .06
+        })) continue
+        const pos = this.lenses.at(-1)!.pose.position
+        const high = target.y > pos.y+.55, low = target.y < pos.y-.55
+        const name = label === 'wall' ? 'wall '+wall : 'the '+label
+        return 'Aim ' + (high ? 'up ' : low ? 'down ' : '') + 'at '+name+'. Overlap the edge.'
       }
     }
   }

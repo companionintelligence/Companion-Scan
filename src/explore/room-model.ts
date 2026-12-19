@@ -16,6 +16,8 @@ export interface RoomModel {
   texture?: number
   estimated?: number
   missing?: number
+  surfacePhotos?: Map<string, number>
+  returnView?: { id:string; aim:number[]; from:number[]; trail:number[][] }
   scale?: ScaleKind | 'relative' | 'unspecified'
   fieldNote?: string
   pointSource?: string
@@ -205,6 +207,21 @@ export function inspectRoom(file: ArrayBuffer): RoomModel {
       result.texture = fraction(metadata.photo)
       result.estimated = fraction(metadata.estimated)
       result.missing = fraction(metadata.missing)
+      const gaps = metadata.photoGaps
+      if (record(gaps) && Array.isArray(gaps.surfaces) && gaps.surfaces.length <= 128) {
+        const ids = new Set(result.anchors.filter(a => a.role === 'surface').map(a => a.id))
+        result.surfacePhotos = new Map()
+        for (const item of gaps.surfaces) {
+          if (record(item) && string(item.id) && ids.has(item.id) &&
+            typeof item.fraction === 'number' && item.fraction >= 0 && item.fraction <= 1)
+            result.surfacePhotos.set(item.id, item.fraction)
+        }
+        const v = gaps.next
+        if (record(v) && string(v.id) && result.surfacePhotos.has(v.id) && vec(v.from,3) && vec(v.aim,3) &&
+          Array.isArray(v.trail) && v.trail.length <= 192 && v.trail.every(t => vec(t,3))) {
+          result.returnView = { id:v.id, aim:v.aim, from:v.from, trail:v.trail }
+        }
+      }
       if (metadata.source === 'mesh' || metadata.source === 'planes') result.reconstructed = metadata.source
       if (string(metadata.pointSource)) result.pointSource = metadata.pointSource
       if (string(metadata.fieldNote)) result.fieldNote = metadata.fieldNote

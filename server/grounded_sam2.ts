@@ -15,7 +15,9 @@ export function maskEngineName(engine: unknown) {
   return engine === 'rf-detr-seg-nano' ? 'RF-DETR-Seg Nano' : 'Grounded SAM 2'
 }
 const WORKER = fileURLToPath(new URL('scripts/grounded_sam2_worker.py', REPO_ROOT))
-const DEFAULT_PROMPT = 'chair, table, sofa, monitor, laptop, keyboard, bottle, cup, potted plant, lamp'
+// NanoDet's live COCO vocabulary omits storage and lighting. Include them on
+// the offline mask pass without lowering the confidence floor of the live detector.
+export const DEFAULT_PROMPT = 'chair, table, sofa, monitor, laptop, keyboard, bottle, cup, potted plant, lamp, cabinet, shelf, bed, dresser, painting'
 const SETUP = 'Run npm run setup:grounded-sam2 on the Scan server to install the worker dependencies and both checkpoints.'
 
 export function maskRequestProblem(payload: Record<string, unknown>): string | null {

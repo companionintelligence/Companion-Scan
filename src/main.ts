@@ -3808,6 +3808,7 @@ async function main() {
       trackingOnly: headsetPreview(provider),
       photosSent: latestKeyframeCount,
       setupAvailable: scene?.roomSetupAvailable ?? false,
+      framingHint: recordingPose ? roomPhotoViews.missingSurface(planes, frame.epoch, store.arRunId) : undefined,
     }))
 
     // Sample how much light the camera is getting, on a live frame rather than

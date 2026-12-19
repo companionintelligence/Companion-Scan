@@ -4,6 +4,8 @@ import { transformPoint } from '../../src/world/geo.ts'
 import { objectEarthFrame } from '../../src/world/object-earth.ts'
 import type { WorldProject, Vec3 } from '../../src/world/types.ts'
 import type { SceneGraph, SceneGraphNode } from '../../src/world/scene-graph.ts'
+import { maskSource, type ScanTags } from '../scan_tags.ts'
+import { meshInputs } from '../object_mesh.ts'
 import { buildSceneGraph, type SceneTag } from './graph.ts'
 
 function visibleTags(doc: Document, world: WorldProject, visit: (node: Node, tag: SceneTag) => void) {
@@ -38,9 +40,22 @@ function visibleTags(doc: Document, world: WorldProject, visit: (node: Node, tag
   }
 }
 
-export function collectSceneTags(doc: Document, world: WorldProject): SceneTag[] {
+export function collectSceneTags(doc: Document, world: WorldProject, evidence?: ScanTags): SceneTag[] {
   const tags: SceneTag[] = []
-  visibleTags(doc, world, (_, tag) => tags.push(tag))
+  const views = new Map(evidence && meshInputs(evidence).map(input => [input.objectId, input]))
+  visibleTags(doc, world, (node, tag) => {
+    const id = maskSource(node)
+    const input = id && views.get(id)
+    if (input) {
+      const { view } = input
+      tag.sourceView = {
+        file: view.file, imageSha256: view.imageSha256, bboxPx: view.bboxPx,
+        support: { views: input.views, samples: view.depthSamples, coverage: view.depthCoverage,
+          maskSha256: view.maskSha256, index: view.index, source: input.source },
+      }
+    }
+    tags.push(tag)
+  })
   return tags
 }
 

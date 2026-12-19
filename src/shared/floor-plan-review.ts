@@ -1,0 +1,149 @@
+/** Non-destructive plan corrections. The browser previews and the exporter replays the same commands. */
+import type { FloorPlanEstimatedOpening, FloorPlanFile, FloorPlanOpening, FloorPlanWall } from '../world/manifests.ts'
+
+type Point = [number, number]
+type Opening = FloorPlanOpening | FloorPlanEstimatedOpening
+export type ReviewPlan = Omit<FloorPlanFile, 'openings'> & { openings?: Opening[]; reviewed?: boolean }
+export type PlanEdit =
+  | { kind: 'corner'; room: number; vertex: number; x: number; y: number }
+  | { kind: 'opening'; index: number; wall: number; offset: number }
+export const MAX_PLAN_EDITS = 128
+const round = (n: number) => Math.round(n * 1000) / 1000
+const near = ([x, y]: Point, [u, v]: Point, limit: number) => Math.hypot(x - u, y - v) <= limit
+const length = (wall: FloorPlanWall) => Math.hypot(wall.x2 - wall.x1, wall.y2 - wall.y1)
+export const hostWall = (o: Opening) => 'wall' in o ? o.wall : o.wallIndex
+const width = (o: Opening) => 'width' in o ? o.width : o.widthM
+
+export function checkReviewPlan(plan: ReviewPlan): void {
+  if (plan?.schemaVersion !== 1 || plan.units !== 'm' || plan.frame !== 'scan' || plan.upAxis !== 'y') {
+    throw Error('This tool needs a metric scan-frame plan.')
+  }
+  if (plan.possibleMultipleLevels) throw Error('Separate the levels and regenerate the plan first.')
+  if (!plan.rooms?.length || !plan.walls?.length) throw Error('Scan the missing walls to close the room first.')
+  const valid = (v: number) => Number.isFinite(v) && Math.abs(v) < 10000
+  if (plan.rooms.length > 128 || plan.walls.length > 512 || (plan.openings?.length ?? 0) > 512 ||
+    (plan.section && (!Number.isFinite(plan.section.height) || !Number.isFinite(plan.section.thickness) ||
+      plan.section.points.length > 4096 || plan.section.points.some(([x, y]) => !valid(x) || !valid(y)))) ||
+    plan.rooms.reduce((sum, room) => sum + room.polygon.length, 0) > 1024 ||
+    plan.rooms.some(room => room.polygon.length < 3 || room.polygon.length > 256 || room.polygon.some(([x,y]) => !valid(x) || !valid(y))) ||
+    plan.walls.some(w => ![w.x1, w.y1, w.x2, w.y2].every(valid) || length(w) < .01) ||
+    plan.openings?.some(o => ![o.x1, o.y1, o.x2, o.y2, width(o)].every(valid) || width(o) < .01)) {
+    throw Error('The plan contains invalid or oversized geometry.')
+  }
+}
+
+function signedArea(poly: Point[]) {
+  let twice = 0
+  for (let i = 0; i < poly.length; i++) {
+    const a = poly[i], b = poly[(i + 1) % poly.length]
+    twice += a[0] * b[1] - b[0] * a[1]
+  }
+  return twice / 2
+}
+
+function perimeter(poly: Point[]) {
+  const side = (a: Point, b: Point, c: Point) => (b[0]-a[0]) * (c[1]-a[1]) - (b[1]-a[1]) * (c[0]-a[0])
+  let total = 0
+  for (let i = 0; i < poly.length; i++) {
+    const a = poly[i], b = poly[(i + 1) % poly.length]
+    if (near(a, b, .03)) throw Error('Keep at least 3 cm between corners.')
+    total += Math.hypot(b[0] - a[0], b[1] - a[1])
+    for (let j = i + 2; j < poly.length; j++) {
+      const c = poly[j], d = poly[(j + 1) % poly.length]
+      if (d === a || [0, 1].some(k => Math.max(a[k], b[k]) < Math.min(c[k], d[k]) || Math.max(c[k], d[k]) < Math.min(a[k], b[k]))) continue
+      if (side(a,b,c) * side(a,b,d) <= 0 && side(c,d,a) * side(c,d,b) <= 0) throw Error('The outline would cross itself.')
+    }
+  }
+  return total
+}
+
+/** Distance along the host wall from its first end, independent of the opening's direction. */
+export function hostOffset(w: FloorPlanWall, o: Opening) {
+  const x = (o.x1 + o.x2) / 2 - w.x1, y = (o.y1 + o.y2) / 2 - w.y1
+  return ((w.x2 - w.x1) * x + (w.y2 - w.y1) * y) / length(w) - width(o) / 2
+}
+
+function attach(plan: ReviewPlan, index: number, wall: number, offset: number) {
+  const w = plan.walls[wall], o = plan.openings?.[index]
+  if (!Number.isInteger(index) || !Number.isInteger(wall) || !o || !w || !Number.isFinite(offset)) throw Error('Choose an opening and wall.')
+  const len = length(w), end = offset + width(o)
+  if (offset < 0 || end > len + 1e-6) throw Error('The opening would extend past the wall.')
+  if ('topZ' in o && (o.bottomZ < (w.bottomZ ?? plan.floorZ ?? -Infinity) || o.topZ > (w.topZ ?? plan.ceilingZ ?? Infinity))) {
+    throw Error('The opening is outside the height of this wall.')
+  }
+  for (const other of plan.openings ?? []) {
+    if (o === other || hostWall(other) !== wall) continue
+    if ('topZ' in o && 'topZ' in other && (o.topZ <= other.bottomZ || o.bottomZ >= other.topZ)) continue
+    const start = hostOffset(w, other)
+    if (end > start + .001 && offset < start + width(other) - .001) throw Error('This overlaps another opening.')
+  }
+  if ('wall' in o) { o.wall = wall; o.offset = offset } else o.wallIndex = wall
+  const dx = (w.x2 - w.x1) / len, dy = (w.y2 - w.y1) / len
+  o.x1 = w.x1 + offset * dx
+  o.y1 = w.y1 + offset * dy
+  o.x2 = w.x1 + end * dx
+  o.y2 = w.y1 + end * dy
+}
+
+function apply(plan: ReviewPlan, edit: PlanEdit) {
+  if (edit.kind === 'opening') return attach(plan, edit.index, edit.wall, edit.offset)
+  if (edit.kind !== 'corner' || !Number.isInteger(edit.room) || !Number.isInteger(edit.vertex)) throw Error('Choose a corner.')
+  const from = plan.rooms[edit.room]?.polygon[edit.vertex]
+  if (!from || !Number.isFinite(edit.x) || !Number.isFinite(edit.y) || !near(from, [edit.x, edit.y], 5)) {
+    throw Error('Move a corner by at most 5 m.')
+  }
+  const to: Point = [round(edit.x), round(edit.y)]
+  let total = 0, area = 0
+  for (const room of plan.rooms) {
+    const old = signedArea(room.polygon)
+    room.polygon = room.polygon.map(p => near(p, from, .02) ? [...to] : p)
+    const next = signedArea(room.polygon)
+    if (old * next <= 0 || Math.abs(next) < .1) throw Error('The room would collapse or turn inside out.')
+    total += perimeter(room.polygon)
+    area += Math.abs(next)
+    room.areaM2 = round(Math.abs(next))
+  }
+  plan.areaM2 = round(area)
+  plan.perimeterM = round(total)
+  // Short gaps between a fitted segment and its corner are normal. Bring all matching ends together.
+  for (const [i, w] of plan.walls.entries()) {
+    const radius = Math.min(.15, length(w) * .45)
+    const start = near([w.x1, w.y1], from, radius), stop = near([w.x2, w.y2], from, radius)
+    if (!start && !stop) continue
+    const old = { ...w }
+    if (start) [w.x1, w.y1] = to
+    if (stop) [w.x2, w.y2] = to
+    if (length(w) < .03) throw Error('The wall would collapse.')
+    w.lengthM = round(length(w))
+    for (const [n, o] of (plan.openings ?? []).entries()) {
+      if (hostWall(o) === i) attach(plan, n, i, Math.max(0, hostOffset(old, o)))
+    }
+  }
+}
+
+/** Discard the draft to undo. No object held by the source plan changes. */
+export function reviewPlan(source: ReviewPlan, edits: PlanEdit[]): ReviewPlan {
+  checkReviewPlan(source)
+  if (!Array.isArray(edits) || edits.length > MAX_PLAN_EDITS) throw Error('Export this draft before adding more edits.')
+  const plan = structuredClone(source)
+  for (const edit of edits) apply(plan, edit)
+  if (edits.length) plan.reviewed = true
+  checkReviewPlan(plan)
+  return plan
+}
+
+/** Fraction of wall length corroborated by the optional section. A doorway may legitimately be blank. */
+export function sectionSupport(plan: ReviewPlan): number[] {
+  const points = plan.section?.points
+  if (!points?.length) return []
+  return plan.walls.map(w => {
+    const len = length(w), dx = (w.x2-w.x1)/len, dy = (w.y2-w.y1)/len
+    const bins = new Uint8Array(Math.min(2048, Math.max(3, Math.ceil(len/.2))))
+    for (const p of points) {
+      const x = p[0] - w.x1, y = p[1] - w.y1
+      const t = (x * dx + y * dy) / len
+      if (t >= 0 && t < 1 && Math.abs(x * dy - y * dx) <= .15) bins[Math.floor(t * bins.length)] = 1
+    }
+    return bins.reduce((sum, value) => sum + value, 0) / bins.length
+  })
+}

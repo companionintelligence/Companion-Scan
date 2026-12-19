@@ -90,3 +90,64 @@ test('an unusable cloud plan cannot turn a Quest bounding rectangle into a measu
   const usable: ScanInput = { ...input, floorPlan: { ...input.floorPlan!, units: 'm' } }
   assert.equal(estimateFloorArea([usable]).area?.value, 20)
 })
+
+// The floor and ceiling planes are absent. Only the mesh supplies horizontal returns.
+// The mesh reaches 3.2 of the room's 4 metres, so its own outline cannot supply the area.
+function meshRoom(wallPlanes = walls(shape), reach = 3.2) {
+  const room = { ...fixture.finalize.room, planes: wallPlanes }
+  const sceneGraph = questRoom(room, [questCamera(fixture.meta)])
+  if (typeof sceneGraph === 'string') throw new Error(sceneGraph)
+  const slab = (y: number) => [0, y, 0, reach, y, 0, reach, y, -2, 0, y, -2]
+  const roomMesh = {
+    epoch: room.epoch, positions: [...slab(0.01), ...slab(2.49)],
+    indices: [0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7, 0, 1, 5],
+  }
+  return { sceneGraph, roomMesh }
+}
+
+test('Quest mesh and closed walls recover the recess without horizontal plane annotations', () => {
+  const meta = meshRoom()
+  const result = plan(meta)
+  assert.equal(result.areaM2, 10)
+  assert.equal(result.perimeterM, 14)
+  assert.equal(result.rooms[0]?.method, 'wall-loop')
+  assert.equal(result.rooms[0]?.polygon.length, 6)
+  assert.equal(result.rooms[0]?.planeId, undefined)
+  assert.equal(result.section?.source, 'mesh')
+  assert.equal(result.ceilingHeightM, 2.48)
+  assert.equal(result.floorZ, 0.01)
+  assert.match(result.disclaimer, /Estimated.*mesh/)
+  assert.equal(meta.sceneGraph.floorY, null)
+  const scan = { scanId: 'a', filename: 'a.glb', scaleKind: 'metric' } as ScanManifest
+  const input: ScanInput = { scan, meta, floorPlan: { areaM2: 10, roomCount: 1, units: 'm', plan: result } }
+  assert.equal(estimateFloorArea([input]).area?.basis, 'estimated')
+  const observed = plan({ ...captured(undefined, 'contour'), roomMesh: meta.roomMesh })
+  assert.equal(observed.rooms[0]?.method, 'scene-plane')
+  assert.equal(observed.areaM2, 15.64)
+  assert.equal(observed.floorZ, 0)
+})
+
+test('unsupported walls, surfaces or epochs never manufacture a floor or ceiling', () => {
+  const { roomMesh, sceneGraph } = meshRoom()
+  const short = meshRoom(undefined, 0.1)
+  short.roomMesh.indices = Array(100).fill(short.roomMesh.indices).flat()
+  const shifted = roomMesh.positions.map((x, i) => i % 3 === 0 ? x + 3 : x)
+  const high = walls(shape)
+  for (const vertex of high[0]!.corners) vertex[1]! += 0.2
+  const mixed = structuredClone(sceneGraph)
+  mixed.planes[0]!.epoch = mixed.epoch + 1
+  for (const meta of [
+    { sceneGraph }, short, meshRoom(walls(shape).slice(1)), meshRoom(high), { sceneGraph: mixed, roomMesh },
+    { sceneGraph, roomMesh: { ...roomMesh, epoch: roomMesh.epoch + 1 } },
+    { sceneGraph, roomMesh: { ...roomMesh, positions: shifted } },
+    { sceneGraph, roomMesh: { ...roomMesh, indices: roomMesh.indices.slice(0, 6) } },
+    { sceneGraph: { ...sceneGraph, source: 'webxr' }, roomMesh },
+  ]) {
+    const result = plan(meta)
+    assert.equal(result.areaM2, null)
+    assert.equal(result.floorZ, null)
+    assert.equal(result.ceilingZ, null)
+    assert.equal(result.rooms.length, 0)
+    assert.deepEqual(result.missingCoverage, ['floor', 'ceiling', 'walls'])
+  }
+})

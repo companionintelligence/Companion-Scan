@@ -133,7 +133,7 @@ Realistic next steps that build directly on shipped surfaces.
 
 ### Scene review and delivery
 
-The [SpAItial and Pointorama comparison](testing/SCENE_REVIEW_PARITY.md) links each gap to current tests and nine room replays.
+The [SpAItial and Pointorama comparison](testing/SCENE_REVIEW_PARITY.md) links each gap to current tests and nine room replays. See [capture, quality and compute](testing/RECONSTRUCTION_REVIEW.md), [object review](testing/OBJECT_IDENTITY_REVIEW.md), [room packages](testing/ROOM_PACKAGE.md) and [plan corrections](../tests/unit/server/floor_plan_review.test.ts) for implementation and checks.
 
 1. **P0 · Show missing coverage.** Separate tracking, object orbit, surface photos and inferred color. Highlight the next uncovered wall, support, floor or ceiling and show a return path. A short arc must never signal completion for a whole room. Recheck the high ceiling and Game Room on unseen views.
 2. **P0 · Protect object identity.** Present ambiguous joined masks and splits with source photos and 3D support. Make merge and split reversible. Score precision, recall and instance counts on manually annotated real scenes and repeated identical objects. Preserve distinct chairs as the noisy kitchen improves.

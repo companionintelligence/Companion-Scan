@@ -23,6 +23,7 @@
 
 import { resolve } from 'node:path'
 import { brushEvaluation, brushHoldout, SPLAT_HOLDOUT_EVERY } from './splat_holdout.ts'
+import { evaluationSet } from './splat_candidate.ts'
 import { canCheckDetail, checkBrushDetail } from './splat_detail.ts'
 import { parsePlyHeader } from './splat_ply_stats.ts'
 import { locateTool, runnerToolLookup, toolSkip } from '../exec_probe.ts'
@@ -334,7 +335,12 @@ export async function runSplatTrain(opts: SplatTrainRunOptions): Promise<SplatTr
   const evaluating = opts.evalHoldout === true && dataset.frameCount >= SPLAT_HOLDOUT_EVERY
   const run = evaluating ? { ...params, evalHoldout: true, evalFrames: dataset.frameCount, evalEvery: params.trainIters } : params
   const args = buildBrushArgs(dataset.datasetDir, exportDir, run)
-  if (evaluating) baseManifest.params.evalEvery = run.evalEvery
+  if (evaluating) {
+    baseManifest.params.evalEvery = run.evalEvery
+    baseManifest.evaluationSet = await evaluationSet(dataset.datasetDir, dataset.frameCount, params.maxResolution,
+      SPLAT_HOLDOUT_EVERY, opts.signal).catch(() => undefined)
+    opts.signal?.throwIfAborted()
+  }
   const env: Record<string, string> = params.device
     ? { CUBECL_WGPU_DEFAULT_DEVICE: params.device }
     : {}

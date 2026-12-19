@@ -263,3 +263,20 @@ test('even object orbits work in both directions at every heading, including acr
     }
   }
 })
+
+test('the photo guide asks for a measured surface outside acknowledged lens crops in this run', () => {
+  const views = new RoomPhotoViews()
+  const lens = {width:640,height:480,fovYDeg:65}
+  const ceiling = {epoch:2, semanticLabel:'ceiling',areaM2:4,
+    outline:[[-1,5,-1],[1,5,-1],[1,5,1],[-1,5,1]]} as import('../../../src/world/types.ts').ScenePlane
+  const next = () => views.missingSurface([ceiling],2,'run')
+  views.accept({...frame(0),intrinsics:lens},2,'run')
+  assert.match(next()!,/up at the ceiling/)
+  views.accept({...frame(90),intrinsics:lens,motionBlurPx:10},2,'run')
+  assert.ok(next())
+  assert.equal(views.missingSurface([ceiling],2,'another'),undefined)
+  views.accept({...frame(90),intrinsics:lens},2,'run')
+  assert.equal(next(),undefined)
+  views.reset()
+  assert.equal(next(),undefined)
+})

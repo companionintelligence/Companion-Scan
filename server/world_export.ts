@@ -112,6 +112,7 @@ import { type ObjectEdit, type ScanObjectEdits, scanObjectEdits } from '../src/s
 import { applyTagFieldsPatch, readTagFields } from '../src/shared/tag-fields.ts'
 import { scanEarthPose, toScanGeoPose } from '../src/world/scan-geo.ts'
 import { objectEarthFrame } from '../src/world/object-earth.ts'
+import { reviewedThings } from './scene_graph/reviewed_things.ts'
 import { attachSceneGraph } from './scene_graph/integration.ts'
 import type { EditPatch, ObjectFacts, ObjectFactSources, ScanManifest, Thing, ThingObservation, Vec3, WorldProject } from '../src/world/types.ts'
 
@@ -265,7 +266,10 @@ export async function composeWorldDocument(
   const scene = doc.createScene(world.name)
   doc.getRoot().setDefaultScene(scene)
 
-  const edits = resolveEdits(world, world.scans)
+  const groups = reviewedThings(options.onlyScanId ? undefined : world.sceneGraph, {
+    things: world.things, observations: world.thingObservations,
+  })
+  const edits = resolveEdits({ ...world, things: [...groups.things], thingObservations: [...groups.observations] }, world.scans)
   const locations = new Map<string, NonNullable<ReturnType<typeof objectEarthFrame>>>()
   let scanCount = 0
   for (const scan of world.scans) {
@@ -293,6 +297,9 @@ export async function composeWorldDocument(
     const tags = options.tags?.get(scan.scanId)
     const objectEdits = scanObjectEdits(world, scan)
     const protectedIds = new Set(objectEdits.byKey.keys())
+    for (const separate of world.sceneGraph?.separated ?? []) {
+      if (separate.scanId === scan.scanId) protectedIds.add(separate.objectId)
+    }
     for (const binding of world.sceneGraph?.bindings ?? []) {
       if (binding.scanId === scan.scanId) protectedIds.add(binding.objectId)
     }
@@ -318,9 +325,9 @@ export async function composeWorldDocument(
     ? await attachScanLayers(doc, scene.listChildren(), options.scanLayers ?? new Map(), options.splatBudget ?? EXPORT_SPLAT_BUDGET, warnings)
     : { layerCount: 0, layersLeftOut: [] }
 
-  const observationsByThing = groupObservations(world.thingObservations)
+  const observationsByThing = groupObservations([...groups.observations])
   let thingCount = 0
-  for (const thing of options.onlyScanId ? [] : world.things) {
+  for (const thing of options.onlyScanId ? [] : groups.things) {
     const edit = edits.things.get(thing.thingId)!
     // A person hid or deleted every sighting of it.
     if (edit.gone) continue
@@ -482,13 +489,14 @@ function finishTags(root: GltfNode, scan: ScanManifest, world: WorldProject, sin
   // centre can change when rotated, which would otherwise invalidate saved state on export.
   if (!single) root.setMatrix(IDENTITY_MATRIX)
   const identities = new Map(world.thingObservations.filter(t => t.scanId === scan.scanId).map(t => [t.targetId, t.thingId]))
+  const detached = new Set(world.sceneGraph?.separated?.filter(t => t.scanId === scan.scanId).map(t => t.objectId))
   let count = 0
   root.traverse(node => {
     const e = node.getExtras()
     if (typeof e.label !== 'string') return
     const key = isObjectId(e.objectId) ? e.objectId : node.getName()
     const targetId = key.startsWith(scan.scanId + ':') ? key : scan.scanId + ':' + key + ':lod'
-    const thingId = identities.get(targetId)
+    const thingId = detached.has(key) ? undefined : identities.get(targetId)
     // The tag may hold a dequantized mesh child. Its transform alone need not be the box centre.
     const { min, max } = getBounds(node)
     const [x, y, z] = node.getWorldTranslation()

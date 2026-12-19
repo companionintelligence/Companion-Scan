@@ -61,14 +61,21 @@ export interface StoredSceneAnnotation {
 export interface SceneGraphState {
   revision: number
   bindings: SceneBinding[]
+  /** Explicitly detached observations stay separate across automatic matching and export. */
+  separated?: Array<Pick<SceneBinding, 'scanId' | 'objectId'>>
   events: SceneStateEvent[]
   relations: StoredSceneRelation[]
   annotations: StoredSceneAnnotation[]
 }
 
 export interface SceneObservation {
+  /** Set only when detaching this observation leaves the original identity intact. */
+  canSplit?: boolean
   /** Best supporting frame, fetched separately through the existing photo access check. */
-  sourceView?: { file: string; imageSha256: string; bboxPx: number[] }
+  sourceView?: {
+    file: string; imageSha256: string; bboxPx: number[]
+    support?: { views: number; samples: number; coverage: number; maskSha256: string; index: number; source?: string }
+  }
   scanId: string
   objectId: string
   targetId: string
@@ -130,6 +137,7 @@ export interface SceneGraphQuery {
 
 type SceneGraphOperation =
   | { op: 'confirm'; id: string; label?: string; thingId?: string }
+  | { op: 'split'; id: string; scanId: string; objectId: string }
   | { op: 'state'; id: string; key: string; value: string; evidence?: string }
   | { op: 'relate'; id: string; to: string; relation: SceneRelationKind; evidence: string }
   | { op: 'annotate'; id: string; kind: SceneAnnotationKind; title: string; offset: Vec3 }

@@ -301,6 +301,9 @@ import { readObjectTracks } from './agent_mcp/object_tracks.ts'
 import { captureArchive, CaptureExportError, hasCaptureMetadata } from './room/capture-export.ts'
 import { canExportCapture, readRoomModel, roomArtifacts, roomExportIdentity, ROOM_EXPORTS, type RoomExport } from './room/exports.ts'
 import { reconstructRoom, roomFile, ROOM_SUFFIX } from './room/reconstruct.ts'
+import { currentReconstructionSource, reconstructionGrants, verifyReconstructionInput } from './world/reconstruction_grants.ts'
+import { createHash } from 'node:crypto'
+import { stagedTrain } from './splat/splat_candidate.ts'
 import { runSplatTrain } from './splat/splat_train.ts'
 import { runSpirulaTrain } from './splat/spirula_train.ts'
 import { runSplatKitTrain } from './splat/splatkit_train.ts'
@@ -318,6 +321,7 @@ import { UncarriedSplatExtensionError } from './layers/khr_gaussian_splatting.ts
 import { DEPTH_RECONSTRUCT_MANIFEST_SUFFIX, isDerivedScanFile as isDerivedScanGlb } from '../src/shared/scan-layers.ts'
 import { runSenseNovaVision, senseNovaTask } from './sensenova_vision.ts'
 import { runPanopticScan } from './panoptic/panoptic_scan.ts'
+import { floorPlanReview } from './floor_plan_review.ts'
 import { floorPlanIfc } from './floor_plan_ifc.ts'
 import { readScanTags, type ScanTags } from './scan_tags.ts'
 import { ObjectMeshError, meshEngines, meshInputs, runObjectMesh } from './object_mesh.ts'
@@ -1791,6 +1795,19 @@ async function buildTagDownload(c: Context, build: () => Promise<Response>) {
     tagDownloads--
   }
 }
+
+// Session only. Accept edit operations against the exact scan revision, never a raw uploaded plan.
+app.post('/scans/:filename/floor-plan-review', async c => {
+  const filename = safeScanName(c.req.param('filename'))
+  if (!filename || !filename.endsWith('.glb') || isDerivedScanFile(filename)) return c.json({ error: 'Invalid filename' }, 400)
+  if (scanIsBeingDeleted(filename)) return c.json({ error: 'Scan unavailable' }, 404)
+  const text = await readTextCapped(c.req.raw, 32 * 1024)
+  if (text === null) return c.json({ error: 'Review too large.' }, 413)
+  if (!sentAsJson(c.req.raw, text)) return c.json(NOT_JSON_BODY, 415)
+  const body = parseJsonObject(text)
+  if (!body) return c.json({ error: 'Expected review operations.' }, 400)
+  return buildTagDownload(c, () => floorPlanReview(SCANS_DIR + '/' + filename.slice(0, -4), body))
+})
 
 app.get('/scans/:filename/floor-plan.ifc', async (c) => {
   const filename = safeScanName(c.req.param('filename'))
@@ -7504,16 +7521,42 @@ async function removeSessionDataElsewhere(sessionId: string): Promise<number> {
   return copies + maps + await removeSessionSummaries(SUMMARIES_DIR, sessionId)
 }
 
+async function verifyQuotedJob(slug:string, scan:ScanManifest, payload:WorldJob['payload']) {
+  await verifyReconstructionInput(scan, payload, async () => {
+    const world = await findWorld(slug)
+    const current = world?.scans.find(row => row.scanId === scan.scanId)
+    if (!world || !current || current.sessionId !== scan.sessionId || current.filename !== scan.filename) return null
+    return reconstructionFingerprint(current, world)
+  })
+}
+
+// Both the cancellation and the publication claim use the Place lock. Only
+// one can win, even if the request arrives as the worker returns its bytes.
+function publicationClaim(slug:string, jobId:string, payload:WorldJob['payload'], scan:ScanManifest) {
+  if (!payload?.reconstructionFingerprint) return
+  return async () => {
+    await verifyQuotedJob(slug,scan,payload)
+    const ok = await commitWorldJob(slug, jobId, job => {
+      if (job.status !== 'processing' || !job.payload) return false
+      job.payload.reconstructionPublishing = true
+      return true
+    })
+    if (!ok) throw Error('Reconstruction stopped before publication.')
+  }
+}
+
 async function _runRoomReconstructJob(slug: string, jobId: string, signal?: AbortSignal): Promise<void> {
   try {
     const start = await claimJobScan(slug, jobId)
     if (!start) return
+    await verifyQuotedJob(slug, start.scan, start.payload)
     const { scan } = start
     const filename = safeScanName(scan.filename)
     if (!filename || !filename.endsWith('.glb') || isDerivedScanFile(filename)) throw Error('Invalid scan filename.')
     const sessionDir = scan.sessionId ? await resolveSessionDirFor(scan.sessionId) : null
     const metadata = await readScanMeta(filename, await loadSessionIndex(SESSIONS_DIR))
-    const result = await reconstructRoom({ scansDir: SCANS_DIR, filename, sessionDir: sessionDir ?? undefined, metadata, signal })
+    const result = await reconstructRoom({ scansDir: SCANS_DIR, filename, sessionDir: sessionDir ?? undefined, metadata, signal,
+      beforePublish: publicationClaim(slug, jobId, start.payload, scan) })
     const capture = !!sessionDir && result.cameras > 0 && await hasCaptureMetadata(sessionDir)
     await commitWorldJob(slug, jobId, (job) => {
       if (job.status !== 'processing' || signal?.aborted) return
@@ -7535,42 +7578,47 @@ async function _runSplatTrainJob(slug: string, jobId: string, signal?: AbortSign
   try {
     const start = await claimSessionJob(slug, jobId)
     if (!start) return
+    await verifyQuotedJob(slug, start.scan, start.payload)
     const { scan, sessionId, sessionPath, payload } = start
 
     const base = scan.filename.replace(/\.glb$/, '')
-    const outputPlyPath = `${SCANS_DIR}/${base}.splat.ply`
-    const outputCompressedPlyPath = `${SCANS_DIR}/${base}.compressed.ply`
-    const manifestPath = `${SCANS_DIR}/${base}.splat-train.manifest.json`
-    // Both drivers take the same options and return the same shape — that is
-    // the whole point of spirula_train.ts mirroring splat_train.ts's contract,
-    // and it is what keeps the ~100 lines of world bookkeeping below
-    // backend-agnostic.
-    const trainOpts = {
-      sessionDir: sessionPath,
-      // Opt-in, from the request: the poses a pose-refine job accepted instead of the recorded ones.
-      useRefinedPoses: payload?.['useRefinedPoses'] === true,
-      // Opt-in, from the request: hold every 8th frame out and score the splat on them. Brush and SplatKit
-      // support this option (docs/pipelines/splat-train.md — Held-out scores).
-      evalHoldout: payload?.['evalHoldout'] === true,
-      outputPlyPath,
-      outputCompressedPlyPath,
-      manifestPath,
-      provenance: { sessionId, scanId: scan.scanId },
-      signal,
-    }
-    const result = SPLAT_BACKEND === 'spirula'
-      ? await runSpirulaTrain(trainOpts)
-      : SPLAT_BACKEND === 'splatkit'
-      ? await runSplatKitTrain(trainOpts)
-      : await runSplatTrain(trainOpts)
-    // A splat that trained replaces the one an earlier run made, so the .sog and manifest that run finished no longer
-    // describe the file on disk. They go now, before the commit. A run that did not train keeps them.
-    if (result.status === 'ok') {
-      await removeSplatDerivativesOfPreviousRun({ scansDir: SCANS_DIR, base, trainWroteCompressed: Boolean(result.compressedPlyPath) })
-    }
+    if (!safeScanName(scan.filename) || !scan.filename.endsWith('.glb')) throw Error('Invalid scan filename.')
+    const result = await stagedTrain(SCANS_DIR, base, signal, async (stem) => {
+      const outputPlyPath = `${stem}.splat.ply`
+      const outputCompressedPlyPath = `${stem}.compressed.ply`
+      const manifestPath = `${stem}.splat-train.manifest.json`
+      // Both drivers take the same options and return the same shape — that is
+      // the whole point of spirula_train.ts mirroring splat_train.ts's contract,
+      // and it is what keeps the ~100 lines of world bookkeeping below
+      // backend-agnostic.
+      const trainOpts = {
+        sessionDir: sessionPath,
+        // Opt-in, from the request: the poses a pose-refine job accepted instead of the recorded ones.
+        useRefinedPoses: payload?.['useRefinedPoses'] === true,
+        // Opt-in, from the request: hold every 8th frame out and score the splat on them. Brush and SplatKit
+        // support this option (docs/pipelines/splat-train.md — Held-out scores).
+        evalHoldout: payload?.['evalHoldout'] === true,
+        outputPlyPath,
+        outputCompressedPlyPath,
+        manifestPath,
+        provenance: { sessionId, scanId: scan.scanId },
+        signal,
+      }
+      return SPLAT_BACKEND === 'spirula'
+        ? await runSpirulaTrain(trainOpts)
+        : SPLAT_BACKEND === 'splatkit'
+        ? await runSplatKitTrain(trainOpts)
+        : await runSplatTrain(trainOpts)
+    }, publicationClaim(slug, jobId, payload, scan), async result => {
+      // Do not discard our rollback links until derivative cleanup succeeds.
+      if (result.status === 'ok') {
+        await removeSplatDerivativesOfPreviousRun({ scansDir: SCANS_DIR, base, trainWroteCompressed: Boolean(result.compressedPlyPath) })
+      }
+    })
 
     const chainedFinishJobId = await commitWorldJob(slug, jobId, (currentJob, current) => {
       let chained: string | null = null
+      if (signal?.aborted || currentJob.status !== 'processing') return null
       currentJob.progress = 1
       if (result.status === 'ok') {
         currentJob.status = 'completed'
@@ -7582,7 +7630,7 @@ async function _runSplatTrainJob(slug: string, jobId: string, signal?: AbortSign
           ? ''
           : refined.used
           ? ` Trained on refined poses for ${refined.frames} frame(s).`
-          : ` Refined poses were asked for and not used: ${refined.reason}.`) + holdoutNote(trainOpts.evalHoldout, result.manifest)
+          : ` Refined poses were asked for and not used: ${refined.reason}.`) + holdoutNote(payload?.['evalHoldout'] === true, result.manifest)
         currentJob.artifacts = jobArtifactsFor(currentJob, current)
         const plyName = `${base}.splat.ply`
         currentJob.artifacts ??= []
@@ -8332,7 +8380,9 @@ async function commitWorldJob<T>(
  */
 async function failWorldJob(slug: string, jobId: string, reason: string): Promise<void> {
   try {
-    await commitWorldJob(slug, jobId, (job) => { markJobFailed(job, reason) })
+    await commitWorldJob(slug, jobId, (job) => {
+      if (job.status !== 'failed' || job.error !== 'Cancelled by the reconstruction client.') markJobFailed(job, reason)
+    })
   } catch (err) {
     // Not thrown: this is the error path, and the original failure has been logged by the caller. The job stays
     // `processing` in the file, so say so: failLostWorldJobs writes it once the dispatch has ended, and again later.
@@ -9468,6 +9518,38 @@ app.post('/worlds/:slug/comments', async (c) => {
   return c.json(comment, 201)
 })
 
+async function reconstructionFingerprint(scan: ScanManifest, world: WorldProject) {
+  if (!safeScanName(scan.filename) || !scan.filename.endsWith('.glb') || isDerivedScanFile(scan.filename)) return null
+  if (!scan.sessionId || whatOfScanIsBeingDeleted(scan)) return null
+  const dir = await resolveSessionDirFor(scan.sessionId)
+  if (!dir) return null
+  const meta = await readScanSidecar(scan.filename)
+  if (!await currentReconstructionSource(world, scan, meta, dir)) return null
+  const log = dir + '/keyframes.jsonl'
+  const stat = await fs.lstat(log).catch(() => null)
+  if (!stat?.isFile() || stat.size > 32 * 1024 ** 2) return null
+  const rows = await fs.readFile(log,'utf8')
+  return { frames:rows.split('\n').filter(Boolean).length, key:createHash('sha256')
+    .update(JSON.stringify([world.worldId,world.projectId,scan.scanId,scan.sessionId,scan.filename,scan.localToWorld,meta])).update(rows).digest('hex') }
+}
+
+// Opt-in compute credentials are separate from read-only MCP access.
+if (process.env.SCAN_RECONSTRUCTION_GRANTS === '1') {
+  app.route('/worlds', reconstructionGrants({
+    get: findWorld,
+    scope: process.env.SCAN_COMPUTE_DIR ? 'configured compute pool' : 'configured server workers',
+    edit: async (slug, mutate) => (await updateWorld(slug, mutate, {create:false})).value,
+    fingerprint: reconstructionFingerprint,
+    queue: (world, type, scanId) => findOrCreateWorldJob(world,type,scanId,
+      type === 'splat-train' ? {evalHoldout:true} : undefined),
+    start: completeJobSoon,
+    cancel: async (slug, id) => {
+      await worldJobPump.stop(id, new Error('Reconstruction cancelled.'))
+      await commitWorldJob(slug, id, () => null)
+    },
+  }))
+}
+
 app.get('/worlds/:slug/jobs', async (c) => {
   const world = await findWorld(c.req.param('slug'))
   if (!world) return c.json(WORLD_NOT_FOUND, 404)
@@ -9664,12 +9746,7 @@ async function loadSceneInput(world: WorldProject) {
         onlyScanId: scan.scanId, tags: new Map([[scan.scanId, evidence]]), graphInputOnly: true,
       })
       scans.push(scan)
-      const views = new Map(meshInputs(evidence).map(({objectId,view})=>[objectId,view]))
-      for (const tag of collectSceneTags(doc,world)) {
-        const view = views.get(String(tag.objectId))
-        if (view) tag.sourceView = {file:view.file,imageSha256:view.imageSha256,bboxPx:view.bboxPx}
-        tags.push(tag)
-      }
+      for (const tag of collectSceneTags(doc, world, evidence)) tags.push(tag)
     }
     for (const scan of scans) if (!(await available(scan))) throw new SceneGraphError(409, 'Scan membership changed. Reload the scene.')
     return {world: {...world,scans},tags}

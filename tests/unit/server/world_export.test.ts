@@ -17,7 +17,8 @@ import { assertEquals } from './assert.ts'
 import { Document, type Node as GltfNode, NodeIO, Primitive } from '@gltf-transform/core'
 import { ALL_EXTENSIONS } from '@gltf-transform/extensions'
 
-import { composeWorldExport, readScanGlb } from '../../../server/world_export.ts'
+import { collectSceneTags, projectSceneGraph } from '../../../server/scene_graph/integration.ts'
+import { composeWorldDocument, composeWorldExport, readScanGlb } from '../../../server/world_export.ts'
 import { optimizeScan } from '../../../server/pipeline.ts'
 import { composeYUpTransform } from '../../../src/world/geo.ts'
 import { geodeticToEnu } from '../../../src/world/enu.ts'
@@ -961,4 +962,52 @@ test('composeWorldExport: a scan nobody edited is exported exactly as it was, wi
   assertEquals(nodeNamed(doc, 'sofa_001').getExtras(), { label: 'sofa', objectId: SOFA_ID, objectType: 'detection' })
   assertEquals(nodeNamed(doc, 'lamp_002').getExtras()['label'], 'lamp')
   assertEquals('editRevision' in nodeNamed(doc, 'Living room').getExtras(), false)
+})
+
+test('a split removes the detached chair from the old Thing count, position and scans', async () => {
+  const id = THING_CHAIR.thingId
+  const world = makeWorld({
+    things:[THING_CHAIR],
+    thingObservations:['scan-a','scan-b'].map((s,i)=>({...observation(id,s,'obs-'+i),targetId:s+':chair:lod',
+      worldPos:{x:i+1,y:1,z:1}})),
+    sceneGraph:{revision:1,bindings:[],events:[],relations:[],annotations:[],separated:[{scanId:'scan-b',objectId:'chair'}]},
+  })
+  const before = JSON.stringify(world)
+  const {doc} = await composeWorldDocument(world,new Map())
+  const nodes = doc.getRoot().listNodes()
+  const original = nodes.find(n=>n.getExtras().thingId===id)!
+  assertEquals(original.getExtras().scanIds,['scan-a'])
+  assertEquals(original.getExtras().observationCount,1)
+  assertEquals(original.getTranslation(),[1,1,1])
+  assertEquals(JSON.stringify(world),before)
+})
+
+test('a capture that absorbs a verified mask keeps its camera evidence without trusting GLB extras', async () => {
+  const world = makeWorld({things:[],thingObservations:[]})
+  const scan = world.scans[0]!
+  const source = new Document()
+  source.getRoot().setDefaultScene(source.createScene().addChild(source.createNode('decoy').setExtras({
+    label:'other',objectId:'decoy',maskInputId:'rgbd_1',observations3D:[{meshInputId:'rgbd_1'}],
+  })))
+  const tags = {
+    capture:[{objectId:'capture_1',label:'chair',worldPos:{x:1,y:.4,z:1},confidence:.8}],
+    candidates:[{objectId:'rgbd_1',label:'chair',worldPos:{x:1.01,y:.4,z:1},confidence:.8,
+      evidence:{source:'grounded-sam2',basis:'visible-depth',meshInputId:'rgbd_1',observations:[{
+        maskSha256:'a'.repeat(64),imageSha256:'b'.repeat(64),index:1,file:'kf-00001.jpg',bboxPx:[1,1,99,99],
+        width:100,height:100,depthCoverage:.8,depthSamples:120,detectorScore:.8,areaPx:900,
+      }]}}],
+    warnings:[],summary:{},
+  }
+  const {doc} = await composeWorldDocument(world,new Map([[scan.scanId,source]]),{
+    onlyScanId:scan.scanId,tags:new Map([[scan.scanId,tags]]),graphInputOnly:true,
+  })
+  const graph = projectSceneGraph(world,collectSceneTags(doc,world,tags),true)
+  const observations = graph.nodes.flatMap(n=>n.observations)
+  assertEquals(observations.length,2)
+  assertEquals(observations.find(o=>o.objectId==='decoy')?.sourceView,undefined)
+  const chair = observations.find(o=>o.objectId==='capture_1')!
+  assertEquals(chair.sourceView?.file,'kf-00001.jpg')
+  assertEquals(chair.sourceView?.support?.maskSha256,'a'.repeat(64))
+  assertEquals(chair.sourceView?.support?.source,'grounded-sam2')
+  assertEquals(chair.source,'scan')
 })

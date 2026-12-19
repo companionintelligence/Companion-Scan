@@ -496,6 +496,18 @@ test.describe('Spatial authoring', () => {
       canvas.height = 120
       return canvas.toDataURL('image/jpeg').split(',')[1]
     })
+    const mask = await page.evaluate(() => {
+      const canvas = document.createElement('canvas')
+      canvas.width = 160
+      canvas.height = 120
+      const ctx = canvas.getContext('2d')!
+      ctx.fillStyle = '#000'
+      ctx.fillRect(0,0,160,120)
+      ctx.fillStyle = '#fff'
+      ctx.fillRect(40,40,60,50)
+      return canvas.toDataURL('image/png').split(',')[1]
+    })
+    const maskSha256 = createHash('sha256').update(Buffer.from(mask, 'base64')).digest('hex')
     const jpeg = Buffer.from(data, 'base64')
     const imageSha256 = createHash('sha256').update(jpeg).digest('hex')
     const graph = buildSceneGraph(world, ['desk', 'screen'].map((label, i) => ({
@@ -504,7 +516,23 @@ test.describe('Spatial authoring', () => {
     const observation = graph.nodes[0].observations[0]
     Object.assign(observation, {
       sessionId: 'sess-untrusted',
-      sourceView: { file: 'kf-00001.jpg', imageSha256, bboxPx: [40, 40, 99, 89], sessionId: 'sess-untrusted' },
+      source: 'scan', // The capture retained its ID when the mask was matched.
+      sourceView: { file: 'kf-00001.jpg', imageSha256, bboxPx: [40, 40, 99, 89], sessionId: 'sess-untrusted',
+        support: { source: 'grounded-sam2', views: 4, samples: 123, coverage: .9, index: 0, maskSha256 } },
+    })
+    let maskRequests = 0
+    await page.route('**/sessions/*/grounded-sam2.json*', route => {
+      expect(new URL(route.request().url()).pathname).toEqual('/sessions/sess-fixture/grounded-sam2.json')
+      expect(route.request().headers().referer).toBeUndefined()
+      maskRequests++
+      return route.fulfill({ json: { sessionId:'sess-fixture', scanId:SCAN_ID,
+        objects:[{label:'desk', views:{'kf-00001.jpg':0}}],
+        frames:[{ file:'kf-00001.jpg', width:160, height:120, sha256:imageSha256, instances:[
+          { maskPng: maskRequests === 1 ? mask : mask+'AA==', review:[], bboxPx:[40,40,99,89] },
+        ] }, {file:'kf-00002.jpg', sha256:imageSha256, instances:[{
+          label:'desk', review:['spans-multiple-instances'], depthSamples:87, bboxPx:[40,40,149,89],
+          splitEvidence:{file:'kf-00001.jpg',indices:[0,1]},
+        }]}] } })
     })
     await page.route(/\/worlds\/default\/scene-graph(\?.*)?$/, route => route.fulfill({ json: graph }))
     const paths: string[] = []
@@ -527,6 +555,23 @@ test.describe('Spatial authoring', () => {
     expect(paths).toEqual(Array(2).fill('/sessions/sess-fixture/keyframes/kf-00001.jpg'))
     expect(await canvas.evaluate(el => Array.from((el as HTMLCanvasElement).getContext('2d')!.getImageData(100, 65, 1, 1).data)))
       .toEqual([255, 207, 129, 255])
+    await expect(page.locator('#sa-evidence')).toContainText('4 photos · best view has 123 depth samples (90% coverage)')
+    expect(maskRequests).toBe(0)
+    await page.getByText('Show mask', { exact: true }).click()
+    await expect(page.getByText('Hide mask', { exact: true })).toBeVisible()
+    const green = () => canvas.evaluate(el => (el as HTMLCanvasElement).getContext('2d')!.getImageData(70,65,1,1).data[1])
+    expect(await green()).toBeGreaterThan(100)
+    await page.getByText('Hide mask', { exact: true }).click()
+    expect(await green()).toBe(0)
+    await expect(page.locator('#sa-evidence')).toContainText('87 depth samples were excluded')
+    await page.getByText('Review joined box').click()
+    await expect(canvas).toHaveCount(2)
+    expect(paths[2]).toBe('/sessions/sess-fixture/keyframes/kf-00002.jpg')
+    await page.getByText('Hide frame').click()
+    await page.getByText('Show frame #1').click()
+    await page.getByText('Show mask', { exact: true }).click()
+    await expect(page.locator('#sa-evidence')).toContainText('Mask unavailable or changed')
+    expect(await green()).toBe(0)
     await page.selectOption('#sa-object', graph.nodes[1].id)
     await expect(canvas).toHaveCount(0)
   })
@@ -634,11 +679,22 @@ test.describe('Spatial authoring', () => {
     await expect(page.locator('#sa-relations')).toContainText('Inspected the cable')
     await page.selectOption('#sa-object', ids[2])
     await page.selectOption('#sa-identity', ids[0])
+    await expect(page.locator('#sa-comparison')).toContainText('Check both observations')
     await page.click('#sa-confirm')
     await expect(page.locator('#sa-object option')).toHaveCount(2)
     await expect(page.locator('#sa-object')).toHaveValue(ids[0])
     expect(writes).toEqual(['confirm', 'annotate', 'state', 'confirm', 'relate', 'confirm'])
     expect(graph().nodes.find((n) => n.id === ids[0])?.observations).toHaveLength(2)
+    await page.getByText('Source observations', { exact: true }).click()
+    await page.getByRole('button', {name:/Split off observation/}).click()
+    await expect(page.locator('#sa-object option')).toHaveCount(3)
+    await expect(page.locator('#sa-status')).toHaveText('Needs review')
+    await expect(page.locator('#sa-object')).toHaveValue(ids[2])
+    await page.selectOption('#sa-identity', ids[0])
+    await page.click('#sa-confirm')
+    await expect(page.locator('#sa-object option')).toHaveCount(2)
+    await expect(page.locator('#sa-object')).toHaveValue(ids[0])
+    expect(writes.slice(-2)).toEqual(['split', 'confirm'])
     const previous = await page.locator('.sa-display').evaluate((el) => el.getAttribute('style'))
     for (const tag of tags) tag.scanPosition.x += 0.12
     await page.click('#sa-reload')

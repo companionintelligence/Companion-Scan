@@ -6,6 +6,7 @@ import {
   roomFrames,
   canReviewWalk,
   reviewInput,
+  readWalkSplat,
   pathDiagram,
   solvedViews,
   groupedTags,
@@ -185,4 +186,33 @@ test('a finalized direct upload links photos to its exact filename, session and 
   assert.ok(canReviewWalk({ sessionId, filename: filename.replace('.glb', '-32acdf00.glb') }))
   for (const name of ['../' + filename, filename + '/room.glb', filename.replace('.glb', '.opt.glb')])
     assert.ok(!canReviewWalk({ sessionId, filename: name }))
+})
+
+test('splat preview checks scan, session, tracking and budget before downloading',async()=>{
+  const walk = reviewInput(scanId, sessionId, record, [frame(0), frame(1)])
+  const fit = {scanId,sessionId,status:'ok',poseFrame:'capture',createdAt:'2026-12-01T12:00:00Z',gaussianCount:2}
+  let downloads = 0
+  for (const patch of [{scanId:'elsewhere'}, {sessionId:'sess-other'}, {sessionId:undefined}, {otherEpochFrames:1},
+    {poseFrame:'solver'}, {quality:{degenerate:true}}, {gaussianCount:3}, {createdAt:undefined}]) {
+    await assert.rejects(readWalkSplat(walk,scanId,sessionId,2,async()=>({...fit,...patch}),
+      async()=>{downloads++; return new ArrayBuffer(0)}),/No matching/)
+  }
+  assert.equal(downloads,0)
+  await assert.rejects(readWalkSplat(reviewInput(scanId,sessionId,record,raw),scanId,sessionId,2,
+    async()=>fit,async()=>assert.fail('mixed tracking')),/No matching/)
+})
+
+test('splat preview rejects torn publication and checks the manifest again on cached layer selection',async()=>{
+  const walk = reviewInput(scanId, sessionId, record, [frame(0), frame(1)])
+  const fit = {scanId,sessionId,status:'ok',poseFrame:'capture',createdAt:'2026-12-01T12:00:00Z',gaussianCount:2}
+  const bytes = new TextEncoder().encode('ply\nelement vertex 2\nend_header\n').buffer
+  const revised = {...fit,createdAt:'2026-12-02T12:00:00Z'}
+  let reads = 0
+  await assert.rejects(readWalkSplat(walk,scanId,sessionId,2,async()=>reads++ ? revised : fit,async()=>bytes),/changed/)
+  await assert.rejects(readWalkSplat(walk,scanId,sessionId,2,async()=>({...fit,gaussianCount:1}),async()=>bytes),/changed/)
+  const shown = await readWalkSplat(walk,scanId,sessionId,2,async()=>fit,async()=>bytes)
+  assert.ok(shown)
+  assert.equal(await readWalkSplat(walk,scanId,sessionId,2,async()=>fit,async()=>assert.fail('cached'),shown.revision),undefined)
+  const next = await readWalkSplat(walk,scanId,sessionId,2,async()=>revised,async()=>bytes,shown.revision)
+  assert.ok(next && next.revision !== shown.revision)
 })

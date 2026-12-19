@@ -75,7 +75,7 @@ export type Walk = ReturnType<typeof reviewInput>
 export type Frame = Walk['frames'][number]
 
 /** COLMAP stores 3x4 world-to-camera matrices even for the historical cameraToWorld key. */
-export function solvedViews(raw: unknown, frames: Frame[]) {
+export function solvedViews(raw: unknown, frames: Pick<Frame, 'index'>[]) {
   const keys = new Map(frames.map((f) => [keyframeFileName(f.index), f.index]))
   const views = new Map<number, number[]>()
   if (!Array.isArray(raw)) return views
@@ -198,4 +198,29 @@ export function visibleTags(tags: Tag[], stronger: boolean, filter: string) {
   return matches.filter(
     (m) => m.labels.length === 1 && tags.some((t) => t.bbox === m.bbox && t.confidence >= 0.6),
   )
+}
+
+/** A retrain publishes the PLY and report separately. Check the report on
+ * every selection and on both sides of each download before displaying it. */
+export async function readWalkSplat(
+  walk: Walk, scanId: string, sessionId: string, maxSplats: number,
+  report: () => Promise<unknown>, download: () => Promise<ArrayBuffer>, loaded?: string,
+) {
+  const info = await report() as Record<string, unknown> | null
+  const count = info?.gaussianCount
+  if (!walk.tracked.length || walk.frames.some(f => f.device && f.epoch !== walk.tracked[0]!.epoch) ||
+      !info || info.status !== 'ok' || info.scanId !== scanId || info.sessionId !== sessionId ||
+      info.poseFrame !== 'capture' || (info.otherEpochFrames !== undefined && info.otherEpochFrames !== 0) ||
+      (info.quality as {degenerate?:boolean} | undefined)?.degenerate ||
+      typeof info.createdAt !== 'string' || !Number.isFinite(Date.parse(info.createdAt)) ||
+      typeof count !== 'number' || !Number.isSafeInteger(count) || count < 1 || count > maxSplats)
+    throw Error('No matching splat')
+  const revision = JSON.stringify(info)
+  if (loaded === revision) return
+  const bytes = await download()
+  const head = new TextDecoder().decode(bytes.slice(0, 8192))
+  if (Number(/^element vertex (\d+)\r?$/m.exec(head)?.[1]) !== count ||
+      !/^end_header\r?$/m.test(head) || revision !== JSON.stringify(await report()))
+    throw Error('Splat changed')
+  return { bytes, revision }
 }

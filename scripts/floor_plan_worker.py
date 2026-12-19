@@ -570,6 +570,159 @@ def close_room(walls, theta0):
 
 # ── What both drawings label ──────────────────────────────────────────────────
 
+
+def simplify_boundary(loop, tolerance):
+    """Douglas-Peucker on both arcs between two distant vertices, bounded for noisy clouds."""
+    start = np.argmax(np.sum((loop - loop[0]) ** 2, axis=1))
+    loop = np.roll(loop, -start, axis=0)
+    split = np.argmax(np.sum((loop - loop[0]) ** 2, axis=1))
+    stack = [np.vstack([loop[split:], loop[0]]), loop[:split + 1]]
+    polygon = []
+    while stack:
+        if len(stack) + len(polygon) > 64:
+            return []
+        arc = stack.pop()
+        delta = arc[-1] - arc[0]
+        normal = np.array([-delta[1], delta[0]]) / np.linalg.norm(delta)
+        distances = abs((arc - arc[0]) @ normal)
+        i = np.argmax(distances)
+        if distances[i] <= tolerance:
+            polygon.append(arc[0].tolist())
+        else:
+            stack.extend((arc[i:], arc[:i+1]))
+    return polygon
+
+
+def dense_boundary(uv):
+    """Follow the observed perimeter including returns around alcoves, without a convex fill."""
+    cell = .05
+    start = uv.min(axis=0) - 4 * cell
+    if np.max(uv.max(axis=0) - start) > 50:
+        return []
+    indices = ((uv - start) / cell).astype(int)
+    counts = np.zeros(indices.max(axis=0) + 4, dtype=int)
+    np.add.at(counts, tuple(indices.T), 1)
+    # Close small sampling holes. An occupied cell alone never establishes a wall.
+    mask = _shift_or(_shift_or(counts >= 2))
+    for _ in range(2):
+        mask &= _neighbor_count(mask) == 8
+    boundary = np.argwhere(mask & (_neighbor_count(mask) < 8))
+    if len(boundary) > 20000:
+        return []
+    edges = {}
+    for i, j in boundary:
+        for (di, dj), a, b in (
+            ((0, -1), (i, j), (i+1, j)), ((1, 0), (i+1, j), (i+1, j+1)),
+            ((0, 1), (i+1, j+1), (i, j+1)), ((-1, 0), (i, j+1), (i, j)),
+        ):
+            if not mask[i+di, j+dj]:
+                if a in edges:
+                    return []  # ambiguous diagonal
+                edges[a] = b
+    ring = None
+    while edges:
+        first = next(iter(edges))
+        loop = [first]
+        while (following := edges.pop(loop[-1])) != first:
+            loop.append(following)
+        if polygon_area(loop) * cell**2 >= .5:
+            if ring is not None:
+                return []  # separate components or a substantial void, e.g. a stairwell
+            ring = np.array(loop) * cell + start
+    return simplify_boundary(ring, .20) if ring is not None else []
+
+
+def intermediate_slab(uv, heights, floor, ceiling):
+    """Refuse to flatten multiple levels. Test broad peaks with standing room either side."""
+    if None in (floor, ceiling) or ceiling - floor < 3.6:
+        return False
+    if len(uv) > 200000:
+        ids = np.random.default_rng(RNG_SEED).choice(len(uv), 200000, replace=False)
+        uv, heights = uv[ids], heights[ids]
+    start, stop = np.percentile(uv, [1, 99], axis=0)
+    start += SAME_WALL_M
+    stop -= SAME_WALL_M
+    inside = ((uv >= start) & (uv < stop)).all(axis=1)
+    inside &= (heights > floor + 1.6) & (heights < ceiling - 1.6)
+    if inside.sum() < 100:
+        return False
+    grid = ((uv[inside] - start) * SURFACE_GRID / (stop - start)).astype(int)
+    patches = grid[:, 0] * SURFACE_GRID + grid[:, 1]
+    h = heights[inside]
+    values, counts = np.unique(np.round(h / SURFACE_TOL), return_counts=True)
+    for peak in values[counts.argsort()[-5:]]:
+        middle = peak * SURFACE_TOL
+        if floor + 1.8 <= middle <= ceiling - 1.8 and supported_height(h, patches, middle, .04) is not None:
+            return True
+    return False
+
+
+def simple_boundary(poly):
+    """Reject any self-intersection created by simplifying a narrow bay."""
+    def side(a, b, c):
+        return (b[0]-a[0]) * (c[1]-a[1]) - (b[1]-a[1]) * (c[0]-a[0])
+    edges = list(zip(poly, poly[1:] + poly[:1]))
+    for i, (a, b) in enumerate(edges):
+        for c, d in edges[i+2:]:
+            if d == a:
+                continue
+            if any(max(a[k], b[k]) < min(c[k], d[k]) or max(c[k], d[k]) < min(a[k], b[k]) for k in (0, 1)):
+                continue
+            if side(a, b, c) * side(a, b, d) <= 0 and side(c, d, a) * side(c, d, b) <= 0:
+                return False
+    return True
+
+
+def dense_room(uv, heights, floor, ceiling, min_wall):
+    """Fallback for nonconvex rooms. Only measured vertical strips can close each side."""
+    if None in (floor, ceiling) or ceiling - floor < 1.8:
+        return []
+    if len(uv) > 250000:
+        ids = np.random.default_rng(RNG_SEED).choice(len(uv), 250000, replace=False)
+        uv, heights = uv[ids], heights[ids]
+    polygon = dense_boundary(uv)
+    if len(polygon) < 4 or polygon_area(polygon) < 2 or not simple_boundary(polygon):
+        return []
+    # Keep floor and ceiling hits out of the support test. Treat a strip as observed only
+    # with multiple height bands, including the narrow reveals around floor-to-ceiling windows.
+    inside = (heights > floor + .12) & (heights < ceiling - .12)
+    uv, heights = uv[inside], heights[inside]
+    for a, b in zip(polygon, polygon[1:] + polygon[:1]):
+        along = np.subtract(b, a)
+        length = np.linalg.norm(along)
+        if length < max(.30, min_wall):
+            return []
+        along /= length
+        offset = uv - a
+        t = offset @ along
+        normal = np.array([-along[1], along[0]])
+        near = (t >= 0) & (t <= length) & (abs(offset @ normal) <= SAME_WALL_M)
+        strips = max(3, math.ceil(length / .2))
+        grid = np.histogram2d(t[near], heights[near], bins=(strips, 40),
+                              range=((0, length), (floor, ceiling)))[0]
+        visible = (grid > 0).sum(axis=1) >= 3
+        ends = max(1, strips // 4)
+        if visible.mean() < .75 or not visible[:ends].any() or not visible[-ends:].any():
+            return []
+        # No long breaks, even where the rest of a side has excellent support.
+        if np.diff(np.flatnonzero(np.r_[True, visible, True])).max() > 3:
+            return []
+    return polygon
+
+
+def measured_section(uv, heights, floor, ceiling):
+    """A thin, bounded sample of real points at a known height for checking edits."""
+    if floor is None or ceiling is None:
+        return None
+    center = floor + min(1.2, (ceiling - floor) / 2)
+    samples = uv[abs(heights - center) <= .06]
+    if not len(samples):
+        return None
+    if len(samples) > 4096:
+        samples = samples[np.random.default_rng(RNG_SEED).choice(len(samples), 4096, replace=False)]
+    return {"height": round(center - floor, 3), "thickness": .12, "points": samples.round(3).tolist()}
+
+
 def labelled_walls(walls):
     """The walls the SVG and the DXF write a length on: the four longest."""
     return sorted(walls, key=lambda w: -w["lengthM"])[:4]
@@ -603,14 +756,17 @@ def _finite(value):
 
 
 def drawable_openings(openings):
-    """The openings that have a known kind and finite ends, width and confidence."""
+    """Keep observed and camera-estimated openings distinguishable."""
     return [o for o in openings or []
             if isinstance(o, dict) and o.get("kind") in OPENING_KINDS
-            and all(_finite(o.get(k)) for k in ("x1", "y1", "x2", "y2", "width", "confidence"))]
+            and all(_finite(o.get(k)) for k in ("x1", "y1", "x2", "y2"))
+            and (_finite(o.get("widthM")) or (_finite(o.get("width")) and _finite(o.get("confidence"))))]
 
 
 def opening_text(opening, units):
     suffix = " m" if units in METRIC_UNITS else ""
+    if _finite(opening.get("widthM")):
+        return f'{opening["kind"]} {opening["widthM"]:.2f}{suffix}'
     return f'{opening["kind"]} ~{opening["width"]:.2f}{suffix} (estimate {opening["confidence"] * 100:.0f}%)'
 
 
@@ -663,7 +819,7 @@ def render_svg(walls, rooms, bounds, units="cloud", openings=(), missing=()):
     (u0, v0), (u1, v1) = bounds
     notes = coverage_notes(missing)
     openings = drawable_openings(openings)
-    if openings or any(room_name_text(room) for room in rooms):
+    if any("widthM" not in o for o in openings) or any(room_name_text(room) for room in rooms):
         notes.insert(0, ESTIMATES_NOTE)
     # Keep the fixed disclaimer and coverage notes inside narrow plans, below the scale bar.
     w_px = max(520, (u1 - u0) * scale + 2 * pad)
@@ -696,7 +852,7 @@ def render_svg(walls, rooms, bounds, units="cloud", openings=(), missing=()):
     # Rooms: translucent mint fill
     for room in rooms:
         pts = " ".join(f"{X(x):.1f},{Y(y):.1f}" for x, y in room["polygon"])
-        parts.append(f'<polygon points="{pts}" fill="#8fe3bd" fill-opacity="0.35" '
+        parts.append(f'<polygon data-area="{polygon_area(room["polygon"]):.3f}" points="{pts}" fill="#8fe3bd" fill-opacity="0.35" '
                      f'stroke="#2f8f6b" stroke-width="1.5"/>')
     # Walls: dark strokes
     for w in walls:
@@ -852,7 +1008,7 @@ def render_dxf(walls, rooms, bounds, units="cloud", openings=(), missing=()):
 
     (u0, v0), _ = bounds
     notes = ["Companion Scan floor plan", DISCLAIMERS[units], DXF_UNIT_NOTES[units], DXF_AXES_NOTE]
-    if openings or named:
+    if any("widthM" not in o for o in openings) or named:
         notes.append(ESTIMATES_NOTE)
     notes.extend(coverage_notes(missing))
     # The OPENINGS layer is in the table only when something is drawn on it.
@@ -1039,7 +1195,31 @@ def main():
                     "method": method,
                 })
 
-    floor_z, ceil_z = supported_surfaces(to_plan(xyz, up), heights, walls, theta0, low, high)
+    uv = to_plan(xyz, up)
+    floor_z, ceil_z = supported_surfaces(uv, heights, walls, theta0, low, high)
+    levels = intermediate_slab(uv, heights, floor_z, ceil_z)
+    if levels:
+        rooms_out = []
+        ceil_z = None
+    elif not rooms_out and len(walls) >= 3:
+        contour = dense_room(uv, heights, floor_z, ceil_z, args.min_wall_m)
+        if not contour and abs(theta0) > math.radians(5):
+            # A diagonal run of raster cells can create a tiny staircase at a real corner.
+            # Recheck in the dominant wall frame with exactly the same support thresholds.
+            # Ignore sub-degree wobble of the orientation vote on sparse or furnished walls.
+            angle = math.radians(round(math.degrees(theta0)))
+            c, s = math.cos(angle), math.sin(angle)
+            frame = np.array([[c, -s], [s, c]])
+            aligned = dense_room(uv @ frame, heights, floor_z, ceil_z, args.min_wall_m)
+            if aligned:
+                contour = (np.asarray(aligned) @ frame.T).tolist()
+        if contour:
+            polygon = [[round(x, 3), round(y, 3)] for x, y in contour]
+            rooms_out.append({"polygon": polygon, "areaM2": round(polygon_area(polygon), 2),
+                              "method": "supported-contour"})
+            walls_out = [{"x1": a[0], "y1": a[1], "x2": b[0], "y2": b[1], "lengthM": round(math.dist(a, b), 3)}
+                         for a, b in zip(polygon, polygon[1:] + polygon[:1])]
+    section = measured_section(uv, heights, floor_z, ceil_z)
     area = round(sum(r["areaM2"] for r in rooms_out), 2) if rooms_out else None
     perimeter = round(sum(polygon_perimeter(r["polygon"]) for r in rooms_out), 2) if rooms_out else None
     missing = [key for key, value in (("floor", floor_z), ("ceiling", ceil_z), ("walls", area)) if value is None]
@@ -1061,6 +1241,8 @@ def main():
         "wallCount": len(walls_out),
         "walls": walls_out,
         "rooms": rooms_out,
+        **({"possibleMultipleLevels": True} if levels else {}),
+        **({"section": section} if section else {}),
         "pointCount": int(xyz.shape[0]),
         "bandPointCount": int(band.shape[0]),
         "params": {"minWallM": args.min_wall_m},

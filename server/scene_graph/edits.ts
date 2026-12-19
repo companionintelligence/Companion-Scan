@@ -30,6 +30,7 @@ const id = line(180),
   metres = z.number().min(-100).max(100)
 const base = { id, expectedRevision: z.number().int().nonnegative(), expectedVersion: line(100) }
 const operation = z.discriminatedUnion('op', [
+  z.strictObject({ ...base, op: z.literal('split'), scanId: id, objectId: line(128) }),
   z.strictObject({ ...base, op: z.literal('confirm'), label: line(120).optional(), thingId: id.optional() }),
   z.strictObject({
     ...base,
@@ -119,11 +120,12 @@ export function editSceneGraph(
     next.relations = next.relations.filter((item) => item.id !== input.id)
     return next
   }
-  const node = requireNode(graph, input.id, input.op === 'confirm')
+  const node = requireNode(graph, input.id, input.op === 'confirm' || input.op === 'split')
   // Keep an observation binding even for a pre-existing Thing. It gives deletion and retention an owner.
   function bind(source: SceneGraphNode, thingId: string, label: string) {
     const chosen = new Set(source.observations.map((o) => JSON.stringify([o.scanId, o.objectId])))
     next.bindings = next.bindings.filter((b) => !chosen.has(JSON.stringify([b.scanId, b.objectId])))
+    if (next.separated) next.separated = next.separated.filter((b) => !chosen.has(JSON.stringify([b.scanId, b.objectId])))
     for (const { scanId, objectId } of source.observations)
       next.bindings.push({ scanId, objectId, thingId, label, revision })
   }
@@ -131,6 +133,18 @@ export function editSceneGraph(
     if (!next.bindings.some((b) => b.thingId === source.id)) bind(source, source.id, source.label)
   }
   switch (input.op) {
+    case 'split': {
+      const { scanId, objectId } = input
+      const source = node.observations.find(o => o.scanId === scanId && o.objectId === objectId)
+      if (!source?.canSplit || node.observations.length < 2)
+        throw new SceneGraphError(422, 'Choose a linked observation. Keep the original anchor with its object.')
+      // Never confirm the remainder of an unreviewed automatic group as a side effect.
+      if (!node.reviewRequired) preserve(node)
+      const keep = (b: { scanId: string; objectId: string }) => b.scanId !== scanId || b.objectId !== objectId
+      next.bindings = next.bindings.filter(keep)
+      next.separated = [...(next.separated ?? []).filter(keep), { scanId, objectId }]
+      break
+    }
     case 'confirm': {
       const target = input.thingId && input.thingId !== node.id ? requireNode(graph, input.thingId) : node
       if (target !== node && !node.reviewRequired)
@@ -205,11 +219,13 @@ export function editSceneGraph(
 /** When the last source of an identity leaves a Place, its decisions leave too. */
 export function pruneSceneGraph(state: SceneGraphState, validScanIds: ReadonlySet<string>): SceneGraphState {
   const bindings = state.bindings.filter((b) => validScanIds.has(b.scanId))
-  if (bindings.length === state.bindings.length) return state
+  const separated = state.separated?.filter((b) => validScanIds.has(b.scanId))
+  if (bindings.length === state.bindings.length && separated?.length === state.separated?.length) return state
   const alive = new Set(bindings.map((b) => b.thingId))
   return {
     revision: state.revision + 1,
     bindings,
+    ...(separated ? { separated } : {}),
     events: state.events.filter((event) => alive.has(event.nodeId)),
     relations: state.relations.filter((edge) => alive.has(edge.from) && alive.has(edge.to)),
     annotations: state.annotations.filter((a) => alive.has(a.nodeId)),

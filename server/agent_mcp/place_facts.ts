@@ -22,6 +22,7 @@
  * redaction (server/assist/assist_redaction.ts) before an agent sees it.
  */
 import type { QuestFrameTags } from '../../src/shared/quest-frame-tags.ts'
+import { reviewedThings } from '../scene_graph/reviewed_things.ts'
 import { createHash } from 'node:crypto'
 import { pointInPolygon } from '../../src/ar/scene-geometry.ts'
 import { defaultCategoryForTag } from '../../src/shared/scene-labels.ts'
@@ -510,6 +511,7 @@ export function placeObjects(
    * Thing holds is one too.
    */
   const add = (matched: { things: readonly Thing[]; observations: readonly ThingObservation[] }, inputs: readonly ScanInput[], frame: PositionFrame) => {
+    matched = reviewedThings(world.sceneGraph, matched)
     const units = frameUnits(inputs)
     const read = { projectId: world.projectId ?? null, editPatches, things: [...matched.things], thingObservations: [...matched.observations] }
     const asRead = inputs.map((input) => inventoryScan(input, frame))
@@ -763,6 +765,8 @@ function floorPlanFigure(input: ScanInput, notes: string[]): Figure | null {
   }
   // A plan that names no unit is in its scan's, and is not taken as measured.
   const units = plan.units ?? (scanUnits(input) === 'session' ? 'session' : 'm-estimated')
+  const wallFit = Array.isArray(plan.plan?.rooms) && plan.plan.rooms.some(room => room?.method === 'wall-loop')
+  if (wallFit) return areaIn(units, plan.areaM2, 'estimated', 'floor-plan', 'low', [input.scan.scanId])
   return areaIn(units, plan.areaM2, 'measured', 'floor-plan', 'medium', [input.scan.scanId])
 }
 

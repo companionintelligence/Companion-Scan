@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { assert, assertEquals, assertFalse } from './assert.ts'
 import { companionSession, SIGN_IN_ON, startServer, waitForJob } from './server_core_harness.ts'
 import { dedupeKeyFor, parseJobRequest } from '../../../server/world/job_request.ts'
+import { DEFAULT_PROMPT, maskRequestProblem } from '../../../server/grounded_sam2.ts'
 
 const type = 'grounded-sam2'
 const prompt = 'monitor, keyboard, mouse, chair, bottle, cup, desk, plant'
@@ -11,6 +12,10 @@ const options = { prompt, maxFrames: 7, threshold: 0.3 }
 
 test('Grounded SAM 2 accepts bounded requests and deduplicates only matching prompts and settings', () => {
   assert(parseJobRequest({ type, scanId: 'scan-a', payload: options }).ok)
+  assertEquals(maskRequestProblem({ prompt: DEFAULT_PROMPT }), null)
+  const labels = DEFAULT_PROMPT.split(', ')
+  for (const name of ['dresser', 'shelf', 'cabinet', 'lamp', 'monitor']) assert(labels.includes(name))
+  assertFalse(labels.includes('television')) // Competes with monitor in the seven-photo desk replay.
   const wildlife = { engine: 'megadetector-sam2', bioclip: true }
   assert(parseJobRequest({ type, scanId: 'scan-a', payload: wildlife }).ok)
   assertFalse(parseJobRequest({ type, scanId: 'scan-a', payload: { ...wildlife, prompt: 'vehicle' } }).ok)

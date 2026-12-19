@@ -35,6 +35,19 @@ def sample_mesh(mesh):
     return (a[ids] + (b[ids] - a[ids]) * u + (c[ids] - a[ids]) * v).astype("<f4")
 
 
+def corner_errors(reference, predicted):
+    """Plan-space distances, with no rescaling or best-fit alignment."""
+    if len(reference) != 1 or len(predicted) != 1:
+        return {}
+    corners = np.asarray(reference[0]["corners"])[:, [0, 2]] * [1, -1]
+    points = np.asarray(predicted[0]["polygon"])
+    distances = np.linalg.norm(corners[:, None] - points, axis=2)
+    offsets = np.r_[distances.min(1), distances.min(0)]
+    return dict(referenceCorners=len(corners), predictedCorners=len(points),
+                cornerMedianM=round(float(np.median(offsets)), 3),
+                cornerWorstM=round(float(offsets.max()), 3))
+
+
 def compare(source, folder):
     raw = json.loads((source / "room.json").read_text())
     if raw["units"] != "m" or raw["coordinates"] != "local-stage-right-handed-y-up":
@@ -55,7 +68,8 @@ def compare(source, folder):
     output = json.loads(plan.read_text())
     ref = json.loads((source / "replay.json").read_text())
     area = output["areaM2"]
-    return dict(tag=source.name, planesM2=ref["areaM2"], pointsM2=area,
+    floors = [p for p in raw["planes"] if p["label"].lower() == "floor"]
+    return dict(**corner_errors(floors, output["rooms"]), tag=source.name, planesM2=ref["areaM2"], pointsM2=area,
                 referenceHeight=ref["ceilingHeightM"], inferredHeight=output["ceilingHeightM"],
                 walls=len(output["walls"]), method=[r["method"] for r in output["rooms"]],
                 errorPct=round(100 * (area / ref["areaM2"] - 1), 1) if area is not None else None)

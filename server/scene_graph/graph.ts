@@ -82,6 +82,7 @@ export function buildSceneGraph(
   state: SceneGraphState | undefined = world.sceneGraph,
 ): SceneGraph {
   const revision = state?.revision ?? 0
+  const separated = new Set(state?.separated?.map((b) => key(b.scanId, b.objectId)))
   const byTag = new Map(state?.bindings.map((b) => [key(b.scanId, b.objectId), b]))
   const reviewedIds = new Set(state?.bindings.map((b) => b.thingId))
   const things = new Map(world.things.map((t) => [t.thingId, t]))
@@ -127,7 +128,7 @@ export function buildSceneGraph(
     const targetId = objectId.startsWith(scanId + ':') ? objectId : scanId + ':' + objectId + ':lod'
     const temporal = raw.temporalScope === 'sighting'
     const binding = temporal ? undefined : byTag.get(tag)
-    const match = matches.get(key(scanId, targetId))
+    const match = !separated.has(tag) && matches.get(key(scanId, targetId))
     const thing = match && !temporal ? things.get(match) : undefined
     // A matcher rerun must not silently move a reviewed anchor onto a new, unreviewed detection.
     const matched =
@@ -172,6 +173,14 @@ export function buildSceneGraph(
     )
     const current = group[0]!
     const reviewed = group.find((t) => t.binding)?.binding
+    // The original anchor must keep its ID and history. Removing that observation
+    // would recreate the same ID and silently put it back into this group.
+    if (group.length > 1 && !current.observation.stale && !current.temporal) {
+      for (const { observation: o } of group) {
+        if (!o.stale && 'thing-sg-' + digest(world.worldId, o.scanId, o.objectId) !== id)
+          o.canSplit = true
+      }
+    }
     const thing = current.thingId ? things.get(current.thingId) : undefined
     const reviewRequired = !reviewed && (!thing || thing.origin !== 'user')
     result.set(id, {
