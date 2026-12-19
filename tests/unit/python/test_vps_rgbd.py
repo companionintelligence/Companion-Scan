@@ -146,6 +146,43 @@ class ReferenceTests(unittest.TestCase):
                 ref = solver.Reference([depth]*len(choices), set(), 'test', choices)
                 self.assertIsNone(solver.localize(query, ref))
 
+    def test_registered_depth_rejects_two_pooled_walls_without_a_strong_single_image(self):
+        # Each anchor supplies fewer than 50 inliers. Pooling views recovers
+        # both walls even though no single-image PnP can veto the other room.
+        rng = np.random.default_rng(11)
+        wall = rng.integers(0, 256, size=(320, 640), dtype=np.uint8)
+        k = dict(width=400, height=320, fx=200., fy=200., cx=200., cy=160.)
+
+        def jpeg(x, shift=0):
+            start = 120 + round(x*100)
+            photo = wall[:, start:start+400].copy()
+            if shift:
+                photo[:12, :12] = 255  # distinct photos, nearly identical texture
+            return solver.cv2.imencode('.jpg', photo)[1].tobytes()
+
+        def anchor(x, shift):
+            _, xy, desc = solver.features(jpeg(x, shift))
+            # Sparse depth samples at pixel centres on a plane two metres away.
+            u, v = np.floor(xy[:80].T) + .5
+            xyz = np.column_stack([x+shift+(u-200)*.01, (160-v)*.01, np.full(len(u), -2.)])
+            return desc[:80], xyz
+
+        a, b = [[anchor(x, shift) for x in (-.6, -.35, -.1, .32, .54, .7)] for shift in (0., 10.)]
+        for x in (.1, .2):
+            query = dict(image=dict(base64=base64.b64encode(jpeg(x))), intrinsics=k)
+
+            def locate(views):
+                return solver.localize(query, solver.Reference(views, set(), 'test'))
+
+            for views, offset in ((a, 0.), (b, 10.)):
+                result = locate(views)
+                self.assertEqual(result['geometry'], 'registered-depth')
+                self.assertGreaterEqual(result['inliers'], 50)
+                self.assertFalse(any(c['inliers'] >= 50 for c in result['checks']))
+                self.assertAlmostEqual(result['position']['x'], x+offset, delta=.03)
+            self.assertIsNone(locate(a+b))
+            self.assertIsNone(locate(b+a))
+
     def test_sparse_depth_requires_opt_in_registered_depth_and_distinct_anchors(self):
         rng = np.random.default_rng(93)
         wall = rng.integers(0, 256, size=(320, 600), dtype=np.uint8)
