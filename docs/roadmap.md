@@ -29,8 +29,7 @@ known-failures baseline" for what that file is and how the gate uses it.
 - **Live quality monitoring** — `quality-monitor.ts` surfaces a coverage bar,
   drift / lighting / reflection badges, and a missing-areas count during
   capture, and computes a `ready` / `needs-review` / `needs-rescan` verdict with
-  recommendations (written into the GLB; see Near-term for surfacing it on the
-  phone).
+  recommendations. The [camera](../src/main.ts) and [Finish](../tests/unit/node/footprint_finish.test.ts) present guidance before export.
 - **Three capture pipelines** — manual tap-to-capture, auto-capture as you walk,
   and keyframe streaming for reconstruction jobs (`capture/keyframes.ts`).
 - **Autosave** — first capture uploads silently to the server.
@@ -135,12 +134,22 @@ Realistic next steps that build directly on shipped surfaces.
 
 The [SpAItial and Pointorama comparison](testing/SCENE_REVIEW_PARITY.md) links each gap to current tests and nine room replays. See [capture, quality and compute](testing/RECONSTRUCTION_REVIEW.md), [object review](testing/OBJECT_IDENTITY_REVIEW.md), [room packages](testing/ROOM_PACKAGE.md) and [plan corrections](../tests/unit/server/floor_plan_review.test.ts) for implementation and checks.
 
-1. **P0 · Show missing coverage.** Separate tracking, object orbit, surface photos and inferred color. Highlight the next uncovered wall, support, floor or ceiling and show a return path. A short arc must never signal completion for a whole room. Recheck the high ceiling and Game Room on unseen views.
-2. **P0 · Protect object identity.** Present ambiguous joined masks and splits with source photos and 3D support. Make merge and split reversible. Score precision, recall and instance counts on manually annotated real scenes and repeated identical objects. Preserve distinct chairs as the noisy kitchen improves.
-3. **P0 · Compare before replacing.** Retain the last good model and compare mesh-assisted fits using a shared, independent depth reference, render error and worst patches. Recheck interrupted fits, stale previews and trackers after a rescan.
-4. **P1 · Edit plans against the cloud.** First recover open outlines in Bedroom, Game Room, Living Room and L-shape using the point-only replay. Require wall support before closing a gap and verify corner positions as well as floor area. Overlay a measured section, snap shared corners and rehost openings with undo. Require area and dimension changes to survive SVG, DXF and IFC reopening. Add two floors, a stairwell, cabinets and a facade to the acceptance set.
-5. **P1 · Package the same room for different users.** Offer a cutaway, walkable collision proxy, camera map, metric textured mesh and splat in one coordinate frame. Test round trips in two importers. Add per-object meshes, explicitly reviewed physical properties and simulation export only after support and collision tests pass.
-6. **P1 · Review and automation.** Keep fact queries read-only. Design a separate opt-in capability for quoted, cancellable reconstruction jobs with scoped input access, duplicate-safe submission, status and completion events.
+1. **P0 · Show missing coverage.** The [camera guide](../tests/unit/node/room_photo_views.test.ts) and [Finish sheet](../tests/unit/node/footprint_finish.test.ts) now call out measured surfaces outside acknowledged views. Keep a save option visible. Next, check visibility against depth and masks. A framed wall behind a cabinet and an inferred texture must never count as direct evidence. Repeat the high ceiling, Game Room and doorway holds on touch and headset.
+2. **P0 · Protect object identity.** [Observation review](testing/OBJECT_IDENTITY_REVIEW.md) supports comparing source photos and masks, linking identities and splitting observations. More groups appeared in the latest replay, but High ceiling and L-shape lost groups. Annotate repeated objects, score precision, recall and false merges, then confirm undo survives reopening on another client.
+3. **P0 · Compare before replacing.** [Candidate checks](../tests/unit/server/splat_candidate.test.ts) stage the new fit before publishing. Keep the previous fit for the L-shape regression. Add revision rollback, independent depth and worst-patch comparisons. Recheck interrupted fits, stale previews and trackers after a rescan.
+4. **P1 · Edit plans against the cloud.** The [nine-room replay](testing/SCENE_REVIEW_PARITY.md#nine-room-follow-up) now closes all nine point outlines. Eight are within 5% of reference area. Game Room needs measured wall support. Office and Trapezoidal still have corner errors above 1.5 m. Extend [single-contour review](../tests/unit/server/floor_plan_review.test.ts) to shared corners and hosted openings across rooms with undo. Reopen SVG, DXF and IFC and compare dimensions, corners and area. Check two floors, stairs, cabinets and a facade.
+5. **P1 · Package one room for different users.** [Room packages](testing/ROOM_PACKAGE.md) combine a metric surface, camera transforms, proxy collision and an optional compatible splat. Test round trips in two independent importers. Compare door clearance and camera reprojection. Expand reviewed USD boxes to individual meshes only after support and collision checks pass.
+6. **P1 · Review and automation.** Keep [fact queries](operations/AGENT_MCP.md) read-only. The [opt-in compute API](testing/RECONSTRUCTION_REVIEW.md#authorize-one-reconstruction) quotes, submits, tracks and cancels scoped work. Test interruption after submit and revocation while clients reconnect. Reconcile the existing job after a server restart before offering another paid run.
+
+### Indoor mapping and return visits
+
+Use the [feature matrix](testing/INDOOR_MAPPING_MATRIX.md) to distinguish a saved observation, a route and a live position. Prioritize a private home or office that works without a venue deployment.
+
+1. **P0 · Find an item on the correct floor.** [Floor selection](../tests/mock-editor-indoor.spec.ts) uses explicit room membership, scopes the lists and labels, and follows Find results across levels. Keep unassigned rooms discoverable. Verify two buildings with repeated floor and room names, a basement, a mezzanine and an item moved between visits. Show the source and observation time beside each result.
+2. **P0 · Refuse uncertain alignment.** The [nine-room positioning replay](testing/INDOOR_POSITION_REPLAY.md) accepted 60/72 visits with up to 32 references, but only 23/72 after excluding close views. Game Room fell to zero. Keep manual floor selection and the two sync marks available. Compare image diversity and spatial sampling without access to the test poses. Require a real [three-pass pilot](pipelines/openvps.md#pilot-acceptance), including look-alike rooms on different floors, before offering automatic positioning.
+3. **P1 · Connect rooms before suggesting routes.** Add stable IDs for shared boundaries, doors, corridors and vertical connections with direction, reviewed access, clear width and served floors. Test a lift outage, locked door, unknown opening and a step-free route. If a connection is uncertain, show a destination without directions.
+4. **P1 · Exchange reviewed geometry.** Start with a private, offline [OSM and IMDF crosswalk](testing/INDOOR_MAPPING_MATRIX.md#what-to-preserve-between-systems). Require an explicit geographic transform. Validate and reopen an owner-approved export in a separate reader and a MapKit sample. Check posted floor names against numeric levels and report any lost features. Exclude captures, private assets and trails by default. Public publication is separate.
+5. **P2 · Evaluate positioning providers.** Accept authorized measurements with provider, timestamp, uncertainty, coordinate frame, map revision, level and expiry. Distinguish a phone from a tagged asset. Test stale data, offline use, permission withdrawal, remapped floors and conflicting signals. Pilot one provider at a time against the same checkpoints and installation budget.
 
 ### Two devices, one measured room
 
@@ -168,7 +177,11 @@ acceptance criteria. Passing a fixture alone does not qualify a device.
    one-frame excursion, a persistent shift and a second shift within 500 ms.
    Keep uncertain segments separate. Make the next action
    specific, such as “Rescan the wall behind the sink”.
-3. **Solve server.** Give each walk one durable receipt with separate states
+3. **Solve server.** [Keyed retry tests](../tests/unit/server/scan_upload_restart.test.ts)
+   cover a lost response across restart with a writable, single-server cache.
+   It retains at most 256 completed keys for 15 minutes. It cannot bridge a
+   crash between storing the file and recording the job, and falls back to
+   memory if persistence fails. Give each walk one durable receipt with separate states
    for photos, planes, point, direction, plan, object recognition and model.
    Include the accepted tracking segment and counts. Distinguish delayed,
    rejected, unsupported and saved. Allow the same account to retrieve the
@@ -176,6 +189,9 @@ acceptance criteria. Passing a fixture alone does not qualify a device.
    walk. A changed payload must never inherit an old success. Retry transient
    transport errors with a limit. Keep malformed model output out of the
    live request loop and offer a background retry of the affected frames.
+   Restore agreement with [the Unity contract check](../tests/unit/server/scan_contract.test.ts)
+   before a joint client release. Verify the [bearing reference](../tests/fixtures/scan-contract/scan-sidecar.json)
+   and [409 after restore](../tests/fixtures/scan-contract/withdrawal.json) in both consumers.
    Count low-confidence-only results separately from truncated or malformed
    detections. Test both sides of the confidence threshold without lowering it.
 4. **Editor.** Start with a side-by-side floor plan. Color each walk, expose A
@@ -270,21 +286,18 @@ explain its next action without exposing a token. Extend the
 
 ### Other near-term work
 
-- **Surface the completion verdict on the phone** — render
-  `qualityMonitor.summary()` as a status chip (`✓ Ready to export` / `Review
-  recommended` / `Keep scanning`) plus the top recommendation, and add a
-  `Done / Finish scan` affordance near the capture button. The verdict already
-  exists in code but only appears in the editor today. See the guided
-  "finish your map" flow in [product/UX_FLOW.md](product/UX_FLOW.md).
-- **Close the export loop** — after Export GLB, add a `View in 3D →` link back
-  into the world (reuse the video-upload open pattern); gate manual export
-  behind a confirm when status is `needs-rescan`.
+- **Finish and open the saved model.** The [web flow](../src/main.ts)
+  already confirms a low-quality manual export and offers a 3D link after
+  upload. Verify a headset confirmation that works in immersive mode, plus
+  reconnect and open after a delayed save. Keep tracking loss, moving too
+  fast and a missing ceiling as separate recommendations.
 - **OpenVPS for one private Place** — qualify a retained photo reference for
   HLOC and measure return localization on independent images. Scan owns map
   build and revocation. Compass consumes an authorized map revision and offers
   alignment after pose checks. See the [OpenVPS pilot plan](pipelines/openvps.md).
-- **Auth / JWT** — optional token auth on the server so scans and worlds
-  can be namespaced per user (minimal email + magic-link UI). No auth today.
+- **Account isolation.** Verify [Portal sign-in](../tests/unit/server/portal_auth.test.ts)
+  and [strict world access](../tests/unit/server/wp-a-auth.test.ts) across server switches.
+  A pending room or cached result must stay with its original account.
 - **Shared world links polish** — role-scoped links
   (`/worlds/<shareSlug>`, view/comment/edit/scanner/owner tokens) exist; add QR UI plus token
   revocation and expiry controls.
@@ -337,13 +350,15 @@ Larger bets that are not yet scoped for delivery.
 
 ## Known limitations
 
-- **No auth by default** — anyone who can reach the server can upload/download
-  scans and open worlds. Auth is Near-term.
+- **Open world writes in unconfigured mode.** With sign-in disabled and
+  no strict flags, [world writes remain open](../tests/unit/server/wp-a-auth.test.ts).
+  Check the actual authentication configuration before sharing a server.
 - **SLAM drift on long scans** — pose error accumulates over long (~10 min)
   sessions; walking back to the origin helps. Loop-closure is Near-term.
-- **Single-worker job queue** — the async `/jobs` runner is a single worker that
-  shares the box with the VLM; heavy reconstruction jobs and inference contend
-  for the same hardware.
+- **Compute capacity varies by installation.** Check eligible
+  [reconstruction](../tests/unit/server/compute_pool.test.ts) and
+  [recognition](../tests/unit/server/recognition_pool.test.ts) workers before
+  promising a turnaround time. Local-only installations can still contend for compute.
 - **Planned vs real artifacts** — several job runners emit plan/placeholder
   artifacts unless the real worker (Brush, LingBot-Map Python, Open3D) is wired
   via env vars; the runner reports a "hint" when unset, and this distinction is
