@@ -76,3 +76,14 @@ node scripts/compare-indoor-position.mjs revised.json sparse.json
 ```
 
 The optional sparse experiment uses wide-angle ORB features with multiple registered depth views. In the matched run this aligned 44 of 72, adding seven L-shape returns, with zero wrong-room offers. P90 errors on accepted returns rose to 0.035 m and 0.58°. Leave it disabled pending more wrong-room, camera-timing and device measurements. A separate trial with new reference photographs must be reported separately because the input manifests change.
+
+### Separate capture experiments
+
+These tests change the reference photos. Keep them out of the paired totals above. In each case the visit retained its eight original two-photo attempts, with eight controls from another room. Each reference session was decoded separately. Only the synthetic stage, with matching room geometry, was used to group registered depth views for this offline diagnostic.
+
+| Reference change | Aligned | Wrong-room offers | What to test next |
+| --- | ---: | ---: | --- |
+| Living Room, same 116 target poses. Wait for 14 stable pose samples and two matching captures per eye before moving. | 8/8 | 0/8 | Verify exposure timestamps against poses on a real device. A stationary simulator can reproduce identical images. Real camera noise makes byte equality unsuitable for live capture. |
+| Corridor, four lateral passes at different heights facing the two cabinets. Use 40 poses selected from the room bounds, then the sparse trial. | 8/8 | 0/8 | Verify side views of both landmarks in a second corridor. Repeat with the cabinets moved and check for mistaken offers. |
+
+Retain manual placement when geometry repeats. The [duplicate-wall regression](../../tests/unit/python/test_vps_rgbd.py) also exercises the ordinary registered-depth path when each camera alone has too little support. Two strong pooled positions 10 m apart must fail in either reference order.
