@@ -1,0 +1,85 @@
+"""Synthetic RGB-D coverage tests. No model downloads or accelerator required."""
+import json
+from pathlib import Path
+import sys
+from tempfile import TemporaryDirectory
+import unittest
+
+import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts"))
+from indoor_sampling import anchors, revisit, select
+
+
+class SamplingTests(unittest.TestCase):
+    def setUp(self):
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.folder = Path(temp.name)
+        self.manifest = self.folder / "keyframes.jsonl"
+        intrinsics = dict(fx=40, fy=40, cx=20, cy=20, width=40, height=40)
+        self.rows = []
+        for i in range(8):
+            prefix = f"kf-{i:05}"
+            (self.folder / (prefix + ".depth")).write_bytes(np.full((40, 40), 2000, dtype="<u2").tobytes())
+            self.rows.append(dict(file=prefix + ".jpg", intrinsics=intrinsics,
+                                  pose=dict(position=dict(x=i*.12, y=0, z=0), rotation=dict(x=0, y=0, z=0, w=1)),
+                                  depth=dict(file=prefix + ".depth", width=40, height=40, unit="millimetre",
+                                             type="uint16le", encoding="raw", registration="color-frame",
+                                             intrinsics=intrinsics)))
+        self.names = [r["file"] for r in self.rows]
+        self.save()
+
+    def save(self):
+        self.manifest.write_text("".join(json.dumps(row)+"\n" for row in self.rows))
+
+    def test_only_real_separated_views_can_seed_pairs(self):
+        look = np.array([0., 0., -1.])
+        cells = {(0, y, 0): 1 for y in range(8)}
+        view = (np.zeros(3), look, cells)
+        for other in [(np.array([.04, 0., 0.]), look, cells),
+                      (np.ones(3), -look, cells),
+                      (np.ones(3), look, {(1, y, 0): 1 for y in range(8)})]:
+            self.assertEqual(anchors([view, other], 1), [])
+
+    def test_uncertain_surface_can_change_the_revisit(self):
+        look = np.array([0., 0., -1.])
+        # View B covers many new surfaces. View C sees a much smaller region from view A.
+        cell = (0, 0, -1)
+        views = [(np.zeros(3), look, {cell: 1.}),
+                 (np.array([.2, 0, 0]), look, {(1, y, 0): 1 for y in range(8)}),
+                 (np.array([.3, 0, 0]), look, {cell: 1.})]
+        self.assertEqual(revisit(views, ["a", "b", "c"], [], [0], 2), [0, 1])
+        slots = [(["a"], [cell], .8, 1)]
+        self.assertEqual(revisit(views, ["a", "b", "c"], slots, [0], 2), [0, 2])
+
+    def test_odd_budget_empty_masks_and_excluded_pose(self):
+        self.rows[0]["poseUnavailable"] = True
+        self.save()
+        original = self.manifest.read_bytes()
+        picks = select(self.folder, self.names, 5)
+        self.assertEqual(len(picks), 2)
+        evidence = self.folder / "anchors.json"
+        evidence.write_text(json.dumps({"frames": [
+            dict(file=name, width=40, height=40, sha256="0"*64, instances=[]) for name in picks]}))
+        final = select(self.folder, self.names, 5, evidence)
+        self.assertTrue(set(picks).issubset(final))
+        self.assertEqual(len(final), 5)
+        self.assertEqual(sorted(set(final)), final)
+        self.assertNotIn(self.names[0], final)
+        self.assertEqual(self.manifest.read_bytes(), original)
+
+    def test_fail_closed_on_mixed_tracking_missing_depth_and_unsafe_inputs(self):
+        for names in [self.names + ["../kf-00001.jpg"], self.names * 2, self.names[:4]]:
+            self.assertEqual(select(self.folder, names, 4), [])
+        self.rows[-1]["epoch"] = 1
+        self.save()
+        self.assertEqual(select(self.folder, self.names, 4), [])
+        self.rows[-1].pop("epoch")
+        self.rows[0].pop("depth")
+        self.save()
+        self.assertEqual(select(self.folder, self.names, 4), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

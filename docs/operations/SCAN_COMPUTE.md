@@ -1,6 +1,6 @@
-# Private reconstruction and splat workers
+# Private reconstruction, splat and mask workers
 
-The Scan server owns each walk, its permissions, the job queue and the published model. A private worker can run a single SIFT COLMAP solve or a single Brush fit. [Hub recognition](HUB_POOL.md) handles object labels separately. Enabling a Hub link alone grants no worker access.
+The Scan server owns each walk, its permissions, the job queue and the published model. A private worker can run one SIFT COLMAP solve, Brush fit or [mask batch](#pool-object-masks) at a time. [Hub recognition](HUB_POOL.md) handles object labels separately. Enabling a Hub link alone grants no worker access.
 
 ## What changes for the scanner
 
@@ -58,6 +58,18 @@ SCAN_QUEST_SPLAT_AUTO=1
 ```
 
 Set the recognition pool independently using [HUB_POOL.md](HUB_POOL.md). Six recognition slots leave two for interactive requests when both engines are ready. Apply environment changes by restarting Scan when idle. To return to local processing, unset the compute directory and slot count. Unset the auto-training and enrichment flags to stop new automatic work. Disable extra Hub routing separately if needed.
+
+## Pool object masks
+
+Keep the coordinator’s local model environments available for fallback. Start with one worker already enrolled with mutual TLS. Only enroll machines approved to see original JPEGs, including embedded metadata. The setting applies to eligible jobs across the server, including earlier captures. See [packet tests](../../tests/unit/server/compute_pool.test.ts) and [evidence checks](../../tests/unit/python/test_fuse_masks.py).
+
+1. Rebuild the worker module and install the four RF-DETR segmentation sizes and EoMT Small with `npm run setup:mask-engine -- <engine>`. Put the verified weights at `.runtime/scan-tags/weights` under the worker directory. Use the matching Scan scripts and Python environment on the worker. The executable `bin/mask-python` must run the local scan-tags interpreter. It may be a symlink or a launcher with runtime library settings.
+2. Copy `scripts/{_exit_with_parent,_torch_device,grounded_sam2_worker,grounding_dino_server,mask_geometry,scan_tag_models}.py` under the worker directory. Set `SCAN_WORKER_MASKS=1` on the worker and optionally pin `SCAN_TAGS_DEVICE` to a verified device such as `rocm` or `cuda`. Restart when idle. Probe `GET /ready` with the coordinator certificate and `X-Scan-Stage: masks`.
+3. Add `masks` to the approved worker’s stages in `pool.json`. Leave other workers unchanged. Enable `SCAN_MASK_POOL=1` on the coordinator with strict world authentication active. Unset it and restart to return to local processing. Removing the stage from the roster stops new batches without a restart.
+4. In World → Advanced queue → Object masks, choose **Indoor cross-check**. The coordinator runs Grounded SAM 2 while the peer runs RF-DETR Small on the same photos. The peer receives the selected JPEGs, model ID and threshold. Pose records, depth and scan IDs stay on the coordinator. For standalone RF-DETR and EoMT, the peer can process the entire unfiltered batch. Prompts, BioCLIP and wildlife requests stay local.
+5. Check the completed job’s `remoteFrames` and device summary. With the pool enabled, zero means all frames ran locally. Remove the stage and repeat to test fallback. The peer timeout is 90 seconds by default and can be shortened with `SCAN_MASK_PEER_TIMEOUT_MS`. A failed or rejected peer result can retry locally within the job deadline. Cancellation stops both branches.
+
+A 16-photo indoor job with sufficient registered depth first tries eight views, then selects further views from unresolved masks and uncovered surfaces. The selector uses up to 128 candidate photos. It falls back to even sampling if geometry is unavailable. The coordinator combines both passes before assigning 3D tags. See [selection tests](../../tests/unit/python/test_indoor_sampling.py) and [multi-view tests](../../tests/unit/python/test_mask_geometry.py).
 
 ## Verify
 

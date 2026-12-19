@@ -125,6 +125,8 @@ export async function runWithDeadline(
     if (!signal) return
     onAbort = () => resolve(ABORTED)
     signal.addEventListener('abort', onAbort, { once: true })
+    // spawnCommand yielded. An abort during the spawn does not fire a second event.
+    if (signal.aborted) onAbort()
   })
   let first: CommandOutput | typeof EXPIRED | typeof ABORTED
   try {

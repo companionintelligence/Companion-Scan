@@ -7261,7 +7261,7 @@ async function _runGroundedSam2Job(slug: string, jobId: string, signal?: AbortSi
   try {
     const start = await claimSessionJob(slug, jobId)
     if (!start) return
-    const result = await runGroundedSam2(start.sessionPath, start.payload, signal, start.scan.scanId)
+    const result = await runGroundedSam2(start.sessionPath, start.payload, signal, start.scan.scanId, WORLD_STRICT_AUTH)
     await commitWorldJob(slug, jobId, (job) => {
       job.progress = 1
       job.status = 'completed'
@@ -7271,6 +7271,8 @@ async function _runGroundedSam2Job(slug: string, jobId: string, signal?: AbortSi
         const wildlife = result.engine === 'megadetector-sam2'
         job.result = `${engine} found ${result.instances} instance masks in ${result.frames} frame(s). ${result.objects} candidate 3D tags.`
         job.result += ' ' + result.device + (result.medianFrameMs == null ? '.' : ' · ' + result.medianFrameMs + ' ms/frame median.')
+        if (result.remoteFrames) job.result += ' Pool processed ' + result.remoteFrames + ' frames.'
+        if (result.sampling === 'adaptive') job.result += ' Follow-up views selected from the first pass.'
         if (result.suggestions) job.result += ` BioCLIP 2 suggested labels for ${result.suggestions} sightings.`
         if (result.nearFullFrame) job.result += ` Review ${result.nearFullFrame} covering at least 90% of a frame.`
         job.artifacts = [{

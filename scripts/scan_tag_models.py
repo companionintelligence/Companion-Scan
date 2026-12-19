@@ -143,7 +143,10 @@ def fixed_segmenter(repo, device, labels, threshold, encode, limit):
 
     @torch.inference_mode()
     def run(raw):
-        image = Image.open(io.BytesIO(raw)).convert("RGB")
+        with Image.open(io.BytesIO(raw)) as source:
+            if source.width * source.height > 32 * 1024 * 1024:
+                raise ValueError("Mask frame exceeds pixel budget")
+            image = source.convert("RGB")
         w, h = image.size
         inputs = processor(images=image, return_tensors="pt").to(device)
         output = model(**inputs)

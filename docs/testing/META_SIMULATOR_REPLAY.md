@@ -51,6 +51,25 @@ This mode requires both camera manifests, JPEGs in matching pairs, image SHA-256
 
 Use separate session directories for each trial. The two inputs share the same capture. Measuring a plan against those source planes checks conversion consistency. Assessing absolute accuracy requires independent measurements. Runtime object labels provide references, never detector predictions.
 
+### Check for delayed compositor images
+
+A settled head pose can arrive before the corresponding image. For a new static survey, hold each stop, discard the first composited image after moving, and recheck the pose while acquiring the pair. Run this check on the original replay before leaving the room.
+
+```sh
+node scripts/replay-mask-depth.mjs --check-settled "$NEW_OUTPUT"
+```
+
+The [timing check](../../scripts/lib/simulator-lag.mjs) compares visible mesh depth boundaries with the left photo at the recorded pose and at the preceding pose. It refuses sustained lag and reports insufficient evidence if fewer than four comparisons clearly support the recorded pose. A refusal calls for recapture with a longer hold. This is a check for a sustained one-stop delay. Isolated bad frames can still escape it.
+
+For an archived walk, create a separate input for adaptive mask sampling. Use `16` in place of `--all` for a smaller, evenly sampled depth fixture. Full projection is limited to 256 stops.
+
+```sh
+node scripts/replay-mask-depth.mjs "$NEW_OUTPUT" "$NEW_DEPTH" --all
+node --test tests/unit/node/room_seed.test.ts
+```
+
+Read `pose-audit.json` for per-frame evidence and inclusive zero-based correction intervals. A corrected photo retains its filename and timestamp. Its `simulatorPoseIndex` identifies the original pose used to generate depth. The frame immediately before each interval has ambiguous timing and is omitted. Original manifests, stereo holdouts and the separate localization reference path remain unchanged. The [lag regression](../../tests/unit/node/room_seed.test.ts) checks boundary exclusion, foreground depth, preserved image bytes and refusal of a delayed take.
+
 ### Repeat every recorded environment
 
 Keep the initial simulator environment list as `rooms.json`. Each room lives in a subdirectory named for its environment with spaces removed. Save the current environment list to `env.json` at image capture and to `bounds/env.json` at scene measurement. The command reads the same list format that `metavr xrsim env list --format json` prints. Each room must also include the probe's `complete.json` with `name` equal to the subdirectory, `samples` equal to the pose count and `uniqueJPEGs` equal to twice that number.

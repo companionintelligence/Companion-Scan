@@ -12,10 +12,10 @@ import { preparePacket, receivePacket, type Source, type Stage } from './transfe
 
 import { StageWindow } from '../stage_metrics.ts'
 
-const stages = { colmap:new StageWindow(), brush:new StageWindow() }
+const stages = { colmap:new StageWindow(), brush:new StageWindow(), masks:new StageWindow() }
 export async function computeStatus() {
   const root=process.env.SCAN_COMPUTE_DIR
-  const summary={ colmap:stages.colmap.stats(), brush:stages.brush.stats() }
+  const summary={ colmap:stages.colmap.stats(), brush:stages.brush.stats(), maskTransfers:stages.masks.stats() }
   if (!root) return { configured:false, roster:'off', workers:[], ...summary }
   try {
     const peers=readRoster(await fs.readFile(join(root,'pool.json'),'utf8'))
@@ -37,7 +37,7 @@ export function readRoster(text: string): Peer[] {
     if (typeof name !== 'string' || !/^[a-z][a-z0-9-]{0,62}$/.test(name) || names.has(name) ||
       typeof ip !== 'string' || isIP(ip) !== 4 || !/^100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(ip) ||
       ips.has(ip) || !Array.isArray(stages) ||
-      !stages.every((stage) => stage === 'colmap' || stage === 'brush')) throw Error('Invalid worker')
+      !stages.every((stage) => stage === 'colmap' || stage === 'brush' || stage === 'masks')) throw Error('Invalid worker')
     names.add(name)
     ips.add(ip)
   }
@@ -110,9 +110,14 @@ export async function dispatch(stage: Stage, options: Record<string, unknown>, s
       const conn = await connect(root, peer)
       const probe = AbortSignal.any([timeout, AbortSignal.timeout(1500), ...(cancel ? [cancel] : [])])
       if (!await ready(conn, stage, probe)) continue
-      const body = await preparePacket(stage, 'inputs', options, sources)
-      const ceiling = stage === 'colmap' ? 90 * 60_000 : 3 * 3600_000
-      const budget = budgetFromEnv(stage === 'colmap' ? 'COLMAP_TIMEOUT_MS' : 'BRUSH_TIMEOUT_MS', ceiling)
+      // Rejected local files must not put healthy workers into cooldown.
+      const body = await preparePacket(stage, 'inputs', options, sources).catch(() => null)
+      if (!body) {
+        cancel?.throwIfAborted()
+        return null
+      }
+      const ceiling = stage === 'masks' ? 90_000 : stage === 'colmap' ? 90 * 60_000 : 3 * 3600_000
+      const budget = budgetFromEnv(stage === 'masks' ? 'SCAN_MASK_PEER_TIMEOUT_MS' : stage === 'colmap' ? 'COLMAP_TIMEOUT_MS' : 'BRUSH_TIMEOUT_MS', ceiling)
       const limit = AbortSignal.timeout(Math.min(ceiling, budget))
       const signal = cancel ? AbortSignal.any([limit, cancel]) : limit
       sent = true

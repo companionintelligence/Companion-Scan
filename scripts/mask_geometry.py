@@ -46,8 +46,10 @@ def lens(i, width, height):
     return fx, fy, cx, cy
 
 
-def samples(folder, frame, row):
+def samples(folder, frame, row, *, budget=320000):
     """Project the depth sensor into the JPEG, retaining only the nearest sample per pixel."""
+    if row.get("poseUnavailable"):
+        raise ValueError("invalid-pose")
     if row.get("imageSha256", frame["sha256"]) != frame["sha256"]:
         raise ValueError("changed-image")
     if row.get("scaleMode") not in (None, "native-metric", "webxr-metric"):
@@ -86,7 +88,7 @@ def samples(folder, frame, row):
                 raise ValueError("depth-size")
             values = np.asarray(image)
     # Bound the geometry per frame. Coverage is relative to the original sampling grid.
-    step = max(1, math.ceil(math.sqrt(w*h / 320000)))
+    step = max(1, math.ceil(math.sqrt(w*h / budget)))
     y, x = np.nonzero(values[::step, ::step])
     x, y = step*x, step*y
     z = values[y, x].astype(float)/1000
@@ -297,6 +299,12 @@ def lift(folder, frames, *, single_frame=False, review_groups=None):
         result.append(dict(label=group["label"], worldPos=vec((low+high)/2), visibleSizeM=vec(high-low),
                            confidence=max(group["scores"]), views=group["views"],
                            cells5cm=[[*cell, votes[cell]] for cell in sorted(votes)]))
+        if review_groups:
+            # A vote count cannot tell whether the two high-quality masks overlap
+            # each other. Retain per-photo support until review, never in JSON.
+            result[-1]["_cells"] = group.get("cells", {})
     if review_groups:
-        return review_groups(result, {frame["file"]: frame for frame in frames}, rows)
+        result = review_groups(result, {frame["file"]: frame for frame in frames}, rows)
+        for item in result:
+            item.pop("_cells", None)
     return result
