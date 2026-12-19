@@ -73,6 +73,18 @@ async function started(t: Context, world: ChromeWorld, search: string, session: 
 
 const SCENE_FEATURES = ['local-floor', 'plane-detection', 'mesh-detection', 'anchors']
 
+for (const granted of [false, true]) {
+  test(`session controls follow the actual DOM overlay grant (${granted}) and reset on stop`, async (t) => {
+    const world = new ChromeWorld({ features: SCENE_FEATURES })
+    const session = { ...world.session(), domOverlayState: granted ? { type: 'screen' } : null }
+    const { provider } = await started(t, world, '?ar=webxr&xrscene=on', session)
+    assert.ok(xr.requests[0]!.options.optionalFeatures?.includes('dom-overlay'))
+    assert.equal(provider.requiresImmersiveControls, !granted)
+    provider.stop()
+    assert.equal(provider.requiresImmersiveControls, false)
+  })
+}
+
 function browserWithModes(session: unknown, supports: (mode: string) => boolean): string[] {
   installNavigator(session)
   const probes: string[] = []

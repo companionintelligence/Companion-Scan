@@ -623,15 +623,20 @@ test('the probe line follows a WebXR session that 8th Wall took over from', asyn
 })
 
 test('tracking-only WebXR remains preview-only through browser and Capacitor fallbacks', async () => {
-  const source = stripTypeScriptTypes(topLevelFunction(main, 'headsetPreview'))
-  const build = new Function('NativeARProvider', 'WebXRProvider', 'FallbackARProvider', `${source}\nreturn headsetPreview`)
-  const preview = build(NativeARProvider, StandInWebXRProvider, FallbackARProvider) as (p: unknown) => boolean
+  const source = stripTypeScriptTypes(['activeWebXR', 'headsetPreview'].map(name => topLevelFunction(main, name)).join('\n'))
+  const build = new Function('NativeARProvider', 'WebXRProvider', 'FallbackARProvider', `${source}\nreturn { preview: headsetPreview, active: activeWebXR }`)
+  const { preview, active } = build(NativeARProvider, StandInWebXRProvider, FallbackARProvider) as {
+    preview(p: unknown): boolean
+    active(p: unknown): StandInWebXRProvider | null
+  }
   const web = Object.assign(new StandInWebXRProvider(), { trackingOnly: true })
   const fallback = new FallbackARProvider(web as never, async () => assert.fail())
   assert.equal(preview(await nativeProvider(null)), false)
   assert.equal(preview(fallback), true)
   const wrapped = await nativeProvider(fallback)
   assert.equal(preview(wrapped), true)
+  assert.equal(active(wrapped), web)
+  assert.equal(active(await nativeProvider(null)), null)
   web.trackingOnly = false
   assert.equal(preview(wrapped), false)
 })

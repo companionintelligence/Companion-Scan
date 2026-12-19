@@ -165,6 +165,8 @@ export class WebXRProvider implements ARProvider, ImageHitTestContract {
 
   /** The headset can track poses and any granted scene data, but has no image source. */
   get trackingOnly(): boolean { return this._trackingOnly }
+  /** Requesting the optional overlay does not mean the browser will show HTML controls in AR. */
+  get requiresImmersiveControls(): boolean { return !!this.session && !this.session.domOverlayState }
   /** The frame feed over those pictures. Costs nothing with nobody subscribed. */
   private readonly cameraFeed = new CameraFrameFeed()
   private session: XRSession | null = null
