@@ -95,8 +95,9 @@ is the scanner link the server gave, with its key, as the share codes are.
   scanner has no service worker: uploads wait in the page's own queue while the network is away.
 
 Tried on 2026-12-07 on a Mac, with the built scanner and a stand-in Scan server, from a desktop
-Chromium: the pages, the engine, uploads and the live-update socket worked. No phone has opened
-it, and no Windows or Linux build of it has been made.
+Chromium. The pages, engine, uploads and live-update socket worked. The
+[18 December desktop builds](https://github.com/companionintelligence/Companion-Scan/actions/runs/50436936982)
+include Windows, Linux and universal macOS packages. Test a real phone against each host separately.
 
 On 2026-12-07/08 a test copy of the whole app ran on a Mac against a local server container. Start
 showed the address and QR code, and the scanner answered over loopback; the network addresses did

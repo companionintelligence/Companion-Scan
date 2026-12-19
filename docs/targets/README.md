@@ -18,7 +18,7 @@ the editor workflow, supported geometry and optional NeRF training on the server
 
 ## Current test builds
 
-For [the merged scanner](https://github.com/companionintelligence/Companion-Scan/pull/536), both Android QA variants passed 49 JVM tests apiece. The iOS simulator exercises [11 camera and recovery states](../testing/SCAN_CONTROLS.md). The [desktop builds](https://github.com/companionintelligence/Companion-Scan/actions/runs/50436936982) are for installation tests. The earlier dates below identify historical hardware evidence. Use the [device test kit](../testing/DEVICE_TEST_KIT.md) to record a fresh pass.
+For [the merged scanner](https://github.com/companionintelligence/Companion-Scan/pull/536), the Android phone, 8th Wall and WebXR variants passed 49 JVM tests apiece. The iOS simulator exercises [11 camera and recovery states](../testing/SCAN_CONTROLS.md). The [desktop builds](https://github.com/companionintelligence/Companion-Scan/actions/runs/50436936982) are for installation tests. The earlier dates below identify historical hardware evidence. Use the [device test kit](../testing/DEVICE_TEST_KIT.md) to record a fresh pass.
 
 ## Matrix
 

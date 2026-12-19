@@ -1,4 +1,5 @@
 import { defineConfig, normalizePath } from 'vite'
+import { checkRuntimeAssets } from './scripts/lib/check-runtime-assets.mjs'
 import basicSsl from '@vitejs/plugin-basic-ssl'
 import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
@@ -387,6 +388,14 @@ function bundleReport(file: string) {
 
 export default defineConfig({
   plugins: [
+    // These dynamically loaded files never appear in the JS module graph.
+    {
+      name: 'scan-runtime-assets',
+      apply: 'build',
+      writeBundle(output) {
+        if (output.dir) checkRuntimeAssets(process.cwd(), output.dir, process.env.VITE_DISABLE_PWA !== '1')
+      },
+    },
     tailscaleCertificate(),
     ...(tsCert ? [rewriteEditorRoute(), pwaSwitch()] : [basicSsl(), rewriteEditorRoute(), pwaSwitch()]),
     forcedRuntimeMeta(),

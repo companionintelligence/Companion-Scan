@@ -6,7 +6,7 @@
 
 <p align="center"><strong>Companion Scan turns AR captures and uploaded media into a private, structured record of a Place.</strong></p>
 
-[![GitHub releases](https://img.shields.io/badge/GitHub-releases-0a6358?style=flat-square)](https://github.com/companionintelligence/Companion-Scan/releases)
+[![release](https://img.shields.io/badge/GitHub-releases-0a6358?style=flat-square)](https://github.com/companionintelligence/Companion-Scan/releases)
 [![platform](https://img.shields.io/badge/platform-WebXR%20%C2%B7%20iOS%20%C2%B7%20Android-0a6358?style=flat-square)](https://github.com/companionintelligence/Companion-Scan)
 [![License](https://img.shields.io/badge/license-PolyForm%20Noncommercial%201.0.0-0a6358?style=flat-square)](LICENSE)
 [![Discord](https://img.shields.io/badge/chat-Discord-5865F2?style=flat-square&logo=discord&logoColor=white)](https://discord.com/invite/yQp9hwpzAa)
