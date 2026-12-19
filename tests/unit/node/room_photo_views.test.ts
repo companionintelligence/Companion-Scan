@@ -313,3 +313,22 @@ test('after the room angles, a missed high ceiling takes priority even over a fi
     assert.equal(read().framingHint, undefined)
   }
 })
+
+test('long walks retain a single ceiling view when the history fills, even if the plane arrives late', () => {
+  const ceiling = { epoch: 2, semanticLabel: 'ceiling', areaM2: 4,
+    outline: [[-1,7,-1],[1,7,-1],[1,7,1],[-1,7,1]] } as import('../../../src/world/types.ts').ScenePlane
+  const lens = { width: 640, height: 480, fovYDeg: 45 }
+  for (const early of [false,true]) {
+    const views = new RoomPhotoViews()
+    for (let i=0;i<380;i++) {
+      views.accept({...frame(i===17 ? 90 : 0),intrinsics:lens},2,'run')
+      if (early && i>=17) assert.equal(views.missingSurface([ceiling],2,'run'),undefined)
+    }
+    assert.equal(views.missingSurface([ceiling],2,'run'),undefined)
+    const shifted = {...ceiling, outline:ceiling.outline.map(([x,y,z]) => [x+12,y,z] as [number,number,number])}
+    assert.match(views.missingSurface([shifted],2,'run')!,/ceiling/)
+    views.reset()
+    views.accept({...frame(0),intrinsics:lens},2,'run')
+    assert.match(views.missingSurface([ceiling],2,'run')!,/ceiling/)
+  }
+})
