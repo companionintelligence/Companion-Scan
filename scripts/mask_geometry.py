@@ -148,18 +148,19 @@ def spans_instances(voxels, other_frames):
     Seeing different parts of one chair in *different* photos is normal.
     Overlapping proposals in one photo can also describe the same chair.
     """
-    for peers in other_frames:
+    for name, peers in other_frames:
         covered = []
-        for peer in peers:
+        for index, peer in peers:
             # Each peer must explain a substantial part of the combined mask
             # and be mostly contained by it. Ignore tiny boundary contacts.
             required = max(3, 0.20*len(voxels), 0.60*len(peer))
             if min(len(peer), len(voxels)) < required or len(voxels & peer) < required:
                 continue
-            if any(len(peer & prev) <= 0.10*min(len(peer), len(prev)) for prev in covered):
-                return True
-            covered.append(peer)
-    return False
+            for prior_index, prev in covered:
+                if len(peer & prev) <= 0.10*min(len(peer), len(prev)):
+                    return {"file": name, "indices": [prior_index, index]}
+            covered.append((index, peer))
+    return None
 
 
 def overlap(a, b):
@@ -253,13 +254,17 @@ def lift(folder, frames, *, single_frame=False):
                 continue
             voxels = set(map(tuple, np.floor(xyz/0.05).astype(int).tolist()))
             observations.append((frame["file"], index, item, xyz, voxels))
-            by_label.setdefault(item["label"], {}).setdefault(frame["file"], []).append(voxels)
+            by_label.setdefault(item["label"], {}).setdefault(frame["file"], []).append((index, voxels))
 
     # Inspect all views before choosing group seeds. Otherwise an early merged
     # mask can absorb one instance and reject the other as a same-frame duplicate.
     for filename, index, item, xyz, voxels in observations:
         peers = by_label[item["label"]]
-        if spans_instances(voxels, (sets for name, sets in peers.items() if name != filename and len(sets) >= 2)):
+        split = spans_instances(voxels, ((name, sets) for name, sets in sorted(peers.items())
+                                        if name != filename and len(sets) >= 2))
+        if split:
+            # A review link to the two disjoint masks, never an object ID or a vote for the gap.
+            item["splitEvidence"] = split
             item["review"].append("spans-multiple-instances")
             continue
         best, score = None, 0

@@ -91,6 +91,8 @@ class GeometryTests(unittest.TestCase):
                                      [[x, y, -40, 2] for x in range(start, start+10) for y in range(-5, 5)])
                 for frame in self.frames[2:]:
                     self.assertEqual(frame["instances"][0]["review"], ["spans-multiple-instances"])
+                    self.assertEqual(frame["instances"][0]["splitEvidence"],
+                                     {"file": "kf-00000.jpg", "indices": [0, 1]})
 
     def test_overlapping_proposals_and_partial_views_are_not_separate_instances(self):
         self.add_frame(spans=((6, 16),))

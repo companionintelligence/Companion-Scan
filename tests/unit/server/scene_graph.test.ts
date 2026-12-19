@@ -313,3 +313,44 @@ test('a stationary centre can still change orientation or scale and invalidate s
   assert(read().nodes.find((n) => n.id === display)?.stale)
   assert.deepEqual(sceneNeighbors(read(), display), [])
 })
+
+test('split restores the linked observation for review and keeps the original anchor, overlay and history', () => {
+  const { confirm, apply, read, id, world, tags } = fixture()
+  const original = confirm('display')
+  const linked = id('display', 'scan-b')
+  apply(dashboard(original))
+  apply({ op: 'state', id: original, key: 'Power', value: 'On' })
+  const together = apply({ op: 'confirm', id: linked, thingId: original })
+  const node = together.nodes.find(n => n.id === original)!
+  assert.equal(node.observations.filter(o => o.canSplit).length, 1)
+  const split = { op: 'split', id: original, scanId: 'scan-b', objectId: 'display' }
+  assert.throws(() => apply({ ...split, scanId: 'scan-a' }), error(422))
+  assert.throws(() => apply({ ...split, objectId: 'absent' }), error(422))
+  assert.throws(() => apply({ ...split, expectedVersion: 'old' }), error(409))
+  const separate = apply(split)
+  assert.equal(separate.total, together.total + 1)
+  assert.equal(separate.annotations[0]!.nodeId, original)
+  assert.equal(separate.nodes.find(n => n.id === original)!.state.Power, 'On')
+  assert.equal(separate.nodes.find(n => n.id === linked)!.reviewRequired, true)
+  assert.deepEqual(buildSceneGraph(JSON.parse(JSON.stringify(world)), tags.slice().reverse()), separate)
+  assert.throws(() => apply(split), error(422))
+  assert.equal(pruneSceneGraph(world.sceneGraph!, new Set(['scan-a'])).separated?.length, 0)
+  const again = apply({ op: 'confirm', id: linked, thingId: original })
+  assert.equal(again.total, together.total)
+  assert.deepEqual(again.nodes.find(n => n.id === original)!.observations, node.observations)
+  assert.deepEqual(world.sceneGraph?.separated, [])
+  assert.equal(read().nodes.find(n => n.id === original)!.history[0]!.stale, true)
+})
+
+test('splitting an automatic match survives rematching without admitting either candidate as a fact', () => {
+  const { world, apply, read, id } = fixture()
+  world.things = [{ thingId: 'duplicate', origin: 'matcher' }] as WorldProject['things']
+  world.thingObservations = ['scan-a', 'scan-b'].map(scanId =>
+    ({ thingId: 'duplicate', scanId, targetId: scanId + ':display:lod' })) as WorldProject['thingObservations']
+  assert.equal(id('display'), id('display', 'scan-b'))
+  apply({ op: 'split', id: 'duplicate', scanId: 'scan-b', objectId: 'display' })
+  world.thingObservations.reverse()
+  assert.notEqual(id('display'), id('display', 'scan-b'))
+  assert(read().nodes.every(n => n.reviewRequired))
+  assert(!world.sceneGraph?.bindings.length)
+})

@@ -9714,10 +9714,17 @@ async function loadSceneInput(world: WorldProject) {
         onlyScanId: scan.scanId, tags: new Map([[scan.scanId, evidence]]), graphInputOnly: true,
       })
       scans.push(scan)
-      const views = new Map(meshInputs(evidence).map(({objectId,view})=>[objectId,view]))
+      const views = new Map(meshInputs(evidence).map(input => [input.objectId, input]))
       for (const tag of collectSceneTags(doc,world)) {
-        const view = views.get(String(tag.objectId))
-        if (view) tag.sourceView = {file:view.file,imageSha256:view.imageSha256,bboxPx:view.bboxPx}
+        const input = views.get(String(tag.objectId))
+        if (input) {
+          const { view } = input
+          tag.sourceView = {
+            file: view.file, imageSha256: view.imageSha256, bboxPx: view.bboxPx,
+            support: { views: input.views, samples: view.depthSamples, coverage: view.depthCoverage,
+              maskSha256: view.maskSha256, index: view.index },
+          }
+        }
         tags.push(tag)
       }
     }

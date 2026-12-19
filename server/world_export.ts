@@ -293,6 +293,9 @@ export async function composeWorldDocument(
     const tags = options.tags?.get(scan.scanId)
     const objectEdits = scanObjectEdits(world, scan)
     const protectedIds = new Set(objectEdits.byKey.keys())
+    for (const separate of world.sceneGraph?.separated ?? []) {
+      if (separate.scanId === scan.scanId) protectedIds.add(separate.objectId)
+    }
     for (const binding of world.sceneGraph?.bindings ?? []) {
       if (binding.scanId === scan.scanId) protectedIds.add(binding.objectId)
     }
@@ -482,13 +485,14 @@ function finishTags(root: GltfNode, scan: ScanManifest, world: WorldProject, sin
   // centre can change when rotated, which would otherwise invalidate saved state on export.
   if (!single) root.setMatrix(IDENTITY_MATRIX)
   const identities = new Map(world.thingObservations.filter(t => t.scanId === scan.scanId).map(t => [t.targetId, t.thingId]))
+  const detached = new Set(world.sceneGraph?.separated?.filter(t => t.scanId === scan.scanId).map(t => t.objectId))
   let count = 0
   root.traverse(node => {
     const e = node.getExtras()
     if (typeof e.label !== 'string') return
     const key = isObjectId(e.objectId) ? e.objectId : node.getName()
     const targetId = key.startsWith(scan.scanId + ':') ? key : scan.scanId + ':' + key + ':lod'
-    const thingId = identities.get(targetId)
+    const thingId = detached.has(key) ? undefined : identities.get(targetId)
     // The tag may hold a dequantized mesh child. Its transform alone need not be the box centre.
     const { min, max } = getBounds(node)
     const [x, y, z] = node.getWorldTranslation()

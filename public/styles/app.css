@@ -5886,6 +5886,9 @@ html[data-left="open"] .page-viewer #btn-panel .ed-start-rail { display: none; }
 #scene-authoring #sa-status { color: var(--warning); }
 #scene-authoring #sa-status[data-confirmed="true"] { color: var(--success); }
 :is(#sa-history, #sa-saved, #sa-evidence, #sa-relations) { max-height: 180px; overflow: auto; }
+#scene-authoring .sa-observation { display: grid; gap: 6px; padding: 10px 0; border-bottom: 1px solid var(--ed-line); }
+#scene-authoring .sa-observation strong { color: var(--foreground); }
+#scene-authoring .sa-observation canvas { display: block; max-width: 100%; max-height: 300px; margin: 6px auto; border-radius: 8px; }
 #sa-evidence:has(canvas) { max-height: min(42vh, 360px); }
 #sa-evidence canvas { display: block; max-width: 100%; max-height: 300px; margin: 6px auto; border-radius: 8px; }
 #scene-authoring .sa-entry { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 0; }

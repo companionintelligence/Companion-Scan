@@ -107,3 +107,33 @@ test('a mismatched mesh, camera epoch or tracking run rejects the entire seed', 
   await assert.rejects(measuredSeed(records, session, { ...room, arRunId: 'walk-b' }), /tracking run/)
   await assert.rejects(measuredSeed(records, session, { ...room, mesh: { ...room.mesh, arRunId: 'walk-b' } }), /tracking run/)
 })
+
+test('simulated depth keeps foreground occlusion, one coordinate frame and no source labels', async t => {
+  const { replayMaskDepth } = await import('../../../scripts/replay-mask-depth.mjs')
+  const { mkdir, readFile, rename } = await import('node:fs/promises')
+  const { inflateSync } = await import('node:zlib')
+  const { session, records } = await fixture(t, [-0.0625, 0.0625])
+  const input = join(session, 'capture'), output = join(session, 'projected')
+  const folder = join(input, 'sess-meta-posed')
+  await mkdir(folder, { recursive: true })
+  for (const row of records) {
+    await rename(join(session, row.file), join(folder, row.file))
+    Object.assign(row, { arRunId: undefined, bytes: (await readFile(join(folder, row.file))).length })
+  }
+  await writeFile(join(folder, 'keyframes.jsonl'), records.map(row => JSON.stringify(row)).join('\n'))
+  const meta = { source: 'Meta XR Simulator', simulated: true, trainingEye: 'left', poses: records.length }
+  await writeFile(join(input, 'replay.json'), JSON.stringify(meta))
+  await writeFile(join(input, 'room.json'), JSON.stringify({ ...room, arRunId: undefined }))
+  const result = await replayMaskDepth(input, output, 3)
+  assert.equal(result.frames, 3)
+  assert.equal(result.depthSource, 'simulator-mesh')
+  const first = JSON.parse((await readFile(join(output, 'keyframes.jsonl'), 'utf8')).split('\n')[0]!)
+  assert.equal(first.simulated, true)
+  assert.equal(first.depth.source, 'simulator-mesh')
+  const buf = inflateSync(await readFile(join(output, first.depth.file)))
+  assert.equal(buf.readUInt16LE((48 * 128 + 52) * 2), 1000)
+  assert.equal(buf.readUInt16LE((48 * 128 + 92) * 2), 2000)
+  await assert.rejects(replayMaskDepth(input, output, 3))
+  await writeFile(join(input, 'replay.json'), JSON.stringify({ ...meta, simulated: false }))
+  await assert.rejects(replayMaskDepth(input, join(session, 'invalid'), 3))
+})

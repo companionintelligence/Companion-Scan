@@ -1,4 +1,5 @@
 import { Vector3, type Camera } from 'three'
+import { offerMask } from './scene-mask-review.ts'
 import {
   SCENE_RELATIONS,
   type SceneGraph,
@@ -279,7 +280,7 @@ export function mountSceneAuthoring(options: ScenePanelOptions) {
     }
   }
 
-  function offerSource(o: SceneObservation, number: number) {
+  function offerSource(o: SceneObservation, number: number, container = at('evidence')) {
     const session = scanFor(o.scanId)?.sessionId
     const view = o.sourceView
     if (
@@ -295,7 +296,13 @@ export function mountSceneAuthoring(options: ScenePanelOptions) {
     show.textContent = 'Show frame #' + number
     const output = document.createElement('div')
     output.setAttribute('aria-live', 'polite')
-    at('evidence').append(show, output)
+    if (view.support) {
+      const { views, samples, coverage } = view.support
+      const evidence = document.createElement('p')
+      evidence.textContent = `${views} photo${views === 1 ? '' : 's'} · best view has ${samples.toLocaleString()} depth samples (${Math.round(100 * coverage)}% coverage)`
+      container.append(evidence)
+    }
+    container.append(show, output)
     show.onclick = async () => {
       const hide = show.getAttribute('aria-expanded') === 'true'
       closeSource?.()
@@ -303,8 +310,7 @@ export function mountSceneAuthoring(options: ScenePanelOptions) {
       const abort = new AbortController()
       closeSource = () => {
         abort.abort()
-        const canvas = output.querySelector('canvas')
-        if (canvas) canvas.width = 0
+        for (const canvas of output.querySelectorAll('canvas')) canvas.width = 0
         output.replaceChildren()
         show.setAttribute('aria-expanded', 'false')
         show.textContent = 'Show frame #' + number
@@ -319,7 +325,15 @@ export function mountSceneAuthoring(options: ScenePanelOptions) {
       const canvas = await sourceCanvas(url, view, number, abort.signal).catch(() => null)
       if (abort.signal.aborted) return
       output.replaceChildren(canvas ?? 'Frame unavailable or could not be verified.')
-      if (canvas) canvas.scrollIntoView({ block: 'nearest' })
+      if (canvas) {
+        if (view.support && !o.stale && ['grounded-sam2', 'rf-detr-seg-nano'].includes(o.source)) {
+          const masks = options.url('/sessions/' + encodeURIComponent(session) + '/grounded-sam2.json')
+          offerMask(output, canvas, masks, session, o.scanId, view, abort.signal, joined =>
+            sourceCanvas(options.url('/sessions/' + encodeURIComponent(session) + '/keyframes/' +
+              encodeURIComponent(joined.file)), joined, number, abort.signal))
+        }
+        canvas.scrollIntoView({ block: 'nearest' })
+      }
     }
   }
 
@@ -329,6 +343,7 @@ export function mountSceneAuthoring(options: ScenePanelOptions) {
     const nodes = graph?.nodes ?? []
     const n = selected() ?? nodes[0]
     controls.hidden = !n
+    at('comparison')?.remove()
     for (const id of ['evidence', 'history', 'saved', 'relations', 'draft']) at(id).replaceChildren()
     for (const id of ['review', 'compose', 'state', 'link']) form(id).reset()
     for (const id of ['object', 'identity', 'first', 'second', 'to']) select(id).replaceChildren()
@@ -353,12 +368,36 @@ export function mountSceneAuthoring(options: ScenePanelOptions) {
           : 'Needs review'
     at('status').dataset.confirmed = String(current)
     button('focus').disabled = n.stale
-    for (const o of n.observations) {
+    for (const [i, o] of n.observations.entries()) {
       const confidence = o.confidence == null ? '' : ' · ' + Math.round(o.confidence * 100) + '%'
-      entry('evidence', o.source + confidence + ' · ' + o.scanId + ' · ' + o.objectId)
-      offerSource(o, nodes.indexOf(n) + 1)
+      const row = document.createElement('div')
+      row.className = 'sa-observation'
+      const heading = document.createElement('strong')
+      heading.textContent = 'Observation ' + (i + 1) + ' · ' + o.source + confidence
+      const position = document.createElement('p')
+      position.textContent = o.stale ? 'Placement changed' : o.metric
+        ? 'XYZ · ' + [o.position.x, o.position.y, o.position.z].map(v => v.toFixed(2)).join(' / ') + ' m'
+        : 'No metric position'
+      const provenance = document.createElement('small')
+      provenance.textContent = o.scanId + ' · ' + o.objectId
+      row.append(heading, position, provenance)
+      at('evidence').append(row)
+      offerSource(o, nodes.indexOf(n) + 1, row)
+      if (o.canSplit) {
+        const split = document.createElement('button')
+        split.type = 'button'
+        split.dataset.edit = ''
+        split.textContent = 'Split off observation ' + (i + 1)
+        split.onclick = () => void send({ op: 'split', id: n.id, scanId: o.scanId, objectId: o.objectId })
+        row.append(split)
+      }
     }
     if (n.thingId) entry('evidence', 'Place ID · ' + n.thingId)
+    if (n.observations.some(o => o.canSplit)) {
+      const hint = document.createElement('p')
+      hint.textContent = 'Different objects? Split a source observation to review it separately. Link it back to undo.'
+      at('evidence').prepend(hint)
+    }
     if (n.earthPosition && !n.stale) {
       const { lat, lng, approximate, placementAccuracyM } = n.earthPosition
       const accuracy = placementAccuracyM === null ? '' : ' · placement ±' + placementAccuracyM.toFixed(1) + ' m'
@@ -521,10 +560,16 @@ export function mountSceneAuthoring(options: ScenePanelOptions) {
       if (!Array.isArray(parsed.nodes) || parsed.frame !== 'scene') throw new Error('Refresh to check the saved scene.')
       graph = parsed
       if (action.op === 'confirm' && action.thingId) selectedId = action.thingId
+      if (action.op === 'split') {
+        const separated = graph?.nodes.find(n => n.observations.some(o =>
+          o.scanId === action.scanId && o.objectId === action.objectId))
+        if (separated) selectedId = separated.id
+      }
       render()
       message(
         {
-          confirm: 'Identity saved.',
+          confirm: action.op === 'confirm' && action.thingId ? 'Linked. Open Source observations to split.' : 'Identity saved.',
+          split: 'Separated for review. To undo, link to the original object once confirmed.',
           state: 'State recorded.',
           relate: 'Relationship saved.',
           annotate: 'Overlay saved.',
@@ -640,7 +685,32 @@ export function mountSceneAuthoring(options: ScenePanelOptions) {
     message('Draft cleared.')
   }
   select('identity').onchange = () => {
+    closeSource?.()
+    at('comparison')?.remove()
     const linking = !!select('identity').value
+    const a = selected()
+    const b = graph?.nodes.find(n => n.id === select('identity').value)
+    if (a && b && graph) {
+      const comparison = document.createElement('div')
+      comparison.className = 'sa-observation'
+      comparison.id = 'sa-comparison'
+      const heading = document.createElement('strong')
+      heading.textContent = sameSpace(a, b)
+        ? new Vector3().copy(a.position).distanceTo(b.position).toFixed(2) + ' m between centers'
+        : 'No shared metric placement'
+      const note = document.createElement('p')
+      note.textContent = 'Check both observations before linking. You can split them again later.'
+      comparison.append(heading, note)
+      for (const item of [a, b]) {
+        const number = graph.nodes.indexOf(item) + 1
+        const view = item.observations.find(o => o.sourceView && !o.stale)
+        const name = document.createElement('strong')
+        name.textContent = '#' + number + ' · ' + item.label + (view ? '' : ' · no verified photo')
+        comparison.append(name)
+        if (view) offerSource(view, number, comparison)
+      }
+      button('confirm').before(comparison)
+    }
     button('confirm').textContent = linking ? 'Link to this object' : 'Confirm object'
     input('name').disabled = linking
     input('name').value = graph?.nodes.find((n) => n.id === (select('identity').value || selectedId))?.label ?? ''
