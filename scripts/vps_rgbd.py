@@ -411,16 +411,35 @@ def corroborated(result, candidates, pairs, xy, K, w, h, *, anchors=None):
     observations = {}
     votes = {}
     heights = {}
+    tracks = {}
+    linked = set()
     for k in np.flatnonzero(agree):
         a, b = pairs[k]
         pixel = tuple(xy[pixels[k]].astype(int))
         if anchors is not None:
             observations.setdefault(a, set()).add(pixel)
+        # Disjoint baselines can agree on a shared offset. Require ten distinct
+        # query pixels tied to the same 3D feature by another camera. A second
+        # depth anchor must be physically separate, even for a rotating camera.
+        if len(linked) < 10 and pixel not in linked:
+            track = tracks.setdefault(pixels[k], [])
+            point = candidates[k][2]
+            for i, j, earlier in track:
+                if anchors is None:
+                    independent = len({a, b, i, j}) >= 3
+                else:
+                    independent = np.linalg.norm(anchors[i]-anchors[a]) >= .1
+                if independent and np.linalg.norm(point-earlier) <= .1:
+                    linked.add(pixel)
+                    break
+            track.append((a, b, point))
         heights.setdefault(pixel, []).append(candidates[k][2][1])
         if pixel not in votes:
             votes[pixel] = {a, b}
         else:
             votes[pixel].intersection_update((a, b))
+    if len(linked) < 10:
+        return False
     if anchors is not None:
         # Rotating at one point is not independent support. Only voted-for
         # registered pixels count, and the views must have a physical baseline.

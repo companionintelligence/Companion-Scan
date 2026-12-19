@@ -115,9 +115,10 @@ class ReferenceTests(unittest.TestCase):
         def confirm(heights, extra=0):
             depths = (heights-2.6)/rays[:, 1]
             points = rays*depths[:, None]+[-4.42, 2.6, 0.]
-            indices = list(range(len(xy)))+[0]*extra
+            indices = list(range(len(xy)))+[0]*extra+list(range(10))
             matches = [(.2, i, points[i]) for i in indices]
-            pairs = [(i % 3, (i+1) % 3) for i in indices]
+            pairs = [(i % 3, (i+1) % 3) for i in indices[:-10]]
+            pairs += [(i % 3, (i+2) % 3) for i in indices[-10:]]
             return solver.corroborated(candidate, matches, pairs, xy, K, 640, 480)
 
         # The stage floor can have a nonzero elevation. Ignore centimetres of jitter.

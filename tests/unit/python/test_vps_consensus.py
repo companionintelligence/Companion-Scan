@@ -53,17 +53,37 @@ class ConsensusTests(unittest.TestCase):
         rays = (np.c_[xy, np.ones(len(xy))] @ np.linalg.inv(self.K).T)*[1., -1., -1.]
         anchors = [np.zeros(3), np.array([.3, 0., 0.])]
 
-        def confirm(count):
+        def confirm(count, shared=10):
             heights = np.zeros(len(xy))
             heights[:count] = .6
             points = rays*((heights-1.5)/rays[:, 1])[:, None]+[0., 1.5, 0.]
             candidates = [(.1, i, p) for i, p in enumerate(points)]
             pairs = [(i % 2, i % 2) for i in range(len(xy))]
+            candidates += candidates[:shared]
+            pairs += [(1-i % 2, 1-i % 2) for i in range(shared)]
             return solver.corroborated(pose, candidates, pairs, xy, self.K, 640, 760, anchors=anchors)
 
         self.assertFalse(confirm(0))
         self.assertFalse(confirm(3))
+        self.assertFalse(confirm(40, 9))
         self.assertTrue(confirm(4))
+
+    def test_disjoint_map_pairs_do_not_confirm_one_another(self):
+        pose = dict(position=dict(x=0., y=0., z=0.), rotation=dict(x=0., y=0., z=0., w=1.),
+                    reprojectionErrorPx=1.)
+        xyz = self.rays*[2., -2., -2.]
+        matches = [(.1, i, p) for i, p in enumerate(xyz)]
+        pairs = [(0, 1)]*75 + [(2, 3)]*25
+
+        def confirm(ids, scale=1., extra=(1, 2)):
+            more = [(.2, i, xyz[i]*scale) for i in ids]
+            return solver.corroborated(pose, matches+more, pairs+[extra]*len(ids), self.xy, self.K, 640, 480)
+
+        self.assertFalse(confirm([]))
+        self.assertFalse(confirm(list(range(9))*4))
+        self.assertFalse(confirm(range(10), extra=(1, 0)))
+        self.assertFalse(confirm(range(10), scale=1.2))  # another point on the same ray
+        self.assertTrue(confirm(range(10)))
 
 
 if __name__ == '__main__':
