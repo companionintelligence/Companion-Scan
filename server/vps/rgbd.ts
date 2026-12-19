@@ -32,10 +32,9 @@ interface Reply {
 let busy = false
 let worker: Worker | undefined
 
-/** The server can disable the low-texture recovery path without changing the worker protocol. */
+/** Keep sparse recovery opt-in pending physical-device validation. */
 export function sparseDepthEnabled() {
-  const value = process.env.SCAN_VPS_SPARSE_DEPTH
-  return value === undefined || value === '1'
+  return process.env.SCAN_VPS_SPARSE_DEPTH === '1'
 }
 
 /** The session deletion and retention hook calls this before any source disappears. */

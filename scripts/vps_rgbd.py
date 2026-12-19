@@ -60,8 +60,11 @@ def ratio_matches(desc, train, limit):
     bounded = (len(train) >= 256 and desc.shape[1] == 128 and
                all(np.all(np.abs(np.einsum('ij,ij->i', d, d)-1.) < 1e-5)
                    for d in (desc, train)))
-    for start in range(0, len(desc), 512):
-        query = desc[start:start+512]
+    # SIFT may return more keypoints than requested when many responses tie.
+    # Bound each float32 score tile at 4 MiB even on repeated textures.
+    tile = max(1, min(512, (1 << 20) // len(train)))
+    for start in range(0, len(desc), tile):
+        query = desc[start:start+tile]
         ids = np.arange(len(query))
         mask = None
         if bounded:
@@ -578,7 +581,12 @@ def localize(frame, ref):
                 geometry = 'wide-depth'
     if result is None:
         return None
-    if geometry != 'triangulated' and result['inliers'] >= 50:
+    # evaluate() refuses the whole pair before inspecting any independent
+    # poses if this result is weak. Retain it for the original refusal reason.
+    if result['inliers'] < 50 or result['reprojectionErrorPx'] > 4:
+        result.update(selectedViews=selected, checks=[], geometry=geometry)
+        return result
+    if geometry != 'triangulated':
         # A repeat can be strong only in aggregate. Include even the views not
         # chosen for the first solve, before collapsing matches by query pixel.
         candidates = [match for group in matched for match in group]

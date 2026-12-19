@@ -57,6 +57,18 @@ class MatchingTests(unittest.TestCase):
                     train[i, 0], train[i, -1] = x, np.sqrt(1-x*x)
                 self.check_exact(query, train, limit)
 
+    def test_tied_detector_scores_cannot_expand_the_similarity_tile(self):
+        # nfeatures is a soft cap. Repeated patterns can tie at the cutoff.
+        rng = np.random.default_rng(17)
+        train = rng.uniform(0., 1., size=(4097, 128)).astype('f')
+        train /= np.linalg.norm(train, axis=1)[:, None]
+        distance = solver.cv2.batchDistance
+        with patch.object(solver.cv2, 'batchDistance', wraps=distance) as exact:
+            self.check_exact(train[:310], train, .77)
+        self.assertGreater(len(exact.call_args_list), 1)
+        for call in exact.call_args_list:
+            self.assertLessEqual(call.kwargs['mask'].size, 1 << 20)
+
     def test_clearly_ambiguous_rows_need_no_exact_distance_scan(self):
         # One descriptor repeated in every block can never win a ratio test.
         query = np.zeros((100, 128), 'f')

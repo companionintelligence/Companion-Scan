@@ -2,11 +2,11 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { sparseDepthEnabled } from '../../../server/vps/rgbd.ts'
 
-test('registered sparse recovery is automatic and can be explicitly disabled', () => {
+test('registered sparse recovery remains opt-in for field validation', () => {
   const before = process.env.SCAN_VPS_SPARSE_DEPTH
   try {
     delete process.env.SCAN_VPS_SPARSE_DEPTH
-    assert.equal(sparseDepthEnabled(), true)
+    assert.equal(sparseDepthEnabled(), false)
     process.env.SCAN_VPS_SPARSE_DEPTH = '1'
     assert.equal(sparseDepthEnabled(), true)
     process.env.SCAN_VPS_SPARSE_DEPTH = '0'
