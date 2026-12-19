@@ -17,7 +17,11 @@ interface Worker {
   child: SpawnedCommand
   idle?: NodeJS.Timeout
 }
-type ReferenceMatch = Match & { checks: Match[]; selectedViews: number }
+type ReferenceMatch = Match & {
+  checks: Match[]
+  selectedViews: number
+  geometry?: 'registered-depth' | 'triangulated'
+}
 interface Reply {
   fingerprint: string
   views: number
@@ -108,6 +112,8 @@ async function exchange(current: Worker, q: Query, signal: AbortSignal): Promise
             !Array.isArray(m.checks) ||
             m.checks.length > reply.views ||
             !m.checks.every(validMatch) ||
+            (m.geometry !== undefined && m.geometry !== 'registered-depth' && m.geometry !== 'triangulated') ||
+            (m.geometry === 'triangulated' && m.selectedViews < 2) ||
             !Number.isInteger(m.selectedViews) ||
             m.selectedViews < 1 ||
             m.selectedViews > Math.min(16, reply.views)),
@@ -148,7 +154,11 @@ export function checkRevisit(q: Query, results: (ReferenceMatch | null)[]) {
       if (Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z) > 0.25 || rotationAngleDeg(check.rotation, m.rotation) > 5)
         return { reason: 'ambiguous' } as const
     }
-    support.push({ selectedViews: m.selectedViews, corroboratingViews: strong.length })
+    support.push({
+      selectedViews: m.selectedViews,
+      corroboratingViews: strong.length,
+      geometry: m.geometry ?? 'registered-depth',
+    })
   }
   return { ...result, support }
 }

@@ -77,6 +77,62 @@ class ReferenceTests(unittest.TestCase):
         frame = dict(image=dict(base64=base64.b64encode(raw)))
         self.assertIsNone(solver.localize(frame, ref))
 
+    def test_map_rays_need_parallax_positive_depth_and_consistent_reprojections(self):
+        def view(x, pixels):
+            K = np.diag([400., 400., 1.])
+            rays = np.c_[pixels, np.ones(len(pixels))] @ np.linalg.inv(K)
+            return solver.WideView(np.array(pixels), None, np.array([x, 0., 0.]), rays, K)
+
+        left = view(0., [[0., 0.]]*4)
+        right = view(.5, [[-100., 0.], [-20., 0.], [100., 0.], [-100., 10.]])
+        ids = np.arange(4)
+        xyz, keep = solver.triangulate(left, ids, right, ids)
+        np.testing.assert_allclose(xyz[0], [0, 0, 2], atol=1e-9)
+        self.assertEqual(keep.tolist(), [True, False, False, False])
+        self.assertFalse(solver.triangulate(left, ids, left, ids)[1].any())
+
+    def test_ranked_recovery_counts_distinct_pixels_and_points_before_admission(self):
+        K = np.array([[400., 0., 320.], [0., 400., 240.], [0., 0., 1.]])
+        rng = np.random.default_rng(55)
+        xy = np.array([[120.+40*x, 80.+35*y] for x in range(10) for y in range(10)])
+        X = (np.c_[xy, np.ones(len(xy))] @ np.linalg.inv(K).T) * rng.uniform(2, 4, size=(100, 1))
+        candidates = [(i, i, x) for i, x in enumerate(X)]
+        self.assertIsNone(solver.solve(candidates[:49]*3, xy, K, 640, 480, ranked=True))
+        self.assertIsNone(solver.solve(candidates, xy*.05, np.diag([.05, .05, 1]) @ K, 640, 480, ranked=True))
+        recovered = solver.solve(candidates*2, xy, K, 640, 480, ranked=True)
+        self.assertEqual(recovered['matches'], 100)
+        self.assertEqual(recovered['inliers'], 100)
+
+    def test_pair_of_map_photos_can_recover_an_unseen_view_without_a_pose_hint(self):
+        # A textured wall at z = -2 m, cut from three camera centres at the same
+        # focal length. Centre offsets are exactly 100 pixels per metre.
+        rng = np.random.default_rng(11)
+        wall = rng.integers(0, 256, size=(320, 600), dtype=np.uint8)
+        intrinsics = dict(width=400, height=320, fx=200., fy=200., cx=200., cy=160.)
+
+        def jpeg(x):
+            offset = 100 + round(x*100)
+            return solver.cv2.imencode('.jpg', wall[:, offset:offset+400])[1].tobytes()
+
+        def anchor(x):
+            camera = dict(position=dict(x=x, y=0, z=0), rotation=dict(x=0, y=0, z=0, w=1))
+            return solver.calibrated_features(jpeg(x), intrinsics, camera)
+
+        left, right = anchor(-.4), anchor(.4)
+        query = dict(image=dict(base64=base64.b64encode(jpeg(.1))), intrinsics=intrinsics)
+        # Two identical descriptors cannot nominate a direct depth correspondence.
+        depth = (np.ones((2, 128), 'f'), np.ones((2, 3)))
+        ref = solver.Reference([depth, depth], set(), 'test', [left, right])
+        result = solver.localize(query, ref)
+        self.assertEqual(result['geometry'], 'triangulated')
+        self.assertGreaterEqual(result['inliers'], 50)
+        self.assertEqual(result['selectedViews'], 2)
+        np.testing.assert_allclose([result['position'][k] for k in 'xyz'], [.1, 0, 0], atol=.03)
+        ref.stereo = [left, left]
+        self.assertIsNone(solver.localize(query, ref))
+        ref.stereo = [left]
+        self.assertIsNone(solver.localize(query, ref))
+
 
 if __name__ == '__main__':
     unittest.main()
