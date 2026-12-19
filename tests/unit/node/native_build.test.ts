@@ -95,6 +95,7 @@ test('no app bundle carries the on-device inference runtime, which runs only on 
     'ort',
     'assets/ort-wasm-simd-threaded.jsep-B5gdmGHs.wasm',
     'assets/ort.webgpu.bundle.min-BrjkzDXG.mjs',
+    'assets/slimsam.worker-Ag_4-Tkf.js',
     'assets/webgpu.worker-BEr3K6cI.js',
   ]
   const dir = scratch({
@@ -103,6 +104,7 @@ test('no app bundle carries the on-device inference runtime, which runs only on 
     'ort/ort-wasm-simd-threaded.jsep.mjs': '',
     'assets/main-CXYkyU8V.js': '',
     'assets/tag-worker-a0oB9mn7.js': '',
+    'assets/slimsam.worker-Ag_4-Tkf.js': '',
     'assets/webgpu.worker-BEr3K6cI.js': '',
     'assets/ort.webgpu.bundle.min-BrjkzDXG.mjs': '',
     'assets/ort-wasm-simd-threaded.jsep-B5gdmGHs.wasm': '',
@@ -132,6 +134,21 @@ test('no app bundle carries the on-device inference runtime, which runs only on 
   assert.match(routerSource, /export const ON_DEVICE_IN_BUILD = !import\.meta\.env\?\.VITE_DISABLE_PWA\n/)
   assert.match(routerSource, /private _spawnWorker\(\): void \{\n(?: {4}\/\/.*\n)* {4}if \(!ON_DEVICE_IN_BUILD\) return\n/,
     'returning on the build constant lets the bundler drop the worker from the main chunk, or missingReferences stops the build')
+})
+
+test('trimming SlimSAM catches an editor that still points to the web-only worker', () => {
+  const dir = scratch({
+    'viewer.html': '<script type="module" src="/assets/viewer-a1.js"></script>',
+    'assets/viewer-a1.js': 'new Worker(new URL(`/assets/slimsam.worker-C_r3.js`,``+import.meta.url),{type:`module`})',
+    'assets/slimsam.worker-C_r3.js': '',
+  })
+  try {
+    assert.deepEqual(missingReferences(dir), [])
+    for (const file of onDeviceRuntimeIn(dir)) rmSync(join(dir, file))
+    assert.deepEqual(missingReferences(dir), [['assets/viewer-a1.js', 'assets/slimsam.worker-C_r3.js']])
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
 })
 
 test('the app notices list no onnxruntime-web, which no app carries', {
