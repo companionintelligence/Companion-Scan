@@ -7377,6 +7377,13 @@ html:has(> body.page-explore) {
   .page-scan .fp-camera:is([data-layout="overlay"], [data-layout="sides"]) .fp-cam-finish:not(:disabled) {
     background: var(--primary); border-color: var(--primary); color: var(--primary-foreground);
   }
+  /* A tracking interruption pauses capture. Keep its choices over the
+     image so the shutter can still explain why a photo was held. */
+  .page-scan:has(.fp-camera[data-layout="overlay"]:not([hidden])) #reanchor-banner[data-shape="sheet"] {
+    bottom: calc(var(--fp-cam-bottom) + 100px); max-width: min(560px, 100% - 420px);
+    max-height: calc(100dvh - var(--fp-cam-top) - var(--fp-cam-bottom) - 220px);
+    border-radius: var(--radius-2xl); padding-bottom: 0;
+  }
   .page-scan .fp-camera[data-layout="overlay"] #infer-dialog {
     left: auto; right: 16px; bottom: calc(var(--fp-cam-bottom) + 96px); width: min(40vw, 420px);
   }
