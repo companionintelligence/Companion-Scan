@@ -19,6 +19,8 @@ export interface ArcProgress {
   views: number
   complete: boolean
   retry: boolean
+  /** Eight candidates, still missing a well-spaced arc. */
+  resample?: boolean
 }
 
 function usable(lens: ArcLens): boolean {
@@ -55,17 +57,24 @@ function converges(views: View[]): boolean {
   const lateral = Math.abs(dx * a.z - dz * a.x) / Math.hypot(a.x, a.z)
   if (lateral < (first.metric ? .30 : .12 * t)) return false
   const length = Math.hypot(dx, dz)
-  let progress = 0
+  // Relative spacing works in both metric and arbitrary units. A jump across
+  // 30% of the chord skips more than two evenly spaced intervals out of seven.
+  // Keep a 5% separation between credited views so jitter cannot fill the arc.
+  let progress = 0, credited = 0, distinct = 1
   for (const { position, ray } of views) {
     const x = position.x - first.position.x, z = position.z - first.position.z
     const along = (x * dx + z * dz) / (length * length)
-    if (along < progress - .12) return false
+    if (!Number.isFinite(along) || along < progress - .12 || along > progress + .30) return false
+    if (along >= credited + .05) {
+      credited = along
+      distinct++
+    }
     progress = Math.max(along, progress)
     const target = { x: t * a.x - x, y: t * a.y + first.position.y - position.y, z: t * a.z - z }
     const distance = Math.hypot(target.x, target.y, target.z)
     if (!(distance > 0) || dot(target, ray) < Math.cos(14 * radians) * distance) return false
   }
-  return true
+  return distinct >= 8
 }
 
 export class ViewArc {
@@ -76,10 +85,14 @@ export class ViewArc {
 
   progress(): ArcProgress | undefined {
     if (!this.active) return undefined
-    return { views: this.done ? 8 : Math.min(this.samples.length, 7), complete: this.done, retry: this.retry }
+    return {
+      views: this.done ? 8 : Math.min(this.samples.length, 7), complete: this.done, retry: this.retry,
+      ...(!this.done && this.samples.length >= 8 ? { resample: true } : {}),
+    }
   }
 
   interrupt(): void {
+    if (this.done) return
     if (this.samples.length >= 3) this.retry = true
     this.samples = []
   }

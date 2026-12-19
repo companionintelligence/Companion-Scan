@@ -156,3 +156,60 @@ test('nearest missing wall guidance requires metric tracking', () => {
     assert.equal(views.guide(2, 'run')!.turn, scaleMode === 'native-metric' ? 'left' : undefined)
   }
 })
+
+test('a floor sweep or jumping across a room is not a sideways view of furniture', () => {
+  const high = frame(0, 0, .4)
+  high.pose.position.y += 1
+  for (const extra of [frame(-50, 0, .4), frame(0, 0, 4), frame(0, 0, .4, -.8), frame(0, 22.5, .4), high]) {
+    const views = new RoomPhotoViews()
+    const accept = (f: AcceptedView) => views.accept(f, 2, 'run')
+    for (const yaw of [0, 45, 90, 135, 180, 225, 270, 315]) accept(frame(0, yaw))
+    accept(frame(-50))
+    accept(frame(50))
+    accept(extra)
+    assert.equal(views.guide(2, 'run')!.next, 'side')
+    accept(frame(0, 0, .35))
+    assert.notEqual(views.guide(2, 'run')!.next, 'side')
+  }
+})
+
+test('an object arc needs intermediate views across the baseline, even without a known unit scale', () => {
+  for (const scaleMode of ['native-metric', 'webxr-metric', 'responsive-unconfigured'] as const) {
+    for (const offsets of [
+      [0, 1, 2, 3, 4, 5, 6, 12], // large jump at the end
+      [0, 1, 2, 6, 7, 8, 9, 10], // gap in the middle
+      [0, 1, 2, 2.3, 3, 4, 5, 7], // two views nearly coincide despite an otherwise steady arc
+    ]) {
+      const views = new RoomPhotoViews()
+      const accept = (offset: number, i: number) => {
+        const sample = centered(offset)
+        if (scaleMode === 'responsive-unconfigured') sample.pose.position.x *= .001
+        views.accept({ ...sample, scaleMode, capturedAt: i * 500 }, 2, 'run')
+      }
+      offsets.forEach(accept)
+      const incomplete = views.guide(2, 'run', true)!
+      assert.equal(incomplete.arc?.complete, false)
+      assert.match(viewHint(incomplete, false)!, /smaller steps/i)
+      for (let i = 1; i <= 8; i++) accept(offsets[7] + i, i + 7)
+      assert.equal(views.guide(2, 'run', true)!.arc?.complete, true)
+    }
+  }
+})
+
+test('even object orbits work in both directions at every heading, including across the yaw wrap', () => {
+  for (const scaleMode of ['native-metric', 'webxr-metric', 'responsive-unconfigured'] as const) {
+    const radius = scaleMode === 'responsive-unconfigured' ? .02 : 2
+    for (let start = -180; start < 180; start += 22.5) for (const sign of [-1, 1]) {
+      const views = new RoomPhotoViews()
+      for (let i = 0; i < 8; i++) {
+        const yaw = start + sign * i * 5
+        const a = yaw * Math.PI / 180
+        const f = frame(0, yaw, radius * Math.sin(a), radius * Math.cos(a))
+        views.accept({ ...f, scaleMode, capturedAt: 450 * i, intrinsics: centered(i).intrinsics }, 2, 'run')
+      }
+      // A subsequent blurry frame cannot simultaneously preserve completion and ask for a retry.
+      views.accept({ ...centered(8), scaleMode, motionBlurPx: 9 }, 2, 'run')
+      assert.deepEqual(views.guide(2, 'run', true)?.arc, { views: 8, complete: true, retry: false })
+    }
+  }
+})

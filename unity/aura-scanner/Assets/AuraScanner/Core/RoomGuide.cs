@@ -8,7 +8,7 @@ namespace AuraScanner.Core
     public sealed class RoomGuide
     {
         private PoseF? _down, _up, _level;
-        private bool _secondDown, _secondUp, _translated, _waist;
+        private bool _secondDown, _secondUp, _sideView, _waist;
         private double _heading;
         private int _mask, _directions, _sector;
         private static readonly double Tilt = Math.Sin(35 * Math.PI / 180);
@@ -37,6 +37,21 @@ namespace AuraScanner.Core
 
             public double Dot(View other) => X * other.X + Y * other.Y + Z * other.Z;
             public double Horizontal => Math.Sqrt(X * X + Z * Z);
+        }
+
+        // Match RoomPhotoViews and CaptureSweep. Keep a short set of comparable level poses.
+        // A straight approach, a height change or a floor pass cannot show the object's other side.
+        private readonly List<View> _recent = new List<View>(16);
+
+        private static bool Sideways(View first, View second)
+        {
+            if (first.Dot(second) < Math.Cos(20 * Math.PI / 180)) return false;
+            double dx = second.Pose.X - first.Pose.X, dz = second.Pose.Z - first.Pose.Z;
+            double dy = second.Pose.Y - first.Pose.Y;
+            if (dx * dx + dy * dy + dz * dz > 1) return false;
+            double x = first.X + second.X, z = first.Z + second.Z;
+            double lateral = Math.Abs(dx * z - dz * x);
+            return lateral >= .30 * Math.Sqrt(x * x + z * z) && lateral >= Math.Abs(dx * x + dz * z);
         }
 
         private readonly List<View> _views = new List<View>(16);
@@ -93,20 +108,27 @@ namespace AuraScanner.Core
             double dx = last.Pose.X - first.Pose.X, dz = last.Pose.Z - first.Pose.Z;
             double t = (dx * last.Z - dz * last.X) / det;
             if (t < .25 || t > 12 || Math.Abs(dx * first.Z - dz * first.X) < .30 * first.Horizontal) return false;
-            double progress = 0;
+            // Mirror the normalized spacing checks in view-arc.ts and CaptureSweep.
+            double progress = 0, credited = 0;
+            int distinct = 1;
             for (int i = from; i < _views.Count; i++)
             {
                 View v = _views[i];
                 double x = v.Pose.X - first.Pose.X, z = v.Pose.Z - first.Pose.Z;
                 double along = (x * dx + z * dz) / (dx * dx + dz * dz);
-                if (along < progress - .12) return false;
+                if (double.IsNaN(along) || along < progress - .12 || along > progress + .30) return false;
+                if (along >= credited + .05)
+                {
+                    credited = along;
+                    distinct++;
+                }
                 progress = Math.Max(progress, along);
                 double tx = t * first.X - x, tz = t * first.Z - z, ty = t * first.Y + first.Pose.Y - v.Pose.Y;
                 double distance = Math.Sqrt(tx * tx + ty * ty + tz * tz);
                 if (distance <= 0 || tx * v.X + ty * v.Y + tz * v.Z < Math.Cos(14 * Math.PI / 180) * distance)
                     return false;
             }
-            return true;
+            return distinct >= 8;
         }
 
         public void Accepted(PoseF pose, double? timeMs = null, FrameIntrinsics lens = default)
@@ -116,14 +138,14 @@ namespace AuraScanner.Core
             double x = pose.Qx, y = pose.Qy, z = pose.Qz, w = pose.Qw;
             double n = x * x + y * y + z * z + w * w;
             double vertical = 2 * (w * x - y * z) / n;
+            var view = new View
+            {
+                Pose = pose, Ms = timeMs.GetValueOrDefault(), Lens = lens,
+                X = -2 * (x * z + w * y) / n, Y = vertical, Z = 2 * (x * x + y * y) / n - 1,
+            };
             if (!ArcComplete)
             {
-                if (timeMs.HasValue)
-                    Observe(new View
-                    {
-                        Pose = pose, Ms = timeMs.Value, Lens = lens,
-                        X = -2 * (x * z + w * y) / n, Y = vertical, Z = 2 * (x * x + y * y) / n - 1,
-                    });
+                if (timeMs.HasValue) Observe(view);
                 else Interrupt();
             }
             if (vertical <= -Tilt)
@@ -139,7 +161,7 @@ namespace AuraScanner.Core
                 return;
             }
             if (Math.Abs(vertical) > .5) return;
-            double angle = Math.Atan2(-2 * (x * z + w * y), n - 2 * (x * x + y * y));
+            double angle = Math.Atan2(view.X, -view.Z);
             if (!_level.HasValue)
             {
                 _heading = angle;
@@ -148,7 +170,21 @@ namespace AuraScanner.Core
             _sector = (int)Math.Floor((angle - _heading) * 4 / Math.PI + .5) & 7;
             if (Missing(_sector)) _directions++;
             _mask |= 1 << _sector;
-            _translated |= Moved(_level.Value, pose);
+            if (!_sideView)
+            {
+                foreach (View previous in _recent)
+                {
+                    if (!Sideways(previous, view)) continue;
+                    _sideView = true;
+                    break;
+                }
+                if (_sideView) _recent.Clear();
+                else
+                {
+                    if (_recent.Count == 16) _recent.RemoveAt(0);
+                    _recent.Add(view);
+                }
+            }
             _waist |= vertical <= -.20;
         }
 
@@ -166,13 +202,14 @@ namespace AuraScanner.Core
                     if (Missing(_sector + d)) return $"Level views {_directions}/8. Turn right slowly. Overlap each view.";
                     if (Missing(_sector - d)) return $"Level views {_directions}/8. Turn left slowly. Overlap each view.";
                 }
-                if (!_translated) return "If clear, step sideways for a second angle. Keep the same object in view.";
+                if (!_sideView) return "If clear, step sideways for a second angle. Keep the same object in view.";
                 if (!_secondDown) return "From another spot, look down across table tops to the floor.";
                 if (!_secondUp) return "From another spot, trace the high wall edges up to the ceiling.";
                 if (!_waist) return "Tilt down slightly. Follow waist-high edges around furniture.";
                 if (_arcActive && !ArcComplete)
                 {
                     if (_retry) return "View lost. Center the object and start a slow arc again.";
+                    if (_views.Count >= 8) return "If clear, take smaller steps around it. Keep it centered.";
                     if (ArcViews == 7) return "Arc 7/8. Move farther around it if clear. Keep it centered.";
                     return $"Arc {ArcViews}/8. If clear, move slowly around one object. Keep it centered.";
                 }

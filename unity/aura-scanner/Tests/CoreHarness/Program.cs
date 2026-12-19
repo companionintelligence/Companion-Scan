@@ -199,6 +199,10 @@ namespace AuraScanner.CoreHarness
             Check(guide.NextView.Contains("left"), "nearest missing view");
             for (int i = 0; i < 8; i++) guide.Accepted(Yaw(45 * i));
             Check(guide.NextView.Contains("sideways"), "turning alone yields no baseline");
+            guide.Accepted(At(0, 0, -.6f));
+            Check(guide.NextView.Contains("sideways"), "walking straight is not a second angle");
+            guide.Accepted(At(4, 0, 0));
+            Check(guide.NextView.Contains("sideways"), "crossing the room gives no local overlap");
             guide.Accepted(At(.4f, 0, 0));
             Check(guide.NextView.Contains("table tops"), "request another floor view");
             guide.Accepted(Pitch(-50, .4f));
@@ -224,6 +228,14 @@ namespace AuraScanner.CoreHarness
             Check(guide.ArcViews == 1, "restart after long gap");
             for (int i = 1; i < 8; i++) guide.Accepted(Centered(i), 8000 + i * 500, lens);
             Check(guide.ArcComplete && guide.NextView.Contains("starting corner"), "converging views");
+            foreach (int[] path in new[] { new[] { 0, 1, 2, 3, 4, 5, 6, 12 }, new[] { 0, 1, 2, 6, 7, 8, 9, 10 } })
+            {
+                var sparse = new RoomGuide();
+                for (int i = 0; i < path.Length; i++) sparse.Accepted(Centered(path[i]), i * 500, lens);
+                Check(!sparse.ArcComplete, "two clusters cannot complete the arc");
+                for (int i = 1; i <= 8; i++) sparse.Accepted(Centered(path[7] + i), (i + 7) * 500, lens);
+                Check(sparse.ArcComplete, "a subsequent steady arc recovers");
+            }
             var pan = new RoomGuide();
             for (int i = 0; i < 12; i++) pan.Accepted(Yaw(i * 5), i * 500, lens);
             Check(!pan.ArcComplete, "a pan provides no parallax");
