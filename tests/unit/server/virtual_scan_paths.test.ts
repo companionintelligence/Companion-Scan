@@ -1,11 +1,11 @@
 /** The CLI's --solve mode exercises the actual installed COLMAP. These fixtures need only Node. */
 import assert from 'node:assert/strict'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test, { type TestContext } from 'node:test'
 import { kitchenWalk, scoreVirtualScan, writeVirtualScan, type VirtualTruth } from '../../../scripts/virtual-scan-paths.ts'
-import { kitchen, renderKitchen } from '../../../scripts/virtual-scan-scene.ts'
+import { instanceLabels, kitchen, renderKitchen } from '../../../scripts/virtual-scan-scene.ts'
 import { assessColmapQuality, measureTrackingPath } from '../../../server/colmap/colmap_poses.ts'
 import { pointsToPly } from '../../../server/colmap/colmap_model.ts'
 import { buildBrushDataset, readJpegDimensions } from '../../../server/splat/splat_train_dataset.ts'
@@ -21,6 +21,15 @@ test('an island occludes the cabinet at the exact metric depth, with floor and c
   const position: V3 = [2.5, 0.5, 3.15]
   const pixel = renderKitchen({ position, rotation: lookAtGl(position, [2.5, 0.5, 0]) }, 1, 1, 1)
   assert.equal(pixel.depthMm[0], 1050)
+  assert.equal(instanceLabels[pixel.instanceIds[0]], 'island')
+  // Move the camera between the island and the cabinets to reveal the hidden surface.
+  const behind = renderKitchen({ position: [2.5, 0.5, 1.2], rotation: lookAtGl(position, [2.5, 0.5, 0]) }, 1, 1, 1)
+  assert.equal(behind.depthMm[0], 600)
+  assert.equal(instanceLabels[behind.instanceIds[0]], 'base cabinets')
+  const outside = renderKitchen({ position: [2.5, 0.5, -1], rotation: lookAtGl(position, [2.5, 0.5, 0]) }, 1, 1, 1)
+  assert.equal(outside.depthMm[0], 0)
+  assert.equal(outside.instanceIds[0], 0)
+  assert.deepEqual(outside.visible, {})
   assert.deepEqual(pixel.visible, { island: { pixels: 1, bounds: [0, 0, 1, 1] } })
   const views = kitchenWalk('kitchen').map(v => renderKitchen(v, 96, 72, 66.24))
   assert.ok(views.some(view => view.visible.floor?.pixels > 100))
@@ -34,7 +43,13 @@ test('an island occludes the cabinet at the exact metric depth, with floor and c
 test('dropout keeps the original images, sensor samples and clock gaps with dense upload indices', async t => {
   const root = await scratch(t)
   const walk = await writeVirtualScan(root, 'kitchen', { width: 80 })
-  const cut = await writeVirtualScan(root, 'dropout', { width: 80 })
+  assert.equal(walk.maskDir, null)
+  assert.deepEqual((await readdir(root)).sort(), ['kitchen.truth.json', 'sess-virtual-kitchen'])
+  const cut = await writeVirtualScan(root, 'dropout', { width: 80, masks: true })
+  assert.ok(cut.maskDir)
+  const manifest = JSON.parse(await readFile(join(cut.maskDir, 'manifest.json'), 'utf8'))
+  assert.deepEqual(manifest.frames.map((f: { sample: number }) => f.sample), cut.truth.frames.map(f => f.sample))
+  assert.deepEqual((await readdir(cut.sessionDir)).sort(), [...cut.files, 'keyframes.jsonl'].sort())
   assert.equal(cut.records.length, 12)
   assert.notDeepEqual(await readFile(join(walk.sessionDir, walk.files[0])), await readFile(join(walk.sessionDir, walk.files[1])))
   assert.equal(cut.records[3].timestamp - cut.records[2].timestamp, 1500)
@@ -48,6 +63,52 @@ test('dropout keeps the original images, sensor samples and clock gaps with dens
   }
   await assert.rejects(writeVirtualScan(root, 'dropout'), { code: 'EEXIST' })
   await assert.rejects(writeVirtualScan(root, 'kitchen', { width: 50000 }), /width/)
+})
+
+test('mask and depth sidecars align to visible surfaces even with bad tracking and never change replay bytes', async t => {
+  const root = await scratch(t)
+  const plain = await writeVirtualScan(root, 'wrong-track', { width: 80 })
+  const walk = await writeVirtualScan(join(root, 'with-masks'), 'wrong-track', { width: 80, masks: true })
+  assert.ok(walk.maskDir)
+  for (const name of [...plain.files, 'keyframes.jsonl']) {
+    assert.deepEqual(await readFile(join(walk.sessionDir, name)), await readFile(join(plain.sessionDir, name)))
+  }
+  const manifest = JSON.parse(await readFile(join(walk.maskDir, 'manifest.json'), 'utf8'))
+  assert.deepEqual(manifest.labels, instanceLabels)
+  const { width, height, fx, fy, cx, cy } = manifest.intrinsics
+  assert.equal(manifest.frames.length, walk.files.length)
+  for (const [index, truth] of walk.truth.frames.entries()) {
+    const { file, mask, depth, rotation, position } = manifest.frames[index]
+    assert.equal(file, truth.file)
+    assert.deepEqual(position, truth.position)
+    // JSON writes both signs of zero as 0.
+    assert.equal(JSON.stringify(rotation), JSON.stringify(truth.rotation))
+    const ids: Buffer = await readFile(join(walk.maskDir, mask))
+    const mm: Buffer = await readFile(join(walk.maskDir, depth))
+    assert.equal(ids.length, width * height)
+    assert.equal(mm.length, ids.length * 2)
+    const counts: Record<string, number> = {}
+    for (const [i, id] of ids.entries()) {
+      const label = manifest.labels[id]
+      assert.ok(id > 0 && label)
+      counts[label] = (counts[label] ?? 0) + 1
+      const x = i % width, y = Math.floor(i / width)
+      const [left, top, right, bottom] = truth.visible[label].bounds
+      assert.ok(x >= left && x < right && y >= top && y < bottom)
+      // Unproject each saved pixel independently. Axial depth rounds to 1 mm.
+      const ray = mulVec(rotation, [(x + 0.5 - cx) / fx, (cy - y - 0.5) / fy, -1])
+      const hit: number[] = ray.map((v, axis) => position[axis] + v * mm.readUInt16LE(i * 2) / 1000)
+      const { min, max } = kitchen[id - 1] ?? kitchen[0]
+      assert.ok(hit.every((v, axis) => min[axis] - 0.001 < v && v < max[axis] + 0.001))
+      if (label === 'floor' || label === 'ceiling') {
+        assert.ok(Math.abs(hit[1] - (label === 'floor' ? min[1] : max[1])) < 0.001)
+      } else {
+        assert.ok(hit.some((v, axis) => (label !== 'room' || axis !== 1) &&
+          Math.min(Math.abs(v - min[axis]), Math.abs(v - max[axis])) < 0.001))
+      }
+    }
+    assert.deepEqual(counts, Object.fromEntries(Object.entries(truth.visible).map(([name, v]) => [name, v.pixels])))
+  }
 })
 
 test('a reset isolates recorded Brush cameras, a shuffled track fails despite full registration', async t => {

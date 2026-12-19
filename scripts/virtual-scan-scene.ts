@@ -1,6 +1,6 @@
 /**
  * CPU pinhole renderer for a furnished kitchen. Ray intersections drive the RGB,
- * metric depth, and visible per-object boxes together, including occlusion. The
+ * metric depth, instance masks and visible boxes together, including occlusion. The
  * textures stay fixed in the room as the camera moves. No files or GPU required.
  */
 import { ROOM_MAX, ROOM_MIN, mulberry32, type ToyView, type V3 } from '../tests/unit/server/toy_sfm_scene.ts'
@@ -30,6 +30,11 @@ export const kitchen: Box[] = [
   { name: 'island top', min: [1.47, 0.87, 1.42], max: [3.26, 0.93, 2.15], color: oak },
   { name: 'fruit crate', min: [2.81, 0.93, 1.57], max: [3.10, 1.07, 1.87], color: [182, 86, 51] },
 ]
+
+// IDs are stable across views, including when an instance is fully hidden.
+// Room is the wall shell. Reserve zero for pixels without a hit.
+export const instanceLabels = ['no hit', ...kitchen.map(box => box.name), 'floor', 'ceiling']
+if (instanceLabels.length > 256) throw Error('Kitchen instance IDs exceed uint8')
 
 // Seeded, smoothly varying albedo gives SIFT both fine and broad features.
 // Repeated cabinet fronts and grout lines also provide ambiguous matches.
@@ -79,6 +84,7 @@ export function renderKitchen(view: ToyView, width: number, height: number, foca
   }
   const rgba = new Uint8Array(width * height * 4)
   const depthMm = new Uint16Array(width * height)
+  const instanceIds = new Uint8Array(width * height)
   const visible: Record<string, Visibility> = {}
   const dir = [0, 0, 0]
   for (let py = 0; py < height; py++) {
@@ -105,11 +111,14 @@ export function renderKitchen(view: ToyView, width: number, height: number, foca
         distance = t
       }
       const i = py * width + px
+      if (!Number.isFinite(distance)) continue
       depthMm[i] = Math.round(distance * 1000)
       const box = kitchen[hit.id]
       const horizontal = hit.id === 0 && hit.axis === 1
       const color = horizontal && hit.first ? oak : box.color
-      const name = horizontal ? (hit.first ? 'floor' : 'ceiling') : box.name
+      const id = horizontal ? kitchen.length + (hit.first ? 1 : 2) : hit.id + 1
+      instanceIds[i] = id
+      const name = instanceLabels[id]
       const vis = visible[name] ??= { pixels: 0, bounds: [width, height, 0, 0] }
       vis.pixels++
       const rect = vis.bounds
@@ -122,5 +131,5 @@ export function renderKitchen(view: ToyView, width: number, height: number, foca
       rgba[4 * i + 3] = 255
     }
   }
-  return { rgba, depthMm, visible }
+  return { rgba, depthMm, instanceIds, visible }
 }
