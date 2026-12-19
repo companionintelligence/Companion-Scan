@@ -360,6 +360,9 @@ export interface FloorPlanFile {
   pointCount?: number
   bandPointCount?: number
   params?: { minWallM: number }
+  possibleMultipleLevels?: boolean
+  /** Actual cloud samples within a thin horizontal band above the floor, in plan units. */
+  section?: { height: number; thickness: number; points: Array<[number, number]> }
   /** 'scene-planes': the runtime that reported the planes. */
   source?: SceneSource
   /** 'scene-planes': doors and windows, each a segment along its wall. */
@@ -385,7 +388,7 @@ export interface FloorPlanWall {
 export interface FloorPlanRoom {
   polygon: Array<[number, number]>
   areaM2: number
-  method: 'rectilinear' | 'convex-hull' | 'scene-plane' | 'wall-loop'
+  method: 'rectilinear' | 'supported-contour' | 'convex-hull' | 'scene-plane' | 'wall-loop'
   planeId?: string
 }
 

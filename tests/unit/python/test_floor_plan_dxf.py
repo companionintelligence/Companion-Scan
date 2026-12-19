@@ -490,6 +490,63 @@ class WallsOfAWalkedRoom(unittest.TestCase):
                             "--out-svg", str(out / "plan.svg"), "--up-axis", "y", "--units", "m"], check=True, capture_output=True)
             return json.loads((out / "plan.json").read_text())
 
+    @staticmethod
+    def dense_l():
+        # Two rectangular floor panels, no ceiling cut through the inward corner.
+        np = worker.np
+        rng = np.random.default_rng(6924)
+        ring = np.array([(0, 0), (2, 0), (2, 2), (4, 2), (4, 5), (0, 5)])
+        clouds = []
+        for a, b in zip(ring, np.roll(ring, -1, axis=0)):
+            points = a + rng.random((6000, 1)) * (b - a)
+            clouds.append(np.column_stack([points[:, 0], rng.uniform(0, 3, 6000), -points[:, 1]]))
+        for h in (0, 3):
+            points = rng.uniform([0, 0], [4, 5], size=(50000, 2))
+            points = points[(points[:, 0] < 2) | (points[:, 1] > 2)]
+            clouds.append(np.column_stack([points[:, 0], np.full(len(points), h), -points[:, 1]]))
+        return np.vstack(clouds), ring
+
+    def test_dense_l_shape_preserves_reentrant_corner_and_real_section(self):
+        np = worker.np
+        cloud, ring = self.dense_l()
+        plan = self.plan(cloud)
+        self.assertEqual(plan["rooms"][0]["method"], "supported-contour")
+        polygon = np.array(plan["rooms"][0]["polygon"])
+        self.assertEqual(len(polygon), 6)
+        self.assertAlmostEqual(plan["areaM2"], 16, delta=.6)
+        self.assertLess(np.linalg.norm(polygon[:, None] - ring, axis=2).min(1).max(), .09)
+        self.assertEqual(plan["wallCount"], len(polygon))
+        section = plan["section"]
+        self.assertLessEqual(len(section["points"]), 4096)
+        self.assertTrue(len(section["points"]) > 0)
+        self.assertTrue(all(abs(x - round(x)) < .001 or abs(y - round(y)) < .001
+                            for x, y in section["points"]))
+
+    def test_dense_floor_and_ceiling_cannot_replace_the_missing_face(self):
+        cloud, _ = self.dense_l()
+        remaining = cloud[cloud[:, 0] != 4]
+        self.assertIsNone(self.plan(remaining)["areaM2"])
+
+    def test_facade_does_not_enclose_a_room(self):
+        cloud, _ = self.dense_l()
+        plan = self.plan(cloud[cloud[:, 0] == 4])
+        self.assertIsNone(plan["areaM2"])
+        self.assertIsNone(plan["ceilingHeightM"])
+
+    def test_two_levels_with_a_stairwell_are_not_one_extruded_space(self):
+        np = worker.np
+        cloud, _ = self.dense_l()
+        upper = cloud + [0, 3, 0]
+        both = np.vstack([cloud, upper])
+        stairwell = ((both[:, 0] > .5) & (both[:, 0] < 1.5) & (both[:, 2] < -2)
+                     & (both[:, 2] > -4) & (both[:, 1] == 3))
+        joined = self.plan(both[~stairwell])
+        self.assertIsNone(joined["areaM2"])
+        self.assertIsNone(joined["ceilingHeightM"])
+        self.assertTrue(joined["possibleMultipleLevels"])
+        for level in (cloud, upper):
+            self.assertAlmostEqual(self.plan(level)["areaM2"], 16, delta=.6)
+
     def test_walls_and_dense_furniture_do_not_set_the_height(self):
         np = worker.np
         cloud = walked_cloud((0, 0, 0, 4, 2.5, 3), self.ROUND, rays=6000)
