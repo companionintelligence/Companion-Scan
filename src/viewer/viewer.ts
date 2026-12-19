@@ -246,7 +246,7 @@ import { mountShellMenu } from './shell-menu'
 import { arrangeEditorLayout, keptSidebarTab, nameSidebarTab, SHEET_LAYOUT_QUERY } from './editor-layout'
 import { createHomePanel, panelTabs, TAB_WORDS, type HomePanel, type HomePanelHost, type PanelNote, type PanelTab } from './home-panel.ts'
 import { createPlaceOpening, type OpeningRoom } from './place-opening.ts'
-import { floorOf, PANEL_COPY, panelRooms, placeFloors, type PanelFloor, type PanelRoom, type PanelThing } from './home-panel-model.ts'
+import { NO_FLOOR, PANEL_COPY, panelRooms, placeFloors, roomNamesByFloor, type PanelFloor, type PanelRoom, type PanelThing } from './home-panel-model.ts'
 import { applyLocalToWorld, newestPlace, previewScanGlb, readScanSource, requestScanFile, scanFilePath, scanLoadFailureText, openFailureWhy, splatLoadFailureText, errorWords, isMissingFile, unassignedWorldWithNewestScan, worldSlugFrom, standAt, type ScanAccess } from './world-rules'
 import { copyText } from '../ui/copy-text.ts'
 import {
@@ -1816,7 +1816,14 @@ async function loadWorldProject(): Promise<void> {
     }
     refreshExpectedAnchorPins()
     nameThePage(scopedWorld.name)
-    if (DESK_ON) opening.rooms(homePanelHost.placeName(), openingRooms())
+    if (DESK_ON) {
+      opening.rooms(homePanelHost.placeName(), openingRooms())
+      // Limit even the first arriving model to the active floor. An empty or failed
+      // Place never reaches deskReady but its room list must still work.
+      panelNow = null
+      deskFloor = initialFloor(null)
+      panelNow = null
+    }
     if (scopedWorld.scans.length === 0) showNoScans()
     else document.getElementById('viewer-placeholder')!.classList.add('is-hidden')
 
@@ -2435,7 +2442,7 @@ const homePanelHost: HomePanelHost = {
   opens: (roomId) => opening.of(roomId),
   waiting: () => opening.opening,
   rooms: () => (placeIsRead() ? panelState().rooms : []),
-  floors: () => panelState().floors,
+  floors: () => (placeIsRead() ? panelState().floors : []),
   floor: () => deskFloor,
   showFloor(id) {
     if (homePicked !== null) goToRoom(null)
@@ -2505,13 +2512,14 @@ function panelState(): PanelState {
   const counts = new Map<string, number>()
   for (const row of all) counts.set(roomOf(row.item.scanId), (counts.get(roomOf(row.item.scanId)) ?? 0) + 1)
   const loading = (world?.scans ?? []).some((scan) => !loadedScans.get(scan.scanId)?.loaded && !loadedScans.get(scan.scanId)?.error)
+  const floors = placeFloors(currentProject, home.rooms)
   const rooms = panelRooms(currentProject, home, {
     things: (id) => (loading && !counts.has(id) ? null : counts.get(id) ?? 0),
     scans: (id) => (world?.scans ?? []).filter((scan) => homeRoomOf(scan, ids) === id).length,
-  })
+  }, floors)
   const things = all.map((row) => panelThing(row, roomOf(row.item.scanId)))
     .sort((a, b) => a.name.localeCompare(b.name))
-  panelNow = { rooms, floors: placeFloors(currentProject), plan: panelPlan(rooms), things, rows, picked: pickedRow(all) }
+  panelNow = { rooms, floors, plan: panelPlan(rooms), things, rows, picked: pickedRow(all) }
   return panelNow
 }
 
@@ -8755,9 +8763,9 @@ const findBox: FindBox | null = !DESK_ON ? null : createFindBox({
   find(words) {
     // Until the place's record is in, `world` can be the place left, whose things aren't this one's.
     if (!placeIsRead()) return []
-    const { rows, things, rooms } = panelState()
+    const { rows, things, rooms, floors } = panelState()
     const found = new Set(filterCatalogue([...rows.values()].map((row) => row.catalogue), { query: words }).map((one) => one.id))
-    const names = new Map(rooms.map((room) => [room.id, room.name]))
+    const names = roomNamesByFloor(rooms, floors)
     return things.filter((thing) => found.has(thing.id)).map((thing): FoundThing => {
       const at = Date.parse(world?.scans.find((scan) => scan.scanId === rows.get(thing.id)!.item.scanId)?.capturedAt ?? '')
       return { ...thing, where: seenIn(names.get(thing.roomId) ?? HOME_COPY.noRoom, Number.isFinite(at) ? at : null) }
@@ -9323,6 +9331,7 @@ async function refreshWorldScans(): Promise<void> {
     }
     refreshPanel()
     stitch?.refresh()
+    if (DESK_ON && (deskFloor !== null || panelState().floors.length)) showFloor(initialFloor(null), true)
     const fresh = world.scans.filter((scan) => !scanItems.has(scan.scanId))
     if (fresh.length === 0) return
 
@@ -10767,7 +10776,7 @@ function goToRoom(id: string | null, remember = true): void {
   photoInventory.close()
   const listed = id === null ? null : panelState().rooms.find((room) => room.id === id)
   if (listed === undefined) return
-  if (listed?.floor) showFloor(listed.floor)
+  if (listed && listed.floor !== null) showFloor(listed.floor)
   const moved = id !== homePicked
   if (remember && moved) placeHistory.visitRoom(id)
   openedRow = null
@@ -10902,7 +10911,9 @@ function showSavedPlace(next: Project, access: Project['access'], before: Projec
   nameThePage(shown.name)
   renderPlaceMenu()
   redrawHierarchyKeepingTyped(before)
-  drawHomeLabels()
+  panelNow = null
+  if (DESK_ON) showFloor(initialFloor(null), true)
+  else drawHomeLabels()
   refreshPanel()
 }
 
@@ -11786,14 +11797,16 @@ function showMade(kind: MakeKind, scanId: string): void {
 /** The rooms a scan can be put in, with its own chosen. */
 function drawScanRooms(scan: ScanManifest): void {
   const select = document.getElementById('scan-room') as HTMLSelectElement
-  const rooms = panelState().rooms.filter((room) => room.id !== NO_ROOM_ID)
-  const words = [{ id: '', name: HOME_COPY.noRoom }, ...rooms]
+  const { rooms, floors } = panelState()
+  const names = roomNamesByFloor(rooms, floors)
+  names.delete(NO_ROOM_ID)
+  const words = [{ id: '', name: HOME_COPY.noRoom }, ...Array.from(names, ([id, name]) => ({ id, name }))]
   const drawn = JSON.stringify([scan.scanId, words])
   if (select.dataset['drawn'] !== drawn) {
     select.dataset['drawn'] = drawn
     select.replaceChildren(...words.map(({ id, name }) => new Option(name, id)))
   }
-  select.value = rooms.some((room) => room.id === scan.areaId) ? scan.areaId! : ''
+  select.value = scan.areaId && names.has(scan.areaId) ? scan.areaId : ''
   select.disabled = !currentProject
 }
 
@@ -12057,23 +12070,37 @@ window.addEventListener('keydown', (event) => {
 /** The floor the view and the plan show, in a place with two or more. */
 let deskFloor: string | null = null
 
-// Late arrivals and replacement models must obey the same floor filter.
+// Room links, never camera altitude, decide which floor can show each scan. Replace the
+// index on a Place refresh even when the floor id survives a room reassignment.
+let deskLevels = new Map<string, string | null>()
 function outsideDeskFloor(scan: ScanManifest): boolean {
-  if (!DESK_ON || deskFloor === null || !scan.areaId) return false
-  const floor = floorOf(currentProject, scan.areaId)
-  return floor !== null && floor !== deskFloor
+  if (!DESK_ON || deskFloor === null) return false
+  return (deskLevels.get(scan.areaId ?? NO_ROOM_ID) ?? NO_FLOOR) !== deskFloor
 }
 
-function showFloor(id: string): void {
-  if (deskFloor === id) return
+function initialFloor(scan: ScanManifest | null): string | null {
+  const { floors, rooms } = panelState()
+  deskLevels = new Map(rooms.map((room) => [room.id, room.floor]))
+  if (!floors.length) return null
+  const target = scan ? deskLevels.get(scan.areaId ?? NO_ROOM_ID) ?? deskLevels.get(NO_ROOM_ID) : null
+  const here = homePicked === null ? null : deskLevels.get(homePicked)
+  const kept = floors.find((floor) => floor.id === deskFloor)?.id
+  return target ?? here ?? kept ?? newestFloor() ?? floors[0]!.id
+}
+
+function showFloor(id: string | null, refresh = false): void {
+  const moved = deskFloor !== id
+  if (!moved && !refresh) return
   deskFloor = id
+  if (!refresh) deskLevels = new Map(panelState().rooms.map((room) => [room.id, room.floor]))
+  const manifests = new Map(world?.scans.map((scan) => [scan.scanId, scan]))
   for (const loaded of loadedScans.values()) {
-    loaded.offFloor = outsideDeskFloor(loaded.manifest)
+    loaded.offFloor = outsideDeskFloor(manifests.get(loaded.manifest.scanId) ?? loaded.manifest)
     loaded.root.visible = scanRendered(loaded)
   }
   applyLayerVisibility()
   drawHomeLabels()
-  const box = homePicked === null ? placeBox() : null
+  const box = moved && homePicked === null ? placeBox() : null
   if (box) lookAt(box)
 }
 
@@ -12114,10 +12141,8 @@ function deskReady(kept: string | null, framed: boolean): void {
   const first = firstViewOf !== activeProjectId
   firstViewOf = activeProjectId
   refreshPanel()
-  const { floors } = panelState()
   const scan = kept === null ? undefined : world?.scans.find((one) => one.scanId === kept)
-  if (floors.length > 0) showFloor((scan?.areaId ? floorOf(currentProject, scan.areaId) : null) ?? newestFloor() ?? floors[0]!.id)
-  drawHomeLabels()
+  showFloor(initialFloor(scan ?? null), true)
   // Framed after the floor, whose switch frames the whole place.
   const box = scan && loadedScans.get(scan.scanId)?.loaded ? scansBox([scan.scanId]) : null
   // The first view of a place is all of it, at once, rooms or none, unless a scan is picked or the load framed one.

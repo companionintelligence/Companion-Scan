@@ -249,15 +249,13 @@ export function createHomePanel(host: HomePanelHost, doc: Document = document): 
     el.addEventListener('pointerleave', () => light(null))
     return el
   }
+  const visibleRooms = (): readonly PanelRoom[] => {
+    const floor = host.floor()
+    return floor === null ? host.rooms() : host.rooms().filter((room) => room.floor === floor)
+  }
   const drawRooms = (): void => {
-    const all = host.rooms()
-    const floors = host.floors()
-    const listed = floors.length === 0
-      ? all.map(roomRow)
-      : [
-        ...floors.flatMap((floor) => [group(floor.name, ''), ...all.filter((room) => room.floor === floor.id).map(roomRow)]),
-        ...all.filter((room) => room.floor === null).map(roomRow),
-      ]
+    const all = visibleRooms()
+    const listed = all.map(roomRow)
     const waitingRows = Array.from({ length: WAITING_ROWS }, () => h(doc, 'div', 'ed-row', { 'aria-hidden': 'true' }, [
       h(doc, 'span', 'ed-row-main', {}, [h(doc, 'span', 'ed-row-words', {}, [waitBar(null), waitBar(null, ' ed-row-sub')])]),
     ]))
@@ -275,9 +273,12 @@ export function createHomePanel(host: HomePanelHost, doc: Document = document): 
     return el
   }
   const drawThings = (): void => {
-    const all = host.things()
     const room = hereRoom()
-    const groups = thingGroups(all, host.rooms(), room?.id ?? null, host.canEdit())
+    const visible = visibleRooms()
+    const ids = new Set(visible.map((item) => item.id))
+    // Filter before grouping so uncertain detections also stay on their own floor.
+    const all = host.things().filter((thing) => ids.has(thing.roomId))
+    const groups = thingGroups(all, visible, room?.id ?? null, host.canEdit())
     const why = groups.length === 0 && room && room.scans > 0 ? host.whyNone(room) : null
     if (why) {
       fill(things, [h(doc, 'p', 'ed-say', {}, [h(doc, 'strong', '', {}, [why.headline]), ` ${why.detail}`])])
@@ -324,8 +325,20 @@ export function createHomePanel(host: HomePanelHost, doc: Document = document): 
   const drawFloors = (): void => {
     const floors = host.floors()
     floorsBox.hidden = floors.length === 0
+    // Long labels and larger buildings need a picker instead of a row of clipped buttons.
+    if (floors.length > 2 || floors.some((floor) => floor.name.length > 12)) {
+      const options = floors.map(({ id, name }) => {
+        const count = host.rooms().filter((room) => room.floor === id).length
+        return h(doc, 'option', '', { value: id }, [name + ' · ' + count + (count === 1 ? ' room' : ' rooms')])
+      })
+      const picker = h(doc, 'select', 'ci-select', { 'aria-label': 'Show floor', 'data-key': 'floor-picker' }, options)
+      picker.value = host.floor() ?? floors[0]!.id
+      picker.addEventListener('change', () => host.showFloor(picker.value))
+      fill(floorsBox, [picker])
+      return
+    }
     fill(floorsBox, floors.map((floor) => {
-      const el = h(doc, 'button', '', { type: 'button', 'aria-pressed': String(host.floor() === floor.id), 'data-key': floor.id }, [floor.name])
+      const el = h(doc, 'button', '', { type: 'button', 'aria-pressed': String(host.floor() === floor.id), 'data-key': 'floor ' + floor.id, title: floor.name }, [floor.name])
       el.addEventListener('click', () => host.showFloor(floor.id))
       return el
     }))

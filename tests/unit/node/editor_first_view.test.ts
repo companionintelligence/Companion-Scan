@@ -328,11 +328,12 @@ function loads(homeLabels: unknown[] = [{ id: 'kitchen' }]) {
   let framed = false
   const ready = new Function('homeLabels', 'activeProject', 'goToRoom', `
     const DESK_ON = true, query = new URLSearchParams('?scan=s1')
-    let requestedRoomId = null, firstViewOf
+    let requestedRoomId = null, firstViewOf, deskLevels = new Map()
     const refreshPanel = () => {}, panelState = () => ({ floors: [], rooms: [] }), showFloor = () => {}, newestFloor = () => null
     const drawHomeLabels = () => {}, onResize = () => {}, glide = { finish() {} }, viewSlide = { finish() {} }
-    const world = null, currentProject = null, loadedScans = new Map(), floorOf = () => null, scansBox = () => null, lookAt = () => {}
+    const world = null, loadedScans = new Map(), scansBox = () => null, lookAt = () => {}
     let activeProjectId
+    ${viewerFunction('initialFloor')}
     ${viewerFunction('deskReady')}
     return (scanFramed) => { activeProjectId = activeProject(); deskReady(null, scanFramed) }`,
   )(homeLabels, () => place, (id: string | null) => { if (id === null) framed = true }) as (scanFramed: boolean) => void
