@@ -22,6 +22,7 @@
  */
 
 import { resolve } from 'node:path'
+import { brushEvaluation, brushHoldout, SPLAT_HOLDOUT_EVERY } from './splat_holdout.ts'
 import { locateTool, runnerToolLookup, toolSkip } from '../exec_probe.ts'
 import {
   budgetFromEnv,
@@ -140,12 +141,14 @@ export interface SplatTrainRunOptions {
   maxSplats?: number
   /** Eval cadence in steps (default = trainIters, i.e. eval once at the end). */
   evalEvery?: number
+  /** Score independently rendered views at the last iteration. Off by default. */
+  evalHoldout?: boolean
   /** For testing: skip the real spawn and treat these results as the Brush run. */
   _spawn?: (
     bin: string,
     args: string[],
     env: Record<string, string>,
-  ) => Promise<{ code: number; stderr: string; timeoutReason?: string | null }>
+  ) => Promise<{ code: number; stderr: string; stdout?: string; timeoutReason?: string | null }>
   /** Provenance forwarded into the manifest. */
   provenance?: { sessionId: string; scanId?: string }
   /**
@@ -212,7 +215,7 @@ export function resolveParams(opts: SplatTrainRunOptions, resolvedBrushBin?: str
 export function buildBrushArgs(
   datasetDir: string,
   exportDir: string,
-  params: ReturnType<typeof resolveParams>,
+  params: ReturnType<typeof resolveParams> & { evalHoldout?: boolean },
 ): string[] {
   return [
     datasetDir,
@@ -224,6 +227,7 @@ export function buildBrushArgs(
     '--export-path', exportDir,
     '--export-name', 'splat_{iter}.ply',
     '--eval-every', String(params.evalEvery),
+    ...(params.evalHoldout ? ['--eval-split-every', String(SPLAT_HOLDOUT_EVERY)] : []),
   ]
 }
 
@@ -324,16 +328,20 @@ export async function runSplatTrain(opts: SplatTrainRunOptions): Promise<SplatTr
       remediation: `Remove ${exportDir} by hand, then re-run splat-train.`,
     }, 2, msg)
   }
-  const args = buildBrushArgs(dataset.datasetDir, exportDir, params)
+  const evaluating = opts.evalHoldout === true && dataset.frameCount >= SPLAT_HOLDOUT_EVERY
+  const run = evaluating ? { ...params, evalHoldout: true, evalEvery: params.trainIters } : params
+  const args = buildBrushArgs(dataset.datasetDir, exportDir, run)
+  if (evaluating) baseManifest.params.evalEvery = run.evalEvery
   const env: Record<string, string> = params.device
     ? { CUBECL_WGPU_DEFAULT_DEVICE: params.device }
     : {}
 
-  let spawnResult: { code: number; stderr: string; timeoutReason?: string | null }
+  if (evaluating) env.RUST_LOG = 'brush_cli=info'
+  let spawnResult: { code: number; stderr: string; timeoutReason?: string | null; evaluation?: unknown; stdout?: string }
   try {
     spawnResult = opts._spawn
       ? await opts._spawn(params.brushBin, args, env)
-      : await remoteTrain(sessionDir, dataset, exportDir, params, opts.signal)
+      : await remoteTrain(sessionDir, dataset, exportDir, run, opts.signal)
         ?? await localTrainer(() => defaultSpawn(params.brushBin, args, env, opts.signal), opts.signal)
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e)
@@ -460,6 +468,11 @@ export async function runSplatTrain(opts: SplatTrainRunOptions): Promise<SplatTr
     plyPath: opts.outputPlyPath.split('/').pop(),
     compressedPlyPath: compressedPlyPath?.split('/').pop(),
     gaussianCount,
+    ...(opts.evalHoldout === true ? brushHoldout(
+      evaluating && exported.iter === params.trainIters
+        ? spawnResult.evaluation ?? brushEvaluation(spawnResult.stdout ?? '', params.trainIters)
+        : null, dataset.frameCount, params.trainIters,
+    ) : {}),
     ...(quality
       ? {
         quality,
@@ -550,7 +563,7 @@ async function defaultSpawn(
   args: string[],
   extraEnv: Record<string, string>,
   signal?: AbortSignal,
-): Promise<{ code: number; stderr: string; timeoutReason: string | null }> {
+): Promise<{ code: number; stderr: string; stdout?: string; timeoutReason: string | null }> {
   const output = await runWithDeadline(
     bin,
     { args, env: extraEnv, stdout: 'piped', stderr: 'piped' },
@@ -559,7 +572,8 @@ async function defaultSpawn(
     signal,
   )
   const stderr = new TextDecoder().decode(output.stderr).trim()
-  return { code: output.code, stderr, timeoutReason: output.timeoutReason }
+  return { code: output.code, stderr, timeoutReason: output.timeoutReason,
+    ...(extraEnv.RUST_LOG ? { stdout: new TextDecoder().decode(output.stdout) } : {}) }
 }
 
 async function writeManifest(path: string, manifest: SplatTrainManifestWithQuality): Promise<void> {

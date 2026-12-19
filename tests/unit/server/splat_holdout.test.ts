@@ -9,7 +9,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { dedupeKeyFor } from '../../../server/world/job_request.ts'
-import { holdoutNote, holdoutRecord, parseSplitCounts, SPLAT_HOLDOUT_EVERY, splatKitHoldout } from '../../../server/splat/splat_holdout.ts'
+import { brushEvaluation, brushHoldout, holdoutNote, holdoutRecord, parseSplitCounts, SPLAT_HOLDOUT_EVERY, splatKitHoldout } from '../../../server/splat/splat_holdout.ts'
 
 // `scan-splat-solve --quality high --holdout 8` on that session: the trainer's own words, cut to the lines that matter.
 const LOG = [
@@ -148,4 +148,36 @@ test('SplatKit scores require a consistent split, valid ranges and enough actual
   const partial = splatKitHoldout({holdout:{heldOut:{psnr:24.1,ssim:-1.1}}},LOG)
   assert.ok('holdout' in partial)
   assert.equal(partial.holdout.ssim,null)
+})
+
+// Non-interactive Brush 1.0 on the Bedroom simulator replay. Logs stay on the trainer.
+const brushLog = [
+  '[2026-12-19T04:11:03Z INFO  brush_cli] Loaded dataset with 14 training, 2 eval views',
+  '[2026-12-19T04:11:04Z INFO  brush_cli] Eval iter 120: PSNR 12.159184, ssim 0.6478555',
+].join('\n')
+
+test('Brush scores only the final step with the expected view split', () => {
+  const evidence = brushEvaluation(brushLog, 120)
+  assert.deepEqual(evidence, { training: 14, held: 2, iteration: 120, psnr: 12.159184, ssim: 0.6478555 })
+  const out = brushHoldout(evidence, 16, 120)
+  assert.equal(out.holdout?.psnr, 12.16)
+  assert.equal(out.holdout?.ssim, 0.648)
+  assert.deepEqual(out.holdout?.missing, ['lpips'])
+  assert.equal(brushEvaluation(brushLog, 200), null)
+  assert.equal(brushEvaluation(brushLog + '\n' + brushLog, 120), null)
+  assert.equal(brushEvaluation(brushLog + '\nEval iter 120: PSNR 15, ssim 0.9', 120), null)
+  assert.equal(brushEvaluation('Eval iter 120: PSNR 999, ssim 0.8', 120), null)
+  assert.ok(brushHoldout(evidence, 7, 120).holdoutError)
+  assert.ok(brushHoldout(evidence, 15, 120).holdoutError)
+})
+
+test('an older worker, inconsistent or untrusted metrics cannot publish scores', () => {
+  const valid = { training: 14, held: 2, iteration: 120, psnr: 21, ssim: 0.85 }
+  for (const change of [{ psnr: null }, { psnr: -1 }, { psnr: Infinity }, { ssim: NaN }, { ssim: -1.1 },
+    { held: 3, training: 13 }, { iteration: 119 }, { held: '2' }]) {
+    assert.ok(brushHoldout({ ...valid, ...change }, 16, 120).holdoutError)
+  }
+  assert.ok(brushHoldout(undefined, 16, 120).holdoutError)
+  assert.ok(brushHoldout({ ...valid, training: 15, held: 3 }, 18, 120).holdout)
+  assert.equal(JSON.stringify(brushHoldout({ ...valid, log: 'private-path' }, 16, 120)).includes('private-path'), false)
 })
