@@ -68,7 +68,7 @@ import { mountRoomView, type HomeViewHost, type HomeViewRoom, type MeasureView, 
 import { madeAt, madeState, makeRows, PHOTO_CROP_SHARE, photoCrop, rowObjectId, shapeOnly, walkWithoutPhotos, type InventoryThing, type MakeKind, type MakeRow } from '../project/room-model.ts'
 import { canDeletePlace, deletePlace, PLACE_KIND_BY_WORD, typeWord } from '../project/place-list.ts'
 import { ProjectStore } from '../project/project-store.ts'
-import { serverStages, type ServerStages } from '../shared/server-capabilities.ts'
+import { readServerStages, serverReport, type ServerStages } from '../shared/server-capabilities.ts'
 import { putPlaceChange, type PlaceUpdate } from '../project/place-write.ts'
 import { newRoomArea, withRoom } from '../project/new-room.ts'
 import { homeModel, NO_ROOM_ID, placeMarks, scanBuilt, scanLinedUp, suggestedFixes, type HomeRoom } from '../project/home-model.ts'
@@ -191,6 +191,9 @@ import { createScanHealthPanel, type ScanHealthPanel, type HealthAction } from '
 import { editorScanFindings, findLikelyDuplicates, hasMeasuredBox, healthObject, objectFindings, type Aabb, type HealthObject, type HealthRow } from './scan-health'
 import { type CaptureReview, type CaptureReviewFinding } from '../shared/capture-review'
 import { jobRowMarkup } from './job-row'
+import { bindMaskControls, showMaskAvailability } from './mask-controls'
+import { reviewFrameMasks } from './frame-mask-review'
+import { isMaskEngine, maskEngineName } from '../shared/mask-engines'
 import { originDecalPlan, transformPoint } from '../world/geo'
 import { mirroredPlacementCount, placementFlagHtml, worldReadoutHtml } from './georef-hud'
 import { placeFrameToScene, placeFrameToSceneFor, sessionToProjectOfPlacement } from '../world/georef'
@@ -6993,6 +6996,15 @@ function renderJobs(jobs: WorldJob[]): void {
       new Date(job.updatedAt).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' }),
       escHtml,
     )
+    if (job.type === 'grounded-sam2') {
+      // All mask models share one job type. Identify the selected one while
+      // queued, and keep the server's device and timing visible on completion.
+      const engine = job.payload?.engine ?? 'grounded-sam2'
+      const name = isMaskEngine(engine) ? maskEngineName(engine) : ''
+      const title = row.querySelector<HTMLElement>('.job-title')
+      if (title) title.textContent = name && !job.result?.startsWith(name) ? name : 'Object masks'
+      row.classList.add('mask-job')
+    }
     if (job.type === 'object-mesh' && !scansRefused) {
       const url = job.artifacts?.find(a => a.type === 'object-mesh-glb')?.url
       if (url && /^\/scans\/[^/\\?#]+\.interactive\/job-\d+-[a-f0-9]{8}\.glb$/.test(url)) {
@@ -7003,16 +7015,25 @@ function renderJobs(jobs: WorldJob[]): void {
         row.querySelector('.viewer-job-row-main')?.appendChild(link)
       }
     }
-    if (job.type === 'grounded-sam2' && !scansRefused && job.artifacts?.some(a => a.type === 'grounded-sam2-output')) {
-      const session = world?.scans.find(scan => scan.scanId === job.scanId)?.sessionId
-      if (session && isServerSessionId(session)) {
+    if (job.type === 'grounded-sam2' && !scansRefused && job.status === 'completed' && job.outcome !== 'skipped' &&
+        job.artifacts?.some(a => a.type === 'grounded-sam2-output')) {
+      const scanId = job.scanId
+      const session = world?.scans.find(scan => scan.scanId === scanId)?.sessionId
+      const engine = job.payload?.engine ?? 'grounded-sam2'
+      if (scanId && isServerSessionId(session) && isMaskEngine(engine)) {
+        const review = document.createElement('button')
+        review.className = 'ed-btn is-line'
+        review.type = 'button'
+        review.textContent = 'Review latest masks'
+        review.setAttribute('aria-haspopup', 'dialog')
+        review.onclick = () => void reviewFrameMasks({ sessionId: session, scanId, engine })
         const link = document.createElement('a')
-        const wildlife = job.payload?.engine === 'megadetector-sam2'
+        const wildlife = engine === 'megadetector-sam2'
         const file = wildlife ? 'megadetector-sam2.json' : 'grounded-sam2.json'
         link.href = signedHref(`/sessions/${encodeURIComponent(session)}/${file}`, '')
         link.download = file
         link.textContent = wildlife ? 'Download latest animal sightings (.json)' : 'Download latest masks (.json)'
-        row.querySelector('.viewer-job-row-main')?.appendChild(link)
+        row.querySelector('.viewer-job-row-main')?.append(review, link)
       }
     }
     list.appendChild(row)
@@ -7224,28 +7245,21 @@ function loadMeshInputs(refresh = false): void {
 }
 
 document.getElementById('object-mesh-refresh')?.addEventListener('click', () => loadMeshInputs(true))
+const maskPayload = bindMaskControls(document.getElementById('grounded-sam2-options')!)
 
 async function queueJob(type: WorldJobType | 'memory-summary'): Promise<void> {
   if (!world) return
-  const maskEngine = type === 'grounded-sam2' ? document.querySelector<HTMLSelectElement>('#mask-engine')?.value : undefined
-  const maskOptions = type === 'object-mesh' ? {
+  const options = type === 'object-mesh' ? {
     engine: document.querySelector<HTMLSelectElement>('#object-mesh-engine')?.value,
     objectId: document.querySelector<HTMLSelectElement>('#object-mesh-input')?.value,
-  } : type === 'grounded-sam2' ? {
-    engine: maskEngine,
-    ...(maskEngine === 'grounded-sam2' && document.querySelector<HTMLInputElement>('#mask-forward')?.checked
-      ? { preferForward: true, maxFrames: 16 } : {}),
-    bioclip: document.querySelector<HTMLInputElement>('#mask-bioclip')?.checked,
-  } : {}
-  const prompt = type === 'grounded-sam2' && maskOptions.engine !== 'megadetector-sam2'
-    ? document.querySelector<HTMLInputElement>('#grounded-sam2-prompt')?.value.trim() : ''
+  } : type === 'grounded-sam2' ? maskPayload() : {}
   const response = await fetch(withAccessToken(`/worlds/${encodeURIComponent(world.shareSlug)}/jobs`), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       type,
       scanId: selectedScanId ?? undefined,
-      payload: { source: 'viewer', requestedAt: new Date().toISOString(), ...maskOptions, ...(prompt ? { prompt } : {}) },
+      payload: { source: 'viewer', requestedAt: new Date().toISOString(), ...options },
     }),
   })
   // The status rides along, so a guided step can tell a job that needs a credential (401) from a fault.
@@ -7253,18 +7267,6 @@ async function queueJob(type: WorldJobType | 'memory-summary'): Promise<void> {
   const job = await response.json() as WorldJob
   world.jobs.unshift(job)
 }
-
-document.querySelector<HTMLSelectElement>('#mask-engine')?.addEventListener('change', (event) => {
-  const prompt = document.querySelector<HTMLInputElement>('#grounded-sam2-prompt')
-  if (!prompt) return
-  const engine = (event.target as HTMLSelectElement).value
-  const forward = document.getElementById('mask-forward-option')
-  if (forward) forward.hidden = engine !== 'grounded-sam2'
-  prompt.disabled = engine === 'megadetector-sam2'
-  if (prompt.disabled) prompt.value = ''
-  prompt.placeholder = prompt.disabled ? 'Animals only, one sighting per frame' :
-    engine === 'rf-detr-seg-nano' ? 'Leave blank for all COCO classes' : 'Leave blank for common room objects'
-})
 
 async function queueSelectedJob(): Promise<void> {
   const select = document.getElementById('job-type') as HTMLSelectElement
@@ -12105,8 +12107,9 @@ function mountPickedPanel(): void {
   const advanced = document.getElementById('thing-advanced') as HTMLDetailsElement
   advanced.addEventListener('toggle', () => sceneAuthoring.tab(advanced.open))
   transformControls?.addEventListener('dragging-changed', (event) => { if (!event.value) readMatch() })
-  void serverStages('', (input, init) => fetch(withAccessToken(String(input)), init)).then((read) => {
-    stages = read
+  void serverReport(apiBase(), (input, init) => fetch(withAccessToken(String(input)), init)).then((report) => {
+    stages = readServerStages(report)
+    showMaskAvailability(document.getElementById('grounded-sam2-options')!, report)
     refreshPanel()
   }, () => { /* With no answer there is nothing to offer. */ })
 }

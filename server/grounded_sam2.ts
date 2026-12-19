@@ -7,14 +7,21 @@ import { sessionKeyframes } from './panoptic/panoptic_scan.ts'
 import { sampleEvenly } from './sample_even.ts'
 import { REPO_ROOT } from './repo-root.ts'
 import { budgetFromEnv, KILL_GRACE_MS, runWithDeadline } from './run_with_deadline.ts'
+import { isMaskEngine, isCocoEngine, maskEngineName } from '../src/shared/mask-engines.ts'
 import { REPO_WORKER } from './subprocess.ts'
 
 export const GROUNDED_MASKS = 'grounded-sam2.json'
 export const WILDLIFE_MASKS = 'megadetector-sam2.json'
-export function maskEngineName(engine: unknown) {
-  if (engine === 'megadetector-sam2') return 'MegaDetector + SAM 2'
-  return engine === 'rf-detr-seg-nano' ? 'RF-DETR-Seg Nano' : 'Grounded SAM 2'
+export { maskEngineName }
+
+/** Timings are measured by the worker after loading the model. Omit the median for legacy or partial runs. */
+export function medianMaskFrameMs(frames: ReadonlyArray<{ elapsedMs?: unknown }>): number | undefined {
+  const times = frames.map(f => f.elapsedMs).filter((v): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0)
+  if (!times.length || times.length !== frames.length) return
+  times.sort((a, b) => a - b)
+  return (times[Math.floor((times.length - 1) / 2)] + times[Math.floor(times.length / 2)]) / 2
 }
+
 const WORKER = fileURLToPath(new URL('scripts/grounded_sam2_worker.py', REPO_ROOT))
 // NanoDet's live COCO vocabulary omits storage and lighting. Include them on
 // the offline mask pass without lowering the confidence floor of the live detector.
@@ -26,7 +33,7 @@ export function maskRequestProblem(payload: Record<string, unknown>): string | n
     return 'grounded-sam2 accepts prompt, maxFrames, threshold, engine, bioclip and preferForward.'
   }
   const { prompt, maxFrames, threshold, engine, bioclip, preferForward } = payload
-  if (engine !== undefined && engine !== 'grounded-sam2' && engine !== 'rf-detr-seg-nano' && engine !== 'megadetector-sam2') return 'Unsupported mask engine.'
+  if (engine !== undefined && !isMaskEngine(engine)) return 'Unsupported mask engine.'
   if (engine === 'megadetector-sam2' && prompt !== undefined && prompt !== 'animal') return 'MegaDetector accepts animal sightings only. Omit the prompt.'
   if (bioclip !== undefined && typeof bioclip !== 'boolean') return 'bioclip must be a boolean.'
   if (preferForward !== undefined && typeof preferForward !== 'boolean') return 'preferForward must be a boolean.'
@@ -98,7 +105,7 @@ export async function maskKeyframes(sessionDir: string, limit: number, preferFor
 }
 
 type Result = { status: 'skipped'; remediation: string } |
-  { status: 'ok'; frames: number; instances: number; nearFullFrame: number; objects: number; suggestions: number; engine: string; device: string; bytes: number; sampling?: string }
+  { status: 'ok'; frames: number; instances: number; nearFullFrame: number; objects: number; suggestions: number; engine: string; device: string; bytes: number; sampling?: string; medianFrameMs?: number }
 
 /** The job pump serializes these runs. The session owns the last complete result, including an honest zero. */
 export async function runGroundedSam2(sessionDir: string, payload: Record<string, unknown> = {}, signal?: AbortSignal, scanId?: string): Promise<Result> {
@@ -107,12 +114,13 @@ export async function runGroundedSam2(sessionDir: string, payload: Record<string
   const { frames, sampling } = await maskKeyframes(sessionDir, Number(payload.maxFrames ?? 8), payload.preferForward === true)
   if (!frames.length) return { status: 'skipped', remediation: 'Capture with Camera frames enabled and run again.' }
   const engine = String(payload.engine ?? 'grounded-sam2')
-  const rf = engine === 'rf-detr-seg-nano'
+  const coco = isCocoEngine(engine)
   const wildlife = engine === 'megadetector-sam2'
   const name = maskEngineName(engine)
   const setup = wildlife ? 'Run npm run setup:megadetector' + (payload.bioclip ? ' and npm run setup:scan-tags' : '') + ' on the Scan server.'
-    : rf || payload.bioclip ? 'Run npm run setup:scan-tags on the Scan server.' : SETUP
-  const python = await locateTool(runnerToolLookup(rf ? 'scan-tags-python' : 'grounded-sam2-python'))
+    : coco ? 'Run npm run setup:mask-engine -- ' + engine + (payload.bioclip ? ' and npm run setup:scan-tags' : '') + ' on the Scan server.'
+    : payload.bioclip ? 'Run npm run setup:scan-tags on the Scan server.' : SETUP
+  const python = await locateTool(runnerToolLookup(coco ? 'scan-tags-python' : 'grounded-sam2-python'))
   if (!python.found || !python.path) return { status: 'skipped', remediation: setup }
   const temp = sessionDir + '/.' + randomUUID() + '.tmp'
   try {
@@ -120,8 +128,8 @@ export async function runGroundedSam2(sessionDir: string, payload: Record<string
       WORKER, '--session-dir', sessionDir, '--out', temp,
       ...(scanId ? ['--scan-id=' + scanId] : []), ...(payload.bioclip ? ['--bioclip'] : []),
       '--engine', engine,
-      '--prompt=' + String(payload.prompt ?? (wildlife ? 'animal' : rf ? '' : DEFAULT_PROMPT)), '--threshold', String(payload.threshold ?? 0.3),
-      '--device', process.env.GROUNDED_SAM2_DEVICE || 'auto',
+      '--prompt=' + String(payload.prompt ?? (wildlife ? 'animal' : coco ? '' : DEFAULT_PROMPT)), '--threshold', String(payload.threshold ?? 0.3),
+      '--device', (coco && process.env.SCAN_TAGS_DEVICE) || process.env.GROUNDED_SAM2_DEVICE || 'auto',
       ...frames.flatMap(name => ['--frame', name]),
     ]
     const out = await runWithDeadline(python.path, {
@@ -148,7 +156,7 @@ export async function runGroundedSam2(sessionDir: string, payload: Record<string
     for (const [i, frame] of data.frames.entries()) {
       if (frame?.file !== frames[i] || !/^[a-f0-9]{64}$/.test(frame.sha256) || !Array.isArray(frame.instances) ||
           frame.instances.length > 12 || !frame.instances.every((item: Record<string, unknown>) =>
-            validInstance(item, rf) && (!wildlife || item.label === 'animal'))) throw new Error('Invalid frame or instance mask.')
+            validInstance(item, coco) && (!wildlife || item.label === 'animal'))) throw new Error('Invalid frame or instance mask.')
       suggestions += frame.instances.filter((m: { biology?: unknown }) => m.biology).length
       instances += frame.instances.length
       for (const mask of frame.instances) if (mask.review?.includes('near-full-frame')) nearFullFrame++
@@ -156,14 +164,14 @@ export async function runGroundedSam2(sessionDir: string, payload: Record<string
     signal?.throwIfAborted()
     await fs.rename(temp, sessionDir + '/' + (wildlife ? WILDLIFE_MASKS : GROUNDED_MASKS))
     return { status: 'ok', frames: frames.length, instances, nearFullFrame, objects: data.objects.length, suggestions, engine: data.engine, device: data.device, bytes: stat.size,
-      ...(payload.preferForward ? { sampling } : {}) }
+      medianFrameMs: medianMaskFrameMs(data.frames), ...(payload.preferForward ? { sampling } : {}) }
   } finally {
     await fs.rm(temp, { force: true })
   }
 }
 
-function validInstance(item: Record<string, unknown>, rf: boolean): boolean {
+function validInstance(item: Record<string, unknown>, coco: boolean): boolean {
   return typeof item?.label === 'string' && typeof item.maskPng === 'string' && item.maskPng.startsWith('iVBORw0KGgo') &&
     typeof item.areaPx === 'number' && item.areaPx > 0 && Array.isArray(item.bboxPx) && item.bboxPx.length === 4 &&
-    item.bboxPx.every(Number.isInteger) && Number.isFinite(item.detectorScore) && (rf ? item.predictedIoU === null : Number.isFinite(item.predictedIoU))
+    item.bboxPx.every(Number.isInteger) && Number.isFinite(item.detectorScore) && (coco ? item.predictedIoU === null : Number.isFinite(item.predictedIoU))
 }

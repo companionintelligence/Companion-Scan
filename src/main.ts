@@ -1105,6 +1105,10 @@ async function main() {
   const recognition = new PhotoRecognition()
   const previewPhoto = createPhotoPreview()
   let previewHint: { text: string; until: number; current(): boolean } | undefined
+  function resetPreview(): void {
+    previewPhoto.reset()
+    previewHint = undefined
+  }
   let recognitionServer: string | undefined
   let identification: Promise<void> = Promise.resolve()
   let unread = 0 // photos taken and not yet identified
@@ -1332,6 +1336,7 @@ async function main() {
    * the time this runs. The point count and pose trail are read here, before the clear.
    */
   function resetScanner(detectionCount: number): void {
+    resetPreview()
     finishDraft = null
     clearPhoneReview?.()
     if (keyframes?.active) {
@@ -1445,6 +1450,7 @@ async function main() {
   await router.init(
     (stage, pct) => { overlay.setProgress(pct, stage) },
     (mode) => {
+      resetPreview()
       overlay.setStatus(`AI: ${mode === 'server' ? 'Server' : 'WebGPU'}`)
       panel.updateInferMode(mode)
     },
@@ -1707,7 +1713,7 @@ async function main() {
     let storedCapture: CaptureRecord | undefined
     const stillThisCapture = (captureId: string) => isSameRecord(store.getCapture(captureId), storedCapture)
     try {
-      const { blob, pose, timestamp, frameWidth, frameHeight } = await capture.capture(CAPTURE_FRAME_TIMEOUT_MS)
+      const { blob, pose, timestamp, frameWidth, frameHeight, frameEpoch = 0 } = await capture.capture(CAPTURE_FRAME_TIMEOUT_MS)
       console.log(`[main] Captured blob: ${blob.size} bytes, type=${blob.type}, pose=`, pose)
 
       // The frustum the photo was taken through. Built here, before inference, from the
@@ -1869,10 +1875,15 @@ async function main() {
       if (!quality.lowLight && !quality.reflective && (autoCapture.enabled || unread > 1)) overlay.setStatus(tallyLine(scanTally()), countPriority())
       // A preview is just a temporary guess. Only the full result adds to Things or the saved room.
       const current = () => !identified && captureIndex === captureCount && !endingScan && !finishSheet?.open &&
+        frameEpoch === scanFrameEpochs.currentEpoch &&
         !photosPaused && router.path === 'server' && sameWalk() && store.getCapture(photoId)?.status === 'pending'
       if (photoEngine === 'server' && !appHasNoServer() && current()) {
         void previewPhoto({
           blob, mode: photoEngine, base: photoServer, stillCurrent: current,
+          frame: photoRun && captureCamera ? {
+            camera: provider, session: store.sessionId, run: photoRun, epoch: frameEpoch, index: captureIndex, pose,
+            width: frameWidth, height: frameHeight, timeMs: nativeActive ? timestamp * 1_000 : timestamp,
+          } : undefined,
           show: (labels) => { previewHint = { text: `Preview · ${labels.join(', ')}`, until: performance.now() + 1_500, current } },
         })
       }
@@ -3415,6 +3426,7 @@ async function main() {
   /** Pause photos (A14): no photo for naming or for 3D until it is turned off, and the camera says so. */
   function setPhotosPaused(on: boolean): void {
     photosPaused = on
+    if (on) resetPreview()
     cameraHud?.setPhotosPaused(on)
   }
 

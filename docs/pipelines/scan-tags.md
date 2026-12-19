@@ -1,5 +1,8 @@
 # 3D object tags in Companion Scan
 
+See [Choosing a mask model](mask-engines.md) for per-model installation, GPU selection,
+browser previews and speed comparisons.
+
 ## Run it
 
 Run `npm run setup:scan-tags` as the server user with Node and uv installed.
@@ -9,13 +12,13 @@ It installs [Grounded SAM 2](grounded-sam2.md), [RF-DETR Seg Nano](https://huggi
 [BioCLIP 2](https://huggingface.co/imageomics/bioclip-2) and IfcOpenShell.
 RF-DETR and BioCLIP have [pinned revisions and file digests](../../scripts/scan_tag_models.py).
 Use `GROUNDED_SAM2_PYTHON` or `SCAN_TAGS_PYTHON` for custom interpreters.
-The latter runs RF-DETR and IFC. BioCLIP runs in the selected detector's
+The latter runs RF-DETR, EoMT and IFC. BioCLIP runs in the selected detector's
 environment. The server [probes interpreters](../../tests/unit/server/capabilities.test.ts).
 A detected interpreter alone cannot establish that weights are ready.
 
 1. Select a scan with camera frames. Open **World → Advanced queue →
-   Grounded SAM 2 (object masks)**. Choose Grounded SAM 2 for a prompt or
-   RF-DETR for a fixed vocabulary. Leave the RF-DETR field empty to use all
+   Object masks**. Choose Grounded SAM 2 for a prompt or
+   RF-DETR and EoMT for fixed vocabularies. Leave the RF-DETR field empty to use all
    of its classes. [Animal sightings](#animal-sightings) have a separate
    installer and output. [Editor test](../../tests/mock-editor-inventory.spec.ts).
 2. Optionally enable BioCLIP. For supported plant or animal labels the

@@ -12,6 +12,8 @@
  *   VITE_URL=https://127.0.0.1:5199 npx playwright test --project=chromium-mock mock-editor-inventory
  */
 import { test, expect, type Page } from '@playwright/test'
+import { createHash } from 'node:crypto'
+import { MASK_ENGINES } from '../src/shared/mask-engines.ts'
 import { openEditorTab, openScanPanel } from './support/editor-page'
 
 // The world API is mocked with page.route, which cannot see a request the editor's service worker makes. Once the
@@ -228,6 +230,171 @@ test.describe('editor inventory fixes with a loaded world', () => {
     expect(captured.posts[0]!.body).toMatchObject({ type: 'grounded-sam2', scanId: 'scan-a', payload: { engine: 'rf-detr-seg-nano', bioclip: true } })
   })
 
+  test('the mask picker separates custom names from COCO filters and restores the photo limit', async ({ page }) => {
+    const captured = await openEditor(page)
+    await openScanPanel(page)
+    await page.locator('#queue-section > summary').click()
+    await page.selectOption('#job-type', { label: 'Object masks' })
+    const picker = page.getByLabel('Segmentation model')
+    const prompt = page.locator('#grounded-sam2-prompt')
+    const budget = page.getByLabel('Photo limit')
+    await expect(picker.locator('option')).toHaveCount(MASK_ENGINES.length)
+    await expect(picker).toHaveValue('grounded-sam2')
+    await expect(budget).toHaveValue('8')
+    await budget.selectOption('4')
+    await prompt.fill('desk lamp')
+    await page.check('#mask-forward')
+    await expect(budget).toBeDisabled()
+    await expect(budget).toHaveValue('16')
+    for (const model of MASK_ENGINES.filter(m => m.kind === 'coco')) {
+      await picker.selectOption({ label: model.label })
+      await expect(picker).toHaveValue(model.id)
+      await expect(page.locator('#mask-model-help')).toHaveText(model.description)
+      await expect(prompt).toHaveValue('')
+      await expect(prompt).toHaveAccessibleName(/COCO/)
+      await expect(budget).toBeEnabled()
+      await expect(budget).toHaveValue('4')
+    }
+    await picker.selectOption('eomt-small-coco')
+    await page.getByRole('button', { name: 'Room surfaces' }).click()
+    await expect(prompt).toHaveValue('floor, wall, ceiling')
+    await picker.selectOption('rf-detr-seg-small')
+    await expect(prompt).toHaveValue('')
+    await expect(page.locator('#mask-surfaces')).toBeHidden()
+    await page.locator('#mask-room').click()
+    await expect(prompt).toHaveValue(/chair, couch, bed/)
+    await prompt.fill('chair, cup')
+    await picker.selectOption('eomt-small-coco')
+    await expect(prompt).toHaveValue('floor, wall, ceiling')
+    await picker.selectOption('grounded-sam2')
+    await expect(prompt).toHaveValue('desk lamp')
+    await expect(budget).toHaveValue('16')
+    await picker.selectOption('rf-detr-seg-large')
+    await expect(prompt).toHaveValue('chair, cup')
+    await page.getByLabel('Min. score').selectOption('0.5')
+    await page.click('#btn-queue-job')
+    await expect.poll(() => captured.posts.length).toBe(1)
+    const { payload } = captured.posts[0]!.body
+    expect(payload).toMatchObject({ engine: 'rf-detr-seg-large', prompt: 'chair, cup', maxFrames: 4, threshold: 0.5 })
+    expect(payload).not.toHaveProperty('preferForward')
+    expect(payload).not.toHaveProperty('device')
+    await expect(page.locator('.mask-job .job-title').first()).toHaveText('RF-DETR-Seg Large')
+  })
+
+  test('EoMT can segment all classes without a custom prompt on a narrow screen', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 })
+    await page.route('**/capabilities*', route => route.fulfill({ json: { pipelines: [], maskModelFiles: ['eomt-small-coco'] } }))
+    const captured = await openEditor(page)
+    await openScanPanel(page)
+    await page.locator('#queue-section > summary').click()
+    await page.selectOption('#job-type', 'grounded-sam2')
+    await expect(page.locator('#mask-engine option[value="rf-detr-seg-small"]')).toContainText('Needs setup')
+    await expect(page.locator('#mask-engine option[value="eomt-small-coco"]')).toHaveText('EoMT Small')
+    await page.fill('#grounded-sam2-prompt', 'desk lamp')
+    await page.selectOption('#mask-engine', 'eomt-small-coco')
+    const panel = page.locator('#grounded-sam2-options')
+    await expect(panel).toBeVisible()
+    expect(await panel.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+    await page.click('#btn-queue-job')
+    await expect.poll(() => captured.posts.length).toBe(1)
+    const { payload } = captured.posts[0]!.body
+    expect(payload).toMatchObject({ engine: 'eomt-small-coco' })
+    for (const key of ['threshold', 'maxFrames', 'prompt', 'preferForward']) expect(payload).not.toHaveProperty(key)
+  })
+
+  test('review 2D surfaces and unplaced masks on demand, refusing changed or unrelated evidence', async ({ page }) => {
+    const captured = await openEditor(page)
+    const { jpeg, png } = await page.evaluate(() => {
+      const canvas = document.createElement('canvas')
+      canvas.width = 80
+      canvas.height = 60
+      const ctx = canvas.getContext('2d')!
+      ctx.fillRect(0, 0, 80, 60)
+      const jpeg = canvas.toDataURL('image/jpeg').split(',')[1]!
+      ctx.fillStyle = 'white'
+      ctx.fillRect(0, 40, 80, 20)
+      return { jpeg, png: canvas.toDataURL('image/png').split(',')[1]! }
+    })
+    const photo = Buffer.from(jpeg, 'base64')
+    const sha256 = createHash('sha256').update(photo).digest('hex')
+    const frame = {
+      file: 'kf-00001.jpg', width: 80, height: 60, sha256,
+      instances: [
+        { label: 'floor-wood', centroidPx: [40, 48], review: ['surface', 'no-depth'], detectorScore: 0.91, maskPng: png },
+        { label: 'chair', review: ['no-depth'], detectorScore: 0.8, maskPng: png },
+      ],
+    }
+    const valid = { schemaVersion: 1, engine: 'eomt-small-coco', sessionId: 'sess-a', scanId: 'scan-a',
+      objects: [], frames: [frame, { ...frame, file: 'kf-00002.jpg' }] }
+    let sidecar = valid
+    const requests: string[] = []
+    await page.route(/\/sessions\/sess-a\/(grounded-sam2\.json|keyframes\/kf-\d+\.jpg)(\?.*)?$/, route => {
+      const url = new URL(route.request().url())
+      expect(url.search).toBe('')
+      expect(route.request().headers().referer).toBeUndefined()
+      requests.push(url.pathname)
+      if (url.pathname.endsWith('/grounded-sam2.json')) return route.fulfill({ json: sidecar })
+      return route.fulfill({ body: url.pathname.endsWith('1.jpg') ? photo : Buffer.from('changed'), contentType: 'image/jpeg' })
+    })
+    await openScanPanel(page)
+    await page.locator('#queue-section > summary').click()
+    await page.selectOption('#job-type', 'grounded-sam2')
+    await page.selectOption('#mask-engine', 'eomt-small-coco')
+    await page.click('#btn-queue-job')
+    await expect.poll(() => captured.posts.length).toBe(1)
+    // Keep the completed job in the list after the automatic queue refresh.
+    await page.route('**/worlds/*/jobs*', route => route.fulfill({ json: [{
+      ...captured.posts[0]!.body, status: 'completed', updatedAt: NOW, jobId: 'masks',
+      artifacts: [{ type: 'grounded-sam2-output', url: '/sessions/wrong/grounded-sam2.json' }],
+    }] }))
+    const review = page.getByRole('button', { name: 'Review latest masks' })
+    await expect(review).toBeVisible()
+    expect(requests).toEqual([])
+    await review.click()
+    const dialog = page.getByRole('dialog', { name: /EoMT Small/ })
+    const select = dialog.getByLabel('Mask in this photo')
+    const canvas = dialog.locator('canvas')
+    await expect(dialog).toContainText('Surface mask')
+    await expect(canvas).toHaveAccessibleName(/wood floor · 91% score highlighted/)
+    // Optional end-to-end run with both verified SlimSAM graphs served by this checkout.
+    if (process.env.SCAN_SLIMSAM_TEST === '1') {
+      test.setTimeout(120_000)
+      await dialog.getByRole('button', { name: /Try local mask/ }).click()
+      const preview = dialog.getByLabel(/Local mask preview/)
+      await expect(preview).toBeVisible()
+      await expect(dialog).toContainText('Tap another point', { timeout: 90_000 })
+      await preview.press('ArrowLeft')
+      await expect(dialog).toContainText('Press Enter')
+      await preview.press('Enter')
+      await expect(dialog).toContainText('Tap another point')
+      await dialog.getByRole('button', { name: 'Close local mask' }).click()
+      await expect(preview).toHaveCount(0)
+    }
+    const green = () => canvas.evaluate(c => (c as HTMLCanvasElement).getContext('2d')!.getImageData(22, 52, 1, 1).data[1])
+    expect(await green()).toBeGreaterThan(100)
+    await dialog.getByText('Hide mask').click()
+    expect(await green()).toBe(0)
+    await select.selectOption({ index: 1 })
+    await expect(dialog).toContainText('No depth data')
+    expect(requests).toEqual(['/sessions/sess-a/grounded-sam2.json', '/sessions/sess-a/keyframes/kf-00001.jpg'])
+    await dialog.getByLabel('Source photo').selectOption({ index: 1 })
+    await expect(dialog).toContainText('could not be verified')
+    await expect(canvas).toBeHidden()
+    await dialog.getByText('Close').click()
+    for (const invalid of [
+      { engine: 'rf-detr-seg-small' }, { scanId: 'other' }, { sessionId: 'other' },
+      { frames: [{ ...frame, file: '../untrusted.jpg' }] }, { frames: Array(17).fill(frame) },
+    ]) {
+      sidecar = { ...valid, ...invalid }
+      await review.click()
+      await expect(dialog).toContainText('No matching masks')
+      await expect(canvas).toBeHidden()
+      await page.keyboard.press('Escape')
+      await expect(dialog).toHaveCount(0)
+    }
+    expect(requests.filter(p => p.includes('/keyframes/'))).toHaveLength(2)
+  })
+
   test('MegaDetector omits room prompts and offers a separate wildlife download', async ({ page }) => {
     const captured = await openEditor(page)
     await openScanPanel(page)
@@ -239,6 +406,7 @@ test.describe('editor inventory fixes with a loaded world', () => {
     await page.selectOption('#mask-engine', 'megadetector-sam2')
     await expect(page.locator('#mask-forward')).toBeHidden()
     await expect(prompt).toBeDisabled()
+    await expect(prompt).toBeHidden()
     await page.click('#btn-queue-job')
     await expect(page.getByText('Download latest animal sightings (.json)')).toHaveAttribute('href', /\/sessions\/sess-a\/megadetector-sam2\.json$/)
     expect(captured.posts[0]!.body.payload).not.toHaveProperty('preferForward')
@@ -247,6 +415,7 @@ test.describe('editor inventory fixes with a loaded world', () => {
     expect(captured.posts[0]!.body.payload).not.toHaveProperty('prompt')
     await page.selectOption('#mask-engine', 'grounded-sam2')
     await expect(prompt).toBeEnabled()
+    await expect(prompt).toHaveValue('chair')
   })
 
   test('one object goes to the selected mesh worker and returns a separate GLB', async ({ page }) => {

@@ -1,12 +1,13 @@
 import { bindPhotoUpload } from '../shared/api-base.ts'
 import { serverReport } from '../shared/server-capabilities.ts'
-import { frameDetections } from '../shared/quest-frame-tags.ts'
+import { PreviewTracker, type PreviewFrame } from './preview-tracker.ts'
 import type { InferMode } from './router.ts'
 
 interface PhotoPreview {
   blob: Blob
   base: string
   mode: InferMode
+  frame?: PreviewFrame
   stillCurrent(): boolean
   show(labels: string[]): void
 }
@@ -17,9 +18,17 @@ interface PhotoPreview {
  * discovery, but a timeout here must not cancel the page's shared capability probe.
  */
 export function createPhotoPreview(fetchFn: typeof fetch = (...args) => fetch(...args)) {
+  const tracker = new PreviewTracker()
+  let sameSession: (() => boolean) | undefined
   let active: AbortController | undefined
-  return async ({ blob, base, mode, stillCurrent, show }: PhotoPreview): Promise<void> => {
+  function reset(): void {
     active?.abort()
+    sameSession = undefined
+    tracker.reset()
+  }
+  async function preview({ blob, base, mode, frame, stillCurrent, show }: PhotoPreview): Promise<void> {
+    active?.abort()
+    if (!frame || mode !== 'server' || !sameSession?.()) reset()
     if (mode !== 'server' || !stillCurrent()) return
     const upload = bindPhotoUpload(base, fetchFn)
     if (!upload) return
@@ -38,12 +47,15 @@ export function createPhotoPreview(fetchFn: typeof fetch = (...args) => fetch(..
       const body = new FormData()
       body.append('image', blob, 'capture.jpg')
       body.append('mode', 'preview')
+      if (frame) body.append('tracking', 'two-pass')
       const response = await upload.post(body, signal)
       if (!response.ok || !current()) return
       const raw: unknown = await response.json()
       if (!current()) return
-      // The same 79 object classes as Quest. No people or free-text labels.
-      const labels = frameDetections(raw).map((item) => item.label)
+      // Association stays in memory on this client. Never pass boxes to the
+      // full detector or the scan store, even when the same track repeats.
+      sameSession = frame ? upload.current : undefined
+      const labels = tracker.update(raw, frame).map((item) => item.label)
       if (labels.length) show([...new Set(labels)].slice(0, 2))
     }
     try {
@@ -55,4 +67,5 @@ export function createPhotoPreview(fetchFn: typeof fetch = (...args) => fetch(..
       if (active === controller) active = undefined
     }
   }
+  return Object.assign(preview, { reset })
 }

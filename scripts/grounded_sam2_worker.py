@@ -1,4 +1,4 @@
-"""Local, text-prompted instance masks over the keyframes selected by the Scan server."""
+"""Local prompted, fixed-category and panoptic masks over selected Scan keyframes."""
 from __future__ import annotations
 
 import argparse
@@ -14,6 +14,7 @@ import time
 
 from _exit_with_parent import exit_with_parent
 from grounding_dino_server import GroundingDinoDetector, parse_labels, shape_detections
+import scan_tag_models as extra
 
 DINO = "IDEA-Research/grounding-dino-tiny"
 SAM = "facebook/sam2.1-hiera-tiny"
@@ -127,7 +128,7 @@ def main():
     parser.add_argument("--prompt", required=True)
     parser.add_argument("--threshold", type=float, required=True)
     parser.add_argument("--device", default="auto")
-    parser.add_argument("--engine", choices=["grounded-sam2", "rf-detr-seg-nano", "megadetector-sam2"], default="grounded-sam2")
+    parser.add_argument("--engine", choices=["grounded-sam2", *extra.MASK_ENGINES, "megadetector-sam2"], default="grounded-sam2")
     parser.add_argument("--bioclip", action="store_true")
     parser.add_argument("--scan-id")
     args = parser.parse_args()
@@ -143,14 +144,19 @@ def main():
         parser.error("Expected 1 to 16 labels and a threshold between 0.1 and 1")
 
     from mask_geometry import lift
-    import scan_tag_models as extra
-    if args.engine == "rf-detr-seg-nano":
-        import torch
-        from _torch_device import resolve_torch_device
-        chosen = resolve_torch_device(torch, args.device)
-        device, device_label = chosen.device, chosen.label
-        run = extra.rf_segmenter(device, labels, args.threshold, encode_instance, MAX_INSTANCES)
-        revisions = {extra.RF: extra.REVISIONS[extra.RF]}
+    import torch
+    from _torch_device import resolve_mask_device
+    try:
+        chosen = resolve_mask_device(torch, args.device)
+    except ValueError as exc:
+        parser.error(str(exc))
+    device = chosen.device
+    # The segmenters use fp32 even on devices that support fp16 autocast in the detector.
+    device_label = f"{device} ({chosen.vendor}, fp32)"
+    if args.engine in extra.MASK_ENGINES:
+        repo = extra.MASK_ENGINES[args.engine]
+        run = extra.fixed_segmenter(repo, device, labels, args.threshold, encode_instance, MAX_INSTANCES)
+        revisions = {repo: extra.REVISIONS[repo]}
     else:
         from huggingface_hub.errors import LocalEntryNotFoundError
         try:
@@ -162,13 +168,16 @@ def main():
 
         sam_path = paths[-1]
         if wildlife:
-            import torch
             import megadetector as md
-            from _torch_device import resolve_torch_device
-            detector = md.AnimalDetector(resolve_torch_device(torch, args.device))
+            detector = md.AnimalDetector(chosen)
+            device_label = "MegaDetector CPU, SAM 2 " + device_label
             revisions = {md.MODEL: md.MODEL_SHA256, SAM: REVISIONS[SAM]}
         else:
-            detector = GroundingDinoDetector(paths[0], args.device, whole_phrases=True)
+            detector = GroundingDinoDetector(paths[0], device, whole_phrases=True)
+            if detector.device != device:
+                raise RuntimeError("Grounding DINO lost the selected mask device")
+            if chosen.use_autocast_fp16():
+                device_label = f"Grounding DINO {detector.device_label}, SAM 2 {device_label}"
             revisions = dict(REVISIONS)
         from transformers import Sam2Model, Sam2Processor
         processor = Sam2Processor.from_pretrained(sam_path)
@@ -176,8 +185,7 @@ def main():
         model, loaded = Sam2Model.from_pretrained(sam_path, output_loading_info=True)
         if loaded["missing_keys"] or loaded["mismatched_keys"] or loaded["error_msgs"]:
             raise RuntimeError("Incomplete SAM 2 image weights. Check the pinned checkpoint and transformers version.")
-        model.to(detector.device).eval()
-        device, device_label = detector.device, detector.device_label
+        model.to(device).eval()
         def run(raw):
             return grounded(raw, labels, args.threshold, detector, processor, model, device, record_proposal=wildlife)
 

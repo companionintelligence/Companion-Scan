@@ -4,13 +4,12 @@
  */
 import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
-import { NANODET_OBJECT_LABELS } from '../src/shared/quest-frame-tags.ts'
+import { NANODET_MIN_SCORE, NANODET_OBJECT_LABELS } from '../src/shared/quest-frame-tags.ts'
 import type { RawDetection } from './prompt.ts'
 
 const SIDE = 416
 const MEAN = [103.53, 116.28, 123.675]
 const STD = [57.375, 57.12, 58.395]
-const MIN_SCORE = Math.fround(0.38)
 const MAX_OBJECTS = 8
 // The class indices and distance bins below apply only to this model. See NANODET-LICENSE.txt.
 const MODEL_HASH = '4b82da9944b88577175ee23a459dce2e26e6e4be573def65b1055dc2d9720186'
@@ -110,7 +109,7 @@ export function decodeNanoDet(width: number, height: number, layers: ReadonlyMap
     const distances = layers.get(count * 32)
     if (!scores || !distances) throw new Error('Unexpected NanoDet output layout')
     for (let i = 0; i < count; i++) {
-      let confidence = MIN_SCORE
+      let confidence = NANODET_MIN_SCORE
       let best = -1
       for (let k = 0; k < 80; k++) {
         const score = scores[i * 80 + k]

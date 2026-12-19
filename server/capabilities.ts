@@ -84,6 +84,9 @@ import { inferenceModeFrom } from './inference_mode.ts'
 import { groundingDinoConfigFromEnv } from './grounding_dino.ts'
 import { normalizeOllamaHost } from '../src/shared/ollama-host.ts'
 import * as fs from 'node:fs/promises'
+import { fileURLToPath } from 'node:url'
+import { REPO_ROOT } from './repo-root.ts'
+import { MASK_ENGINES, type MaskEngineId } from '../src/shared/mask-engines.ts'
 
 /** How a tool is looked for: an executable, a checkout dir, a data file, either of those, or a network service. */
 export type ToolKind = LookupKind | 'service'
@@ -238,6 +241,20 @@ export interface CapabilityReport {
   tools: ToolCapability[]
   gpu: { detected: GpuCapability[]; vulkan: VulkanCapability; note: string }
   pipelines: PipelineCapability[]
+  /** Staged COCO models only. A complete set of files is not proof of working inference. */
+  maskModelFiles?: MaskEngineId[]
+}
+
+/** The fast probe must not import Python, download weights, or hash hundreds of MB. */
+export async function maskModelFiles(isFile: (path: string) => Promise<boolean>): Promise<MaskEngineId[]> {
+  const found = await Promise.all(MASK_ENGINES.filter(e => e.kind === 'coco').map(async ({ id }) => {
+    const dir = id === 'eomt-small-coco' ? 'coco_panoptic_eomt_small_640_2x' : id
+    const files = ['config.json', 'preprocessor_config.json', 'model.safetensors']
+    const present = await Promise.all(files.map(name =>
+      isFile(fileURLToPath(new URL('.runtime/scan-tags/weights/' + dir + '/' + name, REPO_ROOT)))))
+    return present.every(Boolean) ? id : null
+  }))
+  return found.filter(id => id !== null)
 }
 
 /**
@@ -373,7 +390,7 @@ export function toolSpecs(home: string): ToolSpec[] {
     }),
     row(L['scan-tags-python'], {
       label: 'Scan tags and IFC interpreter',
-      usedBy: 'RF-DETR-Seg Nano, BioCLIP 2 and architectural IFC4 exports',
+      usedBy: 'RF-DETR-Seg, EoMT, BioCLIP 2 and architectural IFC4 exports',
     }),
     row(L['grounded-sam2-python'], {
       label: 'Grounded SAM 2 interpreter',
@@ -931,6 +948,14 @@ export function assessPipelines(
       warn: () => vulkanWarnings('Spirula'),
     },
     {
+      id: 'scan-tag-masks',
+      label: 'RF-DETR-Seg and EoMT masks',
+      requires: ['scan-tags-python'],
+      warn: () => torchless('scan-tags-python')
+        ? ['The scan-tags interpreter has no torch. Install the runtime for your accelerator.']
+        : ['The worker checks the selected model weights at job start. Install with npm run setup:mask-engine -- <engine>.'],
+    },
+    {
       id: 'grounded-sam2',
       label: 'Grounded SAM 2 instance masks',
       requires: ['grounded-sam2-python'],
@@ -1171,6 +1196,7 @@ export async function probeCapabilities(opts: CapabilityProbeOptions = {}): Prom
     // The two wgpu trainers' warnings need the Vulkan verdict, so it is probed
     // before the rollup rather than inline in the object above.
     pipelines: assessPipelines(tools, vulkan),
+    maskModelFiles: tools.some(t => t.id === 'scan-tags-python' && t.found) ? await maskModelFiles(deps.isFile) : [],
   }
 }
 

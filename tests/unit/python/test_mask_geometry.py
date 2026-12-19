@@ -143,6 +143,15 @@ class GeometryTests(unittest.TestCase):
         self.assertEqual(len(tags), 4)
         self.assertTrue(all(len(t["views"]) == 1 and not t["cells5cm"] for t in tags))
 
+    def test_panoptic_surfaces_never_lift_into_object_inventory_despite_registered_depth(self):
+        self.add_frame()
+        self.add_frame()
+        for frame in self.frames:
+            frame["instances"][0].update(label="floor-wood", review=["surface"])
+        tags = lift(self.folder, self.frames)
+        self.assertEqual([tag["label"] for tag in tags], ["chair"])
+        self.assertEqual(len(tags[0]["views"]), 2)
+
     def test_reject_mixed_epochs(self):
         self.add_frame()
         self.add_frame(epoch=2)

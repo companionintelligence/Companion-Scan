@@ -149,7 +149,9 @@ test('the smaller second pass happens only where it is asked for, and only when 
 test('the capture button re-encodes at 0.65 over 1.5 MB, as it did', async () => {
   encodes.length = 0
   bytesAt = (quality) => (quality === 0.8 ? 1_600_000 : 900_000)
-  const result = await new CaptureModule(providerWith(frameOf(1920, 1440))).capture()
+  const frame = { ...frameOf(1920, 1440), epoch: 4 }
+  const result = await new CaptureModule(providerWith(frame)).capture()
+  assert.equal(result.frameEpoch, 4, 'previews stay in the epoch of the image')
   assert.deepEqual(encodes[0]!.qualities, [0.8, 0.65])
   assert.equal(result.blob.size, 900_000)
   assert.equal(result.frameWidth, 1920, 'the raw frame size, which bboxes are normalised against')

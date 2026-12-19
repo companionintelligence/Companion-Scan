@@ -1,4 +1,5 @@
 import { Vector3, type Camera } from 'three'
+import { offerLocalMask } from './local-mask.ts'
 import { offerMask } from './scene-mask-review.ts'
 import {
   SCENE_RELATIONS,
@@ -11,6 +12,7 @@ import {
 import type { Vec3, WorldProject } from '../world/types.ts'
 import { noQueueHeaders } from '../project/frame-sync.ts'
 import { SESSION_ID_RE } from '../shared/session-id.ts'
+import { isMaskEngine, maskEngineName } from '../shared/mask-engines.ts'
 import { displayOverlay, overlayIntent, savedOverlays, type OverlayDraft } from './scene-overlay.ts'
 import { canAlign, sameSpace, startSceneAR } from './scene-ar.ts'
 import type { SceneVpsConfig } from './scene-vps.ts'
@@ -39,6 +41,7 @@ async function sourceCanvas(
   view: NonNullable<SceneObservation['sourceView']>,
   number: number,
   signal: AbortSignal,
+  onPhoto?: (photo: ImageData, point: { x: number; y: number }) => void,
 ) {
   const response = await fetch(url, { signal, referrerPolicy: 'no-referrer', cache: 'no-store', redirect: 'error' })
   if (!response.ok || !crypto.subtle) return null
@@ -67,6 +70,9 @@ async function sourceCanvas(
     canvas.height = Math.max(1, Math.round(image.height * scale))
     const ctx = canvas.getContext('2d')!
     ctx.drawImage(image, 0, 0, canvas.width, canvas.height)
+    if (!import.meta.env?.VITE_DISABLE_PWA) onPhoto?.(ctx.getImageData(0, 0, canvas.width, canvas.height), {
+      x: (x + right + 1) / (2 * image.width), y: (y + bottom + 1) / (2 * image.height),
+    })
     const size = Math.max(10, canvas.width / 19)
     const label = '#' + number
     ctx.font = 'bold ' + size + 'px sans-serif'
@@ -296,10 +302,13 @@ export function mountSceneAuthoring(options: ScenePanelOptions) {
     show.textContent = 'Show frame #' + number
     const output = document.createElement('div')
     output.setAttribute('aria-live', 'polite')
+    const source = view.support?.source ?? o.source
+    const indoorMask = isMaskEngine(source) && source !== 'megadetector-sam2'
     if (view.support) {
       const { views, samples, coverage } = view.support
       const evidence = document.createElement('p')
-      evidence.textContent = `${views} photo${views === 1 ? '' : 's'} · best view has ${samples.toLocaleString()} depth samples (${Math.round(100 * coverage)}% coverage)`
+      const model = indoorMask ? maskEngineName(source) + ' · ' : ''
+      evidence.textContent = `${model}${views} photo${views === 1 ? '' : 's'} · best view has ${samples.toLocaleString()} depth samples (${Math.round(100 * coverage)}% coverage)`
       container.append(evidence)
     }
     container.append(show, output)
@@ -322,11 +331,13 @@ export function mountSceneAuthoring(options: ScenePanelOptions) {
       const url = options.url(
         '/sessions/' + encodeURIComponent(session) + '/keyframes/' + encodeURIComponent(view.file),
       )
-      const canvas = await sourceCanvas(url, view, number, abort.signal).catch(() => null)
+      const canvas = await sourceCanvas(url, view, number, abort.signal, (photo, point) => {
+        void offerLocalMask(output, photo, point, abort.signal)
+      }).catch(() => null)
       if (abort.signal.aborted) return
       output.replaceChildren(canvas ?? 'Frame unavailable or could not be verified.')
       if (canvas) {
-        if (view.support && !o.stale && ['grounded-sam2', 'rf-detr-seg-nano'].includes(view.support.source ?? o.source)) {
+        if (view.support && !o.stale && indoorMask) {
           const masks = options.url('/sessions/' + encodeURIComponent(session) + '/grounded-sam2.json')
           offerMask(output, canvas, masks, session, o.scanId, view, abort.signal, joined =>
             sourceCanvas(options.url('/sessions/' + encodeURIComponent(session) + '/keyframes/' +

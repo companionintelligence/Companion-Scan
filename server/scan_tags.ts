@@ -6,6 +6,7 @@ import { photoSessionMatches } from './photo_session.ts'
 import { multiplyMat4 } from '../src/world/mat4.ts'
 import { transformPoint } from '../src/world/geo.ts'
 import { isSplatPrimitive } from './layers/khr_gaussian_splatting.ts'
+import { isMaskEngine } from '../src/shared/mask-engines.ts'
 import { isObjectId, legacyObjectName } from '../src/shared/object-id.ts'
 import { parseDetectObjects } from '../src/world/detect-objects.ts'
 import { splatMaskLinks } from './splat/splat_mask_match.ts'
@@ -130,7 +131,7 @@ function cameraFor(row: Fields, f: MaskFrame) {
 async function addMasks(tags: ScanTags, session: string, scan: ScanManifest, artifact: typeof GROUNDED_MASKS | typeof WILDLIFE_MASKS, meta: Fields | null) {
   const wildlife = artifact === WILDLIFE_MASKS
   const data = await record<Masks>(session + '/' + artifact, 0, 32 << 20)
-  if (!data || data.scanId !== scan.scanId || data.sessionId !== scan.sessionId ||
+  if (!data || !isMaskEngine(data.engine) || data.scanId !== scan.scanId || data.sessionId !== scan.sessionId ||
       (data.engine === 'megadetector-sam2') !== wildlife ||
       !Array.isArray(data.objects) || !Array.isArray(data.frames)) return
   const frames = new Map(data.frames.map(f => [f.file, f]))
@@ -141,7 +142,7 @@ async function addMasks(tags: ScanTags, session: string, scan: ScanManifest, art
   let firstSpace: string | undefined
   let metric = !!scan.sessionId && meta?.sessionId === scan.sessionId &&
     (scan.scaleKind == null || scan.scaleKind === 'metric') && frames.size === data.frames.length &&
-    (data.engine === 'grounded-sam2' || data.engine === 'rf-detr-seg-nano')
+    !wildlife
   for (const line of (await file(session + '/keyframes.jsonl', 32 << 20) ?? '').split(/\r?\n/)) {
     if (!line.trim()) continue
     try {

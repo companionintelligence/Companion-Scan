@@ -796,7 +796,7 @@
                       <option value="lingbot-map-reconstruct">LingBot-Map reconstruct</option>
                       <option value="splat-train">Splat train</option>
                       <option value="splat-detect">Splat detect</option>
-                      <option value="grounded-sam2">Grounded SAM 2 (object masks)</option>
+                      <option value="grounded-sam2">Object masks</option>
                       <option value="object-mesh">Export one object (GLB)</option>
                       <option value="splat-finish">Splat finish (compress)</option>
                       <option value="sensenova-vision">SenseNova Vision</option>
@@ -807,20 +807,41 @@
                     <div class="ed-say" id="job-type-hint" role="status" aria-live="polite"></div>
                     <div id="grounded-sam2-options" hidden>
                       <label for="mask-engine" class="ed-say">Segmentation model</label>
-                      <select id="mask-engine" class="ci-select">
-                        <option value="grounded-sam2">Grounded SAM 2 · custom labels</option>
-                        <option value="rf-detr-seg-nano">RF-DETR-Seg Nano · COCO classes</option>
-                        <option value="megadetector-sam2">MegaDetector + SAM 2 · animal sightings</option>
-                      </select>
-                      <label for="grounded-sam2-prompt" class="ed-say">Objects in camera frames, separated by commas</label>
-                      <input id="grounded-sam2-prompt" class="ci-input" type="text" maxlength="200"
-                        placeholder="Leave blank for common room objects" />
-                      <div id="mask-forward-option">
-                        <label><input id="mask-forward" type="checkbox" aria-describedby="mask-forward-help" /> Prioritize forward views for furniture</label>
-                        <p class="ed-say" id="mask-forward-help">Use up to 16 photos instead of 8 for masks. This can miss floor and ceiling objects. Reconstruction keeps all photos.</p>
+                      <select id="mask-engine" class="ci-select" aria-describedby="mask-model-help"></select>
+                      <p class="ed-say" id="mask-model-help" role="status"></p>
+                      <div class="ed-stack" id="mask-prompt-option">
+                        <label for="grounded-sam2-prompt" class="ed-say" id="mask-prompt-label">Object names, separated by commas</label>
+                        <input id="grounded-sam2-prompt" class="ci-input" type="text" maxlength="200"
+                          placeholder="Leave blank for common room objects" />
+                        <div id="mask-filters" class="ed-join" hidden>
+                          <button type="button" class="ed-btn is-line" id="mask-room">Room objects</button>
+                          <button type="button" class="ed-btn is-line" id="mask-surfaces">Room surfaces</button>
+                        </div>
                       </div>
-                      <label><input id="mask-bioclip" type="checkbox" /> Suggest plant and animal names with BioCLIP 2</label>
-                      <p class="ed-say">3D tags require registered depth and camera poses. Review suggested names before use.</p>
+                      <div id="mask-forward-option">
+                        <label class="ed-check"><input id="mask-forward" type="checkbox" aria-describedby="mask-forward-help" /> Prioritize forward views for furniture</label>
+                        <p class="ed-say" id="mask-forward-help">Use up to 16 photos. This can miss floor and ceiling objects.</p>
+                      </div>
+                      <div class="ed-join">
+                        <label class="ed-stack is-grow"><span class="ed-say">Photo limit</span>
+                          <select id="mask-budget" class="ci-select" aria-describedby="mask-limits-help">
+                            <option value="4">4 photos</option>
+                            <option value="8" selected>8 photos</option>
+                            <option value="16">16 photos</option>
+                          </select>
+                        </label>
+                        <label class="ed-stack is-grow"><span class="ed-say">Min. score</span>
+                          <select id="mask-threshold" class="ci-select" aria-describedby="mask-limits-help">
+                            <option value="0.2">20%</option>
+                            <option value="0.3" selected>30%</option>
+                            <option value="0.5">50%</option>
+                            <option value="0.7">70%</option>
+                          </select>
+                        </label>
+                      </div>
+                      <p class="ed-say" id="mask-limits-help">Fewer photos run faster. A higher score filters out weaker detections. Reconstruction keeps all photos.</p>
+                      <label class="ed-check"><input id="mask-bioclip" type="checkbox" /> Suggest plant and animal names with BioCLIP 2</label>
+                      <p class="ed-say">Models run on the Scan server and must be installed there. 3D tags require registered depth and camera poses. Review suggested names before use.</p>
                     </div>
                     <div id="object-mesh-options" hidden>
                       <label for="object-mesh-input" class="ed-say">Depth-backed object</label>

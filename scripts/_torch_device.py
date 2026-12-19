@@ -296,3 +296,31 @@ def resolve_torch_device(torch: Any, requested: str | None = None) -> TorchDevic
     if _xpu_available(torch):
         return _xpu_result(XPU, req, "auto: torch.xpu.is_available()")
     return _cpu_result(req, "auto: no CUDA/ROCm/MPS/XPU backend available")
+
+
+def resolve_mask_device(torch: Any, requested: str | None = None) -> TorchDevice:
+    """For expensive masks, fail an explicit bad pin instead of quietly spending hours on CPU.
+
+    ROCm uses the CUDA PyTorch namespace. A 'rocm:N' pin also checks the vendor,
+    while existing 'cuda:N' pins remain usable on both CUDA and HIP builds.
+    """
+    import re
+
+    req = (requested or AUTO).strip().lower() or AUTO
+    if not re.fullmatch(r"auto|cpu|mps|(?:cuda|rocm|xpu)(?::(?:0|[1-9][0-9]{0,3}))?", req):
+        raise ValueError("Expected auto, cpu, mps, cuda, rocm or xpu with an optional GPU index")
+    normalized = req.replace("rocm", CUDA, 1)
+    chosen = resolve_torch_device(torch, normalized)
+    if req.startswith("rocm") and not chosen.is_rocm:
+        raise ValueError(f"{req} requires an available AMD ROCm device and HIP build of torch")
+    if req != AUTO and chosen.device != normalized:
+        raise ValueError(f"Requested {req} is unavailable in this worker. Select auto to allow CPU fallback.")
+    backend, _, index = normalized.partition(":")
+    if index:
+        try:
+            count = getattr(torch, backend).device_count()
+        except Exception as exc:
+            raise ValueError(f"Cannot enumerate visible devices for {req}") from exc
+        if int(index) >= count:
+            raise ValueError(f"Requested {req} is outside the {count} visible devices")
+    return dataclasses.replace(chosen, requested=req)

@@ -3,17 +3,30 @@ import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
+import { isCocoEngine, isMaskEngine, MASK_ENGINES } from '../src/shared/mask-engines.ts'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
-const extras = process.argv.includes('--scan-tags')
+const [action, engine, ...rest] = process.argv.slice(2)
+const targeted = action === '--mask-engine'
+const valid = targeted
+  ? isMaskEngine(engine) && rest.length === 0
+  : [undefined, '--scan-tags', '--megadetector'].includes(action) && engine === undefined
+if (!valid) {
+  console.error('Usage: npm run setup:mask-engine -- <engine>\nChoices: ' + MASK_ENGINES.map(e => e.id).join(', '))
+  process.exit(2)
+}
+const extras = action === '--scan-tags' || isCocoEngine(engine)
 const venv = join(root, '.runtime', extras ? 'scan-tags' : 'grounded-sam2')
 const python = join(venv, process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python')
 const run = (bin, args) => execFileSync(bin, args, { cwd: root, stdio: 'inherit' })
 if (!existsSync(python)) run('uv', ['venv', '--python', '3.12', venv])
-if (process.argv.includes('--megadetector')) {
+if (action === '--megadetector' || engine === 'megadetector-sam2') {
   run('uv', ['pip', 'install', '--python', python, '-r', 'scripts/requirements-grounded-sam2.txt', 'onnxruntime==1.24.3'])
   run(python, ['scripts/grounded_sam2_worker.py', '--install-sam2'])
   run(python, ['scripts/megadetector.py', '--install'])
+} else if (targeted && extras) {
+  run('uv', ['pip', 'install', '--python', python, '-r', 'scripts/requirements-mask-engines.txt'])
+  run(python, ['scripts/scan_tag_models.py', '--install', '--engine', engine])
 } else if (extras) {
   run('uv', ['pip', 'install', '--python', python, '-r', 'scripts/requirements-scan-tags.txt'])
   run(python, ['scripts/scan_tag_models.py', '--install'])

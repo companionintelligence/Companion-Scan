@@ -125,8 +125,8 @@ export function leavesOutHeadsetPages(shell, arRuntime = null) {
 }
 
 /**
- * The on-device inference runtime: the WebGPU worker (src/inference/webgpu.worker.ts), the onnxruntime-web build it
- * starts, and their WebAssembly, in ort/ (scripts/copy-ort-wasm.mjs) and assets/. It runs only on the model weights,
+ * The WebGPU and SlimSAM workers use onnxruntime-web and its WebAssembly in ort/ (scripts/copy-ort-wasm.mjs)
+ * and assets/. They run only on the model weights,
  * which no app carries (NATIVE_EXCLUDED, models), so no app could use it, and every app build leaves it out: about
  * 55 MB, more than half of the mobile bundle. src/inference/router.ts (ON_DEVICE_IN_BUILD) never offers it in an app
  * build, and the app's main chunk names no worker. `dir` is its folder in the bundle; `assets` match the hashed names
@@ -135,7 +135,7 @@ export function leavesOutHeadsetPages(shell, arRuntime = null) {
  */
 export const ON_DEVICE_RUNTIME = {
   dir: 'ort',
-  assets: [/^webgpu\.worker-[\w-]+\.js$/, /^ort\.webgpu\.bundle\.min-[\w-]+\.mjs$/, /^ort-wasm-simd-threaded[\w.-]*\.wasm$/],
+  assets: [/^(?:webgpu|slimsam)\.worker-[\w-]+\.js$/, /^ort\.webgpu\.bundle\.min-[\w-]+\.mjs$/, /^ort-wasm-simd-threaded[\w.-]*\.wasm$/],
   packages: ['onnxruntime-web'],
 }
 

@@ -1,5 +1,7 @@
 # Which segmentation models fit Companion Scan?
 
+For the current model picker, browser preview and benchmarks, see [Choosing a mask model](mask-engines.md).
+
 14 December 2026. This review compares what each method takes as input, the
 artifact it produces and how to test its value. The [real-scan comparison](scan-tags.md#real-scan-test) covers Grounded SAM 2
 and RF-DETR-Seg Nano. BioCLIP 2 was exercised separately on biological

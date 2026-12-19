@@ -1,0 +1,6 @@
+torch==2.8.0
+torchvision==0.23.0
+transformers==5.27.1
+numpy==2.3.5
+scipy==1.18.1
+pillow==13.0.0
