@@ -1,6 +1,7 @@
 import { projectToFrame, type ProjectableFrame } from '../shared/frame-projection.ts'
 import type { ScenePlane } from '../world/types.ts'
 import { blockedByDepth, type CoverageDepth } from './coverage-depth.ts'
+import { motionBlurLimitPx } from './frame-image.ts'
 import { ViewArc, usableLens, type ArcLens, type ArcProgress } from './view-arc.ts'
 import type { Pose } from '../ar/provider'
 import type { ScaleMode } from '../world/scale-mode'
@@ -20,7 +21,7 @@ export interface AcceptedView {
 type Band = 'down' | 'up' | 'level'
 type Ray = { x: number, y: number, z: number }
 type Sample = { ray: Ray, position: Pose['position'] }
-export type PhotoStep = Band | 'side' | 'shallow' | 'arc' | 'surface'
+export type PhotoStep = Band | 'side' | 'landmark' | 'steady' | 'shallow' | 'arc' | 'surface'
 export interface PhotoGuide {
   next: PhotoStep | null
   arc?: ArcProgress
@@ -87,9 +88,9 @@ export function viewHint(guide: PhotoGuide, headset: boolean): string | null {
       ? 'Turn slowly along the walls. Overlap each view.'
       : headset ? 'Look straight across the furniture.' : 'Hold the phone level near waist height.'
     case 'shallow': return 'Tilt down slightly. Follow the edges of furniture.'
-    case 'side': return headset
-      ? 'If clear, step sideways. Keep looking at the same spot.'
-      : 'If clear, step sideways. Keep furniture in view.'
+    case 'steady': return 'Pause on a doorway or corner, then turn slowly.'
+    case 'landmark': return 'Face a side wall. Pause at a doorway or corner.'
+    case 'side': return 'If clear, step sideways. Keep the same corner in view.'
     case null: return null
   }
 }
@@ -168,6 +169,7 @@ export class RoomPhotoViews {
   private recent: Sample[] = []
   private metric = false
   private shifted = false
+  private blurred = false
 
   reset(): void {
     this.lenses = []
@@ -180,7 +182,7 @@ export class RoomPhotoViews {
     this.arc = new ViewArc()
     this.shallow = false
     this.recent = []
-    this.metric = this.shifted = false
+    this.metric = this.shifted = this.blurred = false
   }
 
   accept(frame: AcceptedView, currentEpoch: number, run: string | null): void {
@@ -194,8 +196,9 @@ export class RoomPhotoViews {
     const ray = direction(frame.pose)
     const edge = frame.intrinsics && Math.max(frame.intrinsics.width, frame.intrinsics.height)
     // After retries the uploader may have sent a blurry fallback. Never credit it as a sharp view.
-    if (!ray || (frame.motionBlurPx !== undefined && edge &&
-        !(frame.motionBlurPx >= 0 && frame.motionBlurPx <= 3 * edge / 1280))) {
+    this.blurred = !!(ray && frame.motionBlurPx !== undefined && edge &&
+      !(frame.motionBlurPx >= 0 && frame.motionBlurPx <= motionBlurLimitPx(edge)))
+    if (!ray || this.blurred) {
       this.arc.interrupt()
       return
     }
@@ -310,6 +313,7 @@ export class RoomPhotoViews {
     if (this.epoch < 0 || this.epoch !== epoch || this.run !== run) return null
     const count = { down: this.samples.down.length, level: this.headings.size, up: this.samples.up.length }
     const arc = this.arc.progress()
+    if (!object && this.blurred) return { next: 'steady', count, ...(arc ? { arc } : {}) }
     if (!arc && (object || !(count.level || count.up || count.down || this.shallow))) return null
     const framingHint = object ? undefined : this.missingSurface(planes, epoch, run)
     const status = { count, ...(arc ? { arc } : {}), ...(framingHint ? { framingHint } : {}) }
@@ -318,6 +322,16 @@ export class RoomPhotoViews {
     // Get one of each before asking for a second angle, so a short walk still sees both ends of the room.
     if (!count.down) return { next: 'down', ...status }
     if (!count.up) return { next: 'up', ...status }
+    // A straight pass can collect many frames but no parallax. Facing a side
+    // wall makes the next step useful even in a narrow passage. After turning,
+    // suggest an overlapping side view before continuing the wall sweep.
+    if (this.recent.length >= 4 && count.level > 0 && count.level <= 4) {
+      const start = this.recent[this.recent.length - 4], end = this.recent[this.recent.length - 1]
+      const dx = end.position.x - start.position.x, dz = end.position.z - start.position.z
+      if (dot(start.ray, end.ray) >= OVERLAP && Math.abs(dx * end.ray.x + dz * end.ray.z) >= STEP_M)
+        return { next: 'landmark', ...status }
+      return { next: 'side', ...status }
+    }
     if (count.level < 8) return { next: 'level', turn: this.turn(), ...status }
     if (this.metric && !this.shifted) return { next: 'side', ...status }
     if (count.down < 2) return { next: 'down', ...status }

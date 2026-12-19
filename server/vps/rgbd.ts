@@ -32,6 +32,11 @@ interface Reply {
 let busy = false
 let worker: Worker | undefined
 
+/** Keep sparse recovery opt-in pending physical-device validation. */
+export function sparseDepthEnabled() {
+  return process.env.SCAN_VPS_SPARSE_DEPTH === '1'
+}
+
 /** The session deletion and retention hook calls this before any source disappears. */
 export async function clearRgbdReference(sessionId: string) {
   const current = worker
@@ -44,7 +49,7 @@ export async function clearRgbdReference(sessionId: string) {
 }
 
 async function referenceWorker(python: string, session: string, scan: ScanManifest, world: WorldProject) {
-  const sparse = process.env.SCAN_VPS_SPARSE_DEPTH === '1'
+  const sparse = sparseDepthEnabled()
   const scope = JSON.stringify([python, session, scan.sessionId, scan.scanId, world.worldId, world.projectId, sparse])
   if (worker && worker.scope !== scope) await clearRgbdReference(worker.sessionId)
   if (worker) {
@@ -122,7 +127,7 @@ async function exchange(current: Worker, q: Query, signal: AbortSignal): Promise
             (m.geometry !== undefined && !['registered-depth', 'triangulated', 'wide-depth'].includes(m.geometry)) ||
             (m.geometry === 'triangulated' && (m.selectedViews < 3 || m.reprojectionErrorPx > Math.SQRT2)) ||
             (m.geometry === 'wide-depth' &&
-              (process.env.SCAN_VPS_SPARSE_DEPTH !== '1' || m.selectedViews < 2 || m.reprojectionErrorPx > 2.5)) ||
+              (!sparseDepthEnabled() || m.selectedViews < 2 || m.reprojectionErrorPx > 2.5)) ||
             !Number.isInteger(m.selectedViews) ||
             m.selectedViews < 1 ||
             m.selectedViews > Math.min(16, reply.views)),

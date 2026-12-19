@@ -71,7 +71,7 @@ def _grid(outline):
     return grid, inside, edge, center
 
 
-def _bounds(spaces):
+def _box_corners(spaces):
     if not isinstance(spaces, list) or len(spaces) > 4096:
         raise ValueError("Invalid spaces list")
     for item in spaces:
@@ -85,7 +85,11 @@ def _bounds(spaces):
         if (raw[3:] < 0).any() or not np.isclose(np.linalg.norm(rotation), 1, atol=.001):
             raise ValueError("Invalid box size or rotation")
         corners = np.indices((2, 2, 2)).reshape(3, -1).T * raw[3:] + raw[:3]
-        loc = corners @ _rotation(rotation).T + origin
+        yield item, corners @ _rotation(rotation).T + origin
+
+
+def _bounds(spaces):
+    for _, loc in _box_corners(spaces):
         yield loc.min(axis=0), loc.max(axis=0)
 
 
@@ -341,10 +345,10 @@ class _Mesh:
         self.u, self.v = b-a, c-a
         self.normal = np.cross(self.u, self.v)
 
-    def _near(self, head):
+    def _near(self, head, radius=RADIUS):
         # An axis ray can miss a slanted surface right next to a camera.
         # Test the closest point on the face and on each of its edges.
-        possible = ((self.lo <= head + RADIUS) & (self.hi >= head - RADIUS)).all(axis=1)
+        possible = ((self.lo <= head + radius) & (self.hi >= head - radius)).all(axis=1)
         tri = self.faces[possible]
         if not len(tri):
             return False
@@ -352,12 +356,12 @@ class _Mesh:
         delta = head - tri
         t = (edges*delta).sum(axis=2) / np.maximum(1e-20, (edges*edges).sum(axis=2))
         nearest = delta - np.clip(t, 0, 1)[:, :, None] * edges
-        if ((nearest*nearest).sum(axis=2) < RADIUS**2).any():
+        if ((nearest*nearest).sum(axis=2) < radius**2).any():
             return True
         normal = np.cross(edges[:, 0], edges[:, 1])
         inside = (np.cross(edges, delta) * normal[:, None]).sum(axis=2) >= 0
         offset = (delta[:, 0] * normal).sum(axis=1)
-        return (inside.all(axis=1) & (offset**2 < RADIUS**2 * (normal*normal).sum(axis=1))).any()
+        return (inside.all(axis=1) & (offset**2 < radius**2 * (normal*normal).sum(axis=1))).any()
 
     def _enclosed(self, eye):
         # Intersect the three axis lines with native triangles using barycentric

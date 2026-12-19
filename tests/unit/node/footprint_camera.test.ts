@@ -723,6 +723,19 @@ test('object walks show arc progress without assuming room planes, and hide it d
   assert.equal(shown(q('#room-arc-progress')), false)
 })
 
+test('room prompts reach the phone and immersive HUDs but never override lost tracking', () => {
+  const { hud } = mounted()
+  for (const headset of [false, true]) {
+    for (const next of ['landmark', 'side', 'steady'] as const) {
+      const photos = { count: { down: 1, level: 1, up: 1 }, next }
+      const coach = coachLine(walk({ photos, headset }))
+      hud.update(state({ coach, photos }))
+      assert.match(readWalk(hud.element, 'walk', [], 0).coach, /corner/)
+      assert.equal(coachLine(walk({ photos, headset, lostSustained: true })).id, 'lost-place')
+    }
+  }
+})
+
 test('a clustered object walk asks for another angle in the phone and immersive HUDs', () => {
   const { hud, q } = mounted()
   const photos = { count: { down: 0, level: 1, up: 0 }, next: 'arc' as const, object: true,

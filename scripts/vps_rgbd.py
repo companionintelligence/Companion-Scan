@@ -42,6 +42,53 @@ def features(raw):
     return gray.shape, np.array([k.pt for k in kp]) + 0.5, desc
 
 
+def ratio_matches(desc, train, limit):
+    """Return the same Lowe-ratio winners as exact L2 matching, in query order.
+
+    For unit RootSIFT descriptors, squared distance is 2 * (1 - dot).
+    The two best scores from *different* blocks give the true best score
+    and a lower bound on the runner-up, even if the two nearest neighbours
+    are in one block. Only prune impossible rows and points beyond that
+    bound. OpenCV computes the final two distances and handles all ties.
+    """
+    if len(train) < 2:
+        return
+    # Keep a generous margin above float32 dot-product roundoff (128 terms)
+    # and the tolerance on unit length. Non-unit rows take the original path.
+    margin = 2e-4
+    blocks = 8
+    bounded = (len(train) >= 256 and desc.shape[1] == 128 and
+               all(np.all(np.abs(np.einsum('ij,ij->i', d, d)-1.) < 1e-5)
+                   for d in (desc, train)))
+    # SIFT may return more keypoints than requested when many responses tie.
+    # Bound each float32 score tile at 4 MiB even on repeated textures.
+    tile = max(1, min(512, (1 << 20) // len(train)))
+    for start in range(0, len(desc), tile):
+        query = desc[start:start+tile]
+        ids = np.arange(len(query))
+        mask = None
+        if bounded:
+            similarity = query @ train.T
+            stop = len(train) // blocks * blocks
+            peaks = similarity[:, :stop].reshape(len(query), blocks, -1).max(axis=2)
+            if stop < len(train):
+                peaks[:, -1] = np.maximum(peaks[:, -1], similarity[:, stop:].max(axis=1))
+            best = peaks.max(axis=1)
+            peaks[ids, peaks.argmax(axis=1)] = -np.inf
+            runner = peaks.max(axis=1)
+            ids = np.flatnonzero(1.-best <= limit**2*(1.-runner) + margin)
+            if not len(ids):
+                continue
+            mask = (similarity[ids] >= runner[ids, None]-margin).view(np.uint8)
+            query = query[ids]
+        dist, indices = cv2.batchDistance(query, train, cv2.CV_32F, mask=mask, normType=cv2.NORM_L2, K=2)
+        # DMatch exposes single-precision distances as Python floats.
+        first, second = dist.T.astype(np.float64)
+        good = np.flatnonzero(first < limit*second)
+        if len(good):
+            yield start+ids[good], indices[good, 0], first[good], first[good]/second[good]
+
+
 def diverse_indices(rows):
     """Use complementary centres and optical axes, including the ends of the capture."""
     if len(rows) <= MAX_POOL:
@@ -165,7 +212,31 @@ def complementary(scores, counts, limit=MAX_VIEWS):
     return sorted(chosen)
 
 
-def solve(candidates, xy, K, w, h, *, ranked=False):
+def consensus(candidates, xy, K, r, t, radius, *, winners=None):
+    """Resolve competing descriptor votes again using the seeded camera.
+    A ratio winner can project onto a repeated feature instead of the observed
+    one. Permit reassignment only inside the existing reprojection budget.
+    Each image pixel and each 2 mm map cell can support the pose once."""
+    xyz = np.array([m[2] for m in candidates])
+    uv = xy[[m[1] for m in candidates]]
+    error = cv2.projectPoints(xyz, r, t, K, None)[0].reshape(-1, 2) - uv
+    squared = np.sum(error**2, axis=1)
+    ahead = xyz @ cv2.Rodrigues(r)[0][2] + t.ravel()[2]
+    keep = np.flatnonzero((squared <= radius**2) & (ahead > 0))
+    seen2, seen3, chosen = set(), set(), []
+    for i in keep[np.argsort(squared[keep], kind='stable')]:
+        pixel, cell = tuple(uv[i].astype(int)), tuple(np.rint(xyz[i]*500).astype(int))
+        if pixel in seen2 or cell in seen3:
+            continue
+        seen2.add(pixel)
+        seen3.add(cell)
+        chosen.append(i)
+    if winners is not None:
+        winners.extend(chosen)
+    return xyz[chosen], uv[chosen]
+
+
+def solve(candidates, xy, K, w, h, *, ranked=False, stereo=False, independent=False, winners=None):
     # Repeated observations of the same feature cannot vote more than once.
     seen2, seen3, obj, img = set(), set(), [], []
     for _, idx, pt in sorted(candidates, key=lambda item: item[0]):
@@ -176,7 +247,9 @@ def solve(candidates, xy, K, w, h, *, ranked=False):
         seen3.add(cell)
         obj.append(pt)
         img.append(xy[idx])
-    if len(obj) < (50 if ranked else 12):
+    # checkRevisit only considers independent checks with at least 50
+    # inliers. Duplicate features cannot reach that gate by voting twice.
+    if len(obj) < (50 if ranked or independent else 12):
         return None
     X, uv = np.array(obj), np.array(img)
     # With paired rays, seed from the strongest descriptor ratios, then measure
@@ -189,12 +262,13 @@ def solve(candidates, xy, K, w, h, *, ranked=False):
     if ranked:
         seed = inliers[:, 0]
         r, t = cv2.solvePnPRefineLM(X[seed], uv[seed], K, None, r, t)
-        error = cv2.projectPoints(X, r, t, K, None)[0].reshape(-1, 2) - uv
-        ahead = X @ cv2.Rodrigues(r)[0][2] + t[2, 0]
-        keep = (np.sum(error**2, axis=1) <= 4.**2) & (ahead > 0)
-        if keep.sum() < 50:
+        X, uv = consensus(candidates, xy, K, r, t, 4.)
+        if len(X) < 10:
             return None
-        X, uv = X[keep], uv[keep]
+        r, t = cv2.solvePnPRefineLM(X, uv, K, None, r, t)
+        X, uv = consensus(candidates, xy, K, r, t, 3. if stereo else 4., winners=winners)
+        if len(X) < 50:
+            return None
     else:
         X, uv = X[inliers[:, 0]], uv[inliers[:, 0]]
     if cv2.contourArea(cv2.convexHull(uv.astype('f'))) < .04*w*h:
@@ -207,7 +281,7 @@ def solve(candidates, xy, K, w, h, *, ranked=False):
     centre = -R.T @ t.ravel()
     q = Rotation.from_matrix(R.T @ np.diag([1., -1., -1.])).as_quat()
     return dict(position=dict(zip('xyz', centre)), rotation=dict(zip('xyzw', q)), inliers=len(X),
-                matches=len(obj), reprojectionErrorPx=float(np.sqrt(np.mean(np.sum(error**2, axis=1)))))
+                matches=max(len(obj), len(X)), reprojectionErrorPx=float(np.sqrt(np.mean(np.sum(error**2, axis=1)))))
 
 
 @dataclass
@@ -301,22 +375,28 @@ def triangulate(left, i, right, j):
     return xyz, keep
 
 
+def agrees(xyz, uv, centre, camera):
+    projection = (xyz-centre) @ camera
+    z = projection[:, 2]
+    err = projection[:, :2]-uv*z[:, None]
+    return (z > 0) & (np.sum(err**2, axis=1) <= 4.**2*z**2)
+
+
 def raw_support(result, candidates, xy, K):
     """Project every candidate, including competing locations for the same query pixel."""
     centre, rot = pose(result)
     pixels = np.array([m[1] for m in candidates])
     xyz = np.array([m[2] for m in candidates])
-    projection = (xyz-centre) @ rot.as_matrix() @ np.diag([1., -1., -1.]) @ K.T
-    z = projection[:, 2]
-    err = projection[:, :2]-xy[pixels]*z[:, None]
-    agree = (z > 0) & (np.sum(err**2, axis=1) <= 4.**2*z**2)
-    return pixels, agree
+    return pixels, agrees(xyz, xy[pixels], centre, rot.as_matrix() @ np.diag([1., -1., -1.]) @ K.T)
 
 
 def unambiguous(result, candidates, agree, xy, K, w, h):
     # Fit a second pose independently to the unexplained alternatives, not
     # merely to the first winner per descriptor. Refuse contradictory poses.
-    remaining = [m for m, hit in zip(candidates, agree) if not hit]
+    return no_conflict(result, [m for m, hit in zip(candidates, agree) if not hit], xy, K, w, h)
+
+
+def no_conflict(result, remaining, xy, K, w, h):
     if len(remaining) < 50:
         return True
     alternative = solve(remaining, xy, K, w, h, ranked=True)
@@ -328,7 +408,7 @@ def unambiguous(result, candidates, agree, xy, K, w, h):
     return True
 
 
-def corroborated(result, candidates, pairs, xy, K, w, h, *, anchors=None):
+def corroborated(result, candidates, pairs, xy, K, w, h, *, anchors=None, winners=None):
     """Check the pooled answer against the original, uncollapsed hypotheses.
     Two copies of the same wall can nominate the very same query pixels."""
     # Unlike measured depth, a pair of moving cameras can share the same pose
@@ -336,23 +416,62 @@ def corroborated(result, candidates, pairs, xy, K, w, h, *, anchors=None):
     if not result['reprojectionErrorPx'] <= (2.5 if anchors is not None else np.sqrt(2.)):
         return False
     pixels, agree = raw_support(result, candidates, xy, K)
+    if winners is None:
+        # A pose supplied independently of solve still needs the same one-to-one gate.
+        centre, rotation = pose(result)
+        R = np.diag([1., -1., -1.]) @ rotation.as_matrix().T
+        winners = []
+        consensus(candidates, xy, K, cv2.Rodrigues(R)[0], -R @ centre,
+                  4. if anchors is not None else 3., winners=winners)
+    final = [k for k in winners if agree[k]]
+    if len(final) < 50:
+        return False
+    # Competing depths for one pixel cannot lift a floor-only pose off the floor.
+    heights = np.array([candidates[k][2][1] for k in final])
+    if np.count_nonzero(np.abs(heights-np.median(heights)) > .10) < 4:
+        return False
 
     # No single reference can be essential. Require ten distinct query pixels
     # corroborating the pose even after removing every pair using that image.
     observations = {}
     votes = {}
-    heights = {}
+    tracks = {}
+    linked_cells = set()
+    linked = 0
     for k in np.flatnonzero(agree):
+        tracks.setdefault(pixels[k], []).append(k)
+    for k in final:
         a, b = pairs[k]
-        pixel = tuple(xy[pixels[k]].astype(int))
+        pixel = pixels[k]  # Each winner already owns a unique pixel and 2 mm cell.
+        votes[pixel] = {a, b}
+        point = candidates[k][2]
+        cell = tuple(np.rint(point*500).astype(int))
         if anchors is not None:
-            observations.setdefault(a, set()).add(pixel)
-        else:
-            heights.setdefault(pixel, []).append(candidates[k][2][1])
-        if pixel not in votes:
-            votes[pixel] = {a, b}
-        else:
-            votes[pixel].intersection_update((a, b))
+            observations.setdefault(a, set()).add(cell)
+        # A second view must confirm this winner's location. Both endpoint
+        # cells are reserved so one sample cannot witness several neighbours.
+        if cell in linked_cells:
+            continue
+        for other in tracks[pixel]:
+            i, j = pairs[other]
+            if anchors is None:
+                independent = len({a, b, i, j}) >= 3
+            else:
+                independent = np.linalg.norm(anchors[i]-anchors[a]) >= .1
+            witness = candidates[other][2]
+            if not independent or np.linalg.norm(point-witness) > .1:
+                continue
+            second = tuple(np.rint(witness*500).astype(int))
+            if second in linked_cells:
+                continue
+            linked_cells.update((cell, second))
+            linked += 1
+            votes[pixel].intersection_update((i, j))
+            if anchors is not None:
+                observations.setdefault(i, set()).add(second)
+            break
+    if linked < 10:
+        return False
     if anchors is not None:
         # Rotating at one point is not independent support. Only voted-for
         # registered pixels count, and the views must have a physical baseline.
@@ -362,16 +481,40 @@ def corroborated(result, candidates, pairs, xy, K, w, h, *, anchors=None):
     used = {i for required in votes.values() for i in required}
     if not votes or any(sum(i not in required for required in votes.values()) < 10 for i in used):
         return False
-    if anchors is None:
-        # On a repeating floor, triangulation can support the same lateral
-        # offset from many cameras. In the gravity-aligned map require a
-        # second height, with at least four distinct pixels beyond depth
-        # jitter. Collapse repeated observations before counting support.
-        y = np.array([np.median(samples) for samples in heights.values()])
-        if np.count_nonzero(np.abs(y-np.median(y)) > .10) < 4:
-            return False
-
     return unambiguous(result, candidates, agree, xy, K, w, h)
+
+
+def omitted_views_agree(result, views, chosen, counts, nearest, ratios, xy, K, w, h):
+    """A weaker copy of a wall can fall outside the selected views. Give
+    unselected cameras veto power only, never additional votes for a pose."""
+    if len(chosen) < MAX_VIEWS or len(views) <= MAX_VIEWS:
+        return True
+    omitted = [i for i, count in enumerate(counts) if count and i not in chosen]
+    if not omitted or np.count_nonzero(np.any(nearest[omitted] >= 0, axis=0)) < 50:
+        return True
+    centre, rot = pose(result)
+    camera = rot.as_matrix() @ np.diag([1., -1., -1.]) @ K.T
+    # Reuse the existing matches. Bound storage to one unexplained 3D point
+    # per query feature, including pairs crossing the shortlist boundary.
+    best = np.full(len(xy), np.inf)
+    points = np.empty((len(xy), 3))
+    prior = list(chosen)
+    for i in omitted:
+        for j in prior:
+            score = ratios[i]*ratios[j]
+            ids = np.flatnonzero((nearest[i] >= 0) & (nearest[j] >= 0) & (score < best))
+            if not len(ids):
+                continue
+            xyz, keep = triangulate(views[i], nearest[i, ids], views[j], nearest[j, ids])
+            if not keep.any():
+                continue
+            keep &= ~agrees(xyz, xy[ids], centre, camera)
+            update = ids[keep]
+            best[update] = score[update]
+            points[update] = xyz[keep]
+        prior.append(i)
+    ids = np.flatnonzero(np.isfinite(best))
+    return no_conflict(result, list(zip(best[ids], ids, points[ids])), xy, K, w, h)
 
 
 def stereo_solve(raw, intrinsics, views, K, w, h):
@@ -389,18 +532,15 @@ def stereo_solve(raw, intrinsics, views, K, w, h):
     counts = np.zeros(len(views), dtype=int)
     nearest = np.full((len(views), len(xy)), -1, dtype=int)
     ratios = np.ones(nearest.shape)
-    matcher = cv2.BFMatcher(cv2.NORM_L2)
     for i, view in enumerate(views):
-        for a, b in matcher.knnMatch(desc, view.descriptors, k=2):
+        for ids, train, _, ratio in ratio_matches(desc, view.descriptors, .96):
             # A weaker neighbour may only contribute in a pair after both
             # rays pass triangulation. It never nominates a view on its own.
-            if a.distance < .96*b.distance:
-                idx = a.queryIdx
-                nearest[i, idx] = a.trainIdx
-                ratios[i, idx] = ratio = a.distance/b.distance
-                if ratio < .77:
-                    counts[i] += 1
-                    scores[i, cells[idx]] = max(scores[i, cells[idx]], 1-ratio)
+            nearest[i, ids] = train
+            ratios[i, ids] = ratio
+            strong = ratio < .77
+            counts[i] += np.count_nonzero(strong)
+            np.maximum.at(scores[i], cells[ids[strong]], 1.-ratio[strong])
     chosen = complementary(scores, counts)
     candidates, pairs = [], []
     for k, i in enumerate(chosen):
@@ -412,10 +552,13 @@ def stereo_solve(raw, intrinsics, views, K, w, h):
             good = ids[keep]
             candidates.extend(zip(ratios[i, good]*ratios[j, good], good, xyz[keep]))
             pairs.extend([(i, j)]*len(good))
-    result = solve(candidates, xy, K, w, h, ranked=True)
+    winners = []
+    result = solve(candidates, xy, K, w, h, ranked=True, stereo=True, winners=winners)
     if result is None:
         return None
-    if not corroborated(result, candidates, pairs, xy, K, w, h):
+    if not corroborated(result, candidates, pairs, xy, K, w, h, winners=winners):
+        return None, 0
+    if not omitted_views_agree(result, views, chosen, counts, nearest, ratios, xy, K, w, h):
         return None, 0
     return result, len(chosen)
 
@@ -436,25 +579,29 @@ def sparse_solve(raw, intrinsics, views, K, w, h):
     cells = bins[:, 1]*GRID + bins[:, 0]
     scores = np.zeros((len(views), GRID*GRID))
     counts = np.zeros(len(views), dtype=int)
-    matcher = cv2.BFMatcher(cv2.NORM_HAMMING)
     matched = []
     for i, (train, xyz, _) in enumerate(views):
-        for a, b in matcher.knnMatch(desc, train, k=2):
-            if a.distance < .77*b.distance:
-                ratio = a.distance/b.distance
-                counts[i] += 1
-                cell = cells[a.queryIdx]
-                scores[i, cell] = max(scores[i, cell], 1-ratio)
-                matched.append((ratio, a.queryIdx, xyz[a.trainIdx], i))
+        # Keep the exact two nearest descriptors. Materialize Python records
+        # only for matches passing the ratio test.
+        distances, indices = cv2.batchDistance(desc, train, cv2.CV_32S, normType=cv2.NORM_HAMMING, K=2)
+        ids = np.flatnonzero(distances[:, 0] < .77*distances[:, 1])
+        ratios = distances[ids, 0]/distances[ids, 1]
+        counts[i] = len(ids)
+        np.maximum.at(scores[i], cells[ids], 1-ratios)
+        matched.extend((a, j, pt, i) for a, j, pt in zip(ratios, ids, xyz[indices[ids, 0]]))
     chosen = complementary(scores, counts)
-    candidates = [(r, k, x) for r, k, x, i in matched if i in chosen]
-    result = solve(candidates, xy, K, w, h, ranked=True)
-    if not result or len(chosen) < 2:
+    if len(chosen) < 2 or len(matched) < 50:
         return None
     all_points = [(r, k, x) for r, k, x, i in matched]
+    selected = [k for k, (_, _, _, i) in enumerate(matched) if i in chosen]
+    winners = []
+    result = solve([all_points[k] for k in selected], xy, K, w, h, ranked=True, winners=winners)
+    if not result:
+        return None
     pairs = [(i, i) for _, _, _, i in matched]
     anchors = [centre for _, _, centre in views]
-    if not corroborated(result, all_points, pairs, xy, K, w, h, anchors=anchors):
+    if not corroborated(result, all_points, pairs, xy, K, w, h, anchors=anchors,
+                        winners=[selected[k] for k in winners]):
         return None
     return result, len(chosen)
 
@@ -472,14 +619,11 @@ def localize(frame, ref):
     cells = bins[:, 1]*GRID + bins[:, 0]
     scores = np.zeros((len(ref.views), GRID*GRID))
     matched = []
-    matcher = cv2.BFMatcher(cv2.NORM_L2)
     for index, (train, points) in enumerate(ref.views):
         matches = []
-        for a, b in matcher.knnMatch(desc, train, k=2):
-            if a.distance < .77*b.distance:
-                matches.append((a.distance, a.queryIdx, points[a.trainIdx]))
-                cell = cells[a.queryIdx]
-                scores[index, cell] = max(scores[index, cell], 1-a.distance/b.distance)
+        for ids, neighbours, distances, ratios in ratio_matches(desc, train, .77):
+            matches.extend(zip(distances, ids, points[neighbours]))
+            np.maximum.at(scores[index], cells[ids], 1.-ratios)
         matched.append(matches)
     chosen = complementary(scores, list(map(len, matched)))
     result = solve([match for i in chosen for match in matched[i]], xy, K, w, h)
@@ -498,19 +642,25 @@ def localize(frame, ref):
                 geometry = 'wide-depth'
     if result is None:
         return None
-    if geometry == 'registered-depth' and result['inliers'] >= 50:
+    # evaluate() refuses the whole pair before inspecting any independent
+    # poses if this result is weak. Retain it for the original refusal reason.
+    if result['inliers'] < 50 or result['reprojectionErrorPx'] > 4:
+        result.update(selectedViews=selected, checks=[], geometry=geometry)
+        return result
+    if geometry != 'triangulated':
         # A repeat can be strong only in aggregate. Include even the views not
         # chosen for the first solve, before collapsing matches by query pixel.
         candidates = [match for group in matched for match in group]
-        _, agree = raw_support(result, candidates, xy, K)
-        if not unambiguous(result, candidates, agree, xy, K, w, h):
-            return None
+        if len(candidates) >= 50:
+            _, agree = raw_support(result, candidates, xy, K)
+            if not unambiguous(result, candidates, agree, xy, K, w, h):
+                return None
     # A repeated texture can produce two strong but distant hypotheses. Independent PnP from
     # individual keyframes lets the server refuse that case before publishing a tracking transform.
     checks = []
     for matches in matched:
         if len(matches) >= 50:
-            check = solve(matches, xy, K, w, h)
+            check = solve(matches, xy, K, w, h, independent=True)
             if check is not None:
                 checks.append(check)
     result.update(selectedViews=selected, checks=checks, geometry=geometry)
@@ -521,7 +671,13 @@ def answer(folder, data, prior, *, sparse=False):
     if not 2 <= len(data['frames']) <= 3:
         raise ValueError("Expected two or three queries")
     ref = reference(folder, prior, sparse=sparse)
-    results = [localize(f, ref) for f in data['frames']]
+    # position.ts evaluate() requires a pose for every submitted image.
+    # Once one is missing, keep the response shape but skip doomed solves.
+    results = [None] * len(data['frames'])
+    for i, frame in enumerate(data['frames']):
+        results[i] = localize(frame, ref)
+        if results[i] is None:
+            break
     if inventory(folder)[1] != ref.fingerprint:
         raise ValueError("Reference changed during query")
     print(json.dumps(dict(fingerprint=ref.fingerprint, views=len(ref.views), reused=ref is prior,

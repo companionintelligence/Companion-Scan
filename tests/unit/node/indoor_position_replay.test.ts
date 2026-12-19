@@ -92,3 +92,31 @@ test('comparison rejects missing controls, duplicate pairs, invalid errors and c
   assert.throws(() => compareRuns(before, corrupt), /Duplicate/)
   assert.throws(() => compareRuns(before, { ...before, rows: before.rows.slice(0,-1) }))
 })
+
+import { controlRooms } from '../../../scripts/replay-indoor-position.mjs'
+import { stageSessions } from '../../../scripts/lib/simulator-references.mjs'
+
+test('full replay covers every direction and keeps the paired negative first', () => {
+  for (const [i, name] of rooms.entries()) {
+    const all = controlRooms(name, 'all')
+    assert.deepEqual(controlRooms(name, 'next'), [rooms[(i+1)%9]])
+    assert.equal(all[0], controlRooms(name, 'next')[0])
+    assert.equal(all.length, 8)
+    assert.deepEqual(new Set(all), new Set(rooms.filter((r: string) => r !== name)))
+  }
+  assert.throws(() => controlRooms('Unknown', 'all'))
+  assert.throws(() => controlRooms(rooms[0], 'skip'))
+})
+
+test('only explicitly scoped simulator references can group separate passes', () => {
+  const raw = { simulated:true, source:'Meta XR Simulator', name:'Corridor' }
+  const bundle = { ...raw, purpose:'localization-reference-only', referenceSessions:[1,3,4] }
+  assert.equal(stageSessions(raw, raw.name), null)
+  assert.deepEqual(stageSessions(bundle, raw.name), [1,3,4])
+  for (const referenceSessions of [[], [1,1], [1,0], [3,2], ['../1'], [2.5]]) {
+    assert.throws(() => stageSessions({ ...bundle, referenceSessions }, raw.name))
+  }
+  assert.throws(() => stageSessions(bundle, 'Office'))
+  assert.throws(() => stageSessions({ ...bundle, purpose:undefined }, raw.name))
+  assert.throws(() => stageSessions({ ...bundle, simulated:false }, raw.name))
+})

@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import sharp from 'sharp'
 import { hash } from '../../../scripts/lib/simulator-gltf.mjs'
-import { replayMetaScene, replayMetaSuite } from '../../../scripts/meta-scene-replay.mjs'
+import { replayMetaScene, replayMetaSuite, replayReferenceSet } from '../../../scripts/meta-scene-replay.mjs'
 import { buildBrushDataset, readKeyframes } from '../../../server/splat/splat_train_dataset.ts'
 import { questCamera, questRoom, questRoomMesh } from '../../../server/quest_room.ts'
 
@@ -142,4 +142,25 @@ test('the replay refuses links and broken mesh indices', async t => {
   await rm(path)
   await symlink(join(bounds, 'floor.csv'), path)
   await assert.rejects(replayMetaScene(dir, out), { code: 'ELOOP' })
+})
+
+test('static references preserve restarts and never produce a stitched visit', async t => {
+  const { dir, out, left, right } = await fixture(t)
+  for (const [filename, doc] of [['transforms.json', left], ['transforms-right.json', right]] as const) {
+    const frames = doc.frames.map((frame, i) => ({
+      ...frame, session: i < 2 ? 2 : 7, xrPoseSampleTimeNs: i < 2 ? frame.xrPoseSampleTimeNs : 0,
+    }))
+    await json(dir, filename, { ...doc, frames })
+  }
+  await assert.rejects(replayMetaScene(dir, out), /Multiple runtime sessions/)
+  const meta = await replayReferenceSet(dir, out)
+  assert.deepEqual(meta.referenceSessions, [2,7])
+  assert.equal(meta.purpose, 'localization-reference-only')
+  await assert.rejects(readFile(join(out, 'sess-meta-posed/keyframes.jsonl')), { code: 'ENOENT' })
+  assert.equal(JSON.parse(await readFile(join(out, '7/measured/replay.json'), 'utf8')).poses, 1)
+  await assert.rejects(replayReferenceSet(dir, out), { code:'EEXIST' })
+  await rm(out, { recursive: true })
+  await writeFile(join(dir, left.frames[2]!.file_path), 'broken')
+  await assert.rejects(replayReferenceSet(dir, out), /JPEG|dimensions/)
+  await assert.rejects(readFile(join(out, '2/measured/replay.json')), { code:'ENOENT' })
 })
