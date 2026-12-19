@@ -12,8 +12,7 @@ import { asMatrix, asPose, queryProblem } from '../server/vps/position.ts'
 import { composeSim3, identitySim3, invertSim3, sim3ToColumnMajor } from '../server/register/sim3_chain.ts'
 import { cameraHeadingDeg, rotationAngleDeg, wrapDeg } from '../src/shared/pose-math.ts'
 import { isUsablePose } from '../src/ar/scene-geometry.ts'
-import { sampleEvenly } from '../server/sample_even.ts'
-import { replayMaskDepth } from './replay-mask-depth.mjs'
+import { prepareReferences } from './lib/simulator-references.mjs'
 import { boundedFile } from './lib/room-geometry.mjs'
 
 export const rooms = ['Bedroom', 'Corridor', 'Furniture-filledRoom', 'GameRoom', 'High-ceilingRoom',
@@ -66,7 +65,8 @@ async function queries(directory, name, seen) {
   const dir = join(directory, name)
   const replay = JSON.parse(await boundedFile(join(dir, 'replay.json'), 1 << 20))
   assert(replay.simulated === true && replay.name === name && replay.source === 'Meta XR Simulator' &&
-    replay.poses === 16 && replay.trainingEye === 'left', 'Expected a separate 16-view simulator visit')
+    replay.poses === 16 && replay.trainingEye === 'left' && replay.heldOutEye === 'right' &&
+    !replay.purpose && !replay.referenceSessions, 'Expected a separate 16-view simulator visit')
   const folder = join(dir, 'sess-meta-posed')
   const rows = await lines(join(folder, 'keyframes.jsonl'))
   assert.equal(rows.length, 16)
@@ -93,31 +93,36 @@ export function novelReference(row, visits) {
   })
 }
 
-async function run(python, maps, visits, limit = '16', mode = 'even') {
+export function controlRooms(room, controls) {
+  assert(rooms.includes(room) && ['next', 'all'].includes(controls))
+  const index = rooms.indexOf(room)
+  return Array.from({ length: controls === 'next' ? 1 : rooms.length - 1 },
+    (_, i) => rooms[(index + i + 1) % rooms.length])
+}
+
+async function run(python, maps, visits, limit = '16', mode = 'even', controls = 'next', only) {
+  assert(only === undefined || rooms.includes(only), 'Unknown map')
+  assert(['next', 'all'].includes(controls), 'Choose next or all controls')
   assert(['even', 'novel'].includes(mode))
   assert(['16', '32'].includes(limit), 'Choose a maximum of 16 or 32 map photos')
-  assert(python && maps && visits, 'Usage: node scripts/replay-indoor-position.mjs PYTHON MAPS VISITS [16|32] [even|novel]')
+  assert(python && maps && visits, 'Usage: node scripts/replay-indoor-position.mjs PYTHON MAPS VISITS [16|32] [even|novel] [next|all] [ROOM]')
   assert.notEqual(resolve(maps), resolve(visits))
   const rows = [], summary = {}, engines = new Set()
   const work = await mkdtemp(join(tmpdir(), 'scan-indoor-'))
   try {
-    for (const [index, room] of rooms.entries()) {
+    for (const room of rooms) {
+      if (only && room !== only) continue
       const src = join(maps, room), target = join(work, room)
       assert((await boundedFile(join(src, 'room.json'), 4 << 20)).equals(
         await boundedFile(join(visits, room, 'room.json'), 4 << 20)), 'Different room geometry or coordinate frame')
       const seen = new Set()
       const own = await queries(visits, room, seen)
-      const other = rooms[(index + 1) % rooms.length]
-      const negative = await queries(visits, other, seen)
-      let picks = null
-      if (mode === 'novel') {
-        const rows = await lines(join(src, 'sess-meta-posed', 'keyframes.jsonl'))
-        assert(rows.every(row => isUsablePose(row.pose)), 'Invalid map pose')
-        const available = rows.filter(row => novelReference(row, own))
-        assert(available.length >= 16, 'Too few novel references')
-        picks = sampleEvenly(available, Number(limit)).map(row => row.file)
+      const controlsByRoom = []
+      for (const name of controlRooms(room, controls)) {
+        controlsByRoom.push([name, await queries(visits, name, seen)])
       }
-      await replayMaskDepth(src, target, picks?.length ?? Number(limit), picks)
+      await prepareReferences(src, target, room, Number(limit),
+        row => mode === 'even' || novelReference(row, own))
       const references = await lines(join(target, 'keyframes.jsonl'))
       assert(references.length >= 16)
       for (const row of references) {
@@ -133,7 +138,7 @@ async function run(python, maps, visits, limit = '16', mode = 'even') {
         placementStale: true, localToWorld: sim3ToColumnMajor(identitySim3()) }
       const world = { worldId: 'sim' }
       try {
-        for (const [name, frames] of [[room, own], [other, negative]]) {
+        for (const [name, frames] of [[room, own], ...controlsByRoom]) {
           for (let i = 0; i < frames.length; i += 2) {
             const wrongRoom = name !== room
             const pair = frames.slice(i, i + 2)
@@ -159,12 +164,12 @@ async function run(python, maps, visits, limit = '16', mode = 'even') {
       } finally { await clearRgbdReference(scan.sessionId) }
       const manifest = digest(JSON.stringify({
         map: references.map(row => [row.imageSha256,row.depthSha256,row.pose,row.intrinsics]),
-        visits: [...own,...negative].map(f => [digest(f.image.base64),f.devicePose,f.intrinsics])
+        visits: [...own, ...controlsByRoom.flatMap(([, frames]) => frames)].map(f => [digest(f.image.base64),f.devicePose,f.intrinsics])
       }))
       summary[room] = { manifest, references: references.length, sampling: mode, closePairs, ...summarizePositions(rows.filter(row => row.room === room)) }
       console.error(room, JSON.stringify(summary[room]))
     }
-    console.log(JSON.stringify({ simulated: true, maxReferences: Number(limit), mode, engine: engines.size > 1 ? 'mixed' : [...engines][0] ?? 'none',
+    console.log(JSON.stringify({ simulated: true, maxReferences: Number(limit), mode, controls, engine: engines.size > 1 ? 'mixed' : [...engines][0] ?? 'none',
       sparseDepth: sparseDepthEnabled(), results: summarizePositions(rows), summary, rows }, null, 2))
   } finally { await rm(work, { recursive: true, force: true }) }
 }
