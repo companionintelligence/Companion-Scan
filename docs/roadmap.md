@@ -96,7 +96,7 @@ known-failures baseline" for what that file is and how the gate uses it.
   with its tag in `extras`, people's names, moves and deletions applied
   (`server/world_export.ts`). The editor's Publish step queues it,
   and `GET /worlds/<slug>/export.glb` serves it, with a viewer's world token wherever strict
-  world auth is on. The editor shows no link to the file yet.
+  world auth is on. See [the delivery pilot](#first-pilots--find-hand-off-and-deliver-one-place) for the new editor download flow.
 - **Splat toolbox** — train (Brush, GPU-pinned), detect (3D interaction boxes),
   view, and compress Gaussian splats (`viewer/splat-*.ts`).
 - **Video ingest** — `/ingest-video` turns an uploaded walkthrough video into a
@@ -151,6 +151,15 @@ Use the [feature matrix](testing/INDOOR_MAPPING_MATRIX.md) to distinguish a save
 4. **P1 · Exchange reviewed geometry.** Start with a private, offline [OSM and IMDF crosswalk](testing/INDOOR_MAPPING_MATRIX.md#what-to-preserve-between-systems). Require an explicit geographic transform. Validate and reopen an owner-approved export in a separate reader and a MapKit sample. Check posted floor names against numeric levels and report any lost features. Exclude captures, private assets and trails by default. Public publication is separate.
 5. **P2 · Evaluate positioning providers.** Accept authorized measurements with provider, timestamp, uncertainty, coordinate frame, map revision, level and expiry. Distinguish a phone from a tagged asset. Test stale data, offline use, permission withdrawal, remapped floors and conflicting signals. Pilot one provider at a time against the same checkpoints and installation budget.
 
+### Current development checks
+
+| Priority | Implemented in the current development branch | Next evidence required |
+| --- | --- | --- |
+| P0 · Save | [Camera and Finish](../tests/unit/node/room_photo_views.test.ts) retain rare ceiling views after a long walk. [Registered depth](../tests/unit/node/coverage_depth.test.ts) can veto an obstructed target. [Replay tests](../tests/unit/server/scan_upload_restart.test.ts) guard a restored edit even when its revision number is reused. | Cover the same wall with and without a foreground obstacle. Disconnect after commit and restart twice. Verify both walks with the same directed marks and compare saved segments. |
+| P0 · Locate | [Return replay](testing/INDOOR_POSITION_REPLAY.md) scores each accepted pose against position and heading separately from recognition. [Matcher regressions](../tests/unit/python/test_vps_rgbd.py) exercise repeated textures and weak reference support. | Check a changed route with verified camera timing. Retain manual marks on refusal. The physical pilot remains open. |
+| P1 · Review | [Adjacent plan edits](../tests/mock-floor-plan.spec.ts) and [CAD checks](../tests/unit/server/floor_plan_review.test.ts) cover shared corners and openings. [Find](../tests/mock-editor-indoor.spec.ts) can narrow results by floor and room. | Validate a T-junction, multiple openings and repeated floor numbers. Independently measure one shared wall and door on a real property. |
+| P1 · Deliver | [Whole Place export](../tests/mock-editor-place-export.spec.ts) gives editors a build action and viewers a download. [Server tests](../tests/unit/server/server_core_world_export_layers.test.ts) cover replaced, moved and deleted scans. | Open a revised Place in two independent readers, compare units and verify revocation during download. |
+
 ### Two devices, one measured room
 
 The first release gate is simple. Someone can start a room on a phone, join it
@@ -189,9 +198,7 @@ acceptance criteria. Passing a fixture alone does not qualify a device.
    walk. A changed payload must never inherit an old success. Retry transient
    transport errors with a limit. Keep malformed model output out of the
    live request loop and offer a background retry of the affected frames.
-   Restore agreement with [the Unity contract check](../tests/unit/server/scan_contract.test.ts)
-   before a joint client release. Verify the [bearing reference](../tests/fixtures/scan-contract/scan-sidecar.json)
-   and [409 after restore](../tests/fixtures/scan-contract/withdrawal.json) in both consumers.
+   [Unity #108](https://github.com/companionintelligence/companion-unity/pull/108) restored [contract parity](../tests/unit/server/scan_contract.test.ts) for optional [bearing references](../tests/fixtures/scan-contract/scan-sidecar.json) and [409 after restore](../tests/fixtures/scan-contract/withdrawal.json). Run that check with COMPANION_UNITY_DIR set in each joint release. Verify both consumers on devices.
    Count low-confidence-only results separately from truncated or malformed
    detections. Test both sides of the confidence threshold without lowering it.
 4. **Editor.** Start with a side-by-side floor plan. Color each walk, expose A
@@ -320,31 +327,33 @@ explain its next action without exposing a token. Extend the
 
 ## Later / Exploratory
 
-Larger bets that are not yet scoped for delivery.
+Promote a pilot only when its exit check passes. Keep the existing manual path available on every refusal. “Implemented” below means a change with a regression test in this branch. Physical trials, hosted services and third-party integrations require separate evidence.
 
-- **Semantic / vector search** — index detection labels and world layers in a
-  lightweight vector store; `GET /scans?q=chair`-style ranked queries.
-- **Multi-device collaboration** — several devices editing the same world live
-  over WebSocket, building on the existing SSE/WebRTC transports.
-- **Cloud sync** — mirror server storage to S3-compatible object storage and
-  CDN-serve `.glb`/`.splat` assets in share links.
-- **Distributed job workers** — move the single job coordinator to a queue
-  (e.g. Redis Streams) with CPU/GPU worker capability advertising.
-- **AR glasses support** — adapt the provider for WebXR hand-tracking headsets;
-  detection pins become volumetric objects.
-- **Quest live inference** — compare a separate, opt-in WebRTC inference stream
-  with the existing pose-paired keyframe upload and on-device inference.
-  See the [capture and editor integration plan](product/CAPTURE_ENGINE_INTEGRATIONS.md#quest-capture-and-live-inference).
-- **Depth-backed room models** — persist phone depth with frame pose and
-  intrinsics, add confidence-aware reconstruction, and replace the semantic
-  placeholder with a normalized room model. See the [mobile room-scan parity
-  review](audits/2026-11-27-mobile-room-scan-parity.md).
-- **Refined capture poses on devices** — the `pose-refine` job ([how it
-  works](pipelines/pose-refine.md)) has run on a rendered room only. Refine
-  recorded phone and headset sessions, set its thresholds from them, and compare
-  held-out renders of splats trained with and without it.
-- **One-click world export** — a labelled button in the editor that downloads the
-  `.world.glb` `export-world` already writes (see Shipped), instead of fetching it by URL.
+### First pilots · Find, hand off and deliver one Place
+
+| User outcome | Starting point and next build | Exit check |
+| --- | --- | --- |
+| Find an object by description | **Implemented** [ranked text search](../tests/unit/node/editor_first_view.test.ts) and [floor-aware results](../tests/mock-editor-indoor.spec.ts). Start with “bed in Upstairs” and compare exact names, aliases and location. Add optional per-Place embeddings of approved labels, then captions, behind this text baseline. Keep the evidence photo, time and stable edit target. | Freeze a set of queries including duplicates, moves and deleted objects. Compare top-1 and top-5 recall and p95 latency with text alone. Revoke access mid-query and rebuild the index after deletion. No result, caption or cached vector may cross Places. |
+| Hand off an edit between two devices | Start with [world locks](../tests/unit/server/world_lock.test.ts) and [edit receipts](../tests/unit/server/scan_upload_restart.test.ts). Send a stable operation ID, base revision and object ID. Subscribe to committed revisions, resume from the last receipt, and show both edits on conflict. Keep an offline draft. | Rename the same chair on a phone and a headset in both orders. Disconnect one, undo on the other, then reconnect twice. Preserve both intents, apply each accepted edit once, and reject a revoked editor. |
+| Take the complete Place to another tool | **Implemented** [Export whole Place (GLB)](../tests/mock-editor-place-export.spec.ts) and a viewer download. [Pin new downloads](../tests/unit/server/server_core_world_export_layers.test.ts) to their job and source revision. Next add an export receipt listing included scans, units, origin, skipped layers and unresolved warnings. | Open in two independent readers and compare transforms, floor spacing and tag edits. Replace or withdraw a scan during export. Refuse an incomplete or stale file, offer rebuild and keep the Place private. Check older unpinned links separately. |
+| Exchange a reviewed indoor map | Use the [OSM, IMDF and MapKit crosswalk](testing/INDOOR_MAPPING_MATRIX.md#what-to-preserve-between-systems). Model building, posted level name, ordered elevation, room, opening and connector separately. Require a reviewed geographic transform before exporting. | Reopen a private two-level venue in an independent reader and a MapKit sample. Compare IDs, per-floor areas, openings and accessibility. Withhold directions through a missing or closed connector. Never publish the source scan as a side effect. |
+
+### Second pilots · Improve captured geometry and feedback
+
+| User outcome | Starting point and next build | Exit check |
+| --- | --- | --- |
+| Know which surface still needs a photo | **Implemented** [registered depth checks](../tests/unit/node/coverage_depth.test.ts) and [frame upload checks](../tests/unit/node/wp-keyframe-depth.test.ts). Extend the [mobile parity work](audits/2026-11-27-mobile-room-scan-parity.md) with calibrated depth, confidence and segment provenance in a metric room model. | Compare an empty doorway and one hidden by furniture. Hold out wall, glass and ceiling samples. Report missing area, measured error and unsupported patches. A depth hole, stale pose or rejected upload cannot certify a surface. |
+| Improve a reconstruction without losing the original | Run [pose refinement](pipelines/pose-refine.md) separately on each phone or headset segment. Use [pose tests](../tests/unit/server/pose_refine.test.ts) and [held-out splat views](../tests/unit/server/splat_holdout.test.ts) to compare raw and refined candidates under the same training budget. | Fix the evaluation frames before training. Compare wall residual, scale, checkpoint drift and image error. Check the high ceiling and repeated cabinets separately. Keep the original solution on regression and retain both revisions for review. |
+| Inspect a tag with glasses, hands or a controller | Start from [scene raycasting](../tests/unit/node/scene_raycast.test.ts) and [WebXR session tests](../tests/unit/node/webxr_scene_mode.test.ts). Add capability-based selection and floor-aligned bounds with label, resize handles and Undo. Fall back to a list when hands or depth disappear. | Test controller, pinch and gaze or stylus where supported. Select two nearby objects, lose tracking and reopen. Record device and input mode, wrong selections, frame time and anchor drift. A simulated input pass does not qualify a headset. |
+| See a useful label sooner on Quest | Compare on-device inference and pose-paired keyframes with an explicit, opt-in [WebRTC trial](product/CAPTURE_ENGINE_INTEGRATIONS.md#quest-capture-and-live-inference). Reuse [room lifecycle checks](../tests/unit/server/rtc_rooms.test.ts). Attach frame ID, calibration and tracking segment to each result. | Replay identical motion under jitter, loss, permission withdrawal and disconnect. Measure p50 and p95 to first correct stable tag, false labels, upload bytes and missed render frames. Drop late results after resets. Stop transmission on withdrawal and keep normal capture usable. |
+
+### Third pilots · Scale beyond one trusted server
+
+| User outcome | Starting point and next build | Exit check |
+| --- | --- | --- |
+| Continue solving when a worker disappears | Extend the [compute pool](../tests/unit/server/compute_pool.test.ts) and [recognition pool](../tests/unit/server/recognition_pool.test.ts) with capability leases, job generations, checkpoints and separate interactive and batch budgets. Compare a durable queue with the current coordinator before adding a service. | Lose a GPU during training, reassign the lease, then deliver the old result late. Accept only one generation and account for transfer, queue time, retry cost and peak memory. No private data goes to an unapproved worker. |
+| Restore a Place or share a single reviewed output | Build an opt-in private S3-compatible mirror from [stored scans](../tests/unit/server/scan_store.test.ts) and [share boundaries](../tests/unit/server/editor_share_scans.test.ts). Copy immutable revisions, verify checksums, then publish a manifest. Consider a CDN only for explicitly shared derivatives. | Restore into an empty server after an interrupted copy. Compare manifests, revoke a viewer and expire cached URLs. Replay deletion and check that a withdrawn artifact cannot reappear from a stale replica. |
+| Locate a phone or tagged asset at a venue | Compare one approved provider at a time using the [positioning matrix](testing/INDOOR_MAPPING_MATRIX.md) and [pilot criteria](pipelines/openvps.md#pilot-acceptance). Keep the last scan observation separate from a live measurement with accuracy, level, frame, revision, time and expiry. | Test a moved anchor, stale signal, conflicting floor and provider outage against the same surveyed points. Measure false floor assignments, installation effort and recurring cost. Remove live markers on expiry while preserving the last observation. |
 
 ---
 
