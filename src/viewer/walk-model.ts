@@ -75,7 +75,7 @@ export type Walk = ReturnType<typeof reviewInput>
 export type Frame = Walk['frames'][number]
 
 /** COLMAP stores 3x4 world-to-camera matrices even for the historical cameraToWorld key. */
-export function solvedViews(raw: unknown, frames: Frame[]) {
+export function solvedViews(raw: unknown, frames: Pick<Frame, 'index'>[]) {
   const keys = new Map(frames.map((f) => [keyframeFileName(f.index), f.index]))
   const views = new Map<number, number[]>()
   if (!Array.isArray(raw)) return views

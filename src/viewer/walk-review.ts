@@ -74,6 +74,8 @@ export function openWalk(host: Host, initial: Layer) {
         <button class="wr-save" hidden>Save combined GLB</button>
         <button class="wr-toggle" hidden>Original</button>
         <button class="wr-compare" hidden>Compare file…</button>
+        <button class="wr-cut" aria-pressed="false" hidden>Cutaway</button>
+        <button class="wr-package-open" hidden>Room package…</button>
         <button class="wr-samples" hidden>Surface points</button><button class="wr-reset" hidden>Reset view</button></div>
       </div>
     </div>
@@ -159,6 +161,10 @@ export function openWalk(host: Host, initial: Layer) {
     const roomTrack = roomFrames(walk, artifact?.metadata)
     const roomEpoch = roomTrack[0]?.epoch
     const hasRoom = roomEpoch !== undefined
+    const packageOpen = find<HTMLButtonElement>('.wr-package-open')
+    const cut = find<HTMLButtonElement>('.wr-cut')
+    let roomBytes: ArrayBuffer | undefined
+    let floorLevel = 0, cutHeight = 1.5
     const save = find<HTMLButtonElement>('.wr-save')
     const compare = find<HTMLButtonElement>('.wr-compare'),
       toggle = find<HTMLButtonElement>('.wr-toggle')
@@ -388,6 +394,11 @@ export function openWalk(host: Host, initial: Layer) {
         const bytes = await readBodyWithin(await one('.glb/room.glb'), device)
         if (!allowed()) return
         const m = await stage.room(bytes, roomEpoch)
+        if (m.plan?.ceilingHeightM && m.plan.ceilingHeightM > 1) {
+          roomBytes = bytes
+          floorLevel = m.plan.floorZ
+          cutHeight = Math.min(1.5, m.plan.ceilingHeightM * 0.8)
+        }
         sampleCount = m.pointCount
         const pct = (v: number | undefined) => (v === undefined ? '—' : Math.round(v * 100) + '%')
         coverage = [
@@ -544,6 +555,9 @@ export function openWalk(host: Host, initial: Layer) {
       layer = next
       showOther = false
       toggle.hidden = save.hidden = compare.hidden = true
+      packageOpen.hidden = cut.hidden = true
+      cut.setAttribute('aria-pressed', 'false')
+      stage?.cutaway()
       certain.hidden = next !== 'photo'
       certain.setAttribute('aria-pressed', String(stronger && !filter))
       certain.disabled = !!filter
@@ -606,6 +620,12 @@ export function openWalk(host: Host, initial: Layer) {
         : mode === 'combined'
           ? 'Show combined'
           : 'Show comparison'
+      packageOpen.hidden = cut.hidden = layer !== 'room' || !roomBytes || showOther || showSamples
+      if (cut.hidden && cut.getAttribute('aria-pressed') === 'true') {
+        find('footer').hidden = false
+        cut.setAttribute('aria-pressed', 'false')
+        stage?.cutaway()
+      }
       save.hidden = !(available && mode === 'combined' && showOther)
       samples.hidden = layer !== 'room' || !sampleCount || (showOther && mode !== 'combined')
       samples.textContent =
@@ -669,6 +689,36 @@ export function openWalk(host: Host, initial: Layer) {
         file.value = ''
       }
     }
+    const showCutaway = (active: boolean) => {
+      cut.setAttribute('aria-pressed', String(active))
+      find('footer').hidden = active
+      stage?.cutaway(active ? floorLevel + cutHeight : undefined)
+      if (active) note.textContent = 'Cutaway · ' + cutHeight.toFixed(2) + ' m above floor'
+      else move(0)
+    }
+    cut.onclick = () => showCutaway(cut.getAttribute('aria-pressed') !== 'true')
+    packageOpen.onclick = async () => {
+      if (!roomBytes || !id || packageOpen.hidden || !allowed()) return
+      packageOpen.disabled = true
+      try {
+        const { roomPackagePanel } = await import('./room-package-panel.ts')
+        if (!allowed() || packageOpen.hidden || layout.hidden) return
+        roomPackagePanel({
+          parent: dialog, room: roomBytes, frames: roomTrack, epoch: roomEpoch, cutHeightM: cutHeight,
+          setHeight: n => {
+            cutHeight = n
+            if (cut.getAttribute('aria-pressed') === 'true') showCutaway(true)
+          },
+          scanId: scan.scanId, sessionId: id, canSplat: roomTrack.length === frames.length && frames.length === record.keyframeIndices.length,
+          current: allowed, signal: cancel.signal, read: one,
+          solver: async () => (await api(session + '/colmap.poses.json')).frames,
+        })
+      } catch {
+        if (allowed()) note.textContent = 'Room packages need a textured room with one measured floor and ceiling.'
+      } finally {
+        packageOpen.disabled = false
+      }
+    }
     compare.onclick = () => {
       file.accept = layer === 'room' ? '.glb' : '.ply'
       file.click()
@@ -696,7 +746,7 @@ export function openWalk(host: Host, initial: Layer) {
     find('.wr-next').onclick = () => move(1)
     find('.wr-prev').onclick = () => move(-1)
     slider.oninput = () => move(0)
-    reset.onclick = () => move(0)
+    reset.onclick = () => cut.getAttribute('aria-pressed') === 'true' ? showCutaway(true) : move(0)
     samples.onclick = () => {
       showSamples = !showSamples
       comparisonTools()
