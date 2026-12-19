@@ -59,6 +59,60 @@ class GeometryTests(unittest.TestCase):
                                   maskPng=base64.b64encode(buf.getvalue()).decode()))
         self.frames.append(dict(file=row["file"], width=40, height=40, sha256=image_sha, instances=instances))
 
+    def test_crosscheck_agreement_needs_two_independent_photos(self):
+        from room_crosscheck import combine, review_groups
+        import copy
+
+        for x, sha, expected in [(1, "b", 0), (1.10, "a", 0), (1.10, "b", 2)]:
+            with self.subTest(position=x, image=sha):
+                self.frames.clear()
+                self.add_frame()
+                self.add_frame(x=x, image_sha=sha*64, spans=((4, 14), (22, 32)))
+                for frame in self.frames:
+                    frame["elapsedMs"] = 10
+                    for item in frame["instances"]:
+                        item.update(label="monitor", detectorScore=0.38, predictedIoU=0.9)
+                    rf = copy.deepcopy(frame)
+                    for item in rf["instances"]:
+                        item.update(label="tv", detectorScore=0.42, predictedIoU=None)
+                    combine(frame, rf, 12)
+                    self.assertEqual(len(frame["instances"]), 2)
+                    self.assertEqual(frame["elapsedMs"], 20)
+                    self.assertTrue(all(m["label"] == "monitor" and "confirmedBy" in m for m in frame["instances"]))
+                tags = lift(self.folder, self.frames, review_groups=review_groups)
+                self.assertEqual(len(tags), expected)
+                if not expected:
+                    self.assertIn("needs-another-view", self.frames[0]["instances"][0]["review"])
+
+    def test_crosscheck_preserves_strong_unprompted_objects_and_refuses_changed_photos(self):
+        from room_crosscheck import combine, review_groups
+        for i in range(4):
+            self.add_frame(x=1+0.05*i, image_sha=str(i)*64, spans=((6-i, 16-i), (24-i, 34-i)))
+        for frame in self.frames:
+            frame["elapsedMs"] = 10
+            weak, strong = frame["instances"]
+            weak.update(label="bird", detectorScore=0.40, predictedIoU=None)
+            strong.update(label="bird", detectorScore=0.80, predictedIoU=None)
+            evidence = dict(frame)
+            frame["instances"] = []
+            for changed in [dict(sha256="e"*64), dict(width=999), dict(file="other.jpg")]:
+                with self.assertRaisesRegex(ValueError, "Photo changed"):
+                    combine(frame, {**evidence, **changed}, 12)
+            combine(frame, evidence, 12)
+        tags = lift(self.folder, self.frames, review_groups=review_groups)
+        self.assertEqual([o["label"] for o in tags], ["bird"])
+        self.assertIn("weak-evidence", self.frames[0]["instances"][1]["review"])
+
+    def test_crosscheck_recovers_stable_fixtures_and_vetoes_duplicate_3d_labels(self):
+        from room_crosscheck import review_groups, SAM
+        for i in range(4):
+            self.add_frame(x=1+0.05*i, image_sha=str(i)*64, spans=((6-i, 16-i), (6-i, 16-i)))
+            for item, label in zip(self.frames[-1]["instances"], ("cabinet", "shelf")):
+                item.update(label=label, maskSource=SAM, detectorScore=0.36, predictedIoU=0.94)
+        tags = lift(self.folder, self.frames, review_groups=review_groups)
+        self.assertEqual([o["label"] for o in tags], ["cabinet"])
+        self.assertIn("overlapping-object", self.frames[0]["instances"][1]["review"])
+
     def test_two_nearby_chairs_and_reprojected_depth(self):
         self.add_frame()
         self.add_frame(sensor=True)

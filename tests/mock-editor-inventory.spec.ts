@@ -246,6 +246,11 @@ test.describe('editor inventory fixes with a loaded world', () => {
     await page.check('#mask-forward')
     await expect(budget).toBeDisabled()
     await expect(budget).toHaveValue('16')
+    await picker.selectOption('room-crosscheck')
+    await expect(prompt).toBeHidden()
+    await expect(page.locator('#mask-forward')).toBeHidden()
+    await expect(page.locator('#mask-model-help')).toContainText('overlapping views with depth')
+    await expect(budget).toHaveValue('4')
     for (const model of MASK_ENGINES.filter(m => m.kind === 'coco')) {
       await picker.selectOption({ label: model.label })
       await expect(picker).toHaveValue(model.id)

@@ -18,6 +18,9 @@ test('Grounded SAM 2 accepts bounded requests and deduplicates only matching pro
   const labels = DEFAULT_PROMPT.split(', ')
   for (const name of ['dresser', 'shelf', 'cabinet', 'lamp', 'monitor']) assert(labels.includes(name))
   assertFalse(labels.includes('television')) // Competes with monitor in the seven-photo desk replay.
+  assert(maskRequestProblem({ engine: 'room-crosscheck', prompt: 'cup' }))
+  assert(maskRequestProblem({ engine: 'room-crosscheck', preferForward: true }))
+  assert(maskRequestProblem({ engine: 'room-crosscheck', rfEvidence: '../another-file' }))
   const wildlife = { engine: 'megadetector-sam2', bioclip: true }
   assert(parseJobRequest({ type, scanId: 'scan-a', payload: wildlife }).ok)
   assertFalse(parseJobRequest({ type, scanId: 'scan-a', payload: { ...wildlife, prompt: 'vehicle' } }).ok)
@@ -76,21 +79,23 @@ test('indoor masks prefer forward views in capture order and fill spare slots wi
   }
 })
 
-for (const mode of ['missing', 'room', 'wildlife', ...MASK_ENGINES.filter(m => m.kind === 'coco').map(m => m.id)]) {
+for (const mode of ['missing', 'room', 'wildlife', 'room-crosscheck', ...MASK_ENGINES.filter(m => m.kind === 'coco').map(m => m.id)]) {
+  const cross = mode === 'room-crosscheck'
   const fixed = isCocoEngine(mode)
   const real = mode !== 'missing'
   const wildlife = mode === 'wildlife'
-  const sample = fixed ? process.env.SCAN_MASK_TEST_FRAMES : wildlife ? process.env.MEGADETECTOR_TEST_FRAMES : process.env.GROUNDED_SAM2_TEST_FRAMES
-  test(fixed ? maskEngineName(mode) + ' on the TUM desk through the authenticated mask queue'
+  const sample = cross ? process.env.SCAN_MASK_TEST_FRAMES && process.env.GROUNDED_SAM2_TEST_FRAMES
+    : fixed ? process.env.SCAN_MASK_TEST_FRAMES : wildlife ? process.env.MEGADETECTOR_TEST_FRAMES : process.env.GROUNDED_SAM2_TEST_FRAMES
+  test(fixed || cross ? maskEngineName(mode) + ' on the TUM desk through the authenticated mask queue'
     : wildlife ? 'MegaDetector on four camera trap frames through the HTTP job queue'
     : real ? 'Grounded SAM 2 on seven TUM Freiburg 1 Desk frames through the HTTP job queue'
     : 'Grounded SAM 2 reports missing tools and leaves previous results and panoptic data alone', {
-    skip: real && !sample && (fixed ? 'Set SCAN_MASK_TEST_FRAMES with all five models staged' : wildlife ? 'Set MEGADETECTOR_TEST_FRAMES to the prepared squirrel validation frames'
+    skip: real && !sample && (cross ? 'Set both SCAN_MASK_TEST_FRAMES and GROUNDED_SAM2_TEST_FRAMES' : fixed ? 'Set SCAN_MASK_TEST_FRAMES with all five models staged' : wildlife ? 'Set MEGADETECTOR_TEST_FRAMES to the prepared squirrel validation frames'
       : 'Set GROUNDED_SAM2_TEST_FRAMES to the prepared TUM sample directory'),
   }, async () => {
     const server = await startServer({
       ...SIGN_IN_ON, OMP_NUM_THREADS: '4',
-      ...(fixed && process.env.SCAN_TAGS_PYTHON ? { SCAN_TAGS_PYTHON: process.env.SCAN_TAGS_PYTHON } : {}),
+      ...((fixed || cross) && process.env.SCAN_TAGS_PYTHON ? { SCAN_TAGS_PYTHON: process.env.SCAN_TAGS_PYTHON } : {}),
       GROUNDED_SAM2_PYTHON: real ? process.env.GROUNDED_SAM2_PYTHON ?? '' : '/no/grounded-sam2/python',
       ...(real && process.env.HF_HOME ? { HF_HOME: process.env.HF_HOME } : {}),
     })
@@ -117,7 +122,7 @@ for (const mode of ['missing', 'room', 'wildlife', ...MASK_ENGINES.filter(m => m
       assertEquals((await server.get(path, auth)).status, 404)
       await fs.writeFile(join(dir, 'panoptic.segments.json'), '{"previous":true}')
       if (!real || wildlife) await fs.writeFile(join(dir, 'grounded-sam2.json'), '{"previous":true}')
-      const payload = fixed ? { engine: mode, maxFrames: 7 } : wildlife ? { engine: 'megadetector-sam2', bioclip: true } : options
+      const payload = fixed || cross ? { engine: mode, maxFrames: 7 } : wildlife ? { engine: 'megadetector-sam2', bioclip: true } : options
       const queued = await server.post('/worlds/default/jobs', { type, scanId, payload }, auth)
       assertEquals(queued.status, 202, queued.text)
       const job = await waitForJob(server, 'default', queued.json<{ jobId: string }>().jobId, { ...auth, timeoutMs: real ? 600_000 : 30_000 })
@@ -156,7 +161,13 @@ for (const mode of ['missing', 'room', 'wildlife', ...MASK_ENGINES.filter(m => m
       const data = result.json<{ frames: { width: number; height: number; instances: { label: string; maskPng: string }[] }[] }>()
       assertEquals(data.frames.length, 7)
       const masks = data.frames.flatMap(f => f.instances)
-      if (fixed) {
+      if (cross) {
+        const evidence = result.json<{ models: Record<string, string>; objects: unknown[] }>()
+        assertEquals(Object.keys(evidence.models).length, 3)
+        assertEquals(evidence.objects, []) // no measured depth uploaded
+        assertFalse((await fs.readdir(dir)).some(name => name.endsWith('.tmp.rf')))
+      }
+      if (fixed || cross) {
         const meta = job.artifacts?.[0]?.metadata as { engine?: string; medianFrameMs?: number; device?: string }
         assertEquals(meta.engine, mode)
         assert(Number.isFinite(meta.medianFrameMs) && !!meta.device)
@@ -168,7 +179,7 @@ for (const mode of ['missing', 'room', 'wildlife', ...MASK_ENGINES.filter(m => m
         assertEquals([png.readUInt32BE(16), png.readUInt32BE(20)], [frame.width, frame.height])
       }
       console.log(JSON.stringify(job.artifacts?.[0]?.metadata))
-      if (!fixed && process.env.GROUNDED_SAM2_TEST_RESULT) {
+      if (!fixed && !cross && process.env.GROUNDED_SAM2_TEST_RESULT) {
         await fs.writeFile(process.env.GROUNDED_SAM2_TEST_RESULT, result.body, { flag: 'wx' })
       }
     } finally {
