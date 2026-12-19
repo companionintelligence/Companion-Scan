@@ -24,6 +24,13 @@ internal class RoomMapView(context: Context) : View(context) {
     private val ink = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeJoin = Paint.Join.ROUND }
     private val dashed = DashPathEffect(floatArrayOf(5f * dp, 4f * dp), 0f)
     private val path = Path()
+    init {
+        background = GlassKey(dp, 11f * dp).apply {
+            setColor(Theme.FIELD)
+            down = true
+        }
+    }
+
     private var surfaces = emptyList<RoomPlane>()
     private var head: RigidPose? = null
     private var selection: String? = null
@@ -57,7 +64,6 @@ internal class RoomMapView(context: Context) : View(context) {
     }
 
     override fun onDraw(canvas: Canvas) {
-        canvas.drawColor(Theme.FIELD)
         val points = surfaces.flatMap { it.corners }
         if (points.isEmpty() || points.any { !it.isFinite() }) return
         val minX = points.minOf { it.x }
@@ -73,6 +79,25 @@ internal class RoomMapView(context: Context) : View(context) {
         if (!scale.isFinite() || scale <= 0) return
         fun x(p: Vec3) = (mapWidth * .5 + (p.x - (minX + maxX) * .5) * scale).toFloat()
         fun y(p: Vec3) = (height * .5 - (p.z - (minZ + maxZ) * .5) * scale).toFloat()
+
+        // Half-metre intersections referenced to the measured bounds. Omit
+        // them when the map is too dense to separate dots from real marks.
+        val step = scale.toFloat() * .5f
+        if (step.isFinite() && step >= 10f * dp) {
+            ink.style = Paint.Style.FILL
+            ink.color = Theme.withAlpha(Theme.ACCENT, .30f)
+            val left = (mapWidth - (maxX - minX) * scale).toFloat() * .5f
+            val top = (height - (maxZ - minZ) * scale).toFloat() * .5f
+            var col = left + step
+            while (col < mapWidth - left) {
+                var row = top + step
+                while (row < height - top) {
+                    canvas.drawCircle(col, row, .85f * dp, ink)
+                    row += step
+                }
+                col += step
+            }
+        }
 
         fun outline(plane: RoomPlane, color: Int, weight: Float, fill: Boolean = false) {
             path.rewind()

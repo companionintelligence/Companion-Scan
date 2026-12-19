@@ -354,7 +354,7 @@ class ControlPanel(
     private var settingsJoin: PanelButton? = null
     private var joinPage: JoinPage? = null
     private var panelRoot: LinearLayout? = null
-    private var panelFill: GradientDrawable? = null
+    private var panelFill: WristGlass? = null
     private var panelHeader: View? = null
     private var divider: View? = null
     private var manualEntry = false
@@ -410,6 +410,21 @@ class ControlPanel(
                 return handled
             }
 
+            private val textBounds = Rect()
+
+            override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
+                super.onLayout(changed, l, t, r, b)
+                // Only Main has a reserved gap above the keys. Other pages scroll,
+                // so the entire pane needs the darker backing.
+                val prompt = notice
+                val lines = prompt?.layout
+                panelFill?.clearBelow = if (page != Page.MAIN || prompt == null || lines == null) null else {
+                    textBounds.set(0, 0, prompt.width, prompt.totalPaddingTop + lines.height)
+                    offsetDescendantRectToMyCoords(prompt, textBounds)
+                    textBounds.bottom
+                }
+            }
+
             override fun onDetachedFromWindow() {
                 touchingPanel = false
                 super.onDetachedFromWindow()
@@ -418,20 +433,13 @@ class ControlPanel(
             orientation = LinearLayout.VERTICAL
             val side = ui.px(Dimen.FRAME + Dimen.PAD)
             setPadding(side, ui.px(Dimen.FRAME + Dimen.TITLE_INSET), side, ui.px(Dimen.FRAME + Dimen.CONTENT_BOTTOM))
-            // Opaque inside, see-through at the rounded corners: the panel's layer is alpha-masked (UIPanelSettings'
-            // default), so transparent pixels show the room and the rest is drawn as it is.
-            background = GradientDrawable().apply {
-                setColor(Theme.PANEL)
-                // GradientDrawable rounds the middle of its stroke; Unity's frame is rounded 8 mm on the outside.
-                cornerRadius = ui.pxF(Dimen.CORNER - Dimen.FRAME / 2)
-                setStroke(ui.px(Dimen.FRAME), Theme.FRAME)
-            }
+            // The wrist surface uses source alpha. The QR reader removes it entirely.
+            background = WristGlass(ui.pxF(1f), ui.pxF(Dimen.CORNER)).also { panelFill = it }
             // A sub-page's scroll bar sits in the padding, outside the page (Ui.subPage).
             clipChildren = false
             clipToPadding = false
         }
         panelRoot = root
-        panelFill = root.background as GradientDrawable
         root.addView(header(ui).also { panelHeader = it }, LinearLayout.LayoutParams(MATCH, ui.px(Dimen.TITLE_BAND - Dimen.TITLE_INSET - Dimen.TITLE_GAP)))
         root.addView(
             View(context).apply { setBackgroundColor(Theme.DIVIDER) }.also { divider = it },
@@ -1465,8 +1473,7 @@ class ControlPanel(
                 marginEnd = ui.px(Dimen.BODY)
             },
         )
-        val pill = GradientDrawable().apply {
-            cornerRadius = ui.pxF(Dimen.BADGE_H / 2)
+        val pill = GlassKey(ui.pxF(1f), ui.pxF(Dimen.BADGE_H / 2)).apply {
             setColor(Theme.IDLE)
         }.also { badgeFill = it }
         val state = ui.text("READY", Type.BODY, Theme.PRIMARY_TEXT, bold = true).apply {
@@ -2249,6 +2256,9 @@ class ControlPanel(
         s.message?.let { line(it, Theme.BODY) }
         if (syncSave == null) hint?.let { line(it, Theme.NOTICE) }
         notice?.text = text
+        // A fixed-height TextView may reflow without laying out its parent.
+        // Refresh the backing once per changed notice, never per tracking frame.
+        if (page == Page.MAIN) panelRoot?.requestLayout()
     }
 
     private fun set(view: TextView?, value: String) {
@@ -2684,7 +2694,7 @@ class ControlPanel(
         private val textSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, Type.BODY, resources.displayMetrics)
         private val paint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Typeface.DEFAULT_BOLD }
         private val iconDrawable = IconDrawable(icon, fill.ink)
-        private val shape = GradientDrawable().apply { cornerRadius = Dimen.BUTTON_CORNER * density }
+        private val shape = GlassKey(density, Dimen.BUTTON_CORNER * density)
         private var label = ""
         private var fill = fill
 
@@ -2718,8 +2728,13 @@ class ControlPanel(
          */
         private fun paintFill() {
             if (!ready) return
-            shape.setColor(ButtonPaint.fill(fill, isEnabled, isPressed, isHovered))
-            val ring = ButtonPaint.ring(fill, isEnabled, isPressed, isHovered)
+            val targeted = isHovered || isFocused
+            shape.lit = isEnabled && targeted && !isPressed
+            shape.darkInk = fill.darkInk
+            shape.down = isPressed && isEnabled
+            shape.dimmed = !isEnabled
+            shape.setColor(ButtonPaint.fill(fill, isEnabled, isPressed, targeted))
+            val ring = ButtonPaint.ring(fill, isEnabled, isPressed, targeted)
             shape.setStroke(if (ring == null) 0 else (ButtonPaint.RING_DP * density).roundToInt(), ring ?: Color.TRANSPARENT)
         }
 
@@ -2752,6 +2767,7 @@ class ControlPanel(
             val textCentre = if (stacked) (h + icon + gap) / 2 else cy
             val textLeft = if (stacked) (w - textWidth) / 2 else left + icon + gap
             val ink = ink()
+            if (stacked) shape.drawSocket(canvas, w / 2, cy, icon)
             iconDrawable.color = ink
             iconDrawable.setBounds(left.roundToInt(), (cy - icon / 2).roundToInt(), (left + icon).roundToInt(), (cy + icon / 2).roundToInt())
             iconDrawable.draw(canvas)

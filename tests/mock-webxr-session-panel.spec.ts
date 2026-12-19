@@ -114,3 +114,54 @@ test.describe('WebXR scanner in a headset session (no dom-overlay)', () => {
     expect(await page.evaluate(() => localStorage.getItem('scan-xr-camera-model'))).toContain('"fovYDeg":60')
   })
 })
+
+test('the glass keeps an alpha channel, updates only on change and never lights a disabled key', async ({ page }) => {
+  await page.goto('/')
+  const result = await page.evaluate(async () => {
+    const scanner = '/src/ar/xr-session-panel.ts'
+    const glass = '/src/ar/xr-panel-glass.ts'
+    const three = '/tests/support/browser-three.ts'
+    const { XrSessionPanel } = await import(scanner) as typeof import('../src/ar/xr-session-panel')
+    const { paintGlass, paintKey } = await import(glass) as typeof import('../src/ar/xr-panel-glass')
+    const THREE = await import(three) as typeof import('three')
+    const scene = new THREE.Scene()
+    const doc = document.implementation.createHTMLDocument()
+    const panel = new XrSessionPanel(scene, new EventTarget() as XRSession, {
+      doc, refSpace: () => null, describePose: () => '',
+    })
+    try {
+      const mesh = scene.getObjectByName('xr session panel') as import('three').Mesh<
+        import('three').PlaneGeometry, import('three').MeshBasicMaterial
+      >
+      const texture = mesh.material.map!
+      const ctx = (texture.image as HTMLCanvasElement).getContext('2d')!
+      panel.onFrame({} as XRFrame, null, 1)
+      const corner = ctx.getImageData(0, 0, 1, 1).data[3]
+      const center = ctx.getImageData(440, 300, 1, 1).data[3]
+      const between = ctx.getImageData(300, 510, 1, 1).data[3]
+      const version = texture.version
+      panel.onFrame({} as XRFrame, null, 251)
+      const key = (enabled: boolean, hover: boolean) => {
+        paintGlass(ctx, 448)
+        paintKey(ctx, { x: 40, y: 460, w: 240, h: 100, enabled }, hover)
+        return Array.from(ctx.getImageData(36, 510, 12, 1).data)
+      }
+      return {
+        corner, center, between, transparent: mesh.material.transparent, uploads: texture.version - version,
+        disabled: key(false, false), disabledHover: key(false, true),
+        enabled: key(true, false), enabledHover: key(true, true),
+      }
+    } finally {
+      panel.dispose()
+    }
+  })
+  expect(result.transparent).toBe(true)
+  expect(result.corner).toBe(0)
+  expect(result.center).toBeGreaterThan(230)
+  expect(result.center).toBeLessThan(255)
+  expect(result.between).toBeGreaterThan(0)
+  expect(result.between).toBeLessThan(205)
+  expect(result.uploads).toBe(0)
+  expect(result.disabledHover).toEqual(result.disabled)
+  expect(result.enabledHover).not.toEqual(result.enabled)
+})

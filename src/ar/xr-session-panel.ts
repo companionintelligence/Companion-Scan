@@ -30,6 +30,7 @@
  * its state is on `window.__xrSessionPanel` for the Playwright spec (tests/mock-webxr-session-panel.spec.ts).
  */
 import * as THREE from 'three'
+import { paintGlass, paintKey, paintWell, ALERT_INK } from './xr-panel-glass.ts'
 import { drawWalk, readWalk, walkLabels } from './xr-walk-hud.ts'
 import {
   buttonAt,
@@ -770,12 +771,9 @@ export class XrSessionPanel {
     if (key === this.drawnKey && map === this.lastMap) return
     this.lastMap = map
     this.drawnKey = key
-    const { width: W, height: H } = PANEL_PX
+    const { width: W } = PANEL_PX
     const area = panelTextArea(this.state)
-    ctx.clearRect(0, 0, W, H)
-    ctx.fillStyle = 'rgba(4, 22, 32, 0.88)'
-    roundRect(ctx, 0, 0, W, H, 36)
-    ctx.fill()
+    paintGlass(ctx, area.bottom)
     ctx.fillStyle = '#c5e8dc'
     ctx.font = '600 40px Manrope, system-ui, sans-serif'
     ctx.textBaseline = 'top'
@@ -791,9 +789,7 @@ export class XrSessionPanel {
       ctx.font = '400 28px Manrope, system-ui, sans-serif'
       ctx.fillStyle = '#c5d7dc'
       ctx.fillText(lines[2]!, 40, 182, W - 80)
-      ctx.fillStyle = '#18353f'
-      roundRect(ctx, 40, 288, W - 80, 110, 26)
-      ctx.fill()
+      paintWell(ctx, 40, 288, W - 80, 110)
       ctx.font = '700 34px Manrope, system-ui, sans-serif'
       ctx.fillStyle = accent
       ctx.fillText(lines[3]!, 64, 322, W - 128)
@@ -805,7 +801,7 @@ export class XrSessionPanel {
       const body = titled ? lines.slice(1) : lines
       for (const line of body) {
         // The REC line is red, as a recording light is.
-        ctx.fillStyle = this.state.camera && line === cameraLine(this.state.camera) && this.state.camera === 'live' ? '#ff6b6b' : '#ffffff'
+        ctx.fillStyle = this.state.camera && line === cameraLine(this.state.camera) && this.state.camera === 'live' ? ALERT_INK : '#ffffff'
         for (const wrapped of wrap(ctx, line, W - 80)) {
           if (y + area.fontPx > area.bottom) break
           ctx.fillText(wrapped, 40, y)
@@ -819,14 +815,7 @@ export class XrSessionPanel {
       const finish = button.action === 'finish-scan'
       const ready = !this.syncing && (!walk || walk.ready)
       const fill = finish && (hot || ready)
-      ctx.fillStyle = fill ? (hot ? '#ffffff' : '#c5e8dc') : !enabled ? '#26413f' : hot ? '#0e8a7b' : '#18353f'
-      roundRect(ctx, button.x, button.y, button.w, button.h, 24)
-      ctx.fill()
-      if (finish && !fill) {
-        ctx.strokeStyle = '#f3faf7'
-        ctx.lineWidth = 4
-        ctx.stroke()
-      }
+      paintKey(ctx, button, hot, { primary: fill, outline: finish && !fill ? '#c5e8dc' : undefined })
       ctx.fillStyle = fill ? '#042622' : enabled ? '#ffffff' : 'rgba(255, 255, 255, 0.5)'
       ctx.font = `600 ${button.w >= 300 ? 38 : 32}px Manrope, system-ui, sans-serif`
       ctx.textBaseline = 'middle'
@@ -855,16 +844,6 @@ export class XrSessionPanel {
       aim: this.aim ? { ...this.aim.point } : null,
     }
   }
-}
-
-function roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number): void {
-  ctx.beginPath()
-  ctx.moveTo(x + r, y)
-  ctx.arcTo(x + w, y, x + w, y + h, r)
-  ctx.arcTo(x + w, y + h, x, y + h, r)
-  ctx.arcTo(x, y + h, x, y, r)
-  ctx.arcTo(x, y, x + w, y, r)
-  ctx.closePath()
 }
 
 function wrap(ctx: CanvasRenderingContext2D, text: string, maxWidth: number): string[] {

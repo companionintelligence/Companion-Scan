@@ -1,5 +1,6 @@
 /** The phone's camera HUD, presented on a texture when the browser hides the document during XR. */
 import { cameraLine, sceneLine, type PanelState, type PanelWalk } from './xr-panel-layout.ts'
+import { paintWell, ALERT_INK } from './xr-panel-glass.ts'
 
 const PAGE_SIZE = 4
 
@@ -110,26 +111,21 @@ export function drawWalk(ctx: CanvasRenderingContext2D, state: PanelState, walk:
   const live = state.camera === 'live'
   const camera = state.camera ? cameraLine(state.camera) : ''
   const status = preview ? 'Camera images unavailable' : camera
-  const rec = live ? '#ff8080' : SAGE
+  const rec = live ? ALERT_INK : SAGE
   const sending = state.streaming ? `${walk.sending || 'Photos for 3D'} · ${state.sent} sent` : 'Photos for 3D off'
   if (walk.page === 'walk') {
-    ctx.fillStyle = '#18353f'
-    ctx.beginPath()
-    if (typeof ctx.roundRect === 'function') {
-      ctx.roundRect(32, 28, 184, 64, 32)
-      ctx.roundRect(230, 28, 418, 64, 32)
-    } else {
-      ctx.rect(32, 28, 184, 64)
-      ctx.rect(230, 28, 418, 64)
-    }
-    ctx.fill()
+    paintWell(ctx, 32, 28, 184, 64)
+    paintWell(ctx, 230, 28, 418, 64)
     ctx.beginPath()
     ctx.arc(59, 60, 9, 0, Math.PI * 2)
-    ctx.fillStyle = rec
+    ctx.fillStyle = live ? '#ff8080' : rec
     ctx.fill()
     text(preview ? 'Preview' : walk.timer || 'Starting', 80, 42, 128, 28)
     text(preview ? status : sending, 254, 42, 375, 27, /Offline|Not sending/.test(sending) ? AMBER : WHITE)
-    if (map) drawMap(ctx, map)
+    if (map) {
+      paintWell(ctx, 32, 116, 210, 222)
+      drawMap(ctx, map)
+    }
     const left = map ? 260 : 40
     const space = 840 - left
     text(walk.context || 'Companion Scan', left, 119, space, 25, SAGE)
