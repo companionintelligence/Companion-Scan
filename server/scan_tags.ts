@@ -8,6 +8,7 @@ import { transformPoint } from '../src/world/geo.ts'
 import { isSplatPrimitive } from './layers/khr_gaussian_splatting.ts'
 import { isObjectId, legacyObjectName } from '../src/shared/object-id.ts'
 import { parseDetectObjects } from '../src/world/detect-objects.ts'
+import { splatMaskLinks } from './splat/splat_mask_match.ts'
 import { splatPoseFrame } from '../src/world/splat-frame.ts'
 import type { ScanManifest, Vec3, Quat, WorldJob } from '../src/world/types.ts'
 import type { SenseNovaEvidence } from './sensenova_artifacts.ts'
@@ -23,6 +24,8 @@ interface Candidate {
   confidence: number | null
   size?: Vec3
   rotation?: Quat
+  /** Derived from the server's manifests and keyframe log. Never read from GLB extras. */
+  canLinkMask?: boolean
   cells5cm?: number[][]
   evidence: Fields
 }
@@ -119,11 +122,12 @@ function cameraFor(row: Fields, f: MaskFrame) {
   const lens = (f.depthSource === 'color-frame' ? (row.depth as Fields)?.intrinsics : row.intrinsics) as Fields | undefined
   if (!position || !rotation || !lens) return
   const { fx, fy, cx, cy } = lens
-  if (![fx, fy, cx, cy].every(Number.isFinite)) return
+  if (![fx, fy, cx, cy].every(Number.isFinite) || Number(fx) <= 0 || Number(fy) <= 0 ||
+      Math.abs(Math.hypot(rotation.x, rotation.y, rotation.z, rotation.w) - 1) > 0.01) return
   return { position, rotation, intrinsicsPx: { fx, fy, cx, cy }, lookAxis: '-z', upAxis: 'y' }
 }
 
-async function addMasks(tags: ScanTags, session: string, scan: ScanManifest, artifact: typeof GROUNDED_MASKS | typeof WILDLIFE_MASKS) {
+async function addMasks(tags: ScanTags, session: string, scan: ScanManifest, artifact: typeof GROUNDED_MASKS | typeof WILDLIFE_MASKS, meta: Fields | null) {
   const wildlife = artifact === WILDLIFE_MASKS
   const data = await record<Masks>(session + '/' + artifact, 0, 32 << 20)
   if (!data || data.scanId !== scan.scanId || data.sessionId !== scan.sessionId ||
@@ -131,11 +135,28 @@ async function addMasks(tags: ScanTags, session: string, scan: ScanManifest, art
       !Array.isArray(data.objects) || !Array.isArray(data.frames)) return
   const frames = new Map(data.frames.map(f => [f.file, f]))
   const records = new Map<string, { hash: string; row: Fields }>()
+  const epochs = meta?.frameEpochs as Fields | undefined
+  const scene = meta?.sceneGraph as Fields | undefined
+  // Inspect the whole log: a training photo need not have been selected for segmentation.
+  let firstSpace: string | undefined
+  let metric = !!scan.sessionId && meta?.sessionId === scan.sessionId &&
+    (scan.scaleKind == null || scan.scaleKind === 'metric') && frames.size === data.frames.length &&
+    (data.engine === 'grounded-sam2' || data.engine === 'rf-detr-seg-nano')
   for (const line of (await file(session + '/keyframes.jsonl', 32 << 20) ?? '').split(/\r?\n/)) {
+    if (!line.trim()) continue
     try {
       const row = JSON.parse(line)
+      const epoch = row.epoch
+      if (!Number.isSafeInteger(epoch) || epoch < 0 || !['webxr-metric', 'native-metric'].includes(row.scaleMode) ||
+          (scan.scaleMode != null && scan.scaleMode !== row.scaleMode) ||
+          (row.arRunId != null && typeof row.arRunId !== 'string') ||
+          [epochs?.baseEpoch, epochs?.currentEpoch, epochs?.floorEpoch, scene?.epoch].some(e => e != null && e !== epoch) ||
+          (meta?.arRunId != null && meta.arRunId !== row.arRunId)) metric = false
+      const space = JSON.stringify([row.arRunId ?? null, epoch, row.scaleMode])
+      firstSpace ??= space
+      if (firstSpace !== space || records.has(row.file)) metric = false
       if (frames.has(row.file)) records.set(row.file, { hash: hash(line), row })
-    } catch { /* A missing or changed record makes the corresponding group ineligible. */ }
+    } catch { metric = false }
   }
   const total = data.frames.reduce((n, f) => n + f.instances.length, 0)
   let used = 0
@@ -186,10 +207,26 @@ async function addMasks(tags: ScanTags, session: string, scan: ScanManifest, art
     }
     used += observations.length
     const first = observations[0]
+    const origin = cameras.get(first.file)?.position
+    // A second observation must bring a different image and a camera
+    // centre at least a cell away. Retries cannot certify the same mask.
+    const canLinkMask = !wildlife && metric && !!origin &&
+      observations.every(view => {
+        const row = records.get(view.file)!.row
+        return cameras.has(view.file) && row.epoch === view.epoch &&
+          (view.depthSource === 'color-frame' || view.depthSource === 'sensor-reprojected') &&
+          !!view.maskSha256 && row.imageSha256 === view.imageSha256 && row.depthSha256 === view.depthSha256
+      }) &&
+      new Set(observations.map(view => view.imageSha256)).size === observations.length &&
+      observations.some(view => {
+        const p = cameras.get(view.file)!.position
+        return Math.hypot(p.x - origin.x, p.y - origin.y, p.z - origin.z) >= 0.05
+      })
     const objectId = id('rgbd', [scan.scanId, data.engine, obj.label, first.imageSha256, first.bboxPx,
       ...(wildlife ? [first.file, first.index] : [])])
     tags.candidates.push({
       label: obj.label, confidence: obj.confidence, worldPos, size, objectId,
+      ...(canLinkMask ? { canLinkMask } : {}),
       cells5cm: wildlife ? undefined : obj.cells5cm,
       evidence: { source: data.engine, meshInputId: objectId, basis: 'visible-depth', visibleSizeM: size, observations, viewCount: observations.length,
         ...(wildlife ? { temporalScope: 'sighting' } : {}) },
@@ -227,13 +264,20 @@ function addPanoptic(tags: ScanTags, sidecar: PanopticDetectionsSidecar, scan: S
 async function addSplat(tags: ScanTags, base: string, since: number, scan: ScanManifest) {
   const ply = await fs.lstat(base + '.splat.ply').catch(() => null)
   if (!ply?.isFile() || ply.mtimeMs < since) return
-  const train = await record<Parameters<typeof splatPoseFrame>[0] & {status: string}>(base + '.splat-train.manifest.json', ply.mtimeMs)
+  const train = await record<Parameters<typeof splatPoseFrame>[0] & Fields>(base + '.splat-train.manifest.json', ply.mtimeMs)
   const detect = await record(base + '.splat-detect.manifest.json', ply.mtimeMs)
   if (detect?.status !== 'ok' || detect.input !== 'splat') return
   if (train?.status !== 'ok' || splatPoseFrame(train) !== 'capture' || train.tool === 'splatkit') {
     tags.warnings.push('Splat boxes are outside the verified capture frame and were omitted.')
     return
   }
+  if ([train, detect].some(m => (m.scanId != null && m.scanId !== scan.scanId) ||
+      (m.sessionId != null && m.sessionId !== scan.sessionId))) {
+    tags.warnings.push('Splat boxes belong to another scan or session and were omitted.')
+    return
+  }
+  const canLinkMask = train.poseFrame === 'capture' && (train.otherEpochFrames ?? 0) === 0 &&
+    !!scan.sessionId && [train, detect].every(m => m.sessionId === scan.sessionId && m.scanId === scan.scanId)
   const interactions = await record(base + '.interactions.json', ply.mtimeMs)
   for (const obj of parseDetectObjects(interactions).slice(0, 512)) {
     const { label, position, scale, rotation, score, frameVotes } = obj
@@ -242,6 +286,7 @@ async function addSplat(tags: ScanTags, base: string, since: number, scan: ScanM
     tags.candidates.push({
       label, confidence: finiteScore(score) ? score : null, worldPos: position, size: scale, rotation,
       objectId: id('splat', [scan.scanId, label, position, scale]),
+      ...(canLinkMask ? { canLinkMask } : {}),
       evidence: { source: 'splat-detect', basis: 'splat-box', frameVotes, scale, rotation },
     })
   }
@@ -260,8 +305,8 @@ export async function readScanTags(base: string, scan: ScanManifest, session: st
   // Derived masks belong to the registered capture, even when a world still lists a moved scan.
   if (session && (!meta?.sessionId || meta.sessionId === scan.sessionId) &&
       (meta?.source !== 'quest-passthrough' || await photoSessionMatches(session, scan, meta))) {
-    await addMasks(tags, session, scan, GROUNDED_MASKS)
-    await addMasks(tags, session, scan, WILDLIFE_MASKS)
+    await addMasks(tags, session, scan, GROUNDED_MASKS, meta)
+    await addMasks(tags, session, scan, WILDLIFE_MASKS, meta)
   }
   if (panoptic) addPanoptic(tags, panoptic, scan)
   await addSplat(tags, base, since, scan)
@@ -283,7 +328,7 @@ function proxy(doc: Document) {
 }
 
 /** Run before edit replay so a hidden or renamed capture object takes any associated evidence with it. */
-export function addScanTags(doc: Document, root: Node, scan: ScanManifest, tags: ScanTags) {
+export function addScanTags(doc: Document, root: Node, scan: ScanManifest, tags: ScanTags, protectedIds: ReadonlySet<string> = new Set()) {
   const nodes = new Map<string, Node>()
   root.traverse(node => {
     const e = node.getExtras()
@@ -311,21 +356,43 @@ export function addScanTags(doc: Document, root: Node, scan: ScanManifest, tags:
   }
   const support = new Map<Node, number[][]>()
   const seen = new Set<string>()
+  const links = splatMaskLinks(tags.candidates)
+  const masks = new Map<string, Node>()
+  const depthNodes = new Set<Node>()
+  let linked = 0
   for (const candidate of tags.candidates) {
     const { objectId, label, worldPos, confidence, size, rotation, evidence } = candidate
     if (seen.has(objectId)) continue
     seen.add(objectId)
     // Conservative cross-producer match. Never collapse two groups the depth pass kept apart.
     const sighting = evidence.temporalScope === 'sighting'
-    const matches = sighting ? [] : [...nodes.values()].filter(node => {
+    const splat = evidence.source === 'splat-detect'
+    // A stored edit or graph binding belongs to this particular candidate.
+    // Never fold its id away during a fresh export.
+    const keep = protectedIds.has(objectId)
+    const matches = sighting || keep ? [] : [...nodes.values()].filter(node => {
       const e = node.getExtras(), p = readVec3(e.worldPos)
       if (e.temporalScope === 'sighting') return false
       if (!p || ![e.label, e.aiLabel].some(s => typeof s === 'string' && s.toLowerCase() === label.toLowerCase())) return false
+      // Centre proximity cannot override missing, conflicting or single-view depth evidence.
+      if (splat && depthNodes.has(node)) return false
       if (evidence.source !== 'panoptic-lift' && Array.isArray(e.observations3D) &&
           e.observations3D.some(v => v?.source === evidence.source)) return false
       return Math.hypot(p.x-worldPos.x, p.y-worldPos.y, p.z-worldPos.z) < 0.08
     })
+    const link = splat && !keep ? links.get(objectId) : undefined
+    const mask = link && masks.get(link.maskId)
+    if (mask) {
+      // A second possible owner (e.g. a nearby capture object) vetoes both
+      // automatic links. Keep the splat available for manual review.
+      matches.push(mask)
+      if (matches.length === 1) linked++
+    }
     const target = matches.length === 1 ? matches[0] : marker(objectId, worldPos, size, rotation)
+    if (!sighting && evidence.basis === 'visible-depth') {
+      masks.set(objectId, target)
+      depthNodes.add(target)
+    }
     if (Array.isArray(candidate.cells5cm)) {
       const cells = support.get(target) ?? []
       for (const c of candidate.cells5cm) if (Array.isArray(c) && c.length === 4 && c.every(Number.isSafeInteger)) cells.push(c)
@@ -340,10 +407,11 @@ export function addScanTags(doc: Document, root: Node, scan: ScanManifest, tags:
         worldPos, confidence, derivedBy: evidence.source, placement: evidence.basis === 'visible-depth' ? 'depth' : 'point-cloud',
         dimensionsEstimated: true, dimensionsBasis: evidence.basis, placeholder: true, collision: false, reviewedByUser: false, reviewRequired: true,
       }),
-      observations3D: [...prior, { ...evidence, position: worldPos, confidence }],
+      observations3D: [...prior, { ...evidence, position: worldPos, confidence,
+        ...(mask && target === mask ? { sourceObjectId: objectId, association: { basis: 'mask-cells-5cm', ...link } } : {}) }],
     })
   }
-  root.setExtras({ ...root.getExtras(), scanTags: { schemaVersion: 1, frame: 'scan', upAxis: 'y', scaleKind: scan.scaleKind ?? 'unknown', ...tags.summary, warnings: tags.warnings } })
+  root.setExtras({ ...root.getExtras(), scanTags: { schemaVersion: 1, frame: 'scan', upAxis: 'y', scaleKind: scan.scaleKind ?? 'unknown', ...tags.summary, ...(linked ? { splatMaskLinks: linked } : {}), warnings: tags.warnings } })
   return support
 }
 

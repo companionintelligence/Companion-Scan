@@ -291,11 +291,19 @@ export async function composeWorldDocument(
     scene.addChild(root)
     attachScanGeometry(doc, root, source, label, warnings)
     const tags = options.tags?.get(scan.scanId)
-    const support = tags && addScanTags(doc, root, scan, withSenseNovaContext(tags, scan.scanId, world.jobs ?? []))
+    const objectEdits = scanObjectEdits(world, scan)
+    const protectedIds = new Set(objectEdits.byKey.keys())
+    for (const binding of world.sceneGraph?.bindings ?? []) {
+      if (binding.scanId === scan.scanId) protectedIds.add(binding.objectId)
+    }
+    for (const sighting of world.thingObservations) {
+      if (sighting.scanId === scan.scanId && sighting.targetId.startsWith(scan.scanId + ':') && sighting.targetId.endsWith(':lod'))
+        protectedIds.add(sighting.targetId.slice(scan.scanId.length + 1, -4))
+    }
+    const support = tags && addScanTags(doc, root, scan, withSenseNovaContext(tags, scan.scanId, world.jobs ?? []), protectedIds)
     if (tags) warnings.push(...tags.warnings.map(w => label + ': ' + w))
     // What people did to the scan's objects in the editor is what the file holds (TAM-2). The source document is untouched:
     // only the copy under `root` is changed.
-    const objectEdits = scanObjectEdits(world, scan)
     applyObjectEdits(root, objectEdits)
     addHandAddedObjects(doc, root, objectEdits.added)
     const earth = options.includeGeoPose ? objectEarthFrame(world, scan) : null
