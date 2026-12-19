@@ -172,6 +172,51 @@ class ReferenceTests(unittest.TestCase):
                 ref = solver.Reference([depth]*len(choices), set(), 'test', choices)
                 self.assertIsNone(solver.localize(query, ref))
 
+    def test_omitted_cameras_skip_geometry_without_fifty_possible_alternative_features(self):
+        chosen = list(range(solver.MAX_VIEWS))
+        views = [None]*(solver.MAX_VIEWS+2)
+        counts = np.ones(len(views), dtype=int)
+        nearest = np.ones((len(views), 100), dtype=int)
+        nearest[-2:, 49:] = -1  # 98 observations across two cameras, only 49 features.
+        # No pose or camera geometry is available until the cheap check passes.
+        self.assertTrue(solver.omitted_views_agree(None, views, chosen, counts, nearest, None, None, None, 400, 320))
+
+    def test_blurred_copy_outside_the_stereo_shortlist_can_veto_a_sharper_wall(self):
+        rng = np.random.default_rng(11)
+        wall = rng.integers(0, 256, size=(320, 640), dtype=np.uint8)
+        camera = dict(width=400, height=320, fx=200., fy=200., cx=200., cy=160.)
+
+        def jpeg(x, blurred=False):
+            start = 120 + round(x*100)
+            image = wall[:, start:start+400]
+            if blurred:
+                image = solver.cv2.GaussianBlur(image, (3, 3), .85)
+            return solver.cv2.imencode('.jpg', image, [solver.cv2.IMWRITE_JPEG_QUALITY, 86 if blurred else 95])[1].tobytes()
+
+        def anchor(x, offset, blurred):
+            data = jpeg(x, blurred)
+            pose = dict(position=dict(x=x+offset, y=0, z=0), rotation=dict(x=0, y=0, z=0, w=1))
+            # Only a narrow strip has measured depth. Stereo must do the work.
+            _, xy, desc = solver.features(data)
+            ids = np.argsort(xy[:, 1])[:50]
+            u, v = np.floor(xy[ids].T) + .5
+            points = np.column_stack([x+offset+(u-200)*.01, (160-v)*.01, np.full(len(u), -2.)])
+            return (desc[ids], points), solver.calibrated_features(data, camera, pose)
+
+        sharp = [anchor(x, 0., False) for x in np.linspace(-.74, .74, solver.MAX_VIEWS)]
+        other = [anchor(x, 10., True) for x in (-.47, 0., .45)]
+        same = [anchor(x, 0., True) for x in (-.47, 0., .45)]
+        for x in (.1, .2):
+            frame = dict(image=dict(base64=base64.b64encode(jpeg(x))), intrinsics=camera)
+
+            def locate(anchors):
+                depth, stereo = zip(*anchors)
+                return solver.localize(frame, solver.Reference(depth, set(), 'test', stereo))
+
+            self.assertAlmostEqual(locate(other)['position']['x'], 10.+x, delta=.03)
+            self.assertAlmostEqual(locate(sharp+same)['position']['x'], x, delta=.03)
+            self.assertIsNone(locate(sharp+other))
+
     def test_registered_depth_rejects_two_pooled_walls_without_a_strong_single_image(self):
         # Each anchor supplies fewer than 50 inliers. Pooling views recovers
         # both walls even though no single-image PnP can veto the other room.

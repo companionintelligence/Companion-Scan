@@ -375,22 +375,28 @@ def triangulate(left, i, right, j):
     return xyz, keep
 
 
+def agrees(xyz, uv, centre, camera):
+    projection = (xyz-centre) @ camera
+    z = projection[:, 2]
+    err = projection[:, :2]-uv*z[:, None]
+    return (z > 0) & (np.sum(err**2, axis=1) <= 4.**2*z**2)
+
+
 def raw_support(result, candidates, xy, K):
     """Project every candidate, including competing locations for the same query pixel."""
     centre, rot = pose(result)
     pixels = np.array([m[1] for m in candidates])
     xyz = np.array([m[2] for m in candidates])
-    projection = (xyz-centre) @ rot.as_matrix() @ np.diag([1., -1., -1.]) @ K.T
-    z = projection[:, 2]
-    err = projection[:, :2]-xy[pixels]*z[:, None]
-    agree = (z > 0) & (np.sum(err**2, axis=1) <= 4.**2*z**2)
-    return pixels, agree
+    return pixels, agrees(xyz, xy[pixels], centre, rot.as_matrix() @ np.diag([1., -1., -1.]) @ K.T)
 
 
 def unambiguous(result, candidates, agree, xy, K, w, h):
     # Fit a second pose independently to the unexplained alternatives, not
     # merely to the first winner per descriptor. Refuse contradictory poses.
-    remaining = [m for m, hit in zip(candidates, agree) if not hit]
+    return no_conflict(result, [m for m, hit in zip(candidates, agree) if not hit], xy, K, w, h)
+
+
+def no_conflict(result, remaining, xy, K, w, h):
     if len(remaining) < 50:
         return True
     alternative = solve(remaining, xy, K, w, h, ranked=True)
@@ -478,6 +484,39 @@ def corroborated(result, candidates, pairs, xy, K, w, h, *, anchors=None, winner
     return unambiguous(result, candidates, agree, xy, K, w, h)
 
 
+def omitted_views_agree(result, views, chosen, counts, nearest, ratios, xy, K, w, h):
+    """A weaker copy of a wall can fall outside the selected views. Give
+    unselected cameras veto power only, never additional votes for a pose."""
+    if len(chosen) < MAX_VIEWS or len(views) <= MAX_VIEWS:
+        return True
+    omitted = [i for i, count in enumerate(counts) if count and i not in chosen]
+    if not omitted or np.count_nonzero(np.any(nearest[omitted] >= 0, axis=0)) < 50:
+        return True
+    centre, rot = pose(result)
+    camera = rot.as_matrix() @ np.diag([1., -1., -1.]) @ K.T
+    # Reuse the existing matches. Bound storage to one unexplained 3D point
+    # per query feature, including pairs crossing the shortlist boundary.
+    best = np.full(len(xy), np.inf)
+    points = np.empty((len(xy), 3))
+    prior = list(chosen)
+    for i in omitted:
+        for j in prior:
+            score = ratios[i]*ratios[j]
+            ids = np.flatnonzero((nearest[i] >= 0) & (nearest[j] >= 0) & (score < best))
+            if not len(ids):
+                continue
+            xyz, keep = triangulate(views[i], nearest[i, ids], views[j], nearest[j, ids])
+            if not keep.any():
+                continue
+            keep &= ~agrees(xyz, xy[ids], centre, camera)
+            update = ids[keep]
+            best[update] = score[update]
+            points[update] = xyz[keep]
+        prior.append(i)
+    ids = np.flatnonzero(np.isfinite(best))
+    return no_conflict(result, list(zip(best[ids], ids, points[ids])), xy, K, w, h)
+
+
 def stereo_solve(raw, intrinsics, views, K, w, h):
     """A depth sample from a sparse mesh may belong to the background instead of
     the object. Try the feature in two registered views before refusing the query."""
@@ -518,6 +557,8 @@ def stereo_solve(raw, intrinsics, views, K, w, h):
     if result is None:
         return None
     if not corroborated(result, candidates, pairs, xy, K, w, h, winners=winners):
+        return None, 0
+    if not omitted_views_agree(result, views, chosen, counts, nearest, ratios, xy, K, w, h):
         return None, 0
     return result, len(chosen)
 
