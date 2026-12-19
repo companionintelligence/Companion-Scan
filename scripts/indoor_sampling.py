@@ -89,7 +89,46 @@ def uncertainties(folder, frames):
         yield list(obj["views"]), list(map(tuple, cells.tolist())), obj["confidence"], need
 
 
+def floor_revisit(views, seeds, chosen, votes):
+    """Exchange unpaired empty upper sweeps for overhead and reverse low views."""
+    if not views or len(chosen)-len(seeds) < 2:
+        return sorted(chosen)
+    # The bottom decile gives a walk-relative reference even for a capture
+    # with high overhead passes. Protect anchors and every actual mask vote.
+    height = np.quantile([pos[1] for pos, _, _ in views], .10)
+    vacant = [i for i in chosen if i not in seeds and views[i][0][1] > height + 3
+              and views[i][1][1] >= -.1 and not votes[i].any()]
+    if len(vacant) < 2:
+        return sorted(chosen)
+    counts = Counter(k for i in seeds for k in views[i][2])
+    # Prefer low surfaces not yet seen well from anchor photos.
+    utility = {i: sum(v / (1+counts[k]) for k, v in weights.items()
+                      if height-1 < (k[1]+.5)*CELL < height-.2)
+               for i, (pos, look, weights) in enumerate(views)
+               if i not in chosen and len(weights) >= 3 and pos[1] <= height and look[1] < -.5}
+    # Look down the same sightline at two elevations, then use an
+    # opposing heading if a third unsupported revisit can be replaced.
+    pair, best = (), 0
+    for j, (pos, look, _) in enumerate(views):
+        if j in chosen or len(views[j][2]) < 3 or pos[1] < height + 1.5 or look[1] > -.65:
+            continue
+        for i, gain in utility.items():
+            p, direction, _ = views[i]
+            if gain > best and direction @ look > .80 and np.linalg.norm((pos-p)[[0, 2]]) < 1:
+                pair, best = (i, j), gain
+    if not pair:
+        return sorted(chosen)
+    if len(vacant) >= 3:
+        facing = views[pair[0]][1][[0,2]]
+        reverse = [k for k, score in utility.items() if score > 0 and views[k][1][[0,2]] @ facing < 0
+                   and np.linalg.norm(views[k][0]-views[pair[0]][0]) >= .055]
+        if reverse:
+            pair += (max(reverse, key=utility.get),)
+    return sorted(set(chosen).difference(vacant[:len(pair)]).union(pair))
+
+
 def revisit(views, names, slots, chosen, limit):
+    seeds = chosen[:]
     # A level sweep can leave more ambiguous surfaces in a single sightline
     # than one frame's mask budget. Reserve a separated pair looking down
     # across that clutter, where the horizontal surfaces are easier to see.
@@ -148,7 +187,7 @@ def revisit(views, names, slots, chosen, limit):
         remaining[votes[best] > .15] -= 1
         counts.update(views[best][2].keys())
         chosen.append(best)
-    return sorted(chosen)
+    return floor_revisit(views, seeds, chosen, votes)
 
 
 def select(folder, names, limit, evidence=None):
