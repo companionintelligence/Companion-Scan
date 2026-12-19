@@ -12,6 +12,7 @@
  *   VITE_URL=https://127.0.0.1:5199 npx playwright test --project=chromium-mock mock-editor-inventory
  */
 import { test, expect, type Page } from '@playwright/test'
+import { createHash } from 'node:crypto'
 import { MASK_ENGINES } from '../src/shared/mask-engines.ts'
 import { openEditorTab, openScanPanel } from './support/editor-page'
 
@@ -286,6 +287,85 @@ test.describe('editor inventory fixes with a loaded world', () => {
     const { payload } = captured.posts[0]!.body
     expect(payload).toMatchObject({ engine: 'eomt-small-coco' })
     for (const key of ['threshold', 'maxFrames', 'prompt', 'preferForward']) expect(payload).not.toHaveProperty(key)
+  })
+
+  test('review 2D surfaces and unplaced masks on demand, refusing changed or unrelated evidence', async ({ page }) => {
+    const captured = await openEditor(page)
+    const { jpeg, png } = await page.evaluate(() => {
+      const canvas = document.createElement('canvas')
+      canvas.width = 80
+      canvas.height = 60
+      const ctx = canvas.getContext('2d')!
+      ctx.fillRect(0, 0, 80, 60)
+      const jpeg = canvas.toDataURL('image/jpeg').split(',')[1]!
+      ctx.fillStyle = 'white'
+      ctx.fillRect(0, 40, 80, 20)
+      return { jpeg, png: canvas.toDataURL('image/png').split(',')[1]! }
+    })
+    const photo = Buffer.from(jpeg, 'base64')
+    const sha256 = createHash('sha256').update(photo).digest('hex')
+    const frame = {
+      file: 'kf-00001.jpg', width: 80, height: 60, sha256,
+      instances: [
+        { label: 'floor-wood', review: ['surface', 'no-depth'], detectorScore: 0.91, maskPng: png },
+        { label: 'chair', review: ['no-depth'], detectorScore: 0.8, maskPng: png },
+      ],
+    }
+    const valid = { schemaVersion: 1, engine: 'eomt-small-coco', sessionId: 'sess-a', scanId: 'scan-a',
+      objects: [], frames: [frame, { ...frame, file: 'kf-00002.jpg' }] }
+    let sidecar = valid
+    const requests: string[] = []
+    await page.route(/\/sessions\/sess-a\/(grounded-sam2\.json|keyframes\/kf-\d+\.jpg)(\?.*)?$/, route => {
+      const url = new URL(route.request().url())
+      expect(url.search).toBe('')
+      expect(route.request().headers().referer).toBeUndefined()
+      requests.push(url.pathname)
+      if (url.pathname.endsWith('/grounded-sam2.json')) return route.fulfill({ json: sidecar })
+      return route.fulfill({ body: url.pathname.endsWith('1.jpg') ? photo : Buffer.from('changed'), contentType: 'image/jpeg' })
+    })
+    await openScanPanel(page)
+    await page.locator('#queue-section > summary').click()
+    await page.selectOption('#job-type', 'grounded-sam2')
+    await page.selectOption('#mask-engine', 'eomt-small-coco')
+    await page.click('#btn-queue-job')
+    await expect.poll(() => captured.posts.length).toBe(1)
+    // Keep the completed job in the list after the automatic queue refresh.
+    await page.route('**/worlds/*/jobs*', route => route.fulfill({ json: [{
+      ...captured.posts[0]!.body, status: 'completed', updatedAt: NOW, jobId: 'masks',
+      artifacts: [{ type: 'grounded-sam2-output', url: '/sessions/wrong/grounded-sam2.json' }],
+    }] }))
+    const review = page.getByRole('button', { name: 'Review latest masks' })
+    await expect(review).toBeVisible()
+    expect(requests).toEqual([])
+    await review.click()
+    const dialog = page.getByRole('dialog', { name: /EoMT Small/ })
+    const select = dialog.getByLabel('Mask in this photo')
+    const canvas = dialog.locator('canvas')
+    await expect(dialog).toContainText('Surface mask')
+    await expect(canvas).toHaveAccessibleName(/wood floor · 91% score highlighted/)
+    const green = () => canvas.evaluate(c => (c as HTMLCanvasElement).getContext('2d')!.getImageData(22, 52, 1, 1).data[1])
+    expect(await green()).toBeGreaterThan(100)
+    await dialog.getByText('Hide mask').click()
+    expect(await green()).toBe(0)
+    await select.selectOption({ index: 1 })
+    await expect(dialog).toContainText('No depth data')
+    expect(requests).toEqual(['/sessions/sess-a/grounded-sam2.json', '/sessions/sess-a/keyframes/kf-00001.jpg'])
+    await dialog.getByLabel('Source photo').selectOption({ index: 1 })
+    await expect(dialog).toContainText('could not be verified')
+    await expect(canvas).toBeHidden()
+    await dialog.getByText('Close').click()
+    for (const invalid of [
+      { engine: 'rf-detr-seg-small' }, { scanId: 'other' }, { sessionId: 'other' },
+      { frames: [{ ...frame, file: '../untrusted.jpg' }] }, { frames: Array(17).fill(frame) },
+    ]) {
+      sidecar = { ...valid, ...invalid }
+      await review.click()
+      await expect(dialog).toContainText('No matching masks')
+      await expect(canvas).toBeHidden()
+      await page.keyboard.press('Escape')
+      await expect(dialog).toHaveCount(0)
+    }
+    expect(requests.filter(p => p.includes('/keyframes/'))).toHaveLength(2)
   })
 
   test('MegaDetector omits room prompts and offers a separate wildlife download', async ({ page }) => {

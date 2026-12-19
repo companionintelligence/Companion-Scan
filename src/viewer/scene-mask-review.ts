@@ -2,6 +2,48 @@ import type { SceneObservation } from '../world/scene-graph.ts'
 
 type Source = NonNullable<SceneObservation['sourceView']>
 
+/** Match the worker's 32 MiB cap, including compressed or chunked responses. */
+export async function maskResource(url: string, signal: AbortSignal) {
+  const limit = 32 << 20
+  const response = await fetch(url, { signal, referrerPolicy: 'no-referrer', cache: 'no-store', redirect: 'error' })
+  if (!response.ok || !response.body || Number(response.headers.get('content-length')) > limit) {
+    await response.body?.cancel()
+    throw new Error('Mask evidence unavailable')
+  }
+  const reader = response.body.getReader()
+  const chunks: Uint8Array<ArrayBuffer>[] = []
+  let size = 0
+  for (;;) {
+    const { value, done } = await reader.read()
+    if (done) return new Blob(chunks)
+    if ((size += value.byteLength) > limit) {
+      await reader.cancel()
+      throw new Error('Mask evidence too large')
+    }
+    chunks.push(value)
+  }
+}
+
+export function maskPngBytes(png: unknown, width: number, height: number) {
+  if (typeof png !== 'string' || png.length > 8 << 20 || !png.startsWith('iVBORw0KGgo')) return
+  const bytes = Uint8Array.from(atob(png), c => c.charCodeAt(0))
+  if (bytes.length < 24) return
+  const header = new DataView(bytes.buffer)
+  if (header.getUint32(16) === width && header.getUint32(20) === height) return bytes
+}
+
+export function tintMask(ctx: CanvasRenderingContext2D, original: ImageData, mask: ImageBitmap) {
+  ctx.drawImage(mask, 0, 0, original.width, original.height)
+  const tinted = ctx.getImageData(0, 0, original.width, original.height)
+  const pixels = tinted.data
+  const mint = [77, 244, 197]
+  for (let i = 0; i < pixels.length; i += 4) {
+    const alpha = 0.48 * pixels[i]! / 255
+    for (let c = 0; c < 3; ++c) pixels[i + c] = original.data[i + c]! * (1 - alpha) + mint[c]! * alpha
+  }
+  return tinted
+}
+
 /** Match all provenance fields before using a mask. A later job can reuse the
  * same frame and object label, but place a different mask at this index. */
 export async function selectedMask(data: unknown, session: string, scanId: string, view: Source) {
@@ -18,12 +60,9 @@ export async function selectedMask(data: unknown, session: string, scanId: strin
   if (![width, height].every(size => Number.isSafeInteger(size) && size > 0 && size <= 8192) ||
       !Array.isArray(frame.instances)) return
   const item = frame.instances[index]
-  if (item?.review?.length !== 0 || typeof item.maskPng !== 'string' || item.maskPng.length > 8 << 20 ||
-      !item.maskPng.startsWith('iVBORw0KGgo') || JSON.stringify(item.bboxPx) !== JSON.stringify(view.bboxPx)) return
-  const bytes = Uint8Array.from(atob(item.maskPng), c => c.charCodeAt(0))
-  if (bytes.length < 24) return
-  const header = new DataView(bytes.buffer)
-  if (header.getUint32(16) !== width || header.getUint32(20) !== height) return
+  if (item?.review?.length !== 0 || JSON.stringify(item.bboxPx) !== JSON.stringify(view.bboxPx)) return
+  const bytes = maskPngBytes(item.maskPng, width, height)
+  if (!bytes) return
   const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))
   if (Array.from(digest, b => b.toString(16).padStart(2, '0')).join('') !== maskSha256) return
   return new Blob([bytes], { type: 'image/png' })
@@ -71,23 +110,15 @@ export function offerMask(container: HTMLElement, canvas: HTMLCanvasElement, url
     button.disabled = true
     button.textContent = 'Checking mask…'
     try {
-      const response = await fetch(url, { signal, referrerPolicy: 'no-referrer', cache: 'no-store', redirect: 'error' })
-      if (!response.ok || Number(response.headers.get('content-length')) > 32 << 20) throw new Error()
-      const data: unknown = await response.json()
+      const response = await maskResource(url, signal)
+      const data: unknown = JSON.parse(await response.text())
       const blob = await selectedMask(data, session, scanId, view)
       if (!blob || signal.aborted) throw new Error()
       const mask = await createImageBitmap(blob)
       try {
         if (signal.aborted) return
         original = ctx.getImageData(0, 0, canvas.width, canvas.height)
-        ctx.drawImage(mask, 0, 0, canvas.width, canvas.height)
-        tinted = ctx.getImageData(0, 0, canvas.width, canvas.height)
-        const pixels = tinted.data
-        const mint = [77, 244, 197]
-        for (let i = 0; i < pixels.length; i += 4) {
-          const alpha = 0.48 * pixels[i]! / 255
-          for (let c = 0; c < 3; ++c) pixels[i + c] = original.data[i + c]! * (1 - alpha) + mint[c]! * alpha
-        }
+        tinted = tintMask(ctx, original, mask)
         show(true)
         button.disabled = false
         const joined = joinedMask(data, view)

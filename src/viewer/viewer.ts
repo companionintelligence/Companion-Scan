@@ -192,6 +192,7 @@ import { editorScanFindings, findLikelyDuplicates, hasMeasuredBox, healthObject,
 import { type CaptureReview, type CaptureReviewFinding } from '../shared/capture-review'
 import { jobRowMarkup } from './job-row'
 import { bindMaskControls } from './mask-controls'
+import { reviewFrameMasks } from './frame-mask-review'
 import { isMaskEngine, maskEngineName } from '../shared/mask-engines'
 import { originDecalPlan, transformPoint } from '../world/geo'
 import { mirroredPlacementCount, placementFlagHtml, worldReadoutHtml } from './georef-hud'
@@ -7014,16 +7015,25 @@ function renderJobs(jobs: WorldJob[]): void {
         row.querySelector('.viewer-job-row-main')?.appendChild(link)
       }
     }
-    if (job.type === 'grounded-sam2' && !scansRefused && job.artifacts?.some(a => a.type === 'grounded-sam2-output')) {
-      const session = world?.scans.find(scan => scan.scanId === job.scanId)?.sessionId
-      if (session && isServerSessionId(session)) {
+    if (job.type === 'grounded-sam2' && !scansRefused && job.status === 'completed' && job.outcome !== 'skipped' &&
+        job.artifacts?.some(a => a.type === 'grounded-sam2-output')) {
+      const scanId = job.scanId
+      const session = world?.scans.find(scan => scan.scanId === scanId)?.sessionId
+      const engine = job.payload?.engine ?? 'grounded-sam2'
+      if (scanId && isServerSessionId(session) && isMaskEngine(engine)) {
+        const review = document.createElement('button')
+        review.className = 'ed-btn is-line'
+        review.type = 'button'
+        review.textContent = 'Review latest masks'
+        review.setAttribute('aria-haspopup', 'dialog')
+        review.onclick = () => void reviewFrameMasks({ sessionId: session, scanId, engine })
         const link = document.createElement('a')
-        const wildlife = job.payload?.engine === 'megadetector-sam2'
+        const wildlife = engine === 'megadetector-sam2'
         const file = wildlife ? 'megadetector-sam2.json' : 'grounded-sam2.json'
         link.href = signedHref(`/sessions/${encodeURIComponent(session)}/${file}`, '')
         link.download = file
         link.textContent = wildlife ? 'Download latest animal sightings (.json)' : 'Download latest masks (.json)'
-        row.querySelector('.viewer-job-row-main')?.appendChild(link)
+        row.querySelector('.viewer-job-row-main')?.append(review, link)
       }
     }
     list.appendChild(row)
