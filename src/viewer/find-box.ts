@@ -71,7 +71,7 @@ export function createFindBox(host: FindBoxHost, doc: Document = document): Find
     found = host.find(asked)
     at = Math.min(at, Math.max(0, found.length - 1))
     // "2 things called lamp", or with words left out only how many are left.
-    const counted = /(^|[\s,])-/.test(asked) ? `${found.length} ${found.length === 1 ? 'thing' : 'things'}` : thingsCalled(found.length, asked)
+    const counted = /(^|[\s,])-|(?:^|\s)in\s/i.test(asked) ? `${found.length} ${found.length === 1 ? 'thing' : 'things'}` : thingsCalled(found.length, asked)
     // Search knows only the rooms that opened, so it says which it couldn't look in (docs/factory/31-editor-opening/0001).
     const missing = host.missing?.() ?? []
     const answer = missing.length > 0

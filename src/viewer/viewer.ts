@@ -7,7 +7,7 @@
  */
 import * as THREE from 'three'
 import { matchesObjectFilter, parseObjectFilter } from './object-filter'
-import { displayLabel, filterCatalogue, labelOptions, type CatalogueItem } from './catalogue-filter'
+import { displayLabel, findTerms, rankThings, labelOptions, type CatalogueItem } from './catalogue-filter'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { TransformControls } from 'three/addons/controls/TransformControls.js'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
@@ -350,6 +350,7 @@ interface Label3D {
 
 interface InventoryItem {
   id: string
+  observedAt?: string | null
   /** The label the reconstruction produced. The row shows userLabel over it when there is one. */
   label: string
   scanId: string
@@ -742,6 +743,12 @@ let groundGrid: THREE.GridHelper | null = null
 let labels: Label3D[] = []
 /** What is typed in Find a thing. Empty admits everything. */
 let objectFilter = parseObjectFilter('')
+let findScans: Set<string> | null = null
+
+function matchesFind(label: Label3D): boolean {
+  return (!findScans || findScans.has(label.scanId ?? '')) && matchesObjectFilter(label.text, objectFilter)
+}
+
 // The point cloud, the labels and the detection bounds each have one switch: globalLayerVisible.points, .labels and
 // .detections. Show's switches write it through setLayerVisible() (F-41).
 let detectionBoundsObjects: THREE.Object3D[] = []
@@ -1762,7 +1769,7 @@ function isLabelVisible(label: Label3D): boolean {
   if (label.object && (hiddenByPatch(label.object) || splatReview?.excludes(label.object))) return false
   // The Views-panel text filter. Applied here rather than at label creation so
   // typing re-filters the existing scene instead of forcing a world reload.
-  if (!matchesObjectFilter(label.text, objectFilter)) return false
+  if (!matchesFind(label)) return false
   // An overlay chip follows its own overlay's checkbox, which lives on the
   // group above the marker rather than on the marker itself.
   if (label.visibilityGate && !objectRenderable(label.visibilityGate)) return false
@@ -2221,6 +2228,7 @@ function openPlace(projectId: string, roomId: string | null = null): void {
     currentProject = knownProjects.find((project) => project.projectId === projectId) ?? null
     placeRead = null
     setText('toolbar-project-name', homePanelHost.placeName())
+    findBox?.clear()
     findBox?.refresh()
     refreshPanel()
   }
@@ -2655,9 +2663,12 @@ function openThingRow(row: CatalogueRow, roomId: string): void {
 
 /** One catalogue row: a Thing, or an object no Thing claims, with the item focusItem() flies to. */
 interface CatalogueRow {
-  /** The item in the first scan it was seen in. focusItem() needs its position, not just its scan. */
+  /** The latest sighting supplies both the answer and its focus target. */
   item: InventoryItem
+  /** The original edit target stays stable even as a newer sighting becomes the answer in Find. */
+  first: InventoryItem
   catalogue: CatalogueItem
+  seenAt: number | null
 }
 
 /**
@@ -2668,16 +2679,24 @@ function catalogueRows(): CatalogueRow[] {
   const rows = new Map<string, CatalogueRow>()
   const edits = resolvedEdits()
   for (const scan of world?.scans ?? []) {
+    const captured = Date.parse(scan.capturedAt ?? '')
     for (const item of inventoryItems(scan.scanId, edits)) {
+      const observation = Date.parse(item.observedAt ?? '')
+      const seenAt = Number.isFinite(observation) ? observation : Number.isFinite(captured) ? captured : null
       const row = rows.get(item.id)
       if (row) {
+        // The server may return walks in any order. A missing date must not outrank a measured one.
+        if (seenAt !== null && (row.seenAt === null || seenAt > row.seenAt)) {
+          row.item = item
+          row.seenAt = seenAt
+        }
         row.catalogue = {
           ...row.catalogue,
           scanIds: [...row.catalogue.scanIds, scan.scanId],
           userLabel: row.catalogue.userLabel ?? item.userLabel,
         }
       } else {
-        rows.set(item.id, { item, catalogue: catalogueItemOf(item) })
+        rows.set(item.id, { item, first: item, catalogue: catalogueItemOf(item), seenAt })
       }
     }
   }
@@ -2699,7 +2718,7 @@ function itemDisplayLabel(item: InventoryItem): string {
  * Resolves with why it didn't save, or null.
  */
 async function saveThingName({ node, row }: PickedThing, label: string | null): Promise<string | null> {
-  const thing = row?.item.originTargetId ? row.item : null
+  const thing = row?.first.originTargetId ? row.first : null
   try {
     if (thing) {
       await postEditPatch({ scope: 'thing', targetId: thing.id, scanId: thing.scanId, originTargetId: thing.originTargetId!, label })
@@ -6782,6 +6801,7 @@ function inventoryItems(scanId: string | null = null, edits: ResolvedEdits = res
         id: thing.thingId,
         label: thing.canonicalLabel,
         scanId: observation?.scanId ?? thing.lastSeenScanId,
+        observedAt: observation?.observedAt,
         position: edit.position ?? observation?.worldPos ?? thing.position,
         confidence: observation?.confidence ?? null,
         source: 'thing' as const,
@@ -8779,16 +8799,24 @@ const findBox: FindBox | null = !DESK_ON ? null : createFindBox({
     // Until the place's record is in, `world` can be the place left, whose things aren't this one's.
     if (!placeIsRead()) return []
     const { rows, things, rooms, floors } = panelState()
-    const found = new Set(filterCatalogue([...rows.values()].map((row) => row.catalogue), { query: words }).map((one) => one.id))
     const names = roomNamesByFloor(rooms, floors)
-    return things.filter((thing) => found.has(thing.id)).map((thing): FoundThing => {
-      const at = Date.parse(world?.scans.find((scan) => scan.scanId === rows.get(thing.id)!.item.scanId)?.capturedAt ?? '')
-      return { ...thing, where: seenIn(names.get(thing.roomId) ?? HOME_COPY.noRoom, Number.isFinite(at) ? at : null) }
+    return rankThings(things, thing => rows.get(thing.id)!.catalogue, names, words).map((thing): FoundThing => {
+      return { ...thing, where: seenIn(names.get(thing.roomId) ?? HOME_COPY.noRoom, rows.get(thing.id)!.seenAt) }
     })
   },
   typed(words) {
     const wasActive = !objectFilter.isEmpty
-    objectFilter = parseObjectFilter(words)
+    const query = findTerms(words)
+    objectFilter = query.filter
+    findScans = null
+    if (query.location.length) {
+      const { rooms, floors } = panelState()
+      const names = roomNamesByFloor(rooms, floors)
+      const ids = new Set(names.keys())
+      findScans = new Set((world?.scans ?? []).filter(scan => query.here(names.get(homeRoomOf(scan, ids)) ?? '')).map(scan => scan.scanId))
+      // Even a request for everything in one room must hide the other rooms' markers.
+      objectFilter.isEmpty = false
+    }
     // An emptied box hands the things' visibility back to the layers. One a patch hid stays hidden: only Show it, under
     // the list of things, brings it back (F-20).
     if (wasActive && objectFilter.isEmpty) for (const label of labels) if (label.object) label.object.visible = !hiddenByPatch(label.object)
@@ -10097,7 +10125,7 @@ function decorateRoomChips(): void {
   }
   // In the editor a thing taken out, or one Find a thing leaves out, gives its name to the next biggest.
   const shown = (label: Label3D): boolean =>
-    !DESK_ON || (!(label.object && hiddenByPatch(label.object)) && matchesObjectFilter(label.text, objectFilter))
+    !DESK_ON || (!(label.object && hiddenByPatch(label.object)) && matchesFind(label))
   for (const things of groups.values()) {
     const named = namedThingIds(things.filter((thing) => shown(thing.label)))
     things.sort((a, b) => b.size - a.size || (b.confidence ?? 1) - (a.confidence ?? 1))
