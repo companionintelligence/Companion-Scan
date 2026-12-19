@@ -3,7 +3,7 @@ import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { rotationToQuat } from '../server/colmap/colmap_model.ts'
 import { gaussian, lookAtGl, matMul, mulberry32, mulVec, rotY, type ToyView, type V3 } from '../tests/unit/server/toy_sfm_scene.ts'
-import { kitchen, renderKitchen, type Visibility } from './virtual-scan-scene.ts'
+import { instanceLabels, kitchen, renderKitchen, type Visibility } from './virtual-scan-scene.ts'
 export { scoreVirtualScan } from './virtual-scan-score.ts'
 
 export const scenarios = ['kitchen', 'dropout', 'tracking-reset', 'rotation-only', 'wrong-track'] as const
@@ -34,7 +34,7 @@ export function kitchenWalk(scenario: Scenario) {
   })
 }
 
-export async function writeVirtualScan(parent: string, scenario: Scenario = 'kitchen', options: { width?: number } = {}) {
+export async function writeVirtualScan(parent: string, scenario: Scenario = 'kitchen', options: { width?: number; masks?: boolean } = {}) {
   if (!scenarios.includes(scenario)) throw Error('Unknown virtual scan scenario')
   const width = options.width ?? 480
   if (!Number.isInteger(width) || width % 4 || width < 64 || width > 1280) throw Error('Expected a width divisible by 4 from 64 to 1280')
@@ -43,6 +43,9 @@ export async function writeVirtualScan(parent: string, scenario: Scenario = 'kit
   const sessionDir = join(parent, 'sess-virtual-' + scenario)
   await mkdir(parent, { recursive: true })
   await mkdir(sessionDir, { mode: 0o700 })
+  const maskDir = options.masks ? join(parent, scenario + '.masks') : null
+  if (maskDir) await mkdir(maskDir, { mode: 0o700 })
+  const maskFrames = []
   const { Jimp } = await import('jimp')
   const frames: TruthFrame[] = []
   const dropped = scenario === 'dropout' ? [3, 4, 11, 14] : []
@@ -57,7 +60,17 @@ export async function writeVirtualScan(parent: string, scenario: Scenario = 'kit
     if (dropped.includes(sample)) continue
     const index: number = records.length
     const file = 'kf-' + String(index).padStart(5, '0') + '.jpg'
-    const { rgba, visible } = renderKitchen(view, width, height, focalPx)
+    const { rgba, visible, depthMm, instanceIds } = renderKitchen(view, width, height, focalPx)
+    if (maskDir) {
+      const mask = file.replace('.jpg', '.ids.u8')
+      const depth = file.replace('.jpg', '.depth.u16le')
+      const bytes = Buffer.alloc(depthMm.byteLength)
+      for (let i = 0; i < depthMm.length; i++) bytes.writeUInt16LE(depthMm[i], i * 2)
+      await writeFile(join(maskDir, mask), instanceIds, { flag: 'wx', mode: 0o600 })
+      await writeFile(join(maskDir, depth), bytes, { flag: 'wx', mode: 0o600 })
+      // Always the rendering pose, even for shuffled or reset tracking.
+      maskFrames.push({ ...view, file, mask, depth })
+    }
     // Jimp.fromBitmap reads the entire backing buffer. Keep the renderer's
     // dedicated Uint8Array even for thumbnails small enough for Node's pool.
     const jpeg = await Jimp.fromBitmap({ data: rgba, width, height }).getBuffer('image/jpeg', { quality: 92 })
@@ -79,5 +92,17 @@ export async function writeVirtualScan(parent: string, scenario: Scenario = 'kit
   }
   await writeFile(join(sessionDir, 'keyframes.jsonl'), records.map(r => JSON.stringify(r)).join('\n') + '\n')
   await writeFile(join(parent, scenario + '.truth.json'), JSON.stringify(truth, null, 2) + '\n', { flag: 'wx', mode: 0o600 })
-  return { sessionDir, files: frames.map(f => f.file), records, truth }
+  if (maskDir) {
+    const manifest = {
+      schemaVersion: 1, scenario, labels: instanceLabels,
+      intrinsics: { width, height, fx: focalPx, fy: focalPx, cx: width / 2, cy: height / 2 },
+      pose: 'camera-to-world, rotation rows, position in metres, +X right +Y up -Z forward',
+      layout: 'row-major, top-left pixel centre (0.5, 0.5), no header or padding',
+      mask: 'uint8 first-hit index into labels, 0 = no hit',
+      depth: 'uint16 little-endian axial millimetres, 0 = no hit',
+      frames: maskFrames,
+    }
+    await writeFile(join(maskDir, 'manifest.json'), JSON.stringify(manifest, null, 2) + '\n', { flag: 'wx', mode: 0o600 })
+  }
+  return { sessionDir, maskDir, files: frames.map(f => f.file), records, truth }
 }

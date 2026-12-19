@@ -22,6 +22,14 @@ The second command only writes the fixture. The third requires a local COLMAP in
 | `wrong-track` | Same images as the clean walk, recorded poses paired to the wrong samples | The solved images still fit the room. Scan flags a tracking path mismatch and recommends a rescan. |
 | `rotation-only` | Turn at a fixed spot without walking | No usable reconstruction |
 
+## Check visible instance masks and depth
+
+Add `--masks` to either runner command to write a sibling `<scenario>.masks/` directory. For example, run `node scripts/virtual-scan-run.ts ./mask-checks all --solve --masks`. The [alignment and isolation tests](../../tests/unit/server/virtual_scan_paths.test.ts) reproject each pixel to its known surface, check the island hides the cabinets, and compare replay bytes with the option off and on. Only the JPEGs and `keyframes.jsonl` belong in a capture. Keep the answer files out of uploads, training and reconstruction.
+
+Read `manifest.json` in each mask directory. Each frame pairs the JPEG filename and original walk sample with two raw arrays, both in top-to-bottom row order with no header or padding. An `.ids.u8` byte is the index of the nearest visible instance in `labels`. The walls share the `room` ID. Floor and ceiling have separate IDs. Each `.depth.u16le` value is an unsigned 16-bit little-endian axial depth in millimetres. Zero means no hit in either array.
+
+For pixel `(x, y)`, multiply `[(x + 0.5 - cx) / fx, (cy - y - 0.5) / fy, -1]` by the depth in metres. Multiply this vector by the frame's camera-to-world rotation matrix and add its position. Use the manifest pose even when testing a tracking fault. It is the pose used to render the image. The [synthetic renderer](../../scripts/virtual-scan-scene.ts) provides visible surfaces only. The solve score below measures reconstruction independently of these masks.
+
 ## Replay and score
 
 `writeVirtualScan(parent, scenario, { width: 480 })` in [virtual-scan-paths.ts](../../scripts/virtual-scan-paths.ts) writes a new `sess-virtual-<scenario>` directory containing JPEGs and `keyframes.jsonl`. The returned `files` and `records` can drive a multipart replay. Use only the frame files and records as input. Keep the sibling `<scenario>.truth.json` separate. It supplies the exact camera paths, geometry and visible pixel boxes for later checks. Bounds are left, top, right, bottom with exclusive right and bottom. The deterministic [renderer](../../scripts/virtual-scan-scene.ts) uses OpenGL camera axes, metres and a centered pinhole lens.

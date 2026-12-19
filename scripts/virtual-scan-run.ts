@@ -5,8 +5,8 @@ import { parseArgs } from 'node:util'
 import { runColmapPoses } from '../server/colmap/colmap_poses.ts'
 import { scenarios, scoreVirtualScan, writeVirtualScan, type Scenario } from './virtual-scan-paths.ts'
 
-async function run(root: string, scenario: Scenario, solve: boolean) {
-  const { sessionDir, truth } = await writeVirtualScan(root, scenario)
+async function run(root: string, scenario: Scenario, solve: boolean, masks: boolean) {
+  const { sessionDir, truth } = await writeVirtualScan(root, scenario, { masks })
   const countViews = (name: string) => truth.frames.filter(f => f.visible[name]?.pixels > 0).length
   const capture = { scenario, frames: truth.frames.length, dropped: truth.dropped.length,
     floorViews: countViews('floor'), ceilingViews: countViews('ceiling') }
@@ -39,18 +39,18 @@ async function run(root: string, scenario: Scenario, solve: boolean) {
 }
 
 if (import.meta.main) {
-  const { values, positionals } = parseArgs({ allowPositionals: true, options: { solve: { type: 'boolean' } } })
+  const { values, positionals } = parseArgs({ allowPositionals: true, options: { solve: { type: 'boolean' }, masks: { type: 'boolean' } } })
   const [destination, scenario = 'all'] = positionals
   const selected = scenarios.filter(name => scenario === 'all' || name === scenario)
   if (!destination || positionals.length > 2 || !selected.length) {
-    throw Error('Usage: node scripts/virtual-scan-run.ts <new-output-directory> [all|' + scenarios.join('|') + '] [--solve]')
+    throw Error('Usage: node scripts/virtual-scan-run.ts <new-output-directory> [all|' + scenarios.join('|') + '] [--solve] [--masks]')
   }
   const root = resolve(destination)
   await mkdir(root, { mode: 0o700 })
   delete process.env.SCAN_COMPUTE_DIR
   const rows = []
   for (const name of selected) {
-    const row = await run(root, name, values.solve ?? false)
+    const row = await run(root, name, values.solve ?? false, values.masks ?? false)
     rows.push(row)
     console.log(JSON.stringify(row))
     if (!row.passed) process.exitCode = 1
