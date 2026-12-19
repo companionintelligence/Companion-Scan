@@ -19,6 +19,7 @@
  * Run: npx playwright test --project=chromium-mock mock-rtc-room
  */
 import { test, expect, type Page } from '@playwright/test'
+import { openLiveMenu, skipUnlessLiveFeed } from './support/live-feed'
 import { startArScan } from './support/start-scan'
 import { openScanSheet } from './support/scan-sheet'
 
@@ -45,21 +46,6 @@ async function startBroadcasting(page: Page, room: string): Promise<void> {
   await startArScan(page, { url: `/?mock=xr8&world=${encodeURIComponent(room)}` })
   await openScanSheet(page, 'save')
   await page.click('#panel-stream-btn')
-}
-
-/**
- * The live feed is opt-in (src/rtc/feature.ts). A build started without VITE_ENABLE_WEBRTC_LIVE=true has no Live button
- * and no broadcaster, so every test here waited out its timeout and was listed in tests/known-failures.json. It is
- * skipped by name instead, and runs when the flag is on (FN-094).
- */
-async function skipUnlessLiveFeed(page: Page): Promise<void> {
-  await page.goto('/404.html')
-  const enabled = await page.evaluate(async () => {
-    // @ts-expect-error browser-runtime specifier, resolved by Vite in the page — not resolvable by tsc
-    const feature = await import('/src/rtc/feature.ts')
-    return (feature as { WEBRTC_LIVE_ENABLED?: unknown }).WEBRTC_LIVE_ENABLED === true
-  })
-  test.skip(!enabled, 'the live feed is off in this build: start Vite with VITE_ENABLE_WEBRTC_LIVE=true')
 }
 
 test.describe('live-feed room rendezvous', () => {
@@ -95,6 +81,7 @@ test.describe('live-feed room rendezvous', () => {
 
   test('the editor shows the room it is actually using', async ({ page }) => {
     await page.goto('/viewer.html?world=some-other-world')
+    await openLiveMenu(page)
     await page.click('#btn-livefeed')
 
     // Hardcoded "default" here was not cosmetic: the Connect handler reads

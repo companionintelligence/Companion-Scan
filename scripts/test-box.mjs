@@ -3,6 +3,8 @@
  * test-box.mjs — self-contained automated test loop for a single box.
  *
  *   npm run test:box
+ *   TEST_BOX_METAL=1 TEST_BOX_PROJECTS=chromium-mock npm run test:box -- tests/mock-splat-toolbox.spec.ts
+ *   VITE_ENABLE_WEBRTC_LIVE=true TEST_BOX_PROJECTS=webkit-iphone15,webkit-desktop,chromium-mock npm run test:box -- tests/ar-scan.spec.ts tests/mock-rtc-*.spec.ts
  *
  * Boots an isolated API server (node server/main.ts: mock inference, :8100, data under .test-run/)
  * plus a Vite dev server (:5273) proxying to it, generates the test corpus if

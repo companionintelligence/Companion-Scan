@@ -90,6 +90,10 @@ export default defineConfig({
         launchOptions: {
           ...chromiumExecutable,
           args: [
+            // Large splats in software can stall even a click or screenshot.
+            // Keep the default software run available on every host.
+            ...(process.platform === 'darwin' && process.env['TEST_BOX_METAL'] === '1'
+              ? ['--enable-gpu', '--use-angle=metal'] : []),
             '--use-fake-ui-for-media-stream',
             '--use-fake-device-for-media-stream',
             // The dev server's cert is self-signed. `ignoreHTTPSErrors` covers
