@@ -46,6 +46,7 @@ import { apiUrl } from '../shared/api-base.ts'
 import { rotationAngleDeg } from '../shared/pose-math.ts'
 import { asScaleMode, type ScaleMode } from '../world/scale-mode.ts'
 import { FRAME_JPEG_MAX_LONG_EDGE_PX, FRAME_JPEG_QUALITY, encodeFrameJpeg, fitLongEdge } from './frame-image.ts'
+import { coverageDepth, type CoverageDepth } from './coverage-depth.ts'
 import { encodeKeyframeDepth, type EncodedKeyframeDepth } from './keyframe-depth.ts'
 import { SIGN_IN_STATUSES } from '../page-upload-queue.ts'
 import { KEYFRAME_DEPTH_ENABLED } from './keyframe-depth-feature.ts'
@@ -309,6 +310,9 @@ function scaleModeNow(provider: Pick<ARProvider, 'scaleMode'>): ScaleMode | unde
 }
 
 export class KeyframeStreamer {
+  // A 413 retry discards the depth part, and therefore its foreground evidence.
+  // Keep these grids out of the wire payload and the offline upload store.
+  private readonly coverageGrids = new WeakMap<EncodedKeyframeDepth, CoverageDepth>()
   private _opts: Required<KeyframeStreamerOptions>
   /** The options the caller gave, which win over the dense cadence. */
   private _given: KeyframeStreamerOptions
@@ -956,6 +960,10 @@ export class KeyframeStreamer {
     if (this._opts.depth && frame.depth) {
       try {
         depth = await encodeKeyframeDepth(frame.depth, { width: w, height: h })
+        if (this.onAcceptedView) {
+          const grid = coverageDepth(frame.depth, depth.meta.intrinsics)
+          if (grid) this.coverageGrids.set(depth, grid)
+        }
       } catch (e) {
         console.warn('[keyframes] depth not sent with this frame:', e)
       }
@@ -1026,7 +1034,8 @@ export class KeyframeStreamer {
         if (!kept && kf.sessionId === this._sessionId && !this._halted) {
           if (ok) {
             this._sent++
-            this._callListener('onAcceptedView', () => this.onAcceptedView?.(kf.meta))
+            const grid = kf.depth && this.coverageGrids.get(kf.depth)
+            this._callListener('onAcceptedView', () => this.onAcceptedView?.(grid ? { ...kf.meta, coverageDepth: grid } : kf.meta))
             if (this._signInNeeded || this._kept) this._takenAgain()
           } else {
             this._failed++

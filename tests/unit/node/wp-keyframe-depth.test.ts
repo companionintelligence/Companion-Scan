@@ -380,6 +380,7 @@ async function streamOne(
   options: KeyframeStreamerOptions,
   expectedUploads = 1,
   onStatus?: (status: StreamerStatus) => void,
+  onView?: KeyframeStreamer['onAcceptedView'],
 ): Promise<unknown[][]> {
   uploads.length = 0
   const calls: unknown[][] = []
@@ -400,6 +401,7 @@ async function streamOne(
   try {
     const streamer = new KeyframeStreamer(provider, { pollIntervalMs: 5, minIntervalMs: 0, ...options })
     streamer.onStatus = onStatus ?? null
+    streamer.onAcceptedView = onView ?? null
     await streamer.start()
     // Longer than the back-off before a third attempt (500 ms and 1 s), which one test waits through.
     const deadline = Date.now() + 5000
@@ -472,4 +474,15 @@ test('a 413 on the last attempt still gets the colour frame sent: dropping depth
   ])
   assert.equal(last?.sent, 1)
   assert.equal(last?.failed, 0)
+})
+
+test('a local visibility grid follows the acknowledged depth part, never the wire or a JPEG-only retry', async () => {
+  const observed: boolean[] = []
+  for (const drop of [false, true]) {
+    if (drop) answers.push(413)
+    await streamOne(frameWith(ramp(48,64)), { depth: true }, drop ? 2 : 1, undefined,
+      view => observed.push(!!view.coverageDepth))
+    for (const body of uploads) assert.ok(!String(body.get('meta')).includes('coverageDepth'))
+  }
+  assert.deepEqual(observed, [true, false])
 })

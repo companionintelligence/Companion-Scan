@@ -1,5 +1,6 @@
 import { projectToFrame, type ProjectableFrame } from '../shared/frame-projection.ts'
 import type { ScenePlane } from '../world/types.ts'
+import { blockedByDepth, type CoverageDepth } from './coverage-depth.ts'
 import { ViewArc, usableLens, type ArcLens, type ArcProgress } from './view-arc.ts'
 import type { Pose } from '../ar/provider'
 import type { ScaleMode } from '../world/scale-mode'
@@ -13,6 +14,7 @@ export interface AcceptedView {
   capturedAt?: number
   intrinsics?: ArcLens
   motionBlurPx?: number
+  coverageDepth?: CoverageDepth
 }
 
 type Band = 'down' | 'up' | 'level'
@@ -112,7 +114,7 @@ export function viewSummary({ count, arc, object }: PhotoGuide): string {
  * of how much of a surface the photos actually see.
  */
 export class RoomPhotoViews {
-  private lenses: ProjectableFrame[] = []
+  private lenses: (ProjectableFrame & { grid?: CoverageDepth })[] = []
   private epoch = -1
   private run: string | null = null
   private samples: Record<'down' | 'up', Sample[]> = { down: [], up: [] }
@@ -160,8 +162,10 @@ export class RoomPhotoViews {
       // Retain acknowledged lenses, never image bytes. Decimate the older
       // sweep instead of forgetting the start of a long walk.
       if (this.lenses.length >= 128) this.lenses = this.lenses.filter((_,i) => i % 2 === 0)
+      const grid = frame.coverageDepth
+      const registered = grid && grid.lens.width === frame.intrinsics.width && grid.lens.height === frame.intrinsics.height
       this.lenses.push({ pose: { position: sample.position, rotation: { ...frame.pose.rotation } },
-        intrinsics: { ...frame.intrinsics } })
+        intrinsics: { ...frame.intrinsics, ...(registered ? grid.lens : {}) }, ...(registered ? { grid } : {}) })
     }
     this.arc.accept(frame.pose, ray, metric, frame.capturedAt, frame.intrinsics)
     if (Math.abs(ray.y) >= STEEP) {
@@ -195,7 +199,7 @@ export class RoomPhotoViews {
     }
   }
 
-  /** Framing hint only. Occlusion and colour are checked by the mesh worker. */
+  /** Framing hint. Registered depth can veto an occluded view, but cannot prove completeness. */
   missingSurface(planes: readonly ScenePlane[] | undefined, epoch: number, run: string | null) {
     if (this.epoch !== epoch || this.run !== run || !this.lenses.length || !planes) return
     let wall = 0
@@ -215,15 +219,22 @@ export class RoomPhotoViews {
       for (let i=0; i<4; i++) {
         const corner = p.outline[Math.floor(n*i/4)]
         const target = { x:.4*center.x+.6*corner[0], y:.4*center.y+.6*corner[1], z:.4*center.z+.6*corner[2] }
+        let obstructed = false
         if (this.lenses.some(lens => {
           const hit = projectToFrame(lens,target,{ farM: 16 })
           if (!hit) return false
           const x = hit.u/lens.intrinsics.width, y = hit.v/lens.intrinsics.height
-          return Math.min(x,y,1-x,1-y) > .06
+          if (Math.min(x,y,1-x,1-y) <= .06) return false
+          if (lens.grid && blockedByDepth(lens.grid, x, y, hit.depthM)) {
+            obstructed = true
+            return false
+          }
+          return true
         })) continue
         const pos = this.lenses.at(-1)!.pose.position
         const high = target.y > pos.y+.55, low = target.y < pos.y-.55
         const name = label === 'wall' ? 'wall '+wall : 'the '+label
+        if (obstructed) return 'Part of '+name+' is hidden. If clear, try a side view.'
         return 'Aim ' + (high ? 'up ' : low ? 'down ' : '') + 'at '+name+'. Overlap the edge.'
       }
     }
