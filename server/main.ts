@@ -6278,6 +6278,15 @@ async function exportLayerSources(scans: readonly ScanManifest[]): Promise<Map<s
   return byScan
 }
 
+// One filename is shared across builds. Tie the editor's automatic download both to the actual bytes
+// and to the saved scans, placements and edits that produced them. Job status changes are irrelevant.
+function exportSourceRevision(world: WorldProject): string {
+  return createHash('sha256').update(JSON.stringify([
+    world.worldId, world.name, world.georefVersion, world.sceneGraph?.revision, world.patchRevision,
+    world.scans.map(scan => [scan.scanId, scan.filename, scan.capturedAt, scan.localToWorld, scan.areaId]),
+  ])).digest('hex')
+}
+
 /**
  * `export-world`: one tagged glTF for the whole Place (world_export.ts). Reads
  * each scan's GLB as the viewer does, composes them in the Place frame, and
@@ -6342,6 +6351,8 @@ async function _runExportWorldJob(slug: string, jobId: string, signal?: AbortSig
         url: `/worlds/${encodeURIComponent(safeSlug(slug))}/export.glb`,
         metadata: {
           bytes: exported.bytes.byteLength,
+          sha256: createHash('sha256').update(exported.bytes).digest('hex'),
+          sourceRevision: exportSourceRevision(world),
           ...(world.sceneGraph ? {sceneRevision:world.sceneGraph.revision} : {}),
           scanCount: exported.scanCount,
           thingCount: exported.thingCount,
@@ -9723,8 +9734,19 @@ app.get('/worlds/:slug/export.glb', async (c) => {
     if (published && published.metadata?.sceneRevision !== world.sceneGraph.revision)
       return c.json({error:'The saved graph changed. Run export-world again to get the current GLB.'},409)
   }
+  // The editor pins a build. Existing direct links without a job ID still request the latest file.
+  const requested = c.req.query('jobId')
+  const build = requested === undefined ? undefined : world.jobs
+    .find(job => job.jobId === requested && job.type === 'export-world' && job.status === 'completed')
+    ?.artifacts?.find(artifact => artifact.type === 'world-glb')?.metadata
+  if (requested !== undefined && (!build || build['sourceRevision'] !== exportSourceRevision(listedWorld(world)))) {
+    return c.json({ error: 'This export is no longer current. Build the Place again.' }, 409)
+  }
   const data = await readBytes(worldExportPath(slug)).catch(() => null)
   if (!data) return c.json({ error: 'World export has not been built. Queue an export-world job for this world first.' }, 404)
+  if (build && build['sha256'] !== createHash('sha256').update(data).digest('hex')) {
+    return c.json({ error: 'Another export replaced this file. Build the Place again.' }, 409)
+  }
   return new Response(data, {
     headers: {
       'Content-Type': 'model/gltf-binary',

@@ -81,7 +81,12 @@ test('export-world with includeLayers: each scan\'s layers on disk under its nod
     const splatRecord = asked.scanNode(ROOM).listChildren().find((node) => node.getName() === 'gaussian-splat')!.getExtras()['layer'] as Record<string, unknown>
     assertEquals([splatRecord['file'], splatRecord['frame']], ['1700000000101_room.splat.glb', 'scan'])
 
+    const pinned = (id: string) => server.get('/worlds/default/export.glb?jobId=' + encodeURIComponent(id))
+    assertEquals((await pinned(asked.job.jobId)).status, 200)
+    assertEquals((await pinned('unknown')).status, 409)
     const plain = await exportOnce(server)
+    assertEquals((await pinned(plain.job.jobId)).status, 200)
+    assertEquals((await pinned(asked.job.jobId)).status, 409, 'the later export replaced the requested bytes')
     assertFalse(plain.job.result?.includes('layer') ?? true, plain.job.result)
     const plainMetadata = plain.job.artifacts?.find((artifact) => artifact.type === 'world-glb')?.metadata ?? {}
     assertFalse(Object.hasOwn(plainMetadata, 'layerCount'), JSON.stringify(plainMetadata))
@@ -110,6 +115,7 @@ test('a share link to a world whose scan records its owner: nothing it reads car
       '/worlds/default/jobs',
       '/worlds/default/inventory',
       '/worlds/default/export.glb',
+      '/worlds/default/export.glb?jobId=' + encodeURIComponent(job.jobId),
       `/worlds/default/scans/${ROOM}`,
     ]) {
       const reply = await server.get(path, viewer)

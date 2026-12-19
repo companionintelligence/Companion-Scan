@@ -76,3 +76,36 @@ export function filterCatalogue(items: readonly CatalogueItem[], filter: Catalog
 function labelKey(label: string): string {
   return label.trim().toLocaleLowerCase()
 }
+
+/** A qualifier like "in Kitchen" narrows the search. Without it, retain comma/space alternatives. */
+export function findTerms(words: string) {
+  const parts = /^(?:(.+?)\s+)?in\s+(.+)$/i.exec(words.trim())
+  const filter = parseObjectFilter(parts ? parts[1] : words)
+  const location = parts?.[2]?.toLowerCase().split(/\s+/) ?? []
+  return {
+    filter,
+    location,
+    here: (where: string) => location.every(word => where.toLowerCase().includes(word)),
+  }
+}
+
+/** Match both the old and edited names. More matching terms, then an exact display name, win.
+ * A room or level can improve a label's rank, but cannot itself turn an unrelated item into a hit. */
+export function rankThings<T extends { id: string, roomId: string }>(
+  items: readonly T[], catalogue: (item: T) => CatalogueItem, names: ReadonlyMap<string, string>, words: string,
+): T[] {
+  const { filter, here } = findTerms(words)
+  const terms = [...new Set(filter.include)]
+  const matches: Array<{ item: T, count: number, exact: boolean }> = []
+  for (const item of items) {
+    const where = (names.get(item.roomId) ?? '').toLowerCase()
+    if (!here(where)) continue
+    const row = catalogue(item)
+    const label = displayLabel(row).toLowerCase()
+    const labels = label + ' ' + row.aiLabel.toLowerCase()
+    if (!matchesObjectFilter(labels, filter)) continue
+    const count = terms.filter(term => labels.includes(term) || where.includes(term)).length
+    matches.push({ item, count, exact: terms.includes(label) || label === terms.join(' ') })
+  }
+  return matches.sort((a, b) => b.count - a.count || Number(b.exact) - Number(a.exact)).map(hit => hit.item)
+}

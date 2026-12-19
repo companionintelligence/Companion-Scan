@@ -10,7 +10,7 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { displayLabel, filterCatalogue, labelOptions, type CatalogueItem } from '../../../src/viewer/catalogue-filter.ts'
+import { displayLabel, filterCatalogue, rankThings, labelOptions, type CatalogueItem } from '../../../src/viewer/catalogue-filter.ts'
 
 const chair: CatalogueItem = { id: 'thing-chair', aiLabel: 'chair', userLabel: null, scanIds: ['scan-a', 'scan-b'] }
 const lamp: CatalogueItem = { id: 'thing-lamp', aiLabel: 'lamp', userLabel: 'floor lamp', scanIds: ['scan-a'] }
@@ -108,4 +108,33 @@ test('filtering returns a new array and leaves the input unchanged', () => {
   const kept = filterCatalogue(catalogue, { query: 'chair', scanId: 'scan-a', label: 'chair' })
   assert.notEqual(kept, catalogue)
   assert.equal(JSON.stringify(catalogue), before)
+})
+
+const localItems = [
+  { ...desk, id: 'old-label', roomId: 'study' },
+  { ...desk, id: 'new-label', roomId: 'library', userLabel: 'Desk' },
+  { ...lamp, id: 'light', roomId: 'study' },
+  { ...chair, id: 'seat', roomId: 'unknown' },
+]
+const rooms = new Map([['study','Study · Ground'], ['library','Library · Upstairs'], ['unknown','Hall · No floor set']])
+const search = (words: string) => rankThings(localItems, item => item, rooms, words).map(item => item.id)
+
+test('an explicit room or floor narrows alternatives and keeps exclusions and renamed items', () => {
+  assert.deepEqual(search('desk, lamp in study ground'), ['old-label', 'light'])
+  assert.deepEqual(search('in Upstairs'), ['new-label'])
+  assert.deepEqual(search('desk in upstairs'), ['new-label'])
+  assert.deepEqual(search('desk in No floor set'), [])
+  assert.deepEqual(search('chair in No floor set'), ['seat'])
+  assert.deepEqual(search('-desk in STUDY'), ['light'])
+  assert.deepEqual(search('chair -chair in Hall'), [])
+})
+
+test('location boosts a matching label and exact names beat an older alias, without changing catalogue order', () => {
+  assert.deepEqual(search('desk'), ['new-label', 'old-label'])
+  assert.deepEqual(search('study desk'), ['old-label', 'new-label'])
+  assert.deepEqual(search('desk upstairs'), ['new-label', 'old-label'])
+  assert.deepEqual(search('study'), [])
+  assert.deepEqual(search('desk -writing'), ['new-label'])
+  assert.deepEqual(search('in study'), ['old-label', 'light'])
+  assert.equal(localItems[0]!.id, 'old-label')
 })

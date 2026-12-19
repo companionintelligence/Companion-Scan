@@ -212,12 +212,12 @@ function withStandIn(scanId: string, label: string, size: number, standIn: numbe
  * The editor's rooms: the kitchen stands on its newest scan, lined up, and has an older one that isn't, which lies beside
  * it. The hall has one scan.
  */
-function nameThings(chips: Chip[], filter = '') {
+function nameThings(chips: Chip[], filter = '', findScans: Set<string> | null = null) {
   const scans = [{ scanId: 's-new', areaId: 'kitchen' }, { scanId: 's-old', areaId: 'kitchen' }, { scanId: 's-hall', areaId: 'hall' }]
   const deskRoomScans = new Set<string>()
   const decorate = new Function(
     'THREE', 'labels', 'deskRoomScans', 'world', 'scanLinedUp', 'editor', 'namedThingIds', 'chipWords', 'thingTitle', 'viewThingUnsure',
-    'matchesObjectFilter', 'objectFilter', 'NO_ROOM_ID', 'loadedScans', 'scanGeometryBounds',
+    'matchesObjectFilter', 'objectFilter', 'findScans', 'NO_ROOM_ID', 'loadedScans', 'scanGeometryBounds',
     `const DESK_ON = true, homePicked = 'kitchen', roomScanIds = new Set()
     let marksStale = true, markCount = 0
     const viewRooms = () => [{ room: { id: 'kitchen' }, scanIds: ['s-new', 's-old'] }, { room: { id: 'hall' }, scanIds: ['s-hall'] }]
@@ -227,12 +227,13 @@ function nameThings(chips: Chip[], filter = '') {
     ${viewerFunction('homeRoomOf')}
     ${viewerFunction('hiddenByPatch')}
     ${viewerFunction('markedThing')}
+    ${viewerFunction('matchesFind')}
     ${viewerFunction('decorateRoomChips')}
     return decorateRoomChips`,
   )(
     THREE, chips, deskRoomScans, { scans }, (scan: { scanId: string }) => scan.scanId === 's-new',
     { getInspectorData: (target: THREE.Object3D) => ({ label: target.userData['label'], confidence: target.userData['confidence'] }) },
-    namedThingIds, chipWords, thingTitle, viewThingUnsure, matchesObjectFilter, parseObjectFilter(filter), NO_ROOM_ID,
+    namedThingIds, chipWords, thingTitle, viewThingUnsure, matchesObjectFilter, parseObjectFilter(filter), findScans, NO_ROOM_ID,
     new Map(scans.map((manifest) => [manifest.scanId, { manifest }])), scanGeometryBounds,
   ) as () => void
   decorate()
@@ -249,6 +250,12 @@ test('a room names the five biggest things of the scans it stands on, and a scan
   const { named, deskRoomScans } = nameThings(chips)
   assert.deepEqual(named, ['bed', 'box', 'coat', 'jar', 'pan', 'pot', 'sofa', 'tin'])
   assert.deepEqual(deskRoomScans, ['s-new'], 'the scans whose things are marked while the view is in the kitchen')
+})
+
+test('a room qualifier leaves marks only in matching scans', () => {
+  const chips = [sized('s-new', 'desk lamp', 2), sized('s-hall', 'floor lamp', 3)]
+  assert.deepEqual(nameThings(chips, 'lamp', new Set(['s-hall'])).named, ['floor lamp'])
+  assert.deepEqual(nameThings(chips, 'lamp', new Set()).named, [])
 })
 
 test('a thing taken out, or one Find a thing leaves out, gives its name to the next biggest', () => {
