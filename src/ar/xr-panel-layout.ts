@@ -16,7 +16,7 @@
  */
 import type { Pose } from './provider.ts'
 import { rotateVector } from './xr-camera-model.ts'
-import { MIN_SYNC_DISTANCE_M } from './floor-mark.ts'
+import { MIN_SYNC_DISTANCE_M } from '../shared/room-sync.ts'
 
 /** The card's size in metres: readable at arm's length without filling the view. */
 export const PANEL_SIZE_M = { width: 0.44, height: 0.3 } as const

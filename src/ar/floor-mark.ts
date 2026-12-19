@@ -4,9 +4,9 @@ import type { Vec3, SceneGraphSummary } from '../world/types.ts'
 import { castSceneRay, type SceneRayHit } from '../spatial/scene-raycast.ts'
 import type { StoredDetection } from '../scene/store.ts'
 import { isFiniteVec3 } from './scene-geometry.ts'
+import { MIN_SYNC_DISTANCE_M } from '../shared/room-sync.ts'
 
-/** Use a baseline long enough to compare the direction across phones and headsets. */
-export const MIN_SYNC_DISTANCE_M = 0.6
+export { MIN_SYNC_DISTANCE_M }
 
 interface Origin {
   position: Vec3
