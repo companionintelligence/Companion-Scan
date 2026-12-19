@@ -2571,9 +2571,11 @@ async function main() {
       roomPhotoViews.accept(view, scanFrameEpochs.currentEpoch, store.arRunId)
     }
   }
-  function photoGuide() {
+  function photoGuide(planes?: readonly ScenePlane[]) {
     if (cameraHeld?.verdict || !kfStreamer.active || headsetPreview(provider)) return null
-    return roomPhotoViews.guide(scanFrameEpochs.currentEpoch, store.arRunId, walkKind === 'object')
+    const object = walkKind === 'object'
+    return roomPhotoViews.guide(scanFrameEpochs.currentEpoch, store.arRunId, object,
+      object ? undefined : planes ?? provider.sceneGraph?.snapshot().planes)
   }
   kfStreamer.onStatus = (s) => {
     cameraFrames.onStatus(s)
@@ -2747,7 +2749,6 @@ async function main() {
     if (endingScan || finishSheet?.open) return
     autoCapture.paused = true
     const detections = walkDetections()
-    const quality = currentQualitySummary()
     const server = appHasNoServer() ? null : walkServerName()
     // The capability report is read once per server and kept (src/shared/server-capabilities.ts): Home has read it.
     const builds = server === null ? 'unknown' : await Promise.race([
@@ -2758,15 +2759,19 @@ async function main() {
     // A return to the camera to repair a mark must not discard the chosen room or Place.
     let place = finishDraft ? finishDraft.place : selectedProject
     if (place?.projectId === selectedProject?.projectId) place = selectedProject
+    // A tracking reset or photo acknowledgement may have arrived during the capability check.
+    const quality = currentQualitySummary()
     const photos = photoGuide()
     const canMark = nativeActive && walkKind !== 'object' && (!!provider.sceneGraph || phoneSync.lost) && !readOnlyScanner
     const sheet = openFinishSheet(document, {
       photos, headset, xrEnded,
       sweep: photos || cameraHeld?.verdict || headsetPreview(provider) ? null : roomSweep.missing,
-      ready: verdictShown === 'ready',
+      ready: verdictShown === 'ready' && (cameraHeld?.verdict ?? quality.status) === 'ready',
       things: detections.size,
       walkMs: walkStartedAt === null ? 0 : performance.now() - walkStartedAt,
-      driftEvents: quality.driftEvents,
+      // driftEvents is the legacy name for fast motion, never a count of tracking resets.
+      frameShifts: quality.frameShifts ?? 0,
+      guidanceCodes: cameraHeld?.verdict ? undefined : quality.guidanceCodes,
       lowLightFrames: quality.lowLightFrames,
       kind: walkKind,
       labels: [...detections.values()].map((det) => det.label),
@@ -3801,6 +3806,7 @@ async function main() {
       && !finishSheet?.open && snap.lighting !== 'too-dark' && snap.driftRisk !== 'high'
     roomSweep.observe(walkKind === 'object' ? 'object' : 'room',
       recordingPose ? frame.pose.rotation : null, frame.epoch, frame.timestampMs)
+    const photos = photoGuide(planes)
     updateCamera(snap, walkKind === 'object' ? undefined : roomCoverage({
       planes,
       epoch: frame.epoch,
@@ -3808,8 +3814,8 @@ async function main() {
       trackingOnly: headsetPreview(provider),
       photosSent: latestKeyframeCount,
       setupAvailable: scene?.roomSetupAvailable ?? false,
-      framingHint: recordingPose ? roomPhotoViews.missingSurface(planes, frame.epoch, store.arRunId) : undefined,
-    }))
+      framingHint: recordingPose ? photos?.framingHint : undefined,
+    }), photos)
 
     // Sample how much light the camera is getting, on a live frame rather than
     // a captured one. This is the whole fix for the 19:40 dark-room session:
@@ -4197,7 +4203,7 @@ async function main() {
    * Sending pill, Things and Finish. Nothing here decides the verdict: it is today's, as the old chip showed it, and a
    * scan whose recording is held (src/ar/reanchor-flow.ts) is not ready whatever it holds so far.
    */
-  function updateCamera(snap: QualitySnapshot, coverage?: RoomCoverage): void {
+  function updateCamera(snap: QualitySnapshot, coverage?: RoomCoverage, photos = photoGuide()): void {
     if (!cameraHud) return
     if (nativeActive) void startingPair.check(performance.now())
     const heldHint = reanchor.heldHint
@@ -4207,7 +4213,6 @@ async function main() {
     const walkMs = walkStartedAt === null ? 0 : now - walkStartedAt
     const sending = sendingWatch.state(now, navigator.onLine)
     const trackingOnly = headsetPreview(provider)
-    const photos = photoGuide()
     const sweep = cameraHeld?.verdict || photos || trackingOnly ? null : roomSweep.missing
     // An unfinished pass can lower a ready verdict. Never promote a tracking
     // hold or a rescan warning, even if every direction has been covered.

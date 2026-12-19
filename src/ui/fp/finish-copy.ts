@@ -5,6 +5,8 @@
  * server's name as the camera's coach says it (beta-red).
  */
 
+import type { CaptureGuidanceCode } from '../../shared/capture-guidance.ts'
+
 export const FINISH_COPY = {
   // A15
   notComplete: "Some of the floor wasn't seen. Keep scanning to fill the outlined tiles or save it as it is.",
@@ -60,16 +62,24 @@ export function walkTime(ms: number): string {
   return minutes % 60 === 0 ? `${hours} h` : `${hours} h ${minutes % 60} min`
 }
 
-/** A15's verdict line: today's verdict in words. Ready reads with what was found and how long it took. */
-export function verdictLine(ready: boolean, count: number, ms: number): string {
-  return ready ? `Looks complete. ${things(count)} found in ${walkTime(ms)}.` : FINISH_COPY.notComplete
+/** A warning about light, motion or upload progress is not evidence of a missing floor. */
+export function verdictLine(ready: boolean, count: number, ms: number, codes?: readonly CaptureGuidanceCode[]): string {
+  if (ready) return `Looks complete. ${things(count)} found in ${walkTime(ms)}.`
+  if (!codes || codes.includes('sparse-floor')) return FINISH_COPY.notComplete
+  if (codes.includes('tracking-interrupted') || codes.includes('closure-gap')) return 'Check that the walls line up before using this scan.'
+  if (codes.includes('no-uploaded-keyframe')) return 'No 3D photos have arrived yet. Check the connection.'
+  if (codes.includes('low-point-count')) return 'Move slowly past textured surfaces to collect more 3D points.'
+  if (codes.includes('low-light')) return 'Add light and revisit the dark areas.'
+  if (codes.includes('fast-motion')) return 'Repeat the fast parts of your walk more slowly.'
+  if (codes.includes('reflective-surfaces')) return 'Check mirrors and glass from a different angle.'
+  return 'Check the room edges before saving. You can keep scanning for more detail.'
 }
 
-/** A15's trouble lines, only for what happened: the phone losing its place, then the dark. */
-export function troubleLines(driftEvents: number, lowLightFrames: number): string[] {
+/** A15's trouble lines use tracking segments, never the legacy speed counter. */
+export function troubleLines(frameShifts: number, lowLightFrames: number): string[] {
   const lines: string[] = []
-  if (driftEvents > 0) {
-    const times = driftEvents === 1 ? 'once' : driftEvents === 2 ? 'twice' : `${driftEvents} times`
+  if (frameShifts > 0) {
+    const times = frameShifts === 1 ? 'once' : frameShifts === 2 ? 'twice' : `${frameShifts} times`
     lines.push(`The phone lost its place ${times}, so parts may be out of place.`)
   }
   if (lowLightFrames > 0) lines.push(FINISH_COPY.tooDark)

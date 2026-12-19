@@ -8,6 +8,7 @@
  */
 import { viewHint, type PhotoGuide } from '../../capture/room-photo-views.ts'
 import type { MissingSweep } from '../../capture/room-sweep.ts'
+import type { CaptureGuidanceCode } from '../../shared/capture-guidance.ts'
 import { backStack, type BackStack } from './back-stack.ts'
 import { fpButton, setButtonUnavailable } from './button.ts'
 import { h, iconEl } from './dom.ts'
@@ -41,7 +42,8 @@ export interface FinishFacts {
   xrEnded?: boolean
   things: number
   walkMs: number
-  driftEvents: number
+  frameShifts: number
+  guidanceCodes?: readonly CaptureGuidanceCode[]
   lowLightFrames: number
   kind: WalkKind
   /** The labels of the walk's things, for the suggested name. */
@@ -150,20 +152,30 @@ function growHero(doc: Document, hero: HTMLElement, from: DOMRect | null): void 
   ], { duration: HERO_GROW_MS, easing: 'cubic-bezier(0.2, 0, 0, 1)' })
 }
 
+function finishTitle(facts: FinishFacts): string {
+  if (facts.xrEnded) return 'AR ended. Review your scan.'
+  const codes = facts.guidanceCodes
+  if (codes?.includes('tracking-not-started')) return 'Wait for tracking to start before scanning.'
+  if (codes?.includes('tracking-lost')) return 'Hold still until tracking returns, or save as it is.'
+  const object = facts.kind === 'object'
+  const hint = facts.photos && (!object || facts.photos.object) ? viewHint(facts.photos, !!facts.headset) : null
+  if (hint) return `${hint} Or save as it is.`
+  if (codes?.includes('too-dark')) return 'Add light and rescan the dark areas, or save as it is.'
+  // Room coverage cannot tell us whether every side of a single object was captured.
+  if (object) return FINISH_COPY.checkObject
+  if (facts.sweep) {
+    const missing = facts.sweep === 'both' ? 'floor and ceiling' : facts.sweep
+    return `Keep scanning to include the ${missing}, or save as it is.`
+  }
+  return verdictLine(facts.ready, facts.things, facts.walkMs, codes)
+}
+
 export function openFinishSheet(doc: Document, facts: FinishFacts, deps: FinishDeps, stack: BackStack = backStack()): FinishSheet {
   const hero = h(doc, 'div', 'fp-finish-hero')
   deps.drawHero(hero)
   const object = facts.kind === 'object'
-  const hintForPhoto = facts.photos && (!object || facts.photos.object) ? viewHint(facts.photos, !!facts.headset) : null
-  // Room coverage cannot tell us whether every side of a single object was captured.
-  const verdict = facts.xrEnded ? 'AR ended. Review your scan.' : hintForPhoto
-    ? `${hintForPhoto} Or save as it is.`
-    : object
-      ? FINISH_COPY.checkObject
-      : facts.sweep
-        ? `Keep scanning to include the ${facts.sweep === 'both' ? 'floor and ceiling' : facts.sweep}, or save as it is.`
-        : verdictLine(facts.ready, facts.things, facts.walkMs)
-  const trouble = troubleLines(facts.driftEvents, facts.lowLightFrames).map((line) => note(doc, line, 'fp-finish-trouble'))
+  const verdict = finishTitle(facts)
+  const trouble = troubleLines(facts.frameShifts, facts.lowLightFrames).map((line) => note(doc, line, 'fp-finish-trouble'))
 
   // Once saving begins the sheet is left only by its own buttons or by leave().
   let saving = false

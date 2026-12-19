@@ -1,6 +1,6 @@
 import { projectToFrame, type ProjectableFrame } from '../shared/frame-projection.ts'
 import type { ScenePlane } from '../world/types.ts'
-import { ViewArc, type ArcLens, type ArcProgress } from './view-arc.ts'
+import { ViewArc, usableLens, type ArcLens, type ArcProgress } from './view-arc.ts'
 import type { Pose } from '../ar/provider'
 import type { ScaleMode } from '../world/scale-mode'
 
@@ -18,11 +18,13 @@ export interface AcceptedView {
 type Band = 'down' | 'up' | 'level'
 type Ray = { x: number, y: number, z: number }
 type Sample = { ray: Ray, position: Pose['position'] }
-export type PhotoStep = Band | 'side' | 'shallow' | 'arc'
+export type PhotoStep = Band | 'side' | 'shallow' | 'arc' | 'surface'
 export interface PhotoGuide {
   next: PhotoStep | null
   arc?: ArcProgress
   object?: boolean
+  /** A measured surface outside every acknowledged photo crop in this segment. */
+  framingHint?: string
   turn?: 'left' | 'right'
   /** Current tracking epoch. Eight headings, plus two upward and two downward views. */
   count: Record<Band, number>
@@ -62,6 +64,7 @@ function sideways(a: Sample, b: Sample): boolean {
 
 export function viewHint(guide: PhotoGuide, headset: boolean): string | null {
   switch (guide.next) {
+    case 'surface': return guide.framingHint ?? 'Check the room edges from another angle.'
     case 'down': return guide.count.down
       ? 'From another spot, tilt down at the floor edge.'
       : 'Tilt down. Include the floor beside furniture.'
@@ -110,6 +113,10 @@ export function viewSummary({ count, arc, object }: PhotoGuide): string {
  */
 export class RoomPhotoViews {
   private lenses: ProjectableFrame[] = []
+  // Once a sampled target was actually in a usable view, thinning the camera
+  // history must not make it disappear. A changed target must earn its own hit.
+  private readonly seenTargets = new Set<string>()
+  private readonly missedTargets = new Set<string>()
   private epoch = -1
   private run: string | null = null
   private samples: Record<'down' | 'up', Sample[]> = { down: [], up: [] }
@@ -124,6 +131,8 @@ export class RoomPhotoViews {
 
   reset(): void {
     this.lenses = []
+    this.seenTargets.clear()
+    this.missedTargets.clear()
     this.epoch = -1
     this.run = null
     this.samples = { down: [], up: [] }
@@ -153,10 +162,21 @@ export class RoomPhotoViews {
     const sample = { ray, position: { ...frame.pose.position } }
     // Headings describe camera angles only. Arbitrary 8th Wall units cannot confirm a step.
     const metric = frame.scaleMode === 'native-metric' || frame.scaleMode === 'webxr-metric'
-    if (metric && frame.intrinsics) {
-      // Retain acknowledged lenses, never image bytes. Decimate the older
-      // sweep instead of forgetting the start of a long walk.
-      if (this.lenses.length >= 128) this.lenses = this.lenses.filter((_,i) => i % 2 === 0)
+    if (metric && frame.intrinsics && usableLens(frame.intrinsics)) {
+      // Discard the most redundant adjacent lens if planes have not arrived
+      // yet. Preserve unique directions and viewpoints over a long walk.
+      if (this.lenses.length >= 128) {
+        let best = Infinity, remove = 1
+        for (let i=1; i<this.lenses.length; i++) {
+          const a = this.lenses[i-1].pose, b = this.lenses[i].pose
+          const p = a.position, q = b.position, r = a.rotation, s = b.rotation
+          const distance = (p.x-q.x)**2+(p.y-q.y)**2+(p.z-q.z)**2
+          const delta = distance + 1 - Math.abs(r.x*s.x + r.y*s.y + r.z*s.z + r.w*s.w)
+          if (delta < best) { best = delta; remove = i }
+        }
+        this.lenses.splice(remove,1)
+      }
+      this.missedTargets.clear()
       this.lenses.push({ pose: { position: sample.position, rotation: { ...frame.pose.rotation } },
         intrinsics: { ...frame.intrinsics } })
     }
@@ -195,9 +215,10 @@ export class RoomPhotoViews {
   /** Framing hint only. Occlusion and colour are checked by the mesh worker. */
   missingSurface(planes: readonly ScenePlane[] | undefined, epoch: number, run: string | null) {
     if (this.epoch !== epoch || this.run !== run || !this.lenses.length || !planes) return
+    let hint: string | undefined
     let wall = 0
     for (const p of planes.slice(0, 64)) {
-      if ((p.epoch ?? 0) !== epoch || !(p.areaM2 > .25) || p.outline.length < 3 || !p.semanticLabel) continue
+      if ((p.epoch ?? 0) !== epoch || !Number.isFinite(p.areaM2) || !(p.areaM2 > .25) || p.outline.length < 3 || !p.semanticLabel) continue
       const label = p.semanticLabel
       if (!['floor','ceiling','wall','table','desk','counter','shelf'].includes(label)) continue
       if (label === 'wall') wall++
@@ -212,18 +233,27 @@ export class RoomPhotoViews {
       for (let i=0; i<4; i++) {
         const corner = p.outline[Math.floor(n*i/4)]
         const target = { x:.4*center.x+.6*corner[0], y:.4*center.y+.6*corner[1], z:.4*center.z+.6*corner[2] }
-        if (this.lenses.some(lens => {
+        const key = [label,target.x,target.y,target.z].join('/')
+        if (this.seenTargets.has(key)) continue
+        if (!this.missedTargets.has(key) && this.lenses.some(lens => {
           const hit = projectToFrame(lens,target,{ farM: 16 })
           if (!hit) return false
           const x = hit.u/lens.intrinsics.width, y = hit.v/lens.intrinsics.height
           return Math.min(x,y,1-x,1-y) > .06
-        })) continue
+        })) {
+          if (this.seenTargets.size >= 1024) this.seenTargets.delete(this.seenTargets.values().next().value!)
+          this.seenTargets.add(key)
+          continue
+        }
+        if (this.missedTargets.size < 1024) this.missedTargets.add(key)
+        if (hint) continue
         const pos = this.lenses.at(-1)!.pose.position
         const high = target.y > pos.y+.55, low = target.y < pos.y-.55
         const name = label === 'wall' ? 'wall '+wall : 'the '+label
-        return 'Aim ' + (high ? 'up ' : low ? 'down ' : '') + 'at '+name+'. Overlap the edge.'
+        hint = 'Aim ' + (high ? 'up ' : low ? 'down ' : '') + 'at '+name+'. Overlap the edge.'
       }
     }
+    return hint
   }
 
   private turn(): PhotoGuide['turn'] {
@@ -235,12 +265,13 @@ export class RoomPhotoViews {
     return undefined
   }
 
-  guide(epoch: number, run: string | null, object = false): PhotoGuide | null {
+  guide(epoch: number, run: string | null, object = false, planes?: readonly ScenePlane[]): PhotoGuide | null {
     if (this.epoch < 0 || this.epoch !== epoch || this.run !== run) return null
     const count = { down: this.samples.down.length, level: this.headings.size, up: this.samples.up.length }
     const arc = this.arc.progress()
     if (!arc && (object || !(count.level || count.up || count.down || this.shallow))) return null
-    const status = { count, ...(arc ? { arc } : {}) }
+    const framingHint = object ? undefined : this.missingSurface(planes, epoch, run)
+    const status = { count, ...(arc ? { arc } : {}), ...(framingHint ? { framingHint } : {}) }
     const next = arc && !arc.complete ? 'arc' : null
     if (object) return { ...status, next, object }
     // Get one of each before asking for a second angle, so a short walk still sees both ends of the room.
@@ -250,6 +281,9 @@ export class RoomPhotoViews {
     if (this.metric && !this.shifted) return { next: 'side', ...status }
     if (count.down < 2) return { next: 'down', ...status }
     if (count.up < 2) return { next: 'up', ...status }
-    return { next: this.shallow ? next : 'shallow', ...status }
+    if (!this.shallow) return { next: 'shallow', ...status }
+    // A full sweep of camera directions can still miss a measured surface.
+    // Give it priority over an optional object arc, even after a completed arc.
+    return { next: framingHint ? 'surface' : next, ...status }
   }
 }

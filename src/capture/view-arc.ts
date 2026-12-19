@@ -28,7 +28,7 @@ export interface ArcProgress {
   correction?: ArcCorrection
 }
 
-function usable(lens: ArcLens): boolean {
+export function usableLens(lens: ArcLens): boolean {
   const { width, height, fx, fy, cx, cy, fovYDeg } = lens
   if (!Number.isSafeInteger(width) || !Number.isSafeInteger(height) || width <= 0 || height <= 0) return false
   if (fx === undefined && fy === undefined && cx === undefined && cy === undefined)
@@ -112,7 +112,7 @@ export class ViewArc {
 
   accept(pose: View['pose'], ray: Vector, metric: boolean, at?: number, lens?: ArcLens): void {
     if (this.done) return
-    if (at === undefined || !Number.isFinite(at) || at < 0 || !lens || !usable(lens)) {
+    if (at === undefined || !Number.isFinite(at) || at < 0 || !lens || !usableLens(lens)) {
       this.interrupt()
       return
     }
