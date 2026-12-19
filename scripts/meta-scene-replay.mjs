@@ -109,14 +109,65 @@ function record(camera, index, first, bytes) {
   }
 }
 
-export async function replayMetaScene(capture, output) {
-  const input = resolve(capture), out = resolve(output)
+async function cameras(input) {
   for (const dir of ['.', 'frames', 'right', 'bounds']) {
     check((await lstat(join(input, dir))).isDirectory(), 'Expected a real capture directory')
   }
   const left = readCameras(JSON.parse(await load(join(input, 'transforms.json'))))
   const right = readCameras(JSON.parse(await load(join(input, 'transforms-right.json'))), 'right')
   check(left.length === right.length && left.length <= 2000, 'Incomplete or oversized stereo capture')
+  return { left, right }
+}
+
+export async function replayMetaScene(capture, output) {
+  const input = resolve(capture)
+  const { left, right } = await cameras(input)
+  return exportSession(input, resolve(output), left, right)
+}
+
+// Discrete static map stops can span simulator restarts. Use separate exports
+// and never mint a continuous trajectory, query session or shared clock.
+export async function replayReferenceSet(capture, output) {
+  const input = resolve(capture), out = resolve(output)
+  const { left, right } = await cameras(input)
+  const groups = new Map(), seen = new Set()
+  let last = 0
+  for (const [i, camera] of left.entries()) {
+    const id = camera.session
+    check(Number.isSafeInteger(id) && id > 0 && id >= last && right[i].session === id, 'Invalid reference session')
+    for (const image of [camera, right[i]]) {
+      check(image.sha256 && !seen.has(image.sha256), 'Repeated or unhashed image in reference set')
+      seen.add(image.sha256)
+    }
+    if (!groups.has(id)) groups.set(id, { left: [], right: [] })
+    groups.get(id).left.push(camera)
+    groups.get(id).right.push(right[i])
+    last = id
+  }
+  check(groups.size <= 32, 'Too many reference sessions')
+  await mkdir(out, { mode: 0o700 })
+  try {
+    let scene
+    for (const [id, group] of groups) {
+      const dir = join(out, String(id)), dest = join(dir, 'measured')
+      await mkdir(dir, { mode: 0o700 })
+      await exportSession(input, dest, group.left, group.right)
+      const room = await load(join(dest, 'room.json'))
+      check(!scene || room.equals(scene), 'Reference coordinate frame changed')
+      scene = room
+    }
+    const manifest = { simulated: true, source: 'Meta XR Simulator', name: basename(input),
+      purpose: 'localization-reference-only', referenceSessions: [...groups.keys()] }
+    await writeFile(join(out, 'room.json'), scene, { flag: 'wx', mode: 0o600 })
+    await writeFile(join(out, 'replay.json'), JSON.stringify(manifest, null, 2) + '\n', { flag: 'wx', mode: 0o600 })
+    return manifest
+  } catch (err) {
+    await rm(out, { recursive: true, force: true })
+    throw err
+  }
+}
+
+async function exportSession(input, out, left, right) {
   const { room, plan, objects } = await groundTruth(input, left)
   const rawDir = join(out, 'sess-meta-raw'), posedDir = join(out, 'sess-meta-posed')
   const raw = [], posed = [], reference = [], baselines = [], digests = new Set()
@@ -217,8 +268,8 @@ export async function replayMetaSuite(capture, output) {
 
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
   const args = process.argv.slice(2)
-  const all = args[0] === '--all'
-  if (all) args.shift()
-  check(args.length === 2, 'Usage: node scripts/meta-scene-replay.mjs [--all] CAPTURE NEW_OUTPUT')
-  console.log(JSON.stringify(await (all ? replayMetaSuite : replayMetaScene)(args[0], args[1])))
+  const run = args[0] === '--all' ? replayMetaSuite : args[0] === '--references' ? replayReferenceSet : replayMetaScene
+  if (run !== replayMetaScene) args.shift()
+  check(args.length === 2, 'Usage: node scripts/meta-scene-replay.mjs [--all|--references] CAPTURE NEW_OUTPUT')
+  console.log(JSON.stringify(await run(args[0], args[1])))
 }
