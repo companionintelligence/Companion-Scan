@@ -368,7 +368,9 @@ export function sanitiseUploadMetadata(raw: string): SanitisedUpload {
   const stale = stalePhoneSync(meta)
   const receipt: Pick<SanitisedUpload, 'syncPointStatus'> = marked ? { syncPointStatus: stale ? 'rejected' : 'saved' } : {}
   if (stale) delete (meta.sceneGraph as Record<string, unknown>).syncAnchor
-  const claimedFlag = 'projectTransformRejected' in meta || 'syncPointStatus' in meta
+  // Only a server-side replacement can establish a receipt. Ignore client-supplied proofs even on the first upload.
+  const claimedFlag = 'projectTransformRejected' in meta || 'syncPointStatus' in meta || 'replacementProofs' in meta
+  delete meta['replacementProofs']
   delete meta['syncPointStatus']
   if (stale && marked) meta.syncPointStatus = 'rejected'
   delete meta['projectTransformRejected']

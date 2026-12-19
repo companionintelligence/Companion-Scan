@@ -69,6 +69,24 @@ export function uploadReplayKey(
   return hash.digest('hex')
 }
 
+// Undo restores the previous sidecar with its previous proofs. A counter alone can be reused after undo.
+// Keep only opaque proofs for keyed edits, never request digests, user data or raw replacement IDs.
+// A later accepted edit keeps its predecessors eligible until the bounded replay window expires.
+const proofOf = (id: string) => createHash('sha256').update(id).digest('base64url')
+
+export function recordReplacementProof(metadata: Record<string, unknown>, id: string): void {
+  const previous = metadata['replacementProofs']
+  const proofs = Array.isArray(previous)
+    ? previous.slice(1 - UPLOAD_REPLAY_MAX_KEYS).filter(v => typeof v === 'string' && /^[a-zA-Z0-9_-]{43}$/.test(v))
+    : []
+  metadata['replacementProofs'] = [...proofs, proofOf(id)]
+}
+
+export function hasReplacementProof(metadata: Record<string, unknown> | null, id: string): boolean {
+  const proofs = metadata?.['replacementProofs']
+  return Array.isArray(proofs) && proofs.length <= UPLOAD_REPLAY_MAX_KEYS && proofs.includes(proofOf(id))
+}
+
 interface Saved {
   key: string
   at: number
