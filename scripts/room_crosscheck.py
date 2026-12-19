@@ -14,6 +14,7 @@ from scan_tag_models import RF_SMALL, REVISIONS
 RF = "rf-detr-seg-small"
 SAM = "grounded-sam2"
 ALIASES = {"tv": "monitor", "dining table": "table", "couch": "sofa"}
+STORAGE = {"cabinet", "shelf", "dresser"}
 LARGE_FURNITURE = {"bed", "table", "sofa"}
 
 
@@ -72,7 +73,109 @@ def combine(frame, evidence, limit):
     frame["elapsedMs"] += evidence["elapsedMs"]
 
 
-def review(group, frames, rows):
+def trim_storage(group):
+    """One broad view can extend a storage unit far beyond the corroborated run."""
+    if group["label"] not in STORAGE:
+        return
+    cells = np.asarray(group["cells5cm"])
+    shared = cells[cells[:, 3] >= 2, :3]
+    if len(shared) < 100:
+        return
+    low, high = np.quantile((shared + 0.5) * 0.05, [0.02, 0.98], axis=0)
+    span = max(group["visibleSizeM"]["x"], group["visibleSizeM"]["z"])
+    supported = max(high[0] - low[0], high[2] - low[2])
+    if supported >= 0.4 and span >= 2 * supported:
+        fit_bounds(group, low, high)
+
+
+def fit_bounds(group, low, high):
+    # Never expand the measured extent to the edges of the quantized cells.
+    for k, lo, hi in zip("xyz", low, high):
+        origin = group["worldPos"][k]
+        radius = group["visibleSizeM"][k] / 2
+        lo, hi = max(lo - 0.025, origin - radius), min(hi + 0.025, origin + radius)
+        if hi > lo:
+            group["worldPos"][k] = round(float((lo + hi) / 2), 5)
+            group["visibleSizeM"][k] = round(float(hi - lo), 5)
+
+
+def fit_surface(group):
+    """Use repeated depth to identify a tabletop or wall art behind foreground clutter.
+
+    This refines only the visible bounding box. Keep the unfiltered votes
+    for duplicate and collision checks, including votes outside this slab.
+    """
+    if group["label"] not in ("table", "painting") or len(group["views"]) < 2:
+        return False
+    cells = np.asarray(group["cells5cm"])
+    repeated = cells[:, 3] >= 2
+    if repeated.sum() < 10:
+        return False
+    if group["label"] == "table":
+        bins = cells[:, 1:2]
+    else:
+        # Vote over gravity-aligned planes at five degree intervals. Each
+        # repeated cell votes once, even if one angle was photographed often.
+        xz = cells[:, (0, 2)]
+        theta = np.arange(36) * np.pi / 36
+        bins = np.rint((xz - xz.mean(axis=0)) @ np.vstack((np.cos(theta), np.sin(theta))))
+
+    def peak(axis):
+        positions, counts = np.unique(bins[repeated, axis], return_counts=True)
+        index = counts.argmax()
+        return counts[index], axis, positions[index]
+
+    count, axis, offset = max(map(peak, range(bins.shape[1])))
+    near = np.abs(bins[:, axis] - offset) <= 1
+    if group["label"] == "table":
+        # Reject narrow leg and shelf edges even if their heights repeat.
+        if (count < max(30, 0.35 * repeated.sum()) or near.mean() < 0.50 or
+                np.ptp(cells[near & repeated][:, (0, 2)], axis=0).min() < 4):
+            return False
+    elif near.mean() < 0.40 or near[repeated].mean() < 0.55 or np.ptp(cells[near, 1]) < 2:
+        return False
+
+    if not near.all():
+        fit_bounds(group, *np.quantile((cells[near, :3] + 0.5) * 0.05, [0.02, 0.98], axis=0))
+    return True
+
+
+def fixture_support(group, observations, pairs, fitted):
+    """A high-quality pair can resolve a weak prompt or one disputed view of wall art."""
+    painting = group["label"] == "painting"
+    if painting:
+        if (not fitted or group["visibleSizeM"]["y"] >= 1.8 or
+                sum("alternativeLabels" in m for _, _, m in observations.values()) > 1):
+            return False
+    elif group["label"] in STORAGE:
+        if any("alternativeLabels" in m for _, _, m in observations.values()):
+            return False
+    else:
+        return False
+
+    cells = group["_cells"]
+    for a, b in pairs:
+        masks = [observations[n][2] for n in (a, b)]
+        if any(m["maskSource"] != SAM or "alternativeLabels" in m for m in masks):
+            continue
+        low, high = sorted(m["detectorScore"] for m in masks)
+        quality = min(m["predictedIoU"] for m in masks)
+        common = overlap(cells[a], cells[b])
+        if painting:
+            if (low >= 0.35 and high >= 0.38 and quality >= 0.88 and
+                    common >= (0.50 if low >= 0.55 else 0.75) and len(cells[a] & cells[b]) >= 10):
+                return True
+        elif (low >= 0.30 and high >= 0.35 and quality >= 0.95 and
+              common >= 0.55 and len(cells[a] & cells[b]) >= 60):
+            # Require relief of at least one voxel on both horizontal axes.
+            # Closed doors and flat walls are repeatable rectangles too.
+            xz = np.asarray(list(cells[a] | cells[b]))[:, (0, 2)]
+            if np.linalg.eigvalsh(np.cov(xz.T)).min() > 1:
+                return True
+    return False
+
+
+def review(group, frames, rows, *, fitted=False):
     """Two different photos at least 5 cm apart. Repetition alone can reinforce hallucinations."""
     observations = {}
     for name, index in group["views"].items():
@@ -93,6 +196,8 @@ def review(group, frames, rows):
     stable = {name for name, (_, _, mask) in observations.items() if mask["maskSource"] == SAM
               and mask["detectorScore"] >= 0.30 and mask["predictedIoU"] >= 0.85}
     if len(strong) >= 4 or len({observations[name][0] for name in stable}) >= 4:
+        return None
+    if fixture_support(group, observations, pairs, fitted):
         return None
     if any("alternativeLabels" in m for _, _, m in observations.values()):
         return "conflicting-label"
@@ -210,18 +315,21 @@ def duplicate(a, b, shared, frames, rows, cache):
     return bool(ba) and len(ab | ba) >= 3
 
 
-def uncertain_bed(group, frames, rows):
+def uncertain_crop(group, frames, rows):
     """Keep weak, edge-clipped furniture crops in photos until a wider view resolves them."""
-    if group["label"] != "bed" or group["confidence"] >= 0.70:
+    if group["label"] not in STORAGE | {"bed"} or group["confidence"] >= 0.70:
         return False
     for name, index in group["views"].items():
         frame, row = frames[name], rows[name][0]
         if not row.get("simulated") and row.get("scaleMode") not in ("native-metric", "webxr-metric"):
             return False
         box = frame["instances"][index].get("bboxPx")
-        # One complete view is enough to exempt a small bed from this check.
+        # One complete view is enough to exempt a small piece of furniture.
         if not box or min(box[0], box[1], frame["width"]-1-box[2], frame["height"]-1-box[3]) > 0:
             return False
+    if group["label"] in STORAGE:
+        size = group["visibleSizeM"]
+        return size["y"] < 0.20 and max(size["x"], size["z"]) < 0.40
     # Project occupied cells onto the principal horizontal axes. A rotated
     # console can look broad in a world-aligned box. Trim isolated depth noise.
     xz = np.asarray(group["cells5cm"], dtype=float)[:, (0, 2)] * 0.05
@@ -231,15 +339,69 @@ def uncertain_bed(group, frames, rows):
     return short < 0.60 or long < 1.25
 
 
+def storage_pairs(groups, frames, rows):
+    """A drawer unit may be called a dresser from the front and a cabinet from the side."""
+    singles = []
+    for group in groups:
+        if len(group["views"]) != 1 or group["label"] not in ("cabinet", "dresser"):
+            continue
+        name, index = next(iter(group["views"].items()))
+        mask = frames[name]["instances"][index]
+        if (mask["maskSource"] == SAM and mask["detectorScore"] >= 0.35 and
+                mask["predictedIoU"] >= 0.95 and not mask.get("confirmedBy")):
+            singles.append((group, name, mask))
+
+    partners = [[] for _ in singles]
+    for i, j in combinations(range(len(singles)), 2):
+        a, n, left = singles[i]
+        b, m, right = singles[j]
+        if (a["label"] == b["label"] or frames[n]["sha256"] == frames[m]["sha256"] or
+                len(left.get("alternativeLabels", [])) + len(right.get("alternativeLabels", [])) > 1 or
+                any(abs(a["worldPos"][k]-b["worldPos"][k]) > 0.15 for k in "xyz")):
+            continue
+        p, q = (pose(rows[name][0]["pose"])[0] for name in (n, m))
+        if np.linalg.norm(p-q) < 0.10:
+            continue
+        x, y = a["_cells"][n], b["_cells"][m]
+        if len(x & y) < max(100, 0.55 * max(len(x), len(y))):
+            continue
+        # Both views must resolve a substantial body rather than a flat panel.
+        if any(np.linalg.eigvalsh(np.cov(np.asarray(list(v))[:, (0, 2)].T)).min() <= 1 for v in (x, y)):
+            continue
+        partners[i].append(j)
+        partners[j].append(i)
+
+    # No best-effort tie breaks between several possible cabinets.
+    for i, choices in enumerate(partners):
+        if len(choices) != 1 or choices[0] <= i or len(partners[choices[0]]) != 1:
+            continue
+        a, n, left = singles[i]
+        b, m, right = singles[choices[0]]
+        x, y = a["_cells"][n], b["_cells"][m]
+        low, high = np.quantile((np.asarray(list(x | y)) + 0.5) * 0.05, [0.02, 0.98], axis=0)
+        for mask in (left, right):
+            mask.setdefault("sourceLabel", mask["label"])
+            mask["label"] = "cabinet"
+        yield dict(label="cabinet", views=a["views"] | b["views"], _cells=a["_cells"] | b["_cells"],
+                   confidence=max(a["confidence"], b["confidence"]),
+                   worldPos=dict(zip("xyz", ((low+high)/2).round(5).tolist())),
+                   visibleSizeM=dict(zip("xyz", (high-low).round(5).tolist())),
+                   cells5cm=[[*v, int(v in x) + int(v in y)] for v in sorted(x | y)])
+
+
 def review_groups(groups, frames, rows):
     """Disambiguate masks that described the same 3D volume under different labels."""
     def reject(group, reason):
         for name, index in group["views"].items():
             frames[name]["instances"][index]["review"].append(reason)
 
-    candidates = []
+    candidates = list(storage_pairs(groups, frames, rows))
+    paired = {view for candidate in candidates for view in candidate["views"].items()}
     for group in sorted(groups, key=lambda g: (-len(g["views"]), -g["confidence"])):
-        reason = review(group, frames, rows)
+        if paired.intersection(group["views"].items()):
+            continue
+        fitted = fit_surface(group)
+        reason = review(group, frames, rows, fitted=fitted)
         if reason:
             reject(group, reason)
         else:
@@ -272,8 +434,9 @@ def review_groups(groups, frames, rows):
     # A held-back crop must not reinstate a competing label on the same surface.
     result = []
     for group in sorted(candidates, key=lambda g: (-len(g["views"]), -g["confidence"])):
-        if uncertain_bed(group, frames, rows):
+        if uncertain_crop(group, frames, rows):
             reject(group, "weak-evidence")
         else:
+            trim_storage(group)
             result.append(group)
     return result
