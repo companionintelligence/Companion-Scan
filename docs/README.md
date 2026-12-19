@@ -24,6 +24,11 @@ description it fits rather than at this level.
 | [`adr/`](adr/) | Architecture Decision Records — decisions that outlive a single ticket. |
 | [`factory/`](factory/) | Ticket waves. Local-only; never pushed to an issue board. |
 
+## Release and partner materials
+
+- [Store listing copy](release/store-copy.md)
+- [AMD evaluation guide](partners/amd-evaluation.md)
+
 ## Top level
 
 | Doc | What it covers |
@@ -59,6 +64,7 @@ The desktop app, the one target that does not capture, is documented in
 
 | Doc | What it covers |
 |---|---|
+| [product/SCAN_A_ROOM.md](product/SCAN_A_ROOM.md) | Scan a room from QR sign-in through phone, Quest or browser capture, verify floor marks, and compare walks in the editor. |
 | [product/PLACE_SCAN_DESIGN.md](product/PLACE_SCAN_DESIGN.md) | **Current product contract** — Place/Area/Scan/Layer/Thing vocabulary, capture and upload flows, alignment, processing, sharing, GIS, and migration rules. |
 | [product/UX_FLOW.md](product/UX_FLOW.md) | The everyday-user first-time journey (FTUE) — the happy path from place selection through capture or upload, calibration, structure, reconstruct, and share. |
 | [product/UI_MANUAL.md](product/UI_MANUAL.md) | Surface-by-surface UI reference — the exhaustive control catalog for the AR HUD, start screen, and desktop editor. |
@@ -83,6 +89,7 @@ The desktop app, the one target that does not capture, is documented in
 
 | Doc | What it covers |
 |---|---|
+| [testing/SCAN_CONTROLS.md](testing/SCAN_CONTROLS.md) | Mobile, desktop and headset display checks, tracking recovery, saving and editor readback. |
 | [testing/TEST_INFRA.md](testing/TEST_INFRA.md) | Test architecture — tiers, mocks, the mock CV engine, and the npm test commands. |
 | [testing/DEVICE_TESTING.md](testing/DEVICE_TESTING.md) | On-device QA over the tailnet, the Android MCP device fleet, and the room-loop drift benchmark. |
 | [testing/DEVICE_TEST_KIT.md](testing/DEVICE_TEST_KIT.md) | Start here before a device test: the preflight, each surface with what the dev box checked, and the steps for each device. |

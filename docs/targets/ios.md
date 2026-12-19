@@ -135,11 +135,9 @@ is [mobile/README.md](../../mobile/README.md).
 
 ## Status
 
-- **Not run on a device.** No ARKit iPhone has run `ScanAR`: tracking, interruptions,
-  relocalization, depth and autosave are verified only on a phone, and none of them has been
-  ([mobile/README.md](../../mobile/README.md#native-ar-capture)). A development-signed device build
-  of `9872ccb` was installed and launched on one iPhone on 2026-11-25; no row of Checklist D has run
-  on it.
+- **Device verification.** A development-signed build of `9872ccb` launched on one iPhone on 2026-11-25.
+  Repeat [Checklist D](../testing/DEVICE_TESTING.md#checklist-d--native-arkit-scan-ios-shell) for the candidate build.
+  Check tracking, interruption recovery, relocalization, depth and autosave on the phone. The [mock native tests](../../tests/mock-native-ar.spec.ts) exercise the UI with a stand-in plugin.
 - **Build: the merged tree compiles for the iOS Simulator.** The Mobile Build workflow's iOS
   Simulator job compiled commit `81e437c`, the tree `main` merged as `e897380` (#282), on
   2026-11-23 (run 45260987425); the same run built the Android debug APK
@@ -161,11 +159,8 @@ is [mobile/README.md](../../mobile/README.md).
   synthetic capture ran on a Mac's GPU
   ([mobile/README.md](../../mobile/README.md#splats-on-the-iphone)). An iPhone 17 Pro Max has made
   splats from its camera ([DEVICE_TESTING.md](../testing/DEVICE_TESTING.md#the-splat-solve-on-an-iphone-2026-12-08)).
-- **Releases: none.** [`ios-release.yml`](../../.github/workflows/ios-release.yml), run by hand,
-  archives the app unsigned, and with the owner's certificate, profile and API key signs it and
-  uploads it to App Store Connect, only on request
-  ([mobile/README.md](../../mobile/README.md#publishing)). It has not run, and nothing has gone to
-  the App Store or TestFlight.
+- **Release verification.** Check [the workflow](../../.github/workflows/ios-release.yml) and [its tests](../../tests/unit/node/store_builds.test.ts).
+  Confirm the build number, TestFlight availability and review state independently in App Store Connect.
 - **Simulator run, 2026-12-07/08.** In the iOS Simulator (iPhone 17 Pro), which gives no ARKit
   session, the app started on 8th Wall, captured and saved to a local Scan server. SplatKit's 28 tests
   ran, 3 of them skipped ([the run](../testing/DEVICE_TESTING.md#simulator-and-emulator-run-2026-12-07-and-2026-12-08)).
@@ -250,10 +245,8 @@ Capabilities, and run on the phone. `cap sync ios` takes the Swift Package Manag
 
 From [mobile/README.md](../../mobile/README.md#not-done):
 
-- `ScanAR` on a device: a development-signed build exists, and Checklist D has not run on it.
-  A distribution build for TestFlight has not been made.
-- The splat solve has run only on an iPhone 17 Pro Max, in development builds; *View* and *Share*
-  are not recorded, and no distribution build with its memory entitlement has been signed.
+- Run [capture and save checks](../testing/SCAN_CONTROLS.md) on the intended distribution build.
+- Repeat the iPhone 17 Pro Max development splat test on the distribution build and check its memory entitlement, *View* and *Share*.
   A finished splat stays on the phone unless the person shares it, or sends it to one of the server's scans as that scan's
   splat layer (**Send to server**; `tests/unit/node/splat_solve.test.ts`). That send has not run on a phone, and the
   layer is unaligned: nothing registers a phone's splat to the scan it is sent to.

@@ -1,5 +1,7 @@
 # First run on a Meta Quest 3
 
+See the [wrist controls](../product/SCAN_A_ROOM.md#quest) and [display checks](SCAN_CONTROLS.md#capture-pass) before the walk. Record the native app and browser as separate runs.
+
 One pass through the scanner's Quest paths: the native app (`meta/`) and the Quest Browser at `/webxr.html`. It merges
 [meta-quest.md](../targets/meta-quest.md), [web-webxr.md](../targets/web-webxr.md) and the device kit's order.
 A Quest 3 paired and uploaded a walk on 2026-12-14. Repeat this checklist on the build under test, including

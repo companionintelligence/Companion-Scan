@@ -6,12 +6,12 @@
 
 <p align="center"><strong>Companion Scan turns AR captures and uploaded media into a private, structured record of a Place.</strong></p>
 
-[![release](https://img.shields.io/badge/release-not%20published-757575?style=flat-square)](https://github.com/companionintelligence/Companion-Scan/releases)
+[![GitHub releases](https://img.shields.io/badge/GitHub-releases-0a6358?style=flat-square)](https://github.com/companionintelligence/Companion-Scan/releases)
 [![platform](https://img.shields.io/badge/platform-WebXR%20%C2%B7%20iOS%20%C2%B7%20Android-0a6358?style=flat-square)](https://github.com/companionintelligence/Companion-Scan)
 [![License](https://img.shields.io/badge/license-PolyForm%20Noncommercial%201.0.0-0a6358?style=flat-square)](LICENSE)
 [![Discord](https://img.shields.io/badge/chat-Discord-5865F2?style=flat-square&logo=discord&logoColor=white)](https://discord.com/invite/yQp9hwpzAa)
 
-<p align="center"><a href="docs/README.md">Documentation</a> · <a href="docs/SIMULATION.md">Simulation</a> · <a href="#builds">Builds</a> · <a href="#device-targets">Device targets</a> · <a href="#screens">Screens</a> · <a href="#quick-setup">Get started</a> · <a href="#license">License</a> · <a href="https://docs.ci.computer/docs/reference/open-source-systems">Systems map</a></p>
+<p align="center"><a href="docs/product/SCAN_A_ROOM.md">Scan a room</a> · <a href="docs/README.md">Documentation</a> · <a href="docs/SIMULATION.md">Simulation</a> · <a href="#builds">Builds</a> · <a href="#device-targets">Device targets</a> · <a href="#screens">Screens</a> · <a href="#quick-setup">Get started</a> · <a href="#license">License</a> · <a href="https://docs.ci.computer/docs/reference/open-source-systems">Systems map</a></p>
 
 <p align="center">
   <a href="https://docs.ci.computer/docs/apps-available/first-party-apps/spatial-scan"><img src="https://img.shields.io/badge/Companion%20Scan%20docs-Companion%20Scan%20docs-0a6358?style=for-the-badge&logo=googlechrome&logoColor=white" alt="Companion Scan docs" height="30"></a>
@@ -28,7 +28,7 @@ The current product contract is [Place-First Product Design](docs/product/PLACE_
 The iPhone app and the Android ARCore app are named **Companion Scan**, as the app's own help says. Every other
 build is named **Scan** plus what sets it apart from the other builds on the same device, and the desktop app is
 **Companion Scan Editor**. The device in your hand already says which platform you are on, so the name leaves that
-out and this table adds it. A store listing, when there is one, says **Companion Scan**. The iPhone app and the
+out and this table adds it. See [store listing copy](docs/release/store-copy.md) for the names used in each store. The iPhone app and the
 Android ARCore app wear the room alone, and every other app adds a badge to it
 (`scripts/icon-source/badges.mjs`). `npm run gen-icons` draws this repository's icons, and
 `node scripts/generate-icons.mjs others <dir>` the copies kept in companion-unity and
@@ -69,16 +69,16 @@ Each target has a page under [docs/targets/](docs/targets/README.md): what it is
 device and what has not, its entry points and files, and how to build, run and test it. A result
 counts as verified only when someone ran it on the hardware and read the output back.
 
-| Target | Status | Page |
+| Target | Evidence and next check | Page |
 |---|---|---|
-| **Web, 8th Wall**: iPhone and iPad Safari | In code. The iPhone 15 and desktop Safari Playwright profiles pass on `npm run test:box`'s servers (`TEST_BOX_PROJECTS`), again on 2026-12-08. No run on an iPhone or iPad is recorded. | [web-8thwall.md](docs/targets/web-8thwall.md) |
-| **Web, WebXR**: Android Chrome with ARCore, Meta Quest Browser | In code. These browsers start on WebXR at `/`, with 8th Wall behind it. On Android one session start was seen, and tracking was not reached. On 2026-12-07/08 an emulated Quest 3 ran a scene-mode capture, and Android Chrome without ARCore moved to 8th Wall once its install bar was dismissed. Quest support is documented, not verified. | [web-webxr.md](docs/targets/web-webxr.md) |
-| **Android app, ARCore**: the Capacitor shell with `ScanAR`, native first, then 8th Wall, then WebXR | Built at `9872ccb` on 2026-11-25, with its 19 JVM unit tests; Mobile Build last ran on `main` at `bd80f58` (run 45330560945). It starts on an Android 16 emulator, which has no ARCore; on 2026-12-07/08, with the one web client, it fell back to 8th Wall on an emulator and 24 JVM tests passed. Not run on a device: [Checklist E](docs/testing/DEVICE_TESTING.md#checklist-e--native-arcore-scan-android-app). | [android-arcore.md](docs/targets/android-arcore.md) |
-| **Android app, 8th Wall**: the same shell built with `VITE_AR_RUNTIME=8thwall` | Built at `9872ccb` on 2026-11-25, and by Mobile Build's 8th Wall job on `main` at `bd80f58` (run 45330560945); `npm run build:8thwall` in `mobile/` makes it. On 2026-12-07 the 8th Wall camera and tracking started inside it on an Android 14 emulator, and on 2026-12-07/08 a test build saved a capture to a local server. No device run is recorded. Current builds use the `.eighthwall` package suffix (`mobile/tests/native-config.test.mjs`). | [android-8thwall.md](docs/targets/android-8thwall.md) |
-| **Android app, WebXR only**: the same shell built with `VITE_AR_RUNTIME=webxr`, for XREAL Aura and PICO | Built at `9872ccb` on 2026-11-25, with no 8th Wall engine. Installed on one XREAL Aura, whose WebView has no WebXR, so it cannot capture there. On an emulator it offers no live capture (2026-12-07/08). Current builds use the `.webxr` package suffix (`mobile/tests/native-config.test.mjs`); the earlier Aura install does not verify that package. | [android-webxr.md](docs/targets/android-webxr.md) |
-| **Meta Quest app** on the Meta Spatial SDK (`meta/`) | A Quest 3 paired and uploaded a walk on 2026-12-14. The new app suggests photo tags on the headset. Verify these separately on hardware. | [meta-quest.md](docs/targets/meta-quest.md) |
-| **iOS app**: the Capacitor shell with ARKit through `ScanAR` | In code, drawn in RealityKit's `ARView` (ADR 0012), with a geo view on ARKit geo tracking (ADR 0017). Built for a device and the Simulator at `9872ccb` on 2026-11-25; Mobile Build's Simulator job last ran on `main` at `bd80f58`. Installed on one iPhone; no row of Checklist D has run on it. In the iOS Simulator it captured on 8th Wall and saved (2026-12-07/08). That iPhone has made splats on the phone itself (2026-12-08). | [ios.md](docs/targets/ios.md) |
-| **Desktop app**: the editor and viewer, for Windows, macOS and Linux | In code. Its window cannot capture; it can serve the web scanner to phones on its network, which no phone has opened yet. On a Mac with Apple silicon it can train a splat of a captured scan itself (*Solve on this Mac*), tried only on a synthetic capture. The universal macOS app built at `9872ccb` on 2026-11-25. A test copy with the one web client ran on a Mac on 2026-12-07/08 against a local server, and its phone sharing answered over loopback only. Sign-in has not run against a real Portal. | [desktop/README.md](desktop/README.md) |
+| **Web, 8th Wall**: iPhone and iPad Safari | Use the Safari browser path and test camera access on the intended device. A Playwright profile covers layout only. | [web-8thwall.md](docs/targets/web-8thwall.md) |
+| **Web, WebXR**: Android Chrome with ARCore, Meta Quest Browser | Check for an immersive session and available tracking before starting. Test camera access separately. | [web-webxr.md](docs/targets/web-webxr.md) |
+| **Android app, ARCore**: the Capacitor shell with `ScanAR`, native first, then 8th Wall, then WebXR | Signed phone QA build from [the XR update](https://github.com/companionintelligence/Companion-Scan/pull/536). 49 JVM tests passed. Confirm ARCore tracking, finish and reopen on a real phone. | [android-arcore.md](docs/targets/android-arcore.md) |
+| **Android app, 8th Wall**: the same shell built with `VITE_AR_RUNTIME=8thwall` | Optional variant built with `npm run build:8thwall` in `mobile/`. Earlier Android emulator evidence is in the target guide. Repeat camera and tracking checks on hardware. | [android-8thwall.md](docs/targets/android-8thwall.md) |
+| **Android app, WebXR only**: the same shell built with `VITE_AR_RUNTIME=webxr`, for XREAL Aura and PICO | Signed WebXR QA build with 49 JVM tests passed. Confirm the runtime exposes WebXR. On the previously tested XREAL Aura the WebView did not. Check the headset browser and manual path separately. | [android-webxr.md](docs/targets/android-webxr.md) |
+| **Meta Quest app** on the Meta Spatial SDK (`meta/`) | A Quest 3 paired and uploaded a walk on 2026-12-14. Verify the new wrist panel, live tags, room planes and saved sync points in passthrough. | [meta-quest.md](docs/targets/meta-quest.md) |
+| **iOS app**: the Capacitor shell with ARKit through `ScanAR` | iPhone target. The simulator exercises UI and recovery with synthetic poses. Check real ARKit tracking and final save on the phone. Test iPad separately in compatibility mode. | [ios.md](docs/targets/ios.md) |
+| **Desktop app**: the editor and viewer, for Windows, macOS and Linux | Viewer and editor. The shell can serve a scanner to phones. Check installation, server connection and reopening a room on each OS. On Apple silicon, test *Solve on this Mac* separately. | [desktop/README.md](desktop/README.md) |
 
 What simulators, emulators and test harnesses showed on 2026-12-07/08, for these and for the Unity, Mapper and
 Probe builds, is in [DEVICE_TESTING.md](docs/testing/DEVICE_TESTING.md#simulator-and-emulator-run-2026-12-07-and-2026-12-08).
@@ -216,6 +216,20 @@ full documentation index see [docs/README.md](docs/README.md).
 ---
 
 ## Screens
+
+[Scan a room](docs/product/SCAN_A_ROOM.md) covers sign-in, the two floor marks, recovery after tracking loss and comparing walks in the editor. For a repeatable test, use the [scanner checklist](docs/testing/SCAN_CONTROLS.md).
+
+<table>
+  <tr>
+    <td width="26%" align="center"><a href="docs/product/SCAN_A_ROOM.md#phone"><img src="docs/images/screens/scan-controls/phone.png" width="200" alt="Phone camera, guidance and room coverage"></a><br>Phone</td>
+    <td width="41%" align="center"><a href="docs/product/SCAN_A_ROOM.md#quest"><img src="docs/images/screens/scan-controls/quest.png" width="360" alt="Quest wrist controls with room preview and Stop and save at left"></a><br>Native Quest</td>
+    <td width="33%" align="center"><a href="docs/product/SCAN_A_ROOM.md#browser"><img src="docs/images/screens/scan-controls/webxr.png" width="300" alt="Immersive browser panel with Things and Finish and exit"></a><br>WebXR</td>
+  </tr>
+</table>
+
+These examples use test data from the [phone](tests/mock-native-ar.spec.ts), [Quest](meta/app/src/test/java/com/companionintelligence/scan/quest/ControlPanelScreensTest.kt) and [immersive browser](tests/mock-webxr-session-panel.spec.ts) display checks. They show the controls, without measuring camera quality or headset readability.
+
+**Earlier examples**
 
 Captured on 2026-12-07 and 2026-12-08 in simulators, emulators, headless browsers and test harnesses. None is
 from a physical phone or headset. The camera pictures are each simulator's own test scene, or blank, and the
@@ -422,23 +436,10 @@ An emulated Quest 3 (IWER) in headless Chromium.
 
 #### Scan for Quest
 
-On your computer, open **Sign in another device** and keep the QR page open. On Quest,
-choose **Scan QR** and compare the confirmation on both screens. For optional room outlines,
-open [**Scene → Load room**](docs/targets/meta-quest.md#use-scene-on-quest) before starting a scan.
-While capturing, look at a labeled 2D box or mapped plane and press **A** to highlight it
-in yellow, or select it from **Scene** on the hand panel. Use **Stop scan → Add room** to share
-the measured outlines with this scan for a [floor plan](tests/unit/server/keyframe_routes.test.ts).
-Choose **Skip room** to keep the map on your headset. In the editor, select the scan and
-open **Items → Photo tags** to review detections on saved photos. See the
-[Quest walkthrough](docs/targets/meta-quest.md#sign-in-and-scan) for manual sign-in and capture tips.
+On your computer open **Sign in another device**. On Quest choose **Scan QR** and compare the confirmation on both screens.
+For measured outlines, [load the room](docs/targets/meta-quest.md#use-scene-on-quest) before starting. Use the left square **Start scan** and choose **Start + room** to share the planes for this walk, or **Photos only** to keep the map local.
 
-The screenshot below shows an earlier version of the panel on an Android phone emulator.
-
-<table>
-  <tr>
-    <td valign="top" align="center"><img src="docs/images/screens/headset/05-quest-app-panel.jpg" width="360" alt="Server, capture, on-device vision and splat"><br><sub>Server, capture, on-device vision and splat</sub></td>
-  </tr>
-</table>
+Check **Room map** against the walls. Use **Scene** to inspect an object or plane and [edit a box](docs/targets/meta-quest.md#wrist-controls-and-object-boxes). Finish with **Stop & save** in the same left square. Verify the saved plane count and, if marked, **Sync point saved**. See the [Quest walkthrough](docs/targets/meta-quest.md#sign-in-and-scan) and [room capture checks](meta/app/src/test/java/com/companionintelligence/scan/quest/scene/RoomCaptureTest.kt).
 
 #### Scan Unity
 

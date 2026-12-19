@@ -1,5 +1,7 @@
 # Companion Scan — UI/UX Manual
 
+For the current camera layout and wrist controls, use [Scan a room](SCAN_A_ROOM.md). This reference includes earlier screenshots. [Check the scanner controls](../testing/SCAN_CONTROLS.md) lists the corresponding tests.
+
 > **Current product model:** the scanner and uploader start with a Place
 > selection, optionally choose an Area, and open the Companion Scan Spatial
 > Editor at `/editor`. The top bar owns account, Place status, sharing, and

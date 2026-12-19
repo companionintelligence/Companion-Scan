@@ -1,5 +1,7 @@
 # Meta Quest app
 
+See the [wrist panel](../product/SCAN_A_ROOM.md#quest), [Quest test commands](../../meta/README.md) and [on-device checklist](../testing/FIRST_RUN_QUEST_3.md).
+
 A native app for Meta Quest 3 and 3S, built on the Meta Spatial SDK. It reads the headset's
 passthrough camera, pairs each frame with the head pose, and uploads keyframes to the person's own
 Scan server, where the existing reconstruction and splat jobs run.

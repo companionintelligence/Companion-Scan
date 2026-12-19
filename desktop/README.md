@@ -1,5 +1,7 @@
 # Companion Scan desktop shell
 
+[Scan a room](../docs/product/SCAN_A_ROOM.md#browser) shows the desktop **browser** controls. For the installed editor, start with a saved walk and [compare its floor plan](../docs/product/SCAN_A_ROOM.md#compare-walks). Run the [desktop keyboard checks](../tests/mock-footprint-desktop.spec.ts) in a browser and test the [phone server](../tests/unit/node/desktop_phone_server.test.ts) separately.
+
 Tauri 2 wraps the bundled Scan web app for Windows, macOS and Linux. The app, **Companion
 Scan Editor**, is the Place Scan Editor and viewer. It connects to the Scan server whose https address the
 person sets in it (the editor asks for one when none is set); it does not run the Scan

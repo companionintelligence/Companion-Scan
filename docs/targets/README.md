@@ -1,5 +1,7 @@
 # Device targets
 
+[Scan a room](../product/SCAN_A_ROOM.md) · [Check the controls](../testing/SCAN_CONTROLS.md) · [Compare two walks](../paired-room.md) · [Store copy](../release/store-copy.md)
+
 Companion Scan captures a Place on a phone or a headset and sends it to one Scan server. A
 target is one way to run the capture side: a browser runtime, or an app built from this
 repository. The desktop app is the one target that does not capture: it is the editor and viewer.
@@ -14,17 +16,21 @@ and [PLATFORM_SUPPORT.md](../operations/PLATFORM_SUPPORT.md).
 See [Build a 3D room from a saved scan](room-reconstruction.md) for capture guidance,
 the editor workflow, supported geometry and optional NeRF training on the server.
 
+## Current test builds
+
+For [the merged scanner](https://github.com/companionintelligence/Companion-Scan/pull/536), both Android QA variants passed 49 JVM tests apiece. The iOS simulator exercises [11 camera and recovery states](../testing/SCAN_CONTROLS.md). The [desktop builds](https://github.com/companionintelligence/Companion-Scan/actions/runs/50436936982) are for installation tests. The earlier dates below identify historical hardware evidence. Use the [device test kit](../testing/DEVICE_TEST_KIT.md) to record a fresh pass.
+
 ## Matrix
 
 | Target | Devices | AR runtime | Entry point | Status | Page |
 |---|---|---|---|---|---|
 | Web, 8th Wall | iPhone and iPad, Safari | the 8th Wall XR Engine (`public/xr.js`) | `/?project=default` | In code. The web bundle built at `9872ccb` on 2026-11-25 ([below](#builds-of-9872ccb-2026-11-25)), and the iPhone 15 and desktop Safari Playwright profiles pass on `npm run test:box`'s own servers. No run on an iPhone or iPad is recorded. | [web-8thwall.md](web-8thwall.md) |
 | Web, WebXR | Android Chrome with ARCore, Meta Quest Browser | WebXR `immersive-ar`; on a Quest in scene mode, with the headset's planes and meshes (Space Setup) | `/`, with 8th Wall behind it; `/webxr.html`; `/quest.html` on a Quest (scene mode) | In code, in the same bundle. On Android one session start was seen, and tracking was not reached. Quest support is documented, not verified; scene mode runs on the iwer emulator only. | [web-webxr.md](web-webxr.md) |
-| Android app, ARCore | Android phones and tablets | ARCore through `ScanAR` (its planes are the scan's room structure), then 8th Wall, then WebXR | the app (`mobile/`) | Built at `9872ccb` on 2026-11-25, with its 19 JVM unit tests ([below](#builds-of-9872ccb-2026-11-25)); Mobile Build last ran on `main` at `bd80f58` (run 45330560945). It installs and starts on an Android 16 emulator, which has no ARCore. Not run on a device: [Checklist E](../testing/DEVICE_TESTING.md#checklist-e--native-arcore-scan-android-app). | [android-arcore.md](android-arcore.md) |
+| Android app, ARCore | Android phones and tablets | ARCore through `ScanAR` (its planes are the scan's room structure), then 8th Wall, then WebXR | the app (`mobile/`) | Built at `9872ccb` on 2026-11-25, with its 19 JVM unit tests ([below](#builds-of-9872ccb-2026-11-25)); Mobile Build ran on `main` at `bd80f58` (run 45330560945). It installs and starts on an Android 16 emulator, which has no ARCore. The [ARCore report](android-arcore.md#status) records a Galaxy Z Fold7 walk on 2026-12-15 and 2026-12-16. Repeat [Checklist E](../testing/DEVICE_TESTING.md#checklist-e--native-arcore-scan-android-app). | [android-arcore.md](android-arcore.md) |
 | Android app, 8th Wall | Android phones and tablets | 8th Wall only | the app, built with `VITE_AR_RUNTIME=8thwall` | Built at `9872ccb` on 2026-11-25; Mobile Build's 8th Wall job last ran on `main` at `bd80f58` (run 45330560945); `npm run build:8thwall` in `mobile/` makes it. It installs and starts on an Android 16 emulator. Not run on a device: Checklist E row 12. | [android-8thwall.md](android-8thwall.md) |
 | Android app, WebXR only | XREAL Aura (Android XR on its Compute Puck); PICO headsets (PICO OS 5 and 6) | WebXR only: no ARCore session, and no 8th Wall engine in the bundle. Whether the WebView has WebXR is per device: documented on PICO OS 6, not stated for Android XR or PICO OS 5 | the app, built with `VITE_AR_RUNTIME=webxr` | Built at `9872ccb` on 2026-11-25 (`npm run build:webxr` in `mobile/`, then Gradle), a debug APK of about 26 MB with no engine files. Mobile Build's job for it passed on 2026-11-24 at `da82b88` on `feat/xreal-aura-target`, merged as #308 (run 45480257543); it has not run on `main`. Installed on one XREAL Aura, whose WebView has no WebXR, so it cannot capture there. Where the WebView has no WebXR, the device's browser at `/webxr.html` is the capture path to try first. | [android-webxr.md](android-webxr.md); devices: [xreal-aura.md](xreal-aura.md), [pico.md](pico.md) |
 | Meta Quest app | Meta Quest 3 and 3S | Native Meta Spatial SDK, Camera2 passthrough | The app (`meta/`) | A Quest 3 paired and uploaded a walk on 2026-12-14. Check [live boxes and mapped planes](meta-quest.md#use-scene-on-quest) on the headset. | [meta-quest.md](meta-quest.md) |
-| iOS app | iPhone | ARKit through `ScanAR`, drawn in RealityKit's `ARView`, then 8th Wall | the app (`mobile/`) | Built for a device (development-signed) and for the Simulator at `9872ccb` on 2026-11-25 ([below](#builds-of-9872ccb-2026-11-25)); Mobile Build's Simulator job last ran on `main` at `bd80f58` (run 45330560945). The device build is installed on one iPhone, and no row of [Checklist D](../testing/DEVICE_TESTING.md#checklist-d--native-arkit-scan-ios-shell) has run on it. | [ios.md](ios.md) |
+| iOS app | iPhone | ARKit through `ScanAR`, drawn in RealityKit's `ARView`, then 8th Wall | the app (`mobile/`) | Built for a device (development-signed) and for the Simulator at `9872ccb` on 2026-11-25 ([below](#builds-of-9872ccb-2026-11-25)); Mobile Build's Simulator job ran on `main` at `bd80f58` (run 45330560945). Repeat [Checklist D](../testing/DEVICE_TESTING.md#checklist-d--native-arkit-scan-ios-shell) on the candidate device build. | [ios.md](ios.md) |
 | Desktop app | Windows, macOS, Linux | none: no capture | the app (`desktop/`) | In code. The macOS app's *Solve on this Mac* has run on a synthetic capture on one Mac, not on a real one. Built by workflows run by hand: Desktop Build passed on `main` after wave 14 for Linux, Windows and macOS (runs 45327841063 and 45330563893). The universal macOS app built at `9872ccb` on 2026-11-25; a test copy with the one web client ran on a Mac on 2026-12-07/08. Sign-in has not run against a real Portal. | [desktop/README.md](../../desktop/README.md) |
 | Scan server | Linux and macOS on Apple Silicon; Intel Macs and Windows unverified | none | `server/main.ts` | Runs on Linux: verified on one host. Runs on macOS on Apple Silicon: verified on one Mac (an M2 Max) at `b0771b4` on 2026-12-02, with detection on Ollama, the unit suite, and the Unity iPhone app's calls for one scan on the happy path ([PLATFORM_SUPPORT.md](../operations/PLATFORM_SUPPORT.md#what-was-measured-and-where)). Its GPU tools have not run on a Mac. | [server.md](server.md) |
 
@@ -127,16 +133,13 @@ Server CI since wave 18) passed again; the server workflow had failed at `8deb26
   each device.
 - [operations/AR_DEVICE_SUPPORT.md](../operations/AR_DEVICE_SUPPORT.md): which devices ran the live
   scanner, and which runtimes have anchors.
-- [xreal-aura.md](xreal-aura.md#first-run-on-an-aura-what-to-record) and
-  [pico.md](pico.md#first-run-on-a-pico-headset-what-to-record): what the first run on an XREAL Aura,
-  and on a PICO headset, should record. There is no checklist for those devices yet.
+- [XREAL Aura first run](../testing/FIRST_RUN_XREAL_AURA.md), [PICO 4 Pro first run](../testing/FIRST_RUN_PICO_4_PRO.md) and [Quest 3 first run](../testing/FIRST_RUN_QUEST_3.md) cover the headset-specific checks.
 
 ## Releases
 
-The desktop app and the Android app are built from this repository and published only as GitHub
-pre-releases, by [`.github/workflows/native-release.yml`](../../.github/workflows/native-release.yml).
-They are not in any app store. Signed and store builds, the iOS app's among them, are separate and
-made only on request: see [Store builds](#store-builds). iOS has no GitHub pre-release.
+The [GitHub pre-release workflow](../../.github/workflows/native-release.yml) packages desktop and Android builds.
+For signing and upload options see [Store builds](#store-builds) and [workflow checks](../../tests/unit/node/store_builds.test.ts).
+Verify distribution in the relevant console for the exact package and build number.
 
 Each app carries `THIRD-PARTY-NOTICES.txt` (generated from the lockfiles for exactly what that
 bundle contains) and `LICENSE.txt`, and shows both under Legal notices. No server address, API
@@ -205,12 +208,11 @@ debuggable, and loads on 16 KB memory pages, which Google Play requires of updat
 
 ### Not done yet
 
-- The identifiers are provisional: `computer.ci.scan.desktop` and `com.companionintelligence.scan`.
-  They name where each app keeps its local data, so change them before people rely on a build.
-- AR capture in the Android app has run on one phone, a Galaxy Z Fold7. Companion Account sign-in ran
-  there against the real Portal on 2026-12-14. Neither has run on an iPhone.
-- The published installers are not code-signed or notarized, so Windows and macOS warn on first
-  open. Desktop Build can sign them once the owner's certificates are in place.
-- Nothing has been uploaded to Google Play or the App Store: that needs the owner's Apple and
-  Google accounts, declarations and device tests first
+Before each release, check the following against the candidate build.
+
+- Confirm the identifiers `computer.ci.scan.desktop` and `com.companionintelligence.scan`.
+  Keep the package and signing identity of any installed release.
+- Run the [device checks](../testing/SCAN_CONTROLS.md) for each build. Record camera and sign-in results independently.
+- Verify desktop signatures and macOS notarization on the actual installers.
+- Check each upload, track and review state against the matching store record
   ([mobile/README.md](../../mobile/README.md#publishing)).
