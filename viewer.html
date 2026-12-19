@@ -699,6 +699,18 @@
               <div class="ed-page-top"></div>
               <label class="ed-line" for="scan-room" data-edit><span>Room</span><select class="ci-select" id="scan-room"></select></label>
               <button class="ed-row is-link" id="review-walk" type="button" hidden><span class="ed-row-words"><span class="ed-row-title">Review walk</span><span class="ed-row-sub">Tagged photos, floor plan, point cloud and Gaussian splat</span></span></button>
+              <details class="ed-fold" id="splat-object-review" hidden>
+                <summary><span class="ed-row-words"><span class="ed-row-title">Splat objects</span><span class="ed-row-sub"></span></span></summary>
+                <div class="ed-fold-body">
+                  <select class="ci-select" aria-label="Detected object"></select>
+                  <div class="ed-say" data-evidence></div>
+                  <div class="ed-wrap">
+                    <button class="ed-btn is-line" type="button" data-focus>Focus</button>
+                    <button class="ed-btn is-fill" type="button" data-crop>Isolate</button>
+                  </div>
+                  <div class="ed-say" data-hint role="status"></div>
+                </div>
+              </details>
               <button class="ed-row is-link" id="scan-results" type="button" aria-haspopup="dialog"><span class="ed-row-words"><span class="ed-row-title">Scan results</span><span class="ed-row-sub">Measurements, photos and 3D layers</span></span></button>
               <button class="ed-row is-link" id="space-film" type="button" aria-haspopup="dialog" hidden><span class="ed-row-words"><span class="ed-row-title">Rendered views</span><span class="ed-row-sub">A video made from the trained NeRF</span></span></button>
               <button class="ed-row is-link" id="scan-details" type="button" data-edit><span class="ed-row-words"><span class="ed-row-title">Name and notes</span><span class="ed-row-sub" id="scan-details-now"></span></span></button>

@@ -83,12 +83,29 @@ function writeSplatPly(count) {
   // SH DC term for a mid-grey colour: (c - 0.5) / 0.28209479177387814
   const SH_C0 = 0.28209479177387814
   const dc = (c) => (c - 0.5) / SH_C0
+  // A two-seat sofa inside the first detection, with the table volume deliberately empty.
+  // Each entry gives center and dimensions in the Y-up splat frame.
+  const sofa = [
+    [-0.50, -0.65, 0.20, 0.90, 0.20, 0.60],
+    [-0.50, -0.38, -0.10, 0.90, 0.58, 0.13],
+    [-0.90, -0.44, 0.20, 0.10, 0.30, 0.60],
+    [-0.10, -0.44, 0.20, 0.10, 0.30, 0.60],
+    [-0.68, -0.49, 0.24, 0.34, 0.13, 0.48],
+    [-0.32, -0.49, 0.24, 0.34, 0.13, 0.48],
+  ]
   for (let i = 0; i < count; i++) {
     let off = i * stride
-    // Points on the surface of a unit-ish room box.
+    // Sample each of the six room faces before moving on to the sofa.
     const side = i % 6
     let x, y, z
-    switch (side) {
+    const part = i < Math.max(6, count * 0.4) ? -1 : Math.floor(i / 6) % sofa.length
+    if (part >= 0) {
+      const [cx, cy, cz, w, h, d] = sofa[part]
+      const coord = (axis) => Math.floor(side / 2) === axis ? (side % 2) - 0.5 : rand() - 0.5
+      x = cx + w * coord(0)
+      y = cy + h * coord(1)
+      z = cz + d * coord(2)
+    } else switch (side) {
       case 0: x = -1 + rand() * 2; y = -1; z = -1 + rand() * 2; break
       case 1: x = -1 + rand() * 2; y = 1; z = -1 + rand() * 2; break
       case 2: x = -1; y = -1 + rand() * 2; z = -1 + rand() * 2; break
@@ -99,9 +116,10 @@ function writeSplatPly(count) {
     const writeF = (v) => { body.writeFloatLE(v, off); off += 4 }
     writeF(x); writeF(y); writeF(z)
     writeF(0); writeF(0); writeF(1) // normals (unused by the splat renderer)
-    writeF(dc(0.4 + rand() * 0.4)) // f_dc_0
-    writeF(dc(0.4 + rand() * 0.3)) // f_dc_1
-    writeF(dc(0.3 + rand() * 0.4)) // f_dc_2
+    const shade = (part >= 4 ? 0.16 : 0) + rand() * 0.08
+    writeF(dc(part < 0 ? 0.4 + rand() * 0.4 : 0.05 + shade))
+    writeF(dc(part < 0 ? 0.4 + rand() * 0.3 : 0.49 + shade))
+    writeF(dc(part < 0 ? 0.3 + rand() * 0.4 : 0.48 + shade))
     writeF(4.0) // opacity logit → sigmoid(4) ≈ 0.98
     // scale is stored in log-space; exp(-3.5) ≈ 0.03 → small round splats
     writeF(-3.5); writeF(-3.5); writeF(-3.5)
@@ -246,7 +264,7 @@ async function main() {
   // frames}], frame_annotations}) plus the <base>.splat-detect.manifest.json the
   // world job writes. Lets the toolbox spec render N labeled boxes offline.
   const detectObjects = [
-    { label: 'sofa', position: { x: -0.6, y: -0.4, z: 0.2 }, scale: { x: 1.2, y: 0.8, z: 0.9 } },
+    { label: 'sofa', position: { x: -0.5, y: -0.4, z: 0.2 }, scale: { x: 0.98, y: 0.8, z: 0.9 } },
     { label: 'table', position: { x: 0.4, y: -0.6, z: -0.3 }, scale: { x: 0.7, y: 0.5, z: 0.7 } },
     { label: 'lamp', position: { x: 0.8, y: 0.3, z: 0.6 }, scale: { x: 0.3, y: 0.9, z: 0.3 } },
   ].map((o, i) => ({
@@ -263,6 +281,7 @@ async function main() {
   await writeFile(path.join(SCANS_DIR, `${BASE}.splat-detect.manifest.json`), JSON.stringify({
     schemaVersion: 1,
     tool: 'splat-analyzer',
+    input: 'splat',
     status: 'ok',
     createdAt: new Date(0).toISOString(),
     interactionsPath: `${BASE}.interactions.json`,
