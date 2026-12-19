@@ -16,15 +16,17 @@
  *     is not structure) whose tag matches the label (couch and sofa; screen, tv and monitor; storage, cabinet and
  *     shelf; table and desk), the detection takes that object's box: placement 'scene-volume' or 'scene-mesh', with
  *     its id.
- *  3. Otherwise estimate a box from the 2D box at a distance r: width 2r·tan(φh/2)·(x1 - x0), height
+ *  3. Otherwise estimate a box from the 2D box at optical depth r: width 2r·tan(φh/2)·(x1 - x0), height
  *     2r·tan(φ/2)·(y1 - y0), depth the smaller of the two (basis 'bbox-at-distance'), turned to face the camera:
  *     - standing on a support: when a ray of the bottom row lands on a surface that faces up (within 25° of
- *       vertical: the floor, a table top), the box stands on it there, r being that hit's distance; unless that
+ *       vertical: the floor, a table top), the box stands on it there, unless that
  *       surface carries the label's own tag (a table's top, seen from above), when the box runs from it down to the
  *       floor;
  *     - on a wall: otherwise, when the centre ray lands on a surface that faces sideways (within 25° of level), the
  *       box sits against it, centred where the centre ray meets it, at most WALL_OBJECT_DEPTH_M deep;
  *     - otherwise at the median hit along the centre ray, lifted out of the floor if it would sink into it.
+ *     Trim the estimate at measured room boundaries. Flag implausible proposals so the resolver can defer to
+ *     native feature points or discard the proposal without inventing another placement.
  *  4. No ray lands: null, and the resolver goes on to its own tiers.
  *
  * Pure and browser-safe: no three.js, no DOM. The targets built from a snapshot are kept (a WeakMap on the snapshot
@@ -78,6 +80,8 @@ export interface ScenePlacement {
   distanceM: number
   /** Semantic tag of what the centre ray hit (a plane's or mesh's), when it has one. */
   hitTag?: string | null
+  /** A rejected estimate is evidence against placing this tag. A null result is just a miss. */
+  rejected?: 'outside-room' | 'size' | 'scene-conflict'
 }
 
 /** How many of the nine rays must land on one scene object before a detection takes that object's box. */
@@ -122,6 +126,8 @@ export interface SceneRayHit {
   tag: string | null
   /** The bounded scene object it belongs to (a volume, or a labelled mesh that is not structure), or null. */
   objectId: string | null
+  /** A room mesh immediately behind this plane agrees with the plane hit. */
+  meshAtPlane?: boolean
 }
 
 interface PlaneTarget {
@@ -424,7 +430,7 @@ function rayVolume(volume: VolumeTarget, o: Vec3, d: Vec3, near: number, far: nu
 }
 
 /** The nearest scene surface a ray meets between `near` and `far`, or null. `dir` must be a unit vector. */
-function castRay(targets: SceneTargets, o: Vec3, d: Vec3, near: number, far: number): SceneRayHit | null {
+function castRay(targets: SceneTargets, o: Vec3, d: Vec3, near: number, far: number, checkShell = false): SceneRayHit | null {
   let best: SceneRayHit | null = null
   let bestT = far
   for (const plane of targets.planes) {
@@ -434,8 +440,15 @@ function castRay(targets: SceneTargets, o: Vec3, d: Vec3, near: number, far: num
     best = { distance: t, point: add(o, scale(d, t)), normal: facing(plane.normal, d), kind: 'plane', targetId: plane.id, tag: plane.tag, objectId: null }
   }
   for (const mesh of targets.meshes) {
-    const hit = rayMesh(mesh, o, d, near, bestT)
-    if (!hit || hit.t > bestT) continue
+    // A wall and the mesh of that same wall can be a few centimetres
+    // apart in either direction. Keep the nearest hit for placement.
+    const checkBehind = checkShell && !mesh.objectId && best?.kind === 'plane' && SHELL.has(best.tag ?? '')
+    const hit = rayMesh(mesh, o, d, near, checkBehind ? Math.min(far, bestT + SHELL_TOLERANCE_M) : bestT)
+    if (!hit) continue
+    if (hit.t >= bestT && best) {
+      if (checkBehind) best.meshAtPlane = true
+      continue
+    }
     bestT = hit.t
     best = { distance: hit.t, point: add(o, scale(d, hit.t)), normal: facing(hit.normal, d), kind: 'mesh', targetId: mesh.id, tag: mesh.tag, objectId: mesh.objectId }
   }
@@ -510,6 +523,97 @@ interface Ray {
 }
 
 /**
+ * Clip a fresh, upright estimate to the inside of measured room surfaces. Only trim at a
+ * wall when the perpendicular actually meets its polygon. A wall in the next room or the
+ * far side of an opening must not act like an infinite plane. Never edit a measured box.
+ */
+function fitRoom(box: ObjectBox, origin: Vec3, targets: SceneTargets, ceilingY: number | null): boolean {
+  const { center, size, rotation } = box
+  const bottom = Math.max(center.y - size.y / 2, targets.floorY ?? -Infinity)
+  const top = Math.min(center.y + size.y / 2, ceilingY !== null && Number.isFinite(ceilingY) ? ceilingY : Infinity)
+  if (top <= bottom) return false
+  center.y = (top + bottom) / 2
+  size.y = top - bottom
+  const right = rotate(rotation, { x: 1, y: 0, z: 0 })
+  const back = rotate(rotation, { x: 0, y: 0, z: 1 })
+  for (const wall of targets.planes) {
+    if (wall.tag !== 'wall' || Math.abs(wall.normal.y) > 0.1) continue
+    const inward = facing(wall.normal, sub(wall.pose.position, origin))
+    const distance = dot(sub(center, wall.pose.position), inward)
+    const dx = dot(right, inward), dz = dot(back, inward)
+    const xSpan = Math.abs(dx) * size.x, zSpan = Math.abs(dz) * size.z
+    const over = (xSpan + zSpan) / 2 - distance
+    if (over < 1e-6) continue
+    const p = rotateInverse(wall.pose.rotation, sub(sub(center, wall.pose.position), scale(inward, distance)))
+    if (!pointInPolygon(p.x, p.z, wall.polygon)) continue
+    const axis = xSpan > zSpan ? 'x' : 'z'
+    const alignment = axis === 'x' ? dx : dz
+    const trim = over / Math.abs(alignment)
+    if (trim >= size[axis]) return false
+    size[axis] -= trim
+    const offset = scale(axis === 'x' ? right : back, Math.sign(alignment) * trim / 2)
+    center.x += offset.x
+    center.z += offset.z
+  }
+  return true
+}
+
+// As in Quest's RoomEvidence, only reject implausible inferred spans. A
+// measured object or an edit never goes through these limits (metres).
+function exceedsLimits(label: string, size: Vec3): boolean {
+  const w = Math.max(size.x, size.z), h = size.y
+  const key = sceneLabelKey(label)
+  if (key === 'wine glass') return w > .45 || h > .45
+  switch (key.split(' ').at(-1)) {
+    case 'chair': case 'stool': case 'seat': return w > 1.4 || h > 1.55
+    case 'mug': case 'cup': return w > .45 || h > .45
+    case 'bottle': case 'bowl': case 'fork': case 'spoon': case 'knife': case 'remote': case 'phone':
+      return w > .65 || h > .65
+    case 'microwave': case 'toaster': return w > 1.2 || h > .9
+    case 'fridge': case 'refrigerator': return w > 1.8 || h > 2.6
+    default: return w > 3.6 || h > 2.6
+  }
+}
+
+const STORAGE = new Set(['cabinet', 'wardrobe', 'shelf', 'countertop'])
+const SHELL = new Set(['wall', 'floor', 'ceiling', 'door'])
+const SHELL_TOLERANCE_M = .06
+
+/** Mesh depth corroborates a room plane only within its actual polygon. */
+function nearPlane(hit: SceneRayHit, planes: PlaneTarget[], tags: Set<string>, tolerance: number): boolean {
+  return planes.some(p => {
+    if (!p.tag || !tags.has(p.tag)) return false
+    const local = rotateInverse(p.pose.rotation, sub(hit.point, p.pose.position))
+    return Math.abs(local.y) <= tolerance && pointInPolygon(local.x, local.z, p.polygon)
+  })
+}
+
+function isFreeStanding(label: string): boolean {
+  return /(?:^| )(?:seat|chair|stool|couch|sofa|bed|toilet|fridge|refrigerator|dining table)$/.test(sceneLabelKey(label))
+}
+
+function proposalConflict(
+  label: string, box: ObjectBox, hits: SceneRayHit[], targets: SceneTargets,
+): ScenePlacement['rejected'] {
+  if (exceedsLimits(label, box.size)) return 'size'
+  if (!isFreeStanding(label)) return
+  // A limited floor polygon can simply mean the phone has not seen that
+  // part yet. Only use a floor directly under the box as height evidence.
+  if (targets.planes.some(p => p.tag === 'floor' && Math.abs(p.normal.y) > .95 &&
+    rayPlane(p, box.center, { x: 0, y: -1, z: 0 }, box.size.y / 2 + .25, Infinity) !== null)) return 'scene-conflict'
+  let bare = 0, storage = 0
+  for (const hit of hits) {
+    const unclassified = hit.kind === 'mesh' && !hit.objectId
+    if (hit.meshAtPlane || (unclassified && nearPlane(hit, targets.planes, SHELL, SHELL_TOLERANCE_M))) bare++
+    if (Math.abs(hit.normal.y) <= WALL_MAX_NORMAL_Y &&
+      (STORAGE.has(hit.tag ?? '') || (unclassified && nearPlane(hit, targets.planes, STORAGE, .09)))) storage++
+  }
+  if (bare >= ADOPT_MIN_RAYS || (storage >= ADOPT_MIN_RAYS && /(?:^| )(?:seat|chair|stool)$/.test(sceneLabelKey(label)))) {
+    return 'scene-conflict'
+  }
+}
+
+/**
  * Where a detection's box lands on the scene, or null when no ray hits it within 0.5 to 5 m.
  * `bbox` is [x0, y0, x1, y1] as fractions of the image (top-left origin).
  */
@@ -528,10 +632,11 @@ export function placeDetectionOnScene(
   const [x0, y0, x1, y1] = box
   const origin = cam.position
   const rays: Ray[] = []
+  const standing = isFreeStanding(label)
   for (let j = 0; j < 3; j++) {
     for (let i = 0; i < 3; i++) {
       const dir = cameraRay(cam, x0 + SAMPLE_FRACTIONS[i]! * (x1 - x0), y0 + SAMPLE_FRACTIONS[j]! * (y1 - y0))
-      rays.push({ i, j, dir, hit: castRay(targets, origin, dir, MIN_DEPTH_M, MAX_DEPTH_M) })
+      rays.push({ i, j, dir, hit: castRay(targets, origin, dir, MIN_DEPTH_M, MAX_DEPTH_M, standing) })
     }
   }
   const landed = rays.filter((r): r is Ray & { hit: SceneRayHit } => r.hit !== null)
@@ -566,13 +671,25 @@ export function placeDetectionOnScene(
   // 3. Estimate a box from the 2D box at a distance.
   const tanY = Math.tan((cam.fovYDeg * Math.PI) / 360)
   const tanX = cam.aspect * tanY
-  const sized = (r: number) => ({ w: 2 * r * tanX * (x1 - x0), h: 2 * r * tanY * (y1 - y0) })
+  // Width and height in the image plane scale with optical depth. Slant range
+  // exaggerates any off-axis detection, especially the bottom row on a floor.
+  const opticalAxis = rotate(cam.quaternion, { x: 0, y: 0, z: -1 })
+  const sized = (point: Vec3) => {
+    const r = dot(sub(point, origin), opticalAxis)
+    return { w: 2 * r * tanX * (x1 - x0), h: 2 * r * tanY * (y1 - y0) }
+  }
   const centreDir = centre.dir
   const right = rotate(cam.quaternion, { x: 1, y: 0, z: 0 })
   const facingCamera = yawQuatFacing(right) ?? yawQuatFacing(scale(centreDir, -1)) ?? { x: 0, y: 0, z: 0, w: 1 }
   const estimate = (center: Vec3, rotation: Quat, size: Vec3, kind: SceneTargetKind): ScenePlacement => {
     const obb: ObjectBox = { center, rotation, size, basis: 'bbox-at-distance' }
-    return { worldPos: { ...center }, worldRot: { ...rotation }, placement: placementOf(kind), obb, distanceM: length(sub(center, origin)), hitTag }
+    const rejected = fitRoom(obb, origin, targets, scene.ceilingY)
+      ? proposalConflict(label, obb, landed.map(ray => ray.hit), targets)
+      : 'outside-room'
+    return {
+      worldPos: { ...center }, worldRot: { ...rotation }, placement: placementOf(kind), obb,
+      distanceM: length(sub(center, origin)), hitTag, ...(rejected ? { rejected } : {}),
+    }
   }
 
   // 3a. Standing on a support that a ray of the bottom row lands on.
@@ -585,7 +702,7 @@ export function placeDetectionOnScene(
   if (supports.length > 0) {
     const middle = supports.find((r) => r.i === 1)
     const base = middle ?? supports.slice().sort((a, b) => a.hit.distance - b.hit.distance)[supports.length >> 1]!
-    const { w, h } = sized(base.hit.distance)
+    const { w, h } = sized(base.hit.point)
     const depth = Math.min(w, h)
     const forward = normalize({ x: centreDir.x, y: 0, z: centreDir.z }) ?? { x: 0, y: 0, z: -1 }
     const front = add(base.hit.point, scale(forward, depth / 2))
@@ -602,16 +719,19 @@ export function placeDetectionOnScene(
   const wall = centre.hit && Math.abs(centre.hit.normal.y) <= WALL_MAX_NORMAL_Y ? centre.hit : null
   if (wall) {
     const out = normalize({ x: wall.normal.x, y: 0, z: wall.normal.z }) ?? wall.normal
-    const { w, h } = sized(wall.distance)
-    const depth = Math.min(w, h, WALL_OBJECT_DEPTH_M)
+    const { w, h } = sized(wall.point)
+    // A foreground triangle is the near face of a free-standing thing.
+    // A mounted item instead sits proud of its supporting surface.
+    const front = wall.kind === 'mesh' && standing
+    const depth = front ? Math.min(w, h) : Math.min(w, h, WALL_OBJECT_DEPTH_M)
     const rotation = yawQuatFacing(cross(UP, out)) ?? facingCamera
-    return estimate(add(wall.point, scale(out, depth / 2)), rotation, { x: w, y: h, z: depth }, wall.kind)
+    return estimate(add(wall.point, scale(out, front ? -depth / 2 : depth / 2)), rotation, { x: w, y: h, z: depth }, wall.kind)
   }
 
   // 3c. At the median hit along the centre ray.
   const r = median(landed.map((ray) => ray.hit.distance * dot(ray.dir, centreDir)))
-  const { w, h } = sized(r)
   const center = add(origin, scale(centreDir, r))
+  const { w, h } = sized(center)
   if (targets.floorY !== null && center.y - h / 2 < targets.floorY) center.y = targets.floorY + h / 2
   return estimate(center, facingCamera, { x: w, y: h, z: Math.min(w, h) }, majorityKind(landed.map((ray) => ray.hit)))
 }

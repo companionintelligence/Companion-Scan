@@ -23,6 +23,7 @@
  * the caller must pass an async hitTestFn override in that case.
  */
 import * as THREE from 'three'
+import { epochOf } from '../ar/frame-epoch.ts'
 import type { ARProvider, Pose, HitResult, SceneCapability } from '../ar/provider.ts'
 import type { RawDetection } from '../inference/prompt.ts'
 import type { PointCloud } from '../scene/pointcloud.ts'
@@ -422,10 +423,22 @@ function stillAtCapturePose(provider: ARProvider, capturePose: Pose | undefined)
  * The scene as it stands, read once per capture. Null when the runtime has none, when it holds no plane, mesh or
  * volume yet, or when reading it throws: the tier is then skipped and the others place the detection as they always did.
  */
-function sceneSnapshotOf(sceneGraph: SceneCapability | undefined): SceneGraphSummary | null {
+function sceneSnapshotOf(sceneGraph: SceneCapability | undefined, provider: ARProvider): SceneGraphSummary | null {
   if (!sceneGraph) return null
   try {
-    const scene = sceneGraph.snapshot()
+    let scene = sceneGraph.snapshot()
+    // NativeScene keeps older tracking frames for export. Their geometry cannot
+    // support an observation made after tracking reset, even at the same coordinates.
+    if ((scene.source === 'arcore' || scene.source === 'arkit') && provider.getFrameEpoch) {
+      const epoch = epochOf(provider)
+      const current = (record: { epoch?: number }) => (record.epoch ?? 0) === epoch
+      scene = {
+        ...scene,
+        planes: scene.planes.filter(current),
+        volumes: scene.volumes.filter(current),
+        meshes: scene.meshes.filter(current),
+      }
+    }
     const held = (scene?.planes?.length ?? 0) + (scene?.meshes?.length ?? 0) + (scene?.volumes?.length ?? 0)
     return held > 0 ? scene : null
   } catch (err) {
@@ -469,14 +482,14 @@ function sceneBoxFor(
 /** Tier 0's answer for one box, or null when there is none: no hit, a position that is not finite, or a throw. */
 function placeOnScene(
   scene: SceneGraphSummary,
-  sceneGraph: SceneCapability,
+  meshLookup: SceneCapability['meshGeometry'] | undefined,
   camera: SceneCaptureCamera,
   box: [number, number, number, number],
   label: string,
 ): ScenePlacement | null {
   let placed: ScenePlacement | null
   try {
-    placed = placeDetectionOnScene(scene, camera, box, label, (id) => sceneGraph.meshGeometry(id))
+    placed = placeDetectionOnScene(scene, camera, box, label, meshLookup)
   } catch (err) {
     console.warn(`[resolver] scene placement of "${label}" failed, falling through to the hit-test:`, err)
     return null
@@ -561,8 +574,10 @@ export async function resolveDetections(
   }
   // Tier 0's inputs, read once for the whole capture: the scene as it stands now, and the capture camera.
   const sceneGraph = opts.provider.sceneGraph
-  const scene = sceneSnapshotOf(sceneGraph)
+  const scene = sceneSnapshotOf(sceneGraph, opts.provider)
   const sceneCamera = scene ? sceneCameraOf(opts.captureCamera) : null
+  // One stable lookup for the entire batch lets the scene raycaster cache validated triangles.
+  const meshLookup = sceneGraph?.meshGeometry?.bind(sceneGraph)
 
   for (const det of detections) {
     console.log(`[resolver] Resolving object "${det.label}" with bbox:`, JSON.stringify(det.bbox))
@@ -592,10 +607,13 @@ export async function resolveDetections(
     // 0. The runtime's scene: the capture camera's rays through the box, against its planes, meshes and volumes.
     // Cast from the capture pose, so it does not need the phone to have stayed still.
     if (scene && sceneCamera && sceneGraph) {
-      const placed = placeOnScene(scene, sceneGraph, sceneCamera, sceneBoxFor(opts.provider, det.bbox, opts.imageSize, opts.viewportSize), det.label)
+      const placed = placeOnScene(scene, meshLookup, sceneCamera, sceneBoxFor(opts.provider, det.bbox, opts.imageSize, opts.viewportSize), det.label)
       if (placed && sceneEstimateWaits(scene, placed)) {
         sceneEstimate = placed
         console.log(`[resolver] Scene estimate (${placed.placement}) at ${Number(placed.distanceM).toFixed(2)}m kept until the hit test and the point cloud have missed: planes alone cannot see the object`)
+      } else if (placed?.rejected) {
+        // A conflict with measured geometry must not turn into a new tag at a guessed depth.
+        continue
       } else if (placed) {
         onScene = placed
         hitPos = onScene.worldPos
@@ -687,6 +705,8 @@ export async function resolveDetections(
     // The scene's estimate that waited for tiers 1 to 3: they all missed, and where the capture's rays met the room is a
     // better guess than 2 m along the ray.
     if (!hitPos && sceneEstimate) {
+      // Native hit tests and feature points had first refusal on a planes-only scene.
+      if (sceneEstimate.rejected) continue
       onScene = sceneEstimate
       hitPos = onScene.worldPos
       hitRot = ensureValidRotation(onScene.worldRot ?? opts.cameraPose?.rotation ?? opts.captureCamera?.quaternion)

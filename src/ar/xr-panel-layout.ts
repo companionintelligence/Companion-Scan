@@ -16,6 +16,7 @@
  */
 import type { Pose } from './provider.ts'
 import { rotateVector } from './xr-camera-model.ts'
+import { MIN_SYNC_DISTANCE_M } from './floor-mark.ts'
 
 /** The card's size in metres: readable at arm's length without filling the view. */
 export const PANEL_SIZE_M = { width: 0.44, height: 0.3 } as const
@@ -75,7 +76,8 @@ export interface PanelScene {
  * chosen), and what the pointer ray is on now (its tag, or null when it is on nothing).
  */
 export interface PanelTag {
-  sync?: 'offer'|'origin'|'heading'
+  sync?: 'offer' | 'origin' | 'heading'
+  floorAim?: { ready: boolean; distanceCm: number }
   group: string
   /** 1-based, of `groups`. */
   groupNumber: number
@@ -126,6 +128,8 @@ export interface PanelState {
   consentDecline: string
   /** The room, when the session has a scene. Absent: no room line, no Set up room and no Add tag. */
   scene?: PanelScene
+  /** The current tracking frame has a measured floor. */
+  syncStatus?: 'ready' | 'set'
   /** The camera stream. Absent: no camera line. */
   camera?: PanelCameraState
   /** The page's Export button (`#panel-export-glb-btn`): absent when the page has none. */
@@ -149,6 +153,12 @@ function row(y: number, h: number, buttons: Array<Pick<PanelButton, 'action' | '
   return buttons.map((b, k) => ({ ...b, x: MARGIN + k * (w + MARGIN), y, w, h }))
 }
 
+function syncButton(state: PanelState): Array<Pick<PanelButton, 'action' | 'label' | 'enabled'>> {
+  if (!state.syncStatus) return []
+  const ready = state.syncStatus === 'ready'
+  return [{ action: 'tag-sync', label: ready ? 'Sync point' : 'Sync set', enabled: ready }]
+}
+
 /** The scene and export buttons the scan mode offers above its own controls, as far as each applies. */
 function extraButtons(state: PanelState): Array<Pick<PanelButton, 'action' | 'label' | 'enabled'>> {
   const extras: Array<Pick<PanelButton, 'action' | 'label' | 'enabled'>> = []
@@ -161,6 +171,7 @@ function extraButtons(state: PanelState): Array<Pick<PanelButton, 'action' | 'la
     })
   }
   if (state.scene) extras.push({ action: 'add-tag', label: 'Add tag' })
+  if (!state.walk) extras.push(...syncButton(state))
   return extras
 }
 
@@ -188,7 +199,7 @@ export function panelButtons(state: PanelState): PanelButton[] {
         choosing ? { action: 'tag-open', label: 'Open' } : { action: 'tag-back', label: 'Groups' },
       ]),
       ...row(bottom, ROW_BUTTON_H, [
-        ...(state.tag?.sync==='offer' ? [{action:'tag-sync' as const,label:'Set sync'}] : []),
+        ...(state.tag?.sync === 'offer' ? [{ action: 'tag-sync' as const, label: 'Set sync' }] : []),
         { action: 'tag-done', label: 'Done tagging' }, finish]),
     ]
   }
@@ -213,6 +224,7 @@ export function panelButtons(state: PanelState): PanelButton[] {
       ...row(top, ROW_BUTTON_H, pageButtons),
       ...row(bottom, ROW_BUTTON_H, [
         things ? { action: 'more', label: 'More' } : { action: 'things', label: `Things   ${walk.things}` },
+        ...(!things ? syncButton(state) : []),
         finish,
       ]),
     ]
@@ -260,12 +272,21 @@ export function panelLines(state: PanelState): string[] {
   const note = state.note ? [state.note] : []
   if (state.mode === 'tag') {
     const tag = state.tag ?? { group: '', groupNumber: 0, groups: 0, label: null, aim: null }
-    if (tag.sync==='origin'||tag.sync==='heading') return [
-      tag.sync==='origin' ? '1 / 2 · Sync point' : '2 / 2 · Direction',
-      tag.sync==='origin' ? 'Pinch a repeatable floor corner.' : 'Pinch along the same wall, at least 50 cm away.',
-      'Use the same corner and direction on each walk.',
-      ...(note.length ? note : [tag.aim==='floor' ? 'Floor found' : 'Aim at the measured floor']),
-    ]
+    if (tag.sync === 'origin' || tag.sync === 'heading') {
+      const min = Math.round(MIN_SYNC_DISTANCE_M * 100)
+      const origin = tag.sync === 'origin'
+      const cm = tag.floorAim?.distanceCm ?? 0
+      const cue = state.note || (!tag.floorAim ? 'Aim at the measured floor'
+        : origin ? 'Floor found · Pinch or press the trigger'
+        : tag.floorAim.ready ? `${cm} cm · Pinch or press the trigger to save`
+        : `${cm} cm · Move ${min - cm} cm farther`)
+      return [
+        origin ? '1 / 2 · Sync point' : '2 / 2 · Direction',
+        origin ? 'Aim at a floor corner you can find again.' : `Aim along the floor, ${min} cm or more from the blue ring.`,
+        'Use the same corner and direction on each walk.',
+        cue,
+      ]
+    }
     if (tag.label === null) {
       return [
         `Add tag: ${tag.group}`,

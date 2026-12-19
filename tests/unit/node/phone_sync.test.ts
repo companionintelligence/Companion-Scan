@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { NativeScene } from '../../../src/ar/native-scene.ts'
-import { roomWithMark } from '../../../src/ar/floor-mark.ts'
+import { MIN_SYNC_DISTANCE_M, roomWithMark } from '../../../src/ar/floor-mark.ts'
 import { readSyncAnchor } from '../../../src/shared/room-sync.ts'
 import { floorDrawing, floorRecoveryHint, floorTarget } from '../../../src/ui/fp/floor-guide.ts'
 import { mountPhoneSync, phoneFloorHit } from '../../../src/ui/phone-sync.ts'
@@ -145,6 +145,47 @@ test('a floor ring and arrow move on screen as the camera moves, preserving the 
   const moved = structuredClone(display)
   moved.pose.position.x = 0.3
   assert.equal(Math.round(floorDrawing(moved, start, next).first!.u), 350)
+})
+
+test('the phone guide and the saved heading agree on the headset minimum, including a rounded 55 cm', async () => {
+  const r = rig('arcore')
+  assert.equal(MIN_SYNC_DISTANCE_M, 0.6)
+  r.flow.arm()
+  await r.tap({ x: 0, y: -1.6, z: 0 })
+  const target = (x: number) => floorTarget({
+    ...display, pose: { ...display.pose, position: { ...display.pose.position, x } },
+  }, r.scene.snapshot(), 3, r.flow.preview()!)
+  assert.equal(target(0.55).signal, 'blocked')
+  assert.match(target(0.55).label, /5 cm farther/)
+  await r.tap({ x: 0.55, y: -1.6, z: 0 })
+  assert.equal(r.tags.size, 0)
+  assert.match(r.messages.at(-1)!, /60 cm/)
+  assert.equal(target(0.60).signal, 'ready')
+  await r.tap({ x: 0.60, y: -1.6, z: 0 })
+  assert.equal(r.room().syncAnchor?.forward.x, 1)
+})
+
+test('Redo 1 stays in Finish, ignores an in-flight tap, and never loses the saved pair on Cancel', async () => {
+  const r = rig('arkit')
+  r.flow.arm()
+  await r.tap(first)
+  await r.tap(next)
+  const original = r.room().syncAnchor
+  let reviews = 0
+  r.flow.fromFinish(() => { reviews++ })
+  await r.tap(next)
+  const pending = r.tap(null)
+  r.flow.retake()
+  await pending
+  assert.deepEqual(r.flow.preview()?.first, next)
+  r.flow.retake()
+  assert.equal(r.flow.preview()?.first, null)
+  assert.equal(reviews, 0)
+  await r.tap({ ...first, x: 1 })
+  r.flow.disarm()
+  assert.equal(reviews, 1)
+  assert.deepEqual(r.room().syncAnchor, original)
+  assert.equal(r.tags.size, 1)
 })
 
 test('a startup pair persists through Cancel and is replaced only after confirming a valid direction', async () => {

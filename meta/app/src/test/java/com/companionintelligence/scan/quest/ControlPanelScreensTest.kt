@@ -25,6 +25,7 @@ import com.companionintelligence.scan.quest.scene.RoomMesh
 import com.companionintelligence.scan.quest.scene.RoomPlane
 import com.companionintelligence.scan.quest.scene.RoomRecovery
 import com.companionintelligence.scan.quest.scene.SceneQuestion
+import com.companionintelligence.scan.quest.scene.SyncMarks
 import com.companionintelligence.scan.quest.upload.KeyframeUploader
 import com.companionintelligence.scan.quest.upload.RoomResult
 import org.junit.Assert.assertEquals
@@ -1088,19 +1089,25 @@ class ControlPanelScreensTest {
         }!!
         val action = "Start + room + 3D mesh"
         for (choice in listOf("Start + room", action, "Photos only")) {
-            panel.askAboutRoom(snapshot, PanelFixtures.SERVER)
+            val joined = choice == "Photos only"
+            panel.askAboutRoom(snapshot, PanelFixtures.SERVER, destination = if (joined) "Home / Kitchen" else null)
             button(root, action).performClick()
             assertEquals(ControlPanel.Page.ROOM, panel.shownPage)
             now += 500
             panel.render(stopped)
             val (width, height) = lay(root)
-            if (choice == action) {
+            val scroll = shown<ScrollView>(root).single()
+            assertTrue(scroll.getChildAt(0).height <= scroll.height)
+            if (choice == action || joined) {
                 val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
                 root.draw(Canvas(bitmap))
                 dir.mkdirs()
-                File(dir, "08b-add-room-mesh.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+                val name = if (joined) "08c-joined-room-mesh.png" else "08b-add-room-mesh.png"
+                File(dir, name).outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
             }
-            assertTrue(shown<android.widget.TextView>(root).any { it.text.contains("belongings") })
+            val disclosure = shown<android.widget.TextView>(root).single { it.text.contains("belongings") }
+            assertTrue(disclosure.text.contains("send the mesh to the server"))
+            assertTrue(disclosure.text.contains("fit live tags"))
             press(root, choice)
         }
         assertEquals(listOf("room true", "mesh true", "room false"), calls)
@@ -1262,14 +1269,45 @@ class ControlPanelScreensTest {
         assertTrue(shown<android.widget.TextView>(root).any { it.text.contains("Set a sync point") })
         press(root, "Sync point")
         assertEquals("sync", calls.last())
-        panel.render(live.copy(scene = scene.copy(syncAction = "Cancel",
-            syncPrompt = "Pinch a second floor spot at least 60 cm along the same wall."), warning = null))
+        val first = scene.copy(syncAction = "Cancel", syncStep = 1, syncReady = true,
+            syncPrompt = "1 of 2 · Aim at your first floor mark.", syncStatus = "Ready to place mark 1")
+        panel.render(live.copy(scene = first, warning = null))
+        save("02g1-room-start-mark")
+        fun expectVisible(value: String) {
+            val t = shown<android.widget.TextView>(root).single { it.text.contains(value) }
+            assertTrue(value, t.lineCount > 0 && (0 until t.lineCount).all { t.layout.getEllipsisCount(it) == 0 })
+        }
+        expectVisible("Ready to place mark 1")
+        expectVisible("ring says Ready")
+        expectVisible("Stop now saves the room without sync")
+        assertTrue(button(root, "Stop & save").isEnabled)
+        val pair = SyncMarks(Vec3(.8, 0.0, .7), Vec3(.8, 0.0, 2.0))
+        val second = first.copy(syncStep = 2, syncReady = false, syncStatus = "35 cm · Move farther",
+            syncMarks = pair.copy(second = null),
+            syncPrompt = "2 of 2 · Aim at least 60 cm from mark 1.")
+        panel.render(live.copy(scene = second, warning = null))
         save("02h-room-heading")
-        assertTrue(shown<android.widget.TextView>(root).any { it.text.contains("60 cm") })
+        expectVisible("60 cm")
+        expectVisible("35 cm")
+        assertEquals("Room map with sync mark 1", shown<RoomMapView>(root).single().contentDescription)
+        press(root, "Start over")
+        assertEquals("restart sync", calls.last())
+        panel.render(live.copy(scene = second.copy(syncReady = true, syncStatus = "105 cm · Ready for 2",
+            syncPrompt = "2 of 2 · Aim at your second floor mark."), warning = null))
+        save("02h1-room-heading-ready")
+        expectVisible("105 cm")
         press(root, "Cancel")
         assertEquals("sync", calls.last())
-        panel.render(live.copy(scene = scene.copy(syncAction = "Clear sync", syncPlaced = true), warning = null))
+        panel.render(live.copy(scene = first.copy(syncPlaced = true, syncAction = "Keep sync"), warning = null))
+        save("02h2-room-replace")
+        expectVisible("Stop keeps the original marks")
+        press(root, "Keep sync")
+        assertEquals("sync", calls.last())
+        press(root, "Remove sync")
+        assertEquals("remove sync", calls.last())
+        panel.render(live.copy(scene = scene.copy(syncAction = "Edit sync", syncPlaced = true, syncMarks = pair), warning = null))
         save("02i-room-tagged")
+        assertEquals("Room map with sync marks 1 and 2", shown<RoomMapView>(root).single().contentDescription)
         assertTrue(shown<android.widget.TextView>(root).none { it.text.contains("Set a sync point") })
         assertTrue(shown<android.widget.TextView>(root).any { it.text.contains("Sync point set") })
         panel.render(live.copy(scene = scene.copy(roomIssue = "Outside mapped floor. Step back in."),
@@ -1303,12 +1341,15 @@ class ControlPanelScreensTest {
         press(root, "3 · Wall")
         save("11d-quest-map")
         assertEquals("scene null -3", calls.last())
-        panel.render(live.copy(scene = scene.copy(syncPlaced = true, roomNorth = Vec3.X)))
+        panel.render(live.copy(scene = scene.copy(syncPlaced = true, roomNorth = Vec3.X,
+            syncMarks = pair.copy(second = Vec3(2.1, 0.0, .7)))))
         checkLegend("Local N = sync arrow")
+        assertEquals("Room map with sync marks 1 and 2", roomMap.contentDescription)
         assertEquals(90f, roomMap.northDegrees!!, .001f)
         save("11f-quest-sync-heading")
         panel.render(live.copy(scene = scene.copy(syncPlaced = true, roomNorth = Vec3.Y)))
         checkLegend("Local N unavailable")
+        assertEquals(null, roomMap.contentDescription)
         assertEquals(null, roomMap.northDegrees)
         press(root, "Objects 0")
         assertTrue(shown<android.widget.TextView>(root).none { it.text.startsWith("Local N") })
@@ -1682,6 +1723,7 @@ class ControlPanelScreensTest {
         override fun onSceneSelection(frameIndex: Int?, itemId: String?) { calls += "scene $frameIndex $itemId" }
         override fun onLoadRoom() { calls += "load room" }
         override fun onSyncPoint() { calls += "sync" }
+        override fun onResetSync(remove: Boolean) { calls += if (remove) "remove sync" else "restart sync" }
         var done: ((SceneQuestion?) -> Unit)? = null
         override fun onPrepareVoice() { calls += "prepare mic" }
         override fun onAskVoice(done: (SceneQuestion?) -> Unit) {

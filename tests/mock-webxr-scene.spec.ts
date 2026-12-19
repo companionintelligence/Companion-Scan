@@ -24,7 +24,7 @@ interface PanelHook {
     status?: string
     roomPlanes?: string
     scene?: { planes: number; meshes: number; volumes: number; roomSetup: string }
-    tag?: { group: string; label: string | null; aim: string | null }
+    tag?: import('../src/ar/xr-panel-layout').PanelTag
   }
   buttons: Array<{ action: string; label: string; enabled?: boolean; world: Vec3 | null }>
   pressed: string[]
@@ -120,7 +120,8 @@ test.describe('WebXR scene mode on an emulated Quest 3 with a room', () => {
     await expect.poll(async () => (await panel(page))?.state.scene?.planes ?? 0, { timeout: 30_000 }).toBe(6)
     await expect.poll(async () => (await panel(page))?.state.scene).toEqual({ planes: 6, meshes: 2, volumes: 2, roomSetup: 'none' })
     expect(lines.some((line) => line.startsWith('[webxr] scene label "couch" → sofa'))).toBe(true)
-    expect((await panel(page))!.buttons.map(b => b.action)).toEqual(['more', 'things', 'finish-scan'])
+    await expect.poll(async () => (await panel(page))!.buttons.map(b => b.action))
+      .toEqual(['more', 'things', 'tag-sync', 'finish-scan'])
     await pressButton(page, 'more')
     const actions = (await panel(page))!.buttons.map((b) => b.action)
     expect(actions).toEqual(['back', 'export', 'add-tag', 'toggle-scan', 'capture', 'finish-scan'])
@@ -137,11 +138,15 @@ test.describe('WebXR scene mode on an emulated Quest 3 with a room', () => {
     // Add tag: the one tag menu (wave 27, 0004). Its groups in its order: Next steps to the second, Previous back to the
     // first. Open it, one step along its labels, then the floor 1.5 m ahead.
     await pressButton(page, 'back')
+    await pressButton(page, 'tag-sync')
+    await expect.poll(async () => (await panel(page))?.state.tag?.sync).toBe('origin')
+    await pressButton(page, 'tag-back')
+    await expect.poll(async () => (await panel(page))?.state.walk?.page).toBe('walk')
     await pressButton(page, 'things')
     await expect.poll(async () => (await panel(page))?.state.walk?.page).toBe('things')
     await pressButton(page, 'add-tag')
     await expect.poll(async () => (await panel(page))?.state.mode).toBe('tag')
-    expect((await panel(page))!.state.tag).toMatchObject({ group: TAG_MENU[0]!.name, label: null })
+    expect((await panel(page))!.state.tag).toMatchObject({ group: TAG_MENU[0]!.name, label: null, sync: 'offer' })
     await pressButton(page, 'tag-next')
     await expect.poll(async () => (await panel(page))?.state.tag?.group).toBe(TAG_MENU[1]!.name)
     await pressButton(page, 'tag-prev')
@@ -213,6 +218,10 @@ test.describe('WebXR scene mode: Export from the headset panel', () => {
       void dialog.dismiss()
     })
     let sidecar: {sceneGraph?:{syncAnchor?:{label:string; epoch:number; forward:Vec3; position:Vec3};epoch:number}}={}
+    // Keep this export hermetic. The upload outbox verifies its destination
+    // and owner before attempting the intercepted upload.
+    await page.route('**/health', route => route.fulfill({ json: { status: 'ok' } }))
+    await page.route('**/authenticate/whoami', route => route.fulfill({ json: { sub: 'xr-test' } }))
     await page.route('**/upload-scan', async (route) => {
       const request=route.request()
       const data=await new Response(new Uint8Array(request.postDataBuffer()!),{headers:{'content-type':request.headers()['content-type']!}}).formData()
@@ -234,11 +243,18 @@ test.describe('WebXR scene mode: Export from the headset panel', () => {
     await expect.poll(async () => (await panel(page))?.placed ?? false, { timeout: 30_000 }).toBe(true)
     await pressButton(page, 'things')
     await expect.poll(async () => (await panel(page))?.state.walk?.labels ?? [], { timeout: 30_000 }).toEqual(expect.arrayContaining(['sofa', 'table']))
-    await pressButton(page,'add-tag')
-    await pressButton(page,'tag-sync')
-    await point(page,{x:-.9,y:0,z:-1.5})
+    await pressButton(page, 'back')
+    await pressButton(page, 'tag-sync')
+    await point(page, { x: -.9, y: 0, z: -1.5 })
+    await expect.poll(async () => (await panel(page))?.state.tag?.floorAim?.ready).toBe(true)
     await pull(page)
-    await point(page,{x:.15,y:0,z:-1.5})
+    await point(page, { x: -.35, y: 0, z: -1.5 })
+    await expect.poll(async () => (await panel(page))?.state.tag?.floorAim).toEqual({ ready: false, distanceCm: 55 })
+    await pull(page)
+    expect((await panel(page))?.state.tag?.sync).toBe('heading')
+    expect((await panel(page))?.tags).toHaveLength(0)
+    await point(page, { x: .15, y: 0, z: -1.5 })
+    await expect.poll(async () => (await panel(page))?.state.tag?.floorAim).toEqual({ ready: true, distanceCm: 105 })
     await pull(page)
     await expect.poll(async () => (await panel(page))?.tags.at(-1)?.label).toBe('Sync point')
     await expect.poll(async () => (await storedUserTags(page)).map(t=>t.label)).toContain('Sync point')

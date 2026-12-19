@@ -6886,8 +6886,8 @@ html:has(> body.page-explore) {
   }
 }
 
-/* Native room alignment. The rings use the live camera rect. Their pointer-
-   transparent layer never competes with the action bar or the naming card. */
+/* Native room alignment. Only the active phone target accepts a tap in the
+   camera rect. The saved pin and initial calibration guide stay transparent. */
 .page-scan .fp-floor-guide {
   position: fixed; pointer-events: none; overflow: hidden;
   left: var(--feed-left); top: var(--feed-top); width: var(--feed-width); height: var(--feed-height);
@@ -6912,14 +6912,19 @@ html:has(> body.page-explore) {
 }
 .page-scan .fp-floor-pin { width: 32px; height: 32px; left: var(--floor-u); top: var(--floor-v); color: #98f8b9; }
 .page-scan .fp-floor-target { width: 44px; height: 44px; border-width: 3px; background: #101c222e; }
+.page-scan .fp-camera button.fp-floor-target {
+  pointer-events: auto; padding: 0; appearance: none; touch-action: manipulation; opacity: 1;
+}
 .page-scan .fp-floor-target::after {
   content: ''; width: 9px; height: 9px; border-radius: 50%; background: currentColor; box-shadow: 0 0 0 2px #061820;
 }
 .page-scan .fp-floor-guide[data-signal="blocked"] .fp-floor-target { border-style: dashed; }
 .page-scan .fp-floor-label {
-  top: calc(50% + 58px); width: max-content; max-width: calc(100% - 12px);
+  --offset: 58px;
+  top: calc(50% + var(--offset)); width: max-content; max-width: calc(100% - 12px);
   font-size: 14px; padding: 6px 13px; text-align: center; border-width: 1px;
 }
+.page-scan .fp-floor-label.is-above { top: calc(50% - var(--offset)); }
 .page-scan .fp-sync-shortcut {
   position: absolute; bottom: calc(var(--fp-cam-bottom) + 92px); right: max(12px, env(safe-area-inset-right));
   max-width: min(210px, 100% - 168px); min-height: 56px;
@@ -6944,6 +6949,9 @@ html:has(> body.page-explore) {
 }
 .page-scan .fp-btn.fp-sync-place { background: #52edce; color: #092820; }
 .page-scan .fp-btn.fp-sync-place:disabled { background: #354340; color: #c7d9d5; cursor: default; }
+.page-scan .fp-camera.is-syncing .fp-cam-grid .fp-coach-ctx {
+  display: block; color: #7ff5de; font-weight: 650;
+}
 .page-scan #project-calibration.has-floor-guide .fp-marks-top,
 .page-scan #project-calibration.has-floor-guide .fp-marks-well { z-index: 1; }
 .page-scan #project-calibration.has-floor-guide[data-mode="find"].is-aiming .project-calibration-card {
@@ -6961,7 +6969,7 @@ html:has(> body.page-explore) {
     position: fixed; left: auto; right: max(8px, env(safe-area-inset-right)); bottom: auto;
     width: 32%; top: calc(var(--fp-cam-top) + 58px); max-height: calc(100dvh - var(--fp-cam-top) - var(--fp-cam-bottom) - 148px);
   }
-  .page-scan .fp-floor-label { max-width: 30%; top: calc(50% + 50px); font-size: 13px; padding: 4px 9px; }
+  .page-scan .fp-floor-label { --offset: 50px; max-width: 30%; font-size: 13px; padding: 4px 9px; }
   .page-scan .fp-floor-guide { overflow: visible; }
 }
 
@@ -7187,6 +7195,12 @@ html:has(> body.page-explore) {
   .page-scan .fp-camera .fp-cam-grid .fp-sync-shortcut { padding-inline: 5px; }
   .page-scan .fp-cam-grid .fp-sync-title { font-size: 14px; line-height: 17px; }
 }
+/* A short camera dock still needs both lines of coverage above the sync button. */
+@container camera (width < 345px) and (height < 240px) {
+  .page-scan .fp-camera[data-layout="bottom"] .fp-cam-grid { row-gap: 3px; }
+  .page-scan .fp-camera[data-layout="bottom"] .fp-cam-grid .fp-coach-line { font-size: 15px; line-height: 17px; }
+  .page-scan .fp-camera[data-layout="bottom"] .fp-cam-grid .fp-room-planes { margin-top: 1px; line-height: 14px; }
+}
 /* With all badges active, retain each icon and its accessible name. */
 @container camera (width < 490px) {
   .page-scan .fp-cam-top:has(.fp-cam-paused:not([hidden]), .fp-cam-live.is-visible) .fp-cam-sending .fp-pill-label,
@@ -7222,6 +7236,7 @@ html:has(> body.page-explore) {
 }
 @container camera (height >= 600px) {
   .page-scan .fp-camera[data-layout="right"] .fp-cam-grid { --action-h: 116px; }
+  .page-scan .fp-camera[data-layout="right"] .fp-cam-grid:has(.fp-sync-retake:not([hidden])) { --action-h: 160px; }
   .page-scan .fp-camera[data-layout="right"] .fp-cam-grid .fp-coach-ctx { display: block; }
   .page-scan .fp-camera[data-layout="right"] .fp-cam-well { flex-direction: column; }
   .page-scan .fp-camera[data-layout="right"] .fp-cam-well button { width: 100%; }

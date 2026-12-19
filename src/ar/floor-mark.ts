@@ -5,6 +5,9 @@ import { castSceneRay, type SceneRayHit } from '../spatial/scene-raycast.ts'
 import type { StoredDetection } from '../scene/store.ts'
 import { isFiniteVec3 } from './scene-geometry.ts'
 
+/** Use a baseline long enough to compare the direction across phones and headsets. */
+export const MIN_SYNC_DISTANCE_M = 0.6
+
 interface Origin {
   position: Vec3
   epoch: number
@@ -62,7 +65,7 @@ export function floorMark(origin: Origin, heading: Origin): FloorMark | null {
   const dx = heading.position.x - origin.position.x,
     dz = heading.position.z - origin.position.z
   const length = Math.hypot(dx, dz)
-  if (!Number.isFinite(length) || length < 0.5) return null
+  if (!Number.isFinite(length) || length < MIN_SYNC_DISTANCE_M) return null
   return { ...origin, label: 'Sync point', forward: { x: dx / length, y: 0, z: dz / length } }
 }
 

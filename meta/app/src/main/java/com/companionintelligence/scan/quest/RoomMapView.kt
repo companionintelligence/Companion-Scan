@@ -10,6 +10,7 @@ import com.companionintelligence.scan.quest.ControlPanel.Theme
 import com.companionintelligence.scan.quest.pose.RigidPose
 import com.companionintelligence.scan.quest.pose.Vec3
 import com.companionintelligence.scan.quest.scene.RoomPlane
+import com.companionintelligence.scan.quest.scene.SyncMarks
 import kotlin.math.atan2
 import kotlin.math.hypot
 import kotlin.math.min
@@ -26,13 +27,28 @@ internal class RoomMapView(context: Context) : View(context) {
     private var surfaces = emptyList<RoomPlane>()
     private var head: RigidPose? = null
     private var selection: String? = null
+    private var marks: SyncMarks? = null
+    private val numberOffsets = listOf(
+        0 to 0, 0 to -1, 0 to 1, -1 to 0, 1 to 0, -1 to -1, -1 to 1, 1 to -1, 1 to 1,
+    )
     var northDegrees: Float? = null
         private set
 
-    fun show(planes: List<RoomPlane>, viewer: RigidPose?, selected: String?, roomNorth: Vec3? = null) {
+    fun show(
+        planes: List<RoomPlane>, viewer: RigidPose?, selected: String?,
+        roomNorth: Vec3? = null, syncMarks: SyncMarks? = null,
+    ) {
         val angle = roomNorth?.takeIf { it.isFinite() && hypot(it.x, it.z) in 1e-6..Double.MAX_VALUE }
             ?.let { Math.toDegrees(atan2(it.x, it.z)).toFloat() }
-        if (surfaces == planes && head == viewer && selection == selected && northDegrees == angle) return
+        if (surfaces == planes && head == viewer && selection == selected && northDegrees == angle && marks == syncMarks) return
+        if (marks != syncMarks) {
+            marks = syncMarks
+            contentDescription = when {
+                marks == null -> null
+                marks?.second == null -> "Room map with sync mark 1"
+                else -> "Room map with sync marks 1 and 2"
+            }
+        }
         surfaces = planes
         head = viewer
         selection = selected
@@ -105,7 +121,52 @@ internal class RoomMapView(context: Context) : View(context) {
             canvas.drawPath(path, ink)
             canvas.restore()
         }
-        val eye = head?.takeIf { it.isFinite() } ?: return
+        val eye = head?.takeIf { it.isFinite() }
+        marks?.let { pair ->
+            val a = pair.first
+            val b = pair.second
+            // Never move a measured point. Offset just its numeral where it
+            // would otherwise hide the viewer or the other end of a short pair.
+            var lastX = Float.NEGATIVE_INFINITY
+            var lastY = Float.NEGATIVE_INFINITY
+            fun number(p: Vec3, name: String, colour: Int) {
+                val px = x(p)
+                val py = y(p)
+                val gap = 20f * dp
+                val radius = 9f * dp
+                // Try the measured position first, then a nearby callout.
+                for ((dx, dy) in numberOffsets) {
+                    val tx = px + dx * gap
+                    val ty = py + dy * gap
+                    if (tx !in radius..(mapWidth - radius) || ty !in radius..(height - radius)) continue
+                    if (hypot(tx - lastX, ty - lastY) < gap ||
+                        (eye != null && hypot(tx - x(eye.position), ty - y(eye.position)) < gap)) continue
+                    lastX = tx
+                    lastY = ty
+                    ink.style = Paint.Style.FILL
+                    ink.strokeWidth = 1.5f * dp
+                    ink.color = colour
+                    if (dx != 0 || dy != 0) {
+                        canvas.drawLine(px, py, tx, ty, ink)
+                        canvas.drawCircle(px, py, 3f * dp, ink)
+                    }
+                    canvas.drawCircle(tx, ty, radius, ink)
+                    ink.color = Theme.FIELD
+                    ink.textSize = 13f * dp
+                    ink.textAlign = Paint.Align.CENTER
+                    canvas.drawText(name, tx, ty - (ink.descent() + ink.ascent()) / 2, ink)
+                    return
+                }
+            }
+            if (b != null) {
+                ink.color = Theme.TITLE
+                ink.strokeWidth = 2f * dp
+                canvas.drawLine(x(a), y(a), x(b), y(b), ink)
+            }
+            number(a, "1", Theme.ACCENT)
+            if (b != null) number(b, "2", Theme.TITLE)
+        }
+        if (eye == null) return
         val forward = eye.rotation.rotate(Vec3.Z)
         canvas.save()
         canvas.translate(x(eye.position), y(eye.position))

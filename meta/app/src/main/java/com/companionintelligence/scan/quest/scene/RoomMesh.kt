@@ -10,6 +10,12 @@ import kotlinx.serialization.json.putJsonArray
 
 /** A frozen MRUK global mesh in Scan stage metres. No anchor IDs, normals, materials or user labels. */
 internal class RoomMesh private constructor(private val positions: FloatArray, private val indices: IntArray) {
+    private val rays by lazy { MeshRays(positions, indices) }
+
+    /** Input rays are in STAGE, the stored vertices already have Scan's Z reflection. */
+    fun hit(origin: Vec3, direction: Vec3) =
+        rays.hit(CoordinateConversions.mirrorZ(origin), CoordinateConversions.mirrorZ(direction))
+
     companion object {
         fun freeze(local: FloatArray, triangles: IntArray, stageFromAnchor: RigidPose): RoomMesh? {
             if (local.size !in 9..60_000 || local.size % 3 != 0 ||

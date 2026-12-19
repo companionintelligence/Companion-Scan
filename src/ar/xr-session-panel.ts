@@ -47,7 +47,7 @@ import type { PanelAction, PanelButton, PanelCameraState, PanelPlacement, PanelS
 import type { SceneCapability, SceneMeshGeometry } from './provider.ts'
 import type { SceneGraphSummary } from '../world/types.ts'
 import { rotateVector } from './xr-camera-model.ts'
-import { floorHit, floorMark, rememberFloorMark } from './floor-mark.ts'
+import { floorHit, floorMark, MIN_SYNC_DISTANCE_M, rememberFloorMark } from './floor-mark.ts'
 import { XrWalkTags } from './xr-walk-tags.ts'
 import { castSceneRay, type SceneRayHit } from '../spatial/scene-raycast.ts'
 import { dispatchAddManualTag, type AddManualTagDetail } from '../shared/scan-events.ts'
@@ -141,6 +141,15 @@ export class XrSessionPanel {
   private readonly texture: THREE.CanvasTexture
   private readonly mesh: THREE.Mesh
   private readonly aimDot: THREE.Mesh
+  private readonly syncOrigin = new THREE.Mesh(
+    new THREE.RingGeometry(.055, .075, 40),
+    new THREE.MeshBasicMaterial({ color: 0x69c0ff, depthTest: false, depthWrite: false, side: THREE.DoubleSide }),
+  )
+  private readonly syncTarget = new THREE.Mesh(this.syncOrigin.geometry, this.syncOrigin.material.clone())
+  private readonly syncDirection = new THREE.Line(
+    new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()]),
+    new THREE.LineBasicMaterial({ depthTest: false, depthWrite: false }),
+  )
   private readonly rays = new Map<XRInputSource, THREE.Line>()
   private readonly sticks = new Map<XRInputSource, StickLatch>()
   private placement: PanelPlacement | null = null
@@ -168,6 +177,9 @@ export class XrSessionPanel {
   private awaySince: number | null = null
   private tagging = false
   private syncing = false
+  private returnToTagMenu = false
+  private syncedEpoch: number | null = null
+  private floorAim: ReturnType<typeof floorHit> = null
   private origin: ReturnType<typeof floorHit> = null
   private leaving = false
 
@@ -221,6 +233,16 @@ export class XrSessionPanel {
     this.aimDot.renderOrder = 1002
     this.aimDot.visible = false
     this.scene.add(this.aimDot)
+    this.syncOrigin.name = 'sync origin'
+    this.syncDirection.name = 'sync direction'
+    this.syncTarget.name = 'sync target'
+    this.syncOrigin.rotation.x = this.syncTarget.rotation.x = -Math.PI / 2
+    this.syncDirection.frustumCulled = false
+    for (const guide of [this.syncOrigin, this.syncTarget, this.syncDirection]) {
+      guide.visible = false
+      guide.renderOrder = 999
+      this.scene.add(guide)
+    }
     this.state = this.readState()
     this.testHook = new URLSearchParams(globalThis.location?.search ?? '').has('mock')
 
@@ -272,6 +294,7 @@ export class XrSessionPanel {
     this.walkTags.update(viewerPose && refSpace && this.state.mode === 'scan' ? viewerPose.transform.position : null,
       timeMs, () => this.roomSnapshot(timeMs), this.meshLookup)
     this.hover = refSpace ? this.updateRays(frame, refSpace, timeMs) : null
+    this.updateSyncGuide(!!refSpace && !!viewerPose && this.syncing && this.state.mode === 'tag')
     this.draw()
     this.publish()
   }
@@ -291,6 +314,12 @@ export class XrSessionPanel {
     this.scene.remove(this.aimDot)
     this.aimDot.geometry.dispose()
     ;(this.aimDot.material as THREE.Material).dispose()
+    this.scene.remove(this.syncOrigin, this.syncTarget, this.syncDirection)
+    this.syncOrigin.geometry.dispose()
+    this.syncDirection.geometry.dispose()
+    this.syncOrigin.material.dispose()
+    this.syncTarget.material.dispose()
+    this.syncDirection.material.dispose()
     this.texture.dispose()
     if (this.testHook && typeof window !== 'undefined') delete window.__xrSessionPanel
   }
@@ -319,6 +348,10 @@ export class XrSessionPanel {
     const sent = Number.parseInt(doc.getElementById('stream-count')?.textContent ?? '', 10)
     const sceneGraph = this.opts.sceneGraph?.() ?? null
     const camera = this.opts.camera?.(this.lastFrameMs)
+    const room = sceneGraph && this.roomSnapshot(this.lastFrameMs)
+    const floor = room && Number.isFinite(room.floorY) && room.planes.find(p =>
+      p.semanticLabel === 'floor' && Number.isSafeInteger(p.epoch) && p.epoch! >= 0)
+    const canSync = floor && floor.epoch !== this.syncedEpoch
     const mode: PanelState['mode'] = dialog ? 'consent' : this.tagging ? 'tag' : 'scan'
     const hud = mode === 'scan' ? doc.getElementById('camera-hud') : null
     this.walkMap = hud && this.walkPage === 'walk' ? hud.querySelector<SVGSVGElement>('.fp-cam-panel .fp-footprint-svg') : null
@@ -340,6 +373,7 @@ export class XrSessionPanel {
       consentAllow: allow?.textContent?.trim() || 'Allow',
       consentDecline: decline?.textContent?.trim() || 'Not now',
       ...(sceneGraph ? { scene: this.sceneState(sceneGraph) } : {}),
+      ...(floor ? { syncStatus: canSync ? 'ready' as const : 'set' as const } : {}),
       ...(camera ? { camera } : {}),
       ...(exportButton
         ? { exportButton: { ready: !exportButton.disabled, busy: /exporting/i.test(exportButton.textContent ?? '') } }
@@ -347,9 +381,8 @@ export class XrSessionPanel {
       ...(this.tagging
         ? {
           tag: {
-            ...(this.syncing ? {sync:this.origin?'heading' as const:'origin' as const} :
-              sceneGraph && this.roomSnapshot(this.lastFrameMs)?.planes.some(p=>p.semanticLabel==='floor' && p.epoch!==undefined)
-                ? {sync:'offer' as const}:{}),
+            ...(this.syncing ? { sync: this.origin ? 'heading' as const : 'origin' as const } :
+              canSync ? { sync: 'offer' as const } : {}),
             group: TAG_MENU[this.tagGroup]!.name,
             groupNumber: this.tagGroup + 1,
             groups: TAG_MENU.length,
@@ -447,6 +480,7 @@ export class XrSessionPanel {
         if (timeMs - this.lastAimMs >= AIM_EVERY_MS) {
           this.lastAimMs = timeMs
           this.aim = this.castIntoRoom(ray.origin, ray.direction, timeMs)
+          this.floorAim = this.syncing && this.snapshot ? floorHit(this.snapshot, this.aim) : null
         }
         if (this.aim) length = this.aim.distance
       }
@@ -465,10 +499,44 @@ export class XrSessionPanel {
       this.sticks.delete(source)
     }
     this.walkTags.highlight(aimedTags)
-    if (!aimed) this.aim = null
+    if (!aimed) {
+      this.aim = this.floorAim = null
+      this.lastAimMs = -Infinity
+    }
     this.aimDot.visible = this.tagging && this.aim !== null
     if (this.aim) this.aimDot.position.set(this.aim.point.x, this.aim.point.y, this.aim.point.z)
     return hovered
+  }
+
+  /** Reuse the measured hit from the throttled ray pass. The trigger rechecks it on a fresh snapshot. */
+  private updateSyncGuide(active: boolean): void {
+    const tag = this.state.tag
+    const start = active ? this.origin : null
+    const end = active && (!start || this.floorAim?.epoch === start.epoch) ? this.floorAim : null
+    this.syncOrigin.visible = !!start
+    this.syncTarget.visible = !!end
+    this.syncDirection.visible = !!start && !!end
+    if (start) this.syncOrigin.position.copy(start.position)
+    if (!end || !tag) {
+      if (tag) delete tag.floorAim
+      return
+    }
+    const ready = !start || !!floorMark(start, end)
+    const distance = start ? Math.hypot(end.position.x - start.position.x, end.position.z - start.position.z) : 0
+    // Round ordinary measurements to the nearest cm, but never show 60 cm
+    // for 59.9 cm when the save would fail on the unrounded baseline.
+    const cm = Math.round(distance * 100)
+    tag.floorAim = { ready, distanceCm: ready ? cm : Math.min(cm, Math.round(MIN_SYNC_DISTANCE_M * 100) - 1) }
+    this.aimDot.visible = false
+    this.syncTarget.position.copy(end.position)
+    this.syncTarget.material.color.setHex(ready ? 0x47efba : 0xffc857)
+    if (start) {
+      this.syncDirection.material.color.copy(this.syncTarget.material.color)
+      const vertices = this.syncDirection.geometry.getAttribute('position')
+      vertices.setXYZ(0, start.position.x, start.position.y, start.position.z)
+      vertices.setXYZ(1, end.position.x, end.position.y, end.position.z)
+      vertices.needsUpdate = true
+    }
   }
 
   /** The input Add tag aims with: the one that pressed last, else the right hand's, else the first. */
@@ -531,29 +599,36 @@ export class XrSessionPanel {
     }
     if (onCard || this.state.mode !== 'tag') return
     if (this.syncing) {
-      const scene=this.opts.sceneGraph?.()
+      const scene = this.opts.sceneGraph?.()
       if (!scene) return this.say('Room data unavailable')
-      const room=scene.snapshot()
-      const hit=castSceneRay(room,ray.origin,ray.direction,this.meshLookup)
-      const next=floorHit(room,hit)
-      if (!next) return this.say('Aim at the measured floor')
-      if (!this.origin || this.origin.epoch!==next.epoch) {
-        this.origin=next
-        this.note=null
-        this.state=this.readState()
+      this.aimSource = event.inputSource
+      const room = scene.snapshot()
+      this.snapshot = room
+      this.snapshotAtMs = this.lastFrameMs
+      this.lastAimMs = -Infinity
+      const next = floorHit(room, castSceneRay(room, ray.origin, ray.direction, this.meshLookup))
+      if (!next) return // The live guide asks for a measured floor.
+      if (!this.origin) {
+        this.origin = next
+        this.note = null
+        this.state = this.readState()
         return
       }
-      const mark=floorMark(this.origin,next)
-      if (!mark) return this.say('Choose a floor point farther away')
-      rememberFloorMark(scene,mark)
-      const detail: AddManualTagDetail={label:mark.label,worldPos:{...mark.position},category:null}
+      if (this.origin.epoch !== next.epoch || Math.abs(this.origin.position.y - next.position.y) > .1) {
+        this.origin = null
+        return this.say('Tracking changed. Set the corner again.')
+      }
+      const mark = floorMark(this.origin, next)
+      if (!mark) return // The live guide shows how much farther to aim.
+      rememberFloorMark(scene, mark)
+      const detail: AddManualTagDetail = { label: mark.label, worldPos: { ...mark.position }, category: null }
       this.tagsPlaced.push(detail)
       dispatchAddManualTag(detail)
-      this.syncing=this.tagging=false
-      this.origin=null
-      this.walkPage='walk'
+      this.syncedEpoch = mark.epoch
+      this.syncing = this.tagging = false
+      this.origin = this.floorAim = null
+      this.walkPage = 'walk'
       this.say('Sync point placed')
-      this.state=this.readState()
       return
     }
     // While a group is being chosen, a trigger off the card opens it; once one is open, it places the label.
@@ -620,17 +695,20 @@ export class XrSessionPanel {
       this.tagging = true
       this.aimSource = source
     } else if (action === 'tag-sync') {
-      this.note=null
-      this.syncing=true
-      this.aimSource=source
+      this.note = null
+      this.returnToTagMenu = this.tagging
+      this.syncing = this.tagging = true
+      this.aimSource = source
+      this.lastAimMs = -Infinity
     } else if (action === 'tag-prev') this.stepTag(-1)
     else if (action === 'tag-next') this.stepTag(1)
     else if (action === 'tag-open') this.openTagGroup()
     else if (action === 'tag-back') {
-      this.syncing=false
-      this.note=null
-      this.origin=null
-      this.tagLabel=null
+      if (this.syncing) this.tagging = this.returnToTagMenu
+      this.syncing = false
+      this.note = null
+      this.origin = this.floorAim = null
+      this.tagLabel = null
     }
     else if (action === 'tag-done') {
       this.tagging = false
@@ -703,6 +781,22 @@ export class XrSessionPanel {
     ctx.textBaseline = 'top'
     if (walk) {
       drawWalk(ctx, this.state, walk, map)
+    } else if (this.state.tag?.sync === 'origin' || this.state.tag?.sync === 'heading') {
+      const aim = this.state.tag.floorAim
+      const accent = aim?.ready ? '#65f2c5' : '#ffcb79'
+      ctx.fillText(lines[0]!, 40, 40)
+      ctx.font = '600 34px Manrope, system-ui, sans-serif'
+      ctx.fillStyle = '#ffffff'
+      ctx.fillText(lines[1]!, 40, 128, W - 80)
+      ctx.font = '400 28px Manrope, system-ui, sans-serif'
+      ctx.fillStyle = '#c5d7dc'
+      ctx.fillText(lines[2]!, 40, 182, W - 80)
+      ctx.fillStyle = '#18353f'
+      roundRect(ctx, 40, 288, W - 80, 110, 26)
+      ctx.fill()
+      ctx.font = '700 34px Manrope, system-ui, sans-serif'
+      ctx.fillStyle = accent
+      ctx.fillText(lines[3]!, 64, 322, W - 128)
     } else {
       const titled = this.state.mode === 'consent' || this.state.mode === 'tag'
       ctx.fillText(titled ? lines[0] ?? '' : 'Companion Scan', 40, 32)
@@ -723,7 +817,7 @@ export class XrSessionPanel {
       const enabled = button.enabled !== false
       const hot = enabled && this.hover === button.action
       const finish = button.action === 'finish-scan'
-      const ready = !walk || walk.ready
+      const ready = !this.syncing && (!walk || walk.ready)
       const fill = finish && (hot || ready)
       ctx.fillStyle = fill ? (hot ? '#ffffff' : '#c5e8dc') : !enabled ? '#26413f' : hot ? '#0e8a7b' : '#18353f'
       roundRect(ctx, button.x, button.y, button.w, button.h, 24)

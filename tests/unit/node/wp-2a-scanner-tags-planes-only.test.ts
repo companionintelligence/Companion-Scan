@@ -44,19 +44,20 @@ const CUP_SEEN: RawDetection = { label: 'cup', bbox: [0.465, 0.471, 0.535, 0.529
  * z = -1.8 to `nearZ`. The cup stands at z = -1.2, so a desk tracked to -0.6 is under it, and one tracked to -1.45 has
  * not grown as far as the cup yet.
  */
-function arcoreScene(desk?: { nearZ: number }): NativeScene {
-  const scene = new NativeScene()
+function phoneScene(desk?: { nearZ: number }, engine: 'arcore' | 'arkit' = 'arcore'): NativeScene {
+  const scene = new NativeScene(engine)
   const planes = [{ id: 'arplane-1', type: 'HORIZONTAL_UPWARD_FACING', position: [0, 0, -2], rotation: [0, 0, 0, 1], polygon: [-3, -3, 3, -3, 3, 3, -3, 3] }]
   if (desk) {
     const centre = (-1.8 + desk.nearZ) / 2
     const half = (desk.nearZ + 1.8) / 2
     planes.push({ id: 'arplane-2', type: 'HORIZONTAL_UPWARD_FACING', position: [0, 0.75, centre], rotation: [0, 0, 0, 1], polygon: [-0.6, -half, 0.6, -half, 0.6, half, -0.6, half] })
   }
-  scene.onPlanes({ timestamp: 1, planes }, 0)
+  scene.onPlanes({ timestamp: 1, planes: engine === 'arkit'
+    ? planes.map((p, i) => ({ ...p, semantic: i ? 'table' : 'floor' })) : planes }, 0)
   return scene
 }
 
-/** The Android app's provider as the resolver sees it: ARCore's hit test, the pose, and the planes as its scene. */
+/** The native provider as the resolver sees it: hit test, pose and planes. */
 function provider(scene: NativeScene, hit: HitResult | null = null): ARProvider & { hitCalls: number } {
   const p = {
     hitCalls: 0,
@@ -70,6 +71,7 @@ function provider(scene: NativeScene, hit: HitResult | null = null): ARProvider 
     featurePoints: () => [],
     getPose: () => POSE,
     isTracking: () => true,
+    trackingStatus: () => 'NORMAL' as const,
     getCameraFovY: () => 60,
     getCameraAspect: () => 0.75,
     sceneGraph: scene,
@@ -104,7 +106,7 @@ const quiet = <T>(run: () => Promise<T>): Promise<T> => {
 }
 
 test('with the floor tracked and the desk not, a feature point on the cup places it, not the floor behind it', async () => {
-  const p = provider(arcoreScene())
+  const p = provider(phoneScene())
   const [det] = await quiet(() => resolveDetections([CUP_SEEN], 1000, { provider: p, cameraPose: POSE, captureCamera: captureCamera(), pointCloud: cloud(CUP_POINTS) }))
   assert.ok(det)
   assert.equal(det.placement, 'point-cloud')
@@ -116,29 +118,69 @@ test('with the floor tracked and the desk not, a feature point on the cup places
 
 test('ARCore\'s hit test on the cup places it, whatever the planes say', async () => {
   const onCup: HitResult = { position: { x: 0, y: 0.84, z: -1.16 }, rotation: { x: 0, y: 0, z: 0, w: 1 }, distance: 1.29 }
-  const [det] = await quiet(() => resolveDetections([CUP_SEEN], 1000, { provider: provider(arcoreScene(), onCup), cameraPose: POSE, captureCamera: captureCamera(), pointCloud: cloud(CUP_POINTS) }))
+  const [det] = await quiet(() => resolveDetections([CUP_SEEN], 1000, { provider: provider(phoneScene(), onCup), cameraPose: POSE, captureCamera: captureCamera(), pointCloud: cloud(CUP_POINTS) }))
   assert.equal(det?.placement, 'hit-test')
   assert.deepEqual(det?.worldPos, onCup.position)
   assert.equal(det?.obb, undefined)
 })
 
 test('when the hit test and the point cloud both miss, the plane estimate is taken before the 2 m fallback', async () => {
-  const [floor] = await quiet(() => resolveDetections([CUP_SEEN], 1000, { provider: provider(arcoreScene()), cameraPose: POSE, captureCamera: captureCamera(), pointCloud: cloud([]) }))
+  const [floor] = await quiet(() => resolveDetections([CUP_SEEN], 1000, { provider: provider(phoneScene()), cameraPose: POSE, captureCamera: captureCamera(), pointCloud: cloud([]) }))
   assert.equal(floor?.placement, 'scene-plane', 'a surface the rays met, not 2 m along the ray')
   assert.equal(floor?.obb?.basis, 'bbox-at-distance')
   assert.ok(dist(floor!.worldPos, CUP) > 1, `the floor estimate is the one the review measured: ${JSON.stringify(floor!.worldPos)}`)
   // With the desk tracked under the cup, the same estimate stands on the desk, at the cup.
-  const [desk] = await quiet(() => resolveDetections([CUP_SEEN], 1000, { provider: provider(arcoreScene({ nearZ: -0.6 })), cameraPose: POSE, captureCamera: captureCamera(), pointCloud: cloud([]) }))
+  const [desk] = await quiet(() => resolveDetections([CUP_SEEN], 1000, { provider: provider(phoneScene({ nearZ: -0.6 })), cameraPose: POSE, captureCamera: captureCamera(), pointCloud: cloud([]) }))
   assert.equal(desk?.placement, 'scene-plane')
   assert.ok(dist(desk!.worldPos, CUP) < 0.15, JSON.stringify(desk!.worldPos))
 })
 
 test('a desk polygon that has not grown as far as the cup still loses to the feature point on the cup', async () => {
   // ARCore's polygons grow over time: here the desk's top stops short of the cup, so the rays go on to the floor.
-  const scene = arcoreScene({ nearZ: -1.45 })
+  const scene = phoneScene({ nearZ: -1.45 })
   const [alone] = await quiet(() => resolveDetections([CUP_SEEN], 1000, { provider: provider(scene), cameraPose: POSE, captureCamera: captureCamera(), pointCloud: cloud([]) }))
   assert.ok(dist(alone!.worldPos, CUP) > 1, `the planes alone put it on the floor: ${JSON.stringify(alone!.worldPos)}`)
   const [det] = await quiet(() => resolveDetections([CUP_SEEN], 1000, { provider: provider(scene), cameraPose: POSE, captureCamera: captureCamera(), pointCloud: cloud(CUP_POINTS) }))
   assert.equal(det?.placement, 'point-cloud')
   assert.ok(dist(det!.worldPos, CUP) < 0.1)
 })
+
+for (const engine of ['arkit', 'arcore'] as const) {
+  test(engine + ' keeps the previous desk for export without placing live tags on it after a reset', async () => {
+    const scene = phoneScene({ nearZ: -0.6 }, engine)
+    scene.onPlanes({ timestamp: 2, planes: [{
+      id: 'new-floor', type: 'HORIZONTAL_UPWARD_FACING', position: [0, 0, -2], rotation: [0, 0, 0, 1],
+      polygon: [-3, -3, 3, -3, 3, 3, -3, 3], ...(engine === 'arkit' ? { semantic: 'floor' } : {}),
+    }] }, 1)
+    const p = provider(scene)
+    p.getFrameEpoch = () => 1
+    const [current] = await quiet(() => resolveDetections([CUP_SEEN], 1000, {
+      provider: p, cameraPose: POSE, captureCamera: captureCamera(), pointCloud: cloud([]),
+    }))
+    assert.equal(current?.placement, 'scene-plane')
+    assert.ok(current.worldPos.y < 0.2, 'the old desk cannot support a cup in the new frame')
+    assert.equal(scene.snapshot().planes.length, 3, 'retain both frames for export')
+  })
+
+  test(engine + ' drops a mug enlarged onto the floor, keeps a real hit, point or supporting table', async () => {
+    // A foreground mug near the camera fills a quarter of the frame. Projecting
+    // those pixels onto the distant measured floor produces a room-sized mug.
+    const mug: RawDetection = { ...CUP_SEEN, label: 'mug', bbox: [0.36, 0.37, 0.64, 0.63] }
+    const read = (scene: NativeScene, points: Vec3[], hit: HitResult | null = null) =>
+      quiet(() => resolveDetections([mug], 1000, {
+        provider: provider(scene, hit), cameraPose: POSE, captureCamera: captureCamera(), pointCloud: cloud(points),
+      }))
+    const floor = phoneScene(undefined, engine)
+    assert.deepEqual(await read(floor, []), [], 'do not fall through to a guessed depth after a size conflict')
+    const [native] = await read(floor, [], { position: CUP, rotation: { x: 0, y: 0, z: 0, w: 1 }, distance: 1.34 })
+    assert.equal(native?.placement, 'hit-test')
+    assert.deepEqual(native?.worldPos, CUP)
+    assert.equal(native.obb, undefined)
+    const [point] = await read(floor, CUP_POINTS)
+    assert.equal(point?.placement, 'point-cloud')
+    assert.ok(dist(point.worldPos, CUP) < 0.1)
+    const [supported] = await read(phoneScene({ nearZ: -0.6 }, engine), [])
+    assert.equal(supported?.placement, 'scene-plane')
+    assert.ok(supported.obb && supported.obb.size.y < 0.6)
+  })
+}

@@ -38,8 +38,10 @@ internal data class OverlayMark(
     private val anchor: SceneAnchor? = null,
     val code: String? = null,
     val pin: Vec3? = null,
+    val accent: Int? = null,
 ) {
     val tag: TagStyle = when {
+        accent != null -> TagStyle(text, accent, false, false)
         code != null && !selected -> TagStyle(code, surfaceRgb(text), true, false)
         code != null -> TagStyle("$code · $text", GOLD, false, true)
         anchor != null -> {

@@ -90,7 +90,7 @@ class CaptureController(
     @Volatile private var dataset: Recording? = null
     @Volatile private var lastVision: String? = null
     private data class Preview(
-        val generation: Int, val epoch: Int, val timestamp: Long, val labels: List<String>,
+        val generation: Int, val epoch: Int, val timestamp: Long,
         val quality: CaptureQuality?, val warning: String?,
     )
     @Volatile private var preview: Preview? = null
@@ -364,7 +364,6 @@ class CaptureController(
             },
             vision = visionText,
             warnings = warnings,
-            liveTags = current?.labels.orEmpty(),
             tagState = when {
                 captureGeneration == 0 -> null
                 !capturing -> taggedFrames.get().takeIf { it > 0 }?.let { if (it == 1) "1 tagged frame" else "$it tagged frames" }
@@ -537,13 +536,13 @@ class CaptureController(
                     val quality = CaptureQuality.check(frame)
                     val repeated = previous != null && previous.quality == quality && previous.generation == generation &&
                         previous.epoch == epoch && frame.realtimeNs - previous.timestamp in 1L..1_500_000_000L
-                    preview = Preview(generation, epoch, frame.realtimeNs, tags.map { it.label }, quality,
-                        if (repeated) quality?.tip else null)
                     try {
                         projectFrame(frame, generation, cal, tags)
                     } catch (_: IllegalArgumentException) {
                         // Missing or invalid lens data must not drop a valid detector result.
                     }
+                    preview = Preview(generation, epoch, frame.realtimeNs, quality,
+                        if (repeated) quality?.tip else null)
                 }
             }
             Log.i(TAG, "vision: ${tags.size} suggestions in ${result.elapsedMs} ms")

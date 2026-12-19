@@ -1,4 +1,4 @@
-import { floorHit } from '../../ar/floor-mark.ts'
+import { floorHit, MIN_SYNC_DISTANCE_M, phoneFloorHit } from '../../ar/floor-mark.ts'
 import type { ARProvider } from '../../ar/provider.ts'
 import { frameRay, projectToFrame, type ProjectableFrame } from '../../shared/frame-projection.ts'
 import { castSceneRay } from '../../spatial/scene-raycast.ts'
@@ -50,8 +50,13 @@ export function floorTarget(frame: ProjectableFrame | null, room: SceneGraphSumm
   const point = floor.position
   if (!state.first) return { point, signal: 'ready', label: 'Floor ready' }
   const d = Math.hypot(point.x - state.first.x, point.z - state.first.z)
-  if (d < (state.minM ?? 0.5)) return { point, signal: 'blocked', label: d.toFixed(1) + ' m · Aim farther away' }
-  return { point, signal: 'ready', label: d.toFixed(1) + ' m from point 1' }
+  const minM = state.minM ?? MIN_SYNC_DISTANCE_M
+  if (d < minM) {
+    const more = Math.max(1, Math.round((minM - d) * 100))
+    return { point, signal: 'blocked', label: 'Aim ' + more + ' cm farther' }
+  }
+  const away = d < 1 ? Math.round(d * 100) + ' cm' : d.toFixed(1) + ' m'
+  return { point, signal: 'ready', label: away + ' from point 1' }
 }
 
 const NS = 'http://www.w3.org/2000/svg'
@@ -94,7 +99,7 @@ export function floorDrawing(frame: ProjectableFrame, first: Vec3 | null, end: V
   return { first: first && project(first), end: end && project(end), origin: ring(first), facing: compact ? '' : ring(end), arrow }
 }
 
-export function mountFloorGuide(doc: Document, host: HTMLElement, provider: View) {
+export function mountFloorGuide(doc: Document, host: HTMLElement, provider: View, onPlace?: () => void) {
   const layer = h(doc, 'div', 'fp-floor-guide')
   layer.hidden = true
   const svg = doc.createElementNS(NS, 'svg')
@@ -114,7 +119,9 @@ export function mountFloorGuide(doc: Document, host: HTMLElement, provider: View
   const one = h(doc, 'div', 'fp-floor-pin', { 'aria-hidden': 'true' }, ['1'])
   const two = h(doc, 'div', 'fp-floor-pin', { 'aria-hidden': 'true' }, ['2'])
   one.hidden = two.hidden = true
-  const reticle = h(doc, 'div', 'fp-floor-target')
+  const tap = onPlace ? h(doc, 'button', 'fp-floor-target', { type: 'button' }) : null
+  if (onPlace) tap?.addEventListener('click', onPlace)
+  const reticle = tap ?? h(doc, 'div', 'fp-floor-target')
   const label = h(doc, 'div', 'fp-floor-label', { role: 'status' })
   layer.append(svg, one, two, reticle, label)
   host.append(layer)
@@ -135,6 +142,8 @@ export function mountFloorGuide(doc: Document, host: HTMLElement, provider: View
   let lastStatus = ''
   let hint = ''
   let scene: View['sceneGraph']
+  let checked: Vec3 | null = null
+  let stale = false
   function draw(state: FloorPreview | null, compact = false): Target | null {
     if (!state) {
       if (!layer.hidden) layer.hidden = true
@@ -149,13 +158,20 @@ export function mountFloorGuide(doc: Document, host: HTMLElement, provider: View
       nextHint = now + 250
     }
     lastStatus = status
-    if (scene !== provider.sceneGraph || roomEpoch !== epoch || now >= until) {
+    const provisional = onPlace && state.aiming ? state.first : null
+    if (scene !== provider.sceneGraph || roomEpoch !== epoch || now >= until || checked !== provisional) {
       roomEpoch = epoch
       scene = provider.sceneGraph
       room = scene?.snapshot() ?? null
       until = now + 200
+      // Recheck point 1 when the measured floor is refitted, and immediately
+      // on a tap. No extra raycast on intervening display refreshes.
+      checked = provisional
+      stale = !!(checked && room && !phoneFloorHit(room, epoch, checked))
     }
-    const target = floorTarget(frame, room, epoch, state, hint)
+    const target: Target = stale && frame && !state.waiting
+      ? { point: null, signal: 'blocked', label: 'Floor changed · Redo 1' }
+      : floorTarget(frame, room, epoch, state, hint)
     const hidden = compact && (!frame || target.signal !== 'set')
     if (layer.hidden !== hidden) layer.hidden = hidden
     if (layer.dataset.signal !== target.signal) layer.dataset.signal = target.signal
@@ -163,11 +179,21 @@ export function mountFloorGuide(doc: Document, host: HTMLElement, provider: View
     const noLabel = compact || !state.aiming
     if (label.hidden !== noLabel) label.hidden = noLabel
     if (reticle.hidden !== !state.aiming) reticle.hidden = !state.aiming
+    if (tap) {
+      const name = state.first ? 'Place point 2' : 'Place point 1'
+      if (tap.getAttribute('aria-label') !== name) tap.setAttribute('aria-label', name)
+      if (tap.disabled !== (target.signal !== 'ready')) tap.disabled = target.signal !== 'ready'
+    }
     if (label.textContent !== target.label) label.textContent = target.label
 
-    const first = state.first
     const end = state.aiming ? target.point : state.second
+    // Just after confirming 1, the reticle is on top of its pin. Keep the
+    // aiming dot legible until the two 12 cm floor rings no longer overlap.
+    const overlapping = state.aiming && state.first && end &&
+      Math.hypot(end.x - state.first.x, end.z - state.first.z) < 0.24
+    const first = stale || overlapping ? null : state.first
     if (!frame || hidden || (!first && !end)) {
+      label.classList.remove('is-above')
       if (previous) {
         pin(one, null); pin(two, null)
         for (const el of [origin, facing, direction]) el.removeAttribute('d')
@@ -184,6 +210,11 @@ export function mountFloorGuide(doc: Document, host: HTMLElement, provider: View
     if (prior && sample.every((v, i) => v === prior[i])) return target
     previous = sample
     const shape = floorDrawing(frame, first, end, compact)
+    // As the phone tilts toward the second point the first pin often sits
+    // just below the ring. Move the caption to the opposite side and leave
+    // a small deadband at the horizontal centre to avoid flicker.
+    if (!shape.first || shape.first.v < 475) label.classList.remove('is-above')
+    else if (shape.first.v > 525) label.classList.add('is-above')
     pin(one, shape.first)
     pin(two, compact || state.aiming ? null : shape.end)
     origin.setAttribute('d', shape.origin)
@@ -191,5 +222,9 @@ export function mountFloorGuide(doc: Document, host: HTMLElement, provider: View
     direction.setAttribute('d', shape.arrow)
     return target
   }
-  return { draw }
+  function readyToPlace(state: FloorPreview): boolean {
+    until = 0
+    return state.aiming && draw(state)?.signal === 'ready'
+  }
+  return { draw, readyToPlace }
 }

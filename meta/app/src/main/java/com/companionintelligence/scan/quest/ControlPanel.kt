@@ -49,6 +49,7 @@ import com.companionintelligence.scan.quest.scene.RoomSummary
 import com.companionintelligence.scan.quest.scene.RoomWalk
 import com.companionintelligence.scan.quest.scene.SceneFocus
 import com.companionintelligence.scan.quest.scene.SceneQuestion
+import com.companionintelligence.scan.quest.scene.SyncMarks
 import com.companionintelligence.scan.quest.upload.ServerAddress
 import kotlin.math.max
 import kotlin.math.min
@@ -99,6 +100,7 @@ class ControlPanel(
         fun onBoxAction(action: BoxAction, target: Long?, label: String) {}
         fun onLoadRoom() {}
         fun onSyncPoint() {}
+        fun onResetSync(remove: Boolean) {}
         fun onReviewBox() {}
         fun onPrepareVoice() {}
         fun onAskVoice(done: (SceneQuestion?) -> Unit) = done(null)
@@ -157,6 +159,10 @@ class ControlPanel(
         val syncAction: String? = null,
         val syncPrompt: String? = null,
         val syncPlaced: Boolean = false,
+        val syncStep: Int = 0,
+        val syncStatus: String? = null,
+        val syncReady: Boolean = false,
+        val syncMarks: SyncMarks? = null,
         val interruptedByTracking: Boolean = false,
         val boxes: Boxes? = null,
         /** Local +Z until a sync arrow sets the room reference. */
@@ -470,8 +476,11 @@ class ControlPanel(
             set(roomBody, "${s.scene.roomIssue ?: s.scene.status}\n$roomQuestion")
         }
         val boxes = s.scene.boxes.takeIf { s.scanning }
+        val placingSync = s.scanning && s.scene.syncStep > 0
         toolsButton?.let { button ->
-            if (boxes == null) button.set("Details", PanelIcon.DETAILS, ButtonFill.NORMAL)
+            if (placingSync && s.scene.syncPlaced) button.set("Remove sync", PanelIcon.CLOSE, ButtonFill.CAUTION)
+            else if (placingSync && s.scene.syncStep == 2) button.set("Start over", PanelIcon.RESET, ButtonFill.NORMAL)
+            else if (placingSync || boxes == null) button.set("Details", PanelIcon.DETAILS, ButtonFill.NORMAL)
             else button.set(if (boxes.id == null) "Boxes" else "Edit box", PanelIcon.SHOW, ButtonFill.NORMAL)
         }
         if (page == Page.EDIT) {
@@ -482,7 +491,7 @@ class ControlPanel(
         walkMap?.let { map ->
             val showMap = mapped.isNotEmpty() && s.scene.roomIssue == null && page == Page.MAIN
             map.visibility = if (showMap) View.VISIBLE else View.GONE
-            if (showMap) map.show(mapped, s.scene.viewer, null)
+            if (showMap) map.show(mapped, s.scene.viewer, null, syncMarks = s.scene.syncMarks)
         }
         val problem = when {
             s.signIn.tone == Tone.BAD -> s.signIn
@@ -547,27 +556,39 @@ class ControlPanel(
         stopHint?.visibility = if (s.scanning && syncAction == null) View.VISIBLE else View.GONE
         syncButton?.let { button ->
             button.visibility = if (syncAction == null) View.GONE else View.VISIBLE
-            if (syncAction != null) button.set(syncAction, PanelIcon.SHOW, ButtonFill.NORMAL)
+            if (syncAction != null) button.set(syncAction, when {
+                !placingSync -> PanelIcon.SHOW
+                s.scene.syncPlaced -> PanelIcon.CHECK
+                else -> PanelIcon.CLOSE
+            }, if (!s.scene.syncPlaced && !placingSync) ButtonFill.PRIMARY else ButtonFill.NORMAL)
         }
         detailsStop?.visibility = if (s.scanning) View.VISIBLE else View.GONE
         tagRow?.let { row ->
-            val tags = s.tags
+            val tags = s.scene.syncStatus?.let { Status(it, if (s.scene.syncReady) Tone.OK else Tone.BUSY) } ?: s.tags
             val highlight = nextLiveObject()
             row.view.isClickable = highlight != null
             row.view.isFocusable = highlight != null
             row.view.contentDescription = highlight?.let { "Highlight ${it.label}" }
-            set(row.label, if (highlight == null) "Tags" else "Highlight")
+            set(row.label, when {
+                placingSync -> "Sync point"
+                highlight == null -> "Tags"
+                else -> "Highlight"
+            })
             row.view.visibility = if (tags == null) View.GONE else View.VISIBLE
             set(row.value, tags?.value.orEmpty())
             row.light.color = Theme.tone(tags?.tone ?: Tone.IDLE)
-            val ink = if (tags?.tone == Tone.OK) Theme.ACCENT else Theme.BODY
+            val ink = when {
+                tags?.tone == Tone.OK -> Theme.ACCENT
+                placingSync -> Theme.BUSY
+                else -> Theme.BODY
+            }
             if (row.value.currentTextColor != ink) row.value.setTextColor(ink)
         }
         roomRow?.let { row ->
             val issue = s.scene.roomIssue
             val line = when {
                 issue != null -> issue
-                s.scene.syncPlaced -> "Sync point set · saves with room"
+                s.scene.syncPlaced && !placingSync -> "Sync point set · saves with room"
                 mapped.isNotEmpty() -> RoomSummary(mapped).short
                 s.scanning || s.withdrawing || s.saving -> ""
                 s.scene.roomAction == "Load room" -> "Load room to include the floor, walls and ceiling."
@@ -671,7 +692,7 @@ class ControlPanel(
     internal val shownPage: Page get() = page
     internal val pressingCaptureControl get() = startStop?.isPressed == true ||
         addRoom?.isPressed == true || photosOnly?.isPressed == true || addMesh?.isPressed == true ||
-        roomButton?.isPressed == true || syncButton?.isPressed == true
+        roomButton?.isPressed == true || syncButton?.isPressed == true || toolsButton?.isPressed == true
 
     internal val startAvailable get() = page == Page.MAIN && last?.let {
         it.canStart && !it.scanning && !it.saving && !it.withdrawing
@@ -744,7 +765,7 @@ class ControlPanel(
     }
 
     private fun nextLiveObject(): SceneItem? {
-        val current = last?.takeIf { it.scanning }?.scene?.frames?.lastOrNull()?.objects ?: return null
+        val current = last?.takeIf { it.scanning && it.scene.syncStep == 0 }?.scene?.frames?.lastOrNull()?.objects ?: return null
         if (current.isEmpty()) return null
         val selected = if (planeSelected) -1 else current.indexOfFirst { it.id == sceneSelection }
         return current[(selected + 1) % current.size]
@@ -1246,7 +1267,8 @@ class ControlPanel(
             map.visibility = if (showMap) View.VISIBLE else View.GONE
             mapLegend.visibility = if (showMap && !asking) View.VISIBLE else View.GONE
             if (showMap) {
-                map.show(scene.roomSurfaces, scene.viewer, item?.id, if (scene.syncPlaced) scene.roomNorth else Vec3.Z)
+                map.show(scene.roomSurfaces, scene.viewer, item?.id,
+                    if (scene.syncPlaced) scene.roomNorth else Vec3.Z, scene.syncMarks)
                 set(mapLegend, when {
                     map.northDegrees == null -> "Local N unavailable   ·   F floor   ·   C ceiling"
                     scene.syncPlaced -> "Local N = sync arrow   ·   F floor   ·   C ceiling"
@@ -1260,10 +1282,13 @@ class ControlPanel(
             }
             detail.maxLines = if (fullText) 8 else 3
             set(detail, when {
-                item != null -> listOf(item.label, item.detail).filter { it.isNotBlank() }.joinToString("\n")
+                item != null -> listOfNotNull(item.label, item.detail,
+                    if (scanning && !planes && held != null) "Go live to select in the room." else null)
+                    .filter { it.isNotBlank() }.joinToString("\n")
                 showMap -> RoomSummary(scene.roomSurfaces).guidance + "\nSelect a plane to highlight it."
                 planes -> if (items.isEmpty()) "No room planes available." else "Look at a box or plane and press A. Or choose a plane here."
                 selected == null -> if (scanning) "Waiting for a camera frame…" else "Start a scan to see objects."
+                scanning && held != null -> "Frozen frame for review. Go live to select objects in the room."
                 objects.isEmpty() -> "No objects in this frame."
                 scanning && held == null -> "Estimated 3D boxes. Look at a box and press A or select it here."
                 else -> "Tap a box or choose an object from the list."
@@ -1562,8 +1587,14 @@ class ControlPanel(
         tools.addView(
             ui.grid(
                 ui.button("Details", PanelIcon.DETAILS) {
-                    val edit = last?.let { it.scanning && it.scene.boxes != null } == true
-                    show(if (edit) Page.EDIT else Page.DETAILS)
+                    val scene = last?.takeIf { it.scanning }?.scene
+                    when {
+                        scene == null -> show(Page.DETAILS)
+                        scene.syncStep > 0 && scene.syncPlaced -> actions.onResetSync(remove = true)
+                        scene.syncStep == 2 -> actions.onResetSync(remove = false)
+                        scene.syncStep > 0 || scene.boxes == null -> show(Page.DETAILS)
+                        else -> show(Page.EDIT)
+                    }
                 }.also { toolsButton = it } to GridRow.Cell(0),
                 ui.button("Settings", PanelIcon.SETTINGS) { show(Page.SETTINGS) }
                     .also { settingsButton = it } to GridRow.Cell(1),
@@ -1940,7 +1971,9 @@ class ControlPanel(
             "$unavailable\nLoad a room for a floor plan and sync point. Photos only starts without them.\nServer: $server"
         } else {
             val surfaces = if (map.count == 1) "one mapped surface" else "${map.count} mapped surfaces"
-            val disclosure = if (meshAvailable) "\nA 3D mesh can reveal belongings." else ""
+            val disclosure = if (meshAvailable) {
+                "\nChoose + 3D mesh to also send the mesh to the server. It helps fit live tags and may reveal belongings."
+            } else ""
             "$surfaces · ${map.summary.review}\n" +
                 "Start + room sends outlines, edited boxes and any sync point and heading on Stop or pause. Tracking resets stop the walk. " +
                 "Anyone with scan access can see the layout.$disclosure\nServer: $server"
@@ -1951,7 +1984,15 @@ class ControlPanel(
         }
         roomOutlines = map?.preview().orEmpty()
         roomPreview?.show(roomOutlines, null, null)
-        roomPreview?.visibility = if (map == null) View.GONE else View.VISIBLE
+        roomPreview?.let { view ->
+            // Allow space for the mesh disclosure and the separate opt-in, even
+            // when a joined walk has its destination and matching instructions.
+            val previewDp = if (!meshAvailable) 152f else if (destination == null) 96f else 60f
+            view.layoutParams = view.layoutParams.apply {
+                height = (previewDp * view.resources.displayMetrics.density).roundToInt()
+            }
+            view.visibility = if (map == null) View.GONE else View.VISIBLE
+        }
         set(roomBody, if (checkingRoom) "$unavailable\n$roomQuestion" else roomQuestion)
         show(Page.ROOM)
     }
@@ -2173,16 +2214,22 @@ class ControlPanel(
     }
 
     private fun renderNotice(s: Snapshot) {
+        val syncSave = when {
+            !s.scanning || s.scene.syncStep == 0 -> null
+            s.scene.syncPlaced -> "Stop keeps the original marks."
+            else -> "Stop now saves the room without sync."
+        }
         val hint = when {
             !s.scanning -> help(s.stylus, s.stylusHand, s.panelWrist)
             s.scene.roomIssue == RoomWalk.OUTSIDE ->
                 "If the outline is wrong, redo Quest Space Setup and reload the room before scanning again."
-            s.scene.syncPrompt != null -> "Repeat the same two marks in order."
+            s.scene.syncStep > 0 -> "When the ring says Ready, pinch, pull the trigger or press A."
+            s.scene.syncPrompt != null -> "Use the same two floor marks in the same order."
             s.scene.syncPlaced -> "Pinch a tag to select it. Press B to stop."
             s.scene.syncAction != null -> "Set a sync point to align scans. Press B to stop."
             else -> null
         }
-        val key = "$hint\u0000${s.message}\u0000${s.warning}\u0000${s.join.place}\u0000${s.roomReceipt}"
+        val key = "$syncSave\u0000$hint\u0000${s.message}\u0000${s.warning}\u0000${s.join.place}\u0000${s.roomReceipt}"
         if (key == shownNotice) return
         shownNotice = key
         val text = SpannableStringBuilder()
@@ -2197,8 +2244,10 @@ class ControlPanel(
             line(it, if (s.upload.tone == Tone.OK) Theme.ACCENT else Theme.CAUTION_TEXT)
         }
         if (!s.scanning && !s.saving) s.join.place?.let { line("Next walk · $it", Theme.ACCENT) }
+        syncSave?.let { line(it, if (s.scene.syncPlaced) Theme.BODY else Theme.BUSY) }
+        if (syncSave != null && hint != null) line(hint, Theme.NOTICE)
         s.message?.let { line(it, Theme.BODY) }
-        hint?.let { line(it, Theme.NOTICE) }
+        if (syncSave == null) hint?.let { line(it, Theme.NOTICE) }
         notice?.text = text
     }
 
