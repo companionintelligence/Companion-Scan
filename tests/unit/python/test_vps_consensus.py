@@ -85,6 +85,45 @@ class ConsensusTests(unittest.TestCase):
         self.assertFalse(confirm(range(10), scale=1.2))  # another point on the same ray
         self.assertTrue(confirm(range(10)))
 
+    def test_discarded_depth_guesses_cannot_give_a_flat_pose_another_height(self):
+        xy = self.xy+[0., 240.]
+        rays = (np.c_[xy, np.ones(len(xy))] @ np.linalg.inv(self.K).T)*[1., -1., -1.]
+        camera = [0., 1.5, 0.]
+        floor = rays*(-1.5/rays[:, 1])[:, None]+camera
+        higher = rays*(-.9/rays[:, 1])[:, None]+camera
+        higher[:, 0] -= .005*higher[:, 2]  # Two pixels worse than the floor.
+        matches = [(.1, i, p) for i, p in enumerate(floor)]
+        matches.extend((.3, i, floor[i] if i < 10 else higher[i]) for i in range(14))
+        winners = []
+        result = solver.solve(matches, xy, self.K, 640, 760, ranked=True, winners=winners)
+        self.assertEqual(result['inliers'], 100)
+        self.assertEqual(set(winners), set(range(100)))
+        self.assertFalse(solver.corroborated(
+            result, matches, [(0, 0)]*100+[(1, 1)]*14, xy, self.K, 640, 760,
+            anchors=[np.zeros(3), np.array([.3, 0., 0.])], winners=winners))
+
+    def test_one_shared_cell_cannot_supply_an_independent_baseline(self):
+        xyz = self.rays*[1., -1., -1.]*np.random.default_rng(4).uniform(1.4, 3.8, (100, 1))
+        pixels = [[320+i, 240+j] for i in range(-2, 3) for j in range(-1, 1)]
+        xy = np.vstack([self.xy, pixels])
+        matches = [(.1, i, p) for i, p in enumerate(xyz)]
+        shared = [(.2, i, np.array([0., 0., -2.])) for i in range(100, 110)]
+        matches += shared*2
+        result = solver.solve(matches, xy, self.K, 640, 480, ranked=True)
+        self.assertEqual(result['inliers'], 101)
+        self.assertFalse(solver.corroborated(
+            result, matches, [(0, 0)]*110+[(1, 1)]*10, xy, self.K, 640, 480,
+            anchors=[np.zeros(3), np.array([.3, 0., 0.])]))
+        # Distinct primary points still need distinct witnesses in the other image.
+        points = (np.c_[pixels, np.ones(10)] @ np.linalg.inv(self.K).T)*[2., -2., -2.]
+        matches[100:110] = [(.1, i, p) for i, p in enumerate(points, 100)]
+        winners = []
+        result = solver.solve(matches, xy, self.K, 640, 480, ranked=True, winners=winners)
+        self.assertEqual(result['inliers'], 110)
+        self.assertFalse(solver.corroborated(
+            result, matches, [(0, 0)]*110+[(1, 1)]*10, xy, self.K, 640, 480,
+            anchors=[np.zeros(3), np.array([.3, 0., 0.])], winners=winners))
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -212,7 +212,7 @@ def complementary(scores, counts, limit=MAX_VIEWS):
     return sorted(chosen)
 
 
-def consensus(candidates, xy, K, r, t, radius):
+def consensus(candidates, xy, K, r, t, radius, *, winners=None):
     """Resolve competing descriptor votes again using the seeded camera.
     A ratio winner can project onto a repeated feature instead of the observed
     one. Permit reassignment only inside the existing reprojection budget.
@@ -231,10 +231,12 @@ def consensus(candidates, xy, K, r, t, radius):
         seen2.add(pixel)
         seen3.add(cell)
         chosen.append(i)
+    if winners is not None:
+        winners.extend(chosen)
     return xyz[chosen], uv[chosen]
 
 
-def solve(candidates, xy, K, w, h, *, ranked=False, stereo=False, independent=False):
+def solve(candidates, xy, K, w, h, *, ranked=False, stereo=False, independent=False, winners=None):
     # Repeated observations of the same feature cannot vote more than once.
     seen2, seen3, obj, img = set(), set(), [], []
     for _, idx, pt in sorted(candidates, key=lambda item: item[0]):
@@ -264,7 +266,7 @@ def solve(candidates, xy, K, w, h, *, ranked=False, stereo=False, independent=Fa
         if len(X) < 10:
             return None
         r, t = cv2.solvePnPRefineLM(X, uv, K, None, r, t)
-        X, uv = consensus(candidates, xy, K, r, t, 3. if stereo else 4.)
+        X, uv = consensus(candidates, xy, K, r, t, 3. if stereo else 4., winners=winners)
         if len(X) < 50:
             return None
     else:
@@ -400,7 +402,7 @@ def unambiguous(result, candidates, agree, xy, K, w, h):
     return True
 
 
-def corroborated(result, candidates, pairs, xy, K, w, h, *, anchors=None):
+def corroborated(result, candidates, pairs, xy, K, w, h, *, anchors=None, winners=None):
     """Check the pooled answer against the original, uncollapsed hypotheses.
     Two copies of the same wall can nominate the very same query pixels."""
     # Unlike measured depth, a pair of moving cameras can share the same pose
@@ -408,40 +410,61 @@ def corroborated(result, candidates, pairs, xy, K, w, h, *, anchors=None):
     if not result['reprojectionErrorPx'] <= (2.5 if anchors is not None else np.sqrt(2.)):
         return False
     pixels, agree = raw_support(result, candidates, xy, K)
+    if winners is None:
+        # A pose supplied independently of solve still needs the same one-to-one gate.
+        centre, rotation = pose(result)
+        R = np.diag([1., -1., -1.]) @ rotation.as_matrix().T
+        winners = []
+        consensus(candidates, xy, K, cv2.Rodrigues(R)[0], -R @ centre,
+                  4. if anchors is not None else 3., winners=winners)
+    final = [k for k in winners if agree[k]]
+    if len(final) < 50:
+        return False
+    # Competing depths for one pixel cannot lift a floor-only pose off the floor.
+    heights = np.array([candidates[k][2][1] for k in final])
+    if np.count_nonzero(np.abs(heights-np.median(heights)) > .10) < 4:
+        return False
 
     # No single reference can be essential. Require ten distinct query pixels
     # corroborating the pose even after removing every pair using that image.
     observations = {}
     votes = {}
-    heights = {}
     tracks = {}
-    linked = set()
+    linked_cells = set()
+    linked = 0
     for k in np.flatnonzero(agree):
+        tracks.setdefault(pixels[k], []).append(k)
+    for k in final:
         a, b = pairs[k]
-        pixel = tuple(xy[pixels[k]].astype(int))
+        pixel = pixels[k]  # Each winner already owns a unique pixel and 2 mm cell.
+        votes[pixel] = {a, b}
+        point = candidates[k][2]
+        cell = tuple(np.rint(point*500).astype(int))
         if anchors is not None:
-            observations.setdefault(a, set()).add(pixel)
-        # Disjoint baselines can agree on a shared offset. Require ten distinct
-        # query pixels tied to the same 3D feature by another camera. A second
-        # depth anchor must be physically separate, even for a rotating camera.
-        if len(linked) < 10 and pixel not in linked:
-            track = tracks.setdefault(pixels[k], [])
-            point = candidates[k][2]
-            for i, j, earlier in track:
-                if anchors is None:
-                    independent = len({a, b, i, j}) >= 3
-                else:
-                    independent = np.linalg.norm(anchors[i]-anchors[a]) >= .1
-                if independent and np.linalg.norm(point-earlier) <= .1:
-                    linked.add(pixel)
-                    break
-            track.append((a, b, point))
-        heights.setdefault(pixel, []).append(candidates[k][2][1])
-        if pixel not in votes:
-            votes[pixel] = {a, b}
-        else:
-            votes[pixel].intersection_update((a, b))
-    if len(linked) < 10:
+            observations.setdefault(a, set()).add(cell)
+        # A second view must confirm this winner's location. Both endpoint
+        # cells are reserved so one sample cannot witness several neighbours.
+        if cell in linked_cells:
+            continue
+        for other in tracks[pixel]:
+            i, j = pairs[other]
+            if anchors is None:
+                independent = len({a, b, i, j}) >= 3
+            else:
+                independent = np.linalg.norm(anchors[i]-anchors[a]) >= .1
+            witness = candidates[other][2]
+            if not independent or np.linalg.norm(point-witness) > .1:
+                continue
+            second = tuple(np.rint(witness*500).astype(int))
+            if second in linked_cells:
+                continue
+            linked_cells.update((cell, second))
+            linked += 1
+            votes[pixel].intersection_update((i, j))
+            if anchors is not None:
+                observations.setdefault(i, set()).add(second)
+            break
+    if linked < 10:
         return False
     if anchors is not None:
         # Rotating at one point is not independent support. Only voted-for
@@ -452,12 +475,6 @@ def corroborated(result, candidates, pairs, xy, K, w, h, *, anchors=None):
     used = {i for required in votes.values() for i in required}
     if not votes or any(sum(i not in required for required in votes.values()) < 10 for i in used):
         return False
-    # On a repeating floor, many cameras can support the same lateral offset.
-    # Both fallbacks need evidence at a second height in the gravity-aligned map.
-    y = np.array([np.median(values) for values in heights.values()])
-    if np.count_nonzero(np.abs(y-np.median(y)) > .10) < 4:
-        return False
-
     return unambiguous(result, candidates, agree, xy, K, w, h)
 
 
@@ -496,10 +513,11 @@ def stereo_solve(raw, intrinsics, views, K, w, h):
             good = ids[keep]
             candidates.extend(zip(ratios[i, good]*ratios[j, good], good, xyz[keep]))
             pairs.extend([(i, j)]*len(good))
-    result = solve(candidates, xy, K, w, h, ranked=True, stereo=True)
+    winners = []
+    result = solve(candidates, xy, K, w, h, ranked=True, stereo=True, winners=winners)
     if result is None:
         return None
-    if not corroborated(result, candidates, pairs, xy, K, w, h):
+    if not corroborated(result, candidates, pairs, xy, K, w, h, winners=winners):
         return None, 0
     return result, len(chosen)
 
@@ -533,14 +551,16 @@ def sparse_solve(raw, intrinsics, views, K, w, h):
     chosen = complementary(scores, counts)
     if len(chosen) < 2 or len(matched) < 50:
         return None
-    candidates = [(r, k, x) for r, k, x, i in matched if i in chosen]
-    result = solve(candidates, xy, K, w, h, ranked=True)
+    all_points = [(r, k, x) for r, k, x, i in matched]
+    selected = [k for k, (_, _, _, i) in enumerate(matched) if i in chosen]
+    winners = []
+    result = solve([all_points[k] for k in selected], xy, K, w, h, ranked=True, winners=winners)
     if not result:
         return None
-    all_points = [(r, k, x) for r, k, x, i in matched]
     pairs = [(i, i) for _, _, _, i in matched]
     anchors = [centre for _, _, centre in views]
-    if not corroborated(result, all_points, pairs, xy, K, w, h, anchors=anchors):
+    if not corroborated(result, all_points, pairs, xy, K, w, h, anchors=anchors,
+                        winners=[selected[k] for k in winners]):
         return None
     return result, len(chosen)
 
