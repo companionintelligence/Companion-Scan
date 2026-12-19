@@ -103,6 +103,31 @@ class ReferenceTests(unittest.TestCase):
         self.assertEqual(recovered['matches'], 100)
         self.assertEqual(recovered['inliers'], 100)
 
+    def test_repeated_floor_alone_cannot_support_a_triangulated_pose(self):
+        # A repeating wood texture can shift a camera by several boards with
+        # nearly perfect reprojection and consistent motion across both images.
+        K = np.array([[400., 0., 320.], [0., 400., 240.], [0., 0., 1.]])
+        xy = np.array([[110.+46*i, 300.+23*j] for i in range(10) for j in range(8)])
+        candidate = dict(position=dict(x=-4.42, y=2.6, z=0.), rotation=dict(x=0., y=0., z=0., w=1.),
+                         reprojectionErrorPx=.8)
+        rays = (np.c_[xy, np.ones(len(xy))] @ np.linalg.inv(K).T) * [1., -1., -1.]
+
+        def confirm(heights, extra=0):
+            depths = (heights-2.6)/rays[:, 1]
+            points = rays*depths[:, None]+[-4.42, 2.6, 0.]
+            indices = list(range(len(xy)))+[0]*extra
+            matches = [(.2, i, points[i]) for i in indices]
+            pairs = [(i % 3, (i+1) % 3) for i in indices]
+            return solver.corroborated(candidate, matches, pairs, xy, K, 640, 480)
+
+        # The stage floor can have a nonzero elevation. Ignore centimetres of jitter.
+        y = np.linspace(1.07, 1.13, len(xy))
+        self.assertFalse(confirm(y))
+        y[0] += .7
+        self.assertFalse(confirm(y, 40))
+        y[::5] += .6
+        self.assertTrue(confirm(y))
+
     def test_multiple_map_baselines_can_recover_an_unseen_view_without_a_pose_hint(self):
         # A textured wall at z = -2 m, cut from three camera centres at the same
         # focal length. Centre offsets are exactly 100 pixels per metre.

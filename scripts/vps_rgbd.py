@@ -341,10 +341,14 @@ def corroborated(result, candidates, pairs, xy, K, w, h, *, anchors=None):
     # corroborating the pose even after removing every pair using that image.
     observations = {}
     votes = {}
-    for idx, (a, b) in zip(pixels[agree], np.asarray(pairs)[agree]):
-        pixel = tuple(xy[idx].astype(int))
+    heights = {}
+    for k in np.flatnonzero(agree):
+        a, b = pairs[k]
+        pixel = tuple(xy[pixels[k]].astype(int))
         if anchors is not None:
             observations.setdefault(a, set()).add(pixel)
+        else:
+            heights.setdefault(pixel, []).append(candidates[k][2][1])
         if pixel not in votes:
             votes[pixel] = {a, b}
         else:
@@ -358,6 +362,14 @@ def corroborated(result, candidates, pairs, xy, K, w, h, *, anchors=None):
     used = {i for required in votes.values() for i in required}
     if not votes or any(sum(i not in required for required in votes.values()) < 10 for i in used):
         return False
+    if anchors is None:
+        # On a repeating floor, triangulation can support the same lateral
+        # offset from many cameras. In the gravity-aligned map require a
+        # second height, with at least four distinct pixels beyond depth
+        # jitter. Collapse repeated observations before counting support.
+        y = np.array([np.median(samples) for samples in heights.values()])
+        if np.count_nonzero(np.abs(y-np.median(y)) > .10) < 4:
+            return False
 
     return unambiguous(result, candidates, agree, xy, K, w, h)
 

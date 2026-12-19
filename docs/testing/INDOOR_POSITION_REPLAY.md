@@ -77,6 +77,10 @@ node scripts/compare-indoor-position.mjs revised.json sparse.json
 
 The optional sparse experiment uses wide-angle ORB features with multiple registered depth views. In the matched run this aligned 44 of 72, adding seven L-shape returns, with zero wrong-room offers. P90 errors on accepted returns rose to 0.035 m and 0.58°. Leave it disabled pending more wrong-room, camera-timing and device measurements. A separate trial with new reference photographs must be reported separately because the input manifests change.
 
+### Repeated floors in smaller maps
+
+Also run the [replay](../../scripts/replay-indoor-position.mjs) with `16 novel`. In an earlier version the evenly sampled Bedroom map offered three incorrect positions, each about 4.42 m away. All matched features on those six images were within 3 cm of the repeating floor. The [horizontal-plane regression](../../tests/unit/python/test_vps_rgbd.py) now requires four distinct pixels more than 10 cm from the median supporting height for a triangulated pose. Each pixel gets one vote across camera pairs. The check uses the gravity-aligned map frame and does not assume the floor is at Y = 0. In the Bedroom replay all three incorrect offers became refusals. Keep manual marks available and ask for an angled view of a wall or a fixed object when only flooring is visible.
+
 ### Separate capture experiments
 
 These tests change the reference photos. Keep them out of the paired totals above. In each case the visit retained its eight original two-photo attempts, with eight controls from another room. Each reference session was decoded separately. Only the synthetic stage, with matching room geometry, was used to group registered depth views for this offline diagnostic.
@@ -85,5 +89,6 @@ These tests change the reference photos. Keep them out of the paired totals abov
 | --- | ---: | ---: | --- |
 | Living Room, same 116 target poses. Wait for 14 stable pose samples and two matching captures per eye before moving. | 8/8 | 0/8 | Verify exposure timestamps against poses on a real device. A stationary simulator can reproduce identical images. Real camera noise makes byte equality unsuitable for live capture. |
 | Corridor, four lateral passes at different heights facing the two cabinets. Use 40 poses selected from the room bounds, then the sparse trial. | 8/8 | 0/8 | Verify side views of both landmarks in a second corridor. Repeat with the cabinets moved and check for mistaken offers. |
+| Trapezoidal Room, 44 oblique views toward fixed landmarks, with sparse mode enabled. | 7/8 | 0/8 | Repeat with changed light and furniture. Confirm that the reference still contains stable architectural features. |
 
 Retain manual placement when geometry repeats. The [duplicate-wall regression](../../tests/unit/python/test_vps_rgbd.py) also exercises the ordinary registered-depth path when each camera alone has too little support. Two strong pooled positions 10 m apart must fail in either reference order.
