@@ -113,7 +113,7 @@ async function exchange(current: Worker, q: Query, signal: AbortSignal): Promise
             m.checks.length > reply.views ||
             !m.checks.every(validMatch) ||
             (m.geometry !== undefined && m.geometry !== 'registered-depth' && m.geometry !== 'triangulated') ||
-            (m.geometry === 'triangulated' && m.selectedViews < 2) ||
+            (m.geometry === 'triangulated' && (m.selectedViews < 3 || m.reprojectionErrorPx > Math.SQRT2)) ||
             !Number.isInteger(m.selectedViews) ||
             m.selectedViews < 1 ||
             m.selectedViews > Math.min(16, reply.views)),

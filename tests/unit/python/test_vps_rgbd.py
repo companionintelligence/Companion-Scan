@@ -103,7 +103,7 @@ class ReferenceTests(unittest.TestCase):
         self.assertEqual(recovered['matches'], 100)
         self.assertEqual(recovered['inliers'], 100)
 
-    def test_pair_of_map_photos_can_recover_an_unseen_view_without_a_pose_hint(self):
+    def test_multiple_map_baselines_can_recover_an_unseen_view_without_a_pose_hint(self):
         # A textured wall at z = -2 m, cut from three camera centres at the same
         # focal length. Centre offsets are exactly 100 pixels per metre.
         rng = np.random.default_rng(11)
@@ -114,24 +114,37 @@ class ReferenceTests(unittest.TestCase):
             offset = 100 + round(x*100)
             return solver.cv2.imencode('.jpg', wall[:, offset:offset+400])[1].tobytes()
 
-        def anchor(x):
-            camera = dict(position=dict(x=x, y=0, z=0), rotation=dict(x=0, y=0, z=0, w=1))
+        def anchor(x, offset=0):
+            camera = dict(position=dict(x=x+offset, y=0, z=0), rotation=dict(x=0, y=0, z=0, w=1))
             return solver.calibrated_features(jpeg(x), intrinsics, camera)
 
-        left, right = anchor(-.4), anchor(.4)
+        left, middle, right = anchor(-.4), anchor(0), anchor(.4)
         query = dict(image=dict(base64=base64.b64encode(jpeg(.1))), intrinsics=intrinsics)
         # Two identical descriptors cannot nominate a direct depth correspondence.
         depth = (np.ones((2, 128), 'f'), np.ones((2, 3)))
-        ref = solver.Reference([depth, depth], set(), 'test', [left, right])
+        ref = solver.Reference([depth]*3, set(), 'test', [left, middle, right])
         result = solver.localize(query, ref)
         self.assertEqual(result['geometry'], 'triangulated')
         self.assertGreaterEqual(result['inliers'], 50)
-        self.assertEqual(result['selectedViews'], 2)
+        self.assertEqual(result['selectedViews'], 3)
+        suspect = dict(result, reprojectionErrorPx=1.5)
+        self.assertFalse(solver.corroborated(suspect, [], [], None, None, 400, 320))
         np.testing.assert_allclose([result['position'][k] for k in 'xyz'], [.1, 0, 0], atol=.03)
         ref.stereo = [left, left]
         self.assertIsNone(solver.localize(query, ref))
         ref.stereo = [left]
         self.assertIsNone(solver.localize(query, ref))
+        ref.stereo = [left, right]
+        self.assertIsNone(solver.localize(query, ref))
+        # Identical textures in two places agree with relative camera motion in both.
+        # Even three-view support at both locations must never pick one by ordering.
+        first = [left, middle, right]
+        second = [anchor(x, 10) for x in (-.4, 0, .4)]
+        for x in (.1, .2):
+            query['image']['base64'] = base64.b64encode(jpeg(x))
+            for choices in (first+second, second+first, first[::2]+second[::2], second[::2]+first[::2]):
+                ref = solver.Reference([depth]*len(choices), set(), 'test', choices)
+                self.assertIsNone(solver.localize(query, ref))
 
 
 if __name__ == '__main__':
