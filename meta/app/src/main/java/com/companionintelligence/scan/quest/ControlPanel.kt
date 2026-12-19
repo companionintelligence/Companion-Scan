@@ -2026,7 +2026,8 @@ class ControlPanel(
             val surfaces = if (map.count == 1) "one mapped surface" else "${map.count} mapped surfaces"
             val mesh = if (meshAvailable) "\n+ 3D mesh will send the mesh to the server to fit live tags. It may reveal belongings." else ""
             "$surfaces · ${map.summary.review}\n" +
-                "Stop or pause shares outlines, edited boxes and any sync point and heading with scan viewers. Tracking resets stop the walk.$mesh\n" +
+                "Start + room sends outlines, edited boxes and any sync point and heading on Stop or pause. Tracking resets stop the walk. " +
+                "Scan viewers can see the layout.$mesh\n" +
                 "Server: $server"
         }
         if (destination != null) {
