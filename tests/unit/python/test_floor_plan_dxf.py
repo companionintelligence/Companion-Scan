@@ -522,6 +522,14 @@ class WallsOfAWalkedRoom(unittest.TestCase):
         self.assertTrue(all(abs(x - round(x)) < .001 or abs(y - round(y)) < .001
                             for x, y in section["points"]))
 
+    def test_diagonal_runs_keep_the_reentrant_corner_without_bridging_an_unseen_wall(self):
+        np = worker.np
+        cloud, _ = self.dense_l()
+        c, s = math.cos(math.radians(36)), math.sin(math.radians(36))
+        rotated = cloud @ np.array([[c, 0, s], [0, 1, 0], [-s, 0, c]])
+        self.assertAlmostEqual(self.plan(rotated)["areaM2"], 16, delta=.6)
+        self.assertIsNone(self.plan(rotated[cloud[:, 0] != 4])["areaM2"])
+
     def test_dense_floor_and_ceiling_cannot_replace_the_missing_face(self):
         cloud, _ = self.dense_l()
         remaining = cloud[cloud[:, 0] != 4]

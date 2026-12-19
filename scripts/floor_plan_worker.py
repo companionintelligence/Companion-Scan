@@ -1203,6 +1203,16 @@ def main():
         ceil_z = None
     elif not rooms_out and len(walls) >= 3:
         contour = dense_room(uv, heights, floor_z, ceil_z, args.min_wall_m)
+        if not contour and abs(theta0) > math.radians(5):
+            # A diagonal run of raster cells can create a tiny staircase at a real corner.
+            # Recheck in the dominant wall frame with exactly the same support thresholds.
+            # Ignore sub-degree wobble of the orientation vote on sparse or furnished walls.
+            angle = math.radians(round(math.degrees(theta0)))
+            c, s = math.cos(angle), math.sin(angle)
+            frame = np.array([[c, -s], [s, c]])
+            aligned = dense_room(uv @ frame, heights, floor_z, ceil_z, args.min_wall_m)
+            if aligned:
+                contour = (np.asarray(aligned) @ frame.T).tolist()
         if contour:
             polygon = [[round(x, 3), round(y, 3)] for x, y in contour]
             rooms_out.append({"polygon": polygon, "areaM2": round(polygon_area(polygon), 2),
