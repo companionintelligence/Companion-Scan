@@ -9,7 +9,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { homeModel, NO_ROOM_ID } from '../../../src/project/home-model.ts'
 import {
-  apartLine, floorOf, noRoomsLine, notScannedLine, panelRooms, placeFloors, planBlocks, roomHereLine, roomRowLine, thingGroups, thingLine,
+  apartLine, floorOf, noRoomsLine, notScannedLine, panelRooms, placeFloors, roomNamesByFloor, planBlocks, roomHereLine, roomRowLine, thingGroups, thingLine,
   type PanelRoom, type PanelThing,
 } from '../../../src/viewer/home-panel-model.ts'
 import type { PlacedRoom } from '../../../src/ui/fp/footprint.ts'
@@ -107,4 +107,27 @@ test('an empty place and a room nobody has scanned ask to be scanned only by som
   assert.equal(noRoomsLine(false), 'Each room scanned here joins this plan.')
   assert.equal(notScannedLine(true), 'Scan it and its things appear here.')
   assert.equal(notScannedLine(false), 'Its things appear here once it is scanned.')
+})
+
+test('basement first, legacy floor aliases together, unknown and orphan scans separate', () => {
+  const levels = place([
+    area('f', 'Ground', { kind: 'floor', floorId: 'g' }),
+    area('room', 'Desk', { parentAreaId: 'f' }),
+    area('storage', 'Storage', { floorId: 'b' }),
+    area('unlinked', 'Garage', { floorId: 'gone' }),
+  ], [{ floorId: 'g', name: 'Ground', level: 0, rooms: [] }, { floorId: 'b', name: 'Basement', level: -1, rooms: [] }])
+  assert.deepEqual(placeFloors(levels).map((f) => f.name), ['Basement', 'Ground', 'No floor set'])
+  assert.deepEqual(rooms(levels, [scan('old', null)]).map((r) => r.floor), ['g', 'b', '', ''])
+  const one = place([area('f', 'Entry', { kind: 'floor', floorId: 'alias' }), area('k', 'Kitchen', { parentAreaId: 'f' })])
+  assert.deepEqual(rooms(one, [scan('old', null)]).map((r) => r.floor), ['alias', ''])
+})
+
+test('Find disambiguates matching room and level names across buildings without changing the Place', () => {
+  const buildings = place(['East','West'].flatMap((id) => [
+    area(id, id, { kind: 'building' }), area(id+'-1', 'Lobby', { kind: 'floor', parentAreaId: id }),
+    area(id+'-room', 'Desk', { parentAreaId: id+'-1' }),
+  ]))
+  const labels = roomNamesByFloor(rooms(buildings, []), placeFloors(buildings))
+  assert.deepEqual([...labels.values()], ['Desk · East · Lobby', 'Desk · West · Lobby'])
+  assert.equal(buildings.areas?.[1]?.name, 'Lobby')
 })

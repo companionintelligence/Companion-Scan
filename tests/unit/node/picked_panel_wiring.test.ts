@@ -143,11 +143,16 @@ test('a place setting saved elsewhere leaves the words being typed under Part of
   field('p', 'project-hierarchy-status')
   const [type, name, building, floor] = [field('select', 'project-place-type'), field('input', 'project-place-name'), field('input', 'project-building-name'), field('input', 'project-floor-name')]
   const place = { projectId: 'p1', name: 'Flat 2', placeType: 'room', floorName: 'First floor', updatedAt: 1 }
+  const floorsShown: Array<[string, boolean]> = []
   const { savePlace, render } = new Function(
     'document', 'withAccessToken', 'fetch', 'putPlaceChange', 'readCreatedPlace', 'ROOM_COPY', 'nameThePage', 'renderPlaceMenu', 'drawHomeLabels',
     'refreshPanel', 'hierarchyContextFromAncestors', 'setHierarchySuggestions', 'hierarchyNameCandidates', 'syncProjectHierarchyFields',
-    'updateProjectHierarchyPreview', 'place',
+    'updateProjectHierarchyPreview', 'place', 'showFloor',
     `let currentProject = place, knownProjects = [place], world = null
+    const DESK_ON = true, homePicked = null, deskFloor = 'first'
+    let panelNow = { floors: [], rooms: [] }, deskLevels = new Map()
+    const panelState = () => panelNow ?? { floors: [{ id: 'first' }], rooms: [] }
+    ${viewerFunction('initialFloor')}
     const setText = () => {}, refusedForGood = () => false, REFUSED_COPY = 'Refused.'
     ${viewerFunction('renderProjectHierarchyEditor')}
     ${VIEWER.includes('\nfunction redrawHierarchyKeepingTyped(') ? viewerFunction('redrawHierarchyKeepingTyped') : ''}
@@ -162,6 +167,7 @@ test('a place setting saved elsewhere leaves the words being typed under Part of
     (send: (update: unknown) => unknown, kept: unknown, change: (base: unknown) => unknown) => send(change(kept)),
     (answer: { place: unknown }) => ({ ok: true, place: answer.place }), { notSaved: 'Not saved.' },
     () => {}, () => {}, () => {}, () => {}, () => '', () => {}, () => [], () => {}, () => {}, place,
+    (id: string, refresh: boolean) => floorsShown.push([id, refresh]),
   ) as { savePlace(change: (base: typeof place) => typeof place, again: boolean): Promise<string | null>; render(): void }
 
   render()
@@ -170,6 +176,7 @@ test('a place setting saved elsewhere leaves the words being typed under Part of
   building.value = 'Tower B'
   assert.equal(await savePlace((base) => ({ ...base, name: 'Flat 2B' }), true), null)
   assert.deepEqual([type.value, name.value, building.value, floor.value], ['room', 'Flat 2B', 'Tower B', 'First floor'])
+  assert.deepEqual(floorsShown, [['first', true]], 'the saved place refreshes the active floor from the new panel data')
 })
 
 test('a note written with a scan\'s page open is that scan\'s, so it shows with No room when the scan is in none', async () => {

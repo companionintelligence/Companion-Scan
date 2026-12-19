@@ -438,9 +438,9 @@ test('a setting\'s save is refused for good by a 4xx other than 408, 409 and 429
 /** sendPlace with a stand-in server answering each write with the next of `statuses` (null: no answer). */
 async function placeSent(statuses: Array<number | null>): Promise<string | null> {
   const send = run<(change: (base: Project) => Project, again: boolean) => Promise<string | null>>(`
-    let currentProject = start
+    let currentProject = start, panelNow = null
     let knownProjects = []
-    const world = null
+    const world = null, DESK_ON = false
     ${topLevel('function showSavedPlace')}
     ${topLevel('async function sendPlace')}
     return sendPlace`, {

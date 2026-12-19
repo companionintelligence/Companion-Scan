@@ -22,7 +22,7 @@ export interface PanelRoom {
   things: number | null
   scans: number
   scannedAt: number | null
-  /** Its floor's id, or null in a place with no floors. */
+  /** A floor id, NO_FLOOR for unassigned rooms, or null if there is no switch. */
   floor: string | null
   linedUp: boolean
   building: boolean
@@ -33,15 +33,59 @@ export interface PanelFloor { id: string; name: string }
 /** The areas a person walks into, as against what holds them. */
 const HOLDS_ROOMS: ReadonlySet<PlaceArea['kind']> = new Set<PlaceArea['kind']>(['site', 'building', 'floor'])
 
-/** The floors of a place that its rooms are on, lowest first. Empty unless there are two, since one floor needs no switch. */
-export function placeFloors(place: Pick<Project, 'areas' | 'floors'> | null): PanelFloor[] {
-  const on = new Set(roomAreas(place).map((area) => floorOf(place, area.areaId)).filter((id) => id !== null))
-  const areas = (place?.areas ?? []).filter((area) => area.kind === 'floor')
-  const floors = [
-    ...[...(place?.floors ?? [])].sort((a, b) => a.level - b.level).map((floor) => ({ id: floor.floorId, name: floor.name })),
-    ...areas.filter((area) => !area.floorId).map((area) => ({ id: area.areaId, name: area.name })),
-  ].filter((floor) => on.has(floor.id))
-  return floors.length > 1 ? floors : []
+/** Real links are nonempty. This picker value never becomes a saved floor. */
+export const NO_FLOOR = ''
+
+/** One choice per occupied level. A room without a known level must not appear on every floor. */
+export function placeFloors(place: Pick<Project, 'areas' | 'floors'> | null, scanned: readonly { id: string }[] = []): PanelFloor[] {
+  const areas = place?.areas ?? []
+  const ids = new Set([...roomAreas(place).map((area) => area.areaId), ...scanned.map((room) => room.id)])
+  const byId = new Map(areas.map((area) => [area.areaId, area]))
+  const on = new Set([...ids].map((id) => linkedFloor(byId, id)))
+  const levels = new Map<string, string>()
+  const parents = new Map<string, string>()
+  for (const floor of [...(place?.floors ?? [])].sort((a, b) => a.level - b.level)) {
+    if (floor.floorId && on.has(floor.floorId)) levels.set(floor.floorId, floor.name)
+  }
+  for (const area of areas) {
+    if (area.kind !== 'floor') continue
+    const id = area.floorId || area.areaId
+    if (id && on.has(id) && !levels.has(id)) levels.set(id, area.name)
+    if (area.parentAreaId) parents.set(id, area.parentAreaId)
+  }
+  if (!levels.size) return []
+  if ([...on].some((id) => !id || !levels.has(id))) levels.set(NO_FLOOR, 'No floor set')
+  if (levels.size === 1) return []
+  // Identically named levels in different buildings should remain distinguishable, including in Find.
+  const floors = [...levels].map(([id, name]) => ({ id, name }))
+  const counts = new Map<string, number>()
+  for (const { name } of floors) counts.set(name, (counts.get(name) ?? 0) + 1)
+  const names = new Set<string>()
+  for (const floor of floors) {
+    if (floor.id && counts.get(floor.name)! > 1) {
+      let parent: string | undefined | null = parents.get(floor.id)
+      const seen = new Set<string>()
+      while (parent && !seen.has(parent)) {
+        seen.add(parent)
+        const area = byId.get(parent)
+        if (area?.kind === 'building') { floor.name = area.name + ' · ' + floor.name; break }
+        parent = area?.parentAreaId
+      }
+    }
+    const base = floor.name
+    for (let i = 2; names.has(floor.name); i++) floor.name = base + ' (' + i + ')'
+    names.add(floor.name)
+  }
+  return floors
+}
+
+/** A global result or assignment must disambiguate the same room name on two levels. */
+export function roomNamesByFloor(rooms: readonly PanelRoom[], floors: readonly PanelFloor[]): Map<string, string> {
+  const levels = new Map(floors.map((floor) => [floor.id, floor.name]))
+  return new Map(rooms.map((room) => {
+    const name = room.floor === null ? null : levels.get(room.floor)
+    return [room.id, name ? room.name + ' · ' + name : room.name]
+  }))
 }
 
 function roomAreas(place: Pick<Project, 'areas'> | null): PlaceArea[] {
@@ -50,7 +94,10 @@ function roomAreas(place: Pick<Project, 'areas'> | null): PlaceArea[] {
 
 /** The floor a room is on: its own link to one, else the nearest area around it that is a floor. */
 export function floorOf(place: Pick<Project, 'areas'> | null, roomId: string): string | null {
-  const areas = new Map((place?.areas ?? []).map((area) => [area.areaId, area]))
+  return linkedFloor(new Map((place?.areas ?? []).map((area) => [area.areaId, area])), roomId)
+}
+
+function linkedFloor(areas: ReadonlyMap<string, PlaceArea>, roomId: string): string | null {
   const seen = new Set<string>()
   for (let area = areas.get(roomId); area && !seen.has(area.areaId); area = area.parentAreaId ? areas.get(area.parentAreaId) : undefined) {
     seen.add(area.areaId)
@@ -67,21 +114,23 @@ export function floorOf(place: Pick<Project, 'areas'> | null, roomId: string): s
 export function panelRooms(
   place: Pick<Project, 'areas' | 'floors'> | null, home: HomeModel,
   count: { things: (roomId: string) => number | null; scans: (roomId: string) => number },
+  choices: readonly PanelFloor[] = placeFloors(place, home.rooms),
 ): PanelRoom[] {
-  const floors = new Set(placeFloors(place).map((floor) => floor.id))
+  const byId = new Map((place?.areas ?? []).map((area) => [area.areaId, area]))
+  const floors = new Set(choices.map((floor) => floor.id))
   const known = new Map(home.rooms.map((room) => [room.id, room]))
   // With one room there is nothing to line up with.
   const apart = new Set(home.tray.map((room) => room.id))
   const row = (id: string, name: string): PanelRoom => {
     const room = known.get(id)
-    const floor = floorOf(place, id)
+    const floor = linkedFloor(byId, id)
     return {
       id,
       name,
       things: room?.latestScanId ? count.things(id) : null,
       scans: count.scans(id),
       scannedAt: room?.scannedAt ?? null,
-      floor: floor !== null && floors.has(floor) ? floor : null,
+      floor: floor !== null && floors.has(floor) ? floor : floors.has(NO_FLOOR) ? NO_FLOOR : null,
       linedUp: !apart.has(id),
       building: room?.building ?? false,
     }

@@ -94,8 +94,11 @@ test('in a place of two floors a scan the address names, or one whose page a rel
   assert.ok(kept >= 0 && kept < load.indexOf('keepSelection(newest?.scanId)'), 'the pick is read before the newest is picked')
   assert.match(load, /deskReady\(kept, asked \|\| pickedMeanwhile\)/)
   const ready = functionBody(viewer, '\nfunction deskReady(')
-  // Its floor first, and the floor of the room scanned last only without one.
-  assert.match(ready, /showFloor\(\(scan\?\.areaId \? floorOf\(currentProject, scan\.areaId\) : null\) \?\? newestFloor\(\) \?\? floors\[0\]!\.id\)/)
+  // A bookmarked scan wins over the open room, the previous level and the most recent walk.
+  assert.match(ready, /showFloor\(initialFloor\(scan \?\? null\), true\)/)
+  const initial = functionBody(viewer, '\nfunction initialFloor(')
+  assert.match(initial, /const target = scan \? deskLevels\.get\(scan\.areaId \?\? NO_ROOM_ID\)/)
+  assert.match(initial, /return target \?\? here \?\? kept \?\? newestFloor\(\) \?\? floors\[0\]!\.id/)
   // Framed after the floor's switch framed the whole place, and before the whole place is gone to.
   const frame = ready.indexOf('else if (box) lookAt(box)')
   assert.ok(frame > ready.indexOf('showFloor('), 'after the floor')
