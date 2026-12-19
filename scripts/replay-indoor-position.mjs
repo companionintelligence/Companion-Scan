@@ -7,7 +7,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { clearRgbdReference, locateInScan } from '../server/vps/rgbd.ts'
+import { clearRgbdReference, locateInScan, sparseDepthEnabled } from '../server/vps/rgbd.ts'
 import { asMatrix, asPose, queryProblem } from '../server/vps/position.ts'
 import { composeSim3, identitySim3, invertSim3, sim3ToColumnMajor } from '../server/register/sim3_chain.ts'
 import { cameraHeadingDeg, rotationAngleDeg, wrapDeg } from '../src/shared/pose-math.ts'
@@ -148,7 +148,11 @@ async function run(python, maps, visits, limit = '16', mode = 'even') {
             if (accepted) engines.add(match.provenance.engine)
             rows.push({ room, queryRoom: name, pair: i / 2, first: !wrongRoom && i === 0,
               wrongRoom, accepted, elapsedMs, reason: match.reason,
-              ...(accepted ? { geometry: match.provenance.frames.map(f => f.geometry) } : {}),
+              ...(accepted ? {
+                geometry: match.provenance.frames.map(f => f.geometry),
+                support: match.provenance.frames.map(({ selectedViews, inliers, matches, reprojectionErrorPx }) =>
+                  ({ selectedViews, inliers, matches, reprojectionErrorPx })),
+              } : {}),
               ...(accepted && !wrongRoom ? scorePose(pair[1].devicePose, match.pose) : {}) })
           }
         }
@@ -161,7 +165,7 @@ async function run(python, maps, visits, limit = '16', mode = 'even') {
       console.error(room, JSON.stringify(summary[room]))
     }
     console.log(JSON.stringify({ simulated: true, maxReferences: Number(limit), mode, engine: engines.size > 1 ? 'mixed' : [...engines][0] ?? 'none',
-      sparseDepth: process.env.SCAN_VPS_SPARSE_DEPTH === '1', results: summarizePositions(rows), summary, rows }, null, 2))
+      sparseDepth: sparseDepthEnabled(), results: summarizePositions(rows), summary, rows }, null, 2))
   } finally { await rm(work, { recursive: true, force: true }) }
 }
 

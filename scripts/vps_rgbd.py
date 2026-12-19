@@ -209,7 +209,29 @@ def complementary(scores, counts, limit=MAX_VIEWS):
     return sorted(chosen)
 
 
-def solve(candidates, xy, K, w, h, *, ranked=False, independent=False):
+def consensus(candidates, xy, K, r, t, radius):
+    """Resolve competing descriptor votes again using the seeded camera.
+    A ratio winner can project onto a repeated feature instead of the observed
+    one. Permit reassignment only inside the existing reprojection budget.
+    Each image pixel and each 2 mm map cell can support the pose once."""
+    xyz = np.array([m[2] for m in candidates])
+    uv = xy[[m[1] for m in candidates]]
+    error = cv2.projectPoints(xyz, r, t, K, None)[0].reshape(-1, 2) - uv
+    squared = np.sum(error**2, axis=1)
+    ahead = xyz @ cv2.Rodrigues(r)[0][2] + t.ravel()[2]
+    keep = np.flatnonzero((squared <= radius**2) & (ahead > 0))
+    seen2, seen3, chosen = set(), set(), []
+    for i in keep[np.argsort(squared[keep], kind='stable')]:
+        pixel, cell = tuple(uv[i].astype(int)), tuple(np.rint(xyz[i]*500).astype(int))
+        if pixel in seen2 or cell in seen3:
+            continue
+        seen2.add(pixel)
+        seen3.add(cell)
+        chosen.append(i)
+    return xyz[chosen], uv[chosen]
+
+
+def solve(candidates, xy, K, w, h, *, ranked=False, stereo=False, independent=False):
     # Repeated observations of the same feature cannot vote more than once.
     seen2, seen3, obj, img = set(), set(), [], []
     for _, idx, pt in sorted(candidates, key=lambda item: item[0]):
@@ -235,12 +257,13 @@ def solve(candidates, xy, K, w, h, *, ranked=False, independent=False):
     if ranked:
         seed = inliers[:, 0]
         r, t = cv2.solvePnPRefineLM(X[seed], uv[seed], K, None, r, t)
-        error = cv2.projectPoints(X, r, t, K, None)[0].reshape(-1, 2) - uv
-        ahead = X @ cv2.Rodrigues(r)[0][2] + t[2, 0]
-        keep = (np.sum(error**2, axis=1) <= 4.**2) & (ahead > 0)
-        if keep.sum() < 50:
+        X, uv = consensus(candidates, xy, K, r, t, 4.)
+        if len(X) < 10:
             return None
-        X, uv = X[keep], uv[keep]
+        r, t = cv2.solvePnPRefineLM(X, uv, K, None, r, t)
+        X, uv = consensus(candidates, xy, K, r, t, 3. if stereo else 4.)
+        if len(X) < 50:
+            return None
     else:
         X, uv = X[inliers[:, 0]], uv[inliers[:, 0]]
     if cv2.contourArea(cv2.convexHull(uv.astype('f'))) < .04*w*h:
@@ -253,7 +276,7 @@ def solve(candidates, xy, K, w, h, *, ranked=False, independent=False):
     centre = -R.T @ t.ravel()
     q = Rotation.from_matrix(R.T @ np.diag([1., -1., -1.])).as_quat()
     return dict(position=dict(zip('xyz', centre)), rotation=dict(zip('xyzw', q)), inliers=len(X),
-                matches=len(obj), reprojectionErrorPx=float(np.sqrt(np.mean(np.sum(error**2, axis=1)))))
+                matches=max(len(obj), len(X)), reprojectionErrorPx=float(np.sqrt(np.mean(np.sum(error**2, axis=1)))))
 
 
 @dataclass
@@ -393,8 +416,7 @@ def corroborated(result, candidates, pairs, xy, K, w, h, *, anchors=None):
         pixel = tuple(xy[pixels[k]].astype(int))
         if anchors is not None:
             observations.setdefault(a, set()).add(pixel)
-        else:
-            heights.setdefault(pixel, []).append(candidates[k][2][1])
+        heights.setdefault(pixel, []).append(candidates[k][2][1])
         if pixel not in votes:
             votes[pixel] = {a, b}
         else:
@@ -408,14 +430,11 @@ def corroborated(result, candidates, pairs, xy, K, w, h, *, anchors=None):
     used = {i for required in votes.values() for i in required}
     if not votes or any(sum(i not in required for required in votes.values()) < 10 for i in used):
         return False
-    if anchors is None:
-        # On a repeating floor, triangulation can support the same lateral
-        # offset from many cameras. In the gravity-aligned map require a
-        # second height, with at least four distinct pixels beyond depth
-        # jitter. Collapse repeated observations before counting support.
-        y = np.array([np.median(samples) for samples in heights.values()])
-        if np.count_nonzero(np.abs(y-np.median(y)) > .10) < 4:
-            return False
+    # On a repeating floor, many cameras can support the same lateral offset.
+    # Both fallbacks need evidence at a second height in the gravity-aligned map.
+    y = np.array([np.median(values) for values in heights.values()])
+    if np.count_nonzero(np.abs(y-np.median(y)) > .10) < 4:
+        return False
 
     return unambiguous(result, candidates, agree, xy, K, w, h)
 
@@ -455,7 +474,7 @@ def stereo_solve(raw, intrinsics, views, K, w, h):
             good = ids[keep]
             candidates.extend(zip(ratios[i, good]*ratios[j, good], good, xyz[keep]))
             pairs.extend([(i, j)]*len(good))
-    result = solve(candidates, xy, K, w, h, ranked=True)
+    result = solve(candidates, xy, K, w, h, ranked=True, stereo=True)
     if result is None:
         return None
     if not corroborated(result, candidates, pairs, xy, K, w, h):
@@ -479,20 +498,22 @@ def sparse_solve(raw, intrinsics, views, K, w, h):
     cells = bins[:, 1]*GRID + bins[:, 0]
     scores = np.zeros((len(views), GRID*GRID))
     counts = np.zeros(len(views), dtype=int)
-    matcher = cv2.BFMatcher(cv2.NORM_HAMMING)
     matched = []
     for i, (train, xyz, _) in enumerate(views):
-        for a, b in matcher.knnMatch(desc, train, k=2):
-            if a.distance < .77*b.distance:
-                ratio = a.distance/b.distance
-                counts[i] += 1
-                cell = cells[a.queryIdx]
-                scores[i, cell] = max(scores[i, cell], 1-ratio)
-                matched.append((ratio, a.queryIdx, xyz[a.trainIdx], i))
+        # Keep the exact two nearest descriptors. Materialize Python records
+        # only for matches passing the ratio test.
+        distances, indices = cv2.batchDistance(desc, train, cv2.CV_32S, normType=cv2.NORM_HAMMING, K=2)
+        ids = np.flatnonzero(distances[:, 0] < .77*distances[:, 1])
+        ratios = distances[ids, 0]/distances[ids, 1]
+        counts[i] = len(ids)
+        np.maximum.at(scores[i], cells[ids], 1-ratios)
+        matched.extend((a, j, pt, i) for a, j, pt in zip(ratios, ids, xyz[indices[ids, 0]]))
     chosen = complementary(scores, counts)
+    if len(chosen) < 2 or len(matched) < 50:
+        return None
     candidates = [(r, k, x) for r, k, x, i in matched if i in chosen]
     result = solve(candidates, xy, K, w, h, ranked=True)
-    if not result or len(chosen) < 2:
+    if not result:
         return None
     all_points = [(r, k, x) for r, k, x, i in matched]
     pairs = [(i, i) for _, _, _, i in matched]
@@ -538,13 +559,14 @@ def localize(frame, ref):
                 geometry = 'wide-depth'
     if result is None:
         return None
-    if geometry == 'registered-depth' and result['inliers'] >= 50:
+    if geometry != 'triangulated' and result['inliers'] >= 50:
         # A repeat can be strong only in aggregate. Include even the views not
         # chosen for the first solve, before collapsing matches by query pixel.
         candidates = [match for group in matched for match in group]
-        _, agree = raw_support(result, candidates, xy, K)
-        if not unambiguous(result, candidates, agree, xy, K, w, h):
-            return None
+        if len(candidates) >= 50:
+            _, agree = raw_support(result, candidates, xy, K)
+            if not unambiguous(result, candidates, agree, xy, K, w, h):
+                return None
     # A repeated texture can produce two strong but distant hypotheses. Independent PnP from
     # individual keyframes lets the server refuse that case before publishing a tracking transform.
     checks = []
