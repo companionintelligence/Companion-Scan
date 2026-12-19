@@ -79,7 +79,7 @@ test('job rules: the jobs API takes every type it took before, and says which ar
   for (const type of ['panoptic-scan', 'person-4d-reconstruct', 'thing-interactive-asset', 'memory-push', 'sensenova-vision', 'pose-refine', 'room-reconstruct', 'align-scan']) {
     assert(REQUEST_ONLY_JOB_TYPES.includes(type as never), `${type} is request-only`)
   }
-  for (const type of ['panoptic-lift', 'splat-finish', 'splat-align', 'lingbot-map-reconstruct', 'keyframe-purge', 'optimize-scan', 'floor-plan']) {
+  for (const type of ['panoptic-lift', 'splat-finish', 'splat-align', 'lingbot-map-reconstruct', 'keyframe-purge', 'optimize-scan', 'floor-plan', 'grounded-sam2']) {
     assertFalse(REQUEST_ONLY_JOB_TYPES.includes(type as never), `${type} has a starter in the server`)
   }
 })

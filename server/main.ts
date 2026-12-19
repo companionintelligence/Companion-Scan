@@ -274,6 +274,7 @@ import {
   floorPlanFollowsReconstruct,
   jobNeedsCredential,
   jobNeedsScan,
+  MASK_SAVE_SOURCE,
   panopticLiftFollowsScan,
   parseJobRequest,
   reuseWorldJob,
@@ -320,7 +321,8 @@ import type { ExportLayerSource } from './layers/export_layers.ts'
 import { UncarriedSplatExtensionError } from './layers/khr_gaussian_splatting.ts'
 import { DEPTH_RECONSTRUCT_MANIFEST_SUFFIX, isDerivedScanFile as isDerivedScanGlb, layerFileName, layersIndexName } from '../src/shared/scan-layers.ts'
 import { runSenseNovaVision, senseNovaTask } from './sensenova_vision.ts'
-import { runPanopticScan } from './panoptic/panoptic_scan.ts'
+import { poolMasks } from './compute/masks.ts'
+import { runPanopticScan, sessionKeyframes } from './panoptic/panoptic_scan.ts'
 import { floorPlanReview } from './floor_plan_review.ts'
 import { floorPlanIfc } from './floor_plan_ifc.ts'
 import { readScanTags, type ScanTags } from './scan_tags.ts'
@@ -2565,6 +2567,8 @@ app.post('/sessions', async (c) => {
     ...(takeId ? { takeId } : {}),
     ...(clientId ? { clientId } : {}),
     ...(owner ? { owner } : {}),
+    // Enrollment belongs to a signed-in walk, never to a client-supplied upload sidecar.
+    ...(owner && !takeId && automaticMasksEnabled() ? { maskAutoEligible: true } : {}),
     ...(questEnrichment && (owner || !SESSION_GUARD_ON) ? { questEnrichmentEligible: true } : {}),
   }
   await fs.writeFile(`${SESSIONS_DIR}/${sessionId}/session.json`, JSON.stringify(record, null, 2))
@@ -2982,6 +2986,46 @@ function queueWalkSolve(
   return created ? job : null
 }
 
+function automaticMasksEnabled(): boolean {
+  return SESSION_GUARD_ON && process.env.SCAN_MASK_AUTO === '1' &&
+    poolMasks(WORLD_STRICT_AUTH, 'room-crosscheck', {})
+}
+
+/**
+ * Both a registered walk and a phone GLB now have a durable session backlink.
+ * The session lock serializes retries. The world lock protects the existing
+ * job lookup and insertion. Never start inference in either critical section.
+ */
+async function queueSavedMasks(
+  sessionId: string, dir: string, filename: string, record: Record<string, unknown>, owner: ScanOwner,
+): Promise<void> {
+  const sidecar = await readScanSidecar(filename)
+  if (!isOwnedBy(ownerFromRecord(sidecar), owner) || !(await sessionKeyframes(dir, 1)).length) return
+  const place = await worldOfStoredScan(filename)
+  if (place.projectId) await loadProjectWorld(place.projectId)
+  const { world, value } = await updateWorld(place.slug, world => {
+    if (scanIsBeingDeleted(filename) || sessionIsBeingDeleted(sessionId)) return null
+    const scan = world.scans.find(row => row.filename === filename && row.sessionId === sessionId)
+    if (!scan) return null
+    // A manual mask request with its own prompt owns the same latest-result file.
+    // Leave it alone. A save retry must never restart even a finished or cancelled job.
+    if (world.jobs.some(job => job.type === 'grounded-sam2' && job.scanId === scan.scanId &&
+      job.payload?.engine !== 'megadetector-sam2')) return null
+    return createWorldJob(world, 'grounded-sam2', scan.scanId, {
+      source: MASK_SAVE_SOURCE, engine: 'room-crosscheck', maxFrames: 16,
+    })
+  })
+  if (!value) return
+  try {
+    // Pin the queued job to this exact session even if the file is relinked before dispatch.
+    await writeJsonAtomic(dir + '/session.json', { ...record, maskJobId: value.jobId })
+    record.maskJobId = value.jobId
+  } finally {
+    // If the receipt failed the runner will refuse the unbound job, leaving the scan usable.
+    await completeJobSoon(world.shareSlug, value.jobId)
+  }
+}
+
 app.post('/sessions/:id/finalize', async (c) => {
   const id = c.req.param('id')
   const dir = sessionDir(id)
@@ -3150,6 +3194,15 @@ app.post('/sessions/:id/finalize', async (c) => {
       qualitySummary: body.qualitySummary ?? null,
     }
     await writeJsonAtomic(`${dir}/session.json`, record)
+    if (glbFilename?.endsWith('.glb') && !record['followsGlbFilename'] && keyframeCount > 0 &&
+        owner && sessionId === id && record['maskAutoEligible'] === true && !record['maskJobId'] &&
+        automaticMasksEnabled()) {
+      try {
+        await queueSavedMasks(id, dir, glbFilename, record, owner)
+      } catch (error) {
+        console.warn('[masks] Could not queue masks for the saved scan:', errorMessage(error))
+      }
+    }
     if (eligible && registeredScan?.filename === `${id}.glb` && record['source'] === 'quest-passthrough' &&
         body.source === 'quest-passthrough' && (owner || !SESSION_GUARD_ON)) {
       await questEnrichment.queue(dir, id, owner?.sub ?? null)
@@ -7261,6 +7314,15 @@ async function _runGroundedSam2Job(slug: string, jobId: string, signal?: AbortSi
   try {
     const start = await claimSessionJob(slug, jobId)
     if (!start) return
+    if (start.payload?.source === MASK_SAVE_SOURCE) {
+      const record = JSON.parse(await fs.readFile(start.sessionPath + '/session.json', 'utf8'))
+      const sidecar = await readScanSidecar(start.scan.filename)
+      if (!automaticMasksEnabled() || record.maskAutoEligible !== true || record.followsGlbFilename || record.maskJobId !== jobId ||
+          record.sessionId !== start.sessionId || record.glbFilename !== start.scan.filename ||
+          !isOwnedBy(ownerFromRecord(sidecar), ownerFromRecord(record))) {
+        throw new Error('Automatic masks no longer have the original saved scan and session.')
+      }
+    }
     const result = await runGroundedSam2(start.sessionPath, start.payload, signal, start.scan.scanId, WORLD_STRICT_AUTH)
     await commitWorldJob(slug, jobId, (job) => {
       job.progress = 1
