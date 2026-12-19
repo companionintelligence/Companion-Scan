@@ -59,3 +59,36 @@ test('a confident match with the wrong heading or position never counts as an al
   assert.equal(results.misaligned,2)
   assert.equal(results.wrongAccepted,1)
 })
+
+import { compareRuns } from '../../../scripts/compare-indoor-position.mjs'
+import { rooms } from '../../../scripts/replay-indoor-position.mjs'
+
+test('comparison rejects missing controls, duplicate pairs, invalid errors and changed manifests', () => {
+  const before = {
+    mode: 'novel', maxReferences: 32, simulated: true,
+    summary: Object.fromEntries(rooms.map(room => [room, { manifest:'a'.repeat(64), closePairs:0, references:32 }])),
+    rows: rooms.flatMap((room: string,index: number) => Array.from({ length:16 }, (_,i) => ({
+      room, pair: i%8, first: i===0, elapsedMs:5, wrongRoom: i>=8, accepted:i<8,
+      queryRoom: i<8 ? room : rooms[(index+1)%rooms.length], distance:.1, heading:1, rotation:3
+    })))
+  }
+  const after = structuredClone(before)
+  after.rows[0]!.heading = 20
+  after.rows[8]!.accepted = true
+  after.rows.reverse()
+  const result = compareRuns(before, after)
+  assert.equal(result.before.aligned,72)
+  assert.equal(result.after.aligned,71)
+  assert.equal(result.after.wrongAccepted,1)
+  assert.deepEqual(result.changes.Bedroom.lost,[0])
+  const corrupt = structuredClone(before)
+  corrupt.summary.Bedroom!.manifest = 'b'.repeat(64)
+  assert.throws(() => compareRuns(before, corrupt), /Different map/)
+  corrupt.summary.Bedroom!.manifest = 'a'.repeat(64)
+  corrupt.rows[0]!.distance = NaN
+  assert.throws(() => compareRuns(before, corrupt))
+  corrupt.rows[0]!.distance = .1
+  corrupt.rows[1]!.pair = 2
+  assert.throws(() => compareRuns(before, corrupt), /Duplicate/)
+  assert.throws(() => compareRuns(before, { ...before, rows: before.rows.slice(0,-1) }))
+})

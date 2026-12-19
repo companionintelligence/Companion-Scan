@@ -16,10 +16,14 @@ import { sampleEvenly } from '../server/sample_even.ts'
 import { replayMaskDepth } from './replay-mask-depth.mjs'
 import { boundedFile } from './lib/room-geometry.mjs'
 
-const rooms = ['Bedroom', 'Corridor', 'Furniture-filledRoom', 'GameRoom', 'High-ceilingRoom',
+export const rooms = ['Bedroom', 'Corridor', 'Furniture-filledRoom', 'GameRoom', 'High-ceilingRoom',
   'L-shapeRoom', 'LivingRoom', 'Office', 'TrapezoidalRoom']
 const digest = bytes => createHash('sha256').update(bytes).digest('hex')
 const lines = async path => (await boundedFile(path, 4 << 20)).toString().trim().split('\n').map(row => JSON.parse(row))
+
+export function alignedPosition(row) {
+  return row.accepted && !row.wrongRoom && row.distance <= .5 && row.heading <= 10
+}
 
 export function summarizePositions(rows) {
   const valid = rows.filter(r => !r.wrongRoom)
@@ -27,7 +31,7 @@ export function summarizePositions(rows) {
   const wrong = rows.filter(r => r.wrongRoom)
   // Apply the provisional pilot limits per query as well as reporting P90.
   // Truth is only available in this offline scorer. It never authorizes a pose.
-  const aligned = yes.filter(r => r.distance <= .5 && r.heading <= 10).length
+  const aligned = yes.filter(alignedPosition).length
   const percentile = (set, key, fraction) => {
     if (!set.length) return null
     const values = set.map(row => row[key]).sort((a, b) => a - b)
@@ -94,7 +98,7 @@ async function run(python, maps, visits, limit = '16', mode = 'even') {
   assert(['16', '32'].includes(limit), 'Choose a maximum of 16 or 32 map photos')
   assert(python && maps && visits, 'Usage: node scripts/replay-indoor-position.mjs PYTHON MAPS VISITS [16|32] [even|novel]')
   assert.notEqual(resolve(maps), resolve(visits))
-  const rows = [], summary = {}
+  const rows = [], summary = {}, engines = new Set()
   const work = await mkdtemp(join(tmpdir(), 'scan-indoor-'))
   try {
     for (const [index, room] of rooms.entries()) {
@@ -141,6 +145,7 @@ async function run(python, maps, visits, limit = '16', mode = 'even') {
             const elapsedMs = Math.round(performance.now() - start)
             assert(['accepted', 'refused'].includes(match.outcome))
             const accepted = match.outcome === 'accepted'
+            if (accepted) engines.add(match.provenance.engine)
             rows.push({ room, queryRoom: name, pair: i / 2, first: !wrongRoom && i === 0,
               wrongRoom, accepted, elapsedMs, reason: match.reason,
               ...(accepted ? { geometry: match.provenance.frames.map(f => f.geometry) } : {}),
@@ -155,7 +160,8 @@ async function run(python, maps, visits, limit = '16', mode = 'even') {
       summary[room] = { manifest, references: references.length, sampling: mode, closePairs, ...summarizePositions(rows.filter(row => row.room === room)) }
       console.error(room, JSON.stringify(summary[room]))
     }
-    console.log(JSON.stringify({ simulated: true, maxReferences: Number(limit), mode, engine: 'rgbd-sift-pnp', results: summarizePositions(rows), summary, rows }, null, 2))
+    console.log(JSON.stringify({ simulated: true, maxReferences: Number(limit), mode, engine: engines.size > 1 ? 'mixed' : [...engines][0] ?? 'none',
+      sparseDepth: process.env.SCAN_VPS_SPARSE_DEPTH === '1', results: summarizePositions(rows), summary, rows }, null, 2))
   } finally { await rm(work, { recursive: true, force: true }) }
 }
 
