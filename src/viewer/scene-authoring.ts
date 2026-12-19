@@ -11,6 +11,7 @@ import {
 import type { Vec3, WorldProject } from '../world/types.ts'
 import { noQueueHeaders } from '../project/frame-sync.ts'
 import { SESSION_ID_RE } from '../shared/session-id.ts'
+import { isMaskEngine, maskEngineName } from '../shared/mask-engines.ts'
 import { displayOverlay, overlayIntent, savedOverlays, type OverlayDraft } from './scene-overlay.ts'
 import { canAlign, sameSpace, startSceneAR } from './scene-ar.ts'
 import type { SceneVpsConfig } from './scene-vps.ts'
@@ -296,10 +297,13 @@ export function mountSceneAuthoring(options: ScenePanelOptions) {
     show.textContent = 'Show frame #' + number
     const output = document.createElement('div')
     output.setAttribute('aria-live', 'polite')
+    const source = view.support?.source ?? o.source
+    const indoorMask = isMaskEngine(source) && source !== 'megadetector-sam2'
     if (view.support) {
       const { views, samples, coverage } = view.support
       const evidence = document.createElement('p')
-      evidence.textContent = `${views} photo${views === 1 ? '' : 's'} · best view has ${samples.toLocaleString()} depth samples (${Math.round(100 * coverage)}% coverage)`
+      const model = indoorMask ? maskEngineName(source) + ' · ' : ''
+      evidence.textContent = `${model}${views} photo${views === 1 ? '' : 's'} · best view has ${samples.toLocaleString()} depth samples (${Math.round(100 * coverage)}% coverage)`
       container.append(evidence)
     }
     container.append(show, output)
@@ -326,7 +330,7 @@ export function mountSceneAuthoring(options: ScenePanelOptions) {
       if (abort.signal.aborted) return
       output.replaceChildren(canvas ?? 'Frame unavailable or could not be verified.')
       if (canvas) {
-        if (view.support && !o.stale && ['grounded-sam2', 'rf-detr-seg-nano'].includes(view.support.source ?? o.source)) {
+        if (view.support && !o.stale && indoorMask) {
           const masks = options.url('/sessions/' + encodeURIComponent(session) + '/grounded-sam2.json')
           offerMask(output, canvas, masks, session, o.scanId, view, abort.signal, joined =>
             sourceCanvas(options.url('/sessions/' + encodeURIComponent(session) + '/keyframes/' +

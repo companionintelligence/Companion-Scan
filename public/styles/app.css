@@ -5104,6 +5104,7 @@ html:has(body.page-viewer), body.page-viewer { width: 100%; height: 100%; backgr
 .page-viewer .job-row > .job-meta { grid-column: 2; grid-row: 1; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .page-viewer :is(.job-title, .viewer-job-row-main > .job-meta:not(.job-result))::first-letter { text-transform: uppercase; }
 .page-viewer .job-result { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden; }
+.page-viewer .mask-job .job-result { display: block; }
 .page-viewer :is(.job-row, .register-card, .ed-say) a { color: var(--primary); }
 
 /* ---- a scan in the list and the checklist its row opens (src/viewer/scan-health-panel.ts) */

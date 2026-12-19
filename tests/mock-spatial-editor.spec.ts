@@ -486,7 +486,8 @@ test.describe('Spatial authoring', () => {
     await expect(page.locator('#sa-message')).toContainText('raw camera access')
     expect(requests).toEqual([['hit-test'],['camera-access']])
   })
-  test('source frames use only the scan session and verified pixels, then clear on selection', async ({ page }) => {
+  for (const [engine, name] of [['grounded-sam2', 'Grounded SAM 2'], ['rf-detr-seg-small', 'RF-DETR-Seg Small'], ['eomt-small-coco', 'EoMT Small']] as const)
+  test(`${name} source frames use only the scan session and verified pixels, then clear on selection`, async ({ page }) => {
     const world = worldFixture(await mockPlace(page, LINKS), LINKS) as unknown as WorldProject
     world.scans[0].sessionId = 'sess-fixture'
     await page.route(/\/worlds\/default(\?.*)?$/, route => route.fulfill({ json: world }))
@@ -518,14 +519,14 @@ test.describe('Spatial authoring', () => {
       sessionId: 'sess-untrusted',
       source: 'scan', // The capture retained its ID when the mask was matched.
       sourceView: { file: 'kf-00001.jpg', imageSha256, bboxPx: [40, 40, 99, 89], sessionId: 'sess-untrusted',
-        support: { source: 'grounded-sam2', views: 4, samples: 123, coverage: .9, index: 0, maskSha256 } },
+        support: { source: engine, views: 4, samples: 123, coverage: .9, index: 0, maskSha256 } },
     })
     let maskRequests = 0
     await page.route('**/sessions/*/grounded-sam2.json*', route => {
       expect(new URL(route.request().url()).pathname).toEqual('/sessions/sess-fixture/grounded-sam2.json')
       expect(route.request().headers().referer).toBeUndefined()
       maskRequests++
-      return route.fulfill({ json: { sessionId:'sess-fixture', scanId:SCAN_ID,
+      return route.fulfill({ json: { engine, sessionId:'sess-fixture', scanId:SCAN_ID,
         objects:[{label:'desk', views:{'kf-00001.jpg':0}}],
         frames:[{ file:'kf-00001.jpg', width:160, height:120, sha256:imageSha256, instances:[
           { maskPng: maskRequests === 1 ? mask : mask+'AA==', review:[], bboxPx:[40,40,99,89] },
@@ -555,7 +556,7 @@ test.describe('Spatial authoring', () => {
     expect(paths).toEqual(Array(2).fill('/sessions/sess-fixture/keyframes/kf-00001.jpg'))
     expect(await canvas.evaluate(el => Array.from((el as HTMLCanvasElement).getContext('2d')!.getImageData(100, 65, 1, 1).data)))
       .toEqual([255, 207, 129, 255])
-    await expect(page.locator('#sa-evidence')).toContainText('4 photos · best view has 123 depth samples (90% coverage)')
+    await expect(page.locator('#sa-evidence')).toContainText(name + ' · 4 photos · best view has 123 depth samples (90% coverage)')
     expect(maskRequests).toBe(0)
     await page.getByText('Show mask', { exact: true }).click()
     await expect(page.getByText('Hide mask', { exact: true })).toBeVisible()
