@@ -26,8 +26,8 @@ export function projectedDepth(faces, camera) {
   return { width, height, data: deflateSync(mm) }
 }
 
-export async function replayMaskDepth(input, out, frameLimit = 16) {
-  assert(Number.isInteger(frameLimit) && frameLimit > 0 && frameLimit <= 16)
+export async function replayMaskDepth(input, out, frameLimit = 16, picks = null) {
+  assert(Number.isInteger(frameLimit) && frameLimit > 0 && frameLimit <= 32)
   const read = async name => JSON.parse(await boundedFile(join(input, name), 4 << 20))
   const replay = await read('replay.json')
   assert(replay.simulated === true && replay.source === 'Meta XR Simulator' && replay.trainingEye === 'left')
@@ -42,12 +42,18 @@ export async function replayMaskDepth(input, out, frameLimit = 16) {
   assert(typeof mesh === 'object' && mesh)
   const faces = asFaces(mesh)
   assert(faces.length)
-  await mkdir(out, { mode: 0o700 })
   const save = (name, bytes) => writeFile(join(out, name), bytes, { mode: 0o600, flag: 'wx' })
   const records = []
   const count = Math.min(rows.length, frameLimit)
+  if (picks !== null) {
+    assert(Array.isArray(picks) && picks.length === count && new Set(picks).size === count)
+    const known = new Set(rows.map(row => row.file))
+    assert(picks.every(name => known.has(name)))
+  }
+  await mkdir(out, { mode: 0o700 })
+  const byName = new Map(rows.map(row => [row.file, row]))
   for (let i = 0; i < count; i++) {
-    const row = rows[Math.round(i * (rows.length - 1) / Math.max(1, count - 1))]
+    const row = picks ? byName.get(picks[i]) : rows[Math.round(i * (rows.length - 1) / Math.max(1, count - 1))]
     const jpeg = await boundedFile(join(session, row.file), 12 << 20)
     const camera = cameraFor(row, jpeg)
     assert(camera && jpeg.length === row.bytes)
