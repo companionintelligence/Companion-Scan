@@ -827,3 +827,24 @@ test('seating: seats that walks outside the Place frame may have counted twice m
   assertEquals([seating.seats.value, seating.seatsAtLeast?.value, seating.enough, seating.shortBy], [16, 8, 'unsure', undefined])
   assertEquals([estimateSeating(objects, 8).enough, estimateSeating(objects, 20).enough, estimateSeating(objects, 20).shortBy?.value], ['yes', 'no', 4])
 })
+
+test('reviewed chairs stay separate after matching and rejoin only on explicit link', () => {
+  const scanId = 'scan-chairs'
+  const input = {scan:scanManifest({scanId}),meta:{detections:[
+    detection('chair', 1, 1, {objectId:'a',facts:{colors:['red']}}),
+    detection('chair', 1.1, 1, {objectId:'b',facts:{colors:['blue']}}),
+  ]}}
+  const a = {scanId,objectId:'a',thingId:'thing-sg-chair-a',label:'chair',revision:1}
+  const b = {...a,objectId:'b',thingId:'thing-sg-chair-b'}
+  const match = (bindings:typeof a[],separated:{scanId:string,objectId:string}[]=[]) => placeObjects({...world(),sceneGraph:{
+    revision:1,events:[],relations:[],annotations:[],bindings,separated,
+  }},[input]).objects
+  assertEquals(match([]).length,1)
+  const split = match([], [{scanId,objectId:'b'}])
+  assertEquals(split.map(o=>o.sightings), [1,1])
+  assertEquals(split.map(o=>o.colors.join(',')).sort(),['blue','red'])
+  assertEquals(match([a,b]).map(o=>o.sceneId).sort(),[a.thingId,b.thingId])
+  input.meta.detections[1]!.worldPos.x = 3
+  assertEquals(match([a,b]).map(o=>o.id).sort(), match([]).map(o=>o.id).sort())
+  assertEquals(match([a,{...b,thingId:a.thingId}]).map(o=>[o.sightings,o.sceneId]),[[2,a.thingId]])
+})

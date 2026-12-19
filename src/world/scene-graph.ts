@@ -74,7 +74,7 @@ export interface SceneObservation {
   /** Best supporting frame, fetched separately through the existing photo access check. */
   sourceView?: {
     file: string; imageSha256: string; bboxPx: number[]
-    support?: { views: number; samples: number; coverage: number; maskSha256: string; index: number }
+    support?: { views: number; samples: number; coverage: number; maskSha256: string; index: number; source?: string }
   }
   scanId: string
   objectId: string

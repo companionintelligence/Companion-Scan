@@ -511,7 +511,7 @@ export interface ThingPruneResult {
  * stays (`mergeThingFacts` lays the Thing's own 'user' facts back under the sightings'), and what only a sighting that
  * is gone said does not.
  */
-function thingFromSightings(thing: Thing, seen: readonly ThingObservation[], now: string): Thing {
+export function thingFromSightings(thing: Thing, seen: readonly ThingObservation[], now: string): Thing {
   const present = new Set(seen.map(sighting => sighting.observationId))
   const next: Thing = { ...thing, observationIds: thing.observationIds.filter(id => present.has(id)), updatedAt: now }
   for (const sighting of seen) {

@@ -327,6 +327,13 @@ function proxy(doc: Document) {
   return doc.createMesh('Tag proxy').setExtras({ role: 'tag-overlay', collision: false }).addPrimitive(doc.createPrimitive().setAttribute('POSITION', vertices).setIndices(indices).setMaterial(material))
 }
 
+// Keep the server's match on the live node only. The capture ID survives
+// folding, and neither re-imported nor fabricated GLB extras can supply a view.
+const maskSources = new WeakMap<Node, string>()
+export function maskSource(node: Node) {
+  return maskSources.get(node)
+}
+
 /** Run before edit replay so a hidden or renamed capture object takes any associated evidence with it. */
 export function addScanTags(doc: Document, root: Node, scan: ScanManifest, tags: ScanTags, protectedIds: ReadonlySet<string> = new Set()) {
   const nodes = new Map<string, Node>()
@@ -389,6 +396,7 @@ export function addScanTags(doc: Document, root: Node, scan: ScanManifest, tags:
       if (matches.length === 1) linked++
     }
     const target = matches.length === 1 ? matches[0] : marker(objectId, worldPos, size, rotation)
+    if (evidence.basis === 'visible-depth') maskSources.set(target, objectId)
     if (!sighting && evidence.basis === 'visible-depth') {
       masks.set(objectId, target)
       depthNodes.add(target)

@@ -516,9 +516,9 @@ test.describe('Spatial authoring', () => {
     const observation = graph.nodes[0].observations[0]
     Object.assign(observation, {
       sessionId: 'sess-untrusted',
-      source: 'grounded-sam2',
+      source: 'scan', // The capture retained its ID when the mask was matched.
       sourceView: { file: 'kf-00001.jpg', imageSha256, bboxPx: [40, 40, 99, 89], sessionId: 'sess-untrusted',
-        support: { views: 4, samples: 123, coverage: .9, index: 0, maskSha256 } },
+        support: { source: 'grounded-sam2', views: 4, samples: 123, coverage: .9, index: 0, maskSha256 } },
     })
     let maskRequests = 0
     await page.route('**/sessions/*/grounded-sam2.json*', route => {

@@ -326,7 +326,7 @@ export function mountSceneAuthoring(options: ScenePanelOptions) {
       if (abort.signal.aborted) return
       output.replaceChildren(canvas ?? 'Frame unavailable or could not be verified.')
       if (canvas) {
-        if (view.support && !o.stale && ['grounded-sam2', 'rf-detr-seg-nano'].includes(o.source)) {
+        if (view.support && !o.stale && ['grounded-sam2', 'rf-detr-seg-nano'].includes(view.support.source ?? o.source)) {
           const masks = options.url('/sessions/' + encodeURIComponent(session) + '/grounded-sam2.json')
           offerMask(output, canvas, masks, session, o.scanId, view, abort.signal, joined =>
             sourceCanvas(options.url('/sessions/' + encodeURIComponent(session) + '/keyframes/' +
