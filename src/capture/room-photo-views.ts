@@ -115,6 +115,10 @@ export function viewSummary({ count, arc, object }: PhotoGuide): string {
  */
 export class RoomPhotoViews {
   private lenses: (ProjectableFrame & { grid?: CoverageDepth })[] = []
+  // Once a sampled target was actually in a usable view, thinning the camera
+  // history must not make it disappear. A changed target must earn its own hit.
+  private readonly seenTargets = new Set<string>()
+  private readonly missedTargets = new Map<string,boolean>()
   private epoch = -1
   private run: string | null = null
   private samples: Record<'down' | 'up', Sample[]> = { down: [], up: [] }
@@ -129,6 +133,8 @@ export class RoomPhotoViews {
 
   reset(): void {
     this.lenses = []
+    this.seenTargets.clear()
+    this.missedTargets.clear()
     this.epoch = -1
     this.run = null
     this.samples = { down: [], up: [] }
@@ -159,11 +165,22 @@ export class RoomPhotoViews {
     // Headings describe camera angles only. Arbitrary 8th Wall units cannot confirm a step.
     const metric = frame.scaleMode === 'native-metric' || frame.scaleMode === 'webxr-metric'
     if (metric && frame.intrinsics && usableLens(frame.intrinsics)) {
-      // Retain acknowledged lenses, never image bytes. Decimate the older
-      // sweep instead of forgetting the start of a long walk.
-      if (this.lenses.length >= 128) this.lenses = this.lenses.filter((_,i) => i % 2 === 0)
       const grid = frame.coverageDepth
       const registered = grid && grid.lens.width === frame.intrinsics.width && grid.lens.height === frame.intrinsics.height
+      // Discard the most redundant adjacent lens if planes have not arrived
+      // yet. Preserve unique directions and viewpoints over a long walk.
+      if (this.lenses.length >= 128) {
+        let best = Infinity, remove = 1
+        for (let i=1; i<this.lenses.length; i++) {
+          const a = this.lenses[i-1].pose, b = this.lenses[i].pose
+          const p = a.position, q = b.position, r = a.rotation, s = b.rotation
+          const distance = (p.x-q.x)**2+(p.y-q.y)**2+(p.z-q.z)**2
+          const delta = distance + 1 - Math.abs(r.x*s.x + r.y*s.y + r.z*s.z + r.w*s.w)
+          if (delta < best) { best = delta; remove = i }
+        }
+        this.lenses.splice(remove,1)
+      }
+      this.missedTargets.clear()
       this.lenses.push({ pose: { position: sample.position, rotation: { ...frame.pose.rotation } },
         intrinsics: { ...frame.intrinsics, ...(registered ? grid.lens : {}) }, ...(registered ? { grid } : {}) })
     }
@@ -202,6 +219,7 @@ export class RoomPhotoViews {
   /** Framing hint. Registered depth can veto an occluded view, but cannot prove completeness. */
   missingSurface(planes: readonly ScenePlane[] | undefined, epoch: number, run: string | null) {
     if (this.epoch !== epoch || this.run !== run || !this.lenses.length || !planes) return
+    let hint: string | undefined
     let wall = 0
     for (const p of planes.slice(0, 64)) {
       if ((p.epoch ?? 0) !== epoch || !Number.isFinite(p.areaM2) || !(p.areaM2 > .25) || p.outline.length < 3 || !p.semanticLabel) continue
@@ -219,8 +237,10 @@ export class RoomPhotoViews {
       for (let i=0; i<4; i++) {
         const corner = p.outline[Math.floor(n*i/4)]
         const target = { x:.4*center.x+.6*corner[0], y:.4*center.y+.6*corner[1], z:.4*center.z+.6*corner[2] }
-        let obstructed = false
-        if (this.lenses.some(lens => {
+        const key = [label,target.x,target.y,target.z].join('/')
+        if (this.seenTargets.has(key)) continue
+        let obstructed = this.missedTargets.get(key) ?? false
+        if (!this.missedTargets.has(key) && this.lenses.some(lens => {
           const hit = projectToFrame(lens,target,{ farM: 16 })
           if (!hit) return false
           const x = hit.u/lens.intrinsics.width, y = hit.v/lens.intrinsics.height
@@ -230,14 +250,21 @@ export class RoomPhotoViews {
             return false
           }
           return true
-        })) continue
+        })) {
+          if (this.seenTargets.size >= 1024) this.seenTargets.delete(this.seenTargets.values().next().value!)
+          this.seenTargets.add(key)
+          continue
+        }
+        if (this.missedTargets.size < 1024) this.missedTargets.set(key,obstructed)
+        if (hint) continue
         const pos = this.lenses.at(-1)!.pose.position
         const high = target.y > pos.y+.55, low = target.y < pos.y-.55
         const name = label === 'wall' ? 'wall '+wall : 'the '+label
-        if (obstructed) return 'Part of '+name+' is hidden. If clear, try a side view.'
-        return 'Aim ' + (high ? 'up ' : low ? 'down ' : '') + 'at '+name+'. Overlap the edge.'
+        hint = obstructed ? 'Part of '+name+' is hidden. If clear, try a side view.'
+          : 'Aim ' + (high ? 'up ' : low ? 'down ' : '') + 'at '+name+'. Overlap the edge.'
       }
     }
+    return hint
   }
 
   private turn(): PhotoGuide['turn'] {
