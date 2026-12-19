@@ -209,3 +209,29 @@ test('a thin door at the same 5 cm cells as the oven cannot claim its box', asyn
   box.size = { x: 0.03, y: 0.48, z: 0.56 }
   assert.equal(splatMaskLinks([mask, box]).size, 1)
 })
+
+test('parallel panels in one voxel layer link to distinct boxes while shared cells stay unassigned', async t => {
+  const tags = await (await fixture(t)).read()
+  const [mask, box] = tags.candidates
+  box.label = mask.label = 'panel'
+  mask.worldPos = { x: 3.95, y: 0.45, z: 0.656 }
+  mask.size = { x: 0.49, y: 0.39, z: 0.006 }
+  mask.cells5cm = Array.from({ length: 80 }, (_, i) => [74 + i % 10, 5 + Math.floor(i / 10), 13, 2])
+  box.worldPos = { ...mask.worldPos }
+  box.size = { x: 0.016, y: 0.48, z: 0.56 }
+  box.rotation = sideOn
+  const rear = { ...mask, objectId: 'rear-mask', worldPos: { ...mask.worldPos, z: 0.693 } }
+  const other = { ...box, objectId: 'rear-box', worldPos: { ...rear.worldPos } }
+  for (const candidates of [[mask, rear, box, other], [rear, mask, other, box]]) {
+    const links = splatMaskLinks(candidates)
+    assert.equal(links.get(box.objectId)?.maskId, mask.objectId)
+    assert.equal(links.get(other.objectId)?.maskId, rear.objectId)
+    const { nodes, loaded } = await exported({ ...tags, candidates })
+    assert.equal(nodes.length, 2)
+    const cloud = loaded.getRoot().listNodes().find(n => n.getName() === 'point-cloud')!
+    assert.equal(cloud.getMesh()!.listPrimitives()[0].getAttribute('_SCAN_TAG'), null)
+  }
+  // An unverified contender or a sub-centimetre gap must still veto the join.
+  assert.equal(splatMaskLinks([mask, { ...rear, canLinkMask: false }, box]).size, 0)
+  assert.equal(splatMaskLinks([mask, box, { ...other, worldPos: { ...other.worldPos, z: 0.672 } }]).size, 0)
+})

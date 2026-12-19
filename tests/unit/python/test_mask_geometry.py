@@ -2,6 +2,7 @@
 import base64
 import hashlib
 import io
+from itertools import permutations
 from pathlib import Path
 import tempfile
 import sys
@@ -28,7 +29,8 @@ class GeometryTests(unittest.TestCase):
         self.lens = dict(fx=40, fy=40, cx=20, cy=20, width=40, height=40)
         self.pose = dict(position=dict(x=1, y=0, z=0), rotation=dict(x=0, y=0, z=0, w=1))
 
-    def add_frame(self, x=1, epoch=0, sensor=False, registration="color-frame", bad=False):
+    def add_frame(self, x=1, epoch=0, sensor=False, registration="color-frame", bad=False,
+                  spans=((6, 16), (24, 34)), image_sha="a"*64):
         name = f"kf-{len(self.frames):05d}"
         depth = np.full((40,40), 2000, dtype="<u2")
         if bad:
@@ -44,18 +46,18 @@ class GeometryTests(unittest.TestCase):
             record = dict(file=path.name, width=40, height=40, unit="millimetre", type="uint16le",
                           registration=registration, encoding="deflate", intrinsics=self.lens)
         row = dict(file=name+".jpg", depth=record, epoch=epoch, pose={**self.pose, "position":dict(x=x, y=0, z=0)},
-                   depthSha256=hashlib.sha256(path.read_bytes()).hexdigest(), intrinsics=self.lens, imageSha256="a"*64)
+                   depthSha256=hashlib.sha256(path.read_bytes()).hexdigest(), intrinsics=self.lens, imageSha256=image_sha)
         with (self.folder / "keyframes.jsonl").open("a") as f:
             print(json.dumps(row), file=f)
         instances = []
-        for u in (6, 24):
+        for left, right in spans:
             mask = np.zeros((40,40), dtype=bool)
-            mask[15:25,u:u+10] = True
+            mask[15:25, left:right] = True
             buf = io.BytesIO()
             Image.fromarray(mask).save(buf, format="PNG")
-            instances.append(dict(label="chair", review=[], areaPx=100, detectorScore=0.8,
+            instances.append(dict(label="chair", review=[], areaPx=int(mask.sum()), detectorScore=0.8,
                                   maskPng=base64.b64encode(buf.getvalue()).decode()))
-        self.frames.append(dict(file=row["file"], width=40, height=40, sha256="a"*64, instances=instances))
+        self.frames.append(dict(file=row["file"], width=40, height=40, sha256=image_sha, instances=instances))
 
     def test_two_nearby_chairs_and_reprojected_depth(self):
         self.add_frame()
@@ -67,6 +69,60 @@ class GeometryTests(unittest.TestCase):
             self.assertAlmostEqual(obj["worldPos"]["x"], x, places=4)
             self.assertEqual(obj["worldPos"]["z"], -2)
             self.assertTrue(any(cell[3] == 2 for cell in obj["cells5cm"]))
+
+    def test_joined_masks_do_not_swallow_neighbors_or_tag_the_gap(self):
+        # Two cameras see each chair, two return one continuous mask across the gap.
+        # At 2 m each image pixel covers 5 cm. Shift masks with the camera.
+        for shift in range(4):
+            spans = ((6, 16), (24, 34)) if shift < 2 else ((6, 34),)
+            self.add_frame(x=1 + shift*0.05, spans=[(l-shift, r-shift) for l, r in spans])
+        for order in permutations(range(4)):
+            with self.subTest(order=order):
+                frames = [self.frames[i] for i in order]
+                for frame in frames:
+                    for item in frame["instances"]:
+                        item["review"] = []
+                tags = sorted(lift(self.folder, frames), key=lambda obj: obj["worldPos"]["x"])
+                self.assertEqual([t["worldPos"]["x"] for t in tags], [0.55, 1.45])
+                for tag, start in zip(tags, (6, 24)):
+                    self.assertEqual(tag["visibleSizeM"]["x"], 0.45)
+                    self.assertEqual(len(tag["views"]), 2)
+                    self.assertEqual(tag["cells5cm"],
+                                     [[x, y, -40, 2] for x in range(start, start+10) for y in range(-5, 5)])
+                for frame in self.frames[2:]:
+                    self.assertEqual(frame["instances"][0]["review"], ["spans-multiple-instances"])
+
+    def test_overlapping_proposals_and_partial_views_are_not_separate_instances(self):
+        self.add_frame(spans=((6, 16),))
+        self.add_frame(spans=((6, 13), (8, 15)))
+        tags = lift(self.folder, self.frames)
+        self.assertEqual(len(tags), 1)
+        self.assertEqual(len(tags[0]["views"]), 2)
+        self.assertEqual(self.frames[1]["instances"][1]["review"], ["overlapping-same-frame"])
+
+    def test_partial_views_can_reconcile_only_with_two_independent_common_views(self):
+        # The first and last crops overlap by only 20%. Each middle crop
+        # directly agrees with every other crop by at least 60%.
+        for case in ("independent", "one-middle", "same-photo", "same-position", "retried-crop"):
+            with self.subTest(case=case):
+                self.frames = []
+                for i, start in enumerate((6, 6, 10, 10, 14, 14)):
+                    if i == 3 and case == "one-middle":
+                        continue
+                    offset = 2*(2 if i == 3 and case == "same-position" else i)
+                    digest = 2 if i == 3 and case == "same-photo" else i
+                    if i == 5 and case == "retried-crop":
+                        digest = 0
+                    self.add_frame(x=1+offset*0.05, image_sha=f"{digest:064x}",
+                                   spans=[(start-offset, start-offset+10)])
+                tags = lift(self.folder, self.frames)
+                if case == "independent":
+                    self.assertEqual(len(tags), 1)
+                    self.assertEqual(len(tags[0]["views"]), 6)
+                    self.assertEqual(next(iter(tags[0]["views"])), "kf-00000.jpg")
+                    self.assertEqual(tags[0]["visibleSizeM"]["x"], 0.85)
+                else:
+                    self.assertEqual(len(tags), 2)
 
     def test_animal_boxes_are_normalized_center_size_and_filtered_before_sam(self):
         rows = [[0.25, 0.5, 0.5, 0.25, 0.8, 0], [0.5, 0.5, 1, 1, 0.99, 0],

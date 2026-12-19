@@ -103,10 +103,24 @@ The test checks suppression on the same examples, not general species accuracy.
 | Capture and retry | A replacement image used to keep an earlier pose. Replace the whole log entry and bind paired image and depth bytes by SHA-256. Preserve the frame count. | [Queue test](../../tests/unit/server/wp-s-keyframe_queue.test.ts) |
 | Capture to GLB and sidecar | Preserve label and fact sources, review, placement, rotation, box basis, normalized XYXY, timestamps, observation count and up to 16 recent observations. The server validates sidecar fields independently. | [GLB test](../../tests/unit/node/glb_provenance.test.ts), [sidecar test](../../tests/unit/server/sidecar_detections.test.ts) |
 | Image to 3D | Lift registered phone depth or reproject sensor depth with the sensor and colour cameras. Reject mixed tracking epochs, unsuitable scale modes, bad poses, changed inputs, sparse and discontinuous depth. A plain RGB mask stays in the session. | [Geometry tests](../../tests/unit/python/test_mask_geometry.py), [worker](../../scripts/mask_geometry.py) |
-| Association | A mask needs at least 24 samples and 50% sampling-adjusted depth coverage. To group views, require a matching label, at least three shared 5 cm cells and 35% overlap of the smaller set with the group's first view. The 2nd and 98th percentiles bound visible surfaces. | [Geometry tests](../../tests/unit/python/test_mask_geometry.py) |
+| Association | A mask needs at least 24 samples and 50% sampling-adjusted depth coverage. Initial groups require a matching label, at least three shared 5 cm cells and 35% overlap of the smaller set with the group's first view. The 2nd and 98th percentiles bound visible surfaces. | [Geometry tests](../../tests/unit/python/test_mask_geometry.py) |
+| Adjacent objects | Flag a mask that spans two distinct same-label instances in another view for review. Reconcile two groups only if each has one possible partner, they share no image file, and two distinct photos from positions at least 5 cm apart each directly support every member. | [Geometry tests](../../tests/unit/python/test_mask_geometry.py), [worker](../../scripts/mask_geometry.py) |
+| Splat boxes | A box and a measured surface more than 1 mm apart cannot link. A near miss within 1 cm still blocks a competing link. Only strong multi-view evidence can dismiss a more distant conflict in the same voxel. Shared point cells remain unassigned. | [Parallel panel and export tests](../../tests/unit/server/splat_mask_match.test.ts) |
 | Other producers | Accept existing panoptic placements. Solved positions require the declared transform back to scan space. Accept splat-detect boxes only on a current trained splat in the capture frame. Skip solver, mixed, unknown and SplatKit exports on this path. | [Frame tests](../../tests/unit/server/scan_tags.test.ts), [join](../../server/scan_tags.ts) |
 | Merge and edits | Join close observations to a unique matching label or original AI label within 8 cm. Replay edits on the export copy. Drop hidden and deleted nodes, preserve original positions on moves, and remove affected point assignments. | [World export tests](../../tests/unit/server/world_export.test.ts) |
 | Distribution | A viewer-authorized scan download and a regenerated Place file include evidence. Agent models rebuild their own allowlist. They keep transforms, labels, available units, candidate status and distinct supporting view counts. They omit the tag overlay geometry, raw evidence and session IDs. Photo and value switches remain independent. | [Route tests](../../tests/unit/server/scan_tags.test.ts), [agent tests](../../tests/unit/server/agent_mcp_model_export.test.ts) |
+
+## Check geometry without model downloads
+
+Run `python -IB tests/unit/python/test_virtual_mask_geometry.py` with NumPy,
+SciPy, Pillow, Node and the installed project dependencies. The [kitchen
+replay](../../tests/unit/python/test_virtual_mask_geometry.py) generates 16 views,
+uses the renderer's visible masks and depth, then repeats with recorded pose
+noise. It processes disjoint label batches independently and sums the resulting
+group counts. Each of the 16 fixture objects has a unique label. Excess groups
+measure fragmentation. This test supplies the labels, so it cannot score
+recognition. The [two-chair test](../../tests/unit/python/test_mask_geometry.py)
+exercises same-label separation across all 24 orders of four photos.
 
 ## Reading the GLB
 
