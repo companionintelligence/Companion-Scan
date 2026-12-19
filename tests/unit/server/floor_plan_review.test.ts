@@ -23,7 +23,7 @@ function room(): ReviewPlan {
   }
 }
 const corner: PlanEdit = { kind: 'corner', room: 0, vertex: 0, x: -0.5, y: 0 }
-const door: PlanEdit = { kind: 'opening', wall: 1, index: 0, offset: .75 }
+const door = { kind: 'opening', wall: 1, index: 0, offset: .75 } satisfies PlanEdit
 
 test('corner, wall ends, floor area and hosted opening move together without changing the source', () => {
   const source = room(), adjusted = reviewPlan(source, [corner])
@@ -148,6 +148,45 @@ test('shared corners, opposite door boundaries and both room areas survive a mov
   assert.deepEqual(sharedDoor(moved,0),[])
   draft.openings![0]!.kind = 'window'
   assert.deepEqual(sharedDoor(draft,0),[])
+})
+
+function partialJunction() {
+  const plan = neighboringRooms()
+  plan.rooms[0]!.polygon = [[0,0],[4,0],[4,6],[0,6]]
+  plan.rooms[0]!.areaM2 = 24
+  plan.rooms[1]!.polygon = [[4,0],[7,0],[7,3],[4,3]]
+  plan.areaM2 = 33
+  plan.perimeterM = 32
+  Object.assign(plan.walls[1]!, { y2:6, lengthM:6 })
+  Object.assign(plan.walls[2]!, { y1:6, y2:6 })
+  Object.assign(plan.walls[3]!, { y1:6, lengthM:6 })
+  return reviewPlan(plan,[{...door,offset:1}])
+}
+
+test('partial room joins keep the short edge on the long wall even when there is no door', () => {
+  const source = partialJunction()
+  const tilt = {...corner, vertex:1, x:3.5}
+  const detach = {...corner, room:1, vertex:3, x:4.5, y:3}
+  assert.deepEqual(sharedDoor(source,0),[0,1])
+  for (const edit of [tilt,detach]) {
+    assert.throws(() => reviewPlan(source,[edit]),/junction/)
+    assert.throws(() => reviewPlan({...source,openings:[]},[edit]),/junction/)
+  }
+  // The upper end is unique to the long room. Moving it would still open a gap down at the join.
+  assert.throws(() => reviewPlan(source,[{...corner, vertex:2, x:3.5, y:6}]),/junction/)
+  assert.deepEqual(source,partialJunction())
+})
+
+test('sliding the junction along its wall is allowed until the shared door would lose a room', () => {
+  const source = partialJunction()
+  const slide = {...corner,room:1,vertex:3,x:4,y:2.5}
+  const draft = reviewPlan(source,[slide])
+  assert.deepEqual(sharedDoor(draft,0),[0,1])
+  assert.equal(draft.areaM2,32.25)
+  assert.throws(() => reviewPlan(source,[slide,{...slide,y:1.5}]),/shared door/)
+  // An explicit opening edit may move the door before the junction is shortened.
+  const corrected = reviewPlan(source,[{...door,offset:.25},{...slide,y:1.5}])
+  assert.deepEqual(sharedDoor(corrected,0),[0,1])
 })
 
 test('a simple polygon alone cannot validate overlap, a duplicate room or an unhosted door', () => {

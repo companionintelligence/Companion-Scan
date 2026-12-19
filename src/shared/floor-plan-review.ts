@@ -93,6 +93,8 @@ function apply(plan: ReviewPlan, edit: PlanEdit) {
     throw Error('Move a corner by at most 5 m.')
   }
   const to: Point = [round(edit.x), round(edit.y)]
+  // The maps below replace the arrays. Keep the old points to check partial shared boundaries.
+  const before = plan.rooms.map(room => room.polygon)
   let total = 0, area = 0
   for (const room of plan.rooms) {
     const old = signedArea(room.polygon)
@@ -103,7 +105,7 @@ function apply(plan: ReviewPlan, edit: PlanEdit) {
     area += Math.abs(next)
     room.areaM2 = round(Math.abs(next))
   }
-  if (plan.rooms.length > 1) checkSeams(plan, to)
+  if (plan.rooms.length > 1) checkSeams(plan, to, before)
   plan.areaM2 = round(area)
   plan.perimeterM = round(total)
   // Short gaps between a fitted segment and its corner are normal. Bring all matching ends together.
@@ -130,7 +132,21 @@ export function reviewPlan(source: ReviewPlan, edits: PlanEdit[]): ReviewPlan {
   checkReviewPlan(source)
   if (!Array.isArray(edits) || edits.length > MAX_PLAN_EDITS) throw Error('Export this draft before adding more edits.')
   const plan = structuredClone(source)
-  for (const edit of edits) apply(plan, edit)
+  // A corner edit can shorten the shared part of a wall even if the full wall still fits the door.
+  // Rehosting a door is a separate, explicit edit. Use the new pair for subsequent moves.
+  const pairs = plan.rooms.length > 1 && edits.length
+    ? (plan.openings ?? []).map((_, i) => sharedDoor(plan, i)) : []
+  for (const edit of edits) {
+    apply(plan, edit)
+    for (const [i, pair] of pairs.entries()) {
+      if (edit.kind === 'opening' && i !== edit.index) continue
+      const next = sharedDoor(plan, i)
+      if (edit.kind === 'corner' && pair.some((room, j) => next[j] !== room)) {
+        throw Error('This would disconnect a shared door. Move the door first.')
+      }
+      pairs[i] = next
+    }
+  }
   if (edits.length) plan.reviewed = true
   checkReviewPlan(plan)
   return plan
@@ -197,16 +213,24 @@ function inside(poly: Point[], p: Point) {
   return interior
 }
 
+// At a T-junction a corner touches the middle of another room's wall. There is no matching
+// endpoint to move with it. Keep the junction on the same segment, even without a hosted door.
+function junction(a: Point, b: Point, p: Point) {
+  return onEdge(a,b,p,.02) && !near(a,p,.02) && !near(b,p,.02)
+}
+
 // Validate the two edited edges against every other room, including concave rooms.
 // Shared edges are legal if the interiors lie on opposite sides of the common edge.
-function checkSeams(plan: ReviewPlan, moved: Point) {
+function checkSeams(plan: ReviewPlan, moved: Point, before: Point[][]) {
   const failure = () => { throw Error('This change would overlap rooms. Check the shared wall.') }
-  for (const {polygon} of plan.rooms) {
+  for (const [room, {polygon}] of plan.rooms.entries()) {
+    const old = before[room]
     const idx = polygon.indexOf(moved)
     if (idx < 0) continue
     const orientation = Math.sign(signedArea(polygon))
-    for (const {polygon: other} of plan.rooms) {
+    for (const [adjacent, {polygon: other}] of plan.rooms.entries()) {
       if (other === polygon) continue
+      const prior = before[adjacent]
       if (inside(other,moved)) failure()
       if (other.some(p => inside(polygon,p))) failure()
       const dir = Math.sign(signedArea(other))
@@ -215,6 +239,11 @@ function checkSeams(plan: ReviewPlan, moved: Point) {
         if (inside(other,[(a[0]+b[0])/2,(a[1]+b[1])/2])) failure()
         for (let j=0;j<other.length;j++) {
           const c = other[j], d = other[(j+1)%other.length]
+          // Either the long edge moved, or the short room's corner did.
+          if ((junction(old[i],old[(i+1)%old.length],prior[j]) && !junction(a,b,c)) ||
+              (i === idx && junction(prior[j],prior[(j+1)%prior.length],old[idx]) && !junction(c,d,moved))) {
+            throw Error('Keep the junction on the adjoining wall. Slide the corner along that wall.')
+          }
           if (cross(a,b,c)*cross(a,b,d) < -1e-12 && cross(c,d,a)*cross(c,d,b) < -1e-12) failure()
           if (Math.abs(cross(a,b,c)) > 1e-8 || Math.abs(cross(a,b,d)) > 1e-8) continue
           const axis = Math.abs(b[0]-a[0]) > Math.abs(b[1]-a[1]) ? 0 : 1
