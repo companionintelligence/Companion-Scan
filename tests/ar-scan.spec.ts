@@ -17,6 +17,7 @@ import { test, expect, type Page } from '@playwright/test'
 import { ONBOARDING_KEY } from '../src/shared/storage-keys'
 import { WALK_COPY } from '../src/ui/fp/walk-copy'
 import { openScanHistory, openScanMore } from './support/scan-more'
+import { liveFeedEnabled, openLiveMenu } from './support/live-feed'
 import { openScanSheet } from './support/scan-sheet'
 
 // A neutral last-resort default: localhost on VITE_PORT's own default (vite.config.ts). Set VITE_URL to the
@@ -585,15 +586,13 @@ test.describe('Viewer new controls', () => {
     await page.waitForTimeout(1500)
   })
 
-  /** The live feed is experimental: #btn-livefeed ships hidden unless the build sets VITE_ENABLE_WEBRTC_LIVE=true. */
-  async function liveFeedOn(page: Page): Promise<boolean> {
-    return page.locator('#btn-livefeed').isVisible()
-  }
-
-  test('live feed button is on the page and shown only when live view is built in', async ({ page }) => {
-    await expect(page.locator('#btn-livefeed')).toHaveCount(1)
-    test.skip(!(await liveFeedOn(page)), 'live view is off in this build (VITE_ENABLE_WEBRTC_LIVE)')
-    await expect(page.locator('#btn-livefeed')).toBeVisible()
+  test('the add-room menu follows the live view build setting', async ({ page }) => {
+    const enabled = await liveFeedEnabled(page)
+    await openLiveMenu(page)
+    const live = page.locator('#btn-livefeed')
+    await expect(live).toHaveCount(1)
+    if (enabled) await expect(live).toBeVisible()
+    else await expect(live).toBeHidden()
   })
 
   /** Show, beside the tools, with More layers open. */
@@ -609,18 +608,12 @@ test.describe('Viewer new controls', () => {
   })
 
   test('clicking live feed button shows live feed panel', async ({ page }) => {
-    test.skip(!(await liveFeedOn(page)), 'live view is off in this build (VITE_ENABLE_WEBRTC_LIVE)')
-    // Panel should not be visible initially
-    const initialDisplay = await page.locator('#livefeed-panel').evaluate(
-      (el) => window.getComputedStyle(el).display
-    )
-    expect(initialDisplay).toBe('none')
+    test.skip(!await liveFeedEnabled(page), 'Enable VITE_ENABLE_WEBRTC_LIVE=true for live feed tests')
+    await openLiveMenu(page)
+    await expect(page.locator('#livefeed-panel')).toBeHidden()
     await page.locator('#btn-livefeed').click()
-    // After click the panel should be shown
-    const afterDisplay = await page.locator('#livefeed-panel').evaluate(
-      (el) => window.getComputedStyle(el).display
-    )
-    expect(afterDisplay).not.toBe('none')
+    await expect(page.locator('#add-room')).toBeHidden()
+    await expect(page.locator('#livefeed-panel')).toBeVisible()
   })
 
   test('turning on the street map opens a usable map drawer', async ({ page }) => {
