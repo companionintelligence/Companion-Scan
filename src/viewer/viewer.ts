@@ -744,6 +744,20 @@ let labels: Label3D[] = []
 /** What is typed in Find a thing. Empty admits everything. */
 let objectFilter = parseObjectFilter('')
 let findScans: Set<string> | null = null
+let findHere: ((where: string) => boolean) | null = null
+
+/** A scan can change rooms or levels while Find stays open. Repaint only if the matching scans changed. */
+function refreshFindScans(): boolean {
+  const here = findHere
+  if (!here) return false
+  const { rooms, floors } = panelState()
+  const names = roomNamesByFloor(rooms, floors)
+  const ids = new Set(names.keys())
+  const next = new Set((world?.scans ?? []).filter(scan => here(names.get(homeRoomOf(scan, ids)) ?? '')).map(scan => scan.scanId))
+  if (findScans && findScans.size === next.size && [...next].every(id => findScans!.has(id))) return false
+  findScans = next
+  return true
+}
 
 function matchesFind(label: Label3D): boolean {
   return (!findScans || findScans.has(label.scanId ?? '')) && matchesObjectFilter(label.text, objectFilter)
@@ -2602,6 +2616,7 @@ function roomFloor(roomId: string, scanIds: readonly string[]): RoomTiles | null
 /** Draws the left panel again: what is in the place, or what is picked, changed. */
 function refreshPanel(): void {
   panelNow = null
+  if (refreshFindScans()) applyLayerVisibility()
   scheduleScanHealth()
   const selected = world?.scans.find((scan) => scan.scanId === selectedScanId) ?? null
   if (photosTabOpen()) void showFrameTags(selected?.sessionId ?? null, selected?.scanId)
@@ -8808,12 +8823,10 @@ const findBox: FindBox | null = !DESK_ON ? null : createFindBox({
     const wasActive = !objectFilter.isEmpty
     const query = findTerms(words)
     objectFilter = query.filter
+    findHere = query.location.length ? query.here : null
     findScans = null
-    if (query.location.length) {
-      const { rooms, floors } = panelState()
-      const names = roomNamesByFloor(rooms, floors)
-      const ids = new Set(names.keys())
-      findScans = new Set((world?.scans ?? []).filter(scan => query.here(names.get(homeRoomOf(scan, ids)) ?? '')).map(scan => scan.scanId))
+    if (findHere) {
+      refreshFindScans()
       // Even a request for everything in one room must hide the other rooms' markers.
       objectFilter.isEmpty = false
     }

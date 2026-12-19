@@ -85,7 +85,17 @@ export function findTerms(words: string) {
   return {
     filter,
     location,
-    here: (where: string) => location.every(word => where.toLowerCase().includes(word)),
+    here(where: string): boolean {
+      if (!location.length) return true
+      const name = where.toLowerCase()
+      const tokens = name.split(/[\s(),·]+/)
+      return location.every((word, i) => {
+        if (!/\d/.test(word)) return name.includes(word)
+        // Match a complete number with its qualifier. Room 1 on Floor 10 is not on Floor 1.
+        const qualifier = /^[+-]?\d+$/.test(word) ? location[i - 1] : undefined
+        return tokens.some((token, index) => token === word && (!qualifier || tokens[index - 1]?.includes(qualifier)))
+      })
+    },
   }
 }
 

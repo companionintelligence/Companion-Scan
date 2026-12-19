@@ -138,3 +138,14 @@ test('location boosts a matching label and exact names beat an older alias, with
   assert.deepEqual(search('in study'), ['old-label', 'light'])
   assert.equal(localItems[0]!.id, 'old-label')
 })
+
+test('numeric room and floor qualifiers keep Floor 1 distinct from Floor 10, negative levels and room numbers', () => {
+  const names = new Map([['one', 'Room 10 · Floor 1'], ['ten', 'Room 1 · Floor 10'], ['basement', 'Room 1 · Floor -1']])
+  const items = [...names.keys()].map(roomId => ({ ...lamp, id: roomId, roomId }))
+  const find = (words: string) => ids(rankThings(items, item => item, names, words))
+  assert.deepEqual(find('lamp in floor 1'), ['one'])
+  assert.deepEqual(find('in Room 1'), ['ten', 'basement'])
+  assert.deepEqual(find('in floor -1'), ['basement'])
+  assert.deepEqual(find('lamp in Room 1 Floor 10'), ['ten'])
+  assert.deepEqual(find('lamp in Flo'), ['one', 'ten', 'basement'], 'letters can still be partial')
+})
