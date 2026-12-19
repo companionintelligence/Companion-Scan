@@ -38,6 +38,10 @@ function iou({ bbox: a }: FrameDetection, { bbox: b }: FrameDetection): number {
   return union > 0 ? width * height / union : 0
 }
 
+// NanoDet suppresses duplicates per class. For different classes require
+// nearly identical bounds so nested things (e.g. fruit in a bowl) survive.
+const SAME_BOX_IOU = 0.9
+
 // A box cut by the edge of the image can have high IoU just because
 // NanoDet clamps it there. Give the 416px detector one pixel of clearance.
 function interior({ bbox: [x, y, right, bottom] }: FrameDetection): boolean {
@@ -90,7 +94,10 @@ export class PreviewTracker {
     for (const box of frameDetections(raw).sort((a, b) => b.confidence - a.confidence)) {
       if (Math.fround(box.confidence) <= NANODET_MIN_SCORE) continue
       const confident = box.confidence >= PREVIEW_HINT_MIN_SCORE
-      if (strong.some(other => (other.label === box.label || !confident) && iou(box, other) > 0.5)) continue
+      if (strong.some(other => {
+        const overlap = iou(box, other)
+        return !confident || other.label === box.label ? overlap > 0.5 : overlap >= SAME_BOX_IOU
+      })) continue
       if (confident) strong.push(box)
       else if (interior(box) && !weak.some(other => other.label === box.label && iou(box, other) > 0.5)) weak.push(box)
     }
@@ -101,7 +108,11 @@ export class PreviewTracker {
     visible.sort((a, b) => a.trackId - b.trackId)
     const remaining = previous.filter(t => t.confidence >= PREVIEW_HINT_MIN_SCORE && interior(t) && !matches.includes(t))
     assign(remaining, weak, 0.55).forEach((match, i) => {
-      if (match) visible.push({ ...weak[i], trackId: match.trackId })
+      // Compare recovered labels only after assignment. A weak guess with
+      // no matching track cannot suppress a lower-scoring supported one.
+      if (match && !visible.some(other => iou(weak[i], other) >= SAME_BOX_IOU)) {
+        visible.push({ ...weak[i], trackId: match.trackId })
+      }
     })
     this.last = frame
     this.tracks = frame ? visible : []

@@ -34,6 +34,42 @@ test('an exact weak match cannot steal the ID from a strong observation or inven
   assert.deepEqual(tracker.update([box(0.18, 0.4)], frame(3)), [])
 })
 
+test('a single photo resolves identical competing boxes and keeps a nearby distinct object', () => {
+  const tracker = new PreviewTracker()
+  const hints = tracker.update([box(0.3, 0.6, 'couch'), box(0.3, 0.84), box(0.48, 0.79, 'cup')])
+  assert.deepEqual(hints.map(t => t.label), ['chair', 'cup'])
+})
+
+test('near-identical proposals with conflicting labels start just the highest scoring track', () => {
+  for (const x of [0.3, 0.305]) {
+    const tracker = new PreviewTracker()
+    const [chair, ...others] = tracker.update([box(x, 0.6, 'couch'), box(0.3, 0.84)], frame(0))
+    assert.equal(chair.label, 'chair')
+    assert.deepEqual(others, [])
+    // An unmatched higher-scoring weak proposal must not hide the valid recovery.
+    const dip = box(0.3, 0.41)
+    assert.deepEqual(tracker.update([box(x, 0.42, 'couch'), dip], frame(1)), [{ ...dip, trackId: chair.trackId }])
+  }
+})
+
+test('two previously distinct tracks cannot both recover on the same weak box', () => {
+  const tracker = new PreviewTracker()
+  const [chair, couch] = tracker.update([box(0.2), box(0.25, 0.7, 'couch')], frame(0))
+  assert.notEqual(chair.trackId, couch.trackId)
+  const dip = box(0.225, 0.42, 'couch')
+  assert.deepEqual(tracker.update([box(0.22, 0.41), dip], frame(1)), [{ ...dip, trackId: couch.trackId }])
+})
+
+test('distinct nested objects keep their labels even when most of the larger box is covered', () => {
+  const tracker = new PreviewTracker()
+  const bowl = box(0.3, 0.87, 'bowl')
+  const orange = { label: 'orange', confidence: 0.74, bbox: [0.32, 0.13, 0.48, 0.37] }
+  const first = tracker.update([bowl, orange], frame(0))
+  assert.deepEqual(first.map(t => t.label), ['bowl', 'orange'])
+  assert.deepEqual(tracker.update([{ ...bowl, confidence: 0.42 }, { ...orange, confidence: 0.41 }], frame(1))
+    .map(t => t.trackId), first.map(t => t.trackId))
+})
+
 test('one-to-one assignment preserves both nearby IDs when a greedy match would lose one', () => {
   const tracker = new PreviewTracker()
   const [left, right] = tracker.update([box(0.15), box(0.27), box(0.14, 0.65)], frame(0))

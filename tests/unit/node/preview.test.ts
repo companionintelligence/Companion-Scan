@@ -10,7 +10,8 @@ const photo = {
 }
 const available = () => Response.json({ inferencePreview: 'nanodet' })
 const detections = () => Response.json(['person', 'free text', 'chair', 'chair', 'cup', 'sink'].map((label) => ({
-  label, bbox: [0.1, 0.1, 0.5, 0.5], confidence: 0.8,
+  label, confidence: 0.8,
+  bbox: label === 'cup' ? [0.51, 0.2, 0.61, 0.3] : label === 'sink' ? [0.55, 0.4, 0.93, 0.79] : [0.1, 0.1, 0.5, 0.5],
 })))
 const tick = () => new Promise<void>((resolve) => setImmediate(resolve))
 
