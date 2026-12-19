@@ -1072,6 +1072,10 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
         message = "Scan not started."
     }
 
+    override fun onReviewInput(event: String) {
+        Log.i(TAG, "capture: review $event")
+    }
+
     override fun onRoomDecision(add: Boolean, includeMesh: Boolean) {
         val offer = roomQuestion ?: return
         roomQuestion = null
@@ -1327,6 +1331,9 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
         }
         val aDown = rightController != null && rightController.isActive &&
             (rightController.buttonState and ButtonBits.ButtonA) != 0
+        // A separate hold after release on the mapped review only. Consume the
+        // completion frame so A cannot also pick an object in the new walk.
+        if (panel.updateRoomHold(physical && freshHead() != null && held != Hand.RIGHT, aDown)) return
         val editing = panel.shownPage == ControlPanel.Page.EDIT && liveEditor() != null
         val headTracked = freshHead() != null
         val picking = headTracked && !touching && (editing ||
@@ -1368,7 +1375,7 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
         } else if (gaze && syncing) syncRay(head)?.let { selectAtRay(it, head) }
         else if (gaze) selectAtRay(head, head)
         else if (press) pointer?.let { selectAtRay(it, head) }
-        val changes = directTouch.update(hands, held) { hand ->
+        val changes = directTouch.update(hands, held, detachedReview = panel.shownPage == ControlPanel.Page.ROOM) { hand ->
             val e = hand.of(leftHand, rightHand)
             val c = hand.of(leftController, rightController)
             if (e != null && c != null) ControllerTouch(e, c) else null
@@ -1393,7 +1400,7 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
             recording = ::capture.isInitialized && capture.isCapturing,
             review = panel.shownPage == ControlPanel.Page.ROOM || panel.shownPage == ControlPanel.Page.CONSENT,
             startScreen = panel.shownPage == ControlPanel.Page.MAIN,
-            interacting = input?.isActive == true && (touching || (picking && down)),
+            interacting = touching || (input?.isActive == true && picking && down),
             wrist = hands.panel,
             editing = panel.shownPage == ControlPanel.Page.EDIT || syncing,
         ) ?: return

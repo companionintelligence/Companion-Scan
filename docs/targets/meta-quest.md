@@ -195,6 +195,11 @@ and [the notice generator tests](../../tests/unit/node/quest_notices.test.ts).
    Select **Enable camera** if prompted. When the first camera frame arrives, use the square
    **Start scan** button on the far left or press **X** on the left controller. If the camera
    fails, choose **Retry camera**. Review the server and choose **Start + room** or **Photos only**.
+   The [room review](../../meta/app/src/test/java/com/companionintelligence/scan/quest/ControlPanelScreensTest.kt)
+   comes forward. Wait for **REVIEW**, then tap the wide **Start + room** button with either
+   hand. If you use the right controller, release **A**, then hold it until recording starts.
+   This chooses outlines. Use the separate mesh button if you also want the 3D mesh.
+   If you see **TAP AGAIN**, lift your finger and touch the button once more.
    X cannot approve sharing. The map beside the counts opens the full room view.
    Walk slowly around the room with overlapping views. Pause where the floor meets a wall and
    again where the ceiling meets a wall. Move between viewpoints to give the solver parallax.

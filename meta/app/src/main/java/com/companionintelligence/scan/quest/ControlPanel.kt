@@ -107,6 +107,7 @@ class ControlPanel(
         fun onCancelVoice() {}
         fun onExportRoom(confirmedPlanes: List<String>) {}
         fun onCancelRoom() {}
+        fun onReviewInput(event: String) {}
         fun onRoomDecision(add: Boolean, includeMesh: Boolean = false) {}
 
         /** The consent page's answer: Allow (true) continues to room review, Not now (false) does not. */
@@ -367,6 +368,12 @@ class ControlPanel(
     private var roomQuestion = ""
     private var checkingRoom = false
     private var roomReadyAt = 0L
+    private var mappedReview = false
+    private var releasedA = false
+    private var heldSince: Long? = null
+    private var lastHoldTick: Long? = null
+    private var holdPercent = 0
+    private var reviewNoticeUntil = 0L
     private var roomAction = "Start + room"
     private var photosOnly: PanelButton? = null
     private var roomPreview: RoomMapView? = null
@@ -402,7 +409,33 @@ class ControlPanel(
         val root = object : LinearLayout(context) {
             // Hold the wrist steady through a poke, ray press or scroll on any page.
             override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+                // Measure delivered presses without storing touch positions or room data.
+                // Never turn a touch which began during the transition into consent.
+                if (page == Page.ROOM) {
+                    when (event.actionMasked) {
+                        MotionEvent.ACTION_DOWN -> {
+                            resetRoomHold()
+                            if (clockMs() < roomReadyAt) {
+                                reviewNoticeUntil = roomReadyAt + 900
+                                actions.onReviewInput("guarded")
+                                renderTitle()
+                                return true
+                            }
+                            renderTitle() // A poke can beat the next status tick.
+                        }
+                        MotionEvent.ACTION_CANCEL -> actions.onReviewInput("cancel")
+                        MotionEvent.ACTION_UP -> actions.onReviewInput("up")
+                    }
+                }
                 val handled = super.dispatchTouchEvent(event)
+                if (page == Page.ROOM && event.actionMasked == MotionEvent.ACTION_DOWN) {
+                    actions.onReviewInput(when {
+                        addRoom?.isPressed == true -> "primary down"
+                        photosOnly?.isPressed == true -> "photos down"
+                        handled -> "panel down"
+                        else -> "miss"
+                    })
+                }
                 when (event.actionMasked) {
                     MotionEvent.ACTION_DOWN -> touchingPanel = handled
                     MotionEvent.ACTION_CANCEL, MotionEvent.ACTION_UP -> touchingPanel = false
@@ -675,6 +708,8 @@ class ControlPanel(
             actions.onCancelJoin()
         }
         if (page == Page.ROOM && p != page) {
+            resetRoomHold()
+            mappedReview = false
             roomQuestion = ""
             roomOutlines = emptyList()
             meshAvailable = false
@@ -725,7 +760,12 @@ class ControlPanel(
                 addRoom?.isEnabled = ready
                 photosOnly?.isEnabled = ready
                 addMesh?.isEnabled = ready && meshAvailable
-                Status("REVIEW", Tone.IDLE)
+                when {
+                    !ready -> Status("WAIT", Tone.BUSY)
+                    heldSince != null -> Status("A  $holdPercent%", Tone.OK)
+                    clockMs() < reviewNoticeUntil -> Status("TAP AGAIN", Tone.BUSY)
+                    else -> Status("REVIEW", Tone.IDLE)
+                }
             }
             else -> s.badge
         })
@@ -1965,12 +2005,18 @@ class ControlPanel(
         map: RoomSnapshot?, server: String, unavailable: String = "", recovery: RoomRecovery = RoomRecovery.LOAD,
         destination: String? = null,
     ) {
+        resetRoomHold()
+        reviewNoticeUntil = 0L
+        mappedReview = map != null
         roomReadyAt = clockMs() + START_TAP_GUARD_MS
         meshAvailable = map?.hasMesh == true
         addMesh?.visibility = if (meshAvailable) View.VISIBLE else View.GONE
         checkingRoom = map == null && recovery == RoomRecovery.CHECK
         roomAction = if (map == null) recovery.title else "Start + room"
-        addRoom?.set(roomAction, PanelIcon.UPLOAD, ButtonFill.PRIMARY)
+        addRoom?.apply {
+            set(if (mappedReview) "Start + room   ·   Tap here or hold A" else roomAction, PanelIcon.UPLOAD, ButtonFill.PRIMARY)
+            contentDescription = roomAction
+        }
         roomQuestion = if (checkingRoom) {
             "Check room returns to the map. Press Start scan again to review it.\n" +
                 "Photos only starts without a floor plan or sync point.\nServer: $server"
@@ -1978,12 +2024,10 @@ class ControlPanel(
             "$unavailable\nLoad a room for a floor plan and sync point. Photos only starts without them.\nServer: $server"
         } else {
             val surfaces = if (map.count == 1) "one mapped surface" else "${map.count} mapped surfaces"
-            val disclosure = if (meshAvailable) {
-                "\nChoose + 3D mesh to also send the mesh to the server. It helps fit live tags and may reveal belongings."
-            } else ""
+            val mesh = if (meshAvailable) "\n+ 3D mesh will send the mesh to the server to fit live tags. It may reveal belongings." else ""
             "$surfaces · ${map.summary.review}\n" +
-                "Start + room sends outlines, edited boxes and any sync point and heading on Stop or pause. Tracking resets stop the walk. " +
-                "Anyone with scan access can see the layout.$disclosure\nServer: $server"
+                "Stop or pause shares outlines, edited boxes and any sync point and heading with scan viewers. Tracking resets stop the walk.$mesh\n" +
+                "Server: $server"
         }
         if (destination != null) {
             val order = if (map != null) "Use the same two floor marks as your phone, in order.\n" else ""
@@ -1992,16 +2036,48 @@ class ControlPanel(
         roomOutlines = map?.preview().orEmpty()
         roomPreview?.show(roomOutlines, null, null)
         roomPreview?.let { view ->
-            // Allow space for the mesh disclosure and the separate opt-in, even
-            // when a joined walk has its destination and matching instructions.
-            val previewDp = if (!meshAvailable) 152f else if (destination == null) 96f else 60f
-            view.layoutParams = view.layoutParams.apply {
-                height = (previewDp * view.resources.displayMetrics.density).roundToInt()
-            }
+            (view.parent as? View)?.visibility = if (map == null) View.GONE else View.VISIBLE
             view.visibility = if (map == null) View.GONE else View.VISIBLE
         }
         set(roomBody, if (checkingRoom) "$unavailable\n$roomQuestion" else roomQuestion)
         show(Page.ROOM)
+    }
+
+    private fun resetRoomHold() {
+        heldSince = null
+        lastHoldTick = null
+        releasedA = false
+        holdPercent = 0
+    }
+
+    /** Only the clearly labelled outline action has a physical fallback. A held button,
+     * a stalled frame, a lost controller or a simultaneous poke cannot grant it. */
+    internal fun updateRoomHold(active: Boolean, down: Boolean): Boolean {
+        if (page != Page.ROOM || !mappedReview) return false
+        val now = clockMs()
+        if (!active || touchingPanel || pressingCaptureControl || now < roomReadyAt ||
+            addRoom?.isShown != true || addRoom?.isEnabled != true) {
+            resetRoomHold()
+            return false
+        }
+        if (!down) {
+            resetRoomHold()
+            releasedA = true
+            return false
+        }
+        if (!releasedA) return false
+        val start = heldSince ?: now
+        if (now - (lastHoldTick ?: now) !in 0L..150L) {
+            resetRoomHold()
+            return false
+        }
+        lastHoldTick = now
+        heldSince = start
+        holdPercent = ((now - start) * 100 / ROOM_HOLD_MS).toInt()
+        if (now - start < ROOM_HOLD_MS) return false
+        resetRoomHold()
+        actions.onReviewInput("controller hold")
+        return addRoom?.performClick() == true
     }
 
     private fun roomPage(ui: Ui): View {
@@ -2014,26 +2090,37 @@ class ControlPanel(
         val body = LinearLayout(ui.context).apply {
             orientation = LinearLayout.VERTICAL
             addView(ui.text(roomQuestion, Type.SMALL, Theme.BODY).also { roomBody = it })
-            addView(ui.button("Start + room + 3D mesh", PanelIcon.UPLOAD) { choose(true, mesh = true) }.also {
-                addMesh = it
-                it.visibility = if (meshAvailable) View.VISIBLE else View.GONE
-            }, ui.rowParams(Dimen.SMALL, top = Dimen.GAP))
-            addView(RoomMapView(ui.context).also {
-                roomPreview = it
-                it.show(roomOutlines, null, null)
-                it.visibility = if (roomOutlines.isEmpty()) View.GONE else View.VISIBLE
-            }, ui.rowParams(152f, top = 12f))
+            val preview = LinearLayout(ui.context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                visibility = if (roomOutlines.isEmpty()) View.GONE else View.VISIBLE
+                addView(RoomMapView(ui.context).also {
+                    roomPreview = it
+                    it.show(roomOutlines, null, null)
+                }, LinearLayout.LayoutParams(0, MATCH, 1f))
+                addView(ui.button("Start + room + 3D mesh", PanelIcon.UPLOAD) { choose(true, mesh = true) }.also {
+                    addMesh = it
+                    it.visibility = if (meshAvailable) View.VISIBLE else View.GONE
+                }, LinearLayout.LayoutParams(0, MATCH, 2f).apply { marginStart = ui.px(12f) })
+            }
+            addView(preview, ui.rowParams(86f, top = 12f))
         }
-        return ui.scrollPage(body, ui.grid(
-            ui.button("Back", PanelIcon.BACK) {
-                show(Page.MAIN)
-                actions.onCancelRoom()
-            } to GridRow.Cell(0),
-            ui.button("Photos only", PanelIcon.CAMERA) { choose(false) }
-                .also { photosOnly = it } to GridRow.Cell(1),
-            ui.button(roomAction, PanelIcon.UPLOAD, ButtonFill.PRIMARY) { choose(true) }
-                .also { addRoom = it } to GridRow.Cell(2),
-        ))
+        // Keep the primary target outside the scroll view and above the two
+        // alternatives. A finger can reach its centre without hitting an edge.
+        val controls = LinearLayout(ui.context).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(ui.button(roomAction, PanelIcon.UPLOAD, ButtonFill.PRIMARY) { choose(true) }
+                .also { addRoom = it }, ui.rowParams(72f))
+            addView(ui.grid(
+                ui.button("Back", PanelIcon.BACK) {
+                    show(Page.MAIN)
+                    actions.onCancelRoom()
+                } to GridRow.Cell(0),
+                ui.button("Photos only", PanelIcon.CAMERA) { choose(false) }
+                    .also { photosOnly = it } to GridRow.Cell(1),
+                columns = 2,
+            ), ui.rowParams(Dimen.SMALL, top = 10f))
+        }
+        return ui.scrollPage(body, controls, rowHeight = 72f + 10f + Dimen.SMALL, gap = 10f)
     }
 
     private class PairViews(
@@ -2331,6 +2418,7 @@ class ControlPanel(
         /** The notice's most lines: what the space between the rows and the buttons holds at its least size. */
         private const val NOTICE_LINES = 6
         private const val START_TAP_GUARD_MS = 500L
+        private const val ROOM_HOLD_MS = 800L
 
         /** The badge's leading dot while a scan records, as Unity writes it. */
         const val DOT = "●"
@@ -2608,7 +2696,7 @@ class ControlPanel(
          * A page whose content scrolls above a row of buttons. The scroll bar is always shown, so a page that goes on below
          * is seen to, and sits in the panel's padding, outside the content.
          */
-        fun scrollPage(content: View, row: View) = LinearLayout(context).apply {
+        fun scrollPage(content: View, row: View, rowHeight: Float = Dimen.BUTTON, gap: Float = Dimen.GAP) = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             clipChildren = false
             val gutter = px(Dimen.SCROLL_GUTTER)
@@ -2629,7 +2717,7 @@ class ControlPanel(
                 topMargin = px(Dimen.TITLE_GAP)
                 marginEnd = -gutter
             })
-            addView(row, rowParams(Dimen.BUTTON, top = Dimen.GAP))
+            addView(row, rowParams(rowHeight, top = gap))
         }
     }
 

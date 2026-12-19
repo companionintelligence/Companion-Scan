@@ -729,6 +729,115 @@ class ControlPanelScreensTest {
     }
 
     @Test
+    fun directFingerTapAcrossTheWholePrimaryRowStartsOnceAndCancelledOrEarlyTouchesDoNothing() {
+        val c = context()
+        val calls = mutableListOf<String>()
+        val panel = ControlPanel(Recorder(calls)) { now }
+        val root = panel.build(c, settings(c)) as android.view.ViewGroup
+        val activity = org.robolectric.Robolectric.buildActivity(android.app.Activity::class.java).setup()
+        try {
+            val (width, height) = lay(root)
+            activity.get().setContentView(root, android.view.ViewGroup.LayoutParams(width, height))
+            val ready = PanelStatus.snapshot(PanelFixtures.ready())
+            panel.render(ready)
+            fun review(): android.graphics.Rect {
+                panel.askAboutRoom(questSnapshot(), PanelFixtures.SERVER)
+                lay(root)
+                val primary = button(root, "Start + room")
+                val rect = android.graphics.Rect(0, 0, primary.width, primary.height)
+                root.offsetDescendantRectToMyCoords(primary, rect)
+                assertTrue(rect.width() > root.width * .85 && rect.height() > root.height * .13)
+                assertTrue(rect.bottom < root.height && rect.top > 0)
+                return rect
+            }
+            fun dispatch(rect: android.graphics.Rect, action: Int, fraction: Float = .5f) {
+                val e = MotionEvent.obtain(10L, 10L, action, rect.left + rect.width() * fraction, rect.exactCenterY(), 0)
+                try { root.dispatchTouchEvent(e) } finally { e.recycle() }
+                // Android posts performClick on UP to the attached view's queue.
+                if (action != MotionEvent.ACTION_DOWN) {
+                    org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+                }
+            }
+            val rect = review()
+            dispatch(rect, MotionEvent.ACTION_DOWN)
+            now += 510
+            panel.render(ready)
+            dispatch(rect, MotionEvent.ACTION_UP)
+            assertTrue(calls.isEmpty())
+            val second = review()
+            now += 510
+            dispatch(second, MotionEvent.ACTION_DOWN)
+            assertTrue("cancel begins at $second on ${root.width} x ${root.height}", panel.touchingPanel)
+            dispatch(second, MotionEvent.ACTION_CANCEL)
+            assertFalse(panel.touchingPanel)
+            assertTrue(calls.isEmpty())
+            for (fraction in listOf(.10f, .50f, .90f)) {
+                val hit = review()
+                val before = calls.size
+                now += 510 // No status render here. The touch must be sufficient.
+                dispatch(hit, MotionEvent.ACTION_DOWN, fraction)
+                assertTrue(panel.touchingPanel)
+                assertTrue(button(root, "Start + room").isPressed)
+                dispatch(hit, MotionEvent.ACTION_UP, fraction)
+                assertFalse(panel.touchingPanel)
+                assertEquals(before + 1, calls.size)
+                assertEquals("room true", calls.last())
+                assertEquals(ControlPanel.Page.MAIN, panel.shownPage)
+            }
+        } finally {
+            activity.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    fun controllerRoomFallbackNeedsFreshUninterruptedHoldOnMappedReview() {
+        val c = context()
+        val calls = mutableListOf<String>()
+        val panel = ControlPanel(Recorder(calls)) { now }
+        val root = panel.build(c, settings(c))
+        val activity = org.robolectric.Robolectric.buildActivity(android.app.Activity::class.java).setup()
+        try {
+            val (width, height) = lay(root)
+            activity.get().setContentView(root, android.view.ViewGroup.LayoutParams(width, height))
+            val ready = PanelStatus.snapshot(PanelFixtures.ready())
+            panel.render(ready)
+            fun review(mapped: Boolean) {
+                panel.askAboutRoom(if (mapped) questSnapshot() else null, PanelFixtures.SERVER)
+                now += 510
+                panel.render(ready)
+                lay(root)
+            }
+            fun frame(down: Boolean, active: Boolean = true, elapsed: Long = 100): Boolean {
+                now += elapsed
+                return panel.updateRoomHold(active, down)
+            }
+            review(false)
+            frame(false)
+            repeat(12) { assertFalse(frame(true)) }
+            panel.show(ControlPanel.Page.MAIN)
+            review(true)
+            repeat(12) { assertFalse(frame(true)) } // carried into the page
+            frame(false)
+            repeat(6) { assertFalse(frame(true)) }
+            assertFalse(frame(true, active = false))
+            repeat(10) { assertFalse(frame(true)) }
+            frame(false)
+            repeat(4) { assertFalse(frame(true)) }
+            assertFalse(frame(true, elapsed = 900)) // render stall
+            repeat(10) { assertFalse(frame(true)) }
+            assertTrue(calls.isEmpty())
+            frame(false)
+            repeat(8) { assertFalse(frame(true)) }
+            assertTrue(frame(true))
+            assertEquals(ControlPanel.Page.MAIN, panel.shownPage)
+            repeat(12) { assertFalse(frame(true)) }
+            assertEquals(listOf("room true"), calls)
+        } finally {
+            activity.pause().stop().destroy()
+        }
+    }
+
+    @Test
     fun pressingAndCancellingASettingsControlHoldsThenReleasesTheWrist() {
         val context = context()
         val panel = ControlPanel(Recorder(mutableListOf()))

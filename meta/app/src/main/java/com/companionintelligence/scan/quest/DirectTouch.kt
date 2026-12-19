@@ -47,7 +47,9 @@ class DirectTouchKeeper {
      * Applies [hands] and [stylus], the hand that holds one or null, to what [touch] gives for each side (null for a side
      * with no Controller, which is skipped this frame). Returns what it changed, in words, for the log.
      */
-    fun update(hands: PanelHands, stylus: Hand?, touch: (Hand) -> Touch?): List<String> {
+    fun update(
+        hands: PanelHands, stylus: Hand?, detachedReview: Boolean = false, touch: (Hand) -> Touch?,
+    ): List<String> {
         val changes = ArrayList<String>(0)
         for (side in Hand.entries) {
             val t = touch(side) ?: continue
@@ -55,7 +57,9 @@ class DirectTouchKeeper {
             val id = t.id
             val name = if (t.isController) "${side.word} controller direct touch" else "${side.word} hand poke"
             when {
-                side == hands.panel -> if (t.directTouchEnabled) {
+                // A detached review can be touched from either side. Let the restore path below
+                // release only the entities whose poke we suppressed while the panel was on a wrist.
+                !detachedReview && side == hands.panel -> if (t.directTouchEnabled) {
                     t.directTouchEnabled = false
                     // Turned on for the stylus until now: off is what it was, so there is nothing to give back later.
                     if (!turnedOn.remove(id)) turnedOff += id

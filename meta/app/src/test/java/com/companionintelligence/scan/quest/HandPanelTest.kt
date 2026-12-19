@@ -16,6 +16,40 @@ class HandPanelTest {
     private val head = RigidPose(Vec3(0.0, 1.6, 0.0), Quat.IDENTITY) // looking along +Z
     private val hand = Vec3(-0.2, 1.1, 0.4)
 
+    @Test fun detachedReviewIsWithinReachAndDoesNotMoveAsEitherHandApproaches() {
+        for (useWristHand in listOf(false, true)) {
+            val follower = HandPanelFollower(.208)
+            follower.update(0, .01, head, hand, null, startScreen = true)
+            val placed = follower.update(10, .01, head, hand, null, review = true)!!
+            assertEquals(0.0, placed.position.x, eps)
+            assertEquals(head.position.y - .06, placed.position.y, eps)
+            assertEquals(.52, placed.position.z, eps)
+            // The bottom-right action stays close enough to tap.
+            val action = placed.position + placed.rotation.rotate(Vec3(.077, -.082, 0.0))
+            assertTrue((action - head.position).length() < .55)
+            val jitter = head.copy(position = head.position + Vec3(.01, .01, .02))
+            assertNull(follower.update(20, .01, jitter, null, null, review = true))
+            val back = head.copy(position = head.position - Vec3.Z * .13)
+            val near = action - Vec3.Z * .10
+            assertNull(follower.update(30, .01, back,
+                if (useWristHand) near else null, if (useWristHand) null else near, review = true))
+            assertNull(follower.update(140, .01, back, null, null, review = true))
+            assertEquals(placed, follower.current)
+            val closer = follower.update(160, .01, back, null, null, review = true)!!
+            assertEquals(back.position.z + .52, closer.position.z, eps)
+        }
+    }
+
+    @Test fun detachedReviewReappearsAfterTurningAwayAndReleasesItsHoldWhenRecordingStarts() {
+        val follower = HandPanelFollower(.208)
+        val placed = follower.update(0, .01, head, hand, null, review = true)!!
+        val turned = head.copy(rotation = Quat.fromAxisAngle(Vec3.Y, 1.7))
+        val next = follower.update(10, .01, turned, placed.position, null, review = true)!!
+        assertEquals(.52, (next.position - turned.position).dot(turned.rotation.rotate(Vec3.Z)), eps)
+        assertNull(follower.update(20, .01, turned, null, next.position, review = true))
+        assertNotNull(follower.update(30, .01, turned, null, null, recording = true))
+    }
+
     @Test fun startAndStopStayOnEitherWristAndDoNotMoveUnderAPress() {
         for (side in Hand.entries) {
             val follower = HandPanelFollower(.208)

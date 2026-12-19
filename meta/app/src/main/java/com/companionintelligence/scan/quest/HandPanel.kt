@@ -68,6 +68,7 @@ class HandPanelFollower(private val panelHeight: Double) {
     private var lastCandidateMs = 0L
     private var holdFrom: Vec3? = null
     private var lastReachMs = 0L
+    private var reviewReachMs: Long? = null
     private var dock: Dock? = null
     private var gliding = false
     private var changingWrist = false
@@ -85,6 +86,7 @@ class HandPanelFollower(private val panelHeight: Double) {
     fun changeWrist() {
         changingWrist = pose != null
         dock = null
+        reviewReachMs = null
         holdFrom = null
         acquiringMs = null
         gliding = false
@@ -144,6 +146,14 @@ class HandPanelFollower(private val panelHeight: Double) {
             lastCandidateMs = nowMs
         }
         val keep = current != null && safe(current.position) && !blocksEdit(current.position)
+        // The detached review has no holding wrist. Freeze its targets as either hand
+        // approaches, including a short tracking gap as a finger covers the panel.
+        if (modal == Dock.REVIEW && dock == Dock.REVIEW && keep) {
+            fun near(hand: Vec3?) = hand != null && (hand - current.position).length() < REACH_M
+            if (near(panelHand) || near(pressingHand)) reviewReachMs = nowMs
+            if (reviewReachMs?.let { nowMs - it in 0L..120L } == true) return null
+        }
+        reviewReachMs = null
         val attached = wristPose != null && (acquiringMs?.let { nowMs - it >= ACQUIRE_MS } ?: true)
         if (changingWrist && acquire && !attached && keep) return null
         if (!attached && modal == null && dock == Dock.WRIST && keep &&
@@ -185,6 +195,7 @@ class HandPanelFollower(private val panelHeight: Double) {
                 val offset = when (mode) {
                     Dock.QR -> forward * 0.67 - up * 0.23
                     Dock.RECORDING -> forward * 0.65 + right * (side * 0.24) - up * 0.21
+                    Dock.REVIEW -> forward * 0.52 - up * 0.06
                     else -> forward * 0.62 - up * 0.11
                 }
                 val centre = head.position + offset
@@ -201,7 +212,11 @@ class HandPanelFollower(private val panelHeight: Double) {
                 Dock.PAIR -> .38
                 else -> .22
             }
-            if (!changed && modal != null && current != null && (current.position - target.position).length() < tolerance) return null
+            if (!changed && modal != null && current != null && (current.position - target.position).length() < tolerance) {
+                // Small head movements stay quiet. If the wearer steps back, bring
+                // the review within touching distance again once both hands clear.
+                if (mode != Dock.REVIEW || (current.position - head.position).length() <= .60) return null
+            }
             gliding = false
             target
         } else {
