@@ -210,6 +210,27 @@ def duplicate(a, b, shared, frames, rows, cache):
     return bool(ba) and len(ab | ba) >= 3
 
 
+def uncertain_bed(group, frames, rows):
+    """Keep weak, edge-clipped furniture crops in photos until a wider view resolves them."""
+    if group["label"] != "bed" or group["confidence"] >= 0.70:
+        return False
+    for name, index in group["views"].items():
+        frame, row = frames[name], rows[name][0]
+        if not row.get("simulated") and row.get("scaleMode") not in ("native-metric", "webxr-metric"):
+            return False
+        box = frame["instances"][index].get("bboxPx")
+        # One complete view is enough to exempt a small bed from this check.
+        if not box or min(box[0], box[1], frame["width"]-1-box[2], frame["height"]-1-box[3]) > 0:
+            return False
+    # Project occupied cells onto the principal horizontal axes. A rotated
+    # console can look broad in a world-aligned box. Trim isolated depth noise.
+    xz = np.asarray(group["cells5cm"], dtype=float)[:, (0, 2)] * 0.05
+    _, axes = np.linalg.eigh(np.cov(xz.T))
+    low, high = np.quantile(xz @ axes, [0.02, 0.98], axis=0)
+    short, long = sorted(high-low)
+    return short < 0.60 or long < 1.25
+
+
 def review_groups(groups, frames, rows):
     """Disambiguate masks that described the same 3D volume under different labels."""
     def reject(group, reason):
@@ -248,4 +269,11 @@ def review_groups(groups, frames, rows):
             else:
                 kept.append((group, cells))
         candidates = [g for g, _ in kept]
-    return sorted(candidates, key=lambda g: (-len(g["views"]), -g["confidence"]))
+    # A held-back crop must not reinstate a competing label on the same surface.
+    result = []
+    for group in sorted(candidates, key=lambda g: (-len(g["views"]), -g["confidence"])):
+        if uncertain_bed(group, frames, rows):
+            reject(group, "weak-evidence")
+        else:
+            result.append(group)
+    return result

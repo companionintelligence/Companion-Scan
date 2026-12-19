@@ -216,6 +216,35 @@ class GeometryTests(unittest.TestCase):
                 tags = lift(self.folder, self.frames, review_groups=review_groups)
                 self.assertEqual(len(tags), 0 if retry else 1)
 
+    def test_only_weak_cropped_beds_need_horizontal_support(self):
+        from room_crosscheck import review_groups, SAM
+        # Synthetic calibrated 5 cm support. Rotate the long narrow console
+        # to ensure its axis-aligned bounding box cannot make it look broad.
+        for case in ("desk", "console", "rotated-console", "bed", "small-complete", "strong", "table"):
+            with self.subTest(case=case):
+                self.frames.clear()
+                label = "table" if case == "table" else "bed"
+                score = 0.9 if case == "strong" else 0.59
+                rows = {}
+                for i in range(2):
+                    self.add_frame(x=1+i*0.1, image_sha=str(i)*64, spans=((6-i, 16-i),))
+                    frame = self.frames[-1]
+                    frame["instances"][0].update(label=label, maskSource=SAM, detectorScore=score,
+                        confirmedBy="rf-detr-seg-small", bboxPx=[2 if case=="small-complete" else 0, 4, 24, 28])
+                    rows[frame["file"]] = (dict(scaleMode="native-metric",
+                        pose={**self.pose, "position":dict(x=1+i*0.1, y=0, z=0)}), "")
+                width, length = (18, 40) if case == "bed" else (8, 36) if "console" in case else (14, 18)
+                cells = [[x, 8, z, 2] for x in range(width) for z in range(length)]
+                if case == "rotated-console":
+                    cells = [[round((x-z)/np.sqrt(2)), y, round((x+z)/np.sqrt(2)), n] for x,y,z,n in cells]
+                frames = {f["file"]:f for f in self.frames}
+                group = dict(label=label, confidence=score, views={name:0 for name in frames}, cells5cm=cells,
+                             visibleSizeM=dict(x=width*0.05, y=0.3, z=length*0.05))
+                tags = review_groups([group], frames, rows)
+                held = case in ("desk", "console", "rotated-console")
+                self.assertEqual(len(tags), 0 if held else 1)
+                self.assertEqual(self.frames[0]["instances"][0]["review"], ["weak-evidence"] if held else [])
+
     def test_two_nearby_chairs_and_reprojected_depth(self):
         self.add_frame()
         self.add_frame(sensor=True)
