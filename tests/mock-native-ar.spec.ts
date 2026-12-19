@@ -12,6 +12,7 @@
  * Run: npx playwright test --project=chromium-mock mock-native-ar
  */
 import { test, expect, type Page } from '@playwright/test'
+import type { FloorMark } from '../src/ar/floor-mark.ts'
 import { AUTO_CAPTURE_KEY, ROOM_MODEL_KEY, SCAN_OUTBOX_DB_NAME, SCAN_SERVER_KEY, SHELL_SESSION_KEY } from '../src/shared/storage-keys'
 import { WALK_COPY } from '../src/ui/fp/walk-copy'
 import { openScanHistory, openScanMore } from './support/scan-more'
@@ -43,6 +44,8 @@ interface FakeScanAROptions {
   /** How many capabilities() answers say ARCore is still checking, before the answer settles as supported. */
   checkingAnswers?: number
   roomPlanes?: boolean
+  /** Vary the pitch toward two floor marks, keeping the phone in one tracking frame. */
+  syncFloor?: 'arkit' | 'arcore'
   /** Stand in for a LiDAR iPhone with Apple's RoomPlan. */
   roomPlan?: boolean
 }
@@ -74,6 +77,8 @@ async function installFakeScanAR(page: Page, options: FakeScanAROptions): Promis
       return [1 / (a * t), 0, 0, 0, 0, 1 / t, 0, 0, 0, 0, -1.0002, -1, 0, 0, -0.02, 0]
     }
     const identity = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
+    let transform = identity
+    let floorHit: number[] | null = null
     let poseTimer: ReturnType<typeof setInterval> | null = null
     let pointsTimer: ReturnType<typeof setInterval> | null = null
 
@@ -92,7 +97,8 @@ async function installFakeScanAR(page: Page, options: FakeScanAROptions): Promis
           }
         }
         if (opts.roomPlan) return { platform: 'ios', engine: 'arkit', supported: true, depth: true, roomPlan: true }
-        return { platform: 'android', engine: 'arcore', supported: true, depth: false, planes: !!opts.roomPlanes }
+        if (opts.syncFloor === 'arkit') return { platform: 'ios', engine: 'arkit', supported: true, depth: true, planes: true }
+        return { platform: 'android', engine: 'arcore', supported: true, depth: false, planes: !!(opts.roomPlanes || opts.syncFloor) }
       },
       async captureRoom() {
         counters.roomCaptures += 1
@@ -106,6 +112,18 @@ async function installFakeScanAR(page: Page, options: FakeScanAROptions): Promis
       async start() {
         if (opts.failStart) throw new Error(opts.failStart)
         counters.started += 1
+        if (opts.syncFloor) {
+          w.__aimFloor = (forward: number, height: number) => {
+            const pitch = -Math.atan2(height, forward)
+            const c = Math.cos(pitch), s = Math.sin(pitch)
+            transform = [1,0,0,0, 0,c,s,0, 0,-s,c,0, 0,0,0,1]
+            floorHit = [0, -height, -forward]
+            emit('planes', { timestamp: performance.now() / 1000, planes: [{
+              id: 'floor', type: 'HORIZONTAL_UPWARD_FACING', position: [0, -height, 0], rotation: [0,0,0,1],
+              polygon: [-4,-4, 4,-4, 4,4, -4,4], ...(opts.syncFloor === 'arkit' ? { semantic: 'floor' } : {}),
+            }] })
+          }
+        }
         if (opts.roomPlanes) {
           w.__emitPlanes = (ceiling: boolean) => emit('planes', {
             timestamp: performance.now() / 1000,
@@ -121,7 +139,7 @@ async function installFakeScanAR(page: Page, options: FakeScanAROptions): Promis
         poseTimer = setInterval(() => {
           emit('pose', {
             timestamp: performance.now() / 1000,
-            transform: identity,
+            transform,
             projection: perspective(60, aspect),
             tracking: 'normal',
           })
@@ -164,12 +182,13 @@ async function installFakeScanAR(page: Page, options: FakeScanAROptions): Promis
           width: 96,
           height: 128,
           jpegBase64: canvas.toDataURL('image/jpeg').split(',')[1],
-          transform: identity,
+          transform,
           projection: perspective(60, aspect),
         }
       },
       async hitTest(point: { x: number; y: number }) {
         counters.hits.push({ x: point.x, y: point.y })
+        if (floorHit) return { hit: true, position: floorHit }
         return { hit: false }
       },
       async addListener(event: string, listener: (e: unknown) => void) {
@@ -186,7 +205,7 @@ async function installFakeScanAR(page: Page, options: FakeScanAROptions): Promis
 
     w.Capacitor = {
       isNativePlatform: () => true,
-      getPlatform: () => opts.roomPlan ? 'ios' : 'android',
+      getPlatform: () => opts.roomPlan || opts.syncFloor === 'arkit' ? 'ios' : 'android',
       Plugins: { ScanAR: plugin },
     }
   }, options)
@@ -252,6 +271,73 @@ test.describe('native AR runtime', () => {
   test.describe('on a phone, where the camera picture does not fill the screen', () => {
     // 3:4 in 393x852 is the full width, 524 high and 164 down: black above and below it.
     test.use({ viewport: { width: 393, height: 852 } })
+
+    for (const engine of ['arkit', 'arcore'] as const) {
+      test(engine + ' sync ring blocks a short direction and can redo point 1 after a floor refit', async ({ page }, info) => {
+        await installFakeScanAR(page, { failStart: null, syncFloor: engine })
+        await page.route('**/authenticate/whoami', route => route.fulfill({ json: { sub: 'sync-test' } }))
+        await page.route('**/health', route => route.fulfill({ json: { status: 'ok', model: 'mock' } }))
+        await mockHome(page)
+        await startArScan(page, { url: '/?ar=native&mock=xr8' })
+        await skipMarks(page)
+        const aim = (forward: number, height = 1.6) => page.evaluate(([d, h]) => {
+          (window as unknown as { __aimFloor(d: number, h: number): void }).__aimFloor(d!, h!)
+        }, [forward, height])
+        const guide = page.locator('#camera-hud .fp-floor-guide')
+        const ring = guide.locator('.fp-floor-target')
+        const place = page.locator('.fp-sync-place')
+        const redo = page.locator('.fp-sync-retake')
+        await page.locator('.fp-sync-shortcut').click()
+        await expect(place).toBeDisabled()
+        await aim(1)
+        await expect(ring).toBeEnabled()
+        await ring.click()
+        await expect(redo).toBeVisible()
+        await expect(guide.locator('.fp-floor-pin').first()).toBeHidden()
+        await aim(1.55)
+        await expect(guide).toContainText(/Aim \d+ cm farther/)
+        await expect(ring).toBeDisabled()
+        await expect(place).toBeDisabled()
+        await aim(2, 1.4)
+        await expect(guide).toContainText('Floor changed')
+        await expect(place).toBeDisabled()
+        await redo.click()
+        await expect(redo).toBeHidden()
+        await place.click()
+        await expect(redo).toBeVisible()
+        await aim(3, 1.4)
+        await expect(ring).toBeEnabled()
+        const pin = await guide.locator('.fp-floor-pin').first().boundingBox()
+        const caption = await guide.locator('.fp-floor-label').boundingBox()
+        expect(pin).not.toBeNull()
+        expect(caption!.y + caption!.height).toBeLessThan(pin!.y)
+        await page.screenshot({ path: info.outputPath('phone-sync-direction.png') })
+        await ring.click()
+        await expect(page.locator('.fp-sync-shortcut')).toContainText('Sync point set')
+        await expect(page.locator('#stop-scan-btn')).toBeVisible()
+        const { hits } = await scanAR(page)
+        expect(hits.length).toBeGreaterThanOrEqual(3)
+        expect(hits.every(hit => hit.x === 0.5 && hit.y === 0.5)).toBe(true)
+        // The corrected pair (not the discarded first point) must reach the export.
+        let metadata: { sceneGraph?: { epoch: number; syncAnchor?: FloorMark } } = {}
+        await page.route('**/upload-scan', async route => {
+          const request = route.request()
+          const data = await new Response(new Uint8Array(request.postDataBuffer()!), {
+            headers: { 'content-type': request.headers()['content-type']! },
+          }).formData()
+          metadata = JSON.parse(String(data.get('metadata')))
+          await route.fulfill({ json: { filename: 'phone-sync.glb', syncPointStatus: 'saved' } })
+        })
+        const finish = await openFinish(page)
+        await finish.getByRole('button', { name: 'Save with sync point', exact: true }).click()
+        await expect.poll(() => metadata.sceneGraph?.syncAnchor?.label, { timeout: 15_000 }).toBe('Sync point')
+        const anchor = metadata.sceneGraph!.syncAnchor!
+        expect(anchor.epoch).toBe(metadata.sceneGraph!.epoch)
+        expect(anchor.position.y).toBeCloseTo(-1.4)
+        expect(anchor.position.z).toBeCloseTo(-2)
+        expect(anchor.forward.z).toBeCloseTo(-1)
+      })
+    }
 
     test('the preview stays unobstructed while tracking, syncing and changing camera aspect', async ({ page }, info) => {
       await installFakeScanAR(page, { failStart: null, roomPlanes: true })

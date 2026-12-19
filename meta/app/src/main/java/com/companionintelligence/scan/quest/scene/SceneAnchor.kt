@@ -35,7 +35,7 @@ internal fun roomYaw(planes: List<RoomPlane>): Double {
 
 /**
  * A local, capture-only marker in Spatial STAGE. A repeated bearing starts as a display guide.
- * Parallax from two camera positions can resolve a centre estimate. The rear extent is always
+ * Parallax or a coherent measured foreground face can resolve a centre estimate. The rear extent is always
  * illustrative. Neither the centre nor the extents are survey measurements or uploaded tags.
  */
 @ConsistentCopyVisibility
@@ -113,20 +113,32 @@ internal data class Bearing(val origin: Vec3, val ray: Vec3) {
         return (p + q) * .5
     }
 
-    fun resolve(node: SceneNode, camera: RigidPose, prior: SceneAnchor?): SceneAnchor? {
+    fun resolve(node: SceneNode, camera: RigidPose, prior: SceneAnchor?, front: Double? = null): SceneAnchor? {
         // Hold the last good estimate when parallax disappears or a detector jumps.
-        val estimate = triangulate(Bearing(camera.position, node.centerRay))
-        if (prior?.estimated == true && (estimate == null ||
-                (estimate - prior.center).length() > maxOf(.20, prior.halfSize.length()))) return prior
         val forward = camera.rotation.rotate(Vec3.Z)
-        val range = estimate?.let { (it - camera.position).dot(forward) } ?: 1.5
+        val parallax = triangulate(Bearing(camera.position, node.centerRay))
+        // Estimate a shallow volume behind a coherent measured face. A distant
+        // triangulation must never stretch the entire box through the obstacle.
+        val range = front ?: parallax?.let { (it - camera.position).dot(forward) } ?: 1.5
         val corners = node.projectToPlane(camera, range)
         if (corners.size != 4) return prior
         val width = (corners[0] - corners[1]).length() * .5
         val height = (corners[0] - corners[3]).length() * .5
         if (width !in .005..5.0 || height !in .005..5.0) return prior
+        val inset = (.65 * minOf(width, height)).coerceAtMost(.4)
+        val estimate = if (front == null) parallax else {
+            // Triangulated bearings can converge on the *front* of a planar
+            // object too. Do not subtract half a box again after moving the head.
+            camera.position + node.centerRay * ((front + inset) / node.centerRay.dot(forward))
+        }
+        if (prior?.estimated == true && (estimate == null ||
+                (estimate - prior.center).length() > maxOf(.20, prior.halfSize.length()))) {
+            // A newly measured obstruction supersedes a now-occluded estimate.
+            if (front != null && (prior.center - camera.position).dot(forward) - prior.halfSize.z > front + .12) return null
+            return prior
+        }
         val target = estimate ?: (corners[0] + corners[2]) * .5
-        val size = Vec3(width, height, minOf(width, height) * .65)
+        val size = Vec3(width, height, inset)
         val smooth = prior != null && prior.estimated == (estimate != null)
         // Keep the initial orientation. Even a large head turn must never swivel a box.
         val center = when {

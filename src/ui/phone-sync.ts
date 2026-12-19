@@ -1,4 +1,4 @@
-import { floorMark, forgetFloorMark, rememberFloorMark, phoneFloorHit, type FloorMark } from '../ar/floor-mark.ts'
+import { floorMark, forgetFloorMark, rememberFloorMark, phoneFloorHit, MIN_SYNC_DISTANCE_M, type FloorMark } from '../ar/floor-mark.ts'
 import type { SceneCapability } from '../ar/provider.ts'
 import type { Vec3 } from '../world/types.ts'
 
@@ -85,7 +85,19 @@ export function mountPhoneSync(deps: PhoneSyncDeps) {
     if (!scene || !run) return deps.toast('Scan the floor first, then try again.')
     deps.onArm?.()
     session = { scene, run, epoch: deps.epoch(), first: null, busy: false }
-    deps.hint('Aim the ring at a tile corner. Press Place point.', '1 / 2 · Sync point')
+    promptFirst()
+  }
+
+  function promptFirst() {
+    deps.hint('Aim at a floor spot you can find again. Tap the ring or Place 1.', '1 / 2 · Sync point')
+  }
+
+  /** Stay in the current walk (including a return from Finish). A saved
+   * pair remains untouched until both replacement measurements succeed. */
+  function retake() {
+    if (!session?.first || session.busy) return
+    session.first = null
+    promptFirst()
   }
 
   // Returning from Finish is a review, never a save. Cancellation, a reset
@@ -120,7 +132,7 @@ export function mountPhoneSync(deps: PhoneSyncDeps) {
       if (!next) return hint('Hold still over clear floor and press again.')
       if (!walk.first) {
         walk.first = next.position
-        return hint('Point 1 set. Aim at a second floor spot about 2 m away.')
+        return hint('Point 1 set. Aim about 2 m away. Match the order on both devices.')
       }
       const first = phoneFloorHit(room, epoch, walk.first)
       if (!first) {
@@ -128,7 +140,7 @@ export function mountPhoneSync(deps: PhoneSyncDeps) {
         return hint('Floor changed. Aim at the first spot again.')
       }
       const mark = floorMark(first, next)
-      if (!mark) return hint('Aim farther away, at least 50 cm from the first point.')
+      if (!mark) return hint(`Aim at least ${MIN_SYNC_DISTANCE_M * 100} cm from point 1.`)
       const result = await deps.store(mark.position, mark.label)
       if (!active()) {
         if ('key' in result) await deps.remove(result.key)
@@ -163,7 +175,7 @@ export function mountPhoneSync(deps: PhoneSyncDeps) {
   }
 
   return {
-    arm, fromFinish, disarm, reset, clear, placed, adopt, preview, place, needsCheck,
+    arm, fromFinish, disarm, reset, clear, placed, adopt, preview, place, retake, needsCheck,
     get key() { return lost ? null : currentTag() },
     get lost() { return lost || (!!saved && currentTag() === null) },
   }

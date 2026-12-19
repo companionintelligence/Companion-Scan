@@ -57,6 +57,10 @@ data class SceneSnapshot(
     /** Separate from this photo's detections. Live-only, confirmed markers in the current STAGE. */
     val anchors: List<SceneAnchor> = emptyList(),
 ) {
+    /** Current photo only. A renamed or hidden object must match the scene list and overlay. */
+    internal fun liveLabels(editor: BoxEditor?): List<String> =
+        (editor?.merged(anchors) ?: anchors).filter { anchor -> nodes.any { it.id == anchor.id } }.map { it.label }
+
     /**
      * A direction from the optical centre in Spatial scene axes. Reproject into the same photo
      * to test the four sides of each viewing frustum. For overlap take the closest bearing.
@@ -80,7 +84,7 @@ data class SceneSnapshot(
  * the renderer can never combine one photo's boxes with another photo's calibration.
  */
 class SceneGraph {
-    private var generation: Int? = null
+    @Volatile private var generation: Int? = null
     private var nextId = 1L
     private var live: SceneSnapshot? = null
     private var saved: List<SceneSnapshot> = emptyList()
@@ -90,8 +94,39 @@ class SceneGraph {
         val origin: Vec3,
         val reference: Bearing,
         val anchor: SceneAnchor?,
+        val hits: Int,
+        val best: Float,
+        val measured: Boolean,
     )
     private val tracks = mutableMapOf<Long, Track>()
+
+    @Volatile private var evidence: RoomEvidence? = null
+
+    // Aggregate diagnostics only. No rays, locations, images or object names leave this tracker.
+    internal data class FitCounts(val surfaces: Int, val rejected: Int, val duplicates: Int)
+    private var refitNeeded = false
+    private var surfaces = 0
+    private var rejected = 0
+    private var duplicates = 0
+
+    @Synchronized
+    internal fun fitCounts() = FitCounts(surfaces, rejected, duplicates)
+
+    @Synchronized
+    internal fun room(epoch: Int, planes: List<RoomPlane>, mesh: RoomMesh?) {
+        if (generation == null) return
+        val old = evidence
+        if (old == null && planes.isEmpty()) return
+        if (old?.epoch == epoch && old.planes == planes && old.mesh === mesh) return
+        val next = if (planes.isEmpty()) null else RoomEvidence(epoch, planes, mesh)
+        if (old?.footprint != next?.footprint || old?.epoch != next?.epoch || old?.mesh !== next?.mesh) {
+            tracks.clear()
+            live = null
+        }
+        // The same MRUK handles can get more accurate outlines while the user walks.
+        refitNeeded = tracks.isNotEmpty()
+        evidence = next
+    }
 
     @Synchronized
     internal fun begin(generation: Int) {
@@ -102,6 +137,11 @@ class SceneGraph {
     @Synchronized
     internal fun stop() {
         generation = null
+        evidence = null
+        refitNeeded = false
+        surfaces = 0
+        rejected = 0
+        duplicates = 0
         tracks.clear()
         live = null
     }
@@ -128,7 +168,6 @@ class SceneGraph {
             if (fixed.isEmpty()) null else frame.copy(nodes = emptyList(), anchors = frozen(fixed))
         }
 
-    @Synchronized
     internal fun observe(
         generation: Int,
         timestampNs: Long,
@@ -138,9 +177,9 @@ class SceneGraph {
         intrinsics: PinholeIntrinsics,
         tags: List<FrameTag>,
     ) {
-        val previous = live
-        if (this.generation != generation || timestampNs < 0 || epoch < 0 ||
-            (previous != null && (previous.timestampNs >= timestampNs || previous.epoch > epoch))) return
+        if (this.generation != generation || timestampNs < 0 || epoch < 0) return
+        val room = evidence
+        if (room != null && room.epoch > epoch) return
         if (!headPose.valid() || !headFromCamera.valid() ||
             intrinsics.width <= 0 || intrinsics.height <= 0 ||
             !intrinsics.fx.isFinite() || !intrinsics.fy.isFinite() || intrinsics.fx <= 0 || intrinsics.fy <= 0 ||
@@ -165,17 +204,27 @@ class SceneGraph {
             if (corners.size != 4) return@mapNotNull null
             SceneNode(0L, tag.label, tag.confidence, box, center, frozen(corners))
         }
-        if (previous == null || previous.epoch != epoch) {
-            tracks.clear()
-        } else if (timestampNs - previous.timestampNs > LIVE_NS) {
-            tracks.values.removeAll { it.anchor?.estimated != true }
+        // In particular, never hold the renderer's snapshot lock while building or querying a mesh.
+        val geometry = room?.takeIf { it.epoch == epoch }
+        val samples = observed.map {
+            if (it.confidence < MIN_SIGHTING || geometry == null) SurfaceSample() else geometry.sample(it, camera)
         }
-        val nodes = associate(observed, timestampNs, camera)
-        val frame = SceneSnapshot(timestampNs, epoch, head, camera, intrinsics, frozen(nodes))
-        live = frame.copy(anchors = frozen(tracks.values.mapNotNull { it.anchor }))
-        val last = saved.firstOrNull()
-        if (nodes.isNotEmpty() && (last == null || timestampNs - last.timestampNs >= HISTORY_STEP_NS)) {
-            saved = frozen(listOf(frame) + saved.take(19))
+        synchronized(this) {
+            val previous = live
+            if (this.generation != generation || room !== evidence ||
+                (previous != null && (previous.timestampNs >= timestampNs || previous.epoch > epoch))) return
+            if (previous == null || previous.epoch != epoch) {
+                tracks.clear()
+            } else if (timestampNs - previous.timestampNs > LIVE_NS) {
+                tracks.values.removeAll { it.anchor?.estimated != true }
+            }
+            val nodes = associate(observed, timestampNs, camera, geometry, samples)
+            val frame = SceneSnapshot(timestampNs, epoch, head, camera, intrinsics, frozen(nodes))
+            live = frame.copy(anchors = frozen(tracks.values.mapNotNull { it.anchor }))
+            val last = saved.firstOrNull()
+            if (nodes.isNotEmpty() && (last == null || timestampNs - last.timestampNs >= HISTORY_STEP_NS)) {
+                saved = frozen(listOf(frame) + saved.take(19))
+            }
         }
     }
 
@@ -186,7 +235,9 @@ class SceneGraph {
      * Only a second sighting can create a visible marker. A confirmed multi-view centre
      * can be re-identified from another viewpoint, even after turning away and coming back.
      */
-    private fun associate(observed: List<SceneNode>, now: Long, camera: RigidPose): List<SceneNode> {
+    private fun associate(
+        observed: List<SceneNode>, now: Long, camera: RigidPose, room: RoomEvidence?, samples: List<SurfaceSample>,
+    ): List<SceneNode> {
         val origin = camera.position
         tracks.values.removeAll {
             when {
@@ -195,10 +246,22 @@ class SceneGraph {
                 else -> false
             }
         }
+        if (refitNeeded && room != null) {
+            // Revalidate on the vision worker, even when the newest photo has no hits.
+            for (entry in tracks.entries) {
+                val track = entry.value
+                val held = track.anchor ?: continue
+                val refit = room.fit(held, track.origin, track.measured)?.takeIf { it.plausible() }
+                if (refit == null) rejected++
+                entry.setValue(track.copy(anchor = refit))
+            }
+            refitNeeded = false
+        }
         fun radius(node: SceneNode) = node.cornerRays.maxOf { (it - node.centerRay).length() }
         data class Match(val index: Int, val id: Long, val cost: Double)
         val matches = mutableListOf<Match>()
         for ((index, node) in observed.withIndex()) {
+            if (node.confidence < MIN_SIGHTING) continue
             val size = radius(node)
             for ((id, track) in tracks) {
                 val old = track.node
@@ -225,11 +288,40 @@ class SceneGraph {
             val id = if (matched[i] == 0L) nextId++ else matched[i]
             node.copy(id = id)
         }
-        for (node in nodes) {
+        for ((index, node) in nodes.withIndex()) {
+            if (node.confidence < MIN_SIGHTING) continue
             val track = tracks[node.id]
+            val sample = samples[index]
+            if (sample.contradicted) {
+                rejected++
+                tracks.remove(node.id)
+                continue
+            }
             val reference = track?.reference ?: Bearing(origin, node.centerRay)
-            val anchor = if (track == null) null else reference.resolve(node, camera, track.anchor)
-            tracks[node.id] = Track(node, now, origin, reference, anchor)
+            val hits = (track?.hits ?: 0) + 1
+            val best = maxOf(track?.best ?: 0f, node.confidence)
+            // Repeated weak hits are still weak. Never promote a single photo, even with mesh support.
+            val confirmed = hits >= 2 && when {
+                sample.front != null -> best >= .50f || (hits >= 3 && best >= .45f)
+                else -> best >= .65f || (hits >= 3 && best >= .50f)
+            }
+            val candidate = if (!confirmed) null else reference.resolve(node, camera, track?.anchor, sample.front)
+            val measured = if (candidate === track?.anchor) track?.measured == true else sample.front != null
+            val anchor = when {
+                candidate == null || !candidate.plausible() -> null
+                room == null -> candidate
+                else -> room.fit(candidate, origin, measured)?.takeIf { it.plausible() }
+            }
+            if (candidate != null && anchor == null) rejected++
+            if (anchor?.estimated == true) {
+                if (tracks.values.any { it.anchor?.duplicates(anchor) == true }) {
+                    duplicates++
+                    tracks.remove(node.id)
+                    continue
+                }
+                if (sample.front != null && candidate !== track?.anchor) surfaces++
+            }
+            tracks[node.id] = Track(node, now, origin, reference, anchor, hits, best, measured)
         }
         // Cap both scene geometry and candidate memory. A flood of single-frame false
         // positives cannot evict a confirmed box or reshuffle the other render slots.
@@ -246,8 +338,13 @@ class SceneGraph {
         return nodes
     }
 
+    private fun SceneAnchor.duplicates(other: SceneAnchor) =
+        estimated && id != other.id && label == other.label &&
+            (center - other.center).length() < minOf(.18, halfSize.x, other.halfSize.x)
+
     internal companion object {
         const val MAX_ANCHORS = 12
+        private const val MIN_SIGHTING = .40f
         private const val GUIDE_NS = 5_000_000_000L
         private const val LIVE_NS = 1_200_000_000L
         private const val TRACK_NS = 2_500_000_000L

@@ -9,6 +9,9 @@
  * Run: node --experimental-strip-types --no-warnings --test tests/unit/node/scene_raycast.test.ts
  */
 import test from 'node:test'
+import { PerspectiveCamera } from 'three'
+import { resolveDetections } from '../../../src/spatial/resolver.ts'
+import type { ARProvider } from '../../../src/ar/provider.ts'
 import assert from 'node:assert/strict'
 import {
   ADOPT_MIN_RAYS,
@@ -167,6 +170,7 @@ test('the image\'s aspect spreads the rays: a box on the right of the image land
   // The centre ray goes through u = 0.85: x / 4 = (2·0.85 - 1)·tan 30°·4/3.
   const x = 4 * (2 * 0.85 - 1) * TAN30 * (4 / 3)
   assert.ok(near(placed.worldPos.x, x, 1e-6), `${placed.worldPos.x} against ${x}`)
+  assert.ok(near(placed.obb!.size.x, 2 * 4 * TAN30 * (4 / 3) * 0.1), 'off-axis perspective uses depth along the optical axis')
   const squeezed = placeDetectionOnScene(room(), { ...CAMERA, aspect: 0.75 }, [0.8, 0.45, 0.9, 0.55], 'picture')
   assert.ok(squeezed && squeezed.worldPos.x < x, 'a narrower image puts the same fraction nearer the middle')
 })
@@ -180,9 +184,10 @@ test('a box low in the image, whose bottom row of rays lands on the floor: it st
   const len = Math.hypot(dy, 1)
   const t = 1.6 / (-dy / len)
   const baseZ = -t / len
-  const w = 2 * t * TAN30 * (4 / 3) * 0.2
-  const h = 2 * t * TAN30 * 0.25
-  const depth = Math.min(w, h)
+  // The optical depth sets apparent size. The room wall limits the back of the box.
+  const w = 2 * -baseZ * TAN30 * (4 / 3) * 0.2
+  const h = 2 * -baseZ * TAN30 * 0.25
+  const depth = baseZ - WALL_Z
   assert.ok(placed.obb)
   assert.ok(near(placed.obb.size.x, w) && near(placed.obb.size.y, h) && near(placed.obb.size.z, depth), JSON.stringify(placed.obb.size))
   assert.ok(near(placed.obb.center.y, h / 2), 'its bottom is on the floor')
@@ -364,4 +369,87 @@ test('a pointer ray: the nearest surface from 0.1 to 10 m, its object when it ha
   assert.equal(castSceneRay(scene, { x: 0, y: 1, z: 0 }, { x: 0, y: 1, z: 0 }), null, 'nothing above')
   assert.equal(castSceneRay(scene, { x: 0, y: 1, z: 0 }, { x: 0, y: 0, z: 0 }), null, 'no direction')
   assert.equal(castSceneRay(scene, { x: 0, y: 1.6, z: 0 }, { x: 0, y: 0, z: -1 }, undefined, { far: 4 }), null, 'the far wall is past the range asked for')
+})
+
+test('a kitchen mesh vetoes a competing chair without swallowing the cabinet or a small item in front', async () => {
+  const center = { x: 0, y: 1, z: -2.5 }
+  const size = { x: 1.4, y: 2, z: 0.5 }
+  const mesh = meshOf('cupboard', 'cabinet', center, size)
+  const geometry = boxGeometry(center, size)
+  const scene = room({ planes: [FAR_WALL], meshes: [mesh] })
+  const captureCamera = new PerspectiveCamera(CAMERA.fovYDeg, CAMERA.aspect)
+  captureCamera.position.copy(CAMERA.position)
+  let lookups = 0
+  let hitTests = 0
+  const provider = {
+    sceneGraph: { snapshot: () => scene, meshGeometry: () => { lookups++; return geometry } },
+    hitTest: () => { hitTests++; return null },
+  } as unknown as ARProvider
+  const bbox: [number, number, number, number] = [.33, .38, .67, .9]
+  const detections = await resolveDetections([
+    { label: 'dining chair', confidence: .97, description: '', bbox },
+    { label: 'cabinet', confidence: .9, description: '', bbox },
+    { label: 'mug', confidence: .9, description: '', bbox: [.47, .51, .53, .57] },
+  ], 1, { provider, captureCamera, cameraPose: { position: CAMERA.position, rotation: IDENTITY } })
+  assert.deepEqual(detections.map(d => d.label), ['cabinet', 'mug'])
+  assert.equal(detections[0]?.sceneObjectId, 'cupboard')
+  assert.equal(detections[0]?.obb?.basis, 'scene-mesh')
+  assert.equal(detections[1]?.obb?.basis, 'bbox-at-distance')
+  assert.equal(lookups, 1, 'one geometry read and validation per mesh per capture')
+  assert.equal(hitTests, 0, 'a rejected proposal must not reappear through a lower tier')
+})
+
+test('a giant mug against a measured wall is dropped but a genuine close phone hit still wins', async () => {
+  const captureCamera = new PerspectiveCamera(CAMERA.fovYDeg, CAMERA.aspect)
+  captureCamera.position.copy(CAMERA.position)
+  const scene = room({ source: 'arkit' })
+  const onCup = { position: { x: 0, y: 1.6, z: -.65 }, rotation: IDENTITY, distance: .65 }
+  const run = (hit: typeof onCup | null) => resolveDetections(
+    [{ label: 'mug', confidence: .95, description: '', bbox: [.36, .4, .64, .6] }],
+    1, {
+      captureCamera,
+      provider: { sceneGraph: { snapshot: () => scene }, hitTest: () => hit } as unknown as ARProvider,
+      cameraPose: { position: CAMERA.position, rotation: IDENTITY },
+    })
+  assert.deepEqual(await run(null), [])
+  assert.deepEqual((await run(onCup))[0]?.worldPos, onCup.position)
+})
+
+test('the floor and ceiling bound an estimate, keeping its world point inside the room', () => {
+  const placed = placeDetectionOnScene(room({ ceilingY: 2.35 }), CAMERA, [.18, .05, .82, .97], 'mural')
+  assert.ok(placed?.obb)
+  assert.ok(placed.obb.center.y + placed.obb.size.y / 2 <= 2.35 + 1e-6)
+  assert.ok(placed.obb.center.y - placed.obb.size.y / 2 >= -1e-6)
+  assert.deepEqual(placed.worldPos, placed.obb.center)
+})
+
+test('a standing object needs foreground mesh evidence when the same rays land on a bare room wall', () => {
+  const box: [number, number, number, number] = [.43, .67, .57, .83]
+  const camera = { ...CAMERA }
+  const onMesh = (z: number, label: string, floor = FLOOR) => {
+    const center = { x: 0, y: 1.25, z }
+    const size = { x: 2, y: 2.5, z: .05 }
+    const scene = room({ planes: [floor, FAR_WALL], meshes: [meshOf('mesh', null, center, size)] })
+    return placeDetectionOnScene(scene, camera, box, label, () => boxGeometry(center, size))
+  }
+  assert.equal(onMesh(-4, 'dining chair')?.rejected, 'scene-conflict')
+  assert.equal(onMesh(-4.04, 'dining chair')?.rejected, 'scene-conflict', 'a 1.5 cm mesh offset still corroborates a wall')
+  assert.equal(onMesh(-4.25, 'dining chair')?.rejected, undefined, 'a distant mesh is not corroboration')
+  assert.equal(onMesh(-4, 'picture')?.rejected, undefined, 'a picture may lie on the wall')
+  const partial = plane('small-floor', 'floor', { x: 0, y: 0, z: 0 }, IDENTITY,
+    [[-1, -1], [1, -1], [1, 1], [-1, 1]], 'horizontal')
+  const separate = onMesh(-3.5, 'office chair', partial)
+  assert.ok(separate?.obb)
+  assert.equal(separate.rejected, undefined, 'the floor has not grown to this foreground surface')
+  assert.ok(separate.obb.size.z > WALL_OBJECT_DEPTH_M, 'a free-standing chair is not a flat sign')
+  assert.ok(near(separate.obb.center.z + separate.obb.size.z / 2, -3.475))
+})
+
+test('estimates use loose class limits but a measured object keeps its actual size', () => {
+  const wide: [number, number, number, number] = [.38, .44, .62, .56]
+  assert.equal(placeDetectionOnScene(room(), CAMERA, wide, 'chair')?.rejected, 'size')
+  const giant = volume('chair', 'chair', { x: 0, y: 1, z: -3 }, { x: 1.6, y: 2, z: 1 })
+  const adoption = placeDetectionOnScene(room({ volumes: [giant] }), CAMERA, wide, 'chair')
+  assert.equal(adoption?.rejected, undefined)
+  assert.deepEqual(adoption?.obb?.size, giant.size)
 })

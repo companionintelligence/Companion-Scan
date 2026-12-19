@@ -14,7 +14,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import * as THREE from 'three'
 import { XrSessionPanel, pressedByXrPanel } from '../../../src/ar/xr-session-panel.ts'
-import { PANEL_PX, panelButtons, panelPointToWorld, type PanelState } from '../../../src/ar/xr-panel-layout.ts'
+import { PANEL_PX, panelButtons, panelLines, panelPointToWorld, type PanelState } from '../../../src/ar/xr-panel-layout.ts'
 import { ADD_MANUAL_TAG_EVENT, type AddManualTagDetail } from '../../../src/shared/scan-events.ts'
 import { NO_CATEGORY_GROUP, TAG_MENU } from '../../../src/shared/thing-categories.ts'
 import type { SceneCapability } from '../../../src/ar/provider.ts'
@@ -119,6 +119,7 @@ class Rig {
   time = 1_000
   readonly session: XRSession
   readonly panel: XrSessionPanel
+  readonly world = new THREE.Scene()
   readonly page = stubPage()
 
   constructor(scene: SceneCapability | null, camera: 'live' | 'no-images' = 'live') {
@@ -131,7 +132,7 @@ class Rig {
       },
       removeEventListener() {},
     } as unknown as XRSession
-    this.panel = new XrSessionPanel(new THREE.Scene(), this.session, {
+    this.panel = new XrSessionPanel(this.world, this.session, {
       refSpace: () => this.refSpace as XRReferenceSpace,
       describePose: () => 'pose: the camera (one view)',
       sceneGraph: () => scene,
@@ -427,4 +428,73 @@ test('A sustained turn retrieves controls for pinch-only users, while a short gl
   assert.deepEqual(position(), before)
   rig.panel.onFrame(rig.frame(), turned, 3300)
   assert.ok(before.z < 0 && position().z > 0)
+})
+
+test('sync is available on the walk with a measured floor, with a live baseline and one mark', (t) => {
+  t.mock.method(console, 'log', () => {})
+  const { scene } = stubScene()
+  const room = floorScene()
+  scene.snapshot = () => room
+  const rig = new Rig(scene)
+  rig.tick()
+  assert.equal(panelButtons(rig.state).some(b => b.action === 'tag-sync'), false)
+  room.planes[0]!.epoch = 2
+  rig.tick(1100)
+  rig.press('tag-sync')
+  assert.equal(rig.state.tag?.sync, 'origin')
+  rig.press('tag-back')
+  assert.equal(rig.state.mode, 'scan')
+  rig.press('tag-sync')
+  const point = (x: number) => {
+    rig.aimAtPoint({ x, y: 0, z: -1.5 })
+    rig.tick()
+  }
+  point(0)
+  rig.select()
+  point(.55)
+  assert.equal(rig.state.tag?.sync, 'heading')
+  assert.match(panelLines(rig.state).join(' '), /55 cm.*5 cm farther/)
+  point(.599)
+  assert.deepEqual(rig.state.tag?.floorAim, { ready: false, distanceCm: 59 })
+  assert.equal(rig.world.getObjectByName('sync origin')?.visible, true)
+  assert.equal(rig.world.getObjectByName('sync direction')?.visible, true)
+  rig.select()
+  assert.equal(rig.state.tag?.sync, 'heading')
+  point(1.05)
+  assert.match(panelLines(rig.state).join(' '), /105 cm.*save/i)
+  assert.doesNotMatch(panelLines(rig.state).join(' '), /farther/)
+  rig.select()
+  rig.tick()
+  assert.equal(rig.state.mode, 'scan')
+  assert.equal(rig.world.getObjectByName('sync origin')?.visible, false)
+  assert.equal(panelButtons(rig.state).find(b => b.action === 'tag-sync')?.enabled, false)
+  rig.panel.dispose()
+  assert.equal(rig.world.children.length, 0)
+})
+
+test('a tracking reset between presses invalidates the first corner and asks for a fresh pair', (t) => {
+  t.mock.method(console, 'log', () => {})
+  const { scene } = stubScene()
+  let epoch = 3
+  scene.snapshot = () => {
+    const room = floorScene()
+    room.planes[0]!.epoch = epoch
+    return room
+  }
+  const rig = new Rig(scene)
+  rig.tick()
+  rig.press('tag-sync')
+  rig.aimAtPoint({ x: 0, y: 0, z: -1.5 })
+  rig.select()
+  assert.equal(rig.state.tag?.sync, 'heading')
+  epoch++
+  rig.aimAtPoint({ x: 1, y: 0, z: -1.5 })
+  rig.select()
+  rig.tick()
+  assert.equal(rig.state.tag?.sync, 'origin')
+  assert.match(panelLines(rig.state).join(' '), /tracking changed/i)
+  assert.equal(rig.world.getObjectByName('sync origin')?.visible, false)
+  rig.press('tag-back')
+  assert.equal(rig.state.syncStatus, 'ready')
+  rig.panel.dispose()
 })

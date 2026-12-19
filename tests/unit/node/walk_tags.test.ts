@@ -128,11 +128,12 @@ test('floor sync accepts coincident room mesh triangles only within the measured
   assert.equal(floorHit({ ...both, meshes: [{ ...mesh, epoch: 5 }] }, hit), null)
 })
 
-test('sync direction needs a half-metre baseline and one floor epoch. Removed marks are absent from export', () => {
+test('sync direction needs a 60 cm baseline and one floor epoch. Removed marks are absent from export', () => {
   const origin = floorHit(room, castSceneRay(room, eye, { x: 0, y: -1, z: -1 }))!
   assert.equal(origin.epoch, 4)
   const heading = (x: number) => ({ ...origin, position: { ...origin.position, x } })
-  assert.equal(floorMark(origin, heading(0.1)), null)
+  assert.equal(floorMark(origin, heading(0.59)), null)
+  assert.ok(floorMark(origin, heading(0.6)))
   assert.equal(floorMark(origin, { ...heading(2), epoch: 5 }), null)
   const mark = floorMark(origin, heading(2))!
   assert.deepEqual(mark.forward, { x: 1, y: 0, z: 0 })

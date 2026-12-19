@@ -102,6 +102,7 @@ internal class ApprovedRoom(
     val epoch: Int, private val planes: List<RoomPlane>, private val mesh: RoomMesh? = null,
     val sync: SyncPoint? = null, private val boxes: List<SceneAnchor> = emptyList(),
 ) {
+    val fittingMesh get() = mesh
     val boxCount get() = boxes.size
 
     /** Freeze only the final, explicit edits. Raw detector guesses and deleted markers stay out. */
@@ -126,6 +127,8 @@ internal class ApprovedRoom(
     fun covers(camera: Vec3) = planes.any {
         it.label == "Floor" && intersection(it.corners, camera, -Vec3.Y) != null
     }
+
+    fun acceptsMark(id: Long, p: Vec3) = planes.any { it.containsSyncMark(id, p) }
 
     fun withPoint(point: SyncPoint): ApprovedRoom? =
         if (point.valid(epoch, planes)) ApprovedRoom(epoch, planes, mesh, point, boxes) else null
@@ -178,6 +181,8 @@ internal class RoomOffer(
  * Never substitute later MRUK geometry for the outlines and optional mesh the person reviewed. */
 internal class RoomWalk(private val source: RoomCapture, private val approved: ApprovedRoom) {
     val epoch get() = approved.epoch
+    val fittingMesh get() = approved.fittingMesh
+    fun acceptsMark(id: Long, p: Vec3) = approved.acceptsMark(id, p)
     fun mismatch(current: Int, planes: List<RoomPlane>) = source.mismatch(current, planes)
 
     /** Camera coverage of the actual reviewed contour, not the bounding rectangle or

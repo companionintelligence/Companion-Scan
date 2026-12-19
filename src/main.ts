@@ -3923,6 +3923,9 @@ async function main() {
   // (src/ar/reanchor-flow.ts). Resolves true when it made a calibration.
   async function calibrateScan(options: { afterTrackingLoss?: boolean } = {}): Promise<boolean> {
     if (!selectedProject) return false
+    // An HTML-only prompt would stall startup or re-anchoring inside AR. The in-session panel
+    // offers Sync point on the measured floor and does not need the phone's calibration sheet.
+    if (activeWebXR(provider)?.requiresImmersiveControls) return false
     // Read before the calibration flow, so the unit stamped on it can say whether a point was measured
     // before the scale was ready (see engine-config.ts). Read for each flow, not once.
     const calibrationStartedAt = performance.now()
@@ -5531,11 +5534,15 @@ async function createWebRuntimeProvider(): Promise<ARProvider> {
   return createWebXRProvider()
 }
 
-/** Native and browser fallbacks can both delegate to a tracking-only WebXR session. */
-function headsetPreview(provider: ARProvider): boolean {
+/** Native and browser fallbacks can both delegate to a WebXR session. */
+function activeWebXR(provider: ARProvider): WebXRProvider | null {
   let active = provider instanceof NativeARProvider ? provider.webRuntime() : provider
   if (active instanceof FallbackARProvider) active = active.runtime()
-  return active instanceof WebXRProvider && active.trackingOnly
+  return active instanceof WebXRProvider ? active : null
+}
+
+function headsetPreview(provider: ARProvider): boolean {
+  return activeWebXR(provider)?.trackingOnly ?? false
 }
 
 /**

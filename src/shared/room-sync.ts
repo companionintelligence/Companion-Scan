@@ -1,6 +1,9 @@
 import { pointInPolygon } from '../ar/scene-geometry.ts'
 import type { Vec3, FloorPlanFile } from '../world/types.ts'
 
+/** Use a baseline long enough to compare the direction across phones and headsets. */
+export const MIN_SYNC_DISTANCE_M = 0.6
+
 export interface SyncAnchor {
   label: 'Sync point'
   epoch: number
