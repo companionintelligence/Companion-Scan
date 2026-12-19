@@ -6,6 +6,7 @@ from itertools import combinations
 
 import numpy as np
 from PIL import Image
+from scipy.spatial import cKDTree
 
 from mask_geometry import lens, overlap, pose
 from scan_tag_models import RF_SMALL, REVISIONS
@@ -13,6 +14,7 @@ from scan_tag_models import RF_SMALL, REVISIONS
 RF = "rf-detr-seg-small"
 SAM = "grounded-sam2"
 ALIASES = {"tv": "monitor", "dining table": "table", "couch": "sofa"}
+LARGE_FURNITURE = {"bed", "table", "sofa"}
 
 
 def read_evidence(path, args, limit):
@@ -81,6 +83,10 @@ def review(group, frames, rows):
              if u != v and np.linalg.norm(p-q) >= 0.05]
     if not pairs:
         return "needs-another-view"
+    # Even two agreeing detectors can label a handle or toy as room furniture.
+    # Keep the photos when the *entire* measured fragment spans under 25 cm.
+    if group["label"] in LARGE_FURNITURE | {"chair"} and max(group["visibleSizeM"].values()) < 0.25:
+        return "weak-evidence"
     if any("confirmedBy" in mask for _, _, mask in observations.values()):
         return None
     strong = {digest for digest, _, mask in observations.values() if mask["detectorScore"] >= 0.55}
@@ -110,10 +116,10 @@ def review(group, frames, rows):
     return "weak-evidence"
 
 
-def projected_views(cells, group, frames, rows, cache):
+def projected_views(cells, group, frames, rows, cache, *, visible_fraction=0.50, corroborate=False):
     """Count views in which the measured surface falls inside another silhouette."""
     points = (np.asarray(cells)[:, :3] + 0.5) * 0.05
-    hits = set()
+    hits = {}
     for name, index in group["views"].items():
         frame, row = frames[name], rows[name][0]
         intrinsics = row["depth"]["intrinsics"] if frame["depthSource"] == "color-frame" else row["intrinsics"]
@@ -124,22 +130,48 @@ def projected_views(cells, group, frames, rows, cache):
         u = (cx + fx*x/np.maximum(-z, 0.1))/w
         v = (cy - fy*y/np.maximum(-z, 0.1))/h
         visible = (z < -0.1) & (u >= 0) & (u < 1) & (v >= 0) & (v < 1)
-        if visible.sum() < 0.50 * len(points):
+        if visible.sum() < visible_fraction * len(points):
             continue
         key = (name, index)
         if key not in cache:
             cache[key] = footprint(frame["instances"][index], (w, h))
         mask = cache[key]
         pixels = mask[(v[visible]*mask.shape[0]).astype(int), (u[visible]*mask.shape[1]).astype(int)]
-        if pixels.mean() >= 0.70:
-            hits.add(frame["sha256"])
-    return hits
+        score = pixels.mean()
+        if corroborate:
+            if score < 0.25:
+                return set()  # a clear counterexample in a different view
+            if score >= 0.60 and "confirmedBy" in frame["instances"][index]:
+                hits[frame["sha256"]] = (position, score)
+        elif score >= 0.70:
+            hits[frame["sha256"]] = (position, score)
+    if corroborate and not any(max(s, t) >= 0.80 and np.linalg.norm(p-q) >= 0.10
+                               for (p, s), (q, t) in combinations(hits.values(), 2)):
+        return set()
+    return set(hits)
+
+
+def opposite_sides(a, b, frames, rows, cache):
+    """Two surfaces can meet at a seam yet share no exact 5 cm cell."""
+    if (a["label"] != b["label"] or a["label"] not in LARGE_FURNITURE or
+            a["views"].keys() & b["views"].keys() or
+            abs(a["worldPos"]["y"] - b["worldPos"]["y"]) > 0.10):
+        return False
+    # Require at least three nearby samples in each direction. Reject disjoint
+    # furniture if either side does not project into two independently verified
+    # masks of the other, or if any clear view contradicts the proposed match.
+    v, w = (np.asarray(g["cells5cm"])[:, :3] for g in (a, b))
+    if any(np.count_nonzero(cKDTree(x).query(y, p=np.inf)[0] <= 1) < 3 for x, y in ((v, w), (w, v))):
+        return False
+    left = projected_views(a["cells5cm"], b, frames, rows, cache, corroborate=True)
+    right = projected_views(b["cells5cm"], a, frames, rows, cache, corroborate=True)
+    return bool(left and right) and not left & right
 
 
 def duplicate(a, b, shared, frames, rows, cache):
     """Only suppress a competing tag. Never extend its peer's measured geometry."""
     if shared < 3:
-        return False
+        return opposite_sides(a, b, frames, rows, cache)
     na, nb = len(a["cells5cm"]), len(b["cells5cm"])
     iou = shared / (na + nb - shared)
     if iou >= 0.70:
@@ -168,10 +200,13 @@ def duplicate(a, b, shared, frames, rows, cache):
         return False
     # Opposite sides of a large object can have very little common depth.
     # Require reciprocal reprojection in at least three different photos.
-    ab = projected_views(a["cells5cm"], b, frames, rows, cache)
+    # A close crop need not cover half a large object. Only allow this
+    # exception if most of its own measured footprint is shared.
+    fraction = 0.10 if shared >= 0.55 * min(na, nb) else 0.50
+    ab = projected_views(a["cells5cm"], b, frames, rows, cache, visible_fraction=fraction)
     if not ab:
         return False
-    ba = projected_views(b["cells5cm"], a, frames, rows, cache)
+    ba = projected_views(b["cells5cm"], a, frames, rows, cache, visible_fraction=fraction)
     return bool(ba) and len(ab | ba) >= 3
 
 
@@ -200,7 +235,8 @@ def review_groups(groups, frames, rows):
         if same:
             # A second distinct confirmation outranks a broad unverified crop.
             # Beyond that, extra shots of one side should not beat full coverage.
-            candidates.sort(key=lambda g: (-min(2, confirmations(g)), -len(g["cells5cm"])))
+            candidates.sort(key=lambda g: (-min(2, confirmations(g)), -confirmations(g)/len(g["views"]),
+                                           -len(g["cells5cm"])))
         else:
             candidates.sort(key=lambda g: (-confirmations(g), -g["confidence"] if confirmations(g) else 0))
         for group in candidates:

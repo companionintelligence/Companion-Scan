@@ -30,6 +30,11 @@ def checked_fixed(path, engine, threshold, folder, names):
             not re.fullmatch(r"[\w .,:()/-]{1,100}", result["device"]) or
             [f["file"] for f in result["frames"]] != names):
         raise ValueError("Unexpected model or frames")
+    config = (models.ROOT / model.split("/")[1] / "config.json").read_bytes()
+    if hashlib.sha256(config).hexdigest() != models.FILES[model]["config.json"]:
+        raise ValueError("Invalid local label config")
+    labels = {label: model == models.EOMT and int(i) in models.SURFACES
+              for i, label in json.loads(config)["id2label"].items() if label != "N/A"}
     for f in result["frames"]:
         photo = folder / f["file"]
         if photo.is_symlink() or not photo.is_file() or photo.stat().st_size > sam.MAX_OUTPUT:
@@ -46,15 +51,22 @@ def checked_fixed(path, engine, threshold, folder, names):
             raise ValueError("Invalid mask frame")
         for item in f["instances"]:
             if (set(item) != {"label", "areaPx", "centroidPx", "bboxPx", "maskPng", "predictedIoU", "review", "detectorScore"} or
-                    not re.fullmatch(r"[\w .,/()-]{1,80}", item["label"]) or
-                    item["predictedIoU"] is not None or not 0 <= item["detectorScore"] <= 1 or
+                    item["label"] not in labels or type(item["detectorScore"]) not in (float, int) or
+                    item["predictedIoU"] is not None or not threshold - .000001 <= item["detectorScore"] <= 1 or
+                    type(item["areaPx"]) is not int or
+                    not all(type(x) is int for x in item["bboxPx"]) or
                     not isinstance(item["review"], list) or
                     any(flag not in ("near-full-frame", "surface") for flag in item["review"]) or
-                    len(item["centroidPx"]) != 2 or not 0 <= item["centroidPx"][0] < w or not 0 <= item["centroidPx"][1] < h):
+                    ("surface" in item["review"]) != labels[item["label"]] or
+                    len(item["centroidPx"]) != 2 or len(item["bboxPx"]) != 4 or
+                    not all(type(x) in (float, int) and item["bboxPx"][i] <= x <= item["bboxPx"][i+2]
+                            for i, x in enumerate(item["centroidPx"]))):
                 raise ValueError("Invalid mask attributes")
             with Image.open(io.BytesIO(base64.b64decode(item["maskPng"], validate=True))) as mask:
                 if mask.format != "PNG" or mask.size != (w, h) or mask.mode not in ("1", "L"):
                     raise ValueError("Invalid mask format")
+                if "transparency" in mask.info or (mask.mode == "L" and any(mask.histogram()[1:255])):
+                    raise ValueError("Nonbinary mask")
                 bounds = mask.getbbox()
                 if (not bounds or [bounds[0], bounds[1], bounds[2]-1, bounds[3]-1] != item["bboxPx"] or
                         w*h-mask.histogram()[0] != item["areaPx"] or

@@ -156,31 +156,51 @@ class GeometryTests(unittest.TestCase):
         from room_crosscheck import review_groups, SAM
         # Cameras see the entire bed, but depth registration only resolves
         # the left or right portion. The two depth strips share two columns.
-        for same_object in (True, False):
-            with self.subTest(same_object=same_object):
+        for case in ("overlap", "one-way", "adjacent", "opposite", "unconfirmed"):
+            with self.subTest(case=case):
+                partial = case in ("opposite", "adjacent", "unconfirmed")
                 self.frames.clear()
                 path = self.folder / "keyframes.jsonl"
                 path.write_text("")
                 for i in range(4):
                     offset = 2*i
-                    start = 8 if i < 2 or same_object else 17
+                    start = 8 if i < 2 or case not in ("adjacent", "one-way") else (18 if partial else 17)
                     self.add_frame(x=1+offset*0.05, image_sha=str(i)*64,
                                    spans=((start-offset, start+20-offset),))
                     item = self.frames[-1]["instances"][0]
                     item.update(label="bed", maskSource=SAM, predictedIoU=0.95)
+                    if case in ("opposite", "adjacent"):
+                        item["confirmedBy"] = "rf-detr-seg-small"
                 rows = [json.loads(line) for line in path.read_text().splitlines()]
                 for i, row in enumerate(rows):
                     values = np.zeros((40, 40), dtype="<u2")
-                    start = (8 if i < 2 else 17) - 2*i
-                    values[:, start:start+11] = 2000
+                    count = 10 if partial else 11
+                    start = (8 if i < 2 else 28-count) - 2*i
+                    values[:, start:start+count] = 2000
                     raw = zlib.compress(values.tobytes())
                     (self.folder / row["depth"]["file"]).write_bytes(raw)
                     row["depthSha256"] = hashlib.sha256(raw).hexdigest()
                 path.write_text("".join(json.dumps(row)+"\n" for row in rows))
                 tags = lift(self.folder, self.frames, review_groups=review_groups)
-                self.assertEqual(len(tags), 1 if same_object else 2)
+                self.assertEqual(len(tags), 1 if case in ("overlap", "opposite") else 2)
                 self.assertTrue(all(len(tag["views"]) == 2 for tag in tags))
                 self.assertTrue(all(max(cell[3] for cell in tag["cells5cm"]) == 2 for tag in tags))
+
+    def test_furniture_fragments_stay_in_photos_even_when_detectors_agree(self):
+        from room_crosscheck import review_groups, SAM
+        for i in range(2):
+            self.add_frame(x=1+i*0.1, image_sha=str(i)*64, spans=((6-2*i, 10-2*i), (24-2*i, 28-2*i)))
+            for item, label in zip(self.frames[-1]["instances"], ("chair", "cup")):
+                item.update(label=label, maskSource=SAM, predictedIoU=0.95, confirmedBy="rf-detr-seg-small")
+                mask = np.zeros((40,40), dtype=bool)
+                left = (6 if label=="chair" else 24) - 2*i
+                mask[15:20, left:left+5] = True
+                buf = io.BytesIO()
+                Image.fromarray(mask).save(buf, format="PNG")
+                item.update(areaPx=25, maskPng=base64.b64encode(buf.getvalue()).decode())
+        tags = lift(self.folder, self.frames, review_groups=review_groups)
+        self.assertEqual([tag["label"] for tag in tags], ["cup"])
+        self.assertEqual(self.frames[0]["instances"][0]["review"], ["weak-evidence"])
 
     def test_triplet_needs_an_independent_third_mask(self):
         from room_crosscheck import review_groups, SAM

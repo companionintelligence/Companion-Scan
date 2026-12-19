@@ -66,3 +66,12 @@ test('runWithDeadline: a child whose pipes stay open past the grace period retur
       await fs.rm(dir, { recursive: true })
     }
   })
+
+test('runWithDeadline: cancellation during spawn still terminates the child', async () => {
+  const stop = new AbortController()
+  const pending = runWithDeadline(process.execPath, { args: ['-e', 'setTimeout(() => {}, 300)'] }, 5000, 500, stop.signal)
+  stop.abort(new Error('cancelled while starting'))
+  const result = await pending
+  assertEquals(result.success, false)
+  assertStringIncludes(result.timeoutReason ?? '', 'aborted by its job')
+})

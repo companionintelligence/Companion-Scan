@@ -6,6 +6,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 import numpy as np
 from PIL import Image
 
@@ -20,6 +21,12 @@ class PeerMasks(unittest.TestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.root = Path(folder.name)
+        config = self.root / RF_SMALL.split("/")[1] / "config.json"
+        config.parent.mkdir()
+        config.write_text(json.dumps({"id2label": {"1": "chair", "2": "N/A"}}))
+        from scan_tag_models import FILES
+        self.enterContext(patch("scan_tag_models.ROOT", self.root))
+        self.enterContext(patch.dict(FILES[RF_SMALL], {"config.json": hashlib.sha256(config.read_bytes()).hexdigest()}))
         frame = self.root / "kf-00002.jpg"
         Image.new("RGB", (20, 15)).save(frame)
         mask = np.zeros((15, 20), dtype=bool)
@@ -49,7 +56,9 @@ class PeerMasks(unittest.TestCase):
     def test_mask_cannot_alter_geometry_or_supply_a_tag(self):
         for changes in [dict(areaPx=1), dict(bboxPx=[1, 2, 4, 5]), dict(maskPng="broken"),
                         dict(review=["overlapping-object"]), dict(confirmedBy="untrusted"),
-                        dict(detectorScore=1.1), dict(predictedIoU=0.7), dict(centroidPx=[100, 0])]:
+                        dict(detectorScore=1.1), dict(detectorScore=True), dict(detectorScore=.1), dict(label="N/A"),
+                        dict(label="unexpected"), dict(review=["surface"]), dict(centroidPx=[0, 0]),
+                        dict(predictedIoU=0.7), dict(centroidPx=[100, 0])]:
             data = deepcopy(self.data)
             data["frames"][0]["instances"][0].update(changes)
             with self.assertRaises(ValueError):

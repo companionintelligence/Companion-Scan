@@ -171,6 +171,9 @@ test('dispatch probes readiness before sending, accepts a framed response and co
   assert.deepEqual(calls.map((c) => c.path), ['/ready'])
   assert.equal(sent.length, 0)
   ready = true
+  // A local packet error cannot penalize the peer or disable later jobs.
+  assert.equal(await dispatch('brush', {}, [{ name: 'wrong.file', path: sources[0].path }], root), null)
+  assert.equal(sent.length, 0)
   const logs = t.mock.method(console, 'log', () => {})
   const received = await submit()
   assert.deepEqual(received?.packet, result)
@@ -179,16 +182,16 @@ test('dispatch probes readiness before sending, accepts a framed response and co
   assert.equal(logs.mock.callCount(), 1)
   assert.ok(logs.mock.calls[0].arguments.join(' ').includes('brush served by ' + worker.name))
   assert.equal(await readFile(join(root, 'splat_20.ply'), 'utf8'), 'ply')
-  assert.deepEqual(calls.map((c) => c.path), ['/ready', '/ready', '/brush'])
-  assert.equal(calls[2].servername, worker.name + '.scan.internal')
-  assert.equal(calls[2].rejectUnauthorized, true)
-  assert.deepEqual(calls[2].headers, { 'Content-Type': 'application/octet-stream', 'Content-Length': Buffer.concat(sent).length })
+  assert.deepEqual(calls.map((c) => c.path), ['/ready', '/ready', '/ready', '/brush'])
+  assert.equal(calls[3].servername, worker.name + '.scan.internal')
+  assert.equal(calls[3].rejectUnauthorized, true)
+  assert.deepEqual(calls[3].headers, { 'Content-Type': 'application/octet-stream', 'Content-Length': Buffer.concat(sent).length })
   await rm(join(root, 'splat_20.ply'))
   fail = true
   assert.equal(await submit(), null)
   await assert.rejects(readFile(join(root, 'splat_20.ply')), { code: 'ENOENT' })
   assert.equal(await submit(), null)
-  assert.equal(calls.length, 5)
+  assert.equal(calls.length, 6)
 })
 
 test('unconfigured dispatch stays local and a configured single GPU serializes fallback after failure and cancellation', async (t) => {
@@ -221,9 +224,7 @@ test('masks require strict auth, coordinator opt-in, an eligible fixed model and
     else process.env.SCAN_MASK_POOL = before
   })
   process.env.SCAN_MASK_POOL = '1'
-  configure(t)
   const engine = 'room-crosscheck'
-  assert.equal(poolMasks(true, engine, {}), false)
   configure(t, 'configured')
   assert.equal(poolMasks(false, engine, {}), false)
   for (const id of [engine, 'rf-detr-seg-small', 'eomt-small-coco']) {

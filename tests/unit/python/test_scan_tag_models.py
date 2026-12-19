@@ -104,5 +104,23 @@ class MaskModels(unittest.TestCase):
                          masks[:1])
 
 
+def load_tests(loader, tests, pattern):
+    # The lightweight model contract runs without numerical packages. Include
+    # real pixel and geometry checks in npm run verify on CPU-capable builds.
+    if pattern == "test_scan_tag_models.py":
+        try:
+            import scipy
+            import numpy
+            import PIL
+        except ModuleNotFoundError:
+            def unavailable():
+                raise unittest.SkipTest("Install scripts/requirements-vps-cpu.txt for indoor mask tests")
+            tests.addTest(unittest.FunctionTestCase(unavailable))
+        else:
+            for name in ("test_fuse_masks", "test_indoor_sampling", "test_mask_geometry"):
+                tests.addTests(loader.loadTestsFromName(name))
+    return tests
+
+
 if __name__ == "__main__":
     unittest.main()
