@@ -27,6 +27,7 @@ import {
   resolveSplatPlacement,
   scanArtifactBase,
   splatManifestUrl,
+  staleSplatDerivative,
   type SplatPlace,
   type SplatTrainManifest,
 } from './splat-layer.ts'
@@ -65,6 +66,8 @@ export interface DetectLabelMarker {
 export interface ScanDetectLayer {
   scanId: string
   manifest: SplatDetectManifest
+  /** Detection succeeded, but its coordinates no longer describe this scan. */
+  unavailable?: string
   /** Wireframe-box group, ready to attach under the scan root. It carries the splat's own placement there. */
   boxesGroup: THREE.Group
   /** Label text and box for each detected object. */
@@ -124,23 +127,6 @@ export function buildDetectBoxes(objects: DetectObject[]): {
 }
 
 /**
- * The detector reads the splat's own file, so its boxes are in that file's frame and take the splat's placement
- * (./splat-layer.ts). With no trained splat it ran on LingBot's cloud, and they stay in the cloud's frame.
- */
-async function placeWithSplat(
-  boxes: THREE.Group,
-  scan: ScanManifest,
-  fetcher: (url: string) => Promise<Response>,
-  place: SplatPlace,
-): Promise<void> {
-  const response = await fetcher(splatManifestUrl(scan))
-  if (!response.ok) return
-  const train = (await response.json()) as SplatTrainManifest
-  if (train.status !== 'ok') return
-  resolveSplatPlacement(train, await fetchScanSplatAlign(scan, train, fetcher), scan, place).place(boxes)
-}
-
-/**
  * Fetch a scan's splat-detect sidecars and build the box overlay. Returns null
  * when the scan has no detect manifest yet (the job hasn't run). `fetcher` is
  * injectable so callers can add an access token / route it at a test server,
@@ -161,6 +147,26 @@ export async function fetchScanDetectLayer(
     return { scanId: scan.scanId, manifest, boxesGroup: empty, labels: [], objectCount: 0 }
   }
 
+  // A retrain can leave the previous interactions file in place. Never draw or crop
+  // those boxes in the new coordinate frame. LingBot boxes belong to a different source.
+  const unavailable = (message: string): ScanDetectLayer =>
+    ({ scanId: scan.scanId, manifest, boxesGroup: empty, labels: [], objectCount: 0, unavailable: message })
+  if ((manifest.scanId && manifest.scanId !== scan.scanId) ||
+      (manifest.sessionId && scan.sessionId && manifest.sessionId !== scan.sessionId)) {
+    return unavailable('These boxes belong to another scan. Run Detect objects again.')
+  }
+  let train: SplatTrainManifest | undefined
+  if (manifest.input !== 'lingbot-point-cloud') {
+    const response = await fetcher(splatManifestUrl(scan))
+    if (response.ok) train = (await response.json()) as SplatTrainManifest
+    if (manifest.input === 'splat' && train?.status !== 'ok') {
+      return unavailable('The source splat is unavailable. Check training before reviewing objects.')
+    }
+    if (train?.status === 'ok' && staleSplatDerivative(train, manifest)) {
+      return unavailable('These boxes do not match the current splat. Run Detect objects again.')
+    }
+  }
+
   const interactionsResp = await fetcher(detectInteractionsUrl(scan))
   if (!interactionsResp.ok) {
     return { scanId: scan.scanId, manifest, boxesGroup: empty, labels: [], objectCount: manifest.objectCount ?? 0 }
@@ -172,7 +178,9 @@ export async function fetchScanDetectLayer(
     console.warn('[splat-detect] interactions parse failed:', e)
   }
   const { group, labels } = buildDetectBoxes(objects)
-  if (objects.length > 0 && manifest.input !== 'lingbot-point-cloud') await placeWithSplat(group, scan, fetcher, place)
+  if (objects.length > 0 && train?.status === 'ok') {
+    resolveSplatPlacement(train, await fetchScanSplatAlign(scan, train, fetcher), scan, place).place(group)
+  }
   return {
     scanId: scan.scanId,
     manifest,

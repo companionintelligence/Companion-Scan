@@ -94,6 +94,46 @@ class CaptureSweepTest {
     }
 
     @Test
+    fun arcCenterMustFitTheActualImageIncludingRollAndPrincipalPoint() {
+        val lens = PinholeIntrinsics(850.0, 850.0, 400.0, 400.0, 800, 800)
+        fun step(i: Int, roll: Boolean, drift: Boolean): RigidPose {
+            val x = i * .08
+            val yaw = -Math.toDegrees(kotlin.math.atan2(x, 2.0))
+            val camera = pose(yaw + if (drift && i == 4) 8.0 else 0.0, x)
+            return if (roll) camera.copy(rotation = camera.rotation * Quat.fromAxisAngle(Vec3.Z, Math.PI / 2)) else camera
+        }
+        fun arc(k: PinholeIntrinsics, roll: Boolean = false) = (0..7).fold(CaptureSweep()) { s, i ->
+            s.including(step(i, roll, true), 2, i * 500.0, k)
+        }
+        // The same eight-degree deviation fits a wide lens. With a narrow
+        // horizontal crop it fits only when the sensor is turned on its side.
+        assertTrue(arc(lens).arc!!.complete)
+        val narrow = lens.copy(fx = 4000.0)
+        assertTrue(arc(narrow, roll = true).arc!!.complete)
+        assertFalse(arc(lens.copy(cx = 60.0)).arc!!.complete)
+        var cropped = arc(narrow)
+        assertFalse(cropped.arc!!.complete)
+        assertTrue(cropped.arc!!.hint.contains("same spot centered"))
+        for (i in 8..15) cropped = cropped.including(step(i, false, false), 2, i * 500.0, narrow)
+        assertTrue(cropped.arc!!.complete)
+    }
+
+    @Test
+    fun arcCorrectsShortBaselineAndFastMotionWithoutRequestingSmallerSteps() {
+        val lens = PinholeIntrinsics(850.0, 850.0, 400.0, 400.0, 800, 800)
+        fun cue(stride: Double, interval: Double): String {
+            val sweep = (0..7).fold(CaptureSweep()) { s, i ->
+                val x = i * stride
+                s.including(pose(-Math.toDegrees(kotlin.math.atan2(x, 2.0)), x), 2, i * interval, lens)
+            }
+            assertFalse(sweep.arc!!.complete)
+            return sweep.arc!!.hint
+        }
+        assertTrue(cue(.02, 500.0).contains("farther sideways"))
+        assertTrue(cue(.08, 200.0).contains("Slow down"))
+    }
+
+    @Test
     fun translationNeedsLateralMovementAcrossOverlappingLevelViews() {
         var sweep = CaptureSweep()
         for (i in 0..7) sweep = sweep.including(pose(45.0 * i), 1)

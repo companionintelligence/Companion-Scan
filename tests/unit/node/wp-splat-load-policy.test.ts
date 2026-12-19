@@ -16,8 +16,10 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import {
   fetchScanSplatLayer,
+  fetchScanSplatAlign,
   formatAlignmentStatus,
   formatFinishStats,
+  formatPhotoCheck,
   formatSplatReadyStatus,
   formatSplatRefusal,
   isSplatRefused,
@@ -99,6 +101,46 @@ const SOG = 'home.sog'
 const COMPRESSED = 'home.compressed.ply'
 const RAW = 'home.splat.ply'
 const BROKEN = '500 Internal Server Error'
+
+test('the photo check names the dataset view and patch, omits missing metrics and ignores malformed detail', () => {
+  const holdout = {
+    every: 8, heldOutFrames: 2, trainingFrames: 14, psnr: 21.176, ssim: 0.625, lpips: null,
+    computedBy: 'server' as const, colourCorrected: false as const, trainerVersion: null,
+  }
+  const detail = { frameIndex: 8, col: 0, row: 0, patchErrorPct: 12.4, meanErrorPct: 5.12 }
+  const base = '2 held-out photos · PSNR 21.2 dB · SSIM 0.625.'
+  assert.equal(formatPhotoCheck({}).summary, '')
+  assert.deepEqual(formatPhotoCheck({ holdout }), { summary: base })
+  assert.deepEqual(formatPhotoCheck({ holdout: { ...holdout, detail } }), {
+    summary: base, patch: { cell: 0, title: 'View 9 · top, left', comparison: 'Color difference of 12.4% here, 5.1% across this photo.' },
+  })
+  assert.equal(formatPhotoCheck({ holdout: { ...holdout, detail: { ...detail, col: 1, row: 2 } } }).patch?.cell, 9)
+  for (const change of [{ frameIndex: -1 }, { frameIndex: 16 }, { col: 4 }, { row: 0.5 }, { patchErrorPct: NaN }, { meanErrorPct: -5 }]) {
+    assert.deepEqual(formatPhotoCheck({ holdout: { ...holdout, detail: { ...detail, ...change } } }), { summary: base })
+  }
+  assert.match(formatPhotoCheck({ holdoutError: 'Too few photos.' }).summary, /Photo check unavailable/)
+})
+
+test('the renderer bypasses stale compressed files and uses a fresh cache key after a retrain', async () => {
+  const train = trainManifest({ createdAt: new Date(1000), timing: { elapsedMs: 300 } })
+  for (const device of DEVICES) {
+    const stale = await fetchLayer(device, train, finishManifest({}, { createdAt: new Date(900) }))
+    assert.equal((await stale.run())?.finish, undefined)
+    assert.deepEqual(stale.requested, [RAW + '?splatRun=1000'])
+    const fresh = await fetchLayer(device, train, finishManifest({}, { createdAt: new Date(1500) }))
+    assert.equal((await fresh.run())?.loadedSource, 'sog')
+    assert.deepEqual(fresh.requested, [SOG + '?splatRun=1500'])
+  }
+})
+
+test('a superseded or unrelated solver fit cannot relocate the current splat or its boxes', async () => {
+  const train = { createdAt: new Date(1000).toISOString(), scanId: 'scan-1', poseFrame: 'solver' } as Parameters<typeof fetchScanSplatAlign>[1]
+  const fit = { status: 'ok', createdAt: new Date(1200).toISOString(), scanId: 'scan-1' }
+  const read = (over: Record<string, unknown>) => fetchScanSplatAlign(SCAN, train, async () => Response.json({ ...fit, ...over }))
+  assert.deepEqual(await read({}), fit)
+  assert.equal(await read({ createdAt: new Date(980) }), undefined)
+  assert.equal(await read({ scanId: 'scan-2' }), undefined)
+})
 
 test('desktop: the order is SOG, compressed PLY, raw PLY, as before', async (t) => {
   t.mock.method(console, 'warn', () => {})

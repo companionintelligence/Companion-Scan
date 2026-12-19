@@ -16,7 +16,9 @@ import com.companionintelligence.scan.quest.auth.AesGcmBox
 import com.companionintelligence.scan.quest.auth.PortalSignIn
 import com.companionintelligence.scan.quest.auth.WebPairing
 import com.companionintelligence.scan.quest.capture.CaptureAngles
+import com.companionintelligence.scan.quest.capture.CaptureSweep
 import com.companionintelligence.scan.quest.qr.QrView
+import com.companionintelligence.scan.quest.pose.PinholeIntrinsics
 import com.companionintelligence.scan.quest.pose.Quat
 import com.companionintelligence.scan.quest.pose.RigidPose
 import com.companionintelligence.scan.quest.pose.Vec3
@@ -1664,6 +1666,27 @@ class ControlPanelScreensTest {
             message = "Home / Kitchen · Room included.", warning = null))
         save("02j-outside-room")
         assertTrue(shown<android.widget.TextView>(root).any { it.text.contains("redo Quest Space Setup") })
+        assertTrue(button(root, "Stop & save").isEnabled)
+        // Simulate a completed room pass followed by an object pass that
+        // moves only 14 cm. Its correction must fit beside the live map.
+        var sweep = CaptureSweep()
+        for (i in 0..7) sweep = sweep.including(
+            RigidPose(Vec3(0.0, 1.6, 0.0), Quat.fromAxisAngle(Vec3.Y, i * Math.PI / 4)), 0,
+        )
+        for (x in listOf(0.0, .45)) for (pitch in listOf(50.0, -50.0, 18.0)) {
+            sweep = sweep.including(RigidPose(Vec3(x, 1.6, 0.0), Quat.fromAxisAngle(Vec3.X, Math.toRadians(pitch))), 0)
+        }
+        val lens = PinholeIntrinsics(850.0, 850.0, 400.0, 400.0, 800, 800)
+        for (i in 0..7) {
+            val x = .02 * i
+            val pose = RigidPose(Vec3(x, 1.6, 0.0), Quat.fromAxisAngle(Vec3.Y, -kotlin.math.atan2(x, 2.0)))
+            sweep = sweep.including(pose, 0, i * 500.0, lens)
+        }
+        val input = PanelFixtures.recording()
+        val guided = PanelStatus.snapshot(input.copy(capture = input.capture.copy(sweep = sweep, angles = sweep.angles)))
+        panel.render(live.copy(scanGuide = guided.scanGuide, warning = null))
+        save("02k-object-arc")
+        expectVisible("move farther sideways")
         assertTrue(button(root, "Stop & save").isEnabled)
         panel.render(live)
         save("02f-room-coverage")

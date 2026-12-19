@@ -212,12 +212,27 @@ namespace AuraScanner.CoreHarness
             guide.Accepted(Pitch(-15, .4f));
             Check(guide.NextView.Contains("starting corner"), "close the loop");
 
-            PoseF Centered(int i)
+            PoseF Centered(double i, double offsetDegrees = 0)
             {
-                float x = i * .08f;
-                double half = Math.Atan2(x, 2) * .5;
+                float x = (float)(i * .08);
+                double half = (Math.Atan2(x, 2) + offsetDegrees * Math.PI / 180) * .5;
                 return new PoseF(x, 1.5f, 0, 0, (float)Math.Sin(half), 0, (float)Math.Cos(half));
             }
+            var crop = new FrameIntrinsics { Width = 160, Height = 800, FovYDeg = 50 };
+            var rolled = new RoomGuide();
+            for (int i = 0; i < 8; i++)
+            {
+                PoseF p = Centered(i, i == 4 ? -8 : 0);
+                guide.Accepted(p, i * 500, crop);
+                float c = (float)Math.Sqrt(.5);
+                rolled.Accepted(new PoseF(p.X, p.Y, p.Z, c * p.Qy, c * p.Qy, c * p.Qw, c * p.Qw), i * 500, crop);
+            }
+            Check(!guide.ArcComplete && guide.NextView.Contains("same spot centered"), "a crop cuts off a drifting center");
+            Check(rolled.ArcComplete, "camera roll also turns the narrow crop");
+            for (int i = 0; i < 8; i++) guide.Accepted(Centered(i * .25), 8000 + i * 500, crop);
+            Check(guide.NextView.Contains("farther sideways"), "short baseline needs wider movement");
+            for (int i = 0; i < 8; i++) guide.Accepted(Centered(i), 16000 + i * 200, crop);
+            Check(guide.NextView.Contains("Slow down"), "quick burst needs slower movement");
             var lens = new FrameIntrinsics { Width = 800, Height = 800, FovYDeg = 65 };
             for (int i = 0; i < 7; i++) guide.Accepted(Centered(i), i * 500, lens);
             Check(guide.NextView.Contains("7/8") && !guide.ArcComplete, "request sustained overlap");

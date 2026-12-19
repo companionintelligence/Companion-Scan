@@ -917,3 +917,49 @@ test('Brush holdout is opt-in, keeps short walks intact and writes only verified
     } finally { await fs.rm(tmp, { recursive: true }) }
   }
 })
+
+test('Brush does not publish a partial fit or leave comparison photos after failure or cancellation', async () => {
+  for (const failure of ['timeout', 'cancel', 'throw', 'partial', 'header', 'older-cli']) {
+    const tmp = await makeTempDir()
+    const abort = new AbortController()
+    try {
+      const sessionDir = await makeSession(tmp, { frames: 16 })
+      let calls = 0
+      const outputPlyPath = tmp + '/room.splat.ply'
+      const renders = sessionDir + '/brush-dataset/exports/eval_120'
+      await fs.writeFile(outputPlyPath, 'previous')
+      const train = runSplatTrain({
+        sessionDir, brushBin: process.execPath, outputPlyPath, signal: abort.signal,
+        trainIters: 120, evalHoldout: true, maxResolution: 432,
+        _spawn: async (_bin, args) => {
+          calls++
+          if (failure === 'older-cli' && calls === 1) {
+            return { code: 2, stderr: "error: unexpected argument '--eval-save-to-disk' found" }
+          }
+          assertEquals(args.includes('--eval-save-to-disk'), failure !== 'older-cli')
+          const target = args[args.indexOf('--export-path') + 1]
+          const ply = xyzPly([[1, 2, 3], [2, 3, 4]])
+          await fs.writeFile(target + '/splat_120.ply', failure === 'partial' ? ply.slice(0,-2)
+            : failure === 'header' ? 'ply\nformat binary_little_endian 1.0\nelement vertex 50\n' : ply)
+          if (failure !== 'older-cli') {
+            await fs.mkdir(renders)
+            await fs.writeFile(renders + '/private.png', '')
+          }
+          if (failure === 'throw') throw Error('trainer failed')
+          if (failure === 'cancel') abort.abort()
+          return { code: 0, stderr: '', timeoutReason: failure === 'timeout' ? 'timeout' : null,
+            stdout: 'Loaded dataset with 14 training, 2 eval views\nEval iter 120: PSNR 22.149, ssim 0.911' }
+        },
+      })
+      if (failure === 'cancel') assertEquals(await train.then(() => '', e => e.name), 'AbortError')
+      else {
+        const result = await train
+        assertEquals(result.status, failure === 'older-cli' ? 'ok' : 'error')
+        assertEquals(result.manifest.holdout?.psnr, failure === 'older-cli' ? 22.15 : undefined)
+      }
+      assertEquals(calls, failure === 'older-cli' ? 2 : 1)
+      if (failure !== 'older-cli') assertEquals(await fs.readFile(outputPlyPath, 'utf8'), 'previous')
+      assertEquals(await fs.stat(renders).then(() => true, () => false), false)
+    } finally { await fs.rm(tmp, { recursive: true, force: true }) }
+  }
+})

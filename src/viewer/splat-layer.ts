@@ -79,6 +79,20 @@ export type SplatTrainManifest = Omit<ServerSplatTrainManifest, 'timing' | 'tool
   timing?: { elapsedMs?: number }
 }
 
+/** Jobs record their start time. A fit, compressed file or set of boxes started before
+ * this training run finished cannot safely describe the new PLY. Legacy sidecars may
+ * have neither timestamps nor identifiers, so reject only a known mismatch. */
+export function staleSplatDerivative(
+  train: Pick<SplatTrainManifest, 'createdAt' | 'timing' | 'scanId' | 'sessionId'>,
+  result: Pick<SplatTrainManifest, 'createdAt' | 'scanId' | 'sessionId'>,
+): boolean {
+  if (train.scanId && result.scanId && train.scanId !== result.scanId) return true
+  if (train.sessionId && result.sessionId && train.sessionId !== result.sessionId) return true
+  const elapsed = train.timing?.elapsedMs
+  const duration = elapsed && Number.isFinite(elapsed) && elapsed > 0 ? elapsed : 0
+  return Date.parse(result.createdAt) < Date.parse(train.createdAt) + duration
+}
+
 /**
  * Viewer-side read of a splat-finish manifest — the real server type
  * (SplatFinishManifest, see src/world/manifests.ts), with the same
@@ -330,6 +344,37 @@ export function formatSplatReadyStatus(
       : ''
   const hint = shown ? '' : ' It is hidden: tick “Show trained splat” to see it.'
   return `Trained splat ready — ${layer.gaussianCount.toLocaleString()} gaussians${source}.${hint}`
+}
+
+/** The view index names the ordered dataset. It isn't a camera filename or a score for the whole scan. */
+export function formatPhotoCheck(train: Pick<SplatTrainManifest, 'holdout' | 'holdoutError'>): {
+  summary: string
+  patch?: { cell: number; title: string; comparison: string }
+} {
+  const scores = train.holdout
+  if (!scores) return { summary: train.holdoutError ? `Photo check unavailable. ${train.holdoutError}` : '' }
+  if (!Number.isSafeInteger(scores.heldOutFrames) || scores.heldOutFrames <= 0) return { summary: '' }
+  const metrics = [
+    Number.isFinite(scores.psnr) ? `PSNR ${scores.psnr!.toFixed(1)} dB` : '',
+    Number.isFinite(scores.ssim) ? `SSIM ${scores.ssim!.toFixed(3)}` : '',
+    Number.isFinite(scores.lpips) ? `LPIPS ${scores.lpips!.toFixed(3)}` : '',
+  ].filter(Boolean)
+  const photos = `${scores.heldOutFrames} held-out photo${scores.heldOutFrames === 1 ? '' : 's'}`
+  const summary = `${[photos, ...metrics].join(' · ')}.`
+  const d = scores.detail
+  if (!d || !Number.isSafeInteger(d.frameIndex) || d.frameIndex < 0 || d.frameIndex >= scores.trainingFrames + scores.heldOutFrames ||
+      ![d.col, d.row].every(n => Number.isInteger(n) && n >= 0 && n < 4) ||
+      ![d.patchErrorPct, d.meanErrorPct].every(n => Number.isFinite(n) && n >= 0 && n <= 100)) return { summary }
+  const y = ['top', 'upper middle', 'lower middle', 'bottom'][d.row]
+  const x = ['left', 'center left', 'center right', 'right'][d.col]
+  return {
+    summary,
+    patch: {
+      cell: d.row * 4 + d.col,
+      title: `View ${d.frameIndex + 1} · ${y}, ${x}`,
+      comparison: `Color difference of ${d.patchErrorPct.toFixed(1)}% here, ${d.meanErrorPct.toFixed(1)}% across this photo.`,
+    },
+  }
 }
 
 /**
@@ -726,14 +771,16 @@ export function formatSplatRefusal(
  */
 export async function fetchScanSplatAlign(
   scan: ScanManifest,
-  train: SplatTrainFacts,
+  train: SplatTrainManifest,
   fetcher: (url: string) => Promise<Response>,
 ): Promise<SplatAlignManifest | undefined> {
   const frame = splatPoseFrame(train)
   if (frame === 'capture' || frame === 'mixed') return undefined
   try {
     const response = await fetcher(splatAlignManifestUrl(scan))
-    return response.ok ? (await response.json()) as SplatAlignManifest : undefined
+    if (!response.ok) return undefined
+    const align = (await response.json()) as SplatAlignManifest
+    return staleSplatDerivative(train, align) ? undefined : align
   } catch {
     // align manifest unavailable — the splat still renders, just unaligned
     return undefined
@@ -804,8 +851,10 @@ export async function fetchScanSplatLayer(
   let finishResp: Response | undefined
   try {
     finishResp = await fetcher(splatFinishManifestUrl(scan))
-    if (finishResp.ok) finish = (await finishResp.json()) as SplatFinishManifest
-    else if (finishResp.status !== 404) finishUnread = `HTTP ${finishResp.status}`
+    if (finishResp.ok) {
+      const result = (await finishResp.json()) as SplatFinishManifest
+      if (!staleSplatDerivative(manifest, result)) finish = result
+    } else if (finishResp.status !== 404) finishUnread = `HTTP ${finishResp.status}`
   } catch (e) {
     finishUnread = e instanceof Error ? e.message : String(e)
   }
@@ -844,7 +893,11 @@ export async function fetchScanSplatLayer(
       continue
     }
     try {
-      loaded = await load({ kind: 'url', url: resolveUrl(candidate.url) })
+      // Spark performs its own GET, outside our no-cache manifest fetch. Filenames survive
+      // a retrain, so give the browser a distinct cache key for the new bytes.
+      const revision = Date.parse((candidate.source === 'ply' ? manifest : finish)!.createdAt)
+      const path = Number.isFinite(revision) ? `${candidate.url}?splatRun=${revision}` : candidate.url
+      loaded = await load({ kind: 'url', url: resolveUrl(path) })
       loadedFrom = candidate
       break
     } catch (error) {

@@ -21,21 +21,25 @@ const BOUNDARY_ROUNDOFF_M = 1e-12
 // No partial matching at the work limit. A later box could make an earlier match ambiguous.
 const MAX_CELL_TESTS = 2_000_000
 const MIN_CELLS = 6
+// Allow a millimetre of depth rounding to link. Keep near misses within a
+// centimetre as competing explanations to tolerate alignment noise.
+const LINK_TOLERANCE_M = 0.001
+const CONFLICT_TOLERANCE_M = 0.01
 
 /** Two thin surfaces can occupy the same 5 cm cell. Use the measured
- * (unquantized) extent as a veto: any separating box axis proves a gap.
- * Allow one depth unit for rounding when projecting into scan space. */
-function separated(centre: Vec3, extent: Vec3, box: Vec3, size: Vec3, inverse: Quat): boolean {
+ * (unquantized) extent to find a separating axis in the box frame. */
+function separationM(centre: Vec3, extent: Vec3, box: Vec3, size: Vec3, inverse: Quat): number {
   const local = rotateVectorByQuat(inverse, { x: centre.x - box.x, y: centre.y - box.y, z: centre.z - box.z })
   // The projected extent is the sum of the absolute projected edge lengths.
   const x = rotateVectorByQuat(inverse, { x: extent.x, y: 0, z: 0 })
   const y = rotateVectorByQuat(inverse, { x: 0, y: extent.y, z: 0 })
   const z = rotateVectorByQuat(inverse, { x: 0, y: 0, z: extent.z })
+  let gap = 0
   for (const axis of ['x', 'y', 'z'] as const) {
     const span = Math.abs(x[axis]) + Math.abs(y[axis]) + Math.abs(z[axis])
-    if (Math.abs(local[axis]) > (size[axis] + span) / 2 + 0.001 + BOUNDARY_ROUNDOFF_M) return true
+    gap = Math.max(gap, Math.abs(local[axis]) - (size[axis] + span) / 2)
   }
-  return false
+  return gap
 }
 
 /** Both directions must name just one plausible partner. A smaller patch
@@ -85,15 +89,19 @@ export function splatMaskLinks(candidates: readonly Candidate[]): Map<string, Li
         if (p.votes >= 2) insideCells++
       }
       if (inside < 3 || inside < points.length * 0.35) continue
+      // A quantized hit can straddle two disjoint thin objects. Only strong
+      // multiview evidence in the capture frame can dismiss such a conflict.
+      const supported = box.canLinkMask && mask.canLinkMask && insideCells >= MIN_CELLS &&
+        insideCells >= supportedCells * 0.8 && inside >= points.length * 0.6
+      const gap = supported ? separationM(mask.worldPos, mask.size, box.worldPos, size, inverse) : 0
+      if (gap > CONFLICT_TOLERANCE_M + BOUNDARY_ROUNDOFF_M) continue
       for (const id of [box.objectId, mask.objectId]) collisions.set(id, (collisions.get(id) ?? 0) + 1)
-      if (!box.canLinkMask || !mask.canLinkMask || insideCells < MIN_CELLS ||
-          insideCells < supportedCells * 0.8 || inside < points.length * 0.6) continue
+      if (!supported || gap > LINK_TOLERANCE_M + BOUNDARY_ROUNDOFF_M) continue
       // Do not identify an entire room-sized box from a small patch inside it.
       const visible = Math.hypot(mask.size.x, mask.size.y, mask.size.z)
       const diagonal = Math.hypot(size.x, size.y, size.z)
       if (diagonal > 2 * visible + CELL_M || visible > 1.5 * diagonal + CELL_M ||
           Math.hypot(mask.worldPos.x - x, mask.worldPos.y - y, mask.worldPos.z - z) > diagonal / 2 + CELL_M) continue
-      if (separated(mask.worldPos, mask.size, box.worldPos, size, inverse)) continue
       links.set(box.objectId, { maskId: mask.objectId, insideCells, supportedCells })
     }
   }

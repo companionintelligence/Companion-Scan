@@ -37,6 +37,21 @@ namespace AuraScanner.Core
 
             public double Dot(View other) => X * other.X + Y * other.Y + Z * other.Z;
             public double Horizontal => Math.Sqrt(X * X + Z * Z);
+
+            // Mirror projectToFrame for the prototype's centered FOV lens.
+            // Project onto camera right and up so roll rotates the crop too.
+            public bool Includes(double tx, double ty, double tz)
+            {
+                double depth = tx * X + ty * Y + tz * Z;
+                double distance = Math.Sqrt(tx * tx + ty * ty + tz * tz);
+                if (depth <= 0 || depth < Math.Cos(14 * Math.PI / 180) * distance) return false;
+                double x = Pose.Qx, y = Pose.Qy, z = Pose.Qz, w = Pose.Qw;
+                double s = 2 / (x * x + y * y + z * z + w * w);
+                double right = tx * (1 - s * (y * y + z * z)) + ty * s * (x * y + z * w) + tz * s * (x * z - y * w);
+                double up = tx * s * (x * y - z * w) + ty * (1 - s * (x * x + z * z)) + tz * s * (y * z + x * w);
+                double halfHeight = depth * Math.Tan(Lens.FovYDeg * Math.PI / 360);
+                return Math.Abs(up) <= halfHeight && Math.Abs(right) <= halfHeight * Lens.Width / Lens.Height;
+            }
         }
 
         // Match RoomPhotoViews and CaptureSweep. Keep a short set of comparable level poses.
@@ -56,6 +71,9 @@ namespace AuraScanner.Core
 
         private readonly List<View> _views = new List<View>(16);
         private bool _arcActive, _retry;
+        private string _correction;
+        private const string CenterCue = "Keep the same spot centered as you move around it.";
+        private const string SpacingCue = "If clear, take smaller steps around it. Keep it centered.";
         public bool ArcComplete { get; private set; }
         public int ArcViews => ArcComplete ? 8 : Math.Min(7, _views.Count);
 
@@ -63,6 +81,7 @@ namespace AuraScanner.Core
         {
             _retry |= _views.Count >= 3;
             _views.Clear();
+            _correction = null;
         }
 
         // Same thresholds as the Kotlin and web guides. Work in the original -Z frame.
@@ -95,19 +114,25 @@ namespace AuraScanner.Core
             if (_views.Count == 16) _views.RemoveAt(0);
             _views.Add(view);
             if (_views.Count >= 3) _retry = false;
-            for (int i = _views.Count - 8; i >= 0; i--)
-                if (Converges(i, view)) { ArcComplete = true; break; }
+            // Any suffix may pass. Coach the latest eight if none does.
+            for (int i = 0; i <= _views.Count - 8; i++)
+            {
+                _correction = CorrectionFor(i, view);
+                if (_correction == null) { ArcComplete = true; break; }
+            }
         }
 
-        private bool Converges(int from, View last)
+        private string CorrectionFor(int from, View last)
         {
             View first = _views[from];
-            if (last.Ms - first.Ms < 1500) return false;
-            double det = first.X * last.Z - first.Z * last.X;
-            if (Math.Abs(det) < Math.Sin(8 * Math.PI / 180) * first.Horizontal * last.Horizontal) return false;
+            if (last.Ms - first.Ms < 1500) return "Slow down. Pause briefly at each angle.";
             double dx = last.Pose.X - first.Pose.X, dz = last.Pose.Z - first.Pose.Z;
+            if (Math.Abs(dx * first.Z - dz * first.X) < .30 * first.Horizontal)
+                return "If clear, move farther sideways. Keep it centered.";
+            double det = first.X * last.Z - first.Z * last.X;
+            if (Math.Abs(det) < Math.Sin(8 * Math.PI / 180) * first.Horizontal * last.Horizontal) return CenterCue;
             double t = (dx * last.Z - dz * last.X) / det;
-            if (t < .25 || t > 12 || Math.Abs(dx * first.Z - dz * first.X) < .30 * first.Horizontal) return false;
+            if (t < .25 || t > 12) return CenterCue;
             // Mirror the normalized spacing checks in view-arc.ts and CaptureSweep.
             double progress = 0, credited = 0;
             int distinct = 1;
@@ -116,7 +141,7 @@ namespace AuraScanner.Core
                 View v = _views[i];
                 double x = v.Pose.X - first.Pose.X, z = v.Pose.Z - first.Pose.Z;
                 double along = (x * dx + z * dz) / (dx * dx + dz * dz);
-                if (double.IsNaN(along) || along < progress - .12 || along > progress + .30) return false;
+                if (double.IsNaN(along) || along < progress - .12 || along > progress + .30) return SpacingCue;
                 if (along >= credited + .05)
                 {
                     credited = along;
@@ -124,11 +149,9 @@ namespace AuraScanner.Core
                 }
                 progress = Math.Max(progress, along);
                 double tx = t * first.X - x, tz = t * first.Z - z, ty = t * first.Y + first.Pose.Y - v.Pose.Y;
-                double distance = Math.Sqrt(tx * tx + ty * ty + tz * tz);
-                if (distance <= 0 || tx * v.X + ty * v.Y + tz * v.Z < Math.Cos(14 * Math.PI / 180) * distance)
-                    return false;
+                if (!v.Includes(tx, ty, tz)) return CenterCue;
             }
-            return distinct >= 8;
+            return distinct >= 8 ? null : SpacingCue;
         }
 
         public void Accepted(PoseF pose, double? timeMs = null, FrameIntrinsics lens = default)
@@ -209,7 +232,7 @@ namespace AuraScanner.Core
                 if (_arcActive && !ArcComplete)
                 {
                     if (_retry) return "View lost. Center the object and start a slow arc again.";
-                    if (_views.Count >= 8) return "If clear, take smaller steps around it. Keep it centered.";
+                    if (_correction != null) return _correction;
                     if (ArcViews == 7) return "Arc 7/8. Move farther around it if clear. Keep it centered.";
                     return $"Arc {ArcViews}/8. If clear, move slowly around one object. Keep it centered.";
                 }

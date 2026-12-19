@@ -4,6 +4,8 @@
  *   node scripts/test-virtual-room.mjs capture-xr /new/run /compositor-frames  # kf-*.png + keyframes.jsonl
  *   node scripts/test-virtual-room.mjs depth /new/run     # 16-bit sensor maps and fusion
  *   node scripts/test-virtual-room.mjs tracked-xr /new/tracked /new/run  # use recorded poses for a separate control
+ *   node scripts/test-virtual-room.mjs tracked-xr /new/mesh /new/run --mesh-seed /capture/room.json
+ *   node scripts/test-virtual-room.mjs compare-seeds /new/tracked /new/mesh
  *   node scripts/test-virtual-room.mjs train /new/run     # optional, BRUSH_BIN on a GPU host
  *   node scripts/test-virtual-room.mjs train /new/run --check-views  # 1,600 steps and an independent render check
  *   node scripts/test-virtual-room.mjs compare-xr /new/run /new/tracked  # after both --check-views fits
@@ -28,7 +30,7 @@ import { composeWorldExport, readScanGlb } from '../server/world_export.ts'
 import { splatWeight } from '../server/layers/export_layers.ts'
 
 const [step, destination] = process.argv.slice(2)
-assert(destination && ['capture', 'capture-xr', 'tracked-xr', 'compare-xr', 'depth', 'train', 'finish', 'reexport'].includes(step), 'Expected capture|capture-xr|tracked-xr|compare-xr|depth|train|finish|reexport and an output directory')
+assert(destination && ['capture', 'capture-xr', 'tracked-xr', 'compare-xr', 'compare-seeds', 'depth', 'train', 'finish', 'reexport'].includes(step), 'Expected capture|capture-xr|tracked-xr|compare-xr|compare-seeds|depth|train|finish|reexport and an output directory')
 const root = resolve(destination)
 const save = (name, value) => fs.writeFile(root + '/' + name, JSON.stringify(value, null, 2) + '\n')
 const load = async name => JSON.parse(await fs.readFile(root + '/' + name, 'utf8'))
@@ -227,7 +229,7 @@ if (step === 'capture-xr') {
 
 // Independent control: use the simulator poses and the same feature matches.
 // A failed image-only alignment stays failed. This output never replaces it.
-async function triangulateRecorded(input) {
+async function triangulateRecorded(input, meshSource) {
   const { readDatabaseImages, knownPosesModel, planPoseRefine } = await import('../server/colmap/pose_refine.ts')
   const { parseImagesBin, parsePoints3DBin, parseCamerasBin, buildPosesJson, pointsToPly } =
     await import('../server/colmap/colmap_model.ts')
@@ -273,13 +275,23 @@ async function triangulateRecorded(input) {
   }
   await fs.copyFile(session + '/keyframes.jsonl', out + '/keyframes.jsonl')
   const points = parsePoints3DBin(await bin('points3D'))
+  const sparseCount = points.length
+  assert(sparseCount > 0)
+  if (meshSource) {
+    const { measuredSeed } = await import('./lib/room-seed.mjs')
+    const { boundedFile } = await import('./lib/room-geometry.mjs')
+    const raw = JSON.parse((await boundedFile(meshSource, 16 * 1024 ** 2)).toString())
+    const measured = await measuredSeed(records, session, raw)
+    assert(measured.length, 'No measured surfaces confirmed across training views')
+    for (const point of measured) points.push(point)
+    await save('seed.json', { sparseCount, measuredCount: measured.length, epoch: raw.epoch })
+  }
   const pointCount = points.length
-  assert(pointCount > 0)
   const cloud = pointsToPly(points)
   const poses = buildPosesJson(images, 'colmap', parseCamerasBin(await bin('cameras')))
   await save(sessionId + '/colmap.poses.json', poses)
   await fs.writeFile(out + '/colmap.point-cloud.ply', cloud)
-  const method = 'COLMAP triangulation with recorded OpenXR poses'
+  const method = 'COLMAP triangulation with recorded OpenXR poses' + (meshSource ? ' and measured mesh samples' : '')
   await save(sessionId + '/colmap-poses.manifest.json', { method, pointCount, sessionId,
     registeredImages: images.length, imagesWithTracks: images.filter(i => i.observations > 0).length })
   const glb = await buildLingBotMapGlb(cloud, { source: 'colmap', pointCount, poseCount: images.length,
@@ -293,7 +305,9 @@ async function triangulateRecorded(input) {
 
 if (step === 'tracked-xr') {
   assert(process.argv[4], 'Pass the capture-xr run directory')
-  await triangulateRecorded(resolve(process.argv[4]))
+  assert(process.argv.length === 5 || (process.argv.length === 7 && process.argv[5] === '--mesh-seed'),
+    'Expected tracked-xr <output> <capture> [--mesh-seed room.json]')
+  await triangulateRecorded(resolve(process.argv[4]), process.argv[6] && resolve(process.argv[6]))
 }
 
 if (step === 'train') {
@@ -304,6 +318,7 @@ if (step === 'train') {
   const { runSplatTrain } = await import('../server/splat/splat_train.ts')
   const { sessionId, registered, compositor, method } = await load('geometry.json')
   assert(/^sess-[a-z0-9-]+$/.test(sessionId))
+  if (method?.endsWith(' and measured mesh samples')) assert(checkViews, 'Mesh seed reserves check views')
   // Consume the selected COLMAP model in a separate directory. Either the
   // image-only or the fixed-pose model supplies both poses and seed points.
   const original = root + '/' + sessionId
@@ -338,16 +353,19 @@ if (step === 'train') {
 
 // A measured control keeps its own files, even when it scores better. Compare
 // only the same upload and view order, with identical fit and evaluation budgets.
-if (step === 'compare-xr') {
-  assert(process.argv.length === 5, 'Expected compare-xr <image-only run> <tracked run>')
+if (step === 'compare-xr' || step === 'compare-seeds') {
+  assert(process.argv.length === 5, 'Pass two run directories for comparison')
   const control = resolve(process.argv[4])
   const other = async name => JSON.parse(await fs.readFile(control + '/' + name, 'utf8'))
   const image = await load('geometry.json'), tracked = await other('geometry.json')
-  assert(image.compositor && !image.method && Number.isFinite(image.cameraRmsM))
-  assert.equal(tracked.method, 'COLMAP triangulation with recorded OpenXR poses')
+  const seeds = step === 'compare-seeds'
+  const method = 'COLMAP triangulation with recorded OpenXR poses'
+  if (seeds) assert.equal(image.method, method)
+  else assert(image.compositor && !image.method && Number.isFinite(image.cameraRmsM))
+  assert.equal(tracked.method, method + (seeds ? ' and measured mesh samples' : ''))
   assert.equal(image.sessionId, tracked.sessionId)
   assert.match(image.sessionId, /^sess-[a-z0-9-]+$/)
-  assert.equal(image.registered.length, tracked.views)
+  assert.equal(seeds ? image.views : image.registered.length, tracked.views)
   const a = await load('room.splat-train.manifest.json'), b = await other('room.splat-train.manifest.json')
   for (const m of [a, b]) {
     assert.equal(m.sessionId, image.sessionId)
@@ -363,15 +381,40 @@ if (step === 'compare-xr') {
     assert.equal(a.params[key], b.params[key], 'Mismatched ' + key)
   }
   const records = await readKeyframes(control + '/' + tracked.sessionId)
-  assert.deepEqual(records.map(r => r.file), image.registered)
+  if (seeds) {
+    const readSet = async (dir, m) => {
+      const session = m.sessionDir.split(/[\\/]/).pop()
+      assert.match(session, /^sess-[a-z0-9-]+$/)
+      const dataset = dir + '/' + session + '/brush-dataset/'
+      const { frames } = JSON.parse(await fs.readFile(dataset + 'transforms.json', 'utf8'))
+      const cloud = await fs.readFile(dataset + 'sparse_pc.ply')
+      const end = cloud.indexOf('end_header\n')
+      assert(end > 0)
+      return { frames, data: cloud.subarray(end + 'end_header\n'.length) }
+    }
+    const sparse = await readSet(root, a), mesh = await readSet(control, b)
+    assert.deepEqual(sparse.frames, mesh.frames, 'Different training views or intrinsics')
+    assert.deepEqual(sparse.frames.map(f => f.file_path), records.map(r => 'images/' + r.file))
+    const { sparseCount, measuredCount } = await other('seed.json')
+    assert.equal(sparseCount, image.pointCount)
+    assert(measuredCount > 0 && tracked.pointCount === sparseCount + measuredCount)
+    // pointsToPly writes three f32 coordinates and three color bytes per point.
+    assert.equal(sparse.data.length, 15 * sparseCount)
+    assert.equal(mesh.data.length, 15 * tracked.pointCount)
+    assert(mesh.data.subarray(0, sparse.data.length).equals(sparse.data), 'Different sparse initialization')
+  } else assert.deepEqual(records.map(r => r.file), image.registered)
   for (const { file } of records) {
     assert.match(file, /^kf-\d+\.jpg$/)
     const relative = '/' + image.sessionId + '/' + file
     assert((await fs.readFile(root + relative)).equals(await fs.readFile(control + relative)), 'Changed photo ' + file)
   }
   const describe = m => ({ gaussians: m.gaussianCount, quality: m.quality?.status,
-    psnr: m.holdout.psnr, ssim: m.holdout.ssim })
-  console.log(JSON.stringify({ views: tracked.views, heldOut: a.holdout.heldOutFrames,
+    psnr: m.holdout.psnr, ssim: m.holdout.ssim, detail: m.holdout.detail })
+  if (seeds) console.log(JSON.stringify({ views: tracked.views, heldOut: a.holdout.heldOutFrames,
+    trainIters: a.params.trainIters, sparse: describe(a), augmented: describe(b),
+    measuredSamples: tracked.pointCount - image.pointCount,
+    augmentedMinusSparseDb: +(b.holdout.psnr - a.holdout.psnr).toFixed(2) }, null, 2))
+  else console.log(JSON.stringify({ views: tracked.views, heldOut: a.holdout.heldOutFrames,
     trainIters: a.params.trainIters, cameraRmsM: image.cameraRmsM, imageOnly: describe(a),
     recorded: describe(b), recordedMinusImageDb: +(b.holdout.psnr - a.holdout.psnr).toFixed(2) }, null, 2))
 }

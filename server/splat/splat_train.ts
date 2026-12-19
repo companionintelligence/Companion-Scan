@@ -23,6 +23,8 @@
 
 import { resolve } from 'node:path'
 import { brushEvaluation, brushHoldout, SPLAT_HOLDOUT_EVERY } from './splat_holdout.ts'
+import { canCheckDetail, checkBrushDetail } from './splat_detail.ts'
+import { parsePlyHeader } from './splat_ply_stats.ts'
 import { locateTool, runnerToolLookup, toolSkip } from '../exec_probe.ts'
 import {
   budgetFromEnv,
@@ -215,7 +217,7 @@ export function resolveParams(opts: SplatTrainRunOptions, resolvedBrushBin?: str
 export function buildBrushArgs(
   datasetDir: string,
   exportDir: string,
-  params: ReturnType<typeof resolveParams> & { evalHoldout?: boolean },
+  params: ReturnType<typeof resolveParams> & { evalHoldout?: boolean; evalFrames?: number },
 ): string[] {
   return [
     datasetDir,
@@ -228,6 +230,7 @@ export function buildBrushArgs(
     '--export-name', 'splat_{iter}.ply',
     '--eval-every', String(params.evalEvery),
     ...(params.evalHoldout ? ['--eval-split-every', String(SPLAT_HOLDOUT_EVERY)] : []),
+    ...(params.evalHoldout && canCheckDetail(params.evalFrames ?? 0, params.maxResolution) ? ['--eval-save-to-disk'] : []),
   ]
 }
 
@@ -329,7 +332,7 @@ export async function runSplatTrain(opts: SplatTrainRunOptions): Promise<SplatTr
     }, 2, msg)
   }
   const evaluating = opts.evalHoldout === true && dataset.frameCount >= SPLAT_HOLDOUT_EVERY
-  const run = evaluating ? { ...params, evalHoldout: true, evalEvery: params.trainIters } : params
+  const run = evaluating ? { ...params, evalHoldout: true, evalFrames: dataset.frameCount, evalEvery: params.trainIters } : params
   const args = buildBrushArgs(dataset.datasetDir, exportDir, run)
   if (evaluating) baseManifest.params.evalEvery = run.evalEvery
   const env: Record<string, string> = params.device
@@ -339,20 +342,40 @@ export async function runSplatTrain(opts: SplatTrainRunOptions): Promise<SplatTr
   if (evaluating) env.RUST_LOG = 'brush_cli=info'
   let spawnResult: { code: number; stderr: string; timeoutReason?: string | null; evaluation?: unknown; stdout?: string }
   try {
-    spawnResult = opts._spawn
-      ? await opts._spawn(params.brushBin, args, env)
-      : await remoteTrain(sessionDir, dataset, exportDir, run, opts.signal)
-        ?? await localTrainer(() => defaultSpawn(params.brushBin, args, env, opts.signal), opts.signal)
+    const local = (flags: string[]) => opts._spawn
+      ? opts._spawn(params.brushBin, flags, env)
+      : localTrainer(() => defaultSpawn(params.brushBin, flags, env, opts.signal), opts.signal)
+    const peer = opts._spawn ? null : await remoteTrain(sessionDir, dataset, exportDir, run, opts.signal)
+    spawnResult = peer ?? await local(args)
+    // Older CLIs may support scoring but reject saving the comparison renders.
+    // Retry only a parser rejection, never a failed fit, timeout or cancellation.
+    if (!peer && args.includes('--eval-save-to-disk') && spawnResult.code !== 0 && !spawnResult.timeoutReason &&
+        /(?:unexpected argument|unrecognized (?:option|argument)|unknown option) ['"]?--eval-save-to-disk\b/i.test(spawnResult.stderr)) {
+      opts.signal?.throwIfAborted()
+      spawnResult = await local(args.filter(arg => arg !== '--eval-save-to-disk'))
+    }
+    if (evaluating && !peer && spawnResult.code === 0 && !spawnResult.timeoutReason) {
+      const scores = brushEvaluation(spawnResult.stdout ?? '', params.trainIters)
+      const detail = await checkBrushDetail(dataset.datasetDir, exportDir, params.trainIters,
+        dataset.frameCount, params.maxResolution, opts.signal)
+      spawnResult.evaluation = scores && { ...scores, detail }
+    }
   } catch (e) {
+    opts.signal?.throwIfAborted()
     const msg = e instanceof Error ? e.message : String(e)
     return _finish(manifestPath, {
       ...baseManifest,
       status: 'error',
       error: `brush spawn failed: ${msg}`,
     }, 3, msg)
+  } finally {
+    if (args.includes('--eval-save-to-disk') && Number.isSafeInteger(params.trainIters)) {
+      await fs.rm(`${exportDir}/eval_${params.trainIters}`, { recursive: true, force: true }).catch(() => {})
+    }
   }
 
-  if (spawnResult.code !== 0) {
+  opts.signal?.throwIfAborted()
+  if (spawnResult.code !== 0 || spawnResult.timeoutReason) {
     // Carry Brush's own diagnosis onto the manifest, not just the exit code.
     // The manifest is the only durable record of a run — `log` is returned to
     // the caller and then dropped — so a bare "brush exited 1" is the end of
@@ -433,7 +456,19 @@ export async function runSplatTrain(opts: SplatTrainRunOptions): Promise<SplatTr
       timing: { elapsedMs: Date.now() - started },
     }, spawnResult.code, spawnResult.stderr)
   }
+  // A successful process and a vertex count are insufficient after an
+  // interrupted write. Never replace the previous splat with a partial fit.
+  const header = parsePlyHeader(plyBytes)
+  const end = new TextDecoder().decode(plyBytes.subarray(0, 65536)).match(/^end_header\r?\n/m)
+  if (!end || (header?.format === 'binary_little_endian' &&
+      header.dataOffset + header.vertexCount * header.stride > plyBytes.length)) {
+    return _finish(manifestPath, {
+      ...baseManifest, status: 'error', error: 'Brush exported an incomplete PLY. Retry the fit.',
+      timing: { elapsedMs: Date.now() - started },
+    }, spawnResult.code, spawnResult.stderr)
+  }
   const gaussianCount = countedGaussians
+  opts.signal?.throwIfAborted()
   await fs.writeFile(opts.outputPlyPath, plyBytes)
 
   // Best-effort compressed variant: Brush does not emit one by default, but if
@@ -470,7 +505,7 @@ export async function runSplatTrain(opts: SplatTrainRunOptions): Promise<SplatTr
     gaussianCount,
     ...(opts.evalHoldout === true ? brushHoldout(
       evaluating && exported.iter === params.trainIters
-        ? spawnResult.evaluation ?? brushEvaluation(spawnResult.stdout ?? '', params.trainIters)
+        ? spawnResult.evaluation
         : null, dataset.frameCount, params.trainIters,
     ) : {}),
     ...(quality

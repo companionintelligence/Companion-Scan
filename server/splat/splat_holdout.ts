@@ -148,7 +148,9 @@ export function holdoutNote(
     return ` Held-out scores were asked for and not measured: ${manifest.holdoutError ?? `${manifest.tool} does not hold frames out yet`}.`
   }
   const scores = [held.psnr === null ? null : `PSNR ${held.psnr} dB`, held.ssim === null ? null : `SSIM ${held.ssim}`].filter((score) => score !== null)
-  return ` Held out 1 frame in ${held.every} (${held.heldOutFrames} frames): ${scores.join(', ') || 'no score'}.`
+  const d = held.detail
+  const review = d ? ` Review view ${d.frameIndex + 1}, row ${d.row + 1}, column ${d.col + 1} of 4 × 4 (${d.patchErrorPct}% color difference).` : ''
+  return ` Held out 1 frame in ${held.every} (${held.heldOutFrames} frames): ${scores.join(', ') || 'no score'}.` + review
 }
 
 /** Brush 1.0 (94ee1d8f) in non-interactive mode writes to stdout. Never
@@ -186,8 +188,20 @@ export function brushHoldout(evidence: unknown, frames: number, iteration: numbe
       typeof e.ssim !== 'number' || !(Math.abs(e.ssim) <= 1)) {
     return { holdoutError: 'Brush did not confirm the expected split and both scores for the final iteration' }
   }
-  return { holdout: holdoutRecord({
+  const holdout = holdoutRecord({
     every: SPLAT_HOLDOUT_EVERY, heldOutFrames: held, trainingFrames: frames - held,
     psnr: e.psnr, ssim: e.ssim, lpips: null, computedBy: 'trainer', trainerVersion: null,
-  }) }
+  })
+  // A stale or malformed optional locator must never override valid trainer scores.
+  if (e.detail && typeof e.detail === 'object') {
+    const { frameIndex, col, row, meanErrorPct, patchErrorPct } = e.detail as Record<string, unknown>
+    if (typeof frameIndex === 'number' && frameIndex >= 0 && frameIndex < frames && frameIndex % SPLAT_HOLDOUT_EVERY === 0 &&
+        typeof col === 'number' && Number.isInteger(col) && col >= 0 && col < 4 &&
+        typeof row === 'number' && Number.isInteger(row) && row >= 0 && row < 4 &&
+        typeof meanErrorPct === 'number' && typeof patchErrorPct === 'number' &&
+        meanErrorPct >= 0 && meanErrorPct <= patchErrorPct && patchErrorPct <= 100) {
+      holdout.detail = { frameIndex, col, row, meanErrorPct: round(meanErrorPct, 2)!, patchErrorPct: round(patchErrorPct, 2)! }
+    }
+  }
+  return { holdout }
 }

@@ -147,6 +147,56 @@ test('a pan, a straight slide, a single burst or looking away mid-arc cannot sat
   }
 })
 
+test('an arc must keep the same center in each cropped photo, including rolled and FOV-only cameras', () => {
+  const lens = centered(0).intrinsics!
+  const narrow = { ...lens, fx: 4000 }
+  function arc(intrinsics: typeof lens, roll = false) {
+    const views = new RoomPhotoViews()
+    for (let i = 0; i < 8; i++) {
+      const sample = centered(i)
+      if (i === 4) {
+        const x = sample.pose.position.x
+        sample.pose = frame(0, Math.atan2(x, 2) * 180 / Math.PI - 8, x).pose
+      }
+      if (roll) {
+        // A quarter turn around the camera's local Z swaps the crop axes.
+        const { y, w } = sample.pose.rotation
+        const c = Math.SQRT1_2
+        sample.pose.rotation = { x: c*y, y: c*y, z: c*w, w: c*w }
+      }
+      views.accept({ ...sample, intrinsics }, 2, 'run')
+    }
+    return views
+  }
+  const complete = (views: RoomPhotoViews) => views.guide(2, 'run', true)!.arc!.complete
+  assert.equal(complete(arc(lens)), true)
+  assert.equal(complete(arc(narrow, true)), true)
+  assert.equal(complete(arc({ ...lens, cx: 60 })), false)
+  assert.equal(complete(arc({ width: 160, height: 800, fovYDeg: 50 })), false)
+  const cropped = arc(narrow)
+  const guide = cropped.guide(2, 'run', true)!
+  assert.equal(guide.next, 'arc')
+  assert.match(viewHint(guide, false)!, /same spot centered/)
+  for (let i = 8; i < 16; i++) cropped.accept({ ...centered(i), intrinsics: narrow }, 2, 'run')
+  assert.equal(complete(cropped), true)
+  assert.equal(cropped.guide(2, 'run', true)!.arc!.correction, undefined)
+})
+
+test('short baselines, fast motion and parallel views give different retake advice', () => {
+  const cue = (stride: number, interval: number, parallel = false) => {
+    const views = new RoomPhotoViews()
+    for (let i = 0; i < 8; i++) {
+      const sample = centered(i * stride / .08)
+      if (parallel) sample.pose = frame(0, 0, i * stride).pose
+      views.accept({ ...sample, capturedAt: i * interval }, 2, 'run')
+    }
+    return viewHint(views.guide(2, 'run', true)!, true)!
+  }
+  assert.match(cue(.02, 500), /farther sideways/)
+  assert.match(cue(.08, 200), /Slow down/)
+  assert.match(cue(.08, 500, true), /same spot centered/)
+})
+
 test('nearest missing wall guidance requires metric tracking', () => {
   for (const scaleMode of ['native-metric', 'responsive-unconfigured'] as const) {
     const views = new RoomPhotoViews()

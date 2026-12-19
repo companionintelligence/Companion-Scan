@@ -2,10 +2,6 @@
 // Adapted for Companion Scan from Splatelier's App/Splatelier/TrainingViewModel.swift
 // (Copyright 2026 Splatelier contributors): what the person is told about a capture before training it.
 
-import Capture
-import Foundation
-import Trainer
-
 /// How a capture stands before training: the frames that pass the quality check training applies, and whether the
 /// camera moved enough for multi-view stereo.
 public struct CaptureSummary: Sendable, Equatable {
@@ -34,31 +30,19 @@ public struct CaptureSummary: Sendable, Equatable {
         self.views = views
     }
 
-    public init(reviews: [CaptureFrameQualityFilter.FrameReview], views: Int) {
-        let dropped = reviews.filter { !$0.kept }
-        self.init(
-            total: reviews.count,
-            kept: reviews.count - dropped.count,
-            blurred: dropped.filter { $0.reasons.contains("blur") || $0.reasons.contains("localblur") || $0.reasons.contains("motionblur") }.count,
-            badlyExposed: dropped.filter { $0.reasons.contains("exposure") }.count,
-            views: views)
-    }
-
-    /// Runs the check on a capture. It reads every frame on the GPU, so call it off the main thread, on the queue
-    /// the solve uses.
-    public static func of(_ scene: CapturedScene) -> CaptureSummary {
-        let reviews = CaptureFrameQualityFilter.review(scene: scene)
-        let keptViewmats = reviews.filter(\.kept).map { scene.frames[$0.index].viewmat }
-        return CaptureSummary(reviews: reviews, views: FrameSubsampler.selectFrames(viewmats: keptViewmats).count)
-    }
-
     /// Why this capture cannot be trained, or nil.
     public var refusal: String? {
         if total < Self.minimumFrames {
-            return "Only \(total) frames were captured. Capture again and walk slowly round the subject."
+            return "Capture at least \(Self.minimumFrames) frames. Move slowly around the subject."
         }
         if views < Self.minimumViews {
-            return "The camera hardly moved. Capture again and walk round the subject, not just turn on the spot."
+            // Fewer than ten usable frames cannot yield ten viewpoints,
+            // even when the photographer walked all the way around.
+            if kept < Self.minimumViews {
+                let advice = Self.qualityCue(blurred: blurred, badlyExposed: badlyExposed)
+                return "Aim for \(Self.minimumViews) clear views. \(advice)"
+            }
+            return "Aim for \(Self.minimumViews) different positions. If clear, step sideways and keep the subject centered."
         }
         return nil
     }
@@ -79,6 +63,29 @@ public struct CaptureSummary: Sendable, Equatable {
 
     public var warning: String? {
         guard refusal == nil, views < Self.fewViews else { return nil }
-        return "A short capture: the splat may have holes."
+        return "The splat may have gaps. Aim for \(Self.fewViews) views from different positions."
+    }
+
+    static func qualityCue(blurred: Int, badlyExposed: Int) -> String {
+        if badlyExposed > blurred { return "Use even light. Keep bright windows out of frame." }
+        if blurred > badlyExposed { return "Slow down and steady the phone at each angle." }
+        return "Use even light and steady the phone at each angle."
+    }
+}
+
+/// Live counters are cumulative. Coach on recent batches of five completed
+/// decisions so a poor start doesn't keep triggering advice after recovery.
+struct SplatCaptureCoach {
+    private var last = (kept: 0, rejected: 0, blurred: 0, badlyExposed: 0)
+    private(set) var cue: String?
+
+    mutating func update(kept: Int, rejected: Int, blurred: Int, badlyExposed: Int) {
+        let dropped = rejected - last.rejected
+        let count = kept - last.kept + dropped
+        guard count >= 5 else { return }
+        cue = dropped * 2 > count
+            ? CaptureSummary.qualityCue(blurred: blurred - last.blurred, badlyExposed: badlyExposed - last.badlyExposed)
+            : nil
+        last = (kept, rejected, blurred, badlyExposed)
     }
 }

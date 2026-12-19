@@ -49,7 +49,7 @@ test('V3-4: a queued GLB load checks for a Place switch before it writes its sta
 test('V3-5: a stale overlay fetch frees what it loaded before it returns', () => {
   assert.match(
     fnBody('loadTrainedSplat'),
-    /if \(gen !== worldGen \|\| first\) \{\n\s*if \(layer\) disposeScanSplatLayer\(layer\)\n\s*return first \?\? null\n\s*\}/,
+    /if \(gen !== worldGen \|\| first \|\| revision !== splatRevisions\.get\(scan\.scanId\)\) \{\n\s*if \(layer\) disposeScanSplatLayer\(layer\)\n\s*return first \?\? null\n\s*\}/,
   )
   assert.match(
     fnBody('loadModelDots'),

@@ -46,7 +46,7 @@ data class CaptureSweep(
         val ray = camera.rotation.normalized().rotate(Vec3.Z)
         val at = camera.position
         val arc = if (timeMs != null && lens != null) {
-            (base.arc ?: ViewArc()).including(at, ray, timeMs, lens)
+            (base.arc ?: ViewArc()).including(camera, ray, timeMs, lens)
         } else base.arc?.interrupted()
         val prior = base.copy(arc = arc)
         fun moved(from: Vec3?) = from != null && hypot(at.x - from.x, at.z - from.z) >= .30
@@ -131,14 +131,34 @@ class ViewArc private constructor(
     private val samples: List<View>,
     val complete: Boolean,
     private val retry: Boolean,
+    private val correction: Correction? = null,
 ) {
     constructor() : this(emptyList(), false, false)
-    private data class View(val at: Vec3, val ray: Vec3, val ms: Double, val lens: PinholeIntrinsics)
+    private enum class Correction(val cue: String) {
+        SLOWER("Slow down. Pause briefly at each angle."),
+        WIDER("If clear, move farther sideways. Keep it centered."),
+        CENTER("Keep the same spot centered as you move around it."),
+        SPACING("If clear, take smaller steps around it. Keep it centered."),
+    }
+    private data class View(val camera: RigidPose, val ray: Vec3, val ms: Double, val lens: PinholeIntrinsics) {
+        val at: Vec3 get() = camera.position
+
+        // A center within the 14° cone can still miss a cropped or zoomed
+        // image. Project in the same +Z camera convention as SceneGraph.
+        fun includes(target: Vec3): Boolean {
+            val look = target - at
+            val local = camera.rotation.inverse().rotate(look)
+            if (local.z <= 0 || local.z < cos(Math.toRadians(14.0)) * look.length()) return false
+            val u = lens.cx + lens.fx * local.x / local.z
+            val v = lens.cy - lens.fy * local.y / local.z
+            return u in 0.0..lens.width.toDouble() && v in 0.0..lens.height.toDouble()
+        }
+    }
 
     val count: Int get() = if (complete) 8 else samples.size.coerceAtMost(7)
     val hint: String get() = when {
         retry -> "View lost. Center the object and start a slow arc again."
-        !complete && samples.size >= 8 -> "If clear, take smaller steps around it. Keep it centered."
+        correction != null -> correction.cue
         count == 7 -> "Arc 7/8. Move farther around it if clear. Keep it centered."
         else -> "Arc $count/8. If clear, move slowly around one object. Keep it centered."
     }
@@ -151,7 +171,7 @@ class ViewArc private constructor(
     fun interrupted(): ViewArc =
         if (complete || samples.isEmpty()) this else ViewArc(emptyList(), false, retry || samples.size >= 3)
 
-    fun including(at: Vec3, ray: Vec3, ms: Double, lens: PinholeIntrinsics?): ViewArc {
+    fun including(camera: RigidPose, ray: Vec3, ms: Double, lens: PinholeIntrinsics?): ViewArc {
         if (complete) return this
         if (lens == null || !ms.isFinite() || ms < 0 || abs(ray.y) > .78 ||
             lens.width <= 0 || lens.height <= 0 || !lens.fx.isFinite() || !lens.fy.isFinite() ||
@@ -161,28 +181,34 @@ class ViewArc private constructor(
         var base = this
         if (previous != null) {
             val gap = ms - previous.ms
-            val delta = (at - previous.at).length()
+            val delta = (camera.position - previous.at).length()
             if (gap <= 0 || gap > 2500 || !samples.first().lens.matches(lens) ||
                 ray.dot(previous.ray) < cos(Math.toRadians(20.0)) || delta > .65) {
                 base = interrupted()
             } else if (gap < 180 || delta <= .015) return this
         }
-        val views = base.samples.takeLast(15) + View(at, ray, ms, lens)
-        val done = (views.size - 8 downTo 0).any { converges(views.subList(it, views.size)) }
-        return ViewArc(views, done, base.retry && views.size < 3)
+        val views = base.samples.takeLast(15) + View(camera, ray, ms, lens)
+        // Any suffix may pass. Coach the most recent eight if none does.
+        var cue: Correction? = null
+        for (i in 0..(views.size - 8)) {
+            cue = correctionFor(views.subList(i, views.size))
+            if (cue == null) return ViewArc(views, true, false)
+        }
+        return ViewArc(views, false, base.retry && views.size < 3, cue)
     }
 
-    private fun converges(views: List<View>): Boolean {
+    private fun correctionFor(views: List<View>): Correction? {
         val first = views.first()
         val last = views.last()
-        if (last.ms - first.ms < 1500) return false
+        if (last.ms - first.ms < 1500) return Correction.SLOWER
         val a = first.ray
         val b = last.ray
-        val det = a.x * b.z - a.z * b.x
-        if (abs(det) < sin(Math.toRadians(8.0)) * hypot(a.x, a.z) * hypot(b.x, b.z)) return false
         val d = last.at - first.at
+        if (abs(d.x * a.z - d.z * a.x) < .30 * hypot(a.x, a.z)) return Correction.WIDER
+        val det = a.x * b.z - a.z * b.x
+        if (abs(det) < sin(Math.toRadians(8.0)) * hypot(a.x, a.z) * hypot(b.x, b.z)) return Correction.CENTER
         val t = (d.x * b.z - d.z * b.x) / det
-        if (t !in .25..12.0 || abs(d.x * a.z - d.z * a.x) < .30 * hypot(a.x, a.z)) return false
+        if (t !in .25..12.0) return Correction.CENTER
         val target = first.at + a * t
         // Mirror the normalized spacing checks in view-arc.ts and Aura.
         var progress = 0.0
@@ -191,15 +217,14 @@ class ViewArc private constructor(
         for (view in views) {
             val offset = view.at - first.at
             val along = (offset.x * d.x + offset.z * d.z) / (d.x * d.x + d.z * d.z)
-            if (!along.isFinite() || along < progress - .12 || along > progress + .30) return false
+            if (!along.isFinite() || along < progress - .12 || along > progress + .30) return Correction.SPACING
             if (along >= credited + .05) {
                 credited = along
                 distinct++
             }
             progress = maxOf(progress, along)
-            val look = target - view.at
-            if (look.length() <= 0 || look.dot(view.ray) < cos(Math.toRadians(14.0)) * look.length()) return false
+            if (!view.includes(target)) return Correction.CENTER
         }
-        return distinct >= 8
+        return if (distinct >= 8) null else Correction.SPACING
     }
 }

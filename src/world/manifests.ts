@@ -621,6 +621,9 @@ export interface SplatHoldoutScores {
   trainingFrames: number
   /** The keyframe files held out, when the trainer names them. */
   heldOutFiles?: string[]
+  /** Largest mean absolute sRGB difference on a 4 by 4 grid across all checked views.
+   * Zero-based dataset index and top-left raster coordinates. Mean is for that view. */
+  detail?: { frameIndex: number; col: number; row: number; meanErrorPct: number; patchErrorPct: number }
   /** On the held-out frames. Null when the trainer gives none (then `missing` names it). */
   psnr: number | null
   ssim: number | null

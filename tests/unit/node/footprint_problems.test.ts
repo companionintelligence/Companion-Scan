@@ -265,12 +265,14 @@ test('A33: the last answer is kept for that server alone and blocked storage onl
 
 test('A33c: the reason is read from the message the server writes, which its own source still has', () => {
   // Each message as it reaches the page and the words its source writes it with, so a change there fails here.
-  const written: [string, string, string, 'few-photos' | 'stopped'][] = [
+  const written: [string, string, string, 'few-photos' | 'unclear-views' | 'no-baseline' | 'stopped'][] = [
     ['server/main.ts', 'requires RGB keyframe observations', 'splat-train requires RGB keyframe observations, and the server has none for this scan.', 'few-photos'],
     ['server/splat/splat_train_dataset.ts', 'no keyframes found in session', 'no keyframes found in session (keyframes.jsonl empty or missing)', 'few-photos'],
     ['server/splat/splat_train_dataset.ts', 'no usable keyframes', 'no usable keyframes (all images missing/unreadable)', 'few-photos'],
     ['mobile/ios/SplatKit/Sources/SplatSolve/Core/SessionFolder.swift', 'Only \\(usable) usable frames', 'scan-splat-solve exited 1: Only 8 usable frames, and at least 12 are needed. Capture more of the scene.', 'few-photos'],
-    ['mobile/ios/SplatKit/Sources/SplatSolve/Core/CaptureSummary.swift', 'Only \\(total) frames were captured', 'scan-splat-solve exited 1: Only 5 frames were captured. Capture again and walk slowly round the subject.', 'few-photos'],
+    ['mobile/ios/SplatKit/Sources/SplatSolve/Core/CaptureSummary.swift', 'Capture at least \\(Self.minimumFrames) frames', 'scan-splat-solve exited 1: Capture at least 12 frames. Move slowly around the subject.', 'few-photos'],
+    ['mobile/ios/SplatKit/Sources/SplatSolve/Core/CaptureSummary.swift', 'Aim for \\(Self.minimumViews) clear views.', 'Aim for 10 clear views. Slow down and steady the phone at each angle.', 'unclear-views'],
+    ['mobile/ios/SplatKit/Sources/SplatSolve/Core/CaptureSummary.swift', 'Aim for \\(Self.minimumViews) different positions.', 'Aim for 10 different positions. If clear, step sideways and keep the subject centered.', 'no-baseline'],
     ['server/main.ts', 'could not record how this job ended', 'The server could not record how this job ended, so it is shown as failed. Queue it again.', 'stopped'],
     ['server/main.ts', 'ran past its time limit', 'Stopped after it ran past its time limit.', 'stopped'],
   ]
@@ -278,6 +280,9 @@ test('A33c: the reason is read from the message the server writes, which its own
     assert.ok(read(file).includes(source), `${file} still writes "${source}"`)
     assert.deepEqual(jobProblem(message), { reason, message })
   }
+  assert.equal(jobProblem('Only 5 frames were captured. Capture again.').reason, 'few-photos', 'older SplatKit')
+  assert.match(jobProblemText('photoReal', 'unclear-views', 'hub'), /even light/)
+  assert.match(jobProblemText('photoReal', 'no-baseline', 'hub'), /Walk around/)
   assert.deepEqual(jobProblem('CUDA out of memory'), { reason: 'failed', message: 'CUDA out of memory' })
   assert.deepEqual(jobProblem(null), { reason: 'failed', message: null })
   assert.deepEqual(jobProblem('  '), { reason: 'failed', message: null }, 'no message: no Details')

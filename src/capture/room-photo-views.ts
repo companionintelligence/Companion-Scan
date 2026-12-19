@@ -68,6 +68,9 @@ export function viewHint(guide: PhotoGuide, headset: boolean): string | null {
       : 'Tilt up. Trace the ceiling edge.'
     case 'arc':
       if (guide.arc?.retry) return 'View lost. Center the object and start a slow arc again.'
+      if (guide.arc?.correction === 'slower') return 'Slow down. Pause briefly at each angle.'
+      if (guide.arc?.correction === 'wider') return 'If clear, move farther sideways. Keep it centered.'
+      if (guide.arc?.correction === 'center') return 'Keep the same spot centered as you move around it.'
       if (guide.arc?.resample) return 'If clear, take smaller steps around it. Keep it centered.'
       if (guide.arc?.views === 7) return 'Keep it centered. Move a little farther around it if clear.'
       return 'If clear, move slowly around one object. Keep it centered.'
@@ -86,6 +89,9 @@ export function viewHint(guide: PhotoGuide, headset: boolean): string | null {
 
 // An eighth candidate may still need another angle. Do not leave the HUD at 7/8 forever.
 export function arcLabel(arc: ArcProgress): string {
+  if (arc.correction === 'slower') return 'Object arc · Too fast'
+  if (arc.correction === 'wider') return 'Object arc · Too narrow'
+  if (arc.correction === 'center') return 'Object arc · Recenter'
   return arc.resample ? 'Object arc · More angles' : `Object arc · ${arc.views}/8 views`
 }
 
@@ -143,7 +149,7 @@ export class RoomPhotoViews {
     const sample = { ray, position: { ...frame.pose.position } }
     // Headings describe camera angles only. Arbitrary 8th Wall units cannot confirm a step.
     const metric = frame.scaleMode === 'native-metric' || frame.scaleMode === 'webxr-metric'
-    this.arc.accept(sample.position, ray, metric, frame.capturedAt, frame.intrinsics)
+    this.arc.accept(frame.pose, ray, metric, frame.capturedAt, frame.intrinsics)
     if (Math.abs(ray.y) >= STEEP) {
       const bucket = ray.y < 0 ? this.samples.down : this.samples.up
       const first = bucket[0]

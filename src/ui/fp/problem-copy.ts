@@ -159,5 +159,7 @@ const BUILDS: Record<MakeKind, { build: string, building: string }> = {
 export function jobProblemText(kind: MakeKind, reason: JobProblemReason, server: string): string {
   if (reason === 'stopped') return `${server} stopped while ${BUILDS[kind].building}.`
   const couldnt = `${server} couldn't ${BUILDS[kind].build}.`
+  if (reason === 'unclear-views') return `${couldnt} Too few photos were clear. Use even light and pause briefly at each angle.`
+  if (reason === 'no-baseline') return `${couldnt} The photos were taken too close together. Walk around the subject and keep it in view.`
   return reason === 'few-photos' ? `${couldnt} ${JOB_PROBLEM_COPY.fewPhotos}` : couldnt
 }

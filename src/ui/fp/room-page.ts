@@ -6,6 +6,7 @@
  * handler for every change; Home (./home-screen.ts) reads and writes the place. Every id the page sets starts with
  * `room-page-`.
  */
+import { needsNewWalk } from '../../project/job-problem.ts'
 import { NO_ROOM_ID } from '../../project/home-model.ts'
 import type { MakeKind, MakeRow, RoomModel, RoomPhoto, RoomScan, RoomThing } from '../../project/room-model.ts'
 import { ROOM_THINGS_SHOWN } from '../../project/room-model.ts'
@@ -411,11 +412,11 @@ export function openRoomPage(doc: Document, initial: RoomPageView, handlers: Roo
   /** A job that didn't build (A33c): the state beside the name, why and what to do, then the tool's message in Details. */
   const failedRow = (row: MakeRow, title: string): HTMLElement => {
     // Scan again is for a walk: what came from a video or photos has none to do over.
-    const reason = row.problem?.reason === 'few-photos' && view.model.fromPictures ? 'failed' : row.problem?.reason ?? 'failed'
+    const reason = needsNewWalk(row.problem?.reason) && view.model.fromPictures ? 'failed' : row.problem?.reason ?? 'failed'
     const message = row.problem?.message ?? null
     const acts: HTMLElement[] = []
     if (view.canEdit) {
-      if (reason === 'few-photos') {
+      if (needsNewWalk(reason)) {
         const again = fpButton(doc, { label: JOB_PROBLEM_COPY.scanAgain, kind: 'secondary', icon: 'footprints', onClick: () => handlers.scanAgain() })
         again.classList.add('is-small')
         acts.push(keyed(again, `make:${row.kind}:again`))

@@ -131,6 +131,17 @@ known-failures baseline" for what that file is and how the gate uses it.
 
 Realistic next steps that build directly on shipped surfaces.
 
+### Scene review and delivery
+
+The [SpAItial and Pointorama comparison](testing/SCENE_REVIEW_PARITY.md) links each gap to current tests and nine room replays.
+
+1. **P0 · Show missing coverage.** Separate tracking, object orbit, surface photos and inferred color. Highlight the next uncovered wall, support, floor or ceiling and show a return path. A short arc must never signal completion for a whole room. Recheck the high ceiling and Game Room on unseen views.
+2. **P0 · Protect object identity.** Present ambiguous joined masks and splits with source photos and 3D support. Make merge and split reversible. Score precision, recall and instance counts on manually annotated real scenes and repeated identical objects. Preserve distinct chairs as the noisy kitchen improves.
+3. **P0 · Compare before replacing.** Retain the last good model and compare mesh-assisted fits using a shared, independent depth reference, render error and worst patches. Recheck interrupted fits, stale previews and trackers after a rescan.
+4. **P1 · Edit plans against the cloud.** First recover open outlines in Bedroom, Game Room, Living Room and L-shape using the point-only replay. Require wall support before closing a gap and verify corner positions as well as floor area. Overlay a measured section, snap shared corners and rehost openings with undo. Require area and dimension changes to survive SVG, DXF and IFC reopening. Add two floors, a stairwell, cabinets and a facade to the acceptance set.
+5. **P1 · Package the same room for different users.** Offer a cutaway, walkable collision proxy, camera map, metric textured mesh and splat in one coordinate frame. Test round trips in two importers. Add per-object meshes, explicitly reviewed physical properties and simulation export only after support and collision tests pass.
+6. **P1 · Review and automation.** Keep fact queries read-only. Design a separate opt-in capability for quoted, cancellable reconstruction jobs with scoped input access, duplicate-safe submission, status and completion events.
+
 ### Two devices, one measured room
 
 The first release gate is simple. Someone can start a room on a phone, join it

@@ -138,15 +138,90 @@ def support(item, grid):
     obj = points[inside][good]
     item["depthSamples"] = len(obj)
     item["medianDepthM"] = round(float(median), 4)
-    return obj[::max(1, math.ceil(len(obj)/2048))]
+    # Keep only the sample in memory across frames, not the full backing array.
+    return obj[::max(1, math.ceil(len(obj)/2048))].copy()
+
+
+def spans_instances(voxels, other_frames):
+    """Veto a merged silhouette only when one view sees two distinct surfaces.
+
+    Seeing different parts of one chair in *different* photos is normal.
+    Overlapping proposals in one photo can also describe the same chair.
+    """
+    for peers in other_frames:
+        covered = []
+        for peer in peers:
+            # Each peer must explain a substantial part of the combined mask
+            # and be mostly contained by it. Ignore tiny boundary contacts.
+            required = max(3, 0.20*len(voxels), 0.60*len(peer))
+            if min(len(peer), len(voxels)) < required or len(voxels & peer) < required:
+                continue
+            if any(len(peer & prev) <= 0.10*min(len(peer), len(prev)) for prev in covered):
+                return True
+            covered.append(peer)
+    return False
+
+
+def overlap(a, b):
+    shared = len(a & b)
+    return shared/min(len(a), len(b)) if shared >= 3 else 0
+
+
+def common_views(cells, rows):
+    """Require two independent photos, each directly overlapping every member."""
+    # A retry with another filename must not be treated as a separate view.
+    images = {rows[name][0].get("imageSha256") for name in cells}
+    if not all(images) or len(images) != len(cells):
+        return False
+    anchors = []
+    for filename, voxels in cells.items():
+        if any(overlap(voxels, other) < 0.35 for other in cells.values() if other is not voxels):
+            continue
+        position, _ = pose(rows[filename][0]["pose"])
+        if any(np.linalg.norm(position - p) >= 0.05 for p in anchors):
+            return True
+        anchors.append(position)
+    return False
+
+
+def reconcile(groups, rows):
+    """A narrow initial crop can split one object into two groups.
+
+    Join only mutually unique pairs with no shared photo and two common
+    anchors. Decide all pairs before merging to prevent transitive joins.
+    """
+    matches = [[] for _ in groups]
+    for i, a in enumerate(groups):
+        if len(a["views"]) < 2:
+            continue
+        for j in range(i+1, len(groups)):
+            b = groups[j]
+            if len(b["views"]) < 2 or a["label"] != b["label"] or a["views"].keys() & b["views"].keys():
+                continue
+            if common_views(a["cells"] | b["cells"], rows):
+                matches[i].append(j)
+                matches[j].append(i)
+    for i, group in enumerate(groups):
+        partner = matches[i][0] if len(matches[i]) == 1 else None
+        if partner is not None and len(matches[partner]) == 1:
+            if partner < i:
+                continue
+            other = groups[partner]
+            group["views"].update(other["views"])
+            group["cells"].update(other["cells"])
+            group["points"].extend(other["points"])
+            group["scores"].extend(other["scores"])
+        yield group
 
 
 def lift(folder, frames, *, single_frame=False):
     """Group only matching labels with shared 5 cm surface voxels in distinct views.
-    Every member must agree with the first view, avoiding transitive chain merges.
+    Every member must agree directly with an anchor, avoiding transitive chain merges.
     """
     rows = records(folder)
     groups = []
+    observations = []
+    by_label = {}
     spaces = {(str(row.get("arRunId", "")), str(row.get("epoch", 0))) for row, _ in rows.values()}
     for frame in frames:
         row, digest = rows.get(frame["file"], ({}, None))
@@ -176,33 +251,43 @@ def lift(folder, frames, *, single_frame=False):
                 groups.append(dict(label=item["label"], views={frame["file"]: index}, points=[xyz],
                                    scores=[item["detectorScore"]]))
                 continue
-            voxels = set(map(tuple, np.floor(xyz/0.05).astype(int)))
-            best, score = None, 0
-            for group in groups:
-                if item["label"] != group["label"]:
-                    continue
-                common = len(voxels & group["voxels"])
-                overlap = common/min(len(voxels), len(group["voxels"]))
-                if common >= 3 and overlap >= 0.35 and overlap > score:
-                    best, score = group, overlap
-            if best is not None and frame["file"] in best["views"]:
-                item["review"].append("overlapping-same-frame")
+            voxels = set(map(tuple, np.floor(xyz/0.05).astype(int).tolist()))
+            observations.append((frame["file"], index, item, xyz, voxels))
+            by_label.setdefault(item["label"], {}).setdefault(frame["file"], []).append(voxels)
+
+    # Inspect all views before choosing group seeds. Otherwise an early merged
+    # mask can absorb one instance and reject the other as a same-frame duplicate.
+    for filename, index, item, xyz, voxels in observations:
+        peers = by_label[item["label"]]
+        if spans_instances(voxels, (sets for name, sets in peers.items() if name != filename and len(sets) >= 2)):
+            item["review"].append("spans-multiple-instances")
+            continue
+        best, score = None, 0
+        for group in groups:
+            if item["label"] != group["label"]:
                 continue
-            if best is None:
-                best = dict(label=item["label"], voxels=voxels, views={}, points=[], scores=[])
-                groups.append(best)
-            best["views"][frame["file"]] = index
-            best["points"].append(xyz)
-            best["scores"].append(item["detectorScore"])
+            fraction = overlap(voxels, group["voxels"])
+            if fraction >= 0.35 and fraction > score:
+                best, score = group, fraction
+        if best is not None and filename in best["views"]:
+            item["review"].append("overlapping-same-frame")
+            continue
+        if best is None:
+            best = dict(label=item["label"], voxels=voxels, views={}, cells={}, points=[], scores=[])
+            groups.append(best)
+        best["views"][filename] = index
+        best["cells"][filename] = voxels
+        best["points"].append(xyz)
+        best["scores"].append(item["detectorScore"])
     result = []
-    for group in groups:
+    for group in groups if single_frame else reconcile(groups, rows):
         low, high = np.quantile(np.concatenate(group["points"]), [0.02, 0.98], axis=0)
         vec = lambda arr: dict(zip("xyz", arr.round(5).tolist()))
         # One vote per view per cell, independent of image resolution. Include single votes as
         # vetoes against claiming a cell also occupied by a different candidate.
         votes = {}
-        for points in (() if single_frame else group["points"]):
-            for voxel in set(map(tuple, np.floor(points/0.05).astype(int).tolist())):
+        for cells in group.get("cells", {}).values():
+            for voxel in cells:
                 votes[voxel] = votes.get(voxel, 0) + 1
         result.append(dict(label=group["label"], worldPos=vec((low+high)/2), visibleSizeM=vec(high-low),
                            confidence=max(group["scores"]), views=group["views"],
