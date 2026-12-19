@@ -13,6 +13,10 @@ interface Link {
 }
 
 const CELL_M = 0.05
+// Keep hits on the half-cell boundary stable across equivalent box rotations.
+// A fixed picometre covers indoor floating-point roundoff without growing
+// the acceptance region as a function of the scan origin.
+const BOUNDARY_ROUNDOFF_M = 1e-12
 // No partial matching at the work limit. A later box could make an earlier match ambiguous.
 const MAX_CELL_TESTS = 2_000_000
 const MIN_CELLS = 6
@@ -52,12 +56,14 @@ export function splatMaskLinks(candidates: readonly Candidate[]): Map<string, Li
       const { x, y, z } = box.worldPos
       const size = box.size!
       const inverse = conjugateQuat(box.rotation!)
+      // Half a cell accounts for quantizing a surface hit to its voxel centre.
+      const halfX = (size.x + CELL_M) / 2 + BOUNDARY_ROUNDOFF_M
+      const halfY = (size.y + CELL_M) / 2 + BOUNDARY_ROUNDOFF_M
+      const halfZ = (size.z + CELL_M) / 2 + BOUNDARY_ROUNDOFF_M
       let inside = 0, insideCells = 0
       for (const p of points) {
         const local = rotateVectorByQuat(inverse, { x: p.x - x, y: p.y - y, z: p.z - z })
-        // Half a cell accounts for quantizing a surface hit to its voxel centre.
-        if (Math.abs(local.x) > (size.x + CELL_M) / 2 || Math.abs(local.y) > (size.y + CELL_M) / 2 ||
-            Math.abs(local.z) > (size.z + CELL_M) / 2) continue
+        if (Math.abs(local.x) > halfX || Math.abs(local.y) > halfY || Math.abs(local.z) > halfZ) continue
         inside++
         if (p.votes >= 2) insideCells++
       }

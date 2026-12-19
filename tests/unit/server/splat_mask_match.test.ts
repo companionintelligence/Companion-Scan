@@ -9,6 +9,7 @@ import { identityMatrix } from '../../../src/world/geo.ts'
 import type { ScanManifest, WorldProject } from '../../../src/world/types.ts'
 import { collectSceneTags, projectSceneGraph } from '../../../server/scene_graph/integration.ts'
 import { readScanTags, type ScanTags } from '../../../server/scan_tags.ts'
+import { splatMaskLinks } from '../../../server/splat/splat_mask_match.ts'
 import { composeWorldExport, readScanGlb } from '../../../server/world_export.ts'
 
 const scan = { scanId: 'scan-1', sessionId: 'sess-1', filename: 'desk.glb', name: 'Desk',
@@ -163,4 +164,31 @@ test('a nearby capture marker vetoes uncertain ownership and retains the user la
   const chair = nodes.find(n => n.objectId === 'captured-chair')
   assert.equal(chair?.label, 'My reading chair')
   assert.equal(chair?.reviewedByUser, true)
+})
+
+test('oven surface cells at the half-voxel boundary survive an equivalent yaw and axis swap', async t => {
+  const tags = await (await fixture(t)).read()
+  const [mask, box] = tags.candidates
+  box.label = mask.label = 'oven'
+  // The simulated kitchen oven ends at z=0.65. Its front-face samples
+  // quantize to z=0.675. All 48 cells are exactly half a cell outside.
+  box.worldPos = { x: 3.96, y: 0.47, z: 0.625 }
+  mask.worldPos = { x: 4.15, y: 0.45, z: 0.675 }
+  mask.size = { x: 0.2, y: 0.6, z: 0 }
+  mask.cells5cm = Array.from({ length: 48 }, (_, i) => [81 + i % 4, 3 + Math.floor(i / 4), 13, 2])
+  const depth = 0.65 - 0.60
+  const quarterTurn = { x: 0, y: Math.sin(Math.PI / 4), z: 0, w: Math.cos(Math.PI / 4) }
+  for (const swapped of [false, true]) {
+    box.rotation = swapped ? quarterTurn : headOn
+    box.size = { x: swapped ? depth : 0.66, y: 0.74, z: swapped ? 0.66 : depth }
+    const link = splatMaskLinks(tags.candidates).get(box.objectId)
+    assert.deepEqual(link, { maskId: mask.objectId, insideCells: 48, supportedCells: 48 })
+  }
+  // A huge origin along X must not turn a genuine gap along Z into a hit.
+  const shift = 1e12
+  for (const cell of mask.cells5cm) cell[0] += shift * 20
+  mask.worldPos.x += shift
+  box.worldPos.x += shift
+  box.worldPos.z -= 0.001
+  assert.equal(splatMaskLinks(tags.candidates).size, 0)
 })
