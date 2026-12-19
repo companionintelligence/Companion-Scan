@@ -58,3 +58,27 @@ python3 scripts/compare-simulator-plans.py "$SUITE" "$NEW_OUTPUT"
 | Trapezoidal Room | 12.33 | 11.76 | −4.6% |
 
 All nine runs estimated a height within 6.2 cm of the plane reference. Only five returned an area. Each closed outline used a rectilinear fit. An area close to the reference cannot establish a correct corner or angled wall. Preserve the four open results as incomplete and compare their SVGs to the scene-plane versions before any corner correction.
+
+## Nine-room follow-up
+
+We repeated the [Meta replay](META_SIMULATOR_REPLAY.md) on 19 December. Each new room came from a single OpenXR session. We verified 1,424 left and right images against the recorded poses. Four rooms needed shorter, uninterrupted sweeps after operator timeouts. All nine meshes and plane records matched their original sessions byte for byte.
+
+The [surface replay](../../scripts/replay-tracked-room.mjs) credits direct image projection only. The old capture used 16 cameras. The handheld column filters the new path to camera heights 0.65–2 m above the recorded floor. Virtual positions outside that range measure what more angles can fill. These results measure path changes in simulation. They do not establish real-world sensor accuracy.
+
+| Room | New poses | Old direct | Handheld | All heights | Previous → trial PSNR, dB |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Bedroom | 116 | 17.2% | 85.0% | 88.0% | 36.84 → 37.94 |
+| Corridor | 30 | 6.4% | 90.2% | 91.7% | 40.93 → 41.40 |
+| Furniture-filled | 30 | 16.5% | 85.7% | 88.4% | 33.17 → 39.28 |
+| Game Room | 116 | 13.9% | 86.8% | 91.9% | 28.06 → 29.16 |
+| High ceiling | 128 | 6.6% | 84.8% | 95.6% | 35.69 → 37.05 |
+| L-shape | 30 | 15.7% | 90.1% | 91.3% | 36.73 → 35.41 |
+| Living Room | 116 | 9.6% | 76.5% | 82.6% | 34.79 → 35.90 |
+| Office | 116 | 17.0% | 78.7% | 82.3% | 34.26 → 36.15 |
+| Trapezoidal | 30 | 19.3% | 85.2% | 86.6% | 33.35 → 34.06 |
+
+The splat column is a **separate matched experiment**. Both fits used the original 16-image arc with views 0 and 8 withheld from Brush. We retained the previous L-shape fit because the candidate lost detail. High ceiling and Trapezoidal used 2,400 steps after 4,000-step fits failed the extent check. See the [render and stereo checks](RECONSTRUCTION_REVIEW.md). Stereo and image scores sometimes moved in different directions.
+
+The [point-only replay](../../scripts/compare-simulator-plans.py) closed the four open outlines. Eight of nine estimates were within 5% of reference area. The [wall replay](../../scripts/compare-simulator-walls.mjs) held out floor and ceiling labels. It recovered Game Room at 37.89 m² against 37.95 m², improving on the point estimate of 28.22 m². It also recovered Living Room and declined the seven weaker inputs. Office and Trapezoidal still had point-only worst corner errors of 1.60 and 1.68 m. Inspect corners before using a plausible area.
+
+With 16 evenly spaced photos per fresh room, the [mask evaluation](OBJECT_IDENTITY_REVIEW.md) found 52 groups visible in three or more photos under the old prompt and 59 under the expanded prompt. High ceiling fell from six to three and L-shape from two to zero. A group count cannot establish precision or recall. Review uncertain labels before accepting them.
