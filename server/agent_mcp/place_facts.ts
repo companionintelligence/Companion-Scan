@@ -763,6 +763,8 @@ function floorPlanFigure(input: ScanInput, notes: string[]): Figure | null {
   }
   // A plan that names no unit is in its scan's, and is not taken as measured.
   const units = plan.units ?? (scanUnits(input) === 'session' ? 'session' : 'm-estimated')
+  const wallFit = Array.isArray(plan.plan?.rooms) && plan.plan.rooms.some(room => room?.method === 'wall-loop')
+  if (wallFit) return areaIn(units, plan.areaM2, 'estimated', 'floor-plan', 'low', [input.scan.scanId])
   return areaIn(units, plan.areaM2, 'measured', 'floor-plan', 'medium', [input.scan.scanId])
 }
 

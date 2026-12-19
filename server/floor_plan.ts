@@ -1003,7 +1003,8 @@ export function scenePlanSource(original: Record<string, unknown>): ScenePlanSou
   for (const floor of floors) {
     if (!floor.questExtent) continue
     // Preserve the height and provenance even if no footprint can be verified.
-    floor.outline = floors.length === 1 ? closedWallLoop(planes, floor) ?? [] : []
+    const polygon = floors.length === 1 ? closedWallLoop(planes, floor.position.y, floor.outline.map(planPointOf)) : null
+    floor.outline = polygon?.map(([x, v]) => ({ x, y: floor.position.y, z: -v })) ?? []
   }
   const volumes: SceneVolumeInput[] = []
   for (const item of Array.isArray(g['volumes']) ? (g['volumes'] as unknown[]).slice(0, MAX_SCENE_VOLUMES) : []) {
@@ -1089,16 +1090,15 @@ export function hasQuestFloorExtent(meta: Record<string, unknown>): boolean {
 /** Require one simple loop using every wall once. Do not bridge a doorway, guess the largest loop,
  * or turn the extent into a room. Eight centimetres covers small endpoint gaps in the simulator
  * recording. Both observed endpoints must also be within that distance of their line intersection. */
-function closedWallLoop(planes: ScenePlaneInput[], floor: ScenePlaneInput): Vec3[] | null {
+function closedWallLoop(planes: ScenePlaneInput[], floorY: number, bounds?: Point[]): Point[] | null {
   const tolerance = 0.08
-  const bounds = floor.outline.map(planPointOf)
   const walls = planes.filter(p => p.label === 'wall')
-  if (bounds.length !== 4 || !validOutline(bounds) || walls.length < 3 || walls.length > 96) return null
+  if ((bounds && (bounds.length !== 4 || !validOutline(bounds))) || walls.length < 3 || walls.length > 96) return null
   const ends: Point[] = []
   for (const wall of walls) {
     const w = verticalSegment(wall)
-    if (!w || w.length <= 2 * tolerance || w.bottom > floor.position.y + tolerance ||
-        w.top < floor.position.y + 0.5) return null
+    if (!w || w.length <= 2 * tolerance || w.bottom > floorY + tolerance ||
+        w.top < floorY + 0.5) return null
     ends.push(w.a, w.b)
   }
   const partners: number[] = []
@@ -1118,12 +1118,81 @@ function closedWallLoop(planes: ScenePlaneInput[], floor: ScenePlaneInput): Vec3
     const t = ((c[0] - a[0]) * ey - (c[1] - a[1]) * ex) / det
     const corner: Point = [a[0] + t * dx, a[1] + t * dy]
     if (distance(corner, a) > tolerance || distance(corner, c) > tolerance ||
-        (!inside(corner, bounds) && !edges(bounds).some(edge => pointSegmentDistance(corner, edge) <= tolerance))) return null
+        (bounds && !inside(corner, bounds) && !edges(bounds).some(edge => pointSegmentDistance(corner, edge) <= tolerance))) return null
     polygon.push(corner)
     i = j ^ 1
   } while (i !== 0 && polygon.length < walls.length)
   if (i !== 0 || polygon.length !== walls.length || !validOutline(polygon)) return null
-  return polygon.map(([x, v]) => ({ x, y: floor.position.y, z: -v }))
+  return polygon
+}
+
+/** Without a floor plane, walls alone may be a partial or stale capture. Require a single
+ * same-epoch room enclosing the native mesh and horizontal mesh support at BOTH ends
+ * of its walls. Count occupied 10 cm cells once, even for repeated/overlapping faces.
+ * This verifies the levels, not the footprint. Only joined wall observations set corners. */
+function meshWallRoom(scene: ScenePlanSource) {
+  const mesh = scene.measuredMesh
+  if (!mesh || scene.source !== 'meta-openxr' || scene.measuredEpoch !== mesh.epoch ||
+      scene.planes.some(p => p.label === 'floor')) return null
+  const walls = scene.planes.filter(p => p.label === 'wall')
+  if (walls.length < 3 || walls.length > 96) return null
+  const bottom = walls.map(p => Math.min(...p.outline.map(v => v.y)))
+  const top = walls.map(p => Math.max(...p.outline.map(v => v.y)))
+  const lo = Math.min(...bottom), hi = Math.max(...top)
+  const tolerance = 0.08
+  if (hi - lo < 1.8 || Math.max(...bottom) - lo > tolerance || hi - Math.min(...top) > tolerance ||
+      (scene.floorY !== null && Math.abs(scene.floorY - lo) > tolerance) ||
+      (scene.ceilingY !== null && Math.abs(scene.ceilingY - hi) > tolerance)) return null
+  const polygon = closedWallLoop(scene.planes, lo)
+  if (!polygon) return null
+  const boundary = edges(polygon)
+  const { area, perimeter } = polygonMeasures(polygon)
+  const { positions: p, indices } = mesh
+  for (const i of new Set(indices)) {
+    const point: Point = [p[3 * i]!, -p[3 * i + 2]!]
+    if (p[3 * i + 1]! < lo - tolerance || p[3 * i + 1]! > hi + tolerance ||
+        (!inside(point, polygon) && !boundary.some(edge => pointSegmentDistance(point, edge) <= tolerance))) return null
+  }
+  const band = () => ({ cells: new Map<number, number>(), minX: Infinity, minZ: Infinity, maxX: -Infinity, maxZ: -Infinity })
+  const floor = band(), ceiling = band()
+  let budget = 250_000
+  for (let i = 0; i < indices.length; i += 3) {
+    const a = 3 * indices[i]!, b = 3 * indices[i + 1]!, c = 3 * indices[i + 2]!
+    const vertices = [a, b, c]
+    const heights = vertices.map(j => p[j + 1]!)
+    const level = heights.every(y => Math.abs(y - lo) <= tolerance) ? floor :
+      heights.every(y => Math.abs(y - hi) <= tolerance) ? ceiling : null
+    if (!level) continue
+    const ux = p[b]! - p[a]!, uy = p[b + 1]! - p[a + 1]!, uz = p[b + 2]! - p[a + 2]!
+    const vx = p[c]! - p[a]!, vy = p[c + 1]! - p[a + 1]!, vz = p[c + 2]! - p[a + 2]!
+    // Ignore vertical slivers and slopes above about 11 degrees.
+    if (Math.abs(ux * vz - uz * vx) <= 5 * Math.hypot(uy * vz - uz * vy, ux * vy - uy * vx)) continue
+    const triangle = vertices.map((j): Point => [p[j]!, p[j + 2]!])
+    const x = vertices.map(j => p[j]!), z = vertices.map(j => p[j + 2]!)
+    const y = (heights[0]! + heights[1]! + heights[2]!) / 3
+    const xmax = Math.floor(Math.max(...x) * 10), zmax = Math.floor(Math.max(...z) * 10)
+    for (let u = Math.floor(Math.min(...x) * 10); u <= xmax; u++) {
+      for (let v = Math.floor(Math.min(...z) * 10); v <= zmax; v++) {
+        if (--budget < 0) return null
+        if (!inside([(u + 0.5) / 10, (v + 0.5) / 10], triangle)) continue
+        // Mesh vertices are limited to ±50 m, hence each integer cell key is unique.
+        level.cells.set(u * 1024 + v, y)
+        level.minX = Math.min(level.minX, u)
+        level.maxX = Math.max(level.maxX, u)
+        level.minZ = Math.min(level.minZ, v)
+        level.maxZ = Math.max(level.maxZ, v)
+      }
+    }
+  }
+  // Require returns spread across the room. Reject compact patches and unsupported outer shells.
+  const span = (values: number[]) => Math.max(...values) - Math.min(...values)
+  for (const level of [floor, ceiling]) {
+    if (level.cells.size * 0.01 < Math.max(1, area * 0.15) ||
+        (level.maxX - level.minX + 1) / 10 < span(polygon.map(p => p[0])) / 2 ||
+        (level.maxZ - level.minZ + 1) / 10 < span(polygon.map(p => p[1])) / 2) return null
+  }
+  const mean = (cells: Map<number, number>) => [...cells.values()].reduce((a, b) => a + b, 0) / cells.size
+  return { polygon, area, perimeter, floor: mean(floor.cells), ceiling: mean(ceiling.cells) }
 }
 
 /** Cut the measured mesh in the same tracking epoch as the floor. Preserve gaps between segments. */
@@ -1216,11 +1285,11 @@ function wallOfOpening(walls: FloorPlanWall[], a: [number, number], b: [number, 
 /**
  * The plan of a scene, in the FloorPlanFile shape the worker writes, plus `openings` and `objects`. Pure.
  *
- *   - rooms: each floor plane's outline;
+ *   - rooms: each floor plane's outline, or one verified Quest wall loop with supporting mesh surfaces;
  *   - walls: each wall plane as a segment (verticalSegment);
  *   - openings: each door and window plane the same way, with the wall it is in;
  *   - floorZ: the sceneGraph's floorY, else the lowest floor plane; ceilingZ: its ceilingY, else the ceiling planes'
- *     mean height, else unknown (a wall plane is not read for it: ARCore reports only the part of a wall it tracked);
+ *     mean height. Only a verified Quest room can instead use the native mesh's horizontal levels;
  *   - objects: every detection at its plan point, with its box's footprint, and every scene volume no detection was
  *     adopted onto (`sceneObjectId`).
  */
@@ -1261,8 +1330,13 @@ export function buildScenePlan(scene: ScenePlanSource): FloorPlanFile {
 
   const floorHeights = scene.planes.filter((plane) => plane.label === 'floor').map((plane) => plane.position.y)
   const ceilingHeights = scene.planes.filter((plane) => plane.label === 'ceiling').map((plane) => plane.position.y)
-  const floorZ = scene.floorY ?? (floorHeights.length > 0 ? Math.min(...floorHeights) : null)
-  const top = scene.ceilingY ?? (ceilingHeights.length > 0 ? ceilingHeights.reduce((s, y) => s + y, 0) / ceilingHeights.length : null)
+  const recovered = meshWallRoom(scene)
+  if (recovered) {
+    rooms.push({ polygon: recovered.polygon, areaM2: round2(recovered.area), method: 'wall-loop' })
+    perimeter += recovered.perimeter
+  }
+  const floorZ = scene.floorY ?? (floorHeights.length > 0 ? Math.min(...floorHeights) : recovered?.floor ?? null)
+  const top = scene.ceilingY ?? (ceilingHeights.length > 0 ? ceilingHeights.reduce((s, y) => s + y, 0) / ceilingHeights.length : recovered?.ceiling ?? null)
   const ceilingZ = top !== null && floorZ !== null && top <= floorZ ? null : top
   const missingCoverage: NonNullable<FloorPlanManifest['missingCoverage']> = []
   if (floorZ === null) missingCoverage.push('floor')
@@ -1306,9 +1380,11 @@ export function buildScenePlan(scene: ScenePlanSource): FloorPlanFile {
   const section = scene.measuredMesh && scene.measuredMesh.epoch === scene.measuredEpoch && floorZ !== null
     ? meshSection(scene.measuredMesh, floorZ, ceilingZ) : undefined
   const extent = scene.planes.find(p => p.questExtent)
-  const notice = !extent ? '' : extent.outline.length
-    ? '. Estimated floor outline from a closed wall loop. Quest supplied only the floor bounds.'
-    : '. Quest supplied only the floor bounds and the walls did not establish a single room. Rescan the floor and walls.'
+  const notice = recovered
+    ? '. Estimated outline from a closed wall loop. Native mesh confirms the floor and ceiling levels. No floor contour was supplied.'
+    : !extent ? '' : extent.outline.length
+      ? '. Estimated floor outline from a closed wall loop. Quest supplied only the floor bounds.'
+      : '. Quest supplied only the floor bounds and the walls did not establish a single room. Rescan the floor and walls.'
   const areaM2 = round2(rooms.reduce((sum, room) => sum + room.areaM2, 0))
   return {
     schemaVersion: 1,
