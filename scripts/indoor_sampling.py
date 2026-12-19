@@ -13,6 +13,7 @@ from mask_geometry import lift, pose, records, samples
 # Coarse cells absorb small depth differences. Final fusion still uses the original resolution.
 CELL = 0.23
 MAX_CELLS = 1024
+MAX_INSTANCES = 12
 
 
 def coverage(folder, name, row):
@@ -89,10 +90,16 @@ def uncertainties(folder, frames):
 
 
 def revisit(views, names, slots, chosen, limit):
+    # A level sweep can leave more ambiguous surfaces in a single sightline
+    # than one frame's mask budget. Reserve a separated pair looking down
+    # across that clutter, where the horizontal surfaces are easier to see.
+    pitched = {}
     votes = np.zeros((len(views), len(slots)))
     for i, (pos, look, weights) in enumerate(views):
         if i in chosen:
             continue
+        if len(slots) > MAX_INSTANCES and limit-len(chosen) >= 2 and -.87 <= look[1] <= -.50:
+            pitched[i] = set()
         for k, (sources, cells, score, _) in enumerate(slots):
             quality = -1
             for name in sources:
@@ -101,8 +108,24 @@ def revisit(views, names, slots, chosen, limit):
                 if baseline >= .055:
                     quality = max(quality, 0, (look @ direction)*min(1, .85/baseline))
             overlap = sum(weights.get(cell, 0) for cell in cells)/len(cells)
+            # Coverage already discounts downwards views by up to 87%.
+            # Require a weaker vote in *both* views to nominate a pair.
+            if i in pitched and overlap > .05 and quality >= 0:
+                pitched[i].add(k)
             if overlap > .20 and quality >= 0:
                 votes[i, k] = np.sqrt(overlap)*(.2+.8*quality)*(.35+score)
+    best, pair = MAX_INSTANCES, ()
+    for i, hits in pitched.items():
+        if len(hits) <= best:
+            continue
+        pos, look, _ = views[i]
+        for j, other in pitched.items():
+            if j >= i:
+                break
+            shared = len(hits & other)
+            if shared > best and look @ views[j][1] >= .7 and np.linalg.norm(pos - views[j][0]) >= .055:
+                best, pair = shared, (j, i)
+    chosen.extend(pair)
     remaining = np.array([slot[3] for slot in slots], dtype=float)
     counts = Counter(key for i in chosen for key in views[i][2])
     while len(chosen) < limit:
@@ -147,7 +170,7 @@ def select(folder, names, limit, evidence=None):
         if evidence.is_symlink() or not evidence.is_file() or evidence.stat().st_size > 32 << 20:
             return []
         frames = json.loads(evidence.read_bytes())["frames"]
-        if len(frames) != limit//2 or any(len(frame["instances"]) > 12 for frame in frames):
+        if len(frames) != limit//2 or any(len(frame["instances"]) > MAX_INSTANCES for frame in frames):
             return []
         chosen = [names.index(frame["file"]) for frame in frames]
         if len(set(chosen)) != len(chosen):

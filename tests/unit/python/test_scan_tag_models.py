@@ -6,7 +6,8 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 try:
     import numpy as np
@@ -17,7 +18,8 @@ except ModuleNotFoundError:
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "scripts"))
 import scan_tag_models as models
-from grounded_sam2_worker import encode_instance
+from _torch_device import resolve_mask_device
+from grounded_sam2_worker import RequestError, detect_batch, encode_instance, segment, with_memory_retry
 
 
 class Tensor:
@@ -29,6 +31,68 @@ class Tensor:
 
     def numpy(self):
         return self.pixels
+
+
+class GroundedBatch(unittest.TestCase):
+    def setUp(self):
+        self.cuda = SimpleNamespace(is_available=lambda: True, OutOfMemoryError=MemoryError,
+                                    empty_cache=Mock())
+        self.torch = SimpleNamespace(cuda=self.cuda)
+        self.auto = resolve_mask_device(self.torch, "auto")
+
+    def test_staged_detection_holds_only_boxes_and_checks_the_photo_before_sam(self):
+        detector = Mock()
+        detector.detect.return_value = 20, 10, [.9, .8], [[1, 1, 6, 5]] * 2, ["lamp", "lamp"]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "kf-00001.jpg"
+            path.write_bytes(b"frame")
+            boxes, = detect_batch([path], detector, ["lamp"], .3)
+            detector.detect.assert_called_once_with(b"frame", ["lamp"], .3, .25)
+            run = Mock(return_value=(20, 10, []))
+            frame = segment(path, run, None, prepared=boxes)
+            run.assert_called_once_with(b"frame", (20, 10, [
+                {"bbox": [1, 1, 5, 4], "label": "lamp", "confidence": .9}]))
+            self.assertEqual(frame["sha256"], boxes[0])
+            path.write_bytes(b"replacement")
+            with self.assertRaisesRegex(ValueError, "changed"):
+                segment(path, run, None, prepared=boxes)
+            self.assertEqual(run.call_count, 1)
+
+    def test_only_auto_retries_one_batch_after_allocator_failure(self):
+        for wrapped in (False, True):
+            stages = []
+
+            def infer(device):
+                stages.append(device.device)
+                if device.device == "cpu":
+                    return 0
+                try:
+                    raise MemoryError()
+                except MemoryError:
+                    if wrapped:
+                        raise RequestError(503, "detector failure") from None
+                    raise
+
+            with patch.object(sys, "stderr", io.StringIO()):
+                self.assertEqual(with_memory_retry(self.torch, self.auto, "grounded-sam2", infer), 0)
+            self.assertEqual(stages, ["cuda", "cpu"])
+        self.assertEqual(self.cuda.empty_cache.call_count, 2)
+        fail = Mock(side_effect=MemoryError())
+        with self.assertRaises(MemoryError), patch.object(sys, "stderr", io.StringIO()):
+            with_memory_retry(self.torch, self.auto, "room-crosscheck", fail)
+        self.assertEqual(fail.call_count, 2)
+
+    def test_device_pins_unrelated_errors_and_fixed_models_never_retry(self):
+        for pin, engine, error in (("cuda", "grounded-sam2", MemoryError()),
+                                   ("auto", "grounded-sam2", RequestError(503, "loading")),
+                                   ("auto", "grounded-sam2", RequestError(400, "invalid")),
+                                   ("auto", "rf-detr-seg-small", MemoryError())):
+            run = Mock(side_effect=error)
+            chosen = resolve_mask_device(self.torch, pin)
+            with self.assertRaises(type(error)):
+                with_memory_retry(self.torch, chosen, engine, run)
+            run.assert_called_once_with(chosen)
+        self.cuda.empty_cache.assert_not_called()
 
 
 class MaskModels(unittest.TestCase):

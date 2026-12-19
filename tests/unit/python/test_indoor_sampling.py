@@ -53,6 +53,25 @@ class SamplingTests(unittest.TestCase):
         slots = [(["a"], [cell], .8, 1)]
         self.assertEqual(revisit(views, ["a", "b", "c"], slots, [0], 2), [0, 2])
 
+    def test_crowded_views_get_a_separated_downward_pair_within_budget(self):
+        level = np.array([0., 0., -1.])
+        down = np.array([0., -.6, -.8])
+        cells = {(i, 0, 0): .12 for i in range(13)}
+        # A level view scores higher for every target but shares the same clutter.
+        views = [(np.zeros(3), level, cells), (np.array([.2, 0, 0]), down, cells),
+                 (np.array([.4, 0, 0]), down, cells),
+                 (np.array([.3, 0, 0]), level, {key: 1. for key in cells})]
+        slots = [(["a"], [key], .65, 1) for key in cells]
+
+        def pick(uncertain, budget=3):
+            return revisit(views, ["a", "b", "c", "d"], uncertain, [0], budget)
+
+        self.assertEqual(pick(slots), [0, 1, 2])
+        self.assertEqual(pick(slots, 2), [0, 3])
+        self.assertIn(3, pick(slots[:-1]))
+        views[2] = (np.array([.21, 0, 0]), down, cells)
+        self.assertIn(3, pick(slots))  # repeated camera pose cannot support the pair
+
     def test_odd_budget_empty_masks_and_excluded_pose(self):
         self.rows[0]["poseUnavailable"] = True
         self.save()

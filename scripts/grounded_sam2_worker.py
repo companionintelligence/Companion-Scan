@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import gc
 import hashlib
 import io
 import json
@@ -13,7 +14,7 @@ import sys
 import time
 
 from _exit_with_parent import exit_with_parent
-from grounding_dino_server import GroundingDinoDetector, parse_labels, shape_detections
+from grounding_dino_server import GroundingDinoDetector, RequestError, parse_labels, shape_detections
 import scan_tag_models as extra
 
 DINO = "IDEA-Research/grounding-dino-tiny"
@@ -75,12 +76,21 @@ def encode_instance(detection, mask, predicted_iou):
             "maskPng": base64.b64encode(buf.getvalue()).decode("ascii")}
 
 
+def detect_boxes(raw, labels, threshold, detector):
+    width, height, scores, boxes, names = detector.detect(raw, labels, threshold, 0.25)
+    return width, height, proposals(shape_detections(scores, boxes, names, width, height, len(scores)))
+
+
 def grounded(raw, labels, threshold, detector, processor, model, device, *, record_proposal=False):
+    boxes = detect_boxes(raw, labels, threshold, detector)
+    return segment_boxes(raw, boxes, processor, model, device, record_proposal=record_proposal)
+
+
+def segment_boxes(raw, boxes, processor, model, device, *, record_proposal=False):
     import torch
     from PIL import Image
 
-    width, height, scores, boxes, names = detector.detect(raw, labels, threshold, 0.25)
-    selected = proposals(shape_detections(scores, boxes, names, width, height, len(scores)))
+    width, height, selected = boxes
     instances = []
     if selected:
         prompts = [[x, y, x+w, y+h] for x, y, w, h in (item["bbox"] for item in selected)]
@@ -99,13 +109,36 @@ def grounded(raw, labels, threshold, detector, processor, model, device, *, reco
     return width, height, instances
 
 
-def segment(path, run, suggest, combine=None):
-    started = time.monotonic()
+def read_frame(path):
     if path.is_symlink() or not path.is_file() or path.stat().st_size > 32 * 1024 * 1024:
         raise ValueError("Expected a regular keyframe of at most 32 MiB")
-    raw = path.read_bytes()
-    width, height, instances = run(raw)
-    frame = {"file": path.name, "sha256": hashlib.sha256(raw).hexdigest(),
+    return path.read_bytes()
+
+
+def detect_batch(paths, detector, labels, threshold):
+    """Keep only bounded, native Python proposals between GPU stages."""
+    results = []
+    for path in paths:
+        started = time.monotonic()
+        raw = read_frame(path)
+        boxes = detect_boxes(raw, labels, threshold, detector)
+        results.append((hashlib.sha256(raw).hexdigest(), boxes, time.monotonic() - started))
+    return results
+
+
+def segment(path, run, suggest, combine=None, prepared=None):
+    started = time.monotonic()
+    raw = read_frame(path)
+    digest = hashlib.sha256(raw).hexdigest()
+    if prepared is None:
+        width, height, instances = run(raw)
+    else:
+        original, boxes, elapsed = prepared
+        if digest != original:
+            raise ValueError("Keyframe changed between detection and segmentation")
+        started -= elapsed
+        width, height, instances = run(raw, boxes)
+    frame = {"file": path.name, "sha256": digest,
              "width": width, "height": height, "instances": instances, "elapsedMs": 0}
     if combine:
         combine(frame)
@@ -152,17 +185,45 @@ def main():
     if len(labels) > 16 or (not labels and (cross or args.engine == "grounded-sam2")) or not 0.1 <= args.threshold <= 1:
         parser.error("Expected 1 to 16 labels and a threshold between 0.1 and 1")
 
-    from mask_geometry import lift
-    if cross:
-        import room_crosscheck as room
-        evidence = room.read_evidence(args.rf_evidence, args, MAX_OUTPUT)
     import torch
     from _torch_device import resolve_mask_device
     try:
         chosen = resolve_mask_device(torch, args.device)
     except ValueError as exc:
         parser.error(str(exc))
+    return with_memory_retry(torch, chosen, args.engine,
+                             lambda target: infer(args, labels, target, torch))
+
+
+def with_memory_retry(torch, chosen, engine, infer_batch):
+    """Only auto may move a job off a selected accelerator. Retry the complete batch once."""
+    if not (chosen.is_cuda and chosen.requested == "auto" and engine in ("grounded-sam2", "room-crosscheck")):
+        return infer_batch(chosen)
+    try:
+        return infer_batch(chosen)
+    except (torch.cuda.OutOfMemoryError, RequestError) as exc:
+        # The detector translates an allocator failure to HTTP 503 with "from None".
+        # Check the original exception so a malformed photo or busy model never retries.
+        if isinstance(exc, RequestError) and not (
+                exc.status == 503 and isinstance(exc.__context__, torch.cuda.OutOfMemoryError)):
+            raise
+    print("GPU memory exhausted, retrying mask batch on CPU", file=sys.stderr, flush=True)
+    # Outside the except block so the traceback cannot hold the model or intermediate tensors.
+    from _torch_device import resolve_mask_device
+    gc.collect()
+    torch.cuda.empty_cache()
+    return infer_batch(resolve_mask_device(torch, "cpu"))
+
+
+def infer(args, labels, chosen, torch):
+    from mask_geometry import lift
+    cross = args.engine == "room-crosscheck"
+    wildlife = args.engine == "megadetector-sam2"
+    if cross:
+        import room_crosscheck as room
+        evidence = room.read_evidence(args.rf_evidence, args, MAX_OUTPUT)
     device = chosen.device
+    prepared = None
     # The segmenters use fp32 even on devices that support fp16 autocast in the detector.
     device_label = f"{device} ({chosen.vendor}, fp32)"
     if args.engine in extra.MASK_ENGINES:
@@ -191,6 +252,14 @@ def main():
             if chosen.use_autocast_fp16():
                 device_label = f"Grounding DINO {detector.device_label}, SAM 2 {device_label}"
             revisions = dict(REVISIONS)
+            if chosen.is_cuda:
+                # A shared GPU may only have room for one model. Detect every frame first
+                # and release DINO before loading SAM. Never cache the full JPEG batch.
+                prepared = detect_batch((args.session_dir / f for f in args.frame),
+                                        detector, labels, args.threshold)
+                del detector
+                gc.collect()
+                torch.cuda.empty_cache()
         from transformers import Sam2Model, Sam2Processor
         processor = Sam2Processor.from_pretrained(sam_path)
         # The official checkpoint also supports video. Require a fully populated image model.
@@ -198,8 +267,12 @@ def main():
         if loaded["missing_keys"] or loaded["mismatched_keys"] or loaded["error_msgs"]:
             raise RuntimeError("Incomplete SAM 2 image weights. Check the pinned checkpoint and transformers version.")
         model.to(device).eval()
-        def run(raw):
-            return grounded(raw, labels, args.threshold, detector, processor, model, device, record_proposal=wildlife)
+        if prepared is not None:
+            def run(raw, boxes):
+                return segment_boxes(raw, boxes, processor, model, device)
+        else:
+            def run(raw):
+                return grounded(raw, labels, args.threshold, detector, processor, model, device, record_proposal=wildlife)
 
     if cross:
         revisions.update(evidence["models"])
@@ -217,7 +290,8 @@ def main():
     size = 0
     for index, file in enumerate(args.frame):
         combine = (lambda frame: room.combine(frame, evidence["frames"][index], MAX_INSTANCES)) if cross else None
-        frame = segment(args.session_dir / file, run, suggest, combine)
+        frame = segment(args.session_dir / file, run, suggest, combine,
+                        None if prepared is None else prepared[index])
         size += len(json.dumps(frame, allow_nan=False))
         if size > MAX_OUTPUT - 4096:
             raise ValueError("Mask output exceeds 32 MiB. Request fewer frames or labels.")
