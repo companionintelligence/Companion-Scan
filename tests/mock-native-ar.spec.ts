@@ -461,6 +461,18 @@ test.describe('native AR runtime', () => {
       })
       await check('right')
       expect((await panel.boundingBox())!.height).toBeGreaterThanOrEqual(180)
+      // Object scans share this slot with room guidance. Inspect it in one
+      // frame before the running room walk replaces the object cue.
+      const arcHeight = await page.locator('#room-arc-progress').evaluate((arc: HTMLElement) => {
+        const previous = { text: arc.textContent, hidden: arc.hidden }
+        arc.textContent = 'Object arc · 4/8 views'
+        arc.hidden = false
+        const height = arc.getBoundingClientRect().height
+        arc.hidden = previous.hidden
+        arc.textContent = previous.text
+        return height
+      })
+      expect(arcHeight).toBeGreaterThan(0)
       await page.locator('#camerafeed').evaluate(canvas => {
         canvas.style.setProperty('--ar-native-w', '852px')
       })

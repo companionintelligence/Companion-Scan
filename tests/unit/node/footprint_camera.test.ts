@@ -4,6 +4,7 @@
  * (tests/support/fake-dom.ts). tests/mock-footprint-camera.spec.ts walks the same in Chromium.
  */
 import test from 'node:test'
+import { readWalk } from '../../../src/ar/xr-walk-hud.ts'
 import assert from 'node:assert/strict'
 import {
   Coach,
@@ -631,6 +632,18 @@ test('the phone and in-headset prompts distinguish missing image angles from mea
   assert.equal(q('#room-plane-counts').textContent, coverage.summary)
   assert.equal(doc.querySelector('.fp-cam-map .fp-room-planes')!.textContent, coverage.summary)
   assert.match(doc.querySelector('.fp-room-angles')!.textContent!, /Level 0\/8/)
+})
+
+test('the immersive panel reads upload status from the grouped controls and ignores hidden and live badges', () => {
+  const { hud, q } = mounted()
+  const status = () => readWalk(hud.element, 'walk', [], 0).sending
+  q('#rtc-stream-btn').classList.add('is-visible')
+  hud.setPhotosPaused(true)
+  for (const [sending, text] of [['sending', CAMERA_COPY.sending], ['offline', CAMERA_COPY.offline],
+    ['not-sending', CAMERA_COPY.notSending], ['none', '']] as const) {
+    hud.update(state({ sending }))
+    assert.equal(status(), text)
+  }
 })
 
 test('the alignment message yields to tracking recovery and clears between walks', () => {

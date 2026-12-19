@@ -7214,6 +7214,7 @@ html:has(> body.page-explore) {
   /* A paused walk needs recovery instructions before any routine guidance. */
   .page-scan .fp-cam-grid .fp-coach:has(.fp-coach-hint:not([hidden])) :is(.fp-coach-ctx, .fp-coach-line),
   .page-scan .fp-cam-grid .fp-coach.is-confirming { display: none; }
+  .page-scan .fp-camera[data-layout="right"] #room-arc-progress:not([hidden]) { display: block; }
   .page-scan .fp-cam-grid .fp-coach-ctx { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .page-scan .fp-camera .fp-cam-grid .fp-coach-line { font-size: 16px; line-height: 19px; }
   .page-scan .fp-cam-grid .fp-coach-hint { margin-top: 0; font-size: 13px; line-height: 16px; color: var(--foreground); }
@@ -7272,8 +7273,10 @@ html:has(> body.page-explore) {
   .page-scan .fp-cam-grid :is(.fp-cam-more-word, .fp-cam-sending .fp-pill-label, .fp-cam-paused .fp-pill-label) {
     position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
   }
-  .page-scan .fp-cam-grid .fp-coach-ctx { display: none; }
   .page-scan .fp-cam-grid .fp-sync-caption { display: none; }
+}
+@container camera (width < 400px) {
+  .page-scan .fp-cam-grid .fp-coach-ctx { display: none; }
 }
 @container camera (width < 360px) {
   .page-scan .fp-cam-grid .fp-cam-paused { padding-inline: 2px; }

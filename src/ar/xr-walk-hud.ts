@@ -14,12 +14,13 @@ export function walkLabels(doc: Document): string[] {
 
 export function readWalk(hud: HTMLElement, page: PanelWalk['page'], labels: string[], index: number): PanelWalk {
   const text = (selector: string) => hud.querySelector(selector)?.textContent?.trim() ?? ''
+  const upload = hud.querySelector<HTMLButtonElement>('.fp-cam-sending')
   const pages = Math.max(1, Math.ceil(labels.length / PAGE_SIZE))
   const at = Math.max(0, Math.min(pages - 1, index))
   return {
     page,
     timer: text('.fp-cam-timer:not([hidden]) .fp-pill-label'),
-    sending: text('.fp-cam-top > button.fp-pill:not([hidden]):not(#rtc-stream-btn) .fp-pill-label'),
+    sending: upload && !upload.hidden ? upload.textContent?.trim() ?? '' : '',
     coach: text('.fp-coach-line'),
     context: text('.fp-coach-ctx:not([hidden])'),
     hint: text('.fp-coach-hint:not([hidden])'),
