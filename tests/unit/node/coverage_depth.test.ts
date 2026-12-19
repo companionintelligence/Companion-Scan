@@ -47,3 +47,24 @@ test('edge samples, missing depth and near-coplanar surfaces do not veto a view'
   assert.equal(coverageDepth(depth(2), {...lens, fx:NaN}),undefined)
   assert.equal(coverageDepth({...depth(2), meters:new Float32Array(0)},lens),undefined)
 })
+
+test('a late wall keeps its only clear view when older obstructed views fill the history', () => {
+  for (const stationary of [true,false]) {
+    const views = new RoomPhotoViews()
+    for (let i=0; i<380; i++) {
+      // The clear second photo is next to a similar obstructed pose. Later photos alternate
+      // between two obstructed positions, far apart but redundant on every return.
+      const x = stationary ? 0 : i === 0 ? -.4 : i === 1 ? 0 : i % 2 ? -.7 : .7
+      views.accept({
+        epoch:1, arRunId:'demo', scaleMode:'native-metric',
+        pose:{position:{x,y:0,z:0},rotation:{x:0,y:0,z:0,w:1}},
+        coverageDepth:coverageDepth(depth(i === 1 ? 4 : 1),lens), intrinsics:{ ...lens, fovYDeg:53 },
+      }, 1, 'demo')
+    }
+    // No plane was available for the seen-target cache during the walk.
+    assert.equal(views['lenses'].length,128)
+    assert.equal(views.missingSurface([wall],1,'demo'),undefined)
+    const farther = { ...wall, outline:wall.outline.map(([x,y]) => [x,y,-6] as [number,number,number]) }
+    assert.match(views.missingSurface([farther],1,'demo')!,/is hidden/)
+  }
+})

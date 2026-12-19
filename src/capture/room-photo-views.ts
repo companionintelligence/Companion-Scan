@@ -108,13 +108,51 @@ export function viewSummary({ count, arc, object }: PhotoGuide): string {
   return `Photo angles · Down ${count.down}/2 · Level ${count.level}/8 · Up ${count.up}/2` + (progress ? ` · ${progress}` : '')
 }
 
+type PhotoLens = ProjectableFrame & { grid?: CoverageDepth }
+
+// Similar poses can see different surfaces. Count changes that exceed the foreground test's
+// tolerance, including holes. Keep the depth penalty bounded so it cannot dominate a large turn.
+function depthChange(a?: CoverageDepth, b?: CoverageDepth): number {
+  if (a === b) return 0
+  if (!a || !b || a.width !== b.width || a.height !== b.height) return 1
+  let changed = 0
+  for (let i=0; i<a.farthest.length; i++) {
+    const x = a.farthest[i], y = b.farthest[i]
+    if (x === y) continue
+    if (!x || !y || Math.abs(x-y) > Math.max(150,.06*Math.max(x,y))) changed++
+  }
+  return changed / a.farthest.length
+}
+
+// Preserve the first and latest views. Compare older views both to their neighbor and to the
+// incoming pose, so returning to an earlier position can replace a redundant view in one pass.
+function evictionIndex(lenses: PhotoLens[], incoming: PhotoLens) {
+  let best = Infinity, remove = 1
+  function consider(i: number, other: PhotoLens) {
+    const lens = lenses[i]
+    const { position: p, rotation: r } = lens.pose
+    const { position: q, rotation: s } = other.pose
+    const distance = (p.x-q.x)**2+(p.y-q.y)**2+(p.z-q.z)**2
+    const delta = distance + 1 - Math.min(1, Math.abs(r.x*s.x + r.y*s.y + r.z*s.z + r.w*s.w))
+    if (delta >= best) return
+    // A completely different depth grid counts as up to half a metre of lateral displacement.
+    const score = delta + .25 * depthChange(lens.grid, other.grid)
+    if (score < best) { best = score; remove = i }
+  }
+  for (let i=1; i<lenses.length && best>0; i++) {
+    consider(i, lenses[i-1])
+    consider(i, incoming)
+  }
+  return remove
+}
+
 /**
  * A small, bounded walk guide, independent of room planes and the quality verdict.
  * The directions are a prompt to get useful overlap, never an estimate
  * of how much of a surface the photos actually see.
  */
 export class RoomPhotoViews {
-  private lenses: (ProjectableFrame & { grid?: CoverageDepth })[] = []
+  private lenses: PhotoLens[] = []
   // Once a sampled target was actually in a usable view, thinning the camera
   // history must not make it disappear. A changed target must earn its own hit.
   private readonly seenTargets = new Set<string>()
@@ -167,22 +205,14 @@ export class RoomPhotoViews {
     if (metric && frame.intrinsics && usableLens(frame.intrinsics)) {
       const grid = frame.coverageDepth
       const registered = grid && grid.lens.width === frame.intrinsics.width && grid.lens.height === frame.intrinsics.height
-      // Discard the most redundant adjacent lens if planes have not arrived
-      // yet. Preserve unique directions and viewpoints over a long walk.
-      if (this.lenses.length >= 128) {
-        let best = Infinity, remove = 1
-        for (let i=1; i<this.lenses.length; i++) {
-          const a = this.lenses[i-1].pose, b = this.lenses[i].pose
-          const p = a.position, q = b.position, r = a.rotation, s = b.rotation
-          const distance = (p.x-q.x)**2+(p.y-q.y)**2+(p.z-q.z)**2
-          const delta = distance + 1 - Math.abs(r.x*s.x + r.y*s.y + r.z*s.z + r.w*s.w)
-          if (delta < best) { best = delta; remove = i }
-        }
-        this.lenses.splice(remove,1)
+      const lens: PhotoLens = {
+        pose: { position: sample.position, rotation: { ...frame.pose.rotation } },
+        intrinsics: { ...frame.intrinsics, ...(registered ? grid.lens : {}) },
+        ...(registered ? { grid } : {}),
       }
+      if (this.lenses.length >= 128) this.lenses.splice(evictionIndex(this.lenses, lens), 1)
       this.missedTargets.clear()
-      this.lenses.push({ pose: { position: sample.position, rotation: { ...frame.pose.rotation } },
-        intrinsics: { ...frame.intrinsics, ...(registered ? grid.lens : {}) }, ...(registered ? { grid } : {}) })
+      this.lenses.push(lens)
     }
     this.arc.accept(frame.pose, ray, metric, frame.capturedAt, frame.intrinsics)
     if (Math.abs(ray.y) >= STEEP) {
