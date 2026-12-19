@@ -301,13 +301,8 @@ def triangulate(left, i, right, j):
     return xyz, keep
 
 
-def corroborated(result, candidates, pairs, xy, K, w, h, *, anchors=None):
-    """Check the pooled answer against the original, uncollapsed hypotheses.
-    Two copies of the same wall can nominate the very same query pixels."""
-    # Unlike measured depth, a pair of moving cameras can share the same pose
-    # offset. Demand a residual budget of one pixel RMS per image coordinate.
-    if not result['reprojectionErrorPx'] <= (2.5 if anchors is not None else np.sqrt(2.)):
-        return False
+def raw_support(result, candidates, xy, K):
+    """Project every candidate, including competing locations for the same query pixel."""
     centre, rot = pose(result)
     pixels = np.array([m[1] for m in candidates])
     xyz = np.array([m[2] for m in candidates])
@@ -315,6 +310,32 @@ def corroborated(result, candidates, pairs, xy, K, w, h, *, anchors=None):
     z = projection[:, 2]
     err = projection[:, :2]-xy[pixels]*z[:, None]
     agree = (z > 0) & (np.sum(err**2, axis=1) <= 4.**2*z**2)
+    return pixels, agree
+
+
+def unambiguous(result, candidates, agree, xy, K, w, h):
+    # Fit a second pose independently to the unexplained alternatives, not
+    # merely to the first winner per descriptor. Refuse contradictory poses.
+    remaining = [m for m, hit in zip(candidates, agree) if not hit]
+    if len(remaining) < 50:
+        return True
+    alternative = solve(remaining, xy, K, w, h, ranked=True)
+    if alternative:
+        centre, rot = pose(result)
+        other, orientation = pose(alternative)
+        if np.linalg.norm(other-centre) > .25 or np.degrees((orientation.inv()*rot).magnitude()) > 5:
+            return False
+    return True
+
+
+def corroborated(result, candidates, pairs, xy, K, w, h, *, anchors=None):
+    """Check the pooled answer against the original, uncollapsed hypotheses.
+    Two copies of the same wall can nominate the very same query pixels."""
+    # Unlike measured depth, a pair of moving cameras can share the same pose
+    # offset. Demand a residual budget of one pixel RMS per image coordinate.
+    if not result['reprojectionErrorPx'] <= (2.5 if anchors is not None else np.sqrt(2.)):
+        return False
+    pixels, agree = raw_support(result, candidates, xy, K)
 
     # No single reference can be essential. Require ten distinct query pixels
     # corroborating the pose even after removing every pair using that image.
@@ -338,15 +359,7 @@ def corroborated(result, candidates, pairs, xy, K, w, h, *, anchors=None):
     if not votes or any(sum(i not in required for required in votes.values()) < 10 for i in used):
         return False
 
-    # Fit a second pose independently to the unexplained alternatives, not
-    # merely to the first winner per descriptor. Refuse contradictory poses.
-    remaining = [m for m, hit in zip(candidates, agree) if not hit]
-    alternative = solve(remaining, xy, K, w, h, ranked=True)
-    if alternative:
-        other, orientation = pose(alternative)
-        if np.linalg.norm(other-centre) > .25 or np.degrees((orientation.inv()*rot).magnitude()) > 5:
-            return False
-    return True
+    return unambiguous(result, candidates, agree, xy, K, w, h)
 
 
 def stereo_solve(raw, intrinsics, views, K, w, h):
@@ -473,6 +486,13 @@ def localize(frame, ref):
                 geometry = 'wide-depth'
     if result is None:
         return None
+    if geometry == 'registered-depth' and result['inliers'] >= 50:
+        # A repeat can be strong only in aggregate. Include even the views not
+        # chosen for the first solve, before collapsing matches by query pixel.
+        candidates = [match for group in matched for match in group]
+        _, agree = raw_support(result, candidates, xy, K)
+        if not unambiguous(result, candidates, agree, xy, K, w, h):
+            return None
     # A repeated texture can produce two strong but distant hypotheses. Independent PnP from
     # individual keyframes lets the server refuse that case before publishing a tracking transform.
     checks = []
