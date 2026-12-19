@@ -33,6 +33,9 @@ test('RGB-D revisits keep the weak, motion and independent view gates on warm or
   assert.equal(result.reason, null)
   assert.equal(result.support[1]!.corroboratingViews, 1)
   assert.deepEqual(result.support.map(frame => frame.geometry), ['registered-depth', 'triangulated', 'registered-depth'])
+  const sparse = { ...corroborated, geometry: 'wide-depth' as const, selectedViews: 2 }
+  assert.equal(checkRevisit(q, [cases[0]!, sparse, cases[2]!]).support[1]!.geometry, 'wide-depth')
+  assert.equal(checkRevisit(q, [cases[0]!, { ...sparse, checks: [match(7)] }, cases[2]!]).reason, 'ambiguous')
   assert.equal(checkRevisit(q, [cases[0]!, { ...corroborated, checks: [match(7)] }, cases[2]!]).reason, 'ambiguous')
   assert.equal(checkRevisit(q, [cases[0]!, { ...corroborated, inliers: 49 }, cases[2]!]).reason, 'weak-match')
   assert.equal(checkRevisit(q, [match(0), match(0.4), match(0.8)]).reason, 'disagreement')

@@ -20,7 +20,7 @@ interface Worker {
 type ReferenceMatch = Match & {
   checks: Match[]
   selectedViews: number
-  geometry?: 'registered-depth' | 'triangulated'
+  geometry?: 'registered-depth' | 'triangulated' | 'wide-depth'
 }
 interface Reply {
   fingerprint: string
@@ -44,7 +44,8 @@ export async function clearRgbdReference(sessionId: string) {
 }
 
 async function referenceWorker(python: string, session: string, scan: ScanManifest, world: WorldProject) {
-  const scope = JSON.stringify([python, session, scan.sessionId, scan.scanId, world.worldId, world.projectId])
+  const sparse = process.env.SCAN_VPS_SPARSE_DEPTH === '1'
+  const scope = JSON.stringify([python, session, scan.sessionId, scan.scanId, world.worldId, world.projectId, sparse])
   if (worker && worker.scope !== scope) await clearRgbdReference(worker.sessionId)
   if (worker) {
     clearTimeout(worker.idle)
@@ -52,7 +53,13 @@ async function referenceWorker(python: string, session: string, scan: ScanManife
     return worker
   }
   const child = await spawnCommand(python, {
-    args: [fileURLToPath(new URL('../../scripts/vps_rgbd.py', import.meta.url)), '--session', session, '--serve'],
+    args: [
+      fileURLToPath(new URL('../../scripts/vps_rgbd.py', import.meta.url)),
+      '--session',
+      session,
+      '--serve',
+      ...(sparse ? ['--sparse-depth'] : []),
+    ],
     stdin: 'piped',
     stdout: 'piped',
     stderr: 'null',
@@ -112,8 +119,10 @@ async function exchange(current: Worker, q: Query, signal: AbortSignal): Promise
             !Array.isArray(m.checks) ||
             m.checks.length > reply.views ||
             !m.checks.every(validMatch) ||
-            (m.geometry !== undefined && m.geometry !== 'registered-depth' && m.geometry !== 'triangulated') ||
+            (m.geometry !== undefined && !['registered-depth', 'triangulated', 'wide-depth'].includes(m.geometry)) ||
             (m.geometry === 'triangulated' && (m.selectedViews < 3 || m.reprojectionErrorPx > Math.SQRT2)) ||
+            (m.geometry === 'wide-depth' &&
+              (process.env.SCAN_VPS_SPARSE_DEPTH !== '1' || m.selectedViews < 2 || m.reprojectionErrorPx > 2.5)) ||
             !Number.isInteger(m.selectedViews) ||
             m.selectedViews < 1 ||
             m.selectedViews > Math.min(16, reply.views)),
@@ -203,7 +212,7 @@ export async function locateInScan(
       ...(earth && trackingToScene ? { earthPosition: earth.atScan(result.pose.position), trackingToScene } : {}),
       provenance: {
         ...(check.agreement ? { markerCheck: check.agreement } : {}),
-        engine: 'rgbd-sift-pnp',
+        engine: result.support.some(m => m.geometry === 'wide-depth') ? 'rgbd-sift-orb-pnp' : 'rgbd-sift-pnp',
         scanToScene: scan.localToWorld,
         fingerprint,
         views,
