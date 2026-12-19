@@ -280,3 +280,36 @@ test('the photo guide asks for a measured surface outside acknowledged lens crop
   views.reset()
   assert.equal(next(),undefined)
 })
+
+test('after the room angles, a missed high ceiling takes priority even over a finished object arc', () => {
+  for (const scaleMode of ['webxr-metric', 'native-metric'] as const) {
+    const views = new RoomPhotoViews()
+    const ceiling = { epoch: 2, semanticLabel: 'ceiling', areaM2: 4,
+      outline: [[-1, 7, -1], [1, 7, -1], [1, 7, 1], [-1, 7, 1]] } as import('../../../src/world/types.ts').ScenePlane
+    const read = () => views.guide(2, 'run', false, [ceiling])!
+    const lens = { width: 640, height: 480, fovYDeg: 45 }
+    const accept = (f: AcceptedView) => views.accept({ ...f, scaleMode }, 2, 'run')
+    for (let i = 0; i < 8; i++) accept(centered(i))
+    assert.equal(read().next, 'down')
+    for (const yaw of [0, 45, 90, 135, 180, 225, 270, 315]) {
+      accept({ ...frame(0, yaw), intrinsics: lens })
+    }
+    for (const x of [0, .45]) {
+      for (const pitch of [-50, 45, -25, 0]) accept({ ...frame(pitch, 0, x), intrinsics: lens })
+    }
+    assert.equal(views.guide(2, 'run')!.next, null)
+    assert.equal(read().next, 'surface')
+    assert.equal(read().arc?.complete, true)
+    assert.match(viewHint(read(), false)!, /up at the ceiling/)
+    assert.equal(views.guide(2, 'run', true, [ceiling])!.next, null)
+    assert.equal(views.guide(2, 'run', false, [{ ...ceiling, epoch: 1 }])!.next, null)
+    assert.equal(views.guide(3, 'run', false, [ceiling]), null)
+    assert.equal(views.guide(2, 'other', false, [ceiling]), null)
+    accept({ ...frame(90), intrinsics: lens, motionBlurPx: 15 })
+    accept({ ...frame(90), intrinsics: { ...lens, fx: 7 } })
+    assert.equal(read().next, 'surface')
+    accept({ ...frame(90), intrinsics: lens })
+    assert.equal(read().next, null)
+    assert.equal(read().framingHint, undefined)
+  }
+})

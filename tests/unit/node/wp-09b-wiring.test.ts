@@ -207,7 +207,10 @@ test('points and poses are not added to the scan while recording is held, and th
 })
 
 test('the camera says that recording is paused while it is held, and a held scan is not shown as ready', () => {
-  const body = functionBody(main, '  function updateCamera(snap: QualitySnapshot, coverage?: RoomCoverage): void {')
+  const body = functionBody(main, '  function updateCamera(snap: QualitySnapshot, coverage?: RoomCoverage, photos = photoGuide()): void {')
+  const tick = main.slice(at('scanner.start(provider, (frame) => {'), at("console.log('[main] Room scanner started')"))
+  assert.match(tick, /const photos = photoGuide\(planes\)\s+updateCamera\(snap,[\s\S]*?framingHint: recordingPose \? photos\?\.framingHint : undefined,\s+\}\), photos\)/,
+    'the camera verdict and surface hint share the same photo guide for the current planes')
   assert.match(body, /const heldHint = reanchor\.heldHint\n/)
   // `cameraHeld` is the camera spec's hook (tests/mock-footprint-camera.spec.ts), null on every real page.
   assert.match(body, /const verdict = cameraHeld\?\.verdict \?\? displayedStatus\(base\.status, heldHint !== null\)/, 'the verdict')

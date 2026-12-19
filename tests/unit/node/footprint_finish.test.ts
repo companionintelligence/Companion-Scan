@@ -140,7 +140,7 @@ const facts = (over: Partial<FinishFacts> = {}): FinishFacts => ({
   ready: true,
   things: 18,
   walkMs: 112_000,
-  driftEvents: 0,
+  frameShifts: 0,
   lowLightFrames: 0,
   kind: 'room',
   labels: ['sofa', 'tv', 'lamp'],
@@ -308,7 +308,7 @@ test('the LiDAR line is said under the 3D line only when the walk kept LiDAR poi
 
 test('trouble lines show only for what happened, and a walk moved off the place it lined up with says so', async () => {
   const { fakeDoc, doc, stack } = page()
-  openFinishSheet(doc, facts({ driftEvents: 1, lowLightFrames: 3, place: 'Home', linedUpWith: 'Home' }), deps({ changePlace: async () => 'Workshop' }).d, stack)
+  openFinishSheet(doc, facts({ frameShifts: 1, lowLightFrames: 3, place: 'Home', linedUpWith: 'Home' }), deps({ changePlace: async () => 'Workshop' }).d, stack)
   const sheet = sheetOf(fakeDoc)
   assert.deepEqual(texts(sheet.querySelectorAll('.fp-finish-trouble')), ['The phone lost its place once, so parts may be out of place.', 'It was too dark in places.'])
   assert.equal(hiddenOf(sheet.querySelector('.fp-finish-moved')!), true)
@@ -562,4 +562,29 @@ test('Finish explicitly labels an unaligned save and carries the reviewed intent
     save.click()
     assert.deepEqual(saved, [{ name: 'Kitchen', ...(status === 'ready' ? { includeSync: true } : {}) }])
   }
+})
+
+test('Finish points to a measured photo gap, keeps Save available and prioritizes a tracking loss', () => {
+  const photos = { next: 'surface' as const, count: { up: 2, down: 2, level: 8 },
+    framingHint: 'Aim up at the ceiling. Overlap the edge.' }
+  for (const lost of [false, true]) {
+    const { fakeDoc, doc, stack } = page()
+    openFinishSheet(doc, facts({ ready: !lost, photos, guidanceCodes: lost ? ['tracking-lost'] : [] }), deps().d, stack)
+    const sheet = sheetOf(fakeDoc)
+    const title = sheet.querySelector('.fp-sheet-title')!.textContent
+    assert.match(title, lost ? /Hold still.*tracking/ : /Aim up at the ceiling/)
+    assert.doesNotMatch(title, /Looks complete/)
+    assert.deepEqual(buttonsOf(sheet), ['Save room', 'Keep scanning', 'Discard scan'])
+  }
+})
+
+test('fast motion alone does not claim a tracking reset or an unseen floor', () => {
+  const { fakeDoc, doc, stack } = page()
+  openFinishSheet(doc, facts({ ready: false, frameShifts: 0, guidanceCodes: ['fast-motion'] }), deps().d, stack)
+  const sheet = sheetOf(fakeDoc)
+  assert.equal(sheet.querySelectorAll('.fp-finish-trouble').length, 0)
+  assert.match(sheet.querySelector('.fp-sheet-title')!.textContent, /more slowly/)
+  assert.match(verdictLine(false, 1, 1000, ['no-uploaded-keyframe']), /connection/)
+  assert.match(verdictLine(false, 1, 1000, ['tracking-interrupted']), /walls line up/)
+  assert.doesNotMatch(verdictLine(false, 1, 1000, []), /floor/)
 })

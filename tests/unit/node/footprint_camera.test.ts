@@ -770,3 +770,19 @@ test('small projection jitter does not toggle a count bubble or flip a label fro
   assert.equal(side(250, 80), 'left', 'keep the side while both fit')
   assert.equal(side(80, 96), 'right', 'switch when the old side no longer fits')
 })
+
+test('a new measured surface immediately replaces Ready in the shared coach and on Finish', () => {
+  const coach = new Coach()
+  const ready = { verdict: 'ready' as const }
+  coach.update(signals(ready), 0)
+  assert.equal(coach.update(signals(ready), 10_000).id, 'complete')
+  const photos = { next: 'surface' as const, count: { up: 2, down: 2, level: 8 },
+    framingHint: 'Aim up at the ceiling. Overlap the edge.' }
+  const cue = coach.update(signals({ ...ready, photos }), 10_010)
+  assert.equal(cue.text, photos.framingHint)
+  const { hud, q } = mounted()
+  hud.update(state({ ...ready, coach: cue, photos }))
+  assert.equal(q('#room-sweep-hint').textContent, photos.framingHint)
+  assert.ok(!q('#stop-scan-btn').classList.contains('is-ready'))
+  assert.equal(said({ ...ready, photos, lostSustained: true }), COACH_COPY.lostPlace)
+})

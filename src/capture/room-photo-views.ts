@@ -1,6 +1,6 @@
 import { projectToFrame, type ProjectableFrame } from '../shared/frame-projection.ts'
 import type { ScenePlane } from '../world/types.ts'
-import { ViewArc, type ArcLens, type ArcProgress } from './view-arc.ts'
+import { ViewArc, usableLens, type ArcLens, type ArcProgress } from './view-arc.ts'
 import type { Pose } from '../ar/provider'
 import type { ScaleMode } from '../world/scale-mode'
 
@@ -18,11 +18,13 @@ export interface AcceptedView {
 type Band = 'down' | 'up' | 'level'
 type Ray = { x: number, y: number, z: number }
 type Sample = { ray: Ray, position: Pose['position'] }
-export type PhotoStep = Band | 'side' | 'shallow' | 'arc'
+export type PhotoStep = Band | 'side' | 'shallow' | 'arc' | 'surface'
 export interface PhotoGuide {
   next: PhotoStep | null
   arc?: ArcProgress
   object?: boolean
+  /** A measured surface outside every acknowledged photo crop in this segment. */
+  framingHint?: string
   turn?: 'left' | 'right'
   /** Current tracking epoch. Eight headings, plus two upward and two downward views. */
   count: Record<Band, number>
@@ -62,6 +64,7 @@ function sideways(a: Sample, b: Sample): boolean {
 
 export function viewHint(guide: PhotoGuide, headset: boolean): string | null {
   switch (guide.next) {
+    case 'surface': return guide.framingHint ?? 'Check the room edges from another angle.'
     case 'down': return guide.count.down
       ? 'From another spot, tilt down at the floor edge.'
       : 'Tilt down. Include the floor beside furniture.'
@@ -153,7 +156,7 @@ export class RoomPhotoViews {
     const sample = { ray, position: { ...frame.pose.position } }
     // Headings describe camera angles only. Arbitrary 8th Wall units cannot confirm a step.
     const metric = frame.scaleMode === 'native-metric' || frame.scaleMode === 'webxr-metric'
-    if (metric && frame.intrinsics) {
+    if (metric && frame.intrinsics && usableLens(frame.intrinsics)) {
       // Retain acknowledged lenses, never image bytes. Decimate the older
       // sweep instead of forgetting the start of a long walk.
       if (this.lenses.length >= 128) this.lenses = this.lenses.filter((_,i) => i % 2 === 0)
@@ -197,7 +200,7 @@ export class RoomPhotoViews {
     if (this.epoch !== epoch || this.run !== run || !this.lenses.length || !planes) return
     let wall = 0
     for (const p of planes.slice(0, 64)) {
-      if ((p.epoch ?? 0) !== epoch || !(p.areaM2 > .25) || p.outline.length < 3 || !p.semanticLabel) continue
+      if ((p.epoch ?? 0) !== epoch || !Number.isFinite(p.areaM2) || !(p.areaM2 > .25) || p.outline.length < 3 || !p.semanticLabel) continue
       const label = p.semanticLabel
       if (!['floor','ceiling','wall','table','desk','counter','shelf'].includes(label)) continue
       if (label === 'wall') wall++
@@ -235,12 +238,13 @@ export class RoomPhotoViews {
     return undefined
   }
 
-  guide(epoch: number, run: string | null, object = false): PhotoGuide | null {
+  guide(epoch: number, run: string | null, object = false, planes?: readonly ScenePlane[]): PhotoGuide | null {
     if (this.epoch < 0 || this.epoch !== epoch || this.run !== run) return null
     const count = { down: this.samples.down.length, level: this.headings.size, up: this.samples.up.length }
     const arc = this.arc.progress()
     if (!arc && (object || !(count.level || count.up || count.down || this.shallow))) return null
-    const status = { count, ...(arc ? { arc } : {}) }
+    const framingHint = object ? undefined : this.missingSurface(planes, epoch, run)
+    const status = { count, ...(arc ? { arc } : {}), ...(framingHint ? { framingHint } : {}) }
     const next = arc && !arc.complete ? 'arc' : null
     if (object) return { ...status, next, object }
     // Get one of each before asking for a second angle, so a short walk still sees both ends of the room.
@@ -250,6 +254,9 @@ export class RoomPhotoViews {
     if (this.metric && !this.shifted) return { next: 'side', ...status }
     if (count.down < 2) return { next: 'down', ...status }
     if (count.up < 2) return { next: 'up', ...status }
-    return { next: this.shallow ? next : 'shallow', ...status }
+    if (!this.shallow) return { next: 'shallow', ...status }
+    // A full sweep of camera directions can still miss a measured surface.
+    // Give it priority over an optional object arc, even after a completed arc.
+    return { next: framingHint ? 'surface' : next, ...status }
   }
 }
