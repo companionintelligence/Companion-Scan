@@ -31,8 +31,10 @@
  * the network is still down and that says nothing about the request. The age bound still ends a request
  * that never gets through. A status is counted exactly as the worker counts it.
  *
- * `Authorization` is never stored. The shell's fetch wrapper (src/shared/shell-sign-in.ts) adds the
- * current token to the replay, so a token is not left in IndexedDB.
+ * Native records also keep the verified Scan origin and account subject from the original write.
+ * Replay requires the same account, even after a token refresh or switch on the same server.
+ * An older or unverified record stays on the device. No sign-in can claim it automatically.
+ * `Authorization` is never stored. Replay pins the verified credential in memory for that request.
  *
  * Held uploads. A 401 or 403 says the server wants a sign-in, and nothing against the upload, so the
  * upload is held: not counted toward MAX_FLUSH_ATTEMPTS, its age bound MAX_HELD_AGE_MS in place of a day,
@@ -43,10 +45,10 @@
  * MAX_FLUSH_ATTEMPTS sends is kept too, marked stalled (STALLED_SUFFIX) and not sent again by itself; the page asks
  * the person what to do with them (Send now, Keep waiting, Delete: src/ui/queue-notice.ts, answerOverdueUploads), and
  * only Delete removes one. They are not dropped to make room either, if they are scan uploads. What still deletes
- * without a question: the item cap (MAX_QUEUE_ITEMS, which stands in for storage: the queue reads keys, never every
- * body, so it is bounded by count), announced by an 'offline-dropped' notice, and an answer from the server that the
- * same bytes will never be taken (a 4xx that is not retriable), announced by 'offline-rejected'. HELD_SUFFIX ends a held record's id, so the cap and the age bound still
- * read keys only. An export refused while the page is online is held the same way (holdScanUpload),
+ * without a question: the item cap (MAX_QUEUE_ITEMS), announced by an 'offline-dropped' notice, and an answer
+ * from the server that the same bytes will never be taken (a 4xx that is not retriable), announced by
+ * 'offline-rejected'. At capacity a shell reads candidates one at a time to preserve other accounts' records.
+ * An export refused while the page is online is held the same way (holdScanUpload),
  * in an app and in a browser with a worker alike. The worker's flush holds by the same rules.
  *
  * Only the page's own sign-in holds a write: one carrying its own `Authorization`, or to one world, is
@@ -59,7 +61,8 @@
 import { NO_QUEUE_HEADER, QUEUED_OFFLINE_HEADER, dropQueuedKeyframeUploads, isQueuedOffline } from './shared/offline-queue.ts'
 import { OFFLINE_QUEUE_DB_NAME } from './shared/storage-keys.ts'
 import { withoutObjectPhotos } from './shared/queued-pictures.ts'
-import { SCAN_SERVER_CHANGE_EVENT, apiBase, shellSessionToken } from './shared/api-base.ts'
+import { SCAN_SERVER_CHANGE_EVENT, apiBase, isNativeShell, shellSessionToken } from './shared/api-base.ts'
+import { captureDestination, destinationCurrent, primeDestination, type ScanDestination } from './shared/scan-destination.ts'
 
 // ── The worker's constants. public/sw.js keeps its own literals; the test holds them equal. ──────
 
@@ -307,6 +310,8 @@ export interface QueuedRequest {
   createdAt: number
   attempts: number
   lastError?: string
+  /** Native queues bind to the confirmed account before the first send. Never store a token. */
+  destination?: ScanDestination
   /** The scan an upload is of (its ScanEntry's scanId), so a newer save of it takes a held autosave's place. */
   scanKey?: string
   autoSaved?: boolean
@@ -415,6 +420,11 @@ function couldNotSend(error: unknown): boolean {
 
 export function createPageUploadQueue(options: PageUploadQueueOptions): PageUploadQueue {
   const { store, notify } = options
+  const native = isNativeShell()
+  function sameOwner(a: QueuedRequest, b: QueuedRequest): boolean {
+    return !native || (!!a.destination && !!b.destination &&
+      a.destination.server === b.destination.server && a.destination.subject === b.destination.subject)
+  }
   const send = options.fetch
   const now = options.now ?? (() => Date.now())
   const random = options.random ?? (() => Math.random().toString(36).slice(2))
@@ -461,7 +471,8 @@ export function createPageUploadQueue(options: PageUploadQueueOptions): PageUplo
     for (const key of await store.keys()) {
       if (!(key < record.id) || !isHeldQueueId(key) || queueKindOfId(key) !== 'scan') continue
       const older = await read(key)
-      if (older?.autoSaved && older.scanKey === record.scanKey && originOf(older.url) === originOf(record.url)) replaced.push(key)
+      if (older?.autoSaved && older.scanKey === record.scanKey && originOf(older.url) === originOf(record.url) &&
+        sameOwner(older, record)) replaced.push(key)
     }
     return replaced
   }
@@ -480,7 +491,16 @@ export function createPageUploadQueue(options: PageUploadQueueOptions): PageUplo
     // A scan upload that is held, or waits for the person's answer, is never given up for room: with nothing else to
     // drop, the new write is refused.
     const overflow = live.length - (MAX_QUEUE_ITEMS - 1)
-    const evictable = live.filter((key) => !isKeptForPerson(key, at))
+    const evictable: string[] = []
+    for (const key of live) {
+      if (evictable.length >= overflow) break
+      if (isKeptForPerson(key, at)) continue
+      if (native) {
+        const older = await read(key)
+        if (!older || !sameOwner(older, incoming)) continue
+      }
+      evictable.push(key)
+    }
     const full = overflow > evictable.length
     const evicted = overflow > 0 && !full ? evictable.slice(0, overflow) : []
     for (const key of evicted) await store.delete(key)
@@ -508,7 +528,8 @@ export function createPageUploadQueue(options: PageUploadQueueOptions): PageUplo
   }
 
   /** Stores a request that could not be sent or, with `held`, one the server refused for sign-in. */
-  async function enqueue(request: Request, pathname: string, held?: { status: number, tag: ScanTag }): Promise<string> {
+  async function enqueue(request: Request, pathname: string, destination: ScanDestination | null,
+    held?: { status: number, tag: ScanTag }): Promise<string> {
     const id = `${now()}-${queueKindOfPath(pathname)}-${random()}${held ? HELD_SUFFIX : ''}`
     let body = await request.arrayBuffer()
     let headers = [...request.headers.entries()]
@@ -528,6 +549,7 @@ export function createPageUploadQueue(options: PageUploadQueueOptions): PageUplo
     }
     const record: QueuedRequest = {
       id, url: request.url, method: request.method, headers, body, createdAt: now(), attempts: 0,
+      ...(destination && destination.server === originOf(request.url) ? { destination } : {}),
       ...(withoutPictures ? { withoutPictures: true as const } : {}),
       ...(held ? { ...held.tag, lastError: `${held.status}` } : {}),
     }
@@ -581,6 +603,8 @@ export function createPageUploadQueue(options: PageUploadQueueOptions): PageUplo
     const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined))
     if (pathname === null || !pageQueues(method, pathname, headers)) return send(input, init)
     const request = new Request(input, init)
+    // An account switch can finish before the first network attempt fails.
+    const destination = native ? captureDestination() : null
     // The copy is taken before the request is sent, because sending consumes its body.
     const copy = request.clone()
     try {
@@ -589,7 +613,7 @@ export function createPageUploadQueue(options: PageUploadQueueOptions): PageUplo
       if (!couldNotSend(error)) throw error
       let queueId: string
       try {
-        queueId = await enqueue(copy, pathname)
+        queueId = await enqueue(copy, pathname, destination)
       } catch (storeError) {
         // Not stored: say so, and answer as the worker does (507, no queued header), so the caller reads a failure.
         const message = notStored(request.url, storeError)
@@ -612,7 +636,7 @@ export function createPageUploadQueue(options: PageUploadQueueOptions): PageUplo
   async function hold(request: Request, status: number, tag: ScanTag = {}): Promise<boolean> {
     let id: string
     try {
-      id = await enqueue(request, pathOf(request.url) ?? '', { status, tag })
+      id = await enqueue(request, pathOf(request.url) ?? '', native ? captureDestination() : null, { status, tag })
     } catch (error) {
       console.warn('[page-queue] an upload refused for sign-in could not be kept:', error)
       notStored(request.url, error)
@@ -651,6 +675,7 @@ export function createPageUploadQueue(options: PageUploadQueueOptions): PageUplo
 
   async function runFlush(): Promise<void> {
     const ids = (await store.keys()).sort()
+    let verified: ScanDestination | null | undefined
     let holding = ids.some(isHeldQueueId) // something is held, or comes to be, so the page is told what waits
     let added = false
     try {
@@ -679,6 +704,12 @@ export function createPageUploadQueue(options: PageUploadQueueOptions): PageUplo
           await store.delete(id)
           continue
         }
+        // A recently refused sign-in must not even mark another account's records held.
+        if (native) {
+          if (!item.destination || item.destination.server !== originOf(item.url) || isElsewhere(item.url)) continue
+          if (verified === undefined) verified = await primeDestination()
+          if (!verified || !destinationCurrent(item.destination)) continue
+        }
         const signIn = reliesOnSignIn(item)
         // This sign-in was refused a moment ago: held, without sending the body to hear it again.
         if (!waiting && signIn && recentlyRefused(id, item.url)) {
@@ -687,9 +718,21 @@ export function createPageUploadQueue(options: PageUploadQueueOptions): PageUplo
         }
         // A scan upload an earlier build stored with its object photos is sent without them.
         item = await takeOutPhotos(store, item)
+        const headers = new Headers(item.headers)
+        const init: RequestInit = { method: item.method, headers, body: item.body }
+        if (native) {
+          // Recheck after the asynchronous photo cleanup. An explicit header stops
+          // the shell wrapper attaching a newer session, even on an open server.
+          if (!item.destination || item.destination.server !== originOf(item.url) || !destinationCurrent(item.destination)) continue
+          const token = shellSessionToken()
+          if (item.destination.subject !== null && !token) continue
+          headers.set('Authorization', token ? 'Bearer ' + token : '')
+          init.credentials = 'omit'
+          init.redirect = 'error'
+        }
         let response: Response
         try {
-          response = await send(item.url, { method: item.method, headers: new Headers(item.headers), body: item.body })
+          response = await send(item.url, init)
         } catch {
           // A server this page has left says nothing about the one it talks to now.
           if (isElsewhere(item.url)) continue
