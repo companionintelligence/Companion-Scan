@@ -1833,11 +1833,18 @@ class ControlPanelScreensTest {
         press(root, "Read aloud")
         assertEquals("read Check the door.", calls.last())
         val oldRead = requireNotNull(recorder.readDone)
+        val oldStart = requireNotNull(recorder.readStarted)
+        fun showsHint(text: String) = shown<android.widget.TextView>(root).any { it.text.contains(text) }
+        assertTrue(showsHint("Starting offline voice"))
+        oldStart()
+        assertTrue(showsHint("Reading aloud"))
         companionSnapshot(root, "11q-stop-voice")
         press(root, "Stop voice")
         assertEquals("stop voice", calls.last())
         press(root, "Read aloud")
         oldRead(false)
+        oldStart()
+        assertTrue(showsHint("Starting offline voice"))
         assertTrue(button(root, "Stop voice").isEnabled)
         press(root, "Follow up")
         assertEquals("stop voice", calls.last())
@@ -2527,7 +2534,9 @@ class ControlPanelScreensTest {
         }
         override fun onCancelCompanion() { calls += "cancel question" }
         var readDone: ((Boolean) -> Unit)? = null
-        override fun onReadCompanion(answer: String, done: (Boolean) -> Unit) {
+        var readStarted: (() -> Unit)? = null
+        override fun onReadCompanion(answer: String, started: () -> Unit, done: (Boolean) -> Unit) {
+            readStarted = started
             readDone = done
             calls += "read $answer"
         }

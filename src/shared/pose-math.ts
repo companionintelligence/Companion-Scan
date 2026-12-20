@@ -271,12 +271,14 @@ export function projectionAspect(p: ArrayLike<number> | null | undefined): numbe
  * distances between consecutive positions. A pose whose position is not a finite number is skipped and the walk goes
  * on from the last good one, so one bad sample neither adds nothing nor adds a jump. An index outside the list reads
  * as the nearest end, so a trail that was emptied after the index was taken measures what it holds now.
+ * A tracking epoch change starts a new line. A change of origin is never walked distance.
  */
-export function pathLengthM(poses: ReadonlyArray<{ position: Vec3Like }>, fromIndex = 0): number {
+export function pathLengthM(poses: ReadonlyArray<{ position: Vec3Like, epoch?: number }>, fromIndex = 0): number {
   const start = Math.min(Math.max(Number.isFinite(fromIndex) ? Math.floor(fromIndex) : 0, 0), poses.length)
   let length = 0
   let last: Vec3Like | null = null
   for (let i = start; i < poses.length; i++) {
+    if (i > start && poses[i]!.epoch !== poses[i - 1]!.epoch) last = null
     const position = poses[i]!.position
     if (!position || !Number.isFinite(position.x) || !Number.isFinite(position.y) || !Number.isFinite(position.z)) continue
     if (last) length += Math.hypot(position.x - last.x, position.y - last.y, position.z - last.z)

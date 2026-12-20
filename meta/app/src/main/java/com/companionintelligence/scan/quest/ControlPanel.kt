@@ -111,7 +111,7 @@ class ControlPanel(
         fun onAskCompanion(question: String, done: (CompanionReply) -> Unit) = done(CompanionReply("Unavailable", answered = false))
         fun onCancelCompanion() {}
         fun onClearCompanion() {}
-        fun onReadCompanion(answer: String, done: (Boolean) -> Unit) = done(false)
+        fun onReadCompanion(answer: String, started: () -> Unit, done: (Boolean) -> Unit) = done(false)
         fun onStopReading() {}
         fun onExportRoom(confirmedPlanes: List<String>) {}
         fun onCancelRoom() {}
@@ -899,6 +899,7 @@ class ControlPanel(
         private var revision = 0L
         private var answered = false
         private var reading = false
+        private var speaking = false
         private var readFailed = false
         private var readRevision = 0L
         private var listening = false
@@ -950,8 +951,14 @@ class ControlPanel(
             } else if (answered && !guiding && last?.scene?.canRead == true) {
                 val turn = ++readRevision
                 reading = true
+                speaking = false
                 readFailed = false
-                actions.onReadCompanion(response) { ok ->
+                actions.onReadCompanion(response, {
+                    if (turn == readRevision && reading) {
+                        speaking = true
+                        update()
+                    }
+                }) { ok ->
                     if (turn == readRevision && reading) {
                         reading = false
                         readFailed = !ok
@@ -1211,7 +1218,9 @@ class ControlPanel(
                 !scene.canAsk && s.scanning && !hasTags -> "Send unavailable. Guide works on this headset."
                 !scene.canAsk && s.scanning -> "Send unavailable. Count tag and Guide work on this headset."
                 !scene.canAsk -> "Start a signed-in scan to send questions. The guide stays on this headset."
-                readFailed -> "Local voice unavailable. You can still read the answer here."
+                reading && !speaking -> "Starting offline voice… You can stop at any time."
+                reading -> "Reading aloud on this headset. Stop voice to interrupt."
+                readFailed -> "Local voice unavailable. Check your offline English voice and try again."
                 else -> "Send shares text, recent chat, counts and tracking with Scan and Hub. Back clears chat."
             })
             set(answer, if (guiding) when {

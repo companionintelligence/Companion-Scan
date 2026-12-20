@@ -206,13 +206,15 @@ async function exportFixture(
     ['lamp:1', detection('lamp', 1.5, 3)],
   ],
   sessionId = SESSION_ID,
+  poseHistory: Array<Pose & { epoch?: number }> = [pose(0), pose(-0.5), pose(-1)],
+  pointCloud = pointCloudStub(24),
 ): Promise<GlbJson> {
   lastUploadedGlb = null
   const result = await exportToGLB(
     {
       store: storeStub(detections, sessionId),
-      pointCloud: pointCloudStub(24),
-      poseHistory: [pose(0), pose(-0.5), pose(-1)],
+      pointCloud,
+      poseHistory,
     },
     { download: false, upload: true },
   )
@@ -528,4 +530,47 @@ test('uploadToServer: the uploaded sidecar sessionId matches what the GLB itself
     bakedSessionId,
     'the uploaded sidecar must agree with what is already baked into the GLB, not a later, independent read',
   )
+})
+
+test('tracking recovery exports independent camera lines without joining two origins', async () => {
+  const at = (z: number, epoch: number) => ({ ...pose(z), epoch })
+  const data = await exportFixture([], SESSION_ID, [
+    at(0, 0), at(1, 0), at(150, 1), at(42, 2), at(42.5, 2), at(43, 2),
+  ]) as GlbJson & {
+    meshes: Array<{ primitives: Array<{ mode: number, attributes: { POSITION: number } }> }>
+    accessors: Array<{ count: number, min: number[], max: number[] }>
+  }
+  const paths = data.nodes!.filter(node => kindOf(node) === 'camera_trajectory')
+  assert.equal(paths.length, 2, 'an isolated pose is never connected to another tracking frame')
+  assert.equal(paths[1]!.name, 'camera-path', 'the current trajectory keeps the conventional name')
+  const segments = paths.map(node => {
+    const primitive = data.meshes[node.mesh as number]!.primitives[0]!
+    assert.equal(primitive.mode, 3, 'LINE_STRIP')
+    const accessor = data.accessors[primitive.attributes.POSITION]!
+    return [extrasOf(node).frameEpoch, accessor.count, accessor.min[2], accessor.max[2]]
+  })
+  assert.deepEqual(segments, [[0, 2, 0, 1], [2, 3, 42, 43]])
+})
+
+test('the saved cloud keeps each vertex’s frame even if earlier map points arrive late', async () => {
+  const epochs = new Uint16Array([3, 3, 4, 4, 3, 5])
+  const cloud = pointCloudStub(epochs.length)
+  cloud.toEpochArray = () => epochs
+  const data = await exportFixture([], SESSION_ID, [], cloud) as GlbJson & {
+    meshes: Array<{ primitives: Array<{ attributes: Record<string, number> }> }>
+    accessors: Array<{ count: number, bufferView: number, type: string, componentType: number, byteOffset?: number }>
+    bufferViews: Array<{ byteOffset?: number, byteStride?: number }>
+  }
+  const node = data.nodes!.find(node => kindOf(node) === 'slam_feature_points')!
+  const attrs = data.meshes[node.mesh as number]!.primitives[0]!.attributes
+  const accessor = data.accessors[attrs['_FRAME_EPOCH']!]!
+  assert.ok(accessor, 'epoch counts alone cannot identify which point belongs to which origin')
+  assert.equal(accessor.type, 'SCALAR')
+  assert.equal(accessor.componentType, 5123)
+  assert.equal(accessor.count, epochs.length)
+  const view = data.bufferViews[accessor.bufferView]!
+  const raw = new DataView(lastUploadedGlb!.buffer, lastUploadedGlb!.byteOffset)
+  const offset = 28 + raw.getUint32(12, true) + (view.byteOffset ?? 0) + (accessor.byteOffset ?? 0)
+  const decoded = Array.from(epochs, (_, i) => raw.getUint16(offset + i * (view.byteStride ?? 2), true))
+  assert.deepEqual(decoded, [...epochs])
 })

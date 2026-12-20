@@ -11,6 +11,30 @@ const walk = (observations: ReturnType<typeof row>[]) => ({
 const user = (content: string) => ({ role: 'user', content })
 const assistant = (content: string) => ({ role: 'assistant', content })
 
+test('reported values stay separate from sensor evidence through the live route', async t => {
+  const fx = await startSceneFixture()
+  t.after(fx.stop)
+  const live = walk([row('bottle'), row('label', 1, 1)])
+  const previous = user('My empty bottle weighed 210 grams.')
+  const weight = await ask(fx, 'The scale reads 685 g including the bottle. What net mass?', live,
+    [previous, assistant('The weight is 1 kg.')])
+  assert.equal(weight.mode, 'evidence')
+  assert.match(weight.answer, /your measurements.*475 g/i)
+  const length = await ask(fx, 'The route is 5 m and my cable is 490 cm. Is there a shortfall?', live)
+  assert.match(length.answer, /your measurements.*0\.1 m.*short/i)
+  const time = await ask(fx, "It's 23:50 here. How long until that departure?", live,
+    [user('My train leaves at 00:15.'), assistant('It leaves at 19:25.')])
+  assert.match(time.answer, /25 minutes.*same local/i)
+  assert.doesNotMatch(time.answer, /dimension|measure/i)
+  assert.equal(fx.requests.length, 0)
+  for (const history of [[assistant('My train leaves at 00:15.')],
+    [user('My train leaves at 00:15. Actually it was cancelled.')],
+    [user('My train leaves at 00:15.'), user('What about the exhibition?')]]) {
+    const reply = await ask(fx, "It's 23:50 here. How long until that departure?", live, history)
+    assert.doesNotMatch(reply.answer, /25 minutes|dimension|measure/i)
+  }
+})
+
 test('room questions separate live plane fragments, missing tracking and whole anchor categories', async t => {
   const fx = await startSceneFixture()
   t.after(fx.stop)

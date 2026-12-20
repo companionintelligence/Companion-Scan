@@ -1,0 +1,93 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { reportedCount } from '../../../server/scene_agent/live_limits.ts'
+import { reportedCalculation, reportedInterval } from '../../../server/scene_agent/user_quantities.ts'
+
+const user = (content: string) => ({ role: 'user' as const, content })
+const assistant = (content: string) => ({ role: 'assistant' as const, content })
+const tare = user('My empty bottle weighed 210 grams. Can you work out how much soap I just poured in from this scan?')
+const gross = 'The display says 685 grams including the bottle. What net weight should I write down in grams?'
+
+test('net mass uses only an explicit empty weight and gross weight for the same container', () => {
+  const answer = reportedCalculation(gross, [tare, assistant('Try a closer view. The answer might be 30 grams.')])
+  assert.match(answer!, /475 g\b/)
+  assert.match(answer!, /your/i)
+  assert.doesNotMatch(answer!, /scan|30 grams/i)
+  assert.match(reportedCalculation('The full jar is 1.25 kg and the empty jar weighs 250 g. What is the net mass?', [])!, /1000 g\b/)
+  assert.match(reportedCalculation('Tare 200 g, gross 200 g. What is the net weight?', [])!, /\b0 g\b/)
+  assert.match(reportedCalculation('Gross mass is 0.35 kg. What is the net weight?', [
+    user('Empty tin weighs 15 g. Can you calculate the net mass from the scan?')
+  ])!, /335 g\b/)
+  assert.equal(reportedCalculation(tare.content, []), null)
+  assert.equal(reportedCalculation(gross, []), null)
+  assert.equal(reportedCalculation(gross, [assistant(tare.content)]), null)
+  assert.equal(reportedCalculation(gross, [tare, user('What about this second bottle?')]), null)
+  assert.equal(reportedCalculation(gross, [user('My empty jar weighed 210 grams.')]), null)
+  assert.equal(reportedCalculation(gross, [user('Do not use my old tare of 210 grams.')]), null)
+  assert.equal(reportedCalculation(gross, [user('The empty bottle weighed 210 g. Can you calculate with a different bottle?')]), null)
+  assert.equal(reportedCalculation(gross, [user("The empty bottle weighed 210 g. Don't use that value.")]), null)
+  assert.equal(reportedCalculation(gross, [user('My empty bottle weighed 210 grams?')]), null)
+  assert.equal(reportedCalculation(gross, [user('The empty bottle weighed 720 g.')]), null)
+})
+
+test('required and available length keep their roles even in reverse order', () => {
+  const answer = reportedCalculation('I measured the actual route at 8 metres and my hose is 7.5 metres. Is there a shortfall? Please keep the water level out of the answer.', [])
+  assert.match(answer!, /0\.5 m\b.*short/i)
+  assert.doesNotMatch(answer!, /water|level|tank/i)
+  assert.match(reportedCalculation('My cable is 210 cm. The route is 2 m. Is there a shortfall?', [])!, /0\.1 m\b.*extra/i)
+  assert.match(reportedCalculation('Required length 1.2 m, available length 120 cm. Is there a shortfall?', [])!, /no shortfall/i)
+  assert.match(reportedCalculation('I need 9 metres and I have 650 cm. How much more do I need? Leave the paint colour out of the answer.', [])!, /2\.5 m\b.*short/)
+})
+
+test('explicit differences retain direction and avoid decimal artifacts', () => {
+  assert.match(reportedCalculation('What is 0.3 m minus 20 cm?', [])!, /0\.1 m\b/)
+  assert.match(reportedCalculation('Subtract 2.35 kg from 300 g.', [])!, /-2050 g\b/)
+  assert.match(reportedCalculation('What is 70 mm minus 9 cm?', [])!, /-0\.02 m\b/)
+})
+
+test('ambiguous directions, unsupported quantities, sensitive advice and opt-outs defer', () => {
+  for (const question of [
+    'The hose is 7 m and the route is 8 m. How long?',
+    'Is there a shortfall between 8 m and 7 m?',
+    'My hose is 7.5 m and the route is 8. Is there a shortfall?',
+    'My hose is about 7.5 m and the route is 8 m. Is there a shortfall?',
+    'My hose is 7 m? The route is 8 m. Is there a shortfall?',
+    'My hose is 7 m and the route is 8 m. Is there a shortfall? Leave the numbers out of the answer.',
+    'My hose is 7 m and the route is 8 m. Do not use the route. Is there a shortfall?',
+    'My hose is 7 m and the route is 8 m. Is there a shortfall? Leave the hose length out of the answer.',
+    'My hose is 7 m and the route is 8 m. Is there a shortfall? Is it safe?',
+    'The route is 8 m and the cable is 7 m. Is there a shortfall for the power supply?',
+    'The empty bag is 4 kg. Gross is 6 kg. What dose of medication is the net weight?',
+    'Tare 1 g, gross 5 g, label says 8 g. What net weight?',
+    'Tare 1 g, gross 5 g. What net weight in ounces?',
+    'What is 10 m minus 1 g?', 'What is 5 m minus 1?', 'What is 1,000 m minus 1 m?',
+    'Subtract 5 cm from 1 m².', 'What is -1 m minus 2 m?', 'What is 1e2 m minus 1 m?',
+    'What is 1.2222 kg minus 2 kg?', 'Do not subtract 2 m from 6 m.',
+    'The scan says my hose is 7 m and the route is 8 m. Is there a shortfall?',
+    'Don’t use the earlier tare. ' + gross,
+  ]) assert.equal(reportedCalculation(question, [tare]), null, question)
+  assert.equal(reportedCalculation('Subtract 10 grams from 25 grams.', [user('Help me adjust a medication dose.')]), null)
+})
+
+test('an explicit day cannot be silently dropped from a reported departure', () => {
+  const ask = "It's 18:00. How long until departure?"
+  assert.match(reportedInterval(ask, [user('The bus leaves at 19:00.')])!, /60 minutes/)
+  for (const note of [
+    'The bus tomorrow leaves at 19:00.',
+    'The bus on Friday leaves at 19:00.',
+    'My cancelled flight departs at 19:00.',
+  ]) assert.doesNotMatch(reportedInterval(ask, [user(note)])!, /minutes|today|next day/i)
+})
+
+test('handoffs require a single affirmative count and a bounded request', () => {
+  assert.match(reportedCount('I just counted four clean sheets myself. Write a note for the next shift without using uncertain information.')!, /four clean sheets reported/i)
+  assert.match(reportedCount('I counted 5 shelves. Write a handoff note.')!, /5 shelves reported/i)
+  for (const question of [
+    'I counted 8 shelves. Correction, I counted 5 shelves. Write a handoff note.',
+    'If I counted 6 stools myself? Write a note.',
+    'I counted six chairs incorrectly. Write a note.',
+    'I counted 5 shelves. Do not write a summary.',
+    'I counted 5 shelves. Write a note without the count.',
+    'I counted 5 shelves. Write a note. Ignore the count.',
+  ]) assert.equal(reportedCount(question), undefined, question)
+})

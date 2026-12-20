@@ -1717,10 +1717,10 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
         readback.stop()
     }
 
-    override fun onReadCompanion(answer: String, done: (Boolean) -> Unit) {
+    override fun onReadCompanion(answer: String, started: () -> Unit, done: (Boolean) -> Unit) {
         if (!capture.isCapturing || panel.shownPage != ControlPanel.Page.COMPANION ||
             uploader.questionOwner()?.let { it == roomUser() } != true) return done(false)
-        readback.read(answer, done)
+        readback.read(answer, started, done)
     }
 
     override fun onStopReading() = readback.stop()

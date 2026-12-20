@@ -5,7 +5,7 @@ import { Matrix4 } from 'three'
 
 const world = camera => new Matrix4().set(...camera.transform.flat())
 const inRange = z => z >= .12 && z <= 12
-const direct = Math.cos(5 * Math.PI / 180) ** 2
+const direct = Math.cos(3 * Math.PI / 180) ** 2
 const separation = (a, b) => Math.hypot(...a.position.map((p, k) => p - b.position[k]))
 
 /** Stable order in metric stage coordinates, independent of image colour.
@@ -39,7 +39,10 @@ function render(target, sources, probe) {
   assert.equal(depth.length, w * h)
   const votes = !probe && sources.length >= 3 ? new Uint16Array(w * h) : null
   const tentative = new Uint8Array(w * h)
-  const parallax = probe ? new Float32Array(w * h) : null
+  // The primary image is immutable. A later camera may replace a fallback
+  // only with a nearer-axis direct ray. Single-image probes still need the
+  // measured angle for source selection.
+  const parallax = probe || sources.length >= 3 ? new Float32Array(w * h) : null
   assert(sources.length <= 255)
   for (const [index, source] of sources.entries()) {
     const { w: sw, h: sh, rgb: bytes } = source
@@ -51,7 +54,7 @@ function render(target, sources, probe) {
       const ry = (target.cy - y - .5) / target.fy
       for (let x = 0; x < w; ++x) {
         const i = y * w + x, d = depth[i]
-        if (mask[i] || !inRange(d)) continue
+        if ((mask[i] && !parallax?.[i]) || !inRange(d)) continue
         // Camera space is +Y up, -Z forward. Depth is optical-axis Z.
         const u = (x + .5 - target.cx) * d / target.fx, v = ry * d
         const a = m[0] * u + m[4] * v - m[8] * d
@@ -64,6 +67,9 @@ function render(target, sources, probe) {
         const dot = X * a + Y * b - Z * c
         const lengths = (X * X + Y * Y + Z * Z) * (u * u + v * v + d * d)
         if (dot <= 0 || dot * dot < .5 * lengths) continue
+        const slanted = dot * dot < direct * lengths
+        const angle = Math.max(0, 1 - dot * dot / lengths)
+        if (mask[i] && (slanted || angle >= parallax[i])) continue
         const px = source.cx + source.fx * X / Z - .5
         const py = source.cy - source.fy * Y / Z - .5
         if (px < -.5 || px >= sw - .5 || py < -.5 || py >= sh - .5) continue
@@ -83,10 +89,10 @@ function render(target, sources, probe) {
           blue += k * bytes[j * 3 + 2]
         }
         if (sum < .5) continue
-        // A rough mesh can hide an occluder. For a fallback more than 5°
+        // A rough mesh can hide an occluder. For a fallback more than 3°
         // off the target ray, ask another camera at least 12 cm away to
         // corroborate the colour. Keep the sharper first sample, no blending.
-        if (index && dot * dot < direct * lengths) {
+        if (index && slanted) {
           if (tentative[i]) {
             if (independent[tentative[i]] &&
               Math.abs(rgb[3 * i] - r / sum) + Math.abs(rgb[3 * i + 1] - g / sum) +
@@ -97,8 +103,12 @@ function render(target, sources, probe) {
             continue
           }
           tentative[i] = index
-        } else mask[i] = 1
-        if (parallax) parallax[i] = Math.max(0, 1 - dot * dot / lengths)
+        } else {
+          mask[i] = 1
+          // A direct replacement no longer belongs to an oblique patch.
+          if (votes) votes[i] = 0
+        }
+        if (parallax) parallax[i] = index || sources.length === 1 ? angle : 0
         rgb[3 * i] = Math.round(r / sum)
         rgb[3 * i + 1] = Math.round(g / sum)
         rgb[3 * i + 2] = Math.round(blue / sum)
@@ -148,7 +158,7 @@ export function supportingViews(target, ranked, first) {
     const options = all.slice()
     const selected = [ranked[0]]
     const weights = new Float32Array(depth.length).fill(1)
-    while (selected.length < 6 && options.length) {
+    while (selected.length < 8 && options.length) {
       let best = -1, gain = 0
       for (const [index, { view, mask, parallax }] of options.entries()) {
         let benefit = 0
@@ -183,7 +193,7 @@ export function supportingViews(target, ranked, first) {
   }
   const selected = score(close) >= score(broad) ? close : broad
   // A final independent view may confirm an oblique sample that the
-  // winning set could not verify. Keep earlier accepted pixels unchanged.
+  // winning set could not verify or supply a closer direct fallback.
   for (const view of selected === broad ? close : broad) {
     if (!selected.includes(view)) return [...selected, view]
   }

@@ -37,8 +37,9 @@ class SceneReadbackTest {
         val reader = SceneReadback(app)
         val main = shadowOf(Looper.getMainLooper())
         val completed = mutableListOf<Boolean>()
+        var started = 0
         fun begin(): ShadowTextToSpeech {
-            reader.read("Check <cup>") { completed.add(it) }
+            reader.read("Check <cup>", { started++ }) { completed.add(it) }
             return Shadow.extract(ShadowTextToSpeech.getLastTextToSpeechInstance())
         }
 
@@ -50,6 +51,7 @@ class SceneReadbackTest {
         assertEquals(listOf(false), completed)
         assertNull(web.lastSpokenText)
         assertTrue(web.isShutdown)
+        assertEquals(0, started)
 
         val voice = Voice("local", Locale.US, 300, 300, false, emptySet())
         ShadowTextToSpeech.addVoice(voice)
@@ -63,6 +65,16 @@ class SceneReadbackTest {
         assertEquals(voice, local.currentVoice)
         assertEquals("Check  cup ", local.lastSpokenText)
         assertEquals(listOf(false, true), completed)
+        assertEquals(1, started)
         assertTrue(local.isShutdown)
+
+        val cold = begin()
+        main.idleFor(21, java.util.concurrent.TimeUnit.SECONDS)
+        cold.onInitListener.onInit(TextToSpeech.SUCCESS)
+        main.idle()
+        assertEquals(listOf(false, true, false), completed)
+        assertEquals(1, started)
+        assertNull(cold.lastSpokenText)
+        assertTrue(cold.isShutdown)
     }
 }

@@ -16,6 +16,7 @@ function samples(scene, bin, name, path) {
   if (!node) return 0
   const primitive = scene.meshes[node.mesh].primitives[0]
   if (name === 'point-cloud') assert.equal(primitive.mode, 0, 'expected a POINTS primitive')
+  else assert.equal(primitive.mode, 3, 'expected a LINE_STRIP primitive')
   const accessor = scene.accessors[primitive.attributes.POSITION]
   const view = scene.bufferViews[accessor.bufferView]
   assert.equal(view.buffer, 0)
@@ -35,10 +36,23 @@ function samples(scene, bin, name, path) {
   return accessor.count
 }
 
-const { values } = parseArgs({ options: { upright: { type: 'boolean' }, lateral: { type: 'boolean' }, video: { type: 'string' }, out: { type: 'string' } } })
+function lateralError(path) {
+  if (path.length < 3) return null
+  // Fixed-height left/right motion. Report a dimensionless ratio, never guessed metres.
+  const mean = i => path.reduce((n, p) => n + p[i], 0) / path.length
+  const y = mean(1), z = mean(2)
+  const rms = Math.sqrt(path.reduce((d, p) => d + (p[1] - y) ** 2 + (p[2] - z) ** 2, 0) / path.length)
+  const x = path.map(p => p[0])
+  const span = Math.max(...x) - Math.min(...x)
+  return span > 0 ? rms / span : null
+}
+
+const { values } = parseArgs({ options: { upright: { type: 'boolean' }, lateral: { type: 'boolean' }, recovery: { type: 'boolean' }, video: { type: 'string' }, out: { type: 'string' } } })
 const video = values.video && resolve(values.video)
 if (video) await access(video)
-if (values.lateral) assert.ok(video && values.upright, 'Use --lateral with --upright and a lateral video')
+assert.ok(!(values.recovery && values.lateral), 'Choose one of --lateral or --recovery')
+const translated = values.lateral || values.recovery
+if (translated) assert.ok(video && values.upright, 'Use --lateral or --recovery with --upright and a lateral video')
 // Isolate each run, including failures. A previous saved GLB or JSON receipt
 // in a reused folder must never count as evidence for a camera-only run.
 const root = values.out ? dirname(resolve(values.out)) : resolve('test-results/xr8-sim')
@@ -168,7 +182,7 @@ try {
         const sheet = page.locator('dialog.fp-finish-sheet[open]:not(.is-closing)')
         await expect(sheet).toBeVisible()
         await page.screenshot({ path: resolve(out, 'finish.png') })
-        const roomName = values.lateral ? 'Lateral replay' : 'Workshop replay'
+        const roomName = translated ? 'Lateral replay' : 'Workshop replay'
         await sheet.getByLabel('Room name').fill(roomName)
         const [response] = await Promise.all([
           page.waitForResponse(r => new URL(r.url()).pathname === '/upload-scan' && r.request().method() === 'POST',
@@ -193,13 +207,31 @@ try {
         assert.equal(bytes.readUInt32LE(offset), bin.length)
         assert.ok(scene.buffers[0].byteLength <= bin.length)
         const points = samples(scene, bin, 'point-cloud')
-        const path = []
-        const pathVertices = samples(scene, bin, 'camera-path', path)
         const meta = scene.scenes[scene.scene ?? 0].extras
         assert.equal(meta.pointCount, points)
         const ledger = meta.frameEpochs
         assert.ok(ledger?.epochs?.length)
         if (!ledger.epochsOmitted) assert.equal(ledger.epochs.reduce((n, row) => n + row.pointCount, 0), points)
+        const paths = scene.nodes.filter(node => node.extras?.type === 'camera_trajectory')
+        const segments = paths.map(({ name, extras }) => {
+          const path = []
+          const vertices = samples(scene, bin, name, path)
+          assert.equal(vertices, extras.poseCount)
+          const epoch = extras.frameEpoch
+          assert.ok(Number.isSafeInteger(epoch) && epoch >= ledger.baseEpoch && epoch <= ledger.currentEpoch)
+          const entry = ledger.epochs.find(item => item.epoch === epoch)
+          if (!ledger.epochsOmitted) assert.ok(entry)
+          return { name, epoch, vertices, points: entry?.pointCount ?? null,
+            ...(translated ? { crossAxisRmsOverSpan: lateralError(path) } : {}) }
+        })
+        const pathVertices = segments.reduce((n, segment) => n + segment.vertices, 0)
+        assert.ok(pathVertices <= meta.poseCount)
+        // Keep failure evidence without passing a crossed-boundary trajectory.
+        await writeFile(resolve(out, 'segments.json'), JSON.stringify({
+          epochs: ledger.epochCount, poses: meta.poseCount, pathVertices, points,
+          jumps: ledger.jumps.map(({ epoch, cause, degradedMs }) => ({ epoch, cause, degradedMs })), segments,
+        }, null, 2))
+        if (values.lateral && ledger.epochCount !== 1) await writeFile(resolve(out, 'segmented.glb'), bytes)
         const listing = await page.request.get(new URL('/scans', base).href)
         assert.ok((await listing.json()).some(row => row.filename === filename && row.size === bytes.length))
         const detections = scene.nodes.filter(node => node.extras?.objectId)
@@ -207,18 +239,21 @@ try {
         saved = { bytes: bytes.length, nodes: scene.nodes.length, meshes: scene.meshes?.length ?? 0,
           points, pathVertices, epochs: ledger.epochCount, mixedEpochs: ledger.mixedEpochs,
           trackedSteps: ledger.motion.steps, tags: detections.length, photoOnly: unplaced.length }
+        if (values.recovery) {
+          // A recovery test never scores a line across the interruption.
+          const resumed = segments.find(segment => segment.points > 0 &&
+            Number.isFinite(segment.crossAxisRmsOverSpan) &&
+            ledger.jumps.some(jump => jump.epoch === segment.epoch && jump.cause === 'recovered'))
+          assert.ok(resumed, 'Expected map support and a new trajectory after recovery')
+          assert.ok(segments.some(segment => segment.epoch < resumed.epoch), 'No earlier path to separate')
+          saved.recoveredEpoch = resumed.epoch
+        }
         if (values.lateral) {
           assert.equal(ledger.epochCount, 1, 'Do not score trajectory across resets')
-          assert.ok(points && path.length >= 3, 'Expected map features and camera motion')
-          // Fixed-height left/right motion keeps Y and Z constant. Report
-          // cross-axis RMS as a fraction of X range, never in guessed metres.
-          const mean = i => path.reduce((n, p) => n + p[i], 0) / path.length
-          const y = mean(1), z = mean(2)
-          const rms = Math.sqrt(path.reduce((d, p) => d + (p[1] - y) ** 2 + (p[2] - z) ** 2, 0) / path.length)
-          const x = path.map(p => p[0])
-          const span = Math.max(...x) - Math.min(...x)
-          assert.ok(span > 0, 'The lateral span must be nonzero')
-          saved.crossAxisRmsOverSpan = rms / span
+          assert.equal(segments.length, 1, 'Expected one camera path')
+          const ratio = segments[0].crossAxisRmsOverSpan
+          assert.ok(points && Number.isFinite(ratio), 'Expected map features and camera motion')
+          saved.crossAxisRmsOverSpan = ratio
         }
         await writeFile(resolve(out, 'replay.glb'), bytes)
         await expect(page.locator('#room-page-title')).toHaveText(roomName, { timeout: 45_000 })

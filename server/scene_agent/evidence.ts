@@ -4,6 +4,8 @@ import type { WorldProject } from '../../src/world/types.ts'
 import type { ScanInput } from '../agent_mcp/place_facts.ts'
 import type { SceneFacts } from './scene.ts'
 import { taskFor } from './scene.ts'
+import { missingInput, reportedCount } from './live_limits.ts'
+import { reportedCalculation, reportedInterval } from './user_quantities.ts'
 
 type Message = { role: 'user' | 'assistant'; content: string }
 type EvidenceAnswer = { answer: string; toolsUsed: string[]; mode: 'evidence'; kind?: string }
@@ -27,8 +29,76 @@ export function liveClaimRisk(text: string) {
   return null
 }
 
+const quantities = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve']
+const quantity = (word: string) => word === 'none' ? 0 : /^\d+$/.test(word) ? Number(word) : quantities.indexOf(word)
+const number = '(?:\\d+|' + quantities.join('|') + ')'
+const sightings = '(?:tags?|labels?|sightings?|matches|detections?|observations?)'
+const namedCount = new RegExp('\\b(' + number + ') ((?:[a-z]+ ){0,3}[a-z]+)\\b', 'g')
+const reviewCount = new RegExp('\\b(none|' + number + ') (?:(?:of (?:them|those)|still) )?(?:to check|uncertain|flagged|needs? (?:review|checking|verification))\\b')
+const tagCount = new RegExp('\\b(' + number + ') ' + sightings + '\\b')
+const tagUnit = new RegExp('^ ' + sightings + '\\b')
+const photoCount = new RegExp('\\b(' + number + ') (?:photos?|images?)\\b')
+
+/** Check new assertions against this turn only. Sightings are the unit of
+ * observation. Even a numerically matching count of distinct items is a guess.
+ * This supplements the prompt, and does not try to parse all natural language. */
+export function liveAnswerRisk(facts: SceneFacts, text: string) {
+  if (!('coverage' in facts.context)) return null
+  const risk = liveClaimRisk(text)
+  if (risk) return risk
+  if (/\b(?:I can|let me|would you like (?:me )?to) (?:provide|open|show|display|bring up|offer) (?:you )?(?:a |the )?(?:closer |different |detailed |inspection )?(?:view|photo|image|comparison)\b/i.test(text)) return 'invented-view'
+  const lookup = (name: string) => lookupKind(name, kind => facts.index.find(row => row.kind === kind))
+  for (const part of text.toLowerCase().replace(/’/g, "'").replace(/[*_]/g, '').split(/(?<!\d)\.|\.(?!\d)|[!\n;]|\b(?:but|however|yet)\b/)) {
+    const s = part.trim().replace(/\s+/g, ' ')
+    if (!s || s.endsWith('?') || /^(?:if |you (?:said|mentioned|reported) |(?:check|verify|measure|confirm|ask) (?:whether|if|that) )/.test(s)) continue
+    if (/\b(?:can't|cannot|couldn't|don't|doesn't|do not|does not|no way to|unable to) (?:tell|establish|verify|determine|know|confirm|show|prove|see|say)\b/.test(s)) continue
+    if (/\b(?:single|one|only one) (?:photo |camera )?(?:angle|viewpoint)\b/.test(s) && /\b(?:limited|only|have|captured|from)\b/.test(s)) return 'viewpoint'
+    if (/\b(?:missing|no|zero) (?:ceiling|wall|floor).*\b(?:indicate|mean|suggest|prove|show)s?\b/.test(s)) return 'plane-inference'
+    if (/\b(?:no|zero|0) (?:ceiling|wall|floor) views?\b/.test(s)) return 'plane-as-photo'
+    if (/\b(?:as observed|seen|located|positioned) (?:in|on|near|under|next to) (?:the|an?)\b/.test(s)) return 'location'
+    if (/\b(?:is|are|remains?|looks?) (?:still )?(?:drawn|shut|illegible|unreadable|empty|full)\b/.test(s)) return 'appearance'
+    if (/\b(?:free of uncertainty|without any uncertainty|fully certain)\b/.test(s)) return 'certainty'
+    if (/\b(?:both|all) (?:are|were) (?:marked |flagged )?(?:as )?uncertain\b/.test(s) &&
+        facts.index.some(row => row.uncertain < row.count)) return 'uncertain-subset'
+    if (/:\s*present\b|\bclear sightings?\b/.test(s)) return 'certainty'
+    if (/\b(?:contradicts?|inconsistent with|does not (?:align|agree|match)(?: with)?) (?:your|the manual) count\b/.test(s)) return 'conflicting-count'
+    if (/\b(?:clearly visible|seen clearly|definitely (?:disappeared|present|gone)|with no doubt)\b/.test(s)) return 'certainty'
+    if (/\b\d+(?:\.\d+)?\s*(?:%|(?:percent|cm|mm|m|ft|inches|feet|met(?:er|re)s?)\b)/.test(s)) return 'measurement'
+    if (/\b(?:appear|seem)s? (?:to be )?(?:confirmed|verified|clear)\b|\b(?:is|are) (?:all )?(?:clear|definite|certain|real)\b/.test(s)) return 'certainty'
+    if (/\b(?:i (?:can )?see (?:the|your|my|an?) |(?:is|are|was|were) (?:currently )?(?:visible|missing|absent|present|open|closed|locked|unlocked|clean|empty|full|blue|red|green|black|white|made of|next to|beside|behind|under|on top of)|(?:has|have) (?:been )?(?:moved|disappeared|removed|changed sides))\b/.test(s)) return 'appearance'
+    const photos = photoCount.exec(s)
+    if (photos && quantity(photos[1]!) !== facts.context.coverage.photos) return 'photos'
+    const subjects = [...mentionedKinds(s)]
+    if (subjects.length === 1) {
+      const row = lookup(subjects[0]!)
+      const count = tagCount.exec(s)
+      const review = reviewCount.exec(s)
+      if ((count && quantity(count[1]!) !== row?.count) || (review && quantity(review[1]!) !== row?.uncertain)) return 'count'
+    }
+    // Match the longest noun, e.g. "side table", before checking its unit.
+    for (const match of s.matchAll(namedCount)) {
+      const words = match[2]!.split(' ')
+      for (let n = words.length; n; n--) {
+        const subject = words.slice(0, n).join(' ')
+        const kind = requestedKind(subject)
+        if (!kind) continue
+        const tail = s.slice(match.index! + match[1]!.length + 1 + subject.length)
+        if (tagUnit.test(tail)) {
+          if (quantity(match[1]!) !== lookup(kind)?.count) return 'count'
+        } else if (!/^ planes?\b/.test(tail) && !/^(?:check|measure|compare|look for|try|consider|use|take|capture|photograph)\b/.test(s)) {
+          return 'individuals'
+        }
+        break
+      }
+    }
+  }
+  return null
+}
+
 export function checkLiveAnswer(facts: SceneFacts, text: string, question = '') {
-  if (!('coverage' in facts.context) || !liveClaimRisk(text)) return null
+  if (!('coverage' in facts.context)) return null
+  const risk = liveAnswerRisk(facts, text)
+  if (!risk) return null
   if (facts.context.task === 'garden' && /\b(?:poem|verse)\b/i.test(question)) {
     const names = facts.index.filter(row => !row.uncertain && row.kind !== 'object').map(row => row.kind)
     if (!names.length) return answer('I need a clearer garden tag for the poem. Could you show me one detail up close?')
@@ -37,10 +107,28 @@ export function checkLiveAnswer(facts: SceneFacts, text: string, question = '') 
       names[2] ? 'I save a line for “' + names[2] + '”' : 'I leave a little space',
       'and let the garden write the rest.'].join('\n'))
   }
-  const rows = facts.index.slice(0, 6).map(row =>
+  const subjects = mentionedKinds(question)
+  const checklist = /\b(?:checklist|inventory|equipment list|pack(?:ing)?|photograph|photo shoot)\b/i.test(question)
+  const relevant = subjects.size && !checklist ? facts.index.filter(row => subjects.has(row.kind)) : [...facts.index]
+  if (checklist) relevant.sort((a, b) => b.uncertain - a.uncertain)
+  const rows = relevant.slice(0, 6).map(row =>
     row.kind + ' · ' + row.count + (row.count === 1 ? ' sighting' : ' sightings') + ' · ' + row.uncertain + ' to check')
-  return answer(['I can verify the tag counts only. Sightings can repeat.', ...rows,
-    facts.context.coverage.next].join('\n'))
+  if (checklist && rows.length) {
+    const detail = /\b(?:photos?|photograph|shoot|close-up|labels?)\b/i.test(question)
+      ? 'Take a wider photo for context, then a close-up of each label. Include a second angle on anything uncertain.'
+      : 'Check each match in person. Compare repeated tags before treating them as separate items.'
+    const gaps = /\b(?:missing|gaps?|coverage)\b/i.test(question) ? [facts.context.coverage.next] : []
+    return answer(['Checklist from this walk', ...rows.map(row => '□ Verify ' + row), detail, ...gaps].join('\n'))
+  }
+  if (rows.length && /\b(?:sketch|draw|illustrate)\b/i.test(question))
+    return answer('Try a silhouette sketch inspired by the tags. Check the outline in person before adding details. Sightings can repeat.\n' + rows.join('\n'))
+  if (rows.length && /\b(?:journal|field notes?)\b/i.test(question))
+    return answer('Field notes from the walk\n' + rows.join('\n') + '\nI’ll revisit the tentative labels before adding details.')
+  const hint = risk === 'measurement' ? 'Tags supply neither dimensions nor confidence percentages. Check the object directly.'
+    : risk === 'plane-as-photo' || risk === 'photos' ? 'This walk has ' + facts.context.coverage.photos + ' photos. I cannot see their contents here.'
+    : rows.length ? 'Compare the matches in Things and check a distinguishing detail from another angle.'
+    : 'No matching tag in this list. Try a closer view. A missing tag cannot establish absence.'
+  return answer(['I can verify the tag counts only. Sightings can repeat.', ...rows, hint].join('\n'))
 }
 
 /** Consume the whole count request. A qualifier after the noun matters just
@@ -154,7 +242,7 @@ function closedRecipe(query: string) {
 /** In replay even a small, correct count attracted invented details, and a
  * model guessed a clearance from the word 'heater'. Keep these replies tied
  * to observed labels. See docs/operations/SCENE_COMPANION.md. */
-export function evidenceAnswer(facts: SceneFacts, question: string, focus?: string): EvidenceAnswer | null {
+export function evidenceAnswer(facts: SceneFacts, question: string, focus?: string, history: Message[] = []): EvidenceAnswer | null {
   const index = facts.index
   const query = question.toLowerCase().trim()
   if (facts.context.task === 'workshop') {
@@ -192,11 +280,48 @@ export function evidenceAnswer(facts: SceneFacts, question: string, focus?: stri
   if (live) {
     // These questions depend on observations not present in the live summary.
     // A matched tag can still help people check the underlying object.
+    const calculation = reportedCalculation(question, history) ?? reportedInterval(question, history)
+    if (calculation) return answer(calculation)
+    const missing = missingInput(query, history.slice().reverse().find(m => m.role === 'user')?.content)
+    if (missing) return answer(missing)
+    const note = reportedCount(question)
+    if (note) return answer(note)
+    // A short handoff separates a check reported by this user from a label
+    // still needing a look. Never promote a statement from history to fact.
+    const statement = /^(I (?:checked|measured|inspected) [a-z ]{3,90})\. (?:give me|write|draft|make) (?:a )?(?:two-line |short )?(?:[a-z]+ )?note with (?:the |an )?open question[.!]?$/i.exec(question)
+    if (statement) {
+      const pending = index.find(row => row.uncertain && row.kind !== 'object')
+      return answer('You reported “' + statement[1] + '”.\n' + (pending
+        ? 'Still to check — is the tentative ' + pending.kind + ' label accurate?'
+        : 'Still to check — which detail should we verify in person?'))
+    }
+    // A flag is attached to a sighting. Separating flagged and unflagged
+    // sightings is valid. Neither total proves identity, repair or removal.
+    if (/\b(?:how many (?:review )?flags (?:remain|are left)|separate .*\b(?:no review flag|unflagged)|breakdown of (?:the )?(?:review )?flags)\b/.test(query)) {
+      const kinds = mentionedKinds(query)
+      const scoped = kinds.size ? index.filter(row => kinds.has(row.kind)) : index
+      const lines = scoped.slice(0, 6).map(row => row.kind + ' · ' + row.uncertain + ' flagged · ' +
+        (row.count - row.uncertain) + ' unflagged · ' + row.count + ' total')
+      const partial = live.inventory.truncated || scoped.length > lines.length
+      return answer([partial ? 'Sightings in this partial list' : 'Sightings in this list',
+        ...(lines.length ? lines : ['No matching review counts here.']),
+        'Sightings can repeat. A flag change cannot establish a repair or confirm identity.'].join('\n'))
+    }
     if (/\b(?:stop looking|stop searching|rule out|prove (?:that )?(?:someone|it was removed))\b/.test(query)) {
       const first = query.split(/,?\s+and\s+(?:can|could|should|may) (?:i|we)\b/)[0]!
-      const summary = /^how many\b/.test(first) && first !== query ? needsReview(facts).answer + ' ' : ''
+      const request = /\bhow many (.+)$/.exec(first)
+      const names = [...mentionedKinds(request?.[1] ?? '')]
+      const row = names.length === 1 && index.find(item => item.kind === names[0])
+      const summary = request && first !== query
+        ? row ? row.kind + ' · ' + row.uncertain + ' of ' + row.count + ' sightings flagged for review. '
+          : names.length ? 'I have no matching review count. ' : needsReview(facts).answer + ' '
+        : ''
       return answer(summary + 'A missing tag cannot prove absence or removal. Check the area from another angle and compare the actual objects.')
     }
+    if (/\b(?:least (?:sure|certain|confident)|which (?:tags|labels) (?:still )?need (?:checking|review))\b/.test(query))
+      return needsReview(facts)
+    if (/\b(?:change sides|changed sides|viewpoint change|swapped places|moved since)\b/.test(query))
+      return answer('I cannot distinguish a change of viewpoint from object movement here. Compare two saved scans aligned to the same fixed point.')
     if (/\b(?:same (?:object|item) (?:in|seen)|tags? (?:be|refer to) the same|check for duplicates|could .+ be the same)\b/.test(query))
       return answer('Sightings can repeat. Use Things to inspect each tag, then capture both positions in one view. Check a distinguishing feature before merging any records.')
     if (/\b(?:combine|merge) (?:them|these|those|the (?:tags|items|objects))\b/.test(query))
@@ -265,7 +390,8 @@ export function evidenceAnswer(facts: SceneFacts, question: string, focus?: stri
   }
   if (/\b(model|serial|part) numbers?\b/.test(query))
     return answer('This summary contains no product numbers. Check the label on the item and record its identifier separately.')
-  if (live && /\b(width|height|length|how (?:wide|tall|long))\b/.test(query))
+  if (live && /\b(width|height|length|how (?:wide|tall|long))\b/.test(query) &&
+      !/\bhow long (?:ago|until|before|since|did|will|does|would|have|has)\b/.test(query))
     return answer('This live summary contains no dimensions. Measure the opening or object in person before relying on its size.')
   if (/\bwhat if (?:the |that )?.+ (?:tag|label) is wrong\b/.test(query)) {
     const kinds = mentionedKinds(query)

@@ -64,26 +64,32 @@ def encode_instance(detection, mask, predicted_iou):
     import numpy as np
     from PIL import Image
 
-    # Avoid two camera-sized arrays of coordinates for a mask covering nearly the whole photo.
-    rows, cols = mask.sum(axis=1), mask.sum(axis=0)
-    area = int(rows.sum())
-    if not area:
+    # Locate sparse support with cheap boolean reductions. Accumulate pixel
+    # counts only inside its bounds, keeping centroids in camera coordinates.
+    rows = np.flatnonzero(mask.any(axis=1))
+    if not rows.size:
         return None
-    y, x = np.flatnonzero(rows), np.flatnonzero(cols)
+    cols = np.flatnonzero(mask.any(axis=0))
+    x0, y0, x1, y1 = int(cols[0]), int(rows[0]), int(cols[-1]), int(rows[-1])
+    crop = mask[y0:y1+1, x0:x1+1]
+    counts_y, counts_x = crop.sum(axis=1), crop.sum(axis=0)
+    area = int(counts_y.sum())
+    cx = float(np.arange(x0, x1+1) @ counts_x) / area
+    cy = float(np.arange(y0, y1+1) @ counts_y) / area
     buf = io.BytesIO()
     Image.fromarray(mask).save(buf, format="PNG")
     review = ["near-full-frame"] if area >= 0.9 * mask.size else []
     # An uncertain retry spanning two image borders can absorb the floor
     # or skyline while covering a thin subject. Preserve it for photo review.
-    spill = detection.get("recovered") and sum(map(bool, (
-        rows[0], rows[-1], cols[0], cols[-1]))) >= 2
+    spill = detection.get("recovered") and sum((
+        y0 == 0, y1 == mask.shape[0]-1, x0 == 0, x1 == mask.shape[1]-1)) >= 2
     if not review and (detection.get("needsAnotherView") or spill):
         review.append("needs-another-view")
     return {"label": detection["label"], "detectorScore": detection["confidence"],
             "review": review,
             "predictedIoU": round(float(predicted_iou), 4) if predicted_iou is not None else None, "areaPx": area,
-            "centroidPx": [round(float(x @ cols[x]) / area, 2), round(float(y @ rows[y]) / area, 2)],
-            "bboxPx": [int(x.min()), int(y.min()), int(x.max()), int(y.max())],
+            "centroidPx": [round(cx, 2), round(cy, 2)],
+            "bboxPx": [x0, y0, x1, y1],
             "maskPng": base64.b64encode(buf.getvalue()).decode("ascii")}
 
 
@@ -509,22 +515,36 @@ def visible_shelf(mask, kept):
     return np.unpackbits(visible, count=mask.size).view(bool).reshape(mask.shape)
 
 
-def repeats_mask(item, pixels, kept):
+def repeats_mask(item, pixels, kept, *, focused=True):
     """Compare at native resolution. Keep nested parts, reject competing copies."""
     import numpy as np
     for previous, packed in kept:
         a, b = previous["areaPx"], item["areaPx"]
         # A focused crop can be a subset of an existing full-frame shelf.
-        if item["label"] == SHELVING and previous["label"] in (SHELVING, "shelf"):
-            if np.unpackbits(packed & pixels).sum() >= .8 * b:
+        if focused and item["label"] == SHELVING and previous["label"] in (SHELVING, "shelf"):
+            if np.count_nonzero(np.unpackbits(packed & pixels)) >= .8 * b:
                 return True
         limit = .60 if previous["label"] == item["label"] else .85
         if min(a, b) < limit * max(a, b):
             continue
-        intersect = int(np.unpackbits(packed & pixels).sum())
+        intersect = np.count_nonzero(np.unpackbits(packed & pixels))
         if intersect >= limit * (a + b - intersect):
             return True
     return False
+
+
+def review_broad_overlaps(kept):
+    """Route copies from the same broad query to photo review, retaining their evidence."""
+    active = []
+    # Compare scores within the broad prompt only. Focused prompts and
+    # second-scale retries have separate scores and suppression rules.
+    for item, pixels in sorted(kept, key=lambda pair: pair[0]["detectorScore"], reverse=True):
+        if item["review"] or "focusLabel" in item or "recoveredAtScale" in item:
+            continue
+        if repeats_mask(item, pixels, active, focused=False):
+            item["review"] = ["needs-another-view"]
+        elif item["predictedIoU"] is not None and .6 <= item["predictedIoU"] <= 1:
+            active.append((item, pixels))
 
 
 def grounded(raw, labels, threshold, detector, processor, model, device, *, record_proposal=False, focus=()):
@@ -533,16 +553,14 @@ def grounded(raw, labels, threshold, detector, processor, model, device, *, reco
 
 
 def segment_boxes(raw, boxes, processor, model, device, *, record_proposal=False):
+    import numpy as np
     import torch
     from PIL import Image
 
     width, height, selected = boxes
     instances = []
     if selected:
-        focused = any("focusLabel" in box or box.get("recovered") for box in selected)
-        if focused:
-            import numpy as np
-            kept = []
+        kept = []
         prompts = [[x, y, x+w, y+h] for x, y, w, h in (item["bbox"] for item in selected)]
         with Image.open(io.BytesIO(raw)) as image, torch.inference_mode():
             inputs = processor(images=image.convert("RGB"), input_boxes=[prompts], return_tensors="pt")
@@ -572,18 +590,19 @@ def segment_boxes(raw, boxes, processor, model, device, *, record_proposal=False
                     continue
                 instance = encode_instance(item, bitmap, scores[i])
                 if instance:
-                    if focused:
+                    if len(selected) > 1:
                         pixels = np.packbits(bitmap)
                         if ("focusLabel" in item or item.get("recovered")) and repeats_mask(instance, pixels, kept):
                             continue
-                        if item.get("recovered"):
-                            instance["recoveredAtScale"] = 448
-                        if "focusLabel" in item:
-                            instance["focusLabel"] = item["focusLabel"]
                         kept.append((instance, pixels))
+                    if item.get("recovered"):
+                        instance["recoveredAtScale"] = 448
+                    if "focusLabel" in item:
+                        instance["focusLabel"] = item["focusLabel"]
                     if record_proposal:
                         instance["detectorBoxPxXYWH"] = item["bbox"]
                     instances.append(instance)
+        review_broad_overlaps(kept)
     return width, height, instances
 
 

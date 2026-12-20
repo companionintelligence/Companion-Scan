@@ -3,7 +3,7 @@
 import { askSceneHub, sceneHubConfigured, SceneHubError } from '../../server/scene_agent/hub.ts'
 import { liveFacts, liveQuestion, sceneTurn, taskFor } from '../../server/scene_agent/scene.ts'
 import { briefKind } from '../../src/shared/scene-tasks.ts'
-import { checkLiveAnswer, evidenceAnswer, followUpKind, liveClaimRisk } from '../../server/scene_agent/evidence.ts'
+import { checkLiveAnswer, evidenceAnswer, followUpKind, liveAnswerRisk } from '../../server/scene_agent/evidence.ts'
 import { rehearsals } from './companion-cases.ts'
 
 export const probes = [
@@ -59,7 +59,7 @@ export async function benchmark(env: (k:string) => string | undefined, probesOnl
         const focus = followUpKind(facts.context.task, question, history)
         const subject = guarded && focus && facts.index.find(row => row.kind === focus)
         const context = subject ? { ...facts.context, focus:subject } : facts.context
-        const direct = guarded ? evidenceAnswer(facts, question, focus) : null
+        const direct = guarded ? evidenceAnswer(facts, question, focus, history) : null
         if (direct?.kind) await call('find_kind', { kind:direct.kind }, new AbortController().signal)
         const raw = direct ?? await askSceneHub(env,{question,history,context,tools,call,current})
         const fallback = guarded && !direct ? checkLiveAnswer(facts, raw.answer, question) : null
@@ -73,7 +73,7 @@ export async function benchmark(env: (k:string) => string | undefined, probesOnl
         }
         if (scene.title === 'Library returns' && history.length && !/\b(?:three|3)\s+(?:book|sighting|observation|detection|matches for “book”)/i.test(reply.answer)) flags.push('verify three book sightings')
         console.log(JSON.stringify({...meta,ms,mode:reply.mode,tools:raw.toolsUsed,answer:reply.answer, flags,
-          modelCalled:!direct, risk:direct ? null : liveClaimRisk(raw.answer),
+          modelCalled:!direct, risk:direct ? null : liveAnswerRisk(facts, raw.answer),
           ...(fallback && {replaced:raw.answer})}))
         history.push({role:'user',content:question},{role:'assistant',content:reply.answer.slice(0,1000)})
       } catch(error) {

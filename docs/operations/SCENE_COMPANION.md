@@ -84,6 +84,25 @@ Read `GET /api/scan/v1` for `links.askWalk` and `links.askSaved`. The server pub
 
 A reply includes `answer`, `source`, `mode`, `toolsUsed`, `evidence` and `actions`. Modes are `evidence` for a direct Scan answer, `context` for a model answer from the brief, and `tools` when the model requested more evidence. Server suggestions wait for a tap. An explicit Find or Guide request can return you to the camera automatically. If the server returns 409, reload the Place and ask again. [Route cases](../../tests/unit/server/scene_agent_routes.test.ts) and [client handling](../../tests/unit/node/scene_client.test.ts)
 
+## What a live answer can establish
+
+A sighting is a detection. The same item can appear several times. A review flag
+marks a tentative label. A lack of flags does not establish identity. A detected
+plane cannot tell you which photos contain it. Check the object in **Things**
+and take another angle when its identity matters. See the
+[live evidence tests](../../tests/unit/server/scene_benchmark.test.ts).
+
+Ask can subtract measurements you supply. Try “The route is 5 m and my cable
+is 490 cm. Is there a shortfall?” For net weight give both the empty and full
+weight of the same container. Use explicit metric units. These answers describe
+your readings. They do not certify the fit or infer a scale reading from the
+camera. See the [measurement tests](../../tests/unit/server/scene_agent_quantities.test.ts)
+and [conversation tests](../../tests/unit/server/scene_agent_conversation.test.ts).
+
+For a repeatable Android XR **Read aloud** and **Stop voice** exercise, see the
+[emulator replay](../../scripts/voice-replay/README.md). Voice output and
+on-device speech recognition are checked separately.
+
 ## External agents
 
 Follow [client setup](AGENT_MCP.md#agents) for Hermes, OpenClaw, Claude and other MCP hosts. On the private listener use the Bearer header with `POST /api/mcp`. Discover tools with `tools/list`, call `list_places`, then use `describe_place` for a walk ID. The [tool tests](../../tests/unit/server/agent_mcp_server.test.ts) exercise all seven tasks plus `overview`. A typical MCP call after initialization looks like this.

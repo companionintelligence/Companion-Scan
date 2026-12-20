@@ -4,12 +4,33 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'scripts'))
-from revisit_mask_links import candidates, verified_views
+from revisit_mask_links import candidates, links, verified_views
 
 
 class RevisitTests(unittest.TestCase):
+    @patch("revisit_mask_links.records", return_value={})
+    @patch("revisit_mask_links.verified_views")
+    def test_an_earlier_label_must_reference_its_own_accepted_masks(self, _views, _records):
+        def observation(name):
+            return dict(file=name, instances=[dict(label="painting", review=[]),
+                                              dict(label="chair", review=[]),
+                                              dict(label="painting", review=["needs-another-view"])])
+
+        current = dict(frames=[observation("new")], objects=[])
+        tag = dict(label="painting", worldPos=dict(x=0, y=0, z=0),
+                   cells5cm=[[x, 0, 0] for x in range(70)], views={"a": 0, "b": 0, "c": 0})
+        prior = dict(frames=[observation(n) for n in "abc"], objects=[tag])
+        self.assertEqual(links(Path("."), current, prior), [])
+        for name, index in [("new", 0), ("c", -1), ("c", 1), ("c", 2), ("c", 3), ("c", False)]:
+            with self.subTest(name=name, index=index), self.assertRaisesRegex(ValueError, "mask reference"):
+                obj = dict(tag, views={"a": 0, "b": 0, name: index})
+                links(Path("."), current, dict(prior, objects=[obj]))
+        with self.assertRaisesRegex(ValueError, "mask reference"):
+            links(Path("."), current, dict(prior, objects=[tag, tag]))
+
     def test_different_epochs_duplicate_images_and_stale_poses_are_rejected(self):
         with tempfile.TemporaryDirectory() as where:
             folder, rows, frames = Path(where), {}, []
