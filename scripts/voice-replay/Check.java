@@ -7,12 +7,13 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
-import android.speech.SpeechRecognizer;
 import android.speech.tts.TextToSpeech;
 import android.speech.tts.UtteranceProgressListener;
 import android.speech.tts.Voice;
 import android.util.Log;
 import com.companionintelligence.scan.quest.scene.SceneReadback;
+import com.companionintelligence.scan.quest.scene.SceneSpeech;
+import com.companionintelligence.scan.quest.scene.SpeechIssue;
 import kotlin.Unit;
 import java.io.ByteArrayOutputStream;
 import java.io.FileOutputStream;
@@ -26,7 +27,7 @@ public final class Check extends Activity {
     private long run;
     private boolean secondStarted;
     private Probe probe;
-    private int turn;
+    private int bindings;
 
     // Timing and result codes only. Do not include answer text or engine voice names.
     private static void stage(long run, int turn, long began, String detail) {
@@ -36,22 +37,38 @@ public final class Check extends Activity {
 
     // Test-only observer. Android routes real synthesis buffers through the production
     // speak() call. Never record a microphone or ask for storage/audio permissions.
+    private static final class Turn {
+        final ByteArrayOutputStream pcm = new ByteArrayOutputStream();
+        final long run, began = SystemClock.elapsedRealtime();
+        final int number;
+        volatile String utterance;
+        volatile int rate;
+        Turn(long run, int number) {
+            this.run = run;
+            this.number = number;
+            mark(number == 1 ? "bind" : "reuse");
+        }
+        void mark(String detail) { stage(run, number, began, detail); }
+        boolean matches(String id) { return id != null && id.equals(utterance); }
+    }
+
     private static final class Probe extends TextToSpeech {
-        private final ByteArrayOutputStream pcm = new ByteArrayOutputStream();
-        private volatile int rate;
-        private final long run, began;
-        private final int turn;
-        Probe(Context context, OnInitListener ready, long run, int turn, long began) {
+        private volatile Turn turn;
+        Probe(Context context, OnInitListener ready, Turn first) {
             super(context, status -> {
-                stage(run, turn, began, "init " + status);
+                first.mark("init " + status);
                 ready.onInit(status);
             });
-            this.run = run;
-            this.turn = turn;
-            this.began = began;
+            this.turn = first;
         }
 
-        private void mark(String detail) { stage(run, turn, began, detail); }
+        private void mark(String detail) { turn.mark(detail); }
+        @Override public Voice getVoice() {
+            mark("check " + (Looper.myLooper() == Looper.getMainLooper() ? "main" : "worker"));
+            Voice voice = super.getVoice();
+            mark("checked");
+            return voice;
+        }
         @Override public Set<Voice> getVoices() {
             mark("enumerate " + (Looper.myLooper() == Looper.getMainLooper() ? "main" : "worker"));
             Set<Voice> voices = super.getVoices();
@@ -71,26 +88,34 @@ public final class Check extends Activity {
             return result;
         }
         @Override public int speak(CharSequence text, int mode, Bundle options, String id) {
+            turn.utterance = id;
             mark("queue");
             int result = super.speak(text, mode, options, id);
             mark("queued " + result);
             return result;
         }
         @Override public int stop() {
-            mark("release");
+            mark("stop");
             return super.stop();
         }
 
         @Override public int setOnUtteranceProgressListener(UtteranceProgressListener target) {
+            // Keep the buffers separate even if Android delivers a late callback
+            // through the new listener on the shared service connection.
+            Turn capture = turn;
             return super.setOnUtteranceProgressListener(new UtteranceProgressListener() {
                 @Override public void onBeginSynthesis(String id, int hz, int format, int channels) {
-                    mark("synthesis");
-                    if (format == AudioFormat.ENCODING_PCM_16BIT && channels == 1) rate = hz;
+                    if (!capture.matches(id)) return;
+                    capture.mark("synthesis");
+                    if (format == AudioFormat.ENCODING_PCM_16BIT && channels == 1) capture.rate = hz;
                 }
                 @Override public void onAudioAvailable(String id, byte[] chunk) {
-                    if (pcm.size() < 2_000_000) pcm.write(chunk, 0, chunk.length);
+                    if (capture.matches(id) && capture.pcm.size() < 2_000_000) capture.pcm.write(chunk, 0, chunk.length);
                 }
-                @Override public void onStart(String id) { mark("start"); target.onStart(id); }
+                @Override public void onStart(String id) {
+                    if (capture.matches(id)) capture.mark("start");
+                    target.onStart(id);
+                }
                 @Override public void onDone(String id) { target.onDone(id); }
                 @Override public void onError(String id) { mark("error"); target.onError(id); }
                 @Override public void onError(String id, int code) { mark("error " + code); target.onError(id, code); }
@@ -100,8 +125,8 @@ public final class Check extends Activity {
     }
 
     private boolean checkAudio(String label) {
-        byte[] bytes = probe.pcm.toByteArray();
-        int hz = probe.rate;
+        byte[] bytes = probe.turn.pcm.toByteArray();
+        int hz = probe.turn.rate;
         int active = 0;
         for (int i = 0; i + 1 < bytes.length; i += 2) {
             int sample = (bytes[i] & 255) | (bytes[i + 1] << 8);
@@ -131,11 +156,41 @@ public final class Check extends Activity {
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         run = getIntent().getLongExtra("run", 0);
-        event("offline-recognizer " + SpeechRecognizer.isOnDeviceRecognitionAvailable(this));
+        // This APK cannot request microphone permission. Verify the app rejects
+        // dictation synchronously, even if a recognizer happens to be installed.
+        SceneSpeech speech = new SceneSpeech(this);
+        if (speech.getGranted()) {
+            event("fail-unexpected-permission");
+            finish();
+            return;
+        }
+        SpeechIssue[] observed = new SpeechIssue[1];
+        speech.dictate(() -> {
+            event("fail-unexpected-listening");
+            return Unit.INSTANCE;
+        }, (text, issue) -> {
+            if (text == null) observed[0] = issue;
+            return Unit.INSTANCE;
+        });
+        SpeechIssue expected = speech.getAvailable() ? SpeechIssue.PERMISSION : SpeechIssue.SERVICE;
+        if (observed[0] != expected) {
+            speech.cancel();
+            event("fail-dictation-guard");
+            finish();
+            return;
+        }
+        event("offline-recognizer " + speech.getAvailable() + " " + expected);
         reader = new SceneReadback(this, (app, ready) -> {
-            long began = SystemClock.elapsedRealtime();
-            stage(run, ++turn, began, "bind");
-            return probe = new Probe(app, ready, run, turn, began);
+            Turn first;
+            if (++bindings == 1) {
+                first = new Turn(run, 1);
+            } else if (bindings == 2 && probe.turn.number == 1 && probe.turn.utterance == null) {
+                first = probe.turn;
+                first.mark("rebind");
+            } else {
+                throw new IllegalStateException("Unexpected binding after selection");
+            }
+            return probe = new Probe(app, ready, first);
         });
         reader.read("There are two chair sightings. One needs another view. " +
                 "Compare the matches and check each label from another angle.", () -> {
@@ -150,9 +205,10 @@ public final class Check extends Activity {
     }
 
     private void interrupt() {
-        reader.stop();
+        reader.interrupt();
         event("stop");
         if (!checkAudio("first")) { finish(); return; }
+        probe.turn = new Turn(run, 2);
         reader.read("Check both ends of the wall.", () -> {
             secondStarted = true;
             event("second-start");

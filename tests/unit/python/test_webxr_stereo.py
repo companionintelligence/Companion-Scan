@@ -1,11 +1,13 @@
 """Metric, two-depth WebXR fixtures independent of the Meta replay renderer."""
 import importlib.util
+import io
 import json
 from pathlib import Path
 import struct
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'scripts'))
 available = all(importlib.util.find_spec(name) for name in ('cv2', 'numpy', 'scipy', 'PIL'))
@@ -200,9 +202,79 @@ class WebXRStereo(unittest.TestCase):
         pts, _, meta = stereo.sweep_cloud(self.root, groups)
         self.assertEqual(meta['sweeps'][1]['count'], 0)
         self.assertEqual(meta['sweeps'][0]['count'], len(pts))
+        self.assertNotIn('precision', meta)
         for entry in meta['sweeps']:
+            self.assertNotIn('oneSided', entry)
             self.assertEqual(entry['raw'], entry['lowSignal'] + entry['unsupportedPatch']
-                             + entry['conflicts'] + entry['duplicates'] + entry['count'])
+                             + entry['ambiguousDepth'] + entry['conflicts'] + entry['duplicates'] + entry['count'])
+
+    def test_precision_option_requires_multiple_sweeps_and_records_provenance(self):
+        self.add_second_sweep(0.)
+        output = self.root / 'points.glb'
+        argv = ['webxr_stereo', str(self.root), str(output), '0', '1', '2', '--precision']
+        with patch.object(sys, 'argv', argv), patch.object(sys, 'stderr', io.StringIO()) as err:
+            with self.assertRaises(SystemExit):
+                stereo.main()
+            self.assertIn('--precision requires --add', err.getvalue())
+            self.assertFalse(output.exists())
+        argv.extend(['--add', '3', '4', '5'])
+        with patch.object(sys, 'argv', argv), patch.object(sys, 'stdout', io.StringIO()):
+            stereo.main()
+        raw = output.read_bytes()
+        size = struct.unpack_from('<I', raw, 12)[0]
+        meta = json.loads(raw[20:20+size])['nodes'][0]['extras']
+        self.assertIs(meta['precision'], True)
+        for entry in meta['sweeps']:
+            self.assertGreater(entry['oneSided'], 0)
+            self.assertEqual(entry['raw'], entry['lowSignal'] + entry['unsupportedPatch']
+                             + entry['ambiguousDepth'] + entry['oneSided'] + entry['conflicts']
+                             + entry['duplicates'] + entry['count'])
+
+    def test_lateral_support_does_not_extend_a_silhouette_or_fill_a_hole(self):
+        valid = np.ones((20, 24), dtype=bool)
+        valid[:, 12:] = False
+        valid[6, 6] = False
+        keep = stereo.lateral_support(valid)
+        self.assertFalse(keep[:, 0].any())  # No reflected support at the image border
+        self.assertFalse(keep[:, 11:].any())
+        self.assertFalse(keep[6, 6])
+        self.assertTrue(keep[6, 5] and keep[6, 10])
+        np.testing.assert_array_equal(keep[:, ::-1], stereo.lateral_support(valid[:, ::-1]))
+
+    def test_lateral_support_needs_five_independent_rays_each_side(self):
+        valid = np.zeros((9, 9), dtype=bool)
+        valid[:, :5] = True
+        valid[1:5, 7] = True
+        self.assertFalse(stereo.lateral_support(valid)[4, 4])
+        valid[5, 7] = True
+        self.assertTrue(stereo.lateral_support(valid)[4, 4])
+
+    def test_side_views_must_prefer_the_given_depth(self):
+        rows, images = self.load()
+        y, x = np.indices((240, 320))
+        truth = np.where(y < 120, 1.6, 3.2)
+        core = (x > 40) & (x < 280) & (np.abs(y-120) > 12)
+        # Both layers fit the texture, with the camera rotated into world -X.
+        good = stereo.reprojection_support(rows, images, truth)
+        self.assertGreater(good[core].mean(), .95)
+        for sign in (-1, 1):
+            biased = stereo.reprojection_support(rows, images, truth + sign*.10)
+            self.assertLess(biased[core].mean(), .05)
+        missing = truth.copy()
+        missing[:, 40:60] = 0
+        self.assertFalse(stereo.reprojection_support(rows, images, missing)[:, 40:60].any())
+
+    def test_identical_costs_and_unreflected_borders_cannot_confirm_depth(self):
+        rows, images = self.load()
+        same = [np.full_like(img, 145) for img in images]
+        z = np.full((240, 320), 1.6)
+        self.assertFalse(stereo.reprojection_support(rows, same, z).any())
+        # Matching side views cannot override a centre view occlusion.
+        blocked = [images[0], np.zeros_like(images[1]), images[2]]
+        self.assertFalse(stereo.reprojection_support(rows, blocked, z)[:100].any())
+        support = stereo.reprojection_support(rows, images, z)
+        self.assertFalse(support[:, :12].any())
+        self.assertFalse(support[:, -12:].any())
 
     def test_sparse_streaks_depth_steps_and_isolated_peaks_are_not_solid_surfaces(self):
         y, x = np.indices((64, 96))

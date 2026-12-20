@@ -27,6 +27,7 @@ import com.companionintelligence.scan.quest.scene.RoomMesh
 import com.companionintelligence.scan.quest.scene.RoomPlane
 import com.companionintelligence.scan.quest.scene.RoomRecovery
 import com.companionintelligence.scan.quest.scene.SceneQuestion
+import com.companionintelligence.scan.quest.scene.SpeechIssue
 import com.companionintelligence.scan.quest.scene.SyncMarks
 import com.companionintelligence.scan.quest.upload.CompanionReply
 import com.companionintelligence.scan.quest.upload.KeyframeUploader
@@ -1849,7 +1850,20 @@ class ControlPanelScreensTest {
         assertTrue(says("Check both ends"))
         assertTrue(button(root, "Follow up").isEnabled)
         companionSnapshot(root, "11r-retry-dictation")
+        recorder.deferReady = true
         press(root, "Dictate")
+        val delayed = requireNotNull(recorder.onReady)
+        assertTrue(says("Preparing offline dictation"))
+        assertFalse(says("Listening"))
+        recorder.onSpeechIssue?.invoke(SpeechIssue.LANGUAGE)
+        delayed()
+        assertFalse(says("Listening"))
+        assertTrue(says("offline English speech pack"))
+        assertTrue(says("Check both ends"))
+        companionSnapshot(root, "11s-offline-english")
+        press(root, "Dictate")
+        recorder.onReady?.invoke()
+        assertTrue(says("Listening"))
         recorder.draft?.invoke("How tall is it?")
         assertFalse(says("Check both ends"))
         assertFalse(says("No speech recognized"))
@@ -2306,6 +2320,9 @@ class ControlPanelScreensTest {
         assertTrue(says("Frame 7 has 2 boxes labeled “Chair”"))
         screenshot("11b-scene-answer")
         press(root, "Voice")
+        recorder.onSpeechIssue?.invoke(SpeechIssue.LANGUAGE)
+        assertTrue(says("offline English speech pack"))
+        press(root, "Voice")
         val stale = recorder.done
         press(root, "Cancel")
         assertEquals("cancel mic", calls.last())
@@ -2567,10 +2584,16 @@ class ControlPanelScreensTest {
         override fun onLoadRoom() { calls += "load room" }
         override fun onSyncPoint() { calls += "sync" }
         override fun onResetSync(remove: Boolean) { calls += if (remove) "remove sync" else "restart sync" }
+        var deferReady = false
+        var onReady: (() -> Unit)? = null
+        var onSpeechIssue: ((SpeechIssue) -> Unit)? = null
         var draft: ((String?) -> Unit)? = null
         var reply: ((CompanionReply) -> Unit)? = null
-        override fun onDictate(done: (String?) -> Unit) {
-            draft = done
+        override fun onDictate(ready: () -> Unit, done: (String?, SpeechIssue?) -> Unit) {
+            draft = { done(it, null) }
+            onSpeechIssue = { done(null, it) }
+            onReady = ready
+            if (!deferReady) ready()
             calls += "dictate"
         }
         override fun onAskCompanion(question: String, done: (CompanionReply) -> Unit) {
@@ -2588,8 +2611,11 @@ class ControlPanelScreensTest {
         override fun onStopReading() { calls += "stop voice" }
         var done: ((SceneQuestion?) -> Unit)? = null
         override fun onPrepareVoice() { calls += "prepare mic" }
-        override fun onAskVoice(done: (SceneQuestion?) -> Unit) {
-            this.done = done
+        override fun onAskVoice(ready: () -> Unit, done: (SceneQuestion?, SpeechIssue?) -> Unit) {
+            this.done = { done(it, null) }
+            onSpeechIssue = { done(null, it) }
+            onReady = ready
+            if (!deferReady) ready()
             calls += "listen"
         }
         override fun onCancelVoice() { calls += "cancel mic" }

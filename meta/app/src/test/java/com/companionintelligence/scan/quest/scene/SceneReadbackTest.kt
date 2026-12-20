@@ -45,7 +45,7 @@ class SceneReadbackTest {
     }
 
     private class Speaker(context: Context, val ready: OnInitListener) : TextToSpeech(context, ready) {
-        private val local = Voice("local", Locale.US, 300, 300, false, emptySet())
+        val local = Voice("local", Locale.US, 300, 300, false, emptySet())
         lateinit var listener: UtteranceProgressListener
         var spoken: String? = null
         var released = false
@@ -53,25 +53,182 @@ class SceneReadbackTest {
         var selectionThread: Thread? = null
         var speakThread: Thread? = null
         var enumerate = {}
+        var configured: Voice? = null
+        var installed = mutableSetOf(local)
+        var checks = 0
+        var stops = 0
+        var utterance: String? = null
+        var stopResult = SUCCESS
         override fun getVoices(): MutableSet<Voice> {
             selectionThread = Thread.currentThread()
             enumerate()
-            return mutableSetOf(local)
+            return installed
         }
-        override fun setVoice(voice: Voice) = SUCCESS
-        override fun getVoice() = local
+        override fun setVoice(voice: Voice): Int {
+            configured = voice
+            return SUCCESS
+        }
+        override fun getVoice(): Voice? {
+            checks++
+            return configured
+        }
         override fun setOnUtteranceProgressListener(value: UtteranceProgressListener): Int {
             listener = value
             return SUCCESS
         }
         override fun speak(text: CharSequence, mode: Int, args: Bundle?, id: String): Int {
+            utterance = id
             speakThread = Thread.currentThread()
             spoken = text.toString()
             if (startImmediately) listener.onStart(id)
             return SUCCESS
         }
-        override fun stop() = SUCCESS
+        override fun stop(): Int {
+            stops++
+            return stopResult
+        }
         override fun shutdown() { released = true }
+    }
+
+    @Test
+    fun anInstalledEnglishDefaultNeedsOnlyOneVoiceLookup() {
+        val main = shadowOf(Looper.getMainLooper())
+        lateinit var engine: Speaker
+        val reader = SceneReadback(fixture(), { context, ready -> Speaker(context, ready).also { engine = it } },
+            Executor { it.run() })
+        reader.read("Use the current voice") {}
+        engine.configured = engine.local
+        engine.ready.onInit(TextToSpeech.SUCCESS)
+        main.idle()
+        assertEquals("Use the current voice", engine.spoken)
+        assertNull(engine.selectionThread)
+        assertEquals(1, engine.checks)
+        reader.stop()
+        assertTrue(engine.released)
+    }
+
+    @Test
+    fun lateMismatchedAndDuplicateCallbacksCannotAdvanceTheCurrentTurn() {
+        val main = shadowOf(Looper.getMainLooper())
+        lateinit var engine: Speaker
+        val reader = SceneReadback(fixture(), { context, ready -> Speaker(context, ready).also { engine = it } },
+            Executor { it.run() })
+        var starts = 0
+        val results = mutableListOf<Boolean>()
+        reader.read("New answer", { starts++ }) { results.add(it) }
+        engine.startImmediately = false
+        engine.ready.onInit(TextToSpeech.SUCCESS)
+        main.idle()
+        engine.listener.onStart("old")
+        engine.listener.onStop("old", true)
+        engine.listener.onError(null, TextToSpeech.ERROR)
+        engine.listener.onDone("old")
+        main.idle()
+        assertEquals(0, starts)
+        assertTrue(results.isEmpty())
+        engine.listener.onStart(engine.utterance)
+        engine.listener.onStart(engine.utterance)
+        engine.listener.onDone(engine.utterance)
+        main.idle()
+        assertEquals(1, starts)
+        assertEquals(listOf(true), results)
+        reader.stop()
+    }
+
+    @Test
+    fun interruptionAndCompletionReuseOneBoundEngineButRecheckOfflineVoiceEveryTime() {
+        val main = shadowOf(Looper.getMainLooper())
+        val engines = mutableListOf<Speaker>()
+        val reader = SceneReadback(fixture(), { context, ready -> Speaker(context, ready).also { engines.add(it) } },
+            Executor { it.run() })
+        val completed = mutableListOf<Boolean>()
+        reader.read("First") { completed.add(it) }
+        val first = engines.single()
+        first.configured = first.local
+        first.ready.onInit(TextToSpeech.SUCCESS)
+        main.idle()
+        val id = first.utterance
+        val old = first.listener
+        reader.interrupt()
+        assertEquals(1, first.stops)
+        assertFalse(first.released)
+        assertFalse(first.listener === old)
+        reader.read("Second") { completed.add(it) }
+        main.idle()
+        assertEquals(1, engines.size)
+        assertEquals(2, first.checks)
+        assertEquals("Second", first.spoken)
+        old.onDone(id)
+        first.listener.onStop(id, true)
+        main.idle()
+        assertTrue(completed.isEmpty())
+        first.listener.onDone(first.utterance)
+        main.idle()
+        assertEquals(listOf(true), completed)
+        assertFalse(first.released)
+        // The active voice changed while the engine was idle. No fallback
+        // English voice remains on this headset.
+        first.configured = Voice("remote", Locale.US, 300, 300, true, emptySet())
+        first.installed.clear()
+        reader.read("Never shared") { completed.add(it) }
+        main.idle()
+        assertEquals(3, first.checks)
+        assertEquals("Second", first.spoken)
+        assertEquals(listOf(true, false), completed)
+        assertTrue(first.released)
+    }
+
+    @Test
+    fun canceledWarmCheckIsRetiredAndAnUnavailableDefaultUsesOnlyALocalAlternative() {
+        val main = shadowOf(Looper.getMainLooper())
+        lateinit var engine: Speaker
+        val jobs = mutableListOf<Runnable>()
+        val reader = SceneReadback(fixture(), { context, ready -> Speaker(context, ready).also { engine = it } },
+            Executor { jobs.add(it) })
+        reader.read("First") {}
+        val first = engine
+        first.configured = Voice("missing", Locale.US, 300, 300, false,
+            setOf(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED))
+        first.ready.onInit(TextToSpeech.SUCCESS)
+        main.idle()
+        jobs.removeAt(0).run()
+        main.idle()
+        assertEquals(first.local, first.configured)
+        assertEquals("First", first.spoken)
+        reader.interrupt()
+        reader.read("Abandoned") {}
+        reader.stop()
+        jobs.removeAt(0).run()
+        main.idle()
+        assertTrue(first.released)
+        assertEquals("First", first.spoken)
+    }
+
+    @Test
+    fun idleExpirySessionCloseAndFailedStopAllDisposeTheEngine() {
+        val main = shadowOf(Looper.getMainLooper())
+        lateinit var engine: Speaker
+        val reader = SceneReadback(fixture(), { context, ready -> Speaker(context, ready).also { engine = it } },
+            Executor { it.run() })
+        fun begin(): Speaker {
+            reader.read("Read") {}
+            engine.ready.onInit(TextToSpeech.SUCCESS)
+            main.idle()
+            return engine
+        }
+        val first = begin()
+        reader.interrupt()
+        assertFalse(first.released)
+        main.idleFor(31, TimeUnit.SECONDS)
+        assertTrue(first.released)
+        val second = begin()
+        reader.interrupt()
+        reader.stop()
+        assertTrue(second.released)
+        val failed = begin()
+        failed.stopResult = TextToSpeech.ERROR
+        reader.interrupt()
+        assertTrue(failed.released)
     }
 
     @Test
@@ -99,12 +256,79 @@ class SceneReadbackTest {
         replacement.listener.onDone("3")
         main.idle()
         assertEquals(listOf(false, true), completed)
+        main.idleFor(31, TimeUnit.SECONDS)
         assertTrue(replacement.released)
         val flushed = begin("Third")
         flushed.listener.onStop("5", false)
         main.idle()
         assertTrue(flushed.released)
         assertEquals(listOf(false, true, false), completed)
+    }
+
+    @Test
+    fun failedFirstBindingHasOneTextFreeRetryWithinTheOriginalDeadline() {
+        val main = shadowOf(Looper.getMainLooper())
+        val engines = mutableListOf<Speaker>()
+        val reader = SceneReadback(fixture(), { context, ready -> Speaker(context, ready).also { engines.add(it) } },
+            Executor { it.run() })
+        val completed = mutableListOf<Boolean>()
+        fun begin() {
+            reader.read("Only after an offline selection") { completed.add(it) }
+            main.idleFor(30, TimeUnit.SECONDS)
+            val first = engines.last()
+            first.ready.onInit(TextToSpeech.ERROR)
+            first.ready.onInit(TextToSpeech.SUCCESS)
+            main.idle()
+            assertTrue(first.released)
+            assertNull(first.spoken)
+        }
+        begin()
+        assertEquals(2, engines.size)
+        val retry = engines.last()
+        main.idleFor(12, TimeUnit.SECONDS)
+        retry.ready.onInit(TextToSpeech.SUCCESS)
+        main.idle()
+        assertEquals("Only after an offline selection", retry.spoken)
+        retry.listener.onDone(retry.utterance)
+        main.idle()
+        reader.stop()
+
+        begin()
+        val expired = engines.last()
+        main.idleFor(16, TimeUnit.SECONDS)
+        expired.ready.onInit(TextToSpeech.SUCCESS)
+        main.idle()
+        assertTrue(expired.released)
+        assertNull(expired.spoken)
+
+        begin()
+        engines.last().ready.onInit(TextToSpeech.ERROR)
+        main.idle()
+        assertEquals(6, engines.size)
+        assertTrue(engines.last().released)
+        assertEquals(listOf(true, false, false), completed)
+    }
+
+    @Test
+    fun stoppingBeforeTheFailureOrDuringItsRetryNeverRevivesAReply() {
+        val main = shadowOf(Looper.getMainLooper())
+        val engines = mutableListOf<Speaker>()
+        val reader = SceneReadback(fixture(), { context, ready -> Speaker(context, ready).also { engines.add(it) } },
+            Executor { it.run() })
+        reader.read("Discard") { error("Stale reply") }
+        engines.single().ready.onInit(TextToSpeech.ERROR)
+        reader.stop()
+        main.idle()
+        assertEquals(1, engines.size)
+        reader.read("Discard retry") { error("Stale retry") }
+        engines.last().ready.onInit(TextToSpeech.ERROR)
+        main.idle()
+        assertEquals(3, engines.size)
+        val retry = engines.last()
+        reader.stop()
+        retry.ready.onInit(TextToSpeech.SUCCESS)
+        main.idleFor(50, TimeUnit.SECONDS)
+        assertTrue(engines.all { it.released && it.spoken == null })
     }
 
     @Test
@@ -135,6 +359,7 @@ class SceneReadbackTest {
         assertEquals(listOf(true), results)
         assertEquals(1, starts)
 
+        main.idleFor(31, TimeUnit.SECONDS)
         val expired = begin()
         main.idleFor(35, TimeUnit.SECONDS)
         expired.ready.onInit(TextToSpeech.SUCCESS)
@@ -293,6 +518,7 @@ class SceneReadbackTest {
         assertEquals("Check  cup ", local.lastSpokenText)
         assertEquals(listOf(false, true), completed)
         assertEquals(1, started)
+        main.idleFor(31, TimeUnit.SECONDS)
         assertTrue(local.isShutdown)
 
         val cold = begin()

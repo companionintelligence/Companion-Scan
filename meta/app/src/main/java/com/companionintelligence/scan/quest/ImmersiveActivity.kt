@@ -53,6 +53,7 @@ import com.companionintelligence.scan.quest.scene.BoxEditor
 import com.companionintelligence.scan.quest.scene.bounded
 import com.companionintelligence.scan.quest.scene.roomYaw
 import com.companionintelligence.scan.quest.scene.SceneQuestion
+import com.companionintelligence.scan.quest.scene.SpeechIssue
 import com.companionintelligence.scan.quest.scene.SceneSpeech
 import com.companionintelligence.scan.quest.scene.SceneReadback
 import com.companionintelligence.scan.quest.scene.roomJson
@@ -578,6 +579,7 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
 
     override fun onResume() {
         super.onResume()
+        speech.refresh()
         if (cameraEnabled && ::camera.isInitialized) openCameraIfPermitted(askIfMissing = false)
     }
 
@@ -1705,11 +1707,11 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
         if (!scanBusy()) speech.requestPermission()
     }
 
-    override fun onAskVoice(done: (SceneQuestion?) -> Unit) = speech.listen(done)
+    override fun onAskVoice(ready: () -> Unit, done: (SceneQuestion?, SpeechIssue?) -> Unit) = speech.listen(ready, done)
 
     override fun onCancelVoice() = speech.cancel()
 
-    override fun onDictate(done: (String?) -> Unit) = speech.dictate(done)
+    override fun onDictate(ready: () -> Unit, done: (String?, SpeechIssue?) -> Unit) = speech.dictate(ready, done)
 
     override fun onClearCompanion() {
         if (questionCall != null) onCancelCompanion()
@@ -1723,7 +1725,7 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
         readback.read(answer, started, done)
     }
 
-    override fun onStopReading() = readback.stop()
+    override fun onStopReading() = readback.interrupt()
 
     override fun onCancelCompanion() {
         questionRevision++

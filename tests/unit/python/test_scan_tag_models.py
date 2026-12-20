@@ -394,6 +394,52 @@ class GroundedBatch(unittest.TestCase):
         wide = detect_boxes(b"frame", ["post", "lamp"], .3, det)[2]
         self.assertNotIn(48, [d["bbox"][0] for d in wide])
 
+    def test_full_frame_can_exchange_one_weak_repeat_for_a_distinct_focus(self):
+        broad = [[10*i, 0, 10*i+6, 12] for i in range(12)]
+        names = ["chair"]*10 + ["stool", "chair"]
+
+        def picks(extra, score):
+            detector = Mock()
+            detector.detect.side_effect = [
+                (160, 80, [.7]*9 + [.39, .36, .31], broad, names),
+                (160, 80, [score, score], extra, ["lamp", "lamp"]),
+            ]
+            return detect_boxes(b"frame", ["chair", "stool", "lamp"], .3, detector, ["lamp"])[2]
+
+        distinct = [[120, 0, 126, 12], [140, 0, 146, 12]]
+        items = picks(distinct, .61)
+        self.assertEqual(len(items), 12)
+        self.assertEqual(sum(i["label"] == "lamp" for i in items), 1)
+        self.assertEqual(items[-1]["focusLabel"], "lamp")
+        self.assertIn("stool", [i["label"] for i in items])
+        self.assertNotIn(110, [i["bbox"][0] for i in items])
+        for kept in [picks(distinct, .42), picks([broad[0], broad[-1]], .9)]:
+            self.assertEqual([i["label"] for i in kept], names)
+
+    def test_detail_decode_excludes_crop_and_recovered_and_bounds_the_batch(self):
+        from grounded_sam2_worker import _slender_prompts
+        pole = dict(bbox=[1, 0, 10, 85])
+        rows = [dict(pole, recovered=True), dict(pole, region=[0, 0, 30, 90]),
+                dict(bbox=[0, 0, 2, 20]), dict(bbox=[1, 1, 50, 50]), *[pole]*6]
+        self.assertEqual(_slender_prompts(rows, 100, 90), [4, 5, 6])
+
+    @unittest.skipIf(np is None, "requires NumPy")
+    def test_detail_refinement_cannot_replace_a_subject_with_a_neighbour(self):
+        from grounded_sam2_worker import _slender_mask
+        original = np.zeros((30, 20), dtype=bool)
+        original[:, :10] = True
+        better = original.copy()
+        better[:, 10] = True
+        accepted, score = _slender_mask(original, .85, better, .9)
+        self.assertIs(accepted, better)
+        self.assertEqual(score, .9)
+        for alt, quality in [(better, .84), (better, 1.1), (better, float('nan')),
+                             (~original, .96), (np.ones_like(original), .96),
+                             (np.zeros_like(original), .99)]:
+            kept, score = _slender_mask(original, .85, alt, quality)
+            self.assertIs(kept, original)
+            self.assertEqual(score, .85)
+
     def test_cross_label_copy_cannot_consume_the_last_prompt_slot(self):
         detector = Mock()
         broad = [[x, 0, x+5, 12] for x in range(0, 110, 10)]

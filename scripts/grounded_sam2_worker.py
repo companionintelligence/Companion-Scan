@@ -431,6 +431,18 @@ def _recover_scale(raw, detector, labels, threshold, weak, selected, width, heig
     return selected
 
 
+def _replaceable_repeat(selected, focus, threshold):
+    """Allow one marginal repeat to compete for crowded decoder slots."""
+    seen = set()
+    repeats = []
+    for item in selected:
+        label = item["label"]
+        if label in seen and label not in focus and item["confidence"] < threshold + .1:
+            repeats.append(item)
+        seen.add(label)
+    return min(repeats, key=lambda d: d["confidence"], default=None)
+
+
 def _prompt_boxes(raw, labels, threshold, detector, focus):
     recover = focus and isinstance(detector, KeyframeDetector) and .1 < threshold <= .5
     cutoff = max(.1, .8 * threshold) if recover else threshold
@@ -443,7 +455,8 @@ def _prompt_boxes(raw, labels, threshold, detector, focus):
         return shape_detections(*zip(*rows), width, height, len(rows)) if rows else []
 
     selected = _broad_order(shaped(strong), focus, width, height)
-    if not focus or len(selected) == MAX_INSTANCES:
+    repeat = _replaceable_repeat(selected, focus, threshold) if focus else None
+    if not focus or (len(selected) == MAX_INSTANCES and repeat is None):
         return width, height, selected, []
     groups = []
     for label in focus:
@@ -456,11 +469,24 @@ def _prompt_boxes(raw, labels, threshold, detector, focus):
                        if d["label"] == label and not any(
                            other["label"] != label and _box_iou(other, d) > .9 for other in selected)])
         # With one remaining slot the first valid result wins round robin.
-        if len(selected) == MAX_INSTANCES-1 and len(proposals(selected + groups[-1][:1])) == MAX_INSTANCES:
+        if (repeat is None and len(selected) == MAX_INSTANCES - 1 and
+                len(proposals(selected + groups[-1][:1])) == MAX_INSTANCES):
             break
     for row in zip_longest(*groups):
-        selected = proposals([*selected, *(d for d in row if d is not None)])
-        if len(selected) == MAX_INSTANCES:
+        for d in row:
+            if d is None:
+                continue
+            if len(selected) < MAX_INSTANCES:
+                selected = proposals([*selected, d])
+            elif repeat is not None and d["confidence"] >= max(.5, repeat["confidence"] + .1):
+                # Keep the best representative of every broad category. Check
+                # duplicates before giving up a slot, including the donor.
+                if any(_box_iou(d, other) > .65 for other in selected):
+                    continue
+                selected.remove(repeat)
+                repeat = None
+                selected.append(d)
+        if len(selected) == MAX_INSTANCES and repeat is None:
             break
     hints = shaped(weak) if recover and len(selected) < MAX_INSTANCES else []
     return width, height, selected, hints
@@ -552,6 +578,31 @@ def grounded(raw, labels, threshold, detector, processor, model, device, *, reco
     return segment_boxes(raw, boxes, processor, model, device, record_proposal=record_proposal)
 
 
+def _slender_mask(mask, score, alternative, quality):
+    """Only refine an existing subject. Reject mergers, fragments and runaway edges."""
+    import numpy as np
+    if not (.8 <= score < quality <= 1):
+        return mask, score
+    area = np.count_nonzero(mask)
+    shared = np.count_nonzero(mask & alternative)
+    total = np.count_nonzero(alternative)
+    if area and shared >= .95 * area and total <= 1.20 * shared:
+        return alternative, quality
+    return mask, score
+
+
+def _slender_prompts(selected, width, height):
+    """Use one cached SAM decode for at most three long, narrow subjects."""
+    rows = []
+    for i, item in enumerate(selected):
+        if "region" in item or item.get("recovered"):
+            continue
+        _, _, w, h = item["bbox"]
+        if min(w, h) > 0 and max(w, h) >= max(min(width, height) * .5, 6 * min(w, h)):
+            rows.append(i)
+    return rows[:3]
+
+
 def segment_boxes(raw, boxes, processor, model, device, *, record_proposal=False):
     import numpy as np
     import torch
@@ -570,9 +621,23 @@ def segment_boxes(raw, boxes, processor, model, device, *, record_proposal=False
             # predictions once and expand one mask at a time at full resolution.
             masks = output.pred_masks.cpu()
             scores = output.iou_scores[0, :, 0].tolist()
+            narrow = [i for i in _slender_prompts(selected, width, height) if .8 <= scores[i] < 1]
+            if narrow:
+                detail = model(image_embeddings=output.image_embeddings,
+                               input_boxes=inputs.input_boxes[:, narrow],
+                               multimask_output=True)
+                detail_scores = detail.iou_scores[0].tolist()
             for i, item in enumerate(selected):
                 mask = processor.post_process_masks(masks[:, i:i+1], sizes)[0][0, 0]
                 bitmap = mask.numpy()
+                if i in narrow:
+                    j = narrow.index(i)
+                    best = max(range(len(detail_scores[j])), key=detail_scores[j].__getitem__)
+                    quality = detail_scores[j][best]
+                    if .8 <= scores[i] < quality <= 1:
+                        low = detail.pred_masks[:, j:j+1, best:best+1].cpu()
+                        alt = processor.post_process_masks(low, sizes)[0][0, 0].numpy()
+                        bitmap, scores[i] = _slender_mask(bitmap, scores[i], alt, quality)
                 if "region" in item:
                     bitmap = region_mask(bitmap, item["region"])
                     if bitmap is None:
