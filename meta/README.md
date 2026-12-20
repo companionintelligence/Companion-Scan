@@ -19,7 +19,12 @@ Use this directory for the native Quest app. For the browser path, follow the [W
 
 ### Find a tag without sending a question
 
-During a walk, tap **Count tag** to see a local count. Tap it again to cycle through the current labels. Use **Find chair** to inspect a chair, or type or dictate “Where are the chairs?” to bring up the same local action. Editing the question clears actions left over from the previous reply. The [wrist flow tests](app/src/test/java/com/companionintelligence/scan/quest/ControlPanelScreensTest.kt) cover a walk without assistant access, a lost target and a change of tracking session.
+During a walk, tap **Count tag** to count current tags. Tap again to cycle through the labels. Use **Find chair** to inspect a chair, or type or dictate “Where are the chairs?” to bring up the same local action.
+
+- If the count includes **uncertain** tags, tap **Guide**. Pause at a second angle with the whole object in view. A tag can be uncertain because the label is weak or its position is unresolved. **Ideas** skips those tags when choosing a question.
+- If a tag disappears, **Find** opens the guide. When tracking and the tag return, tap **Find** to inspect the current box. **Close guide** restores the answer. Editing the question clears actions from the old reply.
+
+The [wrist flow tests](app/src/test/java/com/companionintelligence/scan/quest/ControlPanelScreensTest.kt) exercise these steps with simulated observations, including a walk without assistant access. Saved walks cannot supply a live match.
 
 ## Build and check the panel
 
@@ -29,7 +34,7 @@ With the Android dependencies and Robolectric images already cached, render the 
 (cd meta && ./gradlew --offline :app:testDebugUnitTest -PuiScreensDir="$PWD/app/build/outputs/ui-screens")
 ```
 
-Compare the `11e-ask-companion`, `11f-ask-guided-rescan`, `11g-ask-office`, `11h-ask-kitchen` and `11i-ask-offline` PNGs in `meta/app/build/outputs/ui-screens`.
+In `meta/app/build/outputs/ui-screens`, compare `11j-ask-tracking-lost` with `11k-ask-tracking-recovered` for tracking recovery and `11l-ask-uncertain` with `11m-ask-verify` for a second view. The `11e` through `11i` Ask images cover a reply, a guided rescan, office and kitchen questions, and local inspection without Send.
 
 Install the [Android and JDK prerequisites](../docs/targets/meta-quest.md#build). From the repository root run
 

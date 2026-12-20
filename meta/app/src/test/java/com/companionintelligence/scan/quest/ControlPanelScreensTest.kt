@@ -1792,6 +1792,14 @@ class ControlPanelScreensTest {
         assertEquals(ControlPanel.Page.MAIN, panel.shownPage)
     }
 
+    private fun companionSnapshot(root: View, name: String) {
+        val (width, height) = lay(root)
+        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        root.draw(Canvas(bitmap))
+        dir.mkdirs()
+        File(dir, "$name.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
     @Test
     fun companionDraftRequiresSendAndFindUsesTheLatestFrameOnly() {
         val c = context()
@@ -1807,13 +1815,6 @@ class ControlPanelScreensTest {
         )
         val live = PanelStatus.snapshot(PanelFixtures.recording()).copy(scene = scene, scanGuide = "Check the upper corners.")
         fun says(text: String) = shown<android.widget.TextView>(root).any { it.text.contains(text) }
-        fun screenshot(name: String) {
-            val (width, height) = lay(root)
-            val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-            root.draw(Canvas(bitmap))
-            dir.mkdirs()
-            File(dir, "$name.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
-        }
         panel.render(live)
         press(root, "Ask")
         assertFalse(button(root, "Send").isEnabled)
@@ -1844,20 +1845,38 @@ class ControlPanelScreensTest {
         assertFalse(button(root, "Dictate").isEnabled)
         recorder.reply?.invoke(CompanionReply("Scan evidence  ·  One possible chair. Check it from another angle.", "chair", true))
         assertFalse(calls.any { it.startsWith("scene") })
-        screenshot("11e-ask-companion")
+        companionSnapshot(root, "11e-ask-companion")
         press(root, "Guide rescan")
         assertTrue(says("Check the upper corners."))
         assertTrue(says("Keep the chair in view"))
-        screenshot("11f-ask-guided-rescan")
+        companionSnapshot(root, "11f-ask-guided-rescan")
         panel.render(live.copy(scanGuide = "Include the ceiling."))
         assertTrue(says("Include the ceiling."))
         panel.render(live.copy(scene = scene.copy(viewer = null)))
         assertTrue(says("tracking returns"))
+        assertFalse(button(root, "Find chair").isEnabled)
+        press(root, "Close guide")
         press(root, "Find chair")
         assertTrue(says("No live chair"))
+        assertFalse(button(root, "Find chair").isEnabled)
         assertFalse(calls.any { it.startsWith("scene") })
+        companionSnapshot(root, "11j-ask-tracking-lost")
         val current = ControlPanel.SceneFrame(8, listOf(chair.copy(id = "42")))
         panel.render(live.copy(scene = scene.copy(frames = listOf(frame, current))))
+        companionSnapshot(root, "11k-ask-tracking-recovered")
+        assertFalse(says("No live chair"))
+        assertTrue(says("Keep the chair in view"))
+        assertTrue(button(root, "Find chair").isEnabled)
+        press(root, "Close guide")
+        assertTrue(says("One possible chair"))
+        panel.render(live.copy(scene = scene.copy(frames = listOf(frame, current.copy(objects = emptyList())))))
+        press(root, "Find chair")
+        assertTrue(says("No live chair tag"))
+        assertFalse(says("Restore tracking"))
+        assertFalse(calls.any { it.startsWith("scene") })
+        panel.render(live.copy(scene = scene.copy(frames = listOf(frame, current))))
+        press(root, "Close guide")
+        assertTrue(says("One possible chair"))
         press(root, "Find chair")
         assertEquals("scene 8 42", calls.last())
         assertEquals(ControlPanel.Page.SCENE, panel.shownPage)
@@ -1885,20 +1904,13 @@ class ControlPanelScreensTest {
                 frames = listOf(ControlPanel.SceneFrame(index, listOf(item.copy(label = label)))),
                 sessionId = "desk", viewer = if (tracked) RigidPose.IDENTITY else null, canAsk = online,
             ))
-        fun snapshot(name: String) {
-            val (width, height) = lay(root)
-            val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-            root.draw(Canvas(bitmap))
-            dir.mkdirs()
-            File(dir, "$name.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
-        }
         panel.render(view("Laptop", 2))
         press(root, "Ask")
         val draft = shown<EditText>(root).single()
         press(root, "Ideas")
         val first = draft.text.toString()
         assertTrue(first.contains("office"))
-        snapshot("11g-ask-office")
+        companionSnapshot(root, "11g-ask-office")
         panel.render(view("Banana", 3))
         assertEquals(first, draft.text.toString())
         press(root, "Ideas")
@@ -1924,7 +1936,7 @@ class ControlPanelScreensTest {
         press(root, "Ideas")
         val recipe = draft.text.toString()
         assertTrue(recipe.contains("recipe"))
-        snapshot("11h-ask-kitchen")
+        companionSnapshot(root, "11h-ask-kitchen")
         assertTrue(shown<android.widget.TextView>(root).any { it.text.contains("banana tag") })
         assertTrue(calls.isEmpty())
         press(root, "Send")
@@ -1943,9 +1955,67 @@ class ControlPanelScreensTest {
         assertFalse(button(root, "Ideas").isEnabled)
         press(root, "Count tag")
         assertFalse(button(root, "Send").isEnabled)
-        snapshot("11i-ask-offline")
+        companionSnapshot(root, "11i-ask-offline")
         press(root, "Find laptop")
         assertEquals(listOf("send $recipe", "scene 6 10"), calls)
+    }
+
+    @Test
+    fun companionHelpsCheckWeakDetectionsWithoutSending() {
+        val c = context()
+        val calls = mutableListOf<String>()
+        val panel = ControlPanel(Recorder(calls))
+        val root = panel.build(c, settings(c))
+        val banana = ControlPanel.SceneItem("18", "banana", "43% · Placement guide", uncertain = true)
+        val frame = ControlPanel.SceneFrame(9, listOf(banana))
+        val scene = ControlPanel.Scene(
+            frames = listOf(frame), sessionId = "produce", viewer = RigidPose.IDENTITY, canAsk = false,
+        )
+        val live = PanelStatus.snapshot(PanelFixtures.recording()).copy(scene = scene)
+        fun says(text: String) = shown<android.widget.TextView>(root).any { it.text.contains(text) }
+        panel.render(live.copy(scene = scene.copy(frames = emptyList())))
+        press(root, "Ask")
+        assertFalse(button(root, "Count tag").isEnabled)
+        assertTrue(says("No live tags yet"))
+        assertTrue(button(root, "Guide").isEnabled)
+        panel.render(live)
+        press(root, "Count tag")
+        assertTrue(says("1 uncertain"))
+        companionSnapshot(root, "11l-ask-uncertain")
+        press(root, "Guide")
+        assertTrue(says("Check the banana tag"))
+        assertFalse(says("floor"))
+        companionSnapshot(root, "11m-ask-verify")
+        val stronger = banana.copy(id = "19", detail = "82% · Estimated 3D box", uncertain = false)
+        val next = frame.copy(index = 10, objects = listOf(stronger))
+        panel.render(live.copy(scene = scene.copy(frames = listOf(frame, next))))
+        assertFalse(says("Check the banana tag"))
+        press(root, "Close guide")
+        assertTrue(says("banana × 1"))
+        assertFalse(says("uncertain"))
+        panel.render(live.copy(scene = scene.copy(canAsk = true)))
+        press(root, "Ideas")
+        assertFalse(says("recipe"))
+        panel.render(live.copy(scene = scene.copy(canAsk = true, frames = listOf(next))))
+        press(root, "Ideas")
+        assertTrue(says("recipe"))
+        assertTrue(calls.isEmpty())
+    }
+
+    @Test
+    fun companionNeverHighlightsAPreviousWalkWhileIdle() {
+        val c = context()
+        val calls = mutableListOf<String>()
+        val panel = ControlPanel(Recorder(calls))
+        val root = panel.build(c, settings(c))
+        val saved = ControlPanel.SceneFrame(2, listOf(ControlPanel.SceneItem("5", "chair", "Old box")))
+        val old = ControlPanel.Scene(frames = listOf(saved), viewer = RigidPose.IDENTITY)
+        panel.render(PanelStatus.snapshot(PanelFixtures.ready()).copy(scene = old))
+        press(root, "Ask")
+        shown<EditText>(root).single().setText("Find chair")
+        assertFalse(button(root, "Count tag").isEnabled)
+        assertFalse(button(root, "Find chair").isEnabled)
+        assertTrue(calls.isEmpty())
     }
 
     @Test
@@ -1969,8 +2039,10 @@ class ControlPanelScreensTest {
         assertFalse(button(root, "Enable mic").isEnabled)
         press(root, "Rescan")
         assertFalse(button(root, "Send").isEnabled)
+        assertFalse(shown<android.widget.TextView>(root).any { it.text.contains("tap Send") })
         val online = live.copy(scene = scene.copy(voicePermitted = true, canAsk = true))
         panel.render(online)
+        assertTrue(shown<android.widget.TextView>(root).any { it.text.contains("tap Send") })
         press(root, "Dictate")
         press(root, "Cancel mic")
         assertEquals("cancel mic", calls.last())

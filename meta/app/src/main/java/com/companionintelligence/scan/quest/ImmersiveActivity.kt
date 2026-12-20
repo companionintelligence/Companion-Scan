@@ -1877,10 +1877,12 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
                 index = ((sample.timestampNs / 1_000_000L - scanStartedMs).coerceAtLeast(0L) / 100L).toInt() + 1,
                 objects = if (sample === current && scanning) (editor?.merged(sample.anchors) ?: sample.anchors).map { anchor ->
                     if (editor?.edits?.any { it.id == anchor.id } == true)
-                        return@map ControlPanel.SceneItem(anchor.id.toString(), anchor.label, "Edited 3D box")
+                        return@map ControlPanel.SceneItem(anchor.id.toString(), anchor.label, "Edited 3D box",
+                            uncertain = anchor.uncertain)
                     val placement = if (anchor.estimated) "Estimated 3D box" else "Placement guide"
                     ControlPanel.SceneItem(anchor.id.toString(), anchor.label,
-                        "${(anchor.confidence * 100).toInt()}% · $placement", sample.nodes.firstOrNull { it.id == anchor.id }?.bbox)
+                        "${(anchor.confidence * 100).toInt()}% · $placement", sample.nodes.firstOrNull { it.id == anchor.id }?.bbox,
+                        uncertain = anchor.uncertain)
                 } else sample.nodes.map { node ->
                     ControlPanel.SceneItem(node.id.toString(), node.label,
                         "${(node.confidence * 100).toInt()}% · 2D camera box", node.bbox)
@@ -1891,7 +1893,7 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
         // Do not call a previous detection live while tracking is stale or the room is empty.
         if (scanning && current == null && (frames.isNotEmpty() || !editor?.edits.isNullOrEmpty())) {
             val saved = editor?.edits.orEmpty().map {
-                ControlPanel.SceneItem(it.id.toString(), it.label, "Edited 3D box")
+                ControlPanel.SceneItem(it.id.toString(), it.label, "Edited 3D box", uncertain = it.uncertain)
             }
             frames.add(ControlPanel.SceneFrame((frames.lastOrNull()?.index ?: 0) + 1, saved))
         }
