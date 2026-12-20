@@ -76,6 +76,27 @@ for (const profile of ['Quest', 'PICO'] as const) {
   })
 }
 
+test.describe('PICO browser window in front of the immersive card', () => {
+  test.use({ userAgent: 'Mozilla/5.0 (Linux; Android 16; Pico-emulator OS6.3.0; wv) Mobile VR', serviceWorkers: 'block' })
+  test('the tracking preview explains missing images and keeps Find out of an empty walk', async ({ page }) => {
+    await page.addInitScript(key => localStorage.setItem(key, 'off'), AUTO_CAPTURE_KEY)
+    await page.goto('/?ar=webxr&xrscene=on&mock=webxr&onboarding=0')
+    await page.locator('#start-ar-btn').click()
+    await expect.poll(() => page.evaluate(() => window.__xrSessionPanel?.state.camera), { timeout: 30_000 }).toBe('no-images')
+    // IWER's XR layer owns pointer input. Exercise the flat window's accessible
+    // actions separately from the controller and pinch paths above.
+    await page.getByRole('button', { name: 'Ask Companion', exact: true }).press('Enter')
+    const chat = page.getByRole('dialog', { name: 'Ask Companion' })
+    await expect(chat).toContainText('Tracking preview · 0 tags')
+    await expect(chat).toContainText('No camera images or tags yet')
+    await expect(chat.getByRole('button', { name: 'Find a tag' })).toHaveCount(0)
+    await expect(chat.getByRole('button', { name: 'Guide rescan' })).toBeEnabled()
+    await chat.getByRole('button', { name: 'Plan a room scan' }).press('Enter')
+    await expect(chat.locator('textarea')).toHaveValue(/plan a room scan/)
+    await chat.screenshot({ path: test.info().outputPath('pico-browser-preview.png') })
+  })
+})
+
 test('empty walk offers a guide instead of a dead Find button', async ({ page }) => {
   await page.addInitScript(key => localStorage.setItem(key, 'off'), AUTO_CAPTURE_KEY)
   await page.goto('/?ar=webxr&mock=webxr&onboarding=0')

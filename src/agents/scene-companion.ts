@@ -24,7 +24,7 @@ export interface SceneCompanionOptions {
   host: HTMLElement
   surface: 'editor' | 'scanner'
   /** Change the key when the conversation would refer to another Place, visit, walk or account. */
-  scope: () => { key: string; label: string; canCompare?: boolean } | null
+  scope: () => { key: string; label: string; canCompare?: boolean; preview?: boolean } | null
   ask: (question: string, history: readonly SceneTurn[], signal: AbortSignal) => Promise<SceneReply>
   /** Live tag names for the on-device picker only. Never add them to a turn. */
   walkLabels?: () => string[]
@@ -82,6 +82,7 @@ export function mountSceneCompanion({ host, surface, scope, ask, onAction, walkL
     </header>
     <div class="sc-scroll">
       <div class="sc-ideas">
+        <p class="sc-preview" hidden></p>
         <h3>What would you like to do?</h3>
         <details><summary>More ideas ${lucideIcon('chevron-down', { size: '16' })}</summary></details>
       </div>
@@ -99,6 +100,7 @@ export function mountSceneCompanion({ host, surface, scope, ask, onAction, walkL
   const scroller = panel.querySelector<HTMLElement>('.sc-scroll')!
   const log = panel.querySelector<HTMLElement>('.sc-log')!
   const ideas = panel.querySelector<HTMLElement>('.sc-ideas')!
+  const preview = ideas.querySelector<HTMLElement>('.sc-preview')!
   const more = ideas.querySelector('details')!
   const status = panel.querySelector<HTMLElement>('.sc-status')!
   const form = panel.querySelector('form')!
@@ -277,6 +279,13 @@ export function mountSceneCompanion({ host, surface, scope, ask, onAction, walkL
     }
     const label = current?.label ?? (surface === 'editor' ? 'No Place selected' : 'No active walk')
     if (title.textContent !== label) title.textContent = label
+    // Some headset browsers keep the flat window visible during immersion.
+    // Match the in-world panel without removing the way back from an open picker.
+    const emptyPreview = !!current?.preview && !walkLabels?.().length
+    if (!picker.hidden && emptyPreview) hidePicker()
+    find.hidden = emptyPreview
+    const previewChanged = !preview.hidden !== !!current?.preview
+    if (!panel.hidden && (previewChanged || ideas.classList.contains('is-empty-preview') !== emptyPreview)) suggest()
     if (!key) status.textContent = surface === 'editor'
       ? 'Open a saved Place to ask about its rooms and objects.'
       : 'Start a walk to ask about what you’ve scanned.'
@@ -300,11 +309,18 @@ export function mountSceneCompanion({ host, surface, scope, ask, onAction, walkL
   function suggest() {
     for (const button of ideas.querySelectorAll('button')) button.remove()
     const labels = new Set(key ? walkLabels?.() : [])
+    preview.hidden = !scope()?.preview
+    const empty = !preview.hidden && !labels.size
+    ideas.classList.toggle('is-empty-preview', empty)
+    preview.textContent = preview.hidden ? '' : empty
+      ? 'No camera images or tags yet. Try the guide, or ask how to plan a scan.'
+      : 'No camera images. Use Find to inspect the tags in this walk.'
     const score = (hints: string[]) => hints.filter(tag => labels.has(tag)).length
     const ranked = examples.slice().sort((a, b) => score(b[3]) - score(a[3]))
-    if (surface === 'scanner') addPrompt('scan-line', 'What should I scan next?', GUIDE_QUESTION, false)
+    if (empty) addPrompt('scan-line', 'Plan a room scan', 'How should I plan a room scan before I start taking photos?', false)
+    else if (surface === 'scanner') addPrompt('scan-line', 'What should I scan next?', GUIDE_QUESTION, false)
     else if (scope()?.canCompare) addPrompt('layers', 'Compare these scans', 'What changed between these two scans?', false)
-    ranked.forEach(([icon, name, question], i) => addPrompt(icon, name, question, i >= (surface === 'scanner' ? 2 : 3)))
+    ranked.forEach(([icon, name, question], i) => addPrompt(icon, name, question, empty || i >= (surface === 'scanner' ? 2 : 3)))
   }
   if (surface === 'editor') {
     const hint = document.createElement('p')

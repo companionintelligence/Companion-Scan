@@ -3784,7 +3784,9 @@ async function main() {
         const current = liveScope()
         if (!current) return null
         const count = walkDetections().size
-        return { key: current.key, label: 'Current walk · ' + count + (count === 1 ? ' tag' : ' tags') }
+        const preview = headsetPreview(provider)
+        return { key: current.key, label: (preview ? 'Tracking preview' : 'Current walk') +
+          ' · ' + count + (count === 1 ? ' tag' : ' tags'), preview }
       },
       ask: (question, history, signal) => {
         const { tracking, planes } = liveCoverage()
