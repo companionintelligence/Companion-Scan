@@ -26,7 +26,15 @@ The [binary parser](../../tests/unit/server/colmap_poses.test.ts),
 [room import](../../tests/unit/node/room_solved.test.ts) and
 [viewer](../../tests/unit/node/walk_review.test.ts) tests cover these components.
 
-**Proposed import trial**
+**Local exchange and depth evaluation**
+
+Follow [the interchange guide](RECONSTRUCTION_INTERCHANGE.md) to exchange
+poses and RGB seeds, convert binary datasets and score predicted depth.
+The [scorer](../../tests/support/score-feedforward-depth.py) compares raw
+camera Z, two-view support and independent stereo scaling on known poses.
+This is a depth-only pilot. The upstream plugin and pose solvers remain separate.
+
+**Checks before importing a new model**
 
 1. Exchange a local copy of one synthetic room with explicit image names,
    pixel dimensions, crop history, model revision and original camera IDs.
@@ -59,7 +67,13 @@ connected renderer. The segmentation query counts stored labels, so it cannot
 recover a missed bush or shelving unit. Experimental physics and dynamic-scene
 handlers have pending backends.
 
-Prototype **show the evidence** on a disposable PLY copy. For a selected
+[Search the curated catalog and inspect a local PLY](SPLAT_INSPECTION.md)
+with the read-only command or stdio MCP server. The operator selects a file
+before startup. The [MCP tests](../../tests/unit/server/splat_inspection.test.ts)
+cover searches, aggregate bounds, crops and ray queries. The tools expose no
+camera controls, visibility claims or model-selected paths.
+
+**Next step for editor evidence.** For a selected
 observation, return the authorized source view, label, mask version and a
 projected highlight. Verify the ray against measured depth and show an explicit
 unknown when no view agrees. Test offline rendering, empty labels, disjoint
