@@ -447,6 +447,7 @@ export class EighthWallProvider implements ARProvider, ImageHitTestContract {
   private _poseRulingTimer: ReturnType<typeof setTimeout> | null = null
   /** Bounds a camera prompt that is never answered. See CAMERA_PROMPT_TIMEOUT_MS. */
   private _cameraPromptTimer: ReturnType<typeof setTimeout> | null = null
+  private _aspectTimer: ReturnType<typeof setTimeout> | null = null
   /**
    * Camera vertical field-of-view in degrees, read from the projection matrix
    * the SLAM engine publishes each frame (`_syncReality()` below). 60 is only
@@ -1137,7 +1138,9 @@ export class EighthWallProvider implements ARProvider, ImageHitTestContract {
   private _armAspectDiagnostic(): void {
     const canvas = this._canvas
     if (!canvas) return
-    setTimeout(() => {
+    if (this._aspectTimer !== null) clearTimeout(this._aspectTimer)
+    this._aspectTimer = setTimeout(() => {
+      this._aspectTimer = null
       const video = document.querySelector('video') as HTMLVideoElement | null
       const track = video?.srcObject instanceof MediaStream
         ? video.srcObject.getVideoTracks()[0]
@@ -1254,6 +1257,10 @@ export class EighthWallProvider implements ARProvider, ImageHitTestContract {
 
   stop(): void {
     this._afterCameraStream = undefined
+    if (this._aspectTimer !== null) {
+      clearTimeout(this._aspectTimer)
+      this._aspectTimer = null
+    }
     XR8.stop()
     this._scene = null
     this._cameraFeed.reset()
