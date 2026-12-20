@@ -114,6 +114,10 @@ headset using the checks below. See [the Android build status](android-webxr.md#
 
 ## Rehearse Ask without a headset
 
+In the December 20 PICO OS 6.3 browser rehearsal the guest reported 1,800 stereo poses in 1,800 frames, with local floor and anchors. No hit tests, camera images, planes or meshes were available. The browser window stayed in front of the immersive card even though the runtime granted no DOM overlay. Opening **Ask Companion** from that window worked. Keep in-world interaction as a separate check.
+
+For a repeat, start **Scan a room** against a local build in a disposable guest with simulated inputs. Inspect the session feature log, camera state and pose count. In a tracking preview with zero tags, open **Ask Companion**. Check for **Guide rescan** and **Plan a room scan**. Find requires a tag. This last empty state was verified in the [browser regression](../../tests/mock-webxr-ask.spec.ts) after the guest run. Its fixture with a sofa and table supplies simulated geometry. The [offline export test](../../tests/mock-pico-webxr.spec.ts) checks the injected room independently.
+
 Run `node --test tests/unit/node/pico_apartment_ask.test.ts` for three [apartment stories](../../tests/unit/node/pico_apartment_ask.test.ts). Try finding a moving box that has no tag, counting the media console and reaching the last group on page four. The dining chairs share one mesh group. You can find the group locally, but its name does not establish a chair count.
 
 To use the actual apartment export, set `resources` to the PICO emulator’s `emulator/resources` directory and run these commands from the repository root.

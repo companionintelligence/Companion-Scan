@@ -144,6 +144,12 @@ button.scene-companion-trigger {
   padding: 8px 14px;
   border-bottom: 1px solid var(--scan-sheet-edge);
 }
+.scene-companion .sc-walk-tools button[hidden] + button { grid-column: 1 / -1; }
+.scene-companion p.sc-preview {
+  margin: 0 0 12px;
+  color: var(--foreground);
+  line-height: 1.4;
+}
 .scene-companion .sc-walk-tools button, .scene-companion article > button.sc-highlight {
   border: 1px solid var(--scan-control-line);
   border-radius: 12px;

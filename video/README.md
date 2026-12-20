@@ -13,7 +13,7 @@ cut without booting the stage, and a moved UI shows up as a reviewable image dif
 
 ## Review the screens before recording
 
-1. From the repository root run `npm run test:companion:sim` and open `test-results/companion-sim/review.html`. Use [the ten rehearsals](../docs/product/SCANNER_REHEARSALS.md) to choose a short task and inspect the question, evidence and highlight states.
+1. From the repository root run `npm run test:companion:sim` and open `test-results/companion-sim/review.html`. Use [the 22 rehearsals](../docs/product/SCANNER_REHEARSALS.md) to choose a short task and inspect the question, evidence and highlight states.
 2. Compare each shot ID in [the storyboard](storyboard.json) with the files in `assets/shots/`. The existing assets cover an older cut. Check both aspect ratios and review the current [Account](../tests/mock-pair-entry.spec.ts), [camera guide](../tests/mock-rescan-guide.spec.ts) and [editor controls](../tests/mock-editor-panel-reach.spec.ts) before reshooting.
 3. Use synthetic Places and labels for rehearsals. Keep sign-in codes, personal accounts and private scans out of shared footage. Label simulated scenes in the production notes. Confirm any device-specific claims with the [device checklist](../docs/testing/SCAN_CONTROLS.md).
 

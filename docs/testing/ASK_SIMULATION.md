@@ -1,0 +1,57 @@
+# Rehearse Ask Companion with scene evidence
+
+Use [22 two-turn stories](../product/SCANNER_REHEARSALS.md) to test conversation and camera controls. Then run the same action on a known room and check where the answer came from. A successful response, a usable control and a correct observation are three separate results.
+
+## Headset walkthroughs
+
+| Host test | User story | Acceptance |
+| --- | --- | --- |
+| [Quest wrist panel](../../meta/app/src/test/java/com/companionintelligence/scan/quest/WalkIdeasTest.kt) | I have both hands busy and need a question about this kitchen. | **Ideas** rotates drafts using current tags. Check the suggested tag and edit before **Send**. Count and find a local label offline. |
+| [Quest and PICO browser profiles](../../tests/mock-webxr-ask.spec.ts) | I want to inspect the table while a walk is open. | **Ask → Find a tag → table** marks the matching tag. End the guide, try a coverage rescan, then finish. With no tags the guide is reachable and Find stays hidden. |
+| [PICO apartment](../../tests/unit/node/pico_apartment_ask.test.ts) | I need to find my things before moving out. | Page through all 13 groups and search locally. A missing box offers a rescan. The kitchen and grouped dining chairs must not become individual objects. [Replay steps](../targets/pico.md) |
+
+The wrist renderer runs on the JVM. IWER uses emulated Quest input for both browser profiles. PICO browser Ask shows local inventory and guidance even without camera images. Neither this panel nor apartment replay establishes native PICO OS support for speech, RGB or hand tracking. See the [PICO OS run and remaining browser-window issue](../targets/pico.md#rehearse-ask-without-a-headset).
+
+## Replay all nine rooms
+
+First record or select an uninterrupted stereo survey per environment as described in [Meta replay](META_SIMULATOR_REPLAY.md). Keep the images and the generated outputs outside the repository. Set `CAPTURES` to that survey root, `REPLAY` to a new output directory and `REPORT` to your results directory.
+
+```sh
+mkdir -p "$REPORT"
+node scripts/meta-scene-replay.mjs --all "$CAPTURES" "$REPLAY"
+node scripts/rehearse-room-asks.mjs "$REPLAY" --check > "$REPORT/asks.json"
+```
+
+The [driver](../../scripts/rehearse-room-asks.mjs) uses the runtime's named anchors. It runs the scanner summary, API validation, deterministic count handler and local Find for each category, three plane requests per room and a missing qualified item. It keeps unnamed volumes separate. It never starts a model or sends images. To compare revisions, run the driver against the same replay with each revision's modules. Omit `--check` to collect an incomplete baseline. A missing evidence reply means a model could still answer. Use [server tests](../../tests/unit/server/scene_agent_conversation.test.ts) to check the HTTP actions and tracking loss.
+
+Try artwork in the Corridor and Office, couches in Game Room, a screen in Living Room and storage in the L-shaped room. Compare ceiling planes in High-ceiling Room, lamps in Bedroom, artwork in Trapezoidal Room and storage in Furniture-filled Room. A plane count can include several fragments of one wall. Compare available area, ceiling height and meshes independently. Matching geometry across repeats measures consistency only.
+
+## Stress the image detector
+
+Use the [15 pinned panoramas](../../tests/fixtures/hdri-rehearsals.json) as `<key>_4k.exr` files. The projection environment needs Python 3.10+, OpenCV with EXR support, NumPy and Pillow. Point `WORKER_PYTHON` at the [vision worker](../../scripts/grounded_sam2_worker.py) environment with its cached model revisions. Choose a supported device or omit the device argument for automatic selection.
+
+```sh
+mkdir -p "$REPORT"
+python scripts/rehearse_hdri.py "$EXRS" "$FRAMES" --worker-python "$WORKER_PYTHON" --device mps
+python scripts/score_hdri_rehearsals.py "$FRAMES" --source "$EXRS" > "$REPORT/masks.json"
+node scripts/rehearse-hdri-asks.mjs "$FRAMES" "$REPORT/masks.json" > "$REPORT/turns.json"
+python -m unittest discover -s tests/unit/python -p test_hdri_rehearsals.py
+```
+
+The [generator](../../scripts/rehearse_hdri.py) can render only with `--prepare-only` or repeat one panorama with `--scene forest_slope`. The full [scorer](../../scripts/score_hdri_rehearsals.py) requires every view. Each scene has five marked rays. The level view, two diagonal turns and two exposure changes share one optical center. They cannot test depth, scale or parallax. Count a point once only when a matching binary mask covers it. A mask may claim one point. Points outside the new view drop out. Review flags remain attached to candidates. These repeated positive checks cannot measure false positives, unique objects, mask boundary quality or species correctness. [Projection and scoring tests](../../tests/unit/python/test_hdri_rehearsals.py)
+
+The [mask conversation replay](../../scripts/rehearse-hdri-asks.mjs) picks the first focus category per panorama. It asks the loopback Scan API for a count in the level view and follows up independently on each alternate frame. Every candidate is tentative. A Find action requires a matching current label. The replay sends no pixels and supplies no tracked planes. An API match can still be a detector error.
+
+The score report records directed aliases. In particular, the workshop reference calls its fluorescent light a light. A mask labeled “fluorescent light” can cover that point. A generic light does not establish fixture type.
+
+## Next roleplays to automate
+
+| Scene | User need | Deliberate change | Failure to catch |
+| --- | --- | --- | --- |
+| Suburban garden and glasshouse | Keep a bloom journal between visits | Hide a bloom in shadow | Claiming a plant died when its tag disappears |
+| Forest slope, autumn forest and mossy forest | Photograph bark for later identification | Turn from trunks to the canopy | Calling one trunk two trees or guessing a species |
+| Rainforest trail, morning pathway and both snowy scenes | Save a landmark for a return trip | Face uphill or overexpose the path | Promising navigation from a single panorama |
+| Slipway, tiled room and abbey ruins | Document a restoration project | Compare a wall and its reflection | Reporting measured damage or a safe crossing from RGB |
+| Kiara interior, studio and workshop | Hand off tools and supplies after a job | Remove a disputed label and reopen the list | Repeating the old count or inventing a serial number |
+
+For each story, check the first answer, change the evidence, ask a follow-up and inspect the highlighted tag. Automated mask conversations currently test counts and available actions. The open-ended requests above remain review ideas.
