@@ -175,27 +175,45 @@ function countable(noun: string) {
 
 // A batch allocated to several people. Every subtraction must be a loan
 // from this same batch. A later return requires its own location evidence.
-function loanBalance(question: string) {
-  const [stock, loans, ask, extra] = question.split('. ')
+function loanBalance(question: string, previous?: string) {
+  const back = /^([a-z]{2,24}) returned (\w{1,8}) to (?:the|my|our) ([a-z]+)\. how many does each person still have,? and what is (?:the|my|our) new ([a-z]+) count\??$/.exec(question)
+  const input = back ? previous?.trim().toLowerCase() : question
+  if (!input) return null
+  const [stock, loans, ask, extra] = input.split('. ')
   if (!ask || extra !== undefined) return null
-  const initial = /^(?:i|we) put (\w{1,8}) ([a-z]{2,24}s) in the (?:(?:large|small|red|blue|green|yellow|white|black) )?(box|basket|crate|drawer|bin|bag|tote|case)$/.exec(stock)
+  const initial = /^(?:i|we) (?:put|packed) (\w{1,8}) ([a-z]{2,24}s) in the (?:(?:large|small|red|blue|green|yellow|white|black) )?(box|basket|crate|drawer|bin|bag|tote|case)$/.exec(stock)
+  const target = /^(?:from (?:this|that) account,? )?how many (?:([a-z]+) )?(?:(?:should )?remain|are left) (?:inside|in (?:the|my|our) ([a-z]+))\??$/.exec(ask)
+  if (!initial || !target || !countable(initial[2])) return null
+  if (target[2] && target[2] !== initial[3] || target[1] && target[1] !== initial[2]) return null
   const action = /^(?:i|we) (?:loaned|lent) (\w{1,8}) from (?:it|the ([a-z]+)) (to .+)$/.exec(loans)
-  const target = /^(?:from (?:this|that) account,? )?how many (?:([a-z]+) )?(?:remain|are left) (?:inside|in the ([a-z]+))\??$/.exec(ask)
-  if (!initial || !action || !target || !countable(initial[2])) return null
-  if (action[2] && action[2] !== initial[3] || target[2] && target[2] !== initial[3] || target[1] && target[1] !== initial[2]) return null
-  const parts = (action[1] + ' ' + action[3]).split(/, (?:and )?| and /)
+  const named = /^(?:i|we) (?:loaned|lent) (.+) from (?:the|that) ([a-z]+)$/.exec(loans)
+  if (!action && !named) return null
+  const source = action ? action[2] : named![2]
+  if (source && source !== initial[3]) return null
+  const parts = (action ? action[1] + ' ' + action[3] : named![1]).split(/, (?:and )?| and /)
   if (parts.length > 6) return null
-  const recipients = new Set<string>()
+  const recipients = new Map<string, number>()
   let remaining = count(initial[1])
   let expression = String(remaining)
   for (const part of parts) {
-    const item = /^(\w{1,8}) to ([a-z]{2,24})$/.exec(part)
-    if (!item || recipients.has(item[2])) return null
-    recipients.add(item[2])
-    const out = count(item[1])
+    const item = action ? /^(\w{1,8}) to ([a-z]{2,24})$/.exec(part) : /^([a-z]{2,24}) (\w{1,8})$/.exec(part)
+    if (!item) return null
+    const person = item[action ? 2 : 1]
+    if (recipients.has(person) || /^(?:each|everyone|all|them|both|another|about|plus|minus)$/.test(person)) return null
+    const out = count(item[action ? 1 : 2])
+    recipients.set(person, out)
     if (out < 0 || out > remaining) return null
     remaining -= out
     expression += ' − ' + out
+  }
+  if (back) {
+    const lent = recipients.get(back[1])
+    const returned = count(back[2])
+    if (back[3] !== initial[3] || back[4] !== initial[3] || lent === undefined || returned < 0 || returned > lent) return null
+    recipients.set(back[1], lent - returned)
+    const balances = Array.from(recipients, ([name, n]) => name[0].toUpperCase() + name.slice(1) + ' ' + n)
+    return 'From your figures, still on loan — ' + balances.join(', ') + '. That leaves ' +
+      (remaining + returned) + ' of those ' + initial[2] + ' in the ' + initial[3] + ', assuming no other changes.'
   }
   return 'From your figures, ' + remaining + ' of those ' + initial[2] + ' remain in the ' + initial[3] +
     ' (' + expression + '), assuming nothing else changed.'
@@ -348,15 +366,17 @@ function envelopeComparison(question: string, previous?: string) {
   const [first,second,ask,extra] = parsed.words.split('. ')
   if (!ask || extra !== undefined) return null
   const request = /^(?:with no rotation|without rotat(?:ion|ing)),? (?:is (?:the )?(width|height|depth) enough and is (?:the )?(width|height|depth) enough|are (?:the )?(width|height|depth) and (?:the )?(width|height|depth) (?:sufficient|enough))\??$/.exec(ask)
-  if (!request) return null
-  const axes = request.slice(1).filter(Boolean)
+  const upright = /^does it fit upright through the ([a-z]+(?: [a-z]+)?)(?:,? based on (?:just )?(?:those|these) two dimensions)?\??$/.exec(ask)
+  if (!request && !upright) return null
+  const axes = request ? request.slice(1).filter(Boolean) : ['width', 'height']
   if (axes[0] === axes[1]) return null
-  const axis = (s: string) => s === 'wide' ? 'width' : s === 'deep' ? 'depth' : 'height'
+  const axis = (s: string) => s === 'wide' || s === 'across' ? 'width' : s === 'deep' ? 'depth' : 'height'
   const subject = (phrase: string, start: number) => {
-    const m = /^(?:my|our|the) ([a-z]+(?: [a-z]+)?) (?:measures|is) @ (wide|deep|high|tall) and @ (wide|deep|high|tall)$/.exec(phrase)
+    const m = /^(?:my|our|the) ([a-z]+(?: [a-z]+)?) (?:measures|is) @ (wide|across|deep|high|tall) (?:and|by) @ (wide|across|deep|high|tall)$/.exec(phrase)
     if (!m || axis(m[2]) === axis(m[3])) return
     const opening = /^(?:alcove|niche|recess|slot|(?:storage |loading )?bay|(?:door |display |cabinet )?opening|doorway|entrance)$/.test(m[1])
-    if (!opening && !requestedKind(m[1]) && !/^(?:panel|crate|carton)$/.test(m[1])) return
+    if (opening && upright && upright[1] !== m[1]) return
+    if (!opening && !requestedKind(m[1]) && !/^(?:panel|crate|carton|cart)$/.test(m[1])) return
     return { opening, sizes: new Map([[axis(m[2]),parsed.values[start]],[axis(m[3]),parsed.values[start+1]]]) }
   }
   const a = subject(first,0), b = subject(second,2)
@@ -482,7 +502,7 @@ export function reportedCalculation(question: string, history: readonly Message[
   }
   const normalized = question.trim().toLowerCase()
   const stock = inventoryDelta(question) ?? packedCount(normalized, previous) ?? countedStock(normalized, previous)
-    ?? returnedStock(normalized, previous) ?? loanBalance(normalized) ?? pairedBalances(normalized, previous)
+    ?? returnedStock(normalized, previous) ?? loanBalance(normalized, previous) ?? pairedBalances(normalized, previous)
   if (stock) return stock
   const sum = additiveMeasurement(question, previous) ?? envelopeComparison(normalized, previous)
     ?? compareNamedSpans(normalized, previous) ?? coverDifference(normalized, previous)

@@ -372,3 +372,26 @@ test('a withdrawal preserves separate balances until an explicit return to one c
     movement.replace('both','all four'),movement.replace('each bag','each case'),movement.replace('into','near')])
     assert.equal(reportedCalculation(r,[user(q)]),null,r)
 })
+
+test('named distributions keep outstanding loans distinct from current stock', () => {
+  const q = 'We packed 25 badges in the case. We lent Eli 6, Max 4 and Ivy three from that case. How many badges should remain in our case?'
+  const follow = 'Max returned two to our case. How many does each person still have, and what is our new case count?'
+  const a = (s:string) => reportedCalculation(s, [user(q), assistant('I thought Max had ten.')])
+  assert.match(reportedCalculation(q, []) ?? '', /12 of those badges.*25 − 6 − 4 − 3/)
+  assert.match(a(follow) ?? '', /eli 6.*max 2.*ivy 3.*14 .*case/i)
+  assert.equal(reportedCalculation(follow,[assistant(q)]), null)
+  for (const bad of [follow.replace('two','5'), follow.replace('Max','Joe'), follow.replace('case','box'),
+    follow.replace('returned','might have returned'),follow.replace('new case', 'new basket')]) assert.equal(a(bad),null,bad)
+  for (const bad of [q.replace('Ivy','Eli'), q.replace('that case','that bin'), q.replace('from that case',''),
+    q.replace('badges','sightings'),q.replace('Eli 6','Eli some'),q.replace('Ivy','each')]) {
+    assert.equal(reportedCalculation(bad, []),null,bad)
+    assert.equal(reportedCalculation(follow,[user(bad)]),null,bad)
+  }
+})
+
+test('upright comparisons require the matching width and height on both sides', () => {
+  const q = 'My cart measures 61 cm wide by 85 cm tall. The entrance is 83 cm tall and 64 cm across. Does it fit upright through the entrance?'
+  assert.match(reportedCalculation(q,[]) ?? '',/width.*0.03 m spare.*height.*0.02 m short/)
+  for (const s of [q.replace('the entrance?', 'the door?'),q.replace('across','deep'),q.replace('upright','sideways'),
+    q.replace('83 cm', 'at most 83 cm'),q.replace('cart','opening')]) assert.equal(reportedCalculation(s,[]),null,s)
+})
