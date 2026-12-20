@@ -66,7 +66,7 @@ export interface PanelButton {
 }
 
 /** The companion camera stream, for the card's REC line. */
-export type PanelCameraState = 'live' | 'stalled' | 'off' | 'no-images' | 'xr-access'
+export type PanelCameraState = 'live' | 'stalled' | 'off' | 'no-images' | 'xr-access' | 'timeout'
 
 /** The room the session knows, as the card counts it. */
 export interface PanelScene {
@@ -268,7 +268,7 @@ export function panelButtons(state: PanelState): PanelButton[] {
       ]),
     ]
   }
-  if (state.camera === 'no-images' && !state.streaming) {
+  if ((state.camera === 'no-images' || state.camera === 'timeout') && !state.streaming) {
     const available = extraButtons(state).filter(button => button.enabled !== false)
     return available.length
       ? [...nav, ...row(top, ROW_BUTTON_H, available), ...row(bottom, ROW_BUTTON_H, [finish])]
@@ -276,7 +276,7 @@ export function panelButtons(state: PanelState): PanelButton[] {
   }
   const scan: Array<Pick<PanelButton, 'action' | 'label' | 'enabled'>> = [
     { action: 'toggle-scan', label: state.streaming ? 'Stop photos' : 'Start photos' },
-    { action: 'capture', label: state.captureBusy ? 'Capturing…' : 'Capture' },
+    ...(state.camera === 'timeout' ? [] : [{ action: 'capture' as const, label: state.captureBusy ? 'Capturing…' : 'Capture' }]),
     finish,
   ]
   const extras = extraButtons(state)
@@ -295,6 +295,7 @@ const plural = (n: number, one: string, many: string): string => `${n} ${n === 1
 export function cameraLine(camera: PanelCameraState): string {
   if (camera === 'xr-access') return 'XR camera access granted'
   if (camera === 'live') return 'Camera: on (REC)'
+  if (camera === 'timeout') return 'Camera timed out. Restart to retry.'
   if (camera === 'stalled') return 'Camera: stalled, restart the scan'
   return 'Camera: off, so nothing can be captured'
 }

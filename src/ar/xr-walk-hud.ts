@@ -186,7 +186,7 @@ export function drawWalk(ctx: CanvasRenderingContext2D, state: PanelState, walk:
     const left = map ? 260 : 40
     const space = 840 - left
     text(walk.context || 'Companion Scan', left, 119, space, 25, SAGE)
-    const blocked = state.camera === 'off' || state.camera === 'stalled'
+    const blocked = state.camera === 'off' || state.camera === 'stalled' || state.camera === 'timeout'
     const guiding = !!walk.guide && walk.guide !== 'available'
     const guidance = (preview && !guiding && !walk.blocked ? 'Look around to check the room.'
       : walk.coach || state.sweepHint || state.status) || 'Look around the room.'
