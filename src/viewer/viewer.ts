@@ -236,7 +236,9 @@ import type {
   WorldJobType,
   WorldProject,
 } from '../world/types'
-import { apiBase, apiCredentials, apiUrl, isNativeShell } from '../shared/api-base.ts'
+import { apiBase, apiCredentials, apiUrl, captureSession, isNativeShell } from '../shared/api-base.ts'
+import { mountSceneCompanion } from '../agents/scene-companion.ts'
+import { askScene } from '../agents/scene-client.ts'
 import { beginShellSignIn } from '../shared/shell-sign-in.ts'
 import { noQueueHeaders, readCreatedPlace } from '../project/frame-sync.ts'
 import { askSheet } from '../ui/ask-sheet.ts'
@@ -488,6 +490,7 @@ drawMay()
 function setMay(next: PlaceMay): void {
   const changed = next !== may
   may = next
+  refreshCompanion()
   drawMay()
   drawBarSignIn()
   if (!changed) return
@@ -781,6 +784,13 @@ let world: WorldProject | null = null
 // Bumped by every Place switch. A world load or refresh that resolves after a newer one
 // started checks this and returns, so it cannot write into the Place now on screen.
 let worldGen = 0
+let companionLoaded = -1
+let editorCompanion: ReturnType<typeof mountSceneCompanion> | undefined
+function refreshCompanion() {
+  const host = document.getElementById('editor-companion')
+  if (host) host.hidden = !canEdit() || companionLoaded !== worldGen
+  editorCompanion?.refresh()
+}
 let selectedTransformTarget: THREE.Object3D | null = null
 /** What somebody picked, for the right panel. A thing picked on a photo closes back to the photo. */
 let picked: Picked | null = null
@@ -1799,6 +1809,8 @@ function isLabelVisible(label: Label3D): boolean {
 
 async function loadWorldProject(): Promise<void> {
   const gen = ++worldGen
+  editorCompanion?.close()
+  refreshCompanion()
   placeExport?.reset()
   worldLoadFailed = false
   // The place is named once it is known: a place switched to, or one read again. The first one's name comes with its record.
@@ -1837,6 +1849,8 @@ async function loadWorldProject(): Promise<void> {
     }
     currentProject = projects.find(project => project.projectId === activeProjectId) ?? null
     placeRead = activeProjectId
+    companionLoaded = gen
+    refreshCompanion()
     if (roomView) {
       roomArea = findRoomArea()
       roomView.named()
@@ -10747,7 +10761,9 @@ function placeHomeLabels(width: number, height: number): ScreenBox[] {
 
 /** Picks a room: it stays at full strength and the others' dots drop to 60%. Null puts them all back. */
 function pickHomeRoom(id: string | null): void {
+  const changed = id !== homePicked
   homePicked = id
+  if (changed) editorCompanion?.refresh()
   // A scan put in another room, lined up or drawn changes the rooms' five names too.
   marksStale = true
   deskRoomScans.clear()
@@ -12595,6 +12611,51 @@ if (DESK_ON && !requestedScanId) switchSidebarTab(keptSidebarTab() ?? 'rooms', f
 if (solvedSplatId) {
   void showSolvedSplat(solvedSplatId)
 } else {
+  const host = document.getElementById('editor-companion')
+  const server = apiBase()
+  const session = captureSession()
+  // The editor picks a scan for export even at Home. Only a visible room or
+  // explicit filter narrows a Place. A room may have several overlapping walks.
+  function target() {
+    if (!world || !placeIsRead() || !canEdit() || server !== apiBase() || !session.current() || companionLoaded !== worldGen) return null
+    const room = homePicked
+    const filtered = DESK_ON && (scanChoice === 'ticked' || scanChoice === 'newest')
+    const whole = !room && !filtered && exportWhole && (DESK_ON || HOME_VIEW_ON)
+    let label = 'Whole Place'
+    let scanIds: string[] | null = null
+    if (!whole) {
+      const rooms = homeRooms()
+      const roomIds = new Set(rooms.map(r => r.id))
+      const selected = world.scans.filter(s => {
+        if (room && homeRoomOf(s, roomIds) !== room) return false
+        if (!DESK_ON && !HOME_VIEW_ON) return s.scanId === selectedScanId
+        return !filtered || scanChosen(s)
+      })
+      if (!selected.length || selected.length > 64) return null
+      scanIds = selected.map(s => s.scanId)
+      const name = room ? rooms.find(r => r.id === room)?.name ?? HOME_COPY.noRoom : null
+      label = name ?? (scanIds.length === 1 ? 'Selected scan' : scanIds.length + ' scans')
+    }
+    return {
+      slug: world.shareSlug, scanIds,
+      key: JSON.stringify([server, worldGen, world.worldId, activeProjectId, room, scanIds, accountState]),
+      label: homePanelHost.placeName() + ' · ' + label,
+    }
+  }
+  if (host) editorCompanion = mountSceneCompanion({
+    host, surface: 'editor',
+    scope: target,
+    ask: (question, history, signal) => {
+      const scene = target()
+      if (!scene) throw new Error('No saved scene')
+      return askScene({ ...scene, token: accessToken }, question, history, signal)
+    },
+    onAction: id => {
+      if (id === 'plan') setPlan(true)
+      if (id === 'things' || id === 'photos') switchSidebarTab(id)
+      if (id.startsWith('find:')) findBox?.search(id.slice(5))
+    },
+  })
   void loadWorldProject()
   void connectServerEvents()
 }

@@ -23,6 +23,7 @@
  * module reads no file and writes nothing: every tool is annotated read-only, and none can queue a job.
  */
 import { registerCompareVisits } from './compare_visits.ts'
+import { sceneBrief, sceneBriefInput, sceneBriefOutput } from './scene_brief.ts'
 import { registerSpatialTools } from './spatial_tools.ts'
 import { photoSummary, readiness, searchSightings, searchSightingsInput } from './sightings.ts'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
@@ -291,6 +292,7 @@ export interface SpatialToolHelpers {
 export function buildAgentMcpServer(options: AgentMcpOptions): McpServer {
   const { source, factsOnly = false } = options
   const instructions = INSTRUCTIONS
+    + ' Call scene_brief for task-specific evidence, limits and follow-up tools for one walk or a whole Place.'
     + ' For 2D photo evidence call search_sightings. Its counts are observations, never distinct objects or proof of absence.'
     + ' Keep unlinked photo detections separate from inventory IDs. Never infer a photo-to-object link from the label, box, matching order or time. Copy the supplied viewer path exactly. Describe left and right only relative to a stated viewpoint.'
     + (factsOnly ? ' This key cannot read exact positions, images, monetary values or models.'
@@ -366,6 +368,26 @@ export function buildAgentMcpServer(options: AgentMcpOptions): McpServer {
         ...notes,
         'Use list_objects for details, estimate_seating for a guest count, room_colors for wall and floor colours.',
       ],
+    })
+  })
+
+  server.registerTool('scene_brief', {
+    title: 'Gather scene evidence for a task',
+    description: 'A compact briefing for one walk or the whole Place. Prioritizes relevant object kinds, sizes and colors, separates photo clues from counts and flags what to verify. Use for a garden poem, pillow fort, workshop check, inventory, remodel, party or recipe ideas. Gives evidence and follow-up tools, never a safety verdict.',
+    inputSchema: sceneBriefInput,
+    outputSchema: sceneBriefOutput,
+    annotations: { title: 'Gather scene evidence for a task', ...READ_ONLY },
+  }, async ({ place, scan, task }) => {
+    const world = await resolvePlace(source, place)
+    if (place && (typeof world === 'string' || world.shareSlug !== place)) return refusal('Choose the exact Place key from list_places.')
+    if (typeof world === 'string') return refusal(world)
+    const inputs = await source.scans(world)
+    const selected = scan ? inputs.filter(input => input.scan.scanId === scan) : inputs
+    if (scan && selected.length !== 1) return refusal('Choose a scan id from describe_place for this Place.')
+    const brief = sceneBrief(world, selected, task, !factsOnly)
+    if (scan) brief.notes.push('Check the scope of follow-up tools. Some cover the entire Place.')
+    return observedAnswer(world, selected, {
+      place: world.shareSlug, ...(scan ? { scan } : {}), ...brief,
     })
   })
 

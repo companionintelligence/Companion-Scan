@@ -25,6 +25,13 @@ import { test } from 'node:test'
 
 const reply = (...items: unknown[]) => '```json\n' + JSON.stringify(items) + '\n```'
 
+test('unfamiliar labels cannot resolve to inherited members of the synonym table', () => {
+  for (const label of ['constructor', '__proto__']) {
+    const detections = parseDetections(reply({ label, bbox: [0.12, 0.3, 0.64, 0.72], confidence: 0.97 }))
+    assertEquals(detections[0]?.label, label)
+  }
+})
+
 test('bbox as 0-1 fractions, the prompt shape, is read unchanged', () => {
   const out = parseDetections(reply(
     { label: 'sofa', bbox: [0.12, 0.3, 0.64, 0.72], confidence: 0.97, description: 'red sofa' },

@@ -232,6 +232,11 @@ test.describe('editor inventory fixes with a loaded world', () => {
   })
 
   test('the mask picker separates custom names from COCO filters and restores the photo limit', async ({ page }) => {
+    // This flow selects by the installed model's exact label. A test server
+    // with no weights adds “Needs setup”, covered separately below.
+    await page.route('**/capabilities*', route => route.fulfill({
+      json: { pipelines: [], maskModelFiles: MASK_ENGINES.map(model => model.id) },
+    }))
     const captured = await openEditor(page)
     await openScanPanel(page)
     await page.locator('#queue-section > summary').click()

@@ -24,6 +24,9 @@ import { pressedByXrPanel } from './ar/xr-session-panel'
 import { RoomPhotoViews } from './capture/room-photo-views'
 import { RoomSweep } from './capture/room-sweep'
 import { roomCoverage, type RoomCoverage } from './capture/room-coverage'
+import { mountSceneCompanion } from './agents/scene-companion.ts'
+import { askScene, summarizeWalk } from './agents/scene-client.ts'
+import { briefKind } from './shared/scene-tasks.ts'
 import { connectWalkTags, walkTag, type WalkTag } from './ar/walk-tags.ts'
 import { finishMarkReady, placeSync } from './ui/place-sync.ts'
 import { reviewPhoneSync, stillReviewed, SyncReviewChanged, type ReviewedSync } from './ar/floor-mark.ts'
@@ -171,7 +174,7 @@ import type { WaitingScan } from './project/home-model.ts'
 import { roomForSave, type NewRoom } from './project/new-room.ts'
 import { refreshAccountState, watchAccountState } from './ui/account-chip.ts'
 import { HEADSET_STEPS, openHelp } from './ui/help-page.ts'
-import { apiBase, apiCredentials, apiUrl, appHasNoServer, editorPath, isDesktopShell, isNativeShell, SCAN_SERVER_CHANGE_EVENT } from './shared/api-base.ts'
+import { apiBase, apiCredentials, apiUrl, appHasNoServer, captureSession, editorPath, isDesktopShell, isNativeShell, SCAN_SERVER_CHANGE_EVENT } from './shared/api-base.ts'
 import { signedHref } from './shared/url-token.ts'
 import { downloadFile } from './shared/download-file.ts'
 import { announceScanUploaded, exportToGLB, onScanUploaded, type UploadOutcome } from './export/gltf'
@@ -672,6 +675,7 @@ async function main() {
   const footprintTiles = new FootprintTiles()
   /** When the camera started: the Recording timer's zero. Null until AR runs. */
   let walkStartedAt: number | null = null
+  let walkCompanion: ReturnType<typeof mountSceneCompanion> | undefined
   /** The floor the tiles are seen on, from the scanner tick's ground estimate. */
   let footprintFloor: number | null = null
   /** Which way the biggest gap lies, from the last drawing of the panel. */
@@ -2878,6 +2882,8 @@ async function main() {
     }
     if (answer.includeSync && !review) return recheck()
     endingScan = true
+    walkCompanion?.close()
+    walkCompanion?.reset()
     startingPair.cancel()
     addThing.disarm()
     phoneSync.disarm()
@@ -3710,6 +3716,42 @@ async function main() {
   roomPhotoViews.reset()
   walkStartedAt = performance.now()
   cameraHud?.show()
+  const cameraBar = cameraHud?.element.querySelector('.fp-cam-top')
+  if (cameraBar && !readOnlyScanner && !helperProjectId && !isGuestLink(document)) {
+    const host = document.createElement('span')
+    host.className = 'walk-companion'
+    cameraBar.append(host)
+    const session = captureSession()
+    const server = apiBase()
+    walkCompanion = mountSceneCompanion({
+      host, surface: 'scanner',
+      scope: () => endingScan || arStopped || server !== apiBase() || !session.current() ? null
+        : { key: JSON.stringify([server, store.sessionId, store.arRunId]), label: 'Current walk' },
+      ask: (question, history, signal) => {
+        const tracking = provider.isTracking() && trackingIsUsable(provider.trackingStatus()) && !reanchor.recordingHeld
+        const planes = walkKind === 'object' || !tracking ? undefined : roomCoverage({
+          planes: provider.sceneGraph?.snapshot().planes, epoch: scanFrameEpochs.currentEpoch, tracking,
+          trackingOnly: headsetPreview(provider), photosSent: latestKeyframeCount, setupAvailable: false,
+        }).counts
+        const live = summarizeWalk(walkDetections().values(), d => thingIsUnsure(d, LOW_CONFIDENCE),
+          tracking, latestKeyframeCount, planes)
+        return askScene({ live }, question, history, signal)
+      },
+      onAction: id => {
+        if (id === 'things') walkActions.things()
+        if (id === 'more') walkActions.more()
+        if (id.startsWith('find:')) {
+          const keys = [...walkDetections()].filter(([, d]) => briefKind(d.label) === id.slice(5)).map(([key]) => key)
+          if (keys.length) walkActions.bubble(keys)
+          else walkActions.things()
+        }
+      },
+    })
+    globalThis.addEventListener(SCAN_SERVER_CHANGE_EVENT, () => {
+      walkCompanion?.destroy()
+      host.remove()
+    }, { once: true })
+  }
   guardWalkBack()
   // At once, not on the scanner's first tick 750 ms on: until then the loading stage would still cover the live camera
   // and take its taps (a calibration's first tap among them).

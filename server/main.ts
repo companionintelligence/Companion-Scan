@@ -507,6 +507,8 @@ import { handleAgentModelRequest } from './agent_mcp/model_export.ts'
 import { photoSessionMatches } from './photo_session.ts'
 import { readPhotoCandidates } from './agent_mcp/spatial_candidates.ts'
 import { createFilePlaceSource } from './agent_mcp/place_source.ts'
+import { registerSceneAgent } from './scene_agent/routes.ts'
+import { sceneHubConfigured } from './scene_agent/hub.ts'
 import { resolvePlacesFile } from './places_file.ts'
 
 // An unguarded async callback anywhere below (there is no lint/type check that
@@ -4110,7 +4112,7 @@ app.post('/ingest-photos', async (c) => {
   }
 })
 
-registerCaptureDiscovery(app, signInEnabled(scanAuthCfg), AGENT_MCP)
+registerCaptureDiscovery(app, signInEnabled(scanAuthCfg), AGENT_MCP, sceneHubConfigured(HUB_LINK.env))
 registerCaptureReceipts(app, {
   owner: requestOwner,
   ownerRole: (user) => isOwnerEmail(scanAuthCfg, user.email),
@@ -9211,6 +9213,38 @@ async function listWorlds() {
 
 if (process.env.VPS_LOCALIZE === '1') registerLocalizeRoute(app, {
   listWorlds, projectWorldSlug, loadProjects: () => loadProjects(), maxBytes: UPLOAD_MAX_FRAME_BYTES,
+})
+
+// A question must never initialise a world, refresh its membership or move a
+// scan. The editor already opened the saved Place through its normal route.
+async function readSavedScene(slug: string): Promise<WorldProject | null> {
+  if (!slug || slug !== safeSlug(slug)) return null
+  try {
+    const world = JSON.parse(await fs.readFile(worldPath(slug), 'utf8')) as WorldProject
+    if (world.shareSlug !== slug) return null
+    ensureWorldProjectCollections(world)
+    return world
+  } catch (err) {
+    if (isNotFound(err)) return null
+    throw err
+  }
+}
+
+// Questions spend Hub capacity and disclose scene facts. Even on an open
+// installation, require a signed-in person or a saved Place's editing grant.
+registerSceneAgent(app, {
+  env: HUB_LINK.env, findWorld: readSavedScene,
+  signedIn: async c => !!await accountOf(c),
+  canEdit: async (c, world) => {
+    const { caller, denied } = await worldAccess(c, world, 'editor')
+    return !denied && !!heldRole(caller)
+  },
+  source: (c, canRead) => createFilePlaceSource({
+    worldsDir: WORLDS_DIR, scansDir: SCANS_DIR, findWorld: readSavedScene, canRead,
+    sessionDir: resolveSessionDirFor, readPlaces: () => readRegistry(PROJECTS_FILE),
+    presentedTokens: worldRequestTokens(null, c.req.header('authorization')),
+    beingDeleted: whatOfScanIsBeingDeleted,
+  }),
 })
 
 app.get('/worlds', async (c) => {

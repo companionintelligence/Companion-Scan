@@ -216,7 +216,7 @@ const LABEL_SYNONYMS: Record<string, string> = {
  */
 function canonicalizeLabel(label: string): string {
   const synonym = LABEL_SYNONYMS[label]
-  if (synonym) return synonym
+  if (typeof synonym === 'string') return synonym
   const lastWord = label.split(/\s+/).pop()
   if (lastWord && CORE_LABELS.includes(lastWord)) return lastWord
   return label

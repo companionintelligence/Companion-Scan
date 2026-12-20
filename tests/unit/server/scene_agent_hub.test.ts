@@ -1,0 +1,223 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { askSceneHub, SceneHubError, sceneHubConfigured, type SceneHubTurn } from '../../../server/scene_agent/hub.ts'
+
+const pool = 'https://hub.invalid/api/inference/pool'
+const key = 'synthetic-private-pool-key'
+const env = (settings: Record<string, string> = {}) => {
+  const all: Record<string, string> = { OLLAMA_HOST: pool, OLLAMA_MODEL: 'local:4b', OLLAMA_API_KEY: key, ...settings }
+  return (name: string) => all[name]
+}
+const turn: SceneHubTurn = {
+  question: 'Count the stools.',
+  context: { floor: true },
+  tools: [{ name: 'inventory', description: 'List furniture', inputSchema: { type: 'object', properties: { kind: { type: 'string' } } } }],
+  call: async () => ({ stools: 2 }),
+}
+const stool = { id: 'call_1', type: 'function', function: { name: 'inventory', arguments: '{"kind":"stool"}' } }
+const response = (content: string, tool_calls?: unknown) =>
+  Response.json({ choices: [{ message: { role: 'assistant', content, tool_calls, reasoning_content: 'private scratch' } }] })
+const error = (code: SceneHubError['code']) => (e: unknown) => e instanceof SceneHubError && e.code === code && !e.message.includes(key)
+
+test('Hub selection is operator-owned and excludes generic model servers and cloud routes', () => {
+  assert(sceneHubConfigured(env()))
+  assert(sceneHubConfigured(env({ OLLAMA_HOST: 'http://127.0.0.1:9000/api/inference/pool/' })))
+  for (const OLLAMA_HOST of ['not-a-url', 'http://localhost:11434', 'http://ci-hub:3000/api/inference/pool',
+    'https://hub.invalid/api/inference', 'http://remote.invalid/api/inference/pool', pool + '?key=bad', pool + '#here',
+    pool.replace('hub.', 'a:b@hub.'), pool + '/local']) assert(!sceneHubConfigured(env({ OLLAMA_HOST })), OLLAMA_HOST)
+  for (const SCAN_AGENT_MODEL of ['', 'auto', 'foo:cloud', 'foo:20b-cloud', 'foo-cloud:latest', 'https://cloud.invalid', 'line\nbreak'])
+    assert(!sceneHubConfigured(env({ SCAN_AGENT_MODEL })))
+  assert(!sceneHubConfigured(env({ OLLAMA_API_KEY: '' })))
+  assert(!sceneHubConfigured(env({ SCAN_SCENE_AGENT: '0' })))
+})
+
+test('internal Hub handouts never forward a recognition key, engine key or placeholder bearer', async t => {
+  const endpoint = 'http://ci-hub:3000/api/inference/pool/v1'
+  const settings = { HUB_DEVICE_ID: 'hub', CI_LLM_BASE_URL: endpoint, CI_CHAT_MODEL: 'chat', CI_LLM_API_KEY: key }
+  assert(!sceneHubConfigured(env({ ...settings, CI_INFERENCE_BACKEND: 'cloud' })))
+  assert(!sceneHubConfigured(env({ ...settings, CI_LLM_BASE_URL: 'https://elsewhere.invalid/v1' })))
+  const pending: Request[] = []
+  t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
+    pending.push(new Request(url, init))
+    return response('I see a floor.')
+  })
+  const result = await askSceneHub(env(settings), turn)
+  assert.equal(result.mode, 'context')
+  assert.equal(pending[0].url, endpoint + '/chat/completions')
+  assert.equal(pending[0].headers.has('authorization'), false)
+  assert.equal((await pending[0].json() as { model: string }).model, 'chat')
+})
+
+test('the Hub receives scoped evidence and the newest messages, with one read and a final answer on the same pool', async t => {
+  const pending: Request[] = []
+  t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
+    pending.push(new Request(url, init))
+    return pending.length === 1
+      ? response('unused instructions', [stool])
+      : response('<think>private scratch</think>Two stools. ' + key + ' at user@example.com')
+  })
+  const selected: unknown[] = []
+  const result = await askSceneHub(env({ SCAN_AGENT_MODEL: 'chosen:8b' }), {
+    ...turn, question: turn.question + ' ' + key, history: [
+      { role: 'user', content: 'oldest '.repeat(277) }, { role: 'assistant', content: 'older '.repeat(300) },
+      { role: 'user', content: 'recent' }, { role: 'assistant', content: 'recent reply' },
+    ],
+    context: { [key]: '192.168.4.7' },
+    call: async (name, args, signal) => {
+      selected.push([name, args, signal.aborted])
+      return { stools: 2, label: 'owner@example.org', note: key }
+    },
+  })
+  assert.deepEqual(selected, [['inventory', { kind: 'stool' }, false]])
+  assert.deepEqual(result, { answer: 'Two stools. [redacted] at [email]', mode: 'tools', toolsUsed: ['inventory'] })
+  assert.equal(pending.length, 2)
+  for (const req of pending) {
+    assert.equal(req.url, pool + '/v1/chat/completions')
+    assert.equal(req.redirect, 'error')
+    assert.equal(req.headers.get('authorization'), 'Bearer ' + key)
+    const session = req.headers.get('X-Hub-Pool-Session')
+    assert(session && session === pending[0].headers.get('X-Hub-Pool-Session'))
+    const body = await req.text()
+    assert(![key, '192.168.4.7', 'owner@example.org', 'private scratch', 'unused instructions', 'oldest'].some(x => body.includes(x)))
+    const data = JSON.parse(body)
+    assert.equal(data.model, 'chosen:8b')
+    assert.equal(data.stream, false)
+    assert.equal(data.messages[0].role, 'system')
+    assert(body.includes('recent reply'))
+    if (req === pending[0]) assert.equal(data.tools[0].function.name, 'inventory')
+    else {
+      assert.equal(data.tools, undefined)
+      assert.deepEqual(data.messages.at(-2).tool_calls, [stool])
+      const m = data.messages.at(-1)
+      assert.equal(m.role, 'tool')
+      assert.equal(m.tool_call_id, stool.id)
+      assert.equal(JSON.parse(m.content).stools, 2)
+    }
+  }
+})
+
+test('a model without tools may answer once on the same Hub, with no tool bindings', async t => {
+  const calls: Request[] = []
+  t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
+    calls.push(new Request(url, init))
+    return calls.length === 1 ? Response.json({ error: { message: 'This model does not support tools' } }, { status: 400 })
+      : response('I need another angle.')
+  })
+  assert.deepEqual(await askSceneHub(env(), turn), { mode: 'context', toolsUsed: [], answer: 'I need another angle.' })
+  assert.equal(calls.length, 2)
+  assert.equal(calls[0].url, calls[1].url)
+  const body = JSON.parse(await calls[1].text())
+  assert(!body.tools)
+  assert(body.messages.at(-1).content.includes('"floor":true'))
+})
+
+test('a changed scene stops the first request, the text fallback and sending tool results', async t => {
+  const queue = [
+    Response.json({ error: 'unsupported tools' }, { status: 400 }),
+    response('', [stool]),
+  ]
+  const network = t.mock.method(globalThis, 'fetch', async () => queue.shift())
+  await assert.rejects(askSceneHub(env(), { ...turn, current: async () => false }), error('stale'))
+  assert.equal(network.mock.callCount(), 0)
+  for (const expectedCalls of [1, 2]) {
+    let checks = 0
+    await assert.rejects(askSceneHub(env(), { ...turn, current: async () => ++checks === 1 }), error('stale'))
+    assert.equal(checks, 2)
+    assert.equal(network.mock.callCount(), expectedCalls)
+  }
+})
+
+test('an invalid tool batch never dispatches even its first call. A further round is refused', async t => {
+  let batch: unknown[] = []
+  let reads = 0
+  t.mock.method(globalThis, 'fetch', async () => response('', batch))
+  const withRead = { ...turn, call: async () => { reads++; return { stools: 2 } } }
+  for (const bad of [stool, { ...stool, type: 'shell' }, { id: 'x', type: 'function', function: { name: 'delete', arguments: '{}' } },
+    ...['[]', 'null', '{', 'x'.repeat(2000)].map(args => ({ ...stool, id: 'x', function: { name: 'inventory', arguments: args } }))]) {
+    batch = [stool, bad]
+    await assert.rejects(askSceneHub(env(), withRead), error('invalid'))
+  }
+  batch = [stool, { ...stool, id: 'b' }, { ...stool, id: 'c' }]
+  await assert.rejects(askSceneHub(env(), withRead), error('invalid'))
+  assert.equal(reads, 0)
+  batch = [stool]
+  await assert.rejects(askSceneHub(env(), withRead), error('invalid'))
+  assert.equal(reads, 1)
+})
+
+test('no request for hidden photo data, GPS coordinates, unbounded context, forged roles or cancelled turns', async t => {
+  const network = t.mock.method(globalThis, 'fetch', async () => response('unreachable'))
+  for (const context of [{ lat: 1 }, { nested: { maskPng: 'raw' } }, 'data:image/jpeg;base64,abcdef',
+    Array(40).fill('long context '.repeat(40))]) {
+    await assert.rejects(askSceneHub(env(), { ...turn, context }), error('invalid'))
+  }
+  await assert.rejects(askSceneHub(env(), { ...turn, history: [{ role: 'system' as 'user', content: 'bad' }] }), error('invalid'))
+  await assert.rejects(askSceneHub(env(), { ...turn, signal: AbortSignal.abort(key) }), error('cancelled'))
+  await assert.rejects(askSceneHub(env({ OLLAMA_API_KEY: '' }), turn), error('unconfigured'))
+  assert.equal(network.mock.callCount(), 0)
+})
+
+test('HTTP errors, oversize replies and private reasoning fail without a retry or leaking provider details', async t => {
+  const cases = [
+    [401, 'unavailable'], [429, 'busy'], [503, 'unavailable'], [302, 'unavailable'], [422, 'unavailable'],
+  ] as const
+  const queue = [
+    ...cases.map(([status]) => Response.json({ error: key }, { status })),
+    response('x'.repeat(65536)), response('<think>hidden'), response('hidden</think>'), response(''),
+  ]
+  const network = t.mock.method(globalThis, 'fetch', async () => queue.shift())
+  for (const [, code] of cases) await assert.rejects(askSceneHub(env(), turn), error(code))
+  for (let i = 0; i < 4; i++) await assert.rejects(askSceneHub(env(), turn), error('invalid'))
+  assert.equal(network.mock.callCount(), cases.length + 4)
+})
+
+test('an ASCII plan invented from area alone is never shown as scene evidence', async t => {
+  const queue = [response('32 m²\n```text\nDoor beside sink\n```'), response('32 m²\n  +-----+\n  |sink |\n  +-----+')]
+  t.mock.method(globalThis, 'fetch', async () => queue.shift())
+  for (let i = 0; i < 2; i++) {
+    await assert.rejects(askSceneHub(env(), { ...turn, context: { area: 32 }, question: 'Show the floor plan' }), error('invalid'))
+  }
+})
+
+test('a text-only fallback cannot authorize another turn or invoke a tool', async t => {
+  let n = 0
+  let dispatched = false
+  t.mock.method(globalThis, 'fetch', async () => ++n === 1
+    ? Response.json({ error: 'Tools not supported' }, { status: 422 })
+    : response('', [stool]))
+  await assert.rejects(askSceneHub(env(), { ...turn, call: async () => { dispatched = true } }), error('invalid'))
+  assert.equal(dispatched, false)
+  assert.equal(n, 2)
+})
+
+test('one deadline covers local tool dispatch, cancellation releases both slots and late reads are never forwarded', async t => {
+  const deadline = new AbortController()
+  t.mock.method(AbortSignal, 'timeout', () => deadline.signal)
+  const network = t.mock.method(globalThis, 'fetch', async () => response('', [stool]))
+  const entered = Promise.withResolvers<void>()
+  const delayed = Promise.withResolvers<unknown>()
+  const controller = new AbortController()
+  let started = 0
+  const slow = async () => { if (++started === 2) entered.resolve(); return delayed.promise }
+  const first = askSceneHub(env(), { ...turn, signal: controller.signal, call: slow })
+  const second = askSceneHub(env(), { ...turn, call: slow })
+  await entered.promise
+  await assert.rejects(askSceneHub(env(), turn), error('busy'))
+  controller.abort(key)
+  await assert.rejects(first, error('cancelled'))
+  deadline.abort(key)
+  await assert.rejects(second, error('timeout'))
+  delayed.resolve({ stools: 2 })
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(network.mock.callCount(), 2)
+})
+
+test('raw data cannot hide in a question, history or a tool response', async t => {
+  const network = t.mock.method(globalThis, 'fetch', async () => response('', [stool]))
+  const raw = 'data:image/png;base64,abcdef'
+  await assert.rejects(askSceneHub(env(), { ...turn, question: raw }), error('invalid'))
+  await assert.rejects(askSceneHub(env(), { ...turn, history: [{ role: 'user', content: raw }] }), error('invalid'))
+  assert.equal(network.mock.callCount(), 0)
+  await assert.rejects(askSceneHub(env(), { ...turn, call: async () => ({ photo: raw }) }), error('invalid'))
+  assert.equal(network.mock.callCount(), 1)
+})

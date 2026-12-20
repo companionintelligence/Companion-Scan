@@ -2740,6 +2740,9 @@ html:has(> body.page-scan) .fp-stage {
         height: 48px; display: flex; align-items: center; gap: 8px;
       }
 .page-scan .fp-cam-spacer { flex: 1; }
+.page-scan .walk-companion, .page-viewer #editor-companion:not([hidden]) {
+  display: inline-flex; width: 44px; height: 44px; flex: none; pointer-events: auto;
+}
 .page-scan .fp-cam-badges { display: contents; }
 .page-scan .fp-cam-live:not(.is-visible) { display: none; }
 .page-scan .fp-cam-btn {
@@ -7202,6 +7205,7 @@ html:has(> body.page-explore) {
     display: flex; align-items: center; gap: 4px; grid-area: 1 / 1; min-width: 44px;
   }
   .page-scan .fp-cam-grid .fp-cam-btn { grid-area: 1 / 3; }
+  .page-scan .fp-cam-grid .walk-companion { grid-area: 1 / 4; }
   .page-scan .fp-cam-grid :is(.fp-cam-btn, .fp-pill.is-tap) {
     min-width: 44px; height: 44px; justify-content: center; padding-inline: 10px; gap: 5px; border-radius: 12px;
   }

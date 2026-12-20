@@ -222,8 +222,8 @@ try {
   const names = tools.map((t) => t.name).sort()
   note(
     'the exact read-only tool set and only the enabled photo tool',
-    names.join(',') === ['list_places','describe_place','list_objects','estimate_floor_area','estimate_seating',
-      'room_colors','get_3d_model','query_scene_graph','find_object','what_changed','inventory','count_objects',
+    names.join(',') === ['list_places','describe_place','scene_brief','list_objects','estimate_floor_area','estimate_seating',
+      'room_colors','get_3d_model','get_object_tracks','query_scene_graph','find_object','what_changed','inventory','count_objects',
       'search_sightings','compare_visits','get_spatial_map','objects_near','object_relations','measure','free_space','will_it_fit','route',
       ...(conn.variant.photos ? ['get_scan_photo'] : [])].sort().join(','),
     `got ${names.join(', ')}`,
@@ -312,6 +312,14 @@ note('with two Places open, a tool that needs one says to name it', ambiguous.er
 const other = await callWith(key, 'describe_place', { place: conn.otherPlace })
 note('a key opens its own Place only: the flat\'s key cannot read the office', other.error !== null && other.data === null, 'the flat\'s key read the office')
 const office = await callWith(conn.keys['office']!, 'describe_place')
+const brief = await callWith(conn.keys['office']!, 'scene_brief', { task: 'inventory' })
+note('scene_brief keeps the clock as a photo clue without exposing room names or assigning an object identity',
+  brief.data?.photoLabels?.some((row: Answer) => row.label === 'clock') &&
+    !brief.data?.objects?.some((row: Answer) => row.kind === 'clock') &&
+    !/Office walk|Living room|sess-office|PWNED/.test(JSON.stringify(brief.data)),
+  'expected room-scoped office evidence without free text')
+const rejected = await callWith(key, 'scene_brief', { task: 'party', place: conn.otherPlace })
+note('scene_brief refuses a different Place', rejected.error !== null && rejected.data === null, 'wrong Place')
 note('the office key reads the office, and none of the flat', JSON.stringify(office.data?.['scans'] ?? null).includes('Office walk') && !JSON.stringify(office.data ?? {}).includes('Living room'), `got ${JSON.stringify(office.data ?? office.error)?.slice(0, 160)}`)
 
 const clock = await callWith(conn.keys['office']!, 'search_sightings', { label: 'clocks', limit: 1 })
