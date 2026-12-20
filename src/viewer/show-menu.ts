@@ -7,7 +7,8 @@
  * `#show-menu`). What a switch does is the viewer's (`showHost`, viewer.ts).
  */
 import { VIEW_COPY } from '../ui/fp/view-copy.ts'
-import { h } from '../ui/fp/dom.ts'
+import { h, iconEl } from '../ui/fp/dom.ts'
+import type { LucideName } from '../ui/icons.ts'
 import { JOB_PROBLEM_COPY } from '../ui/fp/problem-copy.ts'
 import { LAYER_LABELS } from '../world/layers.ts'
 import type { LayerType } from '../world/types.ts'
@@ -17,6 +18,12 @@ export type DotColour = 'own' | 'height' | 'kind'
 export type ScanChoice = 'all' | 'newest' | 'room' | 'ticked'
 export type ShowKey = 'things' | 'names' | 'floorTiles' | 'path' | 'photos' | 'surfaces'
   | 'shapes' | 'mesh' | 'floorGrid' | 'streetMap' | 'marks' | 'lidar' | 'person' | 'wires'
+
+const LAYER_ICONS: Record<ShowKey, LucideName> = {
+  things: 'box', names: 'pencil', floorTiles: 'grid-2x2-check', path: 'footprints', photos: 'camera', surfaces: 'layers',
+  shapes: 'square-dashed', mesh: 'orbit', floorGrid: 'grid-2x2-check', streetMap: 'map', marks: 'map-pin',
+  lidar: 'scan-line', person: 'person-standing', wires: 'rotate-3d',
+}
 /**
  * Where a look stands in the rooms shown: there to draw, or why not. Not built yet, being built and didn't build are what
  * the scan's jobs say (`madeState`, src/project/room-model.ts); too big is a photo-real 3D this device refused.
@@ -132,7 +139,8 @@ export function mountShowMenu(host: ShowHost, doc: Document = document): () => v
       host.set(item.key, box.checked)
       draw()
     })
-    const line = h(doc, 'label', 'ed-line', {}, [h(doc, 'span', '', {}, [item.words]), box])
+    const label = h(doc, 'span', 'ed-layer-label', {}, [iconEl(doc, LAYER_ICONS[item.key], 17), item.words])
+    const line = h(doc, 'label', 'ed-line', {}, [label, box])
     at(SHOW_SWITCHES.includes(item) ? 'show-switches' : 'show-layers').append(line, why)
     return [item.key, { line, box, why }] as const
   }))

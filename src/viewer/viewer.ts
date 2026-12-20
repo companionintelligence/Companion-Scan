@@ -104,7 +104,7 @@ import {
   type ViewHeading,
   type ViewThing,
 } from './room-view-model'
-import { placeRoomMarks, type RoomMarkThing } from './room-marks'
+import { nameRect, placeRoomMarks, type RoomMarkThing } from './room-marks'
 import { foundIn, howSure, LINE_UP_COPY, linedUpWith, lineUpTitle, measureWords, namedOn, placedByHand, positionFromStart, scaleWords, seenWhen, thingId, thingMoved, thingRemoved, thingsHere, thingWhere, VIEW_COPY, noneArrived, roomDidntOpen, roomsDidntOpen } from '../ui/fp/view-copy'
 import { askThingName } from '../ui/fp/walk-sheets'
 import { EDITOR_HINT_KEY, ROOM_VIEW_HINT_KEY } from '../shared/storage-keys'
@@ -241,6 +241,7 @@ import { mountSceneCompanion } from '../agents/scene-companion.ts'
 import { askScene } from '../agents/scene-client.ts'
 import { companionEdits } from './companion-edits.ts'
 import './companion-edits.css'
+import './editor-chrome.css'
 import { beginShellSignIn } from '../shared/shell-sign-in.ts'
 import { noQueueHeaders, readCreatedPlace } from '../project/frame-sync.ts'
 import { askSheet } from '../ui/ask-sheet.ts'
@@ -1118,7 +1119,12 @@ function initRenderer(): void {
   }
 
   onResize()
-  window.addEventListener('resize', onResize)
+  window.addEventListener('resize', () => {
+    // The phone sheet dispatches resize after its transition. Refit only
+    // while the editor still owns the view, never after a pan or pinch.
+    if (DESK_ON && framed && !comparing && sheetLayout()) lookAt(framed)
+    else onResize()
+  })
   // Drawer resizing and responsive layout changes do not fire `window.resize`.
   // Keep the WebGL drawing buffer synchronized with the actual viewport size.
   viewportResizeObserver?.disconnect()
@@ -1269,20 +1275,30 @@ function onResize(): void {
   aimLens(width, height)
 }
 
+/** The same rectangle must drive the fit and the projection. A phone sheet
+ * covers part of the canvas without changing the camera's focal length. */
+function aboveSheet(height: number): number | null {
+  if (!sheetLayout()) return null
+  const sheet = document.querySelector<HTMLElement>('#main-area > :is(#sidebar,#details-drawer):not(.collapsed)')
+  if (!sheet) return null
+  return Math.max(1, height - sheet.offsetHeight - document.getElementById('tool-dock')!.offsetHeight - 16)
+}
+
+let sheetLensHeight: number | null = null
+
 /** Puts the middle of the picture in the middle of what the panels and the tools leave free. */
 function aimLens(width: number, height: number): void {
+  sheetLensHeight = null
   if (comparing) {
     aimAsPhoto(width, height, comparing)
     return
   }
   // Keep the orbit target in the unobscured part of a phone screen when a sheet opens.
   // Projected tags and ray picking still share the real, full-sized canvas.
-  const sheet = sheetLayout() && document.querySelector<HTMLElement>('#main-area > :is(#sidebar,#details-drawer):not(.collapsed)')
-  if (sheet) {
-    const available = Math.max(1, height - sheet.offsetHeight - document.getElementById('tool-dock')!.offsetHeight - 16)
-    const frameHeight = Math.min(height, available * 1.28)
-    const frameWidth = camera.aspect * frameHeight
-    camera.setViewOffset(frameWidth, frameHeight, (frameWidth - width) / 2, (frameHeight - available) / 2, width, height)
+  const available = aboveSheet(height)
+  if (available !== null) {
+    sheetLensHeight = available
+    camera.setViewOffset(width, height, 0, (height - available) / 2, width, height)
   } else if (DESK_ON) {
     // The middle of what the bars leave free is the middle of the picture.
     const { left, right, top, bottom } = viewCover()
@@ -1318,7 +1334,7 @@ function freeLens(): { fovDeg: number, aspect: number } {
   const viewport = document.getElementById('viewport')!
   const { left, right, top, bottom } = viewCover()
   const width = Math.max(1, viewport.clientWidth - left - right)
-  const height = Math.max(1, viewport.clientHeight - top - bottom)
+  const height = aboveSheet(viewport.clientHeight) ?? Math.max(1, viewport.clientHeight - top - bottom)
   const tall = Math.tan(camera.fov * Math.PI / 360) * height / Math.max(1, viewport.clientHeight)
   return { fovDeg: Math.atan(tall) * 360 / Math.PI, aspect: width / height }
 }
@@ -8177,7 +8193,11 @@ function switchSidebarTab(name: string, reveal = true): void {
     panelTab = tabs.find((tab) => tab === name) ?? tabs[0]!
   }
   const shown = places ? name : panelTab
-  for (const tab of document.querySelectorAll<HTMLElement>('#sidebar-tabs .ed-tab')) tab.setAttribute('aria-selected', String(tab.dataset['tab'] === shown))
+  for (const tab of document.querySelectorAll<HTMLElement>('#sidebar-tabs .ed-tab')) {
+    const selected = tab.dataset['tab'] === shown
+    tab.setAttribute('aria-selected', String(selected))
+    tab.tabIndex = selected ? 0 : -1
+  }
   for (const panel of document.querySelectorAll('.sidebar-panel')) panel.classList.toggle('active', panel.id === `tab-${shown}`)
   if (!places) nameSidebarTab(panelTab, TAB_WORDS[panelTab])
   if (reveal && panels.left === 'rail') panels.setLeft(sheetLayout() ? 'open' : 'over')
@@ -8195,6 +8215,18 @@ if (PLACE_COMPOSER_ENABLED) {
 
 for (const tab of document.querySelectorAll<HTMLButtonElement>('#sidebar-tabs .ed-tab')) {
   tab.addEventListener('click', () => switchSidebarTab(tab.dataset['tab']!))
+  tab.addEventListener('keydown', event => {
+    if (event.altKey || event.metaKey || event.ctrlKey || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
+    const tabs = [...document.querySelectorAll<HTMLButtonElement>('#sidebar-tabs .ed-tab:not([hidden])')]
+    const step = event.key === 'ArrowLeft' ? -1 : 1
+    const next = event.key === 'Home' ? tabs[0] : event.key === 'End' ? tabs.at(-1)
+      : tabs[(tabs.indexOf(tab) + step + tabs.length) % tabs.length]
+    if (!next) return
+    event.preventDefault()
+    event.stopPropagation()
+    next.click()
+    next.focus({ preventScroll: true })
+  })
 }
 
 document.getElementById('project-place-type')?.addEventListener('change', () => {
@@ -10759,24 +10791,50 @@ function drawHomeLabels(): void {
 
 /**
  * Moves the rooms' plates with the camera and says where they are, for the chips to keep clear of: projection and writes
- * only, as updateLabels' first pass. A plate is centred on the middle of its room's points.
+ * only, as updateLabels' first pass. A plate is centred on its room or beside its dot over a sheet.
  */
 function placeHomeLabels(width: number, height: number): ScreenBox[] {
   if (homeLabels.length === 0 || !camera) return []
   const boxes: ScreenBox[] = []
   const projected = new THREE.Vector3()
+  const sheet = DESK_ON ? sheetLensHeight : null
+  const anchors: RoomMarkThing[] = []
   for (const label of homeLabels) {
     const at = label.at()
     if (at) projected.copy(at).project(camera)
     // In the editor the picked room's name is in the corner of the view.
     const off = !at || (DESK_ON && label.id === homePicked) || projected.z > 1 || projected.x < -1 || projected.x > 1 || projected.y < -1 || projected.y > 1
-    label.el.classList.toggle('is-hidden', off)
-    if (off) continue
+    if (off) { label.el.classList.add('is-hidden'); continue }
     const x = (projected.x * 0.5 + 0.5) * width
     const y = (-projected.y * 0.5 + 0.5) * height
+    if (sheet !== null) {
+      if (y <= sheet) anchors.push({ key: label.id, x, y, nameWidth: estimateChipWidth(label.name) + 8 })
+      continue
+    }
+    label.el.classList.remove('is-hidden', 'is-anchored')
     label.el.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px) translate(-50%, -50%)`
     const half = estimateChipWidth(label.name) / 2
     boxes.push({ left: x - half, right: x + half, top: y - ROOM_CHIP_HEIGHT / 2, bottom: y + ROOM_CHIP_HEIGHT / 2 })
+  }
+  // Keep the 44px targets apart. If the sheet leaves too little space
+  // for every name, all rooms remain selectable in the list.
+  if (sheet !== null) {
+    const nameHeight = 46
+    const { dots } = placeRoomMarks(anchors, { width, height: sheet, top: 0, nameHeight, avoid: [] })
+    const byRoom = new Map(dots.map(dot => [dot.key, dot]))
+    for (const { id, name, el: button } of homeLabels) {
+      const dot = byRoom.get(id)
+      button.classList.toggle('is-hidden', !dot?.side)
+      if (!dot?.side) continue
+      const box = nameRect(dot.x, dot.y, estimateChipWidth(name) + 8, nameHeight, dot.side, dot.slide)
+      const x = (box.left + box.right) / 2
+      const y = (box.top + box.bottom) / 2
+      button.classList.add('is-anchored')
+      button.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px) translate(-50%, -50%)`
+      button.style.setProperty('--anchor-x', `${dot.x - x}px`)
+      button.style.setProperty('--anchor-y', `${dot.y - y}px`)
+      boxes.push(box)
+    }
   }
   return boxes
 }

@@ -209,8 +209,15 @@ test('A31: Your server with its state, then Account, Memory and Photos for 3D, t
   assert.equal(page.querySelector('[role="switch"]')?.getAttribute('aria-checked'), 'true')
   assert.ok(rowTitled(page, 'Delete photos this phone sent')?.classList.contains('is-danger'), 'a red icon, Text words')
   assert.deepEqual(lists[1]!.querySelectorAll('.fp-row-title').map(text), [
-    'Location', 'Appearance', 'Scan environment', 'Help and tips', 'Privacy policy', 'Legal notices', 'Other devices', 'About',
+    'Location', 'Appearance', 'Scan environment',
   ])
+  assert.deepEqual(lists[2]!.querySelectorAll('.fp-row-title').map(text), [
+    'Help and tips', 'Privacy policy', 'Legal notices', 'Other devices', 'About',
+  ])
+  for (const list of lists) for (const row of list.querySelectorAll('.fp-row')) {
+    const icon = row.querySelector('.fp-row-lead')?.querySelector('svg')
+    assert.equal(icon?.getAttribute('aria-hidden'), 'true', 'each settings row has a decorative leading icon')
+  }
   assert.equal(text(rowTitled(page, 'Appearance')?.querySelector('.fp-row-value')), 'Match phone')
   assert.equal(rowTitled(page, 'Appearance')?.querySelectorAll('.fp-row-trail').length, 1, 'a value and a chevron')
   for (const title of ['Help and tips', 'Privacy policy', 'Legal notices']) rowTitled(page, title)!.click()

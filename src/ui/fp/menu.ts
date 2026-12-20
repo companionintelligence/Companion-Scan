@@ -31,6 +31,7 @@ export interface MenuHandle {
 
 /** The gap between the button and the menu under it. */
 const GAP_PX = 4
+const EDGE_PX = 12
 
 export function openMenu(doc: Document, anchor: HTMLElement, items: readonly MenuItem[], stack: BackStack = backStack()): MenuHandle {
   const buttons: HTMLButtonElement[] = []
@@ -49,16 +50,25 @@ export function openMenu(doc: Document, anchor: HTMLElement, items: readonly Men
   }
   const dialog = h(doc, 'dialog', 'fp-menu-layer', {}, [list])
 
-  // Under the button, its right edge on the button's right edge, as the kit draws it.
-  const box = anchor.getBoundingClientRect()
-  const width = doc.documentElement.clientWidth || doc.defaultView?.innerWidth || 0
-  list.style.top = `${Math.round(box.bottom + GAP_PX)}px`
-  list.style.right = `${Math.max(0, Math.round(width - box.right))}px`
+  // Anchor to the end of the button. Flip above a low trigger and keep the card
+  // inside the same gutter when a sheet rotates or the window is narrowed.
+  const position = (): void => {
+    const box = anchor.getBoundingClientRect()
+    const width = doc.documentElement.clientWidth || doc.defaultView?.innerWidth || 0
+    const height = doc.documentElement.clientHeight || doc.defaultView?.innerHeight || 0
+    const right = Math.min(width - list.offsetWidth - EDGE_PX, width - box.right)
+    const below = box.bottom + GAP_PX
+    const lastTop = height - list.offsetHeight - EDGE_PX
+    const top = below <= lastTop ? below : Math.min(lastTop, box.top - GAP_PX - list.offsetHeight)
+    list.style.right = `${Math.max(EDGE_PX, Math.round(right))}px`
+    list.style.top = `${Math.max(EDGE_PX, Math.round(top))}px`
+  }
 
   let closed = false
   const finish = (): void => {
     if (closed) return
     closed = true
+    doc.defaultView?.removeEventListener?.('resize', position)
     anchor.setAttribute('aria-expanded', 'false')
     if (dialog.open) dialog.close()
     dialog.remove()
@@ -67,10 +77,8 @@ export function openMenu(doc: Document, anchor: HTMLElement, items: readonly Men
 
   doc.body.append(dialog)
   showDialog(dialog, doc, { shade: 'fp-shade', dialog: 'is-in-page' })
-  // With no room under the button, as on the last row of a sheet, the card opens over it.
-  const height = list.offsetHeight
-  const screen = doc.documentElement.clientHeight || doc.defaultView?.innerHeight || 0
-  if (height > 0 && screen > 0 && box.bottom + GAP_PX + height > screen) list.style.top = `${Math.max(GAP_PX, Math.round(box.top - GAP_PX - height))}px`
+  position()
+  doc.defaultView?.addEventListener?.('resize', position)
   anchor.setAttribute('aria-expanded', 'true')
   const layer: LayerHandle = stack.push({ close: finish })
 

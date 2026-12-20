@@ -2152,11 +2152,11 @@ html:has(> body.page-scan) .fp-stage {
 
 /* Segmented control: words only, 44 px in a 48 px target; the selected segment is raised and outlined. */
 .page-scan .fp-seg {
-        display: flex; height: 44px; margin: 2px 0; padding: 3px; gap: 3px;
+        display: flex; min-height: 50px; margin: 2px 0; padding: 3px; gap: 3px;
         border-radius: var(--radius-lg); background: var(--secondary);
       }
 .page-scan .fp-seg-item {
-        flex: 1; display: flex; align-items: center; justify-content: center; gap: 6px;
+        flex: 1; display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px;
         border: 1px solid transparent; border-radius: var(--radius-md);
         background: transparent; color: var(--muted-foreground);
         font: 500 15px/20px var(--font-sans); letter-spacing: 0; white-space: nowrap; cursor: pointer;
@@ -2493,7 +2493,9 @@ html:has(> body.page-scan) .fp-stage {
 /* While a search is typed, Home is its head, the field and the answers; each part keeps its own hidden for afterwards. */
 .page-scan .fp-home.is-searching :is(#home-place-meta, #home-plan, .fp-home-look, .fp-home-tray, #home-switch, #home-rooms, #home-things, #home-ways-heading, #home-ways, #home-ways-off, #home-extras) { display: none !important; }
 /* A room's 48 px footprint. A scan with none has the empty tile. */
-.page-scan :is(.fp-thumb-room, .fp-thumb-empty) { display: block; width: 100%; height: 100%; background: var(--card); }
+.page-scan :is(.fp-thumb-room, .fp-thumb-empty) { display: grid; place-items: center; width: 100%; height: 100%; background: var(--card); }
+.page-scan :is(.fp-thumb-room, .fp-place-plan) > .fp-icon { color: var(--muted-foreground); }
+.page-scan .fp-home-switch .is-on .fp-icon { color: var(--primary); }
 .page-scan .fp-btn.is-small { min-height: 40px; padding: 0 14px; font: 600 15px/20px var(--font-sans); }
 .page-scan .fp-btn.is-small::after { content: ""; position: absolute; inset: -4px 0; }
 /* The ways this phone can't run: one group with a dashed edge, Muted words, no second lines and one reason under both. */
@@ -2525,6 +2527,7 @@ html:has(> body.page-scan) .fp-stage {
         content: ""; position: absolute; left: 80px; right: 0; bottom: 0; height: 1px; background: var(--border);
       }
 .page-scan .fp-place-plan {
+        display: grid; place-items: center;
         flex: none; position: relative; width: 64px; height: 64px; overflow: hidden;
         border-radius: var(--radius-xl); background: var(--scan-track-sheet);
       }
@@ -2541,19 +2544,24 @@ html:has(> body.page-scan) .fp-stage {
 .page-scan .fp-move-choice { cursor: pointer; }
 .page-scan .fp-move-choice:not(.is-selected) .fp-row-check { visibility: hidden; }
 
-/* Settings (A31, 0005): the server first under its own heading, with what goes to it, then a 24 px gap and the app's own
-   settings. Rows carry no icons except the server and the one destructive row, whose icon is red with Text words: a
-   page never carries red text. A warning's pill takes the value's place and one line in Text says what waits. */
+/* Settings shares one leading edge for icons, labels and insets. Keep warning and delete actions distinct. */
 .page-scan .fp-settings .fp-page-body > * { flex-shrink: 0; }
+.page-scan .fp-settings .fp-page-body { width: 100%; max-width: 680px; margin-inline: auto; }
+.page-scan .fp-settings .fp-row { gap: 12px; overflow-wrap: anywhere; }
+.page-scan .fp-settings .fp-row:not(.no-lead, .has-thumb) { --fp-row-inset: 32px; }
+.page-scan .fp-settings .fp-row-lead { color: var(--primary); }
+.page-scan .fp-settings .fp-row-meta { display: block; overflow: visible; margin-top: 2px; }
+.page-scan .fp-settings .fp-row-value { min-width: 0; max-width: 40%; overflow-wrap: anywhere; }
+.page-scan .fp-settings .fp-row-value:has(+ .fp-row-trail) { margin-right: -6px; }
 .page-scan .fp-settings .fp-set-rows { display: flex; flex-direction: column; }
 .page-scan .fp-settings .fp-set-rows > * { flex-shrink: 0; }
 .page-scan .fp-settings .fp-set-title { margin-top: 12px; }
-.page-scan .fp-settings .fp-row-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.page-scan .fp-settings .fp-row-head > .fp-row-title { flex: 1; min-width: 0; }
+.page-scan .fp-settings .fp-row-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; }
+.page-scan .fp-settings .fp-row-head > .fp-row-title { flex: 1 1 96px; min-width: 0; }
 .page-scan .fp-settings .fp-row-note { margin-top: 4px; font: var(--scan-type-secondary); letter-spacing: 0.2pt; color: var(--foreground); }
-.page-scan .fp-settings .fp-set-server { --fp-row-inset: 0px; }
 .page-scan .fp-settings .fp-row.is-danger .fp-row-lead { color: var(--destructive); }
-.page-scan .fp-settings .fp-set-group { margin-top: 24px; }
+.page-scan .fp-settings .fp-h-section { margin: 24px 0 4px; }
+.page-scan .fp-settings .fp-set-rows > .fp-h-section:first-child { margin-top: 16px; }
 .page-scan .fp-settings .fp-list-item > .fp-btn.is-text { margin-left: -12px; }
 /* Settings > Your server: the name, the full host to check against Companion Hub, the state, then what it does for you.
    The version, model and sign-in wait under Details. */
@@ -2584,7 +2592,8 @@ html:has(> body.page-scan) .fp-stage {
 /* Place settings (A31): the list starts 16 px under the title, Lining up has its heading, Delete place sits 32 px apart,
    and Marks' value lines up with the values that have a chevron after them. */
 .page-scan .fp-place-settings .fp-set-group { margin-top: 32px; }
-.page-scan .fp-place-settings .fp-row-value.no-trail { margin-right: 36px; }
+/* Match the trailing 20px chevron and the 6px gap after a value. */
+.page-scan .fp-place-settings .fp-row-value.no-trail { margin-right: 26px; }
 .page-scan .fp-place-settings .fp-row[aria-busy="true"] { opacity: 0.6; }
 
 /* The popover menu (section 5, More on a page): a raised card under its button, 48 px items, a red icon on the
@@ -2596,18 +2605,25 @@ html:has(> body.page-scan) .fp-stage {
 .page-scan .fp-menu-layer::backdrop { background: transparent; }
 .page-scan .fp-menu {
         --border: var(--scan-sheet-edge);
-        position: absolute; min-width: 220px; padding: 6px;
+        position: absolute; min-width: min(224px, 100% - 24px); max-width: calc(100% - 24px); padding: 6px;
+        max-height: calc(100% - 24px); overflow-y: auto; overscroll-behavior: contain;
         display: flex; flex-direction: column;
         background: var(--popover); color: var(--foreground);
         border-radius: var(--radius-lg); box-shadow: var(--shadow-md), inset 0 1px 0 var(--scan-sheet-edge);
         animation: fp-fade-in var(--scan-dur-fade) linear;
       }
 .page-scan .fp-menu-item {
-        display: flex; align-items: center; gap: 12px; height: 48px; padding: 0 12px;
+        display: flex; flex: none; align-items: center; gap: 12px; min-height: 48px; padding: 8px 12px;
         border: 0; border-radius: 8px; background: transparent; color: var(--foreground);
-        font: 500 17px/24px var(--font-sans); letter-spacing: 0.2pt; white-space: nowrap; text-align: left; cursor: pointer;
+        font: 500 17px/24px var(--font-sans); letter-spacing: 0.2pt; overflow-wrap: anywhere; text-align: left; cursor: pointer;
       }
 .page-scan .fp-menu-item:active { background: var(--accent); }
+.page-scan .fp-menu-item .fp-icon { flex: none; color: var(--primary); }
+@media (hover: hover) {
+        .page-scan :is(.fp-menu-item, .fp-settings button.fp-row, .fp-home button.fp-row, .fp-place):hover {
+          background: var(--accent);
+        }
+}
 .page-scan .fp-menu-item:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
 .page-scan .fp-menu-item.is-danger .fp-icon { color: var(--destructive); }
 .page-scan .fp-menu-sep { height: 1px; margin: 4px 6px; background: var(--border); }
@@ -4234,7 +4250,12 @@ html:has(:where(.page-smoke)), .page-smoke {
 .page-scan .fp-room-news.is-warn { align-items: center; }
 .page-scan .fp-room-news.is-warn > .fp-icon { color: var(--warning); }
 .page-scan .fp-room-news-lines { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-.page-scan .fp-room-plan, .page-scan .fp-room-plan.is-empty { height: 240px; margin-top: 16px; }
+.page-scan .fp-room-plan { height: 240px; margin-top: 16px; }
+.page-scan .fp-room-plan.is-empty { height: 72px; }
+.page-scan .fp-room-plan-empty {
+        display: flex; align-items: center; justify-content: center; gap: 10px; height: 100%; padding: 8px 16px;
+        color: var(--muted-foreground); font: var(--scan-type-secondary);
+      }
 /* A room made from a video, photos or a tripod with no distance (A28, 0014): its photo, at the plan's height and Shape only. */
 .page-scan .fp-room-photo { position: relative; height: 240px; margin: 16px 0 0; border-radius: var(--radius-xl); overflow: hidden; background: var(--card); }
 .page-scan .fp-room-photo[hidden], .page-scan .fp-room-photo img[hidden] { display: none; }

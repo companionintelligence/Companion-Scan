@@ -41,7 +41,7 @@ export function companionEdits(editor: Editor) {
   const offered = new Map<string, () => void>()
   let last: { version: string; undo: UndoRename } | undefined
 
-  function offer(label: string, run: () => void) {
+  function offer(label: string, run: () => void, icon: 'locate-fixed' | 'pencil' | 'undo-2' = 'locate-fixed') {
     const id = 'editor:' + ++serial
     const version = editor.version()
     offered.set(id, () => {
@@ -51,7 +51,7 @@ export function companionEdits(editor: Editor) {
     })
     // Keep earlier answers usable without retaining a long walk's entire catalogue.
     if (offered.size > 32) offered.delete('editor:' + (serial - 32))
-    return { id, label }
+    return { id, label, icon }
   }
 
   function matches(query: string) {
@@ -90,7 +90,7 @@ export function companionEdits(editor: Editor) {
     if (/^undo(?: (?:my |the )?(?:last )?(?:rename|name change))?$/i.test(text)) {
       const action = last?.version === editor.version() ? last.undo : null
       if (!action) return local('There’s no recent Companion rename to undo here. Check Undo in the editor for other changes.')
-      return local('Restore “' + action.from + '” in place of “' + action.to + '”?', [offer('Undo rename', action.run)])
+      return local('Restore “' + action.from + '” in place of “' + action.to + '”?', [offer('Undo rename', action.run, 'undo-2')])
     }
     if (!/^(?:rename|highlight)\b/i.test(text)) return null
     const rename = /^rename\s+("[^"]+"|“[^”]+”|.+?)\s+to\s+(.+)$/i.exec(text)
@@ -108,7 +108,8 @@ export function companionEdits(editor: Editor) {
     const where = (t: Match) => t.name + ' · ' + t.room
     const prompt = found.length === 1 ? where(first) + '.' : 'Which object do you mean?'
     return local(prompt + (to ? ' Review the change to “' + to + '” before saving.' : ''), found.map((t, i) =>
-      offer(found.length === 1 ? to ? 'Review rename' : 'Highlight ' + t.name : (i + 1) + '. ' + where(t), () => void choose(t, to || undefined))))
+      offer(found.length === 1 ? to ? 'Review rename' : 'Highlight ' + t.name : (i + 1) + '. ' + where(t),
+        () => void choose(t, to || undefined), to ? 'pencil' : 'locate-fixed')))
   }
 
   function addHighlights(reply: SceneReply) {

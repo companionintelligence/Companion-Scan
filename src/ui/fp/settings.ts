@@ -4,7 +4,7 @@
  * {@link SettingsHandlers}. ./settings-screen.ts reads the state and does the work.
  *
  * The server comes first under its own heading, with what goes to it (Account, Companion Memory, Photos for 3D). A
- * 24 px gap, then the app's own settings. Opening account management takes the person to Companion Hub.
+ * group for this device and one for help and privacy follow. Opening account management takes the person to Companion Hub.
  */
 import type { CaptureProfile } from '../../inference/prompt.ts'
 import { apiBase, isCapacitorShell, isNativeShell } from '../../shared/api-base.ts'
@@ -203,10 +203,11 @@ function serverRow(doc: Document, server: SettingsServer, onClick: () => void): 
 function memoryRow(doc: Document, memory: Exclude<SettingsMemory, null>, server: string): HTMLElement {
   if (memory !== 'not-reachable') {
     const value = memory === 'connected' ? SETTINGS_COPY.memoryConnected : SETTINGS_COPY.memoryNotConnected
-    return fpRow(doc, { title: SETTINGS_COPY.memory, trailing: { kind: 'value', text: value } })
+    return fpRow(doc, { title: SETTINGS_COPY.memory, icon: 'layers', trailing: { kind: 'value', text: value } })
   }
   // Warning, not red: nothing is lost, sending to Memory waits until it can. The pill takes the value's place.
-  return h(doc, 'div', 'fp-row no-lead fp-set-memory', {}, [
+  return h(doc, 'div', 'fp-row fp-set-memory', {}, [
+    h(doc, 'span', 'fp-row-lead', {}, [iconEl(doc, 'layers')]),
     h(doc, 'span', 'fp-row-main', {}, [
       h(doc, 'span', 'fp-row-head', {}, [
         h(doc, 'span', 'fp-row-title', {}, [SETTINGS_COPY.memory]),
@@ -225,7 +226,10 @@ function photosRow(doc: Document, view: SettingsView, server: string, handlers: 
   toggle.setAttribute('aria-labelledby', label.id)
   const line = h(doc, 'span', 'fp-row-meta', { id: 'fp-set-photos-line' }, [photosLine(server)])
   toggle.setAttribute('aria-describedby', line.id)
-  return h(doc, 'div', 'fp-row no-lead fp-set-photos', {}, [h(doc, 'span', 'fp-row-main', {}, [label, line]), toggle])
+  return h(doc, 'div', 'fp-row fp-set-photos', {}, [
+    h(doc, 'span', 'fp-row-lead', {}, [iconEl(doc, 'images')]),
+    h(doc, 'span', 'fp-row-main', {}, [label, line]), toggle,
+  ])
 }
 
 function switchRow(doc: Document, text: string, line: string, on: boolean, onChange: (on: boolean) => void): HTMLElement {
@@ -383,7 +387,7 @@ export function openSettings(doc: Document, initial: SettingsView, handlers: Set
   }), 'manage-account')
 
   const waitingRow = (next: SettingsView) => keyed(fpRow(doc, {
-    title: scansOnPhone(next.waiting),
+    title: scansOnPhone(next.waiting), icon: 'cloud-upload',
     ...(next.server ? { secondary: waitingToSend(next.server.name) } : {}),
     trailing: { kind: 'chevron' }, onClick: () => handlers.openWaiting(),
   }), 'waiting')
@@ -432,13 +436,13 @@ export function openSettings(doc: Document, initial: SettingsView, handlers: Set
           h(doc, 'div', 'fp-row no-lead is-top', {}, [h(doc, 'p', 'fp-row-main fp-t-body', {}, [signedInAs(account.account)])]),
         ]
         if (found) facts.push(h(doc, 'div', 'fp-row no-lead is-top', {}, [h(doc, 'p', 'fp-row-main fp-t-body', {}, [found])]))
-        const out = fpButton(doc, { label: ACCOUNT_COPY.signOut, kind: 'secondary', block: true, onClick: () => handlers.signOut() })
+        const out = fpButton(doc, { label: ACCOUNT_COPY.signOut, icon: 'log-out', kind: 'secondary', block: true, onClick: () => handlers.signOut() })
         out.classList.add('fp-set-change')
         if (phoneAccount()) {
           const host = next.server?.host
           const hint = host ? 'Use a sign-in QR code from ' + host + '. You stay signed in until you approve a switch.'
             : 'Scan a sign-in QR code from your computer to connect to its server.'
-          const change = fpButton(doc, { label: 'Switch account', icon: 'log-in', kind: 'secondary', block: true, onClick: switchAccount })
+          const change = fpButton(doc, { label: 'Switch account', icon: 'circle-user-round', kind: 'secondary', block: true, onClick: switchAccount })
           return [fpList(doc, facts), h(doc, 'p', 'fp-t-secondary fp-pair-hint', {}, [hint]), ...links, change, ...access, out]
         }
         return [fpList(doc, facts), ...links, ...access, out]
@@ -497,9 +501,13 @@ export function openSettings(doc: Document, initial: SettingsView, handlers: Set
 
   const openDeveloperTools = (): void => {
     openChild(ABOUT_COPY.developerTools, 'fp-set-tools', (_body, next) => {
-      const tool = (text: string, which: DeveloperTool): HTMLElement => (
-        fpRow(doc, { title: text, trailing: { kind: 'chevron' }, onClick: () => handlers.openTool(which) })
-      )
+      const toolIcons = {
+        'camera-check': 'camera', 'compass-bench': 'locate-fixed',
+        smoke: 'grid-2x2-check', gimbal: 'rotate-3d',
+      } as const
+      const tool = (title: string, which: DeveloperTool): HTMLElement => fpRow(doc, {
+        title, icon: toolIcons[which], trailing: { kind: 'chevron' }, onClick: () => handlers.openTool(which),
+      })
       return [fpList(doc, [
         // scripts/native/build-web.mjs excludes the browser diagnostics.
         ...(!isNativeShell() ? [
@@ -509,7 +517,7 @@ export function openSettings(doc: Document, initial: SettingsView, handlers: Set
         ] : []),
         offersGimbalLink(doc) ? tool(ABOUT_COPY.gimbalLink, 'gimbal') : null,
         fpRow(doc, {
-          title: ABOUT_COPY.autoPhotos,
+          title: ABOUT_COPY.autoPhotos, icon: 'camera',
           trailing: { kind: 'control', element: keyed(fpSwitch(doc, { label: ABOUT_COPY.autoPhotos, on: next.autoPhotos, onChange: (on) => handlers.setAutoPhotos(on) }), 'auto-photos') },
         }),
         next.frameHeading ? fpRow(doc, { title: ABOUT_COPY.frameHeading, secondary: next.frameHeading }) : null,
@@ -520,7 +528,7 @@ export function openSettings(doc: Document, initial: SettingsView, handlers: Set
   const openAbout = (): void => {
     openChild(SETTINGS_COPY.about, 'fp-set-about', (_body, next) => [
       next.version ? h(doc, 'p', 'fp-page-meta fp-set-version', {}, [versionText(next.version)]) : null,
-      fpList(doc, [fpRow(doc, { title: ABOUT_COPY.developerTools, trailing: { kind: 'chevron' }, onClick: openDeveloperTools })]),
+      fpList(doc, [fpRow(doc, { title: ABOUT_COPY.developerTools, icon: 'settings', trailing: { kind: 'chevron' }, onClick: openDeveloperTools })]),
     ].filter((part): part is HTMLElement => part !== null))
   }
 
@@ -541,12 +549,12 @@ export function openSettings(doc: Document, initial: SettingsView, handlers: Set
     else first.push(fpRow(doc, { title: SETTINGS_COPY.noServer, icon: 'server', trailing: { kind: 'chevron' }, onClick: () => handlers.changeServer() }))
     if (handlers.captureSetup) first.push(fpRow(doc, {
       title: 'Check capture setup', secondary: 'Server, account, Place and processing',
-      icon: 'server', trailing: { kind: 'chevron' }, onClick: handlers.captureSetup,
+      icon: 'grid-2x2-check', trailing: { kind: 'chevron' }, onClick: handlers.captureSetup,
     }))
     if (view.account.state !== 'hidden') {
       const hint = view.account.state === 'signed-in' ? 'Scan QR or switch account' : 'Sign in with QR or code'
       first.push(keyed(fpRow(doc, {
-        title: SETTINGS_COPY.account, ...(phoneAccount() ? { secondary: hint } : {}),
+        title: SETTINGS_COPY.account, icon: 'circle-user-round', ...(phoneAccount() ? { secondary: hint } : {}),
         trailing: { kind: 'chevron' }, onClick: openAccount,
       }), 'account'))
     }
@@ -559,36 +567,40 @@ export function openSettings(doc: Document, initial: SettingsView, handlers: Set
       if (view.waiting > 0) first.push(waitingRow(view))
     }
     const app: HTMLElement[] = [
-      fpRow(doc, { title: SETTINGS_COPY.location, trailing: { kind: 'chevron' }, onClick: openLocation }),
-      fpRow(doc, { title: SETTINGS_COPY.appearance, trailing: { kind: 'value', text: THEME_WORDS[view.theme], opens: true }, onClick: openAppearance }),
+      fpRow(doc, { title: SETTINGS_COPY.location, icon: 'map-pin', trailing: { kind: 'chevron' }, onClick: openLocation }),
+      fpRow(doc, { title: SETTINGS_COPY.appearance, icon: 'moon', trailing: { kind: 'value', text: THEME_WORDS[view.theme], opens: true }, onClick: openAppearance }),
     ]
     // The model that names things on a device comes from the server too (src/inference/model-provisioning.ts).
     if (view.naming && !view.siteWithoutServer) {
       const where = view.naming.where === 'device' ? NAMING_COPY.device : namingOnServer(serverName)
-      app.push(fpRow(doc, { title: NAMING_COPY.title, trailing: { kind: 'value', text: where, opens: true }, onClick: openNaming }))
+      app.push(fpRow(doc, { title: NAMING_COPY.title, icon: 'aperture', trailing: { kind: 'value', text: where, opens: true }, onClick: openNaming }))
     }
     if (view.server && !view.siteWithoutServer && view.naming?.where !== 'device') {
       app.push(keyed(fpRow(doc, {
-        title: SETTINGS_COPY.profile,
+        title: SETTINGS_COPY.profile, icon: 'scan-line',
         trailing: { kind: 'value', text: PROFILE_COPY[view.profile].title, opens: true },
         onClick: openProfile,
       }), 'profile'))
     }
-    app.push(
-      fpRow(doc, { title: SETTINGS_COPY.help, trailing: { kind: 'chevron' }, onClick: () => handlers.help() }),
-      fpRow(doc, { title: SETTINGS_COPY.privacy, trailing: { kind: 'chevron' }, onClick: () => handlers.privacy() }),
+    const support = [
+      fpRow(doc, { title: SETTINGS_COPY.help, icon: 'circle-help', trailing: { kind: 'chevron' }, onClick: () => handlers.help() }),
+      fpRow(doc, { title: SETTINGS_COPY.privacy, icon: 'shield-check', trailing: { kind: 'chevron' }, onClick: () => handlers.privacy() }),
       // Without a sign-in submenu, keep the Hub destination directly accessible.
       ...(view.account.state === 'hidden' ? [manageAccount()] : []),
-      fpRow(doc, { title: SETTINGS_COPY.legal, trailing: { kind: 'chevron' }, onClick: () => handlers.legal() }),
-      fpRow(doc, { title: SETTINGS_COPY.otherDevices, trailing: { kind: 'chevron' }, onClick: openOtherDevices }),
-      fpRow(doc, { title: SETTINGS_COPY.about, trailing: { kind: 'chevron' }, onClick: openAbout }),
-    )
-    const appList = fpList(doc, app)
-    appList.classList.add('fp-set-group')
+      fpRow(doc, { title: SETTINGS_COPY.legal, icon: 'file-text', trailing: { kind: 'chevron' }, onClick: () => handlers.legal() }),
+      fpRow(doc, { title: SETTINGS_COPY.otherDevices, icon: 'smartphone', trailing: { kind: 'chevron' }, onClick: openOtherDevices }),
+      fpRow(doc, { title: SETTINGS_COPY.about, icon: 'info', trailing: { kind: 'chevron' }, onClick: openAbout }),
+    ]
+    const group = (rows: HTMLElement[], label: string) => {
+      const list = fpList(doc, rows, label)
+      list.classList.add('fp-set-group')
+      return [h(doc, 'h2', 'fp-t-heading fp-h-section', {}, [label]), list]
+    }
     redrawKeepingFocus(doc, content, [
       h(doc, 'h2', 'fp-t-heading fp-h-section', {}, [SETTINGS_COPY.serverHeading]),
       fpList(doc, first),
-      appList,
+      ...group(app, SETTINGS_COPY.deviceHeading),
+      ...group(support, SETTINGS_COPY.supportHeading),
     ])
   }
   draw()

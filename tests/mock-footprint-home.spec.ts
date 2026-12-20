@@ -496,7 +496,7 @@ for (const theme of ['dark', 'light'] as const) {
     })
 
     test(`A06, A07 and A08 are drawn (${theme})`, async ({ page }, testInfo) => {
-      const shot = (name: string) => page.screenshot({ path: testInfo.outputPath(`${name}-${theme}.png`) })
+      const shot = (name: string) => page.screenshot({ path: testInfo.outputPath(`${name}-${theme}.png`), animations: 'disabled' })
       await scanServer(page, { places: [place('empty', 'Home', [])], worlds: {} })
       await openHome(page)
       await expect(page.locator('#start-ar-btn')).toBeEnabled({ timeout: 30_000 })
@@ -512,7 +512,7 @@ for (const theme of ['dark', 'light'] as const) {
       await shot('a07')
       await page.getByRole('button', { name: 'Home' }).first().click()
       await expect(page.getByRole('dialog', { name: 'Your places' }).locator('.fp-place-meta').nth(1)).toHaveText('1 room. 40 things.', { timeout: 15_000 })
-      await expect(page.locator('.fp-place-plan svg')).toHaveCount(2, { timeout: 15_000 })
+      await expect(page.locator('.fp-place-plan svg.fp-footprint-svg')).toHaveCount(2, { timeout: 15_000 })
       await shot('a08')
     })
   })

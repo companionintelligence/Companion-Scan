@@ -49,6 +49,7 @@ test('saved Place • review the evidence before choosing a view', async ({ page
       { id: 'find:desk', label: 'bad' }, { id: 'find:custom note', label: 'bad' }],
   } }))
   await openSampleHome(page)
+  await shot(page, 'editor-overview')
   await page.locator('.ed-row[data-room="living"] .ed-row-main').click()
   const trigger = page.locator('#editor-companion').getByRole('button', { name: 'Ask Companion' })
   await trigger.click()

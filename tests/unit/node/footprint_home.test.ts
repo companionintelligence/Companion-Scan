@@ -716,7 +716,8 @@ test('A07: the plan draws the lined-up rooms with their names and dots and each 
   assert.equal(shown(drawing()), false)
   assert.equal(plan.getAttribute('aria-label'), null)
   assert.equal(thumbOf(rowOf('living')).querySelectorAll('.fp-seen').length, 12, 'a footprint shows as it is read')
-  assert.equal(thumbOf(rowOf('hall')).children.length, 0)
+  assert.ok(thumbOf(rowOf('hall')).querySelector('.fp-icon'), 'a room without a floor uses a symbolic icon')
+  assert.equal(thumbOf(rowOf('hall')).querySelectorAll('.fp-seen').length, 0)
 
   const living = rowOf('living')
   home.drawFloors(floors(['living', 'kitchen', 'hall'], ['bedroom']))

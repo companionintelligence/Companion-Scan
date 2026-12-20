@@ -80,13 +80,37 @@ const row = (page: Page, title: string) => settings(page).locator('.fp-row').fil
 test.describe('Settings', () => {
   test.setTimeout(90_000)
 
+  test('settings keep icon and text columns aligned as the viewport changes', async ({ page }) => {
+    await scanServer(page)
+    await openHome(page)
+    await openSettings(page)
+    const rows = settings(page).locator('.fp-row')
+    await expect(rows.first()).toBeVisible()
+    await page.evaluate(() => document.fonts.ready)
+    for (const width of [320, 393, 768]) {
+      await page.setViewportSize({ width, height: 700 })
+      const layout = await rows.evaluateAll(items => items.map(item => ({
+        title: Math.round(item.querySelector('.fp-row-title')!.getBoundingClientRect().left),
+        icon: !!item.querySelector('.fp-row-lead svg'),
+        overflow: item.scrollWidth - item.clientWidth,
+        height: item.getBoundingClientRect().height,
+      })))
+      expect(new Set(layout.map(item => item.title)).size, JSON.stringify(layout)).toBe(1)
+      for (const item of layout) {
+        expect(item.icon).toBe(true)
+        expect(item.overflow).toBeLessThanOrEqual(1)
+        expect(item.height).toBeGreaterThanOrEqual(44)
+      }
+    }
+  })
+
   test('A31: Home\'s Settings opens Settings with every row. Back goes to Home', async ({ page }) => {
     await scanServer(page)
     await openHome(page)
     await openSettings(page)
     const page31 = settings(page)
     await expect(page31.locator('.fp-topbar')).toContainText('Home')
-    await expect(page31.getByRole('heading', { level: 2 })).toHaveText('Your server')
+    await expect(page31.getByRole('heading', { level: 2 })).toHaveText(['Your server', 'This device', 'Help and privacy'])
     const server = page31.locator('.fp-set-server')
     await expect(server).toContainText('localhost')
     await expect(server.locator('.fp-pill')).toHaveText('Connected')
@@ -440,6 +464,13 @@ test.describe('Place settings', () => {
     await openMore(page)
     await expect(page.getByRole('menuitem')).toHaveText(['Place settings', 'Delete place'])
     await expect(page.getByRole('menuitem', { name: 'Place settings' })).toBeFocused()
+    for (const [width, height] of [[320, 568], [568, 200], [393, 852]] as const) {
+      await page.setViewportSize({ width, height })
+      await expect.poll(() => page.getByRole('menu').evaluate(menu => {
+        const box = menu.getBoundingClientRect()
+        return Math.min(box.left, box.top, innerWidth - box.right, innerHeight - box.bottom)
+      })).toBeGreaterThanOrEqual(11)
+    }
     await page.keyboard.press('ArrowDown')
     await expect(page.getByRole('menuitem', { name: 'Delete place' })).toBeFocused()
     await page.keyboard.press('Escape')

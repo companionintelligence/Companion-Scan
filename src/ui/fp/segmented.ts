@@ -1,15 +1,17 @@
 /**
- * The segmented control (the design's section 5): words only (Rooms | Things, Distance | Area), 44 px in a 48 px
+ * The segmented control (the design's section 5): labels with optional decorative icons, at least a 44 px
  * target. The selected segment is raised with an outline and Text at 600; the others are Muted. A segment that isn't
  * there yet (a layer not built) is dashed and not pressable.
  *
  * It is one choice among a few, so screen readers get a radio group (`role="radiogroup"`, `aria-checked`), with the
  * arrow keys moving the choice.
  */
-import { h, setFlag } from './dom.ts'
+import type { LucideName } from '../icons.ts'
+import { h, iconEl, setFlag } from './dom.ts'
 
 export interface SegmentOption {
   label: string
+  icon?: LucideName
   unavailable?: boolean
 }
 
@@ -25,7 +27,9 @@ export function fpSegmented(doc: Document, options: SegmentedOptions): HTMLEleme
   const group = h(doc, 'div', 'fp-seg', { role: 'radiogroup', 'aria-label': options.label })
   let selected = options.selected
   const items = options.options.map((option, index) => {
-    const item = h(doc, 'button', 'fp-seg-item', { type: 'button', role: 'radio' }, [option.label])
+    const item = h(doc, 'button', 'fp-seg-item', { type: 'button', role: 'radio' }, [
+      option.icon ? iconEl(doc, option.icon, 16) : null, option.label,
+    ])
     if (option.unavailable) {
       item.classList.add('is-unavailable')
       item.setAttribute('aria-disabled', 'true')

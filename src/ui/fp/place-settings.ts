@@ -58,14 +58,20 @@ export interface PlaceSettingsPage {
   close(): void
 }
 
+const placeIcons = {
+  name: 'pencil', type: 'house', address: 'map-pin', map: 'map',
+  bigger: 'layers', rooms: 'room-outline', marks: 'locate-fixed', fixes: 'circle-alert',
+} as const
+
 /** A row with its value, opening `onClick` with a chevron, or a fact with none when `onClick` is null. */
-function valueRow(doc: Document, key: string, title: string, value: string, onClick: (() => void) | null): HTMLElement {
+function valueRow(doc: Document, key: keyof typeof placeIcons, title: string, value: string, onClick: (() => void) | null): HTMLElement {
+  const icon = placeIcons[key]
   if (!onClick) {
-    const row = fpRow(doc, { title, trailing: { kind: 'value', text: value } })
+    const row = fpRow(doc, { title, icon, trailing: { kind: 'value', text: value } })
     row.querySelector('.fp-row-value')?.classList.add('no-trail')
     return row
   }
-  return keyed(fpRow(doc, { title, trailing: { kind: 'value', text: value, opens: true }, onClick }), key)
+  return keyed(fpRow(doc, { title, icon, trailing: { kind: 'value', text: value, opens: true }, onClick }), key)
 }
 
 export function openPlaceSettings(doc: Document, initial: PlaceSettingsView, handlers: PlaceSettingsHandlers): PlaceSettingsPage {
