@@ -21,7 +21,9 @@ requested names when ranking the remaining repeats. It can skip an extra query
 when the first requested name fills the last slot.
 
 If a slot is still free, the worker can try up to three missing categories together
-at a smaller scale. This runs once on the same photo and may cost extra time.
+at a smaller scale. A frame with only small fragments skips this extra work.
+The [retry tests](../../tests/unit/python/test_scan_tag_models.py) keep the pass
+available for larger regions and long, thin shapes. For small objects, take a closer photo.
 A hint at 80% of the requested threshold can trigger the search. Only a new detection
 meeting the full threshold and matching the original box with at least 0.70 IoU can
 qualify. At most one extra mask survives, with SAM predicted IoU of at least 0.60.

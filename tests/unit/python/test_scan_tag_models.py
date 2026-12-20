@@ -476,6 +476,22 @@ class GroundedBatch(unittest.TestCase):
             self.assertEqual([d["label"] for d in items], ["rock"])
         detector.compact_boxes.assert_not_called()
 
+    def test_retry_skips_small_fragments_and_retains_large_or_elongated_objects(self):
+        with patch.object(GroundingDinoDetector, "__init__", return_value=None):
+            detector = KeyframeDetector("fixture", "cpu")
+        detector._model = None
+        detector.compact_boxes = Mock(return_value=[])
+        for width, height, retry in [(36, 26, False), (5, 17, False), (86, 83, True), (8, 110, True)]:
+            with self.subTest(width=width, height=height):
+                detector.compact_boxes.reset_mock()
+                detector.detect = Mock(side_effect=[
+                    (320, 240, [.29], [[0, 0, width, height]], ["branch"]),
+                    (320, 240, [], [], []),
+                ])
+                self.assertEqual(detect_boxes(
+                    b"frame", ["branch", "tree"], .30, detector, ["tree"])[2], [])
+                self.assertEqual(detector.compact_boxes.call_count, int(retry))
+
     def test_full_wide_pass_skips_extra_detector_calls(self):
         detector = Mock()
         boxes = [[x, 0, x+5, 12] for x in range(0, 120, 10)]

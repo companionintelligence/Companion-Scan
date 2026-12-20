@@ -274,7 +274,7 @@ class KeyframeDetector(GroundingDinoDetector):
                 self._cache_inputs = False
 
         if weak:
-            selected = _recover_scale(raw, self, set(labels)-set(focus), threshold, weak, selected)
+            selected = _recover_scale(raw, self, set(labels)-set(focus), threshold, weak, selected, width, height)
         return width, height, selected
 
     def _one_frame(self, raw, labels, threshold, focus):
@@ -321,7 +321,7 @@ def _detect_boxes(raw, labels, threshold, detector, focus, *, reuse=False):
     else:
         width, height, selected, weak = _prompt_boxes(raw, labels, threshold, detector, regular)
         if weak:
-            selected = _recover_scale(raw, detector, set(labels)-set(regular), threshold, weak, selected)
+            selected = _recover_scale(raw, detector, set(labels)-set(regular), threshold, weak, selected, width, height)
     if shelf:
         selected = _shelf_proposals(raw, selected, detector, threshold)
     return width, height, selected
@@ -393,12 +393,22 @@ def _box_iou(a, b):
     return overlap / (w*h + u*v - overlap)
 
 
-def _recover_scale(raw, detector, labels, threshold, weak, selected):
+def _recover_scale(raw, detector, labels, threshold, weak, selected, width, height):
     """Require an independent query on a different scale to accept a hint."""
     present = {d["label"] for d in selected}
     missing = [d for d in weak if d["label"] in labels and d["label"] not in present
                and d["confidence"] >= .8 * threshold and
                not any(_box_iou(d, item) >= .7 for item in selected)]
+    # The second image is smaller. Spend that pass on a large feature or
+    # an elongated one with a useful baseline, rather than shrinking a
+    # cluster of small fragments. Keep the original query order and context.
+    def visible(item):
+        _, _, w, h = item["bbox"]
+        return (w*h >= width*height/16 or
+                (max(w, h) >= min(width, height)/8 and max(w, h) >= 2.5*min(w, h)))
+
+    if not any(visible(d) for d in missing):
+        return selected
     queries = list(dict.fromkeys(d["label"] for d in missing))[:3]
     if not queries:
         return selected
