@@ -11,10 +11,11 @@ import { KEYFRAME_CONSENT_KEY } from '../../src/shared/storage-keys.ts'
 
 // A helper plane or an object marker is also a mesh. Count recorded samples
 // separately and check the actual packed positions, even after many resets.
-function samples(scene, bin, name) {
+function samples(scene, bin, name, path) {
   const node = scene.nodes.find(n => n.name === name)
   if (!node) return 0
   const primitive = scene.meshes[node.mesh].primitives[0]
+  if (name === 'point-cloud') assert.equal(primitive.mode, 0, 'expected a POINTS primitive')
   const accessor = scene.accessors[primitive.attributes.POSITION]
   const view = scene.bufferViews[accessor.bufferView]
   assert.equal(view.buffer, 0)
@@ -26,6 +27,7 @@ function samples(scene, bin, name) {
   for (let i = 0; i < accessor.count; i++) {
     const offset = (accessor.byteOffset ?? 0) + i * stride
     assert.ok(offset + 12 <= view.byteLength)
+    if (path) path.push([0, 4, 8].map(d => bin.readFloatLE(start + offset + d)))
     for (let axis = 0; axis < 3; axis++) {
       assert.ok(Number.isFinite(bin.readFloatLE(start + offset + 4 * axis)), name + ' has an invalid position')
     }
@@ -33,9 +35,10 @@ function samples(scene, bin, name) {
   return accessor.count
 }
 
-const { values } = parseArgs({ options: { video: { type: 'string' }, out: { type: 'string' } } })
+const { values } = parseArgs({ options: { upright: { type: 'boolean' }, lateral: { type: 'boolean' }, video: { type: 'string' }, out: { type: 'string' } } })
 const video = values.video && resolve(values.video)
 if (video) await access(video)
+if (values.lateral) assert.ok(video && values.upright, 'Use --lateral with --upright and a lateral video')
 // Isolate each run, including failures. A previous saved GLB or JSON receipt
 // in a reused folder must never count as evidence for a camera-only run.
 const root = values.out ? dirname(resolve(values.out)) : resolve('test-results/xr8-sim')
@@ -88,6 +91,20 @@ try {
       if (match) events.add(match[1])
       if (m.text().startsWith('[8thwall] frame discontinuity ')) trackingResets++
       if (m.text().startsWith('[main] Captured blob:')) events.add('jpeg')
+    })
+    if (phone && values.upright) await page.addInitScript(() => {
+      // A fixed, upright phone pitched down 8°. No poses, map points, camera
+      // positions or labels enter XR8 here. This is an orientation control,
+      // not synchronized motion capture or an accelerometer trajectory.
+      const pitch = 8 * Math.PI / 180
+      const gravity = { x: 0, y: 9.81 * Math.cos(pitch), z: 9.81 * Math.sin(pitch) }
+      setInterval(() => {
+        window.dispatchEvent(new DeviceOrientationEvent('deviceorientation', { alpha: 0, beta: 82, gamma: 0 }))
+        window.dispatchEvent(new DeviceMotionEvent('devicemotion', {
+          acceleration: { x: 0, y: 0, z: 0 }, accelerationIncludingGravity: gravity,
+          rotationRate: { alpha: 0, beta: 0, gamma: 0 }, interval: 16,
+        }))
+      }, 16)
     })
     if (phone) await page.addInitScript(() => {
       // Chromium's virtual camera has no front/back metadata. Keep XR8's
@@ -151,7 +168,8 @@ try {
         const sheet = page.locator('dialog.fp-finish-sheet[open]:not(.is-closing)')
         await expect(sheet).toBeVisible()
         await page.screenshot({ path: resolve(out, 'finish.png') })
-        await sheet.getByLabel('Room name').fill('Workshop replay')
+        const roomName = values.lateral ? 'Lateral replay' : 'Workshop replay'
+        await sheet.getByLabel('Room name').fill(roomName)
         const [response] = await Promise.all([
           page.waitForResponse(r => new URL(r.url()).pathname === '/upload-scan' && r.request().method() === 'POST',
             { timeout: 90_000 }),
@@ -175,15 +193,35 @@ try {
         assert.equal(bytes.readUInt32LE(offset), bin.length)
         assert.ok(scene.buffers[0].byteLength <= bin.length)
         const points = samples(scene, bin, 'point-cloud')
-        const pathVertices = samples(scene, bin, 'camera-path')
+        const path = []
+        const pathVertices = samples(scene, bin, 'camera-path', path)
+        const meta = scene.scenes[scene.scene ?? 0].extras
+        assert.equal(meta.pointCount, points)
+        const ledger = meta.frameEpochs
+        assert.ok(ledger?.epochs?.length)
+        if (!ledger.epochsOmitted) assert.equal(ledger.epochs.reduce((n, row) => n + row.pointCount, 0), points)
         const listing = await page.request.get(new URL('/scans', base).href)
         assert.ok((await listing.json()).some(row => row.filename === filename && row.size === bytes.length))
         const detections = scene.nodes.filter(node => node.extras?.objectId)
         const unplaced = detections.filter(node => node.extras.placement === 'fallback')
         saved = { bytes: bytes.length, nodes: scene.nodes.length, meshes: scene.meshes?.length ?? 0,
-          points, pathVertices, tags: detections.length, photoOnly: unplaced.length }
+          points, pathVertices, epochs: ledger.epochCount, mixedEpochs: ledger.mixedEpochs,
+          trackedSteps: ledger.motion.steps, tags: detections.length, photoOnly: unplaced.length }
+        if (values.lateral) {
+          assert.equal(ledger.epochCount, 1, 'Do not score trajectory across resets')
+          assert.ok(points && path.length >= 3, 'Expected map features and camera motion')
+          // Fixed-height left/right motion keeps Y and Z constant. Report
+          // cross-axis RMS as a fraction of X range, never in guessed metres.
+          const mean = i => path.reduce((n, p) => n + p[i], 0) / path.length
+          const y = mean(1), z = mean(2)
+          const rms = Math.sqrt(path.reduce((d, p) => d + (p[1] - y) ** 2 + (p[2] - z) ** 2, 0) / path.length)
+          const x = path.map(p => p[0])
+          const span = Math.max(...x) - Math.min(...x)
+          assert.ok(span > 0, 'The lateral span must be nonzero')
+          saved.crossAxisRmsOverSpan = rms / span
+        }
         await writeFile(resolve(out, 'replay.glb'), bytes)
-        await expect(page.locator('#room-page-title')).toHaveText('Workshop replay', { timeout: 45_000 })
+        await expect(page.locator('#room-page-title')).toHaveText(roomName, { timeout: 45_000 })
         if (unplaced.length) {
           const place = page.locator('#room-page-check').getByRole('button', { name: 'Place it', exact: true })
           await expect(place).toHaveCount(unplaced.length, { timeout: 20_000 })
@@ -197,6 +235,7 @@ try {
     assert.deepEqual(questions, [], 'Local controls must not submit a Hub question')
     assert.deepEqual(errors, [])
     const record = { profile: phone ? 'synthetic Android camera' : 'desktop', video: !!video && phone,
+      orientation: phone && values.upright ? 'fixed 82° synthetic' : 'browser default',
       events: [...events], trackingResets, saved }
     console.log(record)
     await writeFile(resolve(out, phone ? 'phone.json' : 'desktop.json'), JSON.stringify(record, null, 2))

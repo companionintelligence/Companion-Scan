@@ -57,6 +57,22 @@ After a tracking reset, tapping **Guide rescan** should check the current view a
 
 The steady run without `--video` checks local readiness and Guide. Each run creates a directory under `test-results/xr8-sim`. An explicit `--out` must name a new directory so a failed run cannot inherit an earlier export. The desktop control has previous consent and no live camera. The mobile profile has synthetic video and no consent. Neither should start a 3D photo session. The moving clip saves a scan through a separate request to the temporary API. Check `replay.glb`, `saved.png` and `phone.json`. The runner checks the listed file, packed positions and the number of **Place it** rows for tags without depth. A mesh can be a marker or a helper plane. Read point and path counts separately.
 
+### Check translation with a replayed simulator room
+
+For a positive parallax control, point `REPLAY` at the output of [Meta scene replay](../scripts/meta-scene-replay.mjs). The room directory needs the calibrated keyframes, hashes in `expected.json` and mesh in `room.json`. The [renderer](../tests/support/xr8-parallax.mjs) checks source images and reports minimum image coverage on stderr. Choose a view with good coverage. Missing pixels in the virtual video can look like edges to the tracker.
+
+```sh
+set -o pipefail
+node tests/support/xr8-parallax.mjs "$REPLAY/GameRoom" 14 |   ffmpeg -v error -f rawvideo -pix_fmt rgb24 -s 640x480 -r 24 -i pipe:0     -pix_fmt yuv420p -f yuv4mpegpipe lateral.y4m
+npm run test:xr8:sim -- --upright --lateral --video "$PWD/lateral.y4m"
+```
+
+The camera travels 56 cm from side to side at constant height over a six-second loop. Only the video reaches the camera stream. `--upright` adds a fixed device orientation and gravity at 8° below horizontal. It omits translational acceleration. The tracker receives no simulator poses, depths or points. Use this flag only with matching video.
+
+`--lateral` checks the saved GLB for a nonempty point cloud, one tracking segment, at least three path vertices and nonzero lateral span. In `phone.json`, `saved.crossAxisRmsOverSpan` measures the RMS distance from the expected horizontal line through the mean Y and Z, divided by the observed X span. Zero is ideal. Compare repeated runs with the same input. This diagnostic depends on frame timing and cannot establish metric scale or surface accuracy. A plausible path alone cannot prove depth from a moving crop.
+
+The [scanner](../tests/unit/node/engine_config.test.ts) requests [XR8 world points](https://8thwall.org/docs/api/engine/xrcontroller/configure) and rejects empty slots. [Guidance](../tests/unit/node/rescan_guide.test.ts) should ask for another angle if the current segment has no map. Verify [client actions](../tests/unit/node/scene_client.test.ts) still allow skipping that step. Record photo-only labels separately from mapped points. Inference remains simulated throughout this test.
+
 ## What counts as parity
 
 | Task | Repeatable check | Remaining validation |
