@@ -72,8 +72,11 @@ def encode_instance(detection, mask, predicted_iou):
     y, x = np.flatnonzero(rows), np.flatnonzero(cols)
     buf = io.BytesIO()
     Image.fromarray(mask).save(buf, format="PNG")
+    review = ["near-full-frame"] if area >= 0.9 * mask.size else []
+    if not review and detection.get("needsAnotherView"):
+        review.append("needs-another-view")
     return {"label": detection["label"], "detectorScore": detection["confidence"],
-            "review": ["near-full-frame"] if area >= 0.9 * mask.size else [],
+            "review": review,
             "predictedIoU": round(float(predicted_iou), 4) if predicted_iou is not None else None, "areaPx": area,
             "centroidPx": [round(float(x @ cols[x]) / area, 2), round(float(y @ rows[y]) / area, 2)],
             "bboxPx": [int(x.min()), int(y.min()), int(x.max()), int(y.max())],
@@ -297,9 +300,38 @@ def _detect_boxes(raw, labels, threshold, detector, focus, *, reuse=False):
         width, height, selected = detector.focused_boxes(raw, labels, threshold, regular)
     else:
         width, height, selected = _prompt_boxes(raw, labels, threshold, detector, regular)
-    if shelf and len(selected) < MAX_INSTANCES:
-        selected = proposals([*selected, *detector.shelf_boxes(raw, threshold, selected)])
+    if shelf:
+        selected = _shelf_proposals(raw, selected, detector, threshold)
     return width, height, selected
+
+
+def _shelf_proposals(raw, selected, detector, threshold):
+    """A focused query may refine a weak rack, never displace a different class."""
+    shelves = [d for d in selected if d["label"] in ("shelf", SHELVING)]
+    # A single plank need not have uprights. Only question a lone unit that
+    # the broad pass itself scored below half confidence.
+    weak = (shelves[0] if len(shelves) == 1 and shelves[0]["label"] == SHELVING
+            and shelves[0]["confidence"] < .5 else None)
+    full = len(selected) >= MAX_INSTANCES
+    if full and weak is None:
+        return selected
+    focused = detector.shelf_boxes(raw, threshold, selected)
+    if weak and not focused:
+        # Keep the mask available in the photo without lifting a placement.
+        return [dict(d, needsAnotherView=True) if d is weak else d for d in selected]
+    if not full:
+        return proposals([*selected, *focused])
+    if weak and focused:
+        # At capacity, update only that same slot when a braced rack
+        # overlaps its proposal and wins by at least ten score points.
+        rack = focused[0]
+        x, y, w, h = weak["bbox"]
+        a, b, c, d = rack["bbox"]
+        if (rack["confidence"] >= weak["confidence"] + .1 and
+                max(x, a) < min(x+w, a+c) and max(y, b) < min(y+h, b+d)):
+            # Process foreground masks first so the rack can exclude them.
+            return [item for item in selected if item is not weak] + [rack]
+    return selected
 
 
 def _prompt_boxes(raw, labels, threshold, detector, focus):

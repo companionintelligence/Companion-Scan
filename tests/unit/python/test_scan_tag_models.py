@@ -305,6 +305,45 @@ class GroundedBatch(unittest.TestCase):
         self.assertEqual(result[:-1], full[:-1])
         self.assertEqual(result[-1]["label"], "shelving unit")
 
+    @unittest.skipIf(np is None, "requires NumPy")
+    def test_lone_uncorroborated_rack_stays_in_photo_review(self):
+        with patch.object(GroundingDinoDetector, "__init__", return_value=None):
+            detector = KeyframeDetector("fixture", "cpu")
+        detector.shelf_boxes = Mock(return_value=[])
+        for label, score, focus, expected in [
+            ("shelving unit", .4, ["shelving unit"], ["needs-another-view"]),
+            ("shelving unit", .5, ["shelving unit"], []),
+            ("shelving unit", .4, [], []),
+            ("shelf", .4, ["shelving unit"], []),
+        ]:
+            with self.subTest(label=label, score=score, focus=focus):
+                detector.detect = Mock(return_value=(40, 30, [score], [[5, 5, 30, 26]], [label]))
+                selected = detect_boxes(b"photo", [label], .3, detector, focus)[2]
+                self.assertEqual(len(selected), 1)
+                pixels = np.eye(10, dtype=bool)
+                self.assertEqual(encode_instance(selected[0], pixels, .85)["review"], expected)
+                self.assertEqual(encode_instance(selected[0], ~pixels, .85)["review"], ["near-full-frame"])
+
+    def test_full_frame_may_refine_only_its_single_uncertain_rack_slot(self):
+        with patch.object(GroundingDinoDetector, "__init__", return_value=None):
+            detector = KeyframeDetector("fixture", "cpu")
+        others = [dict(label="drill", bbox=[i*5, 0, 4, 4], confidence=.31) for i in range(11)]
+        rack = dict(label="shelving unit", bbox=[15, 0, 30, 32], confidence=.35)
+        crop = dict(label="shelving unit", bbox=[30, 4, 28, 32], confidence=.60,
+                    focusLabel="shelving unit", region=(30, 4, 60, 40))
+        def choose(full, focused):
+            detector.focused_boxes = Mock(return_value=(64, 48, full))
+            detector.shelf_boxes = Mock(return_value=[focused])
+            return detect_boxes(b"photo", ["drill", "shelving unit"], .3, detector, ["drill", "shelving unit"])[2]
+
+        full = [rack, *others]
+        self.assertEqual(choose(full, crop), [*others, crop])
+        self.assertEqual(choose(full, dict(crop, confidence=.36)), full)
+        self.assertEqual(choose(full, dict(crop, bbox=[50, 4, 9, 32])), full)
+        for protected in [[dict(rack, confidence=.8), *others], [rack, dict(rack, label="shelf"), *others[:-1]]]:
+            self.assertEqual(choose(protected, crop), protected)
+            detector.shelf_boxes.assert_not_called()
+
     def test_focus_recovers_other_trunks_without_evicting_or_repeating_wide_hits(self):
         detector = Mock()
         detector.detect.side_effect = [

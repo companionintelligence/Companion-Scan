@@ -471,6 +471,16 @@ class GeometryTests(unittest.TestCase):
         self.assertEqual([tag["label"] for tag in tags], ["chair"])
         self.assertEqual(len(tags[0]["views"]), 2)
 
+    def test_repeated_unconfirmed_racks_stay_in_photo_review_with_valid_depth(self):
+        self.add_frame()
+        self.add_frame()
+        for frame in self.frames:
+            frame["instances"][0].update(label="shelving unit", review=["needs-another-view"])
+        tags = lift(self.folder, self.frames)
+        self.assertEqual([tag["label"] for tag in tags], ["chair"])
+        for frame in self.frames:
+            self.assertEqual(frame["instances"][0]["review"], ["needs-another-view"])
+
     def test_reject_mixed_epochs(self):
         self.add_frame()
         self.add_frame(epoch=2)
