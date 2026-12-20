@@ -141,6 +141,8 @@ Near a silhouette, matches on the foreground can pull nearby background points f
 
 The [silhouette tests](../tests/unit/python/test_webxr_stereo.py) require five verified neighbours in each 3 × 7 strip immediately left and right of a sample. Strips centred four pixels away check both sides on each axis, including above and below horizontal edges. If every ray in the 7 × 7 reprojection patch has geometric support, the same check can use strips two pixels away on both axes. A gap in texture can then leave a valid centre sample intact. The GLB records `precision: true` and counts dropped samples as `oneSided`. This can remove valid points on thin objects. Compare coverage and error on the same views before choosing a mode.
 
+The [precision regression tests](../tests/unit/python/test_webxr_stereo.py) also cover faint texture and voxel selection. With `--precision`, a fully supported 7 × 7 patch can use the horizontal contrast in its 15 × 15 footprint. Only gradients with supported samples on both sides contribute to this wider check. The centre still needs its own stereo matches and reprojection evidence. If several accepted points land in one 1 cm voxel, the solver prefers a fully supported patch with the smallest mean squared depth difference from its 7 × 7 neighbourhood. Ties and groups with no complete patch preserve capture order. The solver keeps the original colour and position. This can favour flatter surfaces, so check steep faces and fine details as well as the total cell count.
+
 For a simulator comparison, create one new synthetic run with four camera positions in the same replay frame. Use `3,4,5,6` in Furniture-filled Room and L-shape Room and `0,1,2,3` elsewhere. Keep separate visits and rooms in separate runs.
 
 ```sh

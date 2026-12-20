@@ -8,6 +8,7 @@ import io
 import json
 from pathlib import Path
 import struct
+from typing import NamedTuple, Optional
 
 import cv2
 import numpy as np
@@ -286,7 +287,13 @@ def in_free_space(points, row, depth):
     return conflicts
 
 
-def distinguishable(rows, image, depth):
+def complete_patch(surface):
+    """All 49 estimated depths around the candidate passed the geometry test."""
+    return cv2.erode(surface.astype('uint8'), np.ones((7, 7), 'uint8'),
+                     borderType=cv2.BORDER_CONSTANT, borderValue=0) > 0
+
+
+def distinguishable(rows, image, depth, *, surface=None):
     """Screen faint, faraway matches before adding them to another view.
 
     A 10 cm increase in axial depth changes disparity by approximately
@@ -298,23 +305,46 @@ def distinguishable(rows, image, depth):
     baseline = min(abs((camera(rows[i])[1]-pos) @ rot[:, 0]) for i in (0, 2))
     gray = cv2.cvtColor(image, cv2.COLOR_RGB2GRAY)
     dx = cv2.Sobel(gray, cv2.CV_32F, 1, 0, ksize=1, scale=.5)
-    rms = np.sqrt(cv2.boxFilter(dx*dx, -1, (9, 9)))
+    energy = dx*dx
+    rms = np.sqrt(cv2.boxFilter(energy, -1, (9, 9)))
+    if surface is not None:
+        # A faint patch can be part of a fully matched surface. The union
+        # of its 7x7 local checks, each 9x9, spans 15x15. Keep the same RMS
+        # threshold over that footprint. Both horizontal gradient samples
+        # must be supported, and the entire inner patch must be intact.
+        strip = cv2.erode(surface.astype('uint8'), np.ones((1, 3), 'uint8'),
+                          borderType=cv2.BORDER_CONSTANT, borderValue=0)
+        wide = cv2.boxFilter(energy * strip, -1, (15, 15), borderType=cv2.BORDER_CONSTANT)
+        rms = np.where(complete_patch(surface), np.maximum(rms, np.sqrt(wide)), rms)
     return (depth > 0) & (.10*k[0, 0]*baseline*rms >= .75*depth*(depth+.10))
 
 
-def supported_patch(depth):
-    """Require a local surface around each stereo sample, without closing gaps."""
+def patch_sums(depth, width):
+    """Squared depth changes around the centre, excluding absent samples."""
     valid = (depth > 0) & np.isfinite(depth)
     z = np.where(valid, depth, 0.)
 
     def total(v):
-        return cv2.boxFilter(v, cv2.CV_64F, (9, 9), normalize=False, borderType=cv2.BORDER_CONSTANT)
+        return cv2.boxFilter(v, cv2.CV_64F, (width, width), normalize=False, borderType=cv2.BORDER_CONSTANT)
 
     count = total(valid.astype('float64'))
     # Sum (neighbour - centre)^2 over supported rays. An isolated
     # candidate or a patch straddling an occlusion can have very high
     # horizontal contrast even when its depth is poorly constrained.
     squared = total(z*z) - 2*z*total(z) + count*z*z
+    return valid, count, squared
+
+
+def patch_error(depth, surface):
+    """Only rank fully supported patches. A gap can hide a depth step."""
+    _, count, squared = patch_sums(depth, 7)
+    error = np.maximum(0., squared)/np.maximum(1, count)
+    return np.where(complete_patch(surface), error, np.inf)
+
+
+def supported_patch(depth):
+    """Require a local surface around each stereo sample, without closing gaps."""
+    valid, count, squared = patch_sums(depth, 9)
     return valid & (count >= 41) & (squared <= count*.05**2)
 
 
@@ -387,32 +417,44 @@ def silhouette_support(valid, surface=None):
     if surface is None:
         return near & outer
     # A texture gap can break the outer strips on an otherwise solid surface.
-    # Only shorten the vertical check when the entire 7x7 reprojection patch
+    # Only shorten the outer checks when the entire 7x7 reprojection patch
     # has geometrically supported stereo depths. The centre and both pairs
     # of nearby strips must still pass the photometric checks.
-    complete = cv2.erode(surface.astype('uint8'), np.ones((7, 7), 'uint8'),
-                         borderType=cv2.BORDER_CONSTANT, borderValue=0)
-    return near & (outer | ((complete > 0) & lateral_support(valid.T).T))
+    return near & (outer | (complete_patch(surface) & lateral_support(valid.T).T))
+
+
+class Sweep(NamedTuple):
+    rows: list
+    points: np.ndarray
+    rgb: np.ndarray
+    depth: np.ndarray
+    weak: int
+    unsupported: int
+    ambiguous: int
+    one_sided: Optional[int]
+    error: Optional[np.ndarray]
 
 
 def combine(sweeps, rejected):
     """Merge accepted sweeps in one calibrated frame. Keep original samples only."""
-    ref = sweeps[0][0][1]
-    parts, ledger = [], []
-    for rows, points, rgb, _, weak, unsupported, ambiguous, one_sided in sweeps:
+    ref = sweeps[0].rows[1]
+    parts, ledger, errors = [], [], []
+    for sweep in sweeps:
+        rows, points, rgb = sweep.rows, sweep.points, sweep.rgb
         anchor = rows[1]
         require((anchor['arRunId'], anchor['epoch']) == (ref['arRunId'], ref['epoch']),
                 'Sweeps must share a tracking frame')
         conflicts = np.zeros(len(points), dtype=bool)
-        for other, _, _, depth, _, _, _, _ in sweeps:
-            if other is not rows:
-                conflicts |= in_free_space(points, other[1], depth)
-        raw = len(points)+weak+unsupported+ambiguous+(one_sided or 0)
+        for other in sweeps:
+            if other.rows is not rows:
+                conflicts |= in_free_space(points, other.rows[1], other.depth)
+        raw = len(points)+sweep.weak+sweep.unsupported+sweep.ambiguous+(sweep.one_sided or 0)
         ledger.append(dict(indices=[r['index'] for r in rows], raw=raw,
-                           lowSignal=weak, unsupportedPatch=unsupported, ambiguousDepth=ambiguous,
-                           conflicts=int(conflicts.sum())))
-        if one_sided is not None:
-            ledger[-1]['oneSided'] = one_sided
+                           lowSignal=sweep.weak, unsupportedPatch=sweep.unsupported,
+                           ambiguousDepth=sweep.ambiguous, conflicts=int(conflicts.sum())))
+        if sweep.one_sided is not None:
+            ledger[-1]['oneSided'] = sweep.one_sided
+            errors.append(sweep.error[~conflicts])
         parts.append((points[~conflicts], rgb[~conflicts]))
     xyz, colours = (np.concatenate(v) for v in zip(*parts))
     require(len(xyz), 'No consistent samples across sweeps')
@@ -421,7 +463,13 @@ def combine(sweeps, rejected):
     # averaging different physical surfaces into an unsupported point.
     voxels = np.floor(xyz.astype('<f4').astype(float)/.01).astype('int32')
     keys = np.ascontiguousarray(voxels).view('V12').ravel()
-    kept = np.sort(np.unique(keys, return_index=True)[1])
+    if errors:
+        # Prefer the candidate closest to its local surface. Stable ties
+        # retain the original sweep and raster order. Never blend colours.
+        order = np.argsort(np.concatenate(errors), kind='stable')
+        kept = np.sort(order[np.unique(keys[order], return_index=True)[1]])
+    else:
+        kept = np.sort(np.unique(keys, return_index=True)[1])
     end = offset = 0
     for item, (points, _) in zip(ledger, parts):
         end += len(points)
@@ -451,8 +499,8 @@ def solve_sweeps(folder, groups, *, precision=False):
         frame = current
         try:
             xyz, rgb, depth, _ = fuse(rows, images, precision=precision)
-            signal = distinguishable(rows, images[1], depth)
             surface = supported_patch(depth)
+            signal = distinguishable(rows, images[1], depth, surface=surface if precision else None)
             supported = signal & surface
             verified = supported & reprojection_support(rows, images, depth)
             keep = silhouette_support(verified, surface) if precision else verified
@@ -465,8 +513,12 @@ def solve_sweeps(folder, groups, *, precision=False):
             continue
         strong, solid = int(signal.sum()), int(supported.sum())
         clear = int(verified.sum()) if precision else count
-        sweeps.append((rows, xyz[samples], rgb[samples], np.where(keep, depth, 0),
-                       len(xyz)-strong, strong-solid, solid-clear, clear-count if precision else None))
+        # Rank before filtering, so the support cannot improve merely by
+        # removing inconsistent neighbours from a candidate's patch.
+        error = patch_error(depth, surface)[keep] if precision else None
+        sweeps.append(Sweep(rows, xyz[samples], rgb[samples], np.where(keep, depth, 0),
+                            len(xyz)-strong, strong-solid, solid-clear,
+                            clear-count if precision else None, error))
     require(len(sweeps) >= 2, 'Need two supported sweeps')
     return sweeps, rejected
 

@@ -393,6 +393,72 @@ class WebXRStereo(unittest.TestCase):
         depth[118:122, 158:162] = 0
         self.assertFalse(stereo.in_free_space(pts, row, depth).any())
 
+    def test_precision_chooses_a_supported_ray_and_keeps_source_order_on_ties(self):
+        rows, _ = self.load()
+        # Two pairs in shared 1 cm voxels. The second sweep has a flatter
+        # patch for the first pair. The second pair ties and stays first.
+        points = np.array([[.002, .002, 1.002], [.022, .002, 1.002]])
+        depth = np.zeros((240, 320))
+        def sweep(shift, score):
+            colours = np.full((2, 3), 100 if shift else 42, 'uint8')
+            return stereo.Sweep(rows, points+shift, colours, depth, 0, 0, 0, 0, np.array(score))
+
+        a, b = sweep(0, [.001, 0]), sweep(.002, [0, 0])
+        xyz, rgb, meta = stereo.combine([a, b], [])
+        np.testing.assert_array_equal(xyz, [a.points[1], b.points[0]])
+        np.testing.assert_array_equal(rgb, [a.rgb[1], b.rgb[0]])
+        self.assertEqual([(r['offset'], r['count'], r['duplicates']) for r in meta['sweeps']],
+                         [(0, 1, 1), (1, 1, 1)])
+
+    def test_voxel_ranking_requires_an_intact_patch_and_favours_a_local_fit(self):
+        depth = np.ones((21, 21))
+        depth[5, 4] = 0
+        depth[6, 4] = np.nan
+        depth[7, 7] += .035
+        surface = stereo.supported_patch(depth)
+        gap = stereo.patch_error(depth, surface)
+        self.assertTrue(np.isinf(gap[7, 7]))
+        self.assertTrue(np.isinf(gap[2, 3]))
+        self.assertAlmostEqual(gap[7, 8], .035**2/49)
+        depth[5:7, 4] = 1.
+        solid = stereo.patch_error(depth, stereo.supported_patch(depth))
+        self.assertAlmostEqual(solid[7, 7], 48*.035**2/49)
+        self.assertLess(solid[7, 8], solid[7, 7])
+        self.assertTrue(np.isinf(solid[3, 3]))
+        self.assertAlmostEqual(solid[14, 14], 0.)
+
+    def test_wider_signal_requires_surface_continuity_and_matching_support(self):
+        rows, _ = self.load()
+        d = np.full((240, 320), 1.6)
+        # A thin vertical line just outside the usual 9x9 footprint.
+        image = np.full((240, 320, 3), 128, np.uint8)
+        image[:, 166] = 172
+        surface = np.ones_like(d, bool)
+        self.assertFalse(stereo.distinguishable(rows, image, d)[120, 160])
+        self.assertTrue(stereo.distinguishable(rows, image, d, surface=surface)[120, 160])
+        # The wider footprint must not borrow an edge from a different
+        # surface, bridge a missing corner or manufacture a missing ray.
+        for area in (np.s_[117:118, 157:158], np.s_[:, 165:168], np.s_[120:121, 160:161]):
+            broken = surface.copy()
+            broken[area] = False
+            self.assertFalse(stereo.distinguishable(rows, image, d, surface=broken)[120, 160])
+        d[120, 160] = 0
+        self.assertFalse(stereo.distinguishable(rows, image, d, surface=surface)[120, 160])
+
+    def test_precision_signal_keeps_the_distance_and_contrast_floor(self):
+        rows, _ = self.load()
+        d = np.full((240, 320), 1.6)
+        surface = np.ones_like(d, bool)
+        image = np.full((240, 320, 3), 128, np.uint8)
+        self.assertFalse(stereo.distinguishable(rows, image, d, surface=surface).any())
+        image[:, 166] = 148
+        self.assertTrue(stereo.distinguishable(rows, image, d, surface=surface)[120, 160])
+        rows[0]['pose']['position']['z'] = 3.04
+        self.assertFalse(stereo.distinguishable(rows, image, d * 3, surface=surface)[120, 160])
+        image[:] = 128
+        image[126] = 172
+        self.assertFalse(stereo.distinguishable(rows, image, d, surface=surface).any())
+
     def test_distance_gate_uses_both_baselines_and_horizontal_signal(self):
         rows, _ = self.load()
         y, x = np.indices((240, 320))
