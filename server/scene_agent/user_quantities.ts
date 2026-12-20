@@ -85,26 +85,52 @@ function count(value: string) {
 
 // Sum only a complete additive list. A size written as width by height,
 // a range or a conversion request has different semantics and must defer.
-function reportedTotal(text: string): Quantity | null {
-  const parsed = parse(text, 6)
+function measuredParts(text: string): Quantity[] | null {
+  // A declared list size is a cross-check, never a term to add. Normalize
+  // just that slot so parse() still rejects every stray number elsewhere.
+  const list = text.replace(/^(\s*(?:i|we) (?:measured|weighed|recorded) )([2-6]) (?=[a-z])/i,
+    (_, start: string, n: string) => start + small[Number(n)] + ' ')
+  const parsed = parse(list, 6)
   if (!parsed || parsed.values.length < 2) return null
   const { words, values } = parsed
-  const sum = /^(?:i|we) (?:measured|weighed|recorded) @(?:, (?:and )?@| (?:and|plus) @){1,5}\. what(?: is|'s) the (?:total|combined) (length|mass|weight)\??$/.exec(words)
+  const sum = /^(?:i|we) (?:measured|weighed|recorded) (?:([a-z]+) (lengths|pieces|segments|portions|weights|masses)(?: of [a-z]{2,24})?[:,] )?@(?:, (?:and )?@| (?:and|plus) @){1,5}\. what(?: is|'s) (?:the|their) (?:total|combined) (length|mass|weight)(?: before (?:cutting|trimming))?\??$/.exec(words)
   if (!sum) return null
-  const dimension = sum[1] === 'length' ? 'length' : 'mass'
+  const [, declared, kind, unit] = sum
+  const dimension = unit === 'length' ? 'length' : 'mass'
+  if (declared && count(declared) !== values.length) return null
+  if (kind && kind !== 'pieces' && (dimension === 'length') !== /^(lengths|segments)$/.test(kind)) return null
   if (values.some(v => v.dimension !== dimension)) return null
-  return { dimension, amount: values.reduce((n, v) => n + v.amount, 0) }
+  return values
+}
+
+function totalOf(values: Quantity[]): Quantity {
+  return { dimension: values[0].dimension, amount: values.reduce((n, v) => n + v.amount, 0) }
 }
 
 function additiveMeasurement(question: string, previous?: string) {
-  const total = reportedTotal(question)
-  if (total) return 'From your measurements, the total is ' + difference(total, { ...total, amount: 0 }) + '.'
+  const parts = measuredParts(question)
+  if (parts) {
+    const total = totalOf(parts)
+    return 'From your measurements, the total is ' + difference(total, { ...total, amount: 0 }) + '.'
+  }
   if (!previous) return null
   const current = parse(question)
-  if (!current || !/^i have @ available\. how much (?:is left|remains)\??$/.test(current.words)) return null
-  const required = reportedTotal(previous)
+  if (!current) return null
+  const omit = /^if (?:i|we) (?:discard|remove|omit) the (shortest|longest|lightest|heaviest) (?:piece|part|segment|portion), (what total is left|how much (length|mass|weight) is left)\??$/.exec(current.words)
+  if (!omit && !/^i have @ available\. how much (?:is left|remains)\??$/.test(current.words)) return null
+  const prior = measuredParts(previous)
+  if (!prior) return null
+  const required = totalOf(prior)
+  if (omit) {
+    const length = required.dimension === 'length'
+    if (length !== /^(shortest|longest)$/.test(omit[1]) || (omit[3] && length !== (omit[3] === 'length'))) return null
+    const select = /^(shortest|lightest)$/.test(omit[1]) ? Math.min : Math.max
+    const amount = select(...prior.map(v => v.amount))
+    return 'From your measurements, removing one ' + omit[1] + ' piece leaves ' +
+      difference(required, { ...required, amount }) + '.'
+  }
   const available = current.values[0]
-  if (!required || required.dimension !== available.dimension) return null
+  if (required.dimension !== available.dimension) return null
   return 'Using your reported total, you have ' + (available.amount >= required.amount
     ? difference(available, required) + ' left.' : 'a shortfall of ' + difference(required, available) + '.')
 }
@@ -115,11 +141,13 @@ function countedStock(question: string, previous?: string) {
   const correction = /^correction[, :] +i ([a-z]+) (\w{1,8}) instead\. how many (?:are left|remain)\??$/.exec(question)
   const source = correction ? previous?.trim().toLowerCase() : question
   if (!source) return null
-  const report = /^(?:i|we) (?:have|counted|verified) (\w{1,8}) ([a-z]{2,22}s)\. (?:i|we) ([a-z0-9, ]{3,160})\. how many (?:([a-z]{2,22}s) )?(?:are left|remain)\??$/.exec(source)
-  if (!report || !countable(report[2]) || (report[4] && report[4] !== report[2])) return null
-  const moves = report[3].split(/, (?:then )?| (?:and|then) /)
+  const report = /^(?:i|we) (?:have|counted|verified) (\w{1,8}) (?:(wooden|wood|metal|plastic|steel|paper|glass|cardboard|aluminum|aluminium|ceramic|fabric) )?([a-z]{2,22}s)\. (?:i|we) ([a-z0-9, ]{3,160})\. how many (?:([a-z]{2,22}s) )?(?:are left|remain)\??$/.exec(source)
+  if (!report) return null
+  const [, initial, material, subject, movements, requested] = report
+  if (!countable(subject) || (requested && requested !== subject)) return null
+  const moves = movements.split(/, (?:then )?| (?:and|then) /)
   if (moves.length > 5) return null
-  let amount = count(report[1])
+  let amount = count(initial)
   if (amount < 0) return null
   let changed = false
   let expression = String(amount)
@@ -137,7 +165,8 @@ function countedStock(question: string, previous?: string) {
     expression += (incoming ? ' + ' : ' − ') + n
   }
   if (correction && !changed) return null
-  return 'From your figures, ' + amount + ' in total (' + expression + '), assuming no other changes.'
+  const scope = material ? ' for ' + material + ' ' + subject : ''
+  return 'From your figures, ' + amount + ' in total' + scope + ' (' + expression + '), assuming no other changes.'
 }
 
 function countable(noun: string) {

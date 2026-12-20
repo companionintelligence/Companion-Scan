@@ -199,3 +199,36 @@ test('a complete additive request uses compatible units, an explicit total and t
     'I measured 5 cm and 4 cm. What is the total length? Do not include the first number.',
   ]) assert.equal(reportedCalculation(q,[]),null,q)
 })
+
+test('a material qualifier stays in scope across stock changes and a single correction', () => {
+  const initial = 'We counted twelve steel brackets. We added 5 and used 4. How many brackets remain?'
+  assert.match(reportedCalculation(initial, [])!, /13 in total.*steel brackets/)
+  assert.match(reportedCalculation('Correction, I used 6 instead. How many remain?', [user(initial)])!, /11 in total.*steel brackets/)
+  for (const q of [
+    initial.replace('steel brackets', 'possible brackets'),
+    initial.replace('brackets remain', 'screws remain'),
+    initial.replace('steel brackets', 'metal tags'),
+    initial.replace('added 5', 'added 5 screws'),
+    initial.replace('steel brackets', 'missing brackets'),
+    initial.replace('steel brackets', 'steel plates and brackets'),
+  ]) assert.equal(reportedCalculation(q, []), null, q)
+})
+
+test('declared measurement lists check cardinality, compatible axes and the last supplied report', () => {
+  const list = 'We measured four pieces of cable: 2 m, 750 mm, 40 cm and 14 cm. What is their combined length?'
+  assert.match(reportedCalculation(list, [])!, /3\.29 m/)
+  assert.match(reportedCalculation(list.replace('four', '4'), [])!, /3\.29 m/)
+  const omit = 'If I remove the longest piece, how much length is left?'
+  assert.match(reportedCalculation(omit, [user(list), assistant('It is 5 m.')])!, /1\.29 m/)
+  assert.equal(reportedCalculation(omit, [assistant(list)]), null)
+  const mass = 'I weighed two portions of rice, 0.125 kg and 80 g. What is the total weight?'
+  assert.match(reportedCalculation(mass, [])!, /205 g/)
+  assert.equal(reportedCalculation(omit, [user(mass)]), null)
+  for (const q of [
+    list.replace('four', 'five'), list.replace('four', '3'), list.replace('40 cm', '40 kg'),
+    list.replace('pieces', 'widths'), list.replace('and', 'or'), list.replace('and', 'minus'),
+    list.replace('14 cm', 'about 14 cm'), list.replace('cable', 'chemical'),
+    list.replace('combined length?', 'combined length excluding scrap?'),
+    mass.replace('weight', 'length'),
+  ]) assert.equal(reportedCalculation(q, []), null, q)
+})
