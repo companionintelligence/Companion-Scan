@@ -407,7 +407,6 @@ export class EighthWallProvider implements ARProvider, ImageHitTestContract {
   private _clearMap(): void {
     this._latestWorldPoints = []
     this._mapTracks.clear()
-    this._hasPointMap = false
   }
 
   /** Accept only repeated XR8 ids from one uninterrupted map. Retain one
@@ -416,7 +415,9 @@ export class EighthWallProvider implements ARProvider, ImageHitTestContract {
   private _readMap(value: unknown): boolean {
     if (!Array.isArray(value) || !value.some(v => v && typeof v === 'object' && 'id' in v)) {
       this._clearMap()
-      return false
+      // Once the engine supplies track ids, a missing map is a gap, not
+      // permission to import unverified grid hits or legacy points.
+      return this._hasPointMap
     }
     const tracks = new Map<number, MapTrack>()
     const points: Point3[] = []
@@ -1327,6 +1328,7 @@ export class EighthWallProvider implements ARProvider, ImageHitTestContract {
     this._tickPixelArray = null
     this._feedPoseAtMs = null
     this._clearMap()
+    this._hasPointMap = false
     this._engineScale.reset()
     this._disarmCameraPromptRuling()
     // A pending ruling outlives the session it was judging otherwise, and would

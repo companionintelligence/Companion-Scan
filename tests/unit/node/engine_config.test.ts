@@ -1463,3 +1463,27 @@ test('scanner: repeated ids require lateral motion, stable positions and a conti
   assert.deepEqual(provider.featurePoints(1), [], 'a rejected map cannot fall through to grid probes')
   provider.stop()
 })
+
+test('an identified map cannot fall back to unverified grid samples during a gap or recovery', async t => {
+  captureConsole(t)
+  const { provider, engine } = await startedProvider('', { hit: 'point' })
+  const point = { x: 0, y: 1.4, z: -2 }
+  const map = [{ id: 3, confidence: 1, position: point }]
+  const observe = (x: number, worldPoints?: typeof map, status = 'NORMAL') => {
+    engine.capture().onUpdate?.({ processCpuResult: { reality: {
+      ...realityFrame(status, 1.4).reality as object,
+      position: { x, y: 1.4, z: 0 }, worldPoints, points: [point],
+    } } })
+    return provider.featurePoints(1)
+  }
+  assert.deepEqual(observe(0, map), [])
+  assert.deepEqual(observe(.05, map), [point])
+  assert.deepEqual(observe(.10, []), [])
+  assert.deepEqual(provider.featurePoints(1), [])
+  assert.deepEqual(observe(.15), [])
+  assert.deepEqual(observe(.16, [], 'LIMITED'), [])
+  assert.deepEqual(observe(.17, []), [])
+  assert.deepEqual(observe(.2, map), [])
+  assert.deepEqual(observe(.25, map), [point])
+  provider.stop()
+})
