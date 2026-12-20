@@ -14,6 +14,8 @@ name=${2:?Expected AVD name}
 output=${VOICE_REPLAY_WAV:-}
 lead=${VOICE_REPLAY_LEAD_MS:-0}
 load=${VOICE_REPLAY_LOAD:-false}
+early=${VOICE_REPLAY_STOP_QUEUED:-false}
+[[ $early == true || $early == false ]] || exit 2
 [[ $lead =~ ^(0|[1-9][0-9]{0,4})$ && $lead -le 15000 ]] || exit 2
 [[ $load == true || $load == false ]] || exit 2
 [[ -z $output || ($output == /*.wav && ! -e $output) ]] || { echo "Use a new absolute WAV path" >&2; exit 2; }
@@ -64,7 +66,7 @@ fi
 guest install --no-incremental test.apk
 installed=true
 run="$(date +%s)$$"
-guest shell am start -n "$pkg/.Check" --el run "$run" --ei lead_ms "$lead" --ez load "$load"
+guest shell am start -n "$pkg/.Check" --el run "$run" --ei lead_ms "$lead" --ez load "$load" --ez stop_queued "$early"
 deadline=$((SECONDS + 140))
 while (( SECONDS < deadline )); do
     sleep 2
@@ -73,12 +75,17 @@ while (( SECONDS < deadline )); do
     if grep -qE '^(complete|fail)' steps; then break; fi
 done
 cat events
-diff -u <(printf '%s\n' offline-recognizer first-start stop first-pcm second-start second-pcm complete) steps
+if [[ $early == true ]]; then
+    diff -u <(printf '%s\n' offline-recognizer first-queued stop second-start second-pcm complete) steps
+    grep -qE '^stage 1 [0-9]+ queued 0$' events
+else
+    diff -u <(printf '%s\n' offline-recognizer first-start stop first-pcm second-start second-pcm complete) steps
+fi
 grep -qE '^offline-recognizer (false SERVICE|true PERMISSION)$' events
 grep -qE '^stage 1 [0-9]+ bind$' events
 if [[ $load == true ]]; then
     grep -qE '^stage 1 [0-9]+ load$' events
-    grep -qE '^stage 1 [0-9]+ signal$' events
+    if [[ $early == false ]]; then grep -qE '^stage 1 [0-9]+ signal$' events; fi
     grep -qE '^stage 2 [0-9]+ signal$' events
 fi
 awk -v lead="$lead" '$1=="stage" && $2==1 {

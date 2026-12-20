@@ -36,6 +36,9 @@ internal class SceneReadback @JvmOverloads constructor(
         var onBound: ((TextToSpeech?) -> Unit)? = null
     }
     private var binding: Binding? = null
+    // The engine can accept a turn long before the UI sees onStart.
+    // Only a successful queue may leave a reusable service after Stop.
+    private var queued = false
     private var playing = false
     private var timer: Runnable? = null
     private var selectionDone: ((Boolean) -> Unit)? = null
@@ -109,7 +112,8 @@ internal class SceneReadback @JvmOverloads constructor(
         // A read may join a text-free preparation. A canceled read must instead
         // discard its binding so no callback can inherit the previous answer.
         if (binding?.onBound != null) cancelBinding()
-        val canReuse = playing && allowReuse
+        val canReuse = queued && allowReuse
+        queued = false
         playing = false
         val engine = current ?: return
         current = null
@@ -183,8 +187,11 @@ internal class SceneReadback @JvmOverloads constructor(
                 if (!selected || SystemClock.uptimeMillis() >= deadline) return@ready finish(false)
                 // Keep the final ticket check and speak on the same main
                 // turn. A canceled answer can never start on the worker.
-                val queued = speak(engine, answer, turn, ::finish) {
+                queued = speak(engine, answer, turn, ::finish) {
                     if (!playing) {
+                        // The main thread can be stalled with both Start and
+                        // the timeout queued. Do not let a stale Start win.
+                        if (SystemClock.uptimeMillis() >= deadline) return@speak finish(false)
                         playing = true
                         main.removeCallbacks(timeout)
                         main.postDelayed(timeout, 240_000L)

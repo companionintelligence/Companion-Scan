@@ -291,6 +291,98 @@ class SceneReadbackTest {
     }
 
     @Test
+    fun stoppingAQueuedReplyBeforeOnStartDoesNotColdBindItsReplacement() {
+        val main = shadowOf(Looper.getMainLooper())
+        val engines = mutableListOf<Speaker>()
+        val reader = SceneReadback(fixture(), { context, ready -> Speaker(context, ready).also { engines.add(it) } },
+            Executor { it.run() })
+        val results = mutableListOf<Boolean>()
+        var starts = 0
+        reader.read("Still queued", { error("Late first start") }) { error("Canceled first turn") }
+        val service = engines.single()
+        service.startImmediately = false
+        service.configured = service.local
+        service.ready.onInit(TextToSpeech.SUCCESS)
+        main.idle()
+        assertEquals("Still queued", service.spoken)
+        val oldListener = service.listener
+        val oldId = service.utterance
+        main.idleFor(10, TimeUnit.SECONDS)
+        reader.interrupt()
+        assertEquals(1, service.stops)
+        assertFalse(service.released)
+        reader.read("Replacement", { starts++ }) { results.add(it) }
+        main.idle()
+        assertEquals(1, engines.size)
+        assertEquals(2, service.checks)
+        assertEquals("Replacement", service.spoken)
+        oldListener.onStart(oldId)
+        service.listener.onDone(oldId)
+        service.listener.onStop(oldId, true)
+        main.idle()
+        assertEquals(0, starts)
+        assertTrue(results.isEmpty())
+        service.listener.onStart(service.utterance)
+        service.listener.onDone(service.utterance)
+        main.idle()
+        assertEquals(1, starts)
+        assertEquals(listOf(true), results)
+        reader.stop()
+        assertTrue(service.released)
+    }
+
+    @Test
+    fun aQueuedReplyCannotBypassOfflineSelectionOrReuseAnUnstoppableEngine() {
+        val main = shadowOf(Looper.getMainLooper())
+        val engines = mutableListOf<Speaker>()
+        val reader = SceneReadback(fixture(), { context, ready -> Speaker(context, ready).also { engines.add(it) } },
+            Executor { it.run() })
+        fun queued(): Speaker {
+            reader.read("Queued") { error("Canceled") }
+            val service = engines.last()
+            service.startImmediately = false
+            service.configured = service.local
+            service.ready.onInit(TextToSpeech.SUCCESS)
+            main.idle()
+            return service
+        }
+        val failed = queued()
+        failed.stopResult = TextToSpeech.ERROR
+        reader.interrupt()
+        assertTrue(failed.released)
+        val changed = queued()
+        reader.interrupt()
+        changed.configured = Voice("stream", Locale.US, 300, 300, true, emptySet())
+        changed.installed.clear()
+        val results = mutableListOf<Boolean>()
+        reader.read("Never send") { results.add(it) }
+        main.idle()
+        assertEquals(listOf(false), results)
+        assertEquals("Queued", changed.spoken)
+        assertTrue(changed.released)
+    }
+
+    @Test
+    fun aBlockedMainLooperCannotReviveQueuedSpeechAfterTheDeadline() {
+        val main = shadowOf(Looper.getMainLooper())
+        lateinit var expired: Speaker
+        val reader = SceneReadback(fixture(), { context, ready -> Speaker(context, ready).also { expired = it } },
+            Executor { it.run() })
+        val results = mutableListOf<Boolean>()
+        reader.read("Queued", { error("Stale start") }) { results.add(it) }
+        expired.startImmediately = false
+        expired.ready.onInit(TextToSpeech.SUCCESS)
+        main.idle()
+        expired.listener.onStart(expired.utterance)
+        // Simulate a blocked main looper. A previously queued start can be
+        // dequeued before its timeout even when the deadline has passed.
+        org.robolectric.shadows.ShadowSystemClock.advanceBy(46, TimeUnit.SECONDS)
+        main.idle()
+        assertEquals(listOf(false), results)
+        assertTrue(expired.released)
+    }
+
+    @Test
     fun canceledWarmCheckIsRetiredAndAnUnavailableDefaultUsesOnlyALocalAlternative() {
         val main = shadowOf(Looper.getMainLooper())
         lateinit var engine: Speaker
