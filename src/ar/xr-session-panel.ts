@@ -1,8 +1,8 @@
 /**
  * The in-session panel (wave 19, 0002): the scanner's controls inside a headset's immersive session.
  *
- * Quest Browser, PICO and Chrome on Android XR draw no `dom-overlay`, so once a session starts the page's HUD is gone
- * and nothing can be pressed. This panel is drawn in the session itself, world-locked in front of where it began. It
+ * The page HUD can disappear when a headset session has no `dom-overlay`. PICO Browser can keep its own
+ * window visible instead. This panel is drawn in the session itself, world-locked in front of where it began. It
  * shows the scanner's own status and offers its own controls, and a controller's trigger or a hand's pinch (WebXR's
  * `select`) on a button presses the matching control on the page: `#stream-btn` to start or stop the scan,
  * `#capture-btn` to capture, `#panel-export-glb-btn` to export, and the keyframe consent dialog's own answers when that
@@ -32,6 +32,7 @@
 import * as THREE from 'three'
 import { paintGlass, paintKey, paintWell, ALERT_INK } from './xr-panel-glass.ts'
 import { drawWalk, readWalk, walkLabels } from './xr-walk-hud.ts'
+import { h, iconEl } from '../ui/fp/dom.ts'
 import {
   buttonAt,
   cameraLine,
@@ -101,6 +102,8 @@ const NOTE_MS = 4_000
 const AIM_DOT_RADIUS_M = 0.025
 
 export interface SessionPanelOptions {
+  /** Offer the visible PICO window a reversible way to hide the duplicate card. */
+  offerWindowControls?: boolean
   /** The session's reference space, read each time: the provider sets it after the session starts. */
   refSpace: () => XRReferenceSpace | null
   /** What a keyframe's pose is, for the panel's last line. */
@@ -155,6 +158,8 @@ export class XrSessionPanel {
   private readonly sticks = new Map<XRInputSource, StickLatch>()
   private placement: PanelPlacement | null = null
   private recenter = false
+  private windowOnly = false
+  private windowSwitch: HTMLButtonElement | null = null
   private state: PanelState
   private drawnKey = ''
   private drawnButtons: PanelButton[] = []
@@ -251,7 +256,11 @@ export class XrSessionPanel {
     this.testHook = new URLSearchParams(globalThis.location?.search ?? '').has('mock')
 
     const onSelect = (event: Event) => this.onSelect(event as XRInputSourceEvent)
-    const onSqueeze = () => { this.recenter = true }
+    const onSqueeze = () => {
+      // Recover the card if the wearer moves or dismisses the browser window.
+      this.setWindowOnly(false)
+      this.recenter = true
+    }
     session.addEventListener('select', onSelect)
     session.addEventListener('squeeze', onSqueeze)
     this.removeListeners.push(
@@ -259,6 +268,49 @@ export class XrSessionPanel {
       () => session.removeEventListener('squeeze', onSqueeze),
     )
     this.publish()
+  }
+
+  private setWindowOnly(next: boolean): void {
+    if (this.windowOnly === next || this.leaving) return
+    this.windowOnly = next
+    this.placement = null
+    this.hover = null
+    this.drawnKey = ''
+    this.drawnButtons = []
+    this.mesh.visible = this.aimDot.visible = false
+    for (const ray of this.rays.values()) ray.visible = false
+    this.lastReadMs = -Infinity
+    if (this.windowSwitch) this.labelWindowSwitch(this.windowSwitch)
+    console.log(next ? '[webxr] window controls only' : '[webxr] restored XR panel')
+  }
+
+  private labelWindowSwitch(button: HTMLButtonElement): void {
+    const name = this.windowOnly ? 'Show XR panel' : 'Hide XR panel'
+    button.setAttribute('aria-label', name)
+    button.title = this.windowOnly ? 'Show the XR panel here or squeeze the controller grip' : 'Use the browser controls alone'
+    button.replaceChildren(iconEl(this.doc, 'layers'), h(this.doc, 'span', '', {}, [name]))
+  }
+
+  private updateWindowSwitch(hud: HTMLElement | null): void {
+    if (!this.opts.offerWindowControls) return
+    // A hidden window or a replacement HUD can strand a hands-only wearer.
+    // Never carry the window preference into a new walk or a consent prompt.
+    if (this.windowOnly && (!hud || hud.hidden || this.doc.hidden)) this.setWindowOnly(false)
+    if (!this.windowSwitch?.isConnected) {
+      this.setWindowOnly(false)
+      const badges = hud?.querySelector('.fp-cam-badges')
+      if (!badges) return
+      const button = h(this.doc, 'button', 'fp-cam-btn is-glass fp-xr-switch', { type: 'button' })
+      this.labelWindowSwitch(button)
+      button.onclick = () => {
+        if (button === this.windowSwitch && !this.tagging) this.setWindowOnly(!this.windowOnly)
+      }
+      badges.prepend(button)
+      this.windowSwitch = button
+    }
+    // Finish placing a tag or sync point before switching controls.
+    const hidden = !hud
+    if (this.windowSwitch.hidden !== hidden) this.windowSwitch.hidden = hidden
   }
 
   /** Once per XR frame, before the scene is rendered. */
@@ -280,7 +332,7 @@ export class XrSessionPanel {
       else if (this.awaySince === null) this.awaySince = timeMs
       else if (timeMs - this.awaySince > 1200) this.recenter = true
     } else this.awaySince = null
-    if (viewerPose && (!this.placement || this.recenter)) {
+    if (!this.windowOnly && viewerPose && (!this.placement || this.recenter)) {
       this.awaySince = null
       const { position: p, orientation: q } = viewerPose.transform
       this.placement = panelPlacement({ position: { x: p.x, y: p.y, z: p.z }, rotation: { x: q.x, y: q.y, z: q.z, w: q.w } })
@@ -297,6 +349,11 @@ export class XrSessionPanel {
     }
     this.walkTags.update(viewerPose && refSpace && this.state.mode === 'scan' ? viewerPose.transform.position : null,
       timeMs, () => this.roomSnapshot(timeMs), this.meshLookup)
+    // Keep geometry and highlighted tags in the world, without invisible hit targets.
+    if (this.windowOnly) {
+      this.publish()
+      return
+    }
     this.hover = refSpace ? this.updateRays(frame, refSpace, timeMs) : null
     this.updateSyncGuide(!!refSpace && !!viewerPose && this.syncing && this.state.mode === 'tag')
     this.draw()
@@ -304,6 +361,8 @@ export class XrSessionPanel {
   }
 
   dispose(): void {
+    this.windowSwitch?.remove()
+    this.windowSwitch = null
     for (const remove of this.removeListeners.splice(0)) remove()
     for (const line of this.rays.values()) {
       this.scene.remove(line)
@@ -358,6 +417,7 @@ export class XrSessionPanel {
     const canSync = floor && floor.epoch !== this.syncedEpoch
     const mode: PanelState['mode'] = dialog ? 'consent' : this.tagging ? 'tag' : 'scan'
     const hud = mode === 'scan' ? doc.getElementById('camera-hud') : null
+    this.updateWindowSwitch(hud)
     this.walkMap = hud && this.walkPage === 'walk' ? hud.querySelector<SVGSVGElement>('.fp-cam-panel .fp-footprint-svg') : null
     if (hud && (this.walkPage === 'things' || this.walkPage === 'ask') && this.lastFrameMs - this.lastThingsMs >= 1000) {
       this.thingLabels = walkLabels(doc)
@@ -585,7 +645,7 @@ export class XrSessionPanel {
 
   /** A trigger or a pinch: press the page control under the ray, or in tag mode place the tag where the ray meets the room. */
   private onSelect(event: XRInputSourceEvent): void {
-    if (this.leaving) return
+    if (this.leaving || this.windowOnly || !this.mesh.visible) return
     const refSpace = this.opts.refSpace()
     if (!refSpace) return
     let ray
@@ -882,7 +942,7 @@ export class XrSessionPanel {
       placed: placement !== null,
       placement,
       state: this.state,
-      buttons: panelButtons(this.state).map((b) => ({
+      buttons: (this.windowOnly ? [] : panelButtons(this.state)).map((b) => ({
         ...b,
         world: placement ? panelPointToWorld(b.x + b.w / 2, b.y + b.h / 2, placement) : null,
       })),

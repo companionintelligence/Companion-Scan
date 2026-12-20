@@ -26,8 +26,8 @@
  * a working in-repo reference; this doesn't) — needs verification on a real
  * WebXR device, not just review.
  *
- * On a headset (wave 19, 0002) two more things hold. The browser draws no `dom-overlay`, so the page's HUD is gone once
- * the session starts: a world-locked panel (./xr-session-panel.ts) shows the scanner's status and presses its controls
+ * On a headset (wave 19, 0002) the browser may draw no `dom-overlay`. If the page's HUD disappears,
+ * a world-locked panel (./xr-session-panel.ts) shows the scanner's status and presses its controls
  * on a controller's trigger or a hand's pinch. And the viewer pose and the view's projection are the eyes', not the
  * camera's that `getUserMedia` opens: with a measured camera model (./xr-camera-model.ts, `?camoffset=`, `?camfov=`)
  * a frame carries the camera's pose and field of view instead. With none, it keeps the eyes', and the panel says so.
@@ -360,11 +360,15 @@ export class WebXRProvider implements ARProvider, ImageHitTestContract {
       try {
         this.xrPanel = new XrSessionPanel(this.scene, session, {
           refSpace: () => this.refSpace,
+          // PICO OS can composite the flat browser window even without DOM overlay.
+          // A visible window can offer a switch. Never assume that the user sees it.
+          offerWindowControls: !session.domOverlayState && session.interactionMode === 'world-space'
+            && isPicoHeadset(navigator.userAgent),
           describePose: () => describeCameraModel(this.cameraModel, this._headMounted),
           sceneGraph: () => this.sceneGraph ?? null,
           camera: (timeMs) => this._trackingOnly ? 'no-images' : this.cameraReader ? 'xr-access' : this.companionCameraState(timeMs),
         })
-        console.log('[webxr] no dom-overlay: the in-session panel takes the HUD\'s place')
+        console.log('[webxr] in-session panel available')
       } catch (e) {
         console.warn('[webxr] no in-session panel:', e)
       }

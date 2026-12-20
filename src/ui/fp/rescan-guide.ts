@@ -44,9 +44,10 @@ export function mountRescanGuide(
     setMatches(view.keys)
     if (title.textContent !== view.title) title.textContent = view.title
     if (detail.textContent !== view.detail) detail.textContent = view.detail
-    next = view.done
+    next = view.done || view.nextTip
     skip = view.canSkip
-    card.classList.toggle('is-done', next)
+    card.classList.toggle('is-done', view.done)
+    card.classList.toggle('has-next-tip', view.nextTip)
     card.classList.toggle('can-skip', skip)
     const caption = next ? 'Next' : skip ? 'Skip' : 'List'
     if (step.textContent !== caption) step.textContent = caption

@@ -35,6 +35,7 @@ export function readWalk(hud: HTMLElement, page: PanelWalk['page'], labels: stri
     sending: upload && !upload.hidden ? upload.textContent?.trim() ?? '' : '',
     guide: !card ? undefined : card.hidden ? 'available'
       : guiding && card.classList.contains('is-done') ? 'done'
+      : guiding && card.classList.contains('has-next-tip') ? 'tip'
       : guiding && card.classList.contains('can-skip') ? 'skippable' : 'active',
     coach: text(guiding ? '.fp-guide-title' : '.fp-coach-line'),
     context: text(guiding ? '.fp-guide-detail' : '.fp-coach-ctx:not([hidden])'),
@@ -148,7 +149,7 @@ export function drawWalk(ctx: CanvasRenderingContext2D, state: PanelState, walk:
     const space = 840 - left
     text(walk.context || 'Companion Scan', left, 119, space, 25, SAGE)
     const blocked = state.camera === 'off' || state.camera === 'stalled'
-    const guiding = walk.guide === 'active' || walk.guide === 'done' || walk.guide === 'skippable'
+    const guiding = !!walk.guide && walk.guide !== 'available'
     const guidance = (preview && !guiding && !walk.blocked ? 'Look around to check the room.'
       : walk.coach || state.sweepHint || state.status) || 'Look around the room.'
     const remaining = guidance.split(/\s+/)
@@ -178,7 +179,8 @@ export function drawWalk(ctx: CanvasRenderingContext2D, state: PanelState, walk:
     text(walk.things ? walk.things + (walk.things === 1 ? ' tag so far' : ' tags so far')
       : 'No tags yet', 40, 159, 800, 36, WHITE, 700)
     const examples = walk.labels.map((name, i) => name + ((walk.labelCounts?.[i] ?? 0) > 1 ? ' × ' + walk.labelCounts![i] : ''))
-    text(examples.join('  ·  ') || (state.scene ? 'Add a tag to the room or follow the guide.' : 'Use the guide to check coverage.'),
+    text(examples.join('  ·  ') || (preview ? 'Practice a room scan with the guide.'
+      : state.scene ? 'Add a tag to the room or follow the guide.' : 'Use the guide to check coverage.'),
       40, 211, 800, 29)
     text(state.roomPlanes || (state.scene ? sceneLine(state.scene) : 'Check tags in person before relying on them.'), 40, 270, 800, 26, SAGE)
     return

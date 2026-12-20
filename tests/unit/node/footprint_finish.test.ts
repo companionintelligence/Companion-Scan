@@ -486,6 +486,18 @@ test('Scans on this phone lists each waiting scan with Try again and Delete, and
   assert.equal(pageEl.querySelector('.fp-outbox-none')!.textContent, 'No scan is kept on this phone.')
 })
 
+test('a pose-only headset preview describes the path and preserves the choice to keep it', () => {
+  const { fakeDoc, doc, stack } = page()
+  const finish = openFinishSheet(doc, facts({ headset: true, pathOnly: true, things: 0, photosSent: 0, frameShifts: 1 }), deps().d, stack)
+  const sheet = sheetOf(fakeDoc)
+  assert.match(sheet.textContent, /Only the headset path/)
+  assert.match(sheet.textContent, /path may have gaps/)
+  assert.deepEqual(buttonsOf(sheet), ['Save preview', 'Keep scanning', 'Discard scan'])
+  finish.ended({ kind: 'kept-model', name: 'Preview', open: () => {} })
+  assert.match(sheet.textContent, /Saved on this headset/)
+  assert.doesNotMatch(sheet.textContent, /phone|saved model/i)
+})
+
 test('Finish suggests an alternate camera angle, still allows saving, and leaves object scans alone', () => {
   for (const kind of ['room', 'object'] as const) {
     const { fakeDoc, doc, stack } = page()

@@ -89,16 +89,20 @@ is, how to make it, and what was checked. These are the reasons for it on this d
   compare.
 - **PICO OS 5:** PICO Browser, at `https://<host>:<port>/webxr.html` on the person's own Scan server.
 
-The scanner asks for an `immersive-ar` session with `hit-test` required, and `dom-overlay`,
-`local-floor` and `anchors` optional (`src/ar/webxr.ts`):
+The [headset entry](../../tests/mock-pico-webxr.spec.ts) requests an `immersive-ar` session in
+[scene mode](../../src/ar/xr-session-features.ts). Hit testing, local floor, anchors, scene geometry,
+DOM overlay and hand input are optional. Check the features actually granted for that session.
 
-- PICO OS 6 lists hit test and anchors.
-- It does not list `dom-overlay`. Without it the scanner's page is not drawn inside the session,
-  as on Quest Browser. The scanner then draws its own panel in the session (wave 19, 0002): the
-  scan's status, and Start scan, Stop scan and Capture on the controller's trigger or a pinch.
-- Keyframe images come from a separate `getUserMedia` stream (`facingMode: 'environment'`). If PICO
-  gives it no passthrough camera, the session still tracks and hit-tests, and frame capture is
-  off. The console then reads `[webxr] No camera stream — frame capture disabled`.
+- If PICO Browser supplies a world-space session without camera images, Scan uses a
+  [tracking preview](../../tests/unit/node/wp-car-webxr-session.test.ts). It skips the second
+  camera prompt. A preview can receive planes if the runtime provides them.
+- If you see two sets of controls, choose **Hide XR panel** in the browser window.
+  Use **Ask Companion**, **Things** and **Finish** there. The switch hides Scan’s floating
+  card and its pointer targets. It leaves the browser window, tracking and 3D tags in place.
+  **Show XR panel** or a controller grip squeeze brings the card back in front of you.
+  Finish placing a tag or sync point before switching. Each new walk starts with the XR panel.
+  If the browser reports that the page is hidden, the XR panel returns.
+  The [window and controller tests](../../tests/mock-webxr-ask.spec.ts) cover both paths.
 - On a headset, the WebXR viewer pose is the eyes' pose, and the passthrough cameras sit apart
   from the eyes. A keyframe's field of view is read from the first XR view's projection
   (`getCameraFovY` in `src/ar/webxr.ts`), which on a headset is an eye's display, not a camera.
@@ -114,9 +118,18 @@ headset using the checks below. See [the Android build status](android-webxr.md#
 
 ## Rehearse Ask without a headset
 
-In the December 20 PICO OS 6.3 browser rehearsal the guest reported 1,800 stereo poses in 1,800 frames, with local floor and anchors. No hit tests, camera images, planes or meshes were available. The browser window stayed in front of the immersive card even though the runtime granted no DOM overlay. Opening **Ask Companion** from that window worked. Keep in-world interaction as a separate check.
+In the December 20 PICO OS 6.3 browser rehearsal the guest reported 4,800 poses in 4,800 stereo frames, with local floor and anchors. No hit tests, camera images, planes or meshes were available. The browser stayed in front of the immersive card even without a DOM overlay. Fullscreen removed the title bar but left the window in place.
 
-For a repeat, start **Scan a room** against a local build in a disposable guest with simulated inputs. Inspect the session feature log, camera state and pose count. In a tracking preview with zero tags, open **Ask Companion**. Check for **Guide rescan** and **Plan a room scan**. Find requires a tag. This last empty state was verified in the [browser regression](../../tests/mock-webxr-ask.spec.ts) after the guest run. Its fixture with a sofa and table supplies simulated geometry. The [offline export test](../../tests/mock-pico-webxr.spec.ts) checks the injected room independently.
+Through the guest browser’s accessibility controls we hid the XR panel, opened **Ask Companion**, started **Guide rescan**, restored the panel, hid it again and opened **Finish**. We stopped before saving. This exercised the window controls in an empty preview. It did not verify a controller ray, physical hand input, scene recognition or a completed rescan.
+
+To repeat with simulated inputs, open the local build in a disposable guest.
+
+1. Choose **Scan a room**. Inspect the session features, camera state and pose count. If the browser overlaps the card, choose **Hide XR panel** and check that the duplicate row disappears while poses keep arriving.
+2. In a tracking preview with no images, measured surfaces or tags, open **Ask Companion**. **Plan a room scan** drafts a question. Send it to get local planning advice. Find requires a tag.
+3. Choose **Guide rescan**. Look toward the floor, select **Next** for the ceiling and **Next** again for the walls. Each tip says **Practice**. Moving the headset alone should never mark an area as scanned.
+4. Dismiss the guide. Choose **Show XR panel**, then **Hide XR panel**. Open **Finish** and check for **Save preview** if the walk still contains only a path. Leave the sheet without saving.
+
+In a second guest session the browser reported 3,000 poses in 3,000 stereo frames. The practice guide reached the wall tip, removed **Next** and returned to **Save preview**. The guest supplied no room geometry. The [browser regression](../../tests/mock-webxr-ask.spec.ts) checks the final grid-free sheet and opens the saved preview in an isolated offline store. It requires a camera path in the GLB and no cloud points. The [offline room export test](../../tests/mock-pico-webxr.spec.ts) separately checks a mock room with six planes and two meshes.
 
 Run `node --test tests/unit/node/pico_apartment_ask.test.ts` for three [apartment stories](../../tests/unit/node/pico_apartment_ask.test.ts). Try finding a moving box that has no tag, counting the media console and reaching the last group on page four. The dining chairs share one mesh group. You can find the group locally, but its name does not establish a chair count.
 

@@ -94,6 +94,32 @@ test('an offscreen tag keeps its list and original evidence clock until a fresh 
   assert.equal(fresh.done, true)
 })
 
+test('tracking preview rehearses without inventing tile progress or asking for a new photo', () => {
+  const guide = new RescanGuide(sample.scope)
+  const preview = { ...sample, trackingOnly: true, seen: 0, gap: null }
+  const first = guide.update(preview)!
+  assert.deepEqual(new RescanGuide(sample.scope).update({ ...preview, planes: { floors: 0, walls: 0, ceilings: 0 } }), first)
+  assert.match(first.title, /floor/)
+  assert.match(first.detail, /Practice 1 of 3.*No camera images/)
+  assert.equal(first.nextTip, true)
+  assert.equal(first.done, false)
+  assert.equal(guide.update({ ...preview, tracking: false })!.nextTip, false)
+  guide.update(preview)
+  guide.next()
+  assert.match(guide.update(preview)!.title, /ceiling/)
+  guide.next()
+  const last = guide.update({ ...preview, seen: 5 })!
+  assert.match(last.title, /wall/)
+  assert.equal(last.nextTip, false)
+  assert.equal(last.done, false)
+  assert.match(guide.update({ ...preview, planes: { floors: 1, ceilings: 0, walls: 1 } })!.detail, /Ceiling not detected/)
+  const find = new RescanGuide(sample.scope, 'chair')
+  assert.deepEqual(find.update(preview)!.keys, ['chair-1'])
+  const resumed = new RescanGuide(sample.scope)
+  resumed.update(preview)
+  assert.deepEqual(resumed.update(sample)!.keys, ['chair-1'])
+})
+
 test('coverage waits for new measured tile coverage, not a change of heading', () => {
   const guide = new RescanGuide(sample.scope)
   const empty = { ...sample, tags: [] }

@@ -11,6 +11,7 @@ export type GuideTag = {
 export type GuideSample = {
   scope: string
   tracking: boolean
+  trackingOnly?: boolean
   captureIndex: number
   planes?: RoomCoverage['counts']
   tags: GuideTag[]
@@ -26,6 +27,7 @@ type Goal =
   | { type: 'find'; kind: string; count: number }
   | { type: 'check'; tag: GuideTag; since: number }
   | { type: 'surface'; surface: Surface }
+  | { type: 'practice' }
   | { type: 'coverage'; seen: number }
 
 const surfaces = {
@@ -36,7 +38,15 @@ const surfaces = {
 
 const capital = (word: string) => word.charAt(0).toUpperCase() + word.slice(1)
 const result = (title: string, detail: string, keys: string[] = [], done = false, canSkip = false) =>
-  ({ title, detail, keys, done, canSkip })
+  ({ title, detail, keys, done, canSkip, nextTip: false })
+
+// Rehearsal steps are advanced by the wearer. No pose counts as a photo or a measured surface.
+const practice = [
+  'Look along the floor at a corner.',
+  'Tilt up to the ceiling edge.',
+  'Follow each wall back to that corner.',
+] as const
+const measured = (s: GuideSample) => !!(s.planes?.floors || s.planes?.walls || s.planes?.ceilings)
 
 function missingRing(sample: GuideSample, kind: string, keys: string[]) {
   if (!keys.length || keys.some(key => sample.visibleFocus?.has(key))) return
@@ -50,6 +60,7 @@ function missingRing(sample: GuideSample, kind: string, keys: string[]) {
  * No captures, chat turns, writes to the scene, or changes to the Finish verdict. */
 export class RescanGuide {
   private goal?: Goal
+  private tip = 0
   private readonly checked = new Set<string>()
   // A high ceiling or occluded surface can be out of reach. Defer only this
   // guide's prompt. Nothing is added to the walk, map, or Finish verdict.
@@ -62,13 +73,19 @@ export class RescanGuide {
     this.find = find
   }
 
+  private missingSurface(sample: GuideSample): Surface | undefined {
+    if (!sample.planes || (sample.trackingOnly && !measured(sample))) return
+    for (const surface of ['floors', 'ceilings', 'walls'] as const) {
+      if (sample.planes[surface] === 0 && !this.deferred.has(surface)) return surface
+    }
+    return
+  }
+
   private choose(sample: GuideSample): Goal {
     if (this.find) return { type: 'find', kind: this.find, count: sample.tags.filter(t => t.kind === this.find).length }
-    if (sample.planes) {
-      for (const surface of ['floors', 'ceilings', 'walls'] as const) {
-        if (sample.planes[surface] === 0 && !this.deferred.has(surface)) return { type: 'surface', surface }
-      }
-    }
+    const surface = this.missingSurface(sample)
+    if (surface) return { type: 'surface', surface }
+    if (sample.trackingOnly) return { type: 'practice' }
     const tag = sample.tags.find(t => t.unsure && !this.checked.has(t.key))
     if (tag) return { type: 'check', tag, since: Math.max(sample.captureIndex, tag.observedIndex) }
     return { type: 'coverage', seen: sample.seen }
@@ -76,6 +93,7 @@ export class RescanGuide {
 
   /** Move to another target even when the fresh view was still inconclusive. */
   next(skipSurface = false) {
+    if (this.goal?.type === 'practice') this.tip = Math.min(this.tip + 1, practice.length - 1)
     if (skipSurface && this.goal?.type === 'surface') this.deferred.add(this.goal.surface)
     if (this.goal?.type === 'check') this.checked.add(this.goal.tag.key)
     this.goal = undefined
@@ -84,8 +102,15 @@ export class RescanGuide {
   update(sample: GuideSample) {
     if (sample.scope !== this.scope) return null
     if (!sample.tracking) return result('Guide paused', 'Wait for tracking to return.')
+    if (sample.trackingOnly && (this.goal?.type === 'check' || this.goal?.type === 'coverage')) this.goal = undefined
+    if (this.goal?.type === 'practice' && (!sample.trackingOnly || this.missingSurface(sample))) this.goal = undefined
     const goal = this.goal ??= this.choose(sample)
     switch (goal.type) {
+      case 'practice': {
+        const step = this.tip + 1
+        return { ...result(practice[this.tip]!, 'Practice ' + step + ' of ' + practice.length + ' · No camera images'),
+          nextTip: step < practice.length }
+      }
       case 'surface': {
         const [name, hint] = surfaces[goal.surface]
         const count = sample.planes?.[goal.surface]
