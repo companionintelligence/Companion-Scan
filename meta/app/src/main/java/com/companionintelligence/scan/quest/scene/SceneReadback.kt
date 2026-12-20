@@ -27,7 +27,15 @@ internal class SceneReadback @JvmOverloads constructor(
     private val main = Handler(Looper.getMainLooper())
     private var current: TextToSpeech? = null
     private var idle: TextToSpeech? = null
-    private val idleTimeout = Runnable { takeIdle()?.let(::release) }
+    private val idleTimeout = Runnable {
+        cancelBinding()
+        takeIdle()?.let(::release)
+    }
+    private class Binding {
+        lateinit var engine: TextToSpeech
+        var onBound: ((TextToSpeech?) -> Unit)? = null
+    }
+    private var binding: Binding? = null
     private var playing = false
     private var timer: Runnable? = null
     private var selectionDone: ((Boolean) -> Unit)? = null
@@ -38,8 +46,47 @@ internal class SceneReadback @JvmOverloads constructor(
         }.getOrDefault(false)
     }
 
+    /** When opening Ask, overlap just service startup with drafting and waiting.
+     * No voice lookup, microphone, scene text, synthesis or retry until a Read tap. */
+    fun prepareForRead() {
+        if (timer != null || idle != null || binding != null || !available) return
+        if (bindService() != null) main.postDelayed(idleTimeout, 30_000L)
+    }
+
+    private fun bindService(): Binding? {
+        binding?.let { return it }
+        val request = Binding()
+        request.engine = runCatching {
+            createEngine(app) { status ->
+                main.post {
+                    if (binding !== request) return@post
+                    binding = null
+                    val callback = request.onBound
+                    request.onBound = null
+                    val ready = if (status == TextToSpeech.SUCCESS) request.engine else {
+                        runCatching { request.engine.shutdown() }
+                        null
+                    }
+                    if (callback != null) callback(ready)
+                    else if (ready != null) idle = ready
+                    else main.removeCallbacks(idleTimeout)
+                }
+            }
+        }.getOrNull() ?: return null
+        binding = request
+        return request
+    }
+
+    private fun cancelBinding() {
+        val request = binding ?: return
+        binding = null
+        request.onBound = null
+        release(request.engine)
+    }
+
     /** Pause, account changes and leaving Ask must always release the service. */
     fun stop() {
+        cancelBinding()
         takeIdle()?.let(::release)
         endTurn(false)
     }
@@ -59,6 +106,9 @@ internal class SceneReadback @JvmOverloads constructor(
         timer?.let(main::removeCallbacks)
         timer = null
         selectionDone = null
+        // A read may join a text-free preparation. A canceled read must instead
+        // discard its binding so no callback can inherit the previous answer.
+        if (binding?.onBound != null) cancelBinding()
         val canReuse = playing && allowReuse
         playing = false
         val engine = current ?: return
@@ -149,26 +199,17 @@ internal class SceneReadback @JvmOverloads constructor(
         fun bind(retry: Boolean) {
             if (turn != ticket) return
             if (SystemClock.uptimeMillis() >= deadline) return finish(false)
-            var initialized = false
-            current = runCatching {
-                createEngine(app) { status ->
-                    main.post {
-                        if (turn != ticket || initialized) return@post
-                        initialized = true
-                        val engine = current
-                        if (engine == null || SystemClock.uptimeMillis() >= deadline) return@post finish(false)
-                        if (status == TextToSpeech.SUCCESS) return@post prepare(engine)
-                        if (!retry) return@post finish(false)
-                        // Android can time out creating a cold TTS session while
-                        // its service starts. Retry only this text-free phase,
-                        // once, without moving the original deadline.
-                        current = null
-                        runCatching { engine.shutdown() }
-                        main.post { bind(retry = false) }
-                    }
-                }
-            }.getOrNull()
-            if (current == null) finish(false)
+            val request = bindService() ?: return finish(false)
+            request.onBound = ready@{ engine ->
+                if (engine != null) {
+                    current = engine
+                    if (SystemClock.uptimeMillis() >= deadline) return@ready finish(false)
+                    prepare(engine)
+                } else if (retry) {
+                    // Retry a failed init once, before any text reaches an engine.
+                    main.post { bind(retry = false) }
+                } else finish(false)
+            }
         }
         bind(retry = true)
     }

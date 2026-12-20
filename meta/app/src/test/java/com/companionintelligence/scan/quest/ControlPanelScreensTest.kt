@@ -1803,6 +1803,31 @@ class ControlPanelScreensTest {
     }
 
     @Test
+    fun companionOpensOneTextFreeBindingOnlyOnEnteringAnEligibleWalk() {
+        val c = context()
+        val calls = mutableListOf<String>()
+        val recorder = Recorder(calls)
+        val panel = ControlPanel(recorder)
+        val root = panel.build(c, settings(c))
+        val scene = ControlPanel.Scene(viewer = RigidPose.IDENTITY, sessionId = "desk", canAsk = true, canRead = true)
+        val live = PanelStatus.snapshot(PanelFixtures.recording()).copy(scene = scene)
+        for (state in listOf(PanelStatus.snapshot(PanelFixtures.ready()).copy(scene = scene),
+            live.copy(scene = scene.copy(canAsk = false)), live.copy(scene = scene.copy(canRead = false)))) {
+            panel.render(state)
+            press(root, "Ask")
+            assertEquals(0, recorder.voicePreparations)
+            press(root, "Back")
+        }
+        panel.render(live)
+        press(root, "Ask")
+        panel.render(live)
+        panel.show(ControlPanel.Page.COMPANION)
+        press(root, "Inventory")
+        assertTrue(calls.isEmpty())
+        assertEquals(1, recorder.voicePreparations)
+    }
+
+    @Test
     fun companionLocalReadbackRequiresAnInstalledOfflineVoice() {
         fun voice(name: String, network: Boolean, missing: Boolean = false) = android.speech.tts.Voice(
             name, java.util.Locale.US, 300, 300, network,
@@ -2603,6 +2628,8 @@ class ControlPanelScreensTest {
         override fun onCancelCompanion() { calls += "cancel question" }
         var readDone: ((Boolean) -> Unit)? = null
         var readStarted: (() -> Unit)? = null
+        var voicePreparations = 0
+        override fun onPrepareReadback() { voicePreparations++ }
         override fun onReadCompanion(answer: String, started: () -> Unit, done: (Boolean) -> Unit) {
             readStarted = started
             readDone = done

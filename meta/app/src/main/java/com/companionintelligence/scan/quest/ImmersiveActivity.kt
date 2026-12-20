@@ -1719,6 +1719,11 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
         readback.stop()
     }
 
+    override fun onPrepareReadback() {
+        if (capture.isCapturing && panel.shownPage == ControlPanel.Page.COMPANION &&
+            uploader.questionOwner()?.let { it == roomUser() } == true) readback.prepareForRead()
+    }
+
     override fun onReadCompanion(answer: String, started: () -> Unit, done: (Boolean) -> Unit) {
         if (!capture.isCapturing || panel.shownPage != ControlPanel.Page.COMPANION ||
             uploader.questionOwner()?.let { it == roomUser() } != true) return done(false)
@@ -1729,6 +1734,7 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
 
     override fun onCancelCompanion() {
         questionRevision++
+        if (questionCall != null) readback.stop()
         questionCall?.cancel()
         questionCall = null
     }
@@ -1773,6 +1779,7 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
                 if (!isDestroyed && generation == sceneGeneration && panel.shownPage == ControlPanel.Page.COMPANION) {
                     if (capture.isCapturing && scope.epoch == epochs.current() &&
                         owner == uploader.questionOwner() && owner == roomUser()) {
+                        if (!reply.answered) readback.stop()
                         conversation.remember(scope, question, reply)
                         done(reply)
                     } else {
@@ -1782,6 +1789,9 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
                 }
             }
         }
+        // A long draft may have outlived the text-free binding. Send the
+        // question first and give the speech service no text or audio.
+        onPrepareReadback()
     }
 
     override fun onExportRoom(confirmedPlanes: List<String>) {
