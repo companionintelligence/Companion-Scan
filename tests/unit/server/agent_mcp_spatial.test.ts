@@ -554,3 +554,29 @@ test('a dense room plan with too many possible edge matches is rejected before m
   assert.equal(result.status, 'unknown')
   assert.match(result.notes[0]!, /split/i)
 })
+
+test('a saved mesh gap directs Ask and MCP to the same dashed side, until more evidence arrives', async () => {
+  const { sceneBrief } = await import('../../../server/agent_mcp/scene_brief.ts')
+  const { savedFacts, sceneTurn } = await import('../../../server/scene_agent/scene.ts')
+  const { evidenceAnswer } = await import('../../../server/scene_agent/evidence.ts')
+  const { renderFloorPlanSvg } = await import('../../../server/floor_plan_svg.ts')
+  const input = room()
+  const plan = input.floorPlan!.plan! as FloorPlanFile
+  plan.disclaimer = 'Synthetic room estimate.'
+  const side = { adjustedExtents:true, rescanEdge:2 }
+  Object.assign(plan.rooms[0]!, { meshFit:side })
+  const inspect = () => savedFacts(sceneBrief(worldOf([input]), [input]), 1)
+  const gap = inspect()
+  assert.match(renderFloorPlanSvg(plan), /class="rescan-edge"/)
+  assert.equal(gap.context.readiness.unverifiedEdges, 1)
+  assert.match(evidenceAnswer(gap, 'What should I scan next?')!.answer, /dashed.*both ends/)
+  assert.ok(sceneTurn(gap, async () => true).actions().some(a => a.id === 'plan'))
+  for (const invalid of [4, -1, .5, NaN]) {
+    side.rescanEdge = invalid
+    assert.doesNotMatch(renderFloorPlanSvg(plan), /rescan-edge/)
+    assert.equal(inspect().context.readiness.unverifiedEdges, undefined)
+  }
+  Object.assign(plan.rooms[0]!, {meshFit:{adjustedExtents:true}})
+  assert.doesNotMatch(renderFloorPlanSvg(plan), /rescan-edge/)
+  assert.doesNotMatch(evidenceAnswer(inspect(), 'What should I scan next?')!.answer, /dashed|resolved|verified/)
+})

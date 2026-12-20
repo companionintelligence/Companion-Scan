@@ -120,11 +120,15 @@ See [the alignment and replay checks](../../tests/unit/server/combine_tracked_ro
 
 The [scene plan job](../../server/floor_plan.ts) gives an observed Quest floor contour priority. A rectangular floor extent still requires an unambiguous wall loop within its bounds. Only **when the floor plane is absent** can the job estimate a room from walls and the native mesh. It runs automatically when generating a scene plan, including a rerun on a saved scan with the original sidecar.
 
-The estimate requires all of the following.
+The original [closed wall loop](../../tests/unit/server/quest_extent.test.ts) requires all of the following.
 
 - Meta OpenXR structural planes and native mesh agree on a single tracking epoch. Between 3 and 96 walls form one simple closed loop. Each endpoint has exactly one partner within 8 cm and lies within 8 cm of the intersecting corner. No gaps are bridged.
 - Wall bottoms and tops agree to 8 cm at each level, the room is at least 1.8 m high, and every referenced mesh vertex lies inside the shell within 8 cm.
 - Near-horizontal mesh faces within 8 cm of each level cover at least 1 m² and 15% of the enclosed area, spanning at least half the room in each horizontal axis. A 10 cm grid counts overlapping observations once. More than 250,000 candidate grid tests causes the fit to abstain.
+
+When wall rectangles include padding, the [second fit](../../server/mesh_wall_extent.ts) can use the measured mesh levels if every wall rectangle spans both levels within 8 cm. It clips up to 16 cm of overhang where the observed wall lines cross. It never extends a join across more than 8 cm of missing wall. Near-vertical triangles within 8 cm of each edge must span 65% of room height and occupy at least 11 of 20 horizontal strips. The same horizontal support, epoch, containment and simple loop checks still apply.
+
+A narrow pier may meet a continuous backing wall at two measured intersections. The [pier regressions](../../tests/unit/server/quest_extent.test.ts) require an inward projection with a cap and two observed sides. If just one side lacks corroborating triangles, the estimated outline keeps that side but the disclaimer and `rooms[i].meshFit.rescanEdge` call for a rescan. The index starts at zero and refers to the segment from that vertex to the next. A final index wraps to vertex zero. The plan preserves the unadjusted wall observations.
 
 Room geometry comes from the wall intersections. Mesh cells supply the missing heights. The result carries the `wall-loop` estimate label in the plan, editor and MCP confidence. A failed check leaves the native plan incomplete. It never turns a table, the mesh bounds or a walk path into a room.
 
@@ -136,9 +140,9 @@ node scripts/compare-simulator-walls.mjs "$SUITE" "$POINTS" "$WALLS"
 node --test tests/unit/server/quest_extent.test.ts
 ```
 
-The second run passes only the wall records, mesh and tracking metadata through the Quest validator and production plan writer. It reads the withheld floor contour for scoring after solving. Both comparisons stay in the same metric frame. Maximum corner error uses nearest vertices in both directions. A null wall score means the estimator declined a room. The point-only baseline remains separate.
+The second run passes only the wall records, mesh and tracking metadata through the Quest validator and production plan writer. It reads the withheld floor contour for scoring after solving. Both comparisons stay in the same metric frame. Maximum corner error uses nearest vertices in both directions. A second metric, `boundaryWorstM`, samples both perimeters at intervals up to 2 cm and finds the greatest distance to the opposite outline. A null wall score means the estimator declined a room. The point-only baseline remains separate.
 
-In the nine-room replay the Game Room mesh projects to a 29.12 m² convex hull. Point samples alone yielded 28.22 m². The ten walls and native mesh yielded 37.89 m² against the withheld 37.95 m² contour, reducing worst corner error from 2.287 m to 0.023 m. Living Room also passed the wall checks. The other seven scenes abstained. This measures agreement between related simulator signals. Physical accuracy still needs a tape or survey reference.
+In the nine-room replay the Game Room mesh projects to a 29.12 m² convex hull. Point samples alone yielded 28.22 m². The ten walls and native mesh yielded 37.89 m² against the withheld 37.95 m² contour, reducing worst corner error from 2.287 m to 0.023 m. Living Room also passed the original wall checks. The [wall replay](../../scripts/compare-simulator-walls.mjs) estimated seven additional outlines from padded extents. Office still needs another view of one pier side. Trapezoidal Room contained a mesh-supported pier absent from the simpler floor reference, a local boundary difference of 56 cm despite an area error under 3%. This measures agreement between related simulator signals. Physical accuracy still needs a tape or survey reference.
 
 ## Replay colour and depth together
 
@@ -149,9 +153,9 @@ node scripts/compare-simulator-views.mjs "$CAPTURE" "$VIEW_REPORT" "$RETURN_CAPT
 node --test tests/unit/node/simulator_views.test.ts tests/unit/node/meta_scene_replay.test.ts
 ```
 
-Open `$VIEW_REPORT/index.html` locally. Each strip shows the nearest source, the reconstruction with up to five extra views, and the withheld right eye. Navy pixels lack a colour sample. Purple pixels lack usable depth. Each room has camera IDs, input hashes, OpenXR sample times, alignment evidence and per-view scores in JSON. Raw inputs are unchanged.
+Open `$VIEW_REPORT/index.html` locally. Each strip shows the nearest source, the reconstruction with up to six extra views, and the withheld right eye. Navy pixels lack a colour sample. Purple pixels lack usable depth. Each room has camera IDs, input hashes, OpenXR sample times, alignment evidence and per-view scores in JSON. Raw inputs are unchanged.
 
-The [projection tests](../../tests/unit/node/simulator_views.test.ts) cover unequal optical centres, translation, missing surfaces, occlusion and uncorroborated colour. Mesh depth comes from the simulator’s triangles at each recorded camera pose. The longest render edge is 352 pixels. Both methods use the same left-only pose correction. The nearest source uses squared stage distance plus the squared distance between look directions. Extra cameras compete to cover holes on a sparse visibility grid. Beyond 5° from the target ray, a second position at least 12 cm away must agree within 12 RGB levels on average. Rays over 45° apart cannot contribute. Previously covered pixels stay unchanged.
+The [projection tests](../../tests/unit/node/simulator_views.test.ts) cover unequal optical centres, translation, missing surfaces, occlusion and uncorroborated colour. Mesh depth comes from the simulator’s triangles at each recorded camera pose. The longest render edge is 352 pixels. Both methods use the same left-only pose correction. The nearest source uses squared stage distance plus the squared distance between look directions. Extra cameras compete to cover holes on a sparse visibility grid. A second selection discounts parallax to reduce texture distortion at oblique angles. The [projection tests](../../tests/unit/node/simulator_views.test.ts) check that a less distorted crop can win when both cameras see the gap. The competing set can supply one last view for missing pixels. Beyond 5° from the target ray, a second position at least 12 cm away must agree within 12 RGB levels on average. The [patch test](../../tests/unit/node/simulator_views.test.ts) requires that same pair to agree at two or more adjacent pixels on the same depth surface. This can leave narrow gaps where the two cameras agree at just one point. Rays over 45° apart cannot contribute. Previously covered pixels stay unchanged.
 
 Right-eye images are opened by the converter for integrity checks. Their colours enter scoring only after rendering. On a return walk, the [CLI regression](../../tests/unit/node/meta_scene_replay.test.ts) also excludes source poses within both 20 cm and 12° of the target. These are correlated views of static simulator scenes. Room geometry comes from the native mesh. This measures projected colour coverage and error, without training a splat or checking metric accuracy on hardware.
 
@@ -165,3 +169,14 @@ node --test tests/unit/node/simulator_wall_padding.test.ts tests/unit/server/que
 ```
 
 This optional simulator diagnostic runs only where the regular wall reconstruction declined the room. The [padding tests](../../tests/unit/node/simulator_wall_padding.test.ts) require at least three walls and half of all walls to agree with both mesh levels within 8 cm. At least two other walls must share the same outward padding at both ends within 1 cm. Mixed epochs, partial walls and ambiguous levels disqualify the trial. The second input trims only vertical overhang and goes through the same wall-loop, mesh, epoch and closure checks. It never supplies the reference floor contour to the solver. A failed check remains empty. The `paddingTrial` result stays separate from `meshAndWalls` and does not change the production solver.
+
+## Review tags from a different angle
+
+For a static simulator room, lift two disjoint photo sets against **one** pose-corrected session from [replay-mask-depth](../../scripts/replay-mask-depth.mjs). Supply the resulting current and previous room-crosscheck JSON files. Limit the two sets together to 32 photos.
+
+```sh
+python3 scripts/revisit_mask_links.py "$POSED_SESSION" "$CURRENT_JSON" "$PREVIOUS_JSON"
+python3 -m unittest discover -s tests/unit/python -p 'test_revisit_mask_links.py'
+```
+
+The [link checker](../../scripts/revisit_mask_links.py) considers uncertain masks that need another view. It requires a matching earlier object with at least three images, shared measured cells, and overlap when projected in both directions. A mask with an alternative label requires 90% overlap each way. The [input and duplicate regressions](../../tests/unit/python/test_revisit_mask_links.py) exercise file, frame and placement checks. Results are review suggestions with both photo IDs and mask indices. They do not update tags or establish movement between visits. Score these suggestions separately from recognition on the current photos alone.

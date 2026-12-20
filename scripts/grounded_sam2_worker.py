@@ -73,7 +73,11 @@ def encode_instance(detection, mask, predicted_iou):
     buf = io.BytesIO()
     Image.fromarray(mask).save(buf, format="PNG")
     review = ["near-full-frame"] if area >= 0.9 * mask.size else []
-    if not review and detection.get("needsAnotherView"):
+    # An uncertain retry spanning two image borders can absorb the floor
+    # or skyline while covering a thin subject. Preserve it for photo review.
+    spill = detection.get("recovered") and sum(map(bool, (
+        rows[0], rows[-1], cols[0], cols[-1]))) >= 2
+    if not review and (detection.get("needsAnotherView") or spill):
         review.append("needs-another-view")
     return {"label": detection["label"], "detectorScore": detection["confidence"],
             "review": review,
@@ -248,14 +252,30 @@ class KeyframeDetector(GroundingDinoDetector):
                              focusLabel=SHELVING, region=region)]
         return []
 
+    def compact_boxes(self, raw, labels, threshold):
+        """Run a small second-scale query outside the full-resolution cache."""
+        with self._lock:
+            processor = self._processor.image_processor
+            previous = processor.size
+            try:
+                processor.size = {"shortest_edge": 448, "longest_edge": 747}
+                w, h, scores, boxes, names = self.detect(raw, labels, threshold, .25)
+            finally:
+                processor.size = previous
+        return shape_detections(scores, boxes, names, w, h, len(scores))
+
     def focused_boxes(self, raw, labels, threshold, focus):
         with self._lock:
             self._cache_inputs = True
             try:
-                return self._one_frame(raw, labels, threshold, focus)
+                width, height, selected, weak = self._one_frame(raw, labels, threshold, focus)
             finally:
                 self._frame_inputs = None
                 self._cache_inputs = False
+
+        if weak:
+            selected = _recover_scale(raw, self, set(labels)-set(focus), threshold, weak, selected, width, height)
+        return width, height, selected
 
     def _one_frame(self, raw, labels, threshold, focus):
         # In the pinned Transformers model conv_encoder only sees the photo
@@ -299,7 +319,9 @@ def _detect_boxes(raw, labels, threshold, detector, focus, *, reuse=False):
     if regular and reuse and isinstance(detector, KeyframeDetector):
         width, height, selected = detector.focused_boxes(raw, labels, threshold, regular)
     else:
-        width, height, selected = _prompt_boxes(raw, labels, threshold, detector, regular)
+        width, height, selected, weak = _prompt_boxes(raw, labels, threshold, detector, regular)
+        if weak:
+            selected = _recover_scale(raw, detector, set(labels)-set(regular), threshold, weak, selected, width, height)
     if shelf:
         selected = _shelf_proposals(raw, selected, detector, threshold)
     return width, height, selected
@@ -340,24 +362,102 @@ def _shelf_proposals(raw, selected, detector, threshold):
     return selected
 
 
+def _broad_order(detections, focus, width, height):
+    """Break near ties among repeated classes without losing any category."""
+    picked = proposals(detections)
+    if not focus or len(picked) < MAX_INSTANCES or len(detections) <= MAX_INSTANCES:
+        return picked
+    # The highest-scoring representative of each existing class is protected.
+    # Scores themselves are immutable. A centered subject gains at most five
+    # points over an edge fragment and an explicit focus gains five more.
+    first = {}
+    for item in picked:
+        first.setdefault(item["label"], item)
+
+    def priority(item):
+        x, y, w, h = item["bbox"]
+        dx, dy = (x+w/2)/width - .5, (y+h/2)/height - .5
+        return item["confidence"] + .05 * (item["label"] in focus) - .1 * (dx*dx + dy*dy)
+
+    repeats = [item for item in detections if item["label"] in first]
+    chosen = proposals([*first.values(), *sorted(repeats, key=priority, reverse=True)])
+    return sorted(chosen, key=lambda d: d["confidence"], reverse=True)
+
+
+def _box_iou(a, b):
+    x, y, w, h = a["bbox"]
+    s, t, u, v = b["bbox"]
+    if min(w, h, u, v) <= 0:  # a subpixel proposal may have rounded to zero
+        return 0.
+    overlap = max(0, min(x+w, s+u)-max(x, s)) * max(0, min(y+h, t+v)-max(y, t))
+    return overlap / (w*h + u*v - overlap)
+
+
+def _recover_scale(raw, detector, labels, threshold, weak, selected, width, height):
+    """Require an independent query on a different scale to accept a hint."""
+    present = {d["label"] for d in selected}
+    missing = [d for d in weak if d["label"] in labels and d["label"] not in present
+               and d["confidence"] >= .8 * threshold and
+               not any(_box_iou(d, item) >= .7 for item in selected)]
+    # The second image is smaller. Spend that pass on a large feature or
+    # an elongated one with a useful baseline, rather than shrinking a
+    # cluster of small fragments. Keep the original query order and context.
+    def visible(item):
+        _, _, w, h = item["bbox"]
+        return (w*h >= width*height/16 or
+                (max(w, h) >= min(width, height)/8 and max(w, h) >= 2.5*min(w, h)))
+
+    if not any(visible(d) for d in missing):
+        return selected
+    queries = list(dict.fromkeys(d["label"] for d in missing))[:3]
+    if not queries:
+        return selected
+    for item in detector.compact_boxes(raw, queries, threshold):
+        label = item["label"]
+        if label not in queries or item["confidence"] < threshold:
+            continue
+        if not any(d["label"] == label and _box_iou(d, item) >= .7 for d in missing):
+            continue
+        if any(_box_iou(d, item) >= .7 for d in selected):
+            continue
+        # Bound the retry to one missing object. Keep the actual new score.
+        return [*selected, dict(item, recovered=True)]
+    return selected
+
+
 def _prompt_boxes(raw, labels, threshold, detector, focus):
-    width, height, scores, boxes, names = detector.detect(raw, labels, threshold, 0.25)
-    selected = proposals(shape_detections(scores, boxes, names, width, height, len(scores)))
+    recover = focus and isinstance(detector, KeyframeDetector) and .1 < threshold <= .5
+    cutoff = max(.1, .8 * threshold) if recover else threshold
+    width, height, scores, boxes, names = detector.detect(raw, labels, cutoff, 0.25)
+    strong, weak = [], []
+    for score, box, name in zip(scores, boxes, names):
+        (strong if score > threshold else weak).append((score, box, name))
+
+    def shaped(rows):
+        return shape_detections(*zip(*rows), width, height, len(rows)) if rows else []
+
+    selected = _broad_order(shaped(strong), focus, width, height)
     if not focus or len(selected) == MAX_INSTANCES:
-        return width, height, selected
-    # The broad pass always wins its slots. Additional one-name queries recover
-    # repeated subjects even when the broad pass found one instance of that class.
+        return width, height, selected, []
     groups = []
     for label in focus:
-        w, h, detections = _prompt_boxes(raw, [label], threshold, detector, ())
+        w, h, detections, _ = _prompt_boxes(raw, [label], threshold, detector, ())
         if (w, h) != (width, height):
             raise ValueError("Focused detection dimensions changed")
-        groups.append([dict(d, focusLabel=label) for d in detections if d["label"] == label])
+        # A near-identical box under another label usually gets suppressed
+        # downstream. Let a distinct subject take the limited decoder slot.
+        groups.append([dict(d, focusLabel=label) for d in detections
+                       if d["label"] == label and not any(
+                           other["label"] != label and _box_iou(other, d) > .9 for other in selected)])
+        # With one remaining slot the first valid result wins round robin.
+        if len(selected) == MAX_INSTANCES-1 and len(proposals(selected + groups[-1][:1])) == MAX_INSTANCES:
+            break
     for row in zip_longest(*groups):
         selected = proposals([*selected, *(d for d in row if d is not None)])
         if len(selected) == MAX_INSTANCES:
             break
-    return width, height, selected
+    hints = shaped(weak) if recover and len(selected) < MAX_INSTANCES else []
+    return width, height, selected, hints
 
 
 def region_mask(mask, region):
@@ -439,7 +539,7 @@ def segment_boxes(raw, boxes, processor, model, device, *, record_proposal=False
     width, height, selected = boxes
     instances = []
     if selected:
-        focused = any("focusLabel" in box for box in selected)
+        focused = any("focusLabel" in box or box.get("recovered") for box in selected)
         if focused:
             import numpy as np
             kept = []
@@ -468,13 +568,17 @@ def segment_boxes(raw, boxes, processor, model, device, *, record_proposal=False
                             continue
                     if item.get("focusLabel") == SHELVING:
                         bitmap = visible_shelf(bitmap, kept)
+                if item.get("recovered") and not .6 <= scores[i] <= 1:
+                    continue
                 instance = encode_instance(item, bitmap, scores[i])
                 if instance:
                     if focused:
                         pixels = np.packbits(bitmap)
+                        if ("focusLabel" in item or item.get("recovered")) and repeats_mask(instance, pixels, kept):
+                            continue
+                        if item.get("recovered"):
+                            instance["recoveredAtScale"] = 448
                         if "focusLabel" in item:
-                            if repeats_mask(instance, pixels, kept):
-                                continue
                             instance["focusLabel"] = item["focusLabel"]
                         kept.append((instance, pixels))
                     if record_proposal:

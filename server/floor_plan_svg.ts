@@ -15,6 +15,7 @@
  */
 import { labelDisplayCss } from '../src/shared/cv-palette.ts'
 import type { FloorPlanFile } from '../src/world/types.ts'
+import { rescanSide } from './plan_review.ts'
 
 /** Pixels per plan unit for a room-sized plan, the worker's. A larger plan is drawn smaller (MAX_DRAWING_PX). */
 const UNIT_PX = 100
@@ -103,6 +104,8 @@ export function renderFloorPlanSvg(plan: FloorPlanFile): string {
   const extent = Math.max(u1 - u0, v1 - v0, 1e-6)
   const scale = Math.min(UNIT_PX, MAX_DRAWING_PX / extent)
   const notes: string[] = []
+  const review = plan.rooms.map(rescanSide).filter(side => side !== null)
+  if (review.length) notes.push('Rescan the dashed orange edge from both ends.')
   const missing = plan.missingCoverage ?? []
   if (missing.includes('walls')) notes.push('Area unavailable. No floor outline was captured.')
   const surfaces = (['floor', 'ceiling'] as const).filter(name => missing.includes(name)).join(' and ')
@@ -175,6 +178,10 @@ export function renderFloorPlanSvg(plan: FloorPlanFile): string {
     if (object.name && object.name.toLowerCase() !== object.label.toLowerCase()) {
       parts.push(`<text class="object-name" x="${fixed(x + 8)}" y="${fixed(y + 9)}" font-size="11" fill="#5b6670" ${halo}>${escapeSvgText(object.name)}</text>`)
     }
+  }
+  for (const segment of review) {
+    parts.push('<polyline class="rescan-edge" points="' + points(segment) +
+      '" stroke="#c94b12" stroke-width="7" stroke-dasharray="8 4" fill="none"><title>Check from both ends</title></polyline>')
   }
   // Scale bar: one grid step of the plan.
   const sx = PAD_PX

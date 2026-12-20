@@ -5,6 +5,7 @@ import { z } from 'zod'
 import { frameTagRevision, type QuestFrameTags } from '../../src/shared/quest-frame-tags.ts'
 import { labelWords, nounKind, scanUnits, type ScanInput } from './place_facts.ts'
 import { pageOf } from './answer_contract.ts'
+import { rescanSide } from '../plan_review.ts'
 
 const date = z.union([z.iso.date(), z.iso.datetime({ offset: true })])
 export const searchSightingsInput = z.strictObject({
@@ -37,12 +38,19 @@ export function readiness(inputs: readonly ScanInput[], positioned: number, revi
   const photos = photoSummary(inputs)
   const metricScans = inputs.filter(input => scanUnits(input) === 'm').length
   const guidance = []
+  let unverifiedEdges = 0
+  for (const input of inputs) {
+    const rooms = input.floorPlan?.plan?.rooms
+    if (Array.isArray(rooms)) for (const room of rooms) if (rescanSide(room)) unverifiedEdges++
+  }
+  if (unverifiedEdges) guidance.push('Check the dashed edge in each flagged floor plan. Photograph both ends and include the floor junction.')
   if (!inputs.length) guidance.push('Save a scan in this Place before asking about its contents.')
   if (photos.sightings) guidance.push('Use search_sightings for unreviewed labels on retained photos. Its matches may show the same item several times.')
   if (inputs.length && !positioned) guidance.push('No positioned objects on record. Capture another angle with depth or add a verified position in the editor.')
   if (review) guidance.push('Review possible duplicate or merged objects before relying on counts.')
   if (metricScans < inputs.length) guidance.push('Check calibration. Some scans have estimated or unknown scale.')
-  return { ...photos, positionedObjects: positioned, needsReview: review, metricScans, guidance }
+  return { ...photos, positionedObjects: positioned, needsReview: review, metricScans, guidance,
+    ...(unverifiedEdges ? { unverifiedEdges } : {}) }
 }
 
 const epoch = (input: ScanInput) => Date.parse(input.scan.capturedAt ?? '')

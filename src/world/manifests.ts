@@ -390,6 +390,9 @@ export interface FloorPlanRoom {
   areaM2: number
   method: 'rectilinear' | 'supported-contour' | 'convex-hull' | 'scene-plane' | 'wall-loop'
   planeId?: string
+  /** Estimated from adjusted Quest wall extents. An occluded side needing another
+   * observation runs from polygon[rescanEdge] to the next vertex, wrapping at the end. */
+  meshFit?: { adjustedExtents: true; rescanEdge?: number }
 }
 
 /** A door or window plane, as a segment in plan coordinates like a wall, with the height range it spans. */

@@ -9,6 +9,7 @@ type Instance = {
   biology?: { status?: unknown; candidates?: unknown }
   biologySkipped?: unknown
   focusLabel?: unknown
+  recoveredAtScale?: unknown
   species?: { status?: unknown; catalog?: unknown; group?: unknown; compared?: unknown; candidates?: unknown }
   speciesSkipped?: unknown
 }
@@ -217,6 +218,8 @@ export async function reviewFrameMasks(scope: Scope) {
           : 'Photo detection · Check 3D tags for placement'
         if (scope.engine === 'grounded-sam2' && item.focusLabel === item.label) {
           status.textContent += ' · Focused pass for ' + item.focusLabel
+        } else if (scope.engine === 'grounded-sam2' && item.recoveredAtScale === 448) {
+          status.textContent += ' · Detected on a second pass of the same photo'
         }
       } catch {
         if (!signal.aborted) status.textContent = 'This photo or mask changed or could not be verified.'

@@ -72,6 +72,7 @@ export const describePlaceOutput = {
     frames: z.number().int(), taggedPhotos: z.number().int(), sightings: z.number().int(),
     categories: z.number().int(), positionedObjects: z.number().int(), needsReview: z.number().int(),
     metricScans: z.number().int(), guidance: z.array(z.string()),
+    unverifiedEdges: z.number().int().positive().optional(),
   }),
   areas: z.array(areaRef.extend({ parent: z.string().nullable() })).describe('The Place\'s Areas (site, floors, rooms, ...), as people set them up.'),
   floorArea: z.object(floorAreaShape),

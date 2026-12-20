@@ -482,7 +482,7 @@ test.describe('editor inventory fixes with a loaded world', () => {
       file: 'kf-00001.jpg', width: 80, height: 60, sha256,
       instances: [
         { ...plant, focusLabel: 'flower', species },
-        { ...plant, focusLabel: 'other', species: { ...species, status: 'confirmed' } },
+        { ...plant, recoveredAtScale: 320, focusLabel: 'other', species: { ...species, status: 'confirmed' } },
         { ...plant, species: { ...species, candidates: [{ ...candidate, name: '<img src="bad">' }] } },
         { ...plant, species: { ...species, candidates: [{ ...candidate, taxonId: -1 }] } },
         { ...plant, species: { ...species, catalog: 'other' } },
@@ -491,6 +491,7 @@ test.describe('editor inventory fixes with a loaded world', () => {
         { ...plant, speciesSkipped: 'small-crop' },
         { ...plant, speciesSkipped: 'unsupported' },
         { ...plant, review: ['conflicting-label'], focusLabel: 'flower', speciesSkipped: 'review' },
+        { ...plant, recoveredAtScale: 448 },
       ],
     }
     const requests: string[] = []
@@ -540,12 +541,15 @@ test.describe('editor inventory fixes with a loaded world', () => {
       await expect(note).toBeHidden()
       await expect(dialog).not.toContainText('Focused pass')
       await expect(dialog.locator('img')).toHaveCount(0)
+      await expect(dialog).not.toContainText('second pass')
     }
     for (const [i, message] of ['No clear species match', 'Move closer', 'does not cover', 'Check this mask'].entries()) {
       await select.selectOption({ index: 6 + i })
       await expect(note).toContainText(message)
     }
     await expect(dialog).toContainText('Labels disagree · Focused pass for flower')
+    await select.selectOption({ index: 10 })
+    await expect(dialog).toContainText('No depth data for this view · Detected on a second pass of the same photo')
     await select.selectOption({ index: 0 })
     await expect(note).toBeVisible()
     await dialog.getByLabel('Source photo').selectOption({ index: 1 })

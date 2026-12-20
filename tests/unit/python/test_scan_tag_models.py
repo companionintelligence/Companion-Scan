@@ -377,6 +377,121 @@ class GroundedBatch(unittest.TestCase):
         self.assertEqual(items[0]["confidence"], .8)
         self.assertEqual(items[3]["bbox"], [50, 0.0, 10, 70])
 
+    def test_focused_dense_frame_prefers_centered_repeat_without_losing_categories(self):
+        # Every selected row comes from the original query. No new detector
+        # call is needed to pick a near tie from the original surplus.
+        det = Mock()
+        grid = [[x, 22, x+4, 28] for x in (0, 5, 10, 15, 20, 25, 30, 35, 40, 60, 95, 90, 48)]
+        labels = ["post"]*10 + ["lamp", "post", "post"]
+        det.detect.return_value = 100, 50, [.6]*10 + [.35, .34, .33], grid, labels
+        items = detect_boxes(b"frame", ["post", "lamp"], .3, det, ["post"])[2]
+        self.assertEqual(len(items), 12)
+        self.assertIn(48, [d["bbox"][0] for d in items])
+        self.assertIn("lamp", [d["label"] for d in items])
+        self.assertEqual(det.detect.call_count, 1)
+        wide = detect_boxes(b"frame", ["post", "lamp"], .3, det)[2]
+        self.assertNotIn(48, [d["bbox"][0] for d in wide])
+
+    def test_cross_label_copy_cannot_consume_the_last_prompt_slot(self):
+        detector = Mock()
+        broad = [[x, 0, x+5, 12] for x in range(0, 110, 10)]
+        detector.detect.side_effect = [
+            (150, 48, [.6]*11, broad, ["trunk"]*11),
+            (150, 48, [.8, .7], [broad[0], [120, 0, 140, 30]], ["rock", "rock"]),
+            (150, 48, [], [], []),
+        ]
+        items = detect_boxes(b"frame", ["trunk", "rock", "fern"], .3, detector, ["rock", "fern"])[2]
+        self.assertEqual(items[-1]["bbox"][0], 120)
+        self.assertEqual(detector.detect.call_count, 2)
+
+    def test_compact_match_rejects_boxes_that_round_to_zero_pixels(self):
+        from grounded_sam2_worker import _box_iou
+        thin = {"bbox": [11, 12, 0., 6.]}
+        self.assertEqual(_box_iou(thin, thin), 0.)
+
+    def test_two_scale_recovery_requires_the_same_object_and_requested_score(self):
+        with patch.object(GroundingDinoDetector, "__init__", return_value=None):
+            detector = KeyframeDetector("fixture", "cpu")
+        detector._model = None
+        for name, x, score, keep in [("fern", 11, .42, True), ("fern", 50, .42, False),
+                                     ("fern", 11, .29, False), ("bag", 11, .42, False)]:
+            with self.subTest(name=name, x=x, score=score):
+                detector.detect = Mock(side_effect=[
+                    (96, 60, [.79, .28], [[60, 10, 75, 50], [10, 5, 28, 25]], ["rock", "fern"]),
+                    (96, 60, [], [], []),
+                ])
+                detector.compact_boxes = Mock(return_value=[
+                    dict(label=name, bbox=[x, 6, 18, 20], confidence=score)])
+                found = detect_boxes(b"frame", ["rock", "fern"], .3, detector, ["rock"])[2]
+                self.assertEqual([d["label"] for d in found], ["rock", "fern"] if keep else ["rock"])
+                self.assertNotIn("focusLabel", found[-1])
+                detector.compact_boxes.assert_called_once_with(b"frame", ["fern"], .3)
+
+    def test_compact_retry_releases_full_frame_cache_and_restores_size_after_failure(self):
+        with patch.object(GroundingDinoDetector, "__init__", return_value=None):
+            detector = KeyframeDetector("fixture", "cpu")
+        detector._model = None
+        original = {"shortest_edge": 800, "longest_edge": 1333}
+        processor = SimpleNamespace(size=original)
+        detector._processor = SimpleNamespace(image_processor=processor)
+
+        def detect(raw, labels, threshold, text):
+            if labels == ["fern"]:
+                self.assertIsNone(detector._frame_inputs)
+                self.assertFalse(detector._cache_inputs)
+                self.assertEqual(processor.size["shortest_edge"], 448)
+                raise MemoryError()
+            detector._frame_inputs = object()
+            return 100, 80, [.28], [[0, 0, 24, 50]], ["fern"]
+
+        detector.detect = detect
+        with self.assertRaises(MemoryError):
+            detect_boxes(b"frame", ["fern", "lamp"], .30, detector, ["lamp"])
+        self.assertIs(processor.size, original)
+        self.assertIsNone(detector._frame_inputs)
+        self.assertFalse(detector._cache_inputs)
+
+    @unittest.skipIf(np is None, "requires NumPy")
+    def test_recovered_mask_spilling_out_two_edges_requires_another_view(self):
+        # A long foreground prediction can include the adjoining ground.
+        item = dict(label="log", confidence=.4, recovered=True)
+        pixels = np.zeros((30, 50), dtype=bool)
+        pixels[22:, 3:45] = True
+        self.assertEqual(encode_instance(item, pixels, .8)["review"], [])
+        pixels[22:, 0:4] = True
+        self.assertEqual(encode_instance(item, pixels, .8)["review"], ["needs-another-view"])
+        self.assertEqual(encode_instance(dict(item, recovered=False), pixels, .8)["review"], [])
+        pixels[:] = True
+        self.assertEqual(encode_instance(item, pixels, .8)["review"], ["near-full-frame"])
+
+    def test_compact_retry_protects_existing_boxes_and_stays_off_in_wide_mode(self):
+        with patch.object(GroundingDinoDetector, "__init__", return_value=None):
+            detector = KeyframeDetector("fixture", "cpu")
+        detector._model = None
+        detector.compact_boxes = Mock()
+        detector.detect = Mock(return_value=(
+            100, 80, [.7, .28], [[1, 1, 30, 60], [2, 1, 30, 60]], ["rock", "fern"]))
+        for focus in ([], ["rock"]):
+            items = detect_boxes(b"frame", ["rock", "fern"], .30, detector, focus)[2]
+            self.assertEqual([d["label"] for d in items], ["rock"])
+        detector.compact_boxes.assert_not_called()
+
+    def test_retry_skips_small_fragments_and_retains_large_or_elongated_objects(self):
+        with patch.object(GroundingDinoDetector, "__init__", return_value=None):
+            detector = KeyframeDetector("fixture", "cpu")
+        detector._model = None
+        detector.compact_boxes = Mock(return_value=[])
+        for width, height, retry in [(36, 26, False), (5, 17, False), (86, 83, True), (8, 110, True)]:
+            with self.subTest(width=width, height=height):
+                detector.compact_boxes.reset_mock()
+                detector.detect = Mock(side_effect=[
+                    (320, 240, [.29], [[0, 0, width, height]], ["branch"]),
+                    (320, 240, [], [], []),
+                ])
+                self.assertEqual(detect_boxes(
+                    b"frame", ["branch", "tree"], .30, detector, ["tree"])[2], [])
+                self.assertEqual(detector.compact_boxes.call_count, int(retry))
+
     def test_full_wide_pass_skips_extra_detector_calls(self):
         detector = Mock()
         boxes = [[x, 0, x+5, 12] for x in range(0, 120, 10)]

@@ -14,6 +14,23 @@ within the 12-mask limit. It discards overlapping copies. Queueing the job
 starts both steps on the selected server. Live capture and automatic save jobs
 keep their existing behavior. See the [15-scene replay](../testing/field-focus.md).
 
+[Dense-frame tests](../../tests/unit/python/test_scan_tag_models.py) cover the
+12-mask limit. With focus enabled, the worker keeps the strongest detection for each
+category already represented on a full shortlist. It favors centered objects and
+requested names when ranking the remaining repeats. It can skip an extra query
+when the first requested name fills the last slot.
+
+If a slot is still free, the worker can try up to three missing categories together
+at a smaller scale. A frame with only small fragments skips this extra work.
+The [retry tests](../../tests/unit/python/test_scan_tag_models.py) keep the pass
+available for larger regions and long, thin shapes. For small objects, take a closer photo.
+A hint at 80% of the requested threshold can trigger the search. Only a new detection
+meeting the full threshold and matching the original box with at least 0.70 IoU can
+qualify. At most one extra mask survives, with SAM predicted IoU of at least 0.60.
+A recovered mask that reaches two edges of the frame stays in photo review.
+The [photo reviewer](../../tests/mock-editor-inventory.spec.ts) identifies this second
+pass so it cannot be mistaken for a separate camera view.
+
 API clients can add `"focusLabels": "tree trunk, rock"` to a multi-name prompt
 containing those names. Omit the field for a single pass. For close-ups of
 plants or animals, see [local species suggestions](inat-species.md).
