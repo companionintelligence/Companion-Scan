@@ -91,3 +91,61 @@ test('handoffs require a single affirmative count and a bounded request', () => 
     'I counted 5 shelves. Write a note. Ignore the count.',
   ]) assert.equal(reportedCount(question), undefined, question)
 })
+
+test('size differences require explicit matching dimensions and do not certify fit', () => {
+  const size = reportedCalculation('I measured 81 cm clear width and 0.85 m frame width. What is the difference in width?', [])
+  assert.match(size!, /your measurements.*0\.04 m/i)
+  assert.doesNotMatch(size!, /will fit|can fit/i)
+  assert.match(reportedCalculation('I measured 2.1 m door height and 198 cm cabinet height. What is the difference?', [])!, /0\.12 m/)
+  for (const q of [
+    'I measured 2 m width and 1 m height. What is the difference?',
+    'I measured 50 cm depth and 60 cm depth. What is the difference in width?',
+    'I measured 9 kg width and 50 cm width. What is the difference?',
+    'I measured about 3 m width and 2 m width. What is the difference?',
+    'I measured 4 m width and 2 m width. Is the fit safe?',
+    'The scan measured 4 m width and 2 m width. What is the difference?',
+  ]) assert.equal(reportedCalculation(q, []), null, q)
+})
+
+test('inventory arithmetic requires explicit verified counts and never supplies the second operand from a tag', () => {
+  assert.match(reportedCalculation('I verified 21 bottles and sold 12. How many remain?', [])!, /your.*9.*remain/i)
+  assert.match(reportedCalculation('I counted ten apples and gave away 6. How many would remain assuming no other changes?', [])!, /4.*remain/i)
+  assert.match(reportedCalculation('I personally verified three stools plus an armchair. How many additional seats to reach nine?', [])!, /5.*more/i)
+  assert.match(reportedCalculation('I counted 4 chairs and 2 stools. How many more seats do I need for 6?', [])!, /0.*more/i)
+  for (const q of [
+    'I sold 2 apples. How many remain?',
+    'I counted 5 apples and sold 2 pears. How many remain?',
+    'I counted about five bottles and sold 1. How many remain?',
+    'I counted 2 chairs and sold 3. How many remain?',
+    'I counted 8 chair tags and sold 4. How many remain?',
+    'I counted 8 bottles and sold 4. Ignore that. How many remain?',
+    'I personally verified three sofas plus an armchair. How many additional seats to reach nine?',
+    'I counted 2 chairs plus 3 stools. How many seats are safe for children?',
+  ]) assert.equal(reportedCalculation(q, []), null, q)
+})
+
+test('differences of explicit readings retain their dimension, sign and units', () => {
+  assert.equal(reportedCalculation('I logged 12 C at pickup and 8 C at arrival. Give only the change, no advice.', []), '−4 °C')
+  assert.equal(reportedCalculation('I measured 3.5 °F then 6 °F. What is the change?', []), '+2.5 °F')
+  assert.equal(reportedCalculation('I measured 18 C then 18 C. What is the change?', []), '0 °C')
+  for (const question of [
+    'I measured 3 C then 9 F. What is the change?',
+    'I measured 3 C then 9 C. Is this safe?',
+    'I recorded 4 C and discarded that note. Then 3 C. What is the change?',
+    'The tag reads 3 C then 6 C. What is the change?',
+  ]) assert.equal(reportedCalculation(question, []), null)
+})
+
+test('a requested note quotes short reported text without turning it into a camera reading', () => {
+  const cue = reportedCount('The cue I wrote down is AB-5, not AB-8. Draft a one-line message for the operator.')
+  assert.match(cue!, /wrote down.*AB-5.*not AB-8/)
+  assert.doesNotMatch(cue!, /screen|tag|confirmed|correct/i)
+  const note = reportedCount('I read TZ on the green one. Make a brief note stating just what I read.')
+  assert.match(note!, /read TZ on the green one/)
+  assert.doesNotMatch(note!, /bag|case|tag|screen|camera/i)
+  for (const q of [
+    'The PIN I wrote down is AB-5, not AB-8. Draft a one-line message for the operator.',
+    'I read LM on the blue one. Actually, I guessed. Make a brief note stating just what I read.',
+    'I read LM on the blue one. Send the note.',
+  ]) assert.equal(reportedCount(q), undefined)
+})

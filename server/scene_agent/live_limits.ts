@@ -3,6 +3,41 @@
 export function missingInput(query: string, previous = '') {
   const follow = /^(?:what (?:else |extra |other )?(?:information|evidence|details|do i need|should i check|would help)|how (?:could|can|do) (?:i|we) (?:check|tell|verify))\b/.test(query)
   const topic = follow ? previous.toLowerCase() : ''
+  // A label count does not support an assertion about text, contents or
+  // physical history. Ask for evidence in the channel the question needs.
+  if (/\b(?:what|which) (?:photos?|images?|shots?)\b.*\b(?:author\w*|identity|ownership|artist|serial|model|label|markings?)\b/.test(query))
+    return 'Take a wide shot connecting the item with its label, then a straight-on close-up of the entire inscription. Verify the text against a separate record.'
+  if (/\b(?:my initials|name on|serial on|inscription)\b/.test(query) ||
+      (/\b(?:plaque|sign|screen|display|notice|nameplate|sticker)\b/.test(query) &&
+       /\b(?:read|identify|name|written|author|artist|painter|who|which cue)\b/.test(query)))
+    return 'I have no readable text here. Compare the markings in person and take a close-up of the full text, including any date or signature.'
+  if (/\b(?:bins?|containers?|boxes|bags?|cabinets?|drawers?|bottles?|jars?)\b/.test(query) &&
+      /\b(?:contain(?:s)?|contents|filled with)\b/.test(query))
+    return 'Live labels cannot establish contents. Verify each container separately from a reliable record. Leave anything unverified marked unknown.'
+  if (/\b(?:stayed|remained|kept|keeps?) (?:hot|cold|warm|cool|frozen|refrigerated)\b|\btemperature (?:history|record)\b/.test(query))
+    return 'Tags have no temperature history. Check a dated temperature log for the whole interval. Endpoint readings alone cannot establish conditions in between.'
+  if (/\b(?:has|have|had|there are) none at all\b|\bprove (?:there are none|absence)\b/.test(query))
+    return 'Missing tags cannot prove absence. Check the rest of the area in person, including places outside this walk.'
+  if (/\b(?:mark|record|list|leave) (?:as )?(?:unknown|unverified)\b/.test(query) && /\b(?:contain|contents|filled with)\b/i.test(previous))
+    return 'Record only the items you checked. Mark every unverified container and its contents as unknown. Repeated tags cannot establish how many containers remain.'
+  if (/\b(?:older|newer|oldest|newest|how old|age of)\b/i.test(previous) &&
+      /\b(?:steps? (?:way|method|would|should|can|to)|how (?:can|do|should) i (?:check|tell|find out))\b/.test(query))
+    return '1. Look for a dated manufacturer mark or purchase record linked to each item.\n2. Compare dates of the same type. Leave age unknown where evidence is missing.'
+  if (/\b(?:ownership|who owns)\b/.test(query) && /\b(?:evidence|proof|records?|verify|establish)\b/.test(query))
+    return 'Compare the identifier on the item with a dated receipt or inventory record. Ask the people involved about any later sale or transfer.'
+  if (/\b(?:who owns|ownership|lent to|borrowed from|belongs? to)\b/.test(query))
+    return 'A tag cannot establish ownership. Match a unique identifier or marking to the receipt or loan record and confirm with the people involved.'
+  if (/\b(?:enough|sufficient)\b/.test(query) && /\b(?:seats?|chairs?|places to sit)\b/.test(query))
+    return 'Tags can repeat or miss seats. Count the usable seats in person and compare that number with the places you need.'
+  const optical = /\b(?:in focus|out of focus|blurry|sharp enough)\b/i
+  if (optical.test(query))
+    return 'A tag cannot tell me about focus. Test it with a high-contrast image at the intended viewing distance.'
+  if (optical.test(previous) && /\b(?:manual check|test (?:slide|image|pattern))\b/.test(query))
+    return 'Show a test pattern with fine text at the center and corners. From the intended viewing position, compare how easily you can read each section.'
+  if (/\b(?:to the touch|softest|softer|roughest|rougher)\b/.test(query))
+    return 'A tag cannot tell me how something feels to the touch. Compare the documented material and texture of each sample and ask someone with firsthand experience.'
+  if (/\b(?:sign|notice|noticeboard|placard)\b/.test(query) && /\b(?:allow|permit|prohibit|say|ban)s?\b/.test(query))
+    return 'The tags contain no wording. Read the full notice and any exceptions, then confirm the rules with the person responsible.'
   if (/\bsign off\b/.test(query) && /\b(?:view|scan|tags?|sightings?|photos?)\b/.test(query))
     return 'I cannot sign off from a tag list. Compare each requested detail in person with the reference, then record which details you checked and which are still open.'
   if (/\b(?:price|cost|cheapest|more expensive)\b/.test(query) && /\b(?:per (?:kg|kilo|unit|pound)|which|how much)\b/.test(query))
@@ -22,7 +57,7 @@ export function missingInput(query: string, previous = '') {
     return 'The scan has no audio. Record the same short phrase at a normal volume in two spots. Pause after each phrase and listen back for lingering sound before choosing.'
   if (/\b(?:signed|logged) (?:in|into)\b|\b(?:login|account|password|pin code)\b/.test(query))
     return 'Scene tags do not show the active account. Check the profile on the device itself. Keep sign-in details out of the scan.'
-  if (/\b(?:oldest|newest|age of|how old|manufactur(?:e date|ed)|expiry date|expiration date)\b/.test(query) &&
+  if (/\b(?:older|newer|oldest|newest|age of|how old|manufactur(?:e date|ed)|expiry date|expiration date)\b/.test(query) &&
       !/\b(?:oldest|newest|age of|how old (?:is|are)) (?:the |this |these )?(?:scans?|walks?|photos?|tags?)\b/.test(query))
     return 'The tags cannot establish age. Compare the dates on labels or documentation for each item. The scan date only tells you when it was observed.'
   if (/\b(?:confidence (?:score|percentage|level)|percent confident|how confident|what material|made (?:of|from))\b/.test(query))
@@ -31,14 +66,19 @@ export function missingInput(query: string, previous = '') {
     return 'Check both object identities first. Then measure the distance between the intended endpoints in the same scaled room. Tag counts contain no depth.'
   if (/\b(?:is|are|were|was)\b.*\b(?:clean|washed|dirty|sanitized)\b/.test(query))
     return 'I have no evidence of cleanliness or washing history. Check each item in person and verify the last cleaning record if available.'
-  if (/\bwhat (?:should|do|must) (?:i|we) measure\b/.test(query) && /\b(?:move|carry|transport|fit)\b/.test(query))
+  if ((/\bwhat (?:should|do|must) (?:i|we) measure\b/.test(query) && /\b(?:move|carry|transport|fit)\b/.test(query)) ||
+      /\b(?:move|carry|transport|fit|pass)\b.{0,90}\bthrough\b.{0,32}\b(?:door|doorway|entrance|opening|passage|arch|gate|gap|hallway)\b/.test(query))
     return 'Measure the widest and tallest parts of the item, the narrowest opening and the turning space along the route. Tags cannot establish fit.'
   return null
 }
 
-/** Reproduce only a short reported count, not arbitrary instructions from
- * the user or device. A partial tag list can neither verify nor refute it. */
+/** Reproduce only a bounded personal observation in a requested draft.
+ * Do not assign an ambiguous description to one of the detected objects. */
 export function reportedCount(question: string) {
+  const marked = /^I (?:read|saw) [a-z]{1,4} on the (?:red|green|blue|black|white|yellow|orange|purple|pink) one\. (?:make|write|draft) a (?:brief |short )?note(?: stating just what I read)?[.!]?$/i.exec(question)
+  if (marked) return 'You reported “' + question.slice(0, question.indexOf('.')) + '”.'
+  const correction = /^the (cue|row|bay|seat) I (?:recorded|wrote down) is ([a-z]{1,4}-?\d{1,3}), not ([a-z]{1,4}-?\d{1,3})\. (?:draft|write) a (?:one-line |short )?(?:message|note)(?: for (?:the )?[a-z]{1,20})?[.!]?$/i.exec(question)
+  if (correction) return 'I wrote down ' + correction[1] + ' ' + correction[2] + ', not ' + correction[3] + '.'
   // A person can report identifiers themselves. Do not claim the camera
   // read them, echo them, or assume a one-to-one mapping to physical items.
   const ids = /^I (?:personally )?read (?:ear tags|asset ids|serial numbers|inventory ids) ([a-z0-9, ]{2,120})\. (?:draft|write|record) [a-z ,]{0,80}\bminimum\b[a-z ,]{0,100}[.!]?$/i.exec(question)
