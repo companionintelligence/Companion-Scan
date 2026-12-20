@@ -7,6 +7,7 @@ import android.content.pm.PackageManager
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.speech.RecognitionListener
 import android.speech.RecognitionSupport
 import android.speech.RecognitionSupportCallback
@@ -16,6 +17,7 @@ import java.util.Locale
 
 enum class SpeechIssue(val message: String) {
     SERVICE("Offline dictation is unavailable on this headset."),
+    PENDING("Offline English is still being installed. Try again later."),
     LANGUAGE("Check the offline English speech pack in headset settings."),
     PERMISSION("Allow microphone access in headset settings after saving."),
     BUSY("The microphone is busy. Try again in a moment."),
@@ -91,10 +93,13 @@ internal class SceneSpeech(private val activity: Activity) {
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
         }
         var checking = true
-        fun begin(language: String?) {
+        val deadline = SystemClock.uptimeMillis() + 3_000L
+        fun begin(language: String?, pending: Boolean = false) {
             if (active !== recognizer || !checking) return
             checking = false
-            if (language == null) return finish(null, SpeechIssue.LANGUAGE)
+            // A stalled main loop may deliver a stale success before its queued timeout.
+            if (SystemClock.uptimeMillis() >= deadline) return finish(null, SpeechIssue.TIMEOUT)
+            if (language == null) return finish(null, if (pending) SpeechIssue.PENDING else SpeechIssue.LANGUAGE)
             if (!granted) return finish(null, SpeechIssue.PERMISSION)
             if (activity.isFinishing || activity.isDestroyed) return finish(null)
             handler.removeCallbacks(timeout)
@@ -107,7 +112,7 @@ internal class SceneSpeech(private val activity: Activity) {
         }
         // No speculative recording or download. A canceled or timed-out support
         // query cannot start the microphone when its delayed callback arrives.
-        handler.postDelayed(timeout, 3_000L)
+        handler.postAtTime(timeout, deadline)
         try {
             recognizer.checkRecognitionSupport(request(preferred.toLanguageTag()), activity.mainExecutor,
                 object : RecognitionSupportCallback {
@@ -115,7 +120,8 @@ internal class SceneSpeech(private val activity: Activity) {
                         val languages = support.installedOnDeviceLanguages
                             .map { Locale.forLanguageTag(it.replace('_', '-')) }.filter { it.language == "en" }
                         begin((languages.find { it == preferred } ?: languages.find { it == Locale.US }
-                            ?: languages.firstOrNull())?.toLanguageTag())
+                            ?: languages.firstOrNull())?.toLanguageTag(),
+                            support.pendingOnDeviceLanguages.any { Locale.forLanguageTag(it.replace('_', '-')).language == "en" })
                     }
                     override fun onError(error: Int) {
                         if (active !== recognizer || !checking) return
