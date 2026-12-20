@@ -171,6 +171,8 @@ export class XrSessionPanel {
    * last aimed, and where its ray meets the room. The group and label are kept between one Add tag and the next.
    */
   private walkPage: PanelWalk['page'] = 'walk'
+  private fromAsk = false
+  private finding: string | null = null
   private thingPage = 0
   private thingLabels: string[] = []
   private lastThingsMs = -Infinity
@@ -357,12 +359,21 @@ export class XrSessionPanel {
     const mode: PanelState['mode'] = dialog ? 'consent' : this.tagging ? 'tag' : 'scan'
     const hud = mode === 'scan' ? doc.getElementById('camera-hud') : null
     this.walkMap = hud && this.walkPage === 'walk' ? hud.querySelector<SVGSVGElement>('.fp-cam-panel .fp-footprint-svg') : null
-    if (hud && this.walkPage === 'things' && this.lastFrameMs - this.lastThingsMs >= 1000) {
+    if (hud && (this.walkPage === 'things' || this.walkPage === 'ask') && this.lastFrameMs - this.lastThingsMs >= 1000) {
       this.thingLabels = walkLabels(doc)
       this.lastThingsMs = this.lastFrameMs
     }
+    const walk = hud && readWalk(hud, this.walkPage, this.thingLabels, this.thingPage)
+    if (walk?.guide === 'available') this.finding = null
+    // The phone's visible rings and List are unavailable during immersion.
+    // Report placed XR tabs, never assert an occluded tag is currently in view.
+    if (walk && this.finding && !walk.blocked && !walk.hint && hud?.querySelector('.fp-guide.has-matches')) {
+      const placed = this.walkTags.highlightedCount()
+      walk.context = 'Find · ' + this.finding
+      walk.coach = placed ? 'Look for the gold tag' + (placed > 1 ? 's' : '') + ' in the room.' : 'No 3D match nearby. Check Things.'
+    }
     return {
-      ...(hud ? { walk: readWalk(hud, this.walkPage, this.thingLabels, this.thingPage) } : {}),
+      ...(walk ? { walk } : {}),
       mode,
       streaming: stream?.classList.contains('active') ?? false,
       sent: Number.isFinite(sent) ? sent : 0,
@@ -592,7 +603,8 @@ export class XrSessionPanel {
     if (onCard?.button && onCard.button.enabled !== false) {
       const { action, label } = onCard.button
       const shown = buttonAt(onCard.x, onCard.y, this.drawnButtons)
-      if (shown?.action !== action || shown.enabled === false || (action === 'guide' && shown.label !== label)) return
+      if (shown?.action !== action || shown.enabled === false || shown.find !== onCard.button.find ||
+        (action === 'guide' && shown.label !== label)) return
       this.press(action, event.inputSource)
       return
     }
@@ -691,12 +703,29 @@ export class XrSessionPanel {
       return
     }
     if (action === 'guide' || action === 'dismiss-guide') {
+      this.finding = null
       this.doc.getElementById('camera-hud')?.querySelector('.fp-guide')?.dispatchEvent(new Event('scan:xr-' + action))
       this.walkPage = 'walk'
       return
     }
-    if (action === 'more' || action === 'things' || action === 'back') {
-      this.walkPage = action === 'back' ? 'walk' : action
+    if (action.startsWith('find-')) {
+      const name = this.state.walk?.labels[Number(action.slice(5))]
+      const hud = this.doc.getElementById('camera-hud')
+      this.lastThingsMs = -Infinity
+      if (!name || !hud) return
+      const request = new CustomEvent('scan:xr-find', { detail: name, cancelable: true })
+      if (hud.dispatchEvent(request)) return this.say('Tag unavailable. Choose another.')
+      this.finding = name
+      this.walkPage = 'walk'
+      this.note = null
+      this.thingLabels = []
+      this.state = this.readState()
+      return
+    }
+    if (action === 'more' || action === 'things' || action === 'back' || action === 'ask') {
+      const returnToAsk = this.fromAsk && this.walkPage === 'things'
+      this.fromAsk = action === 'things' && this.walkPage === 'ask'
+      this.walkPage = action === 'back' ? (returnToAsk ? 'ask' : 'walk') : action
       this.thingPage = 0
       this.lastThingsMs = -Infinity
       this.thingLabels = []
@@ -832,7 +861,14 @@ export class XrSessionPanel {
       ctx.font = `600 ${button.w >= 300 ? 38 : 32}px Manrope, system-ui, sans-serif`
       ctx.textBaseline = 'middle'
       ctx.textAlign = 'center'
-      ctx.fillText(button.label, button.x + button.w / 2, button.y + button.h / 2, button.w - 20)
+      let label = button.label
+      if (button.find && ctx.measureText(label).width > button.w - 20) {
+        // Truncate only the rendering. Ray selection uses the full, exact name.
+        const chars = Array.from(label.slice(0, 64))
+        while (chars.length && ctx.measureText(chars.join('') + '…').width > button.w - 20) chars.pop()
+        label = chars.join('') + '…'
+      }
+      ctx.fillText(label, button.x + button.w / 2, button.y + button.h / 2, button.w - 20)
       ctx.textAlign = 'start'
       ctx.textBaseline = 'top'
     }

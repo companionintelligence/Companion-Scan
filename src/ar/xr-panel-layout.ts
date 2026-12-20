@@ -28,6 +28,8 @@ export const PANEL_DROP_M = 0.245
 
 export type PanelAction =
   | 'more'
+  | 'ask'
+  | 'find-0' | 'find-1' | 'find-2' | 'find-3'
   | 'things'
   | 'things-prev'
   | 'things-next'
@@ -52,6 +54,8 @@ export type PanelAction =
 export interface PanelButton {
   action: PanelAction
   label: string
+  /** Exact local tag behind the caption. Never part of the logged action. */
+  find?: string
   /** The rectangle in canvas pixels, from the top left. */
   x: number
   y: number
@@ -90,7 +94,7 @@ export interface PanelTag {
 
 /** Values from the same mounted walk HUD that runs on the phone. */
 export interface PanelWalk {
-  page: 'walk' | 'things' | 'more'
+  page: 'walk' | 'things' | 'more' | 'ask'
   guide?: 'available' | 'active' | 'skippable' | 'done'
   timer: string
   sending: string
@@ -101,6 +105,7 @@ export interface PanelWalk {
   ready: boolean
   things: number
   labels: string[]
+  labelCounts?: number[]
   pageIndex: number
   pageCount: number
 }
@@ -217,8 +222,33 @@ export function panelButtons(state: PanelState): PanelButton[] {
     label: walk.page === 'walk' ? 'More' : 'Back',
     x: 664, y: 24, w: 176, h: 76,
   }] : []
+  if (walk?.page === 'ask') {
+    const choices: Array<Pick<PanelButton, 'action' | 'label'>> = []
+    if (walk.labels.length) choices.push({ action: 'things', label: 'Find a tag' })
+    else if (state.scene) choices.push({ action: 'add-tag', label: 'Add a tag' })
+    if (walk.guide === 'available') choices.push({ action: 'guide', label: 'Guide rescan' })
+    else if (walk.guide) choices.push({ action: 'dismiss-guide', label: 'End guide' })
+    return [...nav, ...row(top, ROW_BUTTON_H, choices), ...row(bottom, ROW_BUTTON_H, [finish])]
+  }
   if (walk && walk.page !== 'more') {
     const things = walk.page === 'things'
+    if (walk.guide && !things) {
+      nav.push({
+        ...(walk.guide === 'available' ? { action: 'ask' as const, label: 'Ask' }
+          : { action: 'dismiss-guide' as const, label: 'End guide' }),
+        x: 472, y: 24, w: 176, h: 76,
+      })
+    }
+    if (things && walk.guide) {
+      const actions = ['find-0', 'find-1', 'find-2', 'find-3'] as const
+      walk.labels.slice(0, 4).forEach((find, i) => {
+        const count = walk.labelCounts?.[i] ?? 1
+        nav.push({
+          action: actions[i]!, find, label: find + (count > 1 ? ' × ' + count : ''),
+          x: 40 + (i % 2) * 410, y: 136 + Math.floor(i / 2) * 100, w: 390, h: 86,
+        })
+      })
+    }
     const pageButtons: Array<Pick<PanelButton, 'action' | 'label' | 'enabled'>> = []
     if (things && walk.pageCount > 1) {
       pageButtons.push({ action: 'things-prev', label: 'Previous', enabled: walk.pageIndex > 0 },
@@ -337,7 +367,7 @@ export function panelLines(state: PanelState): string[] {
 
 /** Where the lines go: from `top` down to `bottom` (the top of the highest button, less a gap), at `lineHeight` apart. */
 export function panelTextArea(state: PanelState): { top: number; bottom: number; lineHeight: number; fontPx: number } {
-  const buttons = panelButtons(state).filter(b => b.action !== 'more' && b.action !== 'back')
+  const buttons = panelButtons(state).filter(b => b.y > 100)
   const highest = buttons.length > 0 ? Math.min(...buttons.map((b) => b.y)) : PANEL_PX.height - MARGIN
   const twoRows = new Set(buttons.map((b) => b.y)).size > 1
   return { top: 96, bottom: highest - 12, lineHeight: twoRows ? 32 : 36, fontPx: twoRows ? 26 : 28 }

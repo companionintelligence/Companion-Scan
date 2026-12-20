@@ -227,9 +227,15 @@ export class XrWalkTags {
   state() {
     return [...this.tabs.values()].map(({ face, tag }) => ({
       key: tag.key,
+      highlighted: !!tag.highlighted,
       position: { x: face.position.x, y: face.position.y, z: face.position.z },
       selected: this.selected === tag.key,
     }))
+  }
+  highlightedCount() {
+    let n = 0
+    for (const { tag } of this.tabs.values()) if (tag.highlighted) n++
+    return n
   }
   dispose() {
     for (const t of this.tabs.values()) this.drop(t)

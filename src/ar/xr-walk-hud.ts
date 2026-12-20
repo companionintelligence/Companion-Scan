@@ -4,7 +4,7 @@ import { paintWell, ALERT_INK } from './xr-panel-glass.ts'
 
 const PAGE_SIZE = 4
 
-/** Read only labels while Things is open. No camera frames, room geometry or persistent data. */
+/** Read only labels while Things or Ask is open. No camera frames, room geometry or persistent data. */
 export function walkLabels(doc: Document): string[] {
   let labels: string[] = []
   doc.dispatchEvent(new CustomEvent('scan:xr-things', {
@@ -20,8 +20,15 @@ export function readWalk(hud: HTMLElement, page: PanelWalk['page'], labels: stri
   const blocked = !!hud.querySelector('.fp-coach.is-block')
   const hint = text('.fp-coach-hint:not([hidden])')
   const guiding = card && !card.hidden && !blocked && !hint
-  const pages = Math.max(1, Math.ceil(labels.length / PAGE_SIZE))
+  // Same-name tags all highlight together. Count sightings without claiming unique objects.
+  const counts = new Map<string, number>()
+  if (page === 'ask' || page === 'things') for (const label of labels) {
+    const kind = label.trim().toLowerCase()
+    if (kind) counts.set(kind, (counts.get(kind) ?? 0) + 1)
+  }
+  const pages = Math.max(1, Math.ceil(counts.size / PAGE_SIZE))
   const at = Math.max(0, Math.min(pages - 1, index))
+  const names = [...counts.keys()].slice(at * PAGE_SIZE, (at + 1) * PAGE_SIZE)
   return {
     page,
     timer: text('.fp-cam-timer:not([hidden]) .fp-pill-label'),
@@ -35,7 +42,8 @@ export function readWalk(hud: HTMLElement, page: PanelWalk['page'], labels: stri
     blocked,
     ready: !!hud.querySelector('.fp-cam-finish.is-ready'),
     things: Number(text('.fp-cam-count')) || 0,
-    labels: labels.slice(at * PAGE_SIZE, (at + 1) * PAGE_SIZE),
+    labels: names,
+    labelCounts: names.map(name => counts.get(name)!),
     pageIndex: at,
     pageCount: pages,
   }
@@ -122,13 +130,16 @@ export function drawWalk(ctx: CanvasRenderingContext2D, state: PanelState, walk:
   const sending = state.streaming ? `${walk.sending || 'Photos for 3D'} · ${state.sent} sent` : 'Photos for 3D off'
   if (walk.page === 'walk') {
     paintWell(ctx, 32, 28, 184, 64)
-    paintWell(ctx, 230, 28, 418, 64)
+    paintWell(ctx, 230, 28, walk.guide ? 226 : 418, 64)
     ctx.beginPath()
     ctx.arc(59, 60, 9, 0, Math.PI * 2)
     ctx.fillStyle = live ? '#ff8080' : rec
     ctx.fill()
     text(preview ? 'Preview' : walk.timer || 'Starting', 80, 42, 128, 28)
-    text(preview ? status : sending, 254, 42, 375, 27, /Offline|Not sending/.test(sending) ? AMBER : WHITE)
+    const summary = preview ? 'No images' : state.streaming
+      ? (/Offline|Not sending/.test(sending) ? 'Not sending' : state.sent + ' sent') : 'Photos off'
+    text(walk.guide ? summary : preview ? status : sending, 250, 42, walk.guide ? 192 : 375,
+      27, /Offline|Not sending/.test(sending) ? AMBER : WHITE)
     if (map) {
       paintWell(ctx, 32, 116, 210, 222)
       drawMap(ctx, map)
@@ -152,8 +163,24 @@ export function drawWalk(ctx: CanvasRenderingContext2D, state: PanelState, walk:
       state.roomPlanes || (state.scene ? sceneLine(state.scene) : ''), left, 293, space, 24, SAGE)
     text(!preview ? (state.camera === 'off' ? 'Camera off · tracking only' : camera) : 'Tracking only',
       40, 355, 436, 24, blocked ? AMBER : rec)
-    text(guiding ? 'More to end the guide' : walk.things ? 'Pinch a tag to inspect it' : 'More to add a tag', 494, 355, 346, 24, SAGE)
+    text(guiding ? 'End guide to stop' : walk.things ? 'Pinch a tag to inspect it' : 'More to add a tag', 494, 355, 346, 24, SAGE)
     text('Finish & exit to review and save in the browser.', 40, 399, 800, 24, '#bdcfd5', 500)
+    return
+  }
+  if (walk.page === 'ask') {
+    ctx.beginPath()
+    ctx.arc(58, 61, 15, 0, Math.PI * 2)
+    ctx.fillStyle = '#55efae'
+    ctx.fill()
+    text('Ask Companion', 90, 37, 360, 38, WHITE, 700)
+    if (live) text('● REC', 478, 49, 140, 26, rec)
+    text(preview ? 'On this headset · Tracking only' : 'On this headset · Current walk', 40, 112, 800, 25, SAGE)
+    text(walk.things ? walk.things + (walk.things === 1 ? ' tag so far' : ' tags so far')
+      : 'No tags yet', 40, 159, 800, 36, WHITE, 700)
+    const examples = walk.labels.map((name, i) => name + ((walk.labelCounts?.[i] ?? 0) > 1 ? ' × ' + walk.labelCounts![i] : ''))
+    text(examples.join('  ·  ') || (state.scene ? 'Add a tag to the room or follow the guide.' : 'Use the guide to check coverage.'),
+      40, 211, 800, 29)
+    text(state.roomPlanes || (state.scene ? sceneLine(state.scene) : 'Check tags in person before relying on them.'), 40, 270, 800, 26, SAGE)
     return
   }
   if (walk.page === 'things') {
@@ -161,7 +188,8 @@ export function drawWalk(ctx: CanvasRenderingContext2D, state: PanelState, walk:
     if (live) text('● REC', 333, 48, 136, 26, rec)
     if (walk.pageCount > 1) text(`${walk.pageIndex + 1} / ${walk.pageCount}`, 482, 48, 158)
     if (!walk.labels.length) text('No things found yet.', 40, 148, 800)
-    for (const [index, label] of walk.labels.entries()) {
+    if (walk.guide && walk.labels.length) text(state.note || 'Choose a tag to highlight its matches.', 40, 88, 600, 24, state.note ? AMBER : SAGE)
+    if (!walk.guide) for (const [index, label] of walk.labels.entries()) {
       text(`${walk.pageIndex * PAGE_SIZE + index + 1}`, 40, 118 + index * 52, 70, 27, SAGE)
       text(label, 118, 118 + index * 52, 704, 31)
     }

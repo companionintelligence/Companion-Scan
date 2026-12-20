@@ -19,6 +19,7 @@ import {
   rayPanelHit,
 } from '../../../src/ar/xr-panel-layout.ts'
 import type { PanelState } from '../../../src/ar/xr-panel-layout.ts'
+import { readWalk } from '../../../src/ar/xr-walk-hud.ts'
 
 const close = (a: number, b: number, eps = 1e-9) => Math.abs(a - b) < eps
 
@@ -105,6 +106,29 @@ function laidOut(buttons: ReturnType<typeof panelButtons>): boolean {
   const apart = buttons.every((a, i) => buttons.every((b, j) => i === j || a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y))
   return inside && apart
 }
+
+test('local Ask and Things keep one ray target per label and both pages reachable with camera images off', () => {
+  const hud = { querySelector: (s: string) => s === '.fp-guide' ? { hidden: true } : null } as unknown as HTMLElement
+  const labels = [' Table ', 'TABLE', '', 'sofa', 'stool', 'speaker', 'lamp']
+  const state = { ...ROOM, camera: 'no-images' as const }
+  const ask = panelButtons({ ...state, walk: readWalk(hud, 'ask', labels, 0) })
+  assert.ok(laidOut(ask))
+  assert.deepEqual(ask.map(b => b.action), ['back', 'things', 'guide', 'finish-scan'])
+  const empty = panelButtons({ ...state, walk: readWalk(hud, 'ask', [], 0) })
+  assert.deepEqual(empty.map(b => b.action), ['back', 'add-tag', 'guide', 'finish-scan'])
+  const things = readWalk(hud, 'things', labels, 0)
+  assert.equal(things.pageCount, 2)
+  assert.deepEqual(things.labels, ['table', 'sofa', 'stool', 'speaker'])
+  assert.deepEqual(things.labelCounts, [2, 1, 1, 1])
+  const buttons = panelButtons({ ...state, walk: things })
+  assert.ok(laidOut(buttons))
+  for (const button of buttons) assert.equal(buttonAt(button.x + button.w / 2, button.y + button.h / 2, buttons), button)
+  assert.equal(buttons.find(b => b.find === 'table')?.label, 'table × 2')
+  const last = readWalk(hud, 'things', labels, 99)
+  assert.deepEqual(last.labels, ['lamp'])
+  assert.ok(laidOut(panelButtons({ ...state, walk: last })))
+  assert.equal(readWalk(hud, 'things', labels.slice(0, 1), 1).pageIndex, 0)
+})
 
 test('room guidance fits alongside the recording status and never interrupts consent or tagging', () => {
   const sweepHint = 'Tilt up and follow the ceiling along the walls.'

@@ -174,7 +174,7 @@ test('PICO preview shows room planes while keeping photo acquisition disabled', 
   // A PICO visitor can leave the tag picker, finish tracking and reach the browser's Save room sheet.
   expect(ui?.state.walk?.coach).toBe('Preview only. Camera images unavailable.')
   await expect.poll(() => page.evaluate(() => window.__xrSessionPanel?.buttons.map(b => b.action)))
-    .toEqual(['more', 'things', 'tag-sync', 'finish-scan'])
+    .toEqual(['more', 'ask', 'things', 'tag-sync', 'finish-scan'])
   for (const action of ['tag-sync', 'tag-back', 'more', 'back', 'things', 'add-tag', 'tag-open', 'tag-done', 'finish-scan']) {
     await pressButton(page, action, 'controller')
     if (action !== 'finish-scan') {

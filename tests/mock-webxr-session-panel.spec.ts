@@ -36,7 +36,7 @@ test.describe('WebXR scanner in a headset session (no dom-overlay)', () => {
     }).toBe(true)
     const first = await panel(page)
     // IWER advertises AR and VR. The headset panel also offers a tag for the room.
-    expect(first!.buttons.map((b) => b.action)).toEqual(['more', 'things', 'finish-scan'])
+    expect(first!.buttons.map((b) => b.action)).toEqual(['more', 'ask', 'things', 'finish-scan'])
     await expect.poll(async () => (await panel(page))?.state.walk?.timer).toMatch(/^\d+:\d\d$/)
     const coach = page.locator('#camera-hud .fp-coach-line')
     await expect.poll(async () => (await panel(page))?.state.walk?.coach === (await coach.textContent())?.trim()).toBe(true)
