@@ -34,7 +34,7 @@ td:first-child,th:first-child{position:sticky;left:0;background:#061723}td,th{pa
 </style>
 <header><small>Companion Scan / Meta XR Simulator</small>
 <h1>Where extra views fill gaps</h1>
-<p>The same virtual room photographed from the left eye. Compare one source photo with up to seven, then check both against a withheld right-eye photograph.</p></header>
+<p>The same virtual room photographed from the left eye. Compare one source photo with up to nine, then check both against a withheld right-eye photograph.</p></header>
 <section id="viewer">
 <div class="bar"><h2 id="title"></h2><nav>
 <select id="room" aria-label="Room"></select><select id="pass" aria-label="Test pass">

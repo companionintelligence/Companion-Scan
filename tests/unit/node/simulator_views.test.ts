@@ -132,3 +132,41 @@ test('reject accidental single-pixel agreement between oblique photos', () => {
   right.rgb.fill(17, 3 * (middle - 2), 3 * (middle + 1))
   assert.equal(projectView(target, [gap, left, right]).mask[middle], 1)
 })
+
+test('a late on-axis view can correct an oblique fill without repainting a primary sample', () => {
+  const target = camera(), first = source(), left = source(4, -.5), right = source(4, .5)
+  first.depth.fill(Infinity, 1)
+  left.rgb.fill(180)
+  right.rgb.fill(181)
+  const centre = 3 * w + 4
+  const direct = source()
+  direct.rgb.fill(50)
+  // The slanted views agree on a foreground colour the mesh can’t disambiguate.
+  // A pixel seen along the target ray supplies stronger evidence.
+  const slanted = projectView(target, [first, left, right])
+  assert.equal(slanted.rgb[3 * centre], 180)
+  for (const extras of [[left, right, direct], [direct, left, right]]) {
+    const repaired = projectView(target, [first, ...extras])
+    assert.equal(repaired.rgb[0], 17)
+    assert.equal(repaired.rgb[3 * centre], 50)
+    assert.equal(repaired.mask[centre], 1)
+  }
+})
+
+test('a four-degree fallback needs confirmation and cannot displace a direct sample', () => {
+  const target = camera(), gap = source(), centre = 3 * w + 4
+  gap.depth.fill(Infinity)
+  const lateral = source(4, .14), other = source(4, -.14)
+  assert.equal(projectView(target, [gap, lateral]).mask[centre], 0)
+  assert.equal(projectView(target, [gap, lateral, other]).mask[centre], 1)
+  const near = source(4, .07), direct = source()
+  direct.rgb.fill(70)
+  for (const extras of [[near, direct, lateral, other], [direct, near, lateral, other]]) {
+    assert.equal(projectView(target, [gap, ...extras]).rgb[3 * centre], 70)
+  }
+  assert.equal(projectView(target, [lateral, near, direct]).rgb[3 * centre], 17,
+    'the first photo is immutable even when a better aligned source exists')
+  direct.depth[centre] = .6
+  assert.equal(projectView(target, [gap, near, direct]).rgb[3 * centre], 17,
+    'a direct ray blocked by foreground geometry cannot replace a fill')
+})
