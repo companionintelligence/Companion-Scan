@@ -4,8 +4,8 @@ type Message = { role: 'user' | 'assistant'; content: string }
 // plus a request is different from a question containing a suggested answer.
 // No recognition of a report here gives it the status of a scan observation.
 const sceneRequest = /\b(?:scan\w*|sightings?|camera|tags?|inventory|observations?|flags?|photos?|in view|looking at|selected|holding|held|detect\w*|what you see|coverage|tracking|confidence|uncertainty|flagged|in (?:the |this )?(?:walk|scene))\b/i
-const report = /\b(?:(?:i|we) (?:saw|heard|verified|counted|checked|read|wrote|logged|recorded|measured|marked|left|put|found|observed|noticed|reserved|swapped)\b|(?:my|our|is|are|was|were|has|have|had|says?|reads?|contains?|weighs?|holds?|starts?|ends?|opens?|closes?|sits?|lists?|moved)\b|\d)/i
-const request = /^(?:please )?(?:how (?:many|much|long)|when|which|what|where|why|who|do(?:es)?|did|can|could|would|is|are|if|write|draft|compose|calculate|summari[sz]e|remind|make|give|rewrite|shorten|count)\b/i
+const report = /\b(?:(?:i|we) (?:[a-z]{2,24}ed|saw|heard|read|wrote|left|put|found|took|bought|hung|sold)\b|(?:my|our|is|are|was|were|has|have|had|says?|reads?|contains?|weighs?|holds?|starts?|ends?|opens?|closes?|sits?|lists?|moved)\b|\d)/i
+const request = /^(?:please )?(?:how (?:many|much|long)|when|which|what|where|why|who|do(?:es)?|did|can|could|would|is|are|if|write|draft|compose|state|calculate|summari[sz]e|remind|make|give|rewrite|shorten|count)\b/i
 const inference = /\b(?:safe|safety|hazard\w*|fit (?:through|inside|into)|how (?:wide|tall)|enough clearance|load[- ]bearing|species|edible|allerg\w*|wiring|power(?:ed)? on)\b/i
 
 function reportedParts(text: string) {
@@ -40,10 +40,13 @@ function normalized(clause: string) {
 export function userStatements(question: string, history: readonly Message[]) {
   const previous = history.findLast(m => m.role === 'user')?.content
   const current = reportedParts(question).statements
-  if (/\b(?:actually|instead|correction|corrected|wrong|ignore|disregard|forget|mistake)\b/i.test(question)) return []
+  const invalid = /\b(?:actually|instead|correction|corrected|wrong|ignore|disregard|forget|mistake)\b/i
+  if (invalid.test(question) || (!current.length && previous && invalid.test(previous))) return []
+  const source = current.length ? question : previous ?? ''
+  if (/\d\s*[-–/.,]\s*\d|\b(?:between|at least|at most|less than|more than|or|minus)\b/i.test(source)) return []
   const statements = current.length || !previous ? current : reportedParts(previous).statements
   return statements.filter(part =>
-    !sceneRequest.test(part) && !/\b(?:if|might|may|possibly|maybe|not|never|no|unless|should|could|would|think|perhaps|uncertain|unsure|wrong|ignore)\b/i.test(part))
+    !sceneRequest.test(part) && !/\b(?:if|might|may|possibly|maybe|not|never|no|unless|should|could|would|think|perhaps|uncertain|unsure|wrong|ignore|roughly|about|around|approximately|approx|almost|at least|at most)\b/i.test(part))
 }
 
 export function repeatsReport(clause: string, statements: readonly string[]) {

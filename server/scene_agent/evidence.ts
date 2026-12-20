@@ -37,6 +37,16 @@ const sightings = '(?:tags?|labels?|sightings?|matches|detections?|observations?
 // The longest possible noun can consume the next written number ("one
 // table and two chairs"). Check each potential start independently.
 const namedCount = new RegExp('\\b(?=(' + number + ') ((?:[a-z]+ ){0,3}[a-z]+)\\b)', 'g')
+// In a draft the user can switch between "two" and "2". Match the
+// original unit, reject contradictory quantities, and never transfer the
+// number to a camera assertion or a newly inferred visual property.
+function reportedNounCount(statements: readonly string[], text: string, noun: string, amount: number) {
+  if (!statements.length || /\b(?:camera|scene|scan\w*|tags?|sightings?|detected|sees?|visible|appears?|observations?)\b/.test(text)) return false
+  const matches = statements.flatMap(s => [...s.toLowerCase().matchAll(namedCount)])
+    .filter(m => m[2] === noun || m[2]!.startsWith(noun + ' '))
+  return matches.length === 1 && quantity(matches[0]![1]!) === amount
+}
+
 const reviewCount = new RegExp('\\b(none|' + number + ') (?:(?:of (?:them|those)|still) )?(?:to check|uncertain|flagged|needs? (?:review|checking|verification))\\b')
 const tagCount = new RegExp('\\b(' + number + ') ' + sightings + '\\b')
 const tagUnit = new RegExp('^ ' + sightings + '\\b')
@@ -116,7 +126,7 @@ export function liveAnswerRisk(facts: SceneFacts, text: string, question = '', h
         if (tagUnit.test(tail)) {
           if (quantity(match[1]!) !== lookup(kind)?.count) return 'count'
         } else if (!quoted && !/^ planes?\b/.test(tail) && !/^(?:check|measure|compare|look for|try|consider|use|take|capture|photograph)\b/.test(s)) {
-          return 'individuals'
+          if (!reportedNounCount(statements, s, subject, quantity(match[1]!))) return 'individuals'
         }
         break
       }
@@ -138,6 +148,14 @@ export function checkLiveAnswer(facts: SceneFacts, text: string, question = '', 
       names[1] ? 'and “' + names[1] + '” turn slowly in the light.' : 'and give it room to grow.',
       names[2] ? 'I save a line for “' + names[2] + '”' : 'I leave a little space',
       'and let the garden write the rest.'].join('\n'))
+  }
+  // If a report-only response fails validation, invented scan details are
+  // no help. Ask for the missing operands or a precise personal observation.
+  if (reportTask(question, history)) {
+    const numeric = /\b(?:how (?:many|much|long|far)|calculate|total|difference|remaining|left|remain|quantit\w*|number)\b/i.test(question)
+    return answer(numeric
+      ? 'I couldn’t verify the result. Give the starting quantity with its unit, then list what to add or subtract.'
+      : 'I couldn’t verify that detail from your account. Which specific observation should I use, and what should stay uncertain?')
   }
   const subjects = mentionedKinds(question)
   const checklist = /\b(?:checklist|inventory|equipment list|pack(?:ing)?|photograph|photo shoot)\b/i.test(question)
@@ -469,7 +487,8 @@ export function evidenceAnswer(facts: SceneFacts, question: string, focus?: stri
   }
   if (/\b(model|serial|part) numbers?\b/.test(query))
     return answer('This summary contains no product numbers. Check the label on the item and record its identifier separately.')
-  if (live && (/\b(width|height|length|how (?:wide|tall))\b/.test(query) ||
+  const suppliedUnits = reported && /\b\d+(?:\.\d+)? *(?:mm|cm|m|ft|inches|feet|met(?:er|re)s?)\b/i.test(question)
+  if (live && !suppliedUnits && (/\b(width|height|length|how (?:wide|tall))\b/.test(query) ||
       (/\bhow long\b/.test(query) && !/\bhow long (?:ago|until|before|since|did|will|does|would|have|has|was i|were we)\b/.test(query) &&
         !/\bhow long\b[^?.!]*\b(?:wait|duration|time|seconds?|minutes?|hours?|days?|weeks?|months?|years?)\b/.test(query))))
     return answer('This live summary contains no dimensions. Measure the opening or object in person before relying on its size.')

@@ -166,3 +166,36 @@ test('reported equal packs and loose items keep the unit attached to each operan
     'I had 3 packs of 8 books. I sold a pack. How many books?',
   ]) assert.equal(reportedCalculation(q, []), null, q)
 })
+
+test('single-kind stock changes are ordered, bounded and never read from sighting or assistant counts', () => {
+  const initial = 'I counted 14 tents. I sold 8 and added three. How many tents remain?'
+  assert.match(reportedCalculation(initial, [])!, /9 in total.*14 − 8 \+ 3/)
+  assert.match(reportedCalculation('I have 12 sleeves. I removed two, then added 5. How many sleeves are left?', [])!, /15 in total/)
+  assert.match(reportedCalculation('Correction, I sold 6 instead. How many remain?', [user(initial),assistant('There were 51.')])!, /11 in total/)
+  assert.equal(reportedCalculation('Correction, I sold 6 instead. How many remain?', [assistant(initial)]), null)
+  assert.equal(reportedCalculation('Correction, I sold 6 instead. How many remain?', [user(initial),user('Do we have sleeping bags?')]), null)
+  for(const q of [
+    'I counted 5 tents. I sold 6 and added 8. How many tents remain?',
+    'I have 15 labels. I sold 6 and added 8. How many labels remain?',
+    'I counted 7 tents. I sold two flags and added 8. How many tents remain?',
+    'I counted 7 tents. I sold two and added 8. How many flags remain?',
+    'I counted 7 tents. I sold two or three and added 8. How many tents remain?',
+    'I counted 7 tents. I sold two and added 8. Is that safe?',
+  ]) assert.equal(reportedCalculation(q,[]), null,q)
+})
+
+test('a complete additive request uses compatible units, an explicit total and the last user report only', () => {
+  const initial = 'I measured 1.25 m, 18 cm and 32 mm. What is the total length?'
+  assert.match(reportedCalculation(initial,[])!, /1\.462 m/)
+  assert.match(reportedCalculation('I have 2 m available. How much is left?', [user(initial),assistant('10 cm')])!, /0\.538 m.*left/)
+  assert.match(reportedCalculation('I have 80 cm available. How much is left?', [user(initial)])!, /shortfall.*0\.662 m/)
+  assert.match(reportedCalculation('I weighed 2.5 kg and 15 grams. What is the combined weight?', [])!, /2515 g/)
+  for (const q of [
+    'I measured 5 cm and 4 kg. What is the total length?',
+    'I measured 5 cm and 4 cm. What is the total mass?',
+    'I measured 5 cm by 4 cm. What is the total length?',
+    'I measured 5 cm and maybe 4 cm. What is the total length?',
+    'I measured 5 cm and 4 cm. What is their difference?',
+    'I measured 5 cm and 4 cm. What is the total length? Do not include the first number.',
+  ]) assert.equal(reportedCalculation(q,[]),null,q)
+})

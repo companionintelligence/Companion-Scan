@@ -74,3 +74,19 @@ test('explicit label counts retain the uncertain subset, qualifiers and current 
   assert.equal(evidenceAnswer(live,'How many red chair tags are flagged?'), null)
   assert.equal(evidenceAnswer(live,'How many chair tags were incorrect yesterday?'), null)
 })
+
+test('rejected personal reports ask about the missing quantity instead of citing unrelated sightings', () => {
+  const q = 'I stacked seven cartons near the ramp. How many should I load after a delivery?'
+  const r = checkLiveAnswer(live,'You have 4 chairs ready.',q)
+  assert.match(r?.answer ?? '', /quantit|amount|count/i)
+  assert.doesNotMatch(r!.answer,/chair|table|sighting/)
+  const draft = 'I delivered three chairs to the store. Write a brief note.'
+  assert.equal(checkLiveAnswer(live,'3 chairs delivered to the store.',draft),null)
+  assert.ok(checkLiveAnswer(live,'5 chairs delivered to the store.',draft))
+  assert.ok(checkLiveAnswer(live,'3 chairs delivered to the store.',draft.replace('three','about three')))
+  assert.ok(checkLiveAnswer(live,'The camera shows 3 chairs.',draft))
+  assert.ok(checkLiveAnswer(live,'3 chairs delivered.',draft.replace('three','2–3')))
+  assert.ok(checkLiveAnswer(live,'3 chairs delivered.',draft.replace('three','two or three')))
+  assert.equal(evidenceAnswer(live,'I measured the frame as 1 m tall. What extra length would 20 cm add?'), null)
+  assert.ok(checkLiveAnswer(live,'3 chairs are green.',draft))
+})
