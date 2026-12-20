@@ -15,6 +15,10 @@ from PIL import Image
 from scipy.spatial.transform import Rotation
 
 
+class NoSupport(ValueError):
+    """A calibrated sweep that cannot establish depth."""
+
+
 def require(ok, reason):
     if not ok:
         raise ValueError(reason)
@@ -51,14 +55,20 @@ def camera(row):
     return np.array([[fx, 0., cx-.5], [0., fy, cy-.5], [0., 0., 1.]]), pos, orientation
 
 
-def load(folder, indices):
-    require(len(indices) == 3 and sorted(set(indices)) == list(indices), 'Choose three ordered frames')
+def records(folder):
     rows = {}
     for line in read(folder / 'keyframes.jsonl', 32 << 20).splitlines():
         row = json.loads(line)
         i = row['index']
         require(type(i) is int and 0 <= i < 2**53 and i not in rows, 'Invalid frame index')
         rows[i] = row
+    return rows
+
+
+def load(folder, indices, rows=None):
+    require(len(indices) == 3 and sorted(set(indices)) == list(indices), 'Choose three ordered frames')
+    if rows is None:
+        rows = records(folder)
     require(all(i in rows for i in indices), 'No record for a requested frame')
     selected = [rows[i] for i in indices]
     ref = selected[1]
@@ -214,7 +224,8 @@ def fuse(rows, images):
     (a, ca), (b, cb) = (stereo(rows[1], rows[i], images[1], images[i]) for i in (0, 2))
     seeds = agreed(a, b)
     minimum = max(256, .005*seeds.size)
-    require(np.count_nonzero(seeds) >= minimum, 'Insufficient stereo support')
+    if np.count_nonzero(seeds) < minimum:
+        raise NoSupport('Insufficient stereo support')
     # A moving crop or a single tilted plane can match in both directions.
     # On a plane, inverse depth is affine in image coordinates. Trim isolated
     # mismatches before asking for depth variation beyond a single plane.
@@ -226,18 +237,120 @@ def fuse(rows, images):
         plane = np.linalg.lstsq(pixels[keep], 1/z[keep], rcond=None)[0]
         error = np.abs(z*(pixels @ plane) - 1)
         keep = error <= np.percentile(error, 90)
-    require(np.percentile(error, 90) > .02, 'Cannot distinguish a flat pan from depth')
+    if np.percentile(error, 90) <= .02:
+        raise NoSupport('Cannot distinguish a flat pan from depth')
     depth = local_consensus(seeds, agreed(ca, cb))
     y, x = np.nonzero(depth)
     z = depth[y, x]
-    require(z.size >= minimum, 'Insufficient local stereo support')
+    if z.size < minimum:
+        raise NoSupport('Insufficient local stereo support')
     pixels = np.column_stack([x, y, np.ones_like(x)])
     rays = pixels @ np.linalg.inv(k).T
     points = (rays * z[:, None]) @ rot.T + pos
     return points, images[1][y, x], depth, a
 
 
-def glb(points, rgb):
+def in_free_space(points, row, depth):
+    """Reject foreground contradictions. A point behind a surface may be occluded."""
+    lens, pos, rot = camera(row)
+    xyz = (points-pos) @ rot
+    z = xyz[:, 2]
+    uv = np.rint((xyz @ lens.T)[:, :2]/np.maximum(z[:, None], .25)).astype(int)
+    h, w = depth.shape
+    x, y = uv.T
+    seen = (z > .25) & (x > 0) & (x < w-1) & (y > 0) & (y < h-1)
+    # Require a full 3x3 patch farther away. Gaps (= 0), edges and
+    # projections outside the other camera cannot contradict this sample.
+    nearest = cv2.erode(depth, np.ones((3, 3), 'uint8'))[y[seen], x[seen]]
+    conflicts = np.zeros(len(z), dtype=bool)
+    conflicts[seen] = z[seen] + np.maximum(.05, .025*nearest) < nearest
+    return conflicts
+
+
+def distinguishable(rows, image, depth):
+    """Screen faint, faraway matches before adding them to another view.
+
+    A 10 cm increase in axial depth changes disparity by approximately
+    fx * baseline * .10 / (z * (z + .10)) px for a lateral sweep. Require
+    a visible change on the shorter baseline using local horizontal RMS
+    contrast. This is a signal heuristic, not an accuracy guarantee.
+    """
+    k, pos, rot = camera(rows[1])
+    baseline = min(abs((camera(rows[i])[1]-pos) @ rot[:, 0]) for i in (0, 2))
+    gray = cv2.cvtColor(image, cv2.COLOR_RGB2GRAY)
+    dx = cv2.Sobel(gray, cv2.CV_32F, 1, 0, ksize=1, scale=.5)
+    rms = np.sqrt(cv2.boxFilter(dx*dx, -1, (9, 9)))
+    return (depth > 0) & (.10*k[0, 0]*baseline*rms >= .75*depth*(depth+.10))
+
+
+def combine(sweeps, rejected):
+    """Merge accepted sweeps in one calibrated frame. Keep original samples only."""
+    ref = sweeps[0][0][1]
+    parts, ledger = [], []
+    for rows, points, rgb, _, weak in sweeps:
+        anchor = rows[1]
+        require((anchor['arRunId'], anchor['epoch']) == (ref['arRunId'], ref['epoch']),
+                'Sweeps must share a tracking frame')
+        conflicts = np.zeros(len(points), dtype=bool)
+        for other, _, _, depth, _ in sweeps:
+            if other is not rows:
+                conflicts |= in_free_space(points, other[1], depth)
+        ledger.append(dict(indices=[r['index'] for r in rows], raw=len(points)+weak, lowSignal=weak,
+                           conflicts=int(conflicts.sum())))
+        parts.append((points[~conflicts], rgb[~conflicts]))
+    xyz, colours = (np.concatenate(v) for v in zip(*parts))
+    require(len(xyz), 'No consistent samples across sweeps')
+    # Deduplicate in GLB precision. Sorting the original indices preserves
+    # contiguous ranges for each source and its exact colour, without
+    # averaging different physical surfaces into an unsupported point.
+    voxels = np.floor(xyz.astype('<f4').astype(float)/.01).astype('int32')
+    keys = np.ascontiguousarray(voxels).view('V12').ravel()
+    kept = np.sort(np.unique(keys, return_index=True)[1])
+    end = offset = 0
+    for item, (points, _) in zip(ledger, parts):
+        end += len(points)
+        stop = int(np.searchsorted(kept, end))
+        item.update(offset=offset, count=stop-offset, duplicates=len(points)-(stop-offset))
+        offset = stop
+    provenance = dict(method='webxr-stereo-estimate', arRunId=ref['arRunId'], epoch=ref['epoch'],
+                      scaleMode=ref['scaleMode'], voxelSizeM=.01, sweeps=ledger, rejected=rejected)
+    return xyz[kept], colours[kept], provenance
+
+
+def solve_sweeps(folder, groups):
+    """Only disjoint triplets of a single saved session, AR run and tracking epoch."""
+    require(2 <= len(groups) <= 4, 'Choose two to four sweeps')
+    indices = [i for group in groups for i in group]
+    require(indices == sorted(set(indices)), 'Choose ordered, disjoint sweeps')
+    catalogue = records(folder)
+    sweeps, rejected = [], []
+    frame = None
+    for group in groups:
+        rows, images = load(folder, group, catalogue)
+        anchor = rows[1]
+        current = (anchor['arRunId'], anchor['epoch'])
+        require(frame is None or frame == current, 'Sweeps must share a tracking frame')
+        frame = current
+        try:
+            xyz, rgb, depth, _ = fuse(rows, images)
+            keep = distinguishable(rows, images[1], depth)
+            samples = keep[depth > 0]
+            count = int(samples.sum())
+            if count < max(256, .005*depth.size):
+                raise NoSupport('Insufficient contrast for multi-view depth')
+        except NoSupport as error:
+            rejected.append(dict(indices=group, reason=str(error)))
+            continue
+        sweeps.append((rows, xyz[samples], rgb[samples], np.where(keep, depth, 0), len(xyz)-count))
+    require(len(sweeps) >= 2, 'Need two supported sweeps')
+    return sweeps, rejected
+
+
+def sweep_cloud(folder, groups):
+    return combine(*solve_sweeps(folder, groups))
+
+
+def glb(points, rgb, provenance=None):
     """An unlit, coloured POINTS primitive in the WebXR world frame."""
     xyz = points.astype('<f4')
     n = len(xyz)
@@ -252,6 +365,8 @@ def glb(points, rgb):
                        'min': xyz.min(axis=0).tolist(), 'max': xyz.max(axis=0).tolist()},
                       {'bufferView': 1, 'componentType': 5121, 'count': n, 'type': 'VEC4', 'normalized': True}]
     }
+    if provenance is not None:
+        scene['nodes'][0]['extras'] = provenance
     header = json.dumps(scene).encode()
     header += b' ' * (-len(header) % 4)
     return (struct.pack('<4sIII4s', b'glTF', 2, 28+len(header)+len(binary), len(header), b'JSON')
@@ -263,14 +378,22 @@ def main():
     parser.add_argument('session', type=Path)
     parser.add_argument('output', type=Path)
     parser.add_argument('indices', type=int, nargs=3)
+    parser.add_argument('--add', action='append', type=int, nargs=3,
+                        help='Another ordered triplet in the same run and epoch (up to three)')
     args = parser.parse_args()
     cv2.setNumThreads(1)
-    rows, images = load(args.session, args.indices)
-    points, rgb, depth, _ = fuse(rows, images)
-    data = glb(points, rgb)
+    if args.add:
+        points, rgb, provenance = sweep_cloud(args.session, [args.indices, *args.add])
+        data = glb(points, rgb, provenance)
+        report = dict(points=len(points), sweeps=provenance['sweeps'], rejected=provenance['rejected'])
+    else:
+        rows, images = load(args.session, args.indices)
+        points, rgb, depth, _ = fuse(rows, images)
+        data = glb(points, rgb)
+        report = dict(points=len(points), fraction=len(points)/depth.size, indices=args.indices)
     with args.output.open('xb') as f:
         f.write(data)
-    print(json.dumps(dict(points=len(points), fraction=len(points)/depth.size, indices=args.indices)))
+    print(json.dumps(report))
 
 
 if __name__ == '__main__':

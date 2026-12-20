@@ -122,6 +122,26 @@ The [fixture](../tests/support/webxr-stereo-fixture.mjs) uses frames 60, 72 and 
 
 Repeat the [same benchmark](../tests/support/score-webxr-stereo.py) on the return visit with view 0 in every room. Keep any rejected triplets in the report with the rejection reason. Include them as zero coverage and leave their depth errors undefined.
 
+### Combine sweeps within one WebXR scan
+
+For a static room, repeat a short sideways sweep at two to four locations without restarting tracking. Pass the frame indices of each sweep in order. The [sweep tests](../tests/unit/python/test_webxr_stereo.py) require disjoint triplets in a single session, run and epoch. They check that identical views add no duplicate points and that occluded samples can survive a change of viewpoint.
+
+```sh
+python3 -I -B scripts/webxr_stereo.py "$SESSION" room.glb 60 72 84 \
+  --add 204 216 228 --add 348 360 372 --add 492 504 516
+```
+
+The [estimator](../scripts/webxr_stereo.py) rejects a change of tracking frame or invalid calibration. It reports any sweeps dropped for insufficient depth support and requires at least two accepted sweeps. Faint detail at distance and points in front of another camera's clear surface are filtered. Each occupied 1 cm voxel keeps an original point and colour. The GLB node's `extras` identify the run, epoch, source triplets, point offsets and counts, and rejected sweeps. These are estimates. Recorded poses can still drift within an epoch.
+
+For a simulator comparison, create one new synthetic run with four camera positions in the same replay frame. Use `3,4,5,6` in Furniture-filled Room and L-shape Room and `0,1,2,3` elsewhere. Keep separate visits and rooms in separate runs.
+
+```sh
+node tests/support/webxr-stereo-fixture.mjs "$REPLAY/GameRoom" 0,1,2,3 "$OUT/game"
+python3 -I -B tests/support/score-webxr-sweeps.py "$OUT/game" "$OUT/game/comparison"
+```
+
+The [sweep scorer](../tests/support/score-webxr-sweeps.py) compares the first accepted triplet with all accepted triplets under the same sampling and signal rules. It freezes both estimates before reading reference depth. A 2 cm cell on the reference surface counts as reached when an exported point lands within 2.5 cm of the reference on its original camera ray. Coverage uses the union of reference cells visible in the four centre images, including rejected views. This differs from per-image pixel coverage. Error is the full 3D distance on that ray. Check the error distribution alongside gains in coverage.
+
 ## What counts as parity
 
 | Task | Repeatable check | Remaining validation |
