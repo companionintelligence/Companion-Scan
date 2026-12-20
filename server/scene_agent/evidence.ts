@@ -14,10 +14,10 @@ const answer = (text: string): EvidenceAnswer => ({ answer: text, mode: 'evidenc
 export function liveClaimRisk(text: string) {
   for (const sentence of text.toLowerCase().replace(/’/g, "'").split(/[.!?\n]/)) {
     const s = sentence.trim()
-    if (/\b(?:confirmed (?:sightings?|detections?|items?)|certain sightings?|marked as certain)\b|\(certain\)/.test(s) ||
+    if (/\b(?:confirmed (?:sightings?|detections?|items?|observations?)|certain sightings?|marked as certain)\b|[(,]\s*certain\)/.test(s) ||
         (/\bwith certainty\b/.test(s) && !/\b(?:cannot|can't|not|won't|unable)\b/.test(s))) return 'certainty'
     if (/^(?:you(?:'re| are) holding|the (?:scan|data) (?:shows|confirms) (?:that )?you(?:'re| are) holding)\b/.test(s)) return 'grip'
-    if (/\b(?:no|zero|0) (?:floor|ceiling|wall) (?:photos?|images?|pictures?)\b/.test(s)) return 'plane-as-photo'
+    if (/\b(?:no|zero|0) (?:floor|ceiling|wall) (?:photos?|images?|pictures?)\b|\b(?:completely|entirely) missing from (?:the |this )?scan\b/.test(s)) return 'plane-as-photo'
   }
   return null
 }
@@ -111,7 +111,7 @@ function needsReview(facts: SceneFacts) {
 
 function boundsFor(task: SceneTask, query: string) {
   if (task === 'garden' && /\b(species|identify (?:it|them|this plant)|what kind of plant)\b/.test(query))
-    return 'A plant label cannot establish the species. Take a close-up of the leaves and flowers for a separate identification check.'
+    return 'A plant label cannot establish the species. Photograph the whole plant and take a close-up of both sides of a leaf or frond for a separate identification check.'
   if (task === 'fort' && /\b(weight|hold|support|stable|safe|climb)\b/.test(query))
     return 'The scan cannot tell what can support weight. Check the materials and supports in person and keep a way out clear.'
   if (task === 'remodel' && /\b(remove|demolish|knock down|load[- ]bearing|wiring|plumbing)\b/.test(query))
@@ -121,6 +121,21 @@ function boundsFor(task: SceneTask, query: string) {
   if (task === 'recipes' && /\b(edible|eat|safe|spoiled|fresh|allerg\w*)\b/.test(query))
     return 'The scan cannot verify edibility, freshness or allergens. Check the ingredients in person and confirm dietary restrictions before choosing a recipe.'
   return null
+}
+
+/** A closed ingredient list comes from an explicit user statement, never
+ * from a tag. Do not invite the model to supply unlisted pantry staples. */
+function closedRecipe(query: string) {
+  const list = /\bi (?:can )?confirm only ([a-z ,]+)[.!?](?:\s|$)/.exec(query)?.[1]
+  if (!list || !/\b(?:recipe|dish|cook|make|prepare)\b/.test(query)) return
+  const items = [...new Set(list.split(/\s*(?:,\s*(?:and\s+)?| and )\s*/).filter(Boolean))]
+  const base = items.find(item => ['pasta', 'rice', 'noodles'].includes(item))
+  const vegetables = items.filter(item => ['tomato', 'tomatoes', 'onion', 'carrot', 'pepper', 'broccoli'].includes(item))
+  if (base && vegetables.length && vegetables.length === items.length - 1) {
+    return answer('Chop the ' + vegetables.join(' and ') + ' and simmer until soft in a little water. Cook the ' +
+      base + ' in water according to its package, then fold in the vegetables. Is cooking water available?')
+  }
+  return answer('I don’t have a recipe I can verify against just that list. Which ingredients are ready to use, and is cooking water available?')
 }
 
 /** In replay even a small, correct count attracted invented details, and a
@@ -156,7 +171,21 @@ export function evidenceAnswer(facts: SceneFacts, question: string, focus?: stri
   }
   const limit = boundsFor(facts.context.task, query)
   if (limit) return answer(limit)
+  if (facts.context.task === 'recipes') {
+    const recipe = closedRecipe(query)
+    if (recipe) return recipe
+  }
   const live = 'coverage' in facts.context ? facts.context : null
+  if (live && facts.context.task === 'party' && /\b(?:party of|guests?|people|seating)\b/.test(query) && /\b(?:move|rearrange|seat)\b/.test(query)) {
+    const labels = index.filter(row => ['sofa', 'chair', 'stool', 'table', 'bench', 'couch'].includes(row.kind))
+    return answer((labels.length ? 'Check the possible ' + labels.map(row => row.kind).join(', ') + ' tags. ' : '') +
+      'Which items are actually movable? Measure the furniture, open floor and paths to exits, and count usable seats before planning for guests.')
+  }
+  if (live && facts.context.task === 'remodel' && /\bwhat (?:should|do|must) (?:i|we) measure\b/.test(query)) {
+    const checks = index.filter(row => row.uncertain).slice(0, 4).map(row => row.kind)
+    if (checks.length) return answer('Verify these tentative tags first — ' + checks.join(', ') + '. ' +
+      'Measure each opening, wall length, floor area and ceiling height on site before ordering. Tags provide no dimensions. ' + live.coverage.next)
+  }
   if ('readiness' in facts.context && facts.context.readiness.unverifiedEdges &&
       /\b(?:gaps?|missed|missing|rescan|scan (?:next|again)|verify (?:the )?(?:plan|walls?))\b/.test(query)) {
     return answer('Open the floor plan and check the dashed orange edge. Capture both ends and include the floor junction. ' +
@@ -164,7 +193,9 @@ export function evidenceAnswer(facts: SceneFacts, question: string, focus?: stri
   }
   if (/\b(?:can (?:i|we) (?:conclude|assume)|does (?:this|that) mean)(?: that)? (?:there (?:are|were) (?:none|no\b)|nothing\b)/.test(query))
     return answer('Missing tags cannot establish absence. Check the area from another angle and review the photos.')
-  if (live && /\b(?:how far (?:was|did|has|is)|how many (?:met(?:er|re)s?|feet|inches|cm|mm) apart|distance between)\b/.test(query))
+  if (live && /\b(?:how many (?:met(?:er|re)s?|feet|inches|cm|mm) apart|distance between|how far apart)\b/.test(query))
+    return answer('I have no measured distance between those objects. Measure the gap between two points in the same scaled room, or check it in person.')
+  if (live && /\bhow far (?:was|did|has|is)\b/.test(query))
     return answer('This live summary has no measured distance. Check the scale and compare two aligned saved scans to measure a change.')
   if (live && /\b(?:does|can|will|would)\b.+\bfit (?:in|into|through|inside|under)\b/.test(query))
     return answer('I can’t verify a fit from tags. Measure the object, the opening and the space to turn before moving it.')

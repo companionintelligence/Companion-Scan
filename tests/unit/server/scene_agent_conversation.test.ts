@@ -52,6 +52,22 @@ test('a review request counts sightings without asserting how many distinct item
   }
 })
 type Answer = { answer: string; mode: string; actions: { id: string }[]; toolsUsed: string[] }
+test('planning with ambiguous tags stays within measured evidence and user confirmations', async t => {
+  const fx = await startSceneFixture()
+  t.after(fx.stop)
+  for (const [q, tag, match] of [
+    ['What furniture could I move for a party of six?', 'chair', /chair.*measure/i],
+    ['Help me prep for a remodel. What should I measure before ordering?', 'doorway', /doorway.*opening/i],
+    ['How many meters apart are these objects?', 'desk', /between.*two points/i],
+    ['I confirm only pasta and tomato. Give me a recipe.', 'garlic', /tomato.*pasta/i],
+  ] as const) {
+    const response = await ask(fx, q, walk([row(tag, 1, 1)]))
+    assert.equal(response.mode, 'evidence', q)
+    assert.match(response.answer, match)
+    assert.doesNotMatch(response.answer, /garlic|olive oil|compare two saved/i)
+  }
+  assert.equal(fx.requests.length, 0)
+})
 async function ask(fx: Awaited<ReturnType<typeof startSceneFixture>>, question: string, live: Live,
   history: ReturnType<typeof user>[] = []) {
   const reply = await fx.server.post('/capture/ask', { question, live, history }, { bearer: fx.bearer })

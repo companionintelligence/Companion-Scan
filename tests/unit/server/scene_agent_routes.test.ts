@@ -280,7 +280,8 @@ test('live overclaims fall back to verifiable counts, while qualified observatio
     return await res.json() as { mode:string; answer:string; source:string }
   }
   for (const text of ['You’re holding a chair.', 'There are no ceiling photos.', '4 confirmed sightings.',
-    'Chair (Certain)', 'The scan confirms a chair with certainty.']) {
+    'Chair (Certain)', 'The scan confirms a chair with certainty.', 'Bottle (1 total, certain)',
+    'The ceiling is completely missing from the scan (0 planes).', 'Confirmed observations: bottle and bin.']) {
     const reply = await ask(text)
     assert.equal(reply.mode, 'evidence', text)
     assert.match(reply.answer, /chair.*4 sightings.*1 to check/)
