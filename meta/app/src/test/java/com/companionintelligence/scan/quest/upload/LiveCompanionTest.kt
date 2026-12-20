@@ -26,6 +26,16 @@ class LiveCompanionTest {
     private val floor = RoomPlane(991L, "Floor", listOf(Vec3.Y))
 
     @Test
+    fun weakAndUnplacedAnchorsNeedAnotherViewOnBothWristAndServer() {
+        val items = listOf(chair.copy(confidence = .65f), chair.copy(confidence = .64f),
+            chair.copy(estimated = false), chair.copy(confidence = Float.NaN))
+        assertEquals(listOf(false, true, true, true), items.map { it.uncertain })
+        val live = LiveCompanion.summary("What?", items, true, 1, null).getValue("live").jsonObject
+        val tag = live.getValue("observations").jsonArray.single().jsonObject
+        assertEquals("3", tag["uncertain"].toString())
+    }
+
+    @Test
     fun summaryCountsOnlyKnownNounsAndTrackingGatesObservationsAndPlanes() {
         val items = listOf(chair, chair.copy(id = 10L, estimated = false),
             chair.copy(id = 11L, label = "Alice's chair"), chair.copy(id = 12L, label = "person"))

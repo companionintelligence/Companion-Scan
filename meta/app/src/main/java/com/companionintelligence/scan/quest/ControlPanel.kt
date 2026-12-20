@@ -142,7 +142,10 @@ class ControlPanel(
     data class Status(val value: String, val tone: Tone)
 
     /** A box is normalized image XYXY. An unprojected room plane has no image box. */
-    data class SceneItem(val id: String, val label: String, val detail: String, val bbox: List<Float>? = null)
+    data class SceneItem(
+        val id: String, val label: String, val detail: String,
+        val bbox: List<Float>? = null, val uncertain: Boolean = false,
+    )
     data class SceneFrame(
         val index: Int,
         val objects: List<SceneItem>,
@@ -929,15 +932,12 @@ class ControlPanel(
         private fun preset(ui: Ui, label: String, icon: PanelIcon, prompt: String) = ui.button(label, icon) {
             draft.setText(prompt)
             draft.setSelection(0)
-            result("Review your question, then tap Send.")
-            update()
         }
         private val inventory = preset(ui, "Inventory", PanelIcon.APP, "What objects can you see?")
         private val next = preset(ui, "Rescan", PanelIcon.CAMERA, "What should I scan again and from which angle?")
         private val ideas = ui.button("Ideas", PanelIcon.COMPANION) {
-            val scene = last?.scene ?: return@button
-            val current = scene.takeIf { it.viewer != null }?.frames?.lastOrNull()?.objects.orEmpty()
-            val tags = current.mapNotNull { NanoDet.knownKind(it.label) }.toSet()
+            val tags = liveFrame()?.objects.orEmpty().filterNot { it.uncertain }
+                .mapNotNull { NanoDet.knownKind(it.label) }.toSet()
             val suggestion = WalkIdeas.next(tags, if (tags == ideaTags) draft.text.toString() else "")
             ideaTags = tags
             draft.setText(suggestion.question)
@@ -1069,9 +1069,12 @@ class ControlPanel(
             }
         }
 
+        /** A previous walk's timeline can remain visible while idle. Never use it as live evidence. */
+        private fun liveFrame() = last?.takeIf { it.scanning && it.scene.viewer != null }?.scene?.frames?.lastOrNull()
+
         /** A keyboard-free way to compose a question. Give the wearer's selected tag first place. */
         private fun countTag() {
-            val items = last?.scene?.takeIf { it.viewer != null }?.frames?.lastOrNull()?.objects ?: return
+            val items = liveFrame()?.objects ?: return
             val names = items.sortedByDescending { it.id == sceneSelection }.mapNotNull { NanoDet.knownKind(it.label) }.distinct()
             if (names.isEmpty()) return
             val kind = names[(names.indexOf(counted) + 1) % names.size]
@@ -1087,10 +1090,12 @@ class ControlPanel(
         private fun inspectLive() {
             val kind = find
             if (kind != null) {
-                val current = last?.scene?.takeIf { it.viewer != null }?.frames?.lastOrNull()
+                val current = liveFrame()
                 val item = current?.objects?.firstOrNull { NanoDet.knownKind(it.label) == kind }
                 if (item == null) {
-                    result("No live $kind. Restore tracking and look at it from another angle.", kind)
+                    // A missing tag is temporary. Keep the answer and recheck on each new frame.
+                    guiding = true
+                    scroll.scrollTo(0, 0)
                     update()
                     return
                 }
@@ -1104,8 +1109,8 @@ class ControlPanel(
             val scene = s.scene
             val idle = !s.scanning && !s.saving && !s.withdrawing
             val free = !waiting && !listening
-            inventory.isEnabled = free
-            next.isEnabled = free
+            inventory.isEnabled = free && s.scanning
+            next.isEnabled = free && s.scanning
             ideas.isEnabled = free && s.scanning && scene.canAsk
             draft.isEnabled = free
             stop.visibility = if (s.scanning) View.VISIBLE else View.GONE
@@ -1119,48 +1124,57 @@ class ControlPanel(
             send.isEnabled = waiting || (free && scene.canAsk && draft.text.isNotBlank())
             if (waiting) send.set("Cancel", PanelIcon.CLOSE, ButtonFill.NORMAL)
             else send.set("Send", PanelIcon.UPLOAD, if (find != null || suggestedGuide) ButtonFill.NORMAL else ButtonFill.PRIMARY)
-            count.isEnabled = free && s.scanning && scene.viewer != null &&
-                scene.frames.lastOrNull()?.objects?.any { NanoDet.knownKind(it.label) != null } == true
-            val liveTarget = if (scene.viewer == null) 0 else find?.let { kind ->
-                scene.frames.lastOrNull()?.objects?.count { NanoDet.knownKind(it.label) == kind }
-            } ?: 0
+            val items = liveFrame()?.objects.orEmpty()
+            val hasTags = items.any { NanoDet.knownKind(it.label) != null }
+            count.isEnabled = free && hasTags
+            val matches = find?.let { kind -> items.filter { NanoDet.knownKind(it.label) == kind } }.orEmpty()
+            val uncertain = matches.count { it.uncertain }
+            val needsView = uncertain > 0 || (matches.isEmpty() && (find != null || suggestedGuide)) ||
+                (!scene.canAsk && !hasTags)
+            inspect.isEnabled = find == null || (s.scanning && (!guiding || matches.isNotEmpty()))
             inspect.set(find?.let { "Find $it" } ?: "Scene", PanelIcon.SHOW,
-                if (liveTarget > 0 && !guiding) ButtonFill.PRIMARY else ButtonFill.NORMAL)
+                if (matches.isNotEmpty() && (!needsView || guiding)) ButtonFill.PRIMARY else ButtonFill.NORMAL)
             guide.isEnabled = free && s.scanning
             guide.set(when {
                 guiding -> "Close guide"
                 suggestedGuide -> "Guide rescan"
                 else -> "Guide"
             }, if (guiding) PanelIcon.BACK else PanelIcon.CAMERA,
-                if (suggestedGuide && liveTarget == 0 && !guiding) ButtonFill.PRIMARY else ButtonFill.NORMAL)
+                if (needsView && !guiding) ButtonFill.PRIMARY else ButtonFill.NORMAL)
             set(hint, when {
+                !scene.canAsk && s.scanning && !hasTags -> "Send unavailable. Guide works on this headset."
                 !scene.canAsk && s.scanning -> "Send unavailable. Count tag and Guide work on this headset."
                 !scene.canAsk -> "Start a signed-in scan to send questions. The guide stays on this headset."
                 scene.voiceAvailable && !scene.voicePermitted -> "Send shares text, counts and tracking with Scan and Hub. Enable voice before your next walk."
                 else -> "Send shares text, counts and tracking with Scan and Hub. Audio stays here."
             })
             set(answer, if (guiding) when {
-                scene.viewer == null -> "Pause and look around until tracking returns."
+                scene.viewer == null -> (find?.let { "No live $it tag. " } ?: "") +
+                    "Pause and look around until tracking returns."
+                find != null && matches.isEmpty() -> "No live $find tag. Try another angle with all edges in view.\n" +
+                    "Find $find will be available when the tag returns."
+                uncertain > 0 -> "Check the $find tag from another angle.\n" +
+                    "Pause with all edges in view, then tap Find $find."
                 else -> listOfNotNull(
-                    find?.let { kind ->
-                        if (liveTarget > 0)
-                            "Keep the $kind in view from another angle. Pause for a clear photo."
-                        else "Look for the $kind again. Keep its edges in view."
-                    },
+                    find?.let { "Keep the $it in view from another angle. Pause for a clear photo." },
                     s.scanGuide ?: scene.roomIssue ?: "Check corners and edges from another angle. Pause at each view.",
                 ).joinToString("\n")
             } else if (localFind && find != null) {
                 when {
                     !s.scanning -> "Start a walk to find tags."
                     scene.viewer == null -> "Pause and look around until tracking returns."
-                    liveTarget == 0 -> "No live $find tag. Try another angle."
-                    else -> "On this headset · $find × $liveTarget. Tap Find $find to highlight a match without sending." +
+                    matches.isEmpty() -> "No live $find tag. Tap Guide and try another angle."
+                    uncertain > 0 -> "Live tags · $find × ${matches.size} · $uncertain uncertain\nTap Guide for another view or Find $find to inspect."
+                    else -> "On this headset · $find × ${matches.size}. Tap Find $find to highlight a match without sending." +
                         if (response.isEmpty()) "" else "\n$response"
                 }
             } else response.ifEmpty {
                 if (idle) "Choose a question during a walk. Set up local dictation here before starting."
+                else if (scene.canAsk && draft.text.isNotBlank()) "Check your question, then tap Send."
+                else if (s.scanning && scene.viewer == null) "Pause and look around until tracking returns."
+                else if (!hasTags && scene.canAsk) "No live tags yet. Try Ideas or tap Guide to check coverage."
+                else if (!hasTags) "No live tags yet. Tap Guide to check coverage."
                 else if (!scene.canAsk) "Use Count tag to find a match, or Guide to check coverage."
-                else if (draft.text.isNotBlank()) "Check your question, then tap Send."
                 else "Try Ideas for a suggested question. Count tag lets you inspect a match without sending."
             })
         }

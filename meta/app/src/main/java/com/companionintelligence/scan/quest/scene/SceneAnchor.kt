@@ -48,6 +48,9 @@ data class SceneAnchor internal constructor(
     val rotation: Quat,
     val halfSize: Vec3,
 ) {
+    /** The wrist and the Scan summary must agree on which tags need another view. */
+    internal val uncertain: Boolean get() = !estimated || confidence !in .65f..1f
+
     /** The initial sightline only chooses which room axis gets the wider face.
      * Keep the triangulated centre and all extents, never rotate about the viewer. */
     internal fun aligned(yaw: Double): SceneAnchor {

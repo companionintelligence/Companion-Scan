@@ -82,7 +82,7 @@ internal class LiveCompanion(authenticated: OkHttpClient) {
                         for ((kind, items) in buckets.entries.take(32)) add(buildJsonObject {
                             put("kind", kind)
                             put("count", items.size.coerceAtMost(100000))
-                            put("uncertain", items.count { !it.estimated || it.confidence < .65f }.coerceAtMost(100000))
+                            put("uncertain", items.count { it.uncertain }.coerceAtMost(100000))
                         })
                     })
                     put("planes", if (!tracking || planes == null) JsonNull else buildJsonObject {
