@@ -43,7 +43,9 @@ locked=true
 cd "$tmp"
 mkdir out dex
 javac -source 17 -target 17 -classpath "$sdk:$compiled:$kt" -d out "$src/Check.java"
-d8 --min-api 30 --lib "$sdk" --output dex out/computer/ci/scan/readbacktest/*.class "$classes"/SceneReadback*.class "$kt"
+d8 --min-api 34 --lib "$sdk" --output dex out/computer/ci/scan/readbacktest/*.class \
+    "$classes"/SceneReadback*.class "$classes"/SceneSpeech*.class "$classes"/SpeechIssue.class \
+    "$classes"/SceneQuestion*.class "$kt"
 aapt2 link -I "$sdk" --manifest "$src/AndroidManifest.xml" -o unsigned.apk
 (cd dex && zip -q ../unsigned.apk classes.dex)
 zipalign 4 unsigned.apk test.apk
@@ -68,6 +70,7 @@ while (( SECONDS < deadline )); do
 done
 cat events
 diff -u <(printf '%s\n' offline-recognizer first-start stop first-pcm second-start second-pcm complete) steps
+grep -qE '^offline-recognizer (false SERVICE|true PERMISSION)$' events
 grep -qE '^stage 1 [0-9]+ bind$' events
 grep -qE '^stage 2 [0-9]+ reuse$' events
 for turn in 1 2; do

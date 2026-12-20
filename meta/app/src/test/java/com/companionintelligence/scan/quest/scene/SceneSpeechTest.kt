@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.Activity
 import android.os.Bundle
 import android.os.Looper
+import android.speech.RecognitionSupport
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import org.junit.Assert.assertEquals
@@ -32,9 +33,88 @@ class SceneSpeechTest {
         val speech = SceneSpeech(activity)
         assertFalse(speech.available)
         var calls = 0
-        speech.dictate { assertNull(it); calls++ }
+        speech.dictate { text, issue ->
+            assertNull(text)
+            assertEquals(SpeechIssue.SERVICE, issue)
+            calls++
+        }
         assertEquals(1, calls)
         assertNull(ShadowSpeechRecognizer.getLatestSpeechRecognizer())
+        ShadowSpeechRecognizer.setIsOnDeviceRecognitionAvailable(true)
+        speech.refresh()
+        assertTrue(speech.available)
+        assertNull(ShadowSpeechRecognizer.getLatestSpeechRecognizer())
+    }
+
+    @Test
+    fun unavailableEnglishPackCannotOpenTheMicAndInstalledRegionalEnglishIsUsable() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        shadowOf(activity.application).grantPermissions(Manifest.permission.RECORD_AUDIO)
+        ShadowSpeechRecognizer.setIsOnDeviceRecognitionAvailable(true)
+        val speech = SceneSpeech(activity)
+        val main = shadowOf(Looper.getMainLooper())
+        val issues = mutableListOf<SpeechIssue?>()
+        var ready = 0
+        fun begin(): ShadowSpeechRecognizer {
+            speech.dictate({ ready++ }) { _, issue -> issues.add(issue) }
+            main.idle()
+            return Shadow.extract(ShadowSpeechRecognizer.getLatestSpeechRecognizer())
+        }
+        val missing = begin()
+        assertNull(missing.lastRecognizerIntent)
+        missing.triggerSupportResult(RecognitionSupport.Builder()
+            .addInstalledOnDeviceLanguage("fr-FR").addSupportedOnDeviceLanguage("en-US").build())
+        main.idle()
+        assertTrue(missing.isDestroyed)
+        assertEquals(listOf(SpeechIssue.LANGUAGE), issues)
+        assertNull(missing.lastRecognizerIntent)
+        assertNull(missing.latestModelDownloadIntent)
+        val british = begin()
+        british.triggerSupportResult(RecognitionSupport.Builder().addInstalledOnDeviceLanguage("en-GB").build())
+        main.idle()
+        assertEquals("en-GB", british.lastRecognizerIntent.getStringExtra(RecognizerIntent.EXTRA_LANGUAGE))
+        assertEquals(0, ready)
+        british.triggerOnReadyForSpeech(Bundle())
+        assertEquals(1, ready)
+        british.triggerOnError(SpeechRecognizer.ERROR_RECOGNIZER_BUSY)
+        assertEquals(SpeechIssue.BUSY, issues.last())
+        val unsupported = begin()
+        unsupported.triggerSupportError(SpeechRecognizer.ERROR_CANNOT_CHECK_SUPPORT)
+        main.idle()
+        assertTrue(unsupported.lastRecognizerIntent.getBooleanExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, false))
+        speech.cancel()
+    }
+
+    @Test
+    fun expiredCanceledOrRevokedChecksCannotStartDictation() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        shadowOf(activity.application).grantPermissions(Manifest.permission.RECORD_AUDIO)
+        ShadowSpeechRecognizer.setIsOnDeviceRecognitionAvailable(true)
+        val speech = SceneSpeech(activity)
+        val main = shadowOf(Looper.getMainLooper())
+        val issues = mutableListOf<SpeechIssue?>()
+        fun begin(): ShadowSpeechRecognizer {
+            speech.dictate { _, issue -> issues.add(issue) }
+            main.idle()
+            return Shadow.extract(ShadowSpeechRecognizer.getLatestSpeechRecognizer())
+        }
+        val installed = RecognitionSupport.Builder().addInstalledOnDeviceLanguage("en-US").build()
+        val canceled = begin()
+        canceled.triggerSupportResult(installed)
+        speech.cancel()
+        main.idle()
+        assertNull(canceled.lastRecognizerIntent)
+        val expired = begin()
+        main.idleFor(4, TimeUnit.SECONDS)
+        expired.triggerSupportResult(installed)
+        main.idle()
+        assertNull(expired.lastRecognizerIntent)
+        val revoked = begin()
+        shadowOf(activity.application).denyPermissions(Manifest.permission.RECORD_AUDIO)
+        revoked.triggerSupportResult(installed)
+        main.idle()
+        assertNull(revoked.lastRecognizerIntent)
+        assertEquals(listOf(null, SpeechIssue.TIMEOUT, SpeechIssue.PERMISSION), issues)
     }
 
     @Test
@@ -46,9 +126,11 @@ class SceneSpeechTest {
         val results = mutableListOf<String?>()
         val main = shadowOf(Looper.getMainLooper())
         fun begin(): ShadowSpeechRecognizer {
-            speech.dictate { results.add(it) }
+            speech.dictate { text, _ -> results.add(text) }
             main.idle()
             val state = Shadow.extract<ShadowSpeechRecognizer>(ShadowSpeechRecognizer.getLatestSpeechRecognizer())
+            state.triggerSupportResult(RecognitionSupport.Builder().addInstalledOnDeviceLanguage("en-US").build())
+            main.idle()
             assertTrue(state.lastRecognizerIntent.getBooleanExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, false))
             assertEquals("en-US", state.lastRecognizerIntent.getStringExtra(RecognizerIntent.EXTRA_LANGUAGE))
             return state

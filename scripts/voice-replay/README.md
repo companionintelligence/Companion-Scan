@@ -61,7 +61,10 @@ when both slots are busy and a timeout during setup. These are JVM tests
 with a simulated service. For button states run the same task with
 `--tests '*ControlPanelScreensTest.companion*'`. These tests exercise
 offline voice selection, stale callbacks, timeouts and interruption controls.
-Use `--tests '*SceneSpeechTest*'` for synthetic recognition callbacks. The
-guest replay observes synthesis buffers and availability of the on-device
-recognizer. Audible playback, microphone input and headset interaction
-require separate checks.
+Use `--tests '*SceneSpeechTest*'` for synthetic recognition callbacks. These
+cover installed regional English, missing language packs, revoked permission
+and delayed support callbacks after cancellation. The API 34+ guest also
+calls the production dictation guard. The fixture has no microphone permission
+and must report `false SERVICE` if the on-device recognizer is missing or
+`true PERMISSION` when present. Neither result tests transcription.
+Audible playback, microphone input and headset interaction require separate checks.

@@ -49,6 +49,7 @@ import com.companionintelligence.scan.quest.scene.RoomSummary
 import com.companionintelligence.scan.quest.scene.RoomWalk
 import com.companionintelligence.scan.quest.scene.SceneFocus
 import com.companionintelligence.scan.quest.scene.SceneQuestion
+import com.companionintelligence.scan.quest.scene.SpeechIssue
 import com.companionintelligence.scan.quest.scene.SyncMarks
 import com.companionintelligence.scan.quest.upload.CompanionReply
 import com.companionintelligence.scan.quest.upload.ServerAddress
@@ -105,9 +106,9 @@ class ControlPanel(
         fun onResetSync(remove: Boolean) {}
         fun onReviewBox() {}
         fun onPrepareVoice() {}
-        fun onAskVoice(done: (SceneQuestion?) -> Unit) = done(null)
+        fun onAskVoice(ready: () -> Unit, done: (SceneQuestion?, SpeechIssue?) -> Unit) = done(null, null)
         fun onCancelVoice() {}
-        fun onDictate(done: (String?) -> Unit) = done(null)
+        fun onDictate(ready: () -> Unit, done: (String?, SpeechIssue?) -> Unit) = done(null, null)
         fun onAskCompanion(question: String, done: (CompanionReply) -> Unit) = done(CompanionReply("Unavailable", answered = false))
         fun onCancelCompanion() {}
         fun onClearCompanion() {}
@@ -903,6 +904,7 @@ class ControlPanel(
         private var readFailed = false
         private var readRevision = 0L
         private var listening = false
+        private var micReady = false
         private var dictationNotice: String? = null
         private var waiting = false
         private var guiding = false
@@ -1086,7 +1088,13 @@ class ControlPanel(
                 stopReading()
                 scroll.scrollTo(0, 0)
                 dictationNotice = null
-                actions.onDictate { text ->
+                micReady = false
+                actions.onDictate({
+                    if (turn == revision && listening) {
+                        micReady = true
+                        update()
+                    }
+                }) { text, issue ->
                     if (turn != revision || !listening) return@onDictate
                     listening = false
                     if (!text.isNullOrBlank()) {
@@ -1094,7 +1102,8 @@ class ControlPanel(
                         draft.setSelection(0)
                         if (text.length > draft.length()) result("Draft shortened to 240 characters. Check it before sending.")
                         else if (!localFind) result("Check the words before sending.")
-                    } else dictationNotice = "No speech recognized. Try again or type a question."
+                    } else dictationNotice = issue?.let { "${it.message} Type a question or try Ideas." }
+                        ?: "No speech recognized. Try again or type a question."
                     update()
                 }
             }
@@ -1222,6 +1231,7 @@ class ControlPanel(
             }, if (guiding) PanelIcon.BACK else PanelIcon.CAMERA,
                 if (needsView && !guiding) ButtonFill.PRIMARY else ButtonFill.NORMAL)
             set(hint, when {
+                listening && !micReady -> "Preparing offline dictation… Tap Cancel mic to stop."
                 listening -> "Listening on this headset… Tap Cancel mic to stop."
                 !scene.canAsk && s.scanning && !hasTags -> "Send unavailable. Guide works on this headset."
                 !scene.canAsk && s.scanning -> "Send unavailable. Count tag and Guide work on this headset."
@@ -1578,14 +1588,20 @@ class ControlPanel(
             } else if (scene.voiceAvailable) {
                 val revision = ++voiceRevision
                 listening = true
-                set(question, "Listening on this device…")
-                set(reply, "Say one of the questions above, or “Next view”.")
-                actions.onAskVoice { kind ->
+                set(question, "Preparing offline dictation…")
+                set(reply, "Wait for Listening before you speak.")
+                actions.onAskVoice({
+                    if (revision == voiceRevision && asking && listening) {
+                        set(question, "Listening on this device…")
+                        set(reply, "Say one of the questions above, or “Next view”.")
+                    }
+                }) { kind, issue ->
                     if (revision != voiceRevision || !asking) return@onAskVoice
                     listening = false
                     if (kind != null) respond(kind) else {
-                        set(question, "No matching question")
-                        set(reply, "Tap a question or say its exact words in English.")
+                        set(question, if (issue == null) "No matching question" else "Voice unavailable")
+                        set(reply, issue?.let { "${it.message} Tap a question instead." }
+                            ?: "Tap a question or say its exact words in English.")
                     }
                     updateVoice()
                 }
@@ -1601,8 +1617,8 @@ class ControlPanel(
 
         private fun updateVoice() {
             if (!asking) return
-            voice.visibility = if (scene.voiceAvailable) View.VISIBLE else View.GONE
-            voice.isEnabled = idle || scene.voicePermitted
+            voice.visibility = if (listening || scene.voiceAvailable) View.VISIBLE else View.GONE
+            voice.isEnabled = listening || idle || scene.voicePermitted
             voice.set(when {
                 listening -> "Cancel"
                 scene.voicePermitted -> "Voice"

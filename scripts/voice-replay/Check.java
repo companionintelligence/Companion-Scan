@@ -7,12 +7,13 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
-import android.speech.SpeechRecognizer;
 import android.speech.tts.TextToSpeech;
 import android.speech.tts.UtteranceProgressListener;
 import android.speech.tts.Voice;
 import android.util.Log;
 import com.companionintelligence.scan.quest.scene.SceneReadback;
+import com.companionintelligence.scan.quest.scene.SceneSpeech;
+import com.companionintelligence.scan.quest.scene.SpeechIssue;
 import kotlin.Unit;
 import java.io.ByteArrayOutputStream;
 import java.io.FileOutputStream;
@@ -155,7 +156,30 @@ public final class Check extends Activity {
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         run = getIntent().getLongExtra("run", 0);
-        event("offline-recognizer " + SpeechRecognizer.isOnDeviceRecognitionAvailable(this));
+        // This APK cannot request microphone permission. Verify the app rejects
+        // dictation synchronously, even if a recognizer happens to be installed.
+        SceneSpeech speech = new SceneSpeech(this);
+        if (speech.getGranted()) {
+            event("fail-unexpected-permission");
+            finish();
+            return;
+        }
+        SpeechIssue[] observed = new SpeechIssue[1];
+        speech.dictate(() -> {
+            event("fail-unexpected-listening");
+            return Unit.INSTANCE;
+        }, (text, issue) -> {
+            if (text == null) observed[0] = issue;
+            return Unit.INSTANCE;
+        });
+        SpeechIssue expected = speech.getAvailable() ? SpeechIssue.PERMISSION : SpeechIssue.SERVICE;
+        if (observed[0] != expected) {
+            speech.cancel();
+            event("fail-dictation-guard");
+            finish();
+            return;
+        }
+        event("offline-recognizer " + speech.getAvailable() + " " + expected);
         reader = new SceneReadback(this, (app, ready) -> {
             if (++bindings != 1) throw new IllegalStateException("Unexpected second binding");
             return probe = new Probe(app, ready, new Turn(run, 1));

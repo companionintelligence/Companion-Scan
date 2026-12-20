@@ -1,8 +1,9 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="computer.ci.scan.readbacktest">
-    <uses-sdk android:minSdkVersion="30" android:targetSdkVersion="34" />
+    <uses-sdk android:minSdkVersion="34" android:targetSdkVersion="34" />
     <queries>
         <intent><action android:name="android.intent.action.TTS_SERVICE" /></intent>
+        <intent><action android:name="android.speech.RecognitionService" /></intent>
     </queries>
     <!-- Only the isolated replay APK permits run-as to fetch its fixed synthetic phrase. -->
     <application android:label="Offline Readback Test" android:debuggable="true" android:allowBackup="false">
