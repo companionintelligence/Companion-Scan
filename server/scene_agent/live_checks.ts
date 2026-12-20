@@ -53,6 +53,25 @@ export function liveCheck(query: string, previous = '') {
   // Keep the source explicit. A relationship in someone's own sketch,
   // or their recollection of a written word, can be queried separately.
   const scan = /\b(?:scan|camera|tags?|sightings?|detections?|photos?|images?)\b/.test(ask)
+  // A category can never identify one instance's attributes, maker,
+  // hidden contents or connections. Ask for the specific evidence needed.
+  if (scan && /\b(?:which|what)\b/.test(ask) && /\b(?:finish|colou?r|pattern|material)\b/.test(ask) &&
+      /\b(?:matches|belongs?|linked|attached|corresponds?|associated|flagged|tentative)\b/.test(ask))
+    return 'The tag has no finish or color information. Compare a distinctive feature on each item with its original photo before linking them.'
+  if (/^(?:which (?:artist|maker|person|presenter|builder)|who) (?:made|built|created|designed|painted|drew)\b/.test(ask) ||
+      /^which (?:of (?:those|these)|one) did .{1,50} (?:make|build|create|paint|draw)\??$/.test(ask))
+    return 'Tags cannot identify the maker. Check the signature or maker’s mark against a record for that specific item.'
+  if (scan && /\b(?:confirm|prove|establish|show|tell)\b/.test(ask) &&
+      /\b(?:inside|contents)\b/.test(ask) && /\b(?:closed|shut|sealed|locked|hidden|unopened)\b/.test(query))
+    return 'Tags cannot verify what is inside a closed container. Check its contents against a verified inventory or an authorized inspection.'
+  if (scan && /\b(?:which|what) (?:cable|cord|wire)\b/.test(ask) && /\b(?:runs?|connects?|leads?|goes)\b/.test(ask))
+    return 'Labels cannot establish a connection. Compare a distinctive marking at both ends of the same cable and verify each endpoint.'
+  if (/\b(?:photo|image|picture|photograph)\b/.test(query) &&
+      /\b(?:tell .{1,60} apart|distinguish|similar|identical)\b/.test(query) &&
+      /\b(?:include|photograph|capture|show)\b/.test(ask) && /^(?:what|which|how|suggest)\b/.test(ask))
+    return 'Include a distinctive marking and enough of the item to tell which one it belongs to. Check that the marking is legible before leaving.'
+  if (/^(?:did|has|have|was|were) (?:this|that|the|those|these) [a-z ]{1,45} (?:move|moved|shift|shifted) (?:since|after) (?:then|that)\??$/.test(ask))
+    return 'Tags alone cannot show movement. Compare the same item against a fixed reference in two aligned saved scans from the two times.'
   if (scan && /^(?:can|does|do)\b/.test(ask) && /\b(?:tell|verify|establish|confirm|show|prove)\b/.test(ask) &&
       /\b(?:direction|heading|position|under|behind|beside|between|above|below|next to|(?:north|south|east|west) of)\b/.test(ask))
     return 'Live tags supply neither relative positions nor compass headings. Verify both objects together and check the direction against a fixed reference.'

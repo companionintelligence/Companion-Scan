@@ -55,7 +55,7 @@ export function missingInput(query: string, previous = '') {
     return 'The tags have no compass heading or clear sight lines. Check the direction with a compass and look for obstructions from each candidate spot.'
   if (/\b(?:echo(?:es)?|acoustics?|soundproof|noisy|background noise|how (?:loud|quiet))\b/.test(query))
     return 'The scan has no audio. Record the same short phrase at a normal volume in two spots. Pause after each phrase and listen back for lingering sound before choosing.'
-  if (/\b(?:signed|logged) (?:in|into)\b|\b(?:login|account|password|pin code)\b/.test(query))
+  if (/\b(?:signed|logged) (?:in|into)\b|\b(?:login|password|pin code|(?:switch|active|current|signed[ -]in|connected|my|which|whose) accounts?|account (?:is active|settings|login|profile))\b/.test(query))
     return 'Scene tags do not show the active account. Check the profile on the device itself. Keep sign-in details out of the scan.'
   if (/\b(?:older|newer|oldest|newest|age of|how old|manufactur(?:e date|ed)|expiry date|expiration date)\b/.test(query) &&
       !/\b(?:oldest|newest|age of|how old (?:is|are)) (?:the |this |these )?(?:scans?|walks?|photos?|tags?)\b/.test(query))

@@ -4,7 +4,7 @@ import type { WorldProject } from '../../src/world/types.ts'
 import type { ScanInput } from '../agent_mcp/place_facts.ts'
 import type { SceneFacts } from './scene.ts'
 import { taskFor } from './scene.ts'
-import { repeatsReport, reportTask, unsupportedInstruction, userStatements } from './reports.ts'
+import { recallReport, repeatsReport, reportTask, unsupportedInstruction, userStatements } from './reports.ts'
 import { liveCheck } from './live_checks.ts'
 import { missingInput, reportedCount } from './live_limits.ts'
 import { reportedCalculation, reportedInterval } from './user_quantities.ts'
@@ -466,7 +466,7 @@ export function evidenceAnswer(facts: SceneFacts, question: string, focus?: stri
         ...rows.slice(0, 6).map(row => row.kind + ' · ' + row.uncertain + ' flagged of ' + row.count + ' sightings'),
         'Compare two saved scans or provide both sets of counts.'].join('\n'))
     }
-    const check = liveCheck(query, previous)
+    const check = recallReport(question, history) ?? liveCheck(query, previous)
     if (check) return answer(check)
     const breakdown = groupBreakdown(facts, liveCountRequest(query), previous)
     if (breakdown) return breakdown
