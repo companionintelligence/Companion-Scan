@@ -8,7 +8,7 @@ import unittest
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts"))
-from indoor_sampling import anchors, floor_revisit, revisit, select
+from indoor_sampling import anchors, diversify, floor_revisit, revisit, select
 
 
 class SamplingTests(unittest.TestCase):
@@ -71,6 +71,51 @@ class SamplingTests(unittest.TestCase):
         self.assertIn(3, pick(slots[:-1]))
         views[2] = (np.array([.21, 0, 0]), down, cells)
         self.assertIn(3, pick(slots))  # repeated camera pose cannot support the pair
+
+    def test_widely_separated_downward_glimpses_leave_room_for_upper_surfaces(self):
+        down = np.array([0., -.6, -.8])
+        level = np.array([0., 0., -1.])
+        low = {(i, -3, 0): .12 for i in range(13)}
+        high = {(i, 2, 0): .95 for i in range(3)}
+        views = [(np.zeros(3), level, low | high),
+                 (np.array([.2, 0, 0]), down, low),
+                 (np.array([1.5, 0, 0]), down, low),
+                 (np.array([.3, 0, 0]), level, high)]
+        slots = [(["a"], [key], .65, 1) for key in low | high]
+        names = ["a", "b", "c", "d"]
+        self.assertEqual(revisit(views, names, slots, [0], 3), [0, 1, 3])
+        # With a closer supporting view, the downward pair is still useful.
+        views[2] = (np.array([.6, 0, 0]), down, low)
+        self.assertEqual(revisit(views, names, slots, [0], 3), [0, 1, 2])
+
+    def test_two_repeated_views_of_the_same_surface_can_cover_another_at_two_angles(self):
+        level = np.array([0., 0., -1.])
+        down = np.array([0., -.6, -.8])
+        cells = {(i, 1, 0): .9 for i in range(6)}
+        other = {(i, 1, 1): .8 for i in range(6)}
+        views = [(np.array([.1*i, 0., 0.]), level, cells) for i in range(4)]
+        views += [(np.array([1., 0., 0.]), level, other),
+                  (np.array([1.2, 0., 0.]), down, other)]
+        original = [0, 1, 2, 3]
+        slots = [(["a"], list(other), .4, 3)]
+        votes = np.zeros((6, 1))
+        coverage = np.array([0., 0., 0., 0., .8, .21]).reshape(-1, 1)
+
+        def pick():
+            return diversify(views, [0, 1], original, votes, slots, coverage)
+
+        self.assertEqual(pick(), [0, 1, 4, 5])
+        coverage[5, 0] = 0
+        self.assertEqual(pick(), original)
+        coverage[5, 0] = .21
+        votes[2:4, 0] = .6
+        self.assertEqual(pick(), original)
+        votes[:] = 0
+        views[5] = (views[4][0], down, other)
+        self.assertEqual(pick(), original)  # just looking down from the same position
+        views[5] = (np.array([1.2, 0., 0.]), down, other)
+        views[2] = (views[2][0], level, other)
+        self.assertEqual(pick(), original)  # nearby position but distinct surfaces
 
     def test_elevated_survey_replaces_only_unsupported_revisits_with_low_and_overhead_pair(self):
         cells = {(x, 2, 0): 1. for x in range(4)}

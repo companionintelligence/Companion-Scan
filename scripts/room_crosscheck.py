@@ -10,6 +10,8 @@ from scipy.spatial import cKDTree
 
 from mask_geometry import lens, overlap, pose
 from scan_tag_models import RF_SMALL, REVISIONS
+from room_furniture import consolidate
+from room_art import check_art, art_support
 
 RF = "rf-detr-seg-small"
 SAM = "grounded-sam2"
@@ -129,8 +131,13 @@ def fit_surface(group):
     near = np.abs(bins[:, axis] - offset) <= 1
     if group["label"] == "table":
         # Reject narrow leg and shelf edges even if their heights repeat.
-        if (count < max(30, 0.35 * repeated.sum()) or near.mean() < 0.50 or
-                np.ptp(cells[near & repeated][:, (0, 2)], axis=0).min() < 4):
+        span = np.ptp(cells[near & repeated][:, (0, 2)], axis=0)
+        # Low angles include the legs and floor between them. Let a large,
+        # independently measured top outweigh those one-view samples.
+        broad = (span.min() >= 10 and count >= 100 and near[repeated].mean() >= .55
+                 and len(group["views"]) >= 3)
+        if (count < max(30, 0.35 * repeated.sum()) or span.min() < 4 or
+                near.mean() < (0.35 if broad else 0.50)):
             return False
     elif near.mean() < 0.40 or near[repeated].mean() < 0.55 or np.ptp(cells[near, 1]) < 2:
         return False
@@ -147,6 +154,8 @@ def fixture_support(group, observations, pairs, fitted):
         if (not fitted or group["visibleSizeM"]["y"] >= 1.8 or
                 sum("alternativeLabels" in m for _, _, m in observations.values()) > 1):
             return False
+        if art_support(group, observations, pairs):
+            return True
     elif group["label"] in STORAGE:
         if any("alternativeLabels" in m for _, _, m in observations.values()):
             return False
@@ -221,28 +230,38 @@ def review(group, frames, rows, *, fitted=False):
     return "weak-evidence"
 
 
+def projection(cells, name, index, frames, rows, cache, visible_fraction, *, full_denominator=False):
+    """Compute overlap with a mask, optionally penalizing off-screen cells."""
+    points = (np.asarray(cells)[:, :3] + 0.5) * 0.05
+    frame, row = frames[name], rows[name][0]
+    intrinsics = row["depth"]["intrinsics"] if frame["depthSource"] == "color-frame" else row["intrinsics"]
+    w, h = frame["width"], frame["height"]
+    fx, fy, cx, cy = lens(intrinsics, w, h)
+    position, rotation = pose(row["pose"])
+    x, y, z = rotation.inv().apply(points-position).T
+    u = (cx + fx*x/np.maximum(-z, 0.1))/w
+    v = (cy - fy*y/np.maximum(-z, 0.1))/h
+    visible = (z < -0.1) & (u >= 0) & (u < 1) & (v >= 0) & (v < 1)
+    if visible.sum() < visible_fraction * len(points):
+        return position, None
+    key = (name, index)
+    if key not in cache:
+        cache[key] = footprint(frame["instances"][index], (w, h))
+    mask = cache[key]
+    pixels = mask[(v[visible]*mask.shape[0]).astype(int), (u[visible]*mask.shape[1]).astype(int)]
+    if full_denominator:
+        return position, np.count_nonzero(pixels) / len(points)
+    return position, pixels.mean()
+
+
 def projected_views(cells, group, frames, rows, cache, *, visible_fraction=0.50, corroborate=False):
     """Count views in which the measured surface falls inside another silhouette."""
-    points = (np.asarray(cells)[:, :3] + 0.5) * 0.05
     hits = {}
     for name, index in group["views"].items():
-        frame, row = frames[name], rows[name][0]
-        intrinsics = row["depth"]["intrinsics"] if frame["depthSource"] == "color-frame" else row["intrinsics"]
-        w, h = frame["width"], frame["height"]
-        fx, fy, cx, cy = lens(intrinsics, w, h)
-        position, rotation = pose(row["pose"])
-        x, y, z = rotation.inv().apply(points-position).T
-        u = (cx + fx*x/np.maximum(-z, 0.1))/w
-        v = (cy - fy*y/np.maximum(-z, 0.1))/h
-        visible = (z < -0.1) & (u >= 0) & (u < 1) & (v >= 0) & (v < 1)
-        if visible.sum() < visible_fraction * len(points):
+        frame = frames[name]
+        position, score = projection(cells, name, index, frames, rows, cache, visible_fraction)
+        if score is None:
             continue
-        key = (name, index)
-        if key not in cache:
-            cache[key] = footprint(frame["instances"][index], (w, h))
-        mask = cache[key]
-        pixels = mask[(v[visible]*mask.shape[0]).astype(int), (u[visible]*mask.shape[1]).astype(int)]
-        score = pixels.mean()
         if corroborate:
             if score < 0.25:
                 return set()  # a clear counterexample in a different view
@@ -375,18 +394,23 @@ def storage_pairs(groups, frames, rows):
     for i, choices in enumerate(partners):
         if len(choices) != 1 or choices[0] <= i or len(partners[choices[0]]) != 1:
             continue
-        a, n, left = singles[i]
-        b, m, right = singles[choices[0]]
-        x, y = a["_cells"][n], b["_cells"][m]
-        low, high = np.quantile((np.asarray(list(x | y)) + 0.5) * 0.05, [0.02, 0.98], axis=0)
-        for mask in (left, right):
-            mask.setdefault("sourceLabel", mask["label"])
-            mask["label"] = "cabinet"
-        yield dict(label="cabinet", views=a["views"] | b["views"], _cells=a["_cells"] | b["_cells"],
-                   confidence=max(a["confidence"], b["confidence"]),
-                   worldPos=dict(zip("xyz", ((low+high)/2).round(5).tolist())),
-                   visibleSizeM=dict(zip("xyz", (high-low).round(5).tolist())),
-                   cells5cm=[[*v, int(v in x) + int(v in y)] for v in sorted(x | y)])
+        yield join_storage(singles[i][0], singles[choices[0]][0], frames)
+
+
+def join_storage(a, b, frames):
+    (n, i), (m, j) = (next(iter(g["views"].items())) for g in (a, b))
+    left, right = frames[n]["instances"][i], frames[m]["instances"][j]
+    label = a["label"] if a["label"] == b["label"] else "cabinet"
+    x, y = a["_cells"][n], b["_cells"][m]
+    low, high = np.quantile((np.asarray(list(x | y)) + 0.5) * 0.05, [0.02, 0.98], axis=0)
+    for mask in (left, right):
+        mask.setdefault("sourceLabel", mask["label"])
+        mask["label"] = label
+    return dict(label=label, views=a["views"] | b["views"], _cells=a["_cells"] | b["_cells"],
+               confidence=max(a["confidence"], b["confidence"]),
+               worldPos=dict(zip("xyz", ((low+high)/2).round(5).tolist())),
+               visibleSizeM=dict(zip("xyz", (high-low).round(5).tolist())),
+               cells5cm=[[*v, int(v in x) + int(v in y)] for v in sorted(x | y)])
 
 
 def duplicate_rank(group, frames, rows, confirmed):
@@ -411,24 +435,91 @@ def duplicate_rank(group, frames, rows, confirmed):
     return -min(2, confirmed), -evidence, -confirmed/len(group["views"]), -size
 
 
+def complementary_pair(left, right, frames, rows, cache, *, lamp=False):
+    """Two crops can have a small IoU while resolving the same measured surface.
+
+    Verify the visible parts against the other photo. Require relief within the
+    shared region itself so a flat door or wall does not confirm a cabinet.
+    """
+    (a, i, x), (b, j, y) = left, right
+    if a == b or frames[a]["sha256"] == frames[b]["sha256"]:
+        return False
+    masks = [frames[n]["instances"][idx] for n, idx in ((a, i), (b, j))]
+    if any(m["maskSource"] != SAM or m.get("alternativeLabels") or not m.get("maskPng")
+           or m["predictedIoU"] < 0.85 or m["detectorScore"] < 0.30 for m in masks):
+        return False
+    shared = x & y
+    if len(shared) < max(60, 0.18 * max(len(x), len(y))):
+        return False
+    voxels = np.array(sorted(shared))
+    if np.ptp(voxels[:, 1]) < 4 or np.linalg.eigvalsh(np.cov(voxels[:, (0, 2)].T)).min() < 0.5:
+        return False
+    # At least a quarter of each cloud must be in the opposite camera.
+    p, ab = projection(sorted(x), b, j, frames, rows, cache, 0.25)
+    q, ba = projection(sorted(y), a, i, frames, rows, cache, 0.25)
+    if ab is None or ba is None or np.linalg.norm(p-q) < 0.10:
+        return False
+    score = max(m["detectorScore"] for m in masks)
+    quality = min(m["predictedIoU"] for m in masks)
+    if lamp:
+        return score >= 0.35 and quality >= 0.90 and min(ab, ba) >= 0.80
+    if min(ab, ba) >= 0.80 and max(ab, ba) >= 0.90:
+        return score >= 0.40 or quality >= 0.95
+    # A detail crop may describe a single door of a long, clipped cabinet.
+    # Accept it only when the wider unit is cropped at a side of the image.
+    big, wide = (a, masks[0]) if ab < ba else (b, masks[1])
+    box = wide.get("bboxPx")
+    return (score >= 0.35 and quality >= 0.90 and min(ab, ba) >= 0.30 and max(ab, ba) >= 0.95
+            and len(shared) >= 100 and box is not None and (box[0] == 0 or box[2] == frames[big]["width"]-1))
+
+
+def complementary_storage(groups, frames, rows, cache):
+    """Associate partial cabinet views only when each has just one plausible partner."""
+    singles = [g for g in groups if len(g["views"]) == 1 and g["label"] in {"cabinet", "shelf"}]
+    matches = [[] for _ in singles]
+    for i, j in combinations(range(len(singles)), 2):
+        a, b = singles[i], singles[j]
+        if abs(a["worldPos"]["y"] - b["worldPos"]["y"]) > 0.15:
+            continue
+        pair = [(n, idx, g["_cells"][n]) for g in (a, b) for n, idx in g["views"].items()]
+        if complementary_pair(*pair, frames, rows, cache):
+            matches[i].append(j)
+            matches[j].append(i)
+    for i, choices in enumerate(matches):
+        if len(choices) == 1 and choices[0] > i and len(matches[choices[0]]) == 1:
+            yield join_storage(singles[i], singles[choices[0]], frames)
+
+
 def review_groups(groups, frames, rows):
     """Disambiguate masks that described the same 3D volume under different labels."""
+    check_art(groups, frames, rows)
+
     def reject(group, reason):
         for name, index in group["views"].items():
             frames[name]["instances"][index]["review"].append(reason)
 
+    cache = {}
     candidates = list(storage_pairs(groups, frames, rows))
     paired = {view for candidate in candidates for view in candidate["views"].items()}
-    for group in sorted(groups, key=lambda g: (-len(g["views"]), -g["confidence"])):
+    remaining = [g for g in groups if not paired.intersection(g["views"].items())]
+    for candidate in complementary_storage(remaining, frames, rows, cache):
+        candidates.append(candidate)
+        paired.update(candidate["views"].items())
+    for group in sorted(remaining, key=lambda g: (-len(g["views"]), -g["confidence"])):
         if paired.intersection(group["views"].items()):
             continue
         fitted = fit_surface(group)
         reason = review(group, frames, rows, fitted=fitted)
+        if reason == "weak-evidence" and group["label"] in STORAGE | {"lamp"}:
+            observations = [(n, i, group["_cells"][n]) for n, i in group["views"].items()]
+            if any(complementary_pair(a, b, frames, rows, cache, lamp=group["label"] == "lamp")
+                   for a, b in combinations(observations, 2)):
+                reason = None
         if reason:
             reject(group, reason)
         else:
             candidates.append(group)
-    cache = {}
+
     def confirmations(group):
         return len({frames[n]["sha256"] for n, i in group["views"].items() if
                     "confirmedBy" in frames[n]["instances"][i]})
@@ -460,4 +551,4 @@ def review_groups(groups, frames, rows):
         else:
             trim_storage(group)
             result.append(group)
-    return result
+    return consolidate(result, frames, rows, projection, cache)
