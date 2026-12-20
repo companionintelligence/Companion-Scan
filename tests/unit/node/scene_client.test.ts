@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { askScene, summarizeWalk, SceneRequestError, REVIEW_QUESTION, PLAN_QUESTION } from '../../../src/agents/scene-client.ts'
+import { askScene, summarizeWalk, SceneRequestError, REVIEW_QUESTION, PLAN_QUESTION, walkReview } from '../../../src/agents/scene-client.ts'
 import { liveQuestion, liveFacts, taskFor, sceneTurn } from '../../../server/scene_agent/scene.ts'
 import { NANODET_OBJECT_LABELS } from '../../../src/shared/quest-frame-tags.ts'
 
@@ -26,6 +26,20 @@ test('walking review prioritizes uncertain sightings and never treats unknowns a
   assert.equal(plan.local, true)
   assert.match(plan.answer, /floor.*ceiling/)
   assert.match(plan.answer, /camera access/)
+})
+
+test('Ask counts unplaced sightings once, even with a confident name, and keeps placement out of the network payload', async () => {
+  const tags = [
+    { label: 'table', placement: 'fallback', unsure: false },
+    { label: 'table', placement: 'fallback', unsure: true },
+    { label: 'table', placement: 'measured', unsure: false },
+  ]
+  const review = walkReview(tags.values(), row => row.unsure, true, 3)
+  const reply = await askScene(review, REVIEW_QUESTION, [], new AbortController().signal)
+  assert.match(reply.answer, /table · 2 of 3/)
+  assert.match(reply.answer, /2 sightings have no measured position/)
+  assert.doesNotMatch(JSON.stringify(review.live), /placement|fallback|unplaced/)
+  assert.equal(reply.local, true)
 })
 
 test('workshop Find prefers literal tags, then named subtypes, without matching private notes', async () => {

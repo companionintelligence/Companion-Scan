@@ -24,7 +24,7 @@ export interface SceneCompanionOptions {
   host: HTMLElement
   surface: 'editor' | 'scanner'
   /** Change the key when the conversation would refer to another Place, visit, walk or account. */
-  scope: () => { key: string; label: string; canCompare?: boolean; preview?: boolean } | null
+  scope: () => { key: string; label: string; walkKey?: string; canCompare?: boolean; preview?: boolean } | null
   ask: (question: string, history: readonly SceneTurn[], signal: AbortSignal) => Promise<SceneReply>
   /** Live tag names for the on-device picker only. Never add them to a turn. */
   walkLabels?: () => string[]
@@ -132,6 +132,7 @@ export function mountSceneCompanion({ host, surface, scope, ask, onAction, walkL
   publishVisibleViewport()
 
   let key: string | undefined
+  let walkKey: string | undefined
   let active: AbortController | null = null
   let dictation: Awaited<ReturnType<typeof installedDictation>> = null
   let listening: AbortController | null = null
@@ -273,6 +274,7 @@ export function mountSceneCompanion({ host, surface, scope, ask, onAction, walkL
   }
   function refresh() {
     const current = scope()
+    walkKey = current?.walkKey
     if (key !== current?.key) {
       key = current?.key
       reset()
@@ -509,11 +511,17 @@ export function mountSceneCompanion({ host, surface, scope, ask, onAction, walkL
   }
   // Check the active scope before any existing button, including an old read-aloud control.
   panel.addEventListener('click', event => {
-    if (scope()?.key !== key) {
-      event.preventDefault()
-      event.stopPropagation()
-      refresh()
-    }
+    const current = scope()
+    if (current?.key === key) return
+    // Only the direct Guide button asks about the current view. Rebuild
+    // context first, then let this tap through if tracking reset within
+    // this same walk. Never replay an object, a reply or a previous walk.
+    const resumeGuide = walkKey && current?.walkKey === walkKey && !active && !listening
+      && event.target instanceof Node && guide.contains(event.target)
+    refresh()
+    if (resumeGuide) return
+    event.preventDefault()
+    event.stopPropagation()
   }, { capture: true })
   panel.onkeydown = event => {
     event.stopPropagation()

@@ -58,7 +58,7 @@ export function mountRescanGuide(
   function start(kind?: string) {
     const sample = read()
     if (!sample) return close()
-    guide = new RescanGuide(sample.scope, kind)
+    guide = new RescanGuide(sample.scope, kind, sample.walkKey)
     update(sample)
   }
   function advance() {

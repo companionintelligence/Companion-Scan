@@ -96,6 +96,8 @@ add `?debug=remote` to the page address.
 
 ## Test
 
+Start with [the non-Studio preview and bundled engine test](../web-simulator-parity.md#8th-wall-desktop). Open `scripts/8thwall` in Desktop. The launcher runs the current checkout with a temporary local API. The development bridge stays out of release builds.
+
 On a device:
 
 - [DEVICE_TESTING.md](../testing/DEVICE_TESTING.md): the

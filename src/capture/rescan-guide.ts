@@ -5,11 +5,15 @@ export type GuideTag = {
   key: string
   kind: string
   unsure: boolean
+  /** A photo ray can show a direction without establishing depth. */
+  unplaced?: boolean
   /** Walk-local capture sequence. Native and browser clocks use different time bases. */
   observedIndex: number
 }
 export type GuideSample = {
   scope: string
+  /** Stable only within one walk on one server. A tracking reset changes scope. */
+  walkKey?: string
   tracking: boolean
   trackingOnly?: boolean
   captureIndex: number
@@ -65,11 +69,13 @@ export class RescanGuide {
   // A high ceiling or occluded surface can be out of reach. Defer only this
   // guide's prompt. Nothing is added to the walk, map, or Finish verdict.
   private readonly deferred = new Set<Surface>()
-  readonly scope: string
+  private scope: string
+  private readonly walkKey?: string
   private readonly find?: string
 
-  constructor(scope: string, find?: string) {
+  constructor(scope: string, find?: string, walkKey?: string) {
     this.scope = scope
+    this.walkKey = walkKey
     this.find = find
   }
 
@@ -86,7 +92,7 @@ export class RescanGuide {
     const surface = this.missingSurface(sample)
     if (surface) return { type: 'surface', surface }
     if (sample.trackingOnly) return { type: 'practice' }
-    const tag = sample.tags.find(t => t.unsure && !this.checked.has(t.key))
+    const tag = sample.tags.find(t => (t.unsure || t.unplaced) && !this.checked.has(t.key))
     if (tag) return { type: 'check', tag, since: Math.max(sample.captureIndex, tag.observedIndex) }
     return { type: 'coverage', seen: sample.seen }
   }
@@ -100,7 +106,17 @@ export class RescanGuide {
   }
 
   update(sample: GuideSample) {
-    if (sample.scope !== this.scope) return null
+    if (sample.scope !== this.scope) {
+      if (this.find || !this.walkKey || this.walkKey !== sample.walkKey) return null
+      // Keep only the request for guidance. No IDs, counts, skipped planes
+      // or highlights from the old coordinate frame remain valid.
+      this.scope = sample.scope
+      this.goal = undefined
+      this.tip = 0
+      this.checked.clear()
+      this.deferred.clear()
+      return result('Tracking changed', 'Checking the new view.')
+    }
     if (!sample.tracking) return result('Guide paused', 'Wait for tracking to return.')
     if (sample.trackingOnly && (this.goal?.type === 'check' || this.goal?.type === 'coverage')) this.goal = undefined
     if (sample.trackingOnly && this.goal?.type === 'surface' && !measured(sample)) this.goal = undefined
@@ -120,7 +136,14 @@ export class RescanGuide {
         return result(name + ' detected', name + ' planes · 0 → ' + count, [], true)
       }
       case 'find': {
-        const keys = sample.tags.filter(t => t.kind === goal.kind).map(t => t.key)
+        const matches = sample.tags.filter(t => t.kind === goal.kind)
+        const keys = matches.map(t => t.key)
+        const unplaced = matches.filter(t => t.unplaced).length
+        if (unplaced) {
+          const hint = missingRing(sample, goal.kind, keys)
+          return result(hint?.title ?? capital(goal.kind) + ' · Try a side view',
+            'Depth unknown for ' + unplaced + ' of ' + keys.length + '. Open List for photos.', keys)
+        }
         return missingRing(sample, goal.kind, keys) ?? result(capital(goal.kind) + (keys.length ? ' · Follow the rings' : ' · No matches now'),
           'Tags · ' + goal.count + ' → ' + keys.length, keys)
       }
@@ -129,6 +152,8 @@ export class RescanGuide {
         if (!tag) return result('Tag changed', 'Choose another target.', [], true)
         const fresh = tag.observedIndex > goal.since
         const name = capital(tag.kind)
+        if (tag.unplaced) return result('Try a side view of the ' + tag.kind + '.',
+          fresh ? 'Seen again. Depth still unknown.' : 'Photo only. Depth unknown.', [tag.key], fresh, !fresh)
         if (!fresh && !tag.unsure) return result(name + ' updated', 'No new sighting.', [tag.key], true)
         if (!fresh) {
           const hint = missingRing(sample, tag.kind, [tag.key])

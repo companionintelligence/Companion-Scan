@@ -5,6 +5,33 @@ import { RescanGuide, type GuideSample } from '../../../src/capture/rescan-guide
 const chair = { key: 'chair-1', kind: 'chair', observedIndex: 10, unsure: true }
 const sample: GuideSample = { scope: 'walk-1', captureIndex: 20, tracking: true, tags: [chair], gap: 'left', seen: 4 }
 
+test('only a general guide resumes in the same walk after a tracking reset, with no old targets', () => {
+  const first = { ...sample, walkKey: 'home' }
+  const guide = new RescanGuide(first.scope, undefined, first.walkKey)
+  assert.deepEqual(guide.update(first)?.keys, [chair.key])
+  const next = { ...first, scope: 'epoch-2', tags: [], seen: 1 }
+  assert.deepEqual(guide.update(next)?.keys, [])
+  assert.match(guide.update(next)!.detail, /1 → 1/)
+  assert.equal(guide.update({ ...next, scope: 'other-walk', walkKey: 'office' }), null)
+  const find = new RescanGuide(first.scope, 'chair', first.walkKey)
+  assert.equal(find.update(next), null)
+})
+
+test('a photo with a confident label and fallback depth gets a side view, then a measured update', () => {
+  const guide = new RescanGuide(sample.scope)
+  const photo = { ...chair, unsure: false, unplaced: true }
+  const walk = { ...sample, tags: [photo] }
+  assert.match(guide.update(walk)!.detail, /Depth unknown/)
+  const find = new RescanGuide(sample.scope, 'chair')
+  assert.match(find.update(walk)!.detail, /Depth unknown for 1 of 1/)
+  assert.match(guide.update({ ...walk, tags: [{ ...photo, observedIndex: 21 }] })!.detail, /still unknown/)
+  const placed = { ...walk, tags: [{ ...photo, observedIndex: 22, unplaced: false }] }
+  assert.equal(guide.update(placed)!.done, true)
+  assert.doesNotMatch(find.update(placed)!.detail, /unknown/)
+  guide.next()
+  assert.match(guide.update(walk)!.title, /tile/)
+})
+
 test('skip defers an unreachable surface for this guide without inventing measurements', () => {
   const guide = new RescanGuide(sample.scope)
   const walk = { ...sample, planes: Object.freeze({ floors: 1, ceilings: 0, walls: 0 }) }

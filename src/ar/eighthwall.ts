@@ -433,10 +433,21 @@ export class EighthWallProvider implements ARProvider, ImageHitTestContract {
    */
   private _onPreflight: ((verdict: PreflightVerdict) => void) | null = null
   private _cameraStreamMs: number | null = null
+  private _afterCameraStream?: () => void
+
+  /** XR8.run() can return before permission is answered, or start a
+   * camera-free desktop viewer. Neither is a live capture session. */
+  get hasCameraStream(): boolean { return this._cameraStreamMs !== null }
+
+  whenCameraStreams(start: () => void): void {
+    if (this.hasCameraStream) start()
+    else this._afterCameraStream = start
+  }
   private _preflightRuled = false
   private _poseRulingTimer: ReturnType<typeof setTimeout> | null = null
   /** Bounds a camera prompt that is never answered. See CAMERA_PROMPT_TIMEOUT_MS. */
   private _cameraPromptTimer: ReturnType<typeof setTimeout> | null = null
+  private _aspectTimer: ReturnType<typeof setTimeout> | null = null
   /**
    * Camera vertical field-of-view in degrees, read from the projection matrix
    * the SLAM engine publishes each frame (`_syncReality()` below). 60 is only
@@ -896,6 +907,16 @@ export class EighthWallProvider implements ARProvider, ImageHitTestContract {
           // A prompt that is answered, or a camera that fails, settles the wait.
           if (status === 'hasStream' || status === 'hasVideo') this._disarmCameraPromptRuling()
           if (status === 'failed') this._emitCameraFailure(reason)
+          // XR8's desktop viewer has no camera stream. A virtual 3D view alone
+          // cannot capture a room. The Desktop simulator supplies hasVideo.
+          if (status === 'hasDesktop3D') {
+            this._disarmCameraPromptRuling()
+            this._onPreflight?.({
+              outcome: 'unavailable', problem: 'no-live', canScan: false, routeToUpload: true, caveat: true,
+              headline: 'No live camera in this view',
+              detail: 'Choose a video or photos, or start a walk in a supported scanner.',
+            })
+          }
           if (status === 'requesting') this._armCameraPromptRuling()
           // The stream arriving is what starts every clock in this file: until
           // it does, "no camera frame" only means the browser has not answered
@@ -907,6 +928,9 @@ export class EighthWallProvider implements ARProvider, ImageHitTestContract {
             this._cameraStreamMs = performance.now()
             this._armPoseRuling()
             this._armAspectDiagnostic()
+            const ready = this._afterCameraStream
+            this._afterCameraStream = undefined
+            ready?.()
           }
         },
         onException(error: unknown) {
@@ -1114,7 +1138,9 @@ export class EighthWallProvider implements ARProvider, ImageHitTestContract {
   private _armAspectDiagnostic(): void {
     const canvas = this._canvas
     if (!canvas) return
-    setTimeout(() => {
+    if (this._aspectTimer !== null) clearTimeout(this._aspectTimer)
+    this._aspectTimer = setTimeout(() => {
+      this._aspectTimer = null
       const video = document.querySelector('video') as HTMLVideoElement | null
       const track = video?.srcObject instanceof MediaStream
         ? video.srcObject.getVideoTracks()[0]
@@ -1230,6 +1256,11 @@ export class EighthWallProvider implements ARProvider, ImageHitTestContract {
   }
 
   stop(): void {
+    this._afterCameraStream = undefined
+    if (this._aspectTimer !== null) {
+      clearTimeout(this._aspectTimer)
+      this._aspectTimer = null
+    }
     XR8.stop()
     this._scene = null
     this._cameraFeed.reset()

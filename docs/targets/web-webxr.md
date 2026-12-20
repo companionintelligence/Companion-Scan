@@ -144,6 +144,8 @@ and press Enter VR.
 
 ## Test
 
+Run `npm run test:webxr:sim` for the [isolated headset browser matrix](../web-simulator-parity.md#webxr). The test command includes an API fixture and never needs a paired device.
+
 On a device:
 
 - [Checklist B](../testing/DEVICE_TESTING.md#checklist-b--android-chrome-webxr) and
