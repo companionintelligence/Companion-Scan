@@ -29,15 +29,21 @@ const WORKER = fileURLToPath(new URL('scripts/grounded_sam2_worker.py', REPO_ROO
 export const DEFAULT_PROMPT = 'chair, table, sofa, monitor, laptop, keyboard, bottle, cup, potted plant, lamp, cabinet, shelf, bed, dresser, painting'
 const SETUP = 'Run npm run setup:grounded-sam2 on the Scan server to install the worker dependencies and both checkpoints.'
 
+function normalizedLabel(value: string): string {
+  return value.trim().toLowerCase().replace(/\s+/gu, ' ')
+}
+
 export function maskRequestProblem(payload: Record<string, unknown>): string | null {
-  if (Object.keys(payload).some(k => !['prompt', 'maxFrames', 'threshold', 'source', 'requestedAt', 'engine', 'bioclip', 'preferForward'].includes(k))) {
-    return 'grounded-sam2 accepts prompt, maxFrames, threshold, engine, bioclip and preferForward.'
+  if (Object.keys(payload).some(k => !['prompt', 'maxFrames', 'threshold', 'source', 'requestedAt', 'engine', 'bioclip', 'preferForward', 'focusLabels', 'species'].includes(k))) {
+    return 'grounded-sam2 accepts prompt, maxFrames, threshold, engine, bioclip, species, focusLabels and preferForward.'
   }
-  const { prompt, maxFrames, threshold, engine, bioclip, preferForward } = payload
+  const { prompt, maxFrames, threshold, engine, bioclip, preferForward, species, focusLabels } = payload
   if (engine !== undefined && !isMaskEngine(engine)) return 'Unsupported mask engine.'
   if (engine === 'megadetector-sam2' && prompt !== undefined && prompt !== 'animal') return 'MegaDetector accepts animal sightings only. Omit the prompt.'
   if (engine === 'room-crosscheck' && prompt !== undefined) return 'Indoor cross-check uses common room labels. Omit the prompt.'
   if (bioclip !== undefined && typeof bioclip !== 'boolean') return 'bioclip must be a boolean.'
+  if (species !== undefined && typeof species !== 'boolean') return 'species must be a boolean.'
+  if (species && !bioclip) return 'Species comparisons require BioCLIP.'
   if (preferForward !== undefined && typeof preferForward !== 'boolean') return 'preferForward must be a boolean.'
   if (preferForward && engine !== undefined && engine !== 'grounded-sam2') return 'Only Grounded SAM 2 supports forward views.'
   if (prompt !== undefined) {
@@ -47,6 +53,17 @@ export function maskRequestProblem(payload: Record<string, unknown>): string | n
     const phrases = prompt.split(/[.,;]+/).map(x => x.trim()).filter(Boolean)
     if (!phrases.length || phrases.length > 16 || phrases.some(x => !/[\p{L}\p{N}]/u.test(x))) {
       return 'Use 1 to 16 short object names separated by commas.'
+    }
+  }
+  if (focusLabels !== undefined) {
+    if ((engine ?? 'grounded-sam2') !== 'grounded-sam2' || typeof prompt !== 'string' ||
+        typeof focusLabels !== 'string' || focusLabels.length > 201 || /[\u0000-\u001f\u007f]/.test(focusLabels)) {
+      return 'Choose one or two focus labels for Grounded SAM 2.'
+    }
+    const allowed = new Set(prompt.split(/[.,;]+/).map(normalizedLabel).filter(Boolean))
+    const selected = focusLabels.split(',').map(normalizedLabel)
+    if (allowed.size < 2 || selected.length > 2 || new Set(selected).size !== selected.length || selected.some(label => !allowed.has(label))) {
+      return 'Choose distinct focus labels from the current multi-label prompt.'
     }
   }
   if (maxFrames !== undefined && (typeof maxFrames !== 'number' || !Number.isInteger(maxFrames) || maxFrames < 1 || maxFrames > 16)) {
@@ -107,7 +124,9 @@ export async function maskKeyframes(sessionDir: string, limit: number, preferFor
 }
 
 type Result = { status: 'skipped'; remediation: string } |
-  { status: 'ok'; frames: number; instances: number; nearFullFrame: number; objects: number; suggestions: number; engine: string; device: string; bytes: number; sampling?: string; remoteFrames?: number; medianFrameMs?: number }
+  { status: 'ok'; frames: number; instances: number; nearFullFrame: number; objects: number; suggestions: number;
+    focused?: number; speciesShortlists?: number; engine: string; device: string; bytes: number;
+    sampling?: string; remoteFrames?: number; medianFrameMs?: number }
 
 /** The job pump serializes these runs. The session owns the last complete result, including an honest zero. */
 export async function runGroundedSam2(sessionDir: string, payload: Record<string, unknown> = {}, signal?: AbortSignal, scanId?: string, strictAuth = false): Promise<Result> {
@@ -116,6 +135,7 @@ export async function runGroundedSam2(sessionDir: string, payload: Record<string
   let { frames, sampling } = await maskKeyframes(sessionDir, Number(payload.maxFrames ?? 8), payload.preferForward === true)
   if (!frames.length) return { status: 'skipped', remediation: 'Capture with Camera frames enabled and run again.' }
   const engine = String(payload.engine ?? 'grounded-sam2')
+  const focus = typeof payload.focusLabels === 'string' ? payload.focusLabels.split(',').map(normalizedLabel) : []
   const coco = isCocoEngine(engine)
   const onnx = isOnnxEngine(engine)
   const cross = engine === 'room-crosscheck'
@@ -161,6 +181,7 @@ export async function runGroundedSam2(sessionDir: string, payload: Record<string
         const args = [
           WORKER, '--session-dir', sessionDir, '--out', first ? evidence : temp,
           ...(scanId ? ['--scan-id=' + scanId] : []), ...(payload.bioclip && !first ? ['--bioclip'] : []),
+          ...(payload.species && !first ? ['--species'] : []), ...focus.map(name => '--focus=' + name),
           ...(first ? ['--evidence-only'] : cross ? ['--rf-evidence', evidence] : []),
           '--engine', first ? 'rf-detr-seg-small' : engine,
           '--prompt=' + (first ? '' : String(payload.prompt ?? (wildlife ? 'animal' : coco || onnx ? '' : DEFAULT_PROMPT))),
@@ -191,6 +212,9 @@ export async function runGroundedSam2(sessionDir: string, payload: Record<string
     if (!Array.isArray(data.objects) || data.objects.length > 192 || (scanId && data.scanId !== scanId)) {
       throw new Error('Invalid scan tag result.')
     }
+    if (focus.length && JSON.stringify(data.focusLabels) !== JSON.stringify(focus)) throw new Error('Missing focused pass.')
+    let focused = 0
+    let ranked = 0
     let suggestions = 0
     let instances = 0
     let nearFullFrame = 0
@@ -200,12 +224,23 @@ export async function runGroundedSam2(sessionDir: string, payload: Record<string
             (!cross || item?.maskSource === 'grounded-sam2' || item?.maskSource === 'rf-detr-seg-small') &&
             validInstance(item, onnx || coco || (cross && item.maskSource === 'rf-detr-seg-small')) && (!wildlife || item.label === 'animal'))) throw new Error('Invalid frame or instance mask.')
       suggestions += frame.instances.filter((m: { biology?: unknown }) => m.biology).length
+      for (const item of frame.instances) {
+        if (item.focusLabel !== undefined) {
+          if (!focus.includes(item.focusLabel) || item.label !== item.focusLabel) throw new Error('Unexpected focused label.')
+          focused++
+        }
+        if (item.species !== undefined) {
+          if (!payload.species || item.species?.status !== 'unconfirmed') throw new Error('Unexpected species result.')
+          ranked++
+        }
+      }
       instances += frame.instances.length
       for (const mask of frame.instances) if (mask.review?.includes('near-full-frame')) nearFullFrame++
     }
     signal?.throwIfAborted()
     await fs.rename(temp, sessionDir + '/' + (wildlife ? WILDLIFE_MASKS : GROUNDED_MASKS))
     return { status: 'ok', frames: frames.length, instances, nearFullFrame, objects: data.objects.length, suggestions, engine: data.engine, device: data.device, bytes: stat.size,
+      ...(focus.length ? { focused } : {}), ...(payload.species ? { speciesShortlists: ranked } : {}),
       medianFrameMs: medianMaskFrameMs(data.frames), ...(payload.preferForward || cross ? { sampling } : {}), ...(pool ? { remoteFrames } : {}) }
   } finally {
     await Promise.all([fs.rm(temp, { force: true }), cross && fs.rm(evidence, { force: true })])

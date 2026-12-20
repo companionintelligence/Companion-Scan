@@ -165,7 +165,7 @@ const photoMethod: Reading = (value) => (requestsPhotoMethod({ method: value }) 
 const REQUEST_FLAGS: Partial<Record<WorldJobType, ReadonlyArray<readonly [field: string, suffix: string]>>> = {
   // Refined poses, and every 8th frame held out and scored: neither is the plain training that may be waiting.
   'splat-train': [['useRefinedPoses', ':refined'], ['evalHoldout', ':holdout']],
-  'grounded-sam2': [['preferForward', ':forward']],
+  'grounded-sam2': [['preferForward', ':forward'], ['species', ':species']],
   // A GeoPose in the export is off unless the job asks for it.
   'export-world': [['includeGeoPose', ':geopose']],
 }
@@ -179,7 +179,12 @@ const REQUEST_VALUES: Partial<Record<WorldJobType, ReadonlyArray<readonly [field
     ['minPeakScore', knob],
   ],
   'panoptic-scan': [['model', nonEmptyText], ['maxFrames', numeric]],
-  'grounded-sam2': [['engine', nonEmptyText], ['bioclip', (v) => v === true ? 'on' : undefined], ['prompt', trimmedText], ['maxFrames', numeric], ['threshold', numeric]],
+  'grounded-sam2': [
+    ['engine', nonEmptyText], ['bioclip', (v) => v === true ? 'on' : undefined], ['prompt', trimmedText],
+    ['maxFrames', numeric], ['threshold', numeric],
+    // Preserve the order. It decides which focused proposal gets the last available slot.
+    ['focusLabels', (v) => typeof v === 'string' ? v.split(',').map(s => s.trim().toLowerCase().replace(/\s+/gu, ' ')).join(',') : undefined],
+  ],
   'object-mesh': [['engine', nonEmptyText], ['objectId', nonEmptyText]],
   'panoptic-lift': [['minSegmentPixels', numeric]],
   'sensenova-vision': [['task', nonEmptyText], ['query', nonEmptyText]],
