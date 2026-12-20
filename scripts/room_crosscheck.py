@@ -199,6 +199,20 @@ def review(group, frames, rows, *, fitted=False):
     # Keep the photos when the *entire* measured fragment spans under 25 cm.
     if group["label"] in LARGE_FURNITURE | {"chair"} and max(group["visibleSizeM"].values()) < 0.25:
         return "weak-evidence"
+    # Both passes can propose both chair and sofa on the same upholstered
+    # seat. Agreement on a mask is not independent agreement on the label.
+    if group["label"] == "sofa" and max(group["visibleSizeM"][k] for k in "xz") < 1.0:
+        complete = set()
+        for name, (_, _, mask) in observations.items():
+            if "chair" not in mask.get("alternativeLabels", ()):
+                break
+            frame = frames[name]
+            box = mask.get("bboxPx")
+            if box and min(box[0], box[1], frame["width"]-1-box[2], frame["height"]-1-box[3]) > 0:
+                complete.add(name)
+        else:
+            if any(a in complete and b in complete for a, b in pairs):
+                return "conflicting-label"
     if any("confirmedBy" in mask for _, _, mask in observations.values()):
         return None
     strong = {digest for digest, _, mask in observations.values() if mask["detectorScore"] >= 0.55}

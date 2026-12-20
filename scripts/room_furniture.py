@@ -56,8 +56,52 @@ def _top(group):
         return peak, sorted(surface)
 
 
-def _table_candidates(tables, frames, project):
+def _spans_table(a, b, accepted, frames, rows, project):
+    """Require a complete shared tabletop silhouette and a second cross-angle view."""
+    start, end = (np.median(cells, axis=0) for cells in (a, b))
+    length = np.linalg.norm(end-start)
+    if not 10 <= length <= 60:  # Test broad tables only, 0.5–3 m between patches.
+        return False
+    # Probe a 40 cm wide strip at 5 cm intervals. These samples never become
+    # measurements. One confirmation must cover the entire strip without holes.
+    across = (end-start)[[2, 1, 0]] * [-1, 1, 1] / length
+    line = np.linspace(start, end, int(np.ceil(length))+1)
+    lanes = [line+across*k for k in (-4, -2, 0, 2, 4)]
+    mid = (start+end+1)*.025
+    evidence = []
+    for n, frame in frames.items():
+        for index, mask in enumerate(frame["instances"]):
+            if mask.get("label") != "table" or "confirmedBy" not in mask or mask.get("detectorScore", 0) < .60:
+                continue
+            own = (n, index) in accepted
+            # An otherwise valid, duplicate-suppressed mask can corroborate
+            # the geometry. Never reinstate it or count it as a measurement.
+            if not own and mask.get("review") != ["overlapping-object"]:
+                continue
+            weakest = min(project(points, n, index) for points in (a, b))
+            if weakest < .25:
+                continue
+            coverage = min(project(lane, n, index) for lane in lanes)
+            if coverage < .85:
+                continue
+            ray = (pose(rows[n][0]["pose"])[0]-mid)[[0, 2]]
+            if np.linalg.norm(ray) < .5:
+                continue
+            strong = own and weakest >= .85 and coverage == 1
+            evidence.append((frame["sha256"], ray/np.linalg.norm(ray), strong))
+    return any((first or second) and left != right and abs(u @ v) <= .8
+               for (left, u, first), (right, v, second) in combinations(evidence, 2))
+
+
+def _table_candidates(tables, frames, rows, project):
     tops = {i: top for i, g in tables.items() if (top := _top(g))}
+    for i, j in combinations(tops, 2):
+        height, a = tops[i]
+        y, b = tops[j]
+        if y == height and not set(a).intersection(b):
+            accepted = set(tables[i]["views"].items()) | set(tables[j]["views"].items())
+            if _spans_table(a, b, accepted, frames, rows, project):
+                yield frozenset((i, j))
     for i, (height, patch) in tops.items():
         for n, index in tables[i]["views"].items():
             if "confirmedBy" not in frames[n]["instances"][index] or project(patch, n, index) < .60:
@@ -102,7 +146,7 @@ def consolidate(groups, frames, rows, projection, cache):
         return projection(cells, name, index, frames, rows, cache, 0, full_denominator=True)[1]
 
     tables = {i: g for i, g in enumerate(groups) if g["label"] == "table"}
-    candidates = set(_table_candidates(tables, frames, project)) if len(tables) > 1 else set()
+    candidates = set(_table_candidates(tables, frames, rows, project)) if len(tables) > 1 else set()
     for label in ("lamp", "sofa"):
         for i, j in combinations((i for i, g in enumerate(groups) if g["label"] == label), 2):
             if _volume_pair(groups[i], groups[j], frames, rows, project):
