@@ -62,7 +62,8 @@ export function openScanPairDialog(options: ScanPairOptions = {}): HTMLDialogEle
     : options.scan ? 'Sign in with a QR code' : 'Sign in with a code'
   const dialog = openShellDialog(title, [body])
   active = dialog
-  const android = isAndroidShell() ? scanARPlugin() : null
+  const native = scanARPlugin()
+  const android = isAndroidShell() ? native : null
   // Preserve a manually entered server when switching methods. A QR may never override it.
   let draft = ''
   let task: AbortController | undefined
@@ -153,9 +154,9 @@ export function openScanPairDialog(options: ScanPairOptions = {}): HTMLDialogEle
     const manual = headset || !options.scan || cameraUnavailable || denied
     const camera = button('Scan QR code', () => { void scan() }, !manual)
     show(...(problem ? [alert(problem)] : []), instruction)
-    if (denied && android?.openSettings) {
+    if (denied && native?.openSettings) {
       const settings = button('Open Settings', async () => {
-        try { await android.openSettings!() } catch {
+        try { await native.openSettings!() } catch {
           settings.replaceWith(alert('App settings are unavailable. You can still sign in with a code.'))
         }
       })
@@ -263,16 +264,16 @@ export function openScanPairDialog(options: ScanPairOptions = {}): HTMLDialogEle
     video.setAttribute('aria-label', 'QR scanner')
     show(text('Point your camera at the QR code on your computer. Find it in Account under “Sign in another device”.'), video,
       useCode, cancel())
-    if (headset) {
-      // A WebView can grant CAMERA but never deliver a frame. End the attempt and
-      // release any stream that arrives later, without timing the user's QR alignment.
-      const timer = setTimeout(() => {
-        if (!signal.aborted && dialog.open) choose('No camera image arrived. Enter the code below.')
-      }, 12_000)
-      video.addEventListener('playing', () => clearTimeout(timer), { once: true, signal })
-      signal.addEventListener('abort', () => clearTimeout(timer), { once: true })
-    }
-    document.addEventListener('visibilitychange', () => { if (document.hidden) choose() }, { signal })
+    // Time out a missing image, never the user's QR alignment. Aborting here
+    // also releases any camera stream that resolves after a retry.
+    const timer = setTimeout(() => {
+      if (!signal.aborted && dialog.open) choose('No camera image arrived. Enter the code below or try the camera again.')
+    }, 12_000)
+    const clearDeadline = () => clearTimeout(timer)
+    signal.addEventListener('abort', clearDeadline, { once: true })
+    // A native permission sheet can hide the page before getUserMedia
+    // resolves. Once video is attached, backgrounding always stops it.
+    document.addEventListener('visibilitychange', () => { if (document.hidden && video.srcObject) choose() }, { signal })
     void readCamera(video, signal, (value) => {
       if (signal.aborted || !dialog.open) return
       const current = apiBase()
@@ -285,7 +286,7 @@ export function openScanPairDialog(options: ScanPairOptions = {}): HTMLDialogEle
       show(text(headset ? 'Use this Scan server on this headset?' : 'Use this Scan server on this phone?'), text(host, 'cs-portal-address'),
         text('Continue only if this is the address you opened on your computer.'),
         button('Continue', () => { void join(entry.invite, entry.origin) }, true), cancel())
-    }).catch((error: unknown) => {
+    }, clearDeadline).catch((error: unknown) => {
       if (signal.aborted || !dialog.open) return
       const name = error instanceof DOMException ? error.name : ''
       cameraUnavailable = name === 'NotFoundError' || name === 'NotSupportedError' || name === 'OverconstrainedError'

@@ -1,6 +1,6 @@
 /** The QR page gets a fresh tab. Neither a Place URL nor a sign-in goes into that tab's URL. */
 import { expect, test, type Page } from '@playwright/test'
-import { PORTAL_ADDRESS_KEY, SCAN_SERVER_KEY } from '../src/shared/storage-keys'
+import { PORTAL_ADDRESS_KEY, PORTAL_SESSION_KEY, SCAN_SERVER_KEY, SHELL_SESSION_KEY } from '../src/shared/storage-keys'
 import { mockTinyPlace, openTinyPlace, tinyPlaceLoaded } from './support/tiny-place'
 
 const LABEL = 'Sign in another device'
@@ -135,7 +135,13 @@ test('the phone app offers a camera action on first use and in Account, even wit
   const account = await openAccount(page)
   await expect(account.getByRole('button', scan)).toBeVisible()
   await expect(page.locator('#start-pair')).toHaveCount(0)
-  await page.evaluate(() => { navigator.mediaDevices.getUserMedia = async () => { throw new Error('denied') } })
+  await page.evaluate(() => {
+    // WebKit can recreate the native wrapper between taps. Keep this fixture
+    // stable so the denial comes from the stub on both engines.
+    Object.defineProperty(navigator, 'mediaDevices', {
+      configurable: true, value: { getUserMedia: async () => { throw new Error('denied') } },
+    })
+  })
   await account.getByRole('button', scan).tap()
   const receiver = page.getByRole('dialog', { name: 'Sign in with a QR code' })
   await expect(receiver).toBeVisible()
@@ -151,8 +157,13 @@ test.describe('XREAL account pairing', () => {
     await page.addInitScript(({ key, portal, camera }) => {
       localStorage.setItem(key, portal)
       Object.assign(window, { Capacitor: { isNativePlatform: () => true, getPlatform: () => 'android', Plugins: {} } })
-      if (!camera) Object.defineProperty(navigator, 'mediaDevices', { value: undefined })
-      else navigator.mediaDevices.getUserMedia = async () => { document.body.dataset['camera'] = 'requested'; throw new Error() }
+      Object.defineProperty(navigator, 'mediaDevices', {
+        configurable: true,
+        value: camera ? { getUserMedia: async () => {
+          document.body.dataset['camera'] = 'requested'
+          throw new Error('fixture camera unavailable')
+        } } : undefined,
+      })
     }, { key: PORTAL_ADDRESS_KEY, portal: PORTAL, camera })
     await page.route(PORTAL + '/**', route => route.abort())
     await page.goto('/?ar=webxr&onboarding=0')
@@ -175,4 +186,84 @@ test.describe('XREAL account pairing', () => {
       await expect(dialog).toContainText('QR scanning is unavailable')
     }
   })
+})
+
+test('a paired phone can reopen QR or code from Account and cancel without signing out', async ({ page }) => {
+  await page.addInitScript(([key, server]) => {
+    localStorage.setItem(key, server)
+    ;(window as unknown as Record<string, unknown>)['Capacitor'] = {
+      isNativePlatform: () => true, getPlatform: () => 'ios', Plugins: {},
+    }
+    // Keep the fake camera when WebKit recreates a mediaDevices wrapper.
+    Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: {} })
+    navigator.mediaDevices.getUserMedia = () => {
+      document.body.dataset['requested'] = 'true'
+      return new Promise<MediaStream>(() => {})
+    }
+  }, [SCAN_SERVER_KEY, SERVER] as const)
+  const writes: string[] = []
+  await page.route(SERVER + '/**', route => {
+    const path = new URL(route.request().url()).pathname
+    if (route.request().method() === 'POST') writes.push(path)
+    if (path.startsWith('/authenticate/')) return route.fallback()
+    return route.abort()
+  })
+  await page.goto('/?mock=xr8')
+  await expect(page.locator('body')).toHaveAttribute('data-account', 'signed-in', { timeout: 30_000 })
+  const account = await openAccount(page)
+  await expect(account).toContainText('Ada')
+  const qr = account.getByRole('button', { name: 'Scan sign-in QR', exact: true })
+  await account.getByRole('button', { name: 'Switch account', exact: true }).tap()
+  const change = page.getByRole('dialog', { name: 'Switch account' })
+  await expect(change).toContainText(new URL(SERVER).host)
+  await expect(change.getByRole('button', { name: 'Scan sign-in QR', exact: true })).toBeVisible()
+  await change.getByRole('button', { name: 'Cancel', exact: true }).tap()
+  await expect(qr).toBeVisible()
+  await expect(page.locator('body')).not.toHaveAttribute('data-requested')
+  await qr.tap()
+  const dialog = page.getByRole('dialog', { name: 'Sign in with a QR code' })
+  await expect(dialog).toBeVisible()
+  await expect(page.locator('body')).toHaveAttribute('data-requested', 'true')
+  await dialog.getByRole('button', { name: 'Cancel' }).tap()
+  await account.getByRole('button', { name: 'Enter code', exact: true }).tap()
+  const manual = page.getByRole('dialog', { name: 'Sign in with a code' })
+  await expect(manual).toContainText(new URL(SERVER).host)
+  await manual.getByRole('button', { name: 'Close' }).tap()
+  await expect(account).toContainText('Ada')
+  await expect(page.locator('body')).toHaveAttribute('data-account', 'signed-in')
+  expect(writes.filter(path => path.startsWith('/authenticate/'))).toEqual([])
+})
+
+test('approved account switch replaces the previous Portal identity and refreshes Settings', async ({ page }) => {
+  const portal = JSON.stringify({
+    portal: PORTAL, scan: SERVER, device: 'urn:ci:device:test', account: 'Ada',
+    accessToken: 'initial-access', refreshToken: 'initial-refresh', expiresAt: Date.now() + 3_600_000,
+  })
+  await page.addInitScript(items => {
+    for (const [key, v] of Object.entries(items)) localStorage.setItem(key, v)
+    Object.assign(window, { Capacitor: { isNativePlatform: () => true, getPlatform: () => 'ios', Plugins: {} } })
+  }, { [SCAN_SERVER_KEY]: SERVER, [PORTAL_SESSION_KEY]: portal })
+  await page.route(PORTAL + '/**', route => route.abort())
+  await page.route(SERVER + '/**', route => {
+    const path = new URL(route.request().url()).pathname
+    if (path === '/authenticate/whoami') {
+      return route.fulfill({ json: { name: route.request().headers()['authorization'] === 'Bearer switched' ? 'Taylor' : 'Ada' } })
+    }
+    if (path === '/authenticate/pair/join') return route.fulfill({ json: { deviceCode: 'B'.repeat(43), match: '123456', expiresIn: 60 } })
+    if (path === '/authenticate/pair/token') return route.fulfill({ json: { token: 'switched', email: 'test@example.invalid' } })
+    if (path === '/authenticate/status') return route.fallback()
+    return route.abort()
+  })
+  await page.goto('/?mock=xr8')
+  const account = await openAccount(page)
+  await expect(account).toContainText('Ada')
+  await account.getByRole('button', { name: 'Enter code', exact: true }).tap()
+  const manual = page.getByRole('dialog', { name: 'Sign in with a code' })
+  await manual.getByRole('textbox').fill('ABCD-EFGH')
+  await manual.getByRole('button', { name: 'Use code' }).tap()
+  await expect(manual).toContainText('123456')
+  expect(await page.evaluate(key => localStorage.getItem(key), PORTAL_SESSION_KEY)).toBe(portal)
+  await expect(manual).toBeHidden()
+  await expect(account).toContainText('Taylor')
+  expect(await page.evaluate(keys => keys.map(k => localStorage.getItem(k)), [PORTAL_SESSION_KEY, SHELL_SESSION_KEY])).toEqual([null, 'switched'])
 })

@@ -13,7 +13,7 @@
  *
  * The words are in SIGN_IN_COPY and signInErrorView(), which tests/unit/node/footprint_first_run.test.ts reads.
  */
-import { isNativeShell } from '../../shared/api-base.ts'
+import { apiBase, isNativeShell } from '../../shared/api-base.ts'
 import {
   completeSignIn,
   DeviceGrant,
@@ -22,6 +22,7 @@ import {
   pendingCode,
   portalAddress,
   requestDeviceCode,
+  savePendingCode,
   takeFoundServers,
   type CodeProblem,
   type DeviceCode,
@@ -216,19 +217,37 @@ export function openSignInPage(options: SignInPageOptions): PageHandle {
     for (const undo of cleanups.splice(0)) undo()
   }
 
+  const forgetAttempt = (code: DeviceCode): void => {
+    const pending = pendingCode()
+    if (pending?.portal === code.portal && pending.deviceCode === code.deviceCode) savePendingCode(null)
+  }
+
+  // Only the phone has a separate camera action. Close the page first so a poll
+  // returning during QR sign-in cannot replace the session the person chooses.
+  const qr = headset ? undefined : phonePairChoices(doc, apiBase() || undefined, () => {
+    page.close()
+    // A stored account can skip follow() entirely, leaving an old code behind.
+    // Forget just that attempt, never the account or a newer sign-in.
+    if (resumed) forgetAttempt(resumed)
+  })[0]
+  const resumed = qr ? pendingCode() : null
+  if (qr) ways.append(qr)
+
   const page = openPage(doc, {
     heading,
     back: { label: SIGN_IN_COPY.back },
     className: 'fp-signin',
-    body: [heading, lede, codeBlock, ways, status, foot, errorSlot],
+    body: [heading, lede, codeBlock, errorSlot, ways, status, foot],
     onClose: stop,
   })
 
-  /** Which parts show: the code and its ways while waiting, the status alone while asking or finding, an error alone. */
+  /** The phone can switch to QR while waiting or after a failure, never while keeping an approval. */
   const showParts = (mode: 'asking' | 'code' | 'finding' | 'error'): void => {
     lede.hidden = mode === 'error' || mode === 'finding'
     codeBlock.hidden = mode !== 'code'
-    ways.hidden = mode !== 'code'
+    open.hidden = mode !== 'code'
+    copy.hidden = mode !== 'code'
+    ways.hidden = mode !== 'code' && (!qr || mode === 'finding')
     status.hidden = mode === 'error'
     foot.hidden = mode !== 'code'
     errorSlot.hidden = mode !== 'error'
@@ -296,6 +315,10 @@ export function openSignInPage(options: SignInPageOptions): PageHandle {
   const follow = (deviceCode: DeviceCode): void => {
     dropGrant()
     const next = new DeviceGrant(deviceCode, {
+      persist: qr ? (code) => {
+        if (code) savePendingCode(code)
+        else forgetAttempt(deviceCode)
+      } : undefined,
       onChange: (changed) => {
         if (grant !== changed || changed.status === 'approved' || changed.status === 'waiting') return
         if (changed.status === 'cancelled') return

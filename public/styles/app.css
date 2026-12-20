@@ -2565,6 +2565,8 @@ html:has(> body.page-scan) .fp-stage {
 .page-scan .fp-settings .fp-row-lead.is-ok { color: var(--success); }
 .page-scan .fp-settings .fp-row-lead.is-warn { color: var(--warning); }
 .page-scan .fp-settings .fp-set-change { margin-top: 24px; }
+.page-scan .fp-pair-hint { margin: 16px 0 12px; overflow-wrap: anywhere; }
+.page-scan .fp-set-account .fp-btn + .fp-btn.fp-set-change { margin-top: 24px; }
 .page-scan .fp-settings .fp-set-details {
         display: inline-flex; align-items: center; gap: 6px; align-self: flex-start;
         min-height: 48px; margin-top: 8px; padding: 0;
