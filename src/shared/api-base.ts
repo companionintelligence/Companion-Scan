@@ -252,6 +252,23 @@ export function captureSession() {
   return { signed: !!token, current: () => token === shellSessionToken() }
 }
 
+/** Send an owner-checked page-queue entry without exposing a session to the queue.
+ * A missing credential for a signed destination must leave the record pending. */
+export function sendNativeQueueRequest(
+  send: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>,
+  url: string, init: RequestInit, signed: boolean,
+): Promise<Response> | null {
+  const base = apiBase()
+  if (!isNativeShell() || !base || appHasNoServer() || new URL(base).origin !== new URL(url).origin) return null
+  const token = shellSessionToken()
+  if (signed && !token) return null
+  // An explicit header also keeps the native wrapper from adding a later
+  // account's token to a request for a server with sign-in disabled.
+  const headers = new Headers(init.headers)
+  headers.set('Authorization', signed ? 'Bearer ' + token : '')
+  return send(url, { ...init, headers, credentials: 'omit', redirect: 'error' })
+}
+
 /** Limit replay to the active server and refuse even a same-scheme redirect. */
 export async function sendWalkRequest(send: typeof fetch, url: URL, init: RequestInit): Promise<Response> {
   const base = apiBase() || globalThis.location?.origin
