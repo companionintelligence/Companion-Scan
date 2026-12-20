@@ -31,6 +31,8 @@ test('do not infer absence even outside the label vocabulary', () => {
     'No amber beads remain.', 'There are no helmets here, but I could be wrong.',
     'It is unclear. There are none left.', 'You reported two blue vases, but there are no red vases.',
     'I cannot tell how many there are, but there are no matching screws.',
+    'Zero brass tokens are in the tray.', '0 sandbags remain.',
+    'You do not have any wooden buttons left.', "You don't have any white stones.",
   ]) {
     const replacement = checkLiveAnswer(facts, text, 'What supplies do I have?')
     assert.match(replacement?.answer ?? '', /absence|rule out/i, text)
@@ -43,6 +45,10 @@ test('do not infer absence even outside the label vocabulary', () => {
     'Can you check whether there are no boxes?', 'I cannot tell whether there are no boxes.',
     'There are no reliable measurements of its weight.',
     'There is no way to know from the tags.', 'There are two table sightings.',
+    'There is no video recording available.', 'There is no audio stream.',
+    'There are no verified identifiers.', 'There are no confirmed dates for this item.',
+    'There are no photos in that folder.', 'You do not have any readable text.',
+    '0.4 is the proposed value.', 'No need to take another shot.',
   ]) assert.equal(checkLiveAnswer(facts, text), null, text)
   // Excluding tag counts from the absence filter must not bypass count validation.
   assert.match(checkLiveAnswer(facts, 'There are zero table tags.')!.answer, /table.*2 sightings/)

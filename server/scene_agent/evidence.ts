@@ -42,12 +42,14 @@ const photoCount = new RegExp('\\b(' + number + ') (?:photos?|images?)\\b')
 // The classifier vocabulary is open-ended in the model's reply. Missing
 // sightings cannot establish a physical zero even for unknown nouns.
 function assertsAbsence(clause: string) {
-  const claim = /\b(?:there (?:is|are|were|was)|you (?:have|had)|(?:the )?(?:scan|camera|image|photo) (?:shows?|found|detected)) (?:no|none|zero|0)\b(.*)/.exec(clause)
-  if (!claim) return /^no [a-z]+(?: [a-z]+){0,3} (?:remain|are left|are present|are visible)$/.test(clause)
-  const subject = claim[1].split(/[,:]|\b(?:and|or|for|in|of|on|to)\b/)[0].trim()
+  const claim = /\b(?:(?:there (?:is|are|were|was)|you (?:have|had)|(?:scan|camera|image|photo) (?:shows?|found|detected)) (?:no|none|zero|0)|you (?:do not|don't) have any)\b(.*)/.exec(clause)
+  const leading = /^(?:no|zero|0) ([a-z]+(?: [a-z]+){0,3}) (?:remain|are (?:left|present|visible|in|on|at))\b/.exec(clause)
+  const noun = claim?.[1] ?? leading?.[1]
+  if (noun === undefined) return false
+  const subject = noun.split(/[,:]|\b(?:and|or|for|in|of|on|to)\b/)[0].trim()
   // A lack of information, or a count in a specific data channel, is a
   // different claim. Existing per-channel checks still apply to those.
-  return !/\b(?:evidence|data|information|proof|indication|record|way|basis|reason|certainty|readings?|measurements?|dimensions?|photos?|images?|angles?|views?|tags?|labels?|matches|observations?|sightings?|detections?|planes?|flags?|uncertainty)\b/.test(subject)
+  return !/\b(?:evidence|data|information|proof|indication|records?|way|basis|reason|certainty|verified|confirmed|readable|audio|video|recordings?|readings?|measurements?|dimensions?|photos?|images?|angles?|views?|tags?|labels?|matches|observations?|sightings?|detections?|planes?|flags?|uncertainty)\b/.test(subject)
 }
 
 /** Check new assertions against this turn only. Sightings are the unit of
