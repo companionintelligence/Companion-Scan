@@ -20,6 +20,14 @@ category already represented on a full shortlist. It favors centered objects and
 requested names when ranking the remaining repeats. It can skip an extra query
 when the first requested name fills the last slot.
 
+Two boxes in the wide pass can produce nearly identical masks. For example, a
+rock may also be labeled as a stump. The worker keeps the weaker detection
+in photo review when the stronger mask has predicted IoU of at least 0.60
+and the masks overlap by at least 0.85 IoU. For repeated labels the overlap
+threshold is 0.60. Held masks cannot suppress another tag. The
+[overlap tests](../../tests/unit/python/test_scan_tag_models.py) cover
+competing names, nested parts and preservation of the original mask pixels.
+
 If a slot is still free, the worker can try up to three missing categories together
 at a smaller scale. A frame with only small fragments skips this extra work.
 The [retry tests](../../tests/unit/python/test_scan_tag_models.py) keep the pass

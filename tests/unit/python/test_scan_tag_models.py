@@ -1,4 +1,5 @@
 """Fixed-category mask contracts. No network, model downloads or PyTorch required."""
+import base64
 import io
 import json
 from pathlib import Path
@@ -21,7 +22,8 @@ import scan_tag_models as models
 from _torch_device import resolve_mask_device
 from grounded_sam2_worker import (
     GroundingDinoDetector, KeyframeDetector, RequestError, detect_batch, detect_boxes, encode_instance,
-    alternate_region_mask, region_mask, repeats_mask, segment, segment_boxes, shelf_region, with_memory_retry,
+    alternate_region_mask, region_mask, repeats_mask, review_broad_overlaps,
+    segment, segment_boxes, shelf_region, with_memory_retry,
 )
 
 
@@ -498,6 +500,74 @@ class GroundedBatch(unittest.TestCase):
         detector.detect.return_value = 128, 48, [.6]*12, boxes, ["trunk"]*12
         self.assertEqual(len(detect_boxes(b"photo", ["trunk", "fern"], .3, detector, ["fern"])[2]), 12)
         self.assertEqual(detector.detect.call_count, 1)
+
+    @unittest.skipIf(np is None, "requires Numpy")
+    def test_mask_geometry_uses_full_frame_coordinates_including_holes_and_edges(self):
+        item = dict(label="fern", confidence=.83, recovered=True)
+        pixels = np.zeros((57, 79), dtype=bool)
+        self.assertIsNone(encode_instance(item, pixels, .9))
+        for y, x in [(18, 60), (22, 63), (26, 72), (56, 10), (30, 78)]:
+            pixels[y, x] = True
+            yy, xx = np.nonzero(pixels)
+            got = encode_instance(item, pixels, .9)
+            self.assertEqual(got["areaPx"], int(pixels.sum()))
+            self.assertEqual(got["centroidPx"], [round(float(c.mean()), 2) for c in (xx, yy)])
+            self.assertEqual(got["bboxPx"], [xx.min(), yy.min(), xx.max(), yy.max()])
+            self.assertEqual(got["review"], ["needs-another-view"] if x == 78 else [])
+
+    @unittest.skipIf(np is None, "requires Numpy")
+    def test_wide_pass_holds_duplicates_without_silencing_nested_parts(self):
+        from contextlib import nullcontext
+
+        photo = io.BytesIO()
+        Image.new("RGB", (9, 7)).save(photo, "PNG")
+        mask = np.zeros((7, 9), dtype=bool)
+        mask[1:6, 1:7] = True
+        part = mask.copy()
+        part[1:3] = False  # same object threshold, distinct part of another class
+        items = [
+            dict(label="stump", confidence=.99, needsAnotherView=True),
+            dict(label="rock", confidence=.90),
+            dict(label="stump", confidence=.72),
+            dict(label="rock", confidence=.61),
+            dict(label="moss", confidence=.50),
+        ]
+        for item in items:
+            item["bbox"] = [1, 1, 6, 5]
+        pixels = [mask, mask, mask, part, part]
+        inputs = Mock()
+        inputs.to.return_value = {}
+        processor = Mock(return_value=inputs)
+        processor.post_process_masks.side_effect = [[np.array([[Tensor(p)]], dtype=object)] for p in pixels]
+        output = SimpleNamespace(pred_masks=SimpleNamespace(cpu=lambda: np.array(pixels)[None, :, None]),
+                                 iou_scores=np.full((1, len(items), 1), .9))
+        with patch.dict(sys.modules, {"torch": SimpleNamespace(inference_mode=nullcontext)}):
+            _, _, instances = segment_boxes(photo.getvalue(), (9, 7, items), processor,
+                                            Mock(return_value=output), "cpu")
+        hold = ["needs-another-view"]
+        self.assertEqual([m["review"] for m in instances], [hold, [], hold, hold, []])
+        for instance, p in zip(instances, pixels, strict=True):
+            with Image.open(io.BytesIO(base64.b64decode(instance["maskPng"]))) as decoded:
+                np.testing.assert_array_equal(np.asarray(decoded), p)
+
+    @unittest.skipIf(np is None, "requires Numpy")
+    def test_only_reliable_wide_masks_can_hold_another_detection(self):
+        pixels = np.packbits(np.ones(17, dtype=bool))
+        for extra, expected in [
+            (dict(predictedIoU=.6), ["needs-another-view"]),
+            (dict(predictedIoU=.5999), []),
+            (dict(predictedIoU=None), []),
+            (dict(predictedIoU=1.1), []),
+            (dict(focusLabel="wall"), []),
+            (dict(recoveredAtScale=448), []),
+            (dict(review=["near-full-frame"]), []),
+        ]:
+            with self.subTest(extra=extra):
+                weak = dict(label="building", areaPx=17, detectorScore=.31, predictedIoU=.88, review=[])
+                strong = dict(weak, label="wall", detectorScore=.57, **extra)
+                review_broad_overlaps([(weak, pixels), (strong, pixels)])
+                self.assertEqual(weak["review"], expected)
+                self.assertEqual(strong["review"], extra.get("review", []))
 
     @unittest.skipIf(np is None, "requires Numpy")
     def test_focus_drops_duplicate_pixels_and_competing_copies_but_keeps_nested_parts(self):
