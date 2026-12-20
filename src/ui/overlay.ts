@@ -69,6 +69,8 @@ export class AROverlay {
   private _suspended = false
   /** A thing removed with its Undo still on offer (src/main.ts): it has no mark until the removal is undone or done. */
   hidden: (key: string) => boolean = () => false
+  /** Temporary camera focus. Never persist Companion matches as pinned tags. */
+  focused: ReadonlySet<string> = new Set()
   private outline: SVGPathElement | null = null
   private outlineClip = ''
   private glass: HTMLElement[] | null = null
@@ -198,7 +200,7 @@ export class AROverlay {
     const hud = document.getElementById('camera-hud')
     if (!hud || hud.hidden) return []
     this.glass ??= Array.from(hud.querySelectorAll<HTMLElement>(
-      '.fp-cam-top, .fp-coach, .fp-cam-panel, .fp-cam-shutter, .fp-cam-well, .fp-sync-shortcut, .fp-cam-lined, .fp-cam-result',
+      '.fp-guide, .fp-cam-top, .fp-coach, .fp-cam-panel, .fp-cam-shutter, .fp-cam-well, .fp-sync-shortcut, .fp-cam-lined, .fp-cam-result',
     ))
     const avoid: Rect[] = []
     for (const el of this.glass) {
@@ -237,7 +239,7 @@ export class AROverlay {
         // A tag placed by hand, an object of the room setup or a find a person confirmed: never a question mark.
         unsure: thingIsUnsure(det, LOW_CONFIDENCE),
         hollow: det.placement === 'fallback',
-        pinned: pinnedTag(det),
+        pinned: pinnedTag(det) || this.focused.has(key),
         foundAt: det.captureTimestamp ?? 0,
       })
     }
@@ -302,6 +304,7 @@ export class AROverlay {
       const name = dets?.get(dot.key)?.label ?? ''
       if (el.getAttribute('aria-label') !== name) el.setAttribute('aria-label', name)
       point.classList.toggle('is-hollow', dot.hollow)
+      el.classList.toggle('is-companion-match', this.focused.has(dot.key))
       if (!dot.name) {
         mark.pill?.name.remove()
         mark.pill = undefined
@@ -357,6 +360,7 @@ export class AROverlay {
         this.bubbles.set(bubble.key, mark)
       }
       move(mark, bubble.x, bubble.y)
+      mark.el.classList.toggle('is-companion-match', this.focused.size > 0 && bubble.keys.some(key => this.focused.has(key)))
     }
     for (const [key, mark] of this.bubbles) {
       if (bubbleKeys.has(key)) continue

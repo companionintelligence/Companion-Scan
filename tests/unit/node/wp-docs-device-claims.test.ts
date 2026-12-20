@@ -393,7 +393,7 @@ const arSessionRegistered = [...plugins.android, ...plugins.ios, ...plugins.xcod
 test('the shells register ScanAR, and ArSession only where this test says it is not', () => {
   // ScanExport handles local files on both platforms and provides no AR runtime.
   // ScanKeystore keeps the Android app's Portal sign-in (G9, tests/unit/node/portal_keystore.test.ts): it runs no AR either.
-  assert.deepEqual(plugins.android, ['ScanKeystorePlugin', 'ScanARPlugin', 'ScanExportPlugin'], 'Android registers the keystore, AR and export plugins')
+  assert.deepEqual(plugins.android, ['ScanKeystorePlugin', 'ScanARPlugin', 'ScanExportPlugin', 'ScanDictationPlugin'], 'Android registers keystore, AR, export and local dictation')
   // ScanKeychain keeps the iOS app's session (A-03): it runs no AR, so the documents below need not name it.
   assert.deepEqual(plugins.ios, ['ScanARPlugin', 'ScanKeychainPlugin', 'ScanExportPlugin'], 'iOS registers the AR, keychain and export plugins')
   assert.match(read('mobile/ios/App/App/ScanBridgeViewController.swift'), /class ScanExportPlugin: CAPPlugin/)

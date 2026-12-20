@@ -30,6 +30,8 @@ import com.companionintelligence.scan.quest.pose.RigidPose
 import com.companionintelligence.scan.quest.pose.Vec3
 import com.companionintelligence.scan.quest.splat.SplatSource
 import com.companionintelligence.scan.quest.splat.SplatViewer
+import com.companionintelligence.scan.quest.upload.CompanionReply
+import com.companionintelligence.scan.quest.upload.LiveCompanion
 import com.companionintelligence.scan.quest.upload.JoinedRoom
 import com.companionintelligence.scan.quest.upload.JoinResult
 import com.companionintelligence.scan.quest.upload.KeyframeUploader
@@ -333,6 +335,9 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
     private val stopShortcut = CaptureShortcut()
     private var trailOverlay: CaptureTrailOverlay? = null
     private var sceneGeneration = 0L
+    private val companion by lazy { LiveCompanion(http) }
+    private var questionCall: okhttp3.Call? = null
+    private var questionRevision = 0L
     private val speech by lazy { SceneSpeech(this) }
     private val roomIo = Executors.newSingleThreadExecutor { r -> Thread(r, "room-export") }
     private var pendingRoom: List<RoomPlane>? = null
@@ -601,6 +606,7 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
     override fun onDestroy() {
         removeContactObserver?.invoke()
         removeContactObserver = null
+        onCancelCompanion()
         speech.cancel()
         pendingRoom = null
         roomQuestion = null
@@ -1093,6 +1099,8 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
 
     /** Send exactly the pre-approved payload once, on either Stop or loss of focus. */
     private fun finishCapture() {
+        if (panel.shownPage == ControlPanel.Page.COMPANION) panel.show(ControlPanel.Page.MAIN)
+        onCancelCompanion()
         capture.stop()
         startShortcut.reset()
         stopShortcut.reset()
@@ -1599,6 +1607,7 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
     }
 
     private fun forgetScene() {
+        onCancelCompanion()
         speech.cancel()
         pendingRoom = null
         capture.sceneGraph.clear()
@@ -1690,6 +1699,44 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
     override fun onAskVoice(done: (SceneQuestion?) -> Unit) = speech.listen(done)
 
     override fun onCancelVoice() = speech.cancel()
+
+    override fun onDictate(done: (String?) -> Unit) = speech.dictate(done)
+
+    override fun onCancelCompanion() {
+        questionRevision++
+        questionCall?.cancel()
+        questionCall = null
+    }
+
+    override fun onAskCompanion(question: String, done: (CompanionReply) -> Unit) {
+        val owner = uploader.questionOwner()
+        if (!capture.isCapturing || owner == null || owner != roomUser() ||
+            panel.shownPage != ControlPanel.Page.COMPANION || question.isBlank() || question.length > 240
+        ) return done(CompanionReply("Start a signed-in scan to ask about the live view."))
+
+        onCancelCompanion()
+        val generation = sceneGeneration
+        val tracking = freshHead() != null
+        val anchors = capture.sceneSnapshot(SystemClock.elapsedRealtimeNanos())?.anchors.orEmpty()
+        val live = liveEditor()?.merged(anchors) ?: anchors
+        // A visible local room map is not consent to share its counts on a photos-only walk.
+        val planes = room.planes.takeIf {
+            tracking && room.loaded && room.permitted() && captureRoom?.let { walk ->
+                walk.mismatch(epochs.current(), it) == null
+            } == true
+        }
+        val revision = questionRevision
+        questionCall = companion.ask(owner, question, live, tracking, uploader.status().sent, planes) { reply ->
+            main.post {
+                if (revision != questionRevision) return@post
+                questionCall = null
+                if (!isDestroyed && generation == sceneGeneration && panel.shownPage == ControlPanel.Page.COMPANION) {
+                    if (capture.isCapturing && owner == uploader.questionOwner() && owner == roomUser()) done(reply)
+                    else done(CompanionReply("Scan or account changed. Start a new question."))
+                }
+            }
+        }
+    }
 
     override fun onExportRoom(confirmedPlanes: List<String>) {
         if (scanBusy() || !room.permitted() || room.planes.isEmpty() || pendingRoom != null ||
@@ -1899,6 +1946,7 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
             roomAction = if (scanBusy()) null else room.action,
             voiceAvailable = speech.available,
             voicePermitted = speech.granted,
+            canAsk = scanning && uploading && uploader.questionOwner() != null,
         )
     }
 

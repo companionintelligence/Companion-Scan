@@ -37,6 +37,7 @@ export interface FindBox {
   /** Empties the box and puts the view back. True when there was something in it. */
   clear(): boolean
   focus(): void
+  search(words: string): void
 }
 
 export function createFindBox(host: FindBoxHost, doc: Document = document): FindBox {
@@ -161,5 +162,12 @@ export function createFindBox(host: FindBoxHost, doc: Document = document): Find
     if (!pop.hidden) draw()
   }
   refresh()
-  return { refresh, clear, focus: () => input.focus() }
+  return {
+    refresh, clear, focus: () => input.focus(),
+    search(value) {
+      input.value = value
+      input.focus()
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    },
+  }
 }

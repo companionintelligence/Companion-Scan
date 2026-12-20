@@ -17,6 +17,7 @@ import kotlin.math.sin
 internal enum class PanelIcon {
     /** The app's own mark before the main page's title: corners around a small cube, as Companion Scan's. */
     APP,
+    COMPANION,
     SETTINGS,
     DETAILS,
     ACCOUNT,
@@ -82,6 +83,7 @@ internal object PanelIcons {
         PanelIcon.DETAILS -> minus(circle(12f, 12f, 10f), union(circle(12f, 16.9f, 1.6f), segment(12f, 6.2f, 12f, 12.6f, 2.8f)))
         // A person: a head over the dome of the shoulders.
         PanelIcon.ACCOUNT -> union(circle(12f, 15.6f, 4.3f), intersect(circle(12f, 2.5f, 7.8f), rect(0f, 2.5f, GRID, GRID)))
+        PanelIcon.COMPANION -> minus(circle(12f, 12f, 9f), circle(9f, 15f, 2f))
         PanelIcon.RECORD -> union(circle(12f, 12f, 6.2f), ring(12f, 12f, 9.6f, 2f))
         PanelIcon.STOP -> box(12f, 12f, 7f, 7f, 2f)
         PanelIcon.SHOW -> eye()

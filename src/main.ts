@@ -24,6 +24,11 @@ import { pressedByXrPanel } from './ar/xr-session-panel'
 import { RoomPhotoViews } from './capture/room-photo-views'
 import { RoomSweep } from './capture/room-sweep'
 import { roomCoverage, type RoomCoverage } from './capture/room-coverage'
+import { mountRescanGuide } from './ui/fp/rescan-guide.ts'
+import './ui/fp/rescan-guide.css'
+import { mountSceneCompanion } from './agents/scene-companion.ts'
+import { askScene, summarizeWalk } from './agents/scene-client.ts'
+import { briefKind } from './shared/scene-tasks.ts'
 import { connectWalkTags, walkTag, type WalkTag } from './ar/walk-tags.ts'
 import { finishMarkReady, placeSync } from './ui/place-sync.ts'
 import { reviewPhoneSync, stillReviewed, SyncReviewChanged, type ReviewedSync } from './ar/floor-mark.ts'
@@ -171,7 +176,7 @@ import type { WaitingScan } from './project/home-model.ts'
 import { roomForSave, type NewRoom } from './project/new-room.ts'
 import { refreshAccountState, watchAccountState } from './ui/account-chip.ts'
 import { HEADSET_STEPS, openHelp } from './ui/help-page.ts'
-import { apiBase, apiCredentials, apiUrl, appHasNoServer, editorPath, isDesktopShell, isNativeShell, SCAN_SERVER_CHANGE_EVENT } from './shared/api-base.ts'
+import { apiBase, apiCredentials, apiUrl, appHasNoServer, captureSession, editorPath, isDesktopShell, isNativeShell, SCAN_SERVER_CHANGE_EVENT, shellSessionReady } from './shared/api-base.ts'
 import { signedHref } from './shared/url-token.ts'
 import { downloadFile } from './shared/download-file.ts'
 import { announceScanUploaded, exportToGLB, onScanUploaded, type UploadOutcome } from './export/gltf'
@@ -672,10 +677,13 @@ async function main() {
   const footprintTiles = new FootprintTiles()
   /** When the camera started: the Recording timer's zero. Null until AR runs. */
   let walkStartedAt: number | null = null
+  let walkCompanion: ReturnType<typeof mountSceneCompanion> | undefined
+  let rescanGuide: ReturnType<typeof mountRescanGuide> | undefined
   /** The floor the tiles are seen on, from the scanner tick's ground estimate. */
   let footprintFloor: number | null = null
   /** Which way the biggest gap lies, from the last drawing of the panel. */
   let footprintGap: GapDirection | null = null
+  let footprintSeen = 0
   let lastObserveAt: number | null = null
   let lastFootprintDraw = Number.NEGATIVE_INFINITY
   /** The line the coach shows, and the verdict it was picked with. */
@@ -2758,6 +2766,7 @@ async function main() {
    */
   async function stopScan(): Promise<void> {
     if (endingScan || finishSheet?.open) return
+    rescanGuide?.close()
     autoCapture.paused = true
     const detections = walkDetections()
     const server = appHasNoServer() ? null : walkServerName()
@@ -2878,6 +2887,8 @@ async function main() {
     }
     if (answer.includeSync && !review) return recheck()
     endingScan = true
+    walkCompanion?.close()
+    walkCompanion?.reset()
     startingPair.cancel()
     addThing.disarm()
     phoneSync.disarm()
@@ -3328,7 +3339,10 @@ async function main() {
     const tags: WalkTag[] = []
     for (const [key, d] of walkDetections()) {
       const tag = walkTag(key, d, thingIsUnsure(d, LOW_CONFIDENCE))
-      if (tag) tags.push(tag)
+      if (tag) {
+        if (arOverlay.focused.has(key)) tag.highlighted = true
+        tags.push(tag)
+      }
     }
     return tags
   })
@@ -3589,7 +3603,7 @@ async function main() {
         void initDrawerGeoMap(geoTracker.snapshot())
         return history.open()
       },
-      placeThings: (things: Array<{ label: string, x: number, y: number, z: number, confidence?: number, fallback?: boolean, description?: string }>) => {
+      placeThings: (things: Array<{ label: string, x: number, y: number, z: number, confidence?: number, fallback?: boolean, description?: string, captureIndex?: number }>) => {
         const at = Date.now()
         return store.upsert(new Map(things.map((thing, i): [string, WorldDetection] => [`${thing.label}:${i}`, {
           label: thing.label,
@@ -3602,6 +3616,7 @@ async function main() {
           worldPos: { x: thing.x, y: thing.y, z: thing.z },
           worldRot: { x: 0, y: 0, z: 0, w: 1 },
           captureTimestamp: at + i,
+          ...(thing.captureIndex !== undefined ? { captureIndex: thing.captureIndex } : {}),
           ...(thing.fallback ? { placement: 'fallback' as const } : {}),
         }])), new Map())
       },
@@ -3710,6 +3725,68 @@ async function main() {
   roomPhotoViews.reset()
   walkStartedAt = performance.now()
   cameraHud?.show()
+  const cameraBar = cameraHud?.element.querySelector('.fp-cam-top')
+  if (cameraBar && !readOnlyScanner && !helperProjectId && !isGuestLink(document)) {
+    const host = document.createElement('span')
+    host.className = 'walk-companion'
+    cameraBar.append(host)
+    const server = apiBase()
+    // Keep rendering while the native credential store finishes its first read.
+    let session = isNativeShell() ? undefined : captureSession()
+    if (!session) void shellSessionReady().then(() => {
+      if (server !== apiBase() || !host.isConnected) return
+      session = captureSession()
+      walkCompanion?.refresh()
+    })
+    function liveScope() {
+      return endingScan || arStopped || finishSheet?.open || server !== apiBase() || !session?.current() ? null
+        : { key: JSON.stringify([server, store.sessionId, store.arRunId, scanFrameEpochs.currentEpoch]), label: 'Current walk' }
+    }
+    function liveCoverage() {
+      const tracking = provider.isTracking() && trackingIsUsable(provider.trackingStatus()) && !reanchor.recordingHeld
+      const planes = walkKind === 'object' || !tracking ? undefined : roomCoverage({
+        planes: provider.sceneGraph?.snapshot().planes, epoch: scanFrameEpochs.currentEpoch, tracking,
+        trackingOnly: headsetPreview(provider), photosSent: latestKeyframeCount, setupAvailable: false,
+      }).counts
+      return { tracking, planes }
+    }
+    rescanGuide = mountRescanGuide(cameraHud!.element, () => {
+      const scope = liveScope()
+      if (!scope) return null
+      const tags = [...walkDetections()].map(([key, d]) => ({
+        key, kind: briefKind(d.label), unsure: thingIsUnsure(d, LOW_CONFIDENCE),
+        observedIndex: d.labelSource === 'user' || d.origin === 'user' ? 0
+          : d.observations.reduce((index, view) => view.sessionId === store.sessionId
+            ? Math.max(index, view.captureIndex ?? 0) : index, d.captureIndex ?? 0),
+      }))
+      return {
+        scope: scope.key, ...liveCoverage(), tags, captureIndex: captureCount, seen: footprintSeen,
+        gap: probeRuntimeLabel(provider, use8thWall) === '8thwall' ? null : footprintGap,
+      }
+    }, keys => { arOverlay.focused = new Set(keys) }, keys => walkActions.bubble(keys))
+    walkCompanion = mountSceneCompanion({
+      host, surface: 'scanner',
+      scope: liveScope,
+      ask: (question, history, signal) => {
+        const { tracking, planes } = liveCoverage()
+        const live = summarizeWalk(walkDetections().values(), d => thingIsUnsure(d, LOW_CONFIDENCE),
+          tracking, latestKeyframeCount, planes)
+        return askScene({ live }, question, history, signal)
+      },
+      onAction: id => {
+        if (id === 'things') walkActions.things()
+        if (id === 'more') walkActions.more()
+        if (id === 'guide') rescanGuide?.start()
+        if (id.startsWith('find:')) rescanGuide?.start(id.slice(5))
+      },
+    })
+    globalThis.addEventListener('pagehide', rescanGuide.close)
+    globalThis.addEventListener(SCAN_SERVER_CHANGE_EVENT, () => {
+      walkCompanion?.destroy()
+      rescanGuide?.close()
+      host.remove()
+    }, { once: true })
+  }
   guardWalkBack()
   // At once, not on the scanner's first tick 750 ms on: until then the loading stage would still cover the live camera
   // and take its taps (a calibration's first tap among them).
@@ -4256,6 +4333,7 @@ async function main() {
     verdictShown = trackingOnly ? 'needs-rescan' : guidedVerdict
     // With the phone's place unknown nothing can be pinned to the room, so no mark shows (A11c1).
     arOverlay.setSuspended(line.id === 'lost-place')
+    rescanGuide?.update()
     // Use the existing header so guidance, surface coverage and Undo remain visible.
     if (previewHint && (now >= previewHint.until || !previewHint.current())) previewHint = undefined
     cameraHud.update({
@@ -4323,6 +4401,7 @@ async function main() {
     if (!cameraHud) return
     const room = walkFootprintRoom()
     footprintGap = gapDirection(room).dir
+    footprintSeen = room.tiles.reduce((n, tile) => n + (tile === 'seen' ? 1 : 0), 0)
     const paused = coachShown?.kind === 'block'
     cameraHud.drawFootprint(room, {
       state: paused ? 'paused' : verdictShown === 'ready' ? 'ready' : 'live',

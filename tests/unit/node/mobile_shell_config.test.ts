@@ -561,7 +561,8 @@ test('the Android app asks for no motion permission, and the page asks for motio
   // Every permission the manifest asks for, in any form (uses-permission-sdk-23, attributes in any order), comments aside.
   const manifest = read('mobile/android/app/src/main/AndroidManifest.xml').replace(/<!--[\s\S]*?-->/g, '')
   assert.deepEqual([...manifest.matchAll(/<uses-permission[\w-]*\b[^>]*\bandroid:name="([^"]+)"/g)].map((m) => m[1]).sort(),
-    ['android.permission.ACCESS_COARSE_LOCATION', 'android.permission.ACCESS_FINE_LOCATION', 'android.permission.CAMERA', 'android.permission.INTERNET'])
+    ['android.permission.ACCESS_COARSE_LOCATION', 'android.permission.ACCESS_FINE_LOCATION', 'android.permission.CAMERA', 'android.permission.INTERNET', 'android.permission.RECORD_AUDIO'])
+  assert.match(manifest, /android:name="android.hardware.microphone" android:required="false"/)
   const main = read('src/main.ts')
   for (const event of ['DeviceOrientationEvent', 'DeviceMotionEvent']) {
     assert.ok(main.includes(`(${event} as unknown as PermAPI).requestPermission?.()`), `${event}'s request is made only where it exists`)
@@ -569,4 +570,14 @@ test('the Android app asks for no motion permission, and the page asks for motio
   // And no other request, guarded or not, outside comments.
   const code = main.split('\n').filter((line) => !/^\s*(\/\/|\*)/.test(line)).join('\n')
   assert.deepEqual([...code.matchAll(/\brequestPermission(\?\.)?\(/g)].map((m) => m[1] ?? 'unguarded'), ['?.', '?.'])
+})
+
+test('Android dictation requires another tap after granting permission, including a late grant', () => {
+  const source = read('mobile/android/app/src/main/java/com/companionintelligence/scan/ScanDictationPlugin.java')
+  const permission = source.slice(source.indexOf('@PermissionCallback'), source.indexOf('private void begin'))
+  assert.match(permission, /call == null \|\| pending != call/)
+  assert.match(permission, /put\("enabled", true\)/)
+  assert.doesNotMatch(permission, /\bbegin\(|startListening\(/)
+  assert.match(source, /SpeechRecognizer\.createOnDeviceSpeechRecognizer\(/)
+  assert.doesNotMatch(source, /SpeechRecognizer\.createSpeechRecognizer\(/)
 })

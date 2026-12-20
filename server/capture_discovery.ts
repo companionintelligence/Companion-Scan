@@ -1,10 +1,12 @@
 import { SESSION_COOKIE } from './portal_auth.ts'
 import type { Hono } from 'hono'
 import { captureProtocol } from './capture_rooms.ts'
+import { z } from 'zod'
+import { liveQuestion, savedQuestion } from './scene_agent/scene.ts'
 
 /** Only relative links, no inferred host, provider configuration, or privileged
  * inventory. A discovery response is never a grant to read or upload. */
-export function registerCaptureDiscovery(app: Hono, signed: boolean, mcp: boolean) {
+export function registerCaptureDiscovery(app: Hono, signed: boolean, mcp: boolean, companion = false) {
   const links = {
     health: '/health',
     capabilities: '/capabilities?versions=0',
@@ -29,6 +31,8 @@ export function registerCaptureDiscovery(app: Hono, signed: boolean, mcp: boolea
         }
       : {}),
     ...(mcp ? { mcp: '/api/mcp' } : {}),
+    ...(companion ? { askSaved: '/worlds/{slug}/ask' } : {}),
+    ...(companion && signed ? { askWalk: '/capture/ask' } : {}),
   }
   app.get('/api/scan/v1', (c) => {
     c.header('Cache-Control', 'no-store')
@@ -53,6 +57,27 @@ export function registerCaptureDiscovery(app: Hono, signed: boolean, mcp: boolea
     404: { description: 'Unavailable' },
   }
   const session = [{ browser: [] }, { app: [] }]
+  const ask = (live: boolean) => ({
+    operationId: live ? 'askWalk' : 'askSaved',
+    security: session,
+    description: live ? 'Signed-in walk. Send provisional counts by known category. Use object for other labels and null planes without tracking.'
+      : 'Editor or owner only. Supply one scanId, distinct scanIds, or neither for the whole Place.',
+    ...(live ? {} : { parameters: [{ name: 'slug', in: 'path', required: true, schema: text }] }),
+    requestBody: { required: true, content: json(z.toJSONSchema(live ? liveQuestion : savedQuestion, { io: 'input' })) },
+    responses: {
+      ...errors,
+      200: response('Scene answer with optional navigation suggestions', {
+        type: 'object', required: ['answer', 'source', 'mode', 'evidence', 'toolsUsed', 'actions'],
+        properties: {
+          answer: text, source: text, mode: { enum: ['tools', 'context', 'evidence'] },
+          evidence: { type: 'array', items: text }, toolsUsed: { type: 'array', items: text },
+          actions: { type: 'array', items: { type: 'object', properties: { id: text, label: text } } },
+        },
+      }),
+      400: { description: 'Invalid question or scope' }, 409: { description: 'Scene or access changed' },
+      413: { description: 'Larger than 32 KiB' }, 429: { description: 'Busy' }, 503: { description: 'Unavailable' },
+    },
+  })
   const selection = { projectId: text, areaId: { type: ['string', 'null'] }, sessionLabel: text }
   const result = { ...selection, projectName: text, areaName: { type: ['string', 'null'] } }
   const code = { type: 'string', pattern: '^[0-9]{8}$' }
@@ -103,6 +128,8 @@ export function registerCaptureDiscovery(app: Hono, signed: boolean, mcp: boolea
         },
       },
       paths: {
+        ...(companion ? { '/worlds/{slug}/ask': { post: ask(false) } } : {}),
+        ...(companion && signed ? { '/capture/ask': { post: ask(true) } } : {}),
         '/health': { get: { operationId: 'health', responses: { 200: response('Public server status') } } },
         '/api/scan/v1': {
           get: { operationId: 'discover', responses: { 200: response('Available links and protocol versions') } },

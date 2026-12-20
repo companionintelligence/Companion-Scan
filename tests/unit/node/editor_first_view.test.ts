@@ -339,7 +339,7 @@ test('the editor marks a placed object as it marks a thing, and leaves other chi
 
 test('the marks are named again when a room is picked or what shows changes', () => {
   const pickRoom = new Function('deskRoomScans', 'world', 'scanLinedUp', `
-    const HOME_VIEW_ON = false, homeLabels = [], roomView = null, loadedScans = new Map()
+    const HOME_VIEW_ON = false, homeLabels = [], roomView = null, loadedScans = new Map(), editorCompanion = undefined
     let homePicked = null, marksStale = false
     const viewRooms = () => [{ room: { id: 'kitchen' }, scanIds: ['s-new', 's-old'] }]
     const dimHomePoints = () => {}, showRoomHere = () => {}

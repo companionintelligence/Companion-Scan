@@ -28,6 +28,7 @@ import com.companionintelligence.scan.quest.scene.RoomPlane
 import com.companionintelligence.scan.quest.scene.RoomRecovery
 import com.companionintelligence.scan.quest.scene.SceneQuestion
 import com.companionintelligence.scan.quest.scene.SyncMarks
+import com.companionintelligence.scan.quest.upload.CompanionReply
 import com.companionintelligence.scan.quest.upload.KeyframeUploader
 import com.companionintelligence.scan.quest.upload.RoomResult
 import org.junit.Assert.assertEquals
@@ -1792,6 +1793,130 @@ class ControlPanelScreensTest {
     }
 
     @Test
+    fun companionDraftRequiresSendAndFindUsesTheLatestFrameOnly() {
+        val c = context()
+        val calls = mutableListOf<String>()
+        val recorder = Recorder(calls)
+        val panel = ControlPanel(recorder)
+        val root = panel.build(c, settings(c))
+        val chair = ControlPanel.SceneItem("1", "Chair", "Possible chair")
+        val frame = ControlPanel.SceneFrame(7, listOf(chair, chair.copy(id = "2", label = "cup")))
+        val scene = ControlPanel.Scene(
+            frames = listOf(frame), viewer = RigidPose.IDENTITY, sessionId = "capture-a",
+            voiceAvailable = true, voicePermitted = true, canAsk = true,
+        )
+        val live = PanelStatus.snapshot(PanelFixtures.recording()).copy(scene = scene, scanGuide = "Check the upper corners.")
+        fun says(text: String) = shown<android.widget.TextView>(root).any { it.text.contains(text) }
+        fun screenshot(name: String) {
+            val (width, height) = lay(root)
+            val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+            root.draw(Canvas(bitmap))
+            dir.mkdirs()
+            File(dir, "$name.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        }
+        panel.render(live)
+        press(root, "Ask")
+        assertFalse(button(root, "Send").isEnabled)
+        press(root, "Inventory")
+        assertTrue(says("What objects can you see?"))
+        press(root, "Count tag")
+        assertTrue(says("Count chair"))
+        press(root, "Count tag")
+        assertTrue(says("Count cup"))
+        assertTrue(calls.isEmpty())
+        press(root, "Dictate")
+        recorder.draft?.invoke("Highlight the chair.")
+        assertTrue(says("chair × 1"))
+        panel.render(live.copy(scene = scene.copy(frames = listOf(frame.copy(objects = emptyList())))))
+        assertTrue(says("No live chair tag"))
+        panel.render(live)
+        assertTrue(button(root, "Find chair").isEnabled)
+        shown<EditText>(root).single().setText("Unrelated")
+        assertTrue(button(root, "Scene").isEnabled)
+        press(root, "Dictate")
+        assertFalse(button(root, "Send").isEnabled)
+        recorder.draft?.invoke("How many chairs?")
+        assertTrue(says("How many chairs?"))
+        assertEquals(listOf("dictate", "dictate"), calls)
+        press(root, "Send")
+        assertEquals("send How many chairs?", calls.last())
+        assertTrue(button(root, "Stop & save").isEnabled)
+        assertFalse(button(root, "Dictate").isEnabled)
+        recorder.reply?.invoke(CompanionReply("Scan evidence  ·  One possible chair. Check it from another angle.", "chair", true))
+        assertFalse(calls.any { it.startsWith("scene") })
+        screenshot("11e-ask-companion")
+        press(root, "Guide rescan")
+        assertTrue(says("Check the upper corners."))
+        assertTrue(says("Keep the chair in view"))
+        screenshot("11f-ask-guided-rescan")
+        panel.render(live.copy(scanGuide = "Include the ceiling."))
+        assertTrue(says("Include the ceiling."))
+        panel.render(live.copy(scene = scene.copy(viewer = null)))
+        assertTrue(says("tracking returns"))
+        press(root, "Find chair")
+        assertTrue(says("No live chair"))
+        assertFalse(calls.any { it.startsWith("scene") })
+        val current = ControlPanel.SceneFrame(8, listOf(chair.copy(id = "42")))
+        panel.render(live.copy(scene = scene.copy(frames = listOf(frame, current))))
+        press(root, "Find chair")
+        assertEquals("scene 8 42", calls.last())
+        assertEquals(ControlPanel.Page.SCENE, panel.shownPage)
+        val selected = scene.copy(frames = listOf(current), boxes = ControlPanel.Boxes(42, "Chair"))
+        panel.render(live.copy(scene = selected))
+        press(root, "Edit box")
+        shown<EditText>(root).single().setText("Stool")
+        press(root, "Rename")
+        assertEquals("RENAME 42 Stool", calls.last())
+        panel.render(live.copy(scene = selected.copy(boxes = ControlPanel.Boxes(42, "Stool", canUndo = true))))
+        press(root, "Undo")
+        assertEquals("UNDO 42 Stool", calls.last())
+    }
+
+    @Test
+    fun companionDoesNotListenOnGrantOrAcceptStaleSpeechAndResponses() {
+        val c = context()
+        val calls = mutableListOf<String>()
+        val recorder = Recorder(calls)
+        val panel = ControlPanel(recorder)
+        val root = panel.build(c, settings(c))
+        val scene = ControlPanel.Scene(voiceAvailable = true)
+        panel.render(PanelStatus.snapshot(PanelFixtures.ready()).copy(scene = scene))
+        press(root, "Ask")
+        press(root, "Enable mic")
+        panel.voicePermissionChanged(true)
+        assertEquals(listOf("prepare mic"), calls)
+        assertFalse(button(root, "Send").isEnabled)
+        press(root, "Back")
+        val live = PanelStatus.snapshot(PanelFixtures.recording()).copy(scene = scene)
+        panel.render(live)
+        press(root, "Ask")
+        assertFalse(button(root, "Enable mic").isEnabled)
+        press(root, "Rescan")
+        assertFalse(button(root, "Send").isEnabled)
+        val online = live.copy(scene = scene.copy(voicePermitted = true, canAsk = true))
+        panel.render(online)
+        press(root, "Dictate")
+        press(root, "Cancel mic")
+        assertEquals("cancel mic", calls.last())
+        recorder.draft?.invoke("Old words")
+        assertFalse(shown<EditText>(root).single().text.contains("Old words"))
+        press(root, "Send")
+        val late = recorder.reply!!
+        press(root, "Cancel")
+        assertEquals("cancel question", calls.last())
+        press(root, "Send")
+        late(CompanionReply("Wrong reply"))
+        assertTrue(button(root, "Cancel").isEnabled)
+        panel.render(online.copy(scene = online.scene.copy(sessionId = "another")))
+        assertEquals("cancel question", calls.last())
+        recorder.reply?.invoke(CompanionReply("Wrong reply"))
+        assertFalse(shown<android.widget.TextView>(root).any { it.text.contains("Wrong reply") })
+        assertTrue(shown<EditText>(root).single().text.isEmpty())
+        press(root, "Stop & save")
+        assertEquals("stop", calls.last())
+    }
+
+    @Test
     fun voiceIsExplicitAndBoundToOneFrameAndExportRequiresIdleConfirmation() {
         val c = context()
         val calls = mutableListOf<String>()
@@ -2097,6 +2222,17 @@ class ControlPanelScreensTest {
         override fun onLoadRoom() { calls += "load room" }
         override fun onSyncPoint() { calls += "sync" }
         override fun onResetSync(remove: Boolean) { calls += if (remove) "remove sync" else "restart sync" }
+        var draft: ((String?) -> Unit)? = null
+        var reply: ((CompanionReply) -> Unit)? = null
+        override fun onDictate(done: (String?) -> Unit) {
+            draft = done
+            calls += "dictate"
+        }
+        override fun onAskCompanion(question: String, done: (CompanionReply) -> Unit) {
+            reply = done
+            calls += "send $question"
+        }
+        override fun onCancelCompanion() { calls += "cancel question" }
         var done: ((SceneQuestion?) -> Unit)? = null
         override fun onPrepareVoice() { calls += "prepare mic" }
         override fun onAskVoice(done: (SceneQuestion?) -> Unit) {

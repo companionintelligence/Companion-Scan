@@ -1,0 +1,92 @@
+import type { Context, Hono } from 'hono'
+import type { WorldProject } from '../../src/world/types.ts'
+import { cutNames } from '../agent_mcp/answer_contract.ts'
+import { sceneForTask } from '../agent_mcp/scene_brief.ts'
+import type { PlaceSource } from '../agent_mcp/mcp_server.ts'
+import { isJsonContentType, readTextCapped } from '../wp-a-body.ts'
+import { askSceneHub, sceneHubConfigured, SceneHubError } from './hub.ts'
+import { evidenceAnswer, liveFacts, liveQuestion, savedFacts, savedQuestion, sceneTurn, taskFor } from './scene.ts'
+
+interface Dependencies {
+  env: (name: string) => string | undefined
+  signedIn(c: Context): Promise<boolean>
+  findWorld(slug: string): Promise<WorldProject | null>
+  canEdit(c: Context, world: WorldProject): Promise<boolean>
+  source(c: Context, canRead: (world: WorldProject) => Promise<boolean>): PlaceSource
+}
+
+const stale = { error: 'The scene or access changed. Reopen it and ask again.', code: 'stale' }
+const invalid = { error: 'Check the question and scene fields.', code: 'invalid' }
+
+/** The client supplies either a bounded live snapshot or a saved scan selector, never a model destination. */
+export function registerSceneAgent(app: Hono, deps: Dependencies) {
+  const handle = (live: boolean) => async (c: Context) => {
+    c.header('Cache-Control', 'private, no-store')
+    if (c.req.query('token') !== undefined) return c.json({ error: 'Use a session or Authorization header.' }, 403)
+    const world = live ? null : await deps.findWorld(c.req.param('slug')!)
+    if (!live && !world) return c.json({ error: 'Place unavailable.' }, 404)
+    const canRead = async (w: WorldProject) => !!world && w.worldId === world.worldId && w.shareSlug === world.shareSlug &&
+      await deps.canEdit(c, w)
+    if (world ? !await canRead(world) : !await deps.signedIn(c)) {
+      return c.json({ error: 'Sign in or open the Place with editor access.' }, c.req.header('Authorization') ? 403 : 401)
+    }
+    if (!isJsonContentType(c.req.raw.headers.get('content-type'))) return c.json(invalid, 415)
+    const text = await readTextCapped(c.req.raw, 32 * 1024).catch(() => '')
+    if (text === null) return c.json(invalid, 413)
+    let input: unknown
+    try { input = JSON.parse(text) } catch { return c.json(invalid, 400) }
+    const parsed = (live ? liveQuestion : savedQuestion).safeParse(input)
+    if (!parsed.success) return c.json(invalid, 400)
+    if (!sceneHubConfigured(deps.env)) return c.json({ error: new SceneHubError('unconfigured').message, code: 'unconfigured' }, 503)
+    const source = deps.source(c, canRead)
+    const worlds = world ? [world] : []
+    const turn = parsed.data
+    const task = taskFor(turn)
+    let changed = false
+    try {
+      let facts: ReturnType<typeof liveFacts | typeof savedFacts>
+      let check: () => Promise<boolean>
+      if ('live' in turn) {
+        facts = liveFacts(turn.live, task)
+        check = () => deps.signedIn(c)
+      } else {
+        if (!world) return c.json(stale, 409)
+        const ids = turn.scanId ? [turn.scanId] : turn.scanIds
+        const selected = ids && new Set(ids)
+        const inputs = await source.scans(selected ? { ...world, scans: world.scans.filter(s => selected.has(s.scanId)) } : world)
+        if (ids && (inputs.length !== ids.length || new Set(inputs.map(row => row.scan.scanId)).size !== ids.length)) return c.json(stale, 409)
+        check = async () => !!await source.observationsCurrent?.(world, inputs)
+        const { brief, index } = cutNames(await source.redact(sceneForTask(world, inputs, task), worlds))
+        facts = savedFacts(brief, inputs.length, index)
+      }
+      const safe = await source.redact({ question: turn.question, history: turn.history }, worlds)
+      const current = async () => {
+        if (!await check()) changed = true
+        return !changed
+      }
+      const { tools, call, actions } = sceneTurn(facts, current)
+      const direct = evidenceAnswer(facts, safe.question)
+      if (direct?.kind) await call('find_kind', { kind: direct.kind }, c.req.raw.signal)
+      const result = direct ?? await askSceneHub(deps.env, {
+        ...safe, context: facts.context, tools, call, current, signal: c.req.raw.signal,
+      })
+      const reply = await source.redact({
+        answer: result.answer, toolsUsed: result.toolsUsed, mode: result.mode,
+        source: facts.source + (direct ? ' · Scan evidence' : ' · Companion Hub'), evidence: facts.evidence, actions: actions(),
+      }, worlds)
+      if (!await current()) return c.json(stale, 409)
+      return c.json(reply)
+    } catch (error) {
+      if (changed || (error instanceof SceneHubError && error.code === 'stale')) return c.json(stale, 409)
+      if (error instanceof SceneHubError) {
+        const code = error.code
+        return c.json({ error: error.message, code },
+          code === 'busy' ? 429 : code === 'timeout' ? 504 : code === 'cancelled' ? 408 : 502)
+      }
+      // Neither scanner metadata, prompts nor vendor errors belong in HTTP logs.
+      return c.json({ error: 'Could not read this scene. Refresh and try again.', code: 'scene-unavailable' }, 503)
+    }
+  }
+  app.post('/capture/ask', handle(true))
+  app.post('/worlds/:slug/ask', handle(false))
+}

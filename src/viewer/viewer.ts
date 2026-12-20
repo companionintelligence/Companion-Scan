@@ -236,7 +236,11 @@ import type {
   WorldJobType,
   WorldProject,
 } from '../world/types'
-import { apiBase, apiCredentials, apiUrl, isNativeShell } from '../shared/api-base.ts'
+import { apiBase, apiCredentials, apiUrl, captureSession, isNativeShell, shellSessionReady } from '../shared/api-base.ts'
+import { mountSceneCompanion } from '../agents/scene-companion.ts'
+import { askScene } from '../agents/scene-client.ts'
+import { companionEdits } from './companion-edits.ts'
+import './companion-edits.css'
 import { beginShellSignIn } from '../shared/shell-sign-in.ts'
 import { noQueueHeaders, readCreatedPlace } from '../project/frame-sync.ts'
 import { askSheet } from '../ui/ask-sheet.ts'
@@ -489,6 +493,7 @@ function setMay(next: PlaceMay): void {
   const changed = next !== may
   may = next
   drawMay()
+  refreshCompanion()
   drawBarSignIn()
   if (!changed) return
   placeExport?.refresh()
@@ -781,6 +786,14 @@ let world: WorldProject | null = null
 // Bumped by every Place switch. A world load or refresh that resolves after a newer one
 // started checks this and returns, so it cannot write into the Place now on screen.
 let worldGen = 0
+let companionLoaded = -1
+let companionSession: ReturnType<typeof captureSession> | undefined
+let editorCompanion: ReturnType<typeof mountSceneCompanion> | undefined
+function refreshCompanion() {
+  const host = document.getElementById('editor-companion')
+  if (host) host.hidden = !canEdit() || companionLoaded !== worldGen
+  editorCompanion?.refresh()
+}
 let selectedTransformTarget: THREE.Object3D | null = null
 /** What somebody picked, for the right panel. A thing picked on a photo closes back to the photo. */
 let picked: Picked | null = null
@@ -1799,6 +1812,8 @@ function isLabelVisible(label: Label3D): boolean {
 
 async function loadWorldProject(): Promise<void> {
   const gen = ++worldGen
+  editorCompanion?.close()
+  refreshCompanion()
   placeExport?.reset()
   worldLoadFailed = false
   // The place is named once it is known: a place switched to, or one read again. The first one's name comes with its record.
@@ -1814,7 +1829,11 @@ async function loadWorldProject(): Promise<void> {
   try {
     if (followsNewestScan && !world?.scans.length) await chooseStartWorld()
     else if (activeProjectId === 'proj-default' && !unassignedWorldSlug) unassignedWorldSlug = await newestUnassignedWorld()
+    // The iOS Keychain and Portal can finish signing in after module evaluation.
+    // Pin this read's account before the request, never a later account's token.
+    if (isNativeShell()) await shellSessionReady()
     if (gen !== worldGen) return
+    const readSession = captureSession()
     const [loadedWorld, locations, projects] = await Promise.all([
       fetchJson<WorldProject>(activeWorldUrl()),
       fetchJson<ProjectLocationEntry[]>('/project-locations').catch(() => null),
@@ -1837,6 +1856,9 @@ async function loadWorldProject(): Promise<void> {
     }
     currentProject = projects.find(project => project.projectId === activeProjectId) ?? null
     placeRead = activeProjectId
+    companionSession = readSession
+    companionLoaded = gen
+    refreshCompanion()
     if (roomView) {
       roomArea = findRoomArea()
       roomView.named()
@@ -2735,20 +2757,22 @@ function itemDisplayLabel(item: InventoryItem): string {
  * scan it was seen in. An object no Thing claims is renamed as the object it is, also when its scan's 3D file isn't here.
  * Resolves with why it didn't save, or null.
  */
-async function saveThingName({ node, row }: PickedThing, label: string | null): Promise<string | null> {
+async function saveThingName({ node, row }: PickedThing, label: string | null, previewBase?: number): Promise<string | null> {
+  const gen = worldGen
   const thing = row?.first.originTargetId ? row.first : null
   try {
     if (thing) {
-      await postEditPatch({ scope: 'thing', targetId: thing.id, scanId: thing.scanId, originTargetId: thing.originTargetId!, label })
+      await postEditPatch({ scope: 'thing', targetId: thing.id, scanId: thing.scanId, originTargetId: thing.originTargetId!, label }, previewBase, previewBase !== undefined)
     } else if (node) {
       const saved = await (label === null ? saveObjectFields(node, { label: null }) : renameSelectedObject(node, label))
       if (!saved) return editSaves.refusedCount > 0 ? refusalCopy() : ROOM_COPY.notSaved
     } else if (row) {
-      await postEditPatch({ scope: 'object', targetId: row.item.id, scanId: row.item.scanId, label })
+      await postEditPatch({ scope: 'object', targetId: row.item.id, scanId: row.item.scanId, label }, previewBase, previewBase !== undefined)
     }
   } catch (error) {
     return plainServerError(error, ROOM_COPY.notSaved)
   }
+  if (gen !== worldGen) return null
   // The chips and the panels say it too, in every loaded scan the thing was seen in.
   const edits = resolvedEdits()
   for (const loaded of loadedScans.values()) reapplyObjectFields(loaded, edits)
@@ -6658,12 +6682,12 @@ function takeEditRefusal(body: PatchBody, reply: RefusalReply, fields: string[] 
  * kept under a redraw at (redrawPatchedScans), and anything else, or a move no redraw went over, against the revision
  * drawn now: a save made at once (Save Transform, a catalogue relabel, a register proposal).
  */
-async function postEditPatch(body: PatchBody, base?: number): Promise<void> {
+async function postEditPatch(body: PatchBody, base?: number, immediate = false): Promise<void> {
   if (!world) throw new Error('Place not loaded yet')
   const gen = worldGen
   const response = await fetch(withAccessToken(`/worlds/${encodeURIComponent(world.shareSlug)}/patches`), {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', ...(immediate ? noQueueHeaders() : {}) },
     // The revision of the log this editor had drawn when the edit was made (TAM-7, ./edit-bases.ts): a patch stored
     // after it that changed the same field of the same object was not on screen when the person chose this value, so the
     // server refuses the save rather than write over it. This editor's own answered patches move it on only while no
@@ -8938,7 +8962,7 @@ function renderObjectUndo(): void {
 }
 
 /** Take back this editor's newest object edit (TAM-14). What is asked, and what is kept, is in ./object-undo.ts. */
-async function undoObjectEdit(): Promise<void> {
+async function undoObjectEdit(immediate = false): Promise<void> {
   const entry = objectUndo.newest()
   if (!entry || !world || objectUndoBusy) return
   if (entry.back) return undoSetting(entry, entry.back)
@@ -8956,7 +8980,7 @@ async function undoObjectEdit(): Promise<void> {
     await requestObjectRevert({
       post: (body) => fetch(withAccessToken(path), {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...(immediate ? noQueueHeaders() : {}) },
         body,
       }),
       refused: httpError,
@@ -10747,7 +10771,9 @@ function placeHomeLabels(width: number, height: number): ScreenBox[] {
 
 /** Picks a room: it stays at full strength and the others' dots drop to 60%. Null puts them all back. */
 function pickHomeRoom(id: string | null): void {
+  const changed = id !== homePicked
   homePicked = id
+  if (changed) editorCompanion?.refresh()
   // A scan put in another room, lined up or drawn changes the rooms' five names too.
   marksStale = true
   deskRoomScans.clear()
@@ -12595,6 +12621,132 @@ if (DESK_ON && !requestedScanId) switchSidebarTab(keptSidebarTab() ?? 'rooms', f
 if (solvedSplatId) {
   void showSolvedSplat(solvedSplatId)
 } else {
+  const host = document.getElementById('editor-companion')
+  const server = apiBase()
+  // The editor picks a scan for export even at Home. Only a visible room or
+  // explicit filter narrows a Place. A room may have several overlapping walks.
+  function target() {
+    if (!world || !placeIsRead() || !canEdit() || server !== apiBase() || !companionSession?.current() || companionLoaded !== worldGen) return null
+    const room = homePicked
+    const filtered = DESK_ON && (scanChoice === 'ticked' || scanChoice === 'newest')
+    const whole = !room && !filtered && exportWhole && (DESK_ON || HOME_VIEW_ON)
+    let label = 'Whole Place'
+    let scanIds: string[] | null = null
+    if (!whole) {
+      const rooms = homeRooms()
+      const roomIds = new Set(rooms.map(r => r.id))
+      const selected = world.scans.filter(s => {
+        if (room && homeRoomOf(s, roomIds) !== room) return false
+        if (!DESK_ON && !HOME_VIEW_ON) return s.scanId === selectedScanId
+        return !filtered || scanChosen(s)
+      })
+      if (!selected.length || selected.length > 64) return null
+      scanIds = selected.map(s => s.scanId)
+      const name = room ? rooms.find(r => r.id === room)?.name ?? HOME_COPY.noRoom : null
+      label = name ?? (scanIds.length === 1 ? 'Selected scan' : scanIds.length + ' scans')
+    }
+    return {
+      slug: world.shareSlug, scanIds,
+      key: JSON.stringify([server, worldGen, world.worldId, activeProjectId, room, scanIds, accountState]),
+      label: homePanelHost.placeName() + ' · ' + label,
+    }
+  }
+  const busy = () => !!doing || undoWaits() || editSaves.refusedCount > 0
+  const edits = companionEdits({
+    version() {
+      const scene = target()
+      return scene ? JSON.stringify([scene.key, editBases.revision]) : null
+    },
+    busy,
+    things() {
+      const scene = target()
+      if (!scene) return []
+      const state = panelState()
+      const rooms = roomNamesByFloor(state.rooms, state.floors)
+      return state.things.flatMap(({ id, name, roomId }) => {
+        const row = state.rows.get(id)
+        if (!row || (scene.scanIds && !scene.scanIds.includes(row.item.scanId))) return []
+        const source = row.first.originTargetId ? row.first : row.item
+        return [{
+          id, name, roomId, room: rooms.get(roomId) ?? HOME_COPY.noRoom, selected: state.picked === id,
+          scanId: row.item.scanId, targetId: itemTargetId(row.item), linked: !!row.first.originTargetId,
+          editScan: source.scanId, editTarget: source.originTargetId ?? source.id,
+        }]
+      })
+    },
+    highlight(item) {
+      const row = panelState().rows.get(item.id)
+      const scan = loadedScans.get(item.scanId)
+      const node = scan?.loaded && findObjectByTargetId(scan.root, item.targetId)
+      if (!row || !node || node === scan?.root) return false
+      // The same 3D selection, chip, wire shape and floor plan ring as clicking the object.
+      openThingRow(row, item.roomId)
+      if (selectedTransformTarget !== node) return false
+      // Frame the actual mesh, including large pieces of furniture, between the two open panels.
+      const box = new THREE.Box3().setFromObject(node)
+      if (!box.isEmpty()) {
+        box.expandByScalar(0.25)
+        lookAt({ min: box.min.toArray(), max: box.max.toArray() })
+      }
+      return true
+    },
+    async rename(item, to) {
+      const key = target()?.key
+      const row = panelState().rows.get(item.id)
+      if (!key || !row || busy()) return null
+      const before = objectUndo.newest()
+      objectUndoBusy = true
+      renderObjectUndo()
+      try {
+        // Submit the preview as one immediate revision-checked rename, never as a deferred field autosave.
+        const problem = await saveThingName({ node: null, row }, to, editBases.revision)
+        if (key !== target()?.key) return null
+        if (problem) {
+          say({ message: problem, kind: 'err' })
+          return null
+        }
+        editorCompanion?.reset()
+        const entry = objectUndo.newest()
+        if (!entry || entry === before || entry.action !== 'rename' ||
+          entry.scanId !== item.editScan || entry.targetId !== item.editTarget) {
+          say({ message: 'Check the saved name and Undo in the editor.', kind: 'info' })
+          return null
+        }
+        return {
+          from: item.name, to,
+          run() {
+            if (key !== target()?.key || busy() || entry !== objectUndo.newest()) return staleUndo()
+            editorCompanion?.reset()
+            void undoObjectEdit(true)
+          },
+        }
+      } finally {
+        objectUndoBusy = false
+        renderObjectUndo()
+      }
+    },
+    notify(message, undo) {
+      say({ message, kind: undo ? 'ok' : 'info', ...(undo ? { action: { label: VIEW_COPY.undo, run: undo } } : {}) })
+    },
+  })
+  if (host) editorCompanion = mountSceneCompanion({
+    host, surface: 'editor',
+    scope: target,
+    ask: async (question, history, signal) => {
+      const scene = target()
+      if (!scene) throw new Error('No saved scene')
+      const command = edits.command(question)
+      if (command) return command
+      const reply = await askScene({ ...scene, token: accessToken }, question, history, signal)
+      return signal.aborted || scene.key !== target()?.key ? reply : edits.addHighlights(reply)
+    },
+    onAction: id => {
+      if (id.startsWith('editor:')) edits.act(id)
+      if (id === 'plan') setPlan(true)
+      if (id === 'things' || id === 'photos') switchSidebarTab(id)
+      if (id.startsWith('find:')) findBox?.search(id.slice(5))
+    },
+  })
   void loadWorldProject()
   void connectServerEvents()
 }

@@ -153,6 +153,13 @@ The [SpAItial and Pointorama comparison](testing/SCENE_REVIEW_PARITY.md) links e
 5. **P1 · Package one room for different users.** [Room packages](testing/ROOM_PACKAGE.md) combine a metric surface, camera transforms, proxy collision and an optional compatible splat. Test round trips in two independent importers. Compare door clearance and camera reprojection. Expand reviewed USD boxes to individual meshes only after support and collision checks pass.
 6. **P1 · Review and automation.** Keep [fact queries](operations/AGENT_MCP.md) read-only. The [opt-in compute API](testing/RECONSTRUCTION_REVIEW.md#authorize-one-reconstruction) quotes, submits, tracks and cancels scoped work. Test interruption after submit and revocation while clients reconnect. Reconcile the existing job after a server restart before offering another paid run.
 
+### Ask Companion during capture and review
+
+1. **P0 · Verify the conversation on real walks.** The [green orb and API](operations/SCENE_COMPANION.md) share task evidence with [MCP](operations/AGENT_MCP.md#ask-about-a-task). Repeat the [browser scenarios](../tests/mock-scene-companion.spec.ts) on phone and desktop shells. Verify the on-device microphone, audio interruption, tracking latency and a change of account mid-question. Check that the spoken answer stops when the room changes.
+2. **P0 · Benchmark evidence and speed separately.** Extend the [route regressions](../tests/unit/server/scene_agent_routes.test.ts) with shuffled categories, conflicting views, multilingual prompts, partial floor plans and unanswered questions. Require an observation or an explicit unknown for every numeric claim. Time the first request and warm requests independently.
+3. **P1 · Verify headset controls.** The [Quest wrist panel and immersive WebXR guide](operations/SCENE_COMPANION.md#guide-a-walk) have automated coverage. Confirm in passthrough that Stop stays reachable, declining voice access leaves the presets usable and tracking loss pauses guidance. Check PICO and Android XR input separately before promising parity with Quest.
+4. **P1 · Compare observations.** [Highlight, guided rescans and confirmed renames with undo](operations/SCENE_COMPANION.md#change-a-name-in-the-editor) establish the interaction. Add side-by-side evidence for choosing between sightings and separate review and undo for any future move, delete or merge action.
+
 ### Indoor mapping and return visits
 
 Use the [feature matrix](testing/INDOOR_MAPPING_MATRIX.md) to distinguish a saved observation, a route and a live position. Prioritize a private home or office that works without a venue deployment.

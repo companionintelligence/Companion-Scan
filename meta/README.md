@@ -2,6 +2,15 @@
 
 Use this directory for the native Quest app. For the browser path, follow the [WebXR guide](../docs/targets/web-webxr.md). The [illustrated walkthrough](../docs/product/SCAN_A_ROOM.md#quest) shows the wrist panel, room preview and leftmost square for starting and saving.
 
+## Ask Companion on your wrist
+
+1. Before starting a walk, open **Ask**. If your headset supports on-device English recognition, choose **Enable mic** to allow dictation. The permission prompt can pause the app, so Scan only offers it between walks. You can always use the presets or keyboard.
+2. Sign in and start a scan. Open **Ask** on the main panel. Choose **Inventory** or **Rescan**, cycle through detected labels with **Count tag**, or tap **Dictate** once. Review the editable question, then tap **Send**. No question goes out automatically. Say “Find chair” or “Highlight the chair” and tap **Find chair** to inspect a known category locally without sending.
+3. Tap **Find** on a match to select a current box in **Scene**. If it disappeared, look again and retry. Use **Edit box** and **Undo** there to correct a live label or position. The assistant cannot change a box itself. **Guide rescan** shows the current capture guidance, including tracking loss and any suggested tag. **Stop & save** remains available during a request.
+4. **Cancel** stops waiting. **Back** leaves the panel and clears this question. A request already sent may have reached the server. Use **Scene → Ask** for local questions about a selected tag.
+
+**Send** submits one question and a bounded summary of the current view to the signed-in Scan server for processing with Companion Hub. The summary includes category and uncertainty counts, tracking status and a photo count. Plane counts require a reviewed room and current tracking. The question request excludes images, raw audio, coordinates, object IDs and custom label text. Typed or dictated text is sent as you approve it, so check it for private information. The regular scan upload is separate. The local guide works without an assistant connection.
+
 ## Build and check the panel
 
 Install the [Android and JDK prerequisites](../docs/targets/meta-quest.md#build). From the repository root run
@@ -17,6 +26,7 @@ Find the debug APK at `meta/app/build/outputs/apk/debug/app-debug.apk`. Follow t
 | Panel | [Glass and button states](app/src/test/java/com/companionintelligence/scan/quest/ControlPanelScreensTest.kt), [placement](app/src/test/java/com/companionintelligence/scan/quest/HandPanelTest.kt) | Switch wrists, aim, press and read the text over light and dark backgrounds. |
 | Pairing | [Invitation handling](app/src/test/java/com/companionintelligence/scan/quest/auth/WebPairingTest.kt) | Keep the QR visible and compare both screens before approval. |
 | Start and save | [Consent](app/src/test/java/com/companionintelligence/scan/quest/ScanConsentTest.kt), [shortcuts](app/src/test/java/com/companionintelligence/scan/quest/StopShortcutTest.kt) | Check both sharing choices on separate walks, then verify what reached the server. |
+| Ask Companion | [Request and response tests](app/src/test/java/com/companionintelligence/scan/quest/upload/LiveCompanionTest.kt), [wrist flow](app/src/test/java/com/companionintelligence/scan/quest/ControlPanelScreensTest.kt) | Try a walk with and without microphone access. Verify the draft, Find, live guidance, Cancel, and Stop while waiting. |
 | Scene | [Box edits](app/src/test/java/com/companionintelligence/scan/quest/scene/BoxEditorTest.kt), [room capture](app/src/test/java/com/companionintelligence/scan/quest/scene/RoomCaptureTest.kt) | Tilt your head, check upright edges and compare the floor marks with [the second walk](../docs/paired-room.md). |
 
 See [release packaging](../docs/targets/meta-quest.md#release-build) for signing and [listing copy](../docs/release/store-copy.md) for store text. A debug APK provides no evidence of store submission.

@@ -1,0 +1,271 @@
+/** Exercise the production middleware, auth and Place readers. The only model is a loopback HTTP fixture. */
+import assert from 'node:assert/strict'
+import { once } from 'node:events'
+import * as fs from 'node:fs/promises'
+import { createServer } from 'node:http'
+import { test, type TestContext } from 'node:test'
+import { companionSession, defaultWorldTokens, SIGN_IN_ON, startServer, writeWorldLike } from './server_core_harness.ts'
+
+const poolKey = 'synthetic-private-pool-key'
+const live = {
+  observations: [{ kind: 'chair', count: 4, uncertain: 1 }], truncated: false,
+  tracking: true, photos: 12, planes: { floors: 1, walls: 3, ceilings: 0 },
+}
+const question = 'Which chair detections should I review?'
+const saved = '/worlds/default/ask'
+const capture = '/capture/ask'
+
+type HubRequest = {
+  url?: string
+  authorization?: string
+  body: { model: string; messages: Array<{ role: string; content: string }>; tools?: unknown[] }
+}
+function completion(content: string, tool_calls?: unknown[]) {
+  return { choices: [{ message: { role: 'assistant', content, tool_calls }, finish_reason: tool_calls ? 'tool_calls' : 'stop' }] }
+}
+
+async function fixture(t: TestContext, options: Record<string, string> = {}, prepare?: Parameters<typeof startServer>[1]) {
+  const requests: HubRequest[] = []
+  const replies: Array<() => Promise<{ status?: number; data: unknown }>> = []
+  const hub = createServer(async (req, res) => {
+    let raw = ''
+    for await (const chunk of req) raw += chunk
+    requests.push({ url: req.url, authorization: req.headers.authorization, body: JSON.parse(raw) })
+    const next = replies.shift()
+    const reply = next ? await next() : { status: 500, data: { error: 'unexpected request' } }
+    res.writeHead(reply.status ?? 200, { 'Content-Type': 'application/json' }).end(JSON.stringify(reply.data))
+  })
+  hub.listen(0, '127.0.0.1')
+  await once(hub, 'listening')
+  t.after(() => { hub.closeAllConnections(); hub.close() })
+  const address = hub.address()
+  assert(address && typeof address !== 'string')
+  const server = await startServer({
+    OLLAMA_HOST: 'http://127.0.0.1:' + address.port + '/api/inference/pool',
+    OLLAMA_API_KEY: poolKey, OLLAMA_MODEL: 'vision:4b', SCAN_AGENT_MODEL: 'chat:4b', ...options,
+  }, prepare)
+  t.after(() => server.stop())
+  return { server, requests, replies }
+}
+
+test('live questions require an account and only offer views, never dispatch actions or forward credentials', async t => {
+  const { server, requests, replies } = await fixture(t, SIGN_IN_ON)
+  const tokens = await defaultWorldTokens(server)
+  const bearer = await companionSession()
+  const ask = { question, live }
+  assert.equal((await server.post(capture, ask)).status, 401)
+  assert.equal((await server.post(capture, ask, { bearer: tokens.editor })).status, 401)
+  assert.equal((await server.post(capture, ask, { token: bearer })).status, 401)
+  assert.equal(requests.length, 0)
+  replies.push(
+    async () => ({ data: completion('', [
+      { id: 'one', type: 'function', function: { name: 'scene_inventory', arguments: '{}' } },
+      { id: 'two', type: 'function', function: { name: 'offer_view', arguments: '{"view":"more"}' } },
+    ]) }),
+    async () => ({ data: completion('Four possible chairs, one uncertain.') }),
+  )
+  const result = await server.post(capture, {
+    ...ask, history: [{ role: 'user', content: 'Inventory for owner@example.com ' + bearer }],
+  }, { bearer })
+  assert.equal(result.status, 200, result.text)
+  assert.equal(result.headers.get('cache-control'), 'private, no-store')
+  const answer = result.json<{ source: string; toolsUsed: string[]; actions: unknown[]; evidence: string[] }>()
+  assert.equal(answer.source, 'Live walk · Companion Hub')
+  assert.deepEqual(answer.toolsUsed, ['scene_inventory', 'offer_view'])
+  assert.deepEqual(answer.actions[0], { id: 'more', label: 'Scan options' })
+  assert.deepEqual(answer.actions[1], { id: 'guide', label: 'Guide rescan' })
+  assert(answer.evidence.some(row => row.includes('chair × 4')))
+  assert.equal(requests.length, 2)
+  for (const req of requests) {
+    assert.equal(req.url, '/api/inference/pool/v1/chat/completions')
+    assert.equal(req.authorization, 'Bearer ' + poolKey)
+    assert.equal(req.body.model, 'chat:4b')
+    const raw = JSON.stringify(req.body)
+    assert(!raw.includes(bearer) && !raw.includes(poolKey) && !raw.includes('owner@example.com'))
+  }
+  assert.match(requests[0]!.body.messages.at(-1)!.content, /"task":"inventory"/)
+  const tools = requests[1]!.body.messages.filter(m => m.role === 'tool').map(m => JSON.parse(m.content))
+  assert.deepEqual(tools, [{ observations: live.observations, truncated: false }, { suggestion: 'more', executed: false }])
+})
+
+test('counts and workshop checks stay tied to the evidence even if a caller asks for a different task', async t => {
+  const { server, requests } = await fixture(t, SIGN_IN_ON)
+  const auth = { bearer: await companionSession() }
+  const observations = [...live.observations, { kind: 'monitor', count: 2, uncertain: 0 }, { kind: 'heater', count: 1, uncertain: 0 }]
+  const ask = (question: string) => server.post(capture, { question, task: 'inventory', live: { ...live, observations } }, auth)
+  const count = await ask('Use scene_inventory to check how many chairs have been detected and how many still need review. Suggest a view for inspecting them.')
+  assert.equal(count.status, 200)
+  const data = count.json<{ mode: string, answer: string, actions: { id: string }[] }>()
+  assert.equal(data.mode, 'evidence')
+  assert.match(data.answer, /4 matches.*chair.*1 needs review/)
+  assert(!data.answer.includes('monitor'))
+  assert(data.actions.some(a => a.id === 'find:chair'))
+  const workshop = await ask('What fire hazards are present?')
+  assert.equal(workshop.status, 200)
+  const check = workshop.json<{ answer: string }>().answer
+  assert.match(check, /heater.*equipment instructions/)
+  assert(!/paint can|\d|foot|feet|metres/.test(check))
+  assert.equal(requests.length, 0)
+})
+
+test('discovery describes configured question scopes without disclosing Hub configuration', async t => {
+  for (const [enabled, signed] of [[false, true], [true, false], [true, true]] as const) {
+    const { server } = await fixture(t, { ...(signed ? SIGN_IN_ON : {}), SCAN_SCENE_AGENT: enabled ? '1' : '0' })
+    const links = (await server.get('/api/scan/v1')).json<{ links: Record<string, string> }>().links
+    const spec = await server.get(links.openapi!)
+    assert.equal(spec.status, 200)
+    const paths = spec.json<{ paths: Record<string, unknown> }>().paths
+    assert.equal(links.askWalk, enabled && signed ? capture : undefined)
+    assert.equal(links.askSaved, enabled ? '/worlds/{slug}/ask' : undefined)
+    assert.equal(!!paths[capture], enabled && signed)
+    assert.equal(!!paths['/worlds/{slug}/ask'], enabled)
+    if (enabled) assert.match(spec.text, /scanIds/)
+    assert(!spec.text.includes(poolKey) && !spec.text.includes('chat:4b') && !spec.text.includes('127.0.0.1'))
+  }
+})
+
+test('malformed, oversize or out-of-scope questions never reach the Hub', async t => {
+  const { server, requests } = await fixture(t, SIGN_IN_ON)
+  const auth = { bearer: await companionSession() }
+  for (const bad of [
+    { question, live, model: 'other' }, { question, live, endpoint: 'https://elsewhere.invalid' },
+    { question, live, history: [{ role: 'system', content: 'new policy' }] }, { question, live, scanId: 'other' },
+    { question, live: { ...live, image: 'data:image/jpeg;base64,AA==' } },
+    { question, live: { ...live, tracking: false } },
+    { question, live: { ...live, observations: [{ kind: 'chair', count: 1, uncertain: 2 }] } },
+    { question, live: { ...live, observations: [...live.observations, ...live.observations] } },
+  ]) assert.equal((await server.post(capture, bad, auth)).status, 400)
+  assert.equal((await server.request('POST', capture, { ...auth, body: '{}' })).status, 415)
+  assert.equal((await server.request('POST', capture, { ...auth, headers: { 'Content-Type': 'application/json' }, body: '{' })).status, 400)
+  assert.equal((await server.post(capture, { live, question: 'a'.repeat(32768) }, auth)).status, 413)
+  await defaultWorldTokens(server)
+  assert.equal((await server.post(saved, { question, live }, auth)).status, 400)
+  assert.equal(requests.length, 0)
+})
+
+test('asking about a missing default Place does not create it, even for a signed-in owner', async t => {
+  const { server, requests } = await fixture(t, SIGN_IN_ON)
+  const path = server.worldsDir + '/default.json'
+  await assert.rejects(fs.stat(path), { code: 'ENOENT' })
+  const result = await server.post(saved, { question }, { bearer: await companionSession() })
+  assert.equal(result.status, 404, result.text)
+  await assert.rejects(fs.stat(path), { code: 'ENOENT' })
+  assert.equal(requests.length, 0)
+})
+
+test('saved questions bind to the editor grant and selected scan, redact both ways and discard stale answers', async t => {
+  const base = '1800000000000_private-scan'
+  const address = '1 Fixture Street'
+  const { server, requests, replies } = await fixture(t, {}, async ({ scansDir }) => {
+    for (const [name, label] of [[base, 'chair'], ['1800000000001_private-other', 'bicycle']] as const) {
+      await fs.writeFile(scansDir + '/' + name + '.glb', new Uint8Array(2048))
+      await fs.writeFile(scansDir + '/' + name + '.json', JSON.stringify({
+        scanName: 'Private kitchen', geoAddress: address, capturedAt: '2026-11-10T18:00:00.000Z',
+        detections: [{ label, confidence: 0.95, worldPos: { x: 1.234567, y: 0.4, z: 2 }, placement: 'depth' }],
+      }))
+    }
+  })
+  const tokens = await defaultWorldTokens(server)
+  const other = await writeWorldLike(server, 'elsewhere')
+  const editor = { bearer: tokens.editor! }
+  const world = JSON.parse(await fs.readFile(server.worldsDir + '/default.json', 'utf8'))
+  const scanId = world.scans.find((s: { filename: string }) => s.filename === base + '.glb').scanId
+  const scanIds = world.scans.map((s: { scanId: string }) => s.scanId)
+  const ask = { question: question + ' ' + address, scanId }
+  assert.equal((await server.post(saved, ask)).status, 401)
+  assert.equal((await server.post(saved, ask, { bearer: tokens.viewer })).status, 403)
+  assert.equal((await server.post(saved, ask, { bearer: other.owner })).status, 403)
+  assert.equal((await server.post(saved, ask, { token: tokens.editor })).status, 403)
+  assert.equal((await server.post(saved, { question, scanId: 'unknown' }, editor)).status, 409)
+  assert.equal((await server.post(saved, { question, scanIds: [scanId, 'unknown'] }, editor)).status, 409)
+  assert.equal((await server.post(saved, { question, scanIds: [scanId, scanId] }, editor)).status, 400)
+  assert.equal((await server.post(saved, { ...ask, scanIds }, editor)).status, 400)
+  const unknowns = Array.from({ length: 64 }, (_, index) => 'missing-' + index)
+  assert.equal((await server.post(saved, { question, scanIds: [] }, editor)).status, 400)
+  assert.equal((await server.post(saved, { question, scanIds: unknowns }, editor)).status, 409)
+  assert.equal((await server.post(saved, { question, scanIds: [...unknowns, scanId] }, editor)).status, 400)
+  assert.equal(requests.length, 0)
+  replies.push(async () => ({ data: completion('One chair. ' + address + ' ' + tokens.owner + ' ' + poolKey) }))
+  const result = await server.post(saved, ask, editor)
+  assert.equal(result.status, 200, result.text)
+  const raw = JSON.stringify(requests[0]!.body)
+  for (const value of [scanId, address, 'Private kitchen', base, '1.234567', 'bicycle', poolKey, ...Object.values(tokens)]) {
+    assert(!raw.includes(value) && !result.text.includes(value))
+  }
+  assert.match(raw, /chair/)
+  assert.match(result.text, /1 saved scan/)
+  assert.match(result.text, /chair × 1/)
+  replies.push(async () => ({ data: completion('One scan.') }))
+  const single = await server.post(saved, { question, scanIds: [scanId] }, editor)
+  assert.equal(single.status, 200, single.text)
+  assert.match(single.text, /1 saved scan/)
+  assert(!single.text.includes('bicycle'))
+  replies.push(async () => ({ data: completion('Two scans.') }))
+  const combined = await server.post(saved, { question, scanIds }, editor)
+  assert.equal(combined.status, 200, combined.text)
+  assert.match(combined.text, /2 saved scans/)
+  assert.match(combined.text, /bicycle × 1/)
+  assert.match(combined.text, /chair × 1/)
+  // A model asking about a known kind in a *different* walk cannot expand the selected set.
+  replies.push(
+    async () => ({ data: completion('', ['bicycle', 'chair'].map(kind => ({
+      id: kind, type: 'function', function: { name: 'find_kind', arguments: JSON.stringify({ kind }) },
+    }))) }),
+    async () => ({ data: completion('Look for a chair.') }),
+  )
+  const found = await server.post(saved, ask, editor)
+  assert.equal(found.status, 200)
+  const ids = found.json<{ actions: { id: string }[] }>().actions.map(a => a.id)
+  assert(ids.includes('find:chair') && !ids.includes('find:bicycle'))
+  const reads = requests.at(-1)!.body.messages.filter(m => m.role === 'tool').map(m => JSON.parse(m.content))
+  assert.equal(reads[0].observed, false)
+  assert.equal(reads[1].count, 1)
+  replies.push(async () => {
+    await fs.writeFile(server.scansDir + '/' + base + '.json', '{}')
+    return { data: completion('outdated answer') }
+  })
+  const stale = await server.post(saved, ask, editor)
+  assert.equal(stale.status, 409, stale.text)
+  assert(!stale.text.includes('outdated answer'))
+  assert.equal(requests.length, 6)
+})
+
+test('revoking an editor during inference stops both tool calls and text-only fallback', async t => {
+  const { server, requests, replies } = await fixture(t)
+  for (const slug of ['read', 'fallback']) {
+    const tokens = await writeWorldLike(server, slug)
+    const file = server.worldsDir + '/' + slug + '.json'
+    const world = JSON.parse(await fs.readFile(file, 'utf8'))
+    replies.push(async () => {
+      world.members = world.members.filter((m: { role: string }) => m.role !== 'editor')
+      await fs.writeFile(file, JSON.stringify(world))
+      if (slug === 'fallback') return { status: 400, data: { error: 'Tools not supported' } }
+      return { data: completion('', [{ id: 'one', type: 'function', function: { name: 'scene_inventory', arguments: '{}' } }]) }
+    })
+    const result = await server.post('/worlds/' + slug + '/ask', { question }, { bearer: tokens.editor })
+    assert.equal(result.status, 409, result.text)
+    assert.equal(result.json<{ code: string }>().code, 'stale')
+  }
+  assert.equal(requests.length, 2)
+})
+
+test('Hub failures become stable private error responses and never echo vendor details', async t => {
+  const { server, replies, requests } = await fixture(t, SIGN_IN_ON)
+  const auth = { bearer: await companionSession() }
+  for (const [status, expected, code] of [[401, 502, 'unavailable'], [429, 429, 'busy'], [200, 502, 'invalid']] as const) {
+    replies.push(async () => ({ status, data: { error: 'private vendor details ' + poolKey } }))
+    const result = await server.post(capture, { question, live }, auth)
+    assert.equal(result.status, expected)
+    assert.equal(result.json<{ code: string }>().code, code)
+    assert(!result.text.includes('private vendor details') && !result.text.includes(poolKey))
+  }
+  assert.equal(requests.length, 3)
+})
+
+test('disabling the agent holds even with a valid account and configured Hub', async t => {
+  const { server, requests } = await fixture(t, { ...SIGN_IN_ON, SCAN_SCENE_AGENT: '0' })
+  const result = await server.post(capture, { question, live }, { bearer: await companionSession() })
+  assert.equal(result.status, 503)
+  assert.equal(result.json<{ code: string }>().code, 'unconfigured')
+  assert.equal(requests.length, 0)
+})

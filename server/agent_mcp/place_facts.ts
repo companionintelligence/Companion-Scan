@@ -990,6 +990,7 @@ export function estimateSeating(objects: readonly PlaceObject[], guests?: number
     // By kind: a chair a person renamed "Gran's chair" still seats one.
     const kind = kindOf(object)
     if (kind === 'bed') beds.push(object)
+    if (!Object.hasOwn(SEAT_RULES, kind)) continue
     const rule = SEAT_RULES[kind]
     if (!rule) continue
     const line = lines.get(kind) ?? {

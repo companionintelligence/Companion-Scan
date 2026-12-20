@@ -1,0 +1,327 @@
+/** Real editor and live walk, with a scripted answer at each Scan API boundary. */
+import { test, expect, type Page } from '@playwright/test'
+import { openSampleHome, sampleHome, sampleHomeDrawn } from './support/sample-home'
+import { startArScan, withoutSavedPlaces } from './support/start-scan'
+
+test.use({ serviceWorkers: 'block' })
+const panel = (page: Page) => page.getByRole('dialog', { name: 'Ask Companion' })
+const shot = (page: Page, name: string) => page.screenshot({ path: test.info().outputPath(`${name}.png`), animations: 'disabled' })
+
+test('iOS editor waits for the Keychain before binding Companion to its saved Place', async ({ page }) => {
+  await page.addInitScript(() => {
+    const server = location.origin
+    localStorage.setItem('companion-scan-server', server)
+    const ScanKeychain = {
+      async get({ key }: { key: string }) {
+        if (key !== 'companion-scan-shell-session') return {}
+        document.documentElement.dataset['keychain'] = 'waiting'
+        await new Promise<void>(resolve => window.addEventListener('release-keychain', () => resolve(), { once: true }))
+        return { value: JSON.stringify({ server, token: 'mock-ios-grant' }) }
+      },
+    }
+    Object.assign(window, { Capacitor: { isNativePlatform: () => true, getPlatform: () => 'ios', Plugins: { ScanKeychain } } })
+  })
+  await sampleHome(page)
+  await page.route(/\/worlds\/project-home\/ask$/, route => route.fulfill({ json: { answer: 'The saved Place has a desk.' } }))
+  await page.goto('/editor?project=home&mock=editor', { waitUntil: 'commit' })
+  await page.waitForSelector('html[data-keychain="waiting"]', { state: 'attached' })
+  await page.evaluate(() => window.dispatchEvent(new Event('release-keychain')))
+  await sampleHomeDrawn(page)
+  await page.locator('#editor-companion').getByRole('button', { name: 'Ask Companion' }).click({ timeout: 5000 })
+  const chat = panel(page)
+  await expect(chat).toContainText('Home · Whole Place')
+  const request = page.waitForRequest(/\/worlds\/project-home\/ask$/)
+  const input = chat.getByRole('textbox', { name: 'Question' })
+  await input.fill('What did I save?')
+  await input.press('Enter')
+  await expect(chat).toContainText('The saved Place has a desk.')
+  expect((await request).headers()['authorization']).toBe('Bearer mock-ios-grant')
+})
+
+test('saved Place • review the evidence before choosing a view', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 960 })
+  const home = await sampleHome(page, { photos: true })
+  const answer = 'I found a desk and a lamp. Check the photos for items that share the desk.'
+  await page.route(/\/worlds\/project-home\/ask$/, route => route.fulfill({ json: {
+    answer, evidence: ['Living room · desk', 'Living room · lamp'],
+    actions: [{ id: 'photos', label: 'Untrusted caption' }, { id: 'delete', label: 'Delete' },
+      { id: 'find:desk', label: 'bad' }, { id: 'find:custom note', label: 'bad' }],
+  } }))
+  await openSampleHome(page)
+  await page.locator('.ed-row[data-room="living"] .ed-row-main').click()
+  const trigger = page.locator('#editor-companion').getByRole('button', { name: 'Ask Companion' })
+  await trigger.click()
+  const chat = panel(page)
+  const question = chat.getByRole('textbox', { name: 'Question' })
+  await expect(chat).toContainText('Home · Living room')
+  await shot(page, 'editor-ideas')
+  await chat.getByRole('button', { name: 'Inventory my office' }).click()
+  await expect(question).toHaveValue(/inventory/)
+  expect(home.writes).toEqual([])
+  const prompt = await question.inputValue()
+  await question.press('Enter')
+  await expect(chat).toContainText(answer)
+  await expect(chat).toContainText('Saved scene · Companion Hub')
+  expect(home.writes).toEqual([{ method: 'POST', path: expect.stringMatching(/\/worlds\/project-home\/ask$/), body: { question: prompt, history: [], scanId: 's-living' } }])
+  await chat.getByText('Scene evidence (2)').click()
+  await expect(chat.getByText('Living room · desk')).toBeVisible()
+  await expect(chat.getByText(/Delete|Untrusted caption|bad|custom note/)).toHaveCount(0)
+  await expect(page.locator('#find-thing')).toHaveValue('')
+  await expect(page.locator('#tab-photos')).toBeHidden()
+  await shot(page, 'editor-evidence')
+  await chat.getByRole('button', { name: 'Find desk in Place' }).click()
+  await expect(chat).toBeHidden()
+  await expect(page.locator('#find-thing')).toHaveValue('desk')
+  await expect(page.locator('#find-results')).toBeVisible()
+  await shot(page, 'editor-found')
+  await page.keyboard.press('Escape')
+  await trigger.click()
+  await chat.getByRole('button', { name: 'Review photos' }).click()
+  await expect(chat).toBeHidden()
+  await expect(page.locator('#tab-photos')).toBeVisible()
+})
+
+test('whole Place • stop a follow-up and leave the conversation behind when entering a room', async ({ page }) => {
+  const home = await sampleHome(page)
+  const answer = 'Look for the <img src="invalid"> label.'
+  let release!: () => void
+  const pending = new Promise<void>(resolve => { release = resolve })
+  await page.route(/\/worlds\/project-home\/ask$/, async route => {
+    if (route.request().postDataJSON().history.length) {
+      await pending
+      return route.fulfill({ json: { answer: 'Late reply' } })
+    }
+    return route.fulfill({ json: { answer, evidence: ['<button>Delete</button>'] } })
+  })
+  await openSampleHome(page)
+  const trigger = page.getByRole('button', { name: 'Ask Companion' })
+  await trigger.click()
+  const chat = panel(page)
+  const question = chat.getByRole('textbox', { name: 'Question' })
+  await expect(chat).toContainText('Whole Place')
+  await question.fill('Which areas need a closer look?')
+  await question.press('Enter')
+  await expect(chat.getByText(answer)).toBeVisible()
+  expect(home.writes[0]?.body).toEqual({ question: 'Which areas need a closer look?', history: [] })
+  await chat.getByText('Scene evidence (1)').click()
+  await expect(chat.getByText('<button>Delete</button>')).toBeVisible()
+  await expect(chat.locator('article img, article li button')).toHaveCount(0)
+  try {
+    await question.fill('Where?')
+    await question.press('Enter')
+    await expect.poll(() => home.writes.length).toBe(2)
+    expect(home.writes[1]?.body).toEqual({ question: 'Where?', history: [
+      { role: 'user', content: 'Which areas need a closer look?' }, { role: 'assistant', content: answer },
+    ] })
+    await chat.getByRole('button', { name: 'Stop response' }).click()
+    await expect(question).toHaveValue('Where?')
+  } finally {
+    release()
+  }
+  await chat.getByRole('button', { name: 'Close companion' }).click()
+  await page.locator('.ed-row[data-room="kitchen"] .ed-row-main').click()
+  await trigger.click()
+  await expect(question).toHaveValue('')
+  await expect(chat.getByRole('log')).toBeEmpty()
+  await question.fill('What is in the kitchen?')
+  await question.press('Enter')
+  await expect(chat.getByText(answer)).toBeVisible()
+  expect(home.writes[2]?.body).toEqual({ question: 'What is in the kitchen?', scanId: 's-kitchen', history: [] })
+  await expect(chat.getByText('Late reply')).toHaveCount(0)
+  await chat.getByRole('button', { name: 'Clear conversation' }).click()
+  await expect(chat.getByRole('log')).toBeEmpty()
+})
+
+test('a view-only share link cannot open the assistant', async ({ page }) => {
+  const home = await sampleHome(page, {
+    world: { members: [{ memberId: 'viewer', role: 'viewer', token: 'viewer-key', createdAt: '2026-12-01T10:00:00.000Z' }] },
+    share: { status: 403, json: { role: 'viewer', error: 'editor capability required' } },
+  })
+  await openSampleHome(page, '&token=viewer-key')
+  await expect(page.locator('#bar-role')).toHaveText('Can look')
+  await expect(page.locator('#editor-companion')).toBeHidden()
+  expect(home.writes).toEqual([])
+})
+
+test.describe('mobile editor', () => {
+  test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true })
+  test('the toolbar and assistant fit and take taps down to 320px', async ({ page }) => {
+    await sampleHome(page)
+    await openSampleHome(page)
+    const orb = page.getByRole('button', { name: 'Ask Companion' })
+    const chat = panel(page)
+    for (const [width, height] of [[390, 844], [320, 568]] as const) {
+      await page.setViewportSize({ width, height })
+      await shot(page, `editor-bar-${width}`)
+      expect.soft(await page.locator('#top-toolbar').evaluate(el => el.scrollWidth - el.clientWidth), `bar at ${width}`).toBe(0)
+      expect.soft(await orb.evaluate(el => {
+        const r = el.getBoundingClientRect()
+        return [0.1, 0.5, 0.9].every(x => [0.2, 0.8].every(y =>
+          el.contains(document.elementFromPoint(r.left + r.width * x, r.top + r.height * y))))
+      }), `orb taps at ${width}`).toBe(true)
+      await orb.tap()
+      await expect(chat).toBeInViewport({ ratio: 0.99 })
+      await shot(page, `editor-ask-${width}`)
+      await chat.getByRole('button', { name: 'Close companion' }).tap()
+      await expect(chat).toBeHidden()
+    }
+  })
+})
+
+test('dictation • only an installed local language can fill a draft, and sending stays manual', async ({ page }) => {
+  await page.addInitScript(() => {
+    // Simulate a desktop browser with a local recognizer. The headless engine has no speech service.
+    Object.defineProperty(navigator, 'userAgentData', { value: { brands: [{ brand: 'Chromium' }] } })
+    class Recognition {
+      static available(options: { langs?: string[], processLocally?: boolean }) {
+        const el = document.documentElement.dataset
+        el.probe = JSON.stringify(options)
+        return Promise.resolve(el.languagePack ?? 'downloadable')
+      }
+      static install() { document.documentElement.dataset.installed = 'unexpected' }
+      private local = false
+      get processLocally() { return this.local }
+      set processLocally(value: boolean) { this.local = value }
+      lang = ''
+      onresult?: (event: unknown) => void
+      onerror?: (event: unknown) => void
+      start() {
+        const el = document.documentElement.dataset
+        el.started = this.local && this.lang === navigator.language ? 'local' : 'remote'
+        // Keep the callback even after abort to force a stale event.
+        window.addEventListener('test-speech', event => {
+          const text = (event as CustomEvent<string>).detail
+          if (!text) this.onerror?.({ error: 'not-allowed' })
+          else this.onresult?.({ resultIndex: 0, results: [{ isFinal: true, 0: { transcript: text } }] })
+        }, { once: true })
+      }
+      abort() { delete document.documentElement.dataset.started }
+    }
+    Object.assign(window, { SpeechRecognition: Recognition })
+  })
+  const home = await sampleHome(page)
+  await page.route(/\/worlds\/project-home\/ask$/, route => route.fulfill({ json: { answer: 'Check the table.' } }))
+  await openSampleHome(page)
+  const trigger = page.getByRole('button', { name: 'Ask Companion' })
+  const chat = panel(page)
+  const mic = chat.getByRole('button', { name: 'Dictate on this device' })
+  const draft = chat.getByRole('textbox', { name: 'Question' })
+  const close = chat.getByRole('button', { name: 'Close companion' })
+  const simulate = (text: string) => page.evaluate(detail => window.dispatchEvent(new CustomEvent('test-speech', { detail })), text)
+  await trigger.click()
+  const root = page.locator('html')
+  await expect(root).toHaveAttribute('data-probe', JSON.stringify({ langs: [await page.evaluate(() => navigator.language)], processLocally: true }))
+  await expect(mic).toBeHidden()
+  await expect(root).not.toHaveAttribute('data-installed')
+  await close.click()
+  await root.evaluate(el => el.setAttribute('data-language-pack', 'available'))
+  await trigger.click()
+  await expect(mic).toBeVisible()
+  await expect(root).not.toHaveAttribute('data-started')
+  await draft.fill('Where is')
+  await mic.click()
+  await expect(root).toHaveAttribute('data-started', 'local')
+  await expect(chat.getByRole('button', { name: 'Send question' })).toBeDisabled()
+  await shot(page, 'dictating')
+  await simulate('')
+  await expect(draft).toHaveValue('Where is')
+  await expect(chat.getByRole('status')).toContainText('Allow microphone access')
+  await mic.click()
+  await page.evaluate(() => {
+    Object.defineProperty(document, 'hidden', { value: true, configurable: true })
+    document.dispatchEvent(new Event('visibilitychange'))
+    Reflect.deleteProperty(document, 'hidden')
+  })
+  await expect(root).not.toHaveAttribute('data-started')
+  await simulate('after backgrounding')
+  await expect(draft).toHaveValue('Where is')
+  await mic.click()
+  await close.click()
+  await expect(root).not.toHaveAttribute('data-started')
+  await trigger.click()
+  await simulate('stale text')
+  await expect(draft).toHaveValue('Where is')
+  await mic.click()
+  await simulate('the desk?')
+  await expect(draft).toHaveValue('Where is the desk?')
+  await expect(draft).toBeEditable()
+  expect(home.writes).toEqual([])
+  await draft.fill('Where is the table?')
+  await chat.getByRole('button', { name: 'Send question' }).click()
+  await expect(chat).toContainText('Check the table.')
+  expect(home.writes.map(w => w.body)).toEqual([{ question: 'Where is the table?', history: [] }])
+  await mic.click()
+  await page.locator('.ed-row[data-room="kitchen"] .ed-row-main').click()
+  await expect(root).not.toHaveAttribute('data-started')
+  await simulate('stale room')
+  await expect(draft).toHaveValue('')
+  await expect(chat.getByRole('log')).toBeEmpty()
+  await draft.fill('Reset me')
+  await mic.click()
+  await chat.getByRole('button', { name: 'Clear conversation' }).click()
+  await expect(root).not.toHaveAttribute('data-started')
+  await simulate('after reset')
+  await expect(draft).toHaveValue('')
+})
+
+test.describe('live walk', () => {
+  test.use({ viewport: { width: 411, height: 915 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true })
+  test.beforeEach(withoutSavedPlaces)
+  test('a tap sends counts without raw labels or poses, and opens Things only by request', async ({ page }) => {
+    await page.route(/\/capture\/ask$/, route => route.fulfill({ json: {
+      answer: 'Move closer to the chair to confirm it.', evidence: ['Chair · 1'],
+      actions: [{ id: 'things' }, { id: 'photos' }],
+    } }))
+    await startArScan(page)
+    await page.evaluate(() => {
+      type Hooks = { placeThings(things: Array<{ label: string, x: number, y: number, z: number }>): Promise<boolean> }
+      return (window as unknown as { __playwright_hooks: Hooks }).__playwright_hooks.placeThings([
+        { label: 'chair', x: -0.6, y: 1.2, z: -8 }, { label: 'my writing desk', x: 0.6, y: 1, z: -8 },
+      ])
+    })
+    await expect(page.locator('#things-btn')).toHaveAttribute('aria-label', 'Things, 2')
+    await shot(page, 'scanner-walk')
+    await page.locator('.walk-companion').getByRole('button', { name: 'Ask Companion' }).tap()
+    const chat = panel(page)
+    await expect(chat).toContainText('Current walk')
+    await shot(page, 'scanner-ideas')
+    await chat.getByRole('button', { name: 'What should I scan next?' }).tap()
+    const request = page.waitForRequest(/\/capture\/ask$/)
+    await chat.getByRole('button', { name: 'Send question' }).tap()
+    const sent = await request
+    expect(sent.method()).toBe('POST')
+    expect(sent.postDataJSON()).toEqual({
+      question: expect.stringMatching(/^What should I scan next/), history: [],
+      live: {
+        observations: [{ kind: 'chair', count: 1, uncertain: 0 }, { kind: 'object', count: 1, uncertain: 0 }],
+        truncated: false, tracking: expect.any(Boolean), photos: expect.any(Number), planes: null,
+      },
+    })
+    await expect(chat).toContainText('Live walk · Companion Hub')
+    await expect(chat.getByText('Review photos')).toHaveCount(0)
+    await chat.getByText('Scene evidence (1)').tap()
+    await expect(chat.getByText('Chair · 1')).toBeVisible()
+    const things = page.locator('dialog.fp-things-sheet[open]')
+    await expect(things).toBeHidden()
+    await shot(page, 'scanner-evidence')
+    await chat.getByRole('button', { name: 'Show things' }).tap()
+    await expect(chat).toBeHidden()
+    await expect(things).toContainText('2 things so far')
+  })
+
+  test('an unconfigured Hub returns the draft and leaves the walk usable', async ({ page }) => {
+    await page.route(/\/capture\/ask$/, route => route.fulfill({ status: 503, json: { code: 'unconfigured' } }))
+    await startArScan(page)
+    await page.getByRole('button', { name: 'Ask Companion' }).tap()
+    const chat = panel(page)
+    const draft = chat.getByRole('textbox', { name: 'Question' })
+    await draft.fill('How many walls have I mapped?')
+    await chat.getByRole('button', { name: 'Send question' }).tap()
+    await expect(chat.getByRole('status')).toContainText('Connect this Scan server to a Companion Hub model')
+    await expect(draft).toHaveValue('How many walls have I mapped?')
+    await expect(chat.getByRole('log')).toBeEmpty()
+    await chat.getByRole('button', { name: 'Close companion' }).tap()
+    await page.locator('#things-btn').tap()
+    await expect(page.locator('dialog.fp-things-sheet[open]')).toBeVisible()
+  })
+})

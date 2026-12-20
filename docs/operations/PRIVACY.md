@@ -366,11 +366,20 @@ The headset keeps up to 20 recent detection samples in memory for review after y
 clears the history. Signing out or withdrawing also clears the planes loaded in the app. **Freeze** pauses the
 panel view only. Camera capture and keyframe uploads continue until you stop the scan.
 
-**Ask** answers fixed questions about the current selection locally. All question buttons work without
+**Scene → Ask** answers fixed questions about the current selection locally. All question buttons work without
 microphone permission. On headsets with [Android on-device speech recognition](https://developer.android.com/reference/android/speech/SpeechRecognizer#createOnDeviceSpeechRecognizer(android.content.Context)),
 **Enable mic** requests microphone access while idle. **Voice** starts a single listening attempt. It
 ends on a result, error, cancellation, leaving the panel, pausing or a ten-second timeout. Scan never
-records audio files, saves transcripts or transmits the questions. There is no network recognition fallback.
+records audio files, saves transcripts or transmits questions in this local selection mode. There is no network recognition fallback.
+
+The wrist panel’s **Ask Companion** and the green orb in the scanner and editor offer a separate
+[connected conversation](SCENE_COMPANION.md). **Send** can transmit your typed or dictated question,
+recent turns and a limited summary of the selected scene to the Scan server and its configured Hub pool.
+The summary includes category counts and can include tracking, coverage and measurements. This request
+excludes audio, images and exact coordinates. Keep private details out of the question itself.
+On supported Android devices the optional microphone uses on-device speech recognition to fill a draft.
+You can cancel it or continue without microphone access. The editor’s local highlight and rename commands
+stay out of the conversation sent to the Hub. Confirmed edits and undo update the saved Place on the Scan server.
 
 **Save map** is a separate export. If you confirm and select a destination in the system file picker,
 the file describes your mapped surfaces and their outlines in metres. It omits the camera images,

@@ -7,6 +7,7 @@
  * (ADR 0001) and tests/unit/server/agent_mcp_place_source.test.ts runs it on a temporary directory. A scan or a session
  * whose deletion has been asked for is left out as the routes leave it out (`beingDeleted`).
  */
+import { createHash } from 'node:crypto'
 import * as fs from 'node:fs/promises'
 import * as path from 'node:path'
 import { sessionFrameTags } from '../quest_frame_tags.ts'
@@ -83,6 +84,24 @@ function roomOutlines(plan: Partial<FloorPlanFile>): FloorOutlines | undefined {
   return outlines.length > 0 ? outlines : undefined
 }
 
+/** Keep the units with each area. An uncalibrated plan cannot supply square metres. */
+function floorPlanOf(text: string | null): ScanInput['floorPlan'] {
+  if (!text) return null
+  try {
+    const summary = summarizePlan(text)
+    if (summary?.areaM2 === undefined) return null
+    const plan = JSON.parse(text) as Partial<FloorPlanFile>
+    const outlines = roomOutlines(plan)
+    return {
+      areaM2: summary.areaM2,
+      roomCount: summary.roomCount,
+      ...(summary.disclaimer ? { disclaimer: summary.disclaimer } : {}),
+      ...(typeof plan.units === 'string' && UNITS.has(plan.units) ? { units: plan.units } : {}),
+      ...(outlines ? { outlines, plan } : {}),
+    }
+  } catch { return null }
+}
+
 async function readJson(file: string): Promise<unknown> {
   try {
     return JSON.parse(await fs.readFile(file, 'utf8'))
@@ -93,6 +112,13 @@ async function readJson(file: string): Promise<unknown> {
 
 function baseOf(filename: string): string {
   return filename.replace(/\.glb$/i, '')
+}
+
+// Floor plans and pose logs change independently of the scan sidecar, even if
+// all original image filenames survive. Keep only a digest for revalidation.
+async function snapshot(file: string | null) {
+  const text = file ? await fs.readFile(file, 'utf8').catch(() => null) : null
+  return { text, revision: text === null ? null : createHash('sha256').update(text).digest('hex') }
 }
 
 /** Keyframe files of a session, in frame order. */
@@ -118,14 +144,8 @@ async function retainedTags(dir: string | null, meta: Record<string, unknown>, s
 }
 
 /** Where the camera stood, frame by frame, from the session's keyframe log (`keyframes.jsonl`, each a pose). */
-async function cameraPathOf(dir: string | null): Promise<Pick<ScanInput, 'cameraPath' | 'minimumCameraY'>> {
-  if (!dir) return { cameraPath: [] }
-  let text: string
-  try {
-    text = await fs.readFile(path.join(dir, 'keyframes.jsonl'), 'utf8')
-  } catch {
-    return { cameraPath: [] }
-  }
+function cameraPathOf(text: string | null): Pick<ScanInput, 'cameraPath' | 'minimumCameraY'> {
+  if (!text) return { cameraPath: [] }
   let minimumCameraY = Infinity
   const out: Array<{ x: number; z: number }> = []
   for (const line of text.split('\n')) {
@@ -144,8 +164,10 @@ async function cameraPathOf(dir: string | null): Promise<Pick<ScanInput, 'camera
 export function createFilePlaceSource(deps: FilePlaceSourceDeps): PlaceSource {
   let placesCache: Promise<WorldProject[]> | null = null
   const worldFiles = new WeakMap<WorldProject, string>()
-  const retainedFiles = new WeakMap<ScanInput, string[]>()
+  const retainedFiles = new WeakMap<ScanInput, { files: string[]; floor: string | null; poses: string | null }>()
   const scansCache = new Map<string, Promise<ScanInput[]>>()
+  const readFloor = (base: string) => snapshot(path.join(deps.scansDir, `${base}.floor-plan.json`))
+  const readPoses = (dir: string | null) => snapshot(dir ? path.join(dir, 'keyframes.jsonl') : null)
 
   /**
    * What one unit of a scan's session is worth: as the floor plan job resolves it (its calibration's, or for a scan with
@@ -204,39 +226,24 @@ export function createFilePlaceSource(deps: FilePlaceSourceDeps): PlaceSource {
       // was filed still holds them. Without the listing, the rule is the scan's own filing alone.
       const fields = meta && typeof meta === 'object' && !Array.isArray(meta) ? meta as Record<string, unknown> : {}
       if (!belongsToWorldProject(world.projectId ?? null, scanProjectId(fields))) continue
-      let floorPlan: ScanInput['floorPlan'] = null
-      try {
-        const text = await fs.readFile(path.join(deps.scansDir, `${base}.floor-plan.json`), 'utf8')
-        const summary = summarizePlan(text)
-        // What the plan's numbers are in (FloorPlanFile.units): the area is square metres only when they are metres.
-        const plan = JSON.parse(text) as Partial<FloorPlanFile>
-        if (summary?.areaM2 !== undefined) {
-          const outlines = roomOutlines(plan)
-          floorPlan = {
-            areaM2: summary.areaM2,
-            roomCount: summary.roomCount,
-            ...(summary.disclaimer ? { disclaimer: summary.disclaimer } : {}),
-            ...(typeof plan.units === 'string' && UNITS.has(plan.units) ? { units: plan.units } : {}),
-            ...(outlines ? { outlines, plan } : {}),
-          }
-        }
-      } catch { /* no floor plan */ }
+      const floor = await readFloor(base)
       const session = deleting === 'frames' ? null : await evidenceDir(scan, fields)
       const sidecar = meta && typeof meta === 'object' && !Array.isArray(meta) ? fields : null
+      const poses = await readPoses(session)
       const scaleKind = await scaleKindFor(scan, sidecar, session)
       const files = session ? await keyframeFiles(session) : []
       const photoTags = await retainedTags(session, fields, scan, files)
       const input: ScanInput = {
         scan,
         meta: fields,
-        floorPlan,
-        ...await cameraPathOf(session),
+        floorPlan: floorPlanOf(floor.text),
+        ...cameraPathOf(poses.text),
         frameCount: files.length,
         ...(photoTags.length ? { photoTags } : {}),
         ...(session && photoTags.length >= 3 ? { loadPhotoCandidates: () => readPhotoCandidates(session, scan, fields) } : {}),
         ...(scaleKind ? { scaleKind } : {}),
       }
-      retainedFiles.set(input, files)
+      retainedFiles.set(input, { files, floor: floor.revision, poses: poses.revision })
       inputs.push(input)
     }
     return inputs
@@ -288,16 +295,18 @@ export function createFilePlaceSource(deps: FilePlaceSourceDeps): PlaceSource {
   async function observationsCurrent(world: WorldProject, inputs: readonly ScanInput[]) {
     for (const input of inputs) {
       const { scan } = input
-      const originalFiles = retainedFiles.get(input)
-      if (!originalFiles) return false
-      const meta = await readJson(path.join(deps.scansDir, `${baseOf(scan.filename)}.json`)) as Record<string,unknown> | null
+      const original = retainedFiles.get(input)
+      if (!original) return false
+      const base = baseOf(scan.filename)
+      const meta = await readJson(path.join(deps.scansDir, `${base}.json`)) as Record<string,unknown> | null
       if (JSON.stringify(meta ?? {}) !== JSON.stringify(input.meta)) return false
       if (!belongsToWorldProject(world.projectId ?? null, scanProjectId(meta ?? {}))) return false
-      if (originalFiles.length || input.cameraPath?.length) {
-        const dir = await evidenceDir(scan, meta ?? {})
-        if (!dir || JSON.stringify(await keyframeFiles(dir)) !== JSON.stringify(originalFiles)) return false
-        if (JSON.stringify(await retainedTags(dir, meta ?? {}, scan, originalFiles)) !== JSON.stringify(input.photoTags ?? [])) return false
-      }
+      if ((await readFloor(base)).revision !== original.floor) return false
+      const dir = deps.beingDeleted?.(scan) === 'frames' ? null : await evidenceDir(scan, meta ?? {})
+      if ((await readPoses(dir)).revision !== original.poses) return false
+      const files = dir ? await keyframeFiles(dir) : []
+      if (JSON.stringify(files) !== JSON.stringify(original.files)) return false
+      if (JSON.stringify(await retainedTags(dir, meta ?? {}, scan, files)) !== JSON.stringify(input.photoTags ?? [])) return false
     }
     const file = worldFiles.get(world)
     const fresh = file ? await readJson(file) as WorldProject | null : await deps.findWorld(world.shareSlug)
@@ -323,7 +332,7 @@ export function createFilePlaceSource(deps: FilePlaceSourceDeps): PlaceSource {
     for (const input of candidates) {
       const {scan, meta} = input
       if (deps.beingDeleted?.(scan)) continue
-      const files = retainedFiles.get(input)
+      const files = retainedFiles.get(input)?.files
       if (!files?.length) continue
       const dir = await evidenceDir(scan, meta)
       if (dir) return { input, scanId: scan.scanId, name: oneLine(scan.name || scan.filename), dir, files }

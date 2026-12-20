@@ -1,0 +1,12 @@
+/* The same selected marker is used by the human picker and Ask Companion. Keep its
+   anchor and measured chip width intact so the label placement pass still fits. */
+.page-viewer .label3d.is-mark.is-picked:not(.label3d-dot) {
+  background: var(--primary);
+  color: var(--primary-foreground);
+  border-color: var(--background);
+}
+
+.page-viewer .label3d.is-mark.is-picked::before,
+.page-viewer .label3d.is-mark.is-picked.label3d-dot {
+  box-shadow: 0 0 0 2px var(--primary), 0 0 0 6px color-mix(in srgb, var(--primary) 22%, transparent);
+}

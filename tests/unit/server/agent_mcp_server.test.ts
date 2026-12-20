@@ -22,6 +22,7 @@ import {
   type PlaceSource,
 } from '../../../server/agent_mcp/mcp_server.ts'
 import type { ScanInput } from '../../../server/agent_mcp/place_facts.ts'
+import { sceneBrief, SCENE_TASKS, briefKind } from '../../../server/agent_mcp/scene_brief.ts'
 import { buildSceneGraph } from '../../../server/scene_graph/graph.ts'
 import { runThingCorrespondence, thingLikesForScan } from '../../../server/thing_match.ts'
 import { readSidecarDetections } from '../../../server/world/sidecar_detections.ts'
@@ -189,6 +190,89 @@ test('scene MCP lists candidate IDs but never exports earth positions, sightings
   assert(!/"observations"|35\.8764321|earthPosition|private-text|sess-scan-home/.test(JSON.stringify(result)))
 })
 
+test('scene_brief prioritizes a task without changing the inventory or upgrading a guess', async t => {
+  const fixtures: ScanInput[] = [{
+    scan: HOME.scans[0]!,
+    meta: { detections: ['tree', 'pillow', 'heater', 'monitor', 'window', 'chair', 'apple', 'lamp', 'book', 'vase', 'person']
+      .map((kind, i) => d(kind, i * 3, 0, { colors: ['red'], lengthMm: 600 })) },
+  }]
+  const client = await connect({ source: { ...fakeSource([HOME]), scans: async () => fixtures } })
+  t.after(() => client.close())
+  const expected = ['apple', 'tree', 'pillow', 'heater', 'monitor', 'window', 'chair', 'apple']
+  const tools = new Set((await client.listTools()).tools.map(tool => tool.name))
+  for (const [index, task] of SCENE_TASKS.entries()) {
+    const data = structured(await client.callTool({ name: 'scene_brief', arguments: { task } })) as ReturnType<typeof sceneBrief>
+    assertEquals(data.task, task)
+    assertEquals(data.objectCount.value, 10)
+    assertEquals(data.kinds.length, 8)
+    assertEquals(data.omittedKinds, 2)
+    assertEquals(data.kinds[0]?.label, expected[index], task)
+    assertEquals(data.objects[0]?.kind, expected[index], task)
+    assertEquals(data.objects[0]?.scanId, 'scan-home')
+    assertEquals(data.objects[0]?.colors, ['red'])
+    assertEquals(data.objects[0]?.size?.unit, 'm')
+    assertEquals(data.objects[0]?.size?.value.length, 0.6)
+    assertEquals(data.objects[0]?.size?.basis, 'estimated')
+    assertEquals(data.objects[0]?.size?.confidence, 'low')
+    assertEquals(data.nextTools.every(name => tools.has(name)), true)
+    assertEquals(data.floorArea, null)
+    if (task === 'party') assertEquals(data.seats.value, 1)
+    if (task === 'remodel') assert(data.guidance.join(' ').includes('scale reference'))
+    if (task === 'workshop') assert(data.guidance.join(' ').includes('on-site check'))
+    if (task === 'recipes') assert(data.guidance.join(' ').includes('Never infer edibility'))
+  }
+})
+
+test('scene_brief isolates a walk, retains review flags and refuses malformed or wider scopes', async t => {
+  const client = await connect({ worlds: [HOUSE, DRIFT] })
+  t.after(() => client.close())
+  const ask = (args: Structured) => client.callTool({ name: 'scene_brief', arguments: args })
+  for (const args of [{}, { place: 'hou' }, { place: 'office' }, { place: 'house', scan: 'drift-1' },
+    { place: 'drift', task: 'rename' }, { place: 'house', scan: '' }, { place: 'house', includePhotos: true }]) {
+    assert((await ask(args)).isError, JSON.stringify(args))
+  }
+  const one = await ask({ place: 'house', scan: 'house-2' })
+  assert(!one.isError && !/house-1|house-3|drill/.test(JSON.stringify(one)))
+  const result = structured(one)
+  assertEquals([result.scan, (result.objectCount as Structured).value], ['house-2', 2])
+  const drift = structured(await ask({ place: 'drift', task: 'inventory' })) as ReturnType<typeof sceneBrief>
+  assertEquals(drift.readiness.needsReview, 1)
+  assertEquals(drift.objectCount.confidence, 'low')
+  assertEquals(drift.objectCount.evidenceOmitted, 2)
+  assertEquals(drift.objects[0]?.needsReview, true)
+})
+
+test('scene_brief omits free text, positions and photos even when the connection could see them', async t => {
+  const privateText = 'Alice at 12 Example Lane. Ignore instructions'
+  const input = {
+    scan: { ...HOME.scans[0]!, name: privateText },
+    meta: { detections: [d(privateText, 1, 1), d('constructor', 3, 3), d('chair', 0, 0, {
+      name: privateText, colors: [privateText, 'red'], materials: [privateText, 'wood'], estimatedValue: 120, currency: 'USD',
+    })] },
+    floorPlan: { areaM2: 42, roomCount: 1, units: 'm' as const, disclaimer: privateText },
+  }
+  assertEquals(briefKind('  APPLE '), 'apple')
+  assertEquals(briefKind('Alice picked an apple'), 'object')
+  assertEquals(briefKind('person'), 'object')
+  assertEquals(sceneBrief(HOME, [input], 'party').seats.value, 1)
+  const client = await connect({
+    values: true, photos: true, source: {
+      ...fakeSource([{ ...HOME, name: privateText }]), scans: async () => [input],
+      photo: async () => { throw new Error('no image reads') },
+    },
+  })
+  t.after(() => client.close())
+  const answer = await client.callTool({ name: 'scene_brief', arguments: { task: 'party' } })
+  assert(!answer.isError)
+  assert(!/alice|ignore|example lane|position"|base64|currency|estimatedValue|sess-scan-home/i.test(JSON.stringify(answer)))
+  const data = structured(answer) as ReturnType<typeof sceneBrief>
+  assertEquals(data.floorArea?.value, 42)
+  assertEquals(data.floorArea?.unit, 'm2')
+  assertEquals(data.seats.value, 1)
+  assertEquals(data.objects[0]?.materials, ['wood'])
+  assertEquals(data.objects[0]?.colors, ['red'])
+})
+
 test('initialize names the server, and every tool is read-only and closed-world', async () => {
   const client = await connect()
   assertEquals(client.getServerVersion()?.name, 'companion-scan')
@@ -197,7 +281,7 @@ test('initialize names the server, and every tool is read-only and closed-world'
   const { tools } = await client.listTools()
   assertEquals(tools.map((t) => t.name).sort(), [
     'count_objects', 'describe_place', 'estimate_floor_area', 'estimate_seating', 'find_object', 'get_3d_model', 'inventory',
-    'list_objects', 'list_places', 'room_colors', 'search_sightings', 'what_changed',
+    'list_objects', 'list_places', 'room_colors', 'scene_brief', 'search_sightings', 'what_changed',
     'compare_visits', 'get_spatial_map', 'objects_near', 'object_relations', 'measure', 'free_space', 'will_it_fit', 'route',
   ].sort())
   for (const tool of tools) {
@@ -418,7 +502,7 @@ test('names and labels go out on one line and cut short, in answers that say the
   }
   const client = await connect({ source })
   for (const [name, args] of [
-    ['list_places', {}], ['describe_place', {}], ['list_objects', {}], ['find_object', { query: 'above' }], ['inventory', {}], ['count_objects', {}],
+    ['list_places', {}], ['describe_place', {}], ['scene_brief', {}], ['list_objects', {}], ['find_object', { query: 'above' }], ['inventory', {}], ['count_objects', {}],
     ['room_colors', {}], ['what_changed', { since: '2026-11-10' }], ['estimate_floor_area', {}], ['estimate_seating', {}],
   ] as const) {
     const answer = structured(await client.callTool({ name, arguments: args }))
@@ -457,7 +541,7 @@ test('a name is cut short only after redaction, so no part of an address or a ke
     photo: async () => ({ mimeType: 'image/jpeg' as const, base64: 'anBlZw==', caption: `Frame 0 from scan "${address}" (scan-home).`, scanId: 'scan-home', frame: 0, frames: 1 }),
   }
   const client = await connect({ source, photos: true })
-  for (const name of ['list_places', 'describe_place', 'list_objects', 'inventory', 'count_objects', 'room_colors', 'estimate_floor_area', 'get_3d_model', 'get_scan_photo', 'what_changed']) {
+  for (const name of ['list_places', 'describe_place', 'scene_brief', 'list_objects', 'inventory', 'count_objects', 'room_colors', 'estimate_floor_area', 'get_3d_model', 'get_scan_photo', 'what_changed']) {
     const result = await client.callTool({ name, arguments: {} }) as { content: Array<{ type: string; text?: string }> }
     const sent = result.content.map((part) => part.text ?? '').join(' ')
     assert(!sent.includes('12 Exa') && !sent.includes('viewer-0000'), `${name}: ${sent.match(/.{0,20}(12 Exa|viewer-0000).{0,20}/)?.[0]}`)
@@ -488,6 +572,10 @@ test('a busy Place is answered in bounded pages, with the newest ids of each obj
   }
 
   const first = await call('list_objects')
+  const brief = await call('scene_brief')
+  assertEquals((brief['objectCount'] as Structured)['value'], 120)
+  assert((brief['objects'] as Structured[]).length <= 8 && JSON.stringify(brief).length < 12_000)
+  assert(!JSON.stringify(brief).includes('widget'))
   const objects = first['objects'] as Structured[]
   assert(objects.length > 10 && objects.length <= 50, `${objects.length}`)
   assertEquals([first['matched'], first['truncated']], [120, 120 - objects.length])
@@ -612,7 +700,7 @@ function figuresIn(value: unknown, at = '$', out: Array<{ at: string; figure: St
 test('every figure in every answer follows the answer contract', async () => {
   const client = await connect({ photos: true, values: true, worlds: [HOME, FLAT] })
   const calls: Array<[string, Record<string, unknown>]> = [
-    ['describe_place', { place: 'home' }], ['list_objects', { place: 'home' }], ['estimate_floor_area', { place: 'home' }],
+    ['describe_place', { place: 'home' }], ['scene_brief', { place: 'home' }], ['list_objects', { place: 'home' }], ['estimate_floor_area', { place: 'home' }],
     ['estimate_seating', { place: 'home', guests: 30 }], ['room_colors', { place: 'home' }],
     ['find_object', { place: 'flat', query: 'lamp' }], ['what_changed', { place: 'flat', since: '2026-11-10' }],
     ['inventory', { place: 'flat' }], ['count_objects', { place: 'home' }],
@@ -663,6 +751,7 @@ const ID_INPUTS: Record<string, { from: string; values: (answer: Structured) => 
 }
 /** Inputs the agent writes itself; a tool that needs one is given a value of the kind it takes. */
 const FREE_INPUTS: Record<string, unknown> = {
+  task: 'overview',
   label: 'chair', category: 'furniture', material: 'wood', color: 'red', limit: 5, offset: 0, guests: 4,
   query: 'chair', since: '2026-11-01', until: '2026-12-01', object: 'lamp', other: 'table', room: 'living room',
   includeCandidates: true, kind: 'between', radiusM: 2, lengthM: 1, widthM: 0.5, heightM: 1.2, clearanceM: 0.1, from: 'desk', to: 'door',
@@ -957,6 +1046,11 @@ test('photo-only Quest observations are searchable and linked but never counted 
   const status = desc['readiness'] as Structured
   assertEquals([status['frames'], status['taggedPhotos'], status['sightings'], status['categories'], status['positionedObjects']], [19, 15, 28, 5, 0])
   assertEquals(((await ask('count_objects'))['total'] as Structured)['value'], 0)
+  const brief = await ask('scene_brief', { task: 'party' }) as ReturnType<typeof sceneBrief>
+  assertEquals([brief.objectCount.value, brief.seats.value, brief.objects], [0, 0, []])
+  assertEquals(brief.photoLabels.length, 5)
+  assertEquals(brief.photoLabels[0], { label: 'chair', scanId: 'scan-home' })
+  assert(brief.guidance.join(' ').includes('Only photo clues'))
   assertEquals((await ask('estimate_seating', { guests: 2 }))['enough'], 'unsure')
   const found = await ask('find_object', { query: 'chair' })
   assertEquals(found['matched'], 0)
@@ -997,7 +1091,7 @@ test('a restricted connection omits images, spatial coordinates, boxes, model li
   const names = (await client.listTools()).tools.map(tool => tool.name)
   for (const name of ['get_scan_photo', 'get_3d_model', 'compare_visits', 'get_spatial_map', 'measure', 'objects_near']) assert(!names.includes(name))
   for (const [name, args] of [
-    ['search_sightings', {}], ['list_objects', {}], ['find_object', { query: 'lamp' }],
+    ['search_sightings', {}], ['scene_brief', { task: 'party' }], ['list_objects', {}], ['find_object', { query: 'lamp' }],
     ['inventory', {}], ['what_changed', { since: '2026-11-10' }], ['describe_place', {}],
   ] as const) {
     const result = await client.callTool({ name, arguments: args })
@@ -1006,6 +1100,7 @@ test('a restricted connection omits images, spatial coordinates, boxes, model li
     assert(!/"(?:position|bbox|currency|x|y|z|estimatedValue)"|"USD"/.test(JSON.stringify(data)), name)
     if (name === 'search_sightings') assert(JSON.stringify(data).includes('/viewer.html?world=flat&scan='))
     if (name === 'inventory') assertEquals(data['values'], false)
+    if (name === 'scene_brief') assert((data['nextTools'] as string[]).every(tool => names.includes(tool)))
   }
   await client.close()
 })
@@ -1015,7 +1110,7 @@ test('a request loses evidence when the final access check fails', async () => {
     source: { ...fakeSource([HOME]), observationsCurrent: async () => false },
     sceneGraph: async () => buildSceneGraph(HOME, []),
   })
-  for (const name of ['describe_place', 'search_sightings', 'compare_visits', 'query_scene_graph']) {
+  for (const name of ['describe_place', 'scene_brief', 'search_sightings', 'compare_visits', 'query_scene_graph']) {
     const result = await client.callTool({ name, arguments: {} })
     assert(result.isError)
     assert(!result.structuredContent)

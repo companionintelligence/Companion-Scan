@@ -293,6 +293,8 @@ async function staleWhileRevalidate(request) {
 function isQueueableWrite(request, url) {
   if (!['POST', 'PUT', 'PATCH'].includes(request.method)) return false
   if (url.pathname === '/infer') return false
+  // A question is private and applies only to the scene on screen at send time.
+  if (url.pathname === '/capture/ask' || /^\/worlds\/[^/]+\/ask$/.test(url.pathname)) return false
   if (request.headers.get(NO_QUEUE_HEADER) === '1') return false
   // A camera frame is never queued, whatever the page's build asks: a queue sends from a worker, after the app may
   // have been closed. The page keeps frames itself, for its own run (src/capture/held-frames.ts).

@@ -18,7 +18,7 @@ internal class SceneSpeech(private val activity: Activity) {
     private val handler = Handler(Looper.getMainLooper())
     private var active: SpeechRecognizer? = null
     private val timeout = Runnable { finish(null) }
-    private var result: ((SceneQuestion?) -> Unit)? = null
+    private var result: ((String?) -> Unit)? = null
     val available by lazy { runCatching { SpeechRecognizer.isOnDeviceRecognitionAvailable(activity) }.getOrDefault(false) }
     val granted get() = activity.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
 
@@ -26,7 +26,10 @@ internal class SceneSpeech(private val activity: Activity) {
         if (available && !granted) activity.requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), REQUEST_MIC)
     }
 
-    fun listen(done: (SceneQuestion?) -> Unit) {
+    fun listen(done: (SceneQuestion?) -> Unit) = dictate { done(it?.let(SceneQuestion::spoken)) }
+
+    /** Local draft only. A caller must show the transcript for review before any network action. */
+    fun dictate(done: (String?) -> Unit) {
         finish(null)
         if (!available || !granted || activity.isFinishing || activity.isDestroyed) return done(null)
         result = done
@@ -37,7 +40,7 @@ internal class SceneSpeech(private val activity: Activity) {
                 override fun onResults(results: Bundle?) {
                     if (active !== recognizer) return
                     val phrase = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
-                    finish(phrase?.let { SceneQuestion.spoken(it) })
+                    finish(phrase?.trim()?.takeIf { it.isNotEmpty() })
                 }
                 override fun onError(error: Int) { if (active === recognizer) finish(null) }
                 override fun onReadyForSpeech(params: Bundle?) {}
@@ -63,7 +66,7 @@ internal class SceneSpeech(private val activity: Activity) {
 
     fun cancel() = finish(null)
 
-    private fun finish(question: SceneQuestion?) {
+    private fun finish(question: String?) {
         handler.removeCallbacks(timeout)
         val recognizer = active
         val callback = result

@@ -498,3 +498,31 @@ test('a tracking reset between presses invalidates the first corner and asks for
   assert.equal(rig.state.syncStatus, 'ready')
   rig.panel.dispose()
 })
+
+test('More guides the wearer in XR without starting image capture, including tracking-only preview', (t) => {
+  t.mock.method(console, 'log', () => {})
+  const { scene } = stubScene()
+  const rig = new Rig(scene, 'no-images')
+  const card = Object.assign(new EventTarget(), { hidden: true, classList: { contains: () => false } })
+  card.addEventListener('scan:xr-guide', () => { card.hidden = false })
+  card.addEventListener('scan:xr-dismiss-guide', () => { card.hidden = true })
+  const fields: Record<string, unknown> = {
+    '.fp-guide': card, '.fp-guide-title': { textContent: 'Look up along the ceiling edge.' },
+    '.fp-guide-detail': { textContent: 'Ceiling planes · 0 → 0' },
+  }
+  rig.page.elements['camera-hud'] = {
+    ...rig.page.elements['status-text']!,
+    querySelector: (selector: string) => fields[selector] ?? null,
+  } as typeof rig.page.elements[string]
+  for (let i = 0; i < 3; i++) rig.tick()
+  assert.equal(rig.state.walk?.guide, 'available')
+  rig.press('more')
+  rig.press('guide')
+  assert.equal(rig.state.walk?.page, 'walk')
+  assert.match(rig.state.walk?.coach ?? '', /ceiling edge/)
+  assert.match(rig.state.walk?.context ?? '', /0 → 0/)
+  rig.press('more')
+  rig.press('dismiss-guide')
+  assert.equal(card.hidden, true)
+  assert.deepEqual(rig.page.clicks, [])
+})

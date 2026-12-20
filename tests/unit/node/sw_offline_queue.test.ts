@@ -64,6 +64,9 @@ test('writes to the scan routes are queued, and reads and inference never are', 
   assert.equal(queued('POST', '/sessions/s1/finalize'), true)
   assert.equal(queued('GET', '/upload-scan'), false, 'a read has nothing to replay')
   assert.equal(queued('POST', '/infer'), false, 'the caller is waiting for the answer')
+  assert.equal(queued('POST', '/worlds/flat/ask'), false, 'never replay private questions about a saved Place')
+  assert.equal(queued('POST', '/capture/ask'), false, 'never replay a live observation')
+  assert.equal(queued('POST', '/worlds/flat/ask/other'), true, 'only the question endpoint opts out')
 })
 
 test('camera frames are never queued, nor the request that opens a session for them', () => {

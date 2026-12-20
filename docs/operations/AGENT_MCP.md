@@ -1,5 +1,7 @@
 # Ask an agent about a scanned Place
 
+For the green orb in the scanner and editor, see [Ask Companion](SCENE_COMPANION.md). External agents use this MCP setup.
+
 The Scan server can answer an AI agent's questions about the owner's scanned Places over MCP: roughly how much floor a
 home has, whether it seats 30, what is made of wood or fabric, and what colour the furniture and walls are. The agent
 reads. It cannot change, queue or delete anything.
@@ -142,6 +144,7 @@ its newest 12 sightings and scans, with `observationsOmitted` and `scanIdsOmitte
 | Tool | Answers |
 | --- | --- |
 | `search_sightings` | Retained Quest photo evidence, with source references and counts. |
+| `scene_brief` | A shortlist for a task in one Place or one saved walk. Includes counts, examples, separate photo clues, what needs checking and which tools to call next. [Scope and evidence tests](../../tests/unit/server/agent_mcp_server.test.ts) |
 | `compare_visits` | Changes across compatible dated scans with stable identities. Spatial access required. |
 | `get_spatial_map`, `objects_near`, `object_relations`, `measure`, `free_space`, `will_it_fit`, `route` | Same-frame geometry with explicit limitations. Spatial access required. |
 | `list_places` | The Places the key opens, with scan counts, the last scan time, and when the key expires. |
@@ -162,6 +165,27 @@ Every id a tool takes is one another tool returns: `place` from `list_places`, `
 `describe_place`. An Area can also be named by its name, and it holds the Areas under it, so a floor holds its rooms.
 Ids stay the same from one request to the next, those of objects matched in memory too (below). The test holds every
 tool's inputs to this, so a tool cannot take a new id without a tool that gives it.
+
+### Ask about a task
+
+Start with `list_places` and choose the exact Place key. For a single walk, take
+its scan ID from `describe_place`. A client can then call `scene_brief` with
+arguments like `{"place":"example-flat","scan":"living-room-walk","task":"party"}`.
+Replace both example IDs with the ones the server returned. Omit `scan` to
+include all readable walks in that Place.
+
+The [task options](../../server/agent_mcp/scene_brief.ts) are `overview`,
+`garden`, `fort`, `workshop`, `inventory`, `remodel`, `party` and `recipes`.
+For a party, ask how many guests are coming, then use `estimate_seating`
+for a Place-wide estimate. Check each follow-up tool's scope. Some tools
+cover the entire Place even when the brief covered one walk.
+
+The [brief](../../tests/unit/server/agent_mcp_server.test.ts) shows one
+example per kind for up to eight kinds. Unknown names are grouped as
+`object`. Check `omittedKinds` and use `inventory` for a full list. Keep
+unverified photo labels out of counts. Confirm ingredients before proposing
+a recipe. A workshop brief is a list of things to inspect in person. A
+scan cannot certify fire safety.
 
 ## Figures
 

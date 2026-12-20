@@ -33,6 +33,8 @@ export type PanelAction =
   | 'things-next'
   | 'back'
   | 'finish-scan'
+  | 'guide'
+  | 'dismiss-guide'
   | 'toggle-scan'
   | 'capture'
   | 'consent-allow'
@@ -89,6 +91,7 @@ export interface PanelTag {
 /** Values from the same mounted walk HUD that runs on the phone. */
 export interface PanelWalk {
   page: 'walk' | 'things' | 'more'
+  guide?: 'available' | 'active' | 'done'
   timer: string
   sending: string
   coach: string
@@ -172,6 +175,9 @@ function extraButtons(state: PanelState): Array<Pick<PanelButton, 'action' | 'la
   }
   if (state.scene) extras.push({ action: 'add-tag', label: 'Add tag' })
   if (!state.walk) extras.push(...syncButton(state))
+  const guide = state.walk?.guide
+  if (guide === 'available') extras.push({ action: 'guide', label: 'Guide' })
+  else if (guide) extras.push({ action: 'dismiss-guide', label: 'End guide' })
   return extras
 }
 
@@ -225,6 +231,7 @@ export function panelButtons(state: PanelState): PanelButton[] {
       ...row(bottom, ROW_BUTTON_H, [
         things ? { action: 'more', label: 'More' } : { action: 'things', label: `Things   ${walk.things}` },
         ...(!things ? syncButton(state) : []),
+        ...(!things && walk.guide === 'done' ? [{ action: 'guide' as const, label: 'Next' }] : []),
         finish,
       ]),
     ]

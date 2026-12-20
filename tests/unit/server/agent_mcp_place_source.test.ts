@@ -138,6 +138,44 @@ test('a floor plan without a supported footprint supplies no area to an agent', 
   assertEquals(input!.floorPlan, null)
 })
 
+test('scene questions reject a replaced, deleted or newly available floor plan and a corrected path', async () => {
+  const slug = 'plan-freshness'
+  const world = worldFile(slug, 'Kitchen', ['kitchen', 'other'], '2026-12-14T18:00:00Z')
+  await fs.writeFile(path.join(worldsDir, slug + '.json'), JSON.stringify(world))
+  const dir = path.join(sessionsDir, 'sess-kitchen')
+  await fs.mkdir(dir, { recursive: true })
+  const poses = path.join(dir, 'keyframes.jsonl')
+  const pose = (x: number) => JSON.stringify({ index: 0, pose: { position: { x, y: 1.6, z: 1 } } })
+  await fs.writeFile(poses, pose(1))
+  const plan = path.join(scansDir, 'kitchen.floor-plan.json')
+  const floor = (areaM2: number) => JSON.stringify({ areaM2, rooms: [{}], walls: [{}, {}], units: 'm' })
+  const read = async () => {
+    const src = source([slug])
+    const place = (await src.places())[0]!
+    const kitchen = (await src.scans(place)).filter(input => input.scan.scanId === 'kitchen')
+    assertEquals(kitchen.length, 1)
+    return { area: kitchen[0]!.floorPlan?.areaM2, current: () => src.observationsCurrent!(place, kitchen) }
+  }
+  const empty = await read()
+  assert(await empty.current())
+  await fs.writeFile(plan, floor(88.5))
+  assert(!await empty.current(), 'a plan appeared while answering from a footprint')
+  const first = await read()
+  assertEquals(first.area, 88.5)
+  await fs.writeFile(path.join(scansDir, 'other.floor-plan.json'), floor(40))
+  assert(await first.current(), 'a different walk should not invalidate this response')
+  await fs.writeFile(plan, floor(87.5))
+  assert(!await first.current(), 'same-length replacement')
+  await fs.writeFile(plan, floor(88.5))
+  assert(await first.current())
+  await fs.unlink(plan)
+  assert(!await first.current(), 'removed plan')
+  const footprint = await read()
+  assert(await footprint.current())
+  await fs.writeFile(poses, pose(2))
+  assert(!await footprint.current(), 'a changed camera path can alter a walk footprint without a new frame')
+})
+
 test("a scan's unit is as its floor plan resolves it: its calibration's, its keyframes', or a metre where the runtime's planes stand", async () => {
   const ids = ['unit-phone', 'unit-quest', 'unit-tape', 'unit-none']
   await fs.writeFile(path.join(worldsDir, 'units.json'), JSON.stringify(worldFile('units', 'Units', ids, '2026-11-26T02:00:00.000Z')))

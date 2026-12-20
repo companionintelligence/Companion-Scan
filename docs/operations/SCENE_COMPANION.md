@@ -1,0 +1,100 @@
+# Ask Companion about a space
+
+Tap the green orb beside **More** during a walk or in the editor toolbar. Check the name under **Ask Companion** before asking. Open a room to narrow the question. Return to Home to ask across a Place. A question suggestion fills an editable draft. **Send** starts a turn. **Stop** brings the question back. Expand **Scene evidence** to compare an answer with the observations behind it. Use **Find** to inspect matches in the current walk or to search the editor’s Place. [Walk and editor tests](../../tests/mock-scene-companion.spec.ts)
+
+A useful first question is “What should I scan next?” Move to another part of the room and ask again. Each send takes a new snapshot. After saving, open that room in the editor and ask “Which objects still need review?” A saved answer can use positioned objects and measurements that a live walk lacks. The conversation starts fresh when the selected space changes. [Scope tests](../../tests/mock-scene-companion.spec.ts) and [evidence tests](../../tests/unit/node/scene_client.test.ts)
+
+## Guide a walk
+
+1. Ask “What should I scan next?” and tap **Guide rescan**, or enter “Guide me” for the local shortcut. The guide checks tracking, surfaces, uncertain detections and coverage. In an immersive WebXR session use **More → Guide**. Use **End guide** to return to the regular controls.
+2. Try “Highlight chairs” and tap **Find chair**. The camera marks the matching tags. Unplaced objects may only appear in Things. A repeated label can represent multiple detections of one object.
+3. When prompted, take a new view. The guide distinguishes a new sighting from a changed label and pauses if tracking is lost. Use **Next** to move on or **Dismiss guide** to stop. Guidance neither sends another question nor starts a recording.
+
+On Quest, use the wrist panel’s **Ask** while scanning. **Inventory**, **Rescan** and **Count tag** prepare a question. On supported devices **Dictate** fills the draft with one spoken phrase. Review it and choose **Send**. Use **Find** to inspect an available box in Scene. **Stop & save** stays within reach. [Quest controls](../targets/meta-quest.md) and [WebXR tests](../../tests/mock-webxr-session-panel.spec.ts)
+
+## Change a name in the editor
+
+* Enter “Highlight desk” and choose the object to frame it in 3D. When names repeat, use the room and object choices to select the right match. A room filter includes a linked Thing only if its latest sighting is in scope. Return to the whole Place to find it elsewhere.
+* Enter “Rename this to workbench” with the object selected, or “Rename desk to workbench”. Choose **Review rename**, check the target and linked observations, then choose **Save rename**. Cancel leaves the stored name unchanged.
+* Use **Undo** after saving, or enter “Undo rename” and confirm the offered action. If someone edited the Place in the meantime, reload and review the item again.
+
+The commands above run in the client. Their text stays out of Hub history. The editor sends a confirmed change to the Scan server under the existing editor grant. A model response or MCP client cannot invoke an edit through chat. [Editor tests](../../tests/mock-companion-edit.spec.ts) · [Walk tests](../../tests/mock-rescan-guide.spec.ts)
+
+## What to try
+
+| Goal | Question to start with | What to verify |
+| --- | --- | --- |
+| Garden | “Write four lines using the colors of my garden.” | Compare the imagery with the saved examples. A plant label cannot identify a species. |
+| Pillow fort | “What could we build with these cushions and blankets?” | Confirm materials, supports and exits in person. |
+| Workshop | “Which possible fire hazards should I inspect?” | Scan builds a checklist from observed categories. A person must check actual conditions. |
+| Office | “How many monitors have I scanned?” | Open Find and check for duplicates or uncertain tags. |
+| Remodel | “How much floor did we measure? What dimensions are missing?” | Open Plan and verify scale, coverage and openings. |
+| Party | “What furniture might we move for eight guests? Can you find the vase?” | Verify object locations in the editor. Confirm clearances on site. |
+| Kitchen | “Which ingredients can you see? Suggest a dinner if I confirm them.” | Check labels, quantities, allergies and freshness yourself. |
+
+[Task contract](../../tests/unit/server/agent_mcp_server.test.ts) · [Direct answers and access](../../tests/unit/server/scene_agent_routes.test.ts) · [U.S. Fire Administration guidance on heat, electrical equipment and storage](https://www.usfa.fema.gov/prevention/home-fires/prevent-fires/basement-and-garage/)
+
+## Connecting the assistant
+
+| Path | Setup | Who interprets the data |
+| --- | --- | --- |
+| Green orb or direct API | [Connect the Scan server to the Hub pool](HUB_POOL.md). Sign in for a walk. Use an editor or owner grant for a saved Place. | Scan assembles the evidence. The connected pool handles open-ended questions. |
+| External agent | Enable `AGENT_MCP=1`. Use **Share → Ask an AI**. Issue a separate expiring facts key for each Place and client. Start with [the private connection guide](AGENT_MCP.md#connect-a-private-place). | The external agent chooses its own model. Configure its inference separately if it should also use the Hub. |
+
+A linked server uses its server-side pool address and credentials. A managed installation can use its Hub chat handout. To keep capture inference on the vision model while using a different installed chat model, set `SCAN_AGENT_MODEL` on the Scan server, for example `qwen3.5:4b` if available. Set `SCAN_SCENE_AGENT=0` to disable direct questions. MCP has a separate switch. The [Hub adapter tests](../../tests/unit/server/scene_agent_hub.test.ts) cover destination checks, credentials, limits, unsupported tools, cancellation and retries. The [HTTP tests](../../tests/unit/server/scene_agent_routes.test.ts) cover disabled and unconfigured servers.
+
+On a browser with an installed on-device recognizer, tap the microphone to dictate a draft. Review it and press Send. **Read aloud** requires a local voice. Typing works when either capability is unavailable. Scan does not install speech packs or fall back to a cloud recognizer. The embedded view uses a lightweight SVG and CSS adaptation of [Companion Avatar’s Green Orb](https://github.com/companionintelligence/companion-avatar/blob/main/docs/avatar.md#drawn-avatars-the-green-orb). The pulse shows activity while composing, thinking and speaking. [Speech tests](../../tests/unit/node/scene_orb.test.ts) · [Dictation and cancellation tests](../../tests/mock-scene-companion.spec.ts) · [Browser local recognition requirement](https://developer.mozilla.org/en-US/docs/Web/API/SpeechRecognition/processLocally)
+
+## Direct API
+
+Read `GET /api/scan/v1` for `links.askWalk` and `links.askSaved`. The server publishes the enabled routes and JSON request shapes at `GET /api/scan/v1/openapi.json`. Use an authenticated session or Authorization bearer header. Keep credentials out of URLs. Post JSON up to 32 KiB, with a question of up to 1,000 characters and optionally up to four previous user and assistant turns. [Discovery and validation tests](../../tests/unit/server/scene_agent_routes.test.ts)
+
+**Current walk** uses `POST /capture/ask`. The client supplies up to 32 categories and flags how many detections need review. Unknown labels become `object`. Set `planes` to null when tracking is unavailable or the runtime has no mapping data. [Live projection tests](../../tests/unit/node/scene_client.test.ts)
+
+```json
+{
+  "question": "What should I scan next?",
+  "live": {
+    "tracking": true,
+    "photos": 12,
+    "truncated": false,
+    "planes": {"floors": 1, "walls": 3, "ceilings": 0},
+    "observations": [{"kind": "chair", "count": 4, "uncertain": 1}]
+  }
+}
+```
+
+**Saved Place** uses `POST /worlds/{slug}/ask`. Replace the slug and IDs with values from the opened Place. Supply `scanId` for one walk, `scanIds` for a selection of up to 64 distinct walks, or omit both to use that Place. A missing requested walk produces a conflict. The client never substitutes the whole Place for a failed selection. [Scope tests](../../tests/unit/server/scene_agent_routes.test.ts)
+
+```json
+{"question":"What measurements should I check before a remodel?", "task":"remodel", "scanIds":["first-walk","second-walk"]}
+```
+
+A reply includes `answer`, `source`, `mode`, `toolsUsed`, `evidence` and `actions`. Modes are `evidence` for a direct Scan answer, `context` for a model answer from the brief, and `tools` when the model requested more evidence. Only a tap opens a view. If the server returns 409, reload the Place and ask again. [Route cases](../../tests/unit/server/scene_agent_routes.test.ts) and [client handling](../../tests/unit/node/scene_client.test.ts)
+
+## External agents
+
+Follow [client setup](AGENT_MCP.md#agents) for Hermes, OpenClaw, Claude and other MCP hosts. On the private listener use the Bearer header with `POST /api/mcp`. Discover tools with `tools/list`, call `list_places`, then use `describe_place` for a walk ID. The [tool tests](../../tests/unit/server/agent_mcp_server.test.ts) exercise all seven tasks plus `overview`. A typical MCP call after initialization looks like this.
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": 1,
+  "method": "tools/call",
+  "params": {"name":"scene_brief","arguments":{"place":"example-flat","scan":"kitchen-walk","task":"recipes"}}
+}
+```
+
+Read the returned guidance before following `nextTools`. A photo sighting is an unconfirmed clue. Inventory counts cover positioned objects. Check the scope of each follow-up, since some tools address the entire Place. Reserve spatial access for a client that needs geometry. A facts key cannot submit chat turns, change the room or operate equipment. [MCP permissions](../../tests/unit/server/agent_mcp_server.test.ts) · [Place source tests](../../tests/unit/server/agent_mcp_place_source.test.ts)
+
+## How the agent works
+
+| Reference | What transfers to Scan | Boundary |
+| --- | --- | --- |
+| [XR Harness](https://github.com/X-Square-Robot/xr-harness#how-it-works) connects a planning layer, a step coordinator and a device runtime. | A goal selects evidence. The Hub can request a bounded set of reads. Scan checks the current selection and permissions before returning an answer. The next turn observes the updated scene. | The person chooses a view or takes another scan. Scan has no robot control loop or VLA backend. |
+| [Home Assistant MCP](https://www.home-assistant.io/integrations/mcp_server/) exposes selected entities and sets of tools. | The owner grants a particular Place and chooses facts or spatial access. | Direct chat and external tool access have separate permissions. |
+| [Companion Avatar](https://github.com/companionintelligence/companion-avatar/blob/main/docs/avatar.md#drawn-avatars-the-green-orb) signals conversational state with light. | The same visual language follows the user through capture and review. | Scan renders a toolbar overlay. Native headset world anchoring and continuous voice are separate work. |
+
+The Hub receives a text projection, the question and bounded recent history. Keep secrets out of typed questions. The projection excludes scan IDs, arbitrary label text, precise coordinates, media and audio. Other capture, reconstruction and MCP routes retain their own policies. The server rechecks the selected evidence and grant before inference, fallback, tool reads and release. It does not replay questions from an offline queue. [Hub tests](../../tests/unit/server/scene_agent_hub.test.ts) · [Evidence freshness](../../tests/unit/server/agent_mcp_place_source.test.ts) · [Queue tests](../../tests/unit/node/sw_offline_queue.test.ts)
+
+The six internal tools are `scene_inventory`, `scene_examples`, `scene_dimensions`, `capture_gaps`, `find_kind` and `offer_view`. They are limited to the current selection. Open-ended questions allow up to two tool calls in one round. The app builds navigation controls from known view names and observed categories. It never runs model text as a command. Recognized workshop checks and simple exact counts use deterministic replies to avoid invented safety distances or mixed categories. Wording in other answers can still be wrong. [Tool tests](../../tests/unit/node/scene_client.test.ts) · [Response checks](../../tests/unit/server/scene_agent_routes.test.ts)
