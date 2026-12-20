@@ -150,8 +150,20 @@ public final class Check extends Activity {
                     target.onStart(id);
                 }
                 @Override public void onDone(String id) { target.onDone(id); }
-                @Override public void onError(String id) { mark("error"); target.onError(id); }
-                @Override public void onError(String id, int code) { mark("error " + code); target.onError(id, code); }
+                // Stop can produce an error after the replacement's clock
+                // has started. Keep its original listener's timeline and
+                // still pass the ID to the production filter.
+                private void markError(String id, String suffix) {
+                    capture.mark((capture.matches(id) ? "error" : "stale-error") + suffix);
+                }
+                @Override public void onError(String id) {
+                    markError(id, "");
+                    target.onError(id);
+                }
+                @Override public void onError(String id, int code) {
+                    markError(id, " " + code);
+                    target.onError(id, code);
+                }
                 @Override public void onStop(String id, boolean interrupted) { target.onStop(id, interrupted); }
             });
         }
