@@ -3,7 +3,7 @@ import { publishVisibleViewport } from '../ui/keyboard.ts'
 import { overArSession } from '../ui/top-layer.ts'
 import { makeOrb, localReader } from './scene-orb.ts'
 import { installedDictation } from './scene-dictation.ts'
-import { GUIDE_QUESTION, SceneRequestError } from './scene-client.ts'
+import { GUIDE_QUESTION, PLAN_QUESTION, REVIEW_QUESTION, SceneRequestError } from './scene-client.ts'
 import { tagCounts, walkChange } from './walk-context.ts'
 import { liveTagPicker } from './live-tag-picker.ts'
 import './scene-companion.css'
@@ -37,7 +37,7 @@ const examples: Array<[LucideName, string, string, string[]]> = [
   ['house', 'Cook with what I have', 'Suggest a recipe using only ingredients I confirm. What do I need to check?', ['tomato', 'garlic', 'pasta', 'rice', 'egg', 'cheese', 'oven', 'refrigerator']],
   ['pencil', 'Write a garden poem', 'Write a short poem about my garden using details from this scan.', ['plant', 'tree', 'flower', 'fern', 'bench', 'potted plant']],
   ['layers', 'Build a pillow fort', 'How could we build a pillow fort with the cushions and blankets here?', ['blanket', 'pillow', 'cushion', 'sheet', 'sofa']],
-  ['triangle-alert', 'Review workshop hazards', 'Which possible fire hazards in my workshop should I inspect in person? What can’t the scan tell us?', ['saw', 'paint can', 'power strip', 'heater', 'workbench']],
+  ['triangle-alert', 'Review workshop hazards', 'Which possible fire hazards in my workshop should I inspect in person? What can’t the scan tell us?', ['saw', 'power saw', 'paint can', 'power strip', 'heater', 'workbench', 'work glove', 'vise']],
   ['ruler', 'Plan a remodel', 'What should I measure or photograph before remodeling this space?', ['window', 'cabinet', 'sink', 'doorway', 'wall']],
   ['box', 'Check a PC build', 'Make a PC equipment checklist for this bench. Which part labels need a close-up?', ['computer', 'screwdriver', 'cable', 'keyboard', 'mouse']],
   ['search', 'Check my packing', 'Help me pack. Which travel items should I double-check before leaving?', ['suitcase', 'backpack', 'charger', 'headphones']],
@@ -317,10 +317,16 @@ export function mountSceneCompanion({ host, surface, scope, ask, onAction, walkL
       : 'No camera images. Use Find to inspect the tags in this walk.'
     const score = (hints: string[]) => hints.filter(tag => labels.has(tag)).length
     const ranked = examples.slice().sort((a, b) => score(b[3]) - score(a[3]))
-    if (empty) addPrompt('scan-line', 'Plan a room scan', 'How should I plan a room scan before I start taking photos?', false)
-    else if (surface === 'scanner') addPrompt('scan-line', 'What should I scan next?', GUIDE_QUESTION, false)
-    else if (scope()?.canCompare) addPrompt('layers', 'Compare these scans', 'What changed between these two scans?', false)
-    ranked.forEach(([icon, name, question], i) => addPrompt(icon, name, question, empty || i >= (surface === 'scanner' ? 2 : 3)))
+    let slots = 3
+    if (empty) {
+      addPrompt('scan-line', 'Plan a room scan', PLAN_QUESTION, false)
+      slots = 0
+    } else if (surface === 'scanner') {
+      addPrompt('scan-line', 'What should I scan next?', GUIDE_QUESTION, false)
+      if (labels.size) addPrompt('search', 'Check my tags', REVIEW_QUESTION, false)
+      slots = labels.size ? 1 : 2
+    } else if (scope()?.canCompare) addPrompt('layers', 'Compare these scans', 'What changed between these two scans?', false)
+    ranked.forEach(([icon, name, question], i) => addPrompt(icon, name, question, i >= slots))
   }
   if (surface === 'editor') {
     const hint = document.createElement('p')

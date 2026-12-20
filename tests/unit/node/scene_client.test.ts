@@ -1,8 +1,45 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { askScene, summarizeWalk, SceneRequestError } from '../../../src/agents/scene-client.ts'
+import { askScene, summarizeWalk, SceneRequestError, REVIEW_QUESTION, PLAN_QUESTION } from '../../../src/agents/scene-client.ts'
 import { liveQuestion, liveFacts, taskFor, sceneTurn } from '../../../server/scene_agent/scene.ts'
 import { NANODET_OBJECT_LABELS } from '../../../src/shared/quest-frame-tags.ts'
+
+test('walking review prioritizes uncertain sightings and never treats unknowns as a highlight target', async t => {
+  t.mock.method(globalThis, 'fetch', () => assert.fail('Local walk review sent to a server'))
+  const labels = ['private item 25', 'chair', 'lamp', 'chair', 'chair', 'lamp', 'chair', 'table']
+  const ask = (question: string, names: string[], tracking = true) => {
+    const live = summarizeWalk(names.map((label, i) => ({ label, i })), row => row.i < 6, tracking, 0)
+    return askScene({ live }, question, [], new AbortController().signal)
+  }
+  const review = await ask(REVIEW_QUESTION, labels)
+  assert.equal(review.local, true)
+  assert.equal(review.cameraAction, undefined)
+  assert.match(review.answer, /chair · 3 of 4/)
+  assert.doesNotMatch(JSON.stringify(review), /private item|find:object/)
+  assert.deepEqual(review.actions?.map(a => a.id), ['find:chair', 'find:lamp', 'things', 'guide'])
+  const lost = await ask('Check my tags', labels, false)
+  assert.match(lost.answer, /Recover tracking/)
+  assert.equal(lost.actions?.some(a => a.id.startsWith('find:')), false)
+  const empty = await ask(REVIEW_QUESTION, [])
+  assert.deepEqual(empty.actions?.map(a => a.id), ['guide'])
+  const plan = await ask(PLAN_QUESTION, [])
+  assert.equal(plan.local, true)
+  assert.match(plan.answer, /floor.*ceiling/)
+  assert.match(plan.answer, /camera access/)
+})
+
+test('workshop Find prefers literal tags, then named subtypes, without matching private notes', async () => {
+  const names = ['power saw', 'hanging bag', 'shelving unit', 'fluorescent light', 'borrowed saw from garage']
+  const live = summarizeWalk(names.map(label => ({ label })), () => false, true, 1)
+  const find = (name: string) => askScene({ live, walkLabels: () => names }, 'Find the ' + name, [], new AbortController().signal)
+  for (const [i, phrase] of ['saws', 'bags', 'shelves', 'lights'].entries())
+    assert.equal((await find(phrase)).cameraAction, 'find:' + names[i])
+  assert.equal((await find('red saw')).cameraAction, undefined)
+  names.push('saw')
+  assert.equal((await find('saw')).cameraAction, 'find:saw')
+  names.shift()
+  assert.equal((await find('power saw')).cameraAction, undefined)
+})
 
 test('room anchors stay specific and local Find prioritizes the literal tag over a user phrase', async () => {
   const names = ['wall art', 'screen', 'storage', 'couch', 'artwork in private notes', 'other']

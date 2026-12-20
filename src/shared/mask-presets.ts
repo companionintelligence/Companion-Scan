@@ -26,8 +26,8 @@ export const MASK_PRESETS = [
   },
   {
     view: 'Wide views', id: 'workshop-wide', label: 'Workshop',
-    focusLabels: ['saw'],
-    prompt: 'work glove, saw, shelf, fluorescent light, bag, screwdriver, cable, workbench, hammer, drill, wrench, vise',
+    focusLabels: ['power saw'],
+    prompt: 'work glove, power saw, shelving unit, fluorescent light, hanging bag, screwdriver, cable, workbench, hammer, drill, wrench, vise, saw, bag, shelf',
     guidance: 'Include each shelf and the full workbench before moving in on tools.',
   },
   {

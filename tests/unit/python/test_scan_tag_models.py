@@ -19,7 +19,10 @@ ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "scripts"))
 import scan_tag_models as models
 from _torch_device import resolve_mask_device
-from grounded_sam2_worker import RequestError, detect_batch, detect_boxes, encode_instance, repeats_mask, segment, with_memory_retry
+from grounded_sam2_worker import (
+    GroundingDinoDetector, KeyframeDetector, RequestError, detect_batch, detect_boxes, encode_instance,
+    repeats_mask, segment, with_memory_retry,
+)
 
 
 class Tensor:
@@ -34,6 +37,47 @@ class Tensor:
 
 
 class GroundedBatch(unittest.TestCase):
+    def test_reuses_only_the_image_encoder_for_one_photo_even_on_failure(self):
+        class Module:
+            def eval(self):
+                return self
+
+            def __call__(self, *args):
+                return self.forward(*args)
+
+        with patch.object(GroundingDinoDetector, "__init__", return_value=None):
+            detector = KeyframeDetector("fixture", "cpu")
+        detector._torch = SimpleNamespace(nn=SimpleNamespace(Module=Module))
+        encoder = Mock(training=False, side_effect=lambda raw, mask: raw)
+        backbone = SimpleNamespace(conv_encoder=encoder)
+        detector._model = SimpleNamespace(model=SimpleNamespace(backbone=backbone))
+        labels = ["saw", "bag", "glove"]
+        prompts = []
+
+        def detect(raw, prompt, threshold, text_threshold):
+            # The shared detector also takes this lock inside each call.
+            with detector._lock:
+                self.assertEqual(backbone.conv_encoder(raw, None), raw)
+                prompts.append(prompt)
+                if raw == b"fail" and prompt == ["saw"]:
+                    raise MemoryError()
+                return 128, 48, [], [], []
+
+        detector.detect = detect
+        for raw in (b"first", b"second"):
+            detect_boxes(raw, labels, .3, detector, labels[:2])
+            self.assertIs(backbone.conv_encoder, encoder)
+        self.assertEqual(prompts, [labels, ["saw"], ["bag"]] * 2)
+        self.assertEqual(encoder.call_count, 2)
+        with self.assertRaises(MemoryError):
+            detect_boxes(b"fail", labels, .3, detector, labels[:2])
+        self.assertIs(backbone.conv_encoder, encoder)
+        detect_boxes(b"retry", labels, .3, detector)
+        self.assertEqual(encoder.call_count, 4)
+        encoder.training = True
+        detect_boxes(b"uncached", labels, .3, detector, labels[:2])
+        self.assertEqual(encoder.call_count, 7)
+
     def test_focus_recovers_other_trunks_without_evicting_or_repeating_wide_hits(self):
         detector = Mock()
         detector.detect.side_effect = [

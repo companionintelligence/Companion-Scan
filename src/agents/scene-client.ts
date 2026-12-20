@@ -1,6 +1,6 @@
 import { apiCredentials, apiUrl, appHasNoServer } from '../shared/api-base.ts'
 import { noQueueHeaders } from '../project/frame-sync.ts'
-import { briefKind, requestedKind } from '../shared/scene-tasks.ts'
+import { briefKind, lookupKind, requestedKind } from '../shared/scene-tasks.ts'
 import { squeezeText } from '../shared/tag-limits.ts'
 import type { SceneReply, SceneTurn } from './scene-companion.ts'
 
@@ -29,17 +29,52 @@ export function summarizeWalk<T extends { label: string }>(
 
 export class SceneRequestError extends Error {}
 export const GUIDE_QUESTION = 'What should I scan next? What detail is missing from my walk?'
+export const PLAN_QUESTION = 'How should I plan a room scan before I start taking photos?'
+export const REVIEW_QUESTION = 'Which tags need a closer look?'
 const actions = { things: 'Show things', more: 'Scan options', guide: 'Guide rescan', plan: 'Show floor plan', photos: 'Review photos' }
 
 type WalkTarget = { live: ReturnType<typeof summarizeWalk>; walkLabels?: () => string[] }
 type Target = WalkTarget | { slug: string; scanIds: string[] | null; token: string }
 const removeRequestEnding = (text: string) => text.replace(/[.!?]+$/, '').replace(/,? please$/, '').trim()
 
+// This is a snapshot, never a count of distinct objects. Only a deliberate tap
+// on a still-present name starts a highlight. Keep custom text out of answers.
+function reviewWalk(live: WalkTarget['live']): SceneReply {
+  const rows = live.observations.filter(row => row.uncertain > 0)
+    .sort((a, b) => b.uncertain - a.uncertain)
+  const list = rows.slice(0, 4).map(row => {
+    const name = row.kind === 'object' ? 'Other tags' : row.kind
+    return name + ' · ' + row.uncertain + ' of ' + row.count
+  })
+  const summary = list.length ? 'Check these sightings from another angle\n' + list.join('\n')
+    : live.observations.length ? 'No tags are flagged in this list. Check for repeated sightings in Things.'
+    : 'There are no tags to review yet. Use the guide to check coverage.'
+  const detail = !live.tracking ? 'Recover tracking before trying to find a tag.'
+    : rows.length > list.length || live.truncated ? 'The list is partial. Open Things to review more.' : ''
+  const matches = live.tracking ? rows.filter(row => row.kind !== 'object').slice(0, 2) : []
+  return {
+    local: true, source: 'On this device', answer: [summary, detail].filter(Boolean).join('\n\n'),
+    actions: [
+      ...matches.map(({ kind }) => ({ id: 'find:' + kind, label: 'Find ' + kind })),
+      ...(live.observations.length ? [{ id: 'things', label: actions.things }] : []),
+      { id: 'guide', label: actions.guide },
+    ],
+  }
+}
+
 /** Keep direct camera commands, including any private names, out of chat history. */
 function walkCommand({ live, walkLabels }: WalkTarget, question: string): SceneReply | null {
   const request = squeezeText(question).toLowerCase().replace(/^(?:(?:can|could|would) you )?(?:please )?/, '')
   const command = removeRequestEnding(request)
   const result = { local: true, source: 'On this device' }
+  if (command === removeRequestEnding(REVIEW_QUESTION.toLowerCase()) ||
+      /^(?:check|review) (?:my |the )?(?:uncertain |tentative )?tags$/.test(command)) return reviewWalk(live)
+  if (command === removeRequestEnding(PLAN_QUESTION.toLowerCase())) {
+    return { ...result, answer: 'Start where you can see a corner. Include the floor, then tilt up to the ceiling. ' +
+      'Sweep each wall slowly and return to the first corner. Check doorways from both sides.\n\n' +
+      'Tracking preview can work without images. For photos, use a scanner with camera access.',
+      actions: [{ id: 'guide', label: actions.guide }] }
+  }
   if (/^(?:undo|rename|relabel|delete)\b/.test(command)) {
     return { ...result, answer: 'Open Things to review a tag, or save the walk and edit it in the viewer.',
       actions: [{ id: 'things', label: actions.things }] }
@@ -67,7 +102,7 @@ function walkCommand({ live, walkLabels }: WalkTarget, question: string): SceneR
   }
   if (!kind) {
     const category = requestedKind(group.replace(/^(?:the|my) /, ''))
-    if (category) kind = named.get(category)
+    if (category) kind = lookupKind(category, name => named.get(name))
   }
   if (!kind && /^(?:show me |where )/.test(command)) return null
   if (!kind || kind === 'object') return { ...result, answer: 'I couldn’t match that name. Choose Find a tag to see the names in this walk.',

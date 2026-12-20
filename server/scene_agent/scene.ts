@@ -1,6 +1,6 @@
 /** Scoped, text-only views for the same conversation in capture and review. */
 import { z } from 'zod'
-import { briefKind, SCENE_TASKS, type SceneTask } from '../../src/shared/scene-tasks.ts'
+import { briefKind, lookupKind, SCENE_TASKS, type SceneTask } from '../../src/shared/scene-tasks.ts'
 import type { sceneBrief } from '../agent_mcp/scene_brief.ts'
 import type { SceneHubTurn } from './hub.ts'
 
@@ -142,9 +142,9 @@ export function sceneTurn(facts: ReturnType<typeof savedFacts | typeof liveFacts
     if (!await current()) throw new Error('Scene changed')
     if (name === 'find_kind' && Object.keys(args).length === 1 && typeof args.kind === 'string') {
       const kind = briefKind(args.kind)
-      const match = kind !== 'object' && facts.index.find(row => row.kind === kind)
+      const match = kind !== 'object' && lookupKind(kind, label => facts.index.find(row => row.kind === label))
       if (!match) return { observed: false, caution: 'Unknown or missing from this list. This does not establish absence.' }
-      found.add(kind)
+      found.add(match.kind)
       return { observed: true, ...match }
     }
     if (name === 'offer_view' && Object.keys(args).length === 1 && facts.available.includes(args.view as View)) {
