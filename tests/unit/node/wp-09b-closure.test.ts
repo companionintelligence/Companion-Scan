@@ -476,3 +476,10 @@ test('a record does not share its taps with the list it was made from', () => {
   taps[0]!.rangeM = 99
   assert.equal(record.taps[0]!.rangeM, 2)
 })
+
+test('a recovery never counts the distance between two tracking origins', () => {
+  const frame = (x: number, epoch: number) => ({ position: { x, y: 0, z: 0 }, epoch })
+  const walk = [frame(1, 0), frame(3, 0), frame(NaN, 1), frame(100, 1), frame(101, 1)]
+  assert.equal(pathLengthM(walk), 3)
+  assert.equal(pathLengthM(walk, 1), 1)
+})

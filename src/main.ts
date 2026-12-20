@@ -1089,7 +1089,7 @@ async function main() {
   // The LiDAR layer's depth points, when the person turned the layer on (src/ar/lidar-layer.ts): its own cloud, since a depth point
   // is not a feature point and is thinned on its own grid (src/scene/lidar-cloud.ts). Empty, and written nowhere, with the layer off.
   const lidarCloud = new LidarCloud()
-  const poseHistory: Pose[] = []
+  const poseHistory: Array<Pose & { epoch?: number }> = []
   const scanner = new RoomScanner()
   // Room-loop drift readout (wave 09/0006). Inert unless ?debug=pose; the
   // reference pose is the first tracked pose of the session, which is what the
@@ -3926,7 +3926,11 @@ async function main() {
         ? `[scan] tracking degraded (${provider.trackingStatus()}) — not recording points until it recovers`
         : '[scan] tracking recovered — recording points again')
     }
-    if (provider.isTracking() && poseIsFinite(frame.pose) && !held) poseHistory.push(frame.pose)
+    // Keep the frame boundary with the pose. The provider may still report
+    // isTracking() during a loss, before the next origin has been recovered.
+    if (trackingUsable && provider.isTracking() && poseIsFinite(frame.pose) && !held) {
+      poseHistory.push({ ...frame.pose, epoch: frame.epoch })
+    }
     geoSession.onFrame(frame.pose, trackingUsable && !held)
 
     // Live geometry is available only when the experimental flag is enabled.

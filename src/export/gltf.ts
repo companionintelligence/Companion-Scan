@@ -231,7 +231,7 @@ export interface ExportData {
   store: Pick<DetectionStore, 'currentRunDetections' | 'sessionId' | 'serverSessionOfThisRun'>
   simulation?: SimulationExport
   pointCloud: PointCloud
-  poseHistory: Pose[]
+  poseHistory: Array<Pose & { epoch?: number }>
   scanEntry?: ScanEntry   // project/floor/room assignment (optional)
   geoFix?: GeoFix         // GPS/bearing/address: the best fix of the walk's first minute, else the one at export (optional)
   geoSession?: GeoSession | null   // what the walk recorded of where it was and which way it faced (src/world/geo-session.ts); absent or null: not recorded
@@ -494,6 +494,14 @@ export async function exportToGLB(data: ExportData, options: ExportOptions = {})
     const geo = new THREE.BufferGeometry()
     geo.setAttribute('position', new THREE.BufferAttribute(positions, 3))
 
+    // Counts by tracking epoch cannot reconstruct membership if late points
+    // arrive out of order. Keep one POINTS mesh for existing readers and
+    // bind each vertex to its own origin when more than one was recorded.
+    const epochs = pointCloud.toEpochArray?.()
+    if (epochs && epochs.length !== pointCloud.count) throw new Error('Mismatched point epochs')
+    const mixed = epochs?.some(epoch => epoch !== epochs[0])
+    if (epochs && mixed) geo.setAttribute('_FRAME_EPOCH', new THREE.BufferAttribute(epochs, 1))
+
     // Colour each point based on height (heatmap: blue=floor → red=ceiling)
     const colors = new Float32Array(pointCloud.count * 3)
     const { min: bbMin, max: bbMax } = pointCloud.boundingBox()
@@ -509,7 +517,10 @@ export async function exportToGLB(data: ExportData, options: ExportOptions = {})
     const mat = new THREE.PointsMaterial({ vertexColors: true, size: 0.035, sizeAttenuation: true })
     const cloud = new THREE.Points(geo, mat)
     cloud.name = 'point-cloud'
-    cloud.userData = { type: 'slam_feature_points', count: pointCloud.count, roomName, floorName, ...nodeProvenance }
+    cloud.userData = {
+      type: 'slam_feature_points', count: pointCloud.count, roomName, floorName, ...nodeProvenance,
+      ...(epochs && !mixed ? { frameEpoch: epochs[0] } : {}),
+    }
     roomGroup.add(cloud)
   }
 
@@ -517,10 +528,20 @@ export async function exportToGLB(data: ExportData, options: ExportOptions = {})
   if (lidar) roomGroup.add(lidarGroup(lidar, { roomName, floorName }, nodeProvenance))
 
   // ── 2. Camera trajectory ────────────────────────────────────────────────────
-  if (poseHistory.length >= 2) {
-    const pathPositions = new Float32Array(poseHistory.length * 3)
-    for (let i = 0; i < poseHistory.length; i++) {
-      const p = poseHistory[i].position
+  // Recovery may change the origin. One line through every sample would
+  // draw a spurious diagonal across the room, even after tracking returns.
+  const segments: Array<{ start: number, count: number, epoch?: number }> = []
+  for (let start = 0; start < poseHistory.length;) {
+    const epoch = poseHistory[start].epoch
+    let end = start + 1
+    while (end < poseHistory.length && poseHistory[end].epoch === epoch) end++
+    if (end - start >= 2) segments.push({ start, count: end - start, epoch })
+    start = end
+  }
+  for (const [index, { start, count, epoch }] of segments.entries()) {
+    const pathPositions = new Float32Array(count * 3)
+    for (let i = 0; i < count; i++) {
+      const p = poseHistory[start + i].position
       pathPositions[i * 3]     = p.x
       pathPositions[i * 3 + 1] = p.y
       pathPositions[i * 3 + 2] = p.z
@@ -529,8 +550,11 @@ export async function exportToGLB(data: ExportData, options: ExportOptions = {})
     pathGeo.setAttribute('position', new THREE.BufferAttribute(pathPositions, 3))
     const pathMat = new THREE.LineBasicMaterial({ color: 0xffeb3b })
     const path = new THREE.Line(pathGeo, pathMat)
-    path.name = 'camera-path'
-    path.userData = { type: 'camera_trajectory', poseCount: poseHistory.length, roomName, floorName, ...nodeProvenance }
+    path.name = index === segments.length - 1 ? 'camera-path' : 'camera-path-segment-' + index
+    path.userData = {
+      type: 'camera_trajectory', poseCount: count, roomName, floorName, ...nodeProvenance,
+      ...(epoch === undefined ? {} : { frameEpoch: epoch }),
+    }
     roomGroup.add(path)
   }
 

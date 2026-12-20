@@ -73,6 +73,22 @@ The camera travels 56 cm from side to side at constant height over a six-second 
 
 The [scanner](../tests/unit/node/engine_config.test.ts) requests [XR8 world points](https://8thwall.org/docs/api/engine/xrcontroller/configure) and rejects empty slots. [Guidance](../tests/unit/node/rescan_guide.test.ts) should ask for another angle if the current segment has no map. Verify [client actions](../tests/unit/node/scene_client.test.ts) still allow skipping that step. Record photo-only labels separately from mapped points. Inference remains simulated throughout this test.
 
+### Check a loss and recovery
+
+Test the same translation with 54 black frames inserted after four seconds, simulating a 2.25-second obstruction. Keep the two checks separate. An uninterrupted pass still requires `--lateral` on the original video.
+
+```sh
+set -o pipefail
+node tests/support/xr8-parallax.mjs "$REPLAY/GameRoom" 14 --blackout | \
+  ffmpeg -v error -f rawvideo -pix_fmt rgb24 -s 640x480 -r 24 -i pipe:0 \
+    -pix_fmt yuv420p -f yuv4mpegpipe recovery.y4m
+npm run test:xr8:sim -- --upright --recovery --video "$PWD/recovery.y4m"
+```
+
+The [recovery check](../tests/support/rehearse-xr8.mjs) requires a path before the loss and new points and horizontal movement in a recovered tracking epoch. Inspect `segments.json` for each line's sample count, epoch and lateral error. Missing single-pose epochs have no drawable line. A reset on a strict lateral run leaves `segmented.glb` for investigation and fails the continuity check. A recovery pass says nothing about whether the two origins align.
+
+The [GLB tests](../tests/unit/node/glb_provenance.test.ts) verify separate camera lines with `extras.frameEpoch` and the unnormalized `_FRAME_EPOCH` vertex attribute on mixed clouds. One-epoch clouds carry the epoch on the node. A viewer ignoring the attribute may overlay unaligned points. [Distance checks](../tests/unit/node/wp-09b-closure.test.ts) exclude the jump between origins.
+
 ### Check calibrated WebXR depth separately
 
 The [offline estimator](../scripts/webxr_stereo.py) reads a saved WebXR session and writes a separate coloured GLB point cloud for inspection. Give it three ordered keyframe indices from a short sideways sweep in a static scene. Choose a centre view and another view about 14 cm either side. The [stereo tests](../tests/unit/python/test_webxr_stereo.py) cover two known depths and a rotated camera, image swaps, a flat crop, missing calibration and tracking changes. They run with the [CPU solver dependencies](../scripts/requirements-vps-cpu.txt).
