@@ -2,6 +2,7 @@ import { MASK_ENGINES, isCocoEngine, isOnnxEngine, ROOM_OBJECTS, ROOM_SURFACES }
 import { MASK_PRESETS } from '../shared/mask-presets.ts'
 
 type Kind = typeof MASK_ENGINES[number]['kind']
+type Preset = typeof MASK_PRESETS[number]
 
 const groups: Record<Kind, string> = {
   prompt: 'Custom labels',
@@ -19,6 +20,61 @@ export function showMaskAvailability(root: HTMLElement, report: unknown) {
     if (!isCocoEngine(entry.value) && !isOnnxEngine(entry.value)) continue
     const label = MASK_ENGINES.find(m => m.id === entry.value)!.label
     entry.textContent = staged.includes(entry.value) ? label : label + ' · Needs setup'
+  }
+}
+
+/** Edits can narrow a saved focus list. Only an explicit choice can add a different name. */
+function bindFocusPass(root: HTMLElement, engine: HTMLSelectElement, prompt: HTMLInputElement) {
+  const option = root.querySelector<HTMLElement>('#mask-focus-option')!
+  const toggle = root.querySelector<HTMLInputElement>('#mask-focus')!
+  const targets = root.querySelector<HTMLElement>('#mask-focus-targets')!
+  const first = root.querySelector<HTMLSelectElement>('#mask-focus-first')!
+  const second = root.querySelector<HTMLSelectElement>('#mask-focus-second')!
+  const drafts = new Map<string, { enabled: boolean; labels: readonly string[] }>()
+  let preset: Preset | undefined
+
+  function names() {
+    if (engine.value !== 'grounded-sam2' || /[.;]/.test(prompt.value)) return []
+    const labels = prompt.value.split(',').map(word => word.trim()).filter(Boolean)
+    // Match server normalization while preserving the spelling visible in the prompt.
+    return [...new Map(labels.map(label => [label.toLowerCase().replace(/\s+/gu, ' '), label])).values()]
+  }
+  function refresh() {
+    const available = names()
+    const draft = drafts.get(preset?.id ?? 'custom')
+    const wanted = draft?.labels ?? preset?.focusLabels ?? []
+    const selected = wanted.filter(label => available.includes(label))
+    option.hidden = available.length < 2
+    toggle.checked = !option.hidden && (draft?.enabled ?? !!preset) && selected.length > 0
+    targets.hidden = !toggle.checked
+    first.replaceChildren(...available.map(label => new Option(label, label)))
+    if (selected[0]) first.value = selected[0]
+    second.replaceChildren(new Option('None', ''), ...available.filter(label => label !== first.value)
+      .map(label => new Option(label, label)))
+    second.value = selected[1] ?? ''
+  }
+  function save() {
+    const labels = [first.value, second.value].filter(Boolean)
+    drafts.set(preset?.id ?? 'custom', { enabled: toggle.checked, labels })
+    refresh()
+  }
+  toggle.addEventListener('change', save)
+  first.addEventListener('change', () => {
+    if (first.value === second.value) second.value = ''
+    save()
+  })
+  second.addEventListener('change', save)
+  return {
+    sync(list?: Preset) {
+      preset = list
+      refresh()
+    },
+    payload() {
+      if (!toggle.checked) return {}
+      const available = names()
+      const focusLabels = [first.value, second.value].filter(label => available.includes(label))
+      return available.length >= 2 && focusLabels.length ? { focusLabels: focusLabels.join(', ') } : {}
+    },
   }
 }
 
@@ -40,6 +96,14 @@ export function bindMaskControls(root: HTMLElement) {
   const budget = root.querySelector<HTMLSelectElement>('#mask-budget')!
   const threshold = root.querySelector<HTMLSelectElement>('#mask-threshold')!
   const bioclip = root.querySelector<HTMLInputElement>('#mask-bioclip')!
+  const species = root.querySelector<HTMLInputElement>('#mask-species')!
+  const focusPass = bindFocusPass(root, engine, prompt)
+  function syncSpecies() {
+    species.disabled = !bioclip.checked
+    if (species.disabled) species.checked = false
+  }
+  syncSpecies()
+  bioclip.addEventListener('change', syncSpecies)
 
   for (const [kind, label] of Object.entries(groups)) {
     const group = document.createElement('optgroup')
@@ -64,7 +128,7 @@ export function bindMaskControls(root: HTMLElement) {
   const drafts = new Map<string, string>()
   let key = 'custom'
   let current: Kind = 'prompt'
-  let activePreset: typeof MASK_PRESETS[number] | undefined
+  let activePreset: Preset | undefined
   function selectModel() {
     const model = MASK_ENGINES.find(m => m.id === engine.value)
     if (!model) return
@@ -90,6 +154,7 @@ export function bindMaskControls(root: HTMLElement) {
   }
 
   function syncFilters() {
+    focusPass.sync(activePreset)
     const hint = !activePreset ? '' : !prompt.value.trim()
       ? 'An empty list searches for common room objects. Choose Reset list to restore these names.'
       : activePreset.view + ' · ' + activePreset.guidance
@@ -125,6 +190,8 @@ export function bindMaskControls(root: HTMLElement) {
   return () => ({
     engine: engine.value,
     bioclip: bioclip.checked,
+    ...(bioclip.checked && species.checked ? { species: true } : {}),
+    ...focusPass.payload(),
     ...(!prompt.disabled && prompt.value.trim() ? { prompt: prompt.value.trim() } : {}),
     ...(!forwardOption.hidden && forward.checked ? { preferForward: true } : {}),
     ...(budget.value !== '8' ? { maxFrames: Number(budget.value) } : {}),

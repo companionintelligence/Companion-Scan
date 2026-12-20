@@ -6,6 +6,7 @@ import base64
 import gc
 import hashlib
 import io
+from itertools import zip_longest
 import json
 import os
 from pathlib import Path
@@ -77,13 +78,42 @@ def encode_instance(detection, mask, predicted_iou):
             "maskPng": base64.b64encode(buf.getvalue()).decode("ascii")}
 
 
-def detect_boxes(raw, labels, threshold, detector):
+def detect_boxes(raw, labels, threshold, detector, focus=()):
     width, height, scores, boxes, names = detector.detect(raw, labels, threshold, 0.25)
-    return width, height, proposals(shape_detections(scores, boxes, names, width, height, len(scores)))
+    selected = proposals(shape_detections(scores, boxes, names, width, height, len(scores)))
+    if not focus or len(selected) == MAX_INSTANCES:
+        return width, height, selected
+    # The broad pass always wins its slots. Additional one-name queries recover
+    # repeated subjects even when the broad pass found one instance of that class.
+    groups = []
+    for label in focus:
+        w, h, detections = detect_boxes(raw, [label], threshold, detector)
+        if (w, h) != (width, height):
+            raise ValueError("Focused detection dimensions changed")
+        groups.append([dict(d, focusLabel=label) for d in detections if d["label"] == label])
+    for row in zip_longest(*groups):
+        selected = proposals([*selected, *(d for d in row if d is not None)])
+        if len(selected) == MAX_INSTANCES:
+            break
+    return width, height, selected
 
 
-def grounded(raw, labels, threshold, detector, processor, model, device, *, record_proposal=False):
-    boxes = detect_boxes(raw, labels, threshold, detector)
+def repeats_mask(item, pixels, kept):
+    """Compare at native resolution. Keep nested parts, reject competing copies."""
+    import numpy as np
+    for previous, packed in kept:
+        a, b = previous["areaPx"], item["areaPx"]
+        limit = .60 if previous["label"] == item["label"] else .85
+        if min(a, b) < limit * max(a, b):
+            continue
+        intersect = int(np.unpackbits(packed & pixels).sum())
+        if intersect >= limit * (a + b - intersect):
+            return True
+    return False
+
+
+def grounded(raw, labels, threshold, detector, processor, model, device, *, record_proposal=False, focus=()):
+    boxes = detect_boxes(raw, labels, threshold, detector, focus)
     return segment_boxes(raw, boxes, processor, model, device, record_proposal=record_proposal)
 
 
@@ -94,6 +124,10 @@ def segment_boxes(raw, boxes, processor, model, device, *, record_proposal=False
     width, height, selected = boxes
     instances = []
     if selected:
+        focused = any("focusLabel" in box for box in selected)
+        if focused:
+            import numpy as np
+            kept = []
         prompts = [[x, y, x+w, y+h] for x, y, w, h in (item["bbox"] for item in selected)]
         with Image.open(io.BytesIO(raw)) as image, torch.inference_mode():
             inputs = processor(images=image.convert("RGB"), input_boxes=[prompts], return_tensors="pt")
@@ -104,6 +138,13 @@ def segment_boxes(raw, boxes, processor, model, device, *, record_proposal=False
                 mask = processor.post_process_masks(output.pred_masks[:, i:i+1].cpu(), sizes)[0][0, 0]
                 instance = encode_instance(item, mask.numpy(), output.iou_scores[0, i, 0].item())
                 if instance:
+                    if focused:
+                        pixels = np.packbits(mask.numpy())
+                        if "focusLabel" in item:
+                            if repeats_mask(instance, pixels, kept):
+                                continue
+                            instance["focusLabel"] = item["focusLabel"]
+                        kept.append((instance, pixels))
                     if record_proposal:
                         instance["detectorBoxPxXYWH"] = item["bbox"]
                     instances.append(instance)
@@ -116,13 +157,13 @@ def read_frame(path):
     return path.read_bytes()
 
 
-def detect_batch(paths, detector, labels, threshold):
+def detect_batch(paths, detector, labels, threshold, focus=()):
     """Keep only bounded, native Python proposals between GPU stages."""
     results = []
     for path in paths:
         started = time.monotonic()
         raw = read_frame(path)
-        boxes = detect_boxes(raw, labels, threshold, detector)
+        boxes = detect_boxes(raw, labels, threshold, detector, focus)
         results.append((hashlib.sha256(raw).hexdigest(), boxes, time.monotonic() - started))
     return results
 
@@ -167,6 +208,8 @@ def main():
     parser.add_argument("--device", default="auto")
     parser.add_argument("--engine", choices=["grounded-sam2", "room-crosscheck", *extra.MASK_ENGINES, *yolo_masks.ENGINES, "megadetector-sam2"], default="grounded-sam2")
     parser.add_argument("--bioclip", action="store_true")
+    parser.add_argument("--species", action="store_true")
+    parser.add_argument("--focus", action="append", default=[])
     parser.add_argument("--scan-id")
     parser.add_argument("--evidence-only", action="store_true")
     parser.add_argument("--raw-masks", action="store_true", help="Return only 2D evidence for local fusion")
@@ -175,6 +218,11 @@ def main():
     if len(args.frame) > 16 or any(not re.fullmatch(r"kf-[0-9]+\.(?:jpe?g|png)", f, re.I) for f in args.frame):
         parser.error("Expected up to 16 keyframe names")
     labels = parse_labels(args.prompt)
+    if args.species and not args.bioclip:
+        parser.error("Species comparison requires BioCLIP")
+    if args.focus and (args.engine != "grounded-sam2" or len(labels) < 2 or len(args.focus) > 2 or
+                       len(set(args.focus)) != len(args.focus) or any(name not in labels for name in args.focus)):
+        parser.error("Choose one or two distinct focus labels from a multi-label Grounded SAM 2 prompt")
     cross = args.engine == "room-crosscheck"
     if cross != bool(args.rf_evidence) or (args.evidence_only and (args.engine != "rf-detr-seg-small" or labels or args.bioclip)):
         parser.error("Expected a paired RF-DETR Small and Grounded SAM 2 job")
@@ -263,7 +311,7 @@ def infer(args, labels, chosen, torch):
                 # A shared GPU may only have room for one model. Detect every frame first
                 # and release DINO before loading SAM. Never cache the full JPEG batch.
                 prepared = detect_batch((args.session_dir / f for f in args.frame),
-                                        detector, labels, args.threshold)
+                                        detector, labels, args.threshold, args.focus)
                 del detector
                 gc.collect()
                 torch.cuda.empty_cache()
@@ -279,7 +327,8 @@ def infer(args, labels, chosen, torch):
                 return segment_boxes(raw, boxes, processor, model, device)
         else:
             def run(raw):
-                return grounded(raw, labels, args.threshold, detector, processor, model, device, record_proposal=wildlife)
+                return grounded(raw, labels, args.threshold, detector, processor, model, device,
+                                record_proposal=wildlife, focus=args.focus)
 
     if cross:
         revisions.update(evidence["models"])
@@ -287,13 +336,15 @@ def infer(args, labels, chosen, torch):
     suggest = None
     if args.bioclip:
         try:
-            suggest = extra.bioclip(device, min_side=64 if wildlife else 20)
+            suggest = extra.bioclip(device, min_side=64 if wildlife else 20, species=args.species)
         except ModuleNotFoundError:
             return 78
         revisions[extra.BIO] = extra.REVISIONS[extra.BIO]
     data = {"schemaVersion": 1, "models": revisions, "device": device_label, "engine": args.engine,
             "scanId": args.scan_id, "sessionId": args.session_dir.name,
             "labels": labels, "threshold": args.threshold, "maxInstancesPerFrame": MAX_INSTANCES, "frames": []}
+    if args.focus:
+        data["focusLabels"] = args.focus
     size = 0
     for index, file in enumerate(args.frame):
         combine = (lambda frame: room.combine(frame, evidence["frames"][index], MAX_INSTANCES)) if cross else None

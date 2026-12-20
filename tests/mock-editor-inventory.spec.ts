@@ -307,8 +307,13 @@ test.describe('editor inventory fixes with a loaded world', () => {
       await expect(page.locator('#mask-preset-reset')).toBeHidden()
       await expect(page.locator('#mask-forward')).toBeHidden()
       await expect(page.locator('#mask-bioclip')).not.toBeChecked()
+      await expect(page.locator('#mask-focus')).toBeChecked()
+      await expect(page.locator('#mask-focus-first')).toHaveValue(profile.focusLabels[0])
+      await expect(page.locator('#mask-focus-second')).toHaveValue(profile.focusLabels[1] ?? '')
+      await expect(page.locator('#mask-species')).toBeDisabled()
       expect(await page.locator('#grounded-sam2-options').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
       await prompt.fill(profile.id + ' draft')
+      await expect(page.locator('#mask-focus')).toBeHidden()
     }
     await list.selectOption('custom')
     await expect(prompt).toHaveValue('custom saw')
@@ -326,7 +331,67 @@ test.describe('editor inventory fixes with a loaded world', () => {
     await expect.poll(() => captured.posts.length).toBe(1)
     const { payload } = captured.posts[0]!.body
     expect(payload).toMatchObject({ engine: 'grounded-sam2', prompt: 'garden draft', bioclip: false })
-    for (const key of ['preset', 'preferForward', 'maxFrames']) expect(payload).not.toHaveProperty(key)
+    for (const key of ['preset', 'preferForward', 'maxFrames', 'focusLabels', 'species']) expect(payload).not.toHaveProperty(key)
+  })
+
+  test('focus follows only requested names and keeps custom choices separate on mobile', async ({ page }) => {
+    await page.setViewportSize({ width: 360, height: 800 })
+    const captured = await openEditor(page)
+    await openScanPanel(page)
+    await page.locator('#queue-section > summary').click()
+    await page.selectOption('#job-type', 'grounded-sam2')
+    const prompt = page.locator('#grounded-sam2-prompt')
+    const focus = page.getByRole('checkbox', { name: 'Run a focused pass' })
+    const first = page.getByRole('combobox', { name: 'Focus on', exact: true })
+    const second = page.getByRole('combobox', { name: 'Also check', exact: true })
+    const queue = async () => {
+      const index = captured.posts.length
+      await page.click('#btn-queue-job')
+      await expect.poll(() => captured.posts.length).toBe(index + 1)
+      return captured.posts[index]!.body.payload
+    }
+    await prompt.fill('tree trunk, Tree  trunk')
+    await expect(focus).toBeHidden()
+    await prompt.fill('fern, twig, stem')
+    await expect(focus).not.toBeChecked()
+    expect(await queue()).not.toHaveProperty('focusLabels')
+    await focus.check()
+    await expect(first).toHaveValue('fern')
+    await first.selectOption('twig')
+    await second.selectOption('stem')
+    await expect(second.locator('option')).toHaveText(['None', 'fern', 'stem'])
+    await first.selectOption('stem')
+    await expect(second).toHaveValue('')
+    await expect(second.locator('option')).toHaveText(['None', 'fern', 'twig'])
+    expect(await queue()).toMatchObject({ focusLabels: 'stem' })
+    await first.selectOption('twig')
+    await second.selectOption('stem')
+    expect(await queue()).toMatchObject({ focusLabels: 'twig, stem' })
+    await page.selectOption('#mask-preset', 'forest-wide')
+    await prompt.fill('plant, rock, shrub')
+    await expect(first).toHaveValue('rock')
+    await expect(second).toHaveValue('')
+    expect(await queue()).toMatchObject({ focusLabels: 'rock', prompt: 'plant, rock, shrub' })
+    await prompt.fill('plant, leaf, shrub')
+    await expect(focus).not.toBeChecked()
+    expect(await queue()).not.toHaveProperty('focusLabels')
+    await page.click('#mask-preset-reset')
+    await expect(focus).toBeChecked()
+    await focus.uncheck()
+    await page.selectOption('#mask-preset', 'custom')
+    await expect(first).toHaveValue('twig')
+    await expect(second).toHaveValue('stem')
+    await page.selectOption('#mask-preset', 'forest-wide')
+    await expect(focus).not.toBeChecked()
+    await page.check('#mask-bioclip')
+    await page.check('#mask-species')
+    await page.uncheck('#mask-bioclip')
+    await expect(page.locator('#mask-species')).toBeDisabled()
+    await page.check('#mask-bioclip')
+    await expect(page.locator('#mask-species')).not.toBeChecked()
+    const payload = await queue()
+    expect(payload).not.toHaveProperty('focusLabels')
+    expect(payload).not.toHaveProperty('species')
   })
 
   for (const filter of ['', 'SSD, fan']) {
@@ -346,7 +411,7 @@ test.describe('editor inventory fixes with a loaded world', () => {
         await picker.selectOption(model)
         await expect(prompt).toHaveValue('')
         await expect(prompt).toHaveAccessibleName('Exact export class names, separated by commas')
-        for (const id of ['mask-preset', 'mask-forward', 'mask-filters']) await expect(page.locator('#' + id)).toBeHidden()
+        for (const id of ['mask-preset', 'mask-forward', 'mask-filters', 'mask-focus']) await expect(page.locator('#' + id)).toBeHidden()
         await prompt.fill(model === 'yolo26-seg' ? filter : 'cable')
       }
       await picker.selectOption('yolo26-seg')
@@ -358,6 +423,7 @@ test.describe('editor inventory fixes with a loaded world', () => {
       if (filter) expect(payload).toHaveProperty('prompt', filter)
       else expect(payload).not.toHaveProperty('prompt')
       expect(payload).not.toHaveProperty('preferForward')
+      expect(payload).not.toHaveProperty('focusLabels')
     })
   }
 
@@ -382,8 +448,7 @@ test.describe('editor inventory fixes with a loaded world', () => {
     for (const key of ['threshold', 'maxFrames', 'prompt', 'preferForward']) expect(payload).not.toHaveProperty(key)
   })
 
-  test('review 2D masks and unconfirmed BioCLIP suggestions, refusing changed or unrelated evidence', async ({ page }) => {
-    const captured = await openEditor(page)
+  async function maskPhoto(page: Page) {
     const { jpeg, png } = await page.evaluate(() => {
       const canvas = document.createElement('canvas')
       canvas.width = 80
@@ -397,6 +462,98 @@ test.describe('editor inventory fixes with a loaded world', () => {
     })
     const photo = Buffer.from(jpeg, 'base64')
     const sha256 = createHash('sha256').update(photo).digest('hex')
+    return { photo, sha256, png }
+  }
+
+  test('verified focused masks show local species suggestions without relabeling or an external lookup', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 })
+    const captured = await openEditor(page)
+    const { photo, sha256, png } = await maskPhoto(page)
+    const candidate = { taxonId: 51875, name: 'Trifolium pratense', cosine: 0.779 }
+    const species = { status: 'unconfirmed', catalog: 'inat-field-v1', group: 'plant', compared: 186,
+      candidates: [candidate, { taxonId: 55745, name: 'Trifolium repens', cosine: 0.716 }] }
+    const plant = { label: 'flower', detectorScore: 0.72, maskPng: png, review: ['no-depth'] }
+    const frame = {
+      file: 'kf-00001.jpg', width: 80, height: 60, sha256,
+      instances: [
+        { ...plant, focusLabel: 'flower', species },
+        { ...plant, focusLabel: 'other', species: { ...species, status: 'confirmed' } },
+        { ...plant, species: { ...species, candidates: [{ ...candidate, name: '<img src="bad">' }] } },
+        { ...plant, species: { ...species, candidates: [{ ...candidate, taxonId: -1 }] } },
+        { ...plant, species: { ...species, catalog: 'other' } },
+        { ...plant, species: { ...species, candidates: Array(4).fill(candidate) } },
+        { ...plant, speciesSkipped: 'ambiguous' },
+        { ...plant, speciesSkipped: 'small-crop' },
+        { ...plant, speciesSkipped: 'unsupported' },
+        { ...plant, review: ['conflicting-label'], focusLabel: 'flower', speciesSkipped: 'review' },
+      ],
+    }
+    const requests: string[] = []
+    page.on('request', request => {
+      const url = new URL(request.url())
+      if (url.protocol.startsWith('http') && url.origin !== new URL(page.url()).origin) requests.push(url.hostname)
+    })
+    await page.route('**/sessions/sess-a/grounded-sam2.json', route => route.fulfill({ json: {
+      schemaVersion: 1, engine: 'grounded-sam2', sessionId: 'sess-a', scanId: 'scan-a', objects: [],
+      frames: [frame, { ...frame, file: 'kf-00002.jpg' }],
+    } }))
+    await page.route('**/sessions/sess-a/keyframes/*.jpg', route => route.fulfill({
+      body: route.request().url().endsWith('1.jpg') ? photo : Buffer.from('changed'), contentType: 'image/jpeg',
+    }))
+    await openScanPanel(page)
+    await page.locator('#queue-section > summary').click()
+    await page.selectOption('#job-type', 'grounded-sam2')
+    await page.selectOption('#mask-preset', 'garden')
+    await page.check('#mask-bioclip')
+    const optIn = page.getByRole('checkbox', { name: 'Suggest species from iNaturalist names' })
+    await expect(optIn).not.toBeChecked()
+    await expect(optIn).toHaveAccessibleDescription(/limited local list/)
+    await optIn.check()
+    await page.click('#btn-queue-job')
+    await expect.poll(() => captured.posts.length).toBe(1)
+    expect(captured.posts[0]!.body.payload).toMatchObject({
+      engine: 'grounded-sam2', bioclip: true, species: true, focusLabels: 'flower, leaf',
+    })
+    await page.route('**/worlds/*/jobs*', route => route.fulfill({ json: [{
+      ...captured.posts[0]!.body, status: 'completed', updatedAt: NOW, jobId: 'masks',
+      artifacts: [{ type: 'grounded-sam2-output' }],
+    }] }))
+    await page.getByRole('button', { name: 'Review latest masks' }).click()
+    const dialog = page.getByRole('dialog', { name: /Grounded SAM 2/ })
+    const select = dialog.getByLabel('Mask in this photo')
+    const note = dialog.locator('.mask-biology')
+    const canvas = dialog.locator('canvas')
+    await expect(note).toContainText('Unconfirmed species · Trifolium pratense, Trifolium repens.')
+    await expect(note).toContainText('186 names from a limited local iNaturalist list')
+    await expect(note).not.toContainText('%')
+    await expect(canvas).toHaveAccessibleName(/flower · 72% score highlighted/)
+    await expect(dialog).toContainText('No depth data for this view · Focused pass for flower')
+    await expect(select).not.toContainText('Trifolium')
+    for (const index of [1, 2, 3, 4, 5]) {
+      await select.selectOption({ index })
+      await expect(canvas).toBeVisible()
+      await expect(note).toBeHidden()
+      await expect(dialog).not.toContainText('Focused pass')
+      await expect(dialog.locator('img')).toHaveCount(0)
+    }
+    for (const [i, message] of ['No clear species match', 'Move closer', 'does not cover', 'Check this mask'].entries()) {
+      await select.selectOption({ index: 6 + i })
+      await expect(note).toContainText(message)
+    }
+    await expect(dialog).toContainText('Labels disagree · Focused pass for flower')
+    await select.selectOption({ index: 0 })
+    await expect(note).toBeVisible()
+    await dialog.getByLabel('Source photo').selectOption({ index: 1 })
+    await expect(dialog).toContainText('could not be verified')
+    await expect(note).toBeHidden()
+    await expect(dialog).not.toContainText('Trifolium')
+    await expect(dialog).not.toContainText('Focused pass')
+    expect(requests).toEqual([])
+  })
+
+  test('review 2D masks and unconfirmed BioCLIP suggestions, refusing changed or unrelated evidence', async ({ page }) => {
+    const captured = await openEditor(page)
+    const { photo, sha256, png } = await maskPhoto(page)
     const plant = { label: 'potted plant', review: ['no-depth'], detectorScore: 0.75, maskPng: png }
     const biology = { group: 'houseplant', status: 'unconfirmed', candidates: [
       { label: 'orchid', cosine: 0.313 }, { label: 'daisy', cosine: 0.216 }, { label: 'sunflower', cosine: 0.147 },

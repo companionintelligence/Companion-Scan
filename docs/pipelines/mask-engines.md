@@ -6,6 +6,18 @@ photos to check the vocabulary. Move to eight or sixteen for more views. A lower
 allows more candidates, including possible mistakes. A score of 70% does not establish
 70% accuracy. See the [editor tests](../../tests/mock-editor-inventory.spec.ts).
 
+For missed objects, select a Grounded SAM 2 list and leave **Run a focused pass**
+on. The [presets](../../src/shared/mask-presets.ts) pick one or two names. You
+can replace them or turn off the extra work for speed. The worker keeps the
+wide results first, then checks those names separately if there is space
+within the 12-mask limit. It discards overlapping copies. Queueing the job
+starts both steps on the selected server. Live capture and automatic save jobs
+keep their existing behavior. See the [15-scene replay](../testing/field-focus.md).
+
+API clients can add `"focusLabels": "tree trunk, rock"` to a multi-name prompt
+containing those names. Omit the field for a single pass. For close-ups of
+plants or animals, see [local species suggestions](inat-species.md).
+
 | Task | Selection | Server engine |
 | --- | --- | --- |
 | Name objects such as a desk lamp | Grounded SAM 2, with a short prompt | `grounded-sam2` |

@@ -19,7 +19,7 @@ ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "scripts"))
 import scan_tag_models as models
 from _torch_device import resolve_mask_device
-from grounded_sam2_worker import RequestError, detect_batch, encode_instance, segment, with_memory_retry
+from grounded_sam2_worker import RequestError, detect_batch, detect_boxes, encode_instance, repeats_mask, segment, with_memory_retry
 
 
 class Tensor:
@@ -34,6 +34,41 @@ class Tensor:
 
 
 class GroundedBatch(unittest.TestCase):
+    def test_focus_recovers_other_trunks_without_evicting_or_repeating_wide_hits(self):
+        detector = Mock()
+        detector.detect.side_effect = [
+            (100, 80, [.8, .6], [[3, 0, 12, 70], [16, 0, 23, 10]], ["tree trunk", "fern"]),
+            (100, 80, [.99, .7], [[3, 0, 12, 70], [50, 0, 60, 70]], ["tree trunk", "tree trunk"]),
+            (100, 80, [.9], [[50, 50, 76, 77]], ["rock"]),
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "kf-00001.jpg"
+            path.write_bytes(b"fixture")
+            broad = ["tree trunk", "rock", "fern"]
+            ((_, (_, _, items), _),) = detect_batch([path], detector, broad, .3, ["tree trunk", "rock"])
+        self.assertEqual([c.args[1] for c in detector.detect.call_args_list], [broad, ["tree trunk"], ["rock"]])
+        # The first trunk duplicates the wide hit. Round one therefore adds
+        # only the rock and the second round adds the other trunk.
+        self.assertEqual([d.get("focusLabel") for d in items], [None, None, "rock", "tree trunk"])
+        self.assertEqual(items[0]["confidence"], .8)
+        self.assertEqual(items[3]["bbox"], [50, 0.0, 10, 70])
+
+    def test_full_wide_pass_skips_extra_detector_calls(self):
+        detector = Mock()
+        boxes = [[x, 0, x+5, 12] for x in range(0, 120, 10)]
+        detector.detect.return_value = 128, 48, [.6]*12, boxes, ["trunk"]*12
+        self.assertEqual(len(detect_boxes(b"photo", ["trunk", "fern"], .3, detector, ["fern"])[2]), 12)
+        self.assertEqual(detector.detect.call_count, 1)
+
+    @unittest.skipIf(np is None, "requires Numpy")
+    def test_focus_drops_duplicate_pixels_and_competing_copies_but_keeps_nested_parts(self):
+        prior = np.packbits(np.array([1]*38 + [0]*7))
+        kept = [({"areaPx": 38, "label": "tree"}, prior)]
+        self.assertTrue(repeats_mask({"areaPx": 38, "label": "shrub"}, prior, kept))
+        small = np.packbits(np.array([1]*26 + [0]*19))
+        self.assertTrue(repeats_mask({"areaPx": 26, "label": "tree"}, small, kept))
+        self.assertFalse(repeats_mask({"areaPx": 26, "label": "branch"}, small, kept))
+
     def setUp(self):
         self.cuda = SimpleNamespace(is_available=lambda: True, OutOfMemoryError=MemoryError,
                                     empty_cache=Mock())
@@ -192,7 +227,7 @@ def load_tests(loader, tests, pattern):
         else:
             for name in ("test_fuse_masks", "test_indoor_sampling", "test_mask_geometry",
                          "test_room_art", "test_room_furniture", "test_room_storage",
-                         "test_bioclip_field", "test_yolo_masks"):
+                         "test_bioclip_field", "test_yolo_masks", "test_inat_species"):
                 tests.addTests(loader.loadTestsFromName(name))
     return tests
 

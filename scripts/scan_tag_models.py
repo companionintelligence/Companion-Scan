@@ -203,7 +203,7 @@ def biology_candidates(group, scores):
     return [{"label": names[i], "cosine": round(scores[i], 5)} for i in ranked[:3]]
 
 
-def bioclip(device, *, min_side=20):
+def bioclip(device, *, min_side=20, species=False):
     import open_clip
     import torch
     from PIL import Image
@@ -214,22 +214,43 @@ def bioclip(device, *, min_side=20):
     tokenizer = open_clip.get_tokenizer(name)
     text = {}  # Each job pays for only the prompt families present in its photos.
 
+    if species:
+        import inat_species
+        classify = inat_species.classifier(model, tokenizer, device)
+
+    def encode(crop):
+        return model.encode_image(transform(crop)[None].to(device), normalize=True)
+
     @torch.inference_mode()
     def suggest(raw, instances):
         image = None
         for item in instances:
-            group = ALIASES.get(" ".join(item["label"].casefold().split()))
-            if not group or item["review"]:
+            label = " ".join(item["label"].casefold().split())
+            group = ALIASES.get(label)
+            subgroup = inat_species.eligible(item, label) if species else None
+            if (not group and not subgroup) or item["review"]:
                 continue
             x, y, r, b = item["bboxPx"]
             if min(r-x+1, b-y+1) < min_side:
-                item["biologySkipped"] = "small-crop"
+                if group:
+                    item["biologySkipped"] = "small-crop"
+                if subgroup:
+                    item["speciesSkipped"] = "small-crop"
                 continue
             if image is None:
                 image = Image.open(io.BytesIO(raw)).convert("RGB")
             pad = round(0.1 * max(r-x+1, b-y+1))
             crop = image.crop((max(0, x-pad), max(0, y-pad), min(image.width, r+1+pad), min(image.height, b+1+pad)))
-            vec = model.encode_image(transform(crop)[None].to(device), normalize=True)
+            vec = encode(crop)
+            if subgroup:
+                def tight_vector():
+                    # At a frame edge the padding may be fully clipped.
+                    w, h = r-x+1, b-y+1
+                    dx, dy = (w//12, h//12) if crop.size == (w, h) else (0, 0)
+                    return encode(image.crop((x+dx, y+dy, r+1-dx, b+1-dy)))
+                classify(item, subgroup, vec, tight_vector)
+            if not group:
+                continue
             if group not in text:
                 prompts = [f"a photo of the {x}." for x in GROUPS[group]]
                 text[group] = model.encode_text(tokenizer(prompts).to(device), normalize=True)

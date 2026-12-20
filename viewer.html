@@ -821,6 +821,18 @@
                         <input id="grounded-sam2-prompt" class="ci-input" type="text" maxlength="200"
                           placeholder="Leave blank for common room objects" />
                         <button type="button" class="ed-btn is-line" id="mask-preset-reset" hidden>Reset list</button>
+                        <div class="ed-stack" id="mask-focus-option" hidden>
+                          <label class="ed-check"><input id="mask-focus" type="checkbox" aria-describedby="mask-focus-help" /> Run a focused pass</label>
+                          <p class="ed-say" id="mask-focus-help">Check one or two names separately for missed objects. This takes longer.</p>
+                          <div class="ed-join" id="mask-focus-targets" hidden>
+                            <label class="ed-stack is-grow"><span class="ed-say">Focus on</span>
+                              <select id="mask-focus-first" class="ci-select"></select>
+                            </label>
+                            <label class="ed-stack is-grow"><span class="ed-say">Also check</span>
+                              <select id="mask-focus-second" class="ci-select"></select>
+                            </label>
+                          </div>
+                        </div>
                         <div id="mask-filters" class="ed-join" hidden>
                           <button type="button" class="ed-btn is-line" id="mask-room">Room objects</button>
                           <button type="button" class="ed-btn is-line" id="mask-surfaces">Room surfaces</button>
@@ -849,6 +861,8 @@
                       </div>
                       <p class="ed-say" id="mask-limits-help">Fewer photos run faster. A higher score filters out weaker detections. Reconstruction keeps all photos.</p>
                       <label class="ed-check"><input id="mask-bioclip" type="checkbox" /> Suggest plant, fungus and animal labels with BioCLIP 2 (unconfirmed)</label>
+                      <label class="ed-check"><input id="mask-species" type="checkbox" aria-describedby="mask-species-help" disabled /> Suggest species from iNaturalist names</label>
+                      <p class="ed-say" id="mask-species-help">Requires BioCLIP 2. Compares a limited local list of plants and animals. No photos go to iNaturalist.</p>
                       <p class="ed-say">Models run on the Scan server and must be installed there. 3D tags require registered depth and camera poses. Review suggested names before use.</p>
                     </div>
                     <div id="object-mesh-options" hidden>

@@ -1,0 +1,288 @@
+{
+  "yawDeg": [
+    0,
+    45,
+    90,
+    135,
+    180,
+    225,
+    270,
+    315
+  ],
+  "models": {
+    "IDEA-Research/grounding-dino-tiny": "a2bb814dd30d776dcf7e30523b00659f4f141c71",
+    "facebook/sam2.1-hiera-tiny": "de431c4043854a71d8101e17995dfe596bf101a5"
+  },
+  "scenes": {
+    "suburban_garden": {
+      "file": "suburban_garden_4k.exr",
+      "sha256": "fe13dafff24598869e908a9e4fc73b5b8f2cf973767774be76a108e5a8f2171c",
+      "wide": "flower, shrub, tree, lawn, garden hose, hedge, fence, swimming pool, house, plant pot",
+      "focus": ["shrub"],
+      "primaryYawDeg": 90,
+      "pointsLabelXY": [["shrub", 251, 389], ["shrub", 382, 414], ["shrub", 479, 399], ["shrub", 549, 397], ["flower", 217, 452]],
+      "views": [
+        ["d85f7f662158ee79d3236aa6c6fb2646c2bd0598a1d3252f955abd768af4ba92", []],
+        ["37e0c5fed0ad9fab79a0d751926637e20c85cce14e8212c417af4e952ca3f75a", [[0, 650, 388], [1, 797, 424], [2, 959, 415], [4, 620, 444]]],
+        ["0afddb5a076785942170876dcb1e9f256ab95683469841ee783a85e198af588f", [[0, 251, 389], [1, 382, 414], [2, 479, 399], [3, 549, 397], [4, 217, 452]]],
+        ["bbd40db835d0a422cb595c05aed4541a24a081a09225f3338e723f6f96e6919b", [[3, 121, 406]]],
+        ["5bebca0022332bf15e8eef95809b9c51406a31040c130ecc274c157671a6aef6", []],
+        ["3415a97f7cce75d74f69bbaa60b99eda3fd74eb45ad56bbb927a77580edead95", []],
+        ["b8b749230854b871b74766cee3083184c217bdcb850328f6e922835b33e4832e", []],
+        ["2edb5035875b698efdaec3de803044302df92709c3e0b5eb246808f63075009e", []]
+      ]
+    },
+    "forest_slope": {
+      "file": "forest_slope_4k.exr",
+      "sha256": "2567b84123dd236f91801409733e1812c41495e2a0b8dfde574291054497ac23",
+      "wide": "tree trunk, tree stump, rock, branch, forest path, moss, bush, fallen log",
+      "focus": ["tree trunk", "rock"],
+      "primaryYawDeg": 45,
+      "pointsLabelXY": [["tree trunk", 254, 303], ["tree trunk", 389, 294], ["tree trunk", 615, 342], ["tree trunk", 792, 296], ["rock", 726, 244]],
+      "views": [
+        ["e87812965e666196057417028fa439849af8411e05a8930a055ba81dea3fa90f", [[0, 653, 305], [1, 807, 282]]],
+        ["ce90adb30156cdeb3f811f83316ad164088c8d922095c8a78de1a50e9211ad45", [[0, 254, 303], [1, 389, 294], [2, 615, 342], [3, 792, 296], [4, 726, 244]]],
+        ["d55ae37432460195cff1dfc4347d9cde2cac95e80104de7c7e71d5e4c948551d", [[2, 211, 340], [3, 378, 305], [4, 325, 252]]],
+        ["2f4c1b92f4dfb8e627c53c425bf236f1232af04bd855ba57e852fdd6cc0e1b37", []],
+        ["3ab1aac9eb6b3fadf021545693a7f3b091dcd378a95628c20209b8d1c332cfaf", []],
+        ["6e3028eb031024add5e09e3d5e54556bfae4a0e4cb67846c8b4d1c1f14eb6e01", []],
+        ["d0d5d4f9112adca83c3c3c6535a75d0086a4e46fb1ee684ee237b70f3f312bb9", []],
+        ["181232e79735638942557a30d68e7f65072ea4fe1bddcef5f3754eea7884a74a", []]
+      ]
+    },
+    "kiara_interior": {
+      "file": "kiara_interior_4k.exr",
+      "sha256": "cb8b049429553640ca6445b39df3a688941164b15ebcd9b367c4ca9524892929",
+      "wide": "refrigerator, oven, sink, kitchen counter, cabinet, dining table, chair, kettle, bowl, bottle, mug, flower",
+      "focus": ["cabinet"],
+      "primaryYawDeg": 135,
+      "pointsLabelXY": [["refrigerator", 411, 289], ["cabinet", 545, 443], ["cabinet", 748, 411], ["kettle", 622, 346], ["chair", 938, 409]],
+      "views": [
+        ["dc84d13ac44f2361d893a6caef159c2887381bc9fc9f29cd5f958b007a30ee83", []],
+        ["a3ee63870aaab84689aa4edb8fffa1678746e422eab264d426cbc405ff3868fa", []],
+        ["b07f86b72547f052d75f7705eaa9f7a6c2d4e868106a30ae10a80d1ad2ae4913", [[0, 840, 272]]],
+        ["51f36b4b2098c7372f1be68764f98b23650ae5b75e7002c5c634e672fc88eaa8", [[0, 411, 289], [1, 545, 443], [2, 748, 411], [3, 622, 346], [4, 938, 409]]],
+        ["9d66b27a64ffa35e2720453adf3263979d758183db5a0188366acd434cccda46", [[1, 115, 463], [2, 344, 406], [3, 219, 345], [4, 469, 395]]],
+        ["104866c463dea52db8132f5c84bf5a5a13f1f7dca49b70f10e3d6f8e2434c294", []],
+        ["8e9ab1085826469898ce2d70220b19ea705130f538178be8e8601a9507156aff", []],
+        ["185b5f39ca82b60afc2926f6674d78244462116901f31773c2d2e348d3905a8b", []]
+      ]
+    },
+    "glasshouse_interior": {
+      "file": "glasshouse_interior_4k.exr",
+      "sha256": "cc5646ada83c13dcb53329f3fed40a2a55af3a24e2d3275b67048224e02a108c",
+      "wide": "refrigerator, oven, sink, kitchen counter, cabinet, dining table, chair, kettle, bowl, bottle, mug, flower",
+      "focus": ["cabinet"],
+      "primaryYawDeg": 135,
+      "pointsLabelXY": [["flower", 301, 455], ["refrigerator", 925, 522], ["kettle", 603, 407], ["oven", 583, 480], ["dining table", 160, 555]],
+      "views": [
+        ["99d3e6f7f0734215b65b95a3bf5711f54e25914eda3ac00e9374e3ebebe8f645", []],
+        ["06a36bfd01be196ed8911f13bba81ab11339617f98827a52c1f2fd3eb70cb555", []],
+        ["9f333f10f52d43f59d949d1772db8460b8878f7e696d9db6303084798fb7def0", [[0, 699, 458], [4, 576, 525]]],
+        ["1242f68c0c591d0edf89a9a94ddbcd0155e83195f46a394d2aaf156c17fd16e2", [[0, 301, 455], [1, 925, 522], [2, 603, 407], [3, 583, 480], [4, 160, 555]]],
+        ["07cb6e8d7be499898e9632c9e91fefae4655f47d19c7ec454cab1f0bd9d966ee", [[1, 462, 479], [2, 196, 413], [3, 170, 500]]],
+        ["0405e07a1548f29f4b039a164bc2acdb407c721dadd301678457d3dbe3006964", []],
+        ["ae0399b8495e76b1e39055dea013665ea07fe79060f7741f08899bcdc0278136", []],
+        ["ea508d2f394f4ed80041c9948691850d3855a1eb6bd0eaa364c3937b52a454e2", []]
+      ]
+    },
+    "poly_haven_studio": {
+      "file": "poly_haven_studio_4k.exr",
+      "sha256": "bbe1f503a6a302ad35ceb24c0f38f5b89c60d256781b0606b7f2215a9d06dd16",
+      "wide": "computer case, computer monitor, keyboard, mouse, desk, chair, desk lamp, headphones, cable, fan",
+      "focus": ["computer case"],
+      "primaryYawDeg": 225,
+      "pointsLabelXY": [["monitor", 359, 358], ["monitor", 508, 368], ["computer case", 257, 628], ["computer case", 143, 628], ["chair", 520, 497]],
+      "views": [
+        ["8bf06bc12026e7236fb2310971dfae5bce1991f69e3c780f91070d31cc186917", []],
+        ["1ea8183e0fd9bdfc75b2bebb68a7d773462f45d3c1e74c312ac9e92fcc17ac14", []],
+        ["b5fec1ee4d536235b9df8c907ba211ef447390c4de400b78f6e121d06b12e6fa", []],
+        ["0c761d7f256a5d2792acd7660d30247bfd81ac56c16604f774e20ff03d2f01fe", []],
+        ["6ca25e5e6482121cfdcaab51dc66cd757ac7bcc5a4390d837d34e4e79add4096", [[0, 767, 358], [2, 655, 619], [3, 564, 583]]],
+        ["286c20ba4bc5d6da56227ecb53939961c4fd20a26196a8bf995e626209933bb3", [[0, 359, 358], [1, 508, 368], [2, 257, 628], [3, 143, 628], [4, 520, 497]]],
+        ["7d648f37a32d440bf8b3d4d098ca1417ee984f118c24f6d81cc7d7cd1d272eda", [[1, 53, 371], [4, 74, 539]]],
+        ["e28b0a4786a05b8e1157b158049a40f4a09c710a0663e8f005da93d440f0bc0b", []]
+      ]
+    },
+    "workshop": {
+      "file": "workshop_4k.exr",
+      "sha256": "b80be7c2cc43afd8e7feca2254118d192cc357f299d06fe833a7d307014853af",
+      "wide": "work glove, saw, shelf, fluorescent light, bag, screwdriver, cable, workbench, hammer, drill, wrench, vise",
+      "focus": ["saw"],
+      "primaryYawDeg": 180,
+      "pointsLabelXY": [["work glove", 905, 684], ["saw", 323, 385], ["shelf", 483, 356], ["light", 501, 119], ["bag", 889, 445]],
+      "views": [
+        ["4cc580bedadf7892612b0d183d6e02da391f9f6ffee0445d7c457a125c820714", []],
+        ["0100e63ca200fc7e9a60777a992f46719c30a260cc15ec118a14322bed3fb6f4", []],
+        ["4a2fd7bca002337487a995eddda37a7ccc9125cd7cd64e605530db27cd5cae7d", []],
+        ["f11baa85c1e324ac98cde919ae42de44da47dc966fc6e4e7cf7f72d25c9ec8d8", [[1, 723, 387]]],
+        ["65819240053cc9af8457435d0f319f6d6f878c797399deb44aefc2cf375a89d8", [[0, 905, 684], [1, 323, 385], [2, 483, 356], [3, 501, 119], [4, 889, 445]]],
+        ["2d5c60af0181663f541114c28a614d2ad799b333367e49c65b732ace45215a32", [[0, 451, 603], [2, 6, 355], [3, 41, 34], [4, 441, 425]]],
+        ["f263e4792fffb67418bf7d70858d7c80eac910cb494df153b690a7f6a32307bc", []],
+        ["d872436123d7d1e9b5a4a5060ef8724076d3169ed9827237fcb8f2a8aa084b9e", []]
+      ]
+    },
+    "abandoned_slipway": {
+      "file": "abandoned_slipway_4k.exr",
+      "sha256": "bb4fb32352bc88091bcd4b987393ee61417f88e32e1a5313c0b974283b4f8c64",
+      "wide": "boat, ramp, rock, wall, railing, tree, bush, building, water, path",
+      "focus": ["ramp", "boat"],
+      "primaryYawDeg": 90,
+      "pointsLabelXY": [["boat", 157, 362], ["water", 88, 405], ["ramp", 554, 524], ["wall", 618, 337], ["bush", 805, 363]],
+      "views": [
+        ["7a79f4456f5fd03756b6e8572feab158f9396ad30c3a148433d056053f7d5a92", []],
+        ["2ee481155c708b2891c0dfd0ca7e556858a83a7f9b88fc4a4f35d6ab6d1cce89", [[0, 574, 362], [1, 528, 395]]],
+        ["f5887a01429874972c17336a734152fb8340a0ad9b86bc45822d5876f33fbee3", [[0, 157, 362], [1, 88, 405], [2, 554, 524], [3, 618, 337], [4, 805, 363]]],
+        ["c38d3e833bac61969d95d36cd9930f6338a8b6a9bb261cc1fc8621817863f636", [[2, 128, 561], [3, 214, 335], [4, 387, 362]]],
+        ["950445aab97c8591155d30f44cf1c4094d127e06379214716e6f6c4008849a2d", []],
+        ["ab128caa3d7d461132d6b85a14306e0291cdc207e6e16732c5f607edaa1b817b", []],
+        ["a46564a19d3efb8a4142d5bc27d841d4c04e88ae2a70c127fbc3be07c92394f8", []],
+        ["59f131bacbec962b7d1f3d626532e6eff26040c516f965cbea86bad5791e4b18", []]
+      ]
+    },
+    "abandoned_tiled_room": {
+      "file": "abandoned_tiled_room_4k.exr",
+      "sha256": "9fe9844545ad59f77a4f6b2118c9ef3fb9dc980417aaa91a33eb64d1f7a564ac",
+      "wide": "wall, floor, ceiling, door, window, tile, pipe, sink, cabinet, light fixture",
+      "focus": ["door", "window"],
+      "primaryYawDeg": 180,
+      "pointsLabelXY": [["wall", 339, 166], ["window", 646, 256], ["ceiling", 673, 67], ["floor", 772, 571], ["pipe", 415, 243]],
+      "views": [
+        ["d2d82fcc8cc5b40396ae4205d415ddf838ac10c2151b934c0d9c6068147bd14a", []],
+        ["6e20e8f8f1ec037b3b6825d95283ccbffe017c4e15107674b16ceee5539758ec", []],
+        ["56056090485b93079fa51a0327b86dca2968805a7c7dd266cf9af59ba7571c20", []],
+        ["63fba19c3d3e0d20dd952fd7b27c06e6c463de8fcb1b787c4b0a9a9e1fedd6a1", [[0, 742, 148], [4, 846, 214]]],
+        ["9e3ef937c66d5df5864cfed2c641365ec323b568812d012cfe412f1b389f4533", [[0, 339, 166], [1, 646, 256], [2, 673, 67], [3, 772, 571], [4, 415, 243]]],
+        ["569ec21bbefe5caab3f72b1376fa7a8d0b1753a39466734537d044fab806c107", [[1, 247, 251], [2, 275, 65], [3, 363, 545]]],
+        ["aaaa928268f44db194d030ee9a568805aa5d57de13b066f124fc31b5fee14548", []],
+        ["08c7656165b99cbea6034e64a1248a49f6355d95410a72b9626ae5de2c687a4e", []]
+      ]
+    },
+    "autumn_forest_02": {
+      "file": "autumn_forest_02_4k.exr",
+      "sha256": "e2c1884a8a0fd52701644fbe0efc6e8d46040094d0f69f0a8be0b96ab654489e",
+      "wide": "tree trunk, tree stump, rock, branch, forest path, moss, bush, fallen log",
+      "focus": ["tree trunk", "rock"],
+      "primaryYawDeg": 45,
+      "pointsLabelXY": [["tree trunk", 90, 156], ["tree trunk", 236, 309], ["tree trunk", 827, 183], ["bush", 733, 413], ["fallen log", 333, 661]],
+      "views": [
+        ["60a92bf5887dfeb1ad7877620ff32f9b084f7208718fd36fe27d6435ca112b87", [[0, 529, 201], [1, 636, 312], [4, 735, 686]]],
+        ["66982e7ec2862b919944227312c44bd37891f7a6c194f092c26fe31dc7aca2a9", [[0, 90, 156], [1, 236, 309], [2, 827, 183], [3, 733, 413], [4, 333, 661]]],
+        ["11619bef7ccb4295d96cf498e907745ceda019aacc982261f4d1e2a1413150a2", [[2, 403, 215], [3, 331, 409]]],
+        ["9301395c0d6c9f7e2126657d0d8064b8500493665a6bfaaf792b765ea072d082", []],
+        ["c0fd7cffeb80b404078442fa3d30dd7d0d9d0bfafef7d0e49ccc0084476d5b66", []],
+        ["2e5c3d2b43cc3d90b383b08be7b4bdd45e5ff2e7831f7ffef94b89dce20c120a", []],
+        ["22558c9ec75b2f156e74b85da681cac2e973d2f07f8ceff1415ba0ab73c1f97a", []],
+        ["5e287e694abcbbd8c0fff4ce8e753fc9c512d4409d20c4759af849074b741813", []]
+      ]
+    },
+    "bellapais_abbey_ruins": {
+      "file": "bellapais_abbey_ruins_4k.exr",
+      "sha256": "83b8ff19f5dd342e41a313802ce44ab4e713a6086807601d1c6c50fdc0827bd4",
+      "wide": "stone wall, arch, column, window, doorway, tree, path, bush, bench, sign",
+      "focus": ["arch", "column"],
+      "primaryYawDeg": 225,
+      "pointsLabelXY": [["stone wall", 816, 358], ["window", 431, 172], ["doorway", 429, 358], ["path", 358, 570], ["bush", 315, 360]],
+      "views": [
+        ["f15a558b1e77277a79972476bd4f82c30a6827c0c972561184c8e1a4ac45f16f", []],
+        ["6f054f3a54e5d17782630abbbc272ef9155f68ffddd5b05c77df5096f03d98d6", []],
+        ["33cddf2e1ca34fe5e306a21bd4691ba31ebaf5ef843a3cc360bcce63d4400ee3", []],
+        ["f7722cef1d79e6b9edb7b04bd61cd7b184abdf4860dd644707f45a378ca760ad", []],
+        ["a544394eeab63a6ea7f15c4cbc56af01ad98a841d86da4dd56b3790aa3dfc538", [[1, 871, 119], [2, 868, 358], [3, 766, 597], [4, 714, 360]]],
+        ["9307e51420bddca950ffb96dda20cec7ba8100291f428a25e261d783821a556a", [[0, 816, 358], [1, 431, 172], [2, 429, 358], [3, 358, 570], [4, 315, 360]]],
+        ["2d6b4877d25ad0753a8ca12b6003e573b6bdfc5fe1ba0893f4f125819347a3fd", [[0, 395, 358]]],
+        ["71e8cea100b8991b02141c2f2adfade4eee5e0341d337a8df84d6e68ddf67599", []]
+      ]
+    },
+    "mossy_forest": {
+      "file": "mossy_forest_4k.exr",
+      "sha256": "c1bc81cb74858206409bf920e7eae9f37b02bb67209fee52d4b64ad52cd3bf36",
+      "wide": "tree trunk, tree stump, rock, branch, forest path, moss, bush, fallen log",
+      "focus": ["tree trunk", "rock"],
+      "primaryYawDeg": 90,
+      "pointsLabelXY": [["tree trunk", 249, 251], ["tree trunk", 738, 280], ["rock", 681, 472], ["rock", 783, 623], ["moss", 58, 453]],
+      "views": [
+        ["3b0f3500f9fd577c44eea0e49437186bd6f57a1dce50403f29e608f9c6bdf4bd", []],
+        ["eb7bfc8b17ad9c4bc11160618d00fea9b20bd729f84bf6796743f28e757d4256", [[0, 648, 256], [4, 511, 430]]],
+        ["e081f3637573f60d2ab5b39912f9632ca1cf46987ca95078cb9589c43a0e0e7a", [[0, 249, 251], [1, 738, 280], [2, 681, 472], [3, 783, 623], [4, 58, 453]]],
+        ["c9f1913c58e06b4fa681b9f5132de3373708675659625abd3e1efe4ecfd53e1c", [[1, 336, 286], [2, 283, 472], [3, 371, 588]]],
+        ["fdc63d2cb2a3307a8c6ddd1107f9b1216d4e0d8c0d533285a69a8f2d668b6715", []],
+        ["b158d90e6426970648cd785f23c126934c0834ac5c7beb073f1a5d80fc5a62b4", []],
+        ["b77d927e369868f21d1dea478fd09da0a50e23552a917851c540b3116ce1e138", []],
+        ["e31b9715e3c86f869ab05ee4ad7d16eddb6ebdd79579a7bbe918fe3ce1b8374d", []]
+      ]
+    },
+    "pathway_morning": {
+      "file": "pathway_morning_4k.exr",
+      "sha256": "6644dc921b404aa960f2e1ac6710f003b6d0f7cc4d10451c44fcd93e34e459dd",
+      "wide": "tree trunk, tree stump, rock, branch, forest path, moss, bush, fallen log",
+      "focus": ["tree trunk", "rock"],
+      "primaryYawDeg": 225,
+      "pointsLabelXY": [["tree trunk", 310, 248], ["branch", 225, 157], ["rock", 535, 489], ["forest path", 590, 571], ["bush", 803, 461]],
+      "views": [
+        ["66e09941aa83921a7e237007ca0a514e091b2b389fe03ab5d3c6046c3ddcd6fb", []],
+        ["1da21b21f9f0df156bd47f0327fbd62faad34cf67f64f27ed081861933a5b115", []],
+        ["3f85833f7ef6770adbc75a71495cffd9433935ef10171e5bfec081562288d168", []],
+        ["20e2d5950f78be01f79bf881568a78a35b3a29dec49182902eeb5446e4c1495b", []],
+        ["3eb55ceb531e6b0593570b477d821035381148fb2a47218610f58ffc8223911e", [[0, 709, 243], [1, 627, 172]]],
+        ["4bed8596155ced24c0c1295506e7e166684b2e9d50e9df23d6daaa58955c5f8b", [[0, 310, 248], [1, 225, 157], [2, 535, 489], [3, 590, 571], [4, 803, 461]]],
+        ["dcc42add08034888cc3acfbb2567debc33c643fb3f5a53167ff5ad0fbac5c506", [[2, 99, 524], [3, 179, 603], [4, 386, 445]]],
+        ["a714e9302fcd3b4733a227ad0cc597c3e3ffccc1acb133a88adf2d6b42de9a20", []]
+      ]
+    },
+    "rainforest_trail": {
+      "file": "rainforest_trail_4k.exr",
+      "sha256": "c5be712e71af968e11818b698a7e19286089c4ff90aa6ce344e33c6a1cf3088c",
+      "wide": "tree trunk, tree stump, rock, branch, forest path, moss, bush, fallen log",
+      "focus": ["tree trunk", "rock"],
+      "primaryYawDeg": 90,
+      "pointsLabelXY": [["tree trunk", 163, 153], ["tree trunk", 203, 308], ["tree trunk", 372, 247], ["rock", 631, 492], ["branch", 792, 280]],
+      "views": [
+        ["780fcebf3b4537104a8402a9001b96da937a8aa67be1a2647a2f34cce9ac9ad3", []],
+        ["f386988862fc3fac4a8406b97d6bf3b11d1f2adb62ba7ef03b344db1cdbae483", [[0, 578, 184], [1, 609, 313], [2, 784, 230]]],
+        ["6efb19681f121702c2e04d00c165e0255b46410df55b2909645735ad8afa8c50", [[0, 163, 153], [1, 203, 308], [2, 372, 247], [3, 631, 492], [4, 792, 280]]],
+        ["49169134241ef4a02285b4ef0ea5351c8c68da7f5a3443f68a471904816fd263", [[3, 230, 502], [4, 378, 291]]],
+        ["5d3df2c02c1e4464125d7e0d821ed8c3ed949355a799aa403302650ea9325895", []],
+        ["3424f9d1ae9cfe4e60f6ad74dd86690c1c8c3af4c914e71c15003df75bde6eb0", []],
+        ["b72f36cddfa8de1f9e5eefe7ea2048eed5ad719a2c3239fecbbe92a2c73794d1", []],
+        ["b7f2e2e77a4a4ea546a87c952087444d244d02774a6d1aa8406f603416996615", []]
+      ]
+    },
+    "snowy_forest": {
+      "file": "snowy_forest_4k.exr",
+      "sha256": "c65ca93ebe1b5a884cb881764643c229af43d4c17f629eb888e8658fce4fc227",
+      "wide": "tree trunk, tree stump, rock, branch, forest path, moss, bush, fallen log",
+      "focus": ["tree trunk", "rock"],
+      "primaryYawDeg": 90,
+      "pointsLabelXY": [["tree trunk", 204, 365], ["tree trunk", 340, 325], ["tree trunk", 555, 327], ["tree trunk", 820, 287], ["tree stump", 377, 584]],
+      "views": [
+        ["ddd34d6655b3df8d0536d4315b324589381f91548dfe696fc0908b6590ed392f", []],
+        ["d7129d1d3b8412d9ea3f50c61060f735698b007707a39bdd5d6f7380bee0cc4b", [[0, 609, 364], [1, 743, 322], [4, 791, 621]]],
+        ["967f96d2870e70d9672146ea8f684619dfd2ace7fe061b39156edbd042ea7e81", [[0, 204, 365], [1, 340, 325], [2, 555, 327], [3, 820, 287], [4, 377, 584]]],
+        ["083c5a2a8c4faac43c55e32f075251d654650d4ada3983e8dc83b4fc52bdbcb8", [[2, 130, 320], [3, 398, 300]]],
+        ["e40da720a93338d9b5cfa2208defb90847d0fe2e3ef6bc849cc0ab90a06c2a41", []],
+        ["f3799e13420f4aaa03ed64ca15188dce9f2d6cb098645239b8b5ef2b327c1e0d", []],
+        ["b3c43c942af8b42e689c84fca7036667af6c93b5d95d4e0a3e851fff98857c4a", []],
+        ["6df22568777ec6052721fa0f4ca8687df90d826b0f2af1209eb59226cb6062ac", []]
+      ]
+    },
+    "snowy_forest_path_01": {
+      "file": "snowy_forest_path_01_4k.exr",
+      "sha256": "82b9769d208673570dd9b9a8a852ca13455abd1868d1a3e58b0936fe1e21d181",
+      "wide": "tree trunk, tree stump, rock, branch, forest path, moss, bush, fallen log",
+      "focus": ["tree trunk", "rock"],
+      "primaryYawDeg": 0,
+      "pointsLabelXY": [["tree trunk", 342, 293], ["tree trunk", 406, 261], ["tree trunk", 492, 324], ["tree trunk", 824, 359], ["forest path", 124, 545]],
+      "views": [
+        ["52f69a09880a2dfa523480ebc7506ed25f9b031667a88a2f245919701c8c5d00", [[0, 342, 293], [1, 406, 261], [2, 492, 324], [3, 824, 359], [4, 124, 545]]],
+        ["cae483f943de1461d36887d74bd85114686c1f8d79988e33d0b7344ff355ddcf", [[2, 24, 311], [3, 401, 359]]],
+        ["17b15cc884d52cf57d1cfdc4548078034fdc2d07672686cc5208c9332817e49a", []],
+        ["4ee879cf003350947521746bea103436ba0cb0df62bd51d7ee529d5609e25a00", []],
+        ["2b542f337a8e7ec37b7f4fc8fa90ec473a2ccb64523edf567ee3b4a7aba95fd0", []],
+        ["22259db85125066ecea5cbc4d4704abfe789b4e54673c19e135c977029e15805", []],
+        ["3641f16985bccd2e691ad04bbe97b7db4bcdb729f6544d80f311710b84ce8533", []],
+        ["93bd6d2a1f8b6a7c6076e20bafcd073b75b382dbe1801da247758b64b9b83df0", [[0, 746, 286], [1, 832, 239], [4, 551, 510]]]
+      ]
+    }
+  }
+}

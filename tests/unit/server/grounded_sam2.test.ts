@@ -1,4 +1,5 @@
 import { test } from 'node:test'
+import { createHash } from 'node:crypto'
 import * as fs from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -6,6 +7,7 @@ import { assert, assertEquals, assertFalse } from './assert.ts'
 import { companionSession, SIGN_IN_ON, startServer, waitForJob } from './server_core_harness.ts'
 import { dedupeKeyFor, parseJobRequest } from '../../../server/world/job_request.ts'
 import { isOnnxEngine, isCocoEngine, MASK_ENGINES } from '../../../src/shared/mask-engines.ts'
+import { MASK_PRESETS } from '../../../src/shared/mask-presets.ts'
 import { DEFAULT_PROMPT, medianMaskFrameMs, maskEngineName, maskKeyframes, maskRequestProblem } from '../../../server/grounded_sam2.ts'
 
 const type = 'grounded-sam2'
@@ -40,6 +42,26 @@ test('Grounded SAM 2 accepts bounded requests and deduplicates only matching pro
   for (const diff of [{ maxFrames: 1 }, { threshold: 0.5 }, { prompt: 'chair' }, { bioclip: true }, { engine: 'rf-detr-seg-nano' }]) {
     assert(key(options) !== key({ ...options, ...diff }))
   }
+})
+
+test('field passes are bounded, opt-in and cannot widen the original prompt or leak into a different job', () => {
+  const base = { engine: 'grounded-sam2', prompt: 'Tree trunk, rock, moss' }
+  const focus = { ...base, focusLabels: 'Tree trunk, rock' }
+  const accepted = (payload: Record<string, unknown>) => parseJobRequest({ type, scanId: 'scan-a', payload }).ok
+  const key = (payload: Record<string, unknown>) => dedupeKeyFor({ type, scanId: 'scan-a', payload })
+  assert(accepted(focus))
+  assert(accepted({ ...focus, bioclip: true, species: true }))
+  assert(accepted({ engine: 'yolo26-seg', bioclip: true, species: true }))
+  for (const diff of [
+    { engine: 'rf-detr-seg-nano' }, { engine: 'yolo11-seg' }, { prompt: 'rock' },
+    { focusLabels: 'rock, ROCK' }, { focusLabels: 'moss,rock,tree trunk' }, { focusLabels: ['rock'] },
+    { focusLabels: 'tree' }, { focusLabels: '' }, { focusLabels: 'rock,' }, { focusLabels: 'rock\n' },
+    { focusLabels: 'tree trunk;rock' }, { species: 'true', bioclip: true }, { species: true },
+  ]) assertFalse(accepted({ ...focus, ...diff }))
+  assertEquals(key(focus), key({ ...focus, focusLabels: 'tree  trunk,ROCK' }))
+  assert(key(base) !== key(focus))
+  assert(key(focus) !== key({ ...focus, focusLabels: 'rock, tree trunk' }))
+  assert(key({ ...focus, bioclip: true }) !== key({ ...focus, bioclip: true, species: true }))
 })
 
 test('indoor masks prefer forward views in capture order and fill spare slots without touching the session', async t => {
@@ -194,6 +216,56 @@ for (const mode of ['missing', 'room', 'wildlife', 'room-crosscheck', ...MASK_EN
     }
   })
 }
+
+const fieldFrames = process.env.SCAN_FIELD_TEST_FRAMES
+test('forest preset through the private queue preserves photo identity and keeps species unconfirmed', {
+  skip: !fieldFrames && 'Set SCAN_FIELD_TEST_FRAMES to the projected forest_slope directory with BioCLIP staged',
+}, async t => {
+  const server = await startServer({
+    ...SIGN_IN_ON, OMP_NUM_THREADS: '4', GROUNDED_SAM2_PYTHON: process.env.GROUNDED_SAM2_PYTHON ?? '',
+    ...(process.env.HF_HOME ? { HF_HOME: process.env.HF_HOME } : {}),
+  })
+  t.after(() => server.stop())
+  const auth = { bearer: await companionSession() }
+  const opened = await server.post('/sessions', {}, auth)
+  assertEquals(opened.status, 201, opened.text)
+  const path = '/sessions/' + opened.json<{ sessionId: string }>().sessionId
+  const file = 'kf-00001.jpg'
+  const bytes = await fs.readFile(join(fieldFrames!, file))
+  const hash = createHash('sha256').update(bytes).digest('hex')
+  assertEquals(hash, 'ce90adb30156cdeb3f811f83316ad164088c8d922095c8a78de1a50e9211ad45')
+  const form = new FormData()
+  form.append('image', new Blob([bytes], { type: 'image/jpeg' }), file)
+  form.append('meta', JSON.stringify({ index: 1, timestamp: 3000 }))
+  assertEquals((await server.request('POST', path + '/keyframes', { ...auth, body: form })).status, 200)
+  assertEquals((await server.post(path + '/finalize', { registerScan: true }, auth)).status, 200)
+  const { scans } = (await server.get('/worlds/default', auth)).json<{ scans: { scanId: string }[] }>()
+  const preset = MASK_PRESETS.find(p => p.id === 'forest-wide')!
+  const payload = { prompt: preset.prompt, focusLabels: preset.focusLabels.join(', '), bioclip: true, species: true }
+  const queued = await server.post('/worlds/default/jobs', { type, scanId: scans[0]!.scanId, payload }, auth)
+  assertEquals(queued.status, 202, queued.text)
+  const job = await waitForJob(server, 'default', queued.json<{ jobId: string }>().jobId, { ...auth, timeoutMs: 240_000 })
+  assertEquals(job.status, 'completed', JSON.stringify(job))
+  const url = path + '/grounded-sam2.json'
+  assertEquals((await server.get(url)).status, 401)
+  const result = await server.get(url, auth)
+  assertEquals(result.status, 200, JSON.stringify(job))
+  assertEquals(result.headers.get('cache-control'), 'private, no-store')
+  type Mask = { focusLabel?: string; species?: { status: string }; speciesSkipped?: string }
+  const data = result.json<{ objects: unknown[]; focusLabels: string[]; frames: { sha256: string; instances: Mask[] }[] }>()
+  assertEquals(data.objects, [])
+  assertEquals(data.frames.map(frame => frame.sha256), [hash])
+  assertEquals(data.focusLabels, [...preset.focusLabels])
+  const masks = data.frames[0]!.instances
+  assert(masks.some(m => m.focusLabel === 'tree trunk'))
+  assert(masks.every(m => m.species?.status === 'unconfirmed' || !!m.speciesSkipped))
+  const focused = masks.filter(m => m.focusLabel).length
+  const species = masks.filter(m => m.species).length
+  assertEquals(job.artifacts?.[0]?.metadata?.focused, focused)
+  assertEquals(job.artifacts?.[0]?.metadata?.speciesShortlists, species)
+  assert(job.result?.includes(`Focused passes added ${focused} masks`))
+  assert(job.result?.includes(`Unconfirmed species suggestions for ${species} masks`))
+})
 
 test('all catalog engines select distinct jobs without allowing a client to override the worker or device', () => {
   const ids = MASK_ENGINES.map(e => e.id)

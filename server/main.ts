@@ -7335,7 +7335,9 @@ async function _runGroundedSam2Job(slug: string, jobId: string, signal?: AbortSi
         job.result += ' ' + result.device + (result.medianFrameMs == null ? '.' : ' · ' + result.medianFrameMs + ' ms/frame median.')
         if (result.remoteFrames) job.result += ' Pool processed ' + result.remoteFrames + ' frames.'
         if (result.sampling === 'adaptive') job.result += ' Follow-up views selected from the first pass.'
+        if (result.focused !== undefined) job.result += ` Focused passes added ${result.focused} masks.`
         if (result.suggestions) job.result += ` BioCLIP 2 suggested labels for ${result.suggestions} sightings.`
+        if (result.speciesShortlists !== undefined) job.result += ` Unconfirmed species suggestions for ${result.speciesShortlists} masks.`
         if (result.nearFullFrame) job.result += ` Review ${result.nearFullFrame} covering at least 90% of a frame.`
         job.artifacts = [{
           type: 'grounded-sam2-output', label: 'Latest ' + engine + ' masks',

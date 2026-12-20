@@ -134,6 +134,8 @@ Realistic next steps that build directly on shipped surfaces.
 
 Use [the six-panorama comparison and model decisions](testing/FIELD_DETECTION.md) to choose the next trial. These are development results. The [survey guide](pipelines/nature-mapping.md) and [spatial model review](pipelines/spatial-model-review.md) define the workflows and checks.
 
+The [15-panorama replay](testing/field-focus.md) found 20 more matching observations using [focused passes](pipelines/mask-engines.md). Tree trunks account for 18 of those gains. Try a shorter list on dense views that already use all 12 slots. Benchmark the time cost on held-out scenes before expanding background jobs. Evaluate [local species suggestions](pipelines/inat-species.md) separately on close-ups, including similar species absent from the catalog.
+
 1. **P0 · Find the right subject.** Offer separate wide and close-up prompts for a garden, forest, kitchen and PC bench. Save the exact prompt, model revision and source frame with each result. Keep conflicting labels in photo review. Count wrong-context suggestions and duplicate objects alongside misses.
 2. **P0 · Link evidence across distance.** Start at a plot, trail segment, counter or chassis. Select one patch, ingredient or slot, take a second angled view, then attach a detail. Preserve unplaced photos offline. Require independent geometry for 3D placement. Test adjacent shrubs, two similar DIMMs, a divided ingredient and reacquisition after tracking loss.
 3. **P0 · Keep uncertainty visible.** A descriptive short list can be useful even when species or part number remains unknown. Require confirmation before changing the inventory. Keep precise locations, EXIF, serials and private work images out of public shares and default agent responses.

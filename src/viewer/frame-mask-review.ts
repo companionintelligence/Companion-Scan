@@ -8,6 +8,9 @@ type Instance = {
   centroidPx?: number[]; label: string; detectorScore: number; review: string[]; maskPng: string
   biology?: { status?: unknown; candidates?: unknown }
   biologySkipped?: unknown
+  focusLabel?: unknown
+  species?: { status?: unknown; catalog?: unknown; group?: unknown; compared?: unknown; candidates?: unknown }
+  speciesSkipped?: unknown
 }
 type Frame = { file: string; sha256: string; width: number; height: number; instances: Instance[] }
 type Scope = { sessionId: string; scanId: string; engine: MaskEngineId }
@@ -36,7 +39,31 @@ function biologyNote(item: Instance): string {
         /[<>\u202a-\u202e\u2066-\u2069]/.test(label)) return ''
     names.push(label.trim())
   }
-  return 'Unconfirmed BioCLIP suggestions · ' + names.join(', ') + '. Never use these suggestions to decide what to eat.'
+  return 'Unconfirmed BioCLIP suggestions · ' + names.join(', ') + '.'
+}
+
+function speciesNote(item: Instance): string {
+  switch (item.speciesSkipped) {
+    case 'small-crop': return 'Move closer for a species suggestion.'
+    case 'ambiguous': return 'No clear species match. Try another angle.'
+    case 'unsupported': return 'The local species list does not cover this label.'
+    case 'review': return 'Check this mask before comparing species.'
+  }
+  const data = item.species
+  if (data?.status !== 'unconfirmed' || data.catalog !== 'inat-field-v1' ||
+      typeof data.group !== 'string' || !data.group.trim() ||
+      !Array.isArray(data.candidates) || !data.candidates.length || data.candidates.length > 3 ||
+      typeof data.compared !== 'number' || !Number.isSafeInteger(data.compared) ||
+      data.compared < data.candidates.length) return ''
+  const names: string[] = []
+  for (const candidate of data.candidates) {
+    if (!Number.isSafeInteger(candidate?.taxonId) || candidate.taxonId <= 0 ||
+        !Number.isFinite(candidate.cosine) || Math.abs(candidate.cosine) > 1 ||
+        typeof candidate.name !== 'string' || candidate.name.length > 80 ||
+        !/^[A-Z][a-z]+ [a-z-]+$/.test(candidate.name)) return ''
+    names.push(candidate.name)
+  }
+  return 'Unconfirmed species · ' + names.join(', ') + '. Compared ' + data.compared + ' names from a limited local iNaturalist list.'
 }
 
 /** This is the latest artifact for the scan, not a versioned copy owned by a
@@ -172,9 +199,9 @@ export async function reviewFrameMasks(scope: Scope) {
           mask.close()
         }
         canvas.hidden = toggle.hidden = false
-        const note = biologyNote(item)
+        const note = [biologyNote(item), speciesNote(item)].filter(Boolean).join(' ')
         biology.hidden = !note
-        biology.textContent = note
+        biology.textContent = note && (item.biology || item.species) ? note + ' Never use these suggestions to decide what to eat.' : note
         const point = item.centroidPx
         if (Array.isArray(point) && point.length === 2 && point.every(Number.isFinite) &&
           point[0] >= 0 && point[0] < frame.width && point[1] >= 0 && point[1] < frame.height) {
@@ -188,6 +215,9 @@ export async function reviewFrameMasks(scope: Scope) {
           : item.review.includes('overlapping-object') ? 'Photo only · Overlaps a stronger 3D tag'
           : item.review.length ? 'Photo only · Excluded from 3D placement'
           : 'Photo detection · Check 3D tags for placement'
+        if (scope.engine === 'grounded-sam2' && item.focusLabel === item.label) {
+          status.textContent += ' · Focused pass for ' + item.focusLabel
+        }
       } catch {
         if (!signal.aborted) status.textContent = 'This photo or mask changed or could not be verified.'
       }
