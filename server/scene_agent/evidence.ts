@@ -14,6 +14,9 @@ const answer = (text: string): EvidenceAnswer => ({ answer: text, mode: 'evidenc
 export function liveClaimRisk(text: string) {
   for (const sentence of text.toLowerCase().replace(/’/g, "'").split(/[.!?\n]/)) {
     const s = sentence.trim()
+    if (/(?:[:(]\s*|\b(?:is|are|was|were|been)\s+)confirmed\b/.test(s)) return 'certainty'
+    if (/\b(?:can't|cannot|can not) verify\b.*\bwithout (?:visiting|going to)\b/.test(s)) return 'exclusive-verification'
+    if (/\b(?:no|zero) coverage (?:of|for) (?:the )?(?:ceiling|floor|walls?)\b/.test(s)) return 'plane-as-photo'
     if (/\b(?:confirmed (?:sightings?|detections?|items?|observations?)|certain sightings?|marked as certain)\b|[(,]\s*certain\)/.test(s) ||
         (/\bwith certainty\b/.test(s) && !/\b(?:cannot|can't|not|won't|unable)\b/.test(s))) return 'certainty'
     if (/^(?:you(?:'re| are) holding|the (?:scan|data) (?:shows|confirms) (?:that )?you(?:'re| are) holding)\b/.test(s)) return 'grip'
