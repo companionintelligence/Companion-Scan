@@ -745,7 +745,7 @@ test('scanner: only usable map points in the current tracking segment can be sav
   captureConsole(t)
   const { provider, engine } = await startedProvider('', { hit: 'none' })
   const point = { x: 0.4, y: 1, z: -3 }
-  function tick(status = 'NORMAL', reason = 'UNSPECIFIED', points = true) {
+  function tick(status = 'NORMAL', reason = 'UNSPECIFIED', points = true, x = 0) {
     const entries = [
       { id: 0, confidence: 0, position: { x: 0, y: 2, z: 0 } },
       { id: 2, confidence: NaN, position: point },
@@ -755,10 +755,13 @@ test('scanner: only usable map points in the current tracking segment can be sav
     ]
     engine.capture().onUpdate?.({ processCpuResult: { reality: {
       ...realityFrame(status, 1.4).reality as object,
-      trackingReason: reason, worldPoints: points ? entries : [],
+      position: { x, y: 1.4, z: 0 }, trackingReason: reason, worldPoints: points ? entries : [],
     } } })
   }
   tick()
+  tick()
+  assert.deepEqual(provider.featurePoints(), [])
+  tick('NORMAL', 'UNSPECIFIED', true, .06)
   assert.deepEqual(provider.featurePoints(), [point])
   tick()
   tick('LIMITED')
@@ -767,6 +770,9 @@ test('scanner: only usable map points in the current tracking segment can be sav
   tick('NORMAL', 'INITIALIZING')
   assert.deepEqual(provider.featurePoints(), [])
   tick()
+  tick()
+  assert.deepEqual(provider.featurePoints(), [])
+  tick('NORMAL', 'UNSPECIFIED', true, .06)
   assert.deepEqual(provider.featurePoints(), [point])
   provider.stop()
 })
@@ -1434,4 +1440,26 @@ test('sidecar: a calibration the scanner stamped is the one that is uploaded', a
   const { metadata } = await exportWith(stampScale(TWO_POINT, provider))
   assert.equal(metadata['scaleMode'], 'absolute-ready')
   assert.equal(metadata['scaleKind'], 'estimated-metric')
+})
+
+test('scanner: repeated ids require lateral motion, stable positions and a continuous map', async t => {
+  captureConsole(t)
+  const { provider, engine } = await startedProvider('', { hit: 'point' })
+  const observe = (x: number, z: number, pointX = 0, id = 1) => {
+    const item = { id, confidence: 1, position: { x: pointX, y: 1.4, z: -2 } }
+    engine.capture().onUpdate?.({ processCpuResult: { reality: {
+      ...realityFrame('NORMAL', 1.4).reality as object,
+      position: { x, y: 1.4, z }, worldPoints: [item, item],
+    } } })
+    return provider.featurePoints(1)
+  }
+  assert.deepEqual(observe(0, 0), [], 'a duplicate in one frame is not a second observation')
+  assert.deepEqual(observe(0, -.08), [], 'forward motion on the same ray is insufficient')
+  assert.equal(observe(.04, -.08).length, 1)
+  assert.deepEqual(observe(.08, -.08, .3), [], 'same id with inconsistent position')
+  assert.deepEqual(observe(.12, -.08, .3, 2), [], 'new id at an old position')
+  assert.equal(observe(.16, -.08, .3, 2).length, 1)
+  assert.deepEqual(observe(1, -.08, .3, 2), [], 'a tracking jump clears the map')
+  assert.deepEqual(provider.featurePoints(1), [], 'a rejected map cannot fall through to grid probes')
+  provider.stop()
 })
