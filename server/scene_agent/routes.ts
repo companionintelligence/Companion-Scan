@@ -85,7 +85,10 @@ export function registerSceneAgent(app: Hono, deps: Dependencies) {
       const reply = await source.redact({
         ...(references.length ? { references } : {}),
         answer: result.answer, toolsUsed: result.toolsUsed, mode: result.mode,
-        source: facts.source + (result.mode === 'evidence' ? ' · Scan evidence' : ' · Companion Hub'), evidence: facts.evidence, actions: actions(),
+        source: facts.source + (result.mode === 'evidence' ? ' · Scan evidence' : ' · Companion Hub'), evidence: facts.evidence,
+        // Only retain model suggestions when the user actually sees its answer.
+        // Direct evidence still owns its explicit Find action.
+        actions: result === replyFromScene ? actions() : sceneTurn(facts, current).actions(),
       }, worlds)
       if (!await current()) return c.json(stale, 409)
       return c.json(reply)

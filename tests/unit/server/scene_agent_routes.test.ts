@@ -270,6 +270,23 @@ test('rescan differences compare only the selected dated scans in capture order 
   assert.equal(requests.length, 0)
 })
 
+test('a discarded answer cannot drive a highlight or steer the user to a model-requested view', async t => {
+  const { server, replies } = await fixture(t, SIGN_IN_ON)
+  const bearer = await companionSession()
+  replies.push(
+    async () => ({ data: completion('', [
+      { id: 'one', type: 'function', function: { name: 'find_kind', arguments: '{"kind":"chair"}' } },
+      { id: 'two', type: 'function', function: { name: 'offer_view', arguments: '{"view":"more"}' } },
+    ]) }),
+    async () => ({ data: completion('You are holding a chair.') }),
+  )
+  const result = await server.post(capture, {question: 'Describe what you noticed.', live}, {bearer})
+  assert.equal(result.status, 200)
+  const data = result.json<{mode:string; actions:{id:string}[]}>()
+  assert.equal(data.mode, 'evidence')
+  assert.deepEqual(data.actions.map(a => a.id), ['guide', 'things'])
+})
+
 test('live overclaims fall back to verifiable counts, while qualified observations stay conversational', async t => {
   const { server, replies } = await fixture(t, SIGN_IN_ON)
   const bearer = await companionSession()
