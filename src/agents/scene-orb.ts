@@ -21,10 +21,10 @@ export function makeOrb(): HTMLSpanElement {
 /** Reading aloud requires a user gesture and a device voice. Dictation is a separate opt-in. */
 export function localReader(orb: HTMLElement) {
   const synth = window.speechSynthesis
-  let active: { line: SpeechSynthesisUtterance; button: HTMLButtonElement } | null = null
+  let active: { line: SpeechSynthesisUtterance; button?: HTMLButtonElement } | null = null
   function finish() {
     if (!active) return
-    active.button.textContent = 'Read aloud'
+    if (active.button) active.button.textContent = 'Read aloud'
     active = null
     orb.dataset.state = 'idle'
   }
@@ -33,35 +33,35 @@ export function localReader(orb: HTMLElement) {
     finish()
     synth.cancel()
   }
-  function attach(host: HTMLElement, text: string) {
+  function localVoice() {
     if (!synth || !window.SpeechSynthesisUtterance) return
     const lang = (document.documentElement.lang || navigator.language).split('-')[0]
-    const localVoice = () => synth.getVoices().find(v => v.localService && v.lang.split(/[-_]/)[0] === lang)
+    return synth.getVoices().find(v => v.localService && v.lang.split(/[-_]/)[0] === lang)
+  }
+  function read(text: string, button?: HTMLButtonElement) {
+    const same = active && active.button === button
+    stop()
+    const voice = localVoice()
+    if (!voice) { button?.remove(); return }
+    if (same || synth.pending || synth.speaking) return
+    // Never pass SSML through from model output.
+    const line = new window.SpeechSynthesisUtterance(text.replace(/[<>]/g, ' '))
+    line.voice = voice
+    line.lang = voice.lang
+    line.onend = line.onerror = () => { if (active?.line === line) finish() }
+    active = { line, button }
+    if (button) button.textContent = 'Stop reading'
+    orb.dataset.state = 'speaking'
+    try { synth.speak(line) } catch { finish() }
+  }
+  function attach(host: HTMLElement, text: string) {
     if (!localVoice()) return
     const button = document.createElement('button')
     button.type = 'button'
     button.textContent = 'Read aloud'
     button.title = 'Read aloud on this device'
-    button.onclick = () => {
-      const same = active?.button === button
-      stop()
-      if (same || synth.pending || synth.speaking) return
-      const voice = localVoice()
-      if (!voice) {
-        button.remove()
-        return
-      }
-      // Never pass SSML through from model output.
-      const line = new window.SpeechSynthesisUtterance(text.replace(/[<>]/g, ' '))
-      line.voice = voice
-      line.lang = voice.lang
-      line.onend = line.onerror = () => { if (active?.line === line) finish() }
-      active = { line, button }
-      button.textContent = 'Stop reading'
-      orb.dataset.state = 'speaking'
-      try { synth.speak(line) } catch { finish() }
-    }
+    button.onclick = () => read(text, button)
     host.append(button)
   }
-  return { attach, stop, playing: () => !!active }
+  return { attach, read, available: () => !!localVoice(), stop, playing: () => !!active }
 }

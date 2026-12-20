@@ -3,6 +3,8 @@ import { publishVisibleViewport } from '../ui/keyboard.ts'
 import { overArSession } from '../ui/top-layer.ts'
 import { makeOrb, localReader } from './scene-orb.ts'
 import { installedDictation } from './scene-dictation.ts'
+import { connectConversation } from '../ar/xr-conversation.ts'
+import type { WalkFocus } from '../ar/walk-focus.ts'
 import { FINISH_QUESTION, GUIDE_QUESTION, PLAN_QUESTION, REVIEW_QUESTION, SceneRequestError } from './scene-client.ts'
 import { tagCounts, walkChange } from './walk-context.ts'
 import { liveTagPicker } from './live-tag-picker.ts'
@@ -22,6 +24,8 @@ export interface SceneReply {
 
 export interface SceneCompanionOptions {
   host: HTMLElement
+  immersiveHost?: HTMLElement
+  focus?: WalkFocus
   surface: 'editor' | 'scanner'
   /** Change the key when the conversation would refer to another Place, visit, walk or account. */
   scope: () => { key: string; label: string; walkKey?: string; canCompare?: boolean; preview?: boolean } | null
@@ -67,7 +71,7 @@ function control(name: string, icon: LucideName): HTMLButtonElement {
 let nextId = 0
 
 /** A HUD on the live and saved scenes. All text from scans, models and tools stays plain text. */
-export function mountSceneCompanion({ host, surface, scope, ask, onAction, walkLabels }: SceneCompanionOptions) {
+export function mountSceneCompanion({ host, surface, scope, ask, onAction, walkLabels, immersiveHost, focus }: SceneCompanionOptions) {
   const panel = document.createElement('section')
   panel.id = 'scene-companion-' + ++nextId
   panel.className = 'scene-companion'
@@ -141,6 +145,38 @@ export function mountSceneCompanion({ host, surface, scope, ask, onAction, walkL
   const history: SceneTurn[] = []
   let previous: Map<string, number> | undefined
   const lifetime = new AbortController()
+  const xr = immersiveHost && focus && walkLabels && surface === 'scanner' ? connectConversation(immersiveHost, {
+    focus, reader, labels: walkLabels, clear: reset,
+    guide: () => onAction?.('guide'),
+    available() {
+      if (!panel.hidden || lifetime.signal.aborted || document.hidden) return false
+      if (scope()?.key !== key) refresh()
+      return !!key
+    },
+    ask: question => submitQuestion(question, true),
+    stop: () => cancel(true),
+  }) : undefined
+  // A single placed Find match or XR selection is a candidate, never a
+  // declaration. The wearer can confirm or release it in either interface.
+  const hold = document.createElement('button')
+  hold.type = 'button'
+  hold.hidden = true
+  if (focus && surface === 'scanner') scroller.prepend(hold)
+  function showHold() {
+    if (!focus || panel.hidden || !key || active || listening) { hold.hidden = true; return }
+    const { selectedKey, heldKey, spatial } = focus.snapshot()
+    hold.hidden = !selectedKey && !heldKey
+    if (hold.hidden) return
+    const label = heldKey ? 'Release ' + spatial.held : 'Mark ' + spatial.selected + ' as held'
+    if (hold.textContent !== label) hold.textContent = label
+    hold.onclick = () => {
+      if (!key || key !== scope()?.key || active || listening || panel.hidden) return
+      if (heldKey) {
+        if (focus.snapshot().heldKey === heldKey) focus.release()
+      } else if (selectedKey) focus.hold(selectedKey)
+      showHold()
+    }
+  }
 
   // Keep the two camera actions in reach even when the Hub returns only prose.
   const tools = document.createElement('div')
@@ -207,6 +243,7 @@ export function mountSceneCompanion({ host, surface, scope, ask, onAction, walkL
   }
 
   function update() {
+    showHold()
     tools.hidden = !key
     find.disabled = guide.disabled = !!active || !!listening
     if (active || listening || !key) hidePicker()
@@ -257,6 +294,7 @@ export function mountSceneCompanion({ host, surface, scope, ask, onAction, walkL
     })
   }
   function reset() {
+    xr?.reset()
     hidePicker()
     previous = undefined
     cancelDictation()
@@ -347,14 +385,14 @@ export function mountSceneCompanion({ host, surface, scope, ask, onAction, walkL
     more.append(hint)
   }
 
-  function cancel() {
+  function cancel(immersive = false) {
     if (!active) return
     active.abort()
     active = null
-    input.value = pendingQuestion
+    if (!immersive) input.value = pendingQuestion
     pendingQuestion = ''
     log.lastElementChild?.remove()
-    status.textContent = 'Stopped. Edit your question or try again.'
+    status.textContent = immersive ? '' : 'Stopped. Edit your question or try again.'
     update()
   }
 
@@ -411,18 +449,20 @@ export function mountSceneCompanion({ host, surface, scope, ask, onAction, walkL
     scroller.scrollTop = entry.offsetTop
   }
 
-  form.onsubmit = async event => {
+  form.onsubmit = event => {
     event.preventDefault()
+    void submitQuestion(input.value.trim())
+  }
+  async function submitQuestion(question: string, immersive = false) {
     const previousScope = key
     refresh()
-    const question = input.value.trim()
     if (!key || key !== previousScope || !question || active || listening) return
     reader.stop()
     const request = new AbortController()
     active = request
     pendingQuestion = question
     if (surface === 'scanner') input.blur()
-    input.value = ''
+    if (!immersive) input.value = ''
     const row = document.createElement('p')
     row.className = 'sc-question'
     row.textContent = question
@@ -449,7 +489,8 @@ export function mountSceneCompanion({ host, surface, scope, ask, onAction, walkL
         history.push({ role: 'user', content: question }, { role: 'assistant', content: reply.answer.slice(0, 1000) })
         if (history.length > 4) history.splice(0, 2)
       }
-      input.value = ''
+      if (!immersive) input.value = ''
+      xr?.show(reply)
       if (surface === 'scanner' && onAction && reply.cameraAction && !document.hidden && !panel.hidden) {
         active = null
         pendingQuestion = ''
@@ -461,9 +502,11 @@ export function mountSceneCompanion({ host, surface, scope, ask, onAction, walkL
       refresh()
       if (request !== active) return
       row.remove()
-      input.value = question
-      status.textContent = error instanceof SceneRequestError ? error.message
+      if (!immersive) input.value = question
+      const message = error instanceof SceneRequestError ? error.message
         : 'Companion couldn’t answer. Check your connection to the Hub and try again.'
+      if (immersive) xr?.error(message)
+      status.textContent = immersive ? '' : message
       scroller.scrollTop = scroller.scrollHeight
     } finally {
       if (request === active) {
@@ -487,12 +530,14 @@ export function mountSceneCompanion({ host, surface, scope, ask, onAction, walkL
   }
   function open(initialQuestion?: string) {
     if (lifetime.signal.aborted) return
+    xr?.close()
     refresh()
     if (panel.hidden) {
       suggest()
       // WebXR DOM overlays show body content only. The browser's top layer disappears.
       panel.removeAttribute('popover')
       panel.hidden = false
+      showHold()
       if (!overArSession(document) && typeof panel.showPopover === 'function') {
         panel.popover = 'manual'
         panel.showPopover()
@@ -511,6 +556,7 @@ export function mountSceneCompanion({ host, surface, scope, ask, onAction, walkL
         const current = scope()
         if (current?.key !== key || (current && current.label !== title.textContent)) refresh()
         tags?.refresh()
+        showHold()
       }, 750)
     }
     if (initialQuestion) prefill(initialQuestion)
@@ -519,7 +565,7 @@ export function mountSceneCompanion({ host, surface, scope, ask, onAction, walkL
   trigger.onclick = () => panel.hidden ? open() : close()
   clear.onclick = reset
   dismiss.onclick = close
-  stop.onclick = cancel
+  stop.onclick = () => cancel()
   input.oninput = () => {
     hidePicker()
     status.textContent = ''
@@ -555,13 +601,14 @@ export function mountSceneCompanion({ host, surface, scope, ask, onAction, walkL
   for (const el of [trigger, panel]) el.addEventListener('beforexrselect', event => event.preventDefault())
   window.addEventListener('pagehide', () => { close(); reset() }, { signal: lifetime.signal })
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden) { cancelDictation(); reader.stop() }
+    if (document.hidden) { xr?.close(); cancelDictation(); reader.stop() }
   }, { signal: lifetime.signal })
   return {
     open, close, reset, refresh,
     destroy() {
       window.clearInterval(watch)
       lifetime.abort()
+      xr?.destroy()
       reset()
       trigger.remove()
       panel.remove()

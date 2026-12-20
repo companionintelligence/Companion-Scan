@@ -51,6 +51,7 @@ import type { SceneGraphSummary } from '../world/types.ts'
 import { rotateVector } from './xr-camera-model.ts'
 import { floorHit, floorMark, MIN_SYNC_DISTANCE_M, rememberFloorMark } from './floor-mark.ts'
 import { XrWalkTags } from './xr-walk-tags.ts'
+import { conversation, type ChatAction } from './xr-conversation.ts'
 import { castSceneRay, type SceneRayHit } from '../spatial/scene-raycast.ts'
 import { dispatchAddManualTag, type AddManualTagDetail } from '../shared/scan-events.ts'
 import { TAG_MENU } from '../shared/thing-categories.ts'
@@ -176,6 +177,7 @@ export class XrSessionPanel {
    * last aimed, and where its ray meets the room. The group and label are kept between one Add tag and the next.
    */
   private walkPage: PanelWalk['page'] = 'walk'
+  private chat: ReturnType<typeof conversation>
   private fromAsk = false
   private thingPage = 0
   private thingLabels: string[] = []
@@ -255,15 +257,23 @@ export class XrSessionPanel {
     this.testHook = new URLSearchParams(globalThis.location?.search ?? '').has('mock')
 
     const onSelect = (event: Event) => this.onSelect(event as XRInputSourceEvent)
+    const onVisibility = () => {
+      if (session.visibilityState !== 'visible') {
+        conversation(this.doc.getElementById('camera-hud'))?.trackingLost()
+        this.closeChat()
+      }
+    }
     const onSqueeze = () => {
       // Recover the card if the wearer moves or dismisses the browser window.
       this.setWindowOnly(false)
       this.recenter = true
     }
     session.addEventListener('select', onSelect)
+    session.addEventListener('visibilitychange', onVisibility)
     session.addEventListener('squeeze', onSqueeze)
     this.removeListeners.push(
       () => session.removeEventListener('select', onSelect),
+      () => session.removeEventListener('visibilitychange', onVisibility),
       () => session.removeEventListener('squeeze', onSqueeze),
     )
     this.publish()
@@ -271,6 +281,7 @@ export class XrSessionPanel {
 
   private setWindowOnly(next: boolean): void {
     if (this.windowOnly === next || this.leaving) return
+    if (next) this.closeChat()
     this.windowOnly = next
     this.placement = null
     this.hover = null
@@ -344,6 +355,7 @@ export class XrSessionPanel {
     if (this.tagging && !this.syncing) this.readSticks()
     if (timeMs - this.lastReadMs >= READ_EVERY_MS) {
       this.lastReadMs = timeMs
+      if (!viewerPose || viewerPose.emulatedPosition) conversation(this.doc.getElementById('camera-hud'))?.trackingLost()
       this.state = this.readState()
     }
     this.walkTags.update(viewerPose && refSpace && this.state.mode === 'scan' ? viewerPose.transform.position : null,
@@ -360,6 +372,7 @@ export class XrSessionPanel {
   }
 
   dispose(): void {
+    this.closeChat()
     this.windowSwitch?.remove()
     this.windowSwitch = null
     for (const remove of this.removeListeners.splice(0)) remove()
@@ -417,12 +430,19 @@ export class XrSessionPanel {
     const mode: PanelState['mode'] = dialog ? 'consent' : this.tagging ? 'tag' : 'scan'
     const hud = mode === 'scan' ? doc.getElementById('camera-hud') : null
     this.updateWindowSwitch(hud)
+    const companion = conversation(hud)
+    if (this.chat !== companion || this.walkPage !== 'chat') this.closeChat()
+    const chat = this.chat?.read(this.ctx)
+    if (this.walkPage === 'chat' && !chat) this.closeChat()
     this.walkMap = hud && this.walkPage === 'walk' ? hud.querySelector<SVGSVGElement>('.fp-cam-panel .fp-footprint-svg') : null
     if (hud && (this.walkPage === 'things' || this.walkPage === 'ask') && this.lastFrameMs - this.lastThingsMs >= 1000) {
       this.thingLabels = walkLabels(doc)
       this.lastThingsMs = this.lastFrameMs
     }
     const walk = hud && readWalk(hud, this.walkPage, this.thingLabels, this.thingPage, this.walkTags, camera)
+    if (walk && chat) walk.conversation = chat
+    if (walk && (walk.page === 'ask' || (walk.page === 'walk' && walk.guide && walk.guide !== 'available')) &&
+        companion?.available()) walk.canChat = true
     return {
       ...(walk ? { walk } : {}),
       mode,
@@ -655,6 +675,7 @@ export class XrSessionPanel {
       const { action, label } = onCard.button
       const shown = buttonAt(onCard.x, onCard.y, this.drawnButtons)
       if (shown?.action !== action || shown.enabled === false || shown.find !== onCard.button.find ||
+        shown.revision !== onCard.button.revision ||
         (action === 'guide' && shown.label !== label)) return
       this.press(action, event.inputSource)
       return
@@ -662,8 +683,10 @@ export class XrSessionPanel {
     if (!onCard && this.state.mode === 'scan') {
       const hit = this.walkTags.hit(ray.origin, ray.direction, this.meshLookup)
       if (hit) {
+        this.closeChat()
         this.walkPage = 'walk'
         this.say(this.walkTags.select(hit.tab.tag))
+        conversation(this.doc.getElementById('camera-hud'))?.select(this.walkTags.selectedKey())
       }
       return
     }
@@ -750,7 +773,30 @@ export class XrSessionPanel {
     this.pressed.push(action)
     console.log(`[webxr] panel: ${action}`)
     if (action === 'finish-scan') {
+      this.closeChat()
       void this.finish()
+      return
+    }
+    if (action === 'chat') {
+      const hud = this.doc.getElementById('camera-hud')
+      this.chat = conversation(hud)
+      if (!this.chat || !hud) return
+      this.walkPage = 'chat'
+      this.chat.open(id => {
+        if (this.walkPage !== 'chat' || this.chat !== conversation(hud) || this.leaving || !hud.isConnected) return
+        if (id !== 'guide' && (!id.startsWith('find:') || hud.dispatchEvent(new CustomEvent('scan:xr-find',
+          { detail: id.slice(5), cancelable: true })))) return
+        this.walkPage = 'walk'
+        this.note = null
+      })
+      return
+    }
+    if (action.startsWith('chat-')) {
+      this.chat?.press(action as ChatAction)
+      return
+    }
+    if (action === 'back' && this.walkPage === 'chat') {
+      this.closeChat()
       return
     }
     if (action === 'guide' || action === 'dismiss-guide') {
@@ -849,6 +895,15 @@ export class XrSessionPanel {
     this.state = this.readState()
   }
 
+  private closeChat(): void {
+    this.chat?.close()
+    this.chat = undefined
+    if (this.walkPage === 'chat') {
+      this.walkPage = 'ask'
+      this.lastThingsMs = -Infinity
+    }
+  }
+
   private draw(): void {
     const buttons = panelButtons(this.state)
     this.drawnButtons = buttons
@@ -905,8 +960,9 @@ export class XrSessionPanel {
       const finish = button.action === 'finish-scan'
       const ready = !this.syncing && (!walk || walk.ready)
       const fill = finish && (hot || ready)
-      paintKey(ctx, button, hot, { primary: fill, outline: finish && !fill ? '#c5e8dc' : undefined })
-      ctx.fillStyle = fill ? '#042622' : enabled ? '#ffffff' : 'rgba(255, 255, 255, 0.5)'
+      const primary = fill || button.action === 'chat' || button.action === 'chat-send'
+      paintKey(ctx, button, hot, { primary, outline: finish && !fill ? '#c5e8dc' : undefined })
+      ctx.fillStyle = primary ? '#042622' : enabled ? '#ffffff' : 'rgba(255, 255, 255, 0.5)'
       ctx.font = `600 ${button.w >= 300 ? 38 : 32}px Manrope, system-ui, sans-serif`
       ctx.textBaseline = 'middle'
       ctx.textAlign = 'center'
