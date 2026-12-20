@@ -61,7 +61,7 @@
 import { NO_QUEUE_HEADER, QUEUED_OFFLINE_HEADER, dropQueuedKeyframeUploads, isQueuedOffline } from './shared/offline-queue.ts'
 import { OFFLINE_QUEUE_DB_NAME } from './shared/storage-keys.ts'
 import { withoutObjectPhotos } from './shared/queued-pictures.ts'
-import { SCAN_SERVER_CHANGE_EVENT, apiBase, isNativeShell, shellSessionToken } from './shared/api-base.ts'
+import { SCAN_SERVER_CHANGE_EVENT, apiBase, isNativeShell, sendNativeQueueRequest, shellSessionToken } from './shared/api-base.ts'
 import { captureDestination, destinationCurrent, primeDestination, type ScanDestination } from './shared/scan-destination.ts'
 
 // ── The worker's constants. public/sw.js keeps its own literals; the test holds them equal. ──────
@@ -718,21 +718,18 @@ export function createPageUploadQueue(options: PageUploadQueueOptions): PageUplo
         }
         // A scan upload an earlier build stored with its object photos is sent without them.
         item = await takeOutPhotos(store, item)
-        const headers = new Headers(item.headers)
-        const init: RequestInit = { method: item.method, headers, body: item.body }
-        if (native) {
-          // Recheck after the asynchronous photo cleanup. An explicit header stops
-          // the shell wrapper attaching a newer session, even on an open server.
-          if (!item.destination || item.destination.server !== originOf(item.url) || !destinationCurrent(item.destination)) continue
-          const token = shellSessionToken()
-          if (item.destination.subject !== null && !token) continue
-          headers.set('Authorization', token ? 'Bearer ' + token : '')
-          init.credentials = 'omit'
-          init.redirect = 'error'
-        }
+        const init: RequestInit = { method: item.method, headers: new Headers(item.headers), body: item.body }
         let response: Response
         try {
-          response = await send(item.url, init)
+          if (native) {
+            // Check the original owner again after asynchronous photo cleanup.
+            if (!item.destination || item.destination.server !== originOf(item.url) || !destinationCurrent(item.destination)) continue
+            const replay = sendNativeQueueRequest(send, item.url, init, item.destination.subject !== null)
+            if (!replay) continue
+            response = await replay
+          } else {
+            response = await send(item.url, init)
+          }
         } catch {
           // A server this page has left says nothing about the one it talks to now.
           if (isElsewhere(item.url)) continue
