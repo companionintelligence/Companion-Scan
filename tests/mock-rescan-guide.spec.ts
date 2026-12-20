@@ -5,6 +5,32 @@ import { startArScan, withoutSavedPlaces } from './support/start-scan'
 test.use({ serviceWorkers: 'block', viewport: { width: 411, height: 915 }, isMobile: true, hasTouch: true })
 test.beforeEach(withoutSavedPlaces)
 
+test('a Guide tap can cross a tracking reset, but cannot cross walks', async ({ page }) => {
+  await page.goto('/?onboarding=0')
+  const actions = await page.evaluate(async () => {
+    const path = '/src/agents/scene-companion.ts'
+    const { mountSceneCompanion } = await import(/* @vite-ignore */ path) as typeof import('../src/agents/scene-companion')
+    let current = { key: 'garden/1', walkKey: 'garden', label: 'Garden' }
+    const calls: string[] = []
+    const companion = mountSceneCompanion({
+      host: document.body, surface: 'scanner', scope: () => current, walkLabels: () => ['bench'],
+      ask: async () => ({ answer: '' }), onAction: id => calls.push(current.key + '/' + id),
+    })
+    try {
+      // Click before the periodic scope refresh. A tap can land on the icon.
+      companion.open()
+      const button = document.querySelector<HTMLButtonElement>('.scene-companion:not([hidden]) .sc-walk-tools [aria-label="Guide rescan"]')!
+      current = { ...current, key: 'garden/2' }
+      button.querySelector('svg')!.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+      companion.open()
+      current = { key: 'workshop/1', walkKey: 'workshop', label: 'Workshop' }
+      button.click()
+      return calls
+    } finally { companion.destroy() }
+  })
+  expect(actions).toEqual(['garden/2/guide'])
+})
+
 async function observe(page: Page, names: string[]) {
   return page.evaluate(labels => {
     type Hooks = { placeThings(things: Array<{ label: string, x: number, y: number, z: number }>): Promise<boolean> }
@@ -229,6 +255,28 @@ test('Check my tags works locally and lets me inspect an uncertain tag before re
   await expect(chat).toBeHidden()
   await expect(page.locator('.is-companion-match[aria-label="chair"] .fp-ar-dot')).toBeInViewport()
   expect(sends).toBe(0)
+})
+
+test('a photo-only tag with a confident name still needs a position in Ask and Find', async ({ page }) => {
+  await startArScan(page)
+  await page.evaluate(async () => {
+    type Hooks = { placeThings(things: Array<{ label: string, x: number, y: number, z: number, fallback: boolean }>): Promise<boolean> }
+    await (window as unknown as { __playwright_hooks: Hooks }).__playwright_hooks.placeThings([
+      { label: 'table', x: 0, y: 1, z: -5, fallback: true },
+    ])
+  })
+  await page.locator('.walk-companion').getByRole('button', { name: 'Ask Companion' }).tap()
+  const chat = page.getByRole('dialog', { name: 'Ask Companion' })
+  await chat.getByRole('button', { name: 'Check my tags' }).tap()
+  await chat.getByRole('button', { name: 'Send question' }).tap()
+  await expect(chat.getByRole('log')).toContainText('1 sighting has no measured position')
+  await page.screenshot({ path: test.info().outputPath('photo-only-review.png') })
+  await chat.getByRole('button', { name: 'Find table', exact: true }).tap()
+  const guide = page.getByRole('region', { name: 'Companion guide' })
+  await expect(guide).toContainText('Depth unknown for 1 of 1')
+  await page.screenshot({ path: test.info().outputPath('photo-only-find.png') })
+  await guide.getByRole('button', { name: 'List' }).tap()
+  await expect(page.locator('dialog.fp-things-sheet[open]')).toContainText(/table/i)
 })
 
 test('a live question crosses the local Scan API, carries its subject and offers a real camera match', async ({ page }) => {

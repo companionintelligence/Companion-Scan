@@ -27,7 +27,7 @@ import { roomCoverage, type RoomCoverage } from './capture/room-coverage'
 import { mountRescanGuide } from './ui/fp/rescan-guide.ts'
 import './ui/fp/rescan-guide.css'
 import { mountSceneCompanion } from './agents/scene-companion.ts'
-import { askScene, summarizeWalk } from './agents/scene-client.ts'
+import { askScene, walkReview } from './agents/scene-client.ts'
 import { connectWalkTags, walkTag, type WalkTag } from './ar/walk-tags.ts'
 import { finishMarkReady, placeSync } from './ui/place-sync.ts'
 import { reviewPhoneSync, stillReviewed, SyncReviewChanged, type ReviewedSync } from './ar/floor-mark.ts'
@@ -3749,7 +3749,8 @@ async function main() {
     })
     function liveScope() {
       return endingScan || arStopped || finishSheet?.open || server !== apiBase() || !session?.current() ? null
-        : { key: JSON.stringify([server, store.sessionId, store.arRunId, scanFrameEpochs.currentEpoch]), label: 'Current walk' }
+        : { key: JSON.stringify([server, store.sessionId, store.arRunId, scanFrameEpochs.currentEpoch]),
+          walkKey: JSON.stringify([server, store.sessionId, store.arRunId]), label: 'Current walk' }
     }
     function liveCoverage() {
       const tracking = provider.isTracking() && trackingIsUsable(provider.trackingStatus()) && !reanchor.recordingHeld
@@ -3765,13 +3766,13 @@ async function main() {
       const scope = liveScope()
       if (!scope) return null
       const tags = [...walkDetections()].map(([key, d]) => ({
-        key, kind: d.label.trim().toLowerCase(), unsure: thingIsUnsure(d, LOW_CONFIDENCE),
+        key, kind: d.label.trim().toLowerCase(), unsure: thingIsUnsure(d, LOW_CONFIDENCE), unplaced: d.placement === 'fallback',
         observedIndex: d.labelSource === 'user' || d.origin === 'user' ? 0
           : d.observations.reduce((index, view) => view.sessionId === store.sessionId
             ? Math.max(index, view.captureIndex ?? 0) : index, d.captureIndex ?? 0),
       }))
       return {
-        scope: scope.key, ...liveCoverage(), tags, captureIndex: captureCount, seen: footprintSeen,
+        scope: scope.key, walkKey: scope.walkKey, ...liveCoverage(), tags, captureIndex: captureCount, seen: footprintSeen,
         trackingOnly: headsetPreview(provider),
         visibleFocus: arOverlay.visibleFocus, focusDirection: arOverlay.focusDirection,
         gap: probeRuntimeLabel(provider, use8thWall) === '8thwall' ? null : footprintGap,
@@ -3793,14 +3794,14 @@ async function main() {
         if (!current) return null
         const count = walkDetections().size
         const preview = headsetPreview(provider)
-        return { key: current.key, label: (preview ? 'Tracking preview' : 'Current walk') +
+        return { key: current.key, walkKey: current.walkKey, label: (preview ? 'Tracking preview' : 'Current walk') +
           ' · ' + count + (count === 1 ? ' tag' : ' tags'), preview }
       },
       ask: (question, history, signal) => {
         const { tracking, planes } = liveCoverage()
-        const live = summarizeWalk(walkDetections().values(), d => thingIsUnsure(d, LOW_CONFIDENCE),
+        const review = walkReview(walkDetections().values(), d => thingIsUnsure(d, LOW_CONFIDENCE),
           tracking, latestKeyframeCount, planes)
-        return askScene({ live, walkLabels }, question, history, signal)
+        return askScene({ ...review, walkLabels }, question, history, signal)
       },
       onAction: id => {
         if (id === 'things') walkActions.things()
