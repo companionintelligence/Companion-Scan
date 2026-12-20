@@ -47,6 +47,7 @@ test('A32: motion, no live scanning and didn\'t start', () => {
     body: 'The scan can\'t follow your phone without it. Turn it on in Settings for Companion Scan, then come back.',
   })
   assert.match(cantStartWords('motion', null).body, /^The scan can't follow your phone without it\. Turn it on in Settings > Safari/)
+  for (const shell of [null, 'desktop'] as const) assert.doesNotMatch(cantStartWords('no-live', shell).title, /phone/i)
   assert.deepEqual(cantStartWords('no-live', 'android'), {
     icon: 'circle-alert', title: 'This phone can\'t scan as you walk',
     body: 'You can still get the room\'s shape from a tripod, a video or photos.',

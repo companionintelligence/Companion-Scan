@@ -15,6 +15,8 @@ const FALLBACK_HOSTNAME = 'localhost'
 // docs/foundation-updates/0002 for the hostname precedent this follows), not a
 // shared module.
 const VITE_PORT = Number(process.env.VITE_PORT ?? 5173)
+// 8th Wall Desktop embeds an HTTP localhost preview. The normal dev server stays on HTTPS.
+const desktopPreview = process.env.SCAN_XR_DESKTOP === '1'
 
 /**
  * The HTTPS hostname phones use to reach this dev/preview server.
@@ -91,7 +93,7 @@ if (chosen) {
   if (certificate.state === 'expiring') {
     console.warn(`[vite] The cert ${describePair(chosen, HOSTNAME)}. Renew it: ${renewCommandFor(certificate)}`)
   }
-} else if (certificate.state === 'none') {
+} else if (!desktopPreview && certificate.state === 'none') {
   console.warn('[vite] Tailscale cert not found, using self-signed cert (untrusted on iOS)')
   console.warn(`[vite] Run: ${renewCommandFor(certificate)}`)
 }
@@ -396,8 +398,9 @@ export default defineConfig({
         if (output.dir) checkRuntimeAssets(process.cwd(), output.dir, process.env.VITE_DISABLE_PWA !== '1')
       },
     },
-    tailscaleCertificate(),
-    ...(tsCert ? [rewriteEditorRoute(), pwaSwitch()] : [basicSsl(), rewriteEditorRoute(), pwaSwitch()]),
+    ...(!desktopPreview ? [tailscaleCertificate()] : []),
+    ...(!desktopPreview && !tsCert ? [basicSsl()] : []),
+    rewriteEditorRoute(), pwaSwitch(),
     forcedRuntimeMeta(),
     ...(BUNDLE_REPORT ? [bundleReport(BUNDLE_REPORT)] : []),
   ],
@@ -433,16 +436,16 @@ export default defineConfig({
     },
   },
   server: {
-    host: '0.0.0.0',
+    host: desktopPreview ? 'localhost' : '0.0.0.0',
     port: VITE_PORT,
     // No Tailscale certificate: left unset, and basicSsl() above fills in a self-signed one.
-    https: tsCert ?? undefined,
+    https: desktopPreview ? undefined : tsCert ?? undefined,
     allowedHosts: [HOSTNAME],
     // Tell HMR client to use the Tailscale hostname so iPhones can reach the
     // WebSocket. Without this, Vite falls back to localhost which is unreachable
     // on the device. Port is left unset so it tracks whatever port Vite starts on
     // (VITE_PORT, or the next free port if that one is busy).
-    hmr: { host: HOSTNAME },
+    hmr: desktopPreview ? true : { host: HOSTNAME },
     proxy,
     // Vite answers no CORS itself, so a request to a proxied route gets the API server's answer: the shells'
     // origins (capacitor://localhost, https://localhost, tauri://localhost, http(s)://tauri.localhost), the

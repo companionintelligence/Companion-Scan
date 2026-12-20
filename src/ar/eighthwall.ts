@@ -896,6 +896,16 @@ export class EighthWallProvider implements ARProvider, ImageHitTestContract {
           // A prompt that is answered, or a camera that fails, settles the wait.
           if (status === 'hasStream' || status === 'hasVideo') this._disarmCameraPromptRuling()
           if (status === 'failed') this._emitCameraFailure(reason)
+          // XR8's desktop viewer has no camera stream. A virtual 3D view alone
+          // cannot capture a room. The Desktop simulator supplies hasVideo.
+          if (status === 'hasDesktop3D') {
+            this._disarmCameraPromptRuling()
+            this._onPreflight?.({
+              outcome: 'unavailable', problem: 'no-live', canScan: false, routeToUpload: true, caveat: true,
+              headline: 'No live camera in this view',
+              detail: 'Choose a video or photos, or start a walk in a supported scanner.',
+            })
+          }
           if (status === 'requesting') this._armCameraPromptRuling()
           // The stream arriving is what starts every clock in this file: until
           // it does, "no camera frame" only means the browser has not answered

@@ -2,12 +2,14 @@
 
 Use [22 two-turn stories](../product/SCANNER_REHEARSALS.md) to test conversation and camera controls. Then run the same action on a known room and check where the answer came from. A successful response, a usable control and a correct observation are three separate results.
 
+For the browser matrix, camera replay and the 8th Wall Desktop launcher, see [Web scanner parity](../web-simulator-parity.md).
+
 ## Headset walkthroughs
 
 | Host test | User story | Acceptance |
 | --- | --- | --- |
 | [Quest wrist panel](../../meta/app/src/test/java/com/companionintelligence/scan/quest/WalkIdeasTest.kt) | I have both hands busy and need a question about this kitchen. | **Ideas** rotates drafts using current tags. Check the suggested tag and edit before **Send**. Count and find a local label offline. |
-| [Quest and PICO browser profiles](../../tests/mock-webxr-ask.spec.ts) | I want to inspect the table while a walk is open. | **Ask → Find a tag → table** marks the matching tag. End the guide, try a coverage rescan, then finish. With no tags the guide is reachable and Find stays hidden. |
+| [Quest and PICO browser profiles](../../tests/mock-webxr-ask.spec.ts) | I want to inspect the table while a walk is open. | **Ask → table** marks the matching tags. For more names use **All tags**. End the guide, try a coverage rescan, then finish. With no tags the guide is reachable and Find stays hidden. |
 | [PICO apartment](../../tests/unit/node/pico_apartment_ask.test.ts) | I need to find my things before moving out. | Page through all 13 groups and search locally. A missing box offers a rescan. The kitchen and grouped dining chairs must not become individual objects. [Replay steps](../targets/pico.md) |
 
 The wrist renderer runs on the JVM. IWER uses emulated Quest input for both browser profiles. PICO browser Ask shows local inventory and guidance even without camera images. The apartment replay cannot establish native PICO OS support for speech, RGB or hand tracking. See the [PICO OS emulator walkthrough](../targets/pico.md#rehearse-ask-without-a-headset).

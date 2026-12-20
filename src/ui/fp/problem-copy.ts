@@ -64,7 +64,8 @@ export function cantStartWords(problem: StartProblem, shell: AppShell, platform 
           : 'The scan can\'t follow your phone without it. Turn it on in Settings > Safari > Motion & Orientation Access, then try again.',
       }
     case 'no-live':
-      return { icon: 'circle-alert', title: 'This phone can\'t scan as you walk', body: 'You can still get the room\'s shape from a tripod, a video or photos.' }
+      return { icon: 'circle-alert', title: shell === 'ios' || shell === 'android' ? 'This phone can\'t scan as you walk' : 'Live scanning isn’t available here',
+        body: 'You can still get the room\'s shape from a tripod, a video or photos.' }
     case 'didnt-start':
       return { icon: 'circle-alert', title: 'Live scanning didn\'t start', body: 'On some phones it takes a second try.' }
   }
