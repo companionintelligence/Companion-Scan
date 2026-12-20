@@ -8,6 +8,12 @@ with the app's own code. Its `tools/sync-scan-contract.sh <Companion-Scan checko
 
 Contract version: 1
 
+## Check one upload
+
+Run `node --test tests/unit/server/scan_contract.test.ts` from the repository root for [the wire contract](../../unit/server/scan_contract.test.ts). For a capture interrupted before save, follow up with [upload replay](../../unit/server/scan_upload_replay.test.ts) and [server restart](../../unit/server/scan_upload_restart.test.ts).
+
+Questions asked during the walk use a separate [conversation contract](../../unit/server/scene_agent_conversation.test.ts). Keep these fixtures focused on the capture calls so each client can replay them independently.
+
 ## Files
 
 - `limits.json`: the size caps, the keyframe index range, the /infer waits, the upload key and the scene sources

@@ -1,5 +1,7 @@
 # 16-spatial-editor-v1
 
+> **Reopening a scan.** For the editor today, follow [the opening sequence](../../../tests/mock-editor-opening.spec.ts) and [the scan selection tests](../../../tests/mock-editor-scan-pick.spec.ts) before using the original screen names below.
+
 The web editor at `/editor` (`viewer.html`) is now called **Spatial Editor** and gets its v1
 surface: a top bar that shows what the place holds and how its jobs are going, one View menu
 for the six layer types, an object editor for a selected object, and a SHARE menu with the

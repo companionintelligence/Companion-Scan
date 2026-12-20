@@ -1,5 +1,7 @@
 # Wave 18 — The server on Node 26, and no Deno
 
+> **Development environment.** For a reproducible development environment, use [the pinned Node version](../../../.node-version) and [the specification setup](../../../spec/README.md). The migration notes below record earlier tool versions.
+
 On 2026-11-24 the owner asked for Deno to be removed from Companion Scan, and for everything to run
 on Node 26 instead. This wave plans that move and carries it out in one pull request. Wave 17 (#302)
 was the last number in use on main when it was drafted.

@@ -1,5 +1,7 @@
 # 15-ar-runtime-targets
 
+> **Camera startup.** Check a failing camera launch against [native provider selection](../../../tests/unit/node/native_ar_runtime_select.test.ts) and [web fallback behavior](../../../tests/unit/node/web_runtime_fallback.test.ts).
+
 The four build targets the owner asked for on 2026-11-23, how each one is built, and what is decided. Drafted and decided the same day.
 
 ## Build tree

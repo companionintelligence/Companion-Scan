@@ -1,163 +1,132 @@
-# Companion Scan — System Architecture & Trace Documentation
+# Companion Scan architecture
 
-> **Product model note:** the user-facing hierarchy is **Place → Area → Scan
-> session/segment → Scan → Layer → Thing/Observation**. `WorldProject` is the
-> compatible internal ENU scene record for a Place, not a competing product
-> concept. The full contract and migration rules live in
-> [product/PLACE_SCAN_DESIGN.md](product/PLACE_SCAN_DESIGN.md).
+A **Place** is the unit a person opens, edits and shares. A **walk** records one visit. The server can retain the walk even if its alignment fails or a reconstruction worker is unavailable. Check the [save receipt](#native-capture-receipts), [measured fit](../tests/unit/node/room_sync.test.ts) and [job result](../tests/unit/server/job_outcome_route.test.ts) separately.
 
-Companion Scan is a mobile-first, privacy-respecting Augmented Reality (AR) application designed to capture, reconstruct, and index physical rooms into a structured **4D map**. It leverages SLAM tracking, frame capture, vision-language models (VLMs), spatial coordinate resolution, an anchored multi-scan world model, asynchronous reconstruction jobs, and persistent client-server storage.
-
-> **Companion documents.** This file is the technical system-design authority: diagrams, data model, the complete API surface, deployment topology, and known shortcomings. The everyday-user experience — first-time-user onboarding (FTUE), the happy-path capture story, and the mental model separating manual capture vs. auto-capture vs. keyframe streaming vs. live WebRTC — lives in **[`product/UX_FLOW.md`](product/UX_FLOW.md)**. Read the two together: section 2's sequence diagram below is the *technical trace* (what the code does, frame by frame), while `product/UX_FLOW.md` is the *experience design* (what the person holding the phone sees and decides). Timelines and shipped-vs-planned status live only in [`roadmap.md`](roadmap.md).
-
----
+[Current screens](images/screens/current/README.md) · [Scan a room](product/SCAN_A_ROOM.md) · [Architecture decisions](adr/README.md) · [Roadmap](roadmap.md)
 
 ## 1. High-Level System Architecture
 
-The following block diagram represents the modular structure of the Companion Scan system, showing the boundary between client-side components running in the mobile browser and server-side components running on the local host.
-
-Inference is **engine-agnostic**: the server exposes one `/infer` contract and `INFERENCE_MODE` selects the backend. The default is `ollama` (running whatever `OLLAMA_MODEL` is set to — `qwen3-vl:4b` out of the box; see `npm run setup:models`); `onnx` runs the bundled `LiquidAI/LFM2.5-VL-1.6B-ONNX` via `onnxruntime-node`; `mock` is a deterministic colour-blob CV engine for CI and tests; `grounding-dino` sends the frame to the detection service (`scripts/grounding_dino_server.py`, `POST /detect`) at `GDINO_URL`. There is no `llama.cpp` in the system.
-
 ```mermaid
-graph TB
-    subgraph mobile ["Mobile Client — HTTPS Browser"]
-        ARProvider[AR Provider Abstraction]
-        EW[8th Wall Provider]
-        XR[WebXR Fallback]
-        Scanner[SLAM Point Scanner]
-        Capture[Capture Module]
-        Router[Inference Router]
-        Resolver[Spatial Resolver]
-        Store[Detection Store]
-        Overlay[AR HUD Overlay]
-        Panel[UI Side Panel]
-        History[History Drawer]
-        Exporter[GLTF Exporter]
-
-        ARProvider --> EW
-        ARProvider --> XR
-        EW --> Scanner
-        Scanner --> PointCloud[(PointCloud Voxel Grid)]
-        Capture --> Router
-        Router --> Resolver
-        Resolver --> Store
-        Store --> IndexedDB[(IndexedDB Store)]
-        Store --> Overlay
-        Store --> Panel
-        Store --> History
-        Exporter --> ClientGLB[Download GLB]
-    end
-
-    subgraph host ["Host Server — Node + Ollama"]
-        Vite[Vite Dev Server/Proxy :5173]
-        Api[Hono HTTP Backend on Node :8000]
-        Infer[Inference Engine ollama / onnx / mock]
-        JobQ[World Job Queue]
-        Storage[(Scans, Sessions & Worlds folders)]
-        ProjectsDB[(projects.json)]
-
-        Vite --> Api
-        Api --> Infer
-        Api --> JobQ
-        Api --> Storage
-        Api --> ProjectsDB
-    end
-
-    %% Network Connections
-    Capture -- "POST /infer (proxied)" --> Vite
-    Exporter -- "POST /upload-scan (proxied)" --> Vite
-    Panel -- "POST /process-scan (proxied)" --> Vite
-    History -- "POST /upload-summary (proxied)" --> Vite
+flowchart TD
+    Phone["Phone or browser scanner"] -->|Room upload and optional keyframes| API
+    Quest["Native Quest app"] -->|Keyframes and optional room data| API
+    Editor["Web or desktop editor"] <-->|Inspect, edit and export| API
+    API["Scan server"] -->|Persist| Store[("Places, scans and sessions")]
+    API -->|Schedule| Jobs["World jobs"]
+    Jobs -->|Read sources and publish results| Store
+    Jobs -->|Eligible work| Host["Local tools"]
+    Jobs -.->|Enrolled workers only| Workers["Private compute pool"]
+    API -->|Selected evidence| Ask["Ask Companion"]
+    Ask -.->|Text for open questions| Hub["Companion Hub"]
+    API -.->|Configured vision requests| Vision["Inference engine or Hub vision pool"]
+    Agent["External agent"] -->|Optional scoped MCP access| API
 ```
+
+The server coordinates storage, access and publication. Optional services have distinct inputs. In particular, a Hub connection for conversation does not enroll a machine for reconstruction. See [pool tests](../tests/unit/server/compute_pool.test.ts), [Hub dispatch](../tests/unit/server/scene_agent_hub.test.ts) and [MCP access checks](../tests/unit/server/agent_mcp_routes.test.ts).
+
+### Where each client fits
+
+| Client | Responsibility | Evidence and limits |
+| --- | --- | --- |
+| iPhone, iPad and Android phones | The mobile shell can use the ScanAR bridge for ARKit or ARCore. The runtime selector handles availability and forced builds. | [Runtime tests](../tests/unit/node/native_ar_runtime_select.test.ts) · [iOS](targets/ios.md) · [Android](targets/android-arcore.md) |
+| Web scanner | A browser runtime supplies the signals it supports. Check camera access separately from tracking, planes and meshes. | [Camera checks](../tests/unit/node/webxr_camera_image.test.ts) · [Scene checks](../tests/unit/node/webxr_scene_mode.test.ts) |
+| Native Quest | Captures posed keyframes. A room-enabled walk can include planes, a directed mark and an optional mesh. | [Room capture tests](../meta/app/src/test/java/com/companionintelligence/scan/quest/scene/RoomCaptureTest.kt) · [Save contract](../tests/unit/server/keyframe_routes.test.ts) |
+| PICO, Android XR and XREAL | Evaluate the WebXR-only build and the browser independently. The [Aura probe](../android-xr/README.md) and [Unity scaffold](../unity/aura-scanner/README.md) are separate experiments. | [Build tests](../tests/unit/node/native_build.test.ts) · [PICO checklist](testing/FIRST_RUN_PICO_4_PRO.md) · [Aura checklist](testing/FIRST_RUN_XREAL_AURA.md) |
+| Web and desktop editors | Select scans in a Place, review layers, edit labels and request work. The Mac app also has a local training path. | [Scan selection](../tests/mock-editor-scan-pick.spec.ts) · [Editor actions](../tests/mock-companion-edit.spec.ts) · [Mac solve](../tests/unit/node/mac_splat_solve.test.ts) |
+
+Use the [target matrix](targets/README.md) to check hardware evidence. The [rehearsals](product/SCANNER_REHEARSALS.md) exercise a simulated scanner. They cannot establish camera or sensor availability on a particular headset.
 
 ### The 4D Map Data Model (framing)
 
-Everything the system captures composes into a single anchored **world**. The addressable hierarchy is:
-
-```
-Project ─▶ Floor ─▶ Room ─▶ Session ─▶ { Detections + PointCloud + Splat + … } over Time
-```
-
-- **Project / Floor / Room** — the human-scale organization of a place you own (see the ER diagram in section 3).
-- **Session** — one capture pass (`ScanManifest`): a time-stamped, geo-anchored bundle of typed layers.
-- **Detections + PointCloud + Splat** — the *structured* payload. Rather than one flat mesh, geometry, semantics, and provenance are separated into addressable **layers** (points, mesh, floor, detections, labels, cameraPath, cameraFrustums, rgbFrames, depth, splat, semanticMasks).
-- **Time (the 4th dimension)** — is not a mesh property; it lives in the per-frame observation stream (each `FrameObservation` carries a `timestamp`, `pose`, `intrinsics`, and `frustum`), in `ScanManifest.capturedAt`, and in the append-only `EditPatch[]` edit log (each patch stamped `createdAt`). This is what lets a world hold **multiple scans of the same place captured at different moments** and replay the camera's trajectory. The map is 4D because it is a *time-series of posed observations composed into one anchored frame*, not a static snapshot.
-
-The multi-scan world model and its ENU frame are detailed in section 4; the reconstruction/detection jobs that populate the layers are detailed in section 4 as well.
-
----
+- **Place and Area.** A Place can include floors, rooms or outdoor areas. `Project` is the storage name for a Place. `WorldProject` represents its editable scene. See [the domain contract](product/PLACE_SCAN_DESIGN.md), [types](../src/world/types.ts) and [room tests](../tests/unit/server/capture_rooms.test.ts).
+- **Session and Scan.** A session holds capture inputs such as keyframes. Registering or uploading a scan makes a visit addressable. An uploaded frame alone cannot confirm a saved room. See [session routes](../tests/unit/server/keyframe_routes.test.ts).
+- **Layer, Thing and observation.** Geometry, images, masks and labels carry different evidence. A label in a photo can remain unplaced. Several sightings can refer to one Thing. See [object review](testing/OBJECT_IDENTITY_REVIEW.md) and [Place facts](../tests/unit/server/agent_mcp_place_facts.test.ts).
+- **Time.** Frame timestamps, scan capture times and edit history support revisits. Compare recorded label counts between two selected visits with distinct capture times. This comparison cannot prove an object moved. [Comparison tests](../tests/unit/server/scene_agent_routes.test.ts)
 
 ## 2. Detailed User Flow
 
-The following sequence diagram traces the user flow from initializing the AR scanner to uploading a finished room scan and summary to the server. This is the technical trace; for the experience-design narrative of the same journey (onboarding, the "am I done?" question, the four capture modes), see [`product/UX_FLOW.md`](product/UX_FLOW.md).
+### Capture, save and review
+
+The diagram follows an already authorized phone or Quest. Each branch shows data dependencies. Clients can retry individual steps.
 
 ```mermaid
 sequenceDiagram
-    autonumber
-    actor User as User (Mobile Phone)
-    participant UI as Client UI & Overlay
-    participant AR as AR Provider (SLAM)
-    participant Inf as Inference Router
-    participant Res as Spatial Resolver
-    participant Store as Detection Store
-    participant Server as API Server (via Vite Proxy)
-
-    User->>UI: Loads Webapp over HTTPS
-    UI->>UI: Read localStorage 'infer-mode' (server default, WebGPU opt-in)
-    User->>UI: Taps "Start AR" (Camera + Motion Permissions)
-    UI->>AR: Start SLAM Session
-    loop Frame Rate (30-60 FPS)
-        AR->>UI: Update pose, camera intrinsics, and world points
-        UI->>UI: Accumulate points in voxel PointCloud
-        UI->>UI: Update AR HUD overlays & pins
+    actor User as Scanner
+    participant Client as Capture client
+    participant API as Scan server
+    participant Queue as World jobs
+    participant Editor as Editor
+    User->>Client: Choose the Place and room
+    opt Second device
+        Client->>API: Redeem room invitation
+        API-->>Client: Return the destination
     end
-    User->>UI: Taps "Capture" Button
-    UI->>AR: Lock camera pose & capture frame
-    UI->>UI: Create JPEG blob & thumbnail
-    UI->>Inf: router.infer(blob)
-    alt WebGPU mode (opt-in via localStorage 'infer-mode')
-        Inf->>Inf: Run on-device ONNX in Web Worker
-    else Server mode (Default)
-        Inf->>Server: POST /infer (image/jpeg)
-        Server->>Server: Inference engine (INFERENCE_MODE): ollama / onnx / mock / grounding-dino
-        Server-->>Inf: RawDetection[] (JSON bboxes & labels)
+    opt Alignment requested
+        User->>Client: Mark floor points A then B
     end
-    Inf-->>UI: RawDetection[]
-    UI->>Res: resolveDetections(RawDetections, pose, PointCloud)
-    Res->>Res: Compute NDC coordinate centroids
-    Res->>Res: Raycast PointCloud & ignore hits closer than 0.3m
-    Res-->>UI: WorldDetection[] (Resolved 3D positions)
-    UI->>Store: upsert(WorldDetections)
-    Store->>Store: Dedup labels within 0.3m radius
-    Store->>Store: Persist session to IndexedDB
-    Store-->>UI: Emit change event (Update UI state)
-    UI->>UI: Render 3D Pins & update Side Panel cards
-    User->>UI: Click "Export Scan / Summary"
-    UI->>UI: Construct Three.js GLB buffer
-    par Trigger download
-        UI->>User: Download GLB / Markdown Summary files
-    and Upload to server
-        UI->>Server: POST /upload-scan (GLB + metadata JSON)
-        UI->>Server: POST /upload-summary (Markdown file)
-        Server-->>UI: 200 OK (Filename persisted)
+    opt Keyframes enabled
+        Client->>API: Create a session
+        loop Selected views
+            Client->>API: Send image and metadata
+            API-->>Client: Acknowledge frame index
+        end
     end
-    User->>UI: Taps "Object Count" / "Floor Plan"
-    UI->>Server: POST /process-scan (sessionId & action)
-    Server->>Server: Read metadata.json for sessionId
-    Server-->>UI: JSON processing response
-    UI->>User: Display processing result modal
+    alt Phone room upload
+        Client->>API: Upload GLB and metadata
+        API-->>Client: File receipt and mark status if requested
+        opt Linked photo session
+            Client->>API: Finalize with the saved filename
+        end
+    else Quest session
+        Client->>API: Finalize and register with optional room
+        API-->>Client: Return room and mark statuses
+    end
+    opt Eligible background work
+        API->>Queue: Queue processing for the saved source
+    end
+    Editor->>API: Read the visit and current job results
+    API-->>Editor: Return retained evidence and available layers
+    User->>Editor: Inspect marks, fit and outputs
 ```
 
-### Flow Phase Details
-The end-to-end flow is divided into five stages:
+[Phone and Quest fixture](../tests/unit/node/phone_sync_roundtrip.test.ts) · [Server receipts](../tests/unit/server/capture_rooms.test.ts) · [Mask scheduling](../tests/unit/server/masks_on_save.test.ts) · [Editor layer checks](../tests/unit/server/editor_xr_scan_layers.test.ts)
 
-| Stage | Process | Execution | Details |
-|---|---|---|---|
-| **1. Init** | AR & AI Setup | Client-Side | Reads the `infer-mode` localStorage key to choose server-side vs. on-device WebGPU (server is the default; WebGPU is opt-in, not auto-detected). Requests camera and motion permissions on the Start AR tap. |
-| **2. Scan** | Continuous SLAM | Client-Side | Processes feature points, filters out degenerate points, projects 3D pins onto the camera frustum. |
-| **3. Capture** | Object Detection | Hybrid | Grabs frame buffer, encodes JPEG, passes to Local Web Worker (WebGPU/ONNX) or POSTs to `/infer` (server engine selected by `INFERENCE_MODE`: ollama / onnx / mock). |
-| **4. Resolve** | Spatial Mapping | Client-Side | Resolves pixel-space bounding boxes to 3D coords by casting ray from NDC through camera, filtering distance, and deduping. |
-| **5. Save / Export** | Persistence & Sync | Client-Server | Writes to IndexedDB. Generates `.glb` & `.md`. POSTs files to the server via Vite proxy, saving files to `scans/` and `summaries/`. |
+### Flow Phase Details
+
+| Decision | Check | If evidence is missing |
+| --- | --- | --- |
+| Who is scanning? | **Settings → Account** handles paired phone sign-in and switching. A one-use room code selects a destination for the same account. | Resolve sign-in first. Room codes grant no session. [Account](../tests/mock-pair-entry.spec.ts) · [Room invitations](../tests/unit/server/capture_rooms.test.ts) |
+| Should the walk be repeated? | Review tracking, surface observations and Finish guidance. | A missing ceiling view calls for another angle. A reset can invalidate marks. Preserve the separate walk if the mark cannot be verified. [Coverage](../tests/unit/node/room_photo_views.test.ts) · [Finish](../tests/unit/node/footprint_finish.test.ts) |
+| What survived the upload? | Check each requested [receipt field](#native-capture-receipts) and the recorded scan. | Retry an interrupted keyed upload within the replay window. Keep a pending upload distinct from a confirmed save. [Restart checks](../tests/unit/server/scan_upload_restart.test.ts) |
+| Do the two visits fit? | Verify A and its direction to B. Compare measured walls and floor support. | Keep the sources separate on ambiguous overlap. [Fit tests](../tests/unit/node/room_sync.test.ts) |
+| Is an output ready? | Read the job outcome and open its artifact in the editor. | Inspect a skip reason or failure before starting another run. [Job checks](../tests/unit/server/job_outcome.test.ts) · [Splat candidates](../tests/unit/server/splat_candidate.test.ts) |
+
+### Ask Companion and external agents
+
+```mermaid
+flowchart TD
+    Q["Question in the scanner or editor"] --> Intent{"Local command?"}
+    Intent -->|Yes| Local["Camera guide, Find or editor controls"]
+    Intent -->|No| Scope{"Which evidence?"}
+    Scope -->|Walk| Live["Signed-in user and live summary"]
+    Scope -->|Place| Saved["Editor grant and selected scans"]
+    Live --> Guard["Validate scope and Hub configuration"]
+    Saved --> Guard
+    Guard --> Evidence{"Can Scan answer directly?"}
+    Evidence -->|Yes| Verify["Recheck access and evidence"]
+    Evidence -->|No| Inference["Hub model with bounded text and read tools"]
+    Inference --> Verify
+    Verify -->|Current| Reply["Answer, evidence and suggested actions"]
+    Verify -->|Stale| Stop["Discard the answer"]
+```
+
+The [client](../tests/unit/node/scene_client.test.ts) recognizes direct camera instructions. A model response cannot inject a command. **Highlight the chair** can return the user to the camera immediately. An inventory answer can offer **Find chair** for the user to choose. Confirmed renames and undo use the [editor's edit path](../tests/mock-companion-edit.spec.ts).
+
+The [Ask routes](../tests/unit/server/scene_agent_routes.test.ts) check access and require a configured Hub even when Scan can answer a particular turn directly. A live request contains at most 32 categories and counts, tracking and coverage, the question and up to two recent exchanges. A saved request selects the whole Place, one scan or up to 64 distinct scans. A changed selection or lost access invalidates the result. [History and uncertainty tests](../tests/unit/server/scene_agent_conversation.test.ts) · [Wire schema](../server/scene_agent/scene.ts)
+
+The [Hub adapter](../tests/unit/server/scene_agent_hub.test.ts) permits one batch of up to two read calls. Its scene projection excludes raw pictures and precise coordinates. People can still put private details in a typed question. Use [Ask Companion](operations/SCENE_COMPANION.md) for the tool names, voice controls and request examples.
+
+External assistants connect independently through [Agent MCP](operations/AGENT_MCP.md). The optional endpoint accepts an expiring bearer key scoped to a Place. Facts, [spatial layout](operations/SPATIAL_MCP.md) and model files involve different access. A grant can cover future scans filed in that Place. Review what the downstream agent can send to its provider before granting access. [Keys](../tests/unit/server/agent_mcp_keys.test.ts) · [Tool scope](../tests/unit/server/agent_mcp_server.test.ts) · [Model downloads](../tests/unit/server/agent_mcp_model_export.test.ts)
 
 ---
 
@@ -300,27 +269,35 @@ graph LR
 
 ### Inference Engine (engine-agnostic)
 
-The server exposes one `/infer` contract; `INFERENCE_MODE` picks the backend at startup:
+`INFERENCE_MODE` selects the engine for `/infer`. This choice is independent of the chat model and splat trainer. Check [mode selection](../server/inference_mode.ts), [model resolution](../tests/unit/server/ollama_model.test.ts), [mock inference](../tests/unit/server/inference_mock.test.ts) and [Grounding DINO](../tests/unit/server/inference_grounding_dino.test.ts).
 
 | Mode | Backend | Model | Purpose |
 |---|---|---|---|
-| `ollama` (**default**) | Local Ollama daemon over HTTP | `OLLAMA_MODEL`, defaults to **`qwen3-vl:4b`** (install candidates with `npm run setup:models`, pick with `npm run bench:models`) | Production inference on the host GPU. |
+| `ollama` (**default**) | Configured Ollama endpoint or linked [Hub pool](operations/HUB_POOL.md) | `OLLAMA_MODEL`, defaults to **`qwen3-vl:4b`** (install candidates with `npm run setup:models`, pick with `npm run bench:models`) | Server-directed image recognition. |
 | `onnx` | `onnxruntime-node`, in-process | Bundled **`LiquidAI/LFM2.5-VL-1.6B-ONNX`** (~1.5 GB via `download_models.py`) | Self-contained inference with no external daemon. |
 | `mock` | Deterministic colour-blob CV | none | CI, unit tests, and offline development. |
 | `grounding-dino` | The detection service over HTTPS (`POST /detect` at `GDINO_URL`, bearer `GDINO_TOKEN` if set; `server/grounding_dino.ts`) | Whatever the service runs, `IDEA-Research/grounding-dino-base` by default | Open-vocabulary boxes for the scanner's own labels (`CORE_LABELS`) on a GPU box, about 0.25 s a frame (docs/operations/GPU_BACKENDS.md). |
 
-On the client, WebGPU (on-device ONNX in a Web Worker) versus server inference is **opt-in via the localStorage key `infer-mode`** (`src/inference/router.ts`); server-side is the default. It is not auto-selected by pinging `/health` or probing `navigator.gpu`.
+In a capable web browser the user can select on-device WebGPU. The app builds use server recognition. A saved preference does not guarantee an available adapter. The [inference router tests](../tests/unit/node/inference_router.test.ts) check startup selection and failure during a request separately.
 
 ### API Routes & Interface Specification
 
-Routes are registered at the top level of `server/main.ts`. (Server-side modules live under **`server/`** — `main.ts`, `inference.ts`, `jobs.ts` (legacy type shapes only), and grouped subdirectories `server/world/` (`world_job_pump.ts` and friends), `server/lingbot-map/`, `server/splat/`, and `server/migrations/`; `pipeline.ts` sits directly under `server/`. `server/repo-root.ts` exports `REPO_ROOT` for resolving paths outside `server/` — `scripts/`, `public/models/` — since a caller-relative `../` breaks the moment a file's nesting changes.)
+[Server registration](../server/main.ts) connects the route modules. This table covers common entry points. Check [discovery and ownership](../tests/unit/server/capture_rooms.test.ts), [Ask](../tests/unit/server/scene_agent_routes.test.ts) and [agent transport](../tests/unit/server/agent_mcp_server.test.ts) when implementing a client.
 
 | Endpoint | Method | Payload | Success Response | Notes |
 |---|---|---|---|---|
 | `/health` | GET | None | `{"status":"ok","model":"..."}` | Liveness, inference engine and [capture protocol](#native-capture-receipts). |
+| `/api/scan/v1` | GET | None | Discovery document | Public links without private inventory. Discovery grants no session. |
+| `/capture/rooms`, `/capture/rooms/join` | POST | Destination or room code | Expiring code or accepted room | One redemption by the issuing account. |
+| `/capture/receipts`, `/capture/receipts/:id` | GET | Optional session ID in the path | Saved capture evidence | Owner access. Check individual statuses. |
+| `/capture/status`, `/capture/admin` | GET | Session | Configuration or operator view | Operator access for admin. |
+| `/capture/ask` | POST | Question, recent history, live summary | Answer with source, evidence and actions | Sign-in required. [Live contract](operations/SCENE_COMPANION.md#direct-api). |
+| `/worlds/:slug/ask` | POST | Question, recent history, optional scan selection | Answer with source, evidence and actions | Editor or owner. A stale selection returns 409. |
+| `/api/mcp` | POST | MCP request with bearer key | JSON-RPC reply | [Optional agent listener](operations/AGENT_MCP.md). |
 | `/infer` | POST | Multipart Form `{ image: File }` | `RawDetection[]` | Routes to the engine selected by `INFERENCE_MODE`. |
 | `/process-scan` | POST | JSON `{ filename, action, sessionId }` | `{"action":"...","result":"..."}` | **Synchronous** scan-analysis actions: `object-count`, `scene-description`, `floor-plan`. Distinct from the async world job queue. |
-| `/upload-scan` | POST | Multipart `{ file: File(.glb), metadata?: JSON }`; optional `Idempotency-Key` header | `{"filename":"...","size":N,"job":"..."}` | Saves `.glb` to `./scans/` and persists a `.json` metadata sidecar. A client that may send an upload again names it with `Idempotency-Key` (at most `UPLOAD_KEY_MAX_CHARS`, 200 printable characters; companion-unity sends `<session id>:<SHA-256 of the GLB>`). A repeat with the same key, file and metadata within 15 minutes of the first reply (`UPLOAD_REPLAY_WINDOW_MS`) gets that reply with `Idempotent-Replayed: true`, and nothing is stored or queued again; one that comes while the first is still being stored waits for it. The keys are kept in memory, at most 256 (`server/scan_upload_replay.ts`), so a restart forgets them (`tests/unit/server/scan_upload_replay.test.ts`, `tests/unit/server/scan_contract.test.ts`). |
+| `/upload-scan` | POST | Multipart file, optional metadata and `Idempotency-Key` header | Filename, size, job and applicable receipts | The replay window keeps up to 256 completed keys for 15 minutes. A matching retry can survive a server restart when the replay index is writable. Storage failure leaves memory-only replay. [Retry checks](../tests/unit/server/scan_upload_restart.test.ts) · [Wire contract](../tests/unit/server/scan_contract.test.ts) |
+
 | `/scans` | GET | None | `[{ filename, size, uploadedAt }]` | Lists uploaded files, newest first. |
 | `/scans/:filename` | GET | Filename param | Binary stream (`model/gltf-binary`) | Serves the GLB as an attachment with `private, no-store`: the route is behind the session guard once sign-in is on, so no shared cache may keep it. |
 | `/scans/:filename/manifest` | GET | Filename param | `ScanManifest` JSON | Optimization artifact index (optimized + LODs + stage log). 404 until the job runs. |
@@ -483,13 +460,21 @@ model can see is in the [subsystem README](../subsystems/scan-assist/README.md#w
 A **world** (`WorldProject`, `src/world/types.ts`) is an anchored spatial container holding one or more **scans** (`ScanManifest`), each with typed **layers**. This is the backing store for the desktop editor and the unit of sharing.
 
 - **Local frame.** Every world declares an explicit `LocalFrame` of type `ENU_Y_UP`, `units: 'meters'`, axes `{ x: east, y: up, z: north }`, anchored at an `originGeoPose` (lat / lng / altitude / bearing). Scans placed into this frame become metric and geo-referenced.
-- **Layers (`LayerType`).** `points`, `mesh`, `floor`, `detections`, `labels`, `cameraPath`, `cameraFrustums`, `rgbFrames`, `depth`, `splat`, `semanticMasks`. Separating layers is what makes the map *structured* rather than a flat mesh. The `depth` layer is the iOS LiDAR layer ([ios.md](targets/ios.md)), and a scan has it only when the person turned it on; `depth-reconstruct` below fuses a capture's depth maps into a layer file of its own.
+- **Layers (`LayerType`).** `points`, `mesh`, `floor`, `detections`, `labels`, `cameraPath`, `cameraFrustums`, `rgbFrames`, `depth`, `splat`, `splat4d`, `semanticMasks`, `anchor`. Separating layers is what makes the map *structured* rather than a flat mesh. The `depth` layer is the iOS LiDAR layer ([ios.md](targets/ios.md)), and a scan has it only when the person turned it on; `depth-reconstruct` below fuses a capture's depth maps into a layer file of its own.
 - **Alignment.** Multiple scans of the same place are placed into the shared frame by their calibration (`sessionToProject`, ADR 0005) or their geo pose. `merge-points` has no worker and moves nothing. `place-register` proposes a small move from the scans' geometry, which a person applies in the editor; `align-scan` queues that check for every scan of the Place nothing has placed yet (`tests/unit/server/align_scan.test.ts`). The editor's **Match to neighbour** asks `POST /worlds/:slug/neighbour-match` for the same comparison between the selected scan and the loaded scan it overlaps, shows the answer as an unsaved move with its fit, and saves it only on **Accept match**, as the scan's ordinary transform patch (G22; `tests/unit/server/neighbour_match_route.test.ts`, `tests/unit/node/stitch_tools_dom.test.ts`).
 - **Edits.** All edits (transforms, label changes) are append-only `EditPatch` records stamped `createdAt` — the edit history is part of the time dimension.
 
 #### Roles & Tokens (`WORLD_STRICT_AUTH`)
 
-Places/projects carry role-scoped membership (`MemberRole`: `owner | editor | commenter | viewer | scanner`) and share slugs. The environment flag `WORLD_STRICT_AUTH=1` (`server/main.ts`) turns on strict token enforcement on the `/worlds/<slug>` routes: writes, frames, the export and the share links need a valid role token, while a world's record, patches, comments and job list still read without one. The `/projects`, `/scans`, `/sessions` and `/process-scan` routes never ask for a role token, and some of them change or delete a world; see the README, [Strict world authorisation](../README.md#strict-world-authorisation). The two exceptions are the owner's routes of a Place's visual maps, `PUT /projects/:id/vps-maps/:revisionId/status` and `DELETE /projects/:id/vps-maps/:revisionId`: they ask for an owner token of the Place's `project-<id>` world on every install, whatever the strict flags say (`worldAccess`'s `requireToken`, which calls `worldRoleDenial` with `strict: true`), and a Companion session is never one. `SCAN_REQUIRE_AUTH=1` turns on the same strict world auth, and it also gates the session routes. Sign-in on enables strict world auth regardless of `WORLD_STRICT_AUTH` and `SCAN_REQUIRE_AUTH`. With sign-in on, a signed-in Companion account (the session cookie of a browser or the Bearer of an app, never a URL) holds a role on every world: an editor, and an owner for the first email on `PORTAL_OIDC_ALLOWED_EMAILS` (`accountRole`, `server/world/world_access.ts`); a caller holds the higher of its member token's role and its account's, and the owner's visual-map routes above read no account. When none of these is set (default), routes allow anonymous access — appropriate for a single-owner LAN/Tailnet deployment — except that queueing `thing-interactive-asset`, `memory-push` or a real `keyframe-purge` still needs an editor-or-better token or a Companion session, because the first two send data off the box and the third deletes. A GET of a world slug that has no file answers 404, except `default` and the `project-<id>` world of a Place in the registry, which are built on first read. Recipients open the editor at `/editor?project=<id>` with their granted role; a `viewer` link is read-only and a `commenter` link reserves comment capability without edit rights.
+A server session identifies the person. A role controls access to a Place. A room invitation selects a destination. An MCP grant controls what an external client may read. Check each separately.
+
+| Boundary | Configuration and enforcement | Evidence |
+| --- | --- | --- |
+| Server access | Sign-in enables strict world access. `SCAN_REQUIRE_AUTH=1` adds session guards and enables strict world access. `WORLD_STRICT_AUTH=1` alone governs world access. With sign-in and strict flags off, world writes can be open. | [Auth matrix](../tests/unit/server/wp-a-auth.test.ts) · [Route guards](../tests/unit/server/data_lifecycle_route.test.ts) |
+| Place role | The access check takes the stronger applicable account or member role. Role requirements depend on the route. Verify access to files, frames and exports separately from opening a Place. | [Role logic](../server/world/world_access.ts) · [Access tests](../tests/unit/server/server_core_world_access.test.ts) |
+| Visual map management | Changing the status of a Place's visual map or deleting it requires the Place owner's token even on an open installation. | [Map deletion](../tests/unit/server/vps_map_deletion.test.ts) |
+| Scene questions | Live questions require a signed-in account. Saved questions need an editor or owner grant. Query-string tokens are rejected. | [Ask authorization](../tests/unit/server/scene_agent_routes.test.ts) |
+| Agent access | A separate key grants limited reads. Revoking the key and changing the editor selection are distinct operations. | [Key lifecycle](../tests/unit/server/agent_mcp_keys.test.ts) · [Scope checks](../tests/unit/server/agent_mcp_routes.test.ts) |
 
 #### Visual map revisions (`Project.vpsMaps`)
 
@@ -501,7 +486,26 @@ A Place's visual maps (ADR 0018 decision 3, wave 22) are immutable `VpsMapRevisi
 
 ### World Job Types & Processing (`/worlds/:slug/jobs`)
 
-The `/worlds/:slug/jobs` queue runs **asynchronous** world jobs (`WorldJobType`, status `queued | processing | completed | failed`) — this is the real job queue; `GET /jobs` is only the legacy `optimize-scan` compatibility shim described in the route table above. World jobs are distinct from the synchronous `/process-scan` actions (`object-count`, `scene-description`, `floor-plan`); that `floor-plan` action lists the scan's detected object types and is not the `floor-plan` job, which draws a plan. **Twenty-eight** job types — the `WorldJobType` union in [`src/world/types.ts`](../src/world/types.ts). `REQUESTABLE_JOB_TYPES` in `server/world/job_request.ts` (the set that validates `POST /worlds/:slug/jobs`, `tests/unit/server/server_core_requests.test.ts`) lists twenty-five of them: `optimize-scan` is deliberately absent, because it is enqueued internally on every upload and is not something a client may queue by name, and so are `scan-delete` and `session-delete`, which only a deletion queues. Twenty-four have a runner in `_dispatchWorldJob` (`server/main.ts`); the other four are **No-op placeholders** that do no work (below; `tests/unit/node/honest_placeholders.test.ts` holds the list to the dispatcher).
+The [job types](../src/world/types.ts) include operations triggered internally. The [request validator](../server/world/job_request.ts) accepts a subset for `POST /worlds/:slug/jobs`. `GET /jobs` exposes the older optimization view. The synchronous `/process-scan` action named `floor-plan` lists object types. Choose the asynchronous `floor-plan` job to draw a plan. [Request checks](../tests/unit/server/server_core_requests.test.ts)
+
+```mermaid
+flowchart TD
+    Save["Saved scan or registered session"] --> Inputs{"Which evidence is available?"}
+    Inputs -->|Measured surfaces and views| Room["Build room"]
+    Inputs -->|Images and camera data| Poses["Check tracked or solved poses"]
+    Inputs -->|Registered depth| Points["Depth point cloud"]
+    Inputs -->|Eligible photos| Masks["Segment and review sightings"]
+    Poses -->|Usable camera set| Fit["Train a candidate splat"]
+    Fit --> Verdict{"Quality checks pass?"}
+    Verdict -->|Yes| Accept["Publish fit"]
+    Verdict -->|No| Keep["Preserve previous fit"]
+    Room --> Layers["Editor layers"]
+    Accept --> Layers
+    Points --> Layers
+    Masks --> Layers
+```
+
+The branches show possible processing paths. Inputs alone do not schedule them all. The server can run independent worlds in parallel while ordering operations that share a source. One private worker runs one eligible solve, fit or mask batch at a time. See [scheduling tests](../tests/unit/server/world_job_parallel.test.ts), [compute enrollment](operations/SCAN_COMPUTE.md) and [candidate checks](../tests/unit/server/splat_candidate.test.ts).
 
 | Job type | Worker / method | Produces |
 |---|---|---|
@@ -515,11 +519,14 @@ The `/worlds/:slug/jobs` queue runs **asynchronous** world jobs (`WorldJobType`,
 | `lingbot-map-reconstruct` | LingBot-Map (Python, `LINGBOT_MAP_PYTHON` / `LINGBOT_MAP_MODEL_PATH`) | `*.point-cloud.ply` + `*.poses.json` + manifest |
 | `colmap-poses` | COLMAP (`COLMAP_BIN`, else PATH, else the micromamba install path) — the CPU counterpart to `lingbot-map-reconstruct`, writing the same two artifacts so `buildBrushDataset` consumes either through one path. Also attaches a `quality` verdict (`registrationRatio` / `degenerate` / `status` / `reasons`), because a solve that ran and exited 0 still reports `status: "ok"` on a capture with one triangulated point | session `poses.json` + sparse seed cloud + `colmap-poses.manifest.json` |
 | `pose-refine` | COLMAP triangulation and bundle adjustment from a session's recorded poses, fitted back to the capture frame (`server/colmap/pose_refine.ts`, [`pipelines/pose-refine.md`](pipelines/pose-refine.md)). Queued only by a request; skipped without COLMAP | `pose-refine.manifest.json`, and when accepted `pose-refine.poses.json` beside the recorded poses, which `splat-train` reads only with `payload.useRefinedPoses` (`tests/unit/server/pose_refine_server.test.ts`) |
-| `splat-train` | 3D Gaussian Splatting through **one of two interchangeable drivers**, selected by `SPLAT_BACKEND`: **Brush** (wgpu, default) or **Spirula Studio** (Vulkan, `SPLAT_BACKEND=spirula`). One job type, one manifest shape, one output path — only the child process differs ([ADR 0007](adr/0007-splat-backends-are-selectable-and-a-rotation-only-sweep-is-not-a-reconstruction-capture.md)); the manifest's `tool` field records which ran | `*.splat.ply` + `*.splat-train.manifest.json` |
+| `room-reconstruct` | [Measured geometry with registered views](targets/room-reconstruction.md) | [Room output and refusal checks](../tests/unit/server/room_reconstruct.test.ts) |
+| `object-mesh` | [Object export](pipelines/object-mesh.md) from a selected input | [One object GLB](../tests/unit/server/object_mesh.test.ts) |
+| `splat-train` | Brush, Spirula Studio or SplatKit | Trained PLY and manifest on success. See [trainer selection](#splat-trainers-are-a-selectable-backend-not-a-second-job-type). |
+
 | `splat-align` | Umeyama similarity fit from the scan's two-point ground calibration | `*.splat-align.manifest.json` (transform / metric scale / fit residual) |
 | `splat-detect` | **OWLv2** open-vocabulary detection over the splat | `*.interactions.json` (3D boxes) |
 | `splat-finish` | **@playcanvas/splat-transform** web-delivery compression | `*.sog` + `*.compressed.ply`, and the splat layer `<base>.splat.glb` (KHR_gaussian_splatting, placed in the scan frame; `tests/unit/server/splat_layer.test.ts`) |
-| `person-4d-reconstruct` | delegates off-box to `subsystems/4d-capture/` (`FDANYONE_HOST`); one of two runners that do not compute locally, with `thing-interactive-asset` — see [ADR 0006](adr/0006-person-capture-is-a-calibrated-take-and-densification-is-a-subsystem.md) and [`pipelines/4d-person.md`](pipelines/4d-person.md) | `<base>.4d/` per-timestep splat sequence + `*.4d-capture.manifest.json` |
+| `person-4d-reconstruct` | delegates off-box to `subsystems/4d-capture/` (`FDANYONE_HOST`); see [ADR 0006](adr/0006-person-capture-is-a-calibrated-take-and-densification-is-a-subsystem.md) and [`pipelines/4d-person.md`](pipelines/4d-person.md) | `<base>.4d/` per-timestep splat sequence + `*.4d-capture.manifest.json` |
 | `sensenova-vision` | optional SenseNova-Vision worker (`SENSENOVA_DIR` / `SENSENOVA_MODEL_PATH`, run through WSL on Windows) | task-dependent files under `<SCANS_DIR>/.sensenova/<jobId>/`, indexed by a `sensenova-output` artifact |
 | `grounded-sam2` | [Grounding DINO and SAM 2.1](pipelines/grounded-sam2.md), requested from the [Advanced queue](../tests/mock-editor-inventory.spec.ts) or jobs API | Per-frame object masks in the session’s `grounded-sam2.json` |
 | `panoptic-scan` | optional GPU panoptic segmenter (`PANOPTIC_PYTHON` / `PANOPTIC_DIR`) — see [`pipelines/panoptic-scan.md`](pipelines/panoptic-scan.md) | per-keyframe segments, split into `thingCount` objects and `stuffCount` room surfaces |
@@ -534,11 +541,16 @@ The `/worlds/:slug/jobs` queue runs **asynchronous** world jobs (`WorldJobType`,
 | `scan-delete` | `deleteScan` in `server/scan_deletion.ts`, run by `_runScanDeleteJob`: finishes a `DELETE /scans/:filename` that answered 202 because a job working on the scan had not stopped in time (C-01). Queued in the default world by that route alone; the pump runs it as soon as that job has ended and before any job waiting, and a restart runs it first | the scan, everything made from it and its camera frames removed, and a result that says so, or that the scan was already gone (`tests/unit/server/keyframe_routes.test.ts`) |
 | `session-delete` | `deleteStreamedSession` in `server/session_deletion.ts`, run by `_runSessionDeleteJob`: the same for a `DELETE /sessions/:id` that answered 202 because a job reading the session's frames had not stopped in time | the session's frames removed (`tests/unit/server/keyframe_routes.test.ts`) |
 
-Four of these — `ingest`, `extract-layers`, `merge-points`, `semantic-pass` — have no runner and complete through the pump's shared placeholder path (ADR 0003 "Placeholder WorldJobTypes"): a 650 ms sleep, an input check, a result that starts `No-op:` and names what was not done (`src/shared/placeholder-jobs.ts`), and the report artifact in the table. Nothing is computed and no scan changes. `export-world` has a runner: it writes one tagged file for the whole Place, `<slug>.world.glb`, built from each scan's GLB under its `localToWorld` (`server/world_export.ts`). Of the twenty-three with a runner, most report a "hint" and complete as `skipped` with a remediation when their optional tool (Brush or Spirula, COLMAP, LingBot-Map's checkpoint or torch, SenseNova, the panoptic segmenter, the 4d-capture host, PhysAg3D) is not configured, so the queue runs end to end in CI and on a box with no GPU. Since wave 14 (tickets 0001 and 0002, [`factory/14-inventory-fixes/`](factory/14-inventory-fixes/README.md)) that holds for every tool that is not found: `memory-push` skips when Companion Memory is not connected, `lingbot-map-reconstruct` when its interpreter is not found, and `splat-finish` when `node` is not found. A tool that is found and fails to start for another reason still fails the job.
+Read both `status` and `outcome`. A settled job may have skipped an unavailable tool. Check the reason and the expected artifact before reporting success. [Server outcomes](../tests/unit/server/job_outcome_route.test.ts) · [Editor results](../tests/unit/server/editor_job_results.test.ts)
 
-The editor's Queue-Job dropdown exposes thirteen of them (`viewer.html` § `#job-type`, `tests/unit/node/honest_placeholders.test.ts`); the Splat Toolbox additionally fires `splat-train` and `splat-detect` with its own payload. The other fifteen are reached differently:
+The default Advanced queue offers twelve jobs. Four legacy names, `ingest`, `extract-layers`, `merge-points` and `semantic-pass`, can write placeholder reports. The normal editor hides Prepare and the no-op dropdown entries. `VITE_ENABLE_PLACEHOLDER_JOBS=true` restores the previews at build time. Understand links Things across scans. [Editor checks](../tests/mock-editor-scan-pick.spec.ts) · [Placeholder contract](../tests/unit/node/honest_placeholders.test.ts)
 
-- `optimize-scan` is queued automatically on every upload (never manually — and filtered out of the Processing Queue panel; see [`product/UX_FLOW.md`](product/UX_FLOW.md) § Phase 3).
+#### Automatic and dedicated launches
+
+- `optimize-scan` follows a GLB upload. Re-optimization uses the dedicated scan endpoint. [Optimization checks](../tests/unit/server/server_core_jobs.test.ts)
+- `grounded-sam2` can run once on eligible saves when strict auth, enrollment, pool configuration and `SCAN_MASK_AUTO=1` permit it. `maskJobId` identifies the queued job. [Save retries](../tests/unit/server/masks_on_save.test.ts)
+- Automatic Quest training requires opt-in, eligible recognition and a successful solve. A repeated finalization cannot schedule a second fit. [Quest job tests](../tests/unit/server/quest_auto_train.test.ts)
+
 - `memory-push` is queued by the editor's Publish step together with `export-world` (`GUIDED_WORKFLOWS.publish` in `src/viewer/viewer.ts`).
 - `colmap-poses` is queued when a tripod station capture is finalized, and when a walk is finalized as a scan (`registerScan`, at least eight keyframes); `splat-train` also runs COLMAP in-process when a session has no poses (`SPLAT_TRAIN_AUTO_POSES`).
 - `splat-align` is chained after a `colmap-poses` job whose capture carries measured distances.
@@ -546,18 +558,11 @@ The editor's Queue-Job dropdown exposes thirteen of them (`viewer.html` § `#job
 - `floor-plan` is chained after a `lingbot-map-reconstruct` that succeeds (`FLOORPLAN_AUTO=0` turns that off) and the Floor plan section under Advanced on a scan's page queues it with **Generate floor plan**.
 - `keyframe-purge` is queued by the `KEYFRAME_RETENTION_DAYS` timer.
 - `scan-delete` and `session-delete` are queued by `DELETE /scans/:filename` and `DELETE /sessions/:id` when a job working on what they delete has not stopped in time, and by nothing else.
-- `extract-layers` is queued by the guided Prepare step with `ingest` (`GUIDED_WORKFLOWS.prepare` in `src/viewer/viewer.ts`) and by `/process-scan`'s legacy `floor-plan` action, and `merge-points` by its legacy `mesh-cleanup` action (`enqueueLegacyProcessJob`). Both compute nothing, and G22 took them out of the dropdown. The legacy `room-segment` action, which used to queue `align-scan`, queues nothing now.
-- `pose-refine`, `panoptic-scan`, `person-4d-reconstruct` and `thing-interactive-asset` have no UI entry point: only the generic `POST /worlds/:slug/jobs` API, which also accepts every type above except `optimize-scan`, `scan-delete` and `session-delete`.
+- New person capture is disabled by default. The experimental build flag is `VITE_ENABLE_PERSON_CAPTURE=true`. Existing 4D playback remains separate. [Capture choices](../tests/unit/node/capture_intent.test.ts) · [Playback](../tests/unit/node/splat4d_window.test.ts)
 
 ### Scan Optimization Pipeline (`server/pipeline.ts`, dispatched as a WorldJob)
 
-Every uploaded `.glb` is queued as an `optimize-scan` **WorldJob** — the same
-single-flight, crash-recovering queue (`server/world/world_job_pump.ts`) that runs every
-other job type (sequential worker — the box also runs VLM inference). The
-standalone `JobQueue` that used to own this was retired by the 01-merge-jobs
-wave (`docs/adr/0003-merged-job-system.md`); `server/jobs.ts` survives only as the
-legacy `Job`/`JobStatus`/`OptimizeScanManifest` type shapes the `/jobs`
-back-compat shim still responds in:
+GLB uploads use the world job pump for optimization. The older `GET /jobs` route retains its compatibility shape. [Dispatcher checks](../tests/unit/server/world_job_pump.test.ts) · [Decision 0003](adr/0003-merged-job-system.md)
 
 ```
 upload-scan ──▶ WorldJob('optimize-scan') ──▶ pipeline.ts (gltf-transform)
@@ -603,17 +608,7 @@ person, with a link or without one, keeps reading `/scans/...`.
 
 ### PWA & Offline Write Queue
 
-Companion Scan is an installable PWA (`src/pwa.ts`). Because scanning happens
-in the field on flaky connectivity, uploads are resilient rather than
-best-effort:
-
-- **Offline write queue** — keyframe and scan uploads are queued client-side
-  and drained when connectivity returns; the streamer pauses cleanly when
-  offline and resumes without dropping the session.
-- **Backpressure** — a single upload is kept in flight with retry/backoff; a
-  bounded queue applies capture-skip backpressure so memory stays flat.
-- **Lifecycle awareness** — capture suspends while the page is hidden (battery)
-  and the session survives app backgrounding.
+Treat an offline upload and a question differently. The [pending save checks](../tests/unit/node/wp-d-pending-saves.test.ts) cover deferred writes. [Service worker rules](../tests/unit/node/sw_offline_queue.test.ts) keep chat requests out of that queue. Check the server receipt after reconnecting. A pending entry alone cannot confirm that the server saved a walk.
 
 ### Live Geometry Channel (phone → editor)
 
@@ -693,7 +688,7 @@ work from one), so keep secrets out of any `VITE_` name. Values below come from 
 - `SCAN_ASSIST`: set to `1` to mount the [Scan assist reads](#scan-assist-reads) (default: off).
 - `ALLOW_DEV_ORIGINS`: set to `1` to admit localhost and private-network origins to CORS and the WebSocket upgrade. Development only (default: off).
 - `LINGBOT_MAP_PYTHON` / `LINGBOT_MAP_MODEL_PATH`: wire the real LingBot-Map reconstruction worker.
-- `SPLAT_BACKEND`: which trainer `splat-train` spawns — `brush` (default) or `spirula`. Unrecognised values fall back to `brush` rather than failing the job.
+- `SPLAT_BACKEND` selects `brush` (default), `spirula` or `splatkit`. An unknown value selects Brush. See [the server selector](../server/main.ts) and [driver checks](../tests/unit/server/splatkit_train.test.ts).
 - `BRUSH_BIN` / `SPIRULA_BIN` / `COLMAP_BIN`: the three reconstruction binaries. All three are *overrides*, not requirements — each resolver falls back to a documented install path and reports `skipped` with a remediation when nothing is runnable.
 - `VITE_URL`, `CHROMIUM_EXECUTABLE_PATH`: dev/test convenience.
 
@@ -721,22 +716,11 @@ Timelines and shipped-vs-planned status are tracked in [`roadmap.md`](roadmap.md
 The rationale behind the major structural choices. (These were consolidated here
 from earlier standalone planning notes so that the "why" lives next to the "what".)
 
-### Framework — Vite + vanilla JS
+### Framework and runtime selection
 
-Vite with vanilla JS keeps framework overhead out of the per-frame AR loop.
-TypeScript is used for the inference and spatial layers (where types earn their
-keep); the 8th Wall pipeline hooks stay plain JS to match the engine's own API
-surface.
+The web scanner and editor use Vite and TypeScript. Mobile shells share the web UI. The native Quest app has its own controls. Test the same save and receipt contract across these implementations. [Shell tests](../tests/unit/node/native_build.test.ts) · [Cross-client fixture](../tests/unit/node/phone_sync_roundtrip.test.ts)
 
-### AR runtime — 8th Wall primary, WebXR secondary
-
-**8th Wall** is the primary runtime because one API covers Android, iOS, and
-headsets. **WebXR `immersive-ar`** is the secondary path for devices where 8th
-Wall is unavailable (Quest browser, Android XR). That is the order in a browser. In the Scan shells (the iOS and Android apps)
-the phone's own ARKit or ARCore session comes first, through the `ScanAR` plugin (`src/ar/native.ts`, ADR 0009), and 8th Wall,
-then WebXR, take over when it cannot start. A thin `ARProvider` abstraction
-(`src/ar/provider.ts`) means the capture layer never learns which runtime is
-active — it just consumes pose, intrinsics, and world points.
+The [runtime selector](../tests/unit/node/native_ar_runtime_select.test.ts) accounts for native support, explicit build choices and fallbacks. A WebXR-only build needs an available XR runtime. The [browser preflight](../tests/unit/node/ar_preflight.test.ts) and [camera checks](../tests/unit/node/webxr_camera_image.test.ts) test different capabilities.
 
 ### Inference — two paths, one interface
 
@@ -790,13 +774,7 @@ LFM2.5-VL) follow this reliably; `server/prompt.ts` parses and validates the arr
 
 ### Splat trainers are a selectable backend, not a second job type
 
-`splat-train` picks between Brush and Spirula Studio with one `SPLAT_BACKEND` ternary
-(`server/main.ts:230-232`, `:3547-3549`) rather than gaining a `splat-train-spirula` job type.
-Nothing downstream differs — both land `<base>.splat.ply` and `<base>.splat-train.manifest.json`,
-and `splat-finish` / `splat-detect` consume those by name — so a second job type would have
-duplicated the whole chain to change one argv list (ADR 0001). Backend choice becomes a
-deployment variable instead of a code change, and the manifest's `tool` field carries which
-driver produced an artifact so a later "why does this look different" is answerable.
+Keep the job name stable across trainer changes. Inspect the manifest for the tool and outcome. The drivers have distinct platform requirements and options. Verify a real output on the target host before comparing quality. [Brush tests](../tests/unit/server/splat_train.test.ts) · [Spirula tests](../tests/unit/server/spirula_train.test.ts) · [SplatKit adapter tests](../tests/unit/server/splatkit_train.test.ts)
 
 Spirula is GPL-3.0 and this repo is not. The only coupling is process invocation — a
 separately-downloaded prebuilt binary, argv in, files out, exactly as Brush and COLMAP are
@@ -825,15 +803,15 @@ initialisation makes the point count irreproducible while the ratio stays low ac
 (`server/colmap/colmap_poses.ts:204-256`). The capture-side consequence — walk the camera,
 don't spin it — is in the README under *Capture geometry*.
 
-### Privacy & CI positioning
+### Data leaving a client or server
 
-The on-device WebGPU path is **zero-data-exfiltration by design** — frames never
-leave the phone — which matches Companion Intelligence's privacy-first stance.
-The `.glb` output plus the raw detection JSON (`label`, `worldPos`,
-`description`, `timestamp`) are intended to feed **Digital Memory**, where rooms
-and objects become first-class entities in a personal database. The API server
-can run on Companion Core hardware so the whole pipeline stays on infrastructure
-the user owns.
+| Decision | What may travel | Check |
+| --- | --- | --- |
+| Select local inference in a capable browser | That recognition task can run in a worker. Room saves, Photos for 3D, sharing and Ask have independent paths. | [Routing tests](../tests/unit/node/inference_router.test.ts) |
+| Use linked Hub vision | Photos for recognition can reach the selected Hub and its peers. | [Pool routing](operations/HUB_POOL.md#where-the-captures-go) · [Recognition tests](../tests/unit/server/recognition_pool.test.ts) |
+| Enable private compute | Approved workers can receive original images, embedded metadata and the data required by the requested stage. | [Worker inputs](operations/SCAN_COMPUTE.md) · [Transfer limits](../tests/unit/server/compute_pool.test.ts) |
+| Ask or grant an agent access | Ask sends bounded text to the configured model when needed. A separate MCP grant can include layout or downloadable geometry. | [Hub tests](../tests/unit/server/scene_agent_hub.test.ts) · [Spatial tools](../tests/unit/server/agent_mcp_spatial.test.ts) |
+| Publish or share counts | Review the exact action and selected scan. A full publication can disclose substantially more than a summary. | [Editor scope test](../tests/mock-editor-scan-pick.spec.ts) · [Memory integration](operations/MEMORY_PLACES.md) |
 
 ---
 
@@ -909,38 +887,14 @@ progressive LOD-first loading in section 4).
 
 ## 8. Project Roadmap
 
-The full, phase-framed roadmap — what has shipped versus what is planned — lives
-in **[`roadmap.md`](roadmap.md)**, which is the single owner of status and
-timelines. In brief:
-
-- **Shipped:** AR SLAM capture, engine-agnostic inference (ollama / onnx / mock),
-  spatial resolver, IndexedDB + GLB export, the Companion Scan Editor (ENU
-  multi-scan model, layers, measure, transform, progressive LOD), the scan
-  optimization pipeline (quantization / Draco / LODs), keyframe streaming, the
-  WebRTC live-geometry channel, the async world job queue, the splat toolbox
-  (Brush training / OWLv2 detection / view / compress), video ingest,
-  LingBot-Map reconstruction, the PWA + offline write queue, onboarding +
-  accessibility, and the house-validation kit.
-- **Near-term:** surface the capture-completion verdict on the phone, close the
-  export loop, optional token auth, shared-world-link polish, loop-closure /
-  drift correction, and the Open3D multi-scan align/merge worker.
-- **Later:** semantic/vector search over worlds, multi-device collaboration,
-  cloud sync, distributed job workers, and AR-glasses support.
-
-
----
+See [the release gates](roadmap.md#release-gates) for the next decisions and [the pilot sequence](roadmap.md#later--exploratory) for longer-term work. The [scanner rehearsals](product/SCANNER_REHEARSALS.md) are the quickest way to inspect the phone and editor flows locally.
 
 ## 9. Shortcomings & Mitigations
 
-The following matrix documents the architectural limitations of the current design and details their respective near-term and long-term mitigations.
-
-| Shortcoming | Impact | Near-Term Mitigation | Long-Term Mitigation |
-|---|---|---|---|
-| **CORS Origin Fragility** | A browser on a hostname that is not configured is refused. | Origins match the configured allowlist whole (`ALLOWED_ORIGIN_PREFIX`, `TAILSCALE_HOSTNAME`, `APP_BASE_URL`). Localhost and LAN addresses need `ALLOW_DEV_ORIGINS=1`. | Implement token-based authentication session handshakes. |
-| **Silent Backend Failures** | Uncaught route crashes return a generic response or drop connection without logging details. | Register Hono's `app.onError` to log full stack traces, and add handler-entry logs (Done). | Integrate central logger service (Winston or pino, on Node). |
-| **Newest Scan Race Condition** | `/process-scan` processes wrong file if uploads fail or occur out of order. | Implement `sessionId` matching in companion JSON files to lookup scans (Done). | Require explicit `scanId` parameter in API request payloads. |
-| **SLAM Coordinate Drift** | Detections lose alignment over long scanning durations (>10 mins). | Advise user via HUD to return to the origin/loop closure points. | Integrate visual-inertial loop closure (ORB-SLAM / WebXR anchor APIs). |
-| **Completion Verdict Hidden on Phone** | The quality verdict (`ready` / `needs-review` / `needs-rescan`) is computed but only surfaced in the editor — the phone user cannot tell if they have captured enough. | Surface `qualityMonitor.summary()` as a status chip plus a Done/Finish affordance (planned; see `product/UX_FLOW.md`). | Close the export loop with an in-app "Open Place in 3D" link. |
-| **Placeholder Reconstruction Jobs** | Some job runners emit plan/placeholder artifacts unless the real worker is wired via env vars; the distinction is invisible to the user. | Runners report a "hint" when a worker is unset. | Surface planned-vs-real status per job in the editor; ship default workers. |
-| **GLB File Size Overhead** | High point-cloud density leads to files exceeding 1 MB quickly. | Voxel downsample + KHR_mesh_quantization + guarded Draco in the optimization pipeline (Done). | KTX2 texture compression once textured reconstruction meshes arrive. |
-| **No Authentication (default)** | With `WORLD_STRICT_AUTH` unset, anyone on the LAN/Tailnet can view or delete stored scans and worlds. | Namespace uploads behind generated session identifiers; opt-in `WORLD_STRICT_AUTH=1` role tokens. | Implement JWT-based auth gate on all state-modifying endpoints. |
+| Symptom | First check | Preserve |
+| --- | --- | --- |
+| Frames arrived but there is no walk | Inspect [session finalization](../tests/unit/server/keyframe_routes.test.ts) and [upload replay](../tests/unit/server/scan_upload_restart.test.ts). | The session, pending payload and original destination. |
+| Two saved walks look shifted | Inspect both [mark receipts](#native-capture-receipts) and the [independent wall checks](../tests/unit/node/room_sync.test.ts). | Both source walks and their tracking segments. |
+| A model looks complete despite holes | Inspect [view coverage](../tests/unit/node/room_photo_views.test.ts), [depth checks](../tests/unit/node/coverage_depth.test.ts) and the candidate verdict. | Measured geometry, gaps and the last accepted fit. |
+| An answer refers to a different room | Verify the selected scans, current grant and [conversation reset](../tests/mock-scene-companion.spec.ts). | The new selection. Discard a stale reply. |
+| A job ended without an asset | Read the [outcome and reason](../tests/unit/server/job_outcome_route.test.ts), then inspect [worker eligibility](operations/SCAN_COMPUTE.md). | The original files and last good artifact. |

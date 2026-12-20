@@ -1,7 +1,8 @@
-# UI / UX Flow — Screenshot Gallery
+# Historical mobile flow before wave 29
 
-Mobile (scanner/uploader) screenshots of **every everyday-user
-flow** before wave 29, captured automatically from the running app in the deterministic mock
+For the present menus, pairing, room coverage and Ask Companion, use the [current screen tour](../../images/screens/current/README.md). The [ordered workflow gallery](../../ui-flow/README.md) includes save failures and small screens.
+
+These mobile scanner and uploader screenshots were captured from the earlier app in the deterministic mock
 runtime (`?mock=xr8`, `INFERENCE_MODE=mock`).
 
 These illustrate the narrative in [../UX_FLOW.md](../UX_FLOW.md); the exact

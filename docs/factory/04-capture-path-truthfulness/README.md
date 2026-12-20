@@ -1,5 +1,7 @@
 # Wave: 04-capture-path-truthfulness
 
+> **Capture diagnostics.** Check [scan health](../../../tests/unit/node/scan_health.test.ts) when a scan appears empty. Use [the capture replay](../../testing/SCAN_SESSION_REPLAY.md) to separate missing input from a display problem.
+
 Five defects on the capture path — scan → detect → accumulate → show. They are one wave
 because they are one failure mode: **each reports success it has not earned, and none of
 them produces an error a user could act on.**

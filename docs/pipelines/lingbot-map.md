@@ -227,14 +227,15 @@ trained on the result.
 
 ## Triggering a reconstruction from the editor
 
+These [Chromium screenshots](../../tests/mock-lingbot-map.spec.ts) use synthetic points and poses.
+
 1. Open the Companion Scan Editor (`/editor?project=<id>`).
 2. Select a scan that has streamed keyframes.
-3. In the right drawer, use **Reconstruct**. It queues the
-   `LingBot-Map reconstruct` step for the selected scan.
+3. In the right drawer, expand **Advanced → Advanced queue** to choose an individual job.
 
-![Legacy advanced-queue screenshot](lingbot-map/screenshots/viewer-job-dropdown.png)
+![Advanced queue before choosing a job](lingbot-map/screenshots/viewer-job-dropdown.png)
 
-4. Confirm the reconstruction action.
+4. Select **LingBot-Map reconstruct**, then choose **Queue Job**.
 
 ![Job dropdown with LingBot-Map selected](lingbot-map/screenshots/viewer-job-dropdown-selected.png)
 
@@ -247,6 +248,10 @@ trained on the result.
 6. After the job completes, **Show** offers the 3D model. The **LingBot-Map** section, under **Advanced** on the
    scan's page, has the point and pose counts, the switches for the points and the
    camera's path and the downloads.
+
+![LingBot-Map controls before any points are loaded](lingbot-map/screenshots/viewer-lingbot-panel.png)
+
+![Synthetic point cloud with both point and camera path layers on](lingbot-map/screenshots/viewer-lingbot-panel-loaded.png)
 
 ## Triggering a reconstruction from curl
 
@@ -418,12 +423,22 @@ node --test tests/unit/server/lingbot_map.test.ts tests/unit/server/lingbot_cras
 # Node unit tests — PLY parser + GLB builder
 npm run test:lingbot:glb
 
-# Playwright integration — fixture session + UI + screenshots
+# Isolated Chromium run in a fresh checkout. Uses synthetic frames by default.
+export SCAN_SCREENSHOT_DIR="$(mktemp -d)"
+COUNT=1 TEST_BOX_PROJECTS=chromium-mock \
+  npm run test:box -- tests/mock-lingbot-map.spec.ts --workers=1
+
+# Optional video-based session with your own local servers.
 npm run test:lingbot:fetch-video     # one-off
 npm run test:lingbot:make-fixture    # one-off
 API_URL=http://localhost:8000 VITE_URL=http://localhost:5173 \
   npx playwright test --project=chromium-mock mock-lingbot-map
 ```
+
+The [test runner](../../scripts/test-box.mjs) prefers an existing
+`scans/sessions/sess-fixture-lingbot` manifest when available. Use a checkout without
+that session to repeat the synthetic examples above. The screenshot directory contains
+`lingbot-map/screenshots/`.
 
 ## Test video provenance
 

@@ -1,5 +1,7 @@
 # 11-panoramic-canvas
 
+> **Geometry and appearance.** For a rendered view of a room, distinguish [the reconstruction pipeline](../../targets/room-reconstruction.md) from [the simulator texture checks](../../../scripts/simulator-nerf/test_raster.py) before evaluating the panorama proposed here.
+
 Gives a scanned Place a **single image of itself** — an occlusion-free equirectangular
 panorama, reprojected from the posed keyframes a scan already carries — and lets the VLM
 already running on this appliance answer questions about the whole room from it.

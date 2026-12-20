@@ -1,5 +1,7 @@
 # Wave 23 — RoomPlan capture
 
+> **Phone accuracy.** The [native room adapter](../../../tests/unit/node/native_ar_room_plan.test.ts) and [server room tests](../../../tests/unit/server/room_plan.test.ts) cover the data path. For accuracy on a particular phone, follow [house validation](../../testing/HOUSE_VALIDATION.md).
+
 Planned on 2026-11-29 from a comparison with room-capture products and from the "semantic room-model adapter" line of
 the [mobile room-scan parity review](../../audits/2026-11-27-mobile-room-scan-parity.md). On a LiDAR iPhone, Apple's
 [RoomPlan](https://developer.apple.com/documentation/roomplan) runs on the scan's own ARKit session and gives measured

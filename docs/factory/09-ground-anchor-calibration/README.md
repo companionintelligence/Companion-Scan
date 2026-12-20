@@ -1,5 +1,7 @@
 # 09-ground-anchor-calibration
 
+> **Repeating a calibration.** For a repeatable comparison today, follow [the two-walk procedure](../../paired-room.md) and check [how the editor handles stale marks](../../../tests/mock-editor-paired-walks.spec.ts).
+
 Makes a Place's calibration frame **measurably** repeatable across sessions.
 
 PR #141 replaced the original three-point reference-triangle ritual with a single ground tap

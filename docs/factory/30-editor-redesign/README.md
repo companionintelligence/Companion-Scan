@@ -1,5 +1,7 @@
 # Wave 30: the editor on a computer
 
+> **Menus and edits.** For the editor’s current controls, check [menu placement](../../../tests/mock-editor-panel-reach.spec.ts) and [preview, rename and undo](../../../tests/mock-companion-edit.spec.ts).
+
 Planned on 2026-12-17. Wave 29 rebuilt the phone app. The editor (`/editor`, `viewer.html`) kept the layout it had
 before: six tabs that work two panels, four places that decide what the view shows and no way to go to a room. The owner
 asked for a review of it, accepted the plan that came out of it the same day and settled five questions (below).

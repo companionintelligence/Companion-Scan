@@ -1,5 +1,7 @@
 # Wave 19 — Ready for the first headset sessions
 
+> **Headset checklists.** For current headset setup, follow [Quest](../../testing/FIRST_RUN_QUEST_3.md), [PICO](../../testing/FIRST_RUN_PICO_4_PRO.md) or [XREAL](../../testing/FIRST_RUN_XREAL_AURA.md). Record [browser panel checks](../../../tests/mock-webxr-session-panel.spec.ts) separately from hardware evidence.
+
 Wave 17 gave XREAL Aura and PICO a build and a page each. Nothing from this repository has run on a Quest or a PICO,
 and on an Aura only the WebXR-only APK (no WebXR in its WebView) and the probe (at rest) have. This wave makes the
 first sessions on all three headsets worth the owner's time:

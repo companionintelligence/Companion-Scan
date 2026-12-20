@@ -112,6 +112,8 @@ test.describe('Splat-train server processing + viewer splat layer', () => {
     await expect(page.locator('#splat-toolbox-section')).toBeVisible()
     await openSplatTools(page)
     await expect(page.locator('#splat-layer-toggle')).toBeVisible()
+    await page.locator('#splat-toolbox-section').scrollIntoViewIfNeeded()
+    await expect(page.locator('#splat-layer-toggle')).toBeInViewport()
     await pipelineScreenshot(page, 'splat-train', 'viewer-splat-panel.png')
   })
 
@@ -179,6 +181,10 @@ test.describe('Splat-train server processing + viewer splat layer', () => {
     expect(result!.status).toBe('ok')
     expect(result!.gaussianCount).toBeGreaterThan(0)
     expect(result!.numSplats).toBeGreaterThan(0)
+    await openSplatTools(page)
+    await page.locator('#splat-toolbox-section').scrollIntoViewIfNeeded()
+    await expect(page.locator('#splat-layer-status')).toBeInViewport()
+    await expect(page.locator('#splat-layer-toggle')).toBeChecked()
     await pipelineScreenshot(page, 'splat-train', 'viewer-splat-panel-loaded.png')
   })
 

@@ -1,6 +1,8 @@
 # Aura room scanner (Unity)
 
-Unity client for the Companion Scan room scanner on Android XR glasses (Aura). It does what the web scanner does, against the same server API: it opens a capture session, sends pose-tagged keyframes while the wearer walks, then finalizes or withdraws the session. The server is `server/main.ts` in the Companion-Scan repo.
+This prototype targets the Companion Scan session API on Android XR glasses. The intended sequence opens a session, sends pose-tagged keyframes and then finalizes or withdraws the session. See [the transport decision](#capture-transport-decision) and [the verification limits](#verified-here).
+
+For the end-user experience, begin with [WebXR on Aura](../../docs/targets/xreal-aura.md) and [headset browser sign-in tests](../../tests/mock-xr-browser-sign-in.spec.ts). To evaluate frame and pose timing in isolation, use [Scan Probe](../../android-xr/README.md#camera-and-pose-probe). Keep these results separate from Unity test results.
 
 **Status: scaffold.** The engine-free Core is verified by a .NET harness. The Unity-facing code compiles against compile-only API stubs. Nothing has run in the Unity Editor or on an Aura yet.
 

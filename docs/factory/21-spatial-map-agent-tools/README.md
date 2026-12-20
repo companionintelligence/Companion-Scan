@@ -1,5 +1,7 @@
 # Wave 21: Spatial map and agent tools
 
+> **Assistant access.** Choose [Ask Companion](../../operations/SCENE_COMPANION.md) for a conversation in Scan or [Agent MCP](../../operations/AGENT_MCP.md) for an external assistant. Check [the MCP contract](../../../tests/unit/server/agent_mcp_server.test.ts) before adding tools.
+
 Planned on 2026-11-29. The owner asked for three things that day:
 
 - the agent MCP endpoint (Companion-Scan #329, merged as `03291a3`), so that their own AI agent can answer questions

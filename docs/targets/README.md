@@ -16,9 +16,21 @@ and [PLATFORM_SUPPORT.md](../operations/PLATFORM_SUPPORT.md).
 See [Build a 3D room from a saved scan](room-reconstruction.md) for capture guidance,
 the editor workflow, supported geometry and optional NeRF training on the server.
 
-## Current test builds
+## Choose a test path
 
-For [the merged scanner](https://github.com/companionintelligence/Companion-Scan/pull/536), the Android phone, 8th Wall and WebXR variants passed 49 JVM tests apiece. The iOS simulator exercises [11 camera and recovery states](../testing/SCAN_CONTROLS.md). The [desktop builds](https://github.com/companionintelligence/Companion-Scan/actions/runs/50436936982) are for installation tests. The earlier dates below identify historical hardware evidence. Use the [device test kit](../testing/DEVICE_TEST_KIT.md) to record a fresh pass.
+| Goal | Start here | What to verify |
+| --- | --- | --- |
+| Walk through the app without a device | [Scanner rehearsals](../product/SCANNER_REHEARSALS.md) | Check prompts, evidence and highlights in [two browser profiles](../../playwright.companion.config.ts). |
+| Pair an iPhone or Android phone | [First walk](../../mobile/README.md#first-walk) | [QR, code entry and switching accounts](../../tests/mock-pair-entry.spec.ts) |
+| Scan in a Quest app | [Wrist panel](../../meta/README.md#start-from-the-wrist-panel) | [Panel states](../../meta/app/src/test/java/com/companionintelligence/scan/quest/ControlPanelScreensTest.kt) and a separate passthrough check |
+| Check PICO or XREAL | [WebXR-only build](android-webxr.md) and [headset browser](web-webxr.md) | [Browser recovery](../../tests/mock-pico-webxr.spec.ts), then confirm camera and tracking separately |
+| Compare saved visits | [Editor walkthrough](../../desktop/README.md#review-a-saved-space) | [Scope changes](../../tests/mock-scene-companion.spec.ts) and [alignment evidence](../../tests/mock-editor-paired-walks.spec.ts) |
+
+The ordinary scanner hides person capture. Use the [experimental flag](../product/SCANNER_REHEARSALS.md#walkthrough-and-findings) only for the dedicated checklist. [Home choices](../../tests/mock-footprint-home.spec.ts)
+
+## Recorded build checks
+
+For [the scanner revision in PR #536](https://github.com/companionintelligence/Companion-Scan/pull/536), the Android phone, 8th Wall and WebXR variants passed 49 JVM tests apiece. The iOS simulator exercises [11 camera and recovery states](../testing/SCAN_CONTROLS.md). The [desktop builds](https://github.com/companionintelligence/Companion-Scan/actions/runs/50436936982) are for installation tests. The earlier dates below identify historical hardware evidence. Use the [device test kit](../testing/DEVICE_TEST_KIT.md) to record a fresh pass.
 
 ## Matrix
 

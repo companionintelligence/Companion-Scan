@@ -1,5 +1,7 @@
 # Wave 14 — Inventory fixes
 
+> **Repeating the review.** For a fresh UI review, start with [the scanner walkthroughs](../../product/SCANNER_REHEARSALS.md) and [editor menu reachability checks](../../../tests/mock-editor-panel-reach.spec.ts). The findings below refer to the revision named in the plan.
+
 On 2026-11-23 the owner reviewed an inventory of `main` at `e897380`, the merge of #282: every
 capability and every UI element, read from the code by seven readers, with fifty curated
 findings (F-01 to F-50) drawn from their 194 raw ones. The owner asked for all fifty to be fixed,

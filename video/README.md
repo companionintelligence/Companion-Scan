@@ -11,6 +11,12 @@ when you need it, then delete it. What *is* kept is the input — the screenshot
 [`assets/shots/`](assets/shots) and the voiceover under `assets/audio/` — so anyone can render a
 cut without booting the stage, and a moved UI shows up as a reviewable image diff.
 
+## Review the screens before recording
+
+1. From the repository root run `npm run test:companion:sim` and open `test-results/companion-sim/review.html`. Use [the ten rehearsals](../docs/product/SCANNER_REHEARSALS.md) to choose a short task and inspect the question, evidence and highlight states.
+2. Compare each shot ID in [the storyboard](storyboard.json) with the files in `assets/shots/`. The existing assets cover an older cut. Check both aspect ratios and review the current [Account](../tests/mock-pair-entry.spec.ts), [camera guide](../tests/mock-rescan-guide.spec.ts) and [editor controls](../tests/mock-editor-panel-reach.spec.ts) before reshooting.
+3. Use synthetic Places and labels for rehearsals. Keep sign-in codes, personal accounts and private scans out of shared footage. Label simulated scenes in the production notes. Confirm any device-specific claims with the [device checklist](../docs/testing/SCAN_CONTROLS.md).
+
 ## Make the video
 
 One command, from a CI-Engineering checkout in the same workspace:
@@ -162,9 +168,8 @@ replaces. Delete them in the commit that adds the new ones. A render before then
 
 Before shooting:
 
-- Wait for the one web client change, then check every selector in the storyboard against it.
-- Wait for the start screen's new words. `start-walk` and `saved-card` are readable, and with the old
-  words they show "Spatial Memory", "A 3D map at true size" and an offer of a 3D splat.
+- Check every storyboard selector against the current build and compare the first screen with [Home](../tests/mock-footprint-home.spec.ts).
+- Inspect `start-walk` and `saved-card` at phone size. Verify [Finish and save](../tests/mock-footprint-finish.spec.ts) and keep estimates and pending processing visible.
 
 Before publishing: record one run of this flow on a real phone. None is on file.
 

@@ -1,5 +1,7 @@
 # Wave: 01-merge-jobs
 
+> **Queue outcomes.** For the queue as shipped, check [job completion and failure reports](../../../tests/unit/server/job_outcome.test.ts) and [which unfinished jobs stay hidden](../../../tests/unit/node/honest_placeholders.test.ts).
+
 Merge the two background-job systems into one. Today `jobs.ts`'s `JobQueue` (single
 job type: `optimize-scan`) and the `WorldJob` system in `main.ts` (ingest,
 lingbot-map-reconstruct, splat-train/detect/finish, memory-push, and five

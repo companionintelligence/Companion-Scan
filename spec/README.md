@@ -8,9 +8,16 @@ The registry is [`.agent-configs/specs.toml`](../.agent-configs/specs.toml): eac
 | `npm run spec:gimbal` | `gimbal-interlock` | Quint 0.34.0, its Rust evaluator v0.8.0 in `QUINT_HOME` |
 | `npm run spec:world` | `world-hand-over` | the same |
 | `npm run spec:links` | `place-link-staleness` | the same |
+| `node --test tests/unit/node/scanSpec.node.test.ts` | `ble-link-state` | [Node test](../tests/unit/node/scanSpec.node.test.ts), no radio required |
 | `npm run spec:sign` | `gimbal-correction-sign` | LemmaScript 0.6.14, Dafny 4.11.0 (`DAFNY`, or `dafny` on PATH) |
 
 `--deep` (Apalache, for every Quint gate) also needs Java 21 and Apalache 0.62.4 in `QUINT_HOME`.
+
+## Choosing a check
+
+Run the commands above at the repository root. Use the registry’s `check` for the relevant entry and record the result with its revision and bounds. Check [the gate tests](../tests/unit/node/spec_gate.test.ts) when changing the tooling. Report unavailable tools and skipped entries separately.
+
+For UI behavior, use [the scanner rehearsals](../docs/product/SCANNER_REHEARSALS.md). A rendered button and a verified state transition answer different questions. For example, check [gimbal controls](../tests/unit/node/gimbal_page_wiring.test.ts) alongside `gimbal-interlock` before changing the stop controls.
 
 ## Every platform
 

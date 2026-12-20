@@ -1,5 +1,7 @@
 # Wave 24: Lessons from other scanners, for capture and solve
 
+> **Comparing reconstructions.** Use [the reconstruction review](../../testing/RECONSTRUCTION_REVIEW.md) to compare outputs from [repeatable virtual capture paths](../../../tests/unit/server/virtual_scan_paths.test.ts).
+
 Planned on 2026-11-29 from two comparisons the owner asked for that day. Rebased onto main at `f5d7215` on 2026-11-30.
 
 That rebase moved one topic out of this wave. Main's wave 23 ([`23-roomplan-capture`](../23-roomplan-capture/README.md),

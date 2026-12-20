@@ -10,6 +10,14 @@ consequences. Supersede an ADR with a newer one rather than editing history.
 When a ticket's decision comment (`🧭 Decision`) captures something that will
 shape future work, promote it to an ADR and link back to the issue.
 
+## Find the decision behind a current workflow
+
+- **Capture on a phone or Quest.** Read 0009, 0012 and 0013 alongside [the target matrix](../targets/README.md) and [runtime selection tests](../../tests/unit/node/native_ar_runtime_select.test.ts).
+- **Save, retry and reopen.** Start with 0019 and [the outbox tests](../../tests/unit/node/scan_outbox.test.ts). For concurrent writes, see 0004 and [the lock tests](../../tests/unit/server/world_lock.test.ts).
+- **Compare walks or ask a question.** Read 0001 and 0011 with [paired-room evidence](../../tests/mock-editor-paired-walks.spec.ts) and [conversation scope tests](../../tests/mock-scene-companion.spec.ts).
+
+The index preserves each decision’s recorded status. Use the linked checks when evaluating a new build.
+
 ## Index
 
 <!-- Add a line per ADR: `- [NNNN. Title](NNNN-title.md) — Status` -->

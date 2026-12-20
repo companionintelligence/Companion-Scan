@@ -184,6 +184,12 @@ a query peaks at 2174 MiB of tensors. So the three resident maps of `MAX_LOADED_
 limit itself is ADR 0018's three-map candidate limit, adopted, not measured. Loading a map takes 6.7 s, and a warm query
 0.9 s.
 
+## Diagnose a failed localization
+
+1. Confirm the Scan server can reach its worker using [the configuration checks](../../tests/unit/server/vps_worker.test.ts).
+2. Check the selected Place and map revision with [the map route tests](../../tests/unit/server/vps_map_routes.test.ts). A stale or deleted revision should be investigated before retrying a localization.
+3. Compare [position results](../../tests/unit/server/vps_position.test.ts) against [indoor replay evidence](../../docs/testing/INDOOR_POSITION_REPLAY.md). Use [the paired-walk procedure](../../docs/paired-room.md) for manual alignment with floor marks.
+
 ## Stub mode and tests
 
 ```bash

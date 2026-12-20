@@ -1,6 +1,24 @@
 # Companion Scan — UI/UX Manual
 
-For the current camera layout and wrist controls, use [Scan a room](SCAN_A_ROOM.md). This reference includes earlier screenshots. [Check the scanner controls](../testing/SCAN_CONTROLS.md) lists the corresponding tests.
+Start with the [current screen tour](../images/screens/current/README.md) and [scan a room](SCAN_A_ROOM.md). Use the [scanner checklist](../testing/SCAN_CONTROLS.md) to repeat the checks.
+
+## Current controls
+
+| Task | Where to go | Check |
+| --- | --- | --- |
+| Connect a phone or switch accounts | **Home → Settings → Account** when sign-in is enabled. Choose **Scan sign-in QR** or **Enter code**. Cancel to keep the old account. | [Paired and first-run cases](../../tests/mock-pair-entry.spec.ts) |
+| Change the photo destination | Under **Settings → Your server**, check the server address and **Photos for 3D** before sending media. | [Settings](../../tests/mock-footprint-settings.spec.ts) |
+| Manage a space | Use the Place name to switch spaces. **More → Place settings** shows its name, type, rooms and marks. | [Home](../../tests/mock-footprint-home.spec.ts) |
+| Line up two walks | On a supported phone, open **Set sync point**. Mark the start and a second point in the same direction on both walks. | [Floor guide](../../tests/mock-native-ar.spec.ts) |
+| Check what was seen | Open the map for coverage, **Things** for sightings or the green orb to find a tag. | [Rehearsals](SCANNER_REHEARSALS.md) |
+| Recover a room | Review **Finish**. If the upload fails, keep the local copy and retry from **Scans on this phone**. | [Recovery](../../tests/mock-footprint-finish.spec.ts) |
+| Review on a small screen | Open the room list, then collapse it for a larger view. **Show** controls the layers. Press Escape to return from a menu. | [Editor navigation](../../tests/mock-editor-navigation.spec.ts) |
+
+<p><a href="../images/screens/current/account.png"><img src="../images/screens/current/account.png" alt="Account actions" width="29%"></a> <a href="../images/screens/current/camera.png"><img src="../images/screens/current/camera.png" alt="Fitted camera with controls" width="29%"></a> <a href="../images/screens/current/ask.png"><img src="../images/screens/current/ask.png" alt="Ask Companion during a walk" width="29%"></a></p>
+
+People capture and unfinished processing actions are off by default. [Build flags](SCANNER_REHEARSALS.md) explain how to review them in development.
+
+## Reference and earlier screens
 
 > **Current product model:** the scanner and uploader start with a Place
 > selection, optionally choose an Area, and open the Companion Scan Spatial
@@ -27,7 +45,7 @@ for the scanner pages. The editor's are in [docs/ui-flow/](../ui-flow/README.md)
 scripted XR8 mock, the "camera feed" shows the mock's colour-blob furniture palette
 (sofa = orange, tv = blue, table = brown, plant = green) rather than a real room.
 
-Contents:
+### Reference index
 
 1. [Start screen](#1-start-screen)
 2. [Scanner HUD](#2-scanner-hud)
@@ -42,6 +60,9 @@ Contents:
 11. [Cross-cutting UX assessment](#11-cross-cutting-ux-assessment)
 
 ---
+
+<details>
+<summary>Historical phone controls and screenshots, sections 1–7</summary>
 
 ## 1. Start screen
 
@@ -302,6 +323,8 @@ one (`MAP_TILE_SOURCE`), otherwise pins on a blank canvas.
 
 ---
 
+</details>
+
 ## 8. WebXR landing page
 
 ![WebXR landing](ui-manual/webxr-landing.png)
@@ -527,10 +550,7 @@ Source: `src/viewer/picked-panel.ts`, `src/viewer/picked-panel-model.ts`
 Everything here is under **Advanced** on the scan's page, apart from **External splat**,
 which is in **Show**, under **More layers**.
 
-- **Guided stages**: **Prepare** (metadata/layers/alignment), **Understand**
-  (semantic analysis and Things), **Reconstruct** (LingBot-Map and splats), and
-  **Publish** (Companion Memory/export). Each stage requires an explicit selected
-  scan where applicable and records its job history.
+- **Guided stages** start with **Understand**, which links matching Things across scans. **Reconstruct** builds models and **Publish** offers delivery actions. **Prepare** is hidden in ordinary builds. See [the default controls](../../tests/unit/node/honest_placeholders.test.ts) and [development flags](SCANNER_REHEARSALS.md).
 - **Which scan a job runs on**: the guided stages, Floor plan, SenseNova and Splat tools
   each name the selected scan by their buttons. The editor selects the newest scan when a
   Place opens, unless one was picked while it loaded, and keeps the pick when the Place
@@ -541,7 +561,7 @@ which is in **Show**, under **More layers**.
   poses." with run stats (`viewer.ts:948-999`). Two checkboxes toggle the dense-point
   overlay and camera-path overlay under the selected scan (`viewer.ts:1857-1862`).
 - **Trained Splat** section: when the selected scan has been through the
-  `splat-train` world job (Brush), shows "Trained splat ready — N gaussians" with
+  [`splat-train` job](../../README.md#splat-training-backends), shows "Trained splat ready — N gaussians" with
   train timing, and a **Show trained splat** toggle. Selecting the scan loads the served
   `.ply` into a SparkJS `SplatMesh` under the scan root (`src/viewer/splat-layer.ts`,
   `viewer.ts:1027-1084`). A splat that loaded is drawn: the switch starts on, and its box

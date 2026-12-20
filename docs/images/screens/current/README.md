@@ -1,0 +1,79 @@
+# Companion Scan screen tour
+
+Start with a room, check the floor and follow one object into the editor. These are captures of the running app with simulated inputs. The rooms and answers come from separate fixtures. No household photos, real pairing invitations or user accounts are needed.
+
+[Scan a room](../../../product/SCAN_A_ROOM.md) · [All 30 workflow screens](../../../ui-flow/README.md) · [Menu audit](#menu-and-layout-audit) · [Architecture](../../../architecture.md) · [Release gates](../../../roadmap.md#release-gates)
+
+## Choose a Place
+
+| Home | Your places | More | Place settings |
+| --- | --- | --- | --- |
+| [![Plan and a bedroom waiting to be lined up](home.png)](home.png) | [![Switch between Home and Workshop](places.png)](places.png) | [![Place settings and Delete place in More](place-menu.png)](place-menu.png) | [![Place details, marks and suggested fixes](place-settings.png)](place-settings.png) |
+
+Select the Place name to switch spaces. **More → Place settings** changes the current Place. The separate **Settings** button controls the app. [Home and Places](../../../../tests/mock-footprint-home.spec.ts) · [Place menu checks](../../../../tests/mock-footprint-settings.spec.ts)
+
+## Sign in or change accounts
+
+<table>
+<tr>
+<td width="29%"><a href="settings.png"><img src="settings.png" width="245" alt="Settings on a local test server where Memory is unreachable"></a></td>
+<td width="29%"><a href="account.png"><img src="account.png" width="245" alt="Account actions for Ada, a paired test user"></a></td>
+<td valign="top">
+<p><strong>Local server.</strong> Check the server and photo destination first. The Memory warning in this example is intentional. The app hides Account when sign-in is off.</p>
+<p><strong>Paired phone.</strong> Open <strong>Settings → Account</strong> for QR sign-in, manual code entry and switching accounts. Cancel to keep the existing account. Sign out is a separate action.</p>
+<p><a href="../../../../tests/mock-pair-entry.spec.ts">Paired phone test</a> · <a href="../../../../tests/mock-footprint-settings.spec.ts">Settings tests</a></p>
+</td>
+</tr>
+</table>
+
+## Walk the room
+
+| Camera | Second floor mark | Coverage |
+| --- | --- | --- |
+| [![Portrait camera with map and scan controls below](camera.png)](camera.png) | [![Direction from point one to point two](sync.png)](sync.png) | [![Map with one measured floor, one wall and a missing ceiling](coverage.png)](coverage.png) |
+
+For matching walks, use the same two floor points in the same order. Tap the map to see where to look next. Here the scanner has seen one wall and still needs the ceiling. The dark preview behind the sync ring has no camera stream. [Native bridge fixtures](../../../../tests/mock-native-ar.spec.ts)
+
+<a href="landscape.png"><img src="landscape.png" width="720" alt="Landscape camera with the map and controls on the right"></a>
+
+## Ask, find and verify
+
+| Ask during a walk | Find the desk | Ask in a narrow editor |
+| --- | --- | --- |
+| [![Ask Companion with Find a tag and Guide rescan](ask.png)](ask.png) | [![Desk highlighted among other tags](find.png)](find.png) | [![Saved Place prompts at 320 pixels](narrow.png)](narrow.png) |
+
+Try “Highlight the desk” during a walk. The rings point to matching tags. For a saved Place, select the room first. Inspect the evidence before following a match or reviewing a rename. [Walk scenarios](../../../product/SCANNER_REHEARSALS.md) · [Live and saved context](../../../../tests/mock-scene-companion.spec.ts)
+
+[![Saved room with evidence for the desk and lamp](evidence.png)](evidence.png)
+
+| Start at the whole Place | Find a desk across the Place |
+| --- | --- |
+| [![Rooms, plan and 3D labels in a saved Place](editor.png)](editor.png) | [![Find desk in Place searches across rooms](result.png)](result.png) |
+
+## Menu and layout audit
+
+The main usability risk was losing the current task while changing views. The highest priority fixes keep account actions together, keep controls reachable and distinguish missing data from measured geometry.
+
+| Priority | Finding | Change and regression check |
+| --- | --- | --- |
+| High | An open sheet could crowd room labels or clip the last editor tool on a narrow phone. | Fit the view above the tools. Omit colliding labels from the canvas while keeping rooms in the list. Check [320 and 390 pixel layouts](../../../../tests/mock-editor-navigation.spec.ts). |
+| High | A missing room plan looked like an empty measured grid. | Show loading and unavailable states separately. Draw the full plan only after tiles arrive. [Missing and unreadable models](../../../../tests/mock-footprint-room.spec.ts) |
+| High | An account change could be confused with sign-out or opening account management. | Group pairing and switching above access and data controls. Verify cancellation on a [paired phone fixture](../../../../tests/mock-pair-entry.spec.ts). |
+| Medium | Settings icons, text, and values with and without chevrons started at different positions. | Use a 20 px icon column, 12 px gap and aligned values. Measure rows at 320, 393 and 768 px in [Settings](../../../../tests/mock-footprint-settings.spec.ts). |
+| Medium | A menu could drift beyond a window edge after rotation. | Keep a 12 px edge inset, scroll long menus and return focus on Escape. [Rotation and keyboard checks](../../../../tests/mock-footprint-settings.spec.ts) |
+| Medium | Keyboard users could lose focus when opening editor submenus. | Return to the visible trigger and skip hidden tabs. [Editor navigation](../../../../tests/mock-editor-navigation.spec.ts) |
+
+**Next checks.** Rehearse with larger system text and a screen reader. Verify touch, sunlight readability, camera tracking, voice and aligned saves on hardware before recording a device result in the [test kit](../../../testing/DEVICE_TEST_KIT.md). These images cannot establish recognition accuracy, alignment quality or real inference latency.
+
+## Refresh the images
+
+Use [repository setup](../../../../README.md#quick-setup) with Node 26 and Playwright Chromium installed. Run from the repository root.
+
+```sh
+npm run docs:screens
+git diff --stat -- docs/ui-flow docs/images/screens/current
+```
+
+The [runner](../../../../tests/support/refresh-gallery.ts) starts its own loopback API and Vite, generates test homes if missing, and runs Chromium with one worker. Set `SCAN_GALLERY_PORT` to change the default port of 5475. The script checks for all 16 named captures, 21 mobile screens, nine desktop screens and the viewport measurements before copying them. A failed run leaves its staging directory under `.test-run` for inspection.
+
+Review the images side by side before committing. The [splat](../../../pipelines/splat-train.md) and [LingBot-Map](../../../pipelines/lingbot-map.md) walkthroughs, [historical mobile gallery](../../../product/ui-flow/README.md) and device evidence have separate sources. Keep their provenance intact.

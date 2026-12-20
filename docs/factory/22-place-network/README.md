@@ -1,5 +1,7 @@
 # Wave 22 — Place network
 
+> **Visual localization.** For a private visual map, use [the worker setup](../../../subsystems/vps-worker/README.md). Verify [map access](../../../tests/unit/server/vps_map_routes.test.ts) and [revision deletion](../../../tests/unit/server/vps_map_deletion.test.ts) separately.
+
 Planned on 2026-11-29 from the owner's review of OpenVPS and linked maps ("constellations"), and from
 [ADR 0018](../../adr/0018-place-network-and-visual-localization.md). It takes the
 [OpenVPS pilot](../../pipelines/openvps.md) from one map per Place to a Place network:

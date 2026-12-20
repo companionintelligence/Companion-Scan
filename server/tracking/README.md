@@ -2,6 +2,12 @@
 
 Tracking is optional and runs with the room reconstruction job. With no model configured, the editor can show **candidate** boxes. These are image projections of saved oriented boxes and camera observations. They make no assertion that a camera could see through intervening objects or that an object moved. Prediction failure leaves ordinary reconstruction available.
 
+## Review a suspected duplicate
+
+Inspect the source frames before merging labels. Compare the same object across a continuous camera turn and then across any tracking restart. A projected box only marks a candidate. Check [camera motion and track breaks](../../tests/unit/server/wildtrack.test.ts) and [combining tracked rooms](../../tests/unit/server/combine_tracked_rooms.test.ts) before attributing movement to the object.
+
+For a saved result, follow the [room review](../../docs/operations/ROOM_TRACKING.md). External agents can inspect the permitted track summary through [Agent MCP](../../docs/operations/AGENT_MCP.md). The [track reader tests](../../tests/unit/server/agent_mcp_tracks.test.ts) document exactly which files it accepts.
+
 ## Operator setup
 
 Use a separate CUDA environment on the server. Follow the [WildTrack3D installation instructions](https://github.com/weikaih04/wildtrack3d/tree/84d1f01d8b63d0358dbbc2f680079416decc05b6) with both submodules, PyTorch, torchvision, vis4d and its requirements. Review the upstream terms and obtain the [released checkpoint](https://huggingface.co/weikaih/WildTrack3D) and [LingBot depth model.pt](https://huggingface.co/robbyant/lingbot-depth-postrain-dc-vitl14) separately. Even in inference mode WildTrack3D reads its depth architecture from the second file. This adapter includes neither weights nor upstream model code. Keep the checkout and checkpoint read-only to the worker. The loader verifies the released checkpoint size and SHA-256 before upstream deserialization.

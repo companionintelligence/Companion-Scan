@@ -1,5 +1,7 @@
 # Wave 13 — Device targets
 
+> **Choosing a build.** Use [the device matrix](../../targets/README.md) for the current build variants and [runtime selection tests](../../../tests/unit/node/native_ar_runtime_select.test.ts) to check which provider starts.
+
 The scanner is one web app and one server, delivered to six device targets. Until this wave the targets were implicit: each was a branch of one runtime switch, or a paragraph in `mobile/README.md`. This wave does four things:
 
 - names each target and gives it a build, a doc page and a test path;

@@ -27,6 +27,18 @@ Tauri needs Rust 1.90 or later and the platform's WebView: WebView2 on Windows (
 installer fetches it if it is missing), WKWebView on macOS 12 or later, and WebKitGTK 4.1
 on Linux (`libwebkit2gtk-4.1-dev` and the rest of Tauri's prerequisites to build).
 
+## Review a saved space
+
+[![Editor showing selected room evidence and Find desk in Place](../docs/images/screens/current/evidence.png)](../docs/images/screens/current/README.md)
+
+This [browser fixture](../tests/mock-scene-companion.spec.ts) exercises the shared editor. Native window controls and local training need their own checks.
+
+1. Open a Place and select the room or scans to inspect. Check the scope beneath **Ask Companion** before asking a question. Changing rooms starts a fresh conversation. [Opening a Place](../tests/mock-editor-opening.spec.ts) · [Selection checks](../tests/mock-scene-companion.spec.ts)
+2. Try “Highlight desk”. If several desks match, choose one. To change its name, use **Review rename**, verify the affected observations and choose **Save rename**. Try “Undo rename” to reverse a saved change. [Edit and undo tests](../tests/mock-companion-edit.spec.ts)
+3. Select two saved walks and choose **Compare these scans**. The result compares recorded label counts by capture time. Check the floor marks and photos separately before concluding that an object moved. [Comparison tests](../tests/unit/server/scene_agent_routes.test.ts) · [Paired walk review](../tests/mock-editor-paired-walks.spec.ts)
+
+Under **Advanced**, start with **Understand** to link Things, **Reconstruct** to request a model, or **Publish** to send the selected content. Review the destination first. Use **Send summary** when only counts are needed. Developer builds can expose unfinished queue entries with `VITE_ENABLE_PLACEHOLDER_JOBS=true`. [Processing checks](../tests/unit/node/honest_placeholders.test.ts) · [Summary scope](../tests/mock-editor-scan-pick.spec.ts)
+
 ## What the app is
 
 The window opens `viewer.html`, the editor. There is no AR capture in the window, so it
@@ -51,9 +63,9 @@ never loads the 8th Wall engine, and the window's bundle leaves it out.
   removed in the app, which has no WebXR.
 - The app has no first-run screen of its own: the window opens the editor. The scanner
   page that "Scan a Place" opens wires its onboarding before its AR checks, and says the
-  desktop app cannot capture. The app's setup is in the editor's Navigate menu: the Scan server (set, test and change it; the editor also asks
-  for one on launch while none is set), Legal notices (Companion Scan's licence and the
-  licences of the third-party software in the app), and the account control that signs in.
+  desktop app cannot capture. Open **Account** in the editor to set, test or change the Scan server,
+  read **Legal notices** or sign in. The app asks for a server at launch when none is set.
+  [Account menu tests](../tests/unit/node/editor_tools_viewer.test.ts)
 - `npm run dev` serves the app from `vite.http.config.ts` on port 5199, because the
   main Vite config serves HTTPS with a certificate the webview does not trust. It starts
   Vite only (`beforeDevCommand` in `src-tauri/tauri.conf.json`), which proxies the Scan
@@ -73,7 +85,9 @@ developer's private LAN address in a public release.
 
 ## Scan with a phone on this network
 
-**Navigate → Phone on this network → Start** serves the web scanner from this computer over
+**Choose the right QR code.** For account access, open **Sign in another device** on your signed-in Scan server and follow [the phone pairing steps](../mobile/README.md#first-walk). The network QR below opens a scanner address. It does not transfer the editor’s sign-in. [Pairing checks](../tests/mock-qr-sign-in.spec.ts) · [Phone link tests](../tests/unit/node/phone_scan_link.test.ts)
+
+[**Add a room → Phone on this network → Start**](../tests/unit/node/desktop_phone_server.test.ts) serves the web scanner from this computer over
 HTTPS (a browser gives a page the camera and WebXR only in a secure context), then shows its
 address and a QR code. The phone's browser runs WebXR with passthrough where it has it, and the
 8th Wall engine otherwise. The code is the open Place's scanner link moved onto this computer,
@@ -196,9 +210,8 @@ those origins (`server/origin.ts`). The app signs in the way the phone app does
 ([mobile/README.md](../mobile/README.md#companion-account-sign-in)): at the Companion
 Portal with a code, or at the Scan server through the person's default browser.
 
-**At the Portal, with a code.** The account control at the foot of the editor's Navigate
-menu ("Connect account"), and "Sign in to find it" beside the Scan server address, open
-the Companion Account screen (`src/ui/portal-sign-in-dialog.ts`). It shows the code, the
+**At the Portal, with a code.** Use **Account → Connect account** in the editor or **Sign in to find it** beside
+the Scan server address. Both open the Companion Account screen (`src/ui/portal-sign-in-dialog.ts`). It shows the code, the
 Portal's `/device` address, a countdown, and a QR code of the approval page with the
 code in it, which a phone can read off the screen; "Open sign-in page" opens that page
 in the default browser (`tests/unit/node/portal_sign_in_view.test.ts`). Once the

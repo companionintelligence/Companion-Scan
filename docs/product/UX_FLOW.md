@@ -1,6 +1,15 @@
 # UX Flow & FTUE Spec — Companion Scan
 
-> Design doc for contributors and designers. Describes how the everyday-user experience *should* flow, grounded in what exists in the code today. IDs, labels, and copy quoted here are verified against the tree at HEAD. Where something is a recommendation rather than current behavior, it is marked **[proposed]**.
+Use the [current controls](UI_MANUAL.md#current-controls) and [screen tour](../images/screens/current/README.md) for the current build. This design history also records earlier capture flows, control identifiers and proposals. Check the [release gates](../roadmap.md#release-gates) before treating a proposal as ready.
+
+## Walkthrough for a new user
+
+1. **Choose a space.** Open Home, check which Place is selected and look under Settings for the server. A paired phone can open Account without signing out. [Pairing](../../tests/mock-pair-entry.spec.ts)
+2. **Start with a room.** For a repeat visit, choose the same floor marks. Open the map to see what is missing. Ask Companion can point back to a tag when you request it. [Coverage](../../tests/mock-native-ar.spec.ts) · [Live questions](../../tests/mock-companion-rehearsal.spec.ts)
+3. **Check the result.** Finish, confirm the destination, then look for the saved room or a local copy awaiting retry. [Finish](../../tests/mock-footprint-finish.spec.ts)
+4. **Open the editor.** Select a room and ask about a specific thing. Check the cited evidence and match before making an edit. [Saved scenes](../../tests/mock-scene-companion.spec.ts)
+
+## Design history
 
 **Related docs:** [README.md](../README.md) · [../architecture.md](../architecture.md) (canonical system design) · [UI_MANUAL.md](./UI_MANUAL.md) (exhaustive control catalog) · [../roadmap.md](../roadmap.md) (timelines / shipped-vs-planned)
 
@@ -17,7 +26,7 @@ This doc sits between ../architecture.md (the engineer's system sequence) and UI
 > the start screen, the onboarding steps, the scan sheet and the history drawer. [docs/ui-flow/](../ui-flow/README.md)
 > has today's phone screens and [the wave's plan](../factory/29-footprint-redesign/README.md) says what each one does.
 
-**📸 Screenshot gallery:** [ui-flow/](./ui-flow/) shows mobile + desktop screenshots of every flow below, generated automatically from the running app by [`tests/mock-ui-mobile.spec.ts`](../../tests/mock-ui-mobile.spec.ts) and [`tests/mock-ui-desktop.spec.ts`](../../tests/mock-ui-desktop.spec.ts). Representative shots are embedded per phase in §4.
+The [current workflow images](../ui-flow/README.md) come from the [mobile](../../tests/mock-ui-mobile.spec.ts) and [desktop](../../tests/mock-ui-desktop.spec.ts) tests. The [earlier mobile screens](ui-flow/README.md) accompany the historical walkthrough below.
 
 ---
 

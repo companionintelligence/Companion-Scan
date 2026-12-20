@@ -1,5 +1,7 @@
 # Wave 29: the footprint, a new phone app
 
+> **Phone controls.** Use [the current phone walkthrough](../../product/SCAN_A_ROOM.md#phone), [Account checks](../../../tests/mock-pair-entry.spec.ts) and [guided rescan tests](../../../tests/mock-rescan-guide.spec.ts) when revisiting these layouts.
+
 Planned on 2026-12-14. The owner asked for the phone app's screens to be redesigned around one object, the
 footprint: a map of the floor in half-metre tiles that fills in during the walk, becomes the room's portrait at
 Finish and is then the plan the room's things sit on. The design covers every screen of the phone app in 33 groups,

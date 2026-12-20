@@ -1,134 +1,76 @@
 # Roadmap
 
-Status and timelines for Companion Scan live **here and only here**. This file
-uses phase framing — **Shipped**, **Near-term**, **Later / Exploratory** — not
-calendar dates. For the system design, data model, and full API table see
-[architecture.md](architecture.md). For the everyday-user first-time journey see
-[product/UX_FLOW.md](product/UX_FLOW.md). For the field-acceptance protocol see
-[testing/HOUSE_VALIDATION.md](testing/HOUSE_VALIDATION.md). The current Place-first
-product model and migration rules live in
-[product/PLACE_SCAN_DESIGN.md](product/PLACE_SCAN_DESIGN.md).
+The first release goal is a walk someone can **save, reopen and question**. A second walk should make the room easier to understand without risking either original. The next decisions depend on evidence from the scanner, server and editor.
 
----
+[System architecture](architecture.md) · [Screen gallery](images/screens/current/README.md) · [Simulator rehearsals](product/SCANNER_REHEARSALS.md) · [Hardware evidence](targets/README.md) · [Exploratory pilots](#later--exploratory)
+
+## Release gates
+
+P0 protects the current walk and its evidence. P1 expands what a person can do with verified results. These are proposed exit checks. No item here establishes a store submission, a deployment or hardware acceptance.
+
+| Order | Owner and outcome | What to do next | Evidence required to advance |
+| --- | --- | --- | --- |
+| P0.1 | Client · Find the controls | Rehearse sign-in from a paired account, cancel a switch, then find the room and start capture. Repeat with long server names, small viewports and landscape orientation. | [Account tests](../tests/mock-pair-entry.spec.ts) and [camera controls](../tests/mock-phone-guide-dock.spec.ts). No duplicate Account entry, covered button or misplaced upload. |
+| P0.2 | Capture and API · Recover a walk | Run each save order with a dropped reply, tracking reset, pending photo and refused floor mark. Show which parts arrived before asking for another scan. | [Save replay](../tests/unit/server/scan_upload_restart.test.ts) and [room receipts](../tests/unit/server/capture_rooms.test.ts). One saved source per accepted walk. No false alignment success. |
+| P0.3 | Agent and editor · Inspect a claim | Repeat the [ten conversations](product/SCANNER_REHEARSALS.md). Ask a follow-up after an angle change and again after changing the room. Review an occluded tag, a rename and undo. | [Live guide](../tests/mock-rescan-guide.spec.ts), [scope reset](../tests/mock-scene-companion.spec.ts), [editor edits](../tests/mock-companion-edit.spec.ts). Each numeric claim has evidence or an explicit unknown. No cross-room answer or unconfirmed edit. |
+| P0.4 | Field QA · Verify one physical room | After simulator review, use two devices with the same ordered marks. Record versions, both save receipts, independent wall measurements and an editor readback. | [Paired-room protocol](paired-room.md) and [acceptance sequence](#two-devices-one-measured-room). A rejected fit keeps two usable walks. |
+| P1.1 | Reconstruction · Keep the best model | Replay all nine rooms with baseline and held-out views. Recheck the Game Room outline, high ceiling, repeated furniture and weak texture patches. | [Room replay](testing/SCENE_REVIEW_PARITY.md), [splat comparisons](testing/SPLAT_REPLAY.md) and [object review](testing/OBJECT_IDENTITY_REVIEW.md). Record per-room coverage, scale, false merges, image error and latency before replacement. |
+| P1.2 | Operations · Explain waiting and failures | Interrupt a worker and reconnect a client. Compare cold and warm response times for recognition, direct evidence, model answers and reconstruction. | [Worker tests](../tests/unit/server/compute_pool.test.ts), [recognition tests](../tests/unit/server/recognition_pool.test.ts) and [job outcomes](../tests/unit/server/job_outcome_route.test.ts). Show queue time, retries, original result and worker eligibility. |
+| P1.3 | Delivery · Share only the intended result | Compare a counts summary, a scoped agent grant and an exported model. Revoke access while a client is connected. Open the export independently. | [MCP keys](../tests/unit/server/agent_mcp_keys.test.ts), [publication checks](../tests/mock-editor-scan-pick.spec.ts) and [export tests](../tests/unit/server/server_core_world_export_layers.test.ts). Document exactly what each recipient can retain. |
+
+### Record a decision
+
+For each run keep the revision, target, scenario and input revision, expected result, observed result and evidence link. Record skipped checks and unresolved failures alongside passes. Use synthetic or approved redacted evidence in the repository. Keep credentials, household imagery and device identifiers out of public reports.
+
+| Evidence | What it can establish | What still needs a separate check |
+| --- | --- | --- |
+| [Scripted browser run](../tests/mock-companion-rehearsal.spec.ts) | Layout, interaction, history and camera responses to known tags | Natural language quality and camera recognition |
+| [Local API run](../tests/support/rehearse-companion.ts) | Route handling and replies for controlled inputs. Record whether a scripted Hub or local model answered. | Performance of an installed Hub pool |
+| [Synthetic room replay](testing/META_SIMULATOR_REPLAY.md) | Differences between implementations on the same inputs | Real tracking stability, measurement error and physical input |
+| [Field walk](testing/HOUSE_VALIDATION.md) | Behavior on the named build, runtime, device and property | Other hardware, other sites and release availability |
 
 ## Shipped
 
-Everything below is implemented on `main` and covered by a spec in one of the
-three suites (`tests/*.spec.ts` under Playwright, `tests/unit/server/`,
-`tests/unit/node/`). The TypeScript codebase compiles clean. **The Playwright
-suite does not run green**: a set of its specs has been failing for long enough
-to be baselined in `tests/known-failures.json`, so "shipped" here means
-implemented and specced, not that every spec passes today. See
-[testing/TEST_INFRA.md](testing/TEST_INFRA.md) § "The development loop and the
-known-failures baseline" for what that file is and how the gate uses it.
+This section inventories implemented paths in the checkout. The linked tests define their scope. See [the target matrix](targets/README.md) for prior build and device evidence and [test infrastructure](testing/TEST_INFRA.md) for broader suite coverage.
 
 ### Capture (phone)
 
-- **AR SLAM scanning** — 8th Wall SLAM with a WebXR fallback; per-frame JPEG
-  capture, hit-test-anchored geometry, live point cloud.
-- **Live quality monitoring** — `quality-monitor.ts` surfaces a coverage bar,
-  drift / lighting / reflection badges, and a missing-areas count during
-  capture, and computes a `ready` / `needs-review` / `needs-rescan` verdict with
-  recommendations. The [camera](../src/main.ts) and [Finish](../tests/unit/node/footprint_finish.test.ts) present guidance before export.
-- **Three capture pipelines** — manual tap-to-capture, auto-capture as you walk,
-  and keyframe streaming for reconstruction jobs (`capture/keyframes.ts`).
-- **Autosave** — first capture uploads silently to the server.
+- [Capture intent](../tests/unit/node/capture_intent.test.ts) and [runtime selection](../tests/unit/node/native_ar_runtime_select.test.ts) use available capture methods. New person capture is off unless built with `VITE_ENABLE_PERSON_CAPTURE=true`. [Recorded 4D playback](../tests/unit/node/splat4d_window.test.ts) remains a separate path.
+- The [camera guide](../tests/unit/node/room_photo_views.test.ts) and [Finish sheet](../tests/unit/node/footprint_finish.test.ts) surface gaps. Use the [save receipt](architecture.md#native-capture-receipts) to check room and mark status independently.
 
 ### Inference (engine-agnostic)
 
-- **Ollama (default)** — `INFERENCE_MODE=ollama`, `OLLAMA_MODEL` defaults to
-  `qwen3-vl:4b`; install candidates with `npm run setup:models`, pick with `npm run bench:models`.
-- **ONNX** — `INFERENCE_MODE=onnx` runs the bundled
-  `LiquidAI/LFM2.5-VL-1.6B-ONNX` via `onnxruntime-node` (~1.5 GB download).
-- **Mock** — `INFERENCE_MODE=mock` is a deterministic colour-blob CV engine for
-  CI and tests.
-- **WebGPU vs server routing** — opt-in via the localStorage key `infer-mode`
-  (`src/inference/router.ts`); defaults to server-side. Not auto-detected.
-- **Sync scan analysis** — `/process-scan` runs `object-count`,
-  `scene-description`, and `floor-plan` actions.
+[Server inference](architecture.md#inference-engine-engine-agnostic) supports selectable engines. A capable web browser can opt into WebGPU for recognition. [App builds use the server](../tests/unit/node/inference_router.test.ts). The [Hub vision pool](operations/HUB_POOL.md) and [private compute workers](operations/SCAN_COMPUTE.md) have separate enrollment and data paths.
 
 ### Spatial + storage
 
-- **Spatial resolver** — `spatial/resolver.ts` pins detections to world-space
-  positions.
-- **IndexedDB persistence** — sessions and detections survive refresh.
-- **GLB export** — point cloud + metadata exported as `.glb`; browser download
-  plus server upload (`/upload-scan`), stored server-side and served from
-  `/scans`.
+[Session handling](../tests/unit/server/keyframe_routes.test.ts), [room sync](../tests/unit/node/room_sync.test.ts) and [save retries](../tests/unit/server/scan_upload_restart.test.ts) distinguish a stored visit from its pose and alignment evidence. A room invitation or a completed image upload alone cannot certify an aligned room.
 
 ### Companion Scan Editor (`/editor`, implemented by `viewer.html`)
 
-- **4D world model** — loads a `WorldProject` (`src/world/types.ts`): many scans
-  placed in one anchored `ENU_Y_UP`, metric (`meters`) frame, geo-anchored at an
-  `originGeoPose`. Time lives in per-frame `FrameObservation` streams and the
-  append-only `EditPatch[]` log, so a world holds multiple scans of the same
-  place captured at different moments.
-- **Layers** — typed, addressable layers (points, mesh, floor, detections,
-  labels, cameraPath, cameraFrustums, rgbFrames, depth, splat, semanticMasks),
-  each independently toggled.
-- **Editing** — transform controls, label editing, and measurement, recorded as
-  append-only `EditPatch` records.
-- **Navigation aids** — compass, scale, coordinate readout, geomap, render modes
-  (solid / points / wire / semantic), and live feed.
+Select a Place and inspect the [recorded layers](../tests/unit/server/editor_xr_scan_layers.test.ts). [Compare two selected scans](../tests/unit/server/scene_agent_routes.test.ts) by recorded label counts. Review a [confirmed rename and undo](../tests/mock-companion-edit.spec.ts) or [export a Place](../tests/mock-editor-place-export.spec.ts). See [the Place contract](product/PLACE_SCAN_DESIGN.md) for the data model.
 
 ### Optimization pipeline
 
-- **Scan optimization** — quantization, Draco compression, and progressive LOD
-  generation on export; the editor streams keyframes and loads coarse LODs
-  first.
+The [world job queue](architecture.md#world-job-types--processing-worldsslugjobs) handles GLB optimization. The [editor](../tests/unit/server/editor_job_results.test.ts) can surface a skipped job. A usable artifact needs its own check.
 
 ### Realtime + reconstruction jobs
 
-- **WebRTC live geometry** — `/rtc-signal` signalling + `rtc/broadcaster.ts`
-  stream live geometry; `/events` (SSE) for server push.
-- **Async job queue** — `/jobs` runs the `WorldJobType` set: `ingest`,
-  `extract-layers`, `align-scan`, `merge-points`, `semantic-pass`,
-  `depth-reconstruct`, `thing-correspondence`, `lingbot-map-reconstruct`,
-  `splat-train`, `splat-detect`, `splat-finish`, `sensenova-vision`,
-  `memory-push`, `export-world`, `optimize-scan`, and `person-4d-reconstruct`
-  (status `queued | processing | completed | failed`). The editor's Queue-Job
-  dropdown exposes 12 of these; `splat-detect` also fires from the Splat
-  Toolbox, and `memory-push`/`optimize-scan`/`person-4d-reconstruct` are
-  triggered by their own flows (Publish, upload, and person-capture) rather
-  than picked from the dropdown.
-- **Whole-Place export** — `export-world` writes one GLB for a Place,
-  `<slug>.world.glb`: each scan's GLB under its `localToWorld`, and one node per Thing
-  with its tag in `extras`, people's names, moves and deletions applied
-  (`server/world_export.ts`). The editor's Publish step queues it,
-  and `GET /worlds/<slug>/export.glb` serves it, with a viewer's world token wherever strict
-  world auth is on. See [the delivery pilot](#first-pilots--find-hand-off-and-deliver-one-place) for the new editor download flow.
-- **Splat toolbox** — train (Brush, GPU-pinned), detect (3D interaction boxes),
-  view, and compress Gaussian splats (`viewer/splat-*.ts`).
-- **Video ingest** — `/ingest-video` turns an uploaded walkthrough video into a
-  session scan (no `.glb` on disk).
-- **4D person capture** — record a person, get an animated splat sequence. The
-  capture, storage and playback halves run here; the GPU-class view
-  densification runs off-box in `subsystems/4d-capture/` and reports `skipped`
-  with a hint when no host is configured, which is the current default (no host
-  on the fleet meets its ~44 GiB CUDA requirement). See
-  `docs/pipelines/4d-person.md` and ADR 0006.
-- **LingBot-Map reconstruction** — `lingbot-map-reconstruct` produces point
-  cloud + poses sidecars keyed off `sessionId`.
+- [Build a room](targets/room-reconstruction.md) from measured geometry and camera evidence or [export a room package](testing/ROOM_PACKAGE.md) for another application.
+- [Mask jobs on save](../tests/unit/server/masks_on_save.test.ts) and [automatic Quest training](../tests/unit/server/quest_auto_train.test.ts) require explicit setup and eligible sources. Check [splat candidates](../tests/unit/server/splat_candidate.test.ts) before publication.
+- The normal editor omits [placeholder controls](../tests/unit/node/honest_placeholders.test.ts). Experimental builds can restore previews with `VITE_ENABLE_PLACEHOLDER_JOBS=true`. Older no-op reports can remain in job history.
 
 ### App shell + UX
 
-- **PWA / offline** — manifest + icons, installable on iOS/Android; Service
-  Worker caches the app shell.
-- **Onboarding + accessibility** — 2-step onboarding overlay, whose second step lists setup status (gated on
-  `localStorage['companion-scan-onboarded']`, replayable via `#help-btn`,
-  skippable with `?onboarding=0` or `?mock`), accessible controls.
+[Account access](../tests/unit/node/footprint_settings.test.ts) brings sign-in and switching together. [Ask Companion](operations/SCENE_COMPANION.md) prioritizes suggestions from live labels and supports direct Find and Guide commands. Its context is bounded to the active space and recent turns. External agents need their own [Place grants](operations/AGENT_MCP.md).
 
 ### QA
 
-- **House validation kit** — the two-way (live AR + video) field-acceptance
-  protocol and helper scripts (`npm run test:house`, `npm run links:house`); see
-  [testing/HOUSE_VALIDATION.md](testing/HOUSE_VALIDATION.md).
-
----
+Use `npm run test:companion:sim` for the [interactive review](product/SCANNER_REHEARSALS.md). Use the [device test kit](testing/DEVICE_TEST_KIT.md) and [house validation](testing/HOUSE_VALIDATION.md) to plan field acceptance.
 
 ## Near-term
 
-Realistic next steps that build directly on shipped surfaces.
+Use the [release gates](#release-gates) for order. The sections below record the evidence, constraints and open work for each area.
 
 ### Field surveys and step-by-step work
 
@@ -158,7 +100,7 @@ The [SpAItial and Pointorama comparison](testing/SCENE_REVIEW_PARITY.md) links e
 1. **P0 · Verify the conversation on real walks.** The [green orb and API](operations/SCENE_COMPANION.md) share task evidence with [MCP](operations/AGENT_MCP.md#ask-about-a-task). Repeat the [browser scenarios](../tests/mock-scene-companion.spec.ts) on phone and desktop shells. Verify the on-device microphone, audio interruption, tracking latency and a change of account mid-question. Check that the spoken answer stops when the room changes.
 2. **P0 · Benchmark evidence and speed separately.** Extend the [route regressions](../tests/unit/server/scene_agent_routes.test.ts) with shuffled categories, conflicting views, multilingual prompts, partial floor plans and unanswered questions. Require an observation or an explicit unknown for every numeric claim. Time the first request and warm requests independently.
 3. **P1 · Verify headset controls.** The [Quest wrist panel and immersive WebXR guide](operations/SCENE_COMPANION.md#guide-a-walk) have automated coverage. Confirm in passthrough that Stop stays reachable, declining voice access leaves the presets usable and tracking loss pauses guidance. Check PICO and Android XR input separately before promising parity with Quest.
-4. **P1 · Compare observations.** [Highlight, guided rescans and confirmed renames with undo](operations/SCENE_COMPANION.md#change-a-name-in-the-editor) establish the interaction. Add side-by-side evidence for choosing between sightings and separate review and undo for any future move, delete or merge action.
+4. **P1 · Compare observations.** [Live differences](../tests/mock-rescan-guide.spec.ts) and [saved comparisons](../tests/unit/server/scene_agent_routes.test.ts) cover label counts. [Confirmed renames](operations/SCENE_COMPANION.md#change-a-name-in-the-editor) have an undo path. Add side-by-side evidence for choosing between sightings and separate review and undo for any future move, delete or merge action.
 
 ### Indoor mapping and return visits
 
@@ -189,9 +131,7 @@ acceptance criteria. Passing a fixture alone does not qualify a device.
 
 #### P0 · Make a saved room trustworthy
 
-1. **Capture clients.** Offer **Start room** and **Join room**. Use a short-lived
-   invitation to select the same Place, room and ordered floor marks A → B on
-   both devices. Check membership on redemption. Show a floor reticle, A, an
+1. **Capture clients.** Verify the existing [room invitation](../tests/unit/server/capture_rooms.test.ts) across phone and headset. Check that both devices select the same Place and room. Mark the same two spots A → B independently on each device. Show a floor reticle, A, an
    arrow to B and the measured distance. Use the same words on touch, hand
    tracking and controllers. Show which data will leave the device before
    capture. Include approved room planes automatically on Save. Make mesh,
@@ -210,8 +150,7 @@ acceptance criteria. Passing a fixture alone does not qualify a device.
    cover a lost response across restart with a writable, single-server cache.
    It retains at most 256 completed keys for 15 minutes. It cannot bridge a
    crash between storing the file and recording the job, and falls back to
-   memory if persistence fails. Give each walk one durable receipt with separate states
-   for photos, planes, point, direction, plan, object recognition and model.
+   memory if persistence fails. Extend the [owner receipt](../tests/unit/server/capture_rooms.test.ts) with a unified progress view for photos, planes, point, direction, plan, object recognition and model.
    Include the accepted tracking segment and counts. Distinguish delayed,
    rejected, unsupported and saved. Allow the same account to retrieve the
    receipt after reconnect. Retrying the same upload must never duplicate a
@@ -292,8 +231,7 @@ Start with [coverage](../tests/unit/server/room_coverage.test.ts),
   [OAuth device flow](https://www.rfc-editor.org/rfc/rfc8628.html#section-3.5),
   honor its polling interval, slowdown, denial and expiry. Return to the
   interrupted screen after approval.
-- **API discovery.** Publish one versioned, same-origin bootstrap document with
-  protocol versions, login methods and links to OpenAPI, status and MCP.
+- **API discovery.** Extend [the existing discovery route](../tests/unit/server/capture_rooms.test.ts) at `/api/scan/v1` with versioned client fixtures covering protocol versions, login methods and links to OpenAPI, status and MCP.
   Advertise only implemented routes. Keep public discovery free of private
   machine and account details. Fetch effective capabilities after authorization.
   Use [protected resource metadata](https://www.rfc-editor.org/rfc/rfc9728.html)
@@ -386,25 +324,17 @@ Use the [research matrix](pipelines/spatial-model-review.md) to gate each experi
 - **Open world writes in unconfigured mode.** With sign-in disabled and
   no strict flags, [world writes remain open](../tests/unit/server/wp-a-auth.test.ts).
   Check the actual authentication configuration before sharing a server.
-- **SLAM drift on long scans** — pose error accumulates over long (~10 min)
-  sessions; walking back to the origin helps. Loop-closure is Near-term.
+- **Tracking drift.** A tracking reset can separate observations into different frames. Preserve the original measurements and recheck the directed marks before aligning. [Tracking tests](../tests/unit/node/tracking_quality.test.ts) · [Round trip](../tests/unit/node/phone_sync_roundtrip.test.ts)
+
 - **Compute capacity varies by installation.** Check eligible
   [reconstruction](../tests/unit/server/compute_pool.test.ts) and
   [recognition](../tests/unit/server/recognition_pool.test.ts) workers before
   promising a turnaround time. Local-only installations can still contend for compute.
-- **Planned vs real artifacts** — several job runners emit plan/placeholder
-  artifacts unless the real worker (Brush, LingBot-Map Python, Open3D) is wired
-  via env vars; the runner reports a "hint" when unset, and this distinction is
-  currently invisible to the user.
-- **GLB size** — file size grows with session length; quantization/Draco/LOD
-  reduce but do not cap it.
-- **WebXR on iOS** — the WebXR fallback path needs the HelloXR shim on iOS;
-  camera + motion permissions cannot be programmatically granted in Playwright
-  WebKit, so those paths are verified manually on device.
+- **Output quality varies.** A candidate can be rejected even when processing finishes. Read the [job outcome](../tests/unit/server/job_outcome_route.test.ts) and [holdout evaluation](../tests/unit/server/splat_holdout.test.ts) before replacing an asset.
+- **Browser and shell behavior differs.** Test [WebXR camera access](../tests/unit/node/webxr_camera_image.test.ts) and [native runtime selection](../tests/unit/node/native_ar_runtime_select.test.ts) separately. A phone-sized WebKit viewport cannot establish native tracking.
 
 ---
 
 ## Architecture
 
-See [architecture.md](architecture.md) for the system diagram, the 4D world data
-model, the complete API table, and deployment topology.
+See [the system map](architecture.md#1-high-level-system-architecture), [Ask and agent boundaries](architecture.md#ask-companion-and-external-agents), [API reference](architecture.md#api-routes--interface-specification) and [worker dispatch](architecture.md#world-job-types--processing-worldsslugjobs).

@@ -2,6 +2,12 @@
 
 Use this directory for the native Quest app. For the browser path, follow the [WebXR guide](../docs/targets/web-webxr.md). The [illustrated walkthrough](../docs/product/SCAN_A_ROOM.md#quest) shows the wrist panel, room preview and leftmost square for starting and saving.
 
+## Start from the wrist panel
+
+- **Pair.** Leave the computer’s **Sign in another device** tab open. Choose **Scan QR** at first launch or under **Settings** when signed out. If the invitation cannot be read, use **Enter code** and the eight letters. Check the server and approval prompt together. [Pairing walkthrough](../docs/targets/meta-quest.md#sign-in-and-scan) · [Panel checks](app/src/test/java/com/companionintelligence/scan/quest/ControlPanelScreensTest.kt)
+- **Capture.** Set a wrist in **Settings**. For measured outlines, load the room before starting. Use the left square to start and confirm **Start + room** when the review appears. Check the frame and upload counts, then **Stop & save**. [Room controls](../docs/product/SCAN_A_ROOM.md#quest) · [Consent tests](app/src/test/java/com/companionintelligence/scan/quest/ScanConsentTest.kt)
+- **Review.** Open the saved walk in the [editor](../desktop/README.md#review-a-saved-space). For a phone and headset comparison, follow [the shared floor marks](../docs/paired-room.md). A room code selects a destination. It cannot establish alignment. [Paired walk checks](../tests/mock-editor-paired-walks.spec.ts)
+
 ## Ask Companion on your wrist
 
 1. Before starting a walk, open **Ask**. If your headset supports on-device English recognition, choose **Enable mic** to allow dictation. The permission prompt can pause the app, so Scan only offers it between walks. You can always use the presets or keyboard.
