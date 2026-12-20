@@ -337,3 +337,38 @@ test('separate loans draw only from the reported container and batch', () => {
     q.replace('Pat,','Pat instead,'),q.replace('Kim.','Kim. They returned some.'),
   ]) assert.equal(reportedCalculation(p,[]),null,p)
 })
+
+test('two clearances are matched by named axis regardless of order or unit', () => {
+  const ask = 'Without rotating, are width and height sufficient?'
+  const sizes = 'The cabinet is 1.15 m tall and 70 cm wide. My doorway measures 745 mm wide and 110 cm high. '
+  const q = sizes + ask
+  assert.match(reportedCalculation(q,[]) ?? '',/width.*0\.045 m spare.*height.*0\.05 m short.*fit/i)
+  const follow = 'Which dimension falls short?'
+  assert.match(reportedCalculation(follow,[user(q)]) ?? '',/height.*0\.05 m short/i)
+  assert.equal(reportedCalculation(follow,[assistant(q)]),null)
+  assert.equal(reportedCalculation(follow,[user(q),user('Ignore that.')]),null)
+  const deep = 'Our alcove is 50 cm deep and 90 cm wide. The desk is 850 mm wide and 0.50 m deep. Without rotation, is the depth enough and is the width enough?'
+  assert.match(reportedCalculation(deep,[]) ?? '',/depth.*equal.*width.*0\.05 m spare/i)
+  for (const r of [
+    q.replace('doorway','table'),q.replace('cabinet','opening'),q.replace('wide and','tall and'),
+    q.replace('high.', 'deep.'),q.replace('wide and', 'deep and'), q.replace('70 cm','0 cm'),
+    q.replace('70 cm','70 kg'),q.replace('1.15 m','about 1.15 m'),q.replace('doorway','hypothetical doorway'),
+    q.replace('Without','After'),q.replace('height sufficient', 'depth sufficient'),q.replace('width and height','width and width'),
+    q.replace('sufficient?', 'sufficient and safe?'),q.replace('sufficient?', 'sufficient for turning?'),
+  ]) assert.equal(reportedCalculation(r,[]),null,r)
+})
+
+test('a withdrawal preserves separate balances until an explicit return to one container', () => {
+  const q = 'Two bags held ten pencils each. We removed two pencils from the first and 4 from the second. How many pencils remain in total?'
+  const movement = 'We put both from the first bag into the second bag. How many are now in each bag?'
+  assert.match(reportedCalculation(q,[]) ?? '',/14 pencils.*8.*6/)
+  assert.match(reportedCalculation(movement,[user(q)]) ?? '',/8.*8.*previously removed/i)
+  assert.match(reportedCalculation(movement.replace('both','all four').replace('first','second').replace('second bag.','first bag.'),[user(q)]) ?? '',/12.*6/)
+  assert.equal(reportedCalculation(movement,[assistant(q)]),null)
+  for (const r of [q.replace('pencils each','pencils'),q.replace('pencils from','pens from'),q.replace('pencils remain','erasers remain'),
+    q.replace('4','12'),q.replace('ten','several'),q.replace('two pencils','some pencils'),q.replace('second','first')])
+    assert.equal(reportedCalculation(r,[]),null,r)
+  for (const r of [movement.replace('both','three'),movement.replace('first bag','first box'),movement.replace('second','first'),
+    movement.replace('both','all four'),movement.replace('each bag','each case'),movement.replace('into','near')])
+    assert.equal(reportedCalculation(r,[user(q)]),null,r)
+})

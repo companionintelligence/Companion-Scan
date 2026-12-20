@@ -60,3 +60,18 @@ test('live tags cannot link a visual attribute, unseen content, or origin to a s
   assert.match(ask('I saw a box by the exit. Does that prove the box would fit through it?') ?? '',/measure/i)
   assert.doesNotMatch(ask('Which label did I write on the wood chair?') ?? '', /finish/)
 })
+
+test('an explicit first-person observation can supply evidence without identifying the photographer', () => {
+  const q = 'I opened the drawer and saw the folder. Who provided that observation?'
+  assert.match(ask(q) ?? '',/you.*reported.*scan/i)
+  for(const r of [q.replace('I opened','I might have opened'), q.replace('I opened','My friend opened'),
+    q.replace('I opened','I never opened'),q.replace('the drawer','a picture if possible'),
+    q.replace('provided that observation','took that picture')]) assert.doesNotMatch(ask(r) ?? '',/you.*reported.*scan/i)
+})
+
+test('splitting a tag count by status includes both portions and no verification claim', () => {
+  const q = 'We tagged furniture. Split the chair sightings by review status.'
+  assert.match(ask(q) ?? '',/chair.*2 flagged.*2 unflagged.*4 total/)
+  assert.doesNotMatch(ask(q.replace('chair','blue chair')) ?? '',/2 flagged/)
+  assert.doesNotMatch(ask(q.replace('status','status yesterday')) ?? '',/2 flagged/)
+})

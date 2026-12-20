@@ -97,6 +97,13 @@ export function unsupportedInstruction(text: string, question: string, history: 
 // attribution visible. Assistant replies and scene labels cannot supply it.
 export function recallReport(question: string, history: readonly Message[]) {
   const { ask } = reportedParts(question)
+  if (/^who (?:provided|supplied|reported) (?:this|that|the) (?:new )?(?:evidence|observation|information|detail)\??$/i.test(ask)) {
+    const { statements } = reportedParts(question)
+    if (statements.length === 1 && question.trim() === statements[0] + '. ' + ask &&
+        /^(?:i|we) (?:opened|checked|inspected|reviewed|searched) (?:the|my|our) [a-z]+(?: [a-z]+)? and (?:saw|found|counted|measured) (?:the|a|an|my|our) [a-z]+(?: [a-z]+)?$/i.test(statements[0]) &&
+        !/\b(?:if|unless|maybe|never|not|no|or)\b/i.test(statements[0]))
+      return 'You reported the check and its result. That is your account, independent of what the scan tags show.'
+  }
   const location = /^where (?:should i look for|did (?:i|we) (?:leave|put|store|place|keep|say)) (.{1,64})\??$/i.exec(ask)
   const property = /^(?:which|what) (words?|dates?|colou?rs?|finish(?:es)?) did (?:i|we) (?:write|put|tell you|mention|report|use)(?: (?:ordering|renting|buying|on it|on them))?(?:,? then)?\??$/i.exec(ask)
   if (!location && !property) return

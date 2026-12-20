@@ -485,8 +485,10 @@ export function evidenceAnswer(facts: SceneFacts, question: string, focus?: stri
     }
     // A flag is attached to a sighting. Separating flagged and unflagged
     // sightings is valid. Neither total proves identity, repair or removal.
-    if (/\b(?:how many (?:review )?flags (?:remain|are left)|separate .*\b(?:no review flag|unflagged)|breakdown of (?:the )?(?:review )?flags)\b/.test(query)) {
-      const kinds = mentionedKinds(query)
+    const split = /^(?:(?:i|we|[a-z ]{1,35} and i) tagged [a-z]{2,22}\. )?(?:split|separate|break down) (?:the )?([a-z ]{1,44}) (?:tags?|sightings?|detections?)(?: counts?)? by (?:review|flag) status[.!?]?$/.exec(query)
+    const subject = split && requestedKind(split[1])
+    if (subject || /\b(?:how many (?:review )?flags (?:remain|are left)|separate .*\b(?:no review flag|unflagged)|breakdown of (?:the )?(?:review )?flags)\b/.test(query)) {
+      const kinds = subject ? new Set([subject]) : mentionedKinds(query)
       const scoped = kinds.size ? index.filter(row => kinds.has(row.kind)) : index
       const lines = scoped.slice(0, 6).map(row => row.kind + ' · ' + row.uncertain + ' flagged · ' +
         (row.count - row.uncertain) + ' unflagged · ' + row.count + ' total')

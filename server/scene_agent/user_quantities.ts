@@ -337,6 +337,70 @@ function spanAnswer(spans: Span[], request: string, revised: boolean) {
     axis + ' alone. That cannot establish a fit or turning space.'
 }
 
+// Match two orthogonal measurements by name, never by value order. Restrict
+// comparison to a stated orientation and one explicit opening or recess.
+function envelopeComparison(question: string, previous?: string) {
+  const follow = /^(?:which dimension falls short|by how much does the limiting dimension fall short|what (?:is|was) the shortfall)\??$/.test(question)
+  const input = follow ? previous : question
+  if (!input) return null
+  const parsed = parse(input,4)
+  if (!parsed || parsed.values.length !== 4 || parsed.values.some(v => v.dimension !== 'length' || !v.amount)) return null
+  const [first,second,ask,extra] = parsed.words.split('. ')
+  if (!ask || extra !== undefined) return null
+  const request = /^(?:with no rotation|without rotat(?:ion|ing)),? (?:is (?:the )?(width|height|depth) enough and is (?:the )?(width|height|depth) enough|are (?:the )?(width|height|depth) and (?:the )?(width|height|depth) (?:sufficient|enough))\??$/.exec(ask)
+  if (!request) return null
+  const axes = request.slice(1).filter(Boolean)
+  if (axes[0] === axes[1]) return null
+  const axis = (s: string) => s === 'wide' ? 'width' : s === 'deep' ? 'depth' : 'height'
+  const subject = (phrase: string, start: number) => {
+    const m = /^(?:my|our|the) ([a-z]+(?: [a-z]+)?) (?:measures|is) @ (wide|deep|high|tall) and @ (wide|deep|high|tall)$/.exec(phrase)
+    if (!m || axis(m[2]) === axis(m[3])) return
+    const opening = /^(?:alcove|niche|recess|slot|(?:storage |loading )?bay|(?:door |display |cabinet )?opening|doorway|entrance)$/.test(m[1])
+    if (!opening && !requestedKind(m[1]) && !/^(?:panel|crate|carton)$/.test(m[1])) return
+    return { opening, sizes: new Map([[axis(m[2]),parsed.values[start]],[axis(m[3]),parsed.values[start+1]]]) }
+  }
+  const a = subject(first,0), b = subject(second,2)
+  if (!a || !b || a.opening === b.opening) return null
+  const [room,item] = a.opening ? [a,b] : [b,a]
+  const parts: string[] = []
+  for (const key of axes) {
+    const available = room.sizes.get(key), needed = item.sizes.get(key)
+    if (!available || !needed) return null
+    parts.push(key + (available.amount > needed.amount ? ' has ' + difference(available,needed) + ' spare'
+      : available.amount === needed.amount ? ' is equal with no margin' : ' is ' + difference(needed,available) + ' short'))
+  }
+  return 'From your measurements without rotation, ' + parts.join(' and ') + '. These dimensions alone cannot establish a fit.'
+}
+
+// Track two separate stocks. Only the exact group previously removed can
+// be restored to a different container. Never withdraw that same group twice.
+function pairedBalances(question: string, previous?: string) {
+  const move = /^(?:i|we) put (both|all \w{1,8}) from the (first|second) ([a-z]+) into the (first|second) \3\. how many are (?:now )?in each \3\??$/.exec(question)
+  const source = move ? previous?.trim().toLowerCase() : question
+  if (!source) return null
+  const [stock,action,request,extra] = source.split('. ')
+  if (!request || extra !== undefined) return null
+  const initial = /^(?:two|2) (boxes|crates|bags|cases|baskets|bins|drawers|totes) (?:had|held|contained) (\w{1,8}) ([a-z]{2,24}s) each$/.exec(stock)
+  const withdrawals = /^(?:i|we) (?:took|removed) (\w{1,8}) ([a-z]+) from the first and (\w{1,8})(?: \2)? from the second$/.exec(action)
+  const ask = /^how many ([a-z]+) (?:remain|are left) (?:in total|in (?:the )?(?:two|both) ([a-z]+) combined)\??$/.exec(request)
+  if (!initial || !withdrawals || !ask || !countable(initial[3]) || initial[3] !== withdrawals[2] ||
+      initial[3] !== ask[1] || (ask[2] && initial[1] !== ask[2])) return null
+  const start = count(initial[2])
+  const removed = [count(withdrawals[1]), count(withdrawals[3])]
+  if (removed.some(n => n < 0 || n > start)) return null
+  const remaining = removed.map(n => start - n)
+  if (move) {
+    const singular = initial[1] === 'boxes' ? 'box' : initial[1].slice(0,-1)
+    if (move[2] === move[4] || move[3] !== singular) return null
+    const n = move[1] === 'both' ? 2 : count(move[1].slice(4))
+    if (n <= 0 || n !== removed[move[2] === 'first' ? 0 : 1]) return null
+    remaining[move[4] === 'first' ? 0 : 1] += n
+  }
+  return 'From your account, ' + (remaining[0]+remaining[1]) + ' ' + initial[3] + ' remain in total. ' +
+    remaining[0] + ' in the first and ' + remaining[1] + ' in the second' +
+    (move ? ', counting the returned group as the ones previously removed.' : '.')
+}
+
 function coverDifference(question: string, previous?: string) {
   const centered = /^if (?:i|we) cent(?:er|re) it, how much (?:is showing|is left|shows) at each end\??$/.test(question)
   const source = centered ? previous : question
@@ -418,9 +482,10 @@ export function reportedCalculation(question: string, history: readonly Message[
   }
   const normalized = question.trim().toLowerCase()
   const stock = inventoryDelta(question) ?? packedCount(normalized, previous) ?? countedStock(normalized, previous)
-    ?? returnedStock(normalized, previous) ?? loanBalance(normalized)
+    ?? returnedStock(normalized, previous) ?? loanBalance(normalized) ?? pairedBalances(normalized, previous)
   if (stock) return stock
-  const sum = additiveMeasurement(question, previous) ?? compareNamedSpans(normalized, previous) ?? coverDifference(normalized, previous)
+  const sum = additiveMeasurement(question, previous) ?? envelopeComparison(normalized, previous)
+    ?? compareNamedSpans(normalized, previous) ?? coverDifference(normalized, previous)
   if (sum) return sum
   const parsed = parse(question)
   if (!parsed) return null
