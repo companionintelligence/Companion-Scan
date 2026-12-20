@@ -5,6 +5,31 @@ import { sceneSnapshot } from '../../support/bench-scene-pool.ts'
 import { checkLiveAnswer, evidenceAnswer, liveClaimRisk } from '../../../server/scene_agent/evidence.ts'
 import { liveFacts } from '../../../server/scene_agent/scene.ts'
 
+test('ground live assertions in the named category without leaking unrelated review counts', () => {
+  const facts = liveFacts({ observations: [{ kind: 'chair', count: 3, uncertain: 1 },
+    { kind: 'fork', count: 2, uncertain: 0 }], truncated: false, photos: 6, tracking: true, planes: null }, 'overview')
+  for (const draft of [
+    'The scan shows three chairs.', 'There is one chair by the door.', 'The chairs appear to be confirmed.',
+    'The chairs are blue.', 'I can see your chair.', 'The chair is 1.2 meters wide.',
+    'The chair has moved.', 'Chair: 5 sightings, 1 to check.', 'There are two chair tags.',
+    'There are three chair tags, none need review.', 'The camera recorded 2 photos.',
+    'The label has a confidence of 92%.', 'The door is unlocked.', 'One bicycle tag.',
+  ]) {
+    const result = checkLiveAnswer(facts, draft, 'What can you tell me about the chairs?')
+    assert.match(result?.answer ?? '', /chair.*3 sightings.*1 to check/i, draft)
+    assert.doesNotMatch(result!.answer, /fork|ceiling/)
+  }
+  for (const draft of [
+    '3 chair sightings, 1 to check.', 'Chair: 3 sightings, 1 to check.', 'There are three chair tags.',
+    'Could these be two chairs?', 'I cannot tell if the door is unlocked.',
+    'Check whether the chair is 1.2 meters wide.', 'If the chairs are blue, use matching cushions.',
+    'You said you had two chairs.', 'Use the 6 photos to check each match.',
+  ]) assert.equal(checkLiveAnswer(facts, draft, 'What next?'), null, draft)
+  const compound = evidenceAnswer(facts, 'How many fork tags still need checking, and can I stop looking for spoons?')
+  assert.match(compound!.answer, /fork.*0 of 2.*absence/is)
+  assert.doesNotMatch(compound!.answer, /chair/)
+})
+
 test('a rejected garden verse still gives four lines from eligible tags without a made-up image', () => {
   const scene = rehearsals.find(s => s.title === 'Garden poem')!
   const facts = liveFacts(sceneSnapshot(scene, false).live, 'garden', scene.question)
