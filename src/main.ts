@@ -28,7 +28,8 @@ import { mountRescanGuide } from './ui/fp/rescan-guide.ts'
 import './ui/fp/rescan-guide.css'
 import { mountSceneCompanion } from './agents/scene-companion.ts'
 import { askScene, walkReview } from './agents/scene-client.ts'
-import { connectWalkTags, walkTag, type WalkTag } from './ar/walk-tags.ts'
+import { connectWalkTags, readWalkTags, walkTag, type WalkTag } from './ar/walk-tags.ts'
+import { walkFocus } from './ar/walk-focus.ts'
 import { finishMarkReady, placeSync } from './ui/place-sync.ts'
 import { reviewPhoneSync, stillReviewed, SyncReviewChanged, type ReviewedSync } from './ar/floor-mark.ts'
 import { mountPhoneSync } from './ui/phone-sync.ts'
@@ -3787,6 +3788,8 @@ async function main() {
     }
     // Local matches can include custom labels. Only summarizeWalk's closed vocabulary leaves the device.
     const walkLabels = () => Array.from(walkDetections().values(), d => d.label.trim().toLowerCase())
+    const focus = walkFocus(() => liveScope()?.key, () => provider.isTracking() ? readWalkTags(document) : [],
+      () => provider.getPose())
     rescanGuide = mountRescanGuide(cameraHud!.element, () => {
       const scope = liveScope()
       if (!scope) return null
@@ -3813,6 +3816,7 @@ async function main() {
     })
     walkCompanion = mountSceneCompanion({
       host, surface: 'scanner',
+      immersiveHost: cameraHud!.element, focus,
       walkLabels,
       scope: () => {
         const current = liveScope()
@@ -3832,7 +3836,8 @@ async function main() {
           return { verdict: finishTitle(facts), pathOnly: facts.pathOnly, preview: headsetPreview(provider),
             cameraTimedOut: facts.cameraTimedOut, pending: unread + Number(captureInFlight), resets: facts.frameShifts }
         }
-        return askScene({ ...review, walkLabels, beforeSave }, question, history, signal)
+        const target = { ...review, walkLabels, beforeSave, spatial: tracking ? focus.snapshot().spatial : {} }
+        return askScene(target, question, history, signal)
       },
       onAction: id => {
         if (id === 'things') walkActions.things()

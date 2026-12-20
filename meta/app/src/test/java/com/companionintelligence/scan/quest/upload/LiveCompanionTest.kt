@@ -26,6 +26,35 @@ class LiveCompanionTest {
     private val floor = RoomPlane(991L, "Floor", listOf(Vec3.Y))
 
     @Test
+    fun onlyTwoCompletePairsStayWithinTheCurrentOwnerCaptureAndOrigin() {
+        val memory = CompanionHistory()
+        val owner = SentAs("https://scan.example", "owner@example.org")
+        val scope = CompanionHistory.Scope(owner, 16L, 0)
+        assertTrue(memory.previous(scope).isEmpty())
+        for (index in 1..3) memory.remember(scope, "Question $index", CompanionReply("Companion Hub  ·  Answer $index"))
+        memory.remember(scope, "Retry", CompanionReply("Unavailable", answered = false))
+        val body = LiveCompanion.summary("Check again", listOf(chair), true, 1, null, memory.previous(scope))
+        assertEquals(Json.parseToJsonElement("""[
+          {"role":"user","content":"Question 2"},{"role":"assistant","content":"Answer 2"},
+          {"role":"user","content":"Question 3"},{"role":"assistant","content":"Answer 3"}
+        ]"""), body["history"])
+        assertFalse(body.toString().contains("owner@example.org"))
+        for (other in listOf(scope.copy(epoch = 1), scope.copy(capture = 17L),
+                scope.copy(owner = owner.copy(account = "different@example.org")),
+                scope.copy(owner = owner.copy(server = "https://other.example")))) {
+            assertTrue(memory.previous(other).isEmpty())
+            memory.remember(scope, "Stale", CompanionReply("Wrong"))
+            assertTrue(memory.previous(other).isEmpty())
+            memory.previous(scope)
+            memory.remember(scope, "Bounded?", CompanionReply("x".repeat(999) + "📷"))
+            assertEquals(999, memory.previous(scope).single().answer.length)
+        }
+        memory.clear()
+        memory.remember(scope, "Stale", CompanionReply("Wrong"))
+        assertTrue(memory.previous(scope).isEmpty())
+    }
+
+    @Test
     fun weakAndUnplacedAnchorsNeedAnotherViewOnBothWristAndServer() {
         val items = listOf(chair.copy(confidence = .65f), chair.copy(confidence = .64f),
             chair.copy(estimated = false), chair.copy(confidence = Float.NaN))

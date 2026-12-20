@@ -90,7 +90,10 @@ test('TAM-7: the editor\'s object saves name the revision they were made on, and
   assert.match(save, /const base = editBases\.baseOf\(moveKey\(target\)\) \?\? editBases\.revision\n/)
   assert.ok(save.indexOf('const base = editBases.baseOf') < save.indexOf('await postEditPatch('), 'read before the object patch moves the revision on')
   assert.match(save, /await moveThingWith\(scan\.manifest\.scanId, targetId, put, gen, base\)/)
-  assert.match(functionBody(viewer, 'async function moveThingWith('), /transform: \{ position, scanPosition: put \} \}, base\)/)
+  assert.match(functionBody(viewer, 'async function moveThingWith('), /transform: \{ position, scanPosition: put \} \}, base, immediate\)/)
+  // Reviewed conversational moves must use the same base and refuse offline queueing for both writes.
+  assert.match(viewer, /await postEditPatch\(body, base, true\)/)
+  assert.match(viewer, /await moveThingWith\(item.scanId, body.targetId, body.transform.scanPosition, gen, base, true\)/)
   // Started with the world the Place loads with, and the staged revisions dropped with the edits on a Place switch.
   assert.match(functionBody(viewer, 'async function loadWorldProject('), /world = scopedWorld\n(?:\s*\/\/[^\n]*\n)*\s+editBases\.loaded\(scopedWorld\)/)
   assert.match(functionBody(viewer, 'function initWorldScene(): void {'), /objectFields\.clear\(\)\n\s+editBases\.clear\(\)/)

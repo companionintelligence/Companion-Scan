@@ -4,6 +4,43 @@ import { askScene, summarizeWalk, SceneRequestError, REVIEW_QUESTION, PLAN_QUEST
 import { liveQuestion, liveFacts, taskFor, sceneTurn } from '../../../server/scene_agent/scene.ts'
 import { NANODET_OBJECT_LABELS } from '../../../src/shared/quest-frame-tags.ts'
 
+test('a tentative sighting remains available for review but cannot leak through a poetry tool', () => {
+  const live = { ...summarizeWalk([{label:'fern'},{label:'flower'}], r => r.label === 'flower', true, 2),
+    spatial:{ lookingAt:'flower' } }
+  const poem = liveFacts(live, 'garden','Write me a four-line poem about this garden')
+  assert.match(poem.evidence.join(' '), /flower × 1 · check/)
+  assert.match(JSON.stringify(poem.context), /fern/)
+  assert.doesNotMatch(JSON.stringify([poem.context,poem.reads,poem.index]), /flower/)
+  assert.match(JSON.stringify(liveFacts(live,'garden','What needs a close-up?').context), /flower/)
+})
+
+test('focus is scoped to the tracked turn, limited to observed kinds and never implies a grip', async t => {
+  const live = summarizeWalk([{label:'cup'}, {label:'my private tag'}], () => false, true, 1)
+  const signal = new AbortController().signal
+  const target = { live, spatial:{ lookingAt:'cup', selected:'my private tag', held:'chair' } }
+  let calls = 0
+  t.mock.method(globalThis, 'fetch', async (_: string, opts: RequestInit) => {
+    calls++
+    const body = liveQuestion.parse(JSON.parse(String(opts.body)))
+    assert.deepEqual(body.live.spatial, { lookingAt:'cup' })
+    assert.doesNotMatch(String(opts.body), /private|chair/)
+    assert.deepEqual(liveFacts(body.live,'overview').context.spatial, { lookingAt:'cup' })
+    return Response.json({ answer:'Check the rim.' })
+  })
+  const ask = (text:string) => askScene(target, text, [], signal)
+  assert.match((await ask('What am I looking at?')).answer, /cup/)
+  assert.match((await ask('What am I holding?')).answer, /no confirmed/)
+  assert.match((await ask('What have I selected?')).answer, /no matching/)
+  assert.equal(calls, 0)
+  await ask('How can I check it?')
+  assert.equal(calls, 1)
+  for (const spatial of [{ held:'chair' }, { selected:'object' }, { lookingAt:'private' }, { grip:[1,2,3] }])
+    assert(!liveQuestion.safeParse({question:'Describe',live:{...live,spatial}}).success)
+  live.tracking = false
+  assert.match((await ask('What am I looking at?')).answer, /Tracking paused/)
+  assert(!liveQuestion.safeParse({question:'Describe',live:{...live,spatial:{lookingAt:'cup'}}}).success)
+})
+
 test('a pre-save question uses current Finish facts locally, without saving or leaking them to a later turn', async t => {
   const review = walkReview([{ label: 'my locker', placement: 'fallback' }], () => false, true, 0)
   let checks = 0

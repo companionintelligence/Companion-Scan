@@ -229,6 +229,7 @@ export class XrWalkTags {
     const distance = this.eye.distanceTo(position(tag.point)).toFixed(1)
     return tag.name + (tag.unsure ? ' ?' : '') + ' · ' + distance + ' m · Pinch again to clear'
   }
+  selectedKey() { return this.selected ?? undefined }
   state() {
     return [...this.tabs.values()].map(({ face, tag }) => ({
       key: tag.key,

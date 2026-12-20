@@ -15,6 +15,7 @@
  * the room (not at the card) places it, filed under the group. Groups goes back to the groups.
  */
 import type { Pose } from './provider.ts'
+import type { ChatAction, ConversationPage } from './xr-conversation-types.ts'
 import { rotateVector } from './xr-camera-model.ts'
 import { MIN_SYNC_DISTANCE_M } from '../shared/room-sync.ts'
 
@@ -29,6 +30,7 @@ export const PANEL_DROP_M = 0.245
 export type PanelAction =
   | 'more'
   | 'ask'
+  | 'chat' | ChatAction
   | 'find-0' | 'find-1' | 'find-2' | 'find-3'
   | 'things'
   | 'things-prev'
@@ -56,6 +58,7 @@ export interface PanelButton {
   label: string
   /** Exact local tag behind the caption. Never part of the logged action. */
   find?: string
+  revision?: number
   /** The rectangle in canvas pixels, from the top left. */
   x: number
   y: number
@@ -94,7 +97,9 @@ export interface PanelTag {
 
 /** Values from the same mounted walk HUD that runs on the phone. */
 export interface PanelWalk {
-  page: 'walk' | 'things' | 'more' | 'ask'
+  page: 'walk' | 'things' | 'more' | 'ask' | 'chat'
+  canChat?: boolean
+  conversation?: ConversationPage
   guide?: 'available' | 'active' | 'skippable' | 'done' | 'tip'
   timer: string
   sending: string
@@ -222,6 +227,11 @@ export function panelButtons(state: PanelState): PanelButton[] {
     label: walk.page === 'walk' ? 'More' : 'Back',
     x: 664, y: 24, w: 176, h: 76,
   }] : []
+  if (walk?.page === 'chat' && walk.conversation) {
+    const { choices, tools, revision } = walk.conversation
+    return [...nav, ...row(top, ROW_BUTTON_H, choices), ...row(bottom, ROW_BUTTON_H, [...tools, finish])]
+      .map(button => ({ ...button, revision }))
+  }
   if (walk?.guide && (walk.page === 'ask' || walk.page === 'things')) {
     const actions = ['find-0', 'find-1', 'find-2', 'find-3'] as const
     const tags = walk.labels.slice(0, walk.page === 'ask' ? 2 : 4).map((find, i) => {
@@ -239,7 +249,8 @@ export function panelButtons(state: PanelState): PanelButton[] {
     else if (state.scene) choices.push({ action: 'add-tag', label: 'Add a tag' })
     if (walk.guide === 'available') choices.push({ action: 'guide', label: 'Guide rescan' })
     else if (walk.guide) choices.push({ action: 'dismiss-guide', label: 'End guide' })
-    return [...nav, ...row(top, ROW_BUTTON_H, choices), ...row(bottom, ROW_BUTTON_H, [finish])]
+    return [...nav, ...row(top, ROW_BUTTON_H, choices), ...row(bottom, ROW_BUTTON_H, walk.canChat
+      ? [{ action: 'chat', label: 'Conversation' }, finish] : [finish])]
   }
   if (walk && walk.page !== 'more') {
     const things = walk.page === 'things'
@@ -249,6 +260,9 @@ export function panelButtons(state: PanelState): PanelButton[] {
           : { action: 'dismiss-guide' as const, label: 'End guide' }),
         x: 472, y: 24, w: 176, h: 76,
       })
+      if (walk.canChat && walk.guide !== 'available') {
+        nav.push({ action: 'ask', label: 'Ask', x: 664, y: 350, w: 176, h: 76 })
+      }
     }
     const pageButtons: Array<Pick<PanelButton, 'action' | 'label' | 'enabled'>> = []
     if (things && walk.pageCount > 1) {

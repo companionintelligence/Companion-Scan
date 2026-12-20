@@ -22,6 +22,7 @@ internal enum class PanelIcon {
     DETAILS,
     ACCOUNT,
     RECORD,
+    SPEAKER,
     STOP,
     SHOW,
     HIDE,
@@ -85,6 +86,10 @@ internal object PanelIcons {
         PanelIcon.ACCOUNT -> union(circle(12f, 15.6f, 4.3f), intersect(circle(12f, 2.5f, 7.8f), rect(0f, 2.5f, GRID, GRID)))
         PanelIcon.COMPANION -> minus(circle(12f, 12f, 9f), circle(9f, 15f, 2f))
         PanelIcon.RECORD -> union(circle(12f, 12f, 6.2f), ring(12f, 12f, 9.6f, 2f))
+        PanelIcon.SPEAKER -> union(
+            polygon(2f, 8f, 6f, 8f, 12f, 3f, 12f, 21f, 6f, 16f, 2f, 16f),
+            union(arc(11f, 12f, 5.5f, -41f, 41f, 2.2f), arc(11f, 12f, 10f, -46f, 46f, 2.2f)),
+        )
         PanelIcon.STOP -> box(12f, 12f, 7f, 7f, 2f)
         PanelIcon.SHOW -> eye()
         PanelIcon.HIDE -> union(minus(eye(), segment(3.4f, 20.6f, 20.6f, 3.4f, 4.8f)), segment(4.2f, 19.8f, 19.8f, 4.2f, 2.2f))

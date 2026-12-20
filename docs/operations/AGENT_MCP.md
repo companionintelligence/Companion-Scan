@@ -116,7 +116,7 @@ trusted publishing). Releases from 0.16 on come from a different repository and 
 
 For a solved capture with several translated views, choose **Check for 3D matches** in the editor. Inspect the highlighted box in each view, edit the name and choose **Confirm one object** only for a convincing match. This creates a user tag at an estimated centre. A changed source or position requires a fresh review. The agent cannot approve anything. A head turn alone cannot provide a depth baseline.
 
-`facts` exposes 11 tools, including search. `spatial` adds the redacted model tool, seven [spatial queries](SPATIAL_MCP.md) and `compare_visits`. Compare two dated, aligned scans of the same Area in a verified metric frame. Only stable correspondences support a change in position. Unseen objects may be outside coverage. Neither visibility nor a clearance estimate establishes that a path is safe. Summary sharing with Companion Memory is a [separate editor action](COMPANION_HUB.md).
+`facts` exposes 11 tools, including search. `spatial` adds the redacted model tool, seven [spatial queries](SPATIAL_MCP.md), `object_history` and `compare_visits`. Compare two dated, aligned scans of the same Area in a verified metric frame. Only stable correspondences support a change in position. Unseen objects may be outside coverage. Neither visibility nor a clearance estimate establishes that a path is safe. Summary sharing with Companion Memory is a [separate editor action](COMPANION_HUB.md).
 
 See `tests/unit/server/agent_mcp_server.test.ts`, `agent_mcp_spatial.test.ts`, `agent_mcp_spatial_candidates.test.ts`, `photo_candidate_review.test.ts` and `tests/mock-editor-frame-tags.spec.ts`.
 
@@ -146,6 +146,7 @@ its newest 12 sightings and scans, with `observationsOmitted` and `scanIdsOmitte
 | `search_sightings` | Retained Quest photo evidence, with source references and counts. |
 | `scene_brief` | A shortlist for a task in one Place or one saved walk. Includes counts, examples, separate photo clues, what needs checking and which tools to call next. [Scope and evidence tests](../../tests/unit/server/agent_mcp_server.test.ts) |
 | `compare_visits` | Changes across compatible dated scans with stable identities. Spatial access required. |
+| `object_history` | Newest sightings of a matched object across rooms, capture dates and device families in one Place. Spatial access required. |
 | `get_spatial_map`, `objects_near`, `object_relations`, `measure`, `free_space`, `will_it_fit`, `route` | Same-frame geometry with explicit limitations. Spatial access required. |
 | `list_places` | The Places the key opens, with scan counts, the last scan time, and when the key expires. |
 | `describe_place` | One Place at a glance: its scans (each with its id and how many camera frames it keeps), its Areas, floor area, object counts, seats, object colours and materials. |

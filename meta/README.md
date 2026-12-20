@@ -13,9 +13,12 @@ Use this directory for the native Quest app. For the browser path, follow the [W
 1. Before starting a walk, open **Ask**. If your headset supports on-device English recognition, choose **Enable mic** to allow dictation. The permission prompt can pause the app, so Scan only offers it between walks. You can always use the presets or keyboard.
 2. Sign in and start a scan. Open **Ask** on the main panel. Tap **Ideas** to draft a question based on current tags. For instance, a laptop suggests an office inventory. Tap again to cycle through [ten prompts](app/src/test/java/com/companionintelligence/scan/quest/WalkIdeasTest.kt). You can also choose **Inventory**, **Rescan** or **Dictate**. Review the draft and tap **Send** when ready.
 3. Tap **Find** on a match to select a current box in **Scene**. If it disappeared, look again and retry. Use **Edit box** and **Undo** there to correct a live label or position. The assistant cannot change a box itself. **Guide rescan** shows the current capture guidance, including tracking loss and any suggested tag. **Stop & save** remains available during a request.
-4. **Cancel** stops waiting. **Back** leaves the panel and clears this question. A request already sent may have reached the server. Use **Scene → Ask** for local questions about a selected tag.
+4. After an answer, **Follow up** prepares an editable question. Check it before pressing **Send**. If **Read aloud** is available, tap it to hear the answer using an installed offline English voice. **Stop voice** interrupts playback. Starting a new question also stops it.
+5. **Cancel** stops waiting. A request already sent may have reached the server. Leave **Ask** with **Back** to clear the conversation. Use **Scene → Ask** for local questions about a selected tag. [Wrist controls and voice tests](app/src/test/java/com/companionintelligence/scan/quest/ControlPanelScreensTest.kt)
 
-**Send** submits one question and a bounded summary of the current view to the signed-in Scan server for processing with Companion Hub. The summary includes category and uncertainty counts, tracking status and a photo count. Plane counts require a reviewed room and current tracking. The question request excludes images, raw audio, coordinates, object IDs and custom label text. Typed or dictated text is sent as you approve it, so check it for private information. The regular scan upload is separate. The local guide works without an assistant connection.
+**Send** shares your question, up to two completed question and answer pairs, and a summary of the current view with your signed-in Scan server for processing with Companion Hub. The app clears this context when you leave Ask, the account or walk changes, or the tracking origin resets. Check your draft for private information before sending it.
+
+The summary includes category and uncertainty counts, tracking status and a photo count. Plane counts require a reviewed room and current tracking. The app adds no photos, raw audio, coordinates, object IDs or custom tag names to the summary. The regular scan upload is separate. The local guide works without an assistant connection. [Request and history tests](app/src/test/java/com/companionintelligence/scan/quest/upload/LiveCompanionTest.kt)
 
 ### Find a tag without sending a question
 
@@ -36,6 +39,8 @@ With the Android dependencies and Robolectric images already cached, render the 
 ```
 
 In `meta/app/build/outputs/ui-screens`, compare `11j-ask-tracking-lost` with `11k-ask-tracking-recovered` for tracking recovery and `11l-ask-uncertain` with `11m-ask-verify` for a second view. The `11e` through `11i` Ask images cover a reply, a guided rescan, office and kitchen questions, and local inspection without Send.
+
+The [wrist tests](app/src/test/java/com/companionintelligence/scan/quest/ControlPanelScreensTest.kt) render `11p-read-follow-up` and `11q-stop-voice` with a simulated reader. Check speech availability and audio on a headset before relying on playback.
 
 Install the [Android and JDK prerequisites](../docs/targets/meta-quest.md#build). From the repository root run
 

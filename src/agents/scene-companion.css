@@ -109,6 +109,21 @@ button.scene-companion-trigger {
 .scene-companion summary { justify-content: flex-start; }
 .scene-companion summary::-webkit-details-marker { display: none; }
 .scene-companion details[open] summary svg { transform: rotate(180deg); }
+.scene-companion details .sc-proof {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  white-space: normal;
+  gap: 8px;
+  padding: 10px;
+  margin-bottom: 4px;
+  border: 1px solid var(--scan-sheet-edge);
+  border-radius: 10px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.scene-companion .sc-proof svg { flex: none; }
 .scene-companion :is(button,summary):hover { background: var(--accent); }
 .scene-companion :focus-visible, .scene-companion-trigger:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
 .scene-companion header {

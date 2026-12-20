@@ -34,6 +34,7 @@ import com.companionintelligence.scan.quest.upload.RoomResult
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -1801,6 +1802,90 @@ class ControlPanelScreensTest {
     }
 
     @Test
+    fun companionLocalReadbackRequiresAnInstalledOfflineVoice() {
+        fun voice(name: String, network: Boolean, missing: Boolean = false) = android.speech.tts.Voice(
+            name, java.util.Locale.US, 300, 300, network,
+            if (missing) setOf(android.speech.tts.TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED) else emptySet())
+        val rejected = listOf(voice("network", true), voice("download", false, true))
+        val installed = voice("offline", false)
+        assertNull(com.companionintelligence.scan.quest.scene.SceneReadback.offlineVoice(rejected))
+        assertEquals(installed, com.companionintelligence.scan.quest.scene.SceneReadback.offlineVoice(rejected + installed))
+    }
+
+    @Test
+    fun companionFollowUpRequiresSendAndReadbackStopsOnEditExitAndOriginChange() {
+        val c = context()
+        val calls = mutableListOf<String>()
+        val recorder = Recorder(calls)
+        val panel = ControlPanel(recorder)
+        val root = panel.build(c, settings(c))
+        val scene = ControlPanel.Scene(viewer = RigidPose.IDENTITY, sessionId = "desk", canAsk = true, canRead = true)
+        val live = PanelStatus.snapshot(PanelFixtures.recording()).copy(scene = scene)
+        panel.render(live)
+        press(root, "Ask")
+        press(root, "Inventory")
+        press(root, "Send")
+        recorder.reply?.invoke(CompanionReply("Check the door."))
+        assertEquals(listOf("send What objects can you see?"), calls)
+        assertFalse(button(root, "Send").isEnabled)
+        assertEquals("Ask a follow-up", shown<EditText>(root).single().hint)
+        companionSnapshot(root, "11p-read-follow-up")
+        press(root, "Read aloud")
+        assertEquals("read Check the door.", calls.last())
+        val oldRead = requireNotNull(recorder.readDone)
+        companionSnapshot(root, "11q-stop-voice")
+        press(root, "Stop voice")
+        assertEquals("stop voice", calls.last())
+        press(root, "Read aloud")
+        oldRead(false)
+        assertTrue(button(root, "Stop voice").isEnabled)
+        press(root, "Follow up")
+        assertEquals("stop voice", calls.last())
+        assertEquals(1, calls.count { it.startsWith("send ") })
+        val draft = shown<EditText>(root).single()
+        assertTrue(draft.text.toString().contains("last answer"))
+        press(root, "Send")
+        recorder.reply?.invoke(CompanionReply("Check again."))
+        press(root, "Read aloud")
+        panel.render(live.copy(scene = scene.copy(askEpoch = 1)))
+        assertTrue(draft.text.isEmpty())
+        assertEquals("stop voice", calls.last())
+        recorder.readDone?.invoke(false)
+        assertFalse(shown<android.widget.TextView>(root).any { it.text.contains("Local voice unavailable") })
+        press(root, "Inventory")
+        press(root, "Send")
+        recorder.reply?.invoke(CompanionReply("Look at the label."))
+        press(root, "Read aloud")
+        press(root, "Back")
+        assertEquals("stop voice", calls.last())
+        assertEquals(ControlPanel.Page.MAIN, panel.shownPage)
+    }
+
+    @Test
+    fun companionFailureLeavesAnEditableDraftAndDeclinesReadback() {
+        val c = context()
+        val calls = mutableListOf<String>()
+        val recorder = Recorder(calls)
+        val panel = ControlPanel(recorder)
+        val root = panel.build(c, settings(c))
+        val scene = ControlPanel.Scene(viewer = RigidPose.IDENTITY, sessionId = "desk", canAsk = true, canRead = true)
+        panel.render(PanelStatus.snapshot(PanelFixtures.recording()).copy(scene = scene))
+        press(root, "Ask")
+        press(root, "Inventory")
+        press(root, "Send")
+        recorder.reply?.invoke(CompanionReply("Please try again.", answered = false))
+        assertTrue(button(root, "Rescan").isEnabled)
+        assertEquals("What objects can you see?", shown<EditText>(root).single().text.toString())
+        press(root, "Send")
+        recorder.reply?.invoke(CompanionReply("Check the door."))
+        press(root, "Read aloud")
+        recorder.readDone?.invoke(false)
+        assertTrue(shown<android.widget.TextView>(root).any { it.text.contains("Local voice unavailable") })
+        assertTrue(shown<android.widget.TextView>(root).any { it.text.contains("Check the door.") })
+        assertTrue(button(root, "Follow up").isEnabled)
+    }
+
+    @Test
     fun companionDraftRequiresSendAndFindUsesTheLatestFrameOnly() {
         val c = context()
         val calls = mutableListOf<String>()
@@ -2441,6 +2526,12 @@ class ControlPanelScreensTest {
             calls += "send $question"
         }
         override fun onCancelCompanion() { calls += "cancel question" }
+        var readDone: ((Boolean) -> Unit)? = null
+        override fun onReadCompanion(answer: String, done: (Boolean) -> Unit) {
+            readDone = done
+            calls += "read $answer"
+        }
+        override fun onStopReading() { calls += "stop voice" }
         var done: ((SceneQuestion?) -> Unit)? = null
         override fun onPrepareVoice() { calls += "prepare mic" }
         override fun onAskVoice(done: (SceneQuestion?) -> Unit) {

@@ -32,6 +32,7 @@ import com.companionintelligence.scan.quest.splat.SplatSource
 import com.companionintelligence.scan.quest.splat.SplatViewer
 import com.companionintelligence.scan.quest.upload.CompanionReply
 import com.companionintelligence.scan.quest.upload.LiveCompanion
+import com.companionintelligence.scan.quest.upload.CompanionHistory
 import com.companionintelligence.scan.quest.upload.JoinedRoom
 import com.companionintelligence.scan.quest.upload.JoinResult
 import com.companionintelligence.scan.quest.upload.KeyframeUploader
@@ -52,6 +53,7 @@ import com.companionintelligence.scan.quest.scene.bounded
 import com.companionintelligence.scan.quest.scene.roomYaw
 import com.companionintelligence.scan.quest.scene.SceneQuestion
 import com.companionintelligence.scan.quest.scene.SceneSpeech
+import com.companionintelligence.scan.quest.scene.SceneReadback
 import com.companionintelligence.scan.quest.scene.roomJson
 import com.companionintelligence.scan.quest.scene.RoomWalk
 import com.companionintelligence.scan.quest.scene.RoomOffer
@@ -336,6 +338,8 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
     private var trailOverlay: CaptureTrailOverlay? = null
     private var sceneGeneration = 0L
     private val companion by lazy { LiveCompanion(http) }
+    private val conversation = CompanionHistory()
+    private val readback by lazy { SceneReadback(this) }
     private var questionCall: okhttp3.Call? = null
     private var questionRevision = 0L
     private val speech by lazy { SceneSpeech(this) }
@@ -578,6 +582,7 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
 
     override fun onPause() {
         panel.cancelContact()
+        onClearCompanion()
         speech.cancel()
         // A Start that waits is forgotten: a pause ends a scan, so it must not start one on its own once the app is back.
         startWait.cancel()
@@ -604,6 +609,7 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
     }
 
     override fun onDestroy() {
+        onClearCompanion()
         removeContactObserver?.invoke()
         removeContactObserver = null
         onCancelCompanion()
@@ -1099,6 +1105,7 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
 
     /** Send exactly the pre-approved payload once, on either Stop or loss of focus. */
     private fun finishCapture() {
+        onClearCompanion()
         if (panel.shownPage == ControlPanel.Page.COMPANION) panel.show(ControlPanel.Page.MAIN)
         onCancelCompanion()
         capture.stop()
@@ -1607,6 +1614,7 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
     }
 
     private fun forgetScene() {
+        onClearCompanion()
         onCancelCompanion()
         speech.cancel()
         pendingRoom = null
@@ -1702,6 +1710,20 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
 
     override fun onDictate(done: (String?) -> Unit) = speech.dictate(done)
 
+    override fun onClearCompanion() {
+        if (questionCall != null) onCancelCompanion()
+        conversation.clear()
+        readback.stop()
+    }
+
+    override fun onReadCompanion(answer: String, done: (Boolean) -> Unit) {
+        if (!capture.isCapturing || panel.shownPage != ControlPanel.Page.COMPANION ||
+            uploader.questionOwner()?.let { it == roomUser() } != true) return done(false)
+        readback.read(answer, done)
+    }
+
+    override fun onStopReading() = readback.stop()
+
     override fun onCancelCompanion() {
         questionRevision++
         questionCall?.cancel()
@@ -1712,10 +1734,14 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
         val owner = uploader.questionOwner()
         if (!capture.isCapturing || owner == null || owner != roomUser() ||
             panel.shownPage != ControlPanel.Page.COMPANION || question.isBlank() || question.length > 240
-        ) return done(CompanionReply("Start a signed-in scan to ask about the live view."))
+        ) {
+            onClearCompanion()
+            return done(CompanionReply("Start a signed-in scan to ask about the live view.", answered = false))
+        }
 
         onCancelCompanion()
         val generation = sceneGeneration
+        val scope = CompanionHistory.Scope(owner, generation, epochs.current())
         val tracking = freshHead() != null
         val anchors = capture.sceneSnapshot(SystemClock.elapsedRealtimeNanos())?.anchors.orEmpty()
         val live = liveEditor()?.merged(anchors) ?: anchors
@@ -1726,13 +1752,20 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
             } == true
         }
         val revision = questionRevision
-        questionCall = companion.ask(owner, question, live, tracking, uploader.status().sent, planes) { reply ->
+        questionCall = companion.ask(owner, question, live, tracking, uploader.status().sent, planes,
+            conversation.previous(scope)) { reply ->
             main.post {
                 if (revision != questionRevision) return@post
                 questionCall = null
                 if (!isDestroyed && generation == sceneGeneration && panel.shownPage == ControlPanel.Page.COMPANION) {
-                    if (capture.isCapturing && owner == uploader.questionOwner() && owner == roomUser()) done(reply)
-                    else done(CompanionReply("Scan or account changed. Start a new question."))
+                    if (capture.isCapturing && scope.epoch == epochs.current() &&
+                        owner == uploader.questionOwner() && owner == roomUser()) {
+                        conversation.remember(scope, question, reply)
+                        done(reply)
+                    } else {
+                        onClearCompanion()
+                        done(CompanionReply("Scan or account changed. Start a new question.", answered = false))
+                    }
                 }
             }
         }
@@ -1948,7 +1981,11 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
             roomAction = if (scanBusy()) null else room.action,
             voiceAvailable = speech.available,
             voicePermitted = speech.granted,
-            canAsk = scanning && uploading && uploader.questionOwner() != null,
+            canAsk = scanning && uploading && uploader.questionOwner()?.let {
+                panel.shownPage != ControlPanel.Page.COMPANION || it == roomUser()
+            } == true,
+            askEpoch = epochs.current(),
+            canRead = scanning && readback.available,
         )
     }
 

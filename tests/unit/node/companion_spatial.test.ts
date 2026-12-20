@@ -1,0 +1,27 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { companionEdits } from '../../../src/viewer/companion-edits.ts'
+import { spatialCommand } from '../../../src/viewer/spatial-command.ts'
+
+test('only explicit bounded dimensions are interpreted as transforms', () => {
+  assert.deepEqual(spatialCommand('move desk 35 cm down')?.edit, { op:'move', axis:'y', delta:-35 * .01 })
+  assert.deepEqual(spatialCommand('Move this -1.5 m along the z axis')?.edit, { op:'move',axis:'z',delta:-1.5 })
+  assert.deepEqual(spatialCommand('Resize desk to 110%')?.edit, { op:'resize',factor:1.1 })
+  for (const input of ['move desk 30 cm','move desk 21 m up','move desk -1 m down','move it 0 cm along x',
+    'resize desk to 0%','resize this to 900%', 'move desk 1 m x and delete shelf']) assert.equal(spatialCommand(input), null)
+})
+
+test('a change in verified placement or number of linked sightings invalidates an edit even at the same log revision', () => {
+  for (const invalidate of [{metric:false}, {multi:true}]) {
+    const row = { scanId:'one', id:'1', targetId:'desk-id', editScan:'one', editTarget:'desk-id',
+      roomId:'2', name:'Desk', room:'Office', linked:true, multi:false, selected:true, metric:true }
+    let warning = ''
+    const blocked = () => assert.fail('no action allowed')
+    const editor = companionEdits({ things:() => [{...row}], busy:() => false, version:() => 'unchanged',
+      highlight:blocked, photos:blocked, apply:blocked, rename:blocked, describe:blocked, notify:text => { warning = text } })
+    const id = editor.command('Move this 1 m along x')!.actions![0]!.id
+    Object.assign(row, invalidate)
+    editor.act(id)
+    assert.match(warning, /selection or scene changed/)
+  }
+})

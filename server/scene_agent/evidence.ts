@@ -25,7 +25,7 @@ function countSubject(query: string) {
     .replace(/ (?:are there|(?:still )?need review|(?:were|have been) (?:detected|scanned|seen)|have (?:i|we|you) (?:detected|scanned|seen)|did (?:i|we|you) (?:detect|scan|see)|do (?:i|we) have)$/, '')
 }
 
-function mentionedKinds(text: string) {
+export function mentionedKinds(text: string) {
   const words = text.toLowerCase().match(/[a-z]+/g) ?? []
   const found = new Set<string>()
   for (let i = 0; i < words.length; i++) {
@@ -133,6 +133,11 @@ export function evidenceAnswer(facts: SceneFacts, question: string, focus?: stri
   const limit = boundsFor(facts.context.task, query)
   if (limit) return answer(limit)
   const live = 'coverage' in facts.context ? facts.context : null
+  if (/\b(?:am i holding|i(?:'m| am) holding|in my (?:(?:left|right) )?hands?)\b/.test(query)) {
+    const held = live?.spatial?.held
+    return answer(held ? 'You marked ' + held + ' as held. I can’t verify your grip or which hand.'
+      : 'I can’t tell what you’re holding. A visible tag does not show that it’s in your hand.')
+  }
   if (facts.context.task === 'fort' && /\b(build|make|plan|start|set up|put together)\b/.test(query)
       && /\bfort\b/.test(query) && !/\b(how many|count|confirm(?:ed)?)\b/.test(query)) {
     const materials = index.filter(row => ['blanket', 'pillow', 'sheet', 'cushion'].includes(row.kind))

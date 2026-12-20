@@ -282,7 +282,7 @@ test('initialize names the server, and every tool is read-only and closed-world'
   assertEquals(tools.map((t) => t.name).sort(), [
     'count_objects', 'describe_place', 'estimate_floor_area', 'estimate_seating', 'find_object', 'get_3d_model', 'inventory',
     'list_objects', 'list_places', 'room_colors', 'scene_brief', 'search_sightings', 'what_changed',
-    'compare_visits', 'get_spatial_map', 'objects_near', 'object_relations', 'measure', 'free_space', 'will_it_fit', 'route',
+    'compare_visits', 'object_history', 'get_spatial_map', 'objects_near', 'object_relations', 'measure', 'free_space', 'will_it_fit', 'route',
   ].sort())
   for (const tool of tools) {
     assertEquals([tool.annotations?.readOnlyHint, tool.annotations?.destructiveHint, tool.annotations?.openWorldHint], [true, false, false], tool.name)
@@ -741,6 +741,7 @@ test('an object figure cites sightings list_objects returns, and an area cites s
  * a tool that returns it.
  */
 const ID_INPUTS: Record<string, { from: string; values: (answer: Structured) => unknown[] }> = {
+  objectId: { from: 'list_objects', values: (a) => (a['objects'] as Structured[]).map(o => o['id']) },
   place: { from: 'list_places', values: (a) => (a['places'] as Structured[]).map((p) => p['place']) },
   earlierScan: { from: 'describe_place', values: (a) => (a['scans'] as Structured[]).map((s) => s['scan']) },
   laterScan: { from: 'describe_place', values: (a) => (a['scans'] as Structured[]).map((s) => s['scan']) },
@@ -751,6 +752,7 @@ const ID_INPUTS: Record<string, { from: string; values: (answer: Structured) => 
 }
 /** Inputs the agent writes itself; a tool that needs one is given a value of the kind it takes. */
 const FREE_INPUTS: Record<string, unknown> = {
+  deviceFamily: 'Quest',
   task: 'overview',
   label: 'chair', category: 'furniture', material: 'wood', color: 'red', limit: 5, offset: 0, guests: 4,
   query: 'chair', since: '2026-11-01', until: '2026-12-01', object: 'lamp', other: 'table', room: 'living room',
@@ -1089,7 +1091,7 @@ test('a restricted connection omits images, spatial coordinates, boxes, model li
     source: { ...fakeSource([FLAT]), scans: async () => INPUTS['flat']!.map(input => ({ ...input, photoTags })) },
   })
   const names = (await client.listTools()).tools.map(tool => tool.name)
-  for (const name of ['get_scan_photo', 'get_3d_model', 'compare_visits', 'get_spatial_map', 'measure', 'objects_near']) assert(!names.includes(name))
+  for (const name of ['get_scan_photo', 'get_3d_model', 'compare_visits', 'object_history', 'get_spatial_map', 'measure', 'objects_near']) assert(!names.includes(name))
   for (const [name, args] of [
     ['search_sightings', {}], ['scene_brief', { task: 'party' }], ['list_objects', {}], ['find_object', { query: 'lamp' }],
     ['inventory', {}], ['what_changed', { since: '2026-11-10' }], ['describe_place', {}],
@@ -1129,6 +1131,37 @@ test('a model cannot be returned after the grant or reviewed scene changed durin
   const result = await handleAgentModelRequest({ source, photos: false, version: '1' }, HOME.shareSlug, scan.filename)
   assertEquals(result.status, 409)
   assertEquals(result.headers.get('Content-Type'), 'application/json')
+})
+
+test('object_history traces a single ID across sources and visits, never guesses a shared identity by label', async () => {
+  const world = structuredClone(FLAT)
+  world.scans[0]!.source = 'quest-passthrough'
+  world.scans[1]!.source = 'session-stream'
+  const inputs = structuredClone(INPUTS['flat']!)
+  inputs[0]!.scan = world.scans[0]!
+  inputs[1]!.scan = world.scans[1]!
+  inputs[1]!.meta['device'] = { model:'iPhone 17', serial:'unrelated-private-data' }
+  const client = await connect({ source:{ ...fakeSource([world]), scans:async () => inputs } })
+  const call = async (args:Structured={}) => structured(await client.callTool({name:'object_history',arguments:args}))
+  const all = await call()
+  const lamp = (all['rows'] as Structured[]).find(row => row['label'] === 'lamp')!
+  const objectId = lamp['id']
+  const first = await call({objectId,limit:1})
+  assertEquals([first['total'], first['nextOffset']], [2,1])
+  const next = await call({objectId,offset:1,revision:first['revision']})
+  const older = (next['rows'] as Structured[])[0]!
+  assertEquals([lamp['scan'],older['scan']],['flat-2','flat-1'])
+  assertEquals([lamp['source'],older['source']].sort(),['quest-passthrough','session-stream'])
+  assertEquals([lamp['deviceFamily'],older['deviceFamily']], ['iPhone','Quest'])
+  assert(!JSON.stringify(all).includes('unrelated-private-data'))
+  assertEquals((await call({objectId,until:lamp['capturedAt']}))['rows'],[older])
+  assertEquals((await call({objectId,deviceFamily:'Quest'}))['rows'],[older])
+  assertEquals((await call({objectId,deviceFamily:'iPhone'}))['rows'],[lamp])
+  assertEquals((await call({objectId,deviceFamily:'PICO'}))['status'],'unknown')
+  assertEquals((await call({objectId,area:'area-study'}))['rows'],[])
+  assertEquals((await call({objectId:'missing',offset:1,revision:first['revision']}))['status'],'unknown')
+  assertEquals((await call({objectId,offset:1}))['status'],'unknown')
+  await client.close()
 })
 
 test('compare_visits pages current matched IDs and cites both observations without turning a missed object into a removal', async () => {

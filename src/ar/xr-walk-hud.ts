@@ -202,17 +202,25 @@ export function drawWalk(ctx: CanvasRenderingContext2D, state: PanelState, walk:
       state.roomPlanes || (state.scene ? sceneLine(state.scene) : ''), left, 293, space, 24, SAGE)
     text(!preview ? (state.camera === 'off' ? 'Camera off · tracking only' : camera) : 'Tracking only',
       40, 355, 436, 24, blocked ? AMBER : rec)
-    text(guiding ? 'End guide clears tips' : walk.things ? 'Pinch a tag to inspect it' : 'More to add a tag', 494, 355, 346, 24, SAGE)
-    text('Finish & exit to review and save in the browser.', 40, 399, 800, 24, '#bdcfd5', 500)
+    if (!guiding || !walk.canChat) {
+      text(guiding ? 'End guide clears tips' : walk.things ? 'Pinch a tag to inspect it' : 'More to add a tag', 494, 355, 346, 24, SAGE)
+    }
+    text('Finish & exit to review and save in the browser.', 40, 399, guiding && walk.canChat ? 600 : 800, 24, '#bdcfd5', 500)
     return
   }
-  if (walk.page === 'ask') {
+  if (walk.page === 'ask' || walk.page === 'chat') {
     ctx.beginPath()
     ctx.arc(58, 61, 15, 0, Math.PI * 2)
     ctx.fillStyle = '#55efae'
     ctx.fill()
     text('Ask Companion', 90, 37, 360, 38, WHITE, 700)
     if (live) text('● REC', 478, 49, 140, 26, rec)
+    if (walk.conversation) {
+      if (preview) text('No images', 465, 49, 180, 26, AMBER)
+      text(walk.conversation.title, 40, 102, 800, 25, SAGE)
+      walk.conversation.lines.forEach((line, i) => text(line, 40, 144 + i * 38, 800, 30))
+      return
+    }
     const source = preview ? 'On this headset · Tracking only' : 'On this headset · Current walk'
     text(source + (walk.things ? ` · ${walk.things} ${walk.things === 1 ? 'tag' : 'tags'}` : ''), 40, 96, 800, 25, SAGE)
     if (walk.guide && walk.labels.length) {

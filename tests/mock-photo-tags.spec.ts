@@ -316,7 +316,7 @@ test.describe('photo tags', () => {
     await openPhoto(page)
     await openTags(page)
     await page.locator('#thing-photos').click()
-    await expect(page.locator('#photos-summary')).toContainText('With Chair in them')
+    await expect(page.locator('#photos-summary')).toContainText('Possible views of Chair · Projected from the current tag position')
     await expect(page.locator('.photo-card')).toHaveCount(1)
     await page.locator('#photos-summary button').click()
     await expect(page.locator('#photos-summary')).toBeEmpty()
