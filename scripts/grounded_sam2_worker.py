@@ -88,8 +88,24 @@ def shelf_region(image, detections=()):
     width, height = (round(n * ratio) for n in image.size)
     if min(width, height) < 100:
         return None
-    # Lift shadows in this cheap search only. Both models see the original colors.
+    # Lift shadows in this cheap search only. In a bright frame with no
+    # candidate, apply the same lift to highlight differences. This does
+    # not add another detector pass. Both models see the original colors.
     gray = np.asarray(image.convert("L").resize((width, height)), dtype=np.float32)
+    window = _shelf_window(gray, ratio, detections)
+    if window is None and gray.mean() >= 2 * 255 / 3:
+        window = _shelf_window(255 - gray, ratio, detections)
+    if window is None:
+        return None
+    # Keep context beyond the leading edges. Return full-resolution, clamped XYXY.
+    x, y, size = (round(n / ratio) for n in window)
+    px, py = round(.3 * size), round(.1 * size)
+    return max(0, x-px), max(0, y-py), min(image.width, x+size+px), min(image.height, y+size+py)
+
+
+def _shelf_window(gray, ratio, detections):
+    import numpy as np
+
     dy, dx = (np.abs(a) for a in np.gradient(np.sqrt(255 * gray)))
     side = round(min(gray.shape) * .30)
 
@@ -113,16 +129,36 @@ def shelf_region(image, detections=()):
         sums = np.cumsum(runs, axis=1)
         density = (sums[:, side:] - sums[:, :-side]) / side
         sums = np.cumsum(density ** 2, axis=0)
-        return (sums[side:] - sums[:-side]) / side
+        return (sums[side:] - sums[:-side]) / side, runs
 
-    horizontal = edge_power(dy, dx)
-    y, x = map(int, np.unravel_index(horizontal.argmax(), horizontal.shape))
-    if horizontal[y, x] < .45 or not .04 <= edge_power(dx.T, dy.T)[x, y] <= .2:
+    # A roof or a blind can win on horizontal edges alone. Require posts
+    # before ranking, so that a weaker but braced rack still gets a vote.
+    horizontal, runs = edge_power(dy, dx)
+    vertical = edge_power(dx.T, dy.T)[0].T
+    supported = (horizontal >= .45) & (vertical >= .04) & (vertical <= .2)
+    ys, xs = np.nonzero(supported)
+    if not len(xs):
         return None
-    # Keep context beyond the leading edges. Return full-resolution, clamped XYXY.
-    x, y, size = (round(n / ratio) for n in (x, y, side))
-    px, py = round(.3 * size), round(.1 * size)
-    return max(0, x-px), max(0, y-py), min(image.width, x+size+px), min(image.height, y+size+py)
+    # Center one crop on the overlapping windows around the peak. A single
+    # strong edge can drift to either side as exposure and viewing angle change.
+    scores = horizontal[ys, xs]
+    peak = scores.argmax()
+    nearby = (np.abs(xs - xs[peak]) < side) & (np.abs(ys - ys[peak]) < side)
+    weights = scores[nearby]
+    x, y = (round(float(np.average(axis[nearby], weights=weights))) for axis in (xs, ys))
+    if not supported[y, x]:
+        x, y = int(xs[peak]), int(ys[peak])
+
+    # Scattered short edges (leaves, gravel) can have high combined density.
+    # Require two separated rails. Allow narrow interruptions from the
+    # uprights but require at least a third of a row to be continuous.
+    window = runs[y+1:y+side+1, x+1:x+side+1]  # match the cumulative sums above
+    column = np.arange(1, side+1)
+    lengths = column - np.maximum.accumulate(np.where(window, 0, column), axis=1)
+    rails = np.flatnonzero((lengths.max(axis=1) >= side/3) & (window.mean(axis=1) >= .85))
+    if len(rails) < 2 or rails[-1] - rails[0] < side/4:
+        return None
+    return x, y, side
 
 
 class KeyframeDetector(GroundingDinoDetector):
@@ -315,6 +351,26 @@ def alternate_region_mask(prediction, processor, sizes, region):
     return None, None
 
 
+def visible_shelf(mask, kept):
+    """Avoid claiming a small object's visible pixels as part of its rack."""
+    import numpy as np
+
+    area = np.count_nonzero(mask)
+    visible = None
+    for previous, packed in kept:
+        # Leave large structures, other shelves and uncertain masks alone.
+        score = previous["predictedIoU"]
+        if (previous["label"] in (SHELVING, "shelf") or previous["review"]
+                or score is None or not .5 <= score <= 1 or previous["areaPx"] > area/4):
+            continue
+        if visible is None:
+            visible = np.packbits(mask)
+        visible &= ~packed
+    if visible is None:
+        return mask
+    return np.unpackbits(visible, count=mask.size).view(bool).reshape(mask.shape)
+
+
 def repeats_mask(item, pixels, kept):
     """Compare at native resolution. Keep nested parts, reject competing copies."""
     import numpy as np
@@ -372,6 +428,8 @@ def segment_boxes(raw, boxes, processor, model, device, *, record_proposal=False
                         bitmap, scores[i] = alternate_region_mask(alternatives, processor, sizes, item["region"])
                         if bitmap is None:
                             continue
+                    if item.get("focusLabel") == SHELVING:
+                        bitmap = visible_shelf(bitmap, kept)
                 instance = encode_instance(item, bitmap, scores[i])
                 if instance:
                     if focused:

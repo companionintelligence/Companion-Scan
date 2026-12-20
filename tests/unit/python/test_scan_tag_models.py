@@ -135,6 +135,37 @@ class GroundedBatch(unittest.TestCase):
             self.assertEqual(frame.tobytes(), original)
 
     @unittest.skipIf(np is None, "NumPy and Pillow are needed for image tests")
+    def test_shelf_search_does_not_stop_at_stronger_unbraced_stripes(self):
+        from PIL import ImageDraw, ImageOps
+        # A corrugated wall competes with a wider-spaced rack. The rack
+        # should win on either side of the camera, even at low contrast.
+        for foreground, background in [(220, 38), (248, 204), (36, 14), (255, 238)]:
+            image = Image.new("L", (320, 220), background)
+            draw = ImageDraw.Draw(image)
+            for left, period in [(20, 7), (185, 10)]:
+                for y in range(45, 170, period):
+                    draw.rectangle((left, y, left+110, y+2), fill=foreground)
+            for x in range(185, 295, 26):
+                draw.rectangle((x, 42, x+1, 170), fill=foreground)
+            for frame, center in [(image, 240), (ImageOps.mirror(image), 79)]:
+                with self.subTest(contrast=foreground-background, center=center):
+                    region = shelf_region(frame)
+                    self.assertIsNotNone(region)
+                    x1, y1, x2, y2 = region
+                    self.assertTrue(x1 < center < x2 and y1 < 106 < y2)
+        self.assertIsNone(shelf_region(Image.new("L", image.size, 255)))
+
+    @unittest.skipIf(np is None, "NumPy and Pillow are needed for image tests")
+    def test_broken_texture_edges_do_not_support_a_shelf(self):
+        from PIL import ImageDraw
+        image = Image.new("L", (240, 180), 38)
+        draw = ImageDraw.Draw(image)
+        for y in range(10, 170, 8):
+            for x in range(20, 220, 10):
+                draw.rectangle((x, y, x+7, y+2), fill=220)
+        self.assertIsNone(shelf_region(image))
+
+    @unittest.skipIf(np is None, "NumPy and Pillow are needed for image tests")
     def test_shelf_requires_geometry_then_a_real_detector_hit(self):
         from PIL import Image, ImageDraw
 
@@ -166,6 +197,28 @@ class GroundedBatch(unittest.TestCase):
         with self.assertRaises(MemoryError):
             detector.shelf_boxes(raw.getvalue(), .3)
         self.assertEqual(processor.size, {"shortest_edge": 800})
+
+    @unittest.skipIf(np is None, "requires NumPy")
+    def test_shelf_keeps_holes_for_confident_small_objects_only(self):
+        from grounded_sam2_worker import visible_shelf
+        # Include a partial packed byte. Only the exact visible pixels
+        # of the foreground object should be removed, never its whole box.
+        mask = np.ones((9, 11), dtype=bool)
+        tool = np.zeros_like(mask)
+        tool[-3:, -3:] = True
+        tool[-2, -2] = False
+        instance = dict(label="drill", areaPx=int(tool.sum()), review=[], predictedIoU=.8)
+        packed = np.packbits(tool)
+        visible = visible_shelf(mask, [(instance, packed)])
+        np.testing.assert_array_equal(visible, ~tool)
+        self.assertTrue(mask.all())
+        for attrs in [dict(label="shelf"), dict(label="shelving unit"), dict(predictedIoU=.3),
+                      dict(review=["near-full-frame"]), dict(predictedIoU=None)]:
+            np.testing.assert_array_equal(visible_shelf(mask, [(dict(instance, **attrs), packed)]), mask)
+        large = np.ones_like(mask)
+        large[:5] = False
+        previous = dict(instance, areaPx=int(large.sum()))
+        np.testing.assert_array_equal(visible_shelf(mask, [(previous, np.packbits(large))]), mask)
 
     @unittest.skipIf(np is None, "requires NumPy")
     def test_crop_saturation_and_spill_are_not_object_evidence(self):
