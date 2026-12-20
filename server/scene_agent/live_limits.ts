@@ -3,6 +3,8 @@
 export function missingInput(query: string, previous = '') {
   const follow = /^(?:what (?:else |extra |other )?(?:information|evidence|details|do i need|should i check|would help)|how (?:could|can|do) (?:i|we) (?:check|tell|verify))\b/.test(query)
   const topic = follow ? previous.toLowerCase() : ''
+  if (/\bsign off\b/.test(query) && /\b(?:view|scan|tags?|sightings?|photos?)\b/.test(query))
+    return 'I cannot sign off from a tag list. Compare each requested detail in person with the reference, then record which details you checked and which are still open.'
   if (/\b(?:price|cost|cheapest|more expensive)\b/.test(query) && /\b(?:per (?:kg|kilo|unit|pound)|which|how much)\b/.test(query))
     return 'A tag contains no price or quantity for sale. Compare the posted prices in the same units and check which item each sign applies to.'
   if (/\b(?:faulty|defective|malfunctioning|which machine|which device)\b/.test(query) &&
@@ -37,6 +39,17 @@ export function missingInput(query: string, previous = '') {
 /** Reproduce only a short reported count, not arbitrary instructions from
  * the user or device. A partial tag list can neither verify nor refute it. */
 export function reportedCount(question: string) {
+  // A person can report identifiers themselves. Do not claim the camera
+  // read them, echo them, or assume a one-to-one mapping to physical items.
+  const ids = /^I (?:personally )?read (?:ear tags|asset ids|serial numbers|inventory ids) ([a-z0-9, ]{2,120})\. (?:draft|write|record) [a-z ,]{0,80}\bminimum\b[a-z ,]{0,100}[.!]?$/i.exec(question)
+  if (ids && !/\b(?:not|except|ignore|wrong|typo|exclude|unverified|unsure)\b/i.test(question)) {
+    const entries = ids[1]!.replace(/ during the (?:visit|walk|inspection)$/i, '').split(/, *(?:and )?| and /i)
+    if (entries.length > 1 && entries.every(id => /^[A-Za-z]{1,4}\d{1,8}$/.test(id))) {
+      const n = new Set(entries).size
+      return 'Field log — you reported ' + n + (n === 1 ? ' distinct identifier.' : ' distinct identifiers.') +
+        ' If each permanent ID identifies a different subject, that gives at least ' + n + '. Camera sightings can repeat and are counted separately.'
+    }
+  }
   if (!/\b(?:write|draft|prepare|leave)\b.*\b(?:note|message|handoff|summary)\b/i.test(question)) return
   const report = /\bI (?:just )?counted ((?:\d{1,5}|one|two|three|four|five|six|seven|eight|nine|ten) [a-z]+(?: [a-z]+){0,3}?)(?: myself)?[.!?]/i.exec(question)
   if (report) return 'Handoff note — ' + report[1] + ' reported by the person doing the count. The scan did not verify that count.'

@@ -58,6 +58,8 @@ export function liveAnswerRisk(facts: SceneFacts, text: string) {
     if (/\b(?:as observed|seen|located|positioned) (?:in|on|near|under|next to) (?:the|an?)\b/.test(s)) return 'location'
     if (/\b(?:is|are|remains?|looks?) (?:still )?(?:drawn|shut|illegible|unreadable|empty|full)\b/.test(s)) return 'appearance'
     if (/\b(?:free of uncertainty|without any uncertainty|fully certain)\b/.test(s)) return 'certainty'
+    if (/\b(?:both|all) (?:are|were) (?:marked |flagged )?(?:as )?uncertain\b/.test(s) &&
+        facts.index.some(row => row.uncertain < row.count)) return 'uncertain-subset'
     if (/:\s*present\b|\bclear sightings?\b/.test(s)) return 'certainty'
     if (/\b(?:contradicts?|inconsistent with|does not (?:align|agree|match)(?: with)?) (?:your|the manual) count\b/.test(s)) return 'conflicting-count'
     if (/\b(?:clearly visible|seen clearly|definitely (?:disappeared|present|gone)|with no doubt)\b/.test(s)) return 'certainty'

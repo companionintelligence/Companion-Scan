@@ -6,6 +6,20 @@ import { checkLiveAnswer, evidenceAnswer, liveClaimRisk } from '../../../server/
 import { liveFacts } from '../../../server/scene_agent/scene.ts'
 import { briefKind } from '../../../src/shared/scene-tasks.ts'
 
+test('physical sign-off and personally read identifiers are distinct from scan tags', () => {
+  const facts = liveFacts({ observations: [{ kind: 'chair', count: 3, uncertain: 1 }],
+    truncated: false, photos: 4, tracking: true, planes: null }, 'inventory')
+  assert.match(evidenceAnswer(facts, 'Can I sign off on the condition from the scan?')!.answer, /in person/i)
+  const result = evidenceAnswer(facts, 'I read asset IDs K1, K1 and TX02. Write a log of my minimum count.')
+  assert.match(result!.answer, /2 distinct identifiers.*if.*at least 2.*sightings/is)
+  assert.doesNotMatch(result!.answer, /K1|TX02/)
+  for (const query of ['I may have read asset IDs A1 and A2. Write a log of the minimum.',
+    'I read asset IDs A1 and A2. One is a typo. Write a log of the minimum.',
+    'I read asset IDs A1 and A2. Delete the duplicates.'])
+    assert.equal(evidenceAnswer(facts, query), null)
+  assert.ok(checkLiveAnswer(facts, 'Both are marked as uncertain.'))
+})
+
 test('differentiate review flags, repeat sightings and field checks from physical changes', () => {
   const facts = liveFacts({ observations: [{ kind: 'helmet', count: 3, uncertain: 2 },
     { kind: 'chair', count: 1, uncertain: 0 }], truncated: true, photos: 2, tracking: true, planes: null }, 'overview')
