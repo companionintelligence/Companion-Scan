@@ -109,6 +109,15 @@ export function liveAnswerRisk(facts: SceneFacts, text: string, question = '', h
   if (!('coverage' in facts.context)) return null
   const risk = liveClaimRisk(text) ?? unsupportedInstruction(text.toLowerCase().replace(/’/g, "'"), question, history)
   if (risk) return risk
+  // A title or name in a report is not a category. The model can fill in
+  // a plausible noun even when no one supplied it. Check the attribution
+  // before allowing a clause that begins "you said" through as a quote.
+  const attribution = /\byou (?:reported|said|mentioned) (?:that )?(?:the|a|an|your) ([a-z]+(?: [a-z]+){0,2}?) (?:titled|called|named)\b/i.exec(text)
+  if (attribution) {
+    const kind = requestedKind(attribution[1].toLowerCase())
+    const previous = history.findLast(m => m.role === 'user')?.content ?? ''
+    if (kind && !mentionedKinds(question).has(kind) && !mentionedKinds(previous).has(kind)) return 'attribution'
+  }
   // Read tools run only inside the scoped adapter. They are never controls
   // a person can execute to fetch another view or inspect an unknown label.
   if (/\b(?:find_kind|scene_inventory|scene_examples|scene_dimensions|capture_gaps|offer_view)\b/i.test(text))
@@ -194,6 +203,7 @@ export function checkLiveAnswer(facts: SceneFacts, text: string, question = '', 
   if (!('coverage' in facts.context)) return null
   const risk = liveAnswerRisk(facts, text, question, history)
   if (!risk) return null
+  if (risk === 'attribution') return answer('I couldn’t verify what kind of item that name refers to. What should I call it?')
   if (risk === 'bearing') return answer(bearingLimit)
   if (risk === 'tool-instruction') return answer('A category alone cannot establish a specific match. Review the individual tags in Things and compare the original items.')
   if (risk === 'photo-inspection') return answer('I cannot inspect photos from the tag list. Check the original image directly. A missing tag cannot tell me what is in the image.')
@@ -251,13 +261,16 @@ function liveCountRequest(query: string) {
   if (/\b(?:only|except|filter|exclude|ignore|without|yesterday|last|never|not)\b/.test(context)) return query
   const walk = /^(?:i|we) (?:walked|went|passed) (?:[a-z]+ ){0,5}(?:once|twice|again)$/.test(context)
   const background = /^(?:there is (?:an?|one) [a-z ]{1,36}|one of the [a-z]+ is (?:a|an) [a-z]+)$/.test(context)
-  return walk || background ? ask : query
+  const revisit = /^(?:i|we|a [a-z]+) revisited the (?:[a-z]+ ){1,4}(?:once|twice|again)$/.test(context)
+  return walk || background || revisit ? ask : query
 }
 
 const attributedCount = new RegExp('^(?:a |my |our |the )?[a-z]+ (?:thinks|reports|mentioned|says) (?:there (?:are|is) )?' + number + ' ([a-z ]{1,54})$')
 function reviewSubset(request: string) {
   const single = /^how many (?:confirmed|unflagged) ([a-z ]{1,54}) (?:tags|sightings|detections)(?: are there)?(?:, ignoring guesses)?\??$/.exec(request)
   if (single) return single
+  const statuses = /^how many ([a-z ]{1,54}) (?:tags|sightings|detections) are (?:flagged|marked for review|tentative) and how many are unflagged\??$/.exec(request)
+  if (statuses) return statuses
   // An explicit request for tag status uses the live list, even when
   // someone else reported a count. Never silently drop a filter.
   const parts = request.split('. ')
