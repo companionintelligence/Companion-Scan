@@ -212,11 +212,13 @@ export const MAX_TURN_ACCELERATION_DPS2 = 5_000
  * intervals of 17, 33 and 50 ms for what is one steady 33 ms, a ratio of up to 3. Past it
  * the two intervals are not the same kind of thing (a stall, a dropped frame), and the only
  * prediction is the same rate: otherwise a step that is the size of the stalled one, right
- * after it, would read as no change.
+ * after it, would read as no change. A previous interval at the one-millisecond
+ * clock floor cannot supply a reliable rate. Use its step alone in that case.
  *
  * Adopted, not measured (ADR 0005 rule 5).
  */
 export const MAX_COMPARABLE_STEP_RATIO = 4
+const FRAME_CLOCK_FLOOR_MS = 1
 
 /**
  * After a jump, further jumps within this many milliseconds are one disturbance with it,
@@ -1249,7 +1251,7 @@ export class FrameEpochTracker {
   private _stepFrom(from: Stamped, pose: Pose, tMs: number): Step {
     const yaw = yawTwistDeg(from.pose.rotation, pose.rotation)
     return {
-      dtS: Math.max(tMs - from.tMs, 1) / 1000,
+      dtS: Math.max(tMs - from.tMs, FRAME_CLOCK_FLOOR_MS) / 1000,
       dx: pose.position.x - from.pose.position.x,
       dy: pose.position.y - from.pose.position.y,
       dz: pose.position.z - from.pose.position.z,
@@ -1261,7 +1263,7 @@ export class FrameEpochTracker {
   private _acrossFrom(from: Stamped, pose: Pose, tMs: number): Partial<FrameDiscontinuity> {
     const translationM = distanceM(pose.position, from.pose.position)
     const yawDeg = yawDeltaDeg(from.pose.rotation, pose.rotation)
-    const dtS = Math.max(tMs - from.tMs, 1) / 1000
+    const dtS = Math.max(tMs - from.tMs, FRAME_CLOCK_FLOOR_MS) / 1000
     return {
       translationM,
       ...(Number.isFinite(yawDeg) ? { yawDeg } : {}),
@@ -1280,7 +1282,10 @@ export class FrameEpochTracker {
     const prev = this._prevStep
     if (!prev) return null
     const t = this._thresholds
-    const ratio = step.dtS / prev.dtS
+    // A pair delivered in the same clock tick has a measured displacement
+    // but no usable velocity. Projecting the 1 ms clamp to the next frame
+    // can invent a jump or explain away a real one of that size.
+    const ratio = prev.dtS === FRAME_CLOCK_FLOOR_MS / 1000 ? 1 : step.dtS / prev.dtS
     const sameKind = ratio <= t.maxComparableStepRatio && ratio >= 1 / t.maxComparableStepRatio
     const byRate = Math.hypot(step.dx - prev.dx * ratio, step.dy - prev.dy * ratio, step.dz - prev.dz * ratio)
     const bySame = Math.hypot(step.dx - prev.dx, step.dy - prev.dy, step.dz - prev.dz)
