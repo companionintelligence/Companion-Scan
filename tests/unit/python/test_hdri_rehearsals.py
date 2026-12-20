@@ -154,6 +154,16 @@ class PairTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'photo mismatch'):
             conditions(scene, self.views, previous)
 
+    def test_current_preset_crop_is_distinct_from_full_frame_cache_comparison(self):
+        scene = json.loads(FIXTURE.read_text())['workshop']
+        labels = scene['prompt'].split(', ')
+        old = dict(self.runs['focus'], sessionId='workshop', labels=labels, focusLabels=['power saw'])
+        self.write('old', old)
+        prompts = conditions(scene, self.views, self.folder / 'old.json')
+        self.assertEqual(prompts['previousUncached'], prompts['uncached'])
+        self.assertEqual(prompts['uncached'], prompts['cached'])
+        self.assertEqual(prompts['preset'], (labels, ['shelving unit']))
+
     def test_losses_and_gains_count_separately(self):
         result = self.evaluate()
         self.assertEqual(result['totals']['checks'], 5)

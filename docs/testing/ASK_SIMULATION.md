@@ -50,6 +50,14 @@ The [mask conversation replay](../../scripts/rehearse-hdri-asks.mjs) picks the f
 
 The [scorer](../../scripts/score_hdri_rehearsals.py) accepts a power saw for a saw, a hanging bag for a bag, a shelving unit for a shelf and a fluorescent light for a light. Keep the same references and aliases when comparing runs. In [Ask](../../tests/unit/server/scene_agent_conversation.test.ts), try “How many saws?” with only power saws, then repeat with both labels. An exact label wins. A generic saw alone cannot establish that it is a power saw.
 
+### Check Workshop shelving
+
+The wide Workshop prompt still includes the saw. Its focused pass now looks for a shelving unit. A low-resolution edge search picks a possible region with horizontal rails and vertical supports. Grounding DINO must independently recognize a shelving unit there. SAM 2 segments the proposed box in the full photo. A mask filling at least 90% of the crop or lying mostly outside it triggers one alternative-mask query on the same image embedding. The worker discards alternatives that fail the same checks or have a predicted IoU below 0.5. It also suppresses focused masks already covered by a shelf.
+
+Check the level, upward, downward, shadow and bright views. Inspect the actual pixels, particularly the saw in front of the rack. Count newly covered shelf points and any lost points separately. Check that the focused mask does not cover the other marked objects. Look at its area relative to the frame. The broad pass can still return several plausible shelves. A horizontal stack of boards, a fence or an unmarked tool rack may still need manual review.
+
+In Ask, try “How many shelving units are there?” and “Find the shelves.” Then turn so that the rack leaves the frame. A count must describe the current view and Find must not target the old position.
+
 ### Time Workshop on the same images
 
 With the projection files above and cached weights, run the [offline benchmark](../../scripts/benchmark_workshop.py) in the worker environment.
@@ -58,7 +66,9 @@ With the projection files above and cached weights, run the [offline benchmark](
 "$WORKER_PYTHON" scripts/benchmark_workshop.py "$FRAMES/workshop" --device mps --rounds 2 > "$REPORT/workshop.json"
 ```
 
-For a prompt comparison, append `--previous "$OLD_FRAMES/workshop/focus.json"` before the output redirection. It checks the original preset and image hashes, then reruns it locally. Both current-prompt conditions must produce identical mask records. [Regression tests](../../tests/unit/python/test_hdri_rehearsals.py) cover the comparison. Report the paired warm median for the detector and the complete mask pass separately. Time model startup, file I/O and pool scheduling separately if estimating the delay a scanner user will see.
+For a prompt comparison, append `--previous "$OLD_FRAMES/workshop/focus.json"` before the output redirection. The benchmark accepts the earlier saw and power saw presets after checking their labels, model revisions and image hashes. Read `preset` for the current shelf crop. The `cached` and `uncached` controls both query a full-frame power saw and must return identical mask records. A crop has different pixels and must never reuse full-frame detector features. All conditions here use the same worker. To compare worker revisions, run both revisions on the identical verified JPEGs and alternate their order across views. [Regression tests](../../tests/unit/python/test_hdri_rehearsals.py) cover the comparison.
+
+Report the warm median for detection and the complete mask pass separately. Record slower views as well as gains. Account for model startup, file I/O and pool scheduling separately when estimating the delay a scanner user will see.
 
 ## Next roleplays to automate
 

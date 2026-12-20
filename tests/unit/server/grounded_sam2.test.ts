@@ -30,7 +30,7 @@ test('Workshop keeps saved tool prompts valid and rehearses the actual wide pres
   const { workshop } = JSON.parse(await fs.readFile(fixture, 'utf8'))
   assertEquals(workshop.prompt, current.prompt)
   assertEquals(workshop.focus, [...preset.focusLabels])
-  assertEquals(workshop.focus, ['power saw'])
+  assertEquals(workshop.focus, ['shelving unit'])
 })
 
 test('Grounded SAM 2 accepts bounded requests and deduplicates only matching prompts and settings', () => {
