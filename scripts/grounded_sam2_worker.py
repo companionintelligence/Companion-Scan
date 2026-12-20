@@ -72,8 +72,11 @@ def encode_instance(detection, mask, predicted_iou):
     y, x = np.flatnonzero(rows), np.flatnonzero(cols)
     buf = io.BytesIO()
     Image.fromarray(mask).save(buf, format="PNG")
+    review = ["near-full-frame"] if area >= 0.9 * mask.size else []
+    if not review and detection.get("needsAnotherView"):
+        review.append("needs-another-view")
     return {"label": detection["label"], "detectorScore": detection["confidence"],
-            "review": ["near-full-frame"] if area >= 0.9 * mask.size else [],
+            "review": review,
             "predictedIoU": round(float(predicted_iou), 4) if predicted_iou is not None else None, "areaPx": area,
             "centroidPx": [round(float(x @ cols[x]) / area, 2), round(float(y @ rows[y]) / area, 2)],
             "bboxPx": [int(x.min()), int(y.min()), int(x.max()), int(y.max())],
@@ -88,8 +91,24 @@ def shelf_region(image, detections=()):
     width, height = (round(n * ratio) for n in image.size)
     if min(width, height) < 100:
         return None
-    # Lift shadows in this cheap search only. Both models see the original colors.
+    # Lift shadows in this cheap search only. In a bright frame with no
+    # candidate, apply the same lift to highlight differences. This does
+    # not add another detector pass. Both models see the original colors.
     gray = np.asarray(image.convert("L").resize((width, height)), dtype=np.float32)
+    window = _shelf_window(gray, ratio, detections)
+    if window is None and gray.mean() >= 2 * 255 / 3:
+        window = _shelf_window(255 - gray, ratio, detections)
+    if window is None:
+        return None
+    # Keep context beyond the leading edges. Return full-resolution, clamped XYXY.
+    x, y, size = (round(n / ratio) for n in window)
+    px, py = round(.3 * size), round(.1 * size)
+    return max(0, x-px), max(0, y-py), min(image.width, x+size+px), min(image.height, y+size+py)
+
+
+def _shelf_window(gray, ratio, detections):
+    import numpy as np
+
     dy, dx = (np.abs(a) for a in np.gradient(np.sqrt(255 * gray)))
     side = round(min(gray.shape) * .30)
 
@@ -113,16 +132,36 @@ def shelf_region(image, detections=()):
         sums = np.cumsum(runs, axis=1)
         density = (sums[:, side:] - sums[:, :-side]) / side
         sums = np.cumsum(density ** 2, axis=0)
-        return (sums[side:] - sums[:-side]) / side
+        return (sums[side:] - sums[:-side]) / side, runs
 
-    horizontal = edge_power(dy, dx)
-    y, x = map(int, np.unravel_index(horizontal.argmax(), horizontal.shape))
-    if horizontal[y, x] < .45 or not .04 <= edge_power(dx.T, dy.T)[x, y] <= .2:
+    # A roof or a blind can win on horizontal edges alone. Require posts
+    # before ranking, so that a weaker but braced rack still gets a vote.
+    horizontal, runs = edge_power(dy, dx)
+    vertical = edge_power(dx.T, dy.T)[0].T
+    supported = (horizontal >= .45) & (vertical >= .04) & (vertical <= .2)
+    ys, xs = np.nonzero(supported)
+    if not len(xs):
         return None
-    # Keep context beyond the leading edges. Return full-resolution, clamped XYXY.
-    x, y, size = (round(n / ratio) for n in (x, y, side))
-    px, py = round(.3 * size), round(.1 * size)
-    return max(0, x-px), max(0, y-py), min(image.width, x+size+px), min(image.height, y+size+py)
+    # Center one crop on the overlapping windows around the peak. A single
+    # strong edge can drift to either side as exposure and viewing angle change.
+    scores = horizontal[ys, xs]
+    peak = scores.argmax()
+    nearby = (np.abs(xs - xs[peak]) < side) & (np.abs(ys - ys[peak]) < side)
+    weights = scores[nearby]
+    x, y = (round(float(np.average(axis[nearby], weights=weights))) for axis in (xs, ys))
+    if not supported[y, x]:
+        x, y = int(xs[peak]), int(ys[peak])
+
+    # Scattered short edges (leaves, gravel) can have high combined density.
+    # Require two separated rails. Allow narrow interruptions from the
+    # uprights but require at least a third of a row to be continuous.
+    window = runs[y+1:y+side+1, x+1:x+side+1]  # match the cumulative sums above
+    column = np.arange(1, side+1)
+    lengths = column - np.maximum.accumulate(np.where(window, 0, column), axis=1)
+    rails = np.flatnonzero((lengths.max(axis=1) >= side/3) & (window.mean(axis=1) >= .85))
+    if len(rails) < 2 or rails[-1] - rails[0] < side/4:
+        return None
+    return x, y, side
 
 
 class KeyframeDetector(GroundingDinoDetector):
@@ -261,9 +300,44 @@ def _detect_boxes(raw, labels, threshold, detector, focus, *, reuse=False):
         width, height, selected = detector.focused_boxes(raw, labels, threshold, regular)
     else:
         width, height, selected = _prompt_boxes(raw, labels, threshold, detector, regular)
-    if shelf and len(selected) < MAX_INSTANCES:
-        selected = proposals([*selected, *detector.shelf_boxes(raw, threshold, selected)])
+    if shelf:
+        selected = _shelf_proposals(raw, selected, detector, threshold)
     return width, height, selected
+
+
+def _shelf_proposals(raw, selected, detector, threshold):
+    """A focused query may refine a weak rack, never displace a different class."""
+    shelves = [d for d in selected if d["label"] in ("shelf", SHELVING)]
+    # A single plank need not have uprights. Only question a lone unit that
+    # the broad pass itself scored below half confidence.
+    weak = (shelves[0] if len(shelves) == 1 and shelves[0]["label"] == SHELVING
+            and shelves[0]["confidence"] < .5 else None)
+    full = len(selected) >= MAX_INSTANCES
+    if full and weak is None:
+        return selected
+    focused = detector.shelf_boxes(raw, threshold, selected)
+    if weak:
+        confirmed = False
+        if focused:
+            # The same rack can extend outside the crop, but two boxes
+            # touching along a thin strip do not corroborate each other.
+            rack = focused[0]
+            x, y, w, h = weak["bbox"]
+            a, b, c, d = rack["bbox"]
+            shared = max(0, min(x+w, a+c)-max(x, a)) * max(0, min(y+h, b+d)-max(y, b))
+            union = w*h + c*d - shared
+            confirmed = union > 0 and shared >= .25 * union
+            # Check the stronger duplicate before ordinary suppression.
+            # Scores from shape_detections are rounded to four decimals.
+            if confirmed and round(rack["confidence"] - weak["confidence"], 4) >= .1:
+                # Process foreground masks first so the rack can exclude them.
+                return [item for item in selected if item is not weak] + [rack]
+        if not confirmed:
+            selected = [dict(d, needsAnotherView=True) if d is weak else d for d in selected]
+    # A separate focused rack can use a spare slot, never the weak one's.
+    if not full:
+        return proposals([*selected, *focused])
+    return selected
 
 
 def _prompt_boxes(raw, labels, threshold, detector, focus):
@@ -313,6 +387,26 @@ def alternate_region_mask(prediction, processor, sizes, region):
         if clipped is not None:
             return clipped, scores[j]
     return None, None
+
+
+def visible_shelf(mask, kept):
+    """Avoid claiming a small object's visible pixels as part of its rack."""
+    import numpy as np
+
+    area = np.count_nonzero(mask)
+    visible = None
+    for previous, packed in kept:
+        # Leave large structures, other shelves and uncertain masks alone.
+        score = previous["predictedIoU"]
+        if (previous["label"] in (SHELVING, "shelf") or previous["review"]
+                or score is None or not .5 <= score <= 1 or previous["areaPx"] > area/4):
+            continue
+        if visible is None:
+            visible = np.packbits(mask)
+        visible &= ~packed
+    if visible is None:
+        return mask
+    return np.unpackbits(visible, count=mask.size).view(bool).reshape(mask.shape)
 
 
 def repeats_mask(item, pixels, kept):
@@ -372,6 +466,8 @@ def segment_boxes(raw, boxes, processor, model, device, *, record_proposal=False
                         bitmap, scores[i] = alternate_region_mask(alternatives, processor, sizes, item["region"])
                         if bitmap is None:
                             continue
+                    if item.get("focusLabel") == SHELVING:
+                        bitmap = visible_shelf(bitmap, kept)
                 instance = encode_instance(item, bitmap, scores[i])
                 if instance:
                     if focused:

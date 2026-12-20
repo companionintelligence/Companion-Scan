@@ -7,29 +7,32 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 
 import { join } from 'node:path'
 import { questCamera, questRoom } from '../server/quest_room.ts'
 import { floorPlanFromScenePlanes } from '../server/floor_plan.ts'
+import { trimSimulatorPadding } from './lib/simulator-wall-padding.mjs'
 
-const [suite, points, output] = process.argv.slice(2)
-if (!suite || !points || !output) {
-  throw new Error('Usage: node scripts/compare-simulator-walls.mjs SUITE POINT_RESULTS NEW_OUTPUT')
+const [suite, points, output, trial, ...rest] = process.argv.slice(2)
+if (!suite || !points || !output || (trial && trial !== '--check-padding') || rest.length) {
+  throw new Error('Usage: node scripts/compare-simulator-walls.mjs SUITE POINT_RESULTS NEW_OUTPUT [--check-padding]')
 }
 const read = path => JSON.parse(readFileSync(path, 'utf8'))
 const tags = readdirSync(suite).filter(t => existsSync(join(suite, t, 'replay.json'))).sort()
 if (!tags.length) throw new Error('Expected a converted simulator suite')
 mkdirSync(output, { mode: 0o700 })
 
-async function fit(folder, destination) {
+async function fit(folder, destination, trim = false) {
   const room = read(join(folder, 'room.json'))
   const { schema, source, units, coordinates, alignedToScan, epoch } = room
-  const planes = room.planes.filter(plane => plane.label === 'Wall')
+  const walls = room.planes.filter(plane => plane.label === 'Wall')
+  const planes = trim ? trimSimulatorPadding(walls, room.mesh, epoch) : walls
   const cameras = readFileSync(join(folder, 'sess-meta-posed', 'keyframes.jsonl'), 'utf8')
     .trim().split('\n').map(JSON.parse).map(questCamera)
-  if (!planes.length) return null
+  if (!planes?.length) return null
   const sceneGraph = questRoom({ schema, source, units, coordinates, alignedToScan, epoch, planes }, cameras)
   if (typeof sceneGraph === 'string') throw new Error(`${folder}: ${sceneGraph}`)
-  const outputJsonPath = join(destination, 'room.floor-plan.json')
+  const prefix = trim ? 'padding-trial' : 'room'
+  const outputJsonPath = join(destination, prefix + '.floor-plan.json')
   const result = await floorPlanFromScenePlanes({
     sidecar: { sceneGraph, roomMesh: room.mesh },
-    outputJsonPath, outputSvgPath: join(destination, 'room.floor-plan.svg'),
+    outputJsonPath, outputSvgPath: join(destination, prefix + '.floor-plan.svg'),
   })
   if (result.status !== 'ok') throw new Error(`${folder}: scene plan failed`)
   return read(outputJsonPath)
@@ -55,6 +58,12 @@ for (const tag of tags) {
   const destination = join(output, tag)
   mkdirSync(destination)
   const plan = await fit(folder, destination)
+  let clipped = null
+  if (trial && !plan?.rooms?.length) {
+    const replay = read(join(folder, 'replay.json'))
+    if (!replay.simulated || replay.source !== 'Meta XR Simulator') throw new Error('Expected a simulator replay')
+    clipped = await fit(folder, destination, true)
+  }
   const baseline = read(join(points, tag, 'plan.json'))
   if (baseline.tool !== 'floor-plan-worker') throw new Error('Expected a point-only baseline')
   // Score after solving. Use unrounded reference coordinates for both area and corner errors.
@@ -67,13 +76,15 @@ for (const tag of tags) {
   }, 0)) / 2
   const pointOnly = compare(baseline, corners, area)
   const meshAndWalls = compare(plan, corners, area)
-  results.push({ tag, referenceM2: +area.toFixed(3), pointOnly, meshAndWalls })
+  results.push({ tag, referenceM2: +area.toFixed(3), pointOnly, meshAndWalls,
+    ...(trial ? { paddingTrial: compare(clipped, corners, area) } : {}) })
 }
 writeFileSync(join(output, 'results.json'), JSON.stringify(results, null, 2) + '\n')
-console.table(results.map(({ tag, pointOnly, meshAndWalls }) => ({
+console.table(results.map(({ tag, pointOnly, meshAndWalls, paddingTrial }) => ({
   tag,
   pointErrorPct: pointOnly?.absoluteErrorPct ?? null,
   wallErrorPct: meshAndWalls?.absoluteErrorPct ?? null,
   pointWorstM: pointOnly?.cornerWorstM ?? null,
   wallWorstM: meshAndWalls?.cornerWorstM ?? null,
+  ...(trial ? { trialErrorPct: paddingTrial?.absoluteErrorPct ?? null, trialWorstM: paddingTrial?.cornerWorstM ?? null } : {}),
 })))

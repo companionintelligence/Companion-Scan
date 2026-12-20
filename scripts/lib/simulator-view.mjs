@@ -1,0 +1,176 @@
+// Offline projection for static, registered OpenXR rooms. Target images are
+// intentionally absent from rendering. They are opened only for scoring.
+import assert from 'node:assert/strict'
+import { Matrix4 } from 'three'
+
+const world = camera => new Matrix4().set(...camera.transform.flat())
+const inRange = z => z >= .12 && z <= 12
+const direct = Math.cos(5 * Math.PI / 180) ** 2
+const separation = (a, b) => Math.hypot(...a.position.map((p, k) => p - b.position[k]))
+
+/** Stable order in metric stage coordinates, independent of image colour.
+ * Prefer the closest camera looking the same way. A 60° turn adds a metre. */
+export function neighbours(target, sources) {
+  const cost = view => {
+    const [x, y, z] = target.position
+    const [a, b, c] = view.position
+    const d = [0, 1, 2].reduce((n, i) => n + (view.transform[i][2] - target.transform[i][2]) ** 2, 0)
+    return (a - x) ** 2 + (b - y) ** 2 + (c - z) ** 2 + d
+  }
+  return sources.map(view => ({ view, cost: cost(view) })).sort((a, b) => a.cost - b.cost).map(row => row.view)
+}
+
+/** Reconstruct a target view from a registered mesh and ordered source photos.
+ * Backproject pixel centres, including the two eyes' different principal points.
+ * A secondary view may repair a gap, never overwrite the primary measurement. */
+export function projectView(target, sources) {
+  const { w, h, depth } = target
+  const rgb = Buffer.alloc(w * h * 3)
+  const mask = new Uint8Array(w * h)
+  const toWorld = world(target)
+  assert.equal(depth.length, w * h)
+  const tentative = new Uint8Array(w * h)
+  assert(sources.length <= 255)
+  for (const [index, source] of sources.entries()) {
+    const { w: sw, h: sh, rgb: bytes } = source
+    assert.equal(source.depth.length, sw * sh)
+    assert.equal(bytes.length, sw * sh * 3)
+    const independent = sources.map(other => separation(source, other) >= .12)
+    const m = world(source).invert().multiply(toWorld).elements
+    for (let y = 0; y < h; ++y) {
+      const ry = (target.cy - y - .5) / target.fy
+      for (let x = 0; x < w; ++x) {
+        const i = y * w + x, d = depth[i]
+        if (mask[i] || !inRange(d)) continue
+        // Camera space is +Y up, -Z forward. Depth is optical-axis Z.
+        const u = (x + .5 - target.cx) * d / target.fx, v = ry * d
+        const a = m[0] * u + m[4] * v - m[8] * d
+        const b = m[1] * u + m[5] * v - m[9] * d
+        const c = m[2] * u + m[6] * v - m[10] * d
+        const X = a + m[12], Y = b + m[13], Z = -c - m[14]
+        if (!inRange(Z)) continue
+        // Opposite sides of a thin sheet can share exactly the same depth.
+        // Refuse large view changes rather than painting its back onto its face.
+        const dot = X * a + Y * b - Z * c
+        const lengths = (X * X + Y * Y + Z * Z) * (u * u + v * v + d * d)
+        if (dot <= 0 || dot * dot < .5 * lengths) continue
+        const px = source.cx + source.fx * X / Z - .5
+        const py = source.cy - source.fy * Y / Z - .5
+        if (px < -.5 || px >= sw - .5 || py < -.5 || py >= sh - .5) continue
+        const ix = Math.floor(px), iy = Math.floor(py), dx = px - ix, dy = py - iy
+        let r = 0, g = 0, blue = 0, sum = 0
+        // Check each bilinear tap against its own depth. Never sample across a
+        // silhouette, extrapolate a missing triangle or wrap at an image edge.
+        for (let t = 0; t < 4; ++t) {
+          const col = ix + (t & 1), row = iy + (t >> 1)
+          if (col < 0 || row < 0 || col >= sw || row >= sh) continue
+          const j = col + sw * row
+          if (!inRange(source.depth[j]) || Math.abs(source.depth[j] - Z) > .004 + .008 * Z) continue
+          const k = (t & 1 ? dx : 1 - dx) * (t & 2 ? dy : 1 - dy)
+          sum += k
+          r += k * bytes[j * 3]
+          g += k * bytes[j * 3 + 1]
+          blue += k * bytes[j * 3 + 2]
+        }
+        if (sum < .5) continue
+        // A rough mesh can hide an occluder. For a fallback more than 5°
+        // off the target ray, ask another camera at least 12 cm away to
+        // corroborate the colour. Keep the sharper first sample, no blending.
+        if (index && dot * dot < direct * lengths) {
+          if (tentative[i]) {
+            if (independent[tentative[i]] &&
+              Math.abs(rgb[3 * i] - r / sum) + Math.abs(rgb[3 * i + 1] - g / sum) +
+              Math.abs(rgb[3 * i + 2] - blue / sum) <= 3 * 12) mask[i] = 1
+            continue
+          }
+          tentative[i] = index
+        } else mask[i] = 1
+        rgb[3 * i] = Math.round(r / sum)
+        rgb[3 * i + 1] = Math.round(g / sum)
+        rgb[3 * i + 2] = Math.round(blue / sum)
+      }
+    }
+  }
+  for (let i = 0; i < mask.length; ++i) {
+    if (tentative[i] && !mask[i]) rgb.fill(0, 3 * i, 3 * i + 3)
+  }
+  return { rgb, mask }
+}
+
+/** A nearby camera can have exactly the same blind spot. Prefer sources
+ * that see the missing part of the mesh, then seek additional positions
+ * for corroboration. The probe uses only visibility, never target colour. */
+export function supportingViews(target, ranked, first) {
+  if (!ranked.length) return []
+  // Odd stride keeps probe centres exactly on original target pixel centres.
+  const stride = Math.min(target.w, target.h) >= 100 ? 15 : 1
+  const w = Math.floor(target.w / stride), h = Math.floor(target.h / stride)
+  const depth = new Float32Array(w * h)
+  const probe = { ...target, depth, w, h, cx: target.cx / stride, cy: target.cy / stride,
+    fx: target.fx / stride, fy: target.fy / stride }
+  for (let i = 0; i < depth.length; ++i) {
+    const x = Math.floor((i % w + .5) * stride)
+    const y = Math.floor((Math.floor(i / w) + .5) * stride)
+    const at = x + y * target.w
+    if (!first.mask[at]) depth[i] = target.depth[at]
+  }
+  const options = ranked.slice(1).map(view => ({ view, mask: projectView(probe, [view]).mask }))
+  const selected = [ranked[0]]
+  const weights = new Float32Array(depth.length).fill(1)
+  while (selected.length < 6 && options.length) {
+    let best = -1, gain = 0
+    for (const [index, { view, mask }] of options.entries()) {
+      let benefit = 0
+      for (let i = 0; i < weights.length; ++i) benefit += weights[i] * mask[i]
+      // Diverse camera centres reduce the chance that one unmodelled
+      // foreground object supplies both votes at almost the same angle.
+      benefit /= 1 + separation(target, view) ** 2
+      if (selected.slice(1).some(other => separation(view, other) < .12)) benefit *= .1
+      if (benefit > gain) { best = index; gain = benefit }
+    }
+    if (best === -1) break
+    const [{ view, mask }] = options.splice(best, 1)
+    selected.push(view)
+    for (let i = 0; i < weights.length; ++i) if (mask[i]) weights[i] *= .35
+  }
+  return selected
+}
+
+// Store integer sums, so a room or suite can be pooled without averaging
+// percentages from different denominators. Black is a valid observed colour.
+export function comparePixels(target, before, after, heldOut) {
+  assert.equal(heldOut.length, target.depth.length * 3)
+  const m = { pixels: target.depth.length, rays: 0, before: 0, after: 0, common: 0, added: 0, lost: 0,
+    beforeError: 0, afterError: 0, commonBefore: 0, commonAfter: 0, addedError: 0, addedBad: 0 }
+  const error = (bytes, j) => Math.abs(bytes[j] - heldOut[j]) + Math.abs(bytes[j + 1] - heldOut[j + 1]) +
+    Math.abs(bytes[j + 2] - heldOut[j + 2])
+  for (let i = 0; i < target.depth.length; ++i) {
+    if (!inRange(target.depth[i])) continue
+    ++m.rays
+    const a = before.mask[i], b = after.mask[i]
+    const e = a ? error(before.rgb, i * 3) : 0, f = b ? error(after.rgb, i * 3) : 0
+    m.before += a
+    m.after += b
+    m.beforeError += e
+    m.afterError += f
+    if (a && b) {
+      ++m.common
+      m.commonBefore += e
+      m.commonAfter += f
+    } else if (a) ++m.lost
+    else if (b) {
+      ++m.added
+      m.addedError += f
+      if (f > 3 * 24) ++m.addedBad
+    }
+  }
+  return m
+}
+
+// Use the full camera orientation. A deliberately rolled view also counts
+// as a change. Unit quaternions q and -q describe the same orientation.
+export function distinctView(a, b) {
+  const rotation = a.rotation.reduce((sum, value, i) => sum + b.rotation[i] * value, 0)
+  return Math.abs(rotation) <= Math.cos(Math.PI / 30) ||
+    Math.hypot(...a.position.map((v, i) => v - b.position[i])) >= .2
+}

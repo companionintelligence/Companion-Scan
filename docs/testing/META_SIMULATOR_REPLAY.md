@@ -139,3 +139,29 @@ node --test tests/unit/server/quest_extent.test.ts
 The second run passes only the wall records, mesh and tracking metadata through the Quest validator and production plan writer. It reads the withheld floor contour for scoring after solving. Both comparisons stay in the same metric frame. Maximum corner error uses nearest vertices in both directions. A null wall score means the estimator declined a room. The point-only baseline remains separate.
 
 In the nine-room replay the Game Room mesh projects to a 29.12 m² convex hull. Point samples alone yielded 28.22 m². The ten walls and native mesh yielded 37.89 m² against the withheld 37.95 m² contour, reducing worst corner error from 2.287 m to 0.023 m. Living Room also passed the wall checks. The other seven scenes abstained. This measures agreement between related simulator signals. Physical accuracy still needs a tape or survey reference.
+
+## Replay colour and depth together
+
+Run the [paired-view comparison](../../scripts/compare-simulator-views.mjs) with an original Meta capture containing `rooms.json`. The optional third argument is another capture of the same environments in the same stage. Give every run a new output folder.
+
+```sh
+node scripts/compare-simulator-views.mjs "$CAPTURE" "$VIEW_REPORT" "$RETURN_CAPTURE"
+node --test tests/unit/node/simulator_views.test.ts tests/unit/node/meta_scene_replay.test.ts
+```
+
+Open `$VIEW_REPORT/index.html` locally. Each strip shows the nearest source, the reconstruction with up to five extra views, and the withheld right eye. Navy pixels lack a colour sample. Purple pixels lack usable depth. Each room has camera IDs, input hashes, OpenXR sample times, alignment evidence and per-view scores in JSON. Raw inputs are unchanged.
+
+The [projection tests](../../tests/unit/node/simulator_views.test.ts) cover unequal optical centres, translation, missing surfaces, occlusion and uncorroborated colour. Mesh depth comes from the simulator’s triangles at each recorded camera pose. The longest render edge is 352 pixels. Both methods use the same left-only pose correction. The nearest source uses squared stage distance plus the squared distance between look directions. Extra cameras compete to cover holes on a sparse visibility grid. Beyond 5° from the target ray, a second position at least 12 cm away must agree within 12 RGB levels on average. Rays over 45° apart cannot contribute. Previously covered pixels stay unchanged.
+
+Right-eye images are opened by the converter for integrity checks. Their colours enter scoring only after rendering. On a return walk, the [CLI regression](../../tests/unit/node/meta_scene_replay.test.ts) also excludes source poses within both 20 cm and 12° of the target. These are correlated views of static simulator scenes. Room geometry comes from the native mesh. This measures projected colour coverage and error, without training a splat or checking metric accuracy on hardware.
+
+In `scores.json`, divide `before` and `after` by `rays` for the fraction of depth-supported pixels with colour. Divide each RGB error sum by three times its corresponding pixel count. Compare `commonBefore` and `commonAfter` on the same rays. Check `addedBad / added` for newly coloured pixels with mean channel error over 24 out of 255. A zero denominator has no score. The separate `timing` block compares the nearest original and timing-corrected projections.
+
+## Check padded wall heights separately
+
+```sh
+node scripts/compare-simulator-walls.mjs "$SUITE" "$POINTS" "$WALL_TRIAL" --check-padding
+node --test tests/unit/node/simulator_wall_padding.test.ts tests/unit/server/quest_extent.test.ts
+```
+
+This optional simulator diagnostic runs only where the regular wall reconstruction declined the room. The [padding tests](../../tests/unit/node/simulator_wall_padding.test.ts) require at least three walls and half of all walls to agree with both mesh levels within 8 cm. At least two other walls must share the same outward padding at both ends within 1 cm. Mixed epochs, partial walls and ambiguous levels disqualify the trial. The second input trims only vertical overhang and goes through the same wall-loop, mesh, epoch and closure checks. It never supplies the reference floor contour to the solver. A failed check remains empty. The `paddingTrial` result stays separate from `meshAndWalls` and does not change the production solver.

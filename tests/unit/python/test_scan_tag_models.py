@@ -135,6 +135,37 @@ class GroundedBatch(unittest.TestCase):
             self.assertEqual(frame.tobytes(), original)
 
     @unittest.skipIf(np is None, "NumPy and Pillow are needed for image tests")
+    def test_shelf_search_does_not_stop_at_stronger_unbraced_stripes(self):
+        from PIL import ImageDraw, ImageOps
+        # A corrugated wall competes with a wider-spaced rack. The rack
+        # should win on either side of the camera, even at low contrast.
+        for foreground, background in [(220, 38), (248, 204), (36, 14), (255, 238)]:
+            image = Image.new("L", (320, 220), background)
+            draw = ImageDraw.Draw(image)
+            for left, period in [(20, 7), (185, 10)]:
+                for y in range(45, 170, period):
+                    draw.rectangle((left, y, left+110, y+2), fill=foreground)
+            for x in range(185, 295, 26):
+                draw.rectangle((x, 42, x+1, 170), fill=foreground)
+            for frame, center in [(image, 240), (ImageOps.mirror(image), 79)]:
+                with self.subTest(contrast=foreground-background, center=center):
+                    region = shelf_region(frame)
+                    self.assertIsNotNone(region)
+                    x1, y1, x2, y2 = region
+                    self.assertTrue(x1 < center < x2 and y1 < 106 < y2)
+        self.assertIsNone(shelf_region(Image.new("L", image.size, 255)))
+
+    @unittest.skipIf(np is None, "NumPy and Pillow are needed for image tests")
+    def test_broken_texture_edges_do_not_support_a_shelf(self):
+        from PIL import ImageDraw
+        image = Image.new("L", (240, 180), 38)
+        draw = ImageDraw.Draw(image)
+        for y in range(10, 170, 8):
+            for x in range(20, 220, 10):
+                draw.rectangle((x, y, x+7, y+2), fill=220)
+        self.assertIsNone(shelf_region(image))
+
+    @unittest.skipIf(np is None, "NumPy and Pillow are needed for image tests")
     def test_shelf_requires_geometry_then_a_real_detector_hit(self):
         from PIL import Image, ImageDraw
 
@@ -166,6 +197,28 @@ class GroundedBatch(unittest.TestCase):
         with self.assertRaises(MemoryError):
             detector.shelf_boxes(raw.getvalue(), .3)
         self.assertEqual(processor.size, {"shortest_edge": 800})
+
+    @unittest.skipIf(np is None, "requires NumPy")
+    def test_shelf_keeps_holes_for_confident_small_objects_only(self):
+        from grounded_sam2_worker import visible_shelf
+        # Include a partial packed byte. Only the exact visible pixels
+        # of the foreground object should be removed, never its whole box.
+        mask = np.ones((9, 11), dtype=bool)
+        tool = np.zeros_like(mask)
+        tool[-3:, -3:] = True
+        tool[-2, -2] = False
+        instance = dict(label="drill", areaPx=int(tool.sum()), review=[], predictedIoU=.8)
+        packed = np.packbits(tool)
+        visible = visible_shelf(mask, [(instance, packed)])
+        np.testing.assert_array_equal(visible, ~tool)
+        self.assertTrue(mask.all())
+        for attrs in [dict(label="shelf"), dict(label="shelving unit"), dict(predictedIoU=.3),
+                      dict(review=["near-full-frame"]), dict(predictedIoU=None)]:
+            np.testing.assert_array_equal(visible_shelf(mask, [(dict(instance, **attrs), packed)]), mask)
+        large = np.ones_like(mask)
+        large[:5] = False
+        previous = dict(instance, areaPx=int(large.sum()))
+        np.testing.assert_array_equal(visible_shelf(mask, [(previous, np.packbits(large))]), mask)
 
     @unittest.skipIf(np is None, "requires NumPy")
     def test_crop_saturation_and_spill_are_not_object_evidence(self):
@@ -251,6 +304,59 @@ class GroundedBatch(unittest.TestCase):
         detector.shelf_boxes.assert_called_once_with(b"photo", .3, full[:-1])
         self.assertEqual(result[:-1], full[:-1])
         self.assertEqual(result[-1]["label"], "shelving unit")
+
+    @unittest.skipIf(np is None, "requires NumPy")
+    def test_lone_uncorroborated_rack_stays_in_photo_review(self):
+        with patch.object(GroundingDinoDetector, "__init__", return_value=None):
+            detector = KeyframeDetector("fixture", "cpu")
+        detector.shelf_boxes = Mock(return_value=[])
+        for label, score, focus, expected in [
+            ("shelving unit", .4, ["shelving unit"], ["needs-another-view"]),
+            ("shelving unit", .5, ["shelving unit"], []),
+            ("shelving unit", .4, [], []),
+            ("shelf", .4, ["shelving unit"], []),
+        ]:
+            with self.subTest(label=label, score=score, focus=focus):
+                detector.detect = Mock(return_value=(40, 30, [score], [[5, 5, 30, 26]], [label]))
+                selected = detect_boxes(b"photo", [label], .3, detector, focus)[2]
+                self.assertEqual(len(selected), 1)
+                pixels = np.eye(10, dtype=bool)
+                self.assertEqual(encode_instance(selected[0], pixels, .85)["review"], expected)
+                self.assertEqual(encode_instance(selected[0], ~pixels, .85)["review"], ["near-full-frame"])
+
+    def test_full_frame_may_refine_only_its_single_uncertain_rack_slot(self):
+        with patch.object(GroundingDinoDetector, "__init__", return_value=None):
+            detector = KeyframeDetector("fixture", "cpu")
+        others = [dict(label="drill", bbox=[i*5, 0, 4, 4], confidence=.31) for i in range(11)]
+        rack = dict(label="shelving unit", bbox=[15, 0, 30, 32], confidence=.35)
+        crop = dict(label="shelving unit", bbox=[30, 4, 28, 32], confidence=.60,
+                    focusLabel="shelving unit", region=(30, 4, 60, 40))
+        def choose(full, focused):
+            detector.focused_boxes = Mock(return_value=(64, 48, full))
+            detector.shelf_boxes = Mock(return_value=[focused])
+            return detect_boxes(b"photo", ["drill", "shelving unit"], .3, detector, ["drill", "shelving unit"])[2]
+
+        full = [rack, *others]
+        self.assertEqual(choose(full, crop), [*others, crop])
+        self.assertEqual(choose(full, dict(crop, confidence=.36)), full)
+        held = dict(rack, needsAnotherView=True)
+        for box in ([50, 4, 9, 32], [44, 2, 19, 32], [25, 5, 2, 3]):
+            other = dict(crop, bbox=box)
+            with self.subTest(box=box):
+                # A separate rack cannot validate this one or take its slot
+                # at capacity. With a spare slot, both get a mask.
+                self.assertEqual(choose(full, other), [held, *others])
+                self.assertEqual(choose([rack], other), [held, other])
+        # A crop with enough support can confirm the weak detection without
+        # earning a replacement. A higher score is required for a swap.
+        self.assertEqual(choose([rack], crop), [crop])
+        duplicate = dict(crop, bbox=[16, 1, 30, 32])
+        self.assertEqual(choose([rack], duplicate), [duplicate])
+        self.assertEqual(choose([rack], dict(duplicate, confidence=.44)), [rack])
+        self.assertEqual(choose([rack], dict(duplicate, confidence=.45)), [dict(duplicate, confidence=.45)])
+        for protected in [[dict(rack, confidence=.8), *others], [rack, dict(rack, label="shelf"), *others[:-1]]]:
+            self.assertEqual(choose(protected, crop), protected)
+            detector.shelf_boxes.assert_not_called()
 
     def test_focus_recovers_other_trunks_without_evicting_or_repeating_wide_hits(self):
         detector = Mock()
