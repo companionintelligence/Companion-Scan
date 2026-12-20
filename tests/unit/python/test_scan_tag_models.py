@@ -386,6 +386,36 @@ class GroundedBatch(unittest.TestCase):
         choose([yes])
         detector.compact_boxes.assert_not_called()
 
+    def test_branch_refinement_only_queries_elongated_uncertain_tree_limbs(self):
+        from grounded_sam2_worker import _branch_prompt
+        branch = dict(label="branch", bbox=[100, 20, 420, 90])
+        self.assertTrue(_branch_prompt(branch, .51, 960, 720))
+        self.assertTrue(_branch_prompt(dict(branch, label="tree branch", bbox=[20, 30, 43, 600]),
+                                       .63, 960, 720))
+        for other in [dict(label="pipe"), dict(bbox=[25, 20, 65, 60]), dict(recovered=True),
+                      dict(region=[0, 0, 100, 100]), dict(bbox=[0, 0, 0, 500])]:
+            self.assertFalse(_branch_prompt(dict(branch, **other), .51, 960, 720))
+        for score in (0, .3, .7, .98):
+            self.assertFalse(_branch_prompt(branch, score, 960, 720))
+
+    @unittest.skipIf(np is None, "requires numpy")
+    def test_branch_mask_rejects_a_fragment_a_shift_and_a_worse_fit(self):
+        from grounded_sam2_worker import _branch_mask
+        original = np.zeros((80, 120), dtype=bool)
+        original[10:30, 10:110] = True
+        tight = np.zeros_like(original)
+        tight[13:27, 15:105] = True
+        kept, score = _branch_mask(original, .5, tight, .6)
+        self.assertIs(kept, tight)
+        self.assertEqual(score, .6)
+        piece = original.copy()
+        piece[:, 65:] = False
+        for alt, quality in [(piece, .82), (np.roll(tight, 30, axis=0), .78),
+                             (tight, .45), (tight, 1.1), (original, .7), (tight & False, .8)]:
+            kept, score = _branch_mask(original, .5, alt, quality)
+            self.assertIs(kept, original)
+            self.assertEqual(score, .5)
+
     def test_focus_recovers_other_trunks_without_evicting_or_repeating_wide_hits(self):
         detector = Mock()
         detector.detect.side_effect = [

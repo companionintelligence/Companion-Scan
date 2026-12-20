@@ -631,6 +631,33 @@ def _slender_prompts(selected, width, height):
     return rows[:3]
 
 
+def _branch_prompt(item, score, width, height):
+    """A long branch may include more canopy than wood in its detector rectangle."""
+    if (item["label"] not in ("branch", "tree branch") or item.get("recovered")
+            or "region" in item or not .4 <= score < .7):
+        return False
+    _, _, w, h = item["bbox"]
+    return min(w, h) > 0 and max(w, h) >= max(.4 * min(width, height), 3 * min(w, h))
+
+
+def _branch_mask(mask, score, alternative, quality):
+    """Allow a tighter outline only when it improves the score and follows the same limb."""
+    import numpy as np
+    if not score < quality <= 1:
+        return mask, score
+    area = np.count_nonzero(mask)
+    total = np.count_nonzero(alternative)
+    shared = np.count_nonzero(mask & alternative)
+    if not (area and .4 * area <= total < area and shared >= .5 * total):
+        return mask, score
+    # An inset query can latch onto a twig at just one end. Require the
+    # tighter result to cover most of the original long axis.
+    span = lambda bits: max(np.count_nonzero(bits.any(axis=k)) for k in (0, 1))
+    if span(alternative) >= .65 * span(mask):
+        return alternative, quality
+    return mask, score
+
+
 def segment_boxes(raw, boxes, processor, model, device, *, record_proposal=False):
     import numpy as np
     import torch
@@ -650,22 +677,33 @@ def segment_boxes(raw, boxes, processor, model, device, *, record_proposal=False
             masks = output.pred_masks.cpu()
             scores = output.iou_scores[0, :, 0].tolist()
             narrow = [i for i in _slender_prompts(selected, width, height) if .8 <= scores[i] < 1]
-            if narrow:
+            branch = next((i for i, d in enumerate(selected)
+                           if _branch_prompt(d, scores[i], width, height)), None)
+            refine = narrow + ([branch] if branch is not None else [])
+            if refine:
+                queries = inputs.input_boxes[:, refine]
+                if branch is not None:
+                    # These are SAM coordinates. Advanced indexing produced
+                    # a copy, so the original prompts stay intact for retries.
+                    inset = (queries[:, -1, 2:] - queries[:, -1, :2]) * .1
+                    queries[:, -1, :2] += inset
+                    queries[:, -1, 2:] -= inset
                 detail = model(image_embeddings=output.image_embeddings,
-                               input_boxes=inputs.input_boxes[:, narrow],
+                               input_boxes=queries,
                                multimask_output=True)
                 detail_scores = detail.iou_scores[0].tolist()
             for i, item in enumerate(selected):
                 mask = processor.post_process_masks(masks[:, i:i+1], sizes)[0][0, 0]
                 bitmap = mask.numpy()
-                if i in narrow:
-                    j = narrow.index(i)
+                if i in refine:
+                    j = refine.index(i)
                     best = max(range(len(detail_scores[j])), key=detail_scores[j].__getitem__)
                     quality = detail_scores[j][best]
-                    if .8 <= scores[i] < quality <= 1:
+                    if scores[i] < quality <= 1:
                         low = detail.pred_masks[:, j:j+1, best:best+1].cpu()
                         alt = processor.post_process_masks(low, sizes)[0][0, 0].numpy()
-                        bitmap, scores[i] = _slender_mask(bitmap, scores[i], alt, quality)
+                        pick = _branch_mask if i == branch else _slender_mask
+                        bitmap, scores[i] = pick(bitmap, scores[i], alt, quality)
                 if "region" in item:
                     bitmap = region_mask(bitmap, item["region"])
                     if bitmap is None:
