@@ -73,6 +73,9 @@ diff -u <(printf '%s\n' offline-recognizer first-start stop first-pcm second-sta
 grep -qE '^offline-recognizer (false SERVICE|true PERMISSION)$' events
 grep -qE '^stage 1 [0-9]+ bind$' events
 grep -qE '^stage 2 [0-9]+ reuse$' events
+if grep -q ' rebind$' events; then
+    grep -qE '^stage 1 [0-9]+ init -1$' events
+fi
 for turn in 1 2; do
     grep -qE "^stage $turn [0-9]+ check worker$" events
 done

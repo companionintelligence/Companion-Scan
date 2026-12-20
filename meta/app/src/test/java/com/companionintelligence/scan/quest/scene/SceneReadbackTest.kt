@@ -266,6 +266,72 @@ class SceneReadbackTest {
     }
 
     @Test
+    fun failedFirstBindingHasOneTextFreeRetryWithinTheOriginalDeadline() {
+        val main = shadowOf(Looper.getMainLooper())
+        val engines = mutableListOf<Speaker>()
+        val reader = SceneReadback(fixture(), { context, ready -> Speaker(context, ready).also { engines.add(it) } },
+            Executor { it.run() })
+        val completed = mutableListOf<Boolean>()
+        fun begin() {
+            reader.read("Only after an offline selection") { completed.add(it) }
+            main.idleFor(30, TimeUnit.SECONDS)
+            val first = engines.last()
+            first.ready.onInit(TextToSpeech.ERROR)
+            first.ready.onInit(TextToSpeech.SUCCESS)
+            main.idle()
+            assertTrue(first.released)
+            assertNull(first.spoken)
+        }
+        begin()
+        assertEquals(2, engines.size)
+        val retry = engines.last()
+        main.idleFor(12, TimeUnit.SECONDS)
+        retry.ready.onInit(TextToSpeech.SUCCESS)
+        main.idle()
+        assertEquals("Only after an offline selection", retry.spoken)
+        retry.listener.onDone(retry.utterance)
+        main.idle()
+        reader.stop()
+
+        begin()
+        val expired = engines.last()
+        main.idleFor(16, TimeUnit.SECONDS)
+        expired.ready.onInit(TextToSpeech.SUCCESS)
+        main.idle()
+        assertTrue(expired.released)
+        assertNull(expired.spoken)
+
+        begin()
+        engines.last().ready.onInit(TextToSpeech.ERROR)
+        main.idle()
+        assertEquals(6, engines.size)
+        assertTrue(engines.last().released)
+        assertEquals(listOf(true, false, false), completed)
+    }
+
+    @Test
+    fun stoppingBeforeTheFailureOrDuringItsRetryNeverRevivesAReply() {
+        val main = shadowOf(Looper.getMainLooper())
+        val engines = mutableListOf<Speaker>()
+        val reader = SceneReadback(fixture(), { context, ready -> Speaker(context, ready).also { engines.add(it) } },
+            Executor { it.run() })
+        reader.read("Discard") { error("Stale reply") }
+        engines.single().ready.onInit(TextToSpeech.ERROR)
+        reader.stop()
+        main.idle()
+        assertEquals(1, engines.size)
+        reader.read("Discard retry") { error("Stale retry") }
+        engines.last().ready.onInit(TextToSpeech.ERROR)
+        main.idle()
+        assertEquals(3, engines.size)
+        val retry = engines.last()
+        reader.stop()
+        retry.ready.onInit(TextToSpeech.SUCCESS)
+        main.idleFor(50, TimeUnit.SECONDS)
+        assertTrue(engines.all { it.released && it.spoken == null })
+    }
+
+    @Test
     fun slowBindingAndSynthesisShareOneStartupBudget() {
         val main = shadowOf(Looper.getMainLooper())
         lateinit var engine: Speaker

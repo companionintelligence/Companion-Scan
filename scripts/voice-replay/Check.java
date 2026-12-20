@@ -181,8 +181,16 @@ public final class Check extends Activity {
         }
         event("offline-recognizer " + speech.getAvailable() + " " + expected);
         reader = new SceneReadback(this, (app, ready) -> {
-            if (++bindings != 1) throw new IllegalStateException("Unexpected second binding");
-            return probe = new Probe(app, ready, new Turn(run, 1));
+            Turn first;
+            if (++bindings == 1) {
+                first = new Turn(run, 1);
+            } else if (bindings == 2 && probe.turn.number == 1 && probe.turn.utterance == null) {
+                first = probe.turn;
+                first.mark("rebind");
+            } else {
+                throw new IllegalStateException("Unexpected binding after selection");
+            }
+            return probe = new Probe(app, ready, first);
         });
         reader.read("There are two chair sightings. One needs another view. " +
                 "Compare the matches and check each label from another angle.", () -> {

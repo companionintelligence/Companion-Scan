@@ -30,7 +30,11 @@ search for a local alternative. Only the fixture
 logs stages. It omits speech text and voice names. The
 `SceneReadbackTest.slowBindingAndSynthesisShareOneStartupBudget` test checks
 that binding, selection and queueing share a 45-second limit, and an expired
-start callback cannot revive the old answer.
+start callback cannot revive the old answer. An initial Android binding error
+can trigger a single `rebind` before voice selection. Its original `init -1`
+and elapsed time stay in the trace. A retry cannot reset the 45-second deadline
+or replay an answer. See `failedFirstBindingHasOneTextFreeRetryWithinTheOriginalDeadline`
+and `stoppingBeforeTheFailureOrDuringItsRetryNeverRevivesAReply` in `SceneReadbackTest`.
 
 `SceneReadbackTest.interruptionAndCompletionReuseOneBoundEngineButRecheckOfflineVoiceEveryTime`
 checks that an interrupted or finished reply can leave the binding ready for

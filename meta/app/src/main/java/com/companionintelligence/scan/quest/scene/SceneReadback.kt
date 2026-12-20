@@ -146,20 +146,31 @@ internal class SceneReadback @JvmOverloads constructor(
             select(engine, turn)
         }
         if (bound != null) return prepare(bound)
-        var initialized = false
-        current = runCatching {
-            createEngine(app) { status ->
-                main.post {
-                    if (turn != ticket || initialized) return@post
-                    initialized = true
-                    val engine = current
-                    if (status != TextToSpeech.SUCCESS || engine == null ||
-                        SystemClock.uptimeMillis() >= deadline) return@post finish(false)
-                    prepare(engine)
+        fun bind(retry: Boolean) {
+            if (turn != ticket) return
+            if (SystemClock.uptimeMillis() >= deadline) return finish(false)
+            var initialized = false
+            current = runCatching {
+                createEngine(app) { status ->
+                    main.post {
+                        if (turn != ticket || initialized) return@post
+                        initialized = true
+                        val engine = current
+                        if (engine == null || SystemClock.uptimeMillis() >= deadline) return@post finish(false)
+                        if (status == TextToSpeech.SUCCESS) return@post prepare(engine)
+                        if (!retry) return@post finish(false)
+                        // Android can time out creating a cold TTS session while
+                        // its service starts. Retry only this text-free phase,
+                        // once, without moving the original deadline.
+                        current = null
+                        runCatching { engine.shutdown() }
+                        main.post { bind(retry = false) }
+                    }
                 }
-            }
-        }.getOrNull()
-        if (current == null) finish(false)
+            }.getOrNull()
+            if (current == null) finish(false)
+        }
+        bind(retry = true)
     }
 
     private fun speak(
