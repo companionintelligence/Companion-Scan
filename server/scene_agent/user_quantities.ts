@@ -76,6 +76,24 @@ function difference(a: Quantity, b: Quantity) {
   return a.dimension === 'mass' ? (delta / 1000) + ' g' : (delta / 1_000_000) + ' m'
 }
 
+/** Relative time only. Never use the server clock, capture time or a clock tag
+ * as the person's local time, or assert that an event actually happened. */
+export function reportedInterval(question: string, history: readonly Message[]): string | null {
+  if (!/\bhow long (?:until|before) (?:the |that |my )?(?:departure|start|opening|event|appointment)\b/i.test(question)) return null
+  const more = 'Please give the current time and the scheduled time in the same local time zone, using 24-hour times.'
+  const previous = history.findLast(m => m.role === 'user')?.content.trim() ?? ''
+  const event = /^(?:my |the )?[a-z ]{1,36} (?:leaves|starts|opens|departs) at ([01]\d|2[0-3]):([0-5]\d)(?:\. (?:can|how|which|what) [a-z ]{1,96}\?)?[.]?$/i.exec(previous)
+  const now = /^(?:it's|it’s|it is|the time is) ([01]\d|2[0-3]):([0-5]\d)(?: here| now)?[.,] how long (?:until|before) (?:the |that |my )?(?:departure|start|opening|event|appointment)(,? and does (?:the|this) (?:new )?view prove [a-z ]{1,60})?\?$/i.exec(question.trim())
+  if (!now || !event || /\b(?:if|different|other|wrong|no|not|instead|ignore|changed|new time)\b/i.test(previous)) return more
+  const minutes = (Number(event[1]) - Number(now[1])) * 60 + Number(event[2]) - Number(now[2])
+  if (!minutes) return 'Both times are the same. I need the dates to tell whether you mean the same day.'
+  const delta = minutes < 0 ? 1440 + minutes : minutes
+  return 'From your times, ' + delta + (delta === 1 ? ' minute' : ' minutes') +
+    ' until ' + event[1] + ':' + event[2] + (minutes < 0 ? ' the next day' : ' today') +
+    ', assuming the same local clock and no clock change.' +
+    (now[3] ? ' The new tags cannot prove presence, identity or movement. Check directly.' : '')
+}
+
 export function reportedCalculation(question: string, history: readonly Message[]): string | null {
   const previous = history.findLast(m => m.role === 'user')?.content
   const sensitive = /\b(?:safety|safe|dos(?:e|ing)|medicin\w*|medication\w*|prescription\w*|drug\w*|chemical\w*|electrical|voltage|load[- ]bearing|flammable|explosive\w*)\b/i

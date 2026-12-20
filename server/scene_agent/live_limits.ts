@@ -3,6 +3,16 @@
 export function missingInput(query: string, previous = '') {
   const follow = /^(?:what (?:else |extra |other )?(?:information|evidence|details|do i need|should i check|would help)|how (?:could|can|do) (?:i|we) (?:check|tell|verify))\b/.test(query)
   const topic = follow ? previous.toLowerCase() : ''
+  if (/\b(?:price|cost|cheapest|more expensive)\b/.test(query) && /\b(?:per (?:kg|kilo|unit|pound)|which|how much)\b/.test(query))
+    return 'A tag contains no price or quantity for sale. Compare the posted prices in the same units and check which item each sign applies to.'
+  if (/\b(?:faulty|defective|malfunctioning|which machine|which device)\b/.test(query) &&
+      /\b(?:which|identify|tell)\b/.test(query))
+    return 'Tags cannot identify the unit responsible. Match the printed identifier to the job or fault record and test one unit at a time.'
+  if (/\b(?:which|identify)\b.*\b(?:bus|train|tram|flight|ferry)\b/.test(query))
+    return 'Vehicle tags cannot identify your service. Compare the route number, destination and departure time on the sign with your ticket.'
+  if (/\bempty\b/.test(query) && /\b(?:weighs?|weighed|mass|weight)\b/.test(query) &&
+      /\b(?:how much|how heavy|net weight)\b/.test(query))
+    return 'The empty weight you gave is only the starting value. Weigh the same container with its contents and subtract the empty weight. The scan has no scale reading.'
   const compass = /\b(?:north|south|east|west|northwest|northeast|southwest|southeast)(?:ern|ward)?\b/
   if ((compass.test(query) || compass.test(topic)) && /\b(?:view|direction|spot|face|facing|heading|sky|compass)\b/.test(query + ' ' + topic))
     return 'The tags have no compass heading or clear sight lines. Check the direction with a compass and look for obstructions from each candidate spot.'

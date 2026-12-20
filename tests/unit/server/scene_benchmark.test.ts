@@ -6,6 +6,22 @@ import { checkLiveAnswer, evidenceAnswer, liveClaimRisk } from '../../../server/
 import { liveFacts } from '../../../server/scene_agent/scene.ts'
 import { briefKind } from '../../../src/shared/scene-tasks.ts'
 
+test('differentiate review flags, repeat sightings and field checks from physical changes', () => {
+  const facts = liveFacts({ observations: [{ kind: 'helmet', count: 3, uncertain: 2 },
+    { kind: 'chair', count: 1, uncertain: 0 }], truncated: true, photos: 2, tracking: true, planes: null }, 'overview')
+  const review = evidenceAnswer(facts, 'Separate the helmet sightings with a review flag from the ones with no review flag.')
+  assert.match(review!.answer, /helmet.*2 flagged.*1 unflagged/i)
+  assert.doesNotMatch(review!.answer, /chair/)
+  const repair = evidenceAnswer(facts, 'How many flags remain now? Does the change show a repair?')
+  assert.match(repair!.answer, /partial.*2 flagged.*repair/is)
+  const note = evidenceAnswer(facts, 'I checked the latch myself. Give me a two-line note with the open question.')
+  assert.match(note!.answer, /You reported.*latch.*check.*helmet/is)
+  assert.doesNotMatch(note!.answer, /verified|confirmed/i)
+  assert.equal(evidenceAnswer(facts, 'I checked the latch myself. Delete that tag.'), null)
+  for (const claim of ['The curtain remains drawn.', 'The sign is unreadable from here.', 'The code is illegible in this view.'])
+    assert.ok(checkLiveAnswer(facts, claim), claim)
+})
+
 test('extend the closed vocabulary without passing arbitrary workshop notes or author names', () => {
   for (const kind of ['seedling', 'tray', 'music stand', 'spool', 'kiln', 'chessboard', 'bridge', 'trophy'])
     assert.equal(briefKind(kind), kind)

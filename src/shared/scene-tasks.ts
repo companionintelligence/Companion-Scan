@@ -30,6 +30,7 @@ const kinds = new Set([
   'chessboard', 'chess piece', 'game board', 'die', 'puppet', 'string', 'wooden cross',
   'award', 'trophy', 'medal', 'plaque', 'sticker', 'sign', 'nameplate', 'receipt',
   'bridge', 'river', 'canal', 'curb', 'pier', 'trail marker', 'footpath', 'footbridge',
+  'helmet', 'life jacket', 'safety glasses', 'goggles', 'protective gloves',
 ].map(name => name.toLowerCase()))
 
 export function briefKind(label: string): string {

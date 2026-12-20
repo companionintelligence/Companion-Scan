@@ -5,6 +5,7 @@ import type { ScanInput } from '../agent_mcp/place_facts.ts'
 import type { SceneFacts } from './scene.ts'
 import { taskFor } from './scene.ts'
 import { missingInput, reportedCount } from './live_limits.ts'
+import { reportedCalculation, reportedInterval } from './user_quantities.ts'
 
 type Message = { role: 'user' | 'assistant'; content: string }
 type EvidenceAnswer = { answer: string; toolsUsed: string[]; mode: 'evidence'; kind?: string }
@@ -55,6 +56,8 @@ export function liveAnswerRisk(facts: SceneFacts, text: string) {
     if (/\b(?:missing|no|zero) (?:ceiling|wall|floor).*\b(?:indicate|mean|suggest|prove|show)s?\b/.test(s)) return 'plane-inference'
     if (/\b(?:no|zero|0) (?:ceiling|wall|floor) views?\b/.test(s)) return 'plane-as-photo'
     if (/\b(?:as observed|seen|located|positioned) (?:in|on|near|under|next to) (?:the|an?)\b/.test(s)) return 'location'
+    if (/\b(?:is|are|remains?|looks?) (?:still )?(?:drawn|shut|illegible|unreadable|empty|full)\b/.test(s)) return 'appearance'
+    if (/\b(?:free of uncertainty|without any uncertainty|fully certain)\b/.test(s)) return 'certainty'
     if (/:\s*present\b|\bclear sightings?\b/.test(s)) return 'certainty'
     if (/\b(?:contradicts?|inconsistent with|does not (?:align|agree|match)(?: with)?) (?:your|the manual) count\b/.test(s)) return 'conflicting-count'
     if (/\b(?:clearly visible|seen clearly|definitely (?:disappeared|present|gone)|with no doubt)\b/.test(s)) return 'certainty'
@@ -275,10 +278,33 @@ export function evidenceAnswer(facts: SceneFacts, question: string, focus?: stri
   if (live) {
     // These questions depend on observations not present in the live summary.
     // A matched tag can still help people check the underlying object.
+    const calculation = reportedCalculation(question, history) ?? reportedInterval(question, history)
+    if (calculation) return answer(calculation)
     const missing = missingInput(query, history.slice().reverse().find(m => m.role === 'user')?.content)
     if (missing) return answer(missing)
     const note = reportedCount(question)
     if (note) return answer(note)
+    // A short handoff separates a check reported by this user from a label
+    // still needing a look. Never promote a statement from history to fact.
+    const statement = /^(I (?:checked|measured|inspected) [a-z ]{3,90})\. (?:give me|write|draft|make) (?:a )?(?:two-line |short )?(?:[a-z]+ )?note with (?:the |an )?open question[.!]?$/i.exec(question)
+    if (statement) {
+      const pending = index.find(row => row.uncertain && row.kind !== 'object')
+      return answer('You reported “' + statement[1] + '”.\n' + (pending
+        ? 'Still to check — is the tentative ' + pending.kind + ' label accurate?'
+        : 'Still to check — which detail should we verify in person?'))
+    }
+    // A flag is attached to a sighting. Separating flagged and unflagged
+    // sightings is valid. Neither total proves identity, repair or removal.
+    if (/\b(?:how many (?:review )?flags (?:remain|are left)|separate .*\b(?:no review flag|unflagged)|breakdown of (?:the )?(?:review )?flags)\b/.test(query)) {
+      const kinds = mentionedKinds(query)
+      const scoped = kinds.size ? index.filter(row => kinds.has(row.kind)) : index
+      const lines = scoped.slice(0, 6).map(row => row.kind + ' · ' + row.uncertain + ' flagged · ' +
+        (row.count - row.uncertain) + ' unflagged · ' + row.count + ' total')
+      const partial = live.inventory.truncated || scoped.length > lines.length
+      return answer([partial ? 'Sightings in this partial list' : 'Sightings in this list',
+        ...(lines.length ? lines : ['No matching review counts here.']),
+        'Sightings can repeat. A flag change cannot establish a repair or confirm identity.'].join('\n'))
+    }
     if (/\b(?:stop looking|stop searching|rule out|prove (?:that )?(?:someone|it was removed))\b/.test(query)) {
       const first = query.split(/,?\s+and\s+(?:can|could|should|may) (?:i|we)\b/)[0]!
       const request = /\bhow many (.+)$/.exec(first)
@@ -362,7 +388,8 @@ export function evidenceAnswer(facts: SceneFacts, question: string, focus?: stri
   }
   if (/\b(model|serial|part) numbers?\b/.test(query))
     return answer('This summary contains no product numbers. Check the label on the item and record its identifier separately.')
-  if (live && /\b(width|height|length|how (?:wide|tall|long))\b/.test(query))
+  if (live && /\b(width|height|length|how (?:wide|tall|long))\b/.test(query) &&
+      !/\bhow long (?:ago|until|before|since|did|will|does|would|have|has)\b/.test(query))
     return answer('This live summary contains no dimensions. Measure the opening or object in person before relying on its size.')
   if (/\bwhat if (?:the |that )?.+ (?:tag|label) is wrong\b/.test(query)) {
     const kinds = mentionedKinds(query)
