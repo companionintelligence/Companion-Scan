@@ -216,6 +216,44 @@ test.describe('native AR runtime', () => {
   // The apps ship no service worker, and one would carry the uploads past page.route.
   test.use({ serviceWorkers: 'block' })
 
+  test('Skip moves past a high ceiling without marking it captured, restarting restores the prompt', async ({ page }, info) => {
+    await page.setViewportSize({ width: 360, height: 800 })
+    await installFakeScanAR(page, { failStart: null, roomPlanes: true })
+    await mockHome(page)
+    await startArScan(page, { url: '/?ar=native&mock=xr8' })
+    await skipMarks(page)
+    const ceiling = (present: boolean) => page.evaluate(top => {
+      (window as unknown as { __emitPlanes(present: boolean): void }).__emitPlanes(top)
+    }, present)
+    const guide = page.getByRole('region', { name: 'Companion guide' })
+    const open = async () => {
+      await page.locator('.walk-companion').getByRole('button', { name: 'Ask Companion' }).click()
+      await page.getByRole('dialog', { name: 'Ask Companion' }).getByRole('button', { name: 'Guide rescan' }).click()
+    }
+    await ceiling(false)
+    const counts = page.locator('#room-plane-counts')
+    await expect(counts).toContainText('Ceiling 0')
+    await open()
+    await expect(guide).toContainText('Look up along the ceiling edge')
+    await expect(guide).toContainText('Ceiling not detected yet')
+    await expect(page.locator('.fp-coach-line')).toBeHidden()
+    const skip = guide.getByRole('button', { name: 'Skip', exact: true })
+    await expect(skip).toBeInViewport({ ratio: 1 })
+    await page.screenshot({ path: info.outputPath('defer-ceiling.png'), animations: 'disabled' })
+    await skip.click()
+    await expect(guide).not.toContainText('Ceiling')
+    await expect(guide).toBeVisible()
+    await expect(counts).toContainText('Ceiling 0')
+    await guide.getByRole('button', { name: 'Dismiss guide' }).click()
+    await expect(page.locator('.fp-coach-line')).toBeVisible()
+    await open()
+    await expect(skip).toBeVisible()
+    await ceiling(true)
+    await expect(guide).toContainText('Ceiling detected')
+    await expect(guide.getByRole('button', { name: 'Next' })).toBeVisible()
+    await expect(counts).toContainText('Ceiling 1')
+  })
+
   test('live phone coverage distinguishes a missing ceiling and refreshes the open map', async ({ page }, info) => {
     await page.setViewportSize({ width: 360, height: 800 })
     await installFakeScanAR(page, { failStart: null, roomPlanes: true })

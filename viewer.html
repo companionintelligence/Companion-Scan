@@ -116,10 +116,12 @@
         <!-- The left panel: the place's plan, then what is in the place or in the room the view is in (src/viewer/home-panel.ts). Its
              three states, open, a rail and open over the view, are src/viewer/editor-layout.ts's. -->
         <div id="sidebar" class="collapsed" role="region" aria-label="Rooms and things">
-          <div id="home-plan" class="ed-plan is-waiting"></div>
-          <div id="home-floors" class="ed-seg" role="group" aria-label="Floor" hidden></div>
-          <div id="home-here" class="ed-here" hidden></div>
-          <div id="home-note" class="ed-note" hidden></div>
+          <div id="sidebar-context">
+            <div id="home-plan" class="ed-plan is-waiting"></div>
+            <div id="home-floors" class="ed-seg" role="group" aria-label="Floor" hidden></div>
+            <div id="home-here" class="ed-here" hidden></div>
+            <div id="home-note" class="ed-note" hidden></div>
+          </div>
           <div id="sidebar-tabs" class="ed-tabs" role="tablist" aria-label="In this place">
             <button class="ed-tab" data-tab="rooms" role="tab" aria-selected="true" id="tab-btn-rooms" aria-controls="tab-rooms" type="button">Rooms</button>
             <button class="ed-tab" data-tab="things" role="tab" aria-selected="false" id="tab-btn-things" aria-controls="tab-things" type="button">Things</button>

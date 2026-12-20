@@ -39,6 +39,56 @@ test('the panel icons keep their names and keyboard navigation skips hidden tabs
 
 test.describe('compact editor', () => {
   test.use({ hasTouch: true, viewport: { width: 320, height: 568 } })
+  test('landscape keeps the room list, layers and object details reachable through rotation', async ({ page }) => {
+    await page.setViewportSize({ width: 568, height: 320 })
+    await sampleHome(page)
+    await openSampleHome(page)
+    const list = page.locator('#sidebar-body')
+    const living = list.locator('[data-room="living"] .ed-row-main')
+    const show = page.locator('#show-menu > summary')
+    const panel = page.locator('#show-panel')
+    await page.locator('#sidebar-reopen-tab').tap()
+    await expect(living).toBeInViewport({ ratio: 1 })
+    await expect(page.locator('#btn-add-room')).toBeInViewport({ ratio: 1 })
+    await page.screenshot({ path: test.info().outputPath('editor-landscape.png'), animations: 'disabled' })
+    await show.tap()
+    await expect(panel).toBeInViewport({ ratio: 1 })
+    const names = panel.getByRole('switch', { name: 'Names on things' })
+    const wasChecked = await names.isChecked()
+    await names.tap()
+    await expect(names).toBeChecked({ checked: !wasChecked })
+    // Tapping a checkbox doesn't transfer keyboard focus on iOS.
+    await names.focus()
+    await page.keyboard.press('Escape')
+    await expect(show).toBeFocused()
+    await expect(living).toBeInViewport({ ratio: 1 })
+    await living.tap()
+    const thing = list.locator('#things-list .ed-row-main').first()
+    await expect(thing).toBeInViewport({ ratio: 1 })
+    await thing.tap()
+    await page.locator('#details-reopen-tab').tap()
+    const close = page.locator('#details-collapse-btn')
+    await expect(close).toBeInViewport({ ratio: 1 })
+    await show.tap()
+    await expect(panel).toBeInViewport({ ratio: 1 })
+    await show.tap()
+    await expect(close).toBeVisible()
+    await page.setViewportSize({ width: 500, height: 320 })
+    await expect(page.locator('#btn-reset-camera')).toBeInViewport({ ratio: 1 })
+
+    // Once the details sheet becomes a side drawer, the dock has less
+    // horizontal space even though the browser window is now wider.
+    await page.setViewportSize({ width: 844, height: 390 })
+    await expect(close).toBeVisible()
+    await show.tap()
+    await expect(panel).toBeInViewport({ ratio: 1 })
+    await expect(close).toBeVisible()
+    expect(await panel.evaluate(el => el.getBoundingClientRect().right
+      <= document.getElementById('details-drawer')!.getBoundingClientRect().left)).toBe(true)
+    await show.tap()
+    await page.locator('#btn-reset-camera').tap({ timeout: 5_000 })
+  })
+
   for (const viewport of [{ width: 390, height: 844 }, { width: 320, height: 568 }]) {
     test(`the room sheet leaves readable, reachable 3D labels at ${viewport.width}px`, async ({ page }) => {
       await page.setViewportSize(viewport)

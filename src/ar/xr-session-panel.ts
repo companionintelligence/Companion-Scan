@@ -157,6 +157,7 @@ export class XrSessionPanel {
   private recenter = false
   private state: PanelState
   private drawnKey = ''
+  private drawnButtons: PanelButton[] = []
   private hover: PanelAction | null = null
   private lastReadMs = -Infinity
   private lastFrameMs = 0
@@ -417,11 +418,13 @@ export class XrSessionPanel {
   }
 
   /** The button an input points at, or null. */
-  private buttonHit(origin: THREE.Vector3, direction: THREE.Vector3): { button: PanelButton | null; distance: number } | null {
+  private buttonHit(origin: THREE.Vector3, direction: THREE.Vector3) {
     if (!this.placement || !this.mesh.visible) return null
     const hit = rayPanelHit(origin, direction, this.placement)
     if (!hit) return null
-    return { button: buttonAt(hit.u * PANEL_PX.width, hit.v * PANEL_PX.height, panelButtons(this.state)), distance: hit.distance }
+    const x = hit.u * PANEL_PX.width
+    const y = hit.v * PANEL_PX.height
+    return { button: buttonAt(x, y, panelButtons(this.state)), x, y, distance: hit.distance }
   }
 
   /** The room as last read, read again when it is older than SCENE_SNAPSHOT_EVERY_MS. Null without a scene. */
@@ -582,11 +585,14 @@ export class XrSessionPanel {
       return
     }
     if (!ray) return
-    // Read the page now, not at the last tick: the buttons a press finds are the ones on screen.
+    // A coach prompt can remove Skip and move Finish under the ray between
+    // frames. Only accept a target enabled in both the drawn and live layouts.
     this.state = this.readState()
     const onCard = this.buttonHit(ray.origin, ray.direction)
-    const action = onCard?.button?.action
-    if (action && onCard?.button?.enabled !== false) {
+    if (onCard?.button && onCard.button.enabled !== false) {
+      const { action, label } = onCard.button
+      const shown = buttonAt(onCard.x, onCard.y, this.drawnButtons)
+      if (shown?.action !== action || shown.enabled === false || (action === 'guide' && shown.label !== label)) return
       this.press(action, event.inputSource)
       return
     }
@@ -766,9 +772,10 @@ export class XrSessionPanel {
   }
 
   private draw(): void {
+    const buttons = panelButtons(this.state)
+    this.drawnButtons = buttons
     const ctx = this.ctx
     if (!ctx) return
-    const buttons = panelButtons(this.state)
     const lines = panelLines(this.state)
     const walk = this.state.walk
     const map = this.walkMap

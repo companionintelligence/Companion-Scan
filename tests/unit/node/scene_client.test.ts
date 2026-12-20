@@ -120,6 +120,7 @@ test('live camera intent comes from the local request, including private tags ou
   assert.equal((await tagged('Where is The Beatles?')).cameraAction, 'find:the beatles')
   assert.equal((await tagged('Where is “The Beatles”?')).cameraAction, 'find:the beatles')
   assert.equal((await tagged('Where is R&D!')).cameraAction, 'find:r&d!')
+  assert.equal((await tagged('Where is R&D!?')).cameraAction, 'find:r&d!')
   assert.equal((await tagged('Can   you  find   code red?')).cameraAction, 'find:code  red')
   assert.equal((await tagged('Where are all my desks?')).cameraAction, 'find:my desk')
   assert.equal((await tagged('Show me all stars')).cameraAction, 'find:all stars')

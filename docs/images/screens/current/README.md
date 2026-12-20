@@ -50,6 +50,18 @@ Try “Highlight the desk” during a walk. The rings point to matching tags. Fo
 | --- | --- |
 | [![Rooms, plan and 3D labels in a saved Place](editor.png)](editor.png) | [![Find desk in Place searches across rooms](result.png)](result.png) |
 
+## Keep walking when the view changes
+
+| [Filter live tags](tag-filter.png) | [Defer a missing ceiling](defer-ceiling.png) |
+| --- | --- |
+| ![Local tag search with a draft still in progress](tag-filter.png) | ![Ceiling prompt with the option to skip](defer-ceiling.png) |
+
+[Search in Find a tag](../../../../tests/mock-rescan-guide.spec.ts) updates as the scanner sees new objects. [Skip](../../../../tests/mock-native-ar.spec.ts) moves past a difficult view for this guide only. Restart the guide to revisit missing surfaces.
+
+[![Room list in the landscape editor](editor-landscape.png)](editor-landscape.png)
+
+The [landscape navigation check](../../../../tests/mock-editor-navigation.spec.ts) rotates the editor and checks access to rooms, layers and object details.
+
 ## Menu and layout audit
 
 The main usability risk was losing the current task while changing views. The highest priority fixes keep account actions together, keep controls reachable and distinguish missing data from measured geometry.
@@ -74,6 +86,6 @@ npm run docs:screens
 git diff --stat -- docs/ui-flow docs/images/screens/current
 ```
 
-The [runner](../../../../tests/support/refresh-gallery.ts) starts its own loopback API and Vite, generates test homes if missing, and runs Chromium with one worker. Set `SCAN_GALLERY_PORT` to change the default port of 5475. The script checks for all 16 named captures, 21 mobile screens, nine desktop screens and the viewport measurements before copying them. A failed run leaves its staging directory under `.test-run` for inspection.
+The [runner](../../../../tests/support/refresh-gallery.ts) starts its own loopback API and Vite, generates test homes if missing, and runs Chromium with one worker. Set `SCAN_GALLERY_PORT` to change the default port of 5475. The script checks for all 19 named captures, 21 mobile screens, nine desktop screens and the viewport measurements before copying them. A failed run leaves its staging directory under `.test-run` for inspection.
 
 Review the images side by side before committing. The [splat](../../../pipelines/splat-train.md) and [LingBot-Map](../../../pipelines/lingbot-map.md) walkthroughs, [historical mobile gallery](../../../product/ui-flow/README.md) and device evidence have separate sources. Keep their provenance intact.

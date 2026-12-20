@@ -15,12 +15,14 @@ const gallery: Record<string, string> = {
   'phone-sync-direction': 'sync', 'scanner-ideas': 'ask', 'highlight-04-office-inventory': 'find',
   'editor-overview': 'editor', 'editor-evidence': 'evidence', 'editor-found': 'result',
   'editor-ask-320': 'narrow',
+  'local-filter': 'tag-filter', 'defer-ceiling': 'defer-ceiling', 'editor-landscape': 'editor-landscape',
 }
 const cases = [
   'paired phone can reopen', 'saved Place • review', 'toolbar and assistant', 'a tap sends counts',
   'live phone coverage', 'preview stays unobstructed', 'arkit sync ring blocks',
   'A06, A07 and A08 are drawn', 'Settings and Your server are drawn', 'More and Place settings are drawn',
   'rehearse a live walk • Office inventory', 'settings keep icon', 'every row with its value',
+  'filter new tags', 'Skip moves past', 'landscape keeps the room list',
 ]
 
 async function run(...args: string[]) {
@@ -55,6 +57,7 @@ try {
     await run(...playwright, '--output=' + join(stage, 'ui'), 'mock-ui-mobile', 'mock-ui-desktop')
     await run(...playwright, '--output=' + screens, 'mock-pair-entry', 'mock-scene-companion',
       'mock-footprint-home', 'mock-native-ar', 'mock-companion-rehearsal', 'mock-footprint-settings',
+      'mock-rescan-guide', 'mock-editor-navigation',
       '-g', cases.join('|'))
   } finally { await app.close() }
 } finally { await api.stop() }

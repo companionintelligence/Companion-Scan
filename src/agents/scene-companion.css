@@ -288,6 +288,8 @@ button.scene-companion-trigger {
   .scene-companion[data-surface=scanner]:has(.sc-log article, .sc-picker:not([hidden])) {
     height: min(714px, 80dvh, calc(var(--vv-h, 100dvh) - var(--sc-gap) - 16px));
   }
+  /* Leave the camera visible and keep the list stable as sightings arrive. */
+  .scene-companion[data-surface=scanner]:has(.sc-picker:not([hidden])) { max-height: 470px; }
   .scene-companion header { padding-block: 6px; }
   .scene-companion header .sc-orb { width: 48px; height: 48px; }
   .scene-companion h3 { font-size: 18px; margin-top: 12px; }
