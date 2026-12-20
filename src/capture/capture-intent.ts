@@ -51,6 +51,7 @@
  * next door (tests/unit/node/upload_expectation.test.ts) is the precedent.
  */
 import type { ProbeEnv } from '../ar/preflight'
+import { PERSON_CAPTURE_ENABLED } from './person-capture-feature.ts'
 
 /** What the person says they are capturing. The only question they are asked. */
 export type CaptureSubject = 'room' | 'place' | 'object' | 'person'
@@ -146,7 +147,7 @@ export const SUBJECT_CHOICES: ReadonlyArray<{ subject: CaptureSubject, label: st
   // rest of the app is built on (ADR 0001). Only the label is a building.
   { subject: 'place', label: 'Building' },
   { subject: 'object', label: 'Object' },
-  { subject: 'person', label: 'Person' },
+  ...(PERSON_CAPTURE_ENABLED ? [{ subject: 'person', label: 'Person' } as const] : []),
 ]
 
 /**

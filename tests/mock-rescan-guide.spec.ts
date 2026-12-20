@@ -26,15 +26,18 @@ async function ask(page: Page, action: string, crowd = false) {
   await expect(page.locator('#things-btn')).toHaveAttribute('aria-label', 'Things, 2')
   await page.locator('.walk-companion').getByRole('button', { name: 'Ask Companion' }).tap()
   const chat = page.getByRole('dialog', { name: 'Ask Companion' })
-  await chat.getByRole('button', { name: 'What should I scan next?' }).tap()
+  if (action === 'Guide rescan') await chat.getByRole('button', { name: 'What should I scan next?' }).tap()
+  else await chat.getByRole('textbox', { name: 'Question' }).fill('Which things need checking?')
   await chat.getByRole('button', { name: 'Send question' }).tap()
-  await expect(page.locator('.fp-guide')).toBeHidden()
-  await chat.getByRole('button', { name: action }).tap()
+  if (action !== 'Guide rescan') {
+    await expect(page.locator('.fp-guide')).toBeHidden()
+    await chat.getByRole('button', { name: action }).tap()
+  }
   await expect(chat).toBeHidden()
   return () => sends
 }
 
-test('guided rescan waits for a fresh sighting, then returns to the camera without sending a turn', async ({ page }) => {
+test('scan-next reply automatically starts the camera guide and waits for a fresh sighting', async ({ page }) => {
   const sends = await ask(page, 'Guide rescan')
   const guide = page.getByRole('region', { name: 'Companion guide' })
   await expect(guide).toContainText('Try another angle on the chair')
@@ -64,4 +67,111 @@ test('find highlights a group, then lists only the requested kind', async ({ pag
   await expect(sheet).toContainText(/chair/i)
   await expect(sheet).not.toContainText(/lamp/i)
   expect(sends()).toBe(1)
+})
+
+test('a direct highlight immediately returns to live rings and the local picker never contacts the Hub', async ({ page }) => {
+  let sends = 0
+  await page.route(/\/capture\/ask$/, route => { sends++; return route.abort() })
+  await startArScan(page)
+  await place(page, .95)
+  const open = page.getByRole('button', { name: 'Ask Companion' })
+  const chat = page.getByRole('dialog', { name: 'Ask Companion' })
+  const guide = page.getByRole('region', { name: 'Companion guide' })
+  await open.tap()
+  await chat.getByRole('textbox', { name: 'Question' }).fill('Please highlight the chairs.')
+  await chat.getByRole('button', { name: 'Send question' }).tap()
+  await expect(chat).toBeHidden()
+  await expect(guide).toContainText('Follow the rings')
+  await expect(guide).toBeInViewport()
+  await expect(guide.getByRole('button', { name: 'List' })).toBeVisible()
+  await expect(page.locator('.is-companion-match[aria-label="chair"] .fp-ar-dot')).toBeVisible()
+  await page.screenshot({ path: test.info().outputPath('automatic.png') })
+  await open.tap()
+  await chat.getByRole('button', { name: 'Find a tag' }).tap()
+  await expect(chat.locator('.sc-picker')).toContainText('lamp')
+  await page.screenshot({ path: test.info().outputPath('picker.png') })
+  await chat.locator('.sc-picker').getByRole('button', { name: /lamp/ }).tap()
+  await expect(guide).toContainText('Lamp')
+  await expect(page.locator('.is-companion-match[aria-label="chair"]')).toHaveCount(0)
+  await guide.getByRole('button', { name: 'Dismiss guide' }).tap()
+  await open.tap()
+  await chat.getByRole('button', { name: 'Guide rescan' }).tap()
+  await expect(guide).toBeVisible()
+  expect(sends).toBe(0)
+})
+
+test('long answers and untrusted tools cannot hide or auto-start the camera controls', async ({ page }) => {
+  await page.route(/\/capture\/ask$/, route => route.fulfill({ json: {
+    answer: 'Inspect the tags. '.repeat(180), cameraAction: 'find:chair', actions: [{ id: 'find:chair' }],
+  } }))
+  await startArScan(page)
+  await place(page, .95)
+  const chat = page.getByRole('dialog', { name: 'Ask Companion' })
+  await page.getByRole('button', { name: 'Ask Companion' }).tap()
+  await chat.getByRole('textbox', { name: 'Question' }).fill('How many seats did I see?')
+  await chat.getByRole('button', { name: 'Send question' }).tap()
+  await expect(chat.getByRole('button', { name: 'Find chair' })).toBeInViewport()
+  await expect(page.locator('.fp-guide')).toBeHidden()
+  await page.screenshot({ path: test.info().outputPath('long-reply.png') })
+  await chat.locator('.sc-scroll').evaluate(el => el.scrollTop = el.scrollHeight)
+  await expect(chat.getByRole('button', { name: 'Find a tag' })).toBeInViewport()
+  await expect(chat.getByRole('button', { name: 'Guide rescan' })).toBeInViewport()
+})
+
+test('the live walk prioritizes matching ideas and compares later tags without sharing them', async ({ page }) => {
+  await startArScan(page)
+  let sends = 0
+  await page.route(/\/capture\/ask$/, route => {
+    sends++
+    return route.fulfill({ json: { answer: 'A possible plant.' } })
+  })
+  const observe = async (names: string[]) => page.evaluate(labels => {
+    type Hooks = { placeThings(things: Array<{ label: string, x: number, y: number, z: number }>): Promise<boolean> }
+    return (window as unknown as { __playwright_hooks: Hooks }).__playwright_hooks.placeThings(
+      labels.map((label, i) => ({ label, x: .4 * i, y: 1, z: -8 })))
+  }, names)
+  await observe(['fern', 'flower'])
+  await page.locator('.walk-companion').getByRole('button', { name: 'Ask Companion' }).tap()
+  const chat = page.getByRole('dialog', { name: 'Ask Companion' })
+  await expect(chat.getByRole('button', { name: 'Write a garden poem' })).toBeVisible()
+  await chat.getByRole('textbox', { name: 'Question' }).fill('What do you see?')
+  await chat.getByRole('button', { name: 'Send question' }).tap()
+  await expect(chat).toContainText('A possible plant.')
+  await observe(['fern', 'flower', 'private planter'])
+  await chat.getByRole('button', { name: 'What changed?' }).tap()
+  await chat.getByRole('button', { name: 'Send question' }).tap()
+  await expect(chat).toContainText('private planter · 0 → 1')
+  await chat.getByRole('button', { name: 'Clear conversation' }).tap()
+  await chat.getByRole('textbox', { name: 'Question' }).fill('What changed?')
+  await chat.getByRole('button', { name: 'Send question' }).tap()
+  await expect(chat).toContainText('first look')
+  expect(sends).toBe(1)
+})
+
+test('a live question crosses the local Scan API, carries its subject and offers a real camera match', async ({ page }) => {
+  const { startSceneFixture } = await import('./unit/server/scene_agent_fixture')
+  const fx = await startSceneFixture()
+  try {
+    // Forward the exact client body to the disposable server. Only the sign-in and Hub are fixtures.
+    await page.route(/\/capture\/ask$/, async route => {
+      const response = await fx.server.post('/capture/ask', route.request().postDataJSON(), { bearer: fx.bearer })
+      await route.fulfill({ status: response.status, contentType: 'application/json', body: response.text })
+    })
+    await startArScan(page)
+    await place(page, .28)
+    await page.locator('.walk-companion').getByRole('button', { name: 'Ask Companion' }).tap()
+    const chat = page.getByRole('dialog', { name: 'Ask Companion' })
+    const send = async (question: string) => {
+      await chat.getByRole('textbox', { name: 'Question' }).fill(question)
+      await chat.getByRole('button', { name: 'Send question' }).tap()
+    }
+    await send('Inventory the chairs in this office.')
+    await expect(chat.getByRole('log')).toContainText('Simulated inventory response')
+    await send('How many of those are there?')
+    await expect(chat.getByRole('log')).toContainText('1 match for “chair”. 1 needs review.')
+    await chat.getByRole('button', { name: 'Find chair', exact: true }).tap()
+    await expect(chat).toBeHidden()
+    await expect(page.locator('.is-companion-match[aria-label="chair"] .fp-ar-dot')).toBeInViewport()
+    expect(fx.requests).toHaveLength(2) // First question and tool result. The count needs no model.
+  } finally { await fx.stop() }
 })

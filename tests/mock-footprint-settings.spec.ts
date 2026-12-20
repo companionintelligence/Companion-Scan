@@ -99,7 +99,7 @@ test.describe('Settings', () => {
     await expect(row(page, 'Account')).toHaveCount(0)
     const titles = await page31.locator('.fp-set-group .fp-row-title').allTextContents()
     expect(titles).toEqual([
-      'Location', 'Appearance', 'Where things get named', 'Scan environment', 'Help and tips', 'Privacy policy', 'Account and deletion',
+      'Location', 'Appearance', 'Where things get named', 'Scan environment', 'Help and tips', 'Privacy policy', 'Manage or delete account',
       'Legal notices', 'Other devices', 'About',
     ])
     await expect(row(page, 'Appearance')).toContainText('Match phone')
@@ -245,7 +245,10 @@ test.describe('Settings', () => {
     await expect(lookUp).toHaveAttribute('aria-checked', 'true')
   })
 
-  test('Other devices and About\'s Developer tools', async ({ page }) => {
+  test('Other devices and About\'s Developer tools in a phone browser', async ({ page }) => {
+    await page.addInitScript(() => Object.defineProperty(navigator, 'userAgent', {
+      value: 'Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36 Chrome/131.0 Mobile Safari/537.36',
+    }))
     await scanServer(page)
     await openHome(page)
     await openSettings(page)
@@ -254,7 +257,7 @@ test.describe('Settings', () => {
     await page.goBack()
     await row(page, 'About').click()
     await row(page, 'Developer tools').click()
-    await expect(settings(page).locator('.fp-row-title')).toHaveText(['Camera check', 'Compass bench', 'Smoke page', 'Gimbal link', 'Auto photos'])
+    await expect(settings(page).locator('.fp-row-title')).toHaveText(['Camera check', 'Compass bench', 'Smoke page', 'Auto photos'])
     await expect(settings(page).getByRole('switch', { name: 'Auto photos' })).toHaveAttribute('aria-checked', 'true')
   })
 })

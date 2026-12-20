@@ -55,6 +55,8 @@ test('Home says what A06 and A07 say', () => {
     connect: 'Connect',
     noRooms: 'No rooms yet',
     choosePlace: 'Choose a place',
+    sharedRoom: 'Start or join a room',
+    sharedRoomLine: 'Scan with a second device',
     emptyPlan: 'Each room you scan joins this plan.',
     lookAround: 'Look around in 3D',
     trayHeading: 'Not lined up yet',
@@ -78,7 +80,6 @@ test('the ways to scan are the design\'s, in its order, and only Whole home and 
   assert.deepEqual(WAYS.map((way) => [way.title, way.line]), [
     ['Whole home', 'One walk through every room, saved as one plan.'],
     ['Object', 'One thing in 3D, scanned as you circle it.'],
-    ['Person', 'A 3D recording of someone moving.'],
     ['Tripod', 'The room\'s shape from 3 to 5 spots. No walking needed.'],
     ['Video', 'The room\'s shape from a video.'],
     ['Photos', 'The room\'s shape from 20 or more photos.'],
@@ -556,7 +557,7 @@ test('A06: an empty place shows its dots and the ways to scan, and the banner on
   assert.equal(shown(byId('home-look-around')), false, 'nothing to look around in')
   assert.equal(shown(byId('home-rooms')), false)
   assert.equal(text(byId('home-ways-heading')), 'Ways to scan')
-  assert.deepEqual(wayIds(byId('home-ways')), ['whole-home', 'object', 'person', 'tripod', 'video', 'photos', 'iphone'])
+  assert.deepEqual(wayIds(byId('home-ways')), ['whole-home', 'object', 'tripod', 'video', 'photos', 'iphone'])
   assert.equal(shown(byId('home-ways-off')), false)
   assert.equal(shown(byId('start-ar-btn')), true)
   assert.equal(shown(byId('home-use-tripod')), false)
@@ -593,7 +594,7 @@ test('A06b1: a phone that can\'t scan as you walk puts Tripod first and sets Who
   const ways: WayId[] = []
   const { home, byId, shown, text } = drawHome({ way: (id) => ways.push(id) })
   home.update(state({ live: false }))
-  assert.deepEqual(wayIds(byId('home-ways')), ['tripod', 'video', 'photos', 'person', 'iphone'])
+  assert.deepEqual(wayIds(byId('home-ways')), ['tripod', 'video', 'photos', 'iphone'])
   const off = byId('home-ways-off')
   assert.ok(shown(off))
   assert.equal(off.getAttribute('role'), 'group')

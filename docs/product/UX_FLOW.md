@@ -87,7 +87,7 @@ flowchart TD
   end
 
   subgraph process ["Phase 3 - Guided processing - server queue"]
-    D1["Prepare -> Understand -> Reconstruct -> Publish"]
+    D1["Understand -> Reconstruct -> Publish"]
     D2["lingbot-map-reconstruct -> point cloud + poses"]
     D3["splat-train -> splat.ply"]
     D4["splat-detect -> interactions.json boxes"]
@@ -347,12 +347,12 @@ The everyday user must understand there are **four distinct capture pipelines**,
 
 **Gaps:**
 - There is no "1. Import 2. Align 3. Reconstruct 4. Export" sequence telling a non-expert what to do next beyond the Guided Processing steps.
-- Heavy jargon remains ("ENU", "semantic pass").
-- Placeholder jobs still run when asked for, though G22 took `merge-points` and `extract-layers` out of the Advanced queue.
+- Coordinate labels such as ENU still need a plain-language explanation.
+- Legacy jobs still have API history. The scanner and editor defaults are documented in [Scanner rehearsals](SCANNER_REHEARSALS.md).
   - They report `completed`, and the job list prints their `No-op:` result.
-  - The guided Prepare and Understand steps say in their own copy that indexing, layer extraction and semantic analysis are not built yet.
+  - The editor hides Prepare. Understand links matching Things across scans. Only builds with `VITE_ENABLE_PLACEHOLDER_JOBS=true` offer the experimental Prepare button and the two no-op queue entries.
   - Real alignment today is the gizmo, the Alignment checks' Apply and Match to neighbour's Accept match. `align-scan` queues an alignment check for every unplaced scan; each proposes, and nothing moves until a person applies it (`tests/unit/server/align_scan.test.ts`).
-- **Scans** in Show narrows the scans drawn to the newest of each room. There is no before/after diff of two visits.
+- **Scans** in Show narrows the scans drawn to the newest of each room. Ask Companion can compare positioned label counts for two selected visits with distinct times. A visual difference overlay remains open.
 - Esc goes back one step: the open menu, the tool, the picked thing, then the room. The editor has no other keyboard shortcuts.
 
 **Where "4D" (time) is visible today:**
@@ -378,14 +378,14 @@ The two senses of "4D" are distinguished in ADR 0006.
 **User goal:** turn raw scans into richer artifacts (dense point clouds, splats, detected objects) without understanding the pipeline.
 
 **One queue, two UI surfaces — do not conflate them:**
-- **A scan's page.** Under **Advanced**, **Guided Processing** shows the editor-driven stages: preparation, understanding, reconstruction and publishing. The **Advanced queue** is for expert use.
+- **A scan’s page.** Under **Advanced**, Guided Processing offers Understand, Reconstruct and Publish. Send summary shares counts separately. The Advanced queue is for expert use.
 - **`optimize-scan`**, the GLB optimizer, writes `.opt.glb` / `.lodN.glb` / `.manifest.json`. This is where **progressive LOD** comes from.
   - It runs through the *same* WorldJob queue (`docs/adr/0003-merged-job-system.md`).
   - It keeps its own surface: transient scan-status text ("Optimization queued…" / "Optimizing (quantize/draco/LODs)…").
   - It is filtered *out* of the job list, so upload bursts cannot crowd out the reconstruction jobs.
 
 **World job types (24):** the `WorldJobType` union in `src/world/types.ts`; [`../architecture.md`](../architecture.md) § World Job Types & Processing describes them.
-- **The Advanced queue's `#job-type` select** offers 12 of them (`POST /worlds/:slug/jobs`): `ingest`, `semantic-pass`, `depth-reconstruct`, `thing-correspondence`, `lingbot-map-reconstruct`, `splat-train`, `splat-detect`, `splat-finish`, `sensenova-vision`, `export-world`, `place-register` and `align-scan`. `extract-layers` and `merge-points`, which compute nothing, are no longer offered (G22, `tests/unit/node/honest_placeholders.test.ts`).
+- **The Advanced queue’s `#job-type` select** offers 12 jobs by default (`POST /worlds/:slug/jobs`). They are `depth-reconstruct`, `thing-correspondence`, `lingbot-map-reconstruct`, `splat-train`, `splat-detect`, `grounded-sam2`, `object-mesh`, `splat-finish`, `sensenova-vision`, `export-world`, `place-register` and `align-scan`. See [queue tests](../../tests/unit/node/honest_placeholders.test.ts).
   - A job that reads one scan needs a selected scan (`SCAN_REQUIRED_JOB_TYPES`, `src/world/job-types.ts`). The line under the select says whether the chosen job runs on the selected scan or the whole Place, and **Queue Job** refuses a scan-backed job with no scan selected.
 - **Other surfaces:**
   - Splat tools queue `splat-train` and `splat-detect` with their own payload.
@@ -460,7 +460,7 @@ The two senses of "4D" are distinguished in ADR 0006.
 - A missing GPU tool writes a **`skipped` manifest with a remediation hint**, and the job still shows `completed`.
 
 **Gaps:**
-- **Planned-vs-real is half visible.** Four job types (`ingest`, `extract-layers`, `merge-points`, `semantic-pass`) write only plan/placeholder metadata and still report `completed`. Their result starts `No-op:`, and the job list prints it, but the status word is the same.
+- **Historical runs.** Four job types (`ingest`, `extract-layers`, `merge-points`, `semantic-pass`) write only placeholder metadata. The editor hides their launch controls by default. Older runs can still report `completed` with a `No-op:` result. See [editor tests](../../tests/mock-editor-scan-pick.spec.ts).
 - **When-to-run-which is only partly in the UI.** The Advanced queue says when a job needs a scan, but not its other prerequisites:
   - `splat-detect` needs a trained splat first;
   - `splat-train` needs a keyframe session.

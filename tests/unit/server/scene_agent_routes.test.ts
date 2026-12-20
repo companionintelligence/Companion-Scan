@@ -1,12 +1,10 @@
 /** Exercise the production middleware, auth and Place readers. The only model is a loopback HTTP fixture. */
 import assert from 'node:assert/strict'
-import { once } from 'node:events'
 import * as fs from 'node:fs/promises'
-import { createServer } from 'node:http'
 import { test, type TestContext } from 'node:test'
 import { companionSession, defaultWorldTokens, SIGN_IN_ON, startServer, writeWorldLike } from './server_core_harness.ts'
+import { completion, poolKey, startQueuedSceneFixture } from './scene_agent_fixture.ts'
 
-const poolKey = 'synthetic-private-pool-key'
 const live = {
   observations: [{ kind: 'chair', count: 4, uncertain: 1 }], truncated: false,
   tracking: true, photos: 12, planes: { floors: 1, walls: 3, ceilings: 0 },
@@ -15,37 +13,10 @@ const question = 'Which chair detections should I review?'
 const saved = '/worlds/default/ask'
 const capture = '/capture/ask'
 
-type HubRequest = {
-  url?: string
-  authorization?: string
-  body: { model: string; messages: Array<{ role: string; content: string }>; tools?: unknown[] }
-}
-function completion(content: string, tool_calls?: unknown[]) {
-  return { choices: [{ message: { role: 'assistant', content, tool_calls }, finish_reason: tool_calls ? 'tool_calls' : 'stop' }] }
-}
-
 async function fixture(t: TestContext, options: Record<string, string> = {}, prepare?: Parameters<typeof startServer>[1]) {
-  const requests: HubRequest[] = []
-  const replies: Array<() => Promise<{ status?: number; data: unknown }>> = []
-  const hub = createServer(async (req, res) => {
-    let raw = ''
-    for await (const chunk of req) raw += chunk
-    requests.push({ url: req.url, authorization: req.headers.authorization, body: JSON.parse(raw) })
-    const next = replies.shift()
-    const reply = next ? await next() : { status: 500, data: { error: 'unexpected request' } }
-    res.writeHead(reply.status ?? 200, { 'Content-Type': 'application/json' }).end(JSON.stringify(reply.data))
-  })
-  hub.listen(0, '127.0.0.1')
-  await once(hub, 'listening')
-  t.after(() => { hub.closeAllConnections(); hub.close() })
-  const address = hub.address()
-  assert(address && typeof address !== 'string')
-  const server = await startServer({
-    OLLAMA_HOST: 'http://127.0.0.1:' + address.port + '/api/inference/pool',
-    OLLAMA_API_KEY: poolKey, OLLAMA_MODEL: 'vision:4b', SCAN_AGENT_MODEL: 'chat:4b', ...options,
-  }, prepare)
-  t.after(() => server.stop())
-  return { server, requests, replies }
+  const result = await startQueuedSceneFixture(options, prepare)
+  t.after(result.stop)
+  return result
 }
 
 test('live questions require an account and only offer views, never dispatch actions or forward credentials', async t => {
@@ -267,5 +238,34 @@ test('disabling the agent holds even with a valid account and configured Hub', a
   const result = await server.post(capture, { question, live }, { bearer: await companionSession() })
   assert.equal(result.status, 503)
   assert.equal(result.json<{ code: string }>().code, 'unconfigured')
+  assert.equal(requests.length, 0)
+})
+
+test('rescan differences compare only the selected dated scans in capture order without consulting a model', async t => {
+  const { server, requests } = await fixture(t, {}, async ({ scansDir }) => {
+    for (const [index, label] of ['chair', 'monitor', 'bicycle'].entries()) {
+      const name = scansDir + '/180000000000' + index + '_sample'
+      await fs.writeFile(name + '.glb', new Uint8Array(2048))
+      await fs.writeFile(name + '.json', JSON.stringify({
+        capturedAt: '2026-11-1' + index + 'T18:00:00.000Z',
+        detections: [{ label, confidence: 0.95, worldPos: { x: 1, y: 0.4, z: 2 }, placement: 'depth' }],
+      }))
+    }
+  })
+  const { editor } = await defaultWorldTokens(server)
+  const world = JSON.parse(await fs.readFile(server.worldsDir + '/default.json', 'utf8'))
+  const scans: { filename: string; scanId: string }[] = world.scans
+  const ids = scans.sort((a, b) => b.filename.localeCompare(a.filename)).map(s => s.scanId)
+  const ask = (scanIds: string[]) => server.post(saved, { question: 'What changed after rescanning?', scanIds }, { bearer: editor })
+  const compared = await ask(ids.slice(1))
+  assert.equal(compared.status, 200)
+  const data = compared.json<{ answer: string; mode: string }>()
+  assert.equal(data.mode, 'evidence')
+  assert.match(data.answer, /chair 1 → 0/)
+  assert.match(data.answer, /monitor 0 → 1/)
+  assert.match(data.answer, /cannot establish/)
+  assert(!compared.text.includes('bicycle') && !compared.text.includes('_sample'))
+  for (const selection of [ids.slice(1, 2), ids]) assert.match((await ask(selection)).text, /Select two saved scans/)
+  assert.equal((await ask([ids[1], 'unknown'])).status, 409)
   assert.equal(requests.length, 0)
 })

@@ -48,7 +48,7 @@ test('Home with its boot line is under the ceiling on every device class, and th
   // Pinned to the measured worst of those, so a copy change moves this on purpose: a browser on A06b1 with the
   // Not answering card, the can't-build line under Photos and a scan waiting.
   const worst = noLive.filter((c) => !c.shell)[0]!
-  assert.equal(worst.words.withBootHelp, 111, worst.deviceName + ' reads ' + worst.words.withBootHelp + ' words, not 111')
+  assert.equal(worst.words.withBootHelp, 114, worst.deviceName + ' reads ' + worst.words.withBootHelp + ' words, not 114')
 })
 
 test('the boot line each device class can draw, worst case', () => {
@@ -123,11 +123,11 @@ test('the longest no-runtime line is twelve words', () => {
   assert.equal(showArHelpWordsMax(), 12)
 })
 
-test('the mock\'s Home is charged nothing, and stays at 76 words', () => {
+test('the mock\'s Home is charged nothing, and stays at 83 words', () => {
   const mock = homeWords(HOME_MOCK.state, HOME_MOCK.device)
   assert.equal(mock.bootHelp, 0)
   assert.equal(mock.withBootHelp, mock.total)
-  assert.equal(mock.total, 80, 'the mock\'s Home before the camera, as startup_word_budget.test.ts pins it')
+  assert.equal(mock.total, 83, 'the mock\'s Home before the camera, as startup_word_budget.test.ts pins it')
 })
 
 test('the boot writer covers every device class the probe can produce', () => {

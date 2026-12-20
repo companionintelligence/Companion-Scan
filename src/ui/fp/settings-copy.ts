@@ -43,7 +43,8 @@ export const SETTINGS_COPY = {
   appearance: 'Appearance',
   help: 'Help and tips',
   privacy: 'Privacy policy',
-  accountDeletion: 'Account and deletion',
+  accountDeletion: 'Manage or delete account',
+  accountDestination: 'Opens Companion Hub in your browser.',
   legal: 'Legal notices',
   otherDevices: 'Other devices',
   about: 'About',
@@ -127,6 +128,7 @@ function listText(items: readonly string[]): string {
 
 export const ACCOUNT_COPY = {
   title: 'Companion Account',
+  access: 'Access and data',
   signOut: 'Sign out',
   signIn: 'Sign in with Companion Account',
   signInLine: 'Finds your server and Companion Memory on your account.',

@@ -150,6 +150,9 @@ import { PHONE_CODE_LABEL, SCAN_QR_LABEL } from '../../src/ui/pair-entry.ts'
  * only the Playwright spec's parity saw it. Counted, the first run is 197 at worst and Home is 120 in a browser and 147
  * in the apps. Nothing is left over on the first run: a new line of copy there has to replace one.
  *
+ * The shared-room row adds ten words. Keeping experimental person capture off removes seven.
+ * Including boot help, the default Home now reaches 123 words in browsers and 150 in the apps.
+ * The first-run copy and its ceiling do not change.
  * The phone apps' first run has its own ceiling, APP_FIRST_RUN_WORDS_MAX.
  */
 export const WORDS_BEFORE_CAMERA_MAX = 197
@@ -515,7 +518,9 @@ export function homeText(state: HomeState, extras: HomeExtrasCopy = homeExtrasCo
     ...(state.noServer ? [HOME_COPY.noServer, HOME_COPY.connect] : []),
     ...(state.problem ? [serverProblemText(SERVER_CARDS[state.problem].problem, HOME_SERVER_NAME), ...SERVER_CARDS[state.problem].buttons] : []),
     FIRST_PLACE_NAME,
-    ...(state.read ? [placeMeta(0, 0), HOME_COPY.emptyPlan] : []),
+    ...(state.read ? [placeMeta(0, 0)] : []),
+    HOME_COPY.sharedRoom, HOME_COPY.sharedRoomLine,
+    ...(state.read ? [HOME_COPY.emptyPlan] : []),
     HOME_COPY.ways,
     ...on.flatMap((way) => [
       way.title, way.line,

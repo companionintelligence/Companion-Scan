@@ -137,6 +137,37 @@ button.scene-companion-trigger {
   padding: 0 18px;
   scrollbar-width: thin;
 }
+.scene-companion .sc-walk-tools {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--scan-sheet-edge);
+}
+.scene-companion .sc-walk-tools button, .scene-companion article > button.sc-highlight {
+  border: 1px solid var(--scan-control-line);
+  border-radius: 12px;
+  gap: 6px;
+  background: var(--card);
+}
+.scene-companion .sc-walk-tools [aria-expanded=true], .scene-companion article > button.sc-highlight {
+  background: var(--primary);
+  color: var(--primary-foreground);
+}
+.scene-companion article > button.sc-highlight {
+  width: 100%;
+  margin: 0 0 8px;
+  overflow-wrap: anywhere;
+}
+.scene-companion .sc-picker:not([hidden]) ~ * { display: none; }
+.scene-companion .sc-picker p { padding: 12px 0; color: var(--muted-foreground); }
+.scene-companion .sc-picker button {
+  width: 100%;
+  justify-content: space-between;
+  border-bottom: 1px solid var(--scan-sheet-edge);
+  overflow-wrap: anywhere;
+}
+.scene-companion .sc-picker span { color: var(--muted-foreground); }
 .scene-companion h3 { font: var(--scan-type-sheet); letter-spacing: -.4px; margin: 20px 0 12px; }
 .scene-companion .sc-ideas button {
   width: 100%;
@@ -207,13 +238,25 @@ button.scene-companion-trigger {
     width: min(396px, calc(100vw - 20px - env(safe-area-inset-right, 0px) - env(safe-area-inset-left, 0px)));
     height: min(462px, calc(var(--vv-h, 100dvh) - var(--sc-gap) - 20px));
   }
-  .scene-companion[data-surface=scanner] { max-height: max(380px, 54dvh); }
+  /* Leave a live strip of camera in view. Keep long answers and the evidence
+     together in the scroll area while the keyboard resizes the visual viewport. */
+  .scene-companion[data-surface=scanner] {
+    height: min(630px, 72dvh, calc(var(--vv-h, 100dvh) - var(--sc-gap) - 16px));
+  }
+  .scene-companion[data-surface=scanner]:has(.sc-log article, .sc-picker:not([hidden])) {
+    height: min(714px, 80dvh, calc(var(--vv-h, 100dvh) - var(--sc-gap) - 16px));
+  }
   .scene-companion header { padding-block: 6px; }
   .scene-companion header .sc-orb { width: 48px; height: 48px; }
   .scene-companion h3 { font-size: 18px; margin-top: 12px; }
   .scene-companion form { padding-block: 8px; }
 }
 @media (max-height: 430px) {
+  .scene-companion .sc-walk-tools { padding-block: 2px; }
+  .scene-companion[data-surface=scanner], .scene-companion[data-surface=scanner]:has(.sc-log article, .sc-picker:not([hidden])) {
+    height: calc(var(--vv-h, 100dvh) - var(--sc-gap) - 8px);
+    grid-template-rows: auto minmax(80px, 1fr) auto;
+  }
   .scene-companion h3 { display: none; }
   .scene-companion .sc-ideas button { min-height: 44px; }
   .scene-companion textarea { height: 30px; }

@@ -9,6 +9,7 @@
  * pointing at a control that is not there ({@link signInOffered}).
  */
 import { appHasNoServer, isCapacitorShell, isDesktopShell } from '../shared/api-base.ts'
+import { PERSON_CAPTURE_ENABLED } from '../capture/person-capture-feature.ts'
 import { headsetGuidance } from './platform-advice.ts'
 import { openShellDialog } from './shell-dialog.ts'
 
@@ -100,7 +101,9 @@ const SCANNER_CONTROLS: ControlLine[] = [
   { name: 'Photos for 3D', text: 'sends photos to your Scan server as you walk, to build the room in 3D.', needsServer: true },
   { name: 'Pause photos', text: 'stops taking photos for a moment. The scan goes on.' },
   { name: 'Add a thing', text: 'names a thing the scan missed: aim at it, then tap.' },
-  { name: 'Record a person here', text: 'records a person, as a 4D clip.', needsServer: true },
+  ...(PERSON_CAPTURE_ENABLED ? [
+    { name: 'Record a person here', text: 'records a person, as a 4D clip.', needsServer: true },
+  ] : []),
   // Shown only where the iOS plugin says RoomPlan runs (roomModelOffered in src/main.ts).
   { name: 'Room outline', text: '(iPhone with LiDAR) is optional for room and whole-home scans. Turn it on to scan the walls with RoomPlan when you save.', places: ['phone'] },
   { name: 'Check it lines up', text: 'checks a lined-up scan still sits where the place is.' },

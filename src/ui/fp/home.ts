@@ -151,7 +151,7 @@ export interface Home {
   drawFloors(floors: HomeFloors | null): void
 }
 
-/** The ways that need a phone that scans as you walk. Person stays: it can be filmed (A06b1). */
+/** The ways that need a phone that scans as you walk. */
 const LIVE_WAYS: ReadonlySet<WayId> = new Set<WayId>(['whole-home', 'object'])
 /** The order with no live scanning (A06b1): Tripod first, then what still works. */
 const NO_LIVE_ORDER: readonly WayId[] = ['tripod', 'video', 'photos', 'person', 'iphone']
@@ -439,7 +439,7 @@ export function mountHome(doc: Document, container: HTMLElement, startButton: HT
     placeHead,
     meta,
     handlers.sharedRoom ? fpRow(doc, {
-      title: 'Start or join a room', secondary: 'Scan with a second device',
+      title: HOME_COPY.sharedRoom, secondary: HOME_COPY.sharedRoomLine,
       icon: 'map-pin', trailing: { kind: 'chevron' }, onClick: handlers.sharedRoom,
     }) : null,
     plan,

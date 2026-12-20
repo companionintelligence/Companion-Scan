@@ -172,7 +172,7 @@ test.describe('scanner startup budget', () => {
     expect(model.total, 'words shown before the camera').toBeLessThanOrEqual(WORDS_BEFORE_CAMERA_MAX)
 
     // Every way to scan is on Home, with no drawer to open, and Scan a room is pinned at its foot.
-    for (const id of ['whole-home', 'object', 'person', 'tripod', 'video', 'photos']) {
+    for (const id of ['whole-home', 'object', 'tripod', 'video', 'photos']) {
       await expect(page.locator('#home-way-' + id), id).toBeVisible()
     }
     await expect(page.locator('#home-ways-off')).toBeHidden()

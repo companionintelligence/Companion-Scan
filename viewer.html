@@ -775,10 +775,12 @@
                     <div class="ed-say">Choose a step for this scan. Originals and existing layers stay intact.</div>
                     <div class="ed-say job-target" id="job-target-guided" hidden></div>
                     <div class="processing-flow" id="processing-flow">
-                      <div class="processing-step"><div><strong>1. Prepare</strong><span>Indexing and layer extraction are not built yet. Both log a no-op.</span></div><button class="ed-btn is-line" data-workflow="prepare" aria-describedby="job-target-guided">Prepare</button></div>
-                      <div class="processing-step"><div><strong>2. Understand</strong><span>Link durable Things. Semantic analysis is not built yet and logs a no-op.</span></div><button class="ed-btn is-line" data-workflow="understand" aria-describedby="job-target-guided">Understand</button></div>
-                      <div class="processing-step"><div><strong>3. Reconstruct</strong><span>Build a dense map or photoreal splat from keyframes.</span></div><button class="ed-btn is-line" data-workflow="reconstruct" aria-describedby="job-target-guided">Reconstruct</button></div>
-                      <div class="processing-step"><div><strong>4. Publish</strong><span>Send the original model, splat, tags, notes, custom fields and GPS address to Companion Memory. Prepare a world export.</span></div><button class="ed-btn is-line" data-workflow="publish" aria-describedby="job-target-guided">Publish</button></div>
+                      <template id="prepare-preview">
+                        <div class="processing-step"><div><strong>Prepare</strong><span>Indexing and layer extraction are not built yet. Both log a no-op.</span></div><button class="ed-btn is-line" data-workflow="prepare" aria-describedby="job-target-guided">Prepare</button></div>
+                      </template>
+                      <div class="processing-step"><div><strong>Understand</strong><span>Link durable Things across scans.</span></div><button class="ed-btn is-line" data-workflow="understand" aria-describedby="job-target-guided">Understand</button></div>
+                      <div class="processing-step"><div><strong>Reconstruct</strong><span>Build a dense map or photoreal splat from keyframes.</span></div><button class="ed-btn is-line" data-workflow="reconstruct" aria-describedby="job-target-guided">Reconstruct</button></div>
+                      <div class="processing-step"><div><strong>Publish</strong><span>Send the original model, splat, tags, notes, custom fields and GPS address to Companion Memory. Prepare a world export.</span></div><button class="ed-btn is-line" data-workflow="publish" aria-describedby="job-target-guided">Publish</button></div>
                     </div>
                     <div class="processing-step">
                       <div><strong>Share counts only</strong><span id="summary-scope">Send common label counts and separate unreviewed photo sightings to Companion Memory. Repeated sightings may show one object. Media, locations and notes stay here.</span></div>
@@ -790,8 +792,6 @@
                     <summary><span class="ed-row-words"><span class="ed-row-title">Advanced queue</span><span class="ed-row-sub">Run an individual job when you need a specific artifact.</span></span></summary>
                     <div class="ed-fold-body">
                     <select class="ci-select" id="job-type" aria-label="Processing job">
-                      <option value="ingest">Ingest</option>
-                      <option value="semantic-pass">Semantic pass</option>
                       <option value="depth-reconstruct">Depth reconstruct</option>
                       <option value="thing-correspondence">Thing correspondence</option>
                       <option value="lingbot-map-reconstruct">LingBot-Map reconstruct</option>

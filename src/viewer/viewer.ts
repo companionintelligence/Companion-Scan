@@ -270,6 +270,7 @@ import {
 } from './layer-rows'
 import { senseNovaFilesLine, senseNovaSummary, worldExportLink } from './job-results'
 import { jobRequiresScan } from '../world/job-types'
+import { isPlaceholderJobType } from '../shared/placeholder-jobs.ts'
 import { OBJECT_MESH_ENGINES, type ObjectMeshEngine } from '../shared/object-mesh'
 import { isServerSessionId } from '../shared/session-id'
 import { JobRequestRefused, guidedStatusLine, queueGuidedJobs, refusalMessage } from './guided-workflow'
@@ -309,6 +310,7 @@ import { mountSceneAuthoring } from './scene-authoring.ts'
 // Place composition remains opt-in while its building/floor/room editing flow
 // is refined. The static HTML stays hidden unless this build-time flag is set.
 const PLACE_COMPOSER_ENABLED = import.meta.env?.VITE_ENABLE_PLACE_COMPOSER === 'true'
+const PREVIEW_JOBS = import.meta.env?.VITE_ENABLE_PLACEHOLDER_JOBS === 'true'
 
 // The panels first: how wide they are and which are open is how much of the view is free (./editor-layout.ts).
 const panels = arrangeEditorLayout(() => panelsMoved())
@@ -7273,6 +7275,7 @@ const maskPayload = bindMaskControls(document.getElementById('grounded-sam2-opti
 
 async function queueJob(type: WorldJobType | 'memory-summary'): Promise<void> {
   if (!world) return
+  if (!PREVIEW_JOBS && type !== 'memory-summary' && isPlaceholderJobType(type)) return
   const options = type === 'object-mesh' ? {
     engine: document.querySelector<HTMLSelectElement>('#object-mesh-engine')?.value,
     objectId: document.querySelector<HTMLSelectElement>('#object-mesh-input')?.value,
@@ -7295,6 +7298,7 @@ async function queueJob(type: WorldJobType | 'memory-summary'): Promise<void> {
 async function queueSelectedJob(): Promise<void> {
   const select = document.getElementById('job-type') as HTMLSelectElement
   const type = select.value as WorldJobType
+  if (!type || (!PREVIEW_JOBS && isPlaceholderJobType(type))) return
   // A job that reads one scan's files has nothing to read without one, and the server refuses it (F-24).
   if (jobRequiresScan(type) && !selectedScanId) {
     renderJobTypeHint()
@@ -7342,19 +7346,27 @@ function renderJobTypeHint(): void {
 
 const GUIDED_WORKFLOWS: Record<string, WorldJobType[]> = {
   prepare: ['ingest', 'extract-layers'],
-  understand: ['semantic-pass', 'thing-correspondence'],
+  understand: ['thing-correspondence'],
   reconstruct: ['lingbot-map-reconstruct', 'splat-train'],
   publish: ['memory-push', 'export-world'],
 }
 
+// Preserve old reports, but keep jobs without a worker out of all ordinary launches.
+if (PREVIEW_JOBS) {
+  const template = document.querySelector<HTMLTemplateElement>('#prepare-preview')
+  if (template) template.replaceWith(template.content)
+  const select = document.querySelector<HTMLSelectElement>('#job-type')
+  select?.append(new Option('Ingest (no-op)', 'ingest'), new Option('Semantic pass (no-op)', 'semantic-pass'))
+}
+
 async function queueGuidedWorkflow(name: string, button: HTMLButtonElement): Promise<void> {
+  const types = GUIDED_WORKFLOWS[name]?.filter(type => PREVIEW_JOBS || !isPlaceholderJobType(type))
+  if (!types?.length) return
   if (!selectedScanId) {
     button.textContent = 'Select scan'
     setTimeout(() => { button.textContent = name[0].toUpperCase() + name.slice(1) }, 1500)
     return
   }
-  const types = GUIDED_WORKFLOWS[name]
-  if (!types) return
   button.textContent = 'Queuing...'
   setGuidedStatus(null)
   // A job the caller has no credential for (Publish's memory-push on an open install) is reported, and the rest still
@@ -12647,6 +12659,7 @@ if (solvedSplatId) {
     }
     return {
       slug: world.shareSlug, scanIds,
+      canCompare: scanIds?.length === 2,
       key: JSON.stringify([server, worldGen, world.worldId, activeProjectId, room, scanIds, accountState]),
       label: homePanelHost.placeName() + ' · ' + label,
     }

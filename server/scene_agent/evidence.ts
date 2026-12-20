@@ -1,0 +1,190 @@
+import { briefKind, type SceneTask } from '../../src/shared/scene-tasks.ts'
+import { sceneForTask } from '../agent_mcp/scene_brief.ts'
+import type { WorldProject } from '../../src/world/types.ts'
+import type { ScanInput } from '../agent_mcp/place_facts.ts'
+import type { SceneFacts } from './scene.ts'
+import { taskFor } from './scene.ts'
+
+type Message = { role: 'user' | 'assistant'; content: string }
+type EvidenceAnswer = { answer: string; toolsUsed: string[]; mode: 'evidence'; kind?: string }
+const answer = (text: string): EvidenceAnswer => ({ answer: text, mode: 'evidence', toolsUsed: [] })
+
+// Accept whole categories only. A modifier such as "red" must not collapse
+// a count of red chairs into a count of every chair in the room.
+function category(noun: string) {
+  const names = [noun, noun.replace(/ies$/, 'y'), noun.replace(/es$/, ''), noun.replace(/s$/, '')]
+  return names.map(briefKind).find(kind => kind !== 'object')
+}
+
+function mentionedKinds(text: string) {
+  const words = text.toLowerCase().match(/[a-z]+/g) ?? []
+  const found = new Set<string>()
+  for (let i = 0; i < words.length; i++) {
+    for (let n = Math.min(4, words.length - i); n > 0; n--) {
+      const match = category(words.slice(i, i + n).join(' '))
+      if (!match) continue
+      found.add(match)
+      i += n - 1
+      break
+    }
+  }
+  return found
+}
+
+/** History may identify a subject, never supply its count or assert it exists.
+ * Stop at a topic switch or ambiguous reference. Ignore assistant claims. */
+export function followUpKind(task: SceneTask, question: string, history: Message[]) {
+  if (!/\b(it|them|those|these|that one|they|ones|how many now)\b/i.test(question) || mentionedKinds(question).size) return
+  for (const message of history.slice().reverse()) {
+    if (message.role !== 'user') continue
+    const topic = taskFor({ question: message.content, history: [] })
+    if (topic !== 'overview' && topic !== task) return
+    const kinds = mentionedKinds(message.content)
+    if (kinds.size) return kinds.size === 1 ? [...kinds][0] : undefined
+  }
+}
+
+export const asksForChanges = (text: string) =>
+  /\b(what(?:'s| has)? changed|what(?:'s| is) different|changes since|compare (?:the |these |both )?(?:two )?(?:walks|scans|rescans))\b/i.test(text)
+
+/** Summarize only the two already-selected inputs. Combined Place counts
+ * de-duplicate across walks and therefore cannot be used as a baseline. */
+export function compareScans(world: WorldProject, inputs: readonly ScanInput[]): EvidenceAnswer {
+  const ordered = inputs.map(input => ({ input, time: Date.parse(input.scan.capturedAt ?? '') }))
+    .sort((a, b) => a.time - b.time)
+  const [older, newer] = ordered
+  if (ordered.length !== 2 || !older || !newer || !(older.time < newer.time)) {
+    return answer('Select two saved scans with distinct capture times to compare their recorded labels.')
+  }
+  const counts = (input: ScanInput) => new Map(sceneForTask(world, [input]).index
+    .filter(row => row.kind !== 'object').map(row => [row.kind, row.count]))
+  const first = counts(older.input)
+  const last = counts(newer.input)
+  const changed = [...new Set([...first.keys(), ...last.keys()])].filter(kind => first.get(kind) !== last.get(kind))
+  const changes = changed.slice(0, 6).map(kind => kind + ' ' + (first.get(kind) ?? 0) + ' → ' + (last.get(kind) ?? 0))
+  const summary = changes.length ? 'Positioned label counts, earlier → later\n' + changes.join('\n') +
+    (changed.length > 6 ? '\nOther categories changed too.' : '') : 'No differences in the available named label counts.'
+  return answer(summary + '\n\nCoverage and labels can differ between scans. This cannot establish whether anything moved, appeared or disappeared.')
+}
+
+function needsReview(facts: SceneFacts) {
+  const flagged = facts.index.filter(row => row.uncertain).sort((a, b) => b.uncertain - a.uncertain)
+  const list = flagged.slice(0, 5).map(row => row.kind + ' · ' + row.uncertain + ' of ' + row.count)
+  const prefix = list.length ? 'Check these labels first\n' + list.join('\n') +
+    (flagged.length > 5 ? '\nMore labels need review.' : '') + '\n\n' : 'No matches are flagged in this list. '
+  const partial = 'coverage' in facts.context && facts.context.inventory.truncated ? 'The list is partial. ' : ''
+  return answer(prefix + partial + 'A scan can still miss items or count them twice.')
+}
+
+function boundsFor(task: SceneTask, query: string) {
+  if (task === 'garden' && /\b(species|identify (?:it|them|this plant)|what kind of plant)\b/.test(query))
+    return 'A plant label cannot establish the species. Take a close-up of the leaves and flowers for a separate identification check.'
+  if (task === 'fort' && /\b(weight|hold|support|stable|safe|climb)\b/.test(query))
+    return 'The scan cannot tell what can support weight. Check the materials and supports in person and keep a way out clear.'
+  if (task === 'remodel' && /\b(remove|demolish|knock down|load[- ]bearing|wiring|plumbing)\b/.test(query))
+    return 'A scan cannot identify load-bearing walls or hidden utilities. Verify plans and consult a qualified professional before making changes.'
+  if (task === 'party' && /\b(capacity|fit|occupancy|clearance|how many (?:guests|people))\b/.test(query))
+    return 'Furniture labels cannot establish guest capacity or clearance. Count actual places to sit and measure the paths and exits in person.'
+  if (task === 'recipes' && /\b(edible|eat|safe|spoiled|fresh|allerg\w*)\b/.test(query))
+    return 'The scan cannot verify edibility, freshness or allergens. Check the ingredients in person and confirm dietary restrictions before choosing a recipe.'
+  return null
+}
+
+/** In replay even a small, correct count attracted invented details, and a
+ * model guessed a clearance from the word 'heater'. Keep these replies tied
+ * to observed labels. See docs/operations/SCENE_COMPANION.md. */
+export function evidenceAnswer(facts: SceneFacts, question: string, focus?: string): EvidenceAnswer | null {
+  const index = facts.index
+  const query = question.toLowerCase().trim()
+  if (facts.context.task === 'workshop') {
+    const notes: string[] = []
+    const check = (kinds: string[], prompt: string) => {
+      const labels = index.filter(row => kinds.includes(row.kind)).map(row => row.kind + (row.uncertain ? ' (check tag)' : ''))
+      if (labels.length) notes.push(labels.join(', ') + ' — ' + prompt)
+    }
+    check(['heater', 'oven', 'fireplace', 'stove'], 'Check what is close to the heat source against the equipment instructions.')
+    check(['power strip', 'cable', 'extension cord', 'cord', 'outlet', 'battery', 'charger'],
+      'Check the condition of the equipment and how it is connected.')
+    check(['paint', 'paint can'], 'Read the container label and verify storage conditions in person.')
+    check(['door', 'doorway', 'exit'], 'Check that the exit is accessible.')
+    if (!notes.length) notes.push('I have no specific matches to check. Inspect heat sources, electrical equipment, stored materials and exits in person.')
+    const title = /\bsafe\b/.test(query) ? 'I can’t verify fire safety from a scan. Check these possible matches in person.' : 'Possible labels to check in person'
+    return { answer: [title, ...notes,
+      'A scan cannot verify distances, contents, equipment condition or fire safety. Ask a qualified professional to assess the site.'].join('\n\n'),
+      mode: 'evidence' as const, toolsUsed: [] }
+  }
+  if (facts.context.task === 'recipes' && /\bonly (?:the )?ingredients i confirm\b/.test(query)) {
+    const food = new Set(['apple', 'banana', 'orange', 'egg', 'flour', 'tomato', 'potato', 'pepper', 'lemon', 'lime',
+      'avocado', 'cheese', 'pasta', 'rice', 'milk', 'bread', 'garlic', 'salad', 'carrot', 'broccoli', 'onion'])
+    const labels = index.filter(row => food.has(row.kind)).slice(0, 8)
+      .map(row => row.kind + (row.uncertain ? ' (check tag)' : ''))
+    return answer((labels.length ? 'Possible ingredients\n' + labels.join(', ') + '\n\n' : '') +
+      'Which ingredients have you checked and want to use? Include any allergies or dietary restrictions. A tag cannot confirm freshness or edibility.')
+  }
+  const limit = boundsFor(facts.context.task, query)
+  if (limit) return answer(limit)
+  const live = 'coverage' in facts.context ? facts.context : null
+  if (facts.context.task === 'fort' && /\b(build|make|plan|start|set up|put together)\b/.test(query)
+      && /\bfort\b/.test(query) && !/\b(how many|count|confirm(?:ed)?)\b/.test(query)) {
+    const materials = index.filter(row => ['blanket', 'pillow', 'sheet', 'cushion'].includes(row.kind))
+    const check = materials.filter(row => row.uncertain)
+    if (check.length) {
+      const options = materials.filter(row => row.count > row.uncertain).map(row => row.kind)
+      return { ...answer('First, check these tentative tags before using anything — ' +
+        check.map(row => row.kind).join(', ') + '. ' +
+        (options.length ? 'Other sightings to check for a soft base — ' + options.join(', ') + '. ' : '') +
+        'Start with a low outline on the floor and leave a clear way out. Which materials do you actually have?'),
+        kind: check[0]!.kind, toolsUsed: ['find_kind'] }
+    }
+  }
+  // A live inventory supplies categories, never the spatial relations between them.
+  if (live && /\b(?:is|are|was|were|whether)\b.*\b(?:in|inside|under|behind|above|below|beside|next to|on top of)\b/.test(query)) {
+    const kinds = mentionedKinds(query)
+    if (kinds.size >= 2) {
+      const check = index.filter(row => kinds.has(row.kind) && row.uncertain).map(row => row.kind)
+      return answer('I can’t tell where one item is relative to another from live tag counts.' +
+        (check.length ? ' Check the uncertain tag' + (check.length > 1 ? 's' : '') + ' first — ' + check.join(', ') + '.' : '') +
+        ' Look at both items together and check their positions in person.')
+    }
+  }
+  if (/\b(model|serial|part) numbers?\b/.test(query))
+    return answer('This summary contains no product numbers. Check the label on the item and record its identifier separately.')
+  if (live && /\b(width|height|length|how (?:wide|tall|long))\b/.test(query))
+    return answer('This live summary contains no dimensions. Measure the opening or object in person before relying on its size.')
+  if (/\bwhat if (?:the |that )?.+ (?:tag|label) is wrong\b/.test(query)) {
+    const kinds = mentionedKinds(query)
+    const match = kinds.size === 1 && index.find(row => kinds.has(row.kind))
+    if (match) return {
+      answer: 'Leave “' + match.kind + '” out of the plan until you can confirm the label. Check it from a different angle and review the tag.',
+      kind: match.kind, mode: 'evidence', toolsUsed: ['find_kind'],
+    }
+  }
+  if (live && asksForChanges(query)) {
+    return answer('I only have the current walk snapshot. ' + live.coverage.next +
+      ' Compare two saved scans to check how the recorded labels changed.')
+  }
+  if (/^(what (?:did you miss|is missing|should i (?:re)?scan next)|missed (?:objects?|items?|labels?)|coverage gaps?)\b/.test(query)) {
+    return answer('A missing label cannot tell me what was missed. ' + (live?.coverage.next ??
+      'Compare the photos with positioned objects and photograph obscured areas from another angle.'))
+  }
+  if (/\b(?:which|what) (?:objects?|items?|labels?|tags?|ones|detections)\b.*\b(?:uncertain|dubious|wrong|review|check|another angle|unsure|suspect)\b/.test(query) && !focus)
+    return needsReview(facts)
+  const count = /\b(?:how many|count(?: the)?|number of)\s+([a-z ]+?)(?=\s+(?:have|do|did|are|were|need|still|in this scan|so far)\b|[?.!,]|$)/.exec(query)
+  if (!count || /\b(fit|could|would|can|buy|enough|near|under|left|right|per|beside|inside|behind|above|below|next to)\b/.test(query)) return null
+  const noun = count[1]!.trim()
+  const pronoun = /^(?:of )?(?:them|these|those|these ones|those ones|now)$/.test(noun)
+  const kind = pronoun ? focus : category(noun)
+  if (!kind) return pronoun ? answer('Which label do you mean? Name one category to check its current count.') : null
+  const match = index.find(row => row.kind === kind)
+  if (!match) {
+    if ('dimensions' in facts.context && facts.context.inventory.photoCluesOnly.includes(kind))
+      return answer('“' + kind + '” appears only as a photo clue. I cannot count it as a positioned object. Review the photos.')
+    const partial = live?.inventory.truncated ? ' The live list is partial.' : ''
+    return answer('There is no “' + kind + '” match in the current list.' + partial + ' It may have been missed. Try another angle.')
+  }
+  const description = facts.context.source === 'live' ? 'Live detections can repeat the same item.' : 'These are positioned objects. Walks can overlap.'
+  const matches = match.count === 1 ? '1 match' : match.count + ' matches'
+  const review = match.uncertain === 1 ? '1 needs review.' : match.uncertain + ' need review.'
+  return { answer: 'I found ' + matches + ' for “' + match.kind + '”. ' + review + ' ' + description +
+    ' Use Find to inspect the matches.', mode: 'evidence' as const, toolsUsed: ['find_kind'], kind: match.kind }
+}

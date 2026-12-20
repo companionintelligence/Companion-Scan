@@ -3,7 +3,8 @@ import { publishVisibleViewport } from '../ui/keyboard.ts'
 import { overArSession } from '../ui/top-layer.ts'
 import { makeOrb, localReader } from './scene-orb.ts'
 import { installedDictation } from './scene-dictation.ts'
-import { SceneRequestError } from './scene-client.ts'
+import { GUIDE_QUESTION, SceneRequestError } from './scene-client.ts'
+import { tagCounts, walkChange } from './walk-context.ts'
 import './scene-companion.css'
 
 export interface SceneTurn { role: 'user' | 'assistant'; content: string }
@@ -14,25 +15,32 @@ export interface SceneReply {
   source?: string
   evidence?: string[]
   actions?: Array<{ id: string; label: string }>
+  /** Local camera intent only. Never hydrate this field from a server response. */
+  cameraAction?: string
 }
 
 export interface SceneCompanionOptions {
   host: HTMLElement
   surface: 'editor' | 'scanner'
   /** Change the key when the conversation would refer to another Place, visit, walk or account. */
-  scope: () => { key: string; label: string } | null
+  scope: () => { key: string; label: string; canCompare?: boolean } | null
   ask: (question: string, history: readonly SceneTurn[], signal: AbortSignal) => Promise<SceneReply>
+  /** Live tag names for the on-device picker only. Never add them to a turn. */
+  walkLabels?: () => string[]
   onAction?: (id: string) => void
 }
 
-const examples: Array<[LucideName, string, string]> = [
-  ['box', 'Inventory my office', 'Make an office inventory. Group similar items and flag possible duplicates.'],
-  ['move', 'Make space for a party', 'What furniture could I move for a party? Keep the exits clear and flag measurements to check.'],
-  ['house', 'Cook with what I have', 'What could I cook with the ingredients here? Ask about anything you can’t identify.'],
-  ['pencil', 'Write a garden poem', 'Write a short poem about my garden using details from this scan.'],
-  ['layers', 'Build a pillow fort', 'How could we build a pillow fort with the cushions and blankets here?'],
-  ['triangle-alert', 'Review workshop hazards', 'Which possible fire hazards in my workshop should I inspect in person? What can’t the scan tell us?'],
-  ['ruler', 'Plan a remodel', 'What should I measure or photograph before remodeling this space?'],
+const examples: Array<[LucideName, string, string, string[]]> = [
+  ['box', 'Inventory my office', 'Make an office inventory. Group similar items and flag possible duplicates.', ['desk', 'printer', 'monitor', 'laptop', 'keyboard']],
+  ['move', 'Make space for a party', 'What furniture could I move for a party? Keep the exits clear and flag measurements to check.', ['table', 'chair', 'armchair', 'sofa']],
+  ['house', 'Cook with what I have', 'Suggest a recipe using only ingredients I confirm. What do I need to check?', ['tomato', 'garlic', 'pasta', 'rice', 'egg', 'cheese', 'oven', 'refrigerator']],
+  ['pencil', 'Write a garden poem', 'Write a short poem about my garden using details from this scan.', ['plant', 'tree', 'flower', 'fern', 'bench', 'potted plant']],
+  ['layers', 'Build a pillow fort', 'How could we build a pillow fort with the cushions and blankets here?', ['blanket', 'pillow', 'cushion', 'sheet', 'sofa']],
+  ['triangle-alert', 'Review workshop hazards', 'Which possible fire hazards in my workshop should I inspect in person? What can’t the scan tell us?', ['saw', 'paint can', 'power strip', 'heater', 'workbench']],
+  ['ruler', 'Plan a remodel', 'What should I measure or photograph before remodeling this space?', ['window', 'cabinet', 'sink', 'doorway', 'wall']],
+  ['box', 'Check a PC build', 'Make a PC equipment checklist for this bench. Which part labels need a close-up?', ['computer', 'screwdriver', 'cable', 'keyboard', 'mouse']],
+  ['search', 'Check my packing', 'Help me pack. Which travel items should I double-check before leaving?', ['suitcase', 'backpack', 'charger', 'headphones']],
+  ['scan-line', 'Document a move-in', 'Make a short move-in photo checklist for this room. What is missing from the scan?', ['door', 'outlet', 'window', 'wall']],
 ]
 
 function control(name: string, icon: LucideName): HTMLButtonElement {
@@ -47,7 +55,7 @@ function control(name: string, icon: LucideName): HTMLButtonElement {
 let nextId = 0
 
 /** A HUD on the live and saved scenes. All text from scans, models and tools stays plain text. */
-export function mountSceneCompanion({ host, surface, scope, ask, onAction }: SceneCompanionOptions) {
+export function mountSceneCompanion({ host, surface, scope, ask, onAction, walkLabels }: SceneCompanionOptions) {
   const panel = document.createElement('section')
   panel.id = 'scene-companion-' + ++nextId
   panel.className = 'scene-companion'
@@ -115,9 +123,68 @@ export function mountSceneCompanion({ host, surface, scope, ask, onAction }: Sce
   let listening: AbortController | null = null
   let watch: number | undefined
   const history: SceneTurn[] = []
+  let previous: Map<string, number> | undefined
   const lifetime = new AbortController()
 
+  // Keep the two camera actions in reach even when the Hub returns only prose.
+  const tools = document.createElement('div')
+  const picker = document.createElement('div')
+  const find = control('Find a tag', 'search')
+  const guide = control('Guide rescan', 'scan-line')
+  picker.hidden = true
+  if (surface === 'scanner' && onAction && walkLabels) {
+    tools.className = 'sc-walk-tools'
+    picker.className = 'sc-picker'
+    picker.id = panel.id + '-picker'
+    find.append('Find a tag')
+    find.setAttribute('aria-controls', picker.id)
+    find.setAttribute('aria-expanded', 'false')
+    guide.append('Guide rescan')
+    tools.append(find, guide)
+    const top = document.createElement('div')
+    header.replaceWith(top)
+    top.append(header, tools)
+    scroller.prepend(picker)
+    guide.onclick = () => useTool('guide')
+    find.onclick = () => {
+      if (!key || active || listening) return
+      if (!picker.hidden) return hidePicker()
+      const counts = tagCounts(walkLabels())
+      counts.delete('object')
+      const prompt = document.createElement('p')
+      prompt.textContent = counts.size ? 'Choose a tag to highlight in the camera.' : 'No named tags yet. Scan an object or add one in Things.'
+      picker.append(prompt)
+      for (const [label, count] of [...counts].sort(([a], [b]) => a.localeCompare(b))) {
+        const choice = document.createElement('button')
+        choice.type = 'button'
+        choice.textContent = label
+        const number = document.createElement('span')
+        number.textContent = String(count)
+        choice.append(number)
+        choice.onclick = () => useTool('find:' + label)
+        picker.append(choice)
+      }
+      picker.hidden = false
+      find.setAttribute('aria-expanded', 'true')
+      scroller.scrollTop = 0
+    }
+  }
+
+  function hidePicker() {
+    picker.hidden = true
+    picker.replaceChildren()
+    find.setAttribute('aria-expanded', 'false')
+  }
+  function useTool(id: string) {
+    if (!key || active || listening || panel.hidden || scope()?.key !== key) return
+    close()
+    onAction?.(id)
+  }
+
   function update() {
+    tools.hidden = !key
+    find.disabled = guide.disabled = !!active || !!listening
+    if (active || listening || !key) hidePicker()
     clear.hidden = !log.childElementCount && !input.value
     submit.disabled = !input.value.trim() || !key || !!listening
     submit.hidden = !!active
@@ -165,6 +232,8 @@ export function mountSceneCompanion({ host, surface, scope, ask, onAction }: Sce
     })
   }
   function reset() {
+    hidePicker()
+    previous = undefined
     cancelDictation()
     reader.stop()
     active?.abort()
@@ -174,6 +243,9 @@ export function mountSceneCompanion({ host, surface, scope, ask, onAction }: Sce
     log.replaceChildren()
     more.open = false
     status.textContent = ''
+    // Clearing a walk or switching rooms can change the relevant examples
+    // while this panel stays open. A closed panel rebuilds them in open().
+    if (key && !panel.hidden && !lifetime.signal.aborted) suggest()
     update()
   }
   function refresh() {
@@ -204,8 +276,15 @@ export function mountSceneCompanion({ host, surface, scope, ask, onAction }: Sce
     if (extra) more.append(button)
     else more.before(button)
   }
-  if (surface === 'scanner') addPrompt('scan-line', 'What should I scan next?', 'What should I scan next? What detail is missing from my walk?', false)
-  examples.forEach(([icon, name, question], i) => addPrompt(icon, name, question, i >= (surface === 'scanner' ? 2 : 3)))
+  function suggest() {
+    for (const button of ideas.querySelectorAll('button')) button.remove()
+    const labels = new Set(key ? walkLabels?.() : [])
+    const score = (hints: string[]) => hints.filter(tag => labels.has(tag)).length
+    const ranked = examples.slice().sort((a, b) => score(b[3]) - score(a[3]))
+    if (surface === 'scanner') addPrompt('scan-line', 'What should I scan next?', GUIDE_QUESTION, false)
+    else if (scope()?.canCompare) addPrompt('layers', 'Compare these scans', 'What changed between these two scans?', false)
+    ranked.forEach(([icon, name, question], i) => addPrompt(icon, name, question, i >= (surface === 'scanner' ? 2 : 3)))
+  }
   if (surface === 'editor') {
     const hint = document.createElement('p')
     hint.textContent = 'Try “Highlight desk”, “Rename desk to workbench” or “Undo rename”.'
@@ -243,6 +322,7 @@ export function mountSceneCompanion({ host, surface, scope, ask, onAction }: Sce
       entry.append(details)
     }
     if (onAction) for (const action of reply.actions ?? []) {
+      if (tools.isConnected && action.id === 'guide') continue
       const button = document.createElement('button')
       button.type = 'button'
       button.textContent = action.label
@@ -252,7 +332,10 @@ export function mountSceneCompanion({ host, surface, scope, ask, onAction }: Sce
         close()
         onAction(action.id)
       }
-      entry.append(button)
+      if (surface === 'scanner' && action.id.startsWith('find:')) {
+        button.className = 'sc-highlight'
+        answer.before(button)
+      } else entry.append(button)
     }
     const source = document.createElement('footer')
     const name = document.createElement('span')
@@ -261,6 +344,14 @@ export function mountSceneCompanion({ host, surface, scope, ask, onAction }: Sce
     reader.attach(source, reply.answer)
     entry.append(source)
     log.append(entry)
+    if (surface === 'scanner' && previous && key) {
+      const check = control('What changed?', 'scan-line')
+      check.append('What changed?')
+      check.onclick = () => prefill('What changed since my last question?')
+      log.querySelector('.sc-compare')?.remove()
+      check.className = 'sc-compare'
+      entry.insertBefore(check, source)
+    }
     // Start at the beginning of a long response instead of jumping to its last line.
     scroller.scrollTop = entry.offsetTop
   }
@@ -273,6 +364,7 @@ export function mountSceneCompanion({ host, surface, scope, ask, onAction }: Sce
     reader.stop()
     const request = new AbortController()
     active = request
+    if (surface === 'scanner') input.blur()
     input.value = ''
     const row = document.createElement('p')
     row.className = 'sc-question'
@@ -282,11 +374,17 @@ export function mountSceneCompanion({ host, surface, scope, ask, onAction }: Sce
     update()
     scroller.scrollTop = scroller.scrollHeight
     try {
-      const reply = await ask(question, history.slice(), request.signal)
+      const observed = walkLabels && key ? tagCounts(walkLabels()) : undefined
+      const difference = observed && walkChange(question, previous, observed)
+      const reply: SceneReply = difference ? {
+        answer: difference, local: true, source: 'Current walk · On this device',
+        actions: [{ id: 'things', label: 'Show things' }],
+      } : await ask(question, history.slice(), request.signal)
       if (request.signal.aborted) return
       refresh()
       if (request !== active) return
       if (!reply.answer?.trim()) throw new Error('Missing answer')
+      previous = observed
       status.textContent = ''
       showReply(reply)
       if (!reply.local) {
@@ -294,6 +392,11 @@ export function mountSceneCompanion({ host, surface, scope, ask, onAction }: Sce
         if (history.length > 4) history.splice(0, 2)
       }
       input.value = ''
+      if (surface === 'scanner' && onAction && reply.cameraAction && !document.hidden && !panel.hidden) {
+        active = null
+        update()
+        useTool(reply.cameraAction)
+      }
     } catch (error) {
       if (request.signal.aborted) return
       refresh()
@@ -312,6 +415,7 @@ export function mountSceneCompanion({ host, surface, scope, ask, onAction }: Sce
   }
   function close() {
     if (panel.hidden) return
+    hidePicker()
     window.clearInterval(watch)
     cancelDictation()
     reader.stop()
@@ -325,6 +429,7 @@ export function mountSceneCompanion({ host, surface, scope, ask, onAction }: Sce
     if (lifetime.signal.aborted) return
     refresh()
     if (panel.hidden) {
+      suggest()
       // WebXR DOM overlays show body content only. The browser's top layer disappears.
       panel.removeAttribute('popover')
       panel.hidden = false
@@ -355,6 +460,7 @@ export function mountSceneCompanion({ host, surface, scope, ask, onAction }: Sce
   dismiss.onclick = close
   stop.onclick = cancel
   input.oninput = () => {
+    hidePicker()
     status.textContent = ''
     update()
   }

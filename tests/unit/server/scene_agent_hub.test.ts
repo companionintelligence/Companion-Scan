@@ -96,6 +96,19 @@ test('the Hub receives scoped evidence and the newest messages, with one read an
   }
 })
 
+test('plain replies keep list structure and measurements for both the visible answer and speech', async t => {
+  const queue = [
+    response('### **Office checklist**\n\n*   **Desk:** 1\n*   **Monitor:** 2 (_check one_)\n- `desk_1`\n\n1. **Measure** 2 * 3 m and 2*3*4.\n2. Keep 1.50 m², #4 and part_A_B.'),
+    response('', [stool]),
+    response('<think>scratch</think>**Bench**\n*   __Check:__ ' + key + ' at *owner@example.com*'),
+  ]
+  t.mock.method(globalThis, 'fetch', async () => queue.shift())
+  const first = await askSceneHub(env(), turn)
+  assert.equal(first.answer, 'Office checklist\n\n• Desk: 1\n• Monitor: 2 (check one)\n• desk_1\n\n1. Measure 2 * 3 m and 2*3*4.\n2. Keep 1.50 m², #4 and part_A_B.')
+  const second = await askSceneHub(env(), turn)
+  assert.deepEqual(second, { mode: 'tools', toolsUsed: ['inventory'], answer: 'Bench\n• Check: [redacted] at [email]' })
+})
+
 test('a model without tools may answer once on the same Hub, with no tool bindings', async t => {
   const calls: Request[] = []
   t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
@@ -172,9 +185,10 @@ test('HTTP errors, oversize replies and private reasoning fail without a retry o
 })
 
 test('an ASCII plan invented from area alone is never shown as scene evidence', async t => {
-  const queue = [response('32 m²\n```text\nDoor beside sink\n```'), response('32 m²\n  +-----+\n  |sink |\n  +-----+')]
+  const queue = [response('32 m²\n```text\nDoor beside sink\n```'), response('32 m²\n  +-----+\n  |sink |\n  +-----+'),
+    response('**+-----+**'), response('### ```text')]
   t.mock.method(globalThis, 'fetch', async () => queue.shift())
-  for (let i = 0; i < 2; i++) {
+  for (let remaining = queue.length; remaining > 0; remaining--) {
     await assert.rejects(askSceneHub(env(), { ...turn, context: { area: 32 }, question: 'Show the floor plan' }), error('invalid'))
   }
 })

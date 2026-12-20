@@ -28,7 +28,6 @@ import { mountRescanGuide } from './ui/fp/rescan-guide.ts'
 import './ui/fp/rescan-guide.css'
 import { mountSceneCompanion } from './agents/scene-companion.ts'
 import { askScene, summarizeWalk } from './agents/scene-client.ts'
-import { briefKind } from './shared/scene-tasks.ts'
 import { connectWalkTags, walkTag, type WalkTag } from './ar/walk-tags.ts'
 import { finishMarkReady, placeSync } from './ui/place-sync.ts'
 import { reviewPhoneSync, stillReviewed, SyncReviewChanged, type ReviewedSync } from './ar/floor-mark.ts'
@@ -229,6 +228,7 @@ import {
   withoutLiveCapture,
   type DeviceCapture,
 } from './capture/capture-intent'
+import { PERSON_CAPTURE_ENABLED } from './capture/person-capture-feature.ts'
 import * as THREE from 'three'
 import { mountSplatSolveCard } from './ar/splat-solve.ts'
 
@@ -2511,6 +2511,7 @@ async function main() {
   let clipStarting = false
   let clipStopAsked = false
   function togglePersonCapture(): void {
+    if (!PERSON_CAPTURE_ENABLED) return
     if (clipStarting) {
       clipStopAsked = true
       return
@@ -3459,6 +3460,7 @@ async function main() {
       ? { placed: phoneSync.placed(), start: () => { addThing.disarm(); phoneSync.arm() } }
       : null,
     captureOff: () => captureOffReason,
+    personOffered: PERSON_CAPTURE_ENABLED,
     personBlocked: personClipReason,
     personRecording: () => personRecordingLabel,
     person: togglePersonCapture,
@@ -3750,28 +3752,37 @@ async function main() {
       }).counts
       return { tracking, planes }
     }
+    // Local matches can include custom labels. Only summarizeWalk's closed vocabulary leaves the device.
+    const walkLabels = () => Array.from(walkDetections().values(), d => d.label.trim().toLowerCase())
     rescanGuide = mountRescanGuide(cameraHud!.element, () => {
       const scope = liveScope()
       if (!scope) return null
       const tags = [...walkDetections()].map(([key, d]) => ({
-        key, kind: briefKind(d.label), unsure: thingIsUnsure(d, LOW_CONFIDENCE),
+        key, kind: d.label.trim().toLowerCase(), unsure: thingIsUnsure(d, LOW_CONFIDENCE),
         observedIndex: d.labelSource === 'user' || d.origin === 'user' ? 0
           : d.observations.reduce((index, view) => view.sessionId === store.sessionId
             ? Math.max(index, view.captureIndex ?? 0) : index, d.captureIndex ?? 0),
       }))
       return {
         scope: scope.key, ...liveCoverage(), tags, captureIndex: captureCount, seen: footprintSeen,
+        visibleFocus: arOverlay.visibleFocus, focusDirection: arOverlay.focusDirection,
         gap: probeRuntimeLabel(provider, use8thWall) === '8thwall' ? null : footprintGap,
       }
     }, keys => { arOverlay.focused = new Set(keys) }, keys => walkActions.bubble(keys))
     walkCompanion = mountSceneCompanion({
       host, surface: 'scanner',
-      scope: liveScope,
+      walkLabels,
+      scope: () => {
+        const current = liveScope()
+        if (!current) return null
+        const count = walkDetections().size
+        return { key: current.key, label: 'Current walk · ' + count + (count === 1 ? ' tag' : ' tags') }
+      },
       ask: (question, history, signal) => {
         const { tracking, planes } = liveCoverage()
         const live = summarizeWalk(walkDetections().values(), d => thingIsUnsure(d, LOW_CONFIDENCE),
           tracking, latestKeyframeCount, planes)
-        return askScene({ live }, question, history, signal)
+        return askScene({ live, walkLabels }, question, history, signal)
       },
       onAction: id => {
         if (id === 'things') walkActions.things()
@@ -5211,6 +5222,7 @@ function mountHomePage(): void {
     })
   }
   const runWay = (id: WayId): void => {
+    if (id === 'person' && !PERSON_CAPTURE_ENABLED) return
     walkRoomName = null
     // Tripod, Video and Photos send pictures to the server: with none, they lead to connecting one.
     if ((id === 'tripod' || id === 'video' || id === 'photos') && appHasNoServer()) {

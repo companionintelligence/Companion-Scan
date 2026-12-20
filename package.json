@@ -116,6 +116,8 @@
     "gate:mock": "node scripts/ci-mock-gate.mjs",
     "test:api": "playwright test --project=api",
     "test:mock": "playwright test --project=chromium-mock",
+    "rehearse:companion": "node --no-warnings tests/support/rehearse-companion.ts",
+    "test:companion:sim": "node --no-warnings tests/support/run-companion-sim.ts",
     "test:tablet-user": "node scripts/tablet-user-suite.mjs",
     "test:ios-sim": "node scripts/ios-sim-smoke.mjs",
     "test:sim-smoke-helpers": "node --experimental-strip-types --no-warnings --test tests/unit/node/ios_sim_smoke.test.ts",

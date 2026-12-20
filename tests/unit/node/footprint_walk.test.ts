@@ -227,6 +227,7 @@ function moreRig(over: Partial<WalkMoreDeps> = {}) {
     setPaused: (on) => calls.push(`paused ${on}`),
     addThing: () => calls.push('add'),
     captureOff: () => null,
+    personOffered: false,
     personBlocked: () => null,
     personRecording: () => null,
     person: () => calls.push('person'),
@@ -248,10 +249,11 @@ test('More\'s rows are the design\'s, in its order, with Room outline and Check 
   const plain = moreRig()
   const dialog = fake(plain.more.open().element)
   assert.equal(dialog.querySelector('.fp-sheet-title')?.textContent, 'More')
-  assert.deepEqual(plain.rowTitles(dialog), [WALK_COPY.photos3d, WALK_COPY.pausePhotos, WALK_COPY.addThing, WALK_COPY.recordPerson, WALK_COPY.tips])
+  assert.deepEqual(plain.rowTitles(dialog), [WALK_COPY.photos3d, WALK_COPY.pausePhotos, WALK_COPY.addThing, WALK_COPY.tips])
+  assert.equal(dialog.querySelector('#person-capture-btn'), null)
   assert.equal(dialog.querySelector('.fp-sheet-close')?.textContent, 'Close')
   assert.equal(dialog.querySelector('#discard-scan-btn')?.textContent, WALK_COPY.discard)
-  const all = moreRig({ roomOffered: () => true, checkOffered: () => true })
+  const all = moreRig({ personOffered: true, roomOffered: () => true, checkOffered: () => true })
   assert.deepEqual(all.rowTitles(fake(all.more.open().element)), [
     WALK_COPY.photos3d, WALK_COPY.pausePhotos, WALK_COPY.addThing, WALK_COPY.recordPerson, WALK_COPY.roomOutline, WALK_COPY.checkLinesUp, WALK_COPY.tips,
   ])
@@ -291,7 +293,7 @@ test('a row runs its action once the sheet is shut, and Discard scan asks throug
 })
 
 test('a page that captures nothing, or a person the phone can\'t record, leaves those rows unavailable, with the reason', () => {
-  const off = moreRig({ captureOff: () => 'AR did not start' })
+  const off = moreRig({ personOffered: true, captureOff: () => 'AR did not start' })
   const dialog = fake(off.more.open().element)
   for (const id of ['add-thing-btn', 'person-capture-btn']) {
     const row = dialog.querySelector(`#${id}`)!
@@ -299,7 +301,7 @@ test('a page that captures nothing, or a person the phone can\'t record, leaves 
     assert.match(row.textContent, /AR did not start/)
   }
   assert.equal(fake(off.more.streamSwitch).disabled, true)
-  const blocked = moreRig({ personBlocked: () => 'native' })
+  const blocked = moreRig({ personOffered: true, personBlocked: () => 'native' })
   const person = fake(blocked.more.open().element).querySelector('#person-capture-btn')!
   assert.equal(person.getAttribute('aria-disabled'), 'true')
   assert.match(person.textContent, new RegExp(WALK_COPY.personUnavailable.replace(/[.>]/g, '\\$&')))

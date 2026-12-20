@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:">
+<title>Ask Companion · Scanner rehearsals</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f4f5ef;color:#102f32;font:16px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+header{display:flex;align-items:center;justify-content:space-between;padding:20px 4vw;border-bottom:1px solid #ced8d1;color:#345658}
+header b{display:flex;align-items:center;gap:11px;letter-spacing:-.5px;color:#102f32;font-size:20px}
+header i{height:17px;width:17px;border-radius:50%;background:#44df9d;border:4px solid #075346;outline:2px solid #9fdfc7}
+small,figcaption{font-size:13px;color:#4d6869}
+main{max-width:1460px;margin:auto;padding:32px 4vw;display:grid;grid-template-columns:210px minmax(275px,1fr) minmax(282px,386px);gap:clamp(22px,3.3vw,60px)}
+button,select{font:inherit;color:inherit;cursor:pointer;min-height:44px;border:0;background:transparent;padding:6px 8px;text-align:left}
+select{border:1px solid #bccac2;border-radius:9px;padding:4px 12px;max-width:100%}
+@media (pointer: coarse) { input, textarea, select { font-size: 16px } }
+nav button{width:100%;display:flex;align-items:center;gap:12px;font-size:15px;border-radius:9px}
+nav button span{font-size:12px;font-variant-numeric:tabular-nums;opacity:.85}
+button:hover{background:#e0eae1}button[aria-pressed=true]{background:#103d3c;color:#e2fff4}button:focus-visible,select:focus-visible{outline:3px solid #22896a;outline-offset:3px}
+h1{font-size:clamp(32px,3vw,52px);letter-spacing:-1.8px;line-height:1.05;font-weight:640;margin:10px 0 18px}
+h2{font-size:18px;line-height:1.4;margin:8px 0 10px}
+h3{font-size:11px;text-transform:uppercase;letter-spacing:1.7px;color:#43635a;margin:12px 0}
+p{overflow-wrap:anywhere;white-space:pre-line;margin:8px 0 12px}
+article{padding:16px 0;border-top:1px solid #ced8d1}
+#tags{color:#206556;margin-bottom:18px}#tags span{display:inline-block;margin-right:12px}
+#tags span:not(:last-child):after{content:' ·';margin-left:8px}
+#note{background:#e3ede3;padding:14px 18px;font-size:14px;margin:0 0 24px;border-radius:10px}
+aside{position:sticky;top:16px;align-self:start;text-align:center}
+figure{margin:0}
+#steps{display:flex;gap:3px;padding:6px 0;justify-content:center}
+#steps button{font-size:14px;border-radius:8px}
+img{display:block;margin:auto;width:auto;max-width:100%;max-height:min(72vh,795px);border-radius:18px;background:#102f32}
+figcaption{margin-top:10px}#choose{display:none}
+@media(max-width:1000px){main{grid-template-columns:minmax(290px,1fr) minmax(250px,33vw);padding-top:16px}nav{grid-column:1/-1}nav h3,#pages{display:none}#choose{display:block;width:100%}}
+@media(max-width:655px){main{display:flex;flex-direction:column;gap:12px}aside{order:2;position:static;width:100%}section{display:contents}#intro{order:1}#conversation{order:3}nav{order:0}header small{display:none}#note{margin-bottom:0}img{max-height:62vh}}
+</style>
+<header><b><i aria-hidden="true"></i>Ask Companion</b><small>Scanner rehearsals · Synthetic scenes · Offline review</small></header>
+<main>
+<nav aria-label="Use cases"><h3>Scenarios</h3><div id="pages"></div><select id="choose" aria-label="Scenario"></select></nav>
+<section><div id="intro"><h3 id="index"></h3><h1 id="name"></h1><div id="tags"></div><p id="note"></p></div>
+<div id="conversation" aria-live="polite"></div></section>
+<aside><select id="device" aria-label="Browser"><option value="0">Chromium · phone layout</option><option value="1">WebKit · iPhone profile</option></select>
+<div id="steps"><button>Question</button><button>Evidence</button><button>Highlight</button></div>
+<figure><img id="shot" alt=""><figcaption>Scripted replies and tags in the scanner’s test room. Each case uses the same camera backdrop.</figcaption></figure></aside>
+</main>
+<script>
+const scenes=/*SCENES*/;
+const by=id=>document.getElementById(id), pages=by('pages'), choose=by('choose'), device=by('device'), shot=by('shot');
+const steps=[...by('steps').children];
+let current=0,stage=0;
+function put(root,tag,text){const el=document.createElement(tag);el.textContent=text;root.append(el);return el}
+function screen(){
+  steps.forEach((b,i)=>b.setAttribute('aria-pressed',String(i===stage)));
+  const s=scenes[current];
+  shot.src=s.screens[Number(device.value)][stage];shot.alt=s.title+' · '+steps[stage].textContent;
+}
+function show(i){
+  current=i;choose.value=String(i);stage=0;
+  [...pages.children].forEach((b,n)=>b.setAttribute('aria-pressed',String(i===n)));
+  const s=scenes[i], engine=s.replies[0].engine;
+  by('name').textContent=s.title;by('index').textContent='Walk '+(i+1)+' of '+scenes.length+' · Simulated tags';
+  by('tags').replaceChildren();
+  s.tags.forEach(t=>put(by('tags'),'span',t.replace(/\?$/,' (uncertain)')));
+  const method=s.replies.every(t=>t.mode==='evidence')?'Scan answered both turns directly from the recorded tags.':
+    engine==='scripted'?'The Scan API used a scripted Hub for open questions.':'The Scan API used a local '+engine+' model for open questions.';
+  by('note').textContent=method+' Screenshots use separate scripted replies to check controls. All detections are synthetic.';
+  const root=by('conversation');root.replaceChildren();
+  for(const turn of s.replies){
+    const row=put(root,'article','');
+    put(row,'h2',turn.question);
+    const source=turn.mode==='evidence'?'Scan evidence':turn.engine==='scripted'?'Simulated reply':'Local model';
+    put(row,'small',source+' · '+(turn.ms<1000?turn.ms+' ms':(turn.ms/1000).toFixed(1)+' s')+(turn.tools?.length?' · '+turn.tools.join(', '):''));
+    put(row,'p',turn.answer.replaceAll('**','').replace(/^\*\s+/gm,'• '));
+  }
+  screen();
+}
+scenes.forEach((s,i)=>{
+ const b=put(pages,'button','');put(b,'span',String(i+1).padStart(2,'0'));b.append(s.title);
+ b.onclick=()=>show(i);choose.add(new Option(s.title,String(i)));
+});
+steps.forEach((b,i)=>b.onclick=()=>{stage=i;screen()});
+device.onchange=screen;choose.onchange=()=>show(Number(choose.value));show(0);
+</script></html>

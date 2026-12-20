@@ -181,7 +181,8 @@ test('a paired phone can reopen QR or code from Account and cancel without signi
   await page.addInitScript(([key, server]) => {
     localStorage.setItem(key, server)
     ;(window as unknown as Record<string, unknown>)['Capacitor'] = {
-      isNativePlatform: () => true, getPlatform: () => 'ios', Plugins: {},
+      isNativePlatform: () => true, getPlatform: () => 'ios',
+      Plugins: { Browser: { open: async ({ url }: { url: string }) => { document.body.dataset['opened'] = url } } },
     }
     // Keep the fake camera when WebKit recreates a mediaDevices wrapper.
     Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: {} })
@@ -201,6 +202,15 @@ test('a paired phone can reopen QR or code from Account and cancel without signi
   await expect(page.locator('body')).toHaveAttribute('data-account', 'signed-in', { timeout: 30_000 })
   const account = await openAccount(page)
   await expect(account).toContainText('Ada')
+  const root = page.locator('.fp-page.fp-settings').first()
+  await expect(root.locator('.fp-row-title').filter({ hasText: /account/i })).toHaveText(['Account'])
+  const manage = account.getByRole('button', { name: /Manage or delete account/ })
+  await expect(manage).toContainText('Companion Hub')
+  await expect(account.getByRole('button', { name: 'Sign out', exact: true })).toBeVisible()
+  expect(await account.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+  await page.screenshot({ path: test.info().outputPath('phone-account.png'), animations: 'disabled' })
+  await manage.tap()
+  await expect(page.locator('body')).toHaveAttribute('data-opened', 'https://hub.ci.computer/user-settings')
   const qr = account.getByRole('button', { name: 'Scan sign-in QR', exact: true })
   await account.getByRole('button', { name: 'Switch account', exact: true }).tap()
   const change = page.getByRole('dialog', { name: 'Switch account' })

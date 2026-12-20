@@ -294,6 +294,8 @@ export interface WalkMoreDeps {
   addThing(): void
   /** Why nothing can be captured on this page (AR did not start, a read-only tab), or null. */
   captureOff(): string | null
+  /** Whether this build offers the experimental clip recorder. */
+  personOffered: boolean
   /** Why a person can't be recorded now (decision 16), or null. */
   personBlocked(): string | null
   /** The recording's length while one runs (12s), or null. */
@@ -381,19 +383,21 @@ export function mountWalkMore(doc: Document, deps: WalkMoreDeps, stack: BackStac
       row.id = 'sync-point-btn'
       list.push(row)
     }
-    const blocked = off ?? deps.personBlocked()
-    const recording = deps.personRecording()
-    const person = blocked && recording === null
-      ? fpRow(doc, { title: WALK_COPY.recordPerson, icon: 'person-standing', unavailable: off ?? WALK_COPY.personUnavailable })
-      : fpRow(doc, {
-        title: WALK_COPY.recordPerson,
-        icon: 'person-standing',
-        trailing: recording === null ? { kind: 'chevron' } : { kind: 'value', text: recording },
-        onClick: go(deps.person),
-      })
-    person.id = 'person-capture-btn'
-    person.classList.add('needs-server')
-    list.push(person)
+    if (deps.personOffered) {
+      const blocked = off ?? deps.personBlocked()
+      const recording = deps.personRecording()
+      const person = blocked && recording === null
+        ? fpRow(doc, { title: WALK_COPY.recordPerson, icon: 'person-standing', unavailable: off ?? WALK_COPY.personUnavailable })
+        : fpRow(doc, {
+          title: WALK_COPY.recordPerson,
+          icon: 'person-standing',
+          trailing: recording === null ? { kind: 'chevron' } : { kind: 'value', text: recording },
+          onClick: go(deps.person),
+        })
+      person.id = 'person-capture-btn'
+      person.classList.add('needs-server')
+      list.push(person)
+    }
     if (deps.roomOffered()) {
       const on = deps.roomOn()
       const room = fpRow(doc, {
