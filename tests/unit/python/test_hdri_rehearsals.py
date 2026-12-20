@@ -172,6 +172,20 @@ class PairTest(unittest.TestCase):
         self.assertEqual(result['totals']['focus']['medianMs'], 3)
         self.assertEqual(result['cases']['level']['lost'], 1)
         self.assertEqual(result['cases']['bright']['focus']['hits'], 1)
+        # Multiple exposures are still one landmark at one orientation.
+        coverage = result['scenes']['scene']['landmarks']
+        self.assertEqual(coverage['wide'], dict(markers=1, seen=1, consistent=0,
+                         otherAngle=2, exposureOnly=2, unseen=0))
+        self.assertEqual(coverage['focus'], dict(markers=1, seen=1, consistent=0,
+                         otherAngle=1, exposureOnly=0, unseen=0))
+
+    def test_landmarks_do_not_borrow_mask_hits_or_count_offscreen_views(self):
+        from score_hdri_rehearsals import landmark_coverage
+        a, b = dict(id=0, label='tree trunk'), dict(id=1, label='tree trunk')
+        views = [dict(points=[a, b], focus=dict(hits={'0': 0}), yaw=0, pitch=0),
+                 dict(points=[b], focus=dict(hits={}), yaw=0, pitch=18)]
+        self.assertEqual(landmark_coverage(views, 'focus'), dict(markers=2, seen=1, consistent=1,
+                         otherAngle=0, exposureOnly=0, unseen=2))
 
     def test_rejects_mismatched_worker_inputs(self):
         original = self.runs['focus']

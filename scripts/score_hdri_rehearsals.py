@@ -67,6 +67,31 @@ def stats(views):
     return result
 
 
+def landmark_coverage(views, mode):
+    """Separate landmark consistency from repeated exposures in one panorama.
+
+    Group only after scoring. A hit on another ray never repairs a missing
+    mask, and an offscreen reference is not a failed observation.
+    """
+    sightings = {}
+    for view in views:
+        orientation = (view['yaw'], view['pitch'])
+        for point in view['points']:
+            key = str(point['id'])
+            sightings.setdefault(key, []).append((orientation, key in view[mode]['hits']))
+    counts = dict(markers=len(sightings), seen=0, consistent=0,
+                  otherAngle=0, exposureOnly=0, unseen=0)
+    for observations in sightings.values():
+        angles = {angle for angle, hit in observations if hit}
+        counts['seen'] += bool(angles)
+        counts['consistent'] += all(hit for _, hit in observations)
+        for angle, hit in observations:
+            if not hit:
+                category = 'otherAngle' if angles - {angle} else 'exposureOnly' if angles else 'unseen'
+                counts[category] += 1
+    return counts
+
+
 def sha(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
@@ -120,7 +145,8 @@ def score(root, manifest, source=None):
                     raise ValueError(f"{name}/{mode}/{view['case']}: mismatched worker frame")
                 view[mode] = dict(hits=match(view['points'], items), masks=len(items),
                                   held=sum(bool(m['review']) for m in items), ms=frame['elapsedMs'])
-        scenes[name] = dict(totals=stats(views), views=views)
+        landmarks = {mode: landmark_coverage(views, mode) for mode in MODES}
+        scenes[name] = dict(totals=stats(views), views=views, landmarks=landmarks)
     all_views = [view for scene in scenes.values() for view in scene['views']]
     return dict(schemaVersion=1, method='Distinct non-review masks scoring at least 0.30 at visible marked pixels. '
                 'Positive point coverage only. No precision, depth or camera translation measurement.',
