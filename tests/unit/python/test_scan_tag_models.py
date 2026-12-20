@@ -431,6 +431,34 @@ class GroundedBatch(unittest.TestCase):
             self.assertIs(kept, source)
             self.assertEqual(score, .5)
 
+    @unittest.skipIf(np is None, "requires NumPy")
+    def test_trunk_split_requires_sustained_backlight_and_two_independent_bases(self):
+        from grounded_sam2_worker import _stem_gap, _separate_stems
+        from PIL import Image
+        source = np.zeros((240, 130), dtype=bool)
+        source[:, 40:90] = True
+        item = dict(label='tree trunk', bbox=[40, 0, 50, 240])
+        light = np.full(source.shape, 55, dtype=np.uint8)
+        light[:75, 63:67] = 215
+        self.assertIsNone(_stem_gap(Image.fromarray(light*0), item, source))
+        self.assertIsNone(_stem_gap(Image.fromarray(light), dict(item, label='pipe'), source))
+        gap = _stem_gap(Image.fromarray(light), item, source)
+        self.assertIsNotNone(gap)
+        a, b = source.copy(), source.copy()
+        a[:, 70:] = False
+        b[:, :60] = False
+        left, right = _separate_stems(source, [a, b], [.82, .8], gap)
+        self.assertFalse((left & right).any())
+        self.assertTrue(left[20, 50] and right[20, 80])
+        self.assertFalse((left | right)[20, 65])
+        self.assertTrue(source[20, 65])
+        for bad in [(a, a), (a, b & False), (b, a)]:
+            self.assertIsNone(_separate_stems(source, bad, [.8, .8], gap))
+        self.assertIsNone(_separate_stems(source, (a, b), [.8, .42], gap))
+        # A fork with one common base must remain a single instance.
+        b[140:] = a[140:]
+        self.assertIsNone(_separate_stems(source, [a,b], [.82,.8], gap))
+
     def test_focus_recovers_other_trunks_without_evicting_or_repeating_wide_hits(self):
         detector = Mock()
         detector.detect.side_effect = [
