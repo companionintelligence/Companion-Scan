@@ -31,9 +31,15 @@ export class SceneRequestError extends Error {}
 export const GUIDE_QUESTION = 'What should I scan next? What detail is missing from my walk?'
 export const PLAN_QUESTION = 'How should I plan a room scan before I start taking photos?'
 export const REVIEW_QUESTION = 'Which tags need a closer look?'
+export const FINISH_QUESTION = 'Am I ready to save?'
 const actions = { things: 'Show things', more: 'Scan options', guide: 'Guide rescan', plan: 'Show floor plan', photos: 'Review photos' }
 
-type WalkTarget = { live: ReturnType<typeof summarizeWalk>; walkLabels?: () => string[]; unplaced?: number }
+type WalkTarget = {
+  live: ReturnType<typeof summarizeWalk>
+  walkLabels?: () => string[]
+  unplaced?: number
+  beforeSave?: () => { verdict: string; pathOnly: boolean; preview: boolean; pending: number; resets: number }
+}
 
 /** A confident name can still have no measured location. Count each sighting
  * once in the review queue. The extra placement detail stays local to Ask. */
@@ -84,6 +90,23 @@ function walkCommand(target: WalkTarget, question: string): SceneReply | null {
   const request = squeezeText(question).toLowerCase().replace(/^(?:(?:can|could|would) you )?(?:please )?/, '')
   const command = removeRequestEnding(request)
   const result = { local: true, source: 'On this device' }
+  if (target.beforeSave && /^(?:(?:am i ready to|can i|should i) (?:finish|save)(?: (?:this|the) scan| now)?|check before saving)$/.test(command)) {
+    const check = target.beforeSave()
+    const lines = [check.pathOnly ? 'Only the headset path is available. This preview has no room images or surfaces.'
+      : !live.tracking ? 'Hold still until tracking returns, then check the scan again.' : check.verdict]
+    if (check.resets) lines.push('Tracking changed. Check that the edges still line up.')
+    if (!check.pathOnly) {
+      if (check.preview) lines.push('Tracking preview. No camera images are available.')
+      else lines.push(live.photos === 1 ? '1 photo sent for 3D.' : live.photos + ' 3D photos sent.')
+      if (check.pending) lines.push('Still checking ' + check.pending + (check.pending === 1 ? ' photo.' : ' photos.'))
+      if (target.unplaced) lines.push((target.unplaced === 1 ? '1 sighting has' : target.unplaced + ' sightings have') +
+        ' no measured position. ' + (check.preview ? 'Review these tags after saving.' : 'Try a side view.'))
+    }
+    return { ...result, answer: lines.join('\n\n'), actions: [
+      ...(live.observations.length ? [{ id: 'things', label: actions.things }] : []),
+      { id: 'guide', label: actions.guide },
+    ] }
+  }
   if (command === removeRequestEnding(REVIEW_QUESTION.toLowerCase()) ||
       /^(?:check|review) (?:my |the )?(?:uncertain |tentative )?tags$/.test(command)) return reviewWalk(target)
   if (command === removeRequestEnding(PLAN_QUESTION.toLowerCase())) {

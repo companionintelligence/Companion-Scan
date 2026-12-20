@@ -154,7 +154,9 @@ function growHero(doc: Document, hero: HTMLElement, from: DOMRect | null): void 
   ], { duration: HERO_GROW_MS, easing: 'cubic-bezier(0.2, 0, 0, 1)' })
 }
 
-function finishTitle(facts: FinishFacts): string {
+/** Shared by Finish and the read-only, on-device Ask review. */
+export function finishTitle(facts: Pick<FinishFacts, 'pathOnly' | 'xrEnded' | 'guidanceCodes' |
+  'kind' | 'photos' | 'headset' | 'sweep' | 'ready' | 'things' | 'walkMs'>): string {
   if (facts.pathOnly) return 'Review tracking preview'
   if (facts.xrEnded) return 'AR ended. Review your scan.'
   const codes = facts.guidanceCodes

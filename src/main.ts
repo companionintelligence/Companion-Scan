@@ -129,7 +129,7 @@ import { deviceModelSource } from './ui/fp/device-model.ts'
 import { PhotoRecognition } from './capture/photo-recognition.ts'
 import { createPhotoPreview } from './inference/preview.ts'
 import { finishAfterPhotos } from './capture/photo-finish.ts'
-import { openFinishSheet, type FinishAnswer, type FinishSheet } from './ui/fp/finish-sheet.ts'
+import { finishTitle, openFinishSheet, type FinishAnswer, type FinishSheet } from './ui/fp/finish-sheet.ts'
 import type { WalkKind } from './ui/fp/room-name.ts'
 import { destinationHold, openScansOnPhone, rowRefused, rowTooLarge } from './ui/fp/scans-on-phone.ts'
 import { fpFootprint, type FootprintRoom } from './ui/fp/footprint.ts'
@@ -2766,6 +2766,28 @@ async function main() {
   /** A17b: after this long a save offers Go to Home. */
   const STILL_SENDING_MS = 20_000
 
+  // Ask and Finish must use the same camera and coverage evidence. Reading
+  // this snapshot never pauses capture, chooses a Place or starts a save.
+  function finishAssessment(things: number) {
+    const quality = currentQualitySummary()
+    const photos = photoGuide()
+    const preview = xrEnded ? previewAtLastFrame : headsetPreview(provider)
+    const counts = preview ? provider.sceneGraph?.counts() : undefined
+    const pathOnly = preview && !things &&
+      !pointCloud.count && !lidarCloud.count && !latestKeyframeCount && !store.captureCounts('run').total &&
+      !counts?.planes && !counts?.meshes && !counts?.volumes
+    return {
+      photos, headset, xrEnded, pathOnly, things, kind: walkKind,
+      sweep: photos || cameraHeld?.verdict || preview ? null : roomSweep.missing,
+      ready: verdictShown === 'ready' && (cameraHeld?.verdict ?? quality.status) === 'ready',
+      walkMs: walkStartedAt === null ? 0 : performance.now() - walkStartedAt,
+      // driftEvents measures fast motion. Only frameShifts counts tracking resets.
+      frameShifts: quality.frameShifts ?? 0,
+      guidanceCodes: cameraHeld?.verdict ? undefined : quality.guidanceCodes,
+      lowLightFrames: quality.lowLightFrames,
+    }
+  }
+
   /**
    * Finish (A15): one sheet over the running camera with the room's picture, what the walk found, its name and its
    * place. AR and the coach keep running under it, so Keep scanning loses nothing. No photo is taken under it, for
@@ -2787,25 +2809,10 @@ async function main() {
     let place = finishDraft ? finishDraft.place : selectedProject
     if (place?.projectId === selectedProject?.projectId) place = selectedProject
     // A tracking reset or photo acknowledgement may have arrived during the capability check.
-    const quality = currentQualitySummary()
-    const photos = photoGuide()
     const canMark = nativeActive && walkKind !== 'object' && (!!provider.sceneGraph || phoneSync.lost) && !readOnlyScanner
-    const preview = xrEnded ? previewAtLastFrame : headsetPreview(provider)
-    const counts = preview ? provider.sceneGraph?.counts() : undefined
-    const pathOnly = preview && !detections.size &&
-      !pointCloud.count && !lidarCloud.count && !latestKeyframeCount && !store.captureCounts('run').total &&
-      !counts?.planes && !counts?.meshes && !counts?.volumes
+    const assessment = finishAssessment(detections.size)
     const sheet = openFinishSheet(document, {
-      photos, headset, xrEnded, pathOnly,
-      sweep: photos || cameraHeld?.verdict || headsetPreview(provider) ? null : roomSweep.missing,
-      ready: verdictShown === 'ready' && (cameraHeld?.verdict ?? quality.status) === 'ready',
-      things: detections.size,
-      walkMs: walkStartedAt === null ? 0 : performance.now() - walkStartedAt,
-      // driftEvents is the legacy name for fast motion, never a count of tracking resets.
-      frameShifts: quality.frameShifts ?? 0,
-      guidanceCodes: cameraHeld?.verdict ? undefined : quality.guidanceCodes,
-      lowLightFrames: quality.lowLightFrames,
-      kind: walkKind,
+      ...assessment,
       labels: [...detections.values()].map((det) => det.label),
       roomName: finishDraft?.name ?? walkRoomName,
       place: place?.name ?? null,
@@ -2838,7 +2845,7 @@ async function main() {
       },
       from: () => cameraHud?.panel.getBoundingClientRect() ?? null,
       unread: () => (readOnlyScanner ? 0 : unread + Number(captureInFlight)),
-      empty: () => pathOnly ? poseHistory.length < 2 : !hasUnsavedData() && !captureInFlight,
+      empty: () => assessment.pathOnly ? poseHistory.length < 2 : !hasUnsavedData() && !captureInFlight,
       subscribe: (listener) => {
         const timer = setInterval(listener, 500)
         return () => clearInterval(timer)
@@ -3803,9 +3810,15 @@ async function main() {
       },
       ask: (question, history, signal) => {
         const { tracking, planes } = liveCoverage()
-        const review = walkReview(walkDetections().values(), d => thingIsUnsure(d, LOW_CONFIDENCE),
+        const tags = walkDetections()
+        const review = walkReview(tags.values(), d => thingIsUnsure(d, LOW_CONFIDENCE),
           tracking, latestKeyframeCount, planes)
-        return askScene({ ...review, walkLabels }, question, history, signal)
+        const beforeSave = () => {
+          const facts = finishAssessment(tags.size)
+          return { verdict: finishTitle(facts), pathOnly: facts.pathOnly, preview: headsetPreview(provider),
+            pending: unread + Number(captureInFlight), resets: facts.frameShifts }
+        }
+        return askScene({ ...review, walkLabels, beforeSave }, question, history, signal)
       },
       onAction: id => {
         if (id === 'things') walkActions.things()

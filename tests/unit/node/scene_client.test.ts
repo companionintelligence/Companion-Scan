@@ -4,6 +4,51 @@ import { askScene, summarizeWalk, SceneRequestError, REVIEW_QUESTION, PLAN_QUEST
 import { liveQuestion, liveFacts, taskFor, sceneTurn } from '../../../server/scene_agent/scene.ts'
 import { NANODET_OBJECT_LABELS } from '../../../src/shared/quest-frame-tags.ts'
 
+test('a pre-save question uses current Finish facts locally, without saving or leaking them to a later turn', async t => {
+  const review = walkReview([{ label: 'my locker', placement: 'fallback' }], () => false, true, 0)
+  let checks = 0
+  const target = { ...review, beforeSave: () => {
+    checks++
+    return { verdict: 'Keep scanning to include the ceiling.', pending: 2, resets: 1, preview: false, pathOnly: false }
+  } }
+  t.mock.method(globalThis, 'fetch', async (_url: string, opts: RequestInit) => {
+    const body = JSON.parse(String(opts.body))
+    assert.equal(body.question, 'Describe this room')
+    assert.deepEqual(body.live, review.live)
+    assert.doesNotMatch(String(opts.body), /my locker|beforeSave|pending|resets|verdict/)
+    return Response.json({ answer: 'A room.' })
+  })
+  const signal = new AbortController().signal
+  const answer = await askScene(target, 'Am I ready to save?', [], signal)
+  assert.equal(answer.local, true)
+  assert.equal(answer.cameraAction, undefined)
+  assert.match(answer.answer, /ceiling/)
+  assert.match(answer.answer, /2 photos/)
+  assert.match(answer.answer, /no measured position/)
+  assert.match(answer.answer, /Tracking changed/)
+  assert.doesNotMatch(answer.answer, /my locker/)
+  assert.deepEqual(answer.actions?.map(a => a.id), ['things', 'guide'])
+  await askScene(target, 'Describe this room', [], signal)
+  assert.equal(checks, 1)
+})
+
+test('a path-only preview never promises room imagery or an accurate model', async t => {
+  t.mock.method(globalThis, 'fetch', () => assert.fail('preview must stay local'))
+  const target = { live: summarizeWalk([], () => false, true, 0),
+    beforeSave: () => ({ verdict: 'Review tracking preview', pending: 0, resets: 0, preview: true, pathOnly: true }) }
+  for (const question of ['Can I finish?', 'Check before saving', 'Can I save this scan?']) {
+    const answer = await askScene(target, question, [], new AbortController().signal)
+    assert.match(answer.answer, /Only the headset path/)
+    assert.doesNotMatch(answer.answer, /Looks complete|photos sent/)
+    assert.equal(answer.cameraAction, undefined)
+  }
+  const partial = { ...target, unplaced: 1, live: summarizeWalk([{ label: 'table' }], () => true, true, 0),
+    beforeSave: () => ({ ...target.beforeSave(), pathOnly: false, verdict: 'Check the room edges.' }) }
+  const detail = await askScene(partial, 'Can I finish?', [], new AbortController().signal)
+  assert.match(detail.answer, /Review these tags after saving/)
+  assert.doesNotMatch(detail.answer, /side view|Only the headset path/)
+})
+
 test('walking review prioritizes uncertain sightings and never treats unknowns as a highlight target', async t => {
   t.mock.method(globalThis, 'fetch', () => assert.fail('Local walk review sent to a server'))
   const labels = ['private item 25', 'chair', 'lamp', 'chair', 'chair', 'lamp', 'chair', 'table']
