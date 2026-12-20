@@ -173,6 +173,28 @@ function countable(noun: string) {
   return !/^(?:tags|labels|detections|sightings|observations|grams|kilograms|meters|metres|litres|liters)$/.test(noun)
 }
 
+// A return reverses part of a reported withdrawal, unlike an unrelated
+// delivery. Require the same container, the same subject and a bounded
+// subset. Keep the answer scoped to the reported batch, even if other
+// items might already be in the container.
+function returnedStock(question: string, previous?: string) {
+  const correction = /^correction[, :] +(?:only )?(\w{1,8}) went back, not (\w{1,8})\. what is the revised (?:count|number|total)\??$/.exec(question)
+  const input = correction ? previous?.trim().toLowerCase() : question
+  if (!input) return null
+  const [start, change, ask, extra] = input.replace(/\. (?:nothing else happened|no other changes)\. /, '. ').split('. ')
+  if (!ask || extra !== undefined) return null
+  const stock = /^(?:i|we) (?:counted|verified|put|have) (\w{1,8}) (?:(?:plastic|wooden|metal|paper|empty|full|name) )?([a-z]{2,22}s) in (?:the )?(?:(?:recycling|supply|parts|tool|main) )?(bin|storage|basket|crate|drawer|box|bag)$/.exec(start)
+  const action = /^(?:i|we) (?:later )?(?:removed|handed out|took out|lent) (\w{1,8}) and (?:put|received|got) (\w{1,8}) (?:of those |of them )?back$/.exec(change)
+  const target = /^how many (?:of those )?([a-z]{2,22}s) (?:are|do i have) in (?:the )?(bin|storage|basket|crate|drawer|box|bag)(?: now)?\??$/.exec(ask)
+  if (!stock || !action || !target || !countable(stock[2]) || stock[2] !== target[1] || stock[3] !== target[2]) return null
+  const initial = count(stock[1]), removed = count(action[1]), back = count(action[2])
+  const returned = correction ? count(correction[1]) : back
+  if (correction && count(correction[2]) !== back) return null
+  if (removed < 0 || removed > initial || back < 0 || back > removed || returned < 0 || returned > removed) return null
+  return 'From your figures, ' + (initial - removed + returned) + ' of those ' + stock[2] + ' remain (' +
+    initial + ' − ' + removed + ' + ' + returned + '), assuming no other changes.'
+}
+
 // A complete, single-unit report. Requiring the same plural noun on the
 // pack size, any loose items and the requested total prevents mixing stock.
 function packedCount(question: string) {
@@ -242,7 +264,8 @@ export function reportedCalculation(question: string, history: readonly Message[
     const delta = Math.round(Number(readings[3]) * 1000) - Math.round(Number(readings[1]) * 1000)
     return (delta < 0 ? '−' : delta > 0 ? '+' : '') + Math.abs(delta) / 1000 + ' °' + readings[2].toUpperCase()
   }
-  const stock = inventoryDelta(question) ?? packedCount(question) ?? countedStock(question.trim().toLowerCase(), previous)
+  const normalized = question.trim().toLowerCase()
+  const stock = inventoryDelta(question) ?? packedCount(question) ?? countedStock(normalized, previous) ?? returnedStock(normalized, previous)
   if (stock) return stock
   const sum = additiveMeasurement(question, previous)
   if (sum) return sum

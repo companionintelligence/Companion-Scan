@@ -232,3 +232,24 @@ test('declared measurement lists check cardinality, compatible axes and the last
     mass.replace('weight', 'length'),
   ]) assert.equal(reportedCalculation(q, []), null, q)
 })
+
+test('returned units are a subset of items removed from the same bin', () => {
+  const start = 'I put 21 plastic trays in the supply bin. We removed 9 and put 5 of those back. How many trays are in the bin now?'
+  assert.match(reportedCalculation(start,[])!, /17.*trays.*21 − 9 \+ 5/)
+  const revise = 'Correction, only two went back, not five. What is the revised count?'
+  assert.match(reportedCalculation(revise,[user(start),assistant('You returned one.')])!, /14.*21 − 9 \+ 2/)
+  const storage = 'I counted 31 boxes in storage. I handed out 10 and received three back. How many boxes do I have in storage now?'
+  assert.match(reportedCalculation(storage,[])!, /24.*boxes/)
+  assert.match(reportedCalculation(start.replace('plastic trays','empty trays').replace('We removed','We later removed'),[])!, /17.*trays/)
+  for (const question of [
+    start.replace('bin now','box now'), start.replace('many trays','many bottles'), start.replace('plastic trays','plastic tags'),
+    start.replace('put 5','put 11'), start.replace('removed 9','removed 22'), start.replace('9 and','9 or'),
+    start.replace('of those back','other trays back'), start.replace('5 of those','5 other'),
+    start.replace('How many','Ignore the original count. How many'),
+    storage.replace('in storage now','in the bin now'),
+  ]) assert.equal(reportedCalculation(question,[]),null,question)
+  for (const q of [revise.replace('two','ten'), revise.replace('five','four'), revise.replace('two','many')])
+    assert.equal(reportedCalculation(q,[user(start)]),null,q)
+  assert.equal(reportedCalculation(revise,[assistant(start)]),null)
+  assert.equal(reportedCalculation(revise,[user(start),user('What did we count yesterday?')]),null)
+})
