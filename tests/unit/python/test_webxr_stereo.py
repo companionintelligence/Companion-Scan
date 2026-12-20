@@ -301,6 +301,32 @@ class WebXRStereo(unittest.TestCase):
         np.testing.assert_array_equal(keep, flipped[::-1, ::-1])
         self.assertFalse(stereo.silhouette_support(valid.T)[:, 14:].any())
 
+    def test_complete_surface_can_bridge_faint_texture_but_never_a_hole(self):
+        # The centre has good two-sided matches nearby but no verified
+        # outer strips. Require geometric support for all 49 patch rays.
+        verified = np.zeros((17, 17), bool)
+        verified[6:11, 6:11] = True
+        surface = np.ones_like(verified)
+        self.assertFalse(stereo.silhouette_support(verified)[8, 8])
+        self.assertTrue(stereo.silhouette_support(verified, surface)[8, 8])
+        for y, x in ((5, 5), (11, 11), (5, 8), (8, 11)):
+            surface[y, x] = False
+            self.assertFalse(stereo.silhouette_support(verified, surface)[8, 8])
+            surface[y, x] = True
+        verified[8, 8] = False
+        self.assertFalse(stereo.silhouette_support(verified, surface)[8, 8])
+
+    def test_full_depth_patch_cannot_replace_two_sided_verification(self):
+        surface = np.ones((17, 17), bool)
+        verified = surface.copy()
+        verified[9:] = False
+        for mask in (verified, verified.T, verified[::-1], verified[::-1].T):
+            self.assertFalse(stereo.silhouette_support(mask, surface)[8, 8])
+        # A patch at the image boundary cannot use reflected neighbours.
+        valid = np.ones_like(verified)
+        self.assertFalse(stereo.silhouette_support(valid, surface)[2, 8])
+        self.assertFalse(stereo.silhouette_support(valid, surface)[8, 2])
+
     def test_side_views_must_prefer_the_given_depth(self):
         rows, images = self.load()
         y, x = np.indices((240, 320))

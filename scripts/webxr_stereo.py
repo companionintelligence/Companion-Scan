@@ -378,12 +378,21 @@ def lateral_support(valid, *, distance=2):
     return valid & (count[:, :-2*distance] >= 5) & (count[:, 2*distance:] >= 5)
 
 
-def silhouette_support(valid):
-    """Check past the centre patch, including above and below horizontal edges."""
+def silhouette_support(valid, surface=None):
+    """Keep bilateral matches on both axes, including near horizontal edges."""
     # All strips use the same verified mask. Cascading the filters would
     # erode whole surfaces, including pixels that have direct support.
-    return (lateral_support(valid) & lateral_support(valid, distance=4)
-            & lateral_support(valid.T, distance=4).T)
+    near = lateral_support(valid)
+    outer = lateral_support(valid, distance=4) & lateral_support(valid.T, distance=4).T
+    if surface is None:
+        return near & outer
+    # A texture gap can break the outer strips on an otherwise solid surface.
+    # Only shorten the vertical check when the entire 7x7 reprojection patch
+    # has geometrically supported stereo depths. The centre and both pairs
+    # of nearby strips must still pass the photometric checks.
+    complete = cv2.erode(surface.astype('uint8'), np.ones((7, 7), 'uint8'),
+                         borderType=cv2.BORDER_CONSTANT, borderValue=0)
+    return near & (outer | ((complete > 0) & lateral_support(valid.T).T))
 
 
 def combine(sweeps, rejected):
@@ -443,9 +452,10 @@ def solve_sweeps(folder, groups, *, precision=False):
         try:
             xyz, rgb, depth, _ = fuse(rows, images, precision=precision)
             signal = distinguishable(rows, images[1], depth)
-            supported = signal & supported_patch(depth)
+            surface = supported_patch(depth)
+            supported = signal & surface
             verified = supported & reprojection_support(rows, images, depth)
-            keep = silhouette_support(verified) if precision else verified
+            keep = silhouette_support(verified, surface) if precision else verified
             samples = keep[depth > 0]
             count = int(samples.sum())
             if count < max(256, .005*depth.size):
