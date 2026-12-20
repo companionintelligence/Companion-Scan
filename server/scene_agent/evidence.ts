@@ -199,13 +199,15 @@ export function checkLiveAnswer(facts: SceneFacts, text: string, question = '', 
   return answer(['I can verify the tag counts only. Sightings can repeat.', ...rows, hint].join('\n'))
 }
 
-// Only strip a walk description from an explicit request for live tags.
-// A numeric inventory, an exclusion or a filter may change the question.
+// Only strip a walk or scene description from an explicit request for
+// live tag counts. A filter, correction or numeric report must stay intact.
 function liveCountRequest(query: string) {
-  if (/\b(?:only|except|filter|exclude|ignore|without|yesterday|last|never|not)\b/.test(query)) return query
-  const walk = /^(?:i|we) (?:walked|went|passed) (?:past |around |through |by )?(?:the |this |a )?(?:[a-z]+ ){0,3}(?:once|twice|again)\. ((?:how many|count) .+)$/i.exec(query)
-  const ask = walk?.[1]
-  return ask && /\b(?:tags|sightings|detections)\b/.test(ask) ? ask : query
+  const [context, ask, extra] = query.split('. ')
+  if (!ask || extra !== undefined || !/^(?:how many|count) .+ (?:tags|sightings|detections)\b/.test(ask)) return query
+  if (/\b(?:only|except|filter|exclude|ignore|without|yesterday|last|never|not)\b/.test(context)) return query
+  const walk = /^(?:i|we) (?:walked|went|passed) (?:[a-z]+ ){0,5}(?:once|twice|again)$/.test(context)
+  const background = /^(?:there is (?:an?|one) [a-z ]{1,36}|one of the [a-z]+ is (?:a|an) [a-z]+)$/.test(context)
+  return walk || background ? ask : query
 }
 
 /** Consume the whole count request. A qualifier after the noun matters just
@@ -553,13 +555,17 @@ export function evidenceAnswer(facts: SceneFacts, question: string, focus?: stri
         mode: 'evidence', toolsUsed: ['find_kind'], kind: row.kind }
     }
   }
-  const noun = countSubject(live ? liveCountRequest(query) : query)
+  // "Confirmed" is sometimes used to exclude flagged guesses. There
+  // is no verified-object count here, only the review status of each tag.
+  const request = live ? liveCountRequest(query) : query
+  const subset = live && /^how many (?:confirmed|unflagged) ([a-z ]{1,54}) (?:tags|sightings|detections)(?: are there)?(?:, ignoring guesses)?\??$/.exec(request)
+  const noun = subset ? subset[1] : countSubject(request)
   if (!noun) return null
   const pronoun = /^(?:of )?(?:them|these|those|these ones|those ones|now)$/.test(noun)
   const kind = pronoun ? focus : requestedKind(live
     ? noun.replace(/ (?:sightings?|detections?|tags?)(?: in (?:the )?current (?:walk|scan))?$/, '') : noun)
   const surface = /^(wall|ceiling|floor)(?: planes?|s)?$/.exec(pronoun && focus ? focus : noun)?.[1]
-  if (live && surface) {
+  if (live && surface && !subset) {
     const { planes, next } = live.coverage
     if (!planes) return answer('I don’t have live plane counts. ' + next)
     const count = surface === 'wall' ? planes.walls : surface === 'ceiling' ? planes.ceilings : planes.floors
@@ -574,6 +580,13 @@ export function evidenceAnswer(facts: SceneFacts, question: string, focus?: stri
       return answer('“' + kind + '” appears only as a photo clue. I cannot count it as a positioned object. Review the photos.')
     const partial = live?.inventory.truncated ? ' The live list is partial.' : ''
     return answer('There is no “' + kind + '” match in the current list.' + partial + ' It may have been missed. Try another angle.')
+  }
+  if (live && subset) {
+    const scope = live.inventory.truncated ? 'Partial list. ' : ''
+    return { ...answer(scope + 'For “' + match.kind + '” I have ' + (match.count - match.uncertain) +
+      ' unflagged and ' + match.uncertain + ' for review out of ' + match.count +
+      (match.count === 1 ? ' sighting.' : ' sightings.') + ' Unflagged tags can repeat and cannot confirm a physical count.'),
+      kind: match.kind, toolsUsed: ['find_kind'] }
   }
   const description = live
     ? (live.inventory.truncated ? 'The live list is partial. ' : '') + 'Live detections can repeat the same item.'

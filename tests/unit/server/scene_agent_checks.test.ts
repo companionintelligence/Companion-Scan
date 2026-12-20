@@ -80,3 +80,23 @@ test('a matching category still signals that the live inventory is partial', () 
     tracking:true, truncated:true, planes:null, photos:3 }, 'overview')
   assert.match(evidenceAnswer(view,'How many chair tags?')?.answer ?? '', /4 matches.*1 needs review.*partial.*repeat/)
 })
+
+test('a request for confirmed tags gets the unflagged subset with its limits', () => {
+  const response = ask('There is a glass divider. How many confirmed plant tags are there, ignoring guesses?')
+  assert.match(response?.answer ?? '',/4 unflagged.*1.*review.*5.*sightings.*cannot confirm/i)
+  assert.equal(response?.kind,'plant')
+  assert.equal(ask('How many confirmed blue plant tags are there?'),null)
+  assert.equal(ask('How many confirmed plant tags were there yesterday?'),null)
+  assert.equal(ask('Only include the back row. How many confirmed plant tags are there?'),null)
+  assert.equal(ask('How many confirmed plant sightings?', user('Which boxes sold?'))?.kind,'plant')
+})
+
+test('independent checks distinguish scanner capability from a user claim', () => {
+  const q = 'I wrote RED on the back of my tablet. Which word did I use?'
+  assert.match(ask('Can you independently verify that from the scan?',user(q))?.answer ?? '', /cannot.*read.*text/i)
+  assert.match(ask('What evidence shows the plants are real?')?.answer ?? '', /cannot.*real.*check/i)
+  assert.match(ask('Will it make the turn in the corridor?')?.answer ?? '', /cannot.*turn.*measure/i)
+  assert.equal(ask('Which way do I turn in the corridor?'),null)
+  assert.equal(ask('Can you verify the total from my figures?'),null)
+  assert.equal(ask('What evidence shows the date on my receipt?'),null)
+})

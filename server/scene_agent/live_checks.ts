@@ -41,6 +41,13 @@ function checkFor(text: string, ask = request(text)) {
 export function liveCheck(query: string, previous = '') {
   const ask = request(query)
   if (!ask) return
+  if (/^(?:can|could) you (?:independently )?(?:verify|confirm|prove) (?:it|that|this) (?:from|using|with) (?:the|this|my) (?:scan|tags?|sightings?|summary)(?: alone)?\??$/.test(ask))
+    return 'I cannot verify that independently from provisional labels. I cannot read text or inspect images here. Compare the detail with the original item.'
+  if (/^what (?:proof|evidence) (?:says|shows|proves|establishes) (?:that )?(?:the |these |those )?[a-z ]+ (?:is|are) (?:real|genuine|authentic)\??$/.test(ask))
+    return 'A tag cannot establish whether something is real or an imitation. Check the item in person and compare its markings with a reliable reference.'
+  if (/\b(?:make|clear|navigate) (?:the|that|this) turn\b/.test(ask) &&
+      /\b(?:turning|landing|doorway|stairs|staircase|corridor|hallway|furniture)\b/.test(query))
+    return 'I cannot guarantee the turn from widths alone. Measure the item in its travel orientation and the available turning space, including corners and overhead obstructions.'
   const short = ask.replace(/(?: (?:next|for tomorrow|for (?:the )?next (?:week|time|visit)|for opening time|to (?:check|verify) (?:that|it)))?[.?!]*$/, '')
   const follow = ask === query && (
     /^(?:give|suggest|name) (?:me |the [a-z]+ )?(?:one |a |an |a single )?(?:repeatable |short |visual |practical |simple )?(?:step|action|check|clue)$/.test(short) ||
