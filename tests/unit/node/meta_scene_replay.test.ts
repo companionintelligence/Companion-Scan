@@ -3,6 +3,9 @@ import assert from 'node:assert/strict'
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
+import { fileURLToPath } from 'node:url'
 import sharp from 'sharp'
 import { hash } from '../../../scripts/lib/simulator-gltf.mjs'
 import { replayMetaScene, replayMetaSuite, replayReferenceSet } from '../../../scripts/meta-scene-replay.mjs'
@@ -96,6 +99,35 @@ test('a suite produces pose-free and calibrated Scan sessions, a held-out right 
   }
   await assert.rejects(replayMetaSuite(root, out), { code: 'EEXIST' })
   assert.equal(hash(await readFile(join(raw, frames[0].file!))), left.frames[0].sha256)
+})
+
+test('the paired-view CLI replays an asymmetric lens and excludes the nearest camera on a return visit', async t => {
+  const { root, out, bounds } = await fixture(t)
+  const mesh = Buffer.alloc(48)
+  mesh.writeFloatLE(4, 16)
+  mesh.writeFloatLE(4, 32)
+  mesh.writeUInt32LE(1, 40)
+  mesh.writeUInt32LE(2, 44)
+  await writeFile(join(bounds, 'mesh-0.bin'), mesh)
+  await json(bounds, 'spaces.json', { spaces: [{
+    meshFile: 'mesh-0.bin', label: 'GLOBAL_MESH', vertices: 3, indices: 3, origin: [-2, 0, -2], rotation: [0, 0, 0, 1],
+  }] })
+  const cli = fileURLToPath(new URL('../../../scripts/compare-simulator-views.mjs', import.meta.url))
+  const run = () => promisify(execFile)(process.execPath, [cli, root, out, root])
+  await run()
+  const report = JSON.parse(await readFile(join(out, 'scores.json'), 'utf8'))
+  const { stereo, revisit } = report.rooms[0]
+  assert.equal(stereo.views, 3)
+  assert.ok(stereo.scores.before > 0)
+  assert.equal(stereo.scores.commonBefore, stereo.scores.commonAfter)
+  assert.equal(revisit.views, 3)
+  const frames = JSON.parse(await readFile(join(out, 'RoomA', 'revisit.json'), 'utf8'))
+  for (const row of frames) {
+    assert.ok(row.sources.length > 0)
+    for (const view of row.sources) assert.notEqual(view.pose, row.id)
+  }
+  assert.match(await readFile(join(out, 'index.html'), 'utf8'), /Withheld/)
+  await assert.rejects(run(), /EEXIST/)
 })
 
 test('stale room selection, incomplete coverage and duplicate inventory entries cannot produce a pass', async t => {

@@ -1,0 +1,105 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { comparePixels, projectView, distinctView, neighbours, supportingViews } from '../../../scripts/lib/simulator-view.mjs'
+
+const w = 8, h = 6
+const camera = (cx = 4, x = 0) => ({
+  w, h, cx, cy: 3, fx: 4, fy: 4, position: [x, 0, 0],
+  transform: [[1, 0, 0, x], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]],
+  depth: new Float32Array(w * h).fill(2),
+})
+const source = (cx = 4, x = 0) => ({ ...camera(cx, x), rgb: Buffer.alloc(w * h * 3, 17) })
+
+test('different eye centres leave visible wall pixels off the edge of a single photo', () => {
+  const eye = camera(2, .5)
+  const first = source()
+  for (let i = 0; i < w * h; ++i) first.rgb[3 * i] = i
+  const missing = projectView(eye, [first])
+  assert.equal(missing.mask.filter(Boolean).length, 5 * h)
+  assert.equal(missing.rgb[0], 3) // baseline/Z = 1 pixel, plus two pixels of optical centre
+  const other = source(2, .5)
+  other.rgb.fill(200)
+  const recovered = projectView(eye, [first, other])
+  assert.equal(recovered.rgb[0], 3, 'a fallback may not dilute an existing sharp crop')
+  assert.equal(recovered.rgb[3 * 7], 200)
+  assert.equal(recovered.mask.filter(Boolean).length, w * h)
+})
+
+test('depth discontinuities cannot smear foreground colour into background or fill holes in the mesh', () => {
+  const src = source(4.5)
+  const eye = camera()
+  eye.depth[2] = Infinity
+  src.rgb.fill(255, 0, 3)
+  src.depth[0] = .9
+  src.depth.fill(.8, 3, 5)
+  const view = projectView(eye, [src])
+  assert.equal(view.rgb[0], 17)
+  assert.equal(view.mask[0], 1)
+  assert.equal(view.mask[2], 0)
+  assert.equal(view.mask[3], 0)
+  assert.equal(view.mask[1], 1)
+})
+
+test('compare on common rays and count wrong additions, holes and missing geometry separately', () => {
+  const eye = camera()
+  eye.depth[0] = Infinity
+  const a = source(), b = source()
+  a.depth[1] = a.depth[2] = b.depth[3] = Infinity
+  b.rgb.fill(250, 6, 9)
+  const result = comparePixels(eye, projectView(eye, [a]), projectView(eye, [b]), a.rgb)
+  assert.equal(result.rays, w * h - 1)
+  assert.equal(result.added, 2)
+  assert.equal(result.addedBad, 1)
+  assert.equal(result.lost, 1)
+  assert.equal(result.common, w * h - 4)
+  assert.equal(result.commonAfter, 0)
+  assert.equal(result.commonBefore, 0)
+})
+
+test('the reverse side of a sheet at the same depth cannot supply colour', () => {
+  const reverse = source()
+  reverse.transform = [[-1, 0, 0, 0], [0, 1, 0, 0], [0, 0, -1, -4], [0, 0, 0, 1]]
+  reverse.position[2] = -4
+  const result = projectView(camera(), [reverse])
+  assert.equal(result.mask.some(Boolean), false)
+})
+
+test('a return pass excludes translated near-duplicates and equivalent quaternions before choosing views', () => {
+  const target = { ...camera(), rotation: [0, 0, 0, 1] }
+  const one = { ...source(4, .19), rotation: [0, 0, 0, -1] }
+  const two = { ...source(4, .21), rotation: [0, 0, 0, 1] }
+  const theta = Math.PI / 10
+  const three = { ...source(), rotation: [0, Math.sin(theta), 0, Math.cos(theta)],
+    transform: [[Math.cos(2 * theta), 0, Math.sin(2 * theta), 0], [0, 1, 0, 0],
+      [-Math.sin(2 * theta), 0, Math.cos(2 * theta), 0], [0, 0, 0, 1]] }
+  const views = [three, one, two].filter(view => distinctView(view, target))
+  assert.deepEqual(views, [three, two])
+  assert.deepEqual(neighbours(target, views), [two, three])
+})
+
+test('a large change in viewing angle requires independent confirmation of a missing patch', () => {
+  const target = camera()
+  const blank = source()
+  blank.depth.fill(Infinity)
+  const left = source(4, -.71)
+  left.rgb.fill(180)
+  const right = source(4, .71)
+  const middle = 3 * w + 4
+  assert.equal(projectView(target, [blank, left]).mask[middle], 0)
+  assert.equal(projectView(target, [blank, left, left]).mask[middle], 0)
+  assert.equal(projectView(target, [blank, left, right]).mask[middle], 0)
+  right.rgb.fill(175)
+  const supported = projectView(target, [blank, left, right])
+  assert.equal(supported.mask[middle], 1)
+  assert.equal(supported.rgb[3 * middle], 180)
+})
+
+test('neighbour selection looks for projected gaps, not repeated crops of the same field', () => {
+  const target = camera()
+  const first = source()
+  first.depth.fill(Infinity, 2 * w)
+  const redundant = { ...first, position: [0, 0, 0] }
+  const useful = source()
+  const selected = supportingViews(target, [first, redundant, useful], projectView(target, [first]))
+  assert.deepEqual(selected, [first, useful])
+})
