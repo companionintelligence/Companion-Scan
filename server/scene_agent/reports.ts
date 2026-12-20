@@ -53,3 +53,33 @@ export function repeatsReport(clause: string, statements: readonly string[]) {
   const phrase = normalized(clause)
   return phrase.split(' ').length >= 3 && statements.some(statement => normalized(statement) === phrase)
 }
+
+// A named landmark is not a route. A device name is not a connection state.
+// Use exact user-supplied clauses only. In particular, do not transfer the
+// status of one device to another, even when two names share a category.
+const turn = /\b(?:(?:turn|bear) (?:left|right)|take (?:the )?(?:(?:first|second|third|next) )?(?:left|right))\b/
+const travel = /\b(go|head|walk|continue|proceed) (?:straight|up|down|through|past|along|towards?|across|around|left|right)\b/
+const place = /\b(?:stairs?|steps?|ramp|corridor|hallway|hall|doors?|doorway|gates?|intersection|exit|entrance|arch|aisle|street|path|fountain|lobby|elevator|lift|rooms?|reception|plaza)\b/
+function movement(clause: string) {
+  const action = travel.exec(clause)?.[1]
+  return turn.test(clause) || (!!action && (place.test(clause) || (action !== 'go' && action !== 'continue')))
+}
+const connection = /\b(?:is|are|was|were|(?:has|have) been) (?:now |still |currently )?(?:unplugged|plugged (?:in|into)|disconnected|connected(?: to|(?=[,.!;]|$))|(?:switched|powered|turned) (?:on|off))\b/
+const power = /\b(?:lights?|printers?|chargers?|lamps?|monitors?|fans?|speakers?|devices?|screens?) (?:is|are) (?:still |now )?(?:on|off)(?:$|[,.!;])/
+const equipment = /\b(?:unplugged|plugged[- ]in|disconnected|(?:switched|powered)[- ](?:on|off)) (?:[a-z]+ ){0,3}(?:cords?|cables?|devices?|equipment|appliances?|lamps?|monitors?|screens?|chargers?|tools?|speakers?|machines?)\b/
+
+export function unsupportedInstruction(text: string, question: string, history: readonly Message[]) {
+  if (!movement(text) && !connection.test(text) && !equipment.test(text) && !power.test(text)) return null
+  const reports = userStatements(question, history).map(s => s.toLowerCase()
+    .replace(/^(?:my |the )?(?:directions|notes|instructions) say[:,]? +/, ''))
+  for (const part of text.split(/[.!;\n]|\b(?:but|however|yet)\b/)) {
+    const clause = part.trim()
+    if (!clause || clause.endsWith('?') || /^(?:if |(?:please )?(?:check|verify|ask|confirm) (?:whether|if) )/.test(clause)) continue
+    if (/\b(?:cannot|can't|do not|don't) (?:tell|know|verify|determine|confirm) (?:whether|if)\b/.test(clause)) continue
+    if (/^(?:never|do not|don't) (?:assume|presume)\b/.test(clause)) continue
+    if (repeatsReport(clause, reports) || reports.includes(clause)) continue
+    if (movement(clause)) return 'navigation'
+    if (connection.test(clause) || equipment.test(clause) || power.test(clause)) return 'equipment'
+  }
+  return null
+}

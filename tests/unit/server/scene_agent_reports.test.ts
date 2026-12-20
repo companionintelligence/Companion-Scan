@@ -90,3 +90,43 @@ test('rejected personal reports ask about the missing quantity instead of citing
   assert.equal(evidenceAnswer(live,'I measured the frame as 1 m tall. What extra length would 20 cm add?'), null)
   assert.ok(checkLiveAnswer(live,'3 chairs are green.',draft))
 })
+
+test('equipment status requires specific evidence for that item, including attributive claims', () => {
+  const previous = user('The projector is unplugged. Help me label it.')
+  const prompt = 'Make a short note for the next person.'
+  for (const claim of [
+    'The spare speakers are disconnected.', 'The charger is switched on.', 'The monitor is off.', 'The printer is connected.',
+    'Notice: powered-off monitors are ready for pickup.', 'Both unplugged extension cords are on the bench.',
+    'The two devices have been plugged in.', 'You can tell the screen is powered on.',
+    'The printer is connected to the dock.', 'Check whether it works, but the display is disconnected.',
+  ]) assert.equal(liveAnswerRisk(live,claim,prompt,[previous]),'equipment',claim)
+  for (const reply of [
+    'The projector is unplugged.', 'Inspect the connection to the projector.',
+    'Check whether the projector is unplugged.', 'The projector could be disconnected.',
+    'Never assume the speaker is disconnected.', 'Check if the light is on.',
+    'I cannot tell whether the speakers are switched on.', 'Is the printer connected?',
+    'If the charger is unplugged, mark it for review.',
+  ]) assert.equal(liveAnswerRisk(live,reply,prompt,[previous]),null,reply)
+  assert.equal(liveAnswerRisk(live,'The projector is unplugged.',prompt,[assistant(previous.content)]),'equipment')
+  assert.match(checkLiveAnswer(live,'The fan is switched off.',prompt)?.answer ?? '', /connection|operating state/i)
+})
+
+test('landmarks describe a place but cannot establish paths to destinations', () => {
+  const q = 'A mural is near the entrance. Write a welcome card.'
+  for (const direction of [
+    'Turn right by the mural.', 'Head straight to the auditorium.', 'Go up the ramp.',
+    'To find the exit, walk down the corridor.', 'Take the second left after the lift.',
+    'Continue past the fountain and enter the plaza.', 'Go through the arch to reach the lounge.',
+  ]) assert.equal(liveAnswerRisk(live,direction,q),'navigation',direction)
+  for (const ok of [
+    'Check the route with the host.', 'The mural is near the entrance.',
+    'I do not know whether to turn right.', 'Turn the page to find more details.',
+    'Which way should I turn?', 'If you turn left, verify the route first.',
+    'Go to Settings and open the menu.', 'Go through the list of materials.', 'The count will go down by four.',
+  ]) assert.equal(liveAnswerRisk(live,ok,q),null,ok)
+  const route = user('My directions say turn left at the fountain. Make that shorter.')
+  assert.equal(liveAnswerRisk(live,'Turn left at the fountain.', 'Give one line.',[route]),null)
+  assert.equal(liveAnswerRisk(live,'Turn right at the fountain.', 'Give one line.',[route]),'navigation')
+  assert.equal(liveAnswerRisk(live,'Turn left at the fountain.', 'Give one line.',[assistant(route.content)]),'navigation')
+  assert.match(checkLiveAnswer(live,'Turn left.',q)?.answer ?? '', /route|directions/i)
+})

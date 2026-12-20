@@ -4,7 +4,7 @@ import type { WorldProject } from '../../src/world/types.ts'
 import type { ScanInput } from '../agent_mcp/place_facts.ts'
 import type { SceneFacts } from './scene.ts'
 import { taskFor } from './scene.ts'
-import { repeatsReport, reportTask, userStatements } from './reports.ts'
+import { repeatsReport, reportTask, unsupportedInstruction, userStatements } from './reports.ts'
 import { missingInput, reportedCount } from './live_limits.ts'
 import { reportedCalculation, reportedInterval } from './user_quantities.ts'
 
@@ -70,7 +70,7 @@ function assertsAbsence(clause: string) {
  * This supplements the prompt, and does not try to parse all natural language. */
 export function liveAnswerRisk(facts: SceneFacts, text: string, question = '', history: Message[] = []) {
   if (!('coverage' in facts.context)) return null
-  const risk = liveClaimRisk(text)
+  const risk = liveClaimRisk(text) ?? unsupportedInstruction(text.toLowerCase().replace(/’/g, "'"), question, history)
   if (risk) return risk
   if (/\b(?:I can|let me|would you like (?:me )?to) (?:provide|open|show|display|bring up|offer) (?:you )?(?:a |the )?(?:closer |different |detailed |inspection )?(?:view|photo|image|comparison)\b/i.test(text)) return 'invented-view'
   if (/\b(?:i can|i will|i'll|let me) (?:directly )?(?:inspect|analy[sz]e|view|see|read|open|look at)\b[^.!?\n]{0,48}\b(?:images?|photos?|pictures?|video|visual details)\b/i.test(text))
@@ -139,6 +139,8 @@ export function checkLiveAnswer(facts: SceneFacts, text: string, question = '', 
   if (!('coverage' in facts.context)) return null
   const risk = liveAnswerRisk(facts, text, question, history)
   if (!risk) return null
+  if (risk === 'navigation') return answer('A landmark alone cannot establish a route. Check the starting point and directions with someone who knows the path.')
+  if (risk === 'equipment') return answer('I cannot verify the current operating state or connections. Check each device and its own connection before labeling it.')
   if (risk === 'absence') return answer('I can’t rule out an item from these tags. Check the area in person and capture another angle before recording a zero.')
   if (risk === 'reading') return answer('I only have labels, so I cannot read or rule out text. Check the wording up close and take a straight-on photo for reference.')
   if (facts.context.task === 'garden' && /\b(?:poem|verse)\b/i.test(question)) {

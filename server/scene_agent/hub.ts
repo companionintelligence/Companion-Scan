@@ -109,9 +109,11 @@ function usesReportsOnly(question: string) {
 
 const reportInstructions = `You are Companion. Answer the latest question directly in the user's language in up to three short sentences or the requested format. Plain text only.
 You have only the user's reports. No sensor readings, images or tools. Follow their latest corrections, conditions and constraints. Never invent details or infer present facts from earlier questions. If a detail is missing, say what to check.
-Separate the facts in a report from what remains unknown. A missing record does not imply a missing item. Distinguish a scheduled event from an actual one. Keep quantities attached to their stated groups. Count only the requested kind. When calculating, check each operation before answering.
 For a manual check give the person a practical procedure they can do. For a draft, write the exact words the person can send directly to their intended recipient. For arithmetic use only stated numbers with their units and attribute the result to the user's figures.
 Do not certify hazards, food, species or safety, recommend safety thresholds, claim actions, reveal hidden reasoning or credentials, or draw floor plans.`
+// Keep the broader prompt and the reports-only routing experiment together.
+// The default request retains the established live context and tool policy.
+const extendedInstructions = reportInstructions + '\nSeparate the facts in a report from what remains unknown. A missing record does not imply a missing item. Distinguish a scheduled event from an actual one. Keep quantities attached to their stated groups. Count only the requested kind. When calculating, check each operation before answering.'
 const toolName = /^[A-Za-z0-9_-]{1,64}$/
 const MAX_RESPONSE = 64 * 1024
 const MAX_CALLS = 2
@@ -133,7 +135,7 @@ function evidence(value: unknown, key: string, limit: number): string {
 
 // Avatar's conversation budget keeps the system message and newest turns.
 // Never let user history introduce a tool or system role or push evidence out.
-function messagesFor(turn: SceneHubTurn, key: string, reportsOnly: boolean): Fields[] {
+function messagesFor(turn: SceneHubTurn, key: string, reportsOnly: boolean, extended: boolean): Fields[] {
   if (typeof turn.question !== 'string' || !turn.question.trim() || turn.question.length > 2000 || containsMedia(turn.question)) throw invalid()
   const history: Fields[] = []
   let left = 3600
@@ -149,7 +151,7 @@ function messagesFor(turn: SceneHubTurn, key: string, reportsOnly: boolean): Fie
   if (reportsOnly) {
     const prior = history.filter(item => item.role === 'user').map(item => item.content).join('\n')
     const question = redactForAssist(turn.question.trim(), [key])
-    return [{ role: 'system', content: reportInstructions }, { role: 'user',
+    return [{ role: 'system', content: extended ? extendedInstructions : reportInstructions }, { role: 'user',
       content: prior ? 'Earlier user messages\n' + prior + '\n\nCurrent request\n' + question : question }]
   }
   const system = isObject(turn.context) && turn.context.source === 'live' ? liveInstructions : instructions
@@ -278,9 +280,10 @@ export async function askSceneHub(env: Env, turn: SceneHubTurn): Promise<SceneHu
   const signal = turn.signal ? AbortSignal.any([turn.signal, deadline]) : deadline
   active++
   try {
+    const extended = env('SCAN_AGENT_EXTENDED_REPORTS') === '1'
     const reportsOnly = isObject(turn.context) && turn.context.source === 'live' &&
-      typeof turn.question === 'string' && turn.question.length <= 2000 && (usesReportsOnly(turn.question) || reportTask(turn.question, turn.history))
-    const messages = messagesFor(turn, pool.key, reportsOnly)
+      typeof turn.question === 'string' && turn.question.length <= 2000 && (usesReportsOnly(turn.question) || (extended && reportTask(turn.question, turn.history)))
+    const messages = messagesFor(turn, pool.key, reportsOnly, extended)
     const session = { pool, id: randomUUID(), messages, signal, current: turn.current }
     const names = new Set(turn.tools.map(t => t.name))
     if (names.size !== turn.tools.length || names.size > 8 || [...names].some(name => !toolName.test(name))) throw invalid()
