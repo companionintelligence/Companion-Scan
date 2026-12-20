@@ -1148,6 +1148,11 @@ test('object_history traces a single ID across sources and visits, never guesses
   const objectId = lamp['id']
   const first = await call({objectId,limit:1})
   assertEquals([first['total'], first['nextOffset']], [2,1])
+  assertEquals(first['timeline'], {
+    scans:2, areas:1, deviceFamilies:['iPhone','Quest'],
+    earliest:'2026-11-01T18:00:00.000Z', latest:'2026-11-20T18:00:00.000Z', unknownDeviceScans:0,
+  })
+  assertEquals(all['timeline'], undefined)
   const next = await call({objectId,offset:1,revision:first['revision']})
   const older = (next['rows'] as Structured[])[0]!
   assertEquals([lamp['scan'],older['scan']],['flat-2','flat-1'])
@@ -1156,6 +1161,10 @@ test('object_history traces a single ID across sources and visits, never guesses
   assert(!JSON.stringify(all).includes('unrelated-private-data'))
   assertEquals((await call({objectId,until:lamp['capturedAt']}))['rows'],[older])
   assertEquals((await call({objectId,deviceFamily:'Quest'}))['rows'],[older])
+  assertEquals((await call({objectId,deviceFamily:'Quest'}))['timeline'], {
+    scans:1, areas:1, deviceFamilies:['Quest'], earliest:older['capturedAt'], latest:older['capturedAt'], unknownDeviceScans:0,
+  })
+  assertEquals((await call({objectId,offset:1,revision:'0'.repeat(32)}))['timeline'],undefined)
   assertEquals((await call({objectId,deviceFamily:'iPhone'}))['rows'],[lamp])
   assertEquals((await call({objectId,deviceFamily:'PICO'}))['status'],'unknown')
   assertEquals((await call({objectId,area:'area-study'}))['rows'],[])

@@ -134,7 +134,7 @@ function deviceFamily(input: ScanInput) {
 export function registerCompareVisits(server: McpServer, source: PlaceSource, helpers: SpatialToolHelpers) {
   server.registerTool('object_history', {
     title: 'Trace a saved object',
-    description: 'Trace observations across visits and Areas in this Place by objectId from list_objects. Newest scan first. Filter by ISO capture time, since inclusive and until exclusive. Use compare_visits for measured displacement.',
+    description: 'Trace observations across visits and Areas in this Place by objectId from list_objects. With an ID, timeline summarizes all matching scans across pages. Newest scan first. Filter by ISO capture time, since inclusive and until exclusive. Use compare_visits for measured displacement.',
     inputSchema: z.strictObject({
       place: selector, area: selector, objectId: selector, since: z.iso.date().or(z.iso.datetime({ offset: true })).optional(),
       deviceFamily:z.enum(['Quest','PICO','Android','Android XR','XREAL','iPhone','iPad']).optional(),
@@ -143,6 +143,10 @@ export function registerCompareVisits(server: McpServer, source: PlaceSource, he
     }),
     outputSchema: z.object({
       notice: z.string(), place: z.string(), status: z.enum(['available','unknown']), notes:z.array(z.string()),
+      timeline: z.object({
+        scans:z.number().int(), areas:z.number().int(), deviceFamilies:z.array(z.string()),
+        unknownDeviceScans:z.number().int(), earliest:z.string(), latest:z.string(),
+      }).optional(),
       revision:z.string().optional(), total:z.number(), nextOffset:z.number().nullable(),
       rows:z.array(visit.extend({
         id:z.string(), label:z.string(), observation:z.string(), observedAt:z.string().nullable(),
@@ -180,7 +184,17 @@ export function registerCompareVisits(server: McpServer, source: PlaceSource, he
     const offset = args.offset ?? 0
     const stale = (offset > 0 || !!args.revision) && args.revision !== revision
     const page = stale ? [] : pageOf(rows, offset, args.limit ?? 25)
+    // Derive the whole timeline after filtering visibility and before paging.
+    // Count scans, never unique people, devices, visits, or physical moves.
+    const timeline = !stale && args.objectId && rows.length ? {
+      scans:new Set(rows.map(row => row.scan)).size,
+      areas:new Set(rows.flatMap(row => row.area ? [row.area] : [])).size,
+      deviceFamilies:[...new Set(rows.flatMap(row => row.deviceFamily ? [row.deviceFamily] : []))].sort((a,b) => a.localeCompare(b, 'en')),
+      unknownDeviceScans:new Set(rows.filter(row => !row.deviceFamily).map(row => row.scan)).size,
+      earliest:rows[rows.length-1]!.capturedAt, latest:rows[0]!.capturedAt,
+    } : undefined
     const response = await helpers.answer(source, [world], { place: world.shareSlug, revision,
+      ...(timeline ? { timeline } : {}),
       status: stale || !rows.length ? 'unknown' : 'available', rows:page, total:stale ? 0 : rows.length,
       nextOffset: !stale && offset + page.length < rows.length ? offset + page.length : null,
       notes: stale ? ['Restart at offset zero without revision.'] : [

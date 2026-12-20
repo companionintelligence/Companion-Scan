@@ -11,6 +11,8 @@ Use the [agent setup guide](AGENT_MCP.md) to connect an agent to one Place. Spat
 
 ## Trace one object across visits
 
+With an object ID, the [object history test](../../tests/unit/server/agent_mcp_server.test.ts) checks that the timeline counts all visible matching scans across pages. It includes the oldest and newest capture time, distinct filed Areas, known device families and the number of scans with unknown devices. The same date, Area and device filters apply to both the timeline and the evidence rows. Two scans can come from one visit. A second device does not prove an object moved.
+
 Ask “Where did I last see the desk lamp, and did both the Quest and phone see it?” Use `list_objects` or `find_object` to choose an ID. Call `object_history` with that `objectId` and the same `place`. Rows include the recording date, Area, scan and observation, plus the device family and score when available. A missing family stays unknown. Limit the search with `area`, `deviceFamily`, `since` (inclusive) or `until` (exclusive). Dates without times begin at midnight UTC. Continue with the same filters, the returned `revision` and `nextOffset` as `offset`. Restart if the observations change.
 
 Run Understand to preserve identities. Results marked temporary may change on the next match. Two sightings with the same label can refer to different things. Use `compare_visits` for displacement within a verified frame. A gap in the history gives no evidence of removal. See the [MCP protocol tests](../../tests/unit/server/agent_mcp_server.test.ts) for two-device selection, date boundaries, share restrictions and pagination.
