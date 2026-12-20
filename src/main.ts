@@ -2789,7 +2789,7 @@ async function main() {
     const preview = xrEnded ? previewAtLastFrame : headsetPreview(provider)
     const counts = preview ? provider.sceneGraph?.counts() : undefined
     const pathOnly = preview && !detections.size &&
-      !pointCloud.count && !lidarCloud.count && !latestKeyframeCount && !captureCount &&
+      !pointCloud.count && !lidarCloud.count && !latestKeyframeCount && !store.captureCounts('run').total &&
       !counts?.planes && !counts?.meshes && !counts?.volumes
     const sheet = openFinishSheet(document, {
       photos, headset, xrEnded, pathOnly,

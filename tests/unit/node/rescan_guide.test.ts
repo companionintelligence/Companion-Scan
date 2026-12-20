@@ -120,6 +120,20 @@ test('tracking preview rehearses without inventing tile progress or asking for a
   assert.deepEqual(resumed.update(sample)!.keys, ['chair-1'])
 })
 
+test('preview resumes the same practice tip if the entire plane map goes away', () => {
+  const guide = new RescanGuide(sample.scope)
+  const preview = { ...sample, trackingOnly: true, planes: { floors: 0, ceilings: 0, walls: 0 } }
+  assert.match(guide.update(preview)!.detail, /Practice 1/)
+  guide.next()
+  const second = guide.update(preview)!
+  assert.match(second.detail, /Practice 2/)
+  for (const planes of [undefined, preview.planes]) {
+    const partial = { ...preview, planes: { floors: 1, ceilings: 0, walls: 1 } }
+    assert.match(guide.update(partial)!.detail, /Ceiling not detected/)
+    assert.deepEqual(guide.update({ ...preview, planes }), second)
+  }
+})
+
 test('coverage waits for new measured tile coverage, not a change of heading', () => {
   const guide = new RescanGuide(sample.scope)
   const empty = { ...sample, tags: [] }

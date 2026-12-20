@@ -103,6 +103,7 @@ export class RescanGuide {
     if (sample.scope !== this.scope) return null
     if (!sample.tracking) return result('Guide paused', 'Wait for tracking to return.')
     if (sample.trackingOnly && (this.goal?.type === 'check' || this.goal?.type === 'coverage')) this.goal = undefined
+    if (sample.trackingOnly && this.goal?.type === 'surface' && !measured(sample)) this.goal = undefined
     if (this.goal?.type === 'practice' && (!sample.trackingOnly || this.missingSurface(sample))) this.goal = undefined
     const goal = this.goal ??= this.choose(sample)
     switch (goal.type) {
