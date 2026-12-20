@@ -90,6 +90,22 @@ for (const [question, op, fields] of [
   })
 }
 
+test('a linked move uses one revision for the observation and the Thing, with one undo', async ({ page }) => {
+  const { ask, action, writes } = await editor(page)
+  await ask('Move desk 20 cm up')
+  await action('Review move').click()
+  await page.getByRole('dialog', {name:'Move this tag?'}).getByRole('button', {name:'Move tag'}).click()
+  await expect(page.locator('#edit-undo-btn')).toBeEnabled()
+  expect(writes).toHaveLength(2)
+  expect(writes[0]?.body).toMatchObject({scope:'object',baseRevision:0,targetId:'s-living:desk:lod'})
+  expect(writes[1]?.body).toMatchObject({scope:'thing',baseRevision:0,targetId:'t-desk',originTargetId:'s-living:desk:lod',
+    transform:{scanPosition:{y:expect.closeTo(0.58)}}})
+  await ask('Undo move')
+  await action('Undo move').click()
+  await expect(page.locator('#edit-undo-btn')).toBeDisabled()
+  expect(writes[2]?.body).toMatchObject({patchId:'p-1'})
+})
+
 test('Companion focus selects a 3D node from evidence and ignores model write actions', async ({ page }) => {
   const { ask, action, writes } = await editor(page)
   await ask('Where is my desk?')
