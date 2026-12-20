@@ -134,6 +134,9 @@ export function walkLenses(raw: unknown, frames: Pick<Frame, 'index' | 'intrinsi
     const matches = (camera: (typeof cameras)[number]) =>
       camera && (!width || !height || Math.abs(width * camera.height - height * camera.width) <= camera.width + camera.height)
     if (indexed) {
+      // The server can omit dimensions after rejecting a missing or
+      // incompatible JPEG. An index alone cannot validate its calibration.
+      if (!(width && height && width > 0 && height > 0)) continue
       const camera = id === undefined ? null : cameras[id]
       if (camera && matches(camera)) result.set(index, camera)
       continue

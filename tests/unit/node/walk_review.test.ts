@@ -114,6 +114,12 @@ test('walk review keeps same-size zooms tied to their own files, including downs
   assert.equal(walkLenses({ ...source, otherCameras: [null, zoom] }, frames).has(1), false)
   assert.equal(walkLenses({ ...source, camera: { ...wide, fy: Infinity } }, frames).has(0), false)
   assert.equal(walkLenses({ camera: wide }, frames).size, 4)
+  // A server that could not validate an indexed JPEG can leave dimensions absent.
+  // Never restore that lens in the review. Legacy single-camera files still work.
+  const unknown = [{ index: 0, intrinsics: {} }]
+  assert.equal(walkLenses(source, unknown).size, 0)
+  assert.equal(walkLenses(source, [{ index: 0, intrinsics: { width: 640 } }]).size, 0)
+  assert.equal(walkLenses({ camera: wide }, unknown).size, 1)
   assert.equal(walkLenses({ camera: wide, otherCameras: [{ ...wide, width: 480, height: 640 }] }, frames).size, 4)
   assert.equal(walkLenses({ ...source, frames: [] }, frames).size, 0)
   assert.equal(walkLenses({ ...source, frames: [source.frames[0], source.frames[0]] }, frames).size, 0)
