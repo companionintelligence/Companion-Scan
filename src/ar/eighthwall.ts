@@ -433,6 +433,16 @@ export class EighthWallProvider implements ARProvider, ImageHitTestContract {
    */
   private _onPreflight: ((verdict: PreflightVerdict) => void) | null = null
   private _cameraStreamMs: number | null = null
+  private _afterCameraStream?: () => void
+
+  /** XR8.run() can return before permission is answered, or start a
+   * camera-free desktop viewer. Neither is a live capture session. */
+  get hasCameraStream(): boolean { return this._cameraStreamMs !== null }
+
+  whenCameraStreams(start: () => void): void {
+    if (this.hasCameraStream) start()
+    else this._afterCameraStream = start
+  }
   private _preflightRuled = false
   private _poseRulingTimer: ReturnType<typeof setTimeout> | null = null
   /** Bounds a camera prompt that is never answered. See CAMERA_PROMPT_TIMEOUT_MS. */
@@ -917,6 +927,9 @@ export class EighthWallProvider implements ARProvider, ImageHitTestContract {
             this._cameraStreamMs = performance.now()
             this._armPoseRuling()
             this._armAspectDiagnostic()
+            const ready = this._afterCameraStream
+            this._afterCameraStream = undefined
+            ready?.()
           }
         },
         onException(error: unknown) {
@@ -1240,6 +1253,7 @@ export class EighthWallProvider implements ARProvider, ImageHitTestContract {
   }
 
   stop(): void {
+    this._afterCameraStream = undefined
     XR8.stop()
     this._scene = null
     this._cameraFeed.reset()

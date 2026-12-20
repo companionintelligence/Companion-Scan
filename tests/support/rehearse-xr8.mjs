@@ -6,6 +6,8 @@ import { resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { chromium, expect } from '@playwright/test'
 import { startPreview } from '../../scripts/serve-8thwall.mjs'
+import { KEYFRAME_CONSENT_COPY_VERSION } from '../../src/capture/keyframe-consent.ts'
+import { KEYFRAME_CONSENT_KEY } from '../../src/shared/storage-keys.ts'
 
 const { values } = parseArgs({ options: { video: { type: 'string' }, out: { type: 'string' } } })
 const out = resolve(values.out ?? 'test-results/xr8-sim')
@@ -37,6 +39,16 @@ try {
     const events = new Set()
     let trackingResets = 0
     const errors = []
+    const starts = []
+    page.on('request', request => {
+      if (request.method() === 'POST' && new URL(request.url()).pathname === '/sessions') starts.push(request.url())
+    })
+    // Exercise the return visit in a disposable context. A viewer cannot
+    // take photos even if the user agreed on a previous walk.
+    if (!phone) await page.addInitScript(([key, copyVersion]) => {
+      localStorage.setItem(key, JSON.stringify({ state: 'granted', at: new Date().toISOString(),
+        copyVersion, server: location.origin }))
+    }, [KEYFRAME_CONSENT_KEY, KEYFRAME_CONSENT_COPY_VERSION])
     page.on('pageerror', e => errors.push(e.message))
     page.on('response', r => { if (r.ok()) assets.add(new URL(r.url()).pathname) })
     page.on('console', m => {
@@ -95,6 +107,8 @@ try {
       await expect(dismiss).toBeHidden()
     }
     assert.ok(assets.has('/xr.js') && assets.has('/xr-slam.js') && !assets.has('/test-fixtures/xr8-mock.js'))
+    if (!phone) await expect(page.locator('#stream-btn')).not.toHaveClass(/\bactive\b/)
+    assert.deepEqual(starts, [], 'No camera or no consent should open no 3D photo session')
     assert.deepEqual(errors, [])
     const record = { profile: phone ? 'synthetic Android camera' : 'desktop', video: !!video && phone,
       events: [...events], trackingResets }

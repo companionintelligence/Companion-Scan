@@ -10,7 +10,7 @@
  *   6. Wire capture button → infer → resolve → store → UI update loop
  *   7. Wire auto-capture toggle → pose-delta-based automated capture
  */
-import { createEighthWallProvider, preloadSlamChunk } from './ar/eighthwall'
+import { createEighthWallProvider, EighthWallProvider, preloadSlamChunk } from './ar/eighthwall'
 import { createNativeARProvider, NativeARProvider } from './ar/native'
 import { rememberRoomModel, roomModelOffered, roomModelWanted } from './ar/room-model.ts'
 import { LIDAR_TRACKING_STATUS, lidarLayerOffered, lidarLayerWanted, lidarStopLine, rememberLidarLayer } from './ar/lidar-layer.ts'
@@ -2584,7 +2584,7 @@ async function main() {
       poseCount: poseHistory.length,
       qualitySummary: currentQualitySummary(),
     }),
-    canStreamNow: () => !document.getElementById('start-screen'),
+    canStreamNow: () => !document.getElementById('start-screen') && activeXR8(provider)?.hasCameraStream !== false,
   })
   kfStreamer.onAcceptedView = (view) => {
     if (!keyframeCountClosed) {
@@ -2656,6 +2656,10 @@ async function main() {
   /** Photos for 3D (More's switch, `#stream-btn`, which the headset panel presses too): starts or stops sending. */
   function toggleStream(): void {
     if (streamToggleBusy || kfStreamer.isTransitioning) return
+    if (!kfStreamer.active && activeXR8(provider)?.hasCameraStream === false) {
+      overlay.setStatus('Wait for live camera images before sending photos.', 'sticky')
+      return
+    }
     streamToggleBusy = true
     // settleStreamToggle() clears the flag once a transition is running. Until one is,
     // nothing else does, so a throw on the way in (from currentQualitySummary(), say)
@@ -4210,13 +4214,18 @@ async function main() {
   overlay.setStatus('Move the camera to start tracking…')
 
   // A scan streams camera frames by default (D15), in a Place or not, but only on a device that has agreed to it.
-  if (headsetPreview(provider)) {
-    disableCaptureControls('Camera images unavailable in headset preview')
-  } else {
+  const startPhotos = () => {
+    if (endingScan || arStopped || finishSheet?.open) return
     cameraFrames.autoStart()
     // Photos are taken as the person walks unless they have turned that off.
     if (!readOnlyScanner && autoCaptureWanted()) autoCapture.enable()
   }
+  const xr8 = activeXR8(provider)
+  if (headsetPreview(provider)) {
+    disableCaptureControls('Camera images unavailable in headset preview')
+  } else if (xr8) {
+    xr8.whenCameraStreams(startPhotos)
+  } else startPhotos()
 
   overlay.setProgress(null)
 
@@ -5665,9 +5674,19 @@ async function createWebRuntimeProvider(): Promise<ARProvider> {
 }
 
 /** Native and browser fallbacks can both delegate to a WebXR session. */
-function activeWebXR(provider: ARProvider): WebXRProvider | null {
+function activeRuntime(provider: ARProvider) {
   let active = provider instanceof NativeARProvider ? provider.webRuntime() : provider
   if (active instanceof FallbackARProvider) active = active.runtime()
+  return active
+}
+
+function activeXR8(provider: ARProvider): EighthWallProvider | null {
+  const active = activeRuntime(provider)
+  return active instanceof EighthWallProvider ? active : null
+}
+
+function activeWebXR(provider: ARProvider): WebXRProvider | null {
+  const active = activeRuntime(provider)
   return active instanceof WebXRProvider ? active : null
 }
 

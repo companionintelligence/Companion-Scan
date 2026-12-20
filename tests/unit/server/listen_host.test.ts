@@ -192,7 +192,14 @@ test('Vite still serves the scan and Place routes on every interface, so the doc
   assertMatch(scripts['dev'] ?? '', /\bvite --host$/)
   assertMatch(scripts['preview'] ?? '', /\bvite preview --host$/)
   const config = await read('vite.config.ts')
-  assertMatch(config, /server: \{\s*host: '0\.0\.0\.0',/)
+  // Only the dedicated non-Studio simulator may narrow the normal Vite
+  // default. The public preview and phone development warnings still apply.
+  assertMatch(config, /const desktopPreview = process\.env\.SCAN_XR_DESKTOP === '1'/)
+  assertMatch(config, /server: \{\s*host: desktopPreview \? 'localhost' : '0\.0\.0\.0',/)
+  const simulator = await read('scripts/serve-8thwall.mjs')
+  assertMatch(simulator, /const host = port === 0 \? '127\.0\.0\.1' : 'localhost'/)
+  assertMatch(simulator, /server: \{ host, port:/)
+  assertMatch(simulator, /LISTEN_HOST: '127\.0\.0\.1'/)
   const routes = /const PROXIED_ROUTES = \[([\s\S]*?)\]/.exec(config)?.[1]
   assert(routes, 'vite.config.ts no longer lists PROXIED_ROUTES in the shape this test reads')
   for (const route of ['/scans', '/projects', '/worlds', '/sessions', '/jobs']) {

@@ -168,6 +168,24 @@ test('CAR-2: a prompt nobody answers gets neutral waiting copy after 10 s, never
   assert.equal(blocked(verdicts).length, 0)
 })
 
+test('a camera-free viewer or pending prompt never starts an automatic session', async t => {
+  const { provider, emitStatus } = await startedProvider()
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  let starts = 0
+  provider.whenCameraStreams(() => starts++)
+  emitStatus('requesting')
+  emitStatus('hasDesktop3D')
+  assert.equal(starts, 0)
+  assert.equal(provider.hasCameraStream, false)
+  emitStatus('hasStream')
+  emitStatus('hasVideo')
+  assert.equal(starts, 1)
+  assert.equal(provider.hasCameraStream, true)
+  // The signal may also arrive while calibration is still open.
+  provider.whenCameraStreams(() => starts++)
+  assert.equal(starts, 2)
+})
+
 test('the XR8 desktop viewer gets an import route instead of recording against a black view', async (t) => {
   const { verdicts, emitStatus } = await startedProvider()
   t.mock.timers.enable({ apis: ['setTimeout'] })

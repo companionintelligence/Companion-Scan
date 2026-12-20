@@ -304,6 +304,11 @@
   function fireOnStart() {
     if (startFired) return
     startFired = true
+    // A scripted camera produces frames, unlike XR8's hasDesktop3D mode.
+    for (var j = 0; j < modules.length; j++) {
+      var mod = modules[j]
+      if (mod && typeof mod.onCameraStatusChange === 'function') mod.onCameraStatusChange({ status: 'hasVideo' })
+    }
     for (var i = 0; i < modules.length; i++) {
       var startMod = modules[i]
       if (startMod && typeof startMod.onStart === 'function') {
