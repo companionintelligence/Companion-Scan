@@ -67,7 +67,7 @@ Use `--scene "Pillow fort"` with the rehearsal command alone to rerun a single c
 
 ## Check how a question is interpreted
 
-Ask “How many chairs are there?” with the office scene open. Then try “How many chairs are there and how many monitors?” The second question needs two answers. The single-label counter should yield to the assistant instead of returning one total. Repeat with “How many apples do I need for six pies?” to check that a recipe question does not become a room count. [Conversation tests](../../tests/unit/server/scene_agent_conversation.test.ts)
+Ask “How many monitors are there?” with the [office fixture](../../tests/support/companion-cases.ts) open. There are two sightings and one needs checking. Then ask “How many monitors are there and how many keyboards?” The second question needs two answers. The single-label counter should yield to the assistant instead of returning one total. Repeat with “How many apples do I need for six pies?” to check that a recipe question does not become a room count. [Conversation tests](../../tests/unit/server/scene_agent_conversation.test.ts)
 
 ## Remaining validation
 

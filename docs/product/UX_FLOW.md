@@ -393,7 +393,7 @@ The two senses of "4D" are distinguished in ADR 0006.
   - It keeps its own surface: transient scan-status text ("Optimization queued…" / "Optimizing (quantize/draco/LODs)…").
   - It is filtered *out* of the job list, so upload bursts cannot crowd out the reconstruction jobs.
 
-**World job types (24):** the `WorldJobType` union in `src/world/types.ts`; [`../architecture.md`](../architecture.md) § World Job Types & Processing describes them.
+The [WorldJobType union](../../src/world/types.ts) defines 30 job types. The [architecture reference](../architecture.md#world-jobs) lists the inputs and outputs, including work the server starts automatically.
 - **The Advanced queue’s `#job-type` select** offers 12 jobs by default (`POST /worlds/:slug/jobs`). They are `depth-reconstruct`, `thing-correspondence`, `lingbot-map-reconstruct`, `splat-train`, `splat-detect`, `grounded-sam2`, `object-mesh`, `splat-finish`, `sensenova-vision`, `export-world`, `place-register` and `align-scan`. See [queue tests](../../tests/unit/node/honest_placeholders.test.ts).
   - A job that reads one scan needs a selected scan (`SCAN_REQUIRED_JOB_TYPES`, `src/world/job-types.ts`). The line under the select says whether the chosen job runs on the selected scan or the whole Place, and **Queue Job** refuses a scan-backed job with no scan selected.
 - **Other surfaces:**
@@ -441,7 +441,7 @@ The two senses of "4D" are distinguished in ADR 0006.
     - A drawn splat the Place keeps has Hide, which takes it off this screen and leaves it in the Place, and ✕, which takes it out of the Place for everyone after asking (`tests/unit/server/editor_scan_layers.test.ts`, `tests/unit/server/editor_scan_layers_wiring.test.ts`).
     - A `.glb` from an address is read only up to the device's byte limit: refused from its Content-Length before its body is read, and otherwise (no length, or an encoded body, whose length is its compressed size) as soon as the body runs past the limit, the rest cancelled. A file over the limit is not parsed, and its splats together are checked by count and bytes before any is converted (`tests/unit/server/editor_scan_layers.test.ts`, `tests/unit/server/editor_scan_layers_wiring.test.ts`).
 
-**What each job writes (✅ = real file when the worker is wired; ⚠ = plan/placeholder metadata only):**
+**Selected job outputs** use ✅ for a file produced by a configured worker and ⚠ for plan or placeholder metadata.
 
 | Job | Real? | Artifact / where it surfaces |
 |---|---|---|

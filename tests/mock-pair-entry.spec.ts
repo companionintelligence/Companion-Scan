@@ -229,9 +229,24 @@ test('a paired phone can reopen QR or code from Account and cancel without signi
   const qr = account.getByRole('button', { name: 'Scan sign-in QR', exact: true })
   await account.getByRole('button', { name: 'Switch account', exact: true }).tap()
   const change = page.getByRole('dialog', { name: 'Switch account' })
-  await expect(change).toContainText(new URL(SERVER).host)
-  await expect(change.getByRole('button', { name: 'Scan sign-in QR', exact: true })).toBeVisible()
-  await change.getByRole('button', { name: 'Cancel', exact: true }).tap()
+  const cancel = change.getByRole('button', { name: 'Cancel', exact: true })
+  const choices = ['Scan sign-in QR', 'Enter code', 'Change server'].map(name => change.getByRole('button', { name, exact: true }))
+  // A pinned footer previously left only 24px for both instructions on this phone.
+  for (const [width, height] of [[320, 568], [568, 320]] as const) {
+    await page.setViewportSize({ width, height })
+    await expect(change.getByText(new URL(SERVER).host)).toBeInViewport({ ratio: 1 })
+    await expect(change.getByText(/match the numbers/i)).toBeInViewport({ ratio: 1 })
+    await expect(cancel).toBeInViewport({ ratio: 1 })
+    for (const choice of choices) {
+      if (width > height) await choice.scrollIntoViewIfNeeded()
+      await expect(choice).toBeInViewport({ ratio: 1 })
+      await expect(choice.locator('svg')).toHaveCount(1)
+      await expect(cancel).toBeInViewport({ ratio: 1 })
+    }
+    if (width === 320) await page.screenshot({ path: test.info().outputPath('switch-account.png'), animations: 'disabled' })
+  }
+  await cancel.tap()
+  await page.setViewportSize({ width: 320, height: 568 })
   await expect(qr).toBeVisible()
   await expect(page.locator('body')).not.toHaveAttribute('data-requested')
   await qr.tap()

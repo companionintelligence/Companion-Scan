@@ -484,6 +484,8 @@ A Place's visual maps (ADR 0018 decision 3, wave 22) are immutable `VpsMapRevisi
 - **Where the files are.** In the Place's own data folder, `<PROJECT_MEDIA_DIR>/<projectId>/vps-maps/<revisionId>/`, and `vps-maps/.<revisionId>.partial/` while a build downloads them; a copy is loaded on the private VPS worker.
 - **What removes them** (`server/vps/vps_map_deletion.ts`, `tests/unit/server/vps_map_deletion.test.ts`). The owner's `DELETE`: revoked first, so queries stop, then its queued jobs out of the Place's world (a running one is a `409` that leaves it revoked), the worker's copy, both folders, and the record. A session's removal, every one of them (`DELETE /scans/:filename`, `DELETE /scans?confirm=delete-all`, `DELETE /sessions/:id`, the retention purge): every revision built from the session goes first, through the `removeCopies` hook, and the session is kept while a job works on one. `DELETE /projects/:id` and the merge: the Place's maps are released from the worker and their queued jobs taken out in the registry step, before the Place's folder goes with the files; a running map job refuses either with a `409`. The worker's client (`createVpsWorkerClient`, `server/vps/vps_worker.ts`) removes the worker's copy; with `VPS_WORKER_URL` unset no map is on a worker, and a deletion says `worker: 'unconfigured'`.
 
+<a id="world-jobs"></a>
+
 ### World Job Types & Processing (`/worlds/:slug/jobs`)
 
 The [job types](../src/world/types.ts) include operations triggered internally. The [request validator](../server/world/job_request.ts) accepts a subset for `POST /worlds/:slug/jobs`. `GET /jobs` exposes the older optimization view. The synchronous `/process-scan` action named `floor-plan` lists object types. Choose the asynchronous `floor-plan` job to draw a plan. [Request checks](../tests/unit/server/server_core_requests.test.ts)
@@ -522,7 +524,6 @@ The branches show possible processing paths. Inputs alone do not schedule them a
 | `room-reconstruct` | [Measured geometry with registered views](targets/room-reconstruction.md) | [Room output and refusal checks](../tests/unit/server/room_reconstruct.test.ts) |
 | `object-mesh` | [Object export](pipelines/object-mesh.md) from a selected input | [One object GLB](../tests/unit/server/object_mesh.test.ts) |
 | `splat-train` | Brush, Spirula Studio or SplatKit | Trained PLY and manifest on success. See [trainer selection](#splat-trainers-are-a-selectable-backend-not-a-second-job-type). |
-
 | `splat-align` | Umeyama similarity fit from the scan's two-point ground calibration | `*.splat-align.manifest.json` (transform / metric scale / fit residual) |
 | `splat-detect` | **OWLv2** open-vocabulary detection over the splat | `*.interactions.json` (3D boxes) |
 | `splat-finish` | **@playcanvas/splat-transform** web-delivery compression | `*.sog` + `*.compressed.ply`, and the splat layer `<base>.splat.glb` (KHR_gaussian_splatting, placed in the scan frame; `tests/unit/server/splat_layer.test.ts`) |
@@ -609,6 +610,24 @@ person, with a link or without one, keeps reading `/scans/...`.
 ### PWA & Offline Write Queue
 
 Treat an offline upload and a question differently. The [pending save checks](../tests/unit/node/wp-d-pending-saves.test.ts) cover deferred writes. [Service worker rules](../tests/unit/node/sw_offline_queue.test.ts) keep chat requests out of that queue. Check the server receipt after reconnecting. A pending entry alone cannot confirm that the server saved a walk.
+
+#### Account changes with pending uploads
+
+For a native page-queue write, the identity is the verified Scan origin and stable account subject. The queue stores those fields alongside the request. A new sign-in can refresh the credential for that identity. Another account on the same server cannot claim its queue. [Native replay tests](../tests/unit/node/wp-held-uploads.test.ts)
+
+```mermaid
+flowchart LR
+    Queue["Pending native request"] --> Owner{"Verified destination on record?"}
+    Owner -->|No| Hold["Keep locally"]
+    Owner -->|Yes| Same{"Same origin and account now?"}
+    Same -->|No| Hold
+    Same -->|Yes| Prepare["Apply current photo policy"]
+    Prepare --> Check{"Still the same destination?"}
+    Check -->|No| Hold
+    Check -->|Yes| Send["Send with an in-memory credential"]
+```
+
+Unattributed legacy records stay local. On a server with sign-in disabled, the verifier must establish that state explicitly. The [native page queue](../src/page-upload-queue.ts) and [destination guard](../src/shared/scan-destination.ts) implement this path. The browser service worker and the walk export outbox have separate retry paths. Check each independently when testing account changes.
 
 ### Live Geometry Channel (phone → editor)
 

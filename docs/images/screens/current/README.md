@@ -26,6 +26,10 @@ Select the Place name to switch spaces. **More → Place settings** changes the 
 </tr>
 </table>
 
+<a href="switch-account.png"><img src="switch-account.png" width="240" alt="Switch account on a small phone, with the server name and approval instructions above the three options"></a>
+
+On a short screen, scroll the [account choices](../../../../tests/mock-pair-entry.spec.ts) to see **Change server**. Check the server and the account before approving a sign-in. **Cancel** remains at the bottom.
+
 ## Walk the room
 
 | Camera | Second floor mark | Coverage |
@@ -68,6 +72,8 @@ The main usability risk was losing the current task while changing views. The hi
 
 | Priority | Finding | Change and regression check |
 | --- | --- | --- |
+| High | At 320 × 568 the account choices hid the sign-in server and approval steps. | Scroll instructions and actions together, pin Cancel and check both orientations in the [pairing test](../../../../tests/mock-pair-entry.spec.ts). |
+| Medium | Offline server actions started in the icon column. | Give Try again and setup a leading icon and align the text with the server. Check the [retry target](../../../../tests/mock-footprint-settings.spec.ts) and [setup row](../../../../tests/unit/node/footprint_settings.test.ts). |
 | High | An open sheet could crowd room labels or clip the last editor tool on a narrow phone. | Fit the view above the tools. Omit colliding labels from the canvas while keeping rooms in the list. Check [320 and 390 pixel layouts](../../../../tests/mock-editor-navigation.spec.ts). |
 | High | A missing room plan looked like an empty measured grid. | Show loading and unavailable states separately. Draw the full plan only after tiles arrive. [Missing and unreadable models](../../../../tests/mock-footprint-room.spec.ts) |
 | High | An account change could be confused with sign-out or opening account management. | Group pairing and switching above access and data controls. Verify cancellation on a [paired phone fixture](../../../../tests/mock-pair-entry.spec.ts). |
@@ -86,6 +92,6 @@ npm run docs:screens
 git diff --stat -- docs/ui-flow docs/images/screens/current
 ```
 
-The [runner](../../../../tests/support/refresh-gallery.ts) starts its own loopback API and Vite, generates test homes if missing, and runs Chromium with one worker. Set `SCAN_GALLERY_PORT` to change the default port of 5475. The script checks for all 19 named captures, 21 mobile screens, nine desktop screens and the viewport measurements before copying them. A failed run leaves its staging directory under `.test-run` for inspection.
+The [runner](../../../../tests/support/refresh-gallery.ts) starts its own loopback API and Vite, generates test homes if missing, and runs Chromium with one worker. Set `SCAN_GALLERY_PORT` to change the default port of 5475. The script checks for all 20 named captures, 21 mobile screens, nine desktop screens and the viewport measurements before copying them. A failed run leaves its staging directory under `.test-run` for inspection.
 
 Review the images side by side before committing. The [splat](../../../pipelines/splat-train.md) and [LingBot-Map](../../../pipelines/lingbot-map.md) walkthroughs, [historical mobile gallery](../../../product/ui-flow/README.md) and device evidence have separate sources. Keep their provenance intact.

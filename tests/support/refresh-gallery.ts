@@ -16,6 +16,7 @@ const gallery: Record<string, string> = {
   'editor-overview': 'editor', 'editor-evidence': 'evidence', 'editor-found': 'result',
   'editor-ask-320': 'narrow',
   'local-filter': 'tag-filter', 'defer-ceiling': 'defer-ceiling', 'editor-landscape': 'editor-landscape',
+  'switch-account': 'switch-account',
 }
 const cases = [
   'paired phone can reopen', 'saved Place • review', 'toolbar and assistant', 'a tap sends counts',

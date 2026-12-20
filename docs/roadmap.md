@@ -18,6 +18,17 @@ P0 protects the current walk and its evidence. P1 expands what a person can do w
 | P1.2 | Operations · Explain waiting and failures | Interrupt a worker and reconnect a client. Compare cold and warm response times for recognition, direct evidence, model answers and reconstruction. | [Worker tests](../tests/unit/server/compute_pool.test.ts), [recognition tests](../tests/unit/server/recognition_pool.test.ts) and [job outcomes](../tests/unit/server/job_outcome_route.test.ts). Show queue time, retries, original result and worker eligibility. |
 | P1.3 | Delivery · Share only the intended result | Compare a counts summary, a scoped agent grant and an exported model. Revoke access while a client is connected. Open the export independently. | [MCP keys](../tests/unit/server/agent_mcp_keys.test.ts), [publication checks](../tests/mock-editor-scan-pick.spec.ts) and [export tests](../tests/unit/server/server_core_world_export_layers.test.ts). Document exactly what each recipient can retain. |
 
+### What to check before a field walk
+
+| Step | Ready to advance when | Reproduce |
+| --- | --- | --- |
+| Account recovery | An unapproved switch leaves the first account active. A second account cannot replay its pending uploads. Returning to the original account can retry with a fresh credential. | [Phone pairing](../tests/mock-pair-entry.spec.ts) · [Native queue](../tests/unit/node/wp-held-uploads.test.ts) |
+| Find during capture | A tag arriving while a filter is open appears without losing a drafted question. Check a named object and an off-camera match. | [Live picker and guide](../tests/mock-rescan-guide.spec.ts) |
+| Missed surface | Skip a ceiling. The measured count stays at zero and restarting the guide restores the prompt. A stale XR tap cannot finish the walk. | [Phone](../tests/mock-native-ar.spec.ts) · [XR panel](../tests/unit/node/xr_session_panel_scene.test.ts) |
+| Review on a phone | Rotate from a short landscape window to portrait. The room list, Show, object details and Recenter stay reachable. | [Navigation](../tests/mock-editor-navigation.spec.ts) · [Screen tour](images/screens/current/README.md) |
+
+Keep simulator results separate from the field record. For P0.4 collect real tracking, room alignment, camera permission, wrist input and voice evidence when a device run is scheduled.
+
 ### Record a decision
 
 For each run keep the revision, target, scenario and input revision, expected result, observed result and evidence link. Record skipped checks and unresolved failures alongside passes. Use synthetic or approved redacted evidence in the repository. Keep credentials, household imagery and device identifiers out of public reports.

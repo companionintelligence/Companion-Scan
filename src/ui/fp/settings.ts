@@ -394,20 +394,25 @@ export function openSettings(doc: Document, initial: SettingsView, handlers: Set
 
   const switchAccount = (): void => {
     const server = apiBase()
-    const hint = server ? 'On your computer, sign in to ' + new URL(server).host + ' with the other account.'
-      : 'On your computer, sign in to Companion Scan with the other account.'
+    const destination = server ? new URL(server).host : 'Companion Scan'
     const close = (): void => sheet.close()
     const sheet = openSheet(doc, {
       title: 'Switch account',
-      body: [
-        h(doc, 'p', 'fp-t-body fp-pair-hint', {}, [hint]),
-        h(doc, 'p', 'fp-t-body', {}, ['Choose “Sign in another device”. Check the account above the QR code, then match the numbers before approving.']),
-      ],
-      actions: [
+      className: 'fp-pair-sheet',
+      // Scroll the choices with the instructions so only Cancel needs a pinned row.
+      body: [h(doc, 'div', 'fp-pair-room', {}, [
+        h(doc, 'p', 'fp-pair-line', {}, [
+          'On your computer, sign in to ', h(doc, 'strong', '', {}, [destination]),
+          ' with the other account. Choose “Sign in another device”.',
+        ]),
+        h(doc, 'p', 'fp-pair-line', {}, ['Check the account above the QR code. Match the numbers before approving.']),
         ...phonePairChoices(doc, server || undefined, close),
-        fpButton(doc, { label: SERVER_PAGE_COPY.changeServer, kind: 'secondary', block: true, onClick: () => { close(); handlers.changeServer() } }),
-        fpButton(doc, { label: 'Cancel', kind: 'text', onClick: close }),
-      ],
+        fpButton(doc, {
+          label: SERVER_PAGE_COPY.changeServer, icon: 'server', kind: 'secondary', block: true,
+          onClick: () => { close(); handlers.changeServer() },
+        }),
+      ])],
+      actions: [fpButton(doc, { label: 'Cancel', kind: 'text', onClick: close })],
     })
   }
 
@@ -538,12 +543,12 @@ export function openSettings(doc: Document, initial: SettingsView, handlers: Set
     if (view.server) {
       first.push(keyed(serverRow(doc, view.server, openServer), 'server'))
       if (view.server.state === 'not-answering') {
-        first.push(keyed(fpButton(doc, { label: SETTINGS_COPY.tryAgain, kind: 'text', onClick: () => handlers.retry() }), 'retry'))
+        first.push(keyed(fpRow(doc, { title: SETTINGS_COPY.tryAgain, icon: 'rotate-ccw', onClick: () => handlers.retry() }), 'retry'))
       }
     }
     else if (view.siteWithoutServer) {
       first.push(fpRow(doc, { title: SETTINGS_COPY.siteWithoutServer, secondary: SETTINGS_COPY.siteWithoutServerLine, icon: 'server' }))
-      first.push(keyed(fpButton(doc, { label: SETTINGS_COPY.setUpServer, kind: 'text', onClick: () => handlers.setUpServer() }), 'set-up-server'))
+      first.push(keyed(fpRow(doc, { title: SETTINGS_COPY.setUpServer, icon: 'settings', onClick: () => handlers.setUpServer() }), 'set-up-server'))
       if (view.waiting > 0) first.push(waitingRow(view))
     }
     else first.push(fpRow(doc, { title: SETTINGS_COPY.noServer, icon: 'server', trailing: { kind: 'chevron' }, onClick: () => handlers.changeServer() }))
