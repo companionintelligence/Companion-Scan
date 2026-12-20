@@ -135,7 +135,13 @@ test('the phone app offers a camera action on first use and in Account, even wit
   const account = await openAccount(page)
   await expect(account.getByRole('button', scan)).toBeVisible()
   await expect(page.locator('#start-pair')).toHaveCount(0)
-  await page.evaluate(() => { navigator.mediaDevices.getUserMedia = async () => { throw new Error('denied') } })
+  await page.evaluate(() => {
+    // WebKit can recreate the native wrapper between taps. Keep this fixture
+    // stable so the denial comes from the stub on both engines.
+    Object.defineProperty(navigator, 'mediaDevices', {
+      configurable: true, value: { getUserMedia: async () => { throw new Error('denied') } },
+    })
+  })
   await account.getByRole('button', scan).tap()
   const receiver = page.getByRole('dialog', { name: 'Sign in with a QR code' })
   await expect(receiver).toBeVisible()
@@ -151,8 +157,13 @@ test.describe('XREAL account pairing', () => {
     await page.addInitScript(({ key, portal, camera }) => {
       localStorage.setItem(key, portal)
       Object.assign(window, { Capacitor: { isNativePlatform: () => true, getPlatform: () => 'android', Plugins: {} } })
-      if (!camera) Object.defineProperty(navigator, 'mediaDevices', { value: undefined })
-      else navigator.mediaDevices.getUserMedia = async () => { document.body.dataset['camera'] = 'requested'; throw new Error() }
+      Object.defineProperty(navigator, 'mediaDevices', {
+        configurable: true,
+        value: camera ? { getUserMedia: async () => {
+          document.body.dataset['camera'] = 'requested'
+          throw new Error('fixture camera unavailable')
+        } } : undefined,
+      })
     }, { key: PORTAL_ADDRESS_KEY, portal: PORTAL, camera })
     await page.route(PORTAL + '/**', route => route.abort())
     await page.goto('/?ar=webxr&onboarding=0')
