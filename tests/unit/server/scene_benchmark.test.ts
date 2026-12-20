@@ -204,3 +204,30 @@ test('reject size conclusions from counts, require direct checks for missing phy
     'Check whether the table is too wide.',
   ]) assert.equal(checkLiveAnswer(facts, draft), null, draft)
 })
+
+test('optical, tactile and ownership checks leave room for useful follow-ups', () => {
+  const facts = liveFacts({ observations: [{ kind: 'sign', count: 1, uncertain: 1 }],
+    truncated: false, photos: 6, tracking: true, planes: null }, 'overview')
+  for (const draft of [
+    'There is no text visible on the sign.',
+    'I cannot determine ownership, and there are two chairs.',
+    'The label reads “North entrance”.',
+    'No writing can be seen.',
+    'I cannot read this, but there are no words on the sign.',
+  ]) assert.ok(checkLiveAnswer(facts, draft), draft)
+  for (const draft of [
+    'I cannot determine whether there is any text visible on the sign.',
+    'Check whether the label reads “North entrance”.',
+    'I cannot verify that there are two chairs.',
+  ]) assert.equal(checkLiveAnswer(facts, draft), null, draft)
+  const initial = 'Who owns this equipment?'
+  const verification = 'What evidence would establish ownership?'
+  const ask = (q: string, earlier: string) => evidenceAnswer(facts, q, undefined, [{role: 'user', content: earlier}])
+  assert.match(ask(verification, initial)!.answer, /record|receipt/i)
+  assert.notEqual(ask(verification, initial)!.answer, evidenceAnswer(facts, initial)!.answer)
+  const display = 'Is the display in focus?'
+  assert.notEqual(ask('Give me a manual check.', display)!.answer, evidenceAnswer(facts, display)!.answer)
+  assert.equal(ask('How should I test my speakers?', display), null)
+  assert.match(evidenceAnswer(facts, 'Which rope is softer to the touch?')!.answer, /touch/i)
+  assert.match(evidenceAnswer(facts, 'Does the sign allow skating?')!.answer, /wording|text/i)
+})

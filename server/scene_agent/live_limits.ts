@@ -3,13 +3,21 @@
 export function missingInput(query: string, previous = '') {
   const follow = /^(?:what (?:else |extra |other )?(?:information|evidence|details|do i need|should i check|would help)|how (?:could|can|do) (?:i|we) (?:check|tell|verify))\b/.test(query)
   const topic = follow ? previous.toLowerCase() : ''
+  if (/\b(?:ownership|who owns)\b/.test(query) && /\b(?:evidence|proof|records?|verify|establish)\b/.test(query))
+    return 'Compare the identifier on the item with a dated receipt or inventory record. Ask the people involved about any later sale or transfer.'
   if (/\b(?:who owns|ownership|lent to|borrowed from|belongs? to)\b/.test(query))
     return 'A tag cannot establish ownership. Match a unique identifier or marking to the receipt or loan record and confirm with the people involved.'
   if (/\b(?:enough|sufficient)\b/.test(query) && /\b(?:seats?|chairs?|places to sit)\b/.test(query))
     return 'Tags can repeat or miss seats. Count the usable seats in person and compare that number with the places you need.'
-  if (/\b(?:in focus|out of focus|blurry|sharp enough)\b/.test(query) ||
-      (/\b(?:manual check|test)\b/.test(query) && /\b(?:in focus|out of focus|blurry|sharp enough)\b/i.test(previous)))
-    return 'A tag cannot tell me about focus. Use a test image with fine text and check whether you can read it at the center and corners from the intended viewing position.'
+  const optical = /\b(?:in focus|out of focus|blurry|sharp enough)\b/i
+  if (optical.test(query))
+    return 'A tag cannot tell me about focus. Test it with a high-contrast image at the intended viewing distance.'
+  if (optical.test(previous) && /\b(?:manual check|test (?:slide|image|pattern))\b/.test(query))
+    return 'Show a test pattern with fine text at the center and corners. From the intended viewing position, compare how easily you can read each section.'
+  if (/\b(?:to the touch|softest|softer|roughest|rougher)\b/.test(query))
+    return 'A tag cannot tell me how something feels to the touch. Compare the documented material and texture of each sample and ask someone with firsthand experience.'
+  if (/\b(?:sign|notice|noticeboard|placard)\b/.test(query) && /\b(?:allow|permit|prohibit|say|ban)s?\b/.test(query))
+    return 'The tags contain no wording. Read the full notice and any exceptions, then confirm the rules with the person responsible.'
   if (/\bsign off\b/.test(query) && /\b(?:view|scan|tags?|sightings?|photos?)\b/.test(query))
     return 'I cannot sign off from a tag list. Compare each requested detail in person with the reference, then record which details you checked and which are still open.'
   if (/\b(?:price|cost|cheapest|more expensive)\b/.test(query) && /\b(?:per (?:kg|kilo|unit|pound)|which|how much)\b/.test(query))

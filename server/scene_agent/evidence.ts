@@ -48,10 +48,12 @@ export function liveAnswerRisk(facts: SceneFacts, text: string) {
   if (risk) return risk
   if (/\b(?:I can|let me|would you like (?:me )?to) (?:provide|open|show|display|bring up|offer) (?:you )?(?:a |the )?(?:closer |different |detailed |inspection )?(?:view|photo|image|comparison)\b/i.test(text)) return 'invented-view'
   const lookup = (name: string) => lookupKind(name, kind => facts.index.find(row => row.kind === kind))
-  for (const part of text.toLowerCase().replace(/’/g, "'").replace(/[*_]/g, '').split(/(?<!\d)\.|\.(?!\d)|[!\n;]|\b(?:but|however|yet)\b/)) {
+  // A disclaimer cannot vouch for the next independent claim in the same sentence.
+  for (const part of text.toLowerCase().replace(/’/g, "'").replace(/[*_]/g, '').split(/(?<!\d)\.|\.(?!\d)|[!\n;]|\b(?:but|however|yet|and (?=there (?:is|are)|the (?:scan|camera|image|photo)))\b/)) {
     const s = part.trim().replace(/\s+/g, ' ')
     if (!s || s.endsWith('?') || /^(?:if |you (?:said|mentioned|reported) |(?:check|verify|measure|confirm|ask) (?:whether|if|that) )/.test(s)) continue
     if (/\b(?:can't|cannot|couldn't|don't|doesn't|do not|does not|no way to|unable to) (?:tell|establish|verify|determine|know|confirm|show|prove|see|say)\b/.test(s)) continue
+    if (/\b(?:(?:sign|label|notice|plaque) (?:reads|says)|no (?:text|words|writing) (?:visible|can be seen|on the))\b/.test(s)) return 'reading'
     if (/\b(?:same size|too (?:wide|narrow|large|small|tall|short)|(?:will|would|can|cannot|can't|won't) (?:not )?fit (?:through|inside|in|under|between))\b/.test(s)) return 'measurement'
     if (/\b(?:single|one|only one) (?:photo |camera )?(?:angle|viewpoint)\b/.test(s) && /\b(?:limited|only|have|captured|from)\b/.test(s)) return 'viewpoint'
     if (/\b(?:missing|no|zero) (?:ceiling|wall|floor).*\b(?:indicate|mean|suggest|prove|show)s?\b/.test(s)) return 'plane-inference'
@@ -100,6 +102,7 @@ export function checkLiveAnswer(facts: SceneFacts, text: string, question = '') 
   if (!('coverage' in facts.context)) return null
   const risk = liveAnswerRisk(facts, text)
   if (!risk) return null
+  if (risk === 'reading') return answer('I only have labels, so I cannot read or rule out text. Check the wording up close and take a straight-on photo for reference.')
   if (facts.context.task === 'garden' && /\b(?:poem|verse)\b/i.test(question)) {
     const names = facts.index.filter(row => !row.uncertain && row.kind !== 'object').map(row => row.kind)
     if (!names.length) return answer('I need a clearer garden tag for the poem. Could you show me one detail up close?')

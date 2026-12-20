@@ -99,6 +99,16 @@ your readings. They do not certify the fit or infer a scale reading from the
 camera. See the [measurement tests](../../tests/unit/server/scene_agent_quantities.test.ts)
 and [conversation tests](../../tests/unit/server/scene_agent_conversation.test.ts).
 
+For a review across categories, ask “How many desk and chair sightings are
+flagged in total?” A follow-up breakdown uses the current tags. A partial list
+can omit matches. [Review tests](../../tests/unit/server/scene_benchmark.test.ts)
+
+For a calculation from your own observations, try “I counted ten apples and
+gave away six. How many remain?” For some writing and manual-check prompts
+the Hub receives just your recent messages, with no scan inventory or read tools.
+Ask explicitly about the scan to use its labels. [Quantity tests](../../tests/unit/server/scene_agent_quantities.test.ts)
+and [Hub request tests](../../tests/unit/server/scene_agent_hub.test.ts)
+
 For a repeatable Android XR **Read aloud** and **Stop voice** exercise, see the
 [emulator replay](../../scripts/voice-replay/README.md). Voice output and
 on-device speech recognition are checked separately.
