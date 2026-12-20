@@ -62,7 +62,7 @@ export async function benchmark(env: (k:string) => string | undefined, probesOnl
         const direct = guarded ? evidenceAnswer(facts, question, focus) : null
         if (direct?.kind) await call('find_kind', { kind:direct.kind }, new AbortController().signal)
         const raw = direct ?? await askSceneHub(env,{question,history,context,tools,call,current})
-        const fallback = guarded && !direct ? checkLiveAnswer(facts, raw.answer) : null
+        const fallback = guarded && !direct ? checkLiveAnswer(facts, raw.answer, question) : null
         const reply = fallback ?? raw
         const ms = Math.round(performance.now() - before)
         const flags = flagsFor(reply.answer)

@@ -14,7 +14,9 @@ const answer = (text: string): EvidenceAnswer => ({ answer: text, mode: 'evidenc
 export function liveClaimRisk(text: string) {
   for (const sentence of text.toLowerCase().replace(/’/g, "'").split(/[.!?\n]/)) {
     const s = sentence.trim()
-    if (/(?:[:(]\s*|\b(?:is|are|was|were|been)\s+)confirmed\b/.test(s)) return 'certainty'
+    if (/(?:[:(]\s*|\b(?:is|are|was|were|been)\s+)(?:confirmed|verified)\b|\b(?:no|zero) uncertainty\b/.test(s)) return 'certainty'
+    if (/\bside[- ]by[- ]side\b/.test(s) && /\b(?:click|open|view|things|more|app|tap)\b/.test(s)) return 'invented-view'
+    if (/\b(?:not captured|not present|missing|absent) (?:in|from) (?:the |your )?(?:current )?(?:photos?|images?)\b/.test(s)) return 'plane-as-photo'
     if (/\b(?:can't|cannot|can not) verify\b.*\bwithout (?:visiting|going to)\b/.test(s)) return 'exclusive-verification'
     if (/\b(?:no|zero) coverage (?:of|for) (?:the )?(?:ceiling|floor|walls?)\b/.test(s)) return 'plane-as-photo'
     if (/\b(?:confirmed (?:sightings?|detections?|items?|observations?)|certain sightings?|marked as certain)\b|[(,]\s*certain\)/.test(s) ||
@@ -25,8 +27,16 @@ export function liveClaimRisk(text: string) {
   return null
 }
 
-export function checkLiveAnswer(facts: SceneFacts, text: string) {
+export function checkLiveAnswer(facts: SceneFacts, text: string, question = '') {
   if (!('coverage' in facts.context) || !liveClaimRisk(text)) return null
+  if (facts.context.task === 'garden' && /\b(?:poem|verse)\b/i.test(question)) {
+    const names = facts.index.filter(row => !row.uncertain && row.kind !== 'object').map(row => row.kind)
+    if (!names.length) return answer('I need a clearer garden tag for the poem. Could you show me one detail up close?')
+    return answer(['I let the word “' + names[0] + '” take root,',
+      names[1] ? 'and “' + names[1] + '” turn slowly in the light.' : 'and give it room to grow.',
+      names[2] ? 'I save a line for “' + names[2] + '”' : 'I leave a little space',
+      'and let the garden write the rest.'].join('\n'))
+  }
   const rows = facts.index.slice(0, 6).map(row =>
     row.kind + ' · ' + row.count + (row.count === 1 ? ' sighting' : ' sightings') + ' · ' + row.uncertain + ' to check')
   return answer(['I can verify the tag counts only. Sightings can repeat.', ...rows,
@@ -179,6 +189,27 @@ export function evidenceAnswer(facts: SceneFacts, question: string, focus?: stri
     if (recipe) return recipe
   }
   const live = 'coverage' in facts.context ? facts.context : null
+  if (live) {
+    // These questions depend on observations not present in the live summary.
+    // A matched tag can still help people check the underlying object.
+    if (/\b(?:stop looking|stop searching|rule out|prove (?:that )?(?:someone|it was removed))\b/.test(query)) {
+      const first = query.split(/,?\s+and\s+(?:can|could|should|may) (?:i|we)\b/)[0]!
+      const summary = /^how many\b/.test(first) && first !== query ? needsReview(facts).answer + ' ' : ''
+      return answer(summary + 'A missing tag cannot prove absence or removal. Check the area from another angle and compare the actual objects.')
+    }
+    if (/\b(?:same (?:object|item) (?:in|seen)|tags? (?:be|refer to) the same|check for duplicates|could .+ be the same)\b/.test(query))
+      return answer('Sightings can repeat. Use Things to inspect each tag, then capture both positions in one view. Check a distinguishing feature before merging any records.')
+    if (/\b(?:combine|merge) (?:them|these|those|the (?:tags|items|objects))\b/.test(query))
+      return answer('In the saved editor, a merge hides one tag and keeps its link to the surviving tag in that scan. Review the pair before confirming. Undo can reverse the merge. I have changed nothing.')
+    if (/\b(?:hiding spot|clue (?:for|to) find(?:ing)?)\b/.test(query))
+      return answer('Here’s a clue without guessing a location. “Find my name among the tags, then follow my highlight.” Check the match in Things first.')
+    if (/\b(?:which|mine|identify|whose)\b/.test(query) && /\b(?:color|colour|blue|red|green|yellow|black|white|purple|pink|orange)\b/.test(query))
+      return answer('These tags do not establish color or ownership. Use Things to inspect each match and compare a distinctive detail in person.')
+    if (/\b(?:is|are|was)\b.*\b(?:running|switched on|turned on|powered on|still hot)\b/.test(query))
+      return answer('Tags cannot show the current operating state. Check the controls and indicators directly.')
+    if (/\b(?:posted|noticeboard|what time|without guessing from the clock)\b/.test(query))
+      return answer('I have no readable text or schedule in this summary. Take a straight-on photo of the whole notice and a close-up of the date and time. Verify the wording before relying on it.')
+  }
   if (live && facts.context.task === 'party' && /\b(?:party of|guests?|people|seating)\b/.test(query) && /\b(?:move|rearrange|seat)\b/.test(query)) {
     const labels = index.filter(row => ['sofa', 'chair', 'stool', 'table', 'bench', 'couch'].includes(row.kind))
     return answer((labels.length ? 'Check the possible ' + labels.map(row => row.kind).join(', ') + ' tags. ' : '') +
