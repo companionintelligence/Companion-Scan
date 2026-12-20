@@ -11,13 +11,25 @@ Use this directory for the native Quest app. For the browser path, follow the [W
 ## Ask Companion on your wrist
 
 1. Before starting a walk, open **Ask**. If your headset supports on-device English recognition, choose **Enable mic** to allow dictation. The permission prompt can pause the app, so Scan only offers it between walks. You can always use the presets or keyboard.
-2. Sign in and start a scan. Open **Ask** on the main panel. Choose **Inventory** or **Rescan**, cycle through detected labels with **Count tag**, or tap **Dictate** once. Review the editable question, then tap **Send**. No question goes out automatically. Say “Find chair” or “Highlight the chair” and tap **Find chair** to inspect a known category locally without sending.
+2. Sign in and start a scan. Open **Ask** on the main panel. Tap **Ideas** to draft a question based on current tags. For instance, a laptop suggests an office inventory. Tap again to cycle through [ten prompts](app/src/test/java/com/companionintelligence/scan/quest/WalkIdeasTest.kt). You can also choose **Inventory**, **Rescan** or **Dictate**. Review the draft and tap **Send** when ready.
 3. Tap **Find** on a match to select a current box in **Scene**. If it disappeared, look again and retry. Use **Edit box** and **Undo** there to correct a live label or position. The assistant cannot change a box itself. **Guide rescan** shows the current capture guidance, including tracking loss and any suggested tag. **Stop & save** remains available during a request.
 4. **Cancel** stops waiting. **Back** leaves the panel and clears this question. A request already sent may have reached the server. Use **Scene → Ask** for local questions about a selected tag.
 
 **Send** submits one question and a bounded summary of the current view to the signed-in Scan server for processing with Companion Hub. The summary includes category and uncertainty counts, tracking status and a photo count. Plane counts require a reviewed room and current tracking. The question request excludes images, raw audio, coordinates, object IDs and custom label text. Typed or dictated text is sent as you approve it, so check it for private information. The regular scan upload is separate. The local guide works without an assistant connection.
 
+### Find a tag without sending a question
+
+During a walk, tap **Count tag** to see a local count. Tap it again to cycle through the current labels. Use **Find chair** to inspect a chair, or type or dictate “Where are the chairs?” to bring up the same local action. Editing the question clears actions left over from the previous reply. The [wrist flow tests](app/src/test/java/com/companionintelligence/scan/quest/ControlPanelScreensTest.kt) cover a walk without assistant access, a lost target and a change of tracking session.
+
 ## Build and check the panel
+
+With the Android dependencies and Robolectric images already cached, render the panel on the host from the repository root. This exercises the Android layout, touch callbacks and simulated replies. It cannot check optical alignment or physical hand tracking.
+
+```sh
+(cd meta && ./gradlew --offline :app:testDebugUnitTest -PuiScreensDir="$PWD/app/build/outputs/ui-screens")
+```
+
+Compare the `11e-ask-companion`, `11f-ask-guided-rescan`, `11g-ask-office`, `11h-ask-kitchen` and `11i-ask-offline` PNGs in `meta/app/build/outputs/ui-screens`.
 
 Install the [Android and JDK prerequisites](../docs/targets/meta-quest.md#build). From the repository root run
 

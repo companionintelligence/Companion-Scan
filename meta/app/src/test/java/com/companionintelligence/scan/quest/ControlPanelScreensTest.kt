@@ -1873,6 +1873,82 @@ class ControlPanelScreensTest {
     }
 
     @Test
+    fun companionIdeasWaitForSendAndRetireOldFindActionsWhenEditing() {
+        val c = context()
+        val calls = mutableListOf<String>()
+        val recorder = Recorder(calls)
+        val panel = ControlPanel(recorder)
+        val root = panel.build(c, settings(c))
+        val item = ControlPanel.SceneItem("10", "Laptop", "Private workbench")
+        fun view(label: String, index: Int, tracked: Boolean = true, online: Boolean = true) =
+            PanelStatus.snapshot(PanelFixtures.recording()).copy(scene = ControlPanel.Scene(
+                frames = listOf(ControlPanel.SceneFrame(index, listOf(item.copy(label = label)))),
+                sessionId = "desk", viewer = if (tracked) RigidPose.IDENTITY else null, canAsk = online,
+            ))
+        fun snapshot(name: String) {
+            val (width, height) = lay(root)
+            val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+            root.draw(Canvas(bitmap))
+            dir.mkdirs()
+            File(dir, "$name.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        }
+        panel.render(view("Laptop", 2))
+        press(root, "Ask")
+        val draft = shown<EditText>(root).single()
+        press(root, "Ideas")
+        val first = draft.text.toString()
+        assertTrue(first.contains("office"))
+        snapshot("11g-ask-office")
+        panel.render(view("Banana", 3))
+        assertEquals(first, draft.text.toString())
+        press(root, "Ideas")
+        assertTrue(draft.text.toString().contains("recipe"))
+        assertFalse(draft.text.toString().contains("Private workbench"))
+        panel.render(view("Banana", 4, tracked = false))
+        draft.setText("")
+        press(root, "Ideas")
+        assertFalse(draft.text.toString().contains("recipe"))
+        panel.render(view("Banana", 5))
+        draft.setText("")
+        val offered = mutableSetOf<String>()
+        repeat(10) {
+            press(root, "Ideas")
+            lay(root)
+            val layout = draft.layout
+            assertTrue("full wrist prompt fits: ${draft.text}", layout.lineCount in 1..2)
+            assertEquals(draft.length(), layout.getLineEnd(layout.lineCount - 1))
+            assertTrue(layout.height <= draft.height)
+            assertTrue(offered.add(draft.text.toString()))
+            assertTrue(button(root, "Stop & save").isEnabled)
+        }
+        press(root, "Ideas")
+        val recipe = draft.text.toString()
+        assertTrue(recipe.contains("recipe"))
+        snapshot("11h-ask-kitchen")
+        assertTrue(shown<android.widget.TextView>(root).any { it.text.contains("banana tag") })
+        assertTrue(calls.isEmpty())
+        press(root, "Send")
+        assertEquals(listOf("send $recipe"), calls)
+        assertFalse(button(root, "Ideas").isEnabled)
+        recorder.reply?.invoke(CompanionReply("Check the banana.", "banana", true))
+        assertTrue(button(root, "Find banana").isEnabled)
+        draft.setText("Something else")
+        assertTrue(button(root, "Scene").isEnabled)
+        assertTrue(button(root, "Guide").isEnabled)
+        assertFalse(shown<android.widget.TextView>(root).any { it.text.contains("Check the banana.") })
+        draft.setText("Where are the chairs?")
+        assertTrue(button(root, "Find chair").isEnabled)
+        assertEquals(listOf("send $recipe"), calls)
+        panel.render(view("Laptop", 6, online = false))
+        assertFalse(button(root, "Ideas").isEnabled)
+        press(root, "Count tag")
+        assertFalse(button(root, "Send").isEnabled)
+        snapshot("11i-ask-offline")
+        press(root, "Find laptop")
+        assertEquals(listOf("send $recipe", "scene 6 10"), calls)
+    }
+
+    @Test
     fun companionDoesNotListenOnGrantOrAcceptStaleSpeechAndResponses() {
         val c = context()
         val calls = mutableListOf<String>()

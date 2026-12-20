@@ -895,9 +895,14 @@ class ControlPanel(
         private var find: String? = null
         private var localFind = false
         private var counted: String? = null
+        private var ideaTags: Set<String> = emptySet()
         private val draft = ui.field("", "Ask about this walk").apply {
             contentDescription = "Question for Companion"
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+            setHorizontallyScrolling(false)
+            maxLines = 2
+            includeFontPadding = false
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, Type.SMALL)
             imeOptions = EditorInfo.IME_ACTION_DONE or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
             filters = arrayOf(android.text.InputFilter.LengthFilter(240))
             isSaveEnabled = false
@@ -908,6 +913,12 @@ class ControlPanel(
         }
         private val scroll = ScrollView(ui.context).apply {
             isVerticalScrollBarEnabled = true
+            setPadding(ui.px(12f), ui.px(8f), ui.px(12f), ui.px(8f))
+            background = GradientDrawable().apply {
+                cornerRadius = ui.px(Dimen.BUTTON_CORNER).toFloat()
+                setColor(Theme.PANEL)
+                setStroke(ui.px(1f), Theme.DIVIDER)
+            }
             addView(answer)
         }
         private val hint = ui.text("", Type.SMALL, Theme.TITLE).apply {
@@ -923,6 +934,19 @@ class ControlPanel(
         }
         private val inventory = preset(ui, "Inventory", PanelIcon.APP, "What objects can you see?")
         private val next = preset(ui, "Rescan", PanelIcon.CAMERA, "What should I scan again and from which angle?")
+        private val ideas = ui.button("Ideas", PanelIcon.COMPANION) {
+            val scene = last?.scene ?: return@button
+            val current = scene.takeIf { it.viewer != null }?.frames?.lastOrNull()?.objects.orEmpty()
+            val tags = current.mapNotNull { NanoDet.knownKind(it.label) }.toSet()
+            val suggestion = WalkIdeas.next(tags, if (tags == ideaTags) draft.text.toString() else "")
+            ideaTags = tags
+            draft.setText(suggestion.question)
+            draft.setSelection(0)
+            val context = suggestion.tags.firstOrNull(tags::contains)?.let { "Suggested from the $it tag." }
+                ?: "Try this question about your walk."
+            result("$context\nTap Ideas for another question, or Send to ask.")
+            update()
+        }
         private val voice = ui.button("Dictate", PanelIcon.RECORD) { speak() }
         private val send = ui.button("Send", PanelIcon.UPLOAD, ButtonFill.PRIMARY) { submit() }
         private val count = ui.button("Count tag", PanelIcon.KEYFRAMES) { countTag() }
@@ -950,13 +974,17 @@ class ControlPanel(
             ), ui.rowParams(Dimen.SMALL, 16f))
             addView(ui.grid(
                 ui.button("Back", PanelIcon.BACK) { show(Page.MAIN) } to GridRow.Cell(0),
-                stop to GridRow.Cell(1), columns = 2,
+                ideas to GridRow.Cell(1), stop to GridRow.Cell(2),
             ), ui.rowParams(Dimen.BUTTON, 16f))
             draft.addTextChangedListener(object : TextWatcher {
                 override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
                 override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
                 override fun afterTextChanged(s: Editable?) {
-                    if (localFind) result("")
+                    // A new question retires any action attached to the previous
+                    // answer. Local matching does not send or select anything.
+                    val kind = WalkIdeas.target(s.toString())
+                    result("", kind)
+                    localFind = kind != null
                     update()
                 }
             })
@@ -979,6 +1007,7 @@ class ControlPanel(
             waiting = false
             result("")
             counted = null
+            ideaTags = emptySet()
             draft.text.clear()
             answer.text = ""
         }
@@ -1007,16 +1036,8 @@ class ControlPanel(
                     if (!text.isNullOrBlank()) {
                         draft.setText(text)
                         draft.setSelection(0)
-                        val command = text.lowercase().trimEnd('.', '?', '!')
-                        val noun = when {
-                            command.startsWith("find ") -> command.removePrefix("find ")
-                            command.startsWith("highlight ") -> command.removePrefix("highlight ")
-                            else -> ""
-                        }
-                        val kind = NanoDet.knownKind(noun.removePrefix("the "))
-                        result(if (text.length > draft.length()) "Draft shortened to 240 characters. Check it before sending."
-                            else "Check the words before sending.", kind)
-                        localFind = kind != null
+                        if (text.length > draft.length()) result("Draft shortened to 240 characters. Check it before sending.")
+                        else if (!localFind) result("Check the words before sending.")
                     } else result("No speech recognized. Try again or use a preset.")
                     update()
                 }
@@ -1057,8 +1078,8 @@ class ControlPanel(
             counted = kind
             draft.setText("Count $kind")
             draft.setSelection(0)
-            result(if (names.size == 1) "Review your question, then tap Send."
-                else "Tap Count tag again to choose another label, then tap Send.")
+            result(if (names.size > 1) "Tap Count tag to switch labels." else "", kind)
+            localFind = true
             update()
         }
 
@@ -1085,6 +1106,7 @@ class ControlPanel(
             val free = !waiting && !listening
             inventory.isEnabled = free
             next.isEnabled = free
+            ideas.isEnabled = free && s.scanning && scene.canAsk
             draft.isEnabled = free
             stop.visibility = if (s.scanning) View.VISIBLE else View.GONE
             voice.set(when {
@@ -1096,42 +1118,50 @@ class ControlPanel(
             voice.isEnabled = !waiting && scene.voiceAvailable && (idle || scene.voicePermitted)
             send.isEnabled = waiting || (free && scene.canAsk && draft.text.isNotBlank())
             if (waiting) send.set("Cancel", PanelIcon.CLOSE, ButtonFill.NORMAL)
-            else send.set("Send", PanelIcon.UPLOAD, ButtonFill.PRIMARY)
+            else send.set("Send", PanelIcon.UPLOAD, if (find != null || suggestedGuide) ButtonFill.NORMAL else ButtonFill.PRIMARY)
             count.isEnabled = free && s.scanning && scene.viewer != null &&
                 scene.frames.lastOrNull()?.objects?.any { NanoDet.knownKind(it.label) != null } == true
-            inspect.set(find?.let { "Find $it" } ?: "Scene", PanelIcon.SHOW, ButtonFill.NORMAL)
+            val liveTarget = if (scene.viewer == null) 0 else find?.let { kind ->
+                scene.frames.lastOrNull()?.objects?.count { NanoDet.knownKind(it.label) == kind }
+            } ?: 0
+            inspect.set(find?.let { "Find $it" } ?: "Scene", PanelIcon.SHOW,
+                if (liveTarget > 0 && !guiding) ButtonFill.PRIMARY else ButtonFill.NORMAL)
             guide.isEnabled = free && s.scanning
             guide.set(when {
                 guiding -> "Close guide"
                 suggestedGuide -> "Guide rescan"
                 else -> "Guide"
-            }, if (guiding) PanelIcon.BACK else PanelIcon.CAMERA, ButtonFill.NORMAL)
+            }, if (guiding) PanelIcon.BACK else PanelIcon.CAMERA,
+                if (suggestedGuide && liveTarget == 0 && !guiding) ButtonFill.PRIMARY else ButtonFill.NORMAL)
             set(hint, when {
+                !scene.canAsk && s.scanning -> "Send unavailable. Count tag and Guide work on this headset."
                 !scene.canAsk -> "Start a signed-in scan to send questions. The guide stays on this headset."
                 scene.voiceAvailable && !scene.voicePermitted -> "Send shares text, counts and tracking with Scan and Hub. Enable voice before your next walk."
-                else -> "Scan and Hub receive your text, counts and tracking status. Audio stays on this headset."
+                else -> "Send shares text, counts and tracking with Scan and Hub. Audio stays here."
             })
             set(answer, if (guiding) when {
                 scene.viewer == null -> "Pause and look around until tracking returns."
                 else -> listOfNotNull(
                     find?.let { kind ->
-                        if (scene.frames.lastOrNull()?.objects?.any { NanoDet.knownKind(it.label) == kind } == true)
+                        if (liveTarget > 0)
                             "Keep the $kind in view from another angle. Pause for a clear photo."
                         else "Look for the $kind again. Keep its edges in view."
                     },
                     s.scanGuide ?: scene.roomIssue ?: "Check corners and edges from another angle. Pause at each view.",
                 ).joinToString("\n")
             } else if (localFind && find != null) {
-                val matches = scene.frames.lastOrNull()?.objects?.count { NanoDet.knownKind(it.label) == find } ?: 0
                 when {
                     !s.scanning -> "Start a walk to find tags."
                     scene.viewer == null -> "Pause and look around until tracking returns."
-                    matches == 0 -> "No live $find tag. Try another angle."
-                    else -> "On this headset · $find × $matches. Tap Find $find to highlight a match without sending."
+                    liveTarget == 0 -> "No live $find tag. Try another angle."
+                    else -> "On this headset · $find × $liveTarget. Tap Find $find to highlight a match without sending." +
+                        if (response.isEmpty()) "" else "\n$response"
                 }
             } else response.ifEmpty {
                 if (idle) "Choose a question during a walk. Set up local dictation here before starting."
-                else "Pick a question or write your own. Results describe this view and can miss objects."
+                else if (!scene.canAsk) "Use Count tag to find a match, or Guide to check coverage."
+                else if (draft.text.isNotBlank()) "Check your question, then tap Send."
+                else "Try Ideas for a suggested question. Count tag lets you inspect a match without sending."
             })
         }
     }

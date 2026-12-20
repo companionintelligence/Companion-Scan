@@ -533,6 +533,40 @@ test('a disappearing Skip target cannot turn a pinch into Finish before the next
   }
 })
 
+test('Find stays in Things when the chosen label disappears before the guide can start', t => {
+  t.mock.method(console, 'log', () => {})
+  const rig = new Rig(stubScene().scene, 'no-images')
+  const hud = Object.assign(new EventTarget(), rig.page.elements['status-text']!, {
+    querySelector: (s: string) => s === '.fp-guide' ? { hidden: true } : null,
+  })
+  rig.page.elements['camera-hud'] = hud
+  let names = ['table', 'stool']
+  rig.page.doc.dispatchEvent = event => {
+    if (event.type === 'scan:xr-things') (event as CustomEvent<(labels: string[]) => void>).detail(names)
+    return true
+  }
+  const requests: string[] = []
+  hud.addEventListener('scan:xr-find', event => {
+    const name = (event as CustomEvent<string>).detail
+    requests.push(name)
+    if (names.includes(name)) event.preventDefault()
+  })
+  rig.tick()
+  rig.press('ask')
+  rig.press('things')
+  names = ['stool']
+  rig.press('find-0')
+  assert.deepEqual(requests, ['table'])
+  assert.equal(rig.state.walk?.page, 'things')
+  assert.match(rig.state.note ?? '', /unavailable/)
+  assert.deepEqual(rig.state.walk?.labels, ['stool'])
+  rig.press('find-0')
+  assert.deepEqual(requests, ['table', 'stool'])
+  assert.equal(rig.state.walk?.page, 'walk')
+  assert.deepEqual(rig.page.clicks, [])
+  rig.panel.dispose()
+})
+
 test('More guides the wearer in XR without starting image capture, including tracking-only preview', (t) => {
   t.mock.method(console, 'log', () => {})
   const { scene } = stubScene()

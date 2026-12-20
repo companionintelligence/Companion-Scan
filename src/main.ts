@@ -3769,6 +3769,14 @@ async function main() {
         gap: probeRuntimeLabel(provider, use8thWall) === '8thwall' ? null : footprintGap,
       }
     }, keys => { arOverlay.focused = new Set(keys) }, keys => walkActions.bubble(keys))
+    // The headset renders a separate panel while the browser HUD is hidden.
+    // Validate again at the moment of selection. A stale list must not focus a new tag.
+    cameraHud!.element.addEventListener('scan:xr-find', event => {
+      const name: unknown = (event as CustomEvent<unknown>).detail
+      if (typeof name !== 'string' || !name || !liveScope() || !walkLabels().includes(name)) return
+      rescanGuide?.start(name)
+      event.preventDefault()
+    })
     walkCompanion = mountSceneCompanion({
       host, surface: 'scanner',
       walkLabels,

@@ -121,7 +121,7 @@ test.describe('WebXR scene mode on an emulated Quest 3 with a room', () => {
     await expect.poll(async () => (await panel(page))?.state.scene).toEqual({ planes: 6, meshes: 2, volumes: 2, roomSetup: 'none' })
     expect(lines.some((line) => line.startsWith('[webxr] scene label "couch" → sofa'))).toBe(true)
     await expect.poll(async () => (await panel(page))!.buttons.map(b => b.action))
-      .toEqual(['more', 'things', 'tag-sync', 'finish-scan'])
+      .toEqual(['more', 'ask', 'things', 'tag-sync', 'finish-scan'])
     await pressButton(page, 'more')
     const actions = (await panel(page))!.buttons.map((b) => b.action)
     expect(actions).toEqual(['back', 'export', 'add-tag', 'guide', 'toggle-scan', 'capture', 'finish-scan'])
