@@ -7,6 +7,8 @@ import { homeWorld, openSampleHome, sampleHome } from './support/sample-home'
 test.use({ serviceWorkers: 'block', viewport: { width: 1440, height: 960 } })
 
 async function editor(page: Page, overrides: Record<string, unknown> = {}) {
+  // The test GLBs are authored in metres. Placement alone does not establish scale.
+  overrides = { scans:homeWorld().scans.map(scan => ({ ...scan, scaleKind:'metric' })), ...overrides }
   const home = await sampleHome(page, { world: overrides })
   const world = { ...homeWorld(), ...overrides } as unknown as WorldProject
   const store = (value: Partial<EditPatch>) => {
@@ -43,10 +45,20 @@ test('Inspect shows calibrated model extents and a detection score on the matchi
   const { ask, chat, action, writes } = await editor(page)
   await ask('Inspect desk')
   await expect(chat).toContainText('Detection score 93%')
-  await expect(chat).toContainText('Model bounds')
+  await expect(chat).toContainText('1.20 × 0.75 × 0.60 m')
   await page.screenshot({ path: test.info().outputPath('evidence.png') })
   await action('Source photos').click()
   await expect(page.locator('.label3d.is-picked:visible')).toHaveText('Desk')
+  expect(writes).toHaveLength(0)
+})
+
+test('a verified placement with no scale cannot supply metric evidence or accept a move in meters', async ({ page }) => {
+  const { ask, chat, action, writes } = await editor(page, { scans:homeWorld().scans })
+  await ask('Inspect desk')
+  await expect(chat).toContainText('No verified metric bounds')
+  await ask('Move desk 10 cm up')
+  await expect(chat).toContainText('Verify the scan scale')
+  await expect(action('Review move')).toHaveCount(0)
   expect(writes).toHaveLength(0)
 })
 
@@ -86,6 +98,7 @@ test('Companion focus selects a 3D node from evidence and ignores model write ac
   const source = page.locator('.sc-proof')
   await expect(source).toHaveCount(1)
   await expect(source).toContainText('Desk · Living room · Detection score 93%')
+  await expect(source).toContainText('1.20 × 0.75 × 0.60 m')
   await page.screenshot({ path: test.info().outputPath('proof.png') })
   await action('Highlight Desk').click()
   await expect(page.locator('.label3d.is-picked:visible')).toHaveText('Desk')

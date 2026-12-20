@@ -12738,12 +12738,15 @@ if (solvedSplatId) {
         const row = state.rows.get(id)
         if (!row || (scene.scanIds && !scene.scanIds.includes(row.item.scanId))) return []
         const source = row.first.originTargetId ? row.first : row.item
-        const manifest = loadedScans.get(row.item.scanId)?.manifest
+        const loaded = loadedScans.get(row.item.scanId)
+        const manifest = loaded?.manifest
         return [{
           id, name, roomId, room: rooms.get(roomId) ?? HOME_COPY.noRoom, selected: state.picked === id,
           confidence: row.item.confidence,
           multi: !!row.first.originTargetId && (world?.thingObservations ?? []).filter(o => o.thingId === row.first.id).length > 1,
-          metric: manifest?.calibrationStatus === 'verified' && manifest.scaleKind !== 'arbitrary',
+          metric: manifest?.calibrationStatus === 'verified' && !manifest.projectTransformRejected &&
+            classifyPointScale({ reconstruction:false, scan:manifest,
+              rootScale:loaded?.root.getWorldScale(new THREE.Vector3()) ?? null }) === 'metric',
           scanId: row.item.scanId, targetId: itemTargetId(row.item), linked: !!row.first.originTargetId,
           editScan: source.scanId, editTarget: source.originTargetId ?? source.id,
         }]
@@ -12772,9 +12775,15 @@ if (solvedSplatId) {
       const facts = [item.name, item.room]
       facts.push(node && !isUserObject(node) && score != null && score >= 0 && score <= 1
         ? 'Detection score ' + Math.round(score * 100) + '%' : 'No detection score')
-      const box = node && !isUserObject(node) && item.metric && new THREE.Box3().setFromObject(node)
-      facts.push(box && !box.isEmpty() ? 'Model bounds (X × Y × Z) ' +
-        box.getSize(new THREE.Vector3()).toArray().map(x => x.toFixed(2)).join(' × ') + ' m' : 'No verified metric bounds')
+      // LOD children include decorative stand-ins and label sprites. Use only the
+      // detection's own extent, on its own axes, with the editor's scale check.
+      const extent = node && item.metric && !isUserObject(node) && node.userData['dimensionsBasis'] !== 'marker'
+        ? node.userData['boxExtent'] as Aabb | undefined : undefined
+      const size = node && extent ? new THREE.Vector3().subVectors(extent.max, extent.min)
+        .multiply(node.getWorldScale(new THREE.Vector3())).toArray().map(Math.abs) : null
+      facts.push(node && size?.every(x => Number.isFinite(x) && x > 0)
+        ? (hasMeasuredBox(node.userData) ? 'Scene box' : 'Model bounds') + ' (X × Y × Z) ' +
+          size.map(x => x.toFixed(2)).join(' × ') + ' m' : 'No verified metric bounds')
       return facts.join(' · ')
     },
     photos(item) {

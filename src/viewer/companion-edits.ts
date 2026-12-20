@@ -185,19 +185,18 @@ export function companionEdits(editor: Editor) {
       ...(reply.references ?? [])])
     const proofs = []
     const highlights = []
-    const linked = new Set<string>()
     for (const kind of referenced) {
       const found = matches(kind)
       if (found.length !== 1) continue
       const item = found[0]!
-      linked.add('find:' + kind)
       highlights.push(offer('Highlight ' + item.name, () => void choose(item)))
       proofs.push(offer(editor.describe(item) + ' · Check photos', () => {
         if (!editor.things().some(t => same(t, item)) || !editor.highlight(item)) return editor.notify(stale)
         editor.photos(item)
       }))
     }
-    return { ...reply, proofs, actions: [...highlights, ...actions.filter(a => !linked.has(a.id))] }
+    // Highlight frames one node. Find searches the whole Place, including other rooms.
+    return { ...reply, proofs, actions: [...highlights, ...actions] }
   }
 
   return {
