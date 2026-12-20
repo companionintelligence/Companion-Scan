@@ -185,6 +185,21 @@ test('a tab persists when selected, is hidden by a measured wall, and is release
   assert.equal(scene.children.length, 0)
 })
 
+test('a cached gold tag cannot stand in for a different target or a lost pose', () => {
+  const doc = { createElement: () => ({}) } as unknown as Document
+  connectWalkTags(doc, () => [{ key: 'chair', name: 'Chair', point, pinned: true, unsure: false, highlighted: true }])
+  const tabs = new XrWalkTags(new THREE.Scene(), doc)
+  tabs.update(eye, 0, () => null, () => null)
+  assert.equal(tabs.highlightedCount(['chair']), 1)
+  assert.equal(tabs.highlightedCount(['sofa']), 0)
+  tabs.update(null, 50, () => null, () => null)
+  assert.equal(tabs.highlightedCount(['chair']), 0)
+  connectWalkTags(doc, () => [])
+  tabs.update(eye, 60, () => null, () => null)
+  assert.deepEqual(tabs.state(), [])
+  tabs.dispose()
+})
+
 test('a visible tab through a meshed doorway is selectable even under a coarse wall plane', () => {
   const doc = { createElement: () => ({}) } as unknown as Document
   connectWalkTags(doc, () => [{ key: 'chair', name: 'Chair', point, pinned: true, unsure: false }])

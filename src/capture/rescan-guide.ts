@@ -34,6 +34,10 @@ type Goal =
   | { type: 'practice' }
   | { type: 'coverage'; seen: number }
 
+/** A live focus can outlast a switch between the browser window and immersive UI.
+ * Each surface supplies its own instructions for reviewing the same sightings. */
+export type GuideTarget = { mode: 'find' | 'check'; kind: string; unplaced: number; keys: readonly string[] }
+
 const surfaces = {
   floors: ['Floor', 'Look along the foot of a wall.'],
   ceilings: ['Ceiling', 'Look up along the ceiling edge.'],
@@ -43,6 +47,7 @@ const surfaces = {
 const capital = (word: string) => word.charAt(0).toUpperCase() + word.slice(1)
 const result = (title: string, detail: string, keys: string[] = [], done = false, canSkip = false) =>
   ({ title, detail, keys, done, canSkip, nextTip: false })
+type GuideView = ReturnType<typeof result> & { target?: GuideTarget }
 
 // Rehearsal steps are advanced by the wearer. No pose counts as a photo or a measured surface.
 const practice = [
@@ -105,7 +110,7 @@ export class RescanGuide {
     this.goal = undefined
   }
 
-  update(sample: GuideSample) {
+  update(sample: GuideSample): GuideView | null {
     if (sample.scope !== this.scope) {
       if (this.find || !this.walkKey || this.walkKey !== sample.walkKey) return null
       // Keep only the request for guidance. No IDs, counts, skipped planes
@@ -139,25 +144,28 @@ export class RescanGuide {
         const matches = sample.tags.filter(t => t.kind === goal.kind)
         const keys = matches.map(t => t.key)
         const unplaced = matches.filter(t => t.unplaced).length
-        if (unplaced) {
-          const hint = missingRing(sample, goal.kind, keys)
-          return result(hint?.title ?? capital(goal.kind) + ' · Try a side view',
+        const hint = missingRing(sample, goal.kind, keys)
+        const view = unplaced
+          ? result(hint?.title ?? capital(goal.kind) + ' · Try a side view',
             'Depth unknown for ' + unplaced + ' of ' + keys.length + '. Open List for photos.', keys)
-        }
-        return missingRing(sample, goal.kind, keys) ?? result(capital(goal.kind) + (keys.length ? ' · Follow the rings' : ' · No matches now'),
-          'Tags · ' + goal.count + ' → ' + keys.length, keys)
+          : hint ?? result(capital(goal.kind) + (keys.length ? ' · Follow the rings' : ' · No matches now'),
+            'Tags · ' + goal.count + ' → ' + keys.length, keys)
+        return { ...view, target: { mode: 'find', kind: goal.kind, unplaced, keys } }
       }
       case 'check': {
         const tag = sample.tags.find(t => t.key === goal.tag.key && t.kind === goal.tag.kind)
         if (!tag) return result('Tag changed', 'Choose another target.', [], true)
         const fresh = tag.observedIndex > goal.since
         const name = capital(tag.kind)
-        if (tag.unplaced) return result('Try a side view of the ' + tag.kind + '.',
-          fresh ? 'Seen again. Depth still unknown.' : 'Photo only. Depth unknown.', [tag.key], fresh, !fresh)
+        if (tag.unplaced) {
+          const view = result('Try a side view of the ' + tag.kind + '.',
+            fresh ? 'Seen again. Depth still unknown.' : 'Photo only. Depth unknown.', [tag.key], fresh, !fresh)
+          return { ...view, target: { mode: 'check', kind: tag.kind, unplaced: 1, keys: view.keys } }
+        }
         if (!fresh && !tag.unsure) return result(name + ' updated', 'No new sighting.', [tag.key], true)
         if (!fresh) {
           const hint = missingRing(sample, tag.kind, [tag.key])
-          if (hint) return hint
+          if (hint) return { ...hint, target: { mode: 'check', kind: tag.kind, unplaced: 0, keys: hint.keys } }
         }
         return result(fresh ? name + ' seen again' : 'Try another angle on the ' + tag.kind + '.',
           'Unsure → ' + (fresh ? tag.unsure ? 'still unsure' : 'clearer' : 'waiting for a new view'), [tag.key], fresh)

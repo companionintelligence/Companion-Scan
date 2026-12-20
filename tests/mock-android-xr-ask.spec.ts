@@ -33,6 +33,36 @@ async function startWalk(page: Page, mode: 'no-camera' | 'no-media-api' | 'fake-
 
 test.describe('Android XR browser profile on IWER', () => {
   test.use({ serviceWorkers: 'block', userAgent: 'Mozilla/5.0 (Linux; Android 14; AndroidXR) Mobile VR' })
+  test('Find distinguishes a photo ray from a placed tag as the walk changes', async ({ page }) => {
+    const remote = await startWalk(page, 'fake-video', false)
+    const walk = async () => (await panel(page))?.state.walk
+    const highlights = () => page.evaluate(() => window.__xrSessionPanel?.tabs.filter(t => t.highlighted).length)
+    const observe = (mixed: boolean) => page.evaluate(async mixed => {
+      const photo = { label: 'lamp', x: 0, y: 1, z: -2, fallback: true }
+      const placed = { ...photo, x: 1, fallback: false }
+      const { __playwright_hooks } = window as unknown as { __playwright_hooks: { placeThings(tags: typeof photo[]): Promise<void> } }
+      await __playwright_hooks.placeThings(mixed ? [photo, placed] : [photo])
+    }, mixed)
+    await observe(false)
+    await expect.poll(async () => (await walk())?.things).toBe(1)
+    await pressButton(page, 'ask', 'hand')
+    await expect.poll(async () => (await walk())?.labels).toContain('lamp')
+    await pressButton(page, 'find-0', 'controller')
+    await expect.poll(async () => (await walk())?.context).toBe('Find · lamp')
+    await capturePanel(page, 'android-photo-only')
+    expect(await highlights()).toBe(0)
+    expect((await walk())?.coach).toMatch(/Depth unknown.*side view/i)
+    await observe(true)
+    await expect.poll(highlights).toBe(1)
+    await expect.poll(async () => (await walk())?.coach).toContain('gold tag')
+    await capturePanel(page, 'android-mixed-depth')
+    expect((await walk())?.coach).toContain('Depth unknown for 1 of 2')
+    await pressButton(page, 'dismiss-guide', 'hand')
+    await expect.poll(highlights).toBe(0)
+    await expect.poll(async () => (await walk())?.guide).toBe('available')
+    expect(remote).toEqual([])
+  })
+
   test('no colour camera or room data offers a local practice walk', async ({ page }) => {
     const remote = await startWalk(page, 'no-camera', false)
     expect(await page.evaluate(() => navigator.userAgent)).toContain('AndroidXR')
@@ -55,6 +85,25 @@ test.describe('Android XR browser profile on IWER', () => {
 
 test.describe('XREAL Aura browser profile on IWER', () => {
   test.use({ serviceWorkers: 'block', userAgent: 'Mozilla/5.0 (Linux; Android 14; XREAL_Aura) Mobile VR' })
+  test('tracking-only Find releases the target on a reference space reset', async ({ page }) => {
+    const remote = await startWalk(page, 'no-media-api', true)
+    const walk = async () => (await panel(page))?.state.walk
+    const highlights = () => page.evaluate(() => window.__xrSessionPanel?.tabs.some(t => t.highlighted))
+    await expect.poll(async () => (await walk())?.things).toBeGreaterThanOrEqual(2)
+    await pressButton(page, 'ask', 'controller')
+    await pressButton(page, 'find-0', 'hand')
+    await expect.poll(highlights).toBe(true)
+    await expect.poll(async () => (await walk())?.context).toMatch(/^Find · /)
+    await page.evaluate(() => (window as unknown as { __iwerDevice: { recenter(): void } }).__iwerDevice.recenter())
+    await expect.poll(async () => (await walk())?.guide).toBe('available')
+    await expect.poll(highlights).toBe(false)
+    expect((await walk())?.context).not.toMatch(/^Find · /)
+    await capturePanel(page, 'aura-recenter')
+    await pressButton(page, 'ask', 'hand')
+    await expect.poll(async () => (await walk())?.page).toBe('ask')
+    expect(remote).toEqual([])
+  })
+
   test('an unsupported glasses browser keeps retry and review without suggesting phone motion tracking', async ({ page }) => {
     await page.route('**/authenticate/**', route => route.abort())
     await page.addInitScript(() => Object.defineProperty(navigator, 'xr', { value: undefined }))

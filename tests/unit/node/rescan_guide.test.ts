@@ -24,10 +24,13 @@ test('a photo with a confident label and fallback depth gets a side view, then a
   assert.match(guide.update(walk)!.detail, /Depth unknown/)
   const find = new RescanGuide(sample.scope, 'chair')
   assert.match(find.update(walk)!.detail, /Depth unknown for 1 of 1/)
+  assert.deepEqual(find.update(walk)!.target, { mode: 'find', kind: 'chair', unplaced: 1, keys: ['chair-1'] })
+  assert.equal(find.update({ ...walk, tracking: false })!.target, undefined)
   assert.match(guide.update({ ...walk, tags: [{ ...photo, observedIndex: 21 }] })!.detail, /still unknown/)
   const placed = { ...walk, tags: [{ ...photo, observedIndex: 22, unplaced: false }] }
   assert.equal(guide.update(placed)!.done, true)
   assert.doesNotMatch(find.update(placed)!.detail, /unknown/)
+  assert.equal(find.update(placed)!.target?.unplaced, 0)
   guide.next()
   assert.match(guide.update(walk)!.title, /tile/)
 })
@@ -111,6 +114,7 @@ test('an offscreen tag keeps its list and original evidence clock until a fresh 
   const request = { ...sample, visibleFocus: new Set<string>() }
   const waiting = guide.update(request)!
   assert.deepEqual(waiting.keys, [chair.key])
+  assert.deepEqual(waiting.target, { mode: 'check', kind: 'chair', unplaced: 0, keys: [chair.key] })
   assert.match(waiting.detail, /List/)
   const tilt = guide.update({ ...request, focusDirection: 'Tilt up slowly' })!
   assert.match(tilt.title, /Tilt up slowly/)

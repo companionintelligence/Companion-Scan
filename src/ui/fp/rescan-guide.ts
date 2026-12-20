@@ -1,5 +1,9 @@
-import { RescanGuide, type GuideSample } from '../../capture/rescan-guide.ts'
+import { RescanGuide, type GuideSample, type GuideTarget } from '../../capture/rescan-guide.ts'
 import { h } from './dom.ts'
+
+// Keep local keys out of DOM attributes. A new HUD never inherits a previous walk's guide.
+const targets = new WeakMap<HTMLElement, GuideTarget>()
+export function guideTarget(card: HTMLElement) { return targets.get(card) }
 
 /** One camera card, refreshed on the scanner's existing tick. No separate render loop. */
 export function mountRescanGuide(
@@ -31,6 +35,7 @@ export function mountRescanGuide(
     card.classList.toggle('has-matches', matches.length > 0)
   }
   function close() {
+    targets.delete(card)
     guide = undefined
     next = false
     skip = false
@@ -41,6 +46,8 @@ export function mountRescanGuide(
     if (!guide) return
     const view = sample && guide.update(sample)
     if (!view) return close()
+    if (view.target) targets.set(card, view.target)
+    else targets.delete(card)
     setMatches(view.keys)
     if (title.textContent !== view.title) title.textContent = view.title
     if (detail.textContent !== view.detail) detail.textContent = view.detail

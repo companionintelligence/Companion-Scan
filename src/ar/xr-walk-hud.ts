@@ -1,6 +1,9 @@
 /** The phone's camera HUD, presented on a texture when the browser hides the document during XR. */
-import { cameraLine, sceneLine, type PanelState, type PanelWalk } from './xr-panel-layout.ts'
+import { cameraLine, sceneLine, type PanelCameraState, type PanelState, type PanelWalk } from './xr-panel-layout.ts'
 import { paintWell, ALERT_INK } from './xr-panel-glass.ts'
+import { guideTarget } from '../ui/fp/rescan-guide.ts'
+import type { GuideTarget } from '../capture/rescan-guide.ts'
+import type { XrWalkTags } from './xr-walk-tags.ts'
 
 const PAGE_SIZE = 4
 
@@ -26,13 +29,31 @@ function reviewLabels(counts: Map<string, number>): string[] {
   return repeated.concat(other).slice(0, 2)
 }
 
-export function readWalk(hud: HTMLElement, page: PanelWalk['page'], labels: string[], index: number): PanelWalk {
+// Rings and List are phone controls. Refer only to placed XR tabs, without
+// claiming an occluded tag is currently visible or assigning a photo depth.
+function targetCue(target: GuideTarget, placed: number, camera?: PanelCameraState): string {
+  const { keys, unplaced } = target
+  if (!keys.length) return 'No matches now. Choose another tag in Things.'
+  if (unplaced === keys.length) return camera === 'live' || camera === 'xr-access'
+    ? 'Depth unknown. Try a side view to place the tag.'
+    : 'Depth unknown. No 3D marker for a photo alone.'
+  const tags = placed === 1 ? 'the gold tag' : `the ${placed} gold tags`
+  if (unplaced) return `Depth unknown for ${unplaced} of ${keys.length}. ` +
+    (placed ? `Check ${tags}.` : 'No gold tags nearby.')
+  if (!placed) return 'No 3D match nearby. Check Things.'
+  if (target.mode === 'check') return 'Try another angle on the gold tag.'
+  return placed > 1 ? `Check ${tags} for duplicate sightings.` : 'Look for the gold tag in the room.'
+}
+
+export function readWalk(hud: HTMLElement, page: PanelWalk['page'], labels: string[], index: number,
+  tabs?: Pick<XrWalkTags, 'highlightedCount'>, camera?: PanelCameraState): PanelWalk {
   const text = (selector: string) => hud.querySelector(selector)?.textContent?.trim() ?? ''
   const upload = hud.querySelector<HTMLButtonElement>('.fp-cam-sending')
   const card = hud.querySelector<HTMLElement>('.fp-guide')
   const blocked = !!hud.querySelector('.fp-coach.is-block')
   const hint = text('.fp-coach-hint:not([hidden])')
   const guiding = card && !card.hidden && !blocked && !hint
+  const target = guiding && tabs ? guideTarget(card) : undefined
   // Same-name tags all highlight together. Count sightings without claiming unique objects.
   const counts = new Map<string, number>()
   if (page === 'ask' || page === 'things') for (const label of labels) {
@@ -50,8 +71,10 @@ export function readWalk(hud: HTMLElement, page: PanelWalk['page'], labels: stri
       : guiding && card.classList.contains('is-done') ? 'done'
       : guiding && card.classList.contains('has-next-tip') ? 'tip'
       : guiding && card.classList.contains('can-skip') ? 'skippable' : 'active',
-    coach: text(guiding ? '.fp-guide-title' : '.fp-coach-line'),
-    context: text(guiding ? '.fp-guide-detail' : '.fp-coach-ctx:not([hidden])'),
+    coach: target && tabs ? targetCue(target, tabs.highlightedCount(target.keys), camera)
+      : text(guiding ? '.fp-guide-title' : '.fp-coach-line'),
+    context: target ? (target.mode === 'find' ? 'Find · ' : 'Check · ') + target.kind
+      : text(guiding ? '.fp-guide-detail' : '.fp-coach-ctx:not([hidden])'),
     hint,
     blocked,
     ready: !!hud.querySelector('.fp-cam-finish.is-ready'),
@@ -194,7 +217,7 @@ export function drawWalk(ctx: CanvasRenderingContext2D, state: PanelState, walk:
     text(source + (walk.things ? ` · ${walk.things} ${walk.things === 1 ? 'tag' : 'tags'}` : ''), 40, 96, 800, 25, SAGE)
     if (walk.guide && walk.labels.length) {
       const repeated = (walk.labelCounts?.[0] ?? 0) > 1
-      text(state.note || (repeated ? 'Select a tag to check for duplicate sightings.' : 'Select a tag to highlight it in the room.'),
+      text(state.note || (repeated ? 'Select a tag to check for duplicate sightings.' : 'Select a tag to find it or check its depth.'),
         40, 140, 800, 28, state.note ? AMBER : WHITE)
     } else {
       text(state.note || (walk.labels.length ? 'Open All tags to review the walk.' : 'No tags yet'), 40, 152, 800, 33, state.note ? AMBER : WHITE)
@@ -210,7 +233,7 @@ export function drawWalk(ctx: CanvasRenderingContext2D, state: PanelState, walk:
     if (live) text('● REC', 333, 48, 136, 26, rec)
     if (walk.pageCount > 1) text(`${walk.pageIndex + 1} / ${walk.pageCount}`, 482, 48, 158)
     if (!walk.labels.length) text('No things found yet.', 40, 148, 800)
-    if (walk.guide && walk.labels.length) text(state.note || 'Choose a tag to highlight its matches.', 40, 88, 600, 24, state.note ? AMBER : SAGE)
+    if (walk.guide && walk.labels.length) text(state.note || 'Choose a tag to find it or check depth.', 40, 88, 600, 24, state.note ? AMBER : SAGE)
     if (!walk.guide) for (const [index, label] of walk.labels.entries()) {
       text(`${walk.pageIndex * PAGE_SIZE + index + 1}`, 40, 118 + index * 52, 70, 27, SAGE)
       text(label, 118, 118 + index * 52, 704, 31)

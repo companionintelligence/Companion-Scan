@@ -41,6 +41,7 @@ import {
   type ArZone,
 } from '../../../src/ui/ar-marks.ts'
 import { eventToast, MAP_NOTE, mountCamera, walkThings, type CameraState } from '../../../src/ui/fp/camera.ts'
+import { mountRescanGuide } from '../../../src/ui/fp/rescan-guide.ts'
 import { CAMERA_COPY, contextText, thingsLabel, timerLabel, timerText } from '../../../src/ui/fp/camera-copy.ts'
 import { canonicalRoom } from '../../../src/ui/fp/footprint-rooms.ts'
 import { asDocument, fake, FakeDocument, FakeHistory, type FakeElement } from '../../support/fake-dom.ts'
@@ -643,6 +644,27 @@ test('the phone and in-headset prompts distinguish missing image angles from mea
   assert.equal(q('#room-plane-counts').textContent, coverage.summary)
   assert.equal(doc.querySelector('.fp-cam-map .fp-room-planes')!.textContent, coverage.summary)
   assert.match(doc.querySelector('.fp-room-angles')!.textContent!, /Level 0\/8/)
+})
+
+test('immersive Find uses the current card and never asks a camera-less wearer for photos', () => {
+  const { hud } = mounted()
+  hud.show()
+  hud.update(state())
+  const tag = { key: 'desk-1', kind: 'desk', unplaced: true, unsure: false, observedIndex: 1 }
+  const sample = { scope: 'room', tracking: true, tags: [tag], gap: null, captureIndex: 1, seen: 1 }
+  const guide = mountRescanGuide(hud.element, () => sample, () => {}, () => {})
+  const panel = () => readWalk(hud.element, 'walk', [], 0, { highlightedCount: () => 0 }, 'no-images')
+  guide.start('desk')
+  assert.equal(panel().context, 'Find · desk')
+  assert.match(panel().coach, /Depth unknown/)
+  assert.doesNotMatch(panel().coach, /side view|ring|list|gold/i)
+  guide.update({ ...sample, tracking: false })
+  assert.equal(panel().coach, 'Guide paused')
+  guide.update(sample)
+  assert.equal(panel().context, 'Find · desk')
+  guide.update({ ...sample, scope: 'later' })
+  assert.equal(panel().guide, 'available')
+  assert.doesNotMatch(panel().context, /desk/)
 })
 
 test('the immersive panel reads upload status from the grouped controls and ignores hidden and live badges', () => {
