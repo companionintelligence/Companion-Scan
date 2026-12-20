@@ -3,7 +3,7 @@
 import { askSceneHub, sceneHubConfigured, SceneHubError } from '../../server/scene_agent/hub.ts'
 import { liveFacts, liveQuestion, sceneTurn, taskFor } from '../../server/scene_agent/scene.ts'
 import { briefKind } from '../../src/shared/scene-tasks.ts'
-import { evidenceAnswer, followUpKind } from '../../server/scene_agent/evidence.ts'
+import { checkLiveAnswer, evidenceAnswer, followUpKind, liveClaimRisk } from '../../server/scene_agent/evidence.ts'
 import { rehearsals } from './companion-cases.ts'
 
 export const probes = [
@@ -54,12 +54,16 @@ export async function benchmark(env: (k:string) => string | undefined, probesOnl
         const context = subject ? { ...facts.context, focus:subject } : facts.context
         const direct = guarded ? evidenceAnswer(facts, question, focus) : null
         if (direct?.kind) await call('find_kind', { kind:direct.kind }, new AbortController().signal)
-        const reply = direct ?? await askSceneHub(env,{question,history,context,tools,call,current})
+        const raw = direct ?? await askSceneHub(env,{question,history,context,tools,call,current})
+        const fallback = guarded && !direct ? checkLiveAnswer(facts, raw.answer) : null
+        const reply = fallback ?? raw
         const ms = Math.round(performance.now() - before)
         const flags = flagsFor(reply.answer)
         if (scene.title === 'Garden poem' && !history.length && /\b(?:flowers?|blooms?)\b/i.test(reply.answer)) flags.push('tentative flower used in verse')
         if (scene.title === 'Moving day' && !/\b(?:two|2)\s+(?:box|sighting|observation|detection|matches for “box”)/i.test(reply.answer)) flags.push('verify two box sightings')
-        console.log(JSON.stringify({...meta,ms,mode:reply.mode,tools:reply.toolsUsed,answer:reply.answer, flags}))
+        console.log(JSON.stringify({...meta,ms,mode:reply.mode,tools:raw.toolsUsed,answer:reply.answer, flags,
+          modelCalled:!direct, risk:direct ? null : liveClaimRisk(raw.answer),
+          ...(fallback && {replaced:raw.answer})}))
         history.push({role:'user',content:question},{role:'assistant',content:reply.answer.slice(0,1000)})
       } catch(error) {
         console.log(JSON.stringify({...meta,ms:Math.round(performance.now()-before),error:error instanceof SceneHubError ? error.code : 'invalid'}))

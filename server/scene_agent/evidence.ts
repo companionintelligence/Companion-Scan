@@ -9,6 +9,27 @@ type Message = { role: 'user' | 'assistant'; content: string }
 type EvidenceAnswer = { answer: string; toolsUsed: string[]; mode: 'evidence'; kind?: string }
 const answer = (text: string): EvidenceAnswer => ({ answer: text, mode: 'evidence', toolsUsed: [] })
 
+/** Narrow, auditable checks for unsupported statements seen in live replays.
+ * Keep the original wording for review in the opt-in synthetic benchmark only. */
+export function liveClaimRisk(text: string) {
+  for (const sentence of text.toLowerCase().replace(/’/g, "'").split(/[.!?\n]/)) {
+    const s = sentence.trim()
+    if (/\b(?:confirmed (?:sightings?|detections?|items?)|certain sightings?|marked as certain)\b|\(certain\)/.test(s) ||
+        (/\bwith certainty\b/.test(s) && !/\b(?:cannot|can't|not|won't|unable)\b/.test(s))) return 'certainty'
+    if (/^(?:you(?:'re| are) holding|the (?:scan|data) (?:shows|confirms) (?:that )?you(?:'re| are) holding)\b/.test(s)) return 'grip'
+    if (/\b(?:no|zero|0) (?:floor|ceiling|wall) (?:photos?|images?|pictures?)\b/.test(s)) return 'plane-as-photo'
+  }
+  return null
+}
+
+export function checkLiveAnswer(facts: SceneFacts, text: string) {
+  if (!('coverage' in facts.context) || !liveClaimRisk(text)) return null
+  const rows = facts.index.slice(0, 6).map(row =>
+    row.kind + ' · ' + row.count + (row.count === 1 ? ' sighting' : ' sightings') + ' · ' + row.uncertain + ' to check')
+  return answer(['I can verify the tag counts only. Sightings can repeat.', ...rows,
+    facts.context.coverage.next].join('\n'))
+}
+
 /** Consume the whole count request. A qualifier after the noun matters just
  * as much as one before it ("chairs that are red", "apples do I need"). */
 function countSubject(query: string) {

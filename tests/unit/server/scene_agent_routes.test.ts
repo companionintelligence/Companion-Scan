@@ -269,3 +269,24 @@ test('rescan differences compare only the selected dated scans in capture order 
   assert.equal((await ask([ids[1], 'unknown'])).status, 409)
   assert.equal(requests.length, 0)
 })
+
+test('live overclaims fall back to verifiable counts, while qualified observations stay conversational', async t => {
+  const { server, replies } = await fixture(t, SIGN_IN_ON)
+  const bearer = await companionSession()
+  const ask = async (text: string) => {
+    replies.push(async () => ({ data: completion(text) }))
+    const res = await server.post(capture, { question:'Describe what you noticed.', live }, {bearer})
+    assert.equal(res.status, 200)
+    return await res.json() as { mode:string; answer:string; source:string }
+  }
+  for (const text of ['You’re holding a chair.', 'There are no ceiling photos.', '4 confirmed sightings.',
+    'Chair (Certain)', 'The scan confirms a chair with certainty.']) {
+    const reply = await ask(text)
+    assert.equal(reply.mode, 'evidence', text)
+    assert.match(reply.answer, /chair.*4 sightings.*1 to check/)
+    assert.doesNotMatch(reply.source, /Hub/)
+  }
+  for (const text of ['I cannot confirm that you are holding a chair.', 'No ceiling planes were detected.', 'There are four possible sightings.']) {
+    assert.equal((await ask(text)).answer, text)
+  }
+})
