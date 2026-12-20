@@ -53,7 +53,7 @@
     </main>
 
     <script type="module">
-      import { isPicoHeadset } from '/src/ui/platform-advice.ts'
+      import { isAndroidXrBrowser, isPicoHeadset } from '/src/ui/platform-advice.ts'
       import { offersSignIn } from '/src/ui/xr-account.ts'
       // Detect WebXR immersive-ar.  When available (HelloXR on iOS, Quest
       // browser, Android Chrome), forward straight into the scanner in
@@ -96,10 +96,16 @@
             }
           } catch { /* fall through to guidance */ }
         }
-        // Keep a manual WebXR retry, but lead with the available browser option.
+        // A puck and glasses can supply different motion and camera sources.
+        // Keep WebXR retry available without steering glasses to phone tracking.
         startBtn.textContent = 'Try WebXR anyway'
-        startBtn.classList.remove('primary')
         const browserScan = document.getElementById('btn-browser-scan')
+        if (isAndroidXrBrowser(navigator.userAgent)) {
+          browserScan.remove()
+          statusEl.textContent = 'This browser did not report WebXR AR. Open this page in Chrome on Android XR or scan with a phone. You can still review saved rooms in the editor.'
+          return
+        }
+        startBtn.classList.remove('primary')
         browserScan.classList.add('primary')
         browserScan.parentNode.prepend(browserScan)
         if (isIOS) {

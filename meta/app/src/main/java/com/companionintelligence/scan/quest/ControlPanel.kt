@@ -1072,10 +1072,17 @@ class ControlPanel(
         /** A previous walk's timeline can remain visible while idle. Never use it as live evidence. */
         private fun liveFrame() = last?.takeIf { it.scanning && it.scene.viewer != null }?.scene?.frames?.lastOrNull()
 
-        /** A keyboard-free way to compose a question. Give the wearer's selected tag first place. */
+        /** Prefer the wearer's selection, then uncertain or repeated sightings worth reviewing. */
         private fun countTag() {
             val items = liveFrame()?.objects ?: return
-            val names = items.sortedByDescending { it.id == sceneSelection }.mapNotNull { NanoDet.knownKind(it.label) }.distinct()
+            val names = items.groupBy { NanoDet.knownKind(it.label) }.entries.sortedBy { (_, tags) ->
+                when {
+                    !planeSelected && tags.any { it.id == sceneSelection } -> 0
+                    tags.any { it.uncertain } -> 1
+                    tags.size > 1 -> 2
+                    else -> 3
+                }
+            }.mapNotNull { it.key }
             if (names.isEmpty()) return
             val kind = names[(names.indexOf(counted) + 1) % names.size]
             counted = kind
@@ -1091,8 +1098,13 @@ class ControlPanel(
             val kind = find
             if (kind != null) {
                 val current = liveFrame()
-                val item = current?.objects?.firstOrNull { NanoDet.knownKind(it.label) == kind }
-                if (item == null) {
+                val matches = current?.objects?.filter { NanoDet.knownKind(it.label) == kind }.orEmpty()
+                val chosen = matches.firstOrNull { !planeSelected && it.id == sceneSelection }
+                val weak = chosen?.takeIf { it.uncertain } ?: matches.firstOrNull { it.uncertain }
+                // Guide asks the wearer to verify the weak tag, even if a different
+                // object with the same label is already selected in Scene.
+                val item = (if (guiding) weak ?: chosen else chosen ?: weak) ?: matches.firstOrNull()
+                if (current == null || item == null) {
                     // A missing tag is temporary. Keep the answer and recheck on each new frame.
                     guiding = true
                     scroll.scrollTo(0, 0)
@@ -1153,7 +1165,8 @@ class ControlPanel(
                     "Pause and look around until tracking returns."
                 find != null && matches.isEmpty() -> "No live $find tag. Try another angle with all edges in view.\n" +
                     "Find $find will be available when the tag returns."
-                uncertain > 0 -> "Check the $find tag from another angle.\n" +
+                uncertain > 0 -> (if (matches.size == 1) "Check the $find tag from another angle.\n"
+                    else "Check an uncertain $find tag from another angle.\n") +
                     "Pause with all edges in view, then tap Find $find."
                 else -> listOfNotNull(
                     find?.let { "Keep the $it in view from another angle. Pause for a clear photo." },
@@ -1165,6 +1178,7 @@ class ControlPanel(
                     scene.viewer == null -> "Pause and look around until tracking returns."
                     matches.isEmpty() -> "No live $find tag. Tap Guide and try another angle."
                     uncertain > 0 -> "Live tags · $find × ${matches.size} · $uncertain uncertain\nTap Guide for another view or Find $find to inspect."
+                    matches.size > 1 -> "Live tags · $find × ${matches.size}\nTap Find $find to check for duplicate sightings."
                     else -> "On this headset · $find × ${matches.size}. Tap Find $find to highlight a match without sending." +
                         if (response.isEmpty()) "" else "\n$response"
                 }

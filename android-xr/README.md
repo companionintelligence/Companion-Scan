@@ -31,6 +31,8 @@ A worn run is still to do. Each install needs the owner's yes.
 On 2026-12-07/08 it also ran on the Android XR emulator: 710 head poses at 47 Hz, all tracked, clock
 drift −2.67 µs, and no camera frames, as that emulator offers no rear camera ([the run](../docs/testing/DEVICE_TESTING.md#simulator-and-emulator-run-2026-12-07-and-2026-12-08)).
 
+The [2026-12-20 XR Glasses emulator run](reports/2026-12-20-xr-glasses-probe.txt) recorded 66 tracked poses in six seconds with both emulator cameras disabled. For Ask, run the [separate browser profile checks](../docs/targets/xreal-aura.md#repeatable-ask-checks-without-glasses).
+
 ## What it does
 
 1. Asks for `android.permission.CAMERA` and `android.permission.HEAD_TRACKING` through the system dialog, if they are

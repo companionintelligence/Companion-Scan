@@ -321,7 +321,13 @@ export class WebXRProvider implements ARProvider, ImageHitTestContract {
     // PICO Browser can leave a second getUserMedia prompt behind the immersive display indefinitely.
     // Render the session immediately. Keep its own camera when granted and any scene features it supplies.
     this._trackingOnly = !ownPicture && granted.interactionMode === 'world-space' && isPicoHeadset(navigator.userAgent)
-    if (!ownPicture && !this._trackingOnly) await this.openCompanionCamera()
+    if (!ownPicture && !this._trackingOnly) {
+      const camera = await this.openCompanionCamera()
+      // Some glasses can track the room without exposing any colour camera.
+      // Check the session, not its brand. A denied prompt or busy camera is
+      // recoverable and must not silently turn a scan into a path-only save.
+      this._trackingOnly = granted.interactionMode === 'world-space' && camera === 'absent'
+    }
     // The session can end while the camera prompt is open. See liveSession().
     this.liveSession()
 
@@ -588,7 +594,8 @@ export class WebXRProvider implements ARProvider, ImageHitTestContract {
    * in AR. A refusal is not fatal: tracking and hit tests still work, and only frame capture is unavailable (headsets,
    * emulated runtimes).
    */
-  private async openCompanionCamera(): Promise<void> {
+  private async openCompanionCamera(): Promise<'open' | 'absent' | 'failed'> {
+    if (!navigator.mediaDevices?.getUserMedia) return 'absent'
     try {
       this.videoStream = await navigator.mediaDevices.getUserMedia({
         video: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } },
@@ -599,8 +606,10 @@ export class WebXRProvider implements ARProvider, ImageHitTestContract {
       this.videoEl.playsInline = true
       this.videoEl.muted = true
       await this.videoEl.play()
+      return 'open'
     } catch (e) {
       console.warn('[webxr] No camera stream — frame capture disabled:', e)
+      return !this.videoStream && e instanceof DOMException && e.name === 'NotFoundError' ? 'absent' : 'failed'
     }
   }
 

@@ -1,4 +1,27 @@
-import { expect, type Page } from '@playwright/test'
+import { expect, test, type Page } from '@playwright/test'
+import { writeFile } from 'node:fs/promises'
+import { PANEL_PX } from '../../src/ar/xr-panel-layout'
+
+/** Install before navigation to capture the actual in-session card, separate from the browser's window. */
+export async function watchPanelCanvas(page: Page) {
+  await page.addInitScript(({ width, height }) => {
+    const original = HTMLCanvasElement.prototype.getContext
+    HTMLCanvasElement.prototype.getContext = new Proxy(original, {
+      apply(target, canvas, params) {
+        if (params[0] === '2d' && canvas.width === width && canvas.height === height) {
+          Object.assign(window, { __card: canvas })
+        }
+        return Reflect.apply(target, canvas, params)
+      },
+    })
+  }, PANEL_PX)
+}
+
+export async function capturePanel(page: Page, name: string) {
+  const png = await page.evaluate(() => (window as Window & { __card?: HTMLCanvasElement }).__card?.toDataURL())
+  if (!png) throw new Error('Missing panel canvas')
+  await writeFile(test.info().outputPath(name + '.png'), Buffer.from(png.split(',')[1]!, 'base64'))
+}
 
 type Vec3 = { x: number; y: number; z: number }
 interface PanelHook {

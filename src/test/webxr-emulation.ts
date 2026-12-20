@@ -18,7 +18,7 @@
  * production bundle for normal sessions.
  */
 import { NativeMesh, NativePlane, XRDevice, XRRigidTransform, XRSemanticLabels, metaQuest3 } from 'iwer'
-import { isPicoHeadset } from '../shared/pico.ts'
+import { headsetGuidance } from '../ui/platform-advice.ts'
 
 declare global {
   interface Window {
@@ -120,8 +120,9 @@ class EmulatedRoom {
 export async function installWebXREmulation(): Promise<void> {
   if (window.__iwerDevice) return
   // IWER replaces navigator.userAgent with a non-configurable value. Retain a
-  // PICO test browser's identity so its camera-free fallback can be exercised.
-  const device = new XRDevice(isPicoHeadset(navigator.userAgent) ? { ...metaQuest3, userAgent: navigator.userAgent } : metaQuest3)
+  // headset test browser's identity for advice and camera fallback coverage.
+  // This does not change the emulated hardware or the runtime's feature set.
+  const device = new XRDevice(headsetGuidance() ? { ...metaQuest3, userAgent: navigator.userAgent } : metaQuest3)
   if (new URLSearchParams(location.search).get('mockscene') === 'room') {
     device.installSEM(EmulatedRoom as unknown as Parameters<XRDevice['installSEM']>[0])
     console.log('[webxr-emulation] emulated room installed (?mockscene=room)')

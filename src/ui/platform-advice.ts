@@ -25,13 +25,18 @@ export function appShell(): AppShell {
 
 export { isPicoHeadset }
 
+/** Copy hint only. Camera and tracking support come from the active session. */
+export function isAndroidXrBrowser(ua: string): boolean {
+  return /\b(?:XREAL(?:[ _-]?Aura)?|(?:Android|Galaxy)[ _-]?XR)\b/i.test(ua)
+}
+
 /**
  * Choose wording only. The dedicated Android WebXR bundle can have a generic WebView UA.
  * A phone browser also supports WebXR, so neither navigator.xr nor ?ar=webxr identifies a headset.
  */
 export function headsetGuidance(doc: Document = globalThis.document): boolean {
   const ua = doc?.defaultView?.navigator?.userAgent ?? globalThis.navigator?.userAgent ?? ''
-  if (isPicoHeadset(ua) || /\b(?:OculusBrowser|Quest[ _-]?[23]S?|XREAL|(?:Android|Galaxy)[ _-]XR)\b/i.test(ua)) return true
+  if (isPicoHeadset(ua) || isAndroidXrBrowser(ua) || /\b(?:OculusBrowser|Quest[ _-]?[23]S?)\b/i.test(ua)) return true
   return isAndroidShell() && doc?.querySelector?.('meta[name="scan-ar-runtime"]')?.getAttribute('content') === 'webxr'
 }
 

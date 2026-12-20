@@ -57,16 +57,44 @@ is, how to make it, and what was checked. These are the reasons for it on this d
 ## The capture path to try first: Chrome
 
 1. In Chrome on the puck, open `https://<host>:<port>/webxr.html` on the person's own Scan server.
-2. The scanner asks for an `immersive-ar` session with `hit-test` required, and `dom-overlay`,
-   `local-floor` and `anchors` optional (`src/ar/webxr.ts`). Google's list for Chrome on Android
-   XR has hit test and anchors. It does not mention `dom-overlay`, and without it the scanner's
-   page is not drawn inside the session. The scanner then draws its own panel in the session
-   (wave 19, 0002): the scan's status, and Start scan, Stop scan and Capture on a pinch.
-3. Keyframe images come from a separate camera stream (`getUserMedia` with
-   `facingMode: 'environment'`), not from WebXR's own camera access. No page says whether Chrome on
-   Aura can open the glasses' camera. If it cannot, the session still tracks and hit-tests, and
-   frame capture is off. The console then reads
-   `[webxr] No camera stream — frame capture disabled`.
+2. For a headset, open `/webxr.html?xrscene=on&xrcam=on` to request optional room geometry,
+   hit tests, anchors and WebXR camera access. The default handheld mode requires hit testing.
+   [Session setup](../../src/ar/xr-session-features.ts) distinguishes requests from grants.
+   When the browser omits the HTML overlay, Scan draws controls in the immersive session.
+3. Scan uses the session's own camera when granted. Otherwise it tries a separate
+   `getUserMedia` environment camera. A world-space session with neither a WebXR camera
+   nor an available video device enters **Tracking preview**. A permission refusal or busy
+   camera stays on the existing camera error path. See the
+   [WebXR session tests](../../tests/unit/node/wp-car-webxr-session.test.ts) for permission,
+   unavailable camera, busy camera and PICO cases.
+4. Open **Ask**. With room labels, choose one to highlight matching tags or open **All tags**.
+   With no images or tags, **Guide rescan** rehearses the walk. Practice steps do not count as
+   measured coverage. Check the finish sheet before saving. A headset path alone cannot
+   produce a photographic reconstruction.
+
+## Repeatable Ask checks without glasses
+
+Use the [Android XR emulator](https://developer.android.com/develop/xr/web) for the Android
+runtime and a separate browser test for Ask. They answer different questions.
+
+| Check | What to verify | Limit |
+|---|---|---|
+| [Android XR probe](../../android-xr/README.md) in an XR Glasses virtual device with emulated cameras disabled | Session creation, tracking state, pose samples and a clear camera error | This probe runs locally. It does not exercise Ask or image capture on Aura. |
+| Android XR browser profile with no video device | Ask offers practice, the guide reaches the ceiling step and Finish describes a path preview | Synthetic browser identity and input |
+| Aura browser profile with a room and no media API | Find highlights one table, dismissal clears it and the offline save keeps both labels and all six planes | Mesh labels come from the synthetic room |
+| Same Aura profile with Chromium's fake video | Camera stays live, Find still works and no photo stream starts by itself | Synthetic video cannot validate optics, pose alignment or latency |
+
+With the Vite development server running, set `VITE_URL` to its loopback origin and run
+
+```sh
+npx playwright test --project=chromium-mock --workers=1 tests/mock-android-xr-ask.spec.ts
+```
+
+The [Ask tests](../../tests/mock-android-xr-ask.spec.ts) use IWER's Quest input model.
+The suite checks the browser identity after IWER loads,
+saves the rendered XR card in the Playwright output directory and intercepts Ask requests
+to verify local actions. No account or microphone is required. Physical checks still include
+Chrome and WebView feature grants, optical readability, hand input and camera calibration.
 
 Three gaps on glasses, inferred from the code and not yet measured:
 
@@ -191,8 +219,10 @@ the date, back into [Status](#status) and into
     clock, and records a short session.
   - It ran on an Aura at rest on 2026-11-24 (check 4 above).
   - Still to do: a worn run, the camera's calibration, and the runtime.
-- **Not run:** no XR emulator has run here. Linux is not a listed host for the XR glasses emulator, which also needs a
-  download of its own. On an Aura itself, the WebXR-only APK and 0003's probe have been installed (Status).
+- **Emulator coverage.** The [Android XR probe](../../android-xr/README.md) has run on a virtual
+  XR Glasses device. [Browser profile checks](#repeatable-ask-checks-without-glasses) cover Ask
+  separately. An unsupported glasses browser offers WebXR retry and the editor. The physical
+  puck's Chrome camera grants remain unverified.
 - **Window sizing.** The WebXR package follows the host orientation. Check the panel on the glasses in step 2.
 - **The build's own gaps** (the ARCore notice, Google Play's implied features,
   the provisional identifiers) are on [android-webxr.md](android-webxr.md#known-gaps).

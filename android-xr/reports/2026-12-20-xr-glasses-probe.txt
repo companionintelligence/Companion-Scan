@@ -1,0 +1,29 @@
+Scan Probe • Android XR Glasses virtual device • 2026-12-20
+
+The API 34 arm64 Android XR preview image ran in a fresh, headless, read-only
+virtual device with front and rear cameras disabled. Software rendering and
+concurrent tests make this a functional check only. It does not measure Aura
+latency, camera quality, hand tracking or browser support.
+
+The debug probe was started with autostart=true and seconds=6 after installation
+in the virtual device. The following lines are from its ScanXrProbe report.
+
+=== report ===
+probe: Scan Probe 0.1.0
+device: Google Android XR SDK built for arm64, Android 14 (API 34), build UP1A.231005.007.A1
+options: 6 s, 1920x1080 requested, a keyframe every 500 ms
+CAMERA: granted
+HEAD_TRACKING: granted
+Session.create: SessionCreateSuccess
+configure: device tracking: SessionConfigureSuccess
+camera error: No back-facing colour camera with YUV outputs among []
+run ended: 6 s are up
+head pose updates: 66, tracked 66, 10.52 Hz
+tracking states: TRACKING 66
+pose age at handling (ms): median 88.88, p95 217.75, max 326.84
+XR clock against boot clock: drift -1.96 us (-0.32 ppm), worst 25551.83 us
+epoch bumps: 0
+camera frames: 0, n/a Hz
+frame latency (ms): no frames
+keyframes: none wanted
+done: launch the probe again for another run

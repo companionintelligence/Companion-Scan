@@ -430,7 +430,8 @@ export class XrSessionPanel {
     if (walk && this.finding && !walk.blocked && !walk.hint && hud?.querySelector('.fp-guide.has-matches')) {
       const placed = this.walkTags.highlightedCount()
       walk.context = 'Find · ' + this.finding
-      walk.coach = placed ? 'Look for the gold tag' + (placed > 1 ? 's' : '') + ' in the room.' : 'No 3D match nearby. Check Things.'
+      walk.coach = placed > 1 ? `Check the ${placed} gold tags for duplicate sightings.`
+        : placed ? 'Look for the gold tag in the room.' : 'No 3D match nearby. Check Things.'
     }
     return {
       ...(walk ? { walk } : {}),
@@ -924,9 +925,10 @@ export class XrSessionPanel {
       let label = button.label
       if (button.find && ctx.measureText(label).width > button.w - 20) {
         // Truncate only the rendering. Ray selection uses the full, exact name.
-        const chars = Array.from(label.slice(0, 64))
-        while (chars.length && ctx.measureText(chars.join('') + '…').width > button.w - 20) chars.pop()
-        label = chars.join('') + '…'
+        const suffix = '…' + label.slice(button.find.length)
+        const chars = Array.from(button.find.slice(0, 64))
+        while (chars.length && ctx.measureText(chars.join('') + suffix).width > button.w - 20) chars.pop()
+        label = chars.join('') + suffix
       }
       ctx.fillText(label, button.x + button.w / 2, button.y + button.h / 2, button.w - 20)
       ctx.textAlign = 'start'

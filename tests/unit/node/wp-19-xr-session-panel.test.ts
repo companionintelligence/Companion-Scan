@@ -113,7 +113,16 @@ test('local Ask and Things keep one ray target per label and both pages reachabl
   const state = { ...ROOM, camera: 'no-images' as const }
   const ask = panelButtons({ ...state, walk: readWalk(hud, 'ask', labels, 0) })
   assert.ok(laidOut(ask))
-  assert.deepEqual(ask.map(b => b.action), ['back', 'things', 'guide', 'finish-scan'])
+  assert.deepEqual(ask.map(b => b.action), ['back', 'find-0', 'find-1', 'things', 'guide', 'finish-scan'])
+  assert.deepEqual(ask.filter(b => b.find).map(b => b.label), ['table × 2', 'sofa'])
+  const withRepeats = [...labels, 'Lamp']
+  const review = readWalk(hud, 'ask', withRepeats, 1)
+  assert.deepEqual(review.labels, ['table', 'lamp'])
+  assert.deepEqual(review.labelCounts, [2, 2])
+  assert.deepEqual(readWalk(hud, 'things', withRepeats, 1).labels, ['lamp'])
+  const single = panelButtons({ ...state, walk: readWalk(hud, 'ask', ['desk'], 0) })
+  assert.ok(laidOut(single))
+  assert.deepEqual(single.filter(b => b.find).map(b => b.find), ['desk'])
   const empty = panelButtons({ ...state, walk: readWalk(hud, 'ask', [], 0) })
   assert.deepEqual(empty.map(b => b.action), ['back', 'add-tag', 'guide', 'finish-scan'])
   const things = readWalk(hud, 'things', labels, 0)

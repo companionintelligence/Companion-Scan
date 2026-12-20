@@ -533,7 +533,7 @@ test('a disappearing Skip target cannot turn a pinch into Finish before the next
   }
 })
 
-test('Find stays in Things when the chosen label disappears before the guide can start', t => {
+for (const page of ['ask', 'things'] as const) test(`Find stays in ${page} when the chosen label disappears before the guide can start`, t => {
   t.mock.method(console, 'log', () => {})
   const rig = new Rig(stubScene().scene, 'no-images')
   const hud = Object.assign(new EventTarget(), rig.page.elements['status-text']!, {
@@ -553,11 +553,11 @@ test('Find stays in Things when the chosen label disappears before the guide can
   })
   rig.tick()
   rig.press('ask')
-  rig.press('things')
+  if (page === 'things') rig.press('things')
   names = ['stool']
   rig.press('find-0')
   assert.deepEqual(requests, ['table'])
-  assert.equal(rig.state.walk?.page, 'things')
+  assert.equal(rig.state.walk?.page, page)
   assert.match(rig.state.note ?? '', /unavailable/)
   assert.deepEqual(rig.state.walk?.labels, ['stool'])
   rig.press('find-0')
