@@ -52,6 +52,22 @@ test('a review request counts sightings without asserting how many distinct item
   }
 })
 type Answer = { answer: string; mode: string; actions: { id: string }[]; toolsUsed: string[] }
+test('planning with ambiguous tags stays within measured evidence and user confirmations', async t => {
+  const fx = await startSceneFixture()
+  t.after(fx.stop)
+  for (const [q, tag, match] of [
+    ['What furniture could I move for a party of six?', 'chair', /chair.*measure/i],
+    ['Help me prep for a remodel. What should I measure before ordering?', 'doorway', /doorway.*opening/i],
+    ['How many meters apart are these objects?', 'desk', /between.*two points/i],
+    ['I confirm only pasta and tomato. Give me a recipe.', 'garlic', /tomato.*pasta/i],
+  ] as const) {
+    const response = await ask(fx, q, walk([row(tag, 1, 1)]))
+    assert.equal(response.mode, 'evidence', q)
+    assert.match(response.answer, match)
+    assert.doesNotMatch(response.answer, /garlic|olive oil|compare two saved/i)
+  }
+  assert.equal(fx.requests.length, 0)
+})
 async function ask(fx: Awaited<ReturnType<typeof startSceneFixture>>, question: string, live: Live,
   history: ReturnType<typeof user>[] = []) {
   const reply = await fx.server.post('/capture/ask', { question, live, history }, { bearer: fx.bearer })
@@ -217,4 +233,25 @@ test('hand questions use only current declarations and never infer a side from t
   const marked = { ...live, spatial:{ held:'cup' } }
   assert.match((await ask(fx, 'What am I holding in my right hand?', marked)).answer, /marked cup.*can’t verify/)
   assert.equal(fx.requests.length, 0)
+})
+
+test('a summary never proves an absent item, measured distance or movement between visits', async t => {
+  const fx = await startSceneFixture()
+  t.after(fx.stop)
+  const live = walk([row('sofa'), row('table')])
+  const uncertain = await ask(fx, 'How many chair sightings in the current walk? Answer with a number only.', walk([row('chair', 2, 1)]))
+  assert.match(uncertain.answer, /2 matches.*1 needs review/)
+  assert.equal(uncertain.mode, 'evidence')
+  for (const [question, expected] of [
+    ['What does the scan say about how many chairs there are?', /may have been missed/i],
+    ['Can I conclude that there are none?', /absence/i],
+    ['Did the sofa move since my previous visit?', /two saved scans/i],
+    ['How far was it moved?', /distance/i],
+    ['How many meters apart are these objects?', /distance/i],
+    ['Does the cabinet fit through it?', /measure/i],
+  ] as const) {
+    const reply = await ask(fx, question, live)
+    assert.equal(reply.mode, 'evidence', question)
+    assert.match(reply.answer, expected)
+  }
 })

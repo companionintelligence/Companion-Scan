@@ -269,3 +269,42 @@ test('rescan differences compare only the selected dated scans in capture order 
   assert.equal((await ask([ids[1], 'unknown'])).status, 409)
   assert.equal(requests.length, 0)
 })
+
+test('a discarded answer cannot drive a highlight or steer the user to a model-requested view', async t => {
+  const { server, replies } = await fixture(t, SIGN_IN_ON)
+  const bearer = await companionSession()
+  replies.push(
+    async () => ({ data: completion('', [
+      { id: 'one', type: 'function', function: { name: 'find_kind', arguments: '{"kind":"chair"}' } },
+      { id: 'two', type: 'function', function: { name: 'offer_view', arguments: '{"view":"more"}' } },
+    ]) }),
+    async () => ({ data: completion('You are holding a chair.') }),
+  )
+  const result = await server.post(capture, {question: 'Describe what you noticed.', live}, {bearer})
+  assert.equal(result.status, 200)
+  const data = result.json<{mode:string; actions:{id:string}[]}>()
+  assert.equal(data.mode, 'evidence')
+  assert.deepEqual(data.actions.map(a => a.id), ['guide', 'things'])
+})
+
+test('live overclaims fall back to verifiable counts, while qualified observations stay conversational', async t => {
+  const { server, replies } = await fixture(t, SIGN_IN_ON)
+  const bearer = await companionSession()
+  const ask = async (text: string) => {
+    replies.push(async () => ({ data: completion(text) }))
+    const res = await server.post(capture, { question:'Describe what you noticed.', live }, {bearer})
+    assert.equal(res.status, 200)
+    return await res.json() as { mode:string; answer:string; source:string }
+  }
+  for (const text of ['You’re holding a chair.', 'There are no ceiling photos.', '4 confirmed sightings.',
+    'Chair (Certain)', 'The scan confirms a chair with certainty.', 'Bottle (1 total, certain)',
+    'The ceiling is completely missing from the scan (0 planes).', 'Confirmed observations: bottle and bin.']) {
+    const reply = await ask(text)
+    assert.equal(reply.mode, 'evidence', text)
+    assert.match(reply.answer, /chair.*4 sightings.*1 to check/)
+    assert.doesNotMatch(reply.source, /Hub/)
+  }
+  for (const text of ['I cannot confirm that you are holding a chair.', 'No ceiling planes were detected.', 'There are four possible sightings.']) {
+    assert.equal((await ask(text)).answer, text)
+  }
+})

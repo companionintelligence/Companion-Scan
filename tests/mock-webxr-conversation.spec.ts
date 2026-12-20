@@ -157,6 +157,8 @@ test.describe('PICO window and immersive handoff on IWER', () => {
     await dialog.screenshot({ path: test.info().outputPath('window.png') })
     await dialog.getByRole('button', { name: 'Close companion' }).press('Enter')
     await page.getByRole('button', { name: 'Show XR panel' }).press('Enter')
+    // The next tracked pose places the card. Do not aim at an unplaced button.
+    await expect.poll(async () => (await panel(page))?.buttons.find(b => b.action === 'ask')?.world).toBeTruthy()
     await pressButton(page, 'ask', 'controller')
     await pressButton(page, 'chat', 'controller')
     await expect.poll(() => body(page)).toContain('Selected tag · cup')

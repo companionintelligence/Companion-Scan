@@ -256,6 +256,11 @@ export class PointCloud {
     return this._currentEpoch
   }
 
+  /** O(1) camera guide read. Never borrow points from an earlier coordinate frame. */
+  pointsInEpoch(epoch: number): number {
+    return this._epochCounts.get(epoch) ?? 0
+  }
+
   /** How many points each epoch holds, lowest epoch first. An epoch with none is left out. */
   epochCounts(): Array<{ epoch: number; count: number }> {
     return [...this._epochCounts.entries()]

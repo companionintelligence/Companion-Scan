@@ -3790,6 +3790,8 @@ async function main() {
     const walkLabels = () => Array.from(walkDetections().values(), d => d.label.trim().toLowerCase())
     const focus = walkFocus(() => liveScope()?.key, () => provider.isTracking() ? readWalkTags(document) : [],
       () => provider.getPose())
+    const webMapPoints = () => probeRuntimeLabel(provider, use8thWall) === '8thwall'
+      ? pointCloud.pointsInEpoch(scanFrameEpochs.currentEpoch) : undefined
     rescanGuide = mountRescanGuide(cameraHud!.element, () => {
       const scope = liveScope()
       if (!scope) return null
@@ -3803,6 +3805,7 @@ async function main() {
         scope: scope.key, walkKey: scope.walkKey, ...liveCoverage(), tags, captureIndex: captureCount, seen: footprintSeen,
         trackingOnly: headsetPreview(provider), cameraTimedOut: cameraTimedOut(),
         visibleFocus: arOverlay.visibleFocus, focusDirection: arOverlay.focusDirection,
+        webMapPoints: webMapPoints(),
         gap: probeRuntimeLabel(provider, use8thWall) === '8thwall' ? null : footprintGap,
       }
     }, keys => { arOverlay.focused = new Set(keys) }, keys => walkActions.bubble(keys))
@@ -3834,7 +3837,8 @@ async function main() {
         const beforeSave = () => {
           const facts = finishAssessment(tags.size)
           return { verdict: finishTitle(facts), pathOnly: facts.pathOnly, preview: headsetPreview(provider),
-            cameraTimedOut: facts.cameraTimedOut, pending: unread + Number(captureInFlight), resets: facts.frameShifts }
+            webMapPoints: webMapPoints(), cameraTimedOut: facts.cameraTimedOut,
+            pending: unread + Number(captureInFlight), resets: facts.frameShifts }
         }
         const target = { ...review, walkLabels, beforeSave, spatial: tracking ? focus.snapshot().spatial : {} }
         return askScene(target, question, history, signal)

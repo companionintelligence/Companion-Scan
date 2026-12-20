@@ -40,7 +40,7 @@ type WalkTarget = {
   spatial?: { lookingAt?: string; selected?: string; held?: string }
   walkLabels?: () => string[]
   unplaced?: number
-  beforeSave?: () => { verdict: string; pathOnly: boolean; preview: boolean; cameraTimedOut?: boolean; pending: number; resets: number }
+  beforeSave?: () => { verdict: string; pathOnly: boolean; preview: boolean; webMapPoints?: number; cameraTimedOut?: boolean; pending: number; resets: number }
 }
 
 // Send only a closed-vocabulary category that survives the current walk projection.
@@ -124,7 +124,10 @@ function walkCommand(target: WalkTarget, question: string): SceneReply | null {
   if (target.beforeSave && /^(?:(?:am i ready to|can i|should i) (?:finish|save)(?: (?:this|the) scan| now)?|check before saving)$/.test(command)) {
     const check = target.beforeSave()
     const lines = [check.pathOnly ? 'Only the headset path is available. This preview has no room images or surfaces.'
-      : !live.tracking ? 'Hold still until tracking returns, then check the scan again.' : check.verdict]
+      : !live.tracking ? 'Hold still until tracking returns, then check the scan again.'
+      : check.webMapPoints === 0 && !check.cameraTimedOut && !check.preview
+        ? 'No map points in this view yet. Move the camera sideways while keeping a detailed corner in view.'
+        : check.verdict]
     if (check.resets) lines.push('Tracking changed. Check that the edges still line up.')
     if (check.cameraTimedOut) lines.push('Save what you have before restarting the scan to retry the camera.')
     if (!check.pathOnly) {

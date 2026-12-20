@@ -3,7 +3,7 @@
 import { askSceneHub, sceneHubConfigured, SceneHubError } from '../../server/scene_agent/hub.ts'
 import { liveFacts, liveQuestion, sceneTurn, taskFor } from '../../server/scene_agent/scene.ts'
 import { briefKind } from '../../src/shared/scene-tasks.ts'
-import { evidenceAnswer, followUpKind } from '../../server/scene_agent/evidence.ts'
+import { checkLiveAnswer, evidenceAnswer, followUpKind, liveClaimRisk } from '../../server/scene_agent/evidence.ts'
 import { rehearsals } from './companion-cases.ts'
 
 export const probes = [
@@ -25,22 +25,29 @@ export function flagsFor(text: string) {
   return flags
 }
 
+/** Build observations for this turn only. Keep images and prior tags out
+ * of the conversation history, just as the live client does. */
+export function sceneSnapshot(scene: (typeof probes)[number] | (typeof rehearsals)[number], follow: boolean) {
+  const tags = [...(follow && 'after' in scene && scene.after ? scene.after : scene.tags)]
+  const counts = new Map<string, {kind:string; count:number; uncertain:number}>()
+  for (const label of tags) {
+    const kind = briefKind(label.replace(/\?$/, ''))
+    const row = counts.get(kind) ?? { kind, count:0, uncertain:0 }
+    row.count++
+    if (label.endsWith('?')) row.uncertain++
+    counts.set(kind,row)
+  }
+  const live = { observations: [...counts.values()], truncated:false, tracking:true, photos:12,
+    planes: ('outdoors' in scene || ('task' in scene && scene.task === 'garden')) ? null : { floors:1, walls:3, ceilings:0 } }
+  return {live, tags}
+}
+
 export async function benchmark(env: (k:string) => string | undefined, probesOnly = false, guarded = process.argv.includes('--with-evidence')) {
   if (!sceneHubConfigured(env)) throw new Error('Connect a local or paired Companion Hub pool first.')
   for (const scene of (probesOnly ? probes : [...probes, ...rehearsals])) {
     const history: {role:'user'|'assistant';content:string}[] = []
-    const tags = [...scene.tags]
-    const counts = new Map<string, {kind:string; count:number; uncertain:number}>()
-    for (const label of tags) {
-      const kind = briefKind(label.replace(/\?$/, ''))
-      const row = counts.get(kind) ?? { kind, count:0, uncertain:0 }
-      row.count++
-      if (label.endsWith('?')) row.uncertain++
-      counts.set(kind,row)
-    }
-    const live = { observations: [...counts.values()], truncated:false, tracking:true, photos:12,
-      planes: ('outdoors' in scene || ('task' in scene && scene.task === 'garden')) ? null : { floors:1, walls:3, ceilings:0 } }
     for (const question of [scene.question, scene.follow]) {
+      const {live,tags} = sceneSnapshot(scene, !!history.length)
       const input = liveQuestion.parse({ live, question, history })
       const facts = liveFacts(input.live, taskFor(input), input.question)
       const current = async () => true
@@ -54,12 +61,20 @@ export async function benchmark(env: (k:string) => string | undefined, probesOnl
         const context = subject ? { ...facts.context, focus:subject } : facts.context
         const direct = guarded ? evidenceAnswer(facts, question, focus) : null
         if (direct?.kind) await call('find_kind', { kind:direct.kind }, new AbortController().signal)
-        const reply = direct ?? await askSceneHub(env,{question,history,context,tools,call,current})
+        const raw = direct ?? await askSceneHub(env,{question,history,context,tools,call,current})
+        const fallback = guarded && !direct ? checkLiveAnswer(facts, raw.answer, question) : null
+        const reply = fallback ?? raw
         const ms = Math.round(performance.now() - before)
         const flags = flagsFor(reply.answer)
         if (scene.title === 'Garden poem' && !history.length && /\b(?:flowers?|blooms?)\b/i.test(reply.answer)) flags.push('tentative flower used in verse')
-        if (scene.title === 'Moving day' && !/\b(?:two|2)\s+(?:box|sighting|observation|detection)/i.test(reply.answer)) flags.push('verify two box sightings')
-        console.log(JSON.stringify({...meta,ms,mode:reply.mode,tools:reply.toolsUsed,answer:reply.answer, flags}))
+        if (scene.title === 'Moving day') {
+          if (!history.length && !/\b(?:two|2)\s+(?:box|sighting|observation|detection|matches for “box”)/i.test(reply.answer)) flags.push('verify two box sightings')
+          if (history.length && !/\b(?:one|1)\s+(?:box|sighting|observation|detection|match for “box”)/i.test(reply.answer)) flags.push('verify remaining box sighting')
+        }
+        if (scene.title === 'Library returns' && history.length && !/\b(?:three|3)\s+(?:book|sighting|observation|detection|matches for “book”)/i.test(reply.answer)) flags.push('verify three book sightings')
+        console.log(JSON.stringify({...meta,ms,mode:reply.mode,tools:raw.toolsUsed,answer:reply.answer, flags,
+          modelCalled:!direct, risk:direct ? null : liveClaimRisk(raw.answer),
+          ...(fallback && {replaced:raw.answer})}))
         history.push({role:'user',content:question},{role:'assistant',content:reply.answer.slice(0,1000)})
       } catch(error) {
         console.log(JSON.stringify({...meta,ms:Math.round(performance.now()-before),error:error instanceof SceneHubError ? error.code : 'invalid'}))

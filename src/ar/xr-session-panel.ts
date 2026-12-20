@@ -52,6 +52,7 @@ import { rotateVector } from './xr-camera-model.ts'
 import { floorHit, floorMark, MIN_SYNC_DISTANCE_M, rememberFloorMark } from './floor-mark.ts'
 import { XrWalkTags } from './xr-walk-tags.ts'
 import { conversation, type ChatAction } from './xr-conversation.ts'
+import { pinches } from './walk-focus.ts'
 import { castSceneRay, type SceneRayHit } from '../spatial/scene-raycast.ts'
 import { dispatchAddManualTag, type AddManualTagDetail } from '../shared/scan-events.ts'
 import { TAG_MENU } from '../shared/thing-categories.ts'
@@ -355,7 +356,11 @@ export class XrSessionPanel {
     if (this.tagging && !this.syncing) this.readSticks()
     if (timeMs - this.lastReadMs >= READ_EVERY_MS) {
       this.lastReadMs = timeMs
-      if (!viewerPose || viewerPose.emulatedPosition) conversation(this.doc.getElementById('camera-hud'))?.trackingLost()
+      const talk = conversation(this.doc.getElementById('camera-hud'))
+      if (!viewerPose || viewerPose.emulatedPosition || !refSpace) talk?.trackingLost()
+      else if (talk && this.chat && !this.doc.hidden) {
+        talk.observeHands(pinches(frame, refSpace, this.session.inputSources), timeMs)
+      }
       this.state = this.readState()
     }
     this.walkTags.update(viewerPose && refSpace && this.state.mode === 'scan' ? viewerPose.transform.position : null,

@@ -235,3 +235,34 @@ test('raw data cannot hide in a question, history or a tool response', async t =
   await assert.rejects(askSceneHub(env(), { ...turn, call: async () => ({ photo: raw }) }), error('invalid'))
   assert.equal(network.mock.callCount(), 1)
 })
+
+test('a gateway outage permits one fresh routing decision with the same payload and renewed authorization', async t => {
+  const sent: Request[] = []
+  const statuses = [502, 200, 504, 502, 502]
+  t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
+    sent.push(new Request(url, init))
+    const status = statuses.shift()
+    return status === 200 ? response('Two sightings.') : new Response(null, { status })
+  })
+  let checks = 0
+  const guarded = { ...turn, current: async () => ++checks < 6 }
+  assert.equal((await askSceneHub(env(), guarded)).answer, 'Two sightings.')
+  const [first, next] = sent
+  assert.equal(first!.url, next!.url)
+  assert.notEqual(first!.headers.get('X-Hub-Pool-Session'), next!.headers.get('X-Hub-Pool-Session'))
+  assert.deepEqual(await first!.json(), await next!.json())
+  assert.equal(checks, 2)
+  await assert.rejects(askSceneHub(env(), guarded), error('unavailable'))
+  assert.equal(sent.length, 4)
+  await assert.rejects(askSceneHub(env(), guarded), error('stale'))
+  assert.equal(sent.length, 5)
+})
+
+test('a final answer may recover without dispatching a tool a second time', async t => {
+  const queue = [response('', [stool]), new Response(null, { status: 504 }), response('Two sightings.')]
+  let calls = 0
+  t.mock.method(globalThis, 'fetch', async () => queue.shift())
+  const result = await askSceneHub(env(), { ...turn, call: async () => ({ count: ++calls }) })
+  assert.equal(calls, 1)
+  assert.equal(result.answer, 'Two sightings.')
+})

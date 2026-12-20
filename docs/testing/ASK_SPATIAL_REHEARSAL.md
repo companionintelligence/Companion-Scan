@@ -11,6 +11,10 @@ Run the [browser stories](ASK_SIMULATION.md) and [room replay](META_SIMULATOR_RE
 
 See the [immersive browser rehearsal](../../tests/mock-webxr-conversation.spec.ts), [focus and history tests](../../tests/unit/node/xr_conversation.test.ts), [scanner contract](../../tests/unit/node/scene_client.test.ts) and [rescan state tests](../../tests/unit/node/rescan_guide.test.ts).
 
+Check the distinction between a suggestion and a claim. In the [hand pose tests](../../tests/unit/node/xr_conversation.test.ts), hold a single tracked pinch close to a placed tag for 400 ms. Accept the suggestion before asking what you hold. Repeat with ambiguous tags, two hands, stale tracking or emulated joints. None should silently assert a grip. Center-of-view uses the camera direction. A headset browser rehearsal cannot establish eye tracking, object contact, native speech quality or physical alignment.
+
+For a [flagged plan edge](../../tests/unit/server/quest_extent.test.ts), open the plan, locate the dashed edge, capture both ends and compare the new outline. Moving the view or asking again cannot verify an estimate. Track the [rescan guide](../../tests/unit/node/rescan_guide.test.ts) and record which additional measurement changed.
+
 ## Verify an answer and edit the saved scene
 
 In the saved editor ask “Where is my desk?” Expand Scene evidence, select the matching desk and choose **Check photos**. A recorded photo must match an explicit frame reference in this scan. A detection counter is separate from a keyframe index. Without a retained match, the editor labels possible views as projections of the current tag position. An intervening wall may hide the object. Markers are projected even on a recorded photo. Check the [photo evidence tests](../../tests/unit/node/photo_viewer.test.ts).
@@ -36,3 +40,14 @@ node tests/support/bench-scene-pool.ts --live-scene-benchmark --with-evidence > 
 Compare the same question and turn across runs. Report the number of answered turns, request errors, median and p95, including the cold first turn. Separate model calls from evidence-only answers. Review the full replies, including unflagged text. Keyword matches alone can mistake a refusal for an unsupported claim. Record actual worker transitions separately from injected proxy failures. A successful single-worker run cannot establish live failover.
 
 The scripted tests in [scene conversations](../../tests/unit/server/scene_agent_conversation.test.ts) exercise the Scan routes without a live model. Their pass rate measures the application contract, not the model’s accuracy.
+
+The [changing evidence cases](../../tests/unit/server/scene_benchmark.test.ts) remove one box and add one book before the second turn. Expect one box and three book sightings. Compare the supplied tags on each turn when using older reports. In a guarded run, count `modelCalled` even if the delivered mode is evidence. Review `replaced` for discarded synthetic replies and score the displayed `answer` separately. The [overclaim checks](../../tests/unit/server/scene_agent_routes.test.ts) recognize specific wording and can miss paraphrases.
+
+To [exercise recovery](../../tests/support/bench-scene-recovery.ts), use a separate process against an authorized pool with spare capacity. The runner discards the first successful reply locally and injects a 502. The optional overlap adds one synthetic request while Scan retries. Each run numbers responding workers locally. Record a worker transition only when the two response headers identify different workers. No worker is stopped. The [gateway tests](../../tests/unit/server/scene_agent_hub.test.ts) check access again before retrying and bound the retry to one per turn.
+
+```sh
+node tests/support/bench-scene-recovery.ts --live-recovery-benchmark
+node tests/support/bench-scene-recovery.ts --live-recovery-benchmark --overlap
+```
+
+For [MCP history](../../tests/unit/server/agent_mcp_spatial.test.ts), choose an object ID from `list_objects` and call `object_history` with a short page size. Its timeline covers all matching authorized scans in the Place within the date filter. Check that paging preserves the totals, changing the scope invalidates the result and unknown device families remain separate. Use `compare_visits` for displacement between aligned scans.

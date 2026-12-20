@@ -5,7 +5,7 @@ import { sceneForTask } from '../agent_mcp/scene_brief.ts'
 import type { PlaceSource } from '../agent_mcp/mcp_server.ts'
 import { isJsonContentType, readTextCapped } from '../wp-a-body.ts'
 import { askSceneHub, sceneHubConfigured, SceneHubError } from './hub.ts'
-import { asksForChanges, compareScans, evidenceAnswer, followUpKind, mentionedKinds } from './evidence.ts'
+import { asksForChanges, checkLiveAnswer, compareScans, evidenceAnswer, followUpKind, mentionedKinds } from './evidence.ts'
 import { liveFacts, liveQuestion, savedFacts, savedQuestion, sceneTurn, taskFor } from './scene.ts'
 
 interface Dependencies {
@@ -75,16 +75,20 @@ export function registerSceneAgent(app: Hono, deps: Dependencies) {
         ? compare() : evidenceAnswer(facts, safe.question, focus)
       const subject = focus && facts.index.find(row => row.kind === focus)
       if (direct?.kind) await call('find_kind', { kind: direct.kind }, c.req.raw.signal)
-      const result = direct ?? await askSceneHub(deps.env, {
+      const replyFromScene = direct ?? await askSceneHub(deps.env, {
         ...safe, context: subject ? { ...facts.context, focus: subject } : facts.context, tools, call, current, signal: c.req.raw.signal,
       })
+      const result = direct ?? checkLiveAnswer(facts, replyFromScene.answer, safe.question) ?? replyFromScene
       // Only observed category names. The editor resolves actual objects in its current scope.
       const references = !live ? [...mentionedKinds(result.answer.slice(0, 2000))]
         .filter(kind => facts.index.some(row => row.kind === kind)).slice(0, 4) : []
       const reply = await source.redact({
         ...(references.length ? { references } : {}),
         answer: result.answer, toolsUsed: result.toolsUsed, mode: result.mode,
-        source: facts.source + (direct ? ' · Scan evidence' : ' · Companion Hub'), evidence: facts.evidence, actions: actions(),
+        source: facts.source + (result.mode === 'evidence' ? ' · Scan evidence' : ' · Companion Hub'), evidence: facts.evidence,
+        // Only retain model suggestions when the user actually sees its answer.
+        // Direct evidence still owns its explicit Find action.
+        actions: result === replyFromScene ? actions() : sceneTurn(facts, current).actions(),
       }, worlds)
       if (!await current()) return c.json(stale, 409)
       return c.json(reply)

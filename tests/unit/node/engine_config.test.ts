@@ -711,6 +711,72 @@ test('originY arm: a scene camera that is not there, or has no set(), does not s
 
 // ─── The provider: configure() runs before run(), on every start ───────────
 
+test('scanner: request map points on each start before building the pipeline, without changing scale', async t => {
+  captureConsole(t)
+  fakeWindow.location.search = ''
+  const engine = installFakeEngine()
+  const provider = new EighthWallProvider()
+  const canvas = Object.assign(canvasStub(), { matches: (q: string) => q === '.page-scan #camerafeed' })
+  await provider.start(canvas)
+  assert.equal(provider.scaleKind(), 'arbitrary')
+  provider.stop()
+  fakeWindow.location.search = '?scale=absolute'
+  await provider.start(canvas)
+  assert.deepEqual(engine.configureArgs, [{ enableWorldPoints: true }, { enableWorldPoints: true }, { scale: 'absolute' }])
+  assert.ok(engine.calls.indexOf('configure') > engine.calls.indexOf('loadChunk'))
+  assert.ok(engine.calls.indexOf('configure') < engine.calls.indexOf('XrController.pipelineModule'))
+  feed(engine, 'NORMAL')
+  assert.equal(provider.scaleKind(), 'estimated-metric')
+  provider.stop()
+})
+
+test('scanner: unsupported map configuration still starts with grid hit tests', async t => {
+  captureConsole(t)
+  fakeWindow.location.search = ''
+  const engine = installFakeEngine({ configure: { throws: new Error('unsupported') }, hit: 'point' })
+  const provider = new EighthWallProvider()
+  await provider.start(Object.assign(canvasStub(), { matches: () => true }))
+  feed(engine, 'NORMAL')
+  assert.equal(provider.featurePoints(1).length, 1)
+  provider.stop()
+})
+
+test('scanner: only usable map points in the current tracking segment can be saved', async t => {
+  captureConsole(t)
+  const { provider, engine } = await startedProvider('', { hit: 'none' })
+  const point = { x: 0.4, y: 1, z: -3 }
+  function tick(status = 'NORMAL', reason = 'UNSPECIFIED', points = true, x = 0) {
+    const entries = [
+      { id: 0, confidence: 0, position: { x: 0, y: 2, z: 0 } },
+      { id: 2, confidence: NaN, position: point },
+      { id: 3, confidence: -1, position: point },
+      { id: 4, confidence: 1, position: { x: 999, y: 0, z: 0 } },
+      { id: 5, confidence: .7, position: point },
+    ]
+    engine.capture().onUpdate?.({ processCpuResult: { reality: {
+      ...realityFrame(status, 1.4).reality as object,
+      position: { x, y: 1.4, z: 0 }, trackingReason: reason, worldPoints: points ? entries : [],
+    } } })
+  }
+  tick()
+  tick()
+  assert.deepEqual(provider.featurePoints(), [])
+  tick('NORMAL', 'UNSPECIFIED', true, .06)
+  assert.deepEqual(provider.featurePoints(), [point])
+  tick()
+  tick('LIMITED')
+  tick('NORMAL', 'UNSPECIFIED', false)
+  assert.deepEqual(provider.featurePoints(), [])
+  tick('NORMAL', 'INITIALIZING')
+  assert.deepEqual(provider.featurePoints(), [])
+  tick()
+  tick()
+  assert.deepEqual(provider.featurePoints(), [])
+  tick('NORMAL', 'UNSPECIFIED', true, .06)
+  assert.deepEqual(provider.featurePoints(), [point])
+  provider.stop()
+})
+
 test('start: configure runs after loadChunk and before the pipeline modules are built and run() is called', async (t) => {
   captureConsole(t)
   const { engine } = await startedProvider('?scale=absolute')
@@ -1374,4 +1440,50 @@ test('sidecar: a calibration the scanner stamped is the one that is uploaded', a
   const { metadata } = await exportWith(stampScale(TWO_POINT, provider))
   assert.equal(metadata['scaleMode'], 'absolute-ready')
   assert.equal(metadata['scaleKind'], 'estimated-metric')
+})
+
+test('scanner: repeated ids require lateral motion, stable positions and a continuous map', async t => {
+  captureConsole(t)
+  const { provider, engine } = await startedProvider('', { hit: 'point' })
+  const observe = (x: number, z: number, pointX = 0, id = 1) => {
+    const item = { id, confidence: 1, position: { x: pointX, y: 1.4, z: -2 } }
+    engine.capture().onUpdate?.({ processCpuResult: { reality: {
+      ...realityFrame('NORMAL', 1.4).reality as object,
+      position: { x, y: 1.4, z }, worldPoints: [item, item],
+    } } })
+    return provider.featurePoints(1)
+  }
+  assert.deepEqual(observe(0, 0), [], 'a duplicate in one frame is not a second observation')
+  assert.deepEqual(observe(0, -.08), [], 'forward motion on the same ray is insufficient')
+  assert.equal(observe(.04, -.08).length, 1)
+  assert.deepEqual(observe(.08, -.08, .3), [], 'same id with inconsistent position')
+  assert.deepEqual(observe(.12, -.08, .3, 2), [], 'new id at an old position')
+  assert.equal(observe(.16, -.08, .3, 2).length, 1)
+  assert.deepEqual(observe(1, -.08, .3, 2), [], 'a tracking jump clears the map')
+  assert.deepEqual(provider.featurePoints(1), [], 'a rejected map cannot fall through to grid probes')
+  provider.stop()
+})
+
+test('an identified map cannot fall back to unverified grid samples during a gap or recovery', async t => {
+  captureConsole(t)
+  const { provider, engine } = await startedProvider('', { hit: 'point' })
+  const point = { x: 0, y: 1.4, z: -2 }
+  const map = [{ id: 3, confidence: 1, position: point }]
+  const observe = (x: number, worldPoints?: typeof map, status = 'NORMAL') => {
+    engine.capture().onUpdate?.({ processCpuResult: { reality: {
+      ...realityFrame(status, 1.4).reality as object,
+      position: { x, y: 1.4, z: 0 }, worldPoints, points: [point],
+    } } })
+    return provider.featurePoints(1)
+  }
+  assert.deepEqual(observe(0, map), [])
+  assert.deepEqual(observe(.05, map), [point])
+  assert.deepEqual(observe(.10, []), [])
+  assert.deepEqual(provider.featurePoints(1), [])
+  assert.deepEqual(observe(.15), [])
+  assert.deepEqual(observe(.16, [], 'LIMITED'), [])
+  assert.deepEqual(observe(.17, []), [])
+  assert.deepEqual(observe(.2, map), [])
+  assert.deepEqual(observe(.25, map), [point])
+  provider.stop()
 })

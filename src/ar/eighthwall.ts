@@ -36,7 +36,8 @@ import * as THREE from 'three'
 import type { ARProvider, BurstFrameListener, HitBurst, HitResult, Pose, RawFrame } from './provider'
 import { collectBurst } from './hit-burst.ts'
 import { isNativeShell } from '../shared/api-base.ts'
-import type { TrackingStatus } from './tracking-quality'
+import { trackingIsUsable, type TrackingStatus } from './tracking-quality.ts'
+import { isUnstableTrackingReason } from './tracking-reasons.ts'
 import {
   FrameEpochTracker,
   TRACKING_LOST_MESSAGE,
@@ -46,7 +47,7 @@ import {
 } from './frame-epoch.ts'
 import { FIRST_POSE_TIMEOUT_MS, firstFrameVerdict, startFailureVerdict, type PreflightVerdict } from './preflight.ts'
 import { imagePointToViewportPoint, type ImageHitTestContract, type ViewSize } from '../spatial/resolver.ts'
-import { EngineScaleSession } from './engine-config.ts'
+import { EngineScaleSession, requestWorldPoints } from './engine-config.ts'
 import { CameraFrameFeed, type CameraFeedStats, type CameraFrame, type CameraFrameOptions, type CameraFrameSubscription } from './camera-frame-feed.ts'
 import type { ScaleKind, ScaleMode } from '../world/scale-mode.ts'
 import { poseDistance, usefulWorldPoint } from './point-filter.ts'
@@ -241,7 +242,7 @@ declare const XR8: {
     // Both are in the engine's documented API (xrcontroller/configure and
     // xrcontroller/updatecameraprojectionmatrix) and are called only through
     // engine-config.ts, which guards them: an older engine build may omit them.
-    configure?(config: { scale?: 'responsive' | 'absolute' }): void
+    configure?(config: { scale?: 'responsive' | 'absolute'; enableWorldPoints?: boolean }): void
     updateCameraProjectionMatrix?(args: {
       origin?: { x: number; y: number; z: number }
       facing?: { w: number; x: number; y: number; z: number }
@@ -286,6 +287,11 @@ function appendPointValue(value: unknown, out: Point3[]): void {
 
   if (typeof value !== 'object') return
   const obj = value as Record<string, unknown>
+  // Empty map slots in XR8 can share the starting camera position. Once
+  // the camera moves, distance alone no longer filters them out. Preserve
+  // older providers' plain XYZ batches which carry no confidence field.
+  const confidence = obj['confidence']
+  if ('confidence' in obj && !(typeof confidence === 'number' && Number.isFinite(confidence) && confidence > 0)) return
   const positioned = obj['position'] ?? obj['worldPosition'] ?? obj['point'] ?? obj['coords']
   if (positioned) {
     appendPointValue(positioned, out)
@@ -372,6 +378,19 @@ function frameTimeMs(frameStartResult: Record<string, unknown> | undefined): num
   return typeof seconds === 'number' && Number.isFinite(seconds) ? seconds * 1000 : performance.now()
 }
 
+type MapTrack = { point: Point3; from: Point3; supported: boolean }
+
+// Camera motion along a ray or rotation about a stationary phone supplies
+// no triangulation baseline. Require a half-degree between sight lines and
+// stability within one 0.05-unit cloud voxel. Adopted for filtering only.
+// Responsive-scale units are arbitrary and cannot establish metric depth.
+const MIN_BEARING = Math.cos(.5 * Math.PI / 180)
+function changedBearing(point: Point3, a: Point3, b: Point3): boolean {
+  const dot = (point.x - a.x) * (point.x - b.x) + (point.y - a.y) * (point.y - b.y)
+    + (point.z - a.z) * (point.z - b.z)
+  return dot < MIN_BEARING * poseDistance(point, a) * poseDistance(point, b)
+}
+
 export class EighthWallProvider implements ARProvider, ImageHitTestContract {
   /** Waiting `captureFrame()` calls (./provider-plumbing.ts). Normally one. */
   private captureQueue: PendingCapture[] = []
@@ -381,7 +400,45 @@ export class EighthWallProvider implements ARProvider, ImageHitTestContract {
   }
   private _slamReady = false
   private _scene: THREE.Scene | null = null
-  private _latestWorldPoints: Array<{ x: number; y: number; z: number }> = []
+  private _latestWorldPoints: Point3[] = []
+  private _mapTracks = new Map<number, MapTrack>()
+  private _hasPointMap = false
+
+  private _clearMap(): void {
+    this._latestWorldPoints = []
+    this._mapTracks.clear()
+  }
+
+  /** Accept only repeated XR8 ids from one uninterrupted map. Retain one
+   * frame of tracks. A duplicate id within the frame cannot vouch for itself.
+   * Legacy engines with plain positions have no ids and keep their old path. */
+  private _readMap(value: unknown): boolean {
+    if (!Array.isArray(value) || !value.some(v => v && typeof v === 'object' && 'id' in v)) {
+      this._clearMap()
+      // Once the engine supplies track ids, a missing map is a gap, not
+      // permission to import unverified grid hits or legacy points.
+      return this._hasPointMap
+    }
+    const tracks = new Map<number, MapTrack>()
+    const points: Point3[] = []
+    const camera = this.latestPose.position
+    for (const item of value) {
+      if (!Number.isSafeInteger(item?.id) || !Number.isFinite(item.confidence) || item.confidence <= 0 ||
+          tracks.has(item.id)) continue
+      const point = pointFromUnknown(item.position)
+      if (!point || !usefulWorldPoint(point, this.latestPose)) continue
+      const old = this._mapTracks.get(item.id)
+      const track = old && poseDistance(old.point, point) <= .05
+        ? old : { point, from: { ...camera }, supported: false }
+      if (!track.supported) track.supported = changedBearing(track.point, track.from, camera)
+      tracks.set(item.id, track)
+      if (track.supported) points.push(point)
+    }
+    this._mapTracks = tracks
+    this._hasPointMap = true
+    this._latestWorldPoints = points
+    return true
+  }
   private _lastTrackingStatus = ''
   /** The engine's `trackingReason` beside that status, as it spelled it. Empty until a frame carries one. */
   private _lastTrackingReason = ''
@@ -572,6 +629,8 @@ export class EighthWallProvider implements ARProvider, ImageHitTestContract {
     // rendering interval and then a whole camera frame's turn over the next one, which at a
     // camera slower than the page reads a plain turn of 120 degrees a second as a shift.
     this._frameMs = tMs
+    const usable = trackingIsUsable(status) && !isUnstableTrackingReason(reason)
+    if (!usable) this._clearMap()
     if (!repeatFrame) {
       const shift = this._epochs.observe({ tMs, pose, status, reason })
       if (shift) this._noteFrameShift(shift)
@@ -650,6 +709,7 @@ export class EighthWallProvider implements ARProvider, ImageHitTestContract {
     // configured to return world points and the reason is not INITIALIZING
     // (https://8thwall.org/docs/api/engine/xrcontroller/pipelinemodule); `points` is read too, in case a
     // build names it that way.
+    if (repeatFrame || !usable || this._readMap(reality['worldPoints'])) return
     const newPts = [
       ...extractPointBatch(reality['worldPoints'], this.latestPose),
       ...extractPointBatch(reality['points'], this.latestPose),
@@ -664,7 +724,7 @@ export class EighthWallProvider implements ARProvider, ImageHitTestContract {
    * frame that carried the discontinuity is harvested after this, in the new epoch.
    */
   private _noteFrameShift(shift: FrameDiscontinuity): void {
-    this._latestWorldPoints = []
+    this._clearMap()
     console.warn(`[8thwall] frame discontinuity ${shift.epoch}: ${shift.cause}`, JSON.stringify(shift))
   }
 
@@ -860,10 +920,11 @@ export class EighthWallProvider implements ARProvider, ImageHitTestContract {
 
     // The unit of every coordinate this session produces is fixed here: after the chunk loads, and before
     // XrController.pipelineModule() is called below and before XR8.run(). It is applied again on every
-    // start, and a page that names no scale leaves the engine alone (see engine-config.ts). A start has no
+    // start, and the page leaves scale alone unless specified (see engine-config.ts). A start has no
     // tracking status until its first frame, so one left over from the last session is cleared: a stale
     // NORMAL must not read as an absolute scale that is ready.
     this._lastTrackingStatus = ''
+    if (canvas.matches?.('.page-scan #camerafeed')) requestWorldPoints(XR8)
     this._engineScale.configure(XR8, window.location.search)
 
     const self = this
@@ -1266,6 +1327,8 @@ export class EighthWallProvider implements ARProvider, ImageHitTestContract {
     this._cameraFeed.reset()
     this._tickPixelArray = null
     this._feedPoseAtMs = null
+    this._clearMap()
+    this._hasPointMap = false
     this._engineScale.reset()
     this._disarmCameraPromptRuling()
     // A pending ruling outlives the session it was judging otherwise, and would
@@ -1519,11 +1582,11 @@ export class EighthWallProvider implements ARProvider, ImageHitTestContract {
   featurePoints(gridSize = 6): Array<{ x: number; y: number; z: number }> {
     // SLAM WASM crashes with an out-of-bounds memory access if the map hasn't
     // been populated yet.  Bail out until the first onProcessCpu pose arrives.
-    if (!this._slamReady) return []
+    if (!this._slamReady || !trackingIsUsable(this._lastTrackingStatus) || isUnstableTrackingReason(this._lastTrackingReason)) return []
 
-    // Use world points harvested directly from the reality GPU result when available
-    // — these come for free every frame and avoid separate WASM hit-test calls.
-    if (this._latestWorldPoints.length > 0) {
+    // A map with no supported tracks is also a result. Grid hit-tests
+    // could sample the same rejected geometry without ids or confidence.
+    if (this._hasPointMap || this._latestWorldPoints.length > 0) {
       const pts = this._latestWorldPoints
       this._latestWorldPoints = [] // consume once
       return pts

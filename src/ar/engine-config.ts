@@ -26,8 +26,7 @@
  *   runs. It does not say that of `scale`, and it does not say whether a setting survives `XR8.stop()`.
  *   So scale is held to the same rule and applied again on every start.
  * - `?scale=absolute|responsive` picks the scale. A page that names none gets `DEFAULT_ENGINE_SCALE`.
- *   While that is the engine's own default, such a page leaves the engine alone: it makes no engine call
- *   it never made before, and nothing in a default session depends on the engine's handling of the call.
+ *   The default does not change scale. The scanner separately requests the world point map.
  * - `?originY=<metres>` (experiment arm R1 of device test DX1) sets the camera origin height in
  *   responsive scale, with the call the docs show for a module's `onStart`
  *   (https://8thwall.org/docs/api/engine/camerapipelinemodule/onstart). It changes the unit of every new
@@ -86,6 +85,18 @@ export interface ScaleEngine {
       origin: { x: number; y: number; z: number }
       facing: { w: number; x: number; y: number; z: number }
     }): void
+  }
+}
+
+/** The map is opt-in. Request it before the scale selection, so a build that
+ * resets options cannot silently switch an absolute session back to responsive.
+ * Preserve the existing hit-test path if an older XR8 doesn't accept this flag.
+ * https://8thwall.org/docs/api/engine/xrcontroller/configure */
+export function requestWorldPoints(engine: { XrController: { configure?(opts: { enableWorldPoints: boolean }): void } }): void {
+  try {
+    engine.XrController.configure?.({ enableWorldPoints: true })
+  } catch {
+    console.warn('[8thwall] World points unavailable, using feature hit tests')
   }
 }
 
