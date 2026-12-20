@@ -16,6 +16,22 @@ function category(noun: string) {
   return names.map(briefKind).find(kind => kind !== 'object')
 }
 
+/** Consume the whole count request. A qualifier after the noun matters just
+ * as much as one before it ("chairs that are red", "apples do I need"). */
+function countSubject(query: string) {
+  const request = query.replace(/\s+/g, ' ').replace(/[.!?]+$/, '')
+    .replace(/^(?:please |(?:can|could|would) you (?:please )?)?/, '')
+    .replace(/^(?:use scene_inventory to )?(?:check |tell me )?/, '')
+  const count = /^(?:how many|count(?: the)?|(?:what is the )?number of) (.+)$/.exec(request)
+  if (!count) return
+  // The same evidence covers both the total and the number to review.
+  return count[1]!
+    .replace(/[.?!] suggest a view for inspecting them$/, '')
+    .replace(/ and how many (?:still )?need review$/, '')
+    .replace(/ (?:so far|now|in this (?:scan|walk))$/, '')
+    .replace(/ (?:are there|(?:still )?need review|(?:were|have been) (?:detected|scanned|seen)|have (?:i|we|you) (?:detected|scanned|seen)|did (?:i|we|you) (?:detect|scan|see)|do (?:i|we) have)$/, '')
+}
+
 function mentionedKinds(text: string) {
   const words = text.toLowerCase().match(/[a-z]+/g) ?? []
   const found = new Set<string>()
@@ -169,9 +185,8 @@ export function evidenceAnswer(facts: SceneFacts, question: string, focus?: stri
   }
   if (/\b(?:which|what) (?:objects?|items?|labels?|tags?|ones|detections)\b.*\b(?:uncertain|dubious|wrong|review|check|another angle|unsure|suspect)\b/.test(query) && !focus)
     return needsReview(facts)
-  const count = /\b(?:how many|count(?: the)?|number of)\s+([a-z ]+?)(?=\s+(?:have|do|did|are|were|need|still|in this scan|so far)\b|[?.!,]|$)/.exec(query)
-  if (!count || /\b(fit|could|would|can|buy|enough|near|under|left|right|per|beside|inside|behind|above|below|next to)\b/.test(query)) return null
-  const noun = count[1]!.trim()
+  const noun = countSubject(query)
+  if (!noun) return null
   const pronoun = /^(?:of )?(?:them|these|those|these ones|those ones|now)$/.test(noun)
   const kind = pronoun ? focus : category(noun)
   if (!kind) return pronoun ? answer('Which label do you mean? Name one category to check its current count.') : null

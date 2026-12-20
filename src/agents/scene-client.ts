@@ -1,6 +1,7 @@
 import { apiCredentials, apiUrl, appHasNoServer } from '../shared/api-base.ts'
 import { noQueueHeaders } from '../project/frame-sync.ts'
 import { briefKind } from '../shared/scene-tasks.ts'
+import { squeezeText } from '../shared/tag-limits.ts'
 import type { SceneReply, SceneTurn } from './scene-companion.ts'
 
 type Planes = { floors: number; walls: number; ceilings: number }
@@ -34,8 +35,8 @@ type WalkTarget = { live: ReturnType<typeof summarizeWalk>; walkLabels?: () => s
 type Target = WalkTarget | { slug: string; scanIds: string[] | null; token: string }
 /** Keep direct camera commands, including any private names, out of chat history. */
 function walkCommand({ live, walkLabels }: WalkTarget, question: string): SceneReply | null {
-  const command = question.trim().toLowerCase().replace(/[.!?]+$/, '').replace(/^(?:(?:can|could|would) you )?(?:please )?/, '')
-    .replace(/,? please$/, '').replace(/\s+/g, ' ')
+  const request = squeezeText(question).toLowerCase().replace(/^(?:(?:can|could|would) you )?(?:please )?/, '')
+  const command = request.replace(/[.!?]+$/, '').replace(/,? please$/, '').trim()
   const result = { local: true, source: 'On this device' }
   if (/^(?:undo|rename|relabel|delete)\b/.test(command)) {
     return { ...result, answer: 'Open Things to review a tag, or save the walk and edit it in the viewer.',
@@ -45,11 +46,23 @@ function walkCommand({ live, walkLabels }: WalkTarget, question: string): SceneR
     return { ...result, answer: 'The camera guide shows what needs another view.', cameraAction: 'guide',
       actions: [{ id: 'guide', label: actions.guide }] }
   }
-  const match = /^(?:highlight|rescan|find|locate|show me|where (?:is|are)|where[’']s)\s+(?:all\s+)?(?:(?:the|my)\s+)?(.+)$/.exec(command)
+  const match = /^(?:highlight|rescan|find|locate|show me|where (?:is|are)|where[’']s)\s+(.+)$/.exec(request)
   if (!match) return null
   // Keep locally named objects searchable even if the 32-category network summary omitted them.
   const labels = walkLabels?.() ?? live.observations.map(row => row.kind)
-  const kind = labels.find(label => label === match[1]) ?? labels.find(label => label + 's' === match[1])
+  // Articles and possessives can be part of an actual private tag. Prefer the
+  // full name, then peel off one optional qualifier at a time.
+  const raw = match[1]!
+  const full = raw.replace(/[.!?]+$/, '').replace(/,? please$/, '').trim()
+  const group = full.replace(/^all /, '')
+  const candidates = new Set([raw, full, group, group.replace(/^(?:the|my) /, '')])
+  const named = new Map(labels.map(label => [squeezeText(label).toLowerCase(), label]))
+  let kind: string | undefined
+  for (const name of candidates) {
+    const unquoted = name.replace(/^["“'‘](.*)["”'’]$/, '$1')
+    kind = named.get(name) ?? named.get(unquoted) ?? (unquoted.endsWith('s') ? named.get(unquoted.slice(0, -1)) : undefined)
+    if (kind) break
+  }
   if (!kind && /^(?:show me |where )/.test(command)) return null
   if (!kind || kind === 'object') return { ...result, answer: 'I couldn’t match that name. Choose Find a tag to see the names in this walk.',
     actions: [{ id: 'things', label: actions.things }, { id: 'guide', label: actions.guide }] }
