@@ -59,6 +59,14 @@ class DepthPilot(unittest.TestCase):
         stereo[1, 1] = 0
         self.assertIsNone(score.scale_from_stereo(model, stereo))
 
+    def test_experimental_points_are_distinguishable_in_a_generic_viewer(self):
+        raw = score.stereo.glb(np.ones((1, 3)), np.ones((1, 3), dtype='uint8'),
+                               {'measured': False}, name='Experimental feed-forward depth')
+        length = int.from_bytes(raw[12:16], 'little')
+        node = json.loads(raw[20:20+length])['nodes'][0]
+        self.assertEqual(node['name'], 'Experimental feed-forward depth')
+        self.assertFalse(node['extras']['measured'])
+
     def test_projection_rejects_occluded_behind_and_outside_samples(self):
         row = dict(intrinsics=dict(width=200, height=200, fx=170, fy=170, cx=100.5, cy=100.5, perFrame=True),
                    pose=dict(position=dict(x=0, y=0, z=0), rotation=dict(x=0, y=0, z=0, w=1)))

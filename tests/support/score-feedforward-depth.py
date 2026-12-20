@@ -106,12 +106,13 @@ def evaluate(fixture, predictions, out):
             if mode == 'stereoScaled':
                 slices[-1]['stereoScale'] = factor
             n += len(points)
-        meta = dict(method=MODEL, revision=REVISION, filter=mode, scale='predicted', sweeps=slices)
+        meta = dict(method=MODEL, experimental=True, measured=False, revision=REVISION, filter=mode, scale='predicted', sweeps=slices)
         points = np.concatenate(xyz)
         if not len(points):
             report[mode] = dict(points=0, scored=0, covered=0, coverage=0, over10cm=0, total=total)
             continue
-        (out/(mode+'.glb')).write_bytes(stereo.glb(points, np.concatenate(rgb), meta))
+        (out/(mode+'.glb')).write_bytes(stereo.glb(points, np.concatenate(rgb), meta,
+                                                      name='Experimental feed-forward depth / '+mode))
         report[mode] = dict(sweeps.score(points, meta, refs, rows, total), total=total)
         report[mode]['sweeps'] = slices
     (out/'score.json').write_text(json.dumps(report, indent=2, allow_nan=False))

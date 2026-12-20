@@ -527,14 +527,14 @@ def sweep_cloud(folder, groups, *, precision=False):
     return combine(*solve_sweeps(folder, groups, precision=precision))
 
 
-def glb(points, rgb, provenance=None):
+def glb(points, rgb, provenance=None, *, name='WebXR stereo estimate'):
     """An unlit, coloured POINTS primitive in the WebXR world frame."""
     xyz = points.astype('<f4')
     n = len(xyz)
     binary = xyz.tobytes() + np.column_stack([rgb, np.full(n, 255, dtype='uint8')]).tobytes()
     scene = {
         'asset': {'version': '2.0'}, 'scene': 0, 'scenes': [{'nodes': [0]}],
-        'nodes': [{'mesh': 0, 'name': 'WebXR stereo estimate'}],
+        'nodes': [{'mesh': 0, 'name': name}],
         'meshes': [{'primitives': [{'mode': 0, 'attributes': {'POSITION': 0, 'COLOR_0': 1}}]}],
         'buffers': [{'byteLength': len(binary)}],
         'bufferViews': [{'buffer': 0, 'byteLength': n*12}, {'buffer': 0, 'byteOffset': n*12, 'byteLength': n*4}],
