@@ -647,13 +647,14 @@ def _branch_mask(mask, score, alternative, quality):
         return mask, score
     area = np.count_nonzero(mask)
     total = np.count_nonzero(alternative)
-    shared = np.count_nonzero(mask & alternative)
-    if not (area and .4 * area <= total < area and shared >= .5 * total):
+    common = mask & alternative
+    if not (area and .4 * area <= total < area and np.count_nonzero(common) >= .5 * total):
         return mask, score
     # An inset query can latch onto a twig at just one end. Require the
     # tighter result to cover most of the original long axis.
-    span = lambda bits: max(np.count_nonzero(bits.any(axis=k)) for k in (0, 1))
-    if span(alternative) >= .65 * span(mask):
+    spans = [np.count_nonzero(mask.any(axis=k)) for k in (0, 1)]
+    axis = 0 if spans[0] >= spans[1] else 1
+    if np.count_nonzero(common.any(axis=axis)) >= .65 * spans[axis]:
         return alternative, quality
     return mask, score
 
@@ -705,7 +706,10 @@ def segment_boxes(raw, boxes, processor, model, device, *, record_proposal=False
                         pick = _branch_mask if i == branch else _slender_mask
                         bitmap, scores[i] = pick(bitmap, scores[i], alt, quality)
                 if "region" in item:
-                    bitmap = region_mask(bitmap, item["region"])
+                    # Require the same support from the first shelf mask as
+                    # from a retry, even when it happens to fit in the crop.
+                    weak_shelf = item.get("focusLabel") == SHELVING and not .5 <= scores[i] <= 1
+                    bitmap = None if weak_shelf else region_mask(bitmap, item["region"])
                     if bitmap is None:
                         # Reuse SAM's image features. Ask for alternatives for
                         # this single ambiguous box, never the whole prompt set.

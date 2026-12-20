@@ -236,7 +236,7 @@ class GroundedBatch(unittest.TestCase):
         self.assertFalse(selected[4, 1])
 
     @unittest.skipIf(np is None, "NumPy and Pillow are needed for image tests")
-    def test_empty_or_outside_shelf_mask_retries_with_same_embedding(self):
+    def test_empty_outside_or_weak_shelf_mask_retries_with_same_embedding(self):
         from contextlib import nullcontext
         from PIL import Image
 
@@ -245,13 +245,15 @@ class GroundedBatch(unittest.TestCase):
         item = dict(label="shelving unit", focusLabel="shelving unit", confidence=.8,
                     bbox=[2, 2, 4, 4], region=(2, 2, 6, 6))
         torch = SimpleNamespace(inference_mode=nullcontext)
-        for outside in (False, True):
-            with self.subTest(outside=outside), patch.dict(sys.modules, {"torch": torch}):
+        for case in ("empty", "outside", "weak"):
+            with self.subTest(case=case), patch.dict(sys.modules, {"torch": torch}):
                 first = np.zeros((8, 8), dtype=bool)
-                first[:2] = outside
-                self.assertIsNone(region_mask(first, item["region"]))
+                first[:2] = case == "outside"
+                first[2:4, 2:4] = case == "weak"
+                self.assertEqual(region_mask(first, item["region"]) is None, case != "weak")
                 masks = SimpleNamespace(cpu=lambda: first[None, None, None])
-                initial = SimpleNamespace(pred_masks=masks, iou_scores=np.array([[[.85]]]), image_embeddings=object())
+                score = .1 if case == "weak" else .85
+                initial = SimpleNamespace(pred_masks=masks, iou_scores=np.array([[[score]]]), image_embeddings=object())
                 inputs = Mock(input_boxes=np.array([[[2, 2, 6, 6]]]))
                 inputs.to.return_value = {}
                 processor = Mock(return_value=inputs)
@@ -414,6 +416,19 @@ class GroundedBatch(unittest.TestCase):
                              (tight, .45), (tight, 1.1), (original, .7), (tight & False, .8)]:
             kept, score = _branch_mask(original, .5, alt, quality)
             self.assertIs(kept, original)
+            self.assertEqual(score, .5)
+
+    @unittest.skipIf(np is None, "requires numpy")
+    def test_branch_mask_rejects_perpendicular_spurs_on_both_axes(self):
+        from grounded_sam2_worker import _branch_mask
+        original = np.zeros((120, 160), dtype=bool)
+        original[20:40, 10:110] = True
+        spur = np.zeros_like(original)
+        spur[21:39, 10:50] = True
+        spur[39:99, 21:28] = True
+        for source, candidate in [(original, spur), (original.T, spur.T)]:
+            kept, score = _branch_mask(source, .5, candidate, .84)
+            self.assertIs(kept, source)
             self.assertEqual(score, .5)
 
     def test_focus_recovers_other_trunks_without_evicting_or_repeating_wide_hits(self):
