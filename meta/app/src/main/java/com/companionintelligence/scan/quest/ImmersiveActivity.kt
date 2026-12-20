@@ -32,6 +32,7 @@ import com.companionintelligence.scan.quest.splat.SplatSource
 import com.companionintelligence.scan.quest.splat.SplatViewer
 import com.companionintelligence.scan.quest.upload.CompanionReply
 import com.companionintelligence.scan.quest.upload.LiveCompanion
+import com.companionintelligence.scan.quest.scene.viewQuestion
 import com.companionintelligence.scan.quest.upload.CompanionHistory
 import com.companionintelligence.scan.quest.upload.JoinedRoom
 import com.companionintelligence.scan.quest.upload.JoinResult
@@ -1742,9 +1743,19 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
         onCancelCompanion()
         val generation = sceneGeneration
         val scope = CompanionHistory.Scope(owner, generation, epochs.current())
-        val tracking = freshHead() != null
+        val eye = freshHead()
+        val tracking = eye != null
         val anchors = capture.sceneSnapshot(SystemClock.elapsedRealtimeNanos())?.anchors.orEmpty()
         val live = liveEditor()?.merged(anchors) ?: anchors
+        viewQuestion(question, eye, selection, live, if (room.permitted()) room.planes else emptyList()) {
+            val body = Query.where { has(AvatarBody.id) }.eval()
+                .firstOrNull { it.isLocal() && it.getComponent<AvatarBody>().isPlayerControlled }
+                ?.getComponent<AvatarBody>()
+            listOfNotNull(body?.leftHand, body?.rightHand).mapNotNull { hand ->
+                val input = hand.tryGetComponent<Controller>()
+                if (input?.isActive == true && input.type == ControllerType.HAND) trackedPosition(hand, input) else null
+            }
+        }?.let { return done(it) }
         // A visible local room map is not consent to share its counts on a photos-only walk.
         val planes = room.planes.takeIf {
             tracking && room.loaded && room.permitted() && captureRoom?.let { walk ->

@@ -180,19 +180,21 @@ export function connectConversation(host: HTMLElement, opts: Options) {
       if (dictate) choices.push(mic)
     } else if (mode === 'focus') {
       const state = opts.focus.snapshot()
-      if (selectedKey !== state.selectedKey) revision++
-      selectedKey = state.selectedKey
+      const target = state.selectedKey ?? state.suggestedKey
+      if (selectedKey !== target) revision++
+      selectedKey = target
       const { selected, held, lookingAt } = state.spatial
       title = 'My view · On this device'
       text = 'Near center: ' + (lookingAt || 'no clear tag') + '. ' +
-        (selected ? 'Selected: ' + selected + '. ' : 'Pinch a room tag to select it. ') +
+        (selected ? 'Selected: ' + selected + '. ' : state.suggestedName
+          ? 'Near your pinch: ' + state.suggestedName + '. ' : 'Pinch a room tag to select it. ') +
         (held ? 'You marked ' + held + ' as held.' : 'Only mark what you are holding.')
       choices.push({ action: 'chat-look', label: 'In front' })
       if (selected) choices.push({ action: 'chat-selected', label: 'Selected' })
       if (held) choices.push({ action: 'chat-held', label: 'Held' })
       tools.push(more)
       if (held) tools.push({ action: 'chat-release', label: 'Release' })
-      else if (selected) tools.push({ action: 'chat-hold', label: 'I’m holding it' })
+      else if (target) tools.push({ action: 'chat-hold', label: 'I’m holding it' })
     } else if (mode === 'reply' && reply) {
       title = reply.source || 'Companion'
       text = reply.answer
@@ -232,7 +234,7 @@ export function connectConversation(host: HTMLElement, opts: Options) {
   }
   const binding = {
     open, close, reset, press, read, show, available: opts.available,
-    select: opts.focus.select, trackingLost: opts.focus.trackingLost,
+    select: opts.focus.select, trackingLost: opts.focus.trackingLost, observeHands: opts.focus.observeHands,
     error(message: string) { notice = message },
     destroy() { reset(); if (sessions.get(host) === binding) sessions.delete(host) },
   }

@@ -1,12 +1,28 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { centeredTag, walkFocus } from '../../../src/ar/walk-focus.ts'
+import { centeredTag, pinches, walkFocus } from '../../../src/ar/walk-focus.ts'
 import { conversationLines } from '../../../src/ar/xr-conversation.ts'
 import type { WalkTag } from '../../../src/ar/walk-tags.ts'
 
 const view = { position: { x: 0, y: 1, z: 0 }, rotation: { x: 0, y: 0, z: 0, w: 1 } }
 const cup: WalkTag = { key: '1', name: 'Cup', unsure: false, pinned: false, point: { x: 0, y: 1, z: -1 } }
 const other: WalkTag = { ...cup, key: '2', name: 'Book', point: { x: 1, y: 1, z: 0 } }
+
+test('only fresh finger joints provide a pinch, never a trigger or a lost hand', () => {
+  const hands = [{ handedness:'left', hand: new Map([['index-finger-tip',1],['thumb-tip',2]]) },
+    { handedness:'right' }] as unknown as XRInputSource[]
+  function sample(distance:number, emulatedPosition=false) {
+    const frame = { getJointPose:(finger:number) => ({
+      transform:{position:{x:finger * distance,y:0,z:0}}, emulatedPosition,
+    }) } as unknown as XRFrame
+    return pinches(frame, {} as XRReferenceSpace, hands)
+  }
+  assert.deepEqual(sample(.02), [{side:'left',point:{x:.03,y:0,z:0}}])
+  assert.deepEqual(sample(.02, true), [])
+  assert.deepEqual(sample(.12), [])
+  assert.deepEqual(sample(0), [])
+  assert.deepEqual(pinches({} as XRFrame, {} as XRReferenceSpace, hands), [])
+})
 
 test('one clear centered tag follows the camera, including orientation and lost or ambiguous tracking', () => {
   assert.equal(centeredTag([cup, other], view), cup)
@@ -59,4 +75,33 @@ test('long dictated words and multi-page replies stay reviewable without truncat
   assert.ok(lines.length > 5)
   assert.ok(lines.every(line => line.length <= 22 && !/[\ud800-\udfff]/u.test(line)))
   assert.equal(lines.join('').replaceAll(' ', ''), phrase.replaceAll(' ', ''))
+})
+
+test('tracked pinch proposes exactly one nearby tag, with dwell, expiry and user confirmation', () => {
+  let tags = [cup]
+  const focus = walkFocus(() => 'walk', () => tags, () => view)
+  const pinch = { side: 'left' as const, point: cup.point }
+  const sample = (ms:number) => focus.observeHands([pinch], ms)
+  sample(0)
+  sample(200)
+  assert.equal(focus.snapshot().suggestedKey, undefined)
+  sample(400)
+  assert.equal(focus.snapshot().suggestedKey, cup.key)
+  assert.equal(focus.snapshot().spatial.held, undefined)
+  tags = [cup, { ...other, point:cup.point }]
+  sample(600)
+  focus.hold(cup.key)
+  assert.equal(focus.snapshot().spatial.held, undefined)
+  tags = [cup]
+  sample(800); sample(1000); sample(1200)
+  focus.observeHands([], 1400)
+  assert.equal(focus.snapshot().suggestedKey, undefined)
+  sample(1600); sample(2300)
+  assert.equal(focus.snapshot().suggestedKey, undefined)
+  sample(2500); sample(2700)
+  focus.hold(cup.key)
+  assert.equal(focus.snapshot().spatial.held, 'cup')
+  focus.trackingLost()
+  assert.equal(focus.snapshot().heldKey, undefined)
+  assert.equal(focus.snapshot().suggestedKey, undefined)
 })
