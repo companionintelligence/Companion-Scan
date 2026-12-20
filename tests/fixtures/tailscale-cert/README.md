@@ -3,6 +3,8 @@
 Fixed certificates for `tests/unit/node/wp-tailscale-cert.test.ts`, which tests how `scripts/lib/tailscale-cert.mjs`
 picks the HTTPS certificate Vite serves, and how `npm run device:preflight` reports on it.
 
+Run `node --test tests/unit/node/wp-tailscale-cert.test.ts` at the repository root to check [local certificate selection](../../unit/node/wp-tailscale-cert.test.ts). For sign-in issues, check [QR invitation handling](../../mock-qr-sign-in.spec.ts) separately. The example certificates belong only to the test harness.
+
 Every key here was made for these tests and protects nothing. The host names are example names, never a real
 machine's. The files end in `.pem` because the repo ignores `*.crt` and `*.key` (`.gitignore`); the test writes them
 out as `<host>.crt` and `<host>.key`, the names `tailscale cert` gives them.

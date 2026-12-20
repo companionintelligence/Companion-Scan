@@ -1,6 +1,15 @@
 # UX Flow & FTUE Spec — Companion Scan
 
-> Design doc for contributors and designers. Describes how the everyday-user experience *should* flow, grounded in what exists in the code today. IDs, labels, and copy quoted here are verified against the tree at HEAD. Where something is a recommendation rather than current behavior, it is marked **[proposed]**.
+Use the [current controls](UI_MANUAL.md#current-controls) and [screen tour](../images/screens/current/README.md) for the current build. This design history also records earlier capture flows, control identifiers and proposals. Check the [release gates](../roadmap.md#release-gates) before treating a proposal as ready.
+
+## Walkthrough for a new user
+
+1. **Choose a space.** Open Home, check which Place is selected and look under Settings for the server. A paired phone can open Account without signing out. [Pairing](../../tests/mock-pair-entry.spec.ts)
+2. **Start with a room.** For a repeat visit, choose the same floor marks. Open the map to see what is missing. Ask Companion can point back to a tag when you request it. [Coverage](../../tests/mock-native-ar.spec.ts) · [Live questions](../../tests/mock-companion-rehearsal.spec.ts)
+3. **Check the result.** Finish, confirm the destination, then look for the saved room or a local copy awaiting retry. [Finish](../../tests/mock-footprint-finish.spec.ts)
+4. **Open the editor.** Select a room and ask about a specific thing. Check the cited evidence and match before making an edit. [Saved scenes](../../tests/mock-scene-companion.spec.ts)
+
+## Design history
 
 **Related docs:** [README.md](../README.md) · [../architecture.md](../architecture.md) (canonical system design) · [UI_MANUAL.md](./UI_MANUAL.md) (exhaustive control catalog) · [../roadmap.md](../roadmap.md) (timelines / shipped-vs-planned)
 
@@ -17,7 +26,7 @@ This doc sits between ../architecture.md (the engineer's system sequence) and UI
 > the start screen, the onboarding steps, the scan sheet and the history drawer. [docs/ui-flow/](../ui-flow/README.md)
 > has today's phone screens and [the wave's plan](../factory/29-footprint-redesign/README.md) says what each one does.
 
-**📸 Screenshot gallery:** [ui-flow/](./ui-flow/) shows mobile + desktop screenshots of every flow below, generated automatically from the running app by [`tests/mock-ui-mobile.spec.ts`](../../tests/mock-ui-mobile.spec.ts) and [`tests/mock-ui-desktop.spec.ts`](../../tests/mock-ui-desktop.spec.ts). Representative shots are embedded per phase in §4.
+The [current workflow images](../ui-flow/README.md) come from the [mobile](../../tests/mock-ui-mobile.spec.ts) and [desktop](../../tests/mock-ui-desktop.spec.ts) tests. The [earlier mobile screens](ui-flow/README.md) accompany the historical walkthrough below.
 
 ---
 
@@ -384,7 +393,7 @@ The two senses of "4D" are distinguished in ADR 0006.
   - It keeps its own surface: transient scan-status text ("Optimization queued…" / "Optimizing (quantize/draco/LODs)…").
   - It is filtered *out* of the job list, so upload bursts cannot crowd out the reconstruction jobs.
 
-**World job types (24):** the `WorldJobType` union in `src/world/types.ts`; [`../architecture.md`](../architecture.md) § World Job Types & Processing describes them.
+The [WorldJobType union](../../src/world/types.ts) defines 30 job types. The [architecture reference](../architecture.md#world-jobs) lists the inputs and outputs, including work the server starts automatically.
 - **The Advanced queue’s `#job-type` select** offers 12 jobs by default (`POST /worlds/:slug/jobs`). They are `depth-reconstruct`, `thing-correspondence`, `lingbot-map-reconstruct`, `splat-train`, `splat-detect`, `grounded-sam2`, `object-mesh`, `splat-finish`, `sensenova-vision`, `export-world`, `place-register` and `align-scan`. See [queue tests](../../tests/unit/node/honest_placeholders.test.ts).
   - A job that reads one scan needs a selected scan (`SCAN_REQUIRED_JOB_TYPES`, `src/world/job-types.ts`). The line under the select says whether the chosen job runs on the selected scan or the whole Place, and **Queue Job** refuses a scan-backed job with no scan selected.
 - **Other surfaces:**
@@ -432,7 +441,7 @@ The two senses of "4D" are distinguished in ADR 0006.
     - A drawn splat the Place keeps has Hide, which takes it off this screen and leaves it in the Place, and ✕, which takes it out of the Place for everyone after asking (`tests/unit/server/editor_scan_layers.test.ts`, `tests/unit/server/editor_scan_layers_wiring.test.ts`).
     - A `.glb` from an address is read only up to the device's byte limit: refused from its Content-Length before its body is read, and otherwise (no length, or an encoded body, whose length is its compressed size) as soon as the body runs past the limit, the rest cancelled. A file over the limit is not parsed, and its splats together are checked by count and bytes before any is converted (`tests/unit/server/editor_scan_layers.test.ts`, `tests/unit/server/editor_scan_layers_wiring.test.ts`).
 
-**What each job writes (✅ = real file when the worker is wired; ⚠ = plan/placeholder metadata only):**
+**Selected job outputs** use ✅ for a file produced by a configured worker and ⚠ for plan or placeholder metadata.
 
 | Job | Real? | Artifact / where it surfaces |
 |---|---|---|

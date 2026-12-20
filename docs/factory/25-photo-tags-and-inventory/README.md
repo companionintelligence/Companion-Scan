@@ -1,5 +1,7 @@
 # Wave 25 — Photo tags and inventory
 
+> **Duplicate sightings.** When auditing duplicates, compare [per-frame labels](../../../tests/unit/server/scan_tag_frames.test.ts) with [the inventory](../../../tests/unit/server/inventory.test.ts). Follow [the object identity review](../../testing/OBJECT_IDENTITY_REVIEW.md) for ambiguous matches.
+
 **Renumbered (2026-12-08).** Drafted as waves 21 to 24 on a tree based on `03291a3`. main was then rewritten and gained
 waves of its own under those numbers (`21-spatial-map-agent-tools`, `22-place-network`, `23-roomplan-capture`,
 `24-capture-and-solve-lessons`), so on rebasing onto main at `a65547f` these became waves 25 to 28, and every reference

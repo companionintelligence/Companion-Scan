@@ -1,5 +1,7 @@
 # Wave 26 — Memory contract
 
+> **Sharing scope.** Before sharing a Place, compare [count summaries](../../../tests/unit/server/memory_summary.test.ts) with [the full Memory push](../../../tests/unit/server/memory_push.test.ts). The [editor test](../../../tests/mock-editor-scan-pick.spec.ts) checks which scan is sent.
+
 Drafted as wave 22; renumbered 26 on rebasing onto main at `a65547f`, whose waves 21 to 24 are its own (wave 25's README).
 
 Planned on 2026-12-08, split out of wave 25. Wave 25 makes a Place's inventory right in the Scan: a person's names and

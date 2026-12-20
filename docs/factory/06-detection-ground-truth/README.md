@@ -1,5 +1,7 @@
 # Wave: 06-detection-ground-truth
 
+> **Detection benchmarks.** For present-day detection evaluation, use [the real-camera fixture bank](../../testing/REAL_CAMERA_FIXTURE_BANK.md) and [its validation tests](../../../tests/unit/server/real_camera_fixture_bank.test.ts). Synthetic tags test the UI separately.
+
 **Nothing in this repo can tell whether object detection works.**
 
 That is not a figure of speech. Measured 2026-08-18: the LFM2.5-VL ONNX driver — which

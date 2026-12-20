@@ -1,5 +1,7 @@
 # Wave: 08-places-and-things
 
+> **Cross-visit matching.** Follow one Thing across visits using [matching tests](../../../tests/unit/server/thing_match.test.ts) and [the inventory checks](../../../tests/unit/server/inventory.test.ts).
+
 > **Historical implementation wave:** this folder records the starting state
 > and decisions for the place/thing migration. Its "today" language describes
 > the state when the tickets were written, not necessarily the current build.

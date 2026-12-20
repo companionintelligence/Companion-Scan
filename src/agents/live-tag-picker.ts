@@ -23,8 +23,9 @@ export function liveTagPicker(element: HTMLElement, labels: () => string[], choo
     const query = filter.value.trim().toLowerCase()
     let visible = 0
     for (const [name, row] of rows) {
-      row.hidden = !name.includes(query)
-      if (!row.hidden) visible++
+      const hidden = !name.includes(query)
+      if (row.hidden !== hidden) row.hidden = hidden
+      if (!hidden) visible++
     }
     const message = !rows.size ? 'No named tags yet. Scan an object or add one in Things.'
       : !visible ? 'No matching tags. Try a shorter name.'

@@ -31,6 +31,12 @@ absolute-angle opcode, the mislabeled feedback axis, and the BLE-wedge and unbon
 gotchas — lives in [`../../docs/operations/GIMBAL_INTEGRATION.md`](../../docs/operations/GIMBAL_INTEGRATION.md).
 Treat that document as the current state of the hardware; this README covers the protocol.
 
+## Check the controls without a gimbal
+
+From the repository root, run `npm run test:gimbal:page`, `npm run test:gimbal:link` and `npm run test:gimbal:protocol`. These cover [page controls](../../tests/unit/node/gimbal_page_wiring.test.ts), [connection state](../../tests/unit/node/gimbal_link_state.test.ts) and [command frames](protocol/duml.test.mjs). Use a separate hardware check for motor response.
+
+Open the gimbal service on the computer running it. A phone’s localhost refers to the phone. The scanner omits that shortcut in the mobile shell. See [mobile menu checks](../../tests/mock-account-chip.spec.ts) and [the integration guide](../../docs/operations/GIMBAL_INTEGRATION.md).
+
 ## Quick start
 
 ```bash

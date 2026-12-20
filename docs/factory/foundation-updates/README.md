@@ -1,5 +1,7 @@
 # Wave: foundation-updates
 
+> **Compatibility.** For compatibility checks, start with [the shared capture fixtures](../../../tests/fixtures/scan-contract/README.md) and [the server contract test](../../../tests/unit/server/scan_contract.test.ts).
+
 Unify and harden the repo without changing what it does. The system is a working MVP
 that builds a map of **places** and an index of **things** from various input types
 (live AR scan, video, photos); this wave removes the internal duplication that makes

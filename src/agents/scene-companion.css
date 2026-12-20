@@ -223,7 +223,17 @@ button.scene-companion-trigger {
 .scene-companion article p, .scene-companion .sc-question { white-space: pre-wrap; }
 .scene-companion article summary { padding-left: 0; font: var(--scan-type-label); }
 .scene-companion article ul { padding-left: 16px; color: var(--muted-foreground); }
-.scene-companion article > button { margin-top: 6px; border: 1px solid var(--scan-control-line); border-radius: 10px; }
+.scene-companion article > button {
+  display: inline-flex;
+  max-width: 100%;
+  margin: 8px 8px 0 0;
+  padding: 8px 12px;
+  gap: 8px;
+  overflow-wrap: anywhere;
+  border: 1px solid var(--scan-control-line);
+  border-radius: 10px;
+}
+.scene-companion button > svg { flex: none; }
 .scene-companion footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 4px; }
 .scene-companion footer button { flex: none; font: var(--scan-type-label); text-decoration: underline; text-underline-offset: 3px; }
 .scene-companion footer span, .scene-companion form p { font-size: 13px; line-height: 18px; color: var(--muted-foreground); }
@@ -278,6 +288,8 @@ button.scene-companion-trigger {
   .scene-companion[data-surface=scanner]:has(.sc-log article, .sc-picker:not([hidden])) {
     height: min(714px, 80dvh, calc(var(--vv-h, 100dvh) - var(--sc-gap) - 16px));
   }
+  /* Leave the camera visible and keep the list stable as sightings arrive. */
+  .scene-companion[data-surface=scanner]:has(.sc-picker:not([hidden])) { max-height: 470px; }
   .scene-companion header { padding-block: 6px; }
   .scene-companion header .sc-orb { width: 48px; height: 48px; }
   .scene-companion h3 { font-size: 18px; margin-top: 12px; }

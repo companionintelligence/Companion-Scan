@@ -1,5 +1,7 @@
 # 12-origin-calibration-v1
 
+> **Setting a floor mark.** For the current floor guide, see [Scan a room](../../product/SCAN_A_ROOM.md#phone). Check [the floor gate](../../../tests/unit/node/origin_floor_gate.test.ts) and [heading calculations](../../../tests/unit/node/origin_heading_bearing.test.ts) separately.
+
 Makes the calibrated origin one thing the scanner shows and records: a crosshair and heading arrow
 on the ground with a north tick, the floor it stands on kept for the whole scan, and the origin's
 ground height written with the scan.

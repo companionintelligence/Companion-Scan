@@ -1,5 +1,7 @@
 # Wave: 03-readiness-hardening
 
+> **Edit persistence.** To repeat the editor round trip, start with [object edits](../../../tests/unit/node/scan_object_edits.test.ts) and [the saved placement checks](../../../tests/unit/server/world_placement_golden.test.ts).
+
 Close the six items a full readiness review of the scan → pin → export → editor path left
 open. One of them is the reason a clause of that bar does not hold today (an object you
 move in the editor comes back somewhere else); three are the reason nobody noticed.

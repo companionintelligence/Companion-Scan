@@ -22,6 +22,7 @@ export function mountRescanGuide(
   let guide: RescanGuide | undefined
   let matches: string[] = []
   let next = false
+  let skip = false
   function setMatches(keys: string[]) {
     // The overlay builds a focus set. Keep it across pose ticks with unchanged tags.
     if (keys.length === matches.length && keys.every((key, index) => key === matches[index])) return
@@ -32,6 +33,7 @@ export function mountRescanGuide(
   function close() {
     guide = undefined
     next = false
+    skip = false
     card.hidden = true
     setMatches([])
   }
@@ -43,10 +45,12 @@ export function mountRescanGuide(
     if (title.textContent !== view.title) title.textContent = view.title
     if (detail.textContent !== view.detail) detail.textContent = view.detail
     next = view.done
+    skip = view.canSkip
     card.classList.toggle('is-done', next)
-    const caption = next ? 'Next' : 'List'
+    card.classList.toggle('can-skip', skip)
+    const caption = next ? 'Next' : skip ? 'Skip' : 'List'
     if (step.textContent !== caption) step.textContent = caption
-    const hideStep = !view.done && !matches.length
+    const hideStep = !next && !skip && !matches.length
     if (step.hidden !== hideStep) step.hidden = hideStep
     if (card.hidden) card.hidden = false
   }
@@ -57,17 +61,17 @@ export function mountRescanGuide(
     update(sample)
   }
   function advance() {
-    guide?.next()
+    guide?.next(skip)
     update()
   }
   step.addEventListener('click', () => {
-    if (next) return advance()
+    if (next || skip) return advance()
     update()
     if (matches.length) list(matches)
   })
   dismiss.addEventListener('click', close)
   // The WebXR panel can request exactly the same local checks without opening a DOM dialog.
-  card.addEventListener('scan:xr-guide', () => next ? advance() : start())
+  card.addEventListener('scan:xr-guide', () => next || skip ? advance() : start())
   card.addEventListener('scan:xr-dismiss-guide', close)
   return { start, update, close }
 }

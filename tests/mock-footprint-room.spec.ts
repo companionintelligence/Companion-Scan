@@ -215,28 +215,34 @@ test.describe('The Room page', () => {
     const frame = page.locator('#room-page-plan > .fp-footprint')
     const tile = frame.locator('.fp-seen').first()
     await expect(tile).toBeVisible({ timeout: 15_000 })
-    const whole = (await tile.boundingBox())!
+    // A pinch replaces the SVG between input frames. Read its bounds in the
+    // page in one step, without a handle to the previous frame's tile.
+    const tileBounds = () => frame.evaluate(element => {
+      const bounds = element.querySelector('.fp-seen')!.getBoundingClientRect()
+      return { width: bounds.width, y: bounds.y }
+    })
+    const whole = await tileBounds()
     const box = (await page.locator('#room-page-plan').boundingBox())!
     const middle = { x: box.x + box.width / 2, y: box.y + box.height / 2 }
     const scrolled = () => page.evaluate(() => [...document.querySelectorAll('*')].reduce((sum, el) => sum + el.scrollTop, 0))
 
     await pinch(page, middle, 80, 150)
     await expect(frame).toHaveClass(/is-zoomed/)
-    await expect.poll(async () => (await tile.boundingBox())!.width).toBeGreaterThan(whole.width * 1.5)
+    await expect.poll(async () => (await tileBounds()).width).toBeGreaterThan(whole.width * 1.5)
     expect(await pageZoom(page), 'the page keeps its size').toBe(1)
     const shots = process.env['SHOTS']
     if (shots) await page.screenshot({ path: join(shots, 'A18-plan-zoomed.png') })
 
     // Zoomed in, one finger moves the plan and the page stays where it is.
-    const before = (await tile.boundingBox())!
+    const before = await tileBounds()
     await moveFingers(page, [middle], [{ x: middle.x + 40, y: middle.y + 50 }])
-    await expect.poll(async () => (await tile.boundingBox())!.y).toBeGreaterThan(before.y + 20)
+    await expect.poll(async () => (await tileBounds()).y).toBeGreaterThan(before.y + 20)
     expect(await scrolled()).toBe(0)
 
     // A double tap goes back to the whole plan and another zooms to the spot.
     await doubleTap(page, middle)
     await expect(frame).not.toHaveClass(/is-zoomed/)
-    await expect.poll(async () => Math.round((await tile.boundingBox())!.width)).toBe(Math.round(whole.width))
+    await expect.poll(async () => Math.round((await tileBounds()).width)).toBe(Math.round(whole.width))
     await page.waitForTimeout(400)
     await doubleTap(page, middle)
     await expect(frame).toHaveClass(/is-zoomed/)
@@ -263,6 +269,8 @@ test.describe('The Room page', () => {
     await openRoom(page)
     await asked
     await expect(page.locator('#room-page-plan.is-empty')).toBeVisible()
+    await expect(page.locator('#room-page-plan')).toHaveText('No floor plan available')
+    await expect(page.locator('#room-page-plan .fp-footprint')).toHaveCount(0)
     await expect(page.locator('#room-page-plan-caption')).toBeHidden()
   })
 

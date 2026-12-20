@@ -1,5 +1,9 @@
 # 4D Capture
 
+**Experimental capture path.** The normal scanner omits the Person option. For a development build, pass `VITE_ENABLE_PERSON_CAPTURE=true` when building the client. Starting this worker alone leaves the scanner menus unchanged. Check [capture choices](../../tests/unit/node/capture_intent.test.ts), [walk controls](../../tests/unit/node/footprint_walk.test.ts) and [existing sequence playback](../../tests/unit/node/splat4d_window.test.ts) separately.
+
+For ordinary room reconstruction, use [the saved-room workflow](../../docs/targets/room-reconstruction.md). For a take, check the [clip API](../../tests/unit/server/server_core_take_clips.test.ts) before debugging [the worker stages](test/pipeline.test.mjs).
+
 The off-box worker that turns a **take** — one or more clips of a person, recorded by
 Companion Scan — into a playable 4D Gaussian-splat sequence.
 

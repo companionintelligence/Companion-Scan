@@ -14,6 +14,8 @@ The pictures show test scenes and example data from the [display checks](../test
 
 ## Phone
 
+**Already paired?** Open **Settings → Account** to scan a new sign-in QR, enter a code, or switch accounts. You can cancel a switch before approving it. For the current Place itself, use **More → Place settings** on Home. [Account screen](../images/screens/current/account.png) · [Account checks](../../tests/mock-pair-entry.spec.ts) · [Place menu](../../tests/mock-footprint-settings.spec.ts)
+
 <table>
   <tr>
     <td width="35%" valign="top"><img src="../images/screens/scan-controls/phone.png" width="270" alt="Phone camera above the guidance, with a floor arrow, a coverage map at left and scan controls at right"></td>
@@ -21,10 +23,12 @@ The pictures show test scenes and example data from the [display checks](../test
       <p><strong>Start with the floor.</strong> Start a room walk and move the phone slowly from side to side. For reconstruction, check <strong>More → Photos for 3D</strong> and review where the images will go before enabling it.</p>
       <p><strong>Set the direction.</strong> Where <strong>Sync point</strong> is available, aim the ring at your first spot. Tap when the ring is ready. Aim at the second spot at least 60 cm away, then tap again. Look for <strong>Sync point set</strong>. If you see <strong>Floor changed</strong>, redo the first point on the new floor.</p>
       <p><strong>Read the map.</strong> In portrait the suggestion sits below the picture. Screen readers can announce elapsed time. The map at left shows the path, scale and available surface counts. Tap to enlarge. Here, <strong>Ceiling 0</strong> is a cue to tilt up and pause. <strong>Room planes unavailable</strong> means the scanner has no surface counts to show.</p>
-      <p><strong>Check a label.</strong> Open <strong>Things</strong> to review suggestions. The shutter appears for manual photos. In landscape, look for the controls to the right of the camera.</p>
+      <p><strong>Check a label.</strong> Open <strong>Things</strong> to review suggestions. The shutter appears for manual photos. In <a href="../images/screens/current/landscape.png">landscape</a>, look for the controls to the right of the camera.</p>
     </td>
   </tr>
 </table>
+
+**Ask during a walk.** Tap the green orb. Try **Find a tag** or say which tag you want in the question, for example “Highlight the desk.” Look for rings around the matching sightings. Use **Guide rescan** for coverage help. [See a simulated example](../images/screens/current/README.md#ask-find-and-verify) · [Walk rehearsals](../../tests/mock-companion-rehearsal.spec.ts)
 
 [Camera and floor guide tests](../../tests/mock-native-ar.spec.ts) · [Shutter and guidance](../../tests/mock-footprint-camera.spec.ts) · [Walk options](../../tests/mock-footprint-walk.spec.ts)
 

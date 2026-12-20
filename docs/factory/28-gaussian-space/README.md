@@ -1,5 +1,7 @@
 # Wave 28 — Tags in Gaussian space
 
+> **Reviewing splats.** Follow a label through [mask matching](../../../tests/unit/server/splat_mask_match.test.ts) and [the splat review in the editor](../../../tests/mock-splat-object-review.spec.ts).
+
 Drafted as wave 24; renumbered 28 on rebasing onto main at `a65547f`, whose waves 21 to 24 are its own (wave 25's README).
 
 Planned on 2026-12-08, split out of wave 25. The owner asked for "tags to be persistent from the real world to the

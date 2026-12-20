@@ -295,13 +295,18 @@ test('a chip says whether it is selected, and an unavailable one cannot be press
 test('a switch is role="switch" with aria-checked, and ignores taps while busy or locked', () => {
   const { doc } = page()
   const changes: boolean[] = []
-  const button = fpSwitch(doc, { label: 'Wi-Fi only', onChange: (on) => changes.push(on) })
+  let atChange: Element | null = null
+  const button = fpSwitch(doc, { label: 'Wi-Fi only', onChange: (on) => {
+    atChange = doc.activeElement
+    changes.push(on)
+  } })
   const el = fake(button)
   assert.equal(el.getAttribute('role'), 'switch')
   assert.equal(el.getAttribute('aria-label'), 'Wi-Fi only')
   assert.equal(el.getAttribute('aria-checked'), 'false')
   assert.equal(el.querySelector('.fp-switch-thumb')?.getAttribute('aria-hidden'), 'true')
   click(button)
+  assert.equal(atChange, button, 'a switch can be identified before its row redraws')
   assert.equal(el.getAttribute('aria-checked'), 'true')
   assert.ok(el.classList.contains('is-on'))
   assert.deepEqual(changes, [true])

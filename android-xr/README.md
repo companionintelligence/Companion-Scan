@@ -2,6 +2,16 @@
 
 Looking for the scanner? Start with the [XREAL checklist](../docs/testing/FIRST_RUN_XREAL_AURA.md) and [WebXR controls](../docs/product/SCAN_A_ROOM.md#browser). Record [browser panel checks](../tests/mock-webxr-session-panel.spec.ts) separately from this camera probe.
 
+## Choose the correct Aura project
+
+| Question | Project | Evidence |
+| --- | --- | --- |
+| Can I sign in and reach the scanner controls? | [WebXR on Aura](../docs/targets/xreal-aura.md) | [Headset sign-in tests](../tests/mock-xr-browser-sign-in.spec.ts) |
+| Can the glasses pair camera timestamps with head poses? | Scan Probe, described below | [Recorded probe run](reports/2026-11-24-xreal-aura-probe.txt) |
+| How would a Unity client package a walk? | [Unity capture scaffold](../unity/aura-scanner/README.md) | [Core checks](../unity/aura-scanner/README.md#verified-here) |
+
+## Camera and pose probe
+
 A small Android app, **Scan Probe** on the launcher, that tests whether an XREAL Aura can capture the way the Quest app does: Camera2 frames from the
 glasses' camera, each paired with the glasses' pose on the same clock. It writes a short recording in the shape of a Scan
 capture session. It is the spike for wave 17 ticket

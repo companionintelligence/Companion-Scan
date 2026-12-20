@@ -363,7 +363,7 @@ export function mountHome(doc: Document, container: HTMLElement, startButton: HT
     }).observe(plan)
   }
 
-  const look = fpButton(doc, { label: HOME_COPY.lookAround, kind: 'secondary', block: true, onClick: () => handlers.lookAround() })
+  const look = fpButton(doc, { label: HOME_COPY.lookAround, icon: 'orbit', kind: 'secondary', block: true, onClick: () => handlers.lookAround() })
   look.id = 'home-look-around'
   look.classList.add('fp-home-look')
 
@@ -399,7 +399,7 @@ export function mountHome(doc: Document, container: HTMLElement, startButton: HT
   let showing: 'rooms' | 'things' = 'rooms'
   const switcher = fpSegmented(doc, {
     label: `${THINGS_COPY.rooms} or ${THINGS_COPY.things}`,
-    options: [{ label: THINGS_COPY.rooms }, { label: THINGS_COPY.things }],
+    options: [{ label: THINGS_COPY.rooms, icon: 'room-outline' }, { label: THINGS_COPY.things, icon: 'box' }],
     selected: 0,
     onChange: (index) => {
       showing = index === 1 ? 'things' : 'rooms'
@@ -572,7 +572,9 @@ export function mountHome(doc: Document, container: HTMLElement, startButton: HT
   const drawThumbs = (floors: HomeFloors | null | undefined): void => {
     for (const { room, tile } of roomThumbs) {
       const floor = floors?.rooms.get(room.id)
-      tile.replaceChildren(...(floor ? [drawFootprint(doc, floor, { preset: 'thumb', state: room.linedUp ? 'finished' : 'notLinedUp' }).svg] : []))
+      tile.replaceChildren(floor
+        ? drawFootprint(doc, floor, { preset: 'thumb', state: room.linedUp ? 'finished' : 'notLinedUp' }).svg
+        : iconEl(doc, 'house', 22))
     }
   }
 

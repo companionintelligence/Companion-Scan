@@ -26,7 +26,9 @@ export function readWalk(hud: HTMLElement, page: PanelWalk['page'], labels: stri
     page,
     timer: text('.fp-cam-timer:not([hidden]) .fp-pill-label'),
     sending: upload && !upload.hidden ? upload.textContent?.trim() ?? '' : '',
-    guide: !card ? undefined : card.hidden ? 'available' : guiding && card.classList.contains('is-done') ? 'done' : 'active',
+    guide: !card ? undefined : card.hidden ? 'available'
+      : guiding && card.classList.contains('is-done') ? 'done'
+      : guiding && card.classList.contains('can-skip') ? 'skippable' : 'active',
     coach: text(guiding ? '.fp-guide-title' : '.fp-coach-line'),
     context: text(guiding ? '.fp-guide-detail' : '.fp-coach-ctx:not([hidden])'),
     hint,
@@ -135,7 +137,7 @@ export function drawWalk(ctx: CanvasRenderingContext2D, state: PanelState, walk:
     const space = 840 - left
     text(walk.context || 'Companion Scan', left, 119, space, 25, SAGE)
     const blocked = state.camera === 'off' || state.camera === 'stalled'
-    const guiding = walk.guide === 'active' || walk.guide === 'done'
+    const guiding = walk.guide === 'active' || walk.guide === 'done' || walk.guide === 'skippable'
     const guidance = (preview && !guiding && !walk.blocked ? 'Look around to check the room.'
       : walk.coach || state.sweepHint || state.status) || 'Look around the room.'
     const remaining = guidance.split(/\s+/)

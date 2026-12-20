@@ -35,7 +35,8 @@ const surfaces = {
 } as const
 
 const capital = (word: string) => word.charAt(0).toUpperCase() + word.slice(1)
-const result = (title: string, detail: string, keys: string[] = [], done = false) => ({ title, detail, keys, done })
+const result = (title: string, detail: string, keys: string[] = [], done = false, canSkip = false) =>
+  ({ title, detail, keys, done, canSkip })
 
 function missingRing(sample: GuideSample, kind: string, keys: string[]) {
   if (!keys.length || keys.some(key => sample.visibleFocus?.has(key))) return
@@ -50,6 +51,9 @@ function missingRing(sample: GuideSample, kind: string, keys: string[]) {
 export class RescanGuide {
   private goal?: Goal
   private readonly checked = new Set<string>()
+  // A high ceiling or occluded surface can be out of reach. Defer only this
+  // guide's prompt. Nothing is added to the walk, map, or Finish verdict.
+  private readonly deferred = new Set<Surface>()
   readonly scope: string
   private readonly find?: string
 
@@ -62,7 +66,7 @@ export class RescanGuide {
     if (this.find) return { type: 'find', kind: this.find, count: sample.tags.filter(t => t.kind === this.find).length }
     if (sample.planes) {
       for (const surface of ['floors', 'ceilings', 'walls'] as const) {
-        if (sample.planes[surface] === 0) return { type: 'surface', surface }
+        if (sample.planes[surface] === 0 && !this.deferred.has(surface)) return { type: 'surface', surface }
       }
     }
     const tag = sample.tags.find(t => t.unsure && !this.checked.has(t.key))
@@ -71,7 +75,8 @@ export class RescanGuide {
   }
 
   /** Move to another target even when the fresh view was still inconclusive. */
-  next() {
+  next(skipSurface = false) {
+    if (skipSurface && this.goal?.type === 'surface') this.deferred.add(this.goal.surface)
     if (this.goal?.type === 'check') this.checked.add(this.goal.tag.key)
     this.goal = undefined
   }
@@ -84,8 +89,9 @@ export class RescanGuide {
       case 'surface': {
         const [name, hint] = surfaces[goal.surface]
         const count = sample.planes?.[goal.surface]
-        if (count === undefined) return result('Guide paused', 'Waiting for room surfaces.')
-        return result(count ? name + ' detected' : hint, name + ' planes · 0 → ' + count, [], count > 0)
+        if (count === undefined) return result('Guide paused', 'Waiting for room surfaces.', [], false, true)
+        if (!count) return result(hint, name + ' not detected yet.', [], false, true)
+        return result(name + ' detected', name + ' planes · 0 → ' + count, [], true)
       }
       case 'find': {
         const keys = sample.tags.filter(t => t.kind === goal.kind).map(t => t.key)

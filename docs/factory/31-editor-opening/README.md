@@ -1,5 +1,7 @@
 # Wave 31: the editor opening a place
 
+> **Changing rooms.** Check [the initial Place view](../../../tests/mock-editor-opening.spec.ts) and [what Ask Companion keeps when a room changes](../../../tests/mock-scene-companion.spec.ts) together.
+
 Planned on 2026-12-18. Wave 30 rebuilt the editor (`/editor`, `viewer.html`) and its nine pull requests are merged. Opened
 on a slow connection it still shows the page unarranged for half a second, then "Loading world..." for four seconds under the
 tools, with names of things floating over a view the camera hasn't been pointed at. A room whose file fails isn't mentioned.

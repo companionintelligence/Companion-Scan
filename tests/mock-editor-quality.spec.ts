@@ -127,6 +127,8 @@ test.describe('map-quality headline', () => {
     const current = page.locator('#quality-stepper .quality-step.current .quality-step-label')
     await expect(current).toHaveText('Preview', { timeout: 15_000 })
     await expect(page.locator('#quality-next')).toContainText('Reconstructed')
+    await page.locator('#quality-next').scrollIntoViewIfNeeded()
+    await expect(page.locator('#quality-stepper .quality-step.current')).toBeInViewport()
     await pipelineScreenshot(page, 'splat-train', 'editor-quality-preview.png')
   })
 
@@ -146,6 +148,8 @@ test.describe('map-quality headline', () => {
     await expect(current).toHaveText('Photoreal', { timeout: 20_000 })
     // Photoreal is the top tier — no next-step nudge.
     await expect(page.locator('#quality-next')).toBeHidden()
+    await page.locator('#quality-stepper').scrollIntoViewIfNeeded()
+    await expect(page.locator('#quality-stepper .quality-step.current')).toBeInViewport()
     await pipelineScreenshot(page, 'splat-train', 'editor-quality-photoreal.png')
   })
 
@@ -179,6 +183,8 @@ test.describe('map-quality headline', () => {
     expect(injected, 'window.__quality is installed (dev build, ?mock=editor)').toBe(true)
     await expect(page.locator('#quality-processing')).toBeVisible({ timeout: 10_000 })
     await expect(page.locator('#quality-processing-text')).toContainText('training splat')
+    await page.locator('#quality-processing').scrollIntoViewIfNeeded()
+    await expect(page.locator('#quality-stepper .quality-step.current')).toBeInViewport()
     await pipelineScreenshot(page, 'splat-train', 'editor-quality-processing.png')
   })
 })

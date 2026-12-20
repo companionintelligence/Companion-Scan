@@ -1,5 +1,7 @@
 # Wave 20 — Metric capture and handoff
 
+> **Measurements and plans.** Trace metric input through [depth keyframes](../../pipelines/keyframe-depth.md), then check [the room plan](../../../tests/unit/server/room_plan.test.ts) and [its rendering](../../../tests/unit/node/footprint_room_plan.test.ts).
+
 This is Sprint 1, planned on 2026-11-27 after the [mobile room-scan parity
 review](../../audits/2026-11-27-mobile-room-scan-parity.md). It keeps more of what a phone measured, gets a plan out in a
 form other tools open, lets a person measure more than a straight line, and corrects what the documents said.

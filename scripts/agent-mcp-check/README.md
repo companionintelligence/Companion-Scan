@@ -9,17 +9,22 @@ temp data folders, mock inference, a fake host name), so no real scan is read an
 | --- | --- |
 | `scene.ts` | "Example Flat": three rooms, five walks (1 and 20 November), the ground truth the answers are checked against |
 | `serve.ts` | Boots the real server on the scene with `AGENT_MCP=1`, mints an agent key each for the check script, Hermes and OpenClaw (and one it revokes), writes `connection.json` and each agent's setup, and stays up |
-| `ask.ts` | 14 questions an agent would ask, each against the tool that answers it, then protocol, privacy and access checks. `--list` prints the questions with the answer a correct agent gives |
+| `ask.ts` | 16 questions an agent would ask, each against the tool that answers it, then protocol, privacy and access checks. `--list` prints the questions with the answer a correct agent gives |
 
 ## Run it
 
-Node 26.13.1; nothing is installed.
+Run these commands from the repository root with [the pinned Node version](../../.node-version) and root dependencies installed. List the expected answers before starting a server.
 
 ```sh
-OUT=$TMPDIR/agent-mcp-scene
-node scripts/agent-mcp-check/serve.ts $OUT            # for a client on this machine (127.0.0.1)
-node scripts/agent-mcp-check/ask.ts $OUT              # exit 0 when every check passes; writes ask-report.md
+node scripts/agent-mcp-check/ask.ts --list
+OUT=$(mktemp -d)
+printf '%s\n' "$OUT"
+node scripts/agent-mcp-check/serve.ts "$OUT"
 ```
+
+Leave that terminal open. In a second terminal, set `OUT` to the printed directory and run `node scripts/agent-mcp-check/ask.ts "$OUT"`. Check `ask-report.md`, then stop the server in the first terminal. Keep the generated connection and client setup files private.
+
+This fixture exercises the agent endpoint with synthetic credentials. For a real Place follow [private agent access](../../docs/operations/AGENT_MCP.md#connect-a-private-place) and check [revocation and key scope](../../tests/unit/server/agent_mcp_key_routes.test.ts). For the green orb in Scan, run [the separate Ask Companion rehearsals](../../docs/product/SCANNER_REHEARSALS.md).
 
 For an agent in a container (Docker Desktop), name the host it reaches the server by and fix the port. The server
 answers only the host names it knows (a guard against DNS rebinding, `server/host_check.ts`), so `serve.ts` sets

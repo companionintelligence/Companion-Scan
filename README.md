@@ -17,9 +17,17 @@
   <a href="https://docs.ci.computer/docs/apps-available/first-party-apps/spatial-scan"><img src="https://img.shields.io/badge/Companion%20Scan%20docs-Companion%20Scan%20docs-0a6358?style=for-the-badge&logo=googlechrome&logoColor=white" alt="Companion Scan docs" height="30"></a>
 </p>
 
-Companion Scan captures with 8th Wall or WebXR in a browser, or with the phone's own ARKit or ARCore session in the apps. An engine-agnostic vision layer detects objects, and Three.js renders the **Companion Scan Editor** at `/editor`. Several scans combine in one Place, are assigned to Areas such as rooms or floors, and remain independently traceable through layers and Things. Inference defaults to local Ollama; bundled ONNX and deterministic mock CV engines are alternatives selected via `INFERENCE_MODE`.
+Open a **Place**, scan a room and check the things the scanner found. Ask Companion can help you find a tagged object during a walk. Later, open the same Place in the editor to check an answer against the saved evidence. [Follow a room walk](docs/product/SCAN_A_ROOM.md) or [rehearse ten conversations](docs/product/SCANNER_REHEARSALS.md).
 
-The current product contract is [Place-First Product Design](docs/product/PLACE_SCAN_DESIGN.md). `WorldProject` remains the internal ENU scene format during the compatibility migration; it is not the primary user-facing noun.
+<p align="center"><a href="docs/images/screens/current/README.md"><img src="docs/images/screens/current/evidence.png" width="840" alt="Companion Scan Editor with the Living room selected, tagged furniture in the 3D view and a desk and lamp cited in Ask Companion"></a></p>
+
+| To get started | Open |
+| --- | --- |
+| Try it without a headset | [Local setup](#quick-setup) · [Simulation](docs/SIMULATION.md) · [Current screen tour](docs/images/screens/current/README.md) |
+| Choose a client | [Builds](#builds) · [Target capabilities](docs/targets/README.md) · [Sign in another device](#companion-account-sign-in) |
+| Connect an assistant | [Ask Companion](docs/operations/SCENE_COMPANION.md) · [Scoped MCP access](docs/operations/AGENT_MCP.md) |
+| Plan a change | [Product model](docs/product/PLACE_SCAN_DESIGN.md) · [Architecture](docs/architecture.md) · [Release gates](docs/roadmap.md#release-gates) |
+
 
 ---
 
@@ -121,19 +129,11 @@ apps show, so they keep their values unless the owners decide to migrate them.
 
 Every target talks to one Scan server. The phone and desktop apps have none of their own: each is
 pointed at the person's own server by its https address. The server is a Node 26 API
-(`node server/main.ts`, `:8000`) behind Vite (`:5173`, HTTPS). It:
+(`node server/main.ts`, `:8000`) behind Vite (`:5173`, HTTPS).
 
-- stores scans, sessions and Places, and sends the editor its live updates;
-- runs every background job through one `WorldJob` queue: the `optimize-scan` GLB optimizer on
-  every upload, and the slower reconstruction chain (LingBot-Map or COLMAP poses, Brush or Spirula
-  splat training, splat detection and compression);
-- runs object detection through the engine `INFERENCE_MODE` names: `ollama` (the default),
-  `onnx` or `mock`;
-- signs people in with a Companion Account when `PORTAL_OIDC_ENABLED` is on.
+The server stores Places, scans and capture sessions. The [job queue](tests/unit/server/world_job_pump.test.ts) schedules scan optimization and optional reconstruction work. [Splat training](#splat-training-backends) can use Brush, Spirula Studio or SplatKit. [Object detection](#inference) uses the engine selected by `INFERENCE_MODE`. Enable [Companion Account](#companion-account-sign-in) with `PORTAL_OIDC_ENABLED`.
 
-Its status, files, and how to run and test it: [docs/targets/server.md](docs/targets/server.md).
-Its settings and sign-in are [below](#server-settings-and-sign-in), with the [API](#server-api)
-and [inference](#inference).
+Check [server setup and status](docs/targets/server.md), [configuration](#server-settings-and-sign-in), the [API](#server-api) and [inference options](#inference).
 
 ---
 
@@ -217,6 +217,14 @@ full documentation index see [docs/README.md](docs/README.md).
 
 ## Screens
 
+| Choose a room | Check the floor | Find a tag |
+| --- | --- | --- |
+| [![Home with one room waiting to be lined up](docs/images/screens/current/home.png)](docs/images/screens/current/home.png) | [![Expanded walk coverage and missing ceiling](docs/images/screens/current/coverage.png)](docs/images/screens/current/coverage.png) | [![Desk highlighted in a simulated walk](docs/images/screens/current/find.png)](docs/images/screens/current/find.png) |
+
+[Take the screen tour](docs/images/screens/current/README.md) for account access, menus, layout findings and the editor. [Browse all 30 workflow screens](docs/ui-flow/README.md) for onboarding, recovery and processing. These captures use [local test scenes](tests/support/refresh-gallery.ts). The generated objects and scripted replies illustrate the interface.
+
+### Controls by device
+
 [Scan a room](docs/product/SCAN_A_ROOM.md) covers sign-in, the two floor marks, recovery after tracking loss and comparing walks in the editor. For a repeatable test, use the [scanner checklist](docs/testing/SCAN_CONTROLS.md).
 
 <table>
@@ -229,7 +237,9 @@ full documentation index see [docs/README.md](docs/README.md).
 
 These examples use test data from the [phone](tests/mock-native-ar.spec.ts), [Quest](meta/app/src/test/java/com/companionintelligence/scan/quest/ControlPanelScreensTest.kt) and [immersive browser](tests/mock-webxr-session-panel.spec.ts) display checks. They show the controls, without measuring camera quality or headset readability.
 
-**Earlier examples**
+<details>
+<summary>Earlier examples from phone, browser and headset simulators</summary>
+
 
 Captured on 2026-12-07 and 2026-12-08 in simulators, emulators, headless browsers and test harnesses. None is
 from a physical phone or headset. The camera pictures are each simulator's own test scene, or blank, and the
@@ -535,180 +545,65 @@ so it recorded no frames.
   </tr>
 </table>
 
+</details>
+
 ## How it fits together
 
-Mobile capture creates a Place/Area/Scan record; selected inference and reconstruction services process the data, and the editor exports a portable scene.
+A **Place** groups rooms and visits. A **scan** records one visit. Keep the source scans when you align two walks so you can inspect either one. See the [data model](docs/architecture.md#3-data-model) and [alignment checks](tests/unit/node/room_sync.test.ts).
 
 ```mermaid
 flowchart LR
-  Capture[Mobile AR capture] --> Scan[Place, Area and Scan model]
-  Scan --> Inference[Ollama, ONNX or mock inference]
-  Inference --> Rebuild[Async reconstruction]
-  Rebuild --> Scene[Spatial editor and GLB export]
-  Scan --> Queue[Offline write queue]
+  Phone["Phone or browser"] -->|Walk| API["Scan server"]
+  Quest["Quest"] -->|Keyframes and room data| API
+  API <--> Store[("Places and scans")]
+  API --> Jobs["Processing jobs"]
+  Jobs -->|Models and review results| Store
+  Editor["Editor"] <-->|Read, edit and export| API
+  API -->|Selected evidence| Ask["Ask Companion"]
+  Agent["External assistant"] -.->|Scoped MCP access| API
 ```
 
 ## Architecture & Flows
 
 ### 1. System Architecture
-The client coordinates AR tracking (8th Wall, WebXR, or the native ARKit or ARCore session in the apps), on-device or server VLM inference, IndexedDB state caching, and live WebRTC streaming to the desktop editor, backed by the API server (Node) and Vite.
 
-```mermaid
-flowchart TB
-    subgraph UI ["User Interfaces"]
-        ScannerMobile["Mobile AR HUD & Start Screen"]
-        EditorDesktop["Desktop 3D Editor / Viewer (Three.js)"]
-    end
-
-    subgraph ClientCore ["Client Core Runtimes"]
-        ARProvider["AR Provider Layer (8th Wall / WebXR / native ScanAR)"]
-        InferenceRouter["Inference Router (WebGPU Worker / Server)"]
-        Broadcaster["WebRTC Broadcaster (broadcaster.ts)"]
-        PWA["PWA Service Worker & Offline Sync Queue"]
-    end
-
-    subgraph LocalStorage ["Local Browser Storage"]
-        IDB_Client[(IndexedDB Store)]
-        LStore[(Local Storage settings)]
-    end
-
-    subgraph ServerBackend ["API Server Backend (Node, :8000)"]
-        HTTPGateway["HTTP Server (server/main.ts, Hono on Node)"]
-        JobRunner["WorldJob Queue (single-flight pump - server/world/world_job_pump.ts)"]
-        OptimizationPipeline["Scan Optimization (Draco/LODs - server/pipeline.ts)"]
-    end
-
-    subgraph ServerStorage ["Server Storage"]
-        ScansStore[("scans/ (.glb, .ply, .json)")]
-        WorldsStore[("worlds/ (.json manifests, patches)")]
-    end
-
-    subgraph HeavyWorkers ["Heavy CV / Reconstruction Workers"]
-        LingBotMap["LingBot-Map Python reconstructor"]
-        SplatTrainer["3D Gaussian Splat Trainer (Brush or Spirula)"]
-        SplatDetector["3D Spatial Object Detector"]
-    end
-
-    %% Wiring
-    ScannerMobile --> ARProvider
-    ScannerMobile --> MenuBtn["Menu button / Verdict UI"]
-    ARProvider --> InferenceRouter
-    ARProvider --> Broadcaster
-    ARProvider --> PWA
-    PWA --> IDB_Client
-    InferenceRouter --> LStore
-    
-    Broadcaster -.->|WebRTC live feed| EditorDesktop
-    EditorDesktop --> IDB_Client
-    
-    PWA -->|HTTP Proxy / Vite| HTTPGateway
-    EditorDesktop -->|HTTP / WebSocket / worlds| HTTPGateway
-    
-    HTTPGateway --> JobRunner
-    HTTPGateway --> OptimizationPipeline
-    HTTPGateway --> ScansStore
-    HTTPGateway --> WorldsStore
-    
-    JobRunner --> HeavyWorkers
-    JobRunner -->|optimize-scan job| OptimizationPipeline
-    HeavyWorkers --> ScansStore
-    HeavyWorkers --> WorldsStore
-    OptimizationPipeline --> ScansStore
-```
+Use the [client matrix](docs/architecture.md#where-each-client-fits) to pick the capture runtime. A web camera, native AR session and headset expose different measurements. [Vision requests](docs/operations/HUB_POOL.md) and [reconstruction workers](docs/operations/SCAN_COMPUTE.md) have separate setup and permissions.
 
 ### 2. User Flow
-The onboarding overlay tells new users what the camera and motion sensors are for, with one Continue button on each step, and how fast to walk. Its second step also lists this install's setup status (see [First-run setup status and settings](#first-run-setup-status-and-settings)). Real-time verdict updates indicate scan quality.
 
-```mermaid
-graph TD
-    A[Start: Open HTTPS link / PWA] --> B[Onboarding Overlay: 2 Steps]
-    B --> C[Allow Camera & Motion Access]
-    C --> D[Choose Capture Method start-screen]
-    D --> D1[📡 Live AR scanning]
-    D --> D2[🎞️ Upload Walkthrough Video]
-    
-    D1 --> E[Initialise SLAM tracking]
-    E --> F[Accumulate Point Cloud & Poses]
-    F --> G{Scanning Mode}
-    G --> G1[🔘 Manual Capture: Tap Shutter]
-    G --> G2[📷 Auto-Capture: Snap as you walk]
-    G --> G3[☁️ Keyframe Stream: Send RGB+poses to server]
-    G --> G4[📡 WebRTC Live: Stream feed to desktop]
-    
-    G1 & G2 --> H[Quality Monitor: evaluate light/drift/reflection]
-    H --> I[HUD Verdict Chip: Ready / Review / Sparse]
-    I --> J[Tapping Done: Open side panel & scroll to export]
-    J --> K{Quality Gate Check}
-    K -- needs-rescan --> K1[Confirm warning prompt]
-    K -- ready / needs-review --> L[Export GLB & Server Sync]
-    L --> M[Reveal View in 3D link]
-    M --> N[Open Desktop Editor: inspect, transform, edit category/tags/notes]
-    N --> O[Queue Async Server Jobs: reconstruct, splat, align, floor-plan]
-    O --> P[Generate Shareable Links: redacting token capability]
-```
+1. Choose a Place and start a room. To compare walks, mark the same two physical points in the same order. [Sync tests](tests/mock-native-ar.spec.ts)
+2. Check coverage and correct tags. Ask “Highlight the desk” to return to matched tags, or use **Guide rescan** for the next view. [Walk rehearsals](tests/mock-companion-rehearsal.spec.ts)
+3. Finish and check the save result. In the editor, select the room or visits before asking a follow-up. [Save recovery](tests/mock-footprint-finish.spec.ts) · [Editor scope](tests/mock-scene-companion.spec.ts)
 
 ### 3. Data Flow
-Posed video keyframes and voxelized points feed into local spatial stores and remote reconstruction pipelines.
 
-```mermaid
-graph TD
-    subgraph Client ["Client Device (PWA / Mobile / Desktop)"]
-        SLAM["8th Wall, WebXR or native ARKit / ARCore tracking"] -->|Raw Points & Poses| PC["Local PointCloud (Voxel Grid)"]
-        Camera["Camera Video Stream"] -->|Frames| Cap["Capture Module"]
-        Cap -->|Frame JPEG + Pose| VLM_Local["In-Browser WebGPU Inference"]
-        PC & Dets_Local["Detections"] -->|Saved state| IDB[(IndexedDB Session Store)]
-    end
-
-    subgraph Transport ["Network Transports"]
-        Cap -->|Multipart POST /infer| Server_Infer["Inference (API server)"]
-        Cap -->|Posed Keyframes /upload-scan| Server_Storage["Scan Storage (API server)"]
-        PC & Cap -->|Live JSON & video streams| WebRTC["WebRTC Broadcaster"]
-        IDB -->|Sync GLB /upload-scan| Server_Storage
-        IDB -->|Sync EditPatch logs| Server_Storage
-    end
-
-    subgraph Server ["API Server Backend (Node)"]
-        Server_Infer -->|Forward JPEG| Ollama["Ollama Vision API (qwen3-vl)"]
-        Server_Infer -->|Local ONNX| LFM["LiquidAI ONNX Runtime (LFM-2.5)"]
-        Server_Storage -->|Write GLB & sidecars| ScansDir["/scans/ directory"]
-        Server_Storage -->|World Manifests & Patches| WorldsDir["/worlds/ directory"]
-        Server_Storage -->|Create WorldJob| WorldJobs["WorldJob Queue (single-flight)"]
-        WorldJobs -->|optimize-scan| Optimize["server/pipeline.ts (Draco/LODs)"]
-        WorldJobs -->|Run Reconstruction| LingBot["LingBot-Map (PLY + poses)"]
-        WorldJobs -->|Run Splat Training| Brush["3DGS trainer: Brush or Spirula (splat.ply)"]
-        WorldJobs -->|Run 3D Object Detection| SplatDetect["Splat-Detect (boxes)"]
-    end
-
-    Ollama & LFM -->|Bounding Box JSON| Server_Infer
-    Server_Infer -->|RawDetections| Cap
-    WebRTC -->|Live Geometry & Detections| DesktopEditor["Companion Scan Editor"]
-```
-
----
+A photo upload, a saved room and a completed reconstruction have [separate receipts](docs/architecture.md#native-capture-receipts). The [job catalog](docs/architecture.md#world-job-types--processing-worldsslugjobs) describes the inputs and outputs of each stage. Check the [agent sequence](docs/architecture.md#ask-companion-and-external-agents) before extending what a conversation can read or change.
 
 ## Features
+
+People capture and unfinished processing actions are hidden in ordinary builds. [Experimental flags and checks](docs/product/SCANNER_REHEARSALS.md) explain how to exercise them in development.
 
 | Feature | What it provides |
 |---|---|
 | **Place-first capture** | Group scans into Places and Areas while retaining each scan's provenance. |
-| **Replaceable vision** | Select Ollama, ONNX or deterministic mock inference through one boundary. |
+| **Replaceable vision** | Choose a configured vision engine or deterministic fixtures. See [inference](docs/architecture.md#inference-engine-engine-agnostic). |
 | **Offline recovery** | Queue writes when disconnected and export scene geometry as GLB. |
 
 
 - **AR scanning** — the 8th Wall XR Engine's SLAM tracks the environment, and the scanner accumulates a point cloud in real time. Each live point is a position (x, y, z) with no camera colour (`tests/unit/node/frame_epoch_eighthwall.test.ts`); the colour in an exported GLB comes from each point's height, blue at the lowest to red at the highest (`tests/unit/node/glb_provenance.test.ts`). The engine is Niantic Spatial's proprietary binary (`public/xr.js`), free to use but not open source; see [NOTICE.md](NOTICE.md). WebXR (`/webxr.html`) and, in the phone apps, the native ARKit or ARCore session (`ScanAR`) are the other runtimes; see [Device targets](#device-targets).
-- **Engine-agnostic inference** — the web scanner can run object detection through the local API server, whose engine is chosen by `INFERENCE_MODE`: `ollama` (default, runs whatever `OLLAMA_MODEL` names — `qwen3-vl:4b` by default, with the context window pinned by `OLLAMA_NUM_CTX`), `onnx` (bundled `LiquidAI/LFM2.5-VL-1.6B-ONNX` via `onnxruntime-node`), or `mock` (deterministic colour-blob CV engine for CI/tests). An on-device WebGPU path also exists in the web app — opt-in, offered wherever the browser exposes `navigator.gpu`; the Android, iOS and desktop apps leave it out (see [Inference](#inference) below). `npm run eval:cv` / `npm run bench:models` score `/infer` output against ground truth from a corpus selected by `CV_CORPUS`: `real` (default, `test-data/real/`) is human-verified photographs — the only fixture that can tell a working vision model from a fabricating one, so it's what `bench:models` uses to rank candidates; `synthetic` (`test-data/cv/`) is the generated colour-rectangle corpus, a regression fixture for the *mock* engine only — scoring a real model against it warns loudly instead of reporting a silent 0%. As of this writing the real corpus is scaffolded but has **0 photographs** (a manual/physical step, not yet done — see `docs/factory/06-detection-ground-truth/`), so `bench:models` cannot rank models until it is populated.
+- **Vision engines** — the server supports `ollama`, `onnx`, `grounding-dino` and `mock`. See [inference configuration](#inference) and the [Grounding DINO checks](tests/unit/server/inference_grounding_dino.test.ts). For comparisons, use [labeled photos](test-data/real/README.md). The mock engine’s colored rectangles exercise the pipeline without measuring recognition accuracy.
 - **Names and dots** — each thing the walk placed has a dot at its spot on the camera. Three at most carry a name with the live distance, each shrinking to its dot after 3 s, and dots that crowd merge into a count (`tests/unit/node/footprint_camera.test.ts`). [Quest photo tags](docs/targets/meta-quest.md#review-photo-tags) stay in image coordinates.
 - **Onboarding Overlay** — 2-step interactive overlay guiding users through permission prompts and walking speed. Its second step lists this install's setup status (see [First-run setup status and settings](#first-run-setup-status-and-settings)). Bypasses automatically on CI/mocks and replays on help button click.
-- **The coach** — one sentence under the camera's top row says what to do now. One function picks it, in one order, and it changes at most every 4 s unless something blocks, such as a room too dark to scan. The scan's verdict reads as Keep going, Nearly there or Looks complete, and at Ready Finish fills (`tests/unit/node/footprint_camera.test.ts`).
-- **The camera** — the Recording timer, the Sending pill and More along the top, the live floor map at the bottom left and Things and Finish at the bottom (`tests/unit/node/footprint_camera.test.ts`). Finish opens a sheet over the running camera with the walk's floor map, its verdict, a room name suggested from the things found and the place it saves into. Save room sends the scan with a bar that counts its bytes. A saved room goes back to Home with a toast. A scan the server or the connection didn't take stays on this phone, listed under Scans on this phone with Try again and Delete (`tests/unit/node/footprint_finish.test.ts`, `tests/mock-footprint-finish.spec.ts`). Auto-capture is on when a scan starts, until you turn it off, and the shutter shows only while it is off.
+- **The coach** — a short suggestion near the camera tells you what to do next. One function picks it, in one order, and it changes at most every 4 s unless something blocks, such as a room too dark to scan. The scan's verdict reads as Keep going, Nearly there or Looks complete, and at Ready Finish fills (`tests/unit/node/footprint_camera.test.ts`).
+- **The camera** — in the fitted phone layout, the picture stays above the controls in portrait and to their left in landscape. Tap the map to inspect coverage. Use **More** for walk options and the green orb to ask about tags ([phone layout tests](tests/mock-native-ar.spec.ts)). Finish opens a sheet over the running camera with the walk's floor map, its verdict, a room name suggested from the things found and the place it saves into. Save room sends the scan with a bar that counts its bytes. A saved room goes back to Home with a toast. A scan the server or the connection didn't take stays on this phone, listed under Scans on this phone with Try again and Delete (`tests/unit/node/footprint_finish.test.ts`, `tests/mock-footprint-finish.spec.ts`). Auto-capture is on when a scan starts, until you turn it off, and the shutter shows only while it is off.
 - **Accidental leave guards**: Back during a walk asks Leave this scan? (Save room, Keep scanning or Discard scan). Closing or reloading the tab asks the browser's question while the walk holds data.
 - **Quality-gated export** — Gating manual exports behind a confirmation prompt when scan quality is poor (`needs-rescan`). Displays a "View in 3D →" quick redirect link in the scan sheet's footer on successful export.
-- **Things and More**: Things lists what the walk found, the unsure ones first under Check these: Yes keeps the name, Rename changes it and Remove takes it off with Undo. A tap on a dot opens its card. A tap on a count bubble lists the things it stands for. Add a thing tags one the AI missed with a tap on it. More holds Photos for 3D, Pause photos, Add a thing, Record a person here, Room outline on a LiDAR iPhone, Check it lines up on a lined-up walk, Scanning tips and Discard scan, which asks first (`tests/unit/node/footprint_walk.test.ts`, `tests/mock-footprint-walk.spec.ts`).
+- **Things and More**: Things lists what the walk found, the unsure ones first under Check these: Yes keeps the name, Rename changes it and Remove takes it off with Undo. A tap on a dot opens its card. A tap on a count bubble lists the things it stands for. Add a thing tags one the AI missed with a tap on it. More holds Photos for 3D, Pause photos, Add a thing, Room outline on a LiDAR iPhone, Check it lines up on a lined-up walk, Scanning tips and Discard scan, which asks first (`tests/unit/node/footprint_walk.test.ts`, `tests/mock-footprint-walk.spec.ts`).
 - **Session persistence** — every scan is saved to IndexedDB; browse, reload, edit, or delete past sessions from the History sheet.
 - **GLTF export** — exports the full scan (point cloud + camera path + labelled boxes) as a `.glb` file, saved locally and uploaded to the server.
 - **Role-scoped Place links** — view, comment, edit, scanner, and owner links carry capability tokens; regular project manifests redact stored tokens, and sign-in, `WORLD_STRICT_AUTH=1` or `SCAN_REQUIRE_AUTH=1` turns on [strict world authorisation](#strict-world-authorisation) on the `/worlds/<slug>` routes.
 - **Processing queue** — one world-job queue ([the job types](docs/architecture.md#world-job-types--processing-worldsslugjobs)). Most types have a worker, among them LingBot-Map reconstruction, splat training, finishing and detection, floor plans, the push to Companion Memory and the Place's `.world.glb` export. Four have none and complete as `No-op:`: `ingest`, `extract-layers`, `merge-points` and `semantic-pass` (`src/shared/placeholder-jobs.ts`, `tests/unit/node/honest_placeholders.test.ts`). `depth-reconstruct` fuses a capture's depth maps into the scan's LiDAR layer, and `align-scan` queues an alignment check for each scan nothing has placed yet.
-- **Automatic scan optimization** — every upload is queued as an `optimize-scan` WorldJob (single-flight, crash-recovering): quantization + Draco + point-cloud LODs (`.opt.glb`, `.lodN.glb`, `.manifest.json`), roughly halving file size.
+- **Automatic scan optimization** — every upload is queued as an `optimize-scan` WorldJob for quantization, Draco and point-cloud levels of detail. The [job pump](tests/unit/server/world_job_pump.test.ts) defaults to serial processing and supports limited parallel work on independent workers.
 - **Keyframe streaming** — once you have allowed camera frames, each scan streams pose+intrinsics-tagged keyframes to the server while you walk (Photos for 3D under More turns it off for the walk; Pause photos holds it): reconstruction-ready `FrameObservation` sidecars under `scans/sessions/`. The native iOS app also locks exposure, sends its measured lens, holds back blurred frames and takes them more densely ([mobile/README.md](mobile/README.md#keyframes-on-ios)).
 - **Live geometry to desktop** — the WebRTC live stream also carries point-cloud deltas, detections, and camera pose; the desktop editor shows the scan growing in real time.
 - **Companion Scan Editor**: `/editor` shows a place's rooms in 3D and on a plan. Move and name things, line scans up, measure, choose what is drawn and share. Scans stand in a shared ENU Place frame and load LOD-first (Draco-aware).
@@ -764,6 +659,7 @@ Everything downstream of a capture — poses, points, splat, segmentation — is
 | [COLMAP](https://colmap.github.io) | `colmap-poses`, and the automatic pose solve inside `splat-train` | `COLMAP_BIN` if set (taken at its word), else PATH, else `~/.local/micromamba/envs/colmap/bin/colmap` |
 | [Brush](https://github.com/ArthurBrussee/brush) (default splat backend) | `splat-train` | `BRUSH_BIN`, else `~/brush/target/release/brush-cli` |
 | [Spirula Studio](https://github.com/harry7557558/spirula-studio) (alternative splat backend, `SPLAT_BACKEND=spirula`) | `splat-train` | `SPIRULA_BIN`, else `~/opt/spirula/spirula`, `~/.local/bin/spirula`, `/usr/local/bin/spirula` |
+| [SplatKit](mobile/ios/SplatKit/) on a Metal host (`SPLAT_BACKEND=splatkit`) | `splat-train` | `SPLATKIT_BIN` points to `scan-splat-solve`. See the [driver tests](tests/unit/server/splatkit_train.test.ts). |
 | LingBot-Map / SenseNova / panoptic segmenter | their own job types | a venv interpreter named by env var — see the sections below and `.env.example` |
 
 **`which colmap` finding nothing does not mean COLMAP is missing.** The supported install is a micromamba environment (`~/.local/micromamba/envs/colmap/bin/colmap`), which is not on a normal login PATH — so `command -v colmap` reports nothing on a box where COLMAP is installed and working. That is why `resolveColmapBin()` (`server/colmap/colmap_poses.ts:177`) probes that path after PATH, and why the manifest records the absolute binary it actually ran. Check `params.colmapBin` in a session's `colmap-poses.manifest.json` before concluding anything from `which`. The same shape applies to Brush and Spirula, neither of which is normally on PATH either.
@@ -902,6 +798,8 @@ When Companion Hub hosts the scanner, the Hub fills the memory and inference val
 
 ### Companion Account sign-in
 
+**Already paired on a phone?** Open **Settings → Account** for **Scan sign-in QR**, **Enter code**, **Switch account** and **Sign out**. You can cancel a new invitation and keep the current account. [See the account screen](docs/images/screens/current/account.png) · [Pairing checks](tests/mock-pair-entry.spec.ts)
+
 **Sign in a phone or headset.** On a signed-in computer, open **Sign in another device** or
 `/pair.html`. Use **Enlarge QR code** to make the same invitation easier to see. Keep the tab
 open and choose **Scan sign-in QR** on the phone or **Scan QR** on Quest. For manual entry,
@@ -1017,10 +915,10 @@ So a signed-in person who opened the editor with no world token, as the scanner 
 │   ├── scan_id.ts / scan_index.ts / session_id.ts / thing_match.ts / sensenova_vision.ts / exec_probe.ts
 │   ├── repo-root.ts            #   REPO_ROOT — resolves paths outside server/ (scripts/, public/models/)
 │   ├── migrations/             #   migrate_jobs.ts, migrate_scan_ids.ts (one-shot data migrations)
-│   ├── world/                  #   world_job_pump.ts (single-flight WorldJob pump), world_lock.ts,
+│   ├── world/                  #   world_job_pump.ts (serial by default), world_lock.ts,
 │   │                           #     world_membership.ts, world_prune.ts
-│   ├── splat/                  #   splat_train.ts (Brush) + spirula_train.ts (Spirula Studio) — the
-│   │                           #     two SPLAT_BACKEND drivers behind one job type; splat_detect.ts
+│   ├── splat/                  #   splat_train.ts, spirula_train.ts and splatkit_train.ts
+│   │                           #     share the splat-train job type. splat_detect.ts
 │   │                           #     (OWLv2), splat_finish.ts (@playcanvas/splat-transform),
 │   │                           #     splat_clean.ts (its opt-in clean-up of faint blobs),
 │   │                           #     splat_align.ts, splat_train_dataset.ts
@@ -1318,16 +1216,17 @@ The same section of the editor that shows the LingBot-Map points downloads them,
 
 See [docs/pipelines/lingbot-map.md](docs/pipelines/lingbot-map.md) for the full architecture diagram, UI walkthrough with screenshots, test setup, and CC-BY clip provenance.
 
-### Splat training backends (Brush or Spirula Studio)
+### Splat training backends
 
-`splat-train` is **one job type with two interchangeable drivers**, chosen by `SPLAT_BACKEND`:
+Choose one `SPLAT_BACKEND` value for the server’s `splat-train` job. The [server selector](server/main.ts) uses Brush when the setting is missing or unrecognized.
 
-```bash
-export SPLAT_BACKEND=brush      # default — omit it and you get this
-export SPLAT_BACKEND=spirula    # Spirula Studio instead
-```
+| Value | Driver | Where to check |
+| --- | --- | --- |
+| `brush` | Brush | [Training walkthrough](docs/pipelines/splat-train.md) |
+| `spirula` | Spirula Studio | [Spirula driver](server/splat/spirula_train.ts) |
+| `splatkit` | SplatKit on Metal | [Solver tests](tests/unit/server/splatkit_train.test.ts) |
 
-Nothing downstream changes with the choice. Both land `<base>.splat.ply` and `<base>.splat-train.manifest.json` under `scans/`, and `splat-finish` / `splat-detect` consume those by name, so a backend switch is a deployment decision rather than a code change (`server/main.ts:3547-3549`). An unrecognised value falls back to Brush rather than failing the job — a typo'd env var must not stop a fleet from reconstructing. The manifest's `tool` field (`"brush"` / `"spirula"`) records which driver produced a given artifact, so "why does this scan look different" is answerable after the fact.
+Check the manifest’s `tool` field to identify the trainer for a saved result. A successful run writes `<base>.splat.ply` and `<base>.splat-train.manifest.json`. SplatKit can also keep a [solver log](server/splat/splatkit_train.ts).
 
 **Brush is the default and stays the default.** Its number on the known-good fixture (`scans/sess-video-20260830-033839.splat-train.manifest.json`, 32 keyframes, COLMAP-solved 32/32): 15 000 iterations → 246 838 gaussians, 37.5 MB, 166 s. The head-to-head against Spirula on that same session — and the reason "Spirula is faster" is the wrong summary of it — is in [docs/pipelines/splat-train.md § Measured A/B](docs/pipelines/splat-train.md); the criteria that would move the default are [ADR 0007](docs/adr/0007-splat-backends-are-selectable-and-a-rotation-only-sweep-is-not-a-reconstruction-capture.md), item 7.
 
@@ -1356,6 +1255,8 @@ For the two-story-house field acceptance protocol see [docs/testing/HOUSE_VALIDA
 ---
 
 ## Testing
+
+With Node 26, the project dependencies and Playwright browsers installed, use `npm run docs:screens` to refresh the [local screenshot tour](docs/images/screens/current/README.md#refresh-the-images). Use `npm run test:companion:sim` to generate the [conversation review](docs/product/SCANNER_REHEARSALS.md). Both runs use disposable local services.
 
 ```bash
 # Hermetic gate — the server, frontend and test type-checks, the server suite, and

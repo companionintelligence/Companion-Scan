@@ -1,5 +1,7 @@
 # Wave: 02-typed-event-payloads
 
+> **Event payloads.** Trace a message from the live API through the [server event tests](../../../tests/unit/server/server_core_events.test.ts) before changing the payload definitions in this plan.
+
 Give every `/events` WebSocket message a real, discriminated-union TypeScript type —
 not just the string-constant names foundation-updates/0006 gives them, but their full
 payload shape, checked at both the `broadcast()` call site and every consumer switch.

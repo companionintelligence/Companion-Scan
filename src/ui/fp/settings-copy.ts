@@ -23,6 +23,8 @@ export const SETTINGS_COPY = {
   selectedProfile: 'Selected',
   back: 'Home',
   serverHeading: 'Your server',
+  deviceHeading: 'This device',
+  supportHeading: 'Help and privacy',
   connected: 'Connected',
   notAnswering: 'Not answering',
   namingReady: 'Naming things: Ready',

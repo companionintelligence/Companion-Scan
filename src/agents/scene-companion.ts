@@ -15,7 +15,7 @@ export interface SceneReply {
   local?: boolean
   source?: string
   evidence?: string[]
-  actions?: Array<{ id: string; label: string }>
+  actions?: Array<{ id: string; label: string; icon?: LucideName }>
   /** Local camera intent only. Never hydrate this field from a server response. */
   cameraAction?: string
 }
@@ -43,6 +43,17 @@ const examples: Array<[LucideName, string, string, string[]]> = [
   ['search', 'Check my packing', 'Help me pack. Which travel items should I double-check before leaving?', ['suitcase', 'backpack', 'charger', 'headphones']],
   ['scan-line', 'Document a move-in', 'Make a short move-in photo checklist for this room. What is missing from the scan?', ['door', 'outlet', 'window', 'wall']],
 ]
+
+function actionIcon(id: string): LucideName {
+  if (id.startsWith('find:')) return 'locate-fixed'
+  switch (id) {
+    case 'photos': return 'images'
+    case 'plan': return 'map'
+    case 'more': return 'ellipsis'
+    case 'guide': return 'scan-line'
+    default: return 'box'
+  }
+}
 
 function control(name: string, icon: LucideName): HTMLButtonElement {
   const button = document.createElement('button')
@@ -333,9 +344,8 @@ export function mountSceneCompanion({ host, surface, scope, ask, onAction, walkL
     }
     if (onAction) for (const action of reply.actions ?? []) {
       if (tools.isConnected && action.id === 'guide') continue
-      const button = document.createElement('button')
-      button.type = 'button'
-      button.textContent = action.label
+      const button = control(action.label, action.icon ?? actionIcon(action.id))
+      button.append(action.label)
       button.onclick = () => {
         refresh()
         if (!log.contains(button) || !key || active) return

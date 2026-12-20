@@ -1,5 +1,7 @@
 # 10-4d-person-capture
 
+> **Capture availability.** New person capture is off by default. Check [the capture choices](../../../tests/unit/node/capture_intent.test.ts) and [existing 4D playback](../../../tests/unit/node/splat4d_window.test.ts) independently.
+
 Teaches Companion Scan to capture **a person**, not just the room around them.
 
 Every capture path in this repo today produces a static place: a walkthrough of an empty space,

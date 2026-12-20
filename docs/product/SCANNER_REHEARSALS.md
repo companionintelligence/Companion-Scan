@@ -10,6 +10,10 @@ The highest friction came from losing the current task. Changing an account look
 | --- | --- | --- | --- |
 | High | Signing in from a paired phone | **Settings → Account** collects status, QR sign-in, code entry, switching, sign-out and the external management link. Switching requires approval. Pending uploads stay reachable. If sign-in is disabled the management link remains available without an empty Account page. | [Account](../../tests/mock-account-chip.spec.ts), [pairing](../../tests/mock-pair-entry.spec.ts), [settings](../../tests/unit/node/footprint_settings.test.ts) |
 | High | Picking an unfinished capture mode | People capture is off by default, including launch intent handling. Existing recordings remain accessible. | [Home](../../tests/mock-footprint-home.spec.ts), [intent](../../tests/unit/node/capture_intent.test.ts) |
+| High | Switching accounts with uploads pending | The native queue checks the original server and verified account before replay. A different account cannot send those records. Older entries without a verified owner stay on the device. | [Held upload tests](../../tests/unit/node/wp-held-uploads.test.ts) |
+| High | Searching a long list of tags while walking | Open **Find a tag** and start typing. Matches update as tags arrive. The filter stays local and the draft survives. When asking for a named tag, the exact name takes priority over removing “the” or “my”. | [Live search](../../tests/mock-rescan-guide.spec.ts), [name matching](../../tests/unit/node/scene_client.test.ts) |
+| Medium | Unable to reach a ceiling or another missing surface | Choose **Skip** to keep going. The missing surface still counts as missing. Start **Guide rescan** again to return to it. Tracking interruptions still need recovery. | [Camera guide](../../tests/mock-native-ar.spec.ts), [guide logic](../../tests/unit/node/rescan_guide.test.ts), [XR controls](../../tests/unit/node/xr_session_panel_scene.test.ts) |
+| Medium | Rotating the editor on a short screen | Use the landscape room list and **Show** menu to switch views. Escape closes the menu and restores focus to its button. | [Editor navigation](../../tests/mock-editor-navigation.spec.ts) |
 | High | Giving a command and then having to press Find again | **Find a tag** and **Guide rescan** stay within reach. Send “Highlight the desk” to return to the camera. Rings mark visible matches. For an off-camera sighting use the direction when available or **List**. | [Automatic actions](../../tests/mock-rescan-guide.spec.ts), [camera controls](../../tests/mock-phone-guide-dock.spec.ts) |
 | High | Mistaking a tentative label for something available to use | The live summary flags uncertain sightings. Explicit requests for confirmed ingredients pause for confirmation. A tentative fort material offers a targeted check. The assistant cannot establish containment from live counts. | [Conversation](../../tests/unit/server/scene_agent_conversation.test.ts) |
 | High | Carrying an old answer into another room | The scoped conversation resets and suggestions refresh as the selection changes. Two selected walks can be compared by recorded label counts. Counts cannot establish physical movement. | [Selection and reset](../../tests/mock-scene-companion.spec.ts), [saved evidence](../../tests/unit/server/scene_agent_routes.test.ts) |
@@ -60,6 +64,10 @@ node tests/support/review-companion.ts test-results/companion-sim/local.jsonl
 ```
 
 Use `--scene "Pillow fort"` with the rehearsal command alone to rerun a single case. The portable report requires all ten. Model responses vary. Read both turns and check for overconfidence, claims of physical action, invented measurements or unconfirmed ingredients.
+
+## Check how a question is interpreted
+
+Ask “How many monitors are there?” with the [office fixture](../../tests/support/companion-cases.ts) open. There are two sightings and one needs checking. Then ask “How many monitors are there and how many keyboards?” The second question needs two answers. The single-label counter should yield to the assistant instead of returning one total. Repeat with “How many apples do I need for six pies?” to check that a recipe question does not become a room count. [Conversation tests](../../tests/unit/server/scene_agent_conversation.test.ts)
 
 ## Remaining validation
 

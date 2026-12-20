@@ -1,5 +1,7 @@
 # Wave: 07-scan-identity
 
+> **Upload identity.** When tracing two uploads with the same identifier, check [restart handling](../../../tests/unit/server/scan_upload_restart.test.ts) and [save replay](../../../tests/unit/server/scan_upload_replay.test.ts).
+
 Four tickets on one question the system currently cannot answer: **which scan is this?**
 
 They are one wave because they are one failure. A scan's identity is derived from the

@@ -64,11 +64,13 @@ export interface PlaceSwitcherOptions {
 }
 
 /**
- * A place's plan at 64 px, with no names and no dots, or the blank tile when there is nothing to draw. The tile is hidden
+ * A place's plan at 64 px, with no names and no dots, or a location icon when there is nothing to draw. The tile is hidden
  * from a screen reader, so the drawing isn't named: the card says its place.
  */
 function drawCardPlan(doc: Document, tile: Element, plan: readonly PlacedRoom[]): void {
-  tile.replaceChildren(...(plan.length ? [drawPlacePlan(doc, plan, { place: '', alt: '', width: 64, height: 64, thumb: true }).svg] : []))
+  tile.replaceChildren(plan.length
+    ? drawPlacePlan(doc, plan, { place: '', alt: '', width: 64, height: 64, thumb: true }).svg
+    : iconEl(doc, 'map-pin', 24))
 }
 
 function placeCard(doc: Document, card: PlaceCard, current: boolean, onOpen: () => void): HTMLButtonElement {

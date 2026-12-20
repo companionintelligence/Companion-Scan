@@ -4,6 +4,12 @@ Use a local simulator capture, with one directory per environment. Keep the raw 
 
 For one field with both appearance and surface occupancy, see [joint training, texture fusion and GLB export](JOINT.md). The original presets below are useful comparison baselines.
 
+## Check coverage before training
+
+Run `python3 test_plan_simulator_views.py` and `python3 test_supplement_path.py` in this directory with NumPy installed. The [planner tests](test_plan_simulator_views.py) and [supplemental path tests](test_supplement_path.py) check view selection without an XR runtime.
+
+For a room comparison, keep the same source archive and evaluation views across fits. Check ceiling coverage, openings and furniture edges in geometry and textured views. Record the scene, capture path and missing views alongside the result. See [Meta replay](../../docs/testing/META_SIMULATOR_REPLAY.md) and [reconstruction review](../../docs/testing/RECONSTRUCTION_REVIEW.md).
+
 ## Fit a field
 
 This is a lab tool. Training requires CUDA PyTorch, NumPy, Pillow, a C++17 compiler and FFmpeg with libx264. Use a new output directory for each fit. Set `CAPTURES` and `WORK` to absolute paths. Run from the repository root.

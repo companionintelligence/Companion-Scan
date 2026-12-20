@@ -17,31 +17,15 @@ their own; each is pointed at a Scan server by its https address.
 - **Behind Vite.** Phones and browsers reach the API through Vite on `:5173`, which serves the web
   app over HTTPS and proxies the API routes, in development (`npm run dev`) and in production
   (`vite preview`, [DEPLOY.md](../operations/DEPLOY.md)).
-- **One job system.** Every background job is a `WorldJob`, run by the single-flight pump in
-  `server/world/world_job_pump.ts`, with crash recovery, dedupe, bounded history and a check for a job
-  that nothing runs ([ADR 0003](../adr/0003-merged-job-system.md)). Every upload queues an `optimize-scan` job
-  (`server/pipeline.ts`: quantization, Draco and point-cloud LODs). There are twenty-seven job
-  types, and a client may queue twenty-four of them by name (all but `optimize-scan`, `scan-delete` and
-  `session-delete`). Four (`ingest`, `extract-layers`, `merge-points`, `semantic-pass`) are No-op
-  placeholders that complete without doing anything, and every other type has a runner
-  (`tests/unit/node/honest_placeholders.test.ts`). They are
-  listed in [architecture.md](../architecture.md#world-job-types--processing-worldsslugjobs).
-- **Reconstruction.** Two pipelines run as `WorldJob`s: the fast GLB optimizer above, and the
-  slower chain of poses (LingBot-Map, or COLMAP with a quality verdict), Gaussian-splat training
-  (Brush by default, or Spirula Studio, chosen by `SPLAT_BACKEND`), then splat detection, alignment
-  and compression. A LingBot-Map cloud also gets a 2D floor plan (`floor-plan`, numpy on the CPU),
-  fitted to the capture's AR poses, so in metres when the capture measured in metres. A person
-  capture is reconstructed off-box in `subsystems/4d-capture/`
-  ([ADR 0006](../adr/0006-person-capture-is-a-calibrated-take-and-densification-is-a-subsystem.md)).
+- **One job queue.** The [job pump](../../tests/unit/server/world_job_pump.test.ts) runs serially by default and can schedule independent work in parallel. The [job catalog](../architecture.md#world-job-types--processing-worldsslugjobs) distinguishes client requests from internal jobs such as upload optimization. Ordinary editor builds hide [unfinished actions](../../tests/unit/node/honest_placeholders.test.ts).
+- **Reconstruction.** Start with the saved geometry, photos and available camera poses. LingBot-Map or COLMAP can provide poses for training. The [splat backend](../../README.md#splat-training-backends) can be Brush, Spirula Studio or SplatKit. Check [the model and its quality evidence](../pipelines/splat-train.md) before sharing. New person capture is [disabled by default](../product/SCANNER_REHEARSALS.md). Its separate processing path is described in [ADR 0006](../adr/0006-person-capture-is-a-calibrated-take-and-densification-is-a-subsystem.md).
+- **Ask Companion.** A live request uses a bounded summary. A saved request reads the selected Place and visits. [Conversation tests](../../tests/unit/server/scene_agent_conversation.test.ts) exercise evidence and follow-ups. Use [scoped access](../operations/AGENT_MCP.md) for external assistants.
 - **Optional tools.** Every reconstruction tool is an external program the server runs. A missing
   one makes its job complete as `skipped` with a `remediation`, so a box with none of them still
   runs the whole queue. Since wave 14 that includes `memory-push` without Companion Memory, a
   LingBot-Map interpreter that is not found and a `node` for splat-finish that is not found. A tool
   that is found and fails to start for another reason still fails the job.
-- **Inference.** `INFERENCE_MODE` picks the engine: `ollama` (the default, running
-  `OLLAMA_MODEL`, `qwen3-vl:4b` unless set), `onnx` (the bundled `LiquidAI/LFM2.5-VL-1.6B-ONNX`) or
-  `mock` (a deterministic colour-blob engine for tests). The on-device WebGPU path runs in the
-  browser and needs no server ([README.md](../../README.md#inference)).
+- **Inference.** Choose `ollama` (default), `onnx`, `grounding-dino` or the deterministic `mock` engine with `INFERENCE_MODE`. See the [Grounding DINO tests](../../tests/unit/server/inference_grounding_dino.test.ts) and [inference setup](../../README.md#inference). The optional browser WebGPU path runs on the client.
 - **Sign-in and origins.** "Sign in with Companion Account" (CI-Portal OIDC, `server/portal_auth.ts`)
   is off unless `PORTAL_OIDC_ENABLED` is on. With it on and `SESSION_SECRET` unset, the key that
   signs sessions is made on the first start and kept in the worlds folder (`server/session_secret.ts`),

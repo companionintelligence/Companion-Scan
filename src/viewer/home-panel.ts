@@ -20,7 +20,7 @@ import {
 export type PanelTab = 'rooms' | 'things' | 'scans' | 'photos' | 'notes'
 
 export const TAB_WORDS: Readonly<Record<PanelTab, string>> = { rooms: 'Rooms', things: 'Things', scans: 'Scans', photos: 'Photos', notes: 'Notes' }
-const TAB_ICONS: Readonly<Record<Exclude<PanelTab, 'rooms'>, LucideName>> = { things: 'box', scans: 'footprints', photos: 'images', notes: 'notebook-pen' }
+const TAB_ICONS: Readonly<Record<PanelTab, LucideName>> = { rooms: 'map', things: 'box', scans: 'footprints', photos: 'images', notes: 'notebook-pen' }
 
 /** The lists the panel has: a place's, or a room's. */
 export function panelTabs(room: string | null): PanelTab[] {
@@ -303,7 +303,7 @@ export function createHomePanel(host: HomePanelHost, doc: Document = document): 
     for (const [id, word] of Object.entries(TAB_WORDS) as Array<[PanelTab, string]>) {
       const tab = at<HTMLButtonElement>(`tab-btn-${id}`)
       tab.hidden = !shown.includes(id) || host.failed() || (host.ready() && host.rooms().length === 0)
-      tab.textContent = word
+      if (!tab.querySelector('svg')) tab.replaceChildren(iconEl(doc, TAB_ICONS[id], 17), word)
     }
     const entry = (id: PanelTab, lead: Element): HTMLElement => {
       const el = h(doc, 'button', '', { type: 'button', 'data-rail': id, 'data-key': id }, [lead, TAB_WORDS[id]])
@@ -320,7 +320,7 @@ export function createHomePanel(host: HomePanelHost, doc: Document = document): 
       mini.append(svg)
     } else if (!host.failed() && (!host.ready() || opening())) mini.append(waitBar(null, ' is-thumb'))
     else mini.append(iconEl(doc, 'map', 20))
-    fill(rail, [entry('rooms', mini), ...shown.filter((id) => id !== 'rooms').map((id) => entry(id, iconEl(doc, TAB_ICONS[id as keyof typeof TAB_ICONS], 20)))])
+    fill(rail, [entry('rooms', mini), ...shown.filter((id) => id !== 'rooms').map((id) => entry(id, iconEl(doc, TAB_ICONS[id], 20)))])
   }
   const drawFloors = (): void => {
     const floors = host.floors()

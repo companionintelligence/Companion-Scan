@@ -158,12 +158,12 @@ class Rig {
     return (this.panel as unknown as { state: PanelState }).state
   }
 
-  /** Points the controller at the middle of a panel button. */
-  aimAtButton(action: string): void {
+  /** Points the controller at a panel button, centered unless aiming near an edge. */
+  aimAtButton(action: string, across = 0.5): void {
     const placement = (this.panel as unknown as { placement: { position: Vec3; yaw: number } }).placement
     const button = panelButtons(this.state).find((b) => b.action === action)
     assert.ok(button, `the card has a ${action} button: ${panelButtons(this.state).map((b) => b.action).join(', ')}`)
-    const target = panelPointToWorld(button.x + button.w / 2, button.y + button.h / 2, placement)
+    const target = panelPointToWorld(button.x + button.w * across, button.y + button.h / 2, placement)
     const o = this.rayPose.position
     this.rayPose = { position: o, rotation: aimAt({ x: target.x - o.x, y: target.y - o.y, z: target.z - o.z }) }
   }
@@ -213,6 +213,11 @@ test('Export presses the page\'s export button, and not while it is disabled', (
   rig.press('export')
   assert.deepEqual(rig.page.clicks, ['panel-export-glb-btn'], 'a disabled export is not pressed')
   assert.equal(panelButtons(rig.state).find((b) => b.action === 'export')?.enabled, false)
+  rig.page.elements['panel-export-glb-btn']!.disabled = false
+  rig.press('export')
+  assert.equal(rig.page.clicks.length, 1, 'still drawn as disabled when selected')
+  rig.press('export')
+  assert.equal(rig.page.clicks.length, 2, 'enabled after the next frame')
 })
 
 test('the panel\'s press is marked on the page\'s control while its click runs, and only then (review C3)', (t) => {
@@ -499,12 +504,45 @@ test('a tracking reset between presses invalidates the first corner and asks for
   rig.panel.dispose()
 })
 
+test('a disappearing Skip target cannot turn a pinch into Finish before the next XR frame', async (t) => {
+  t.mock.method(console, 'log', () => {})
+  for (const scene of [null, stubScene().scene]) {
+    const rig = new Rig(scene, 'no-images')
+    let ends = 0
+    rig.session.end = async () => { ends++ }
+    const fields: Record<string, unknown> = {
+      '.fp-guide': { hidden: false, classList: { contains: (name: string) => name === 'can-skip' } },
+    }
+    rig.page.elements['camera-hud'] = {
+      ...rig.page.elements['status-text']!,
+      querySelector: (selector: string) => fields[selector] ?? null,
+    } as typeof rig.page.elements[string]
+    rig.tick()
+    rig.aimAtButton('guide', 0.9)
+    // The blocking coach removes Skip. Finish now covers its right edge.
+    fields['.fp-coach.is-block'] = {}
+    rig.select()
+    rig.select()
+    assert.equal(ends, 0)
+    rig.tick()
+    rig.select()
+    await Promise.resolve()
+    assert.equal(ends, 1)
+    assert.deepEqual(rig.page.clicks, ['stop-scan-btn'])
+    rig.panel.dispose()
+  }
+})
+
 test('More guides the wearer in XR without starting image capture, including tracking-only preview', (t) => {
   t.mock.method(console, 'log', () => {})
   const { scene } = stubScene()
   const rig = new Rig(scene, 'no-images')
-  const card = Object.assign(new EventTarget(), { hidden: true, classList: { contains: () => false } })
-  card.addEventListener('scan:xr-guide', () => { card.hidden = false })
+  let skips = 0
+  const card = Object.assign(new EventTarget(), { hidden: true, classList: { contains: (name: string) => name === 'can-skip' } })
+  card.addEventListener('scan:xr-guide', () => {
+    if (!card.hidden) skips++
+    card.hidden = false
+  })
   card.addEventListener('scan:xr-dismiss-guide', () => { card.hidden = true })
   const fields: Record<string, unknown> = {
     '.fp-guide': card, '.fp-guide-title': { textContent: 'Look up along the ceiling edge.' },
@@ -521,6 +559,9 @@ test('More guides the wearer in XR without starting image capture, including tra
   assert.equal(rig.state.walk?.page, 'walk')
   assert.match(rig.state.walk?.coach ?? '', /ceiling edge/)
   assert.match(rig.state.walk?.context ?? '', /0 → 0/)
+  assert.equal(rig.state.walk?.guide, 'skippable')
+  rig.press('guide')
+  assert.equal(skips, 1)
   rig.press('more')
   rig.press('dismiss-guide')
   assert.equal(card.hidden, true)

@@ -5,16 +5,34 @@ import { RescanGuide, type GuideSample } from '../../../src/capture/rescan-guide
 const chair = { key: 'chair-1', kind: 'chair', observedIndex: 10, unsure: true }
 const sample: GuideSample = { scope: 'walk-1', captureIndex: 20, tracking: true, tags: [chair], gap: 'left', seen: 4 }
 
+test('skip defers an unreachable surface for this guide without inventing measurements', () => {
+  const guide = new RescanGuide(sample.scope)
+  const walk = { ...sample, planes: Object.freeze({ floors: 1, ceilings: 0, walls: 0 }) }
+  assert.equal(guide.update(walk)!.canSkip, true)
+  assert.equal(guide.update({ ...walk, tracking: false })!.canSkip, false)
+  assert.match(guide.update(walk)!.title, /ceiling/)
+  guide.next(true)
+  assert.match(guide.update(walk)!.detail, /Wall not detected yet/)
+  guide.next(true)
+  assert.deepEqual(guide.update(walk)!.keys, [chair.key])
+  assert.equal(guide.update(walk)!.canSkip, false)
+  const restarted = new RescanGuide(sample.scope)
+  assert.match(restarted.update(walk)!.detail, /Ceiling not detected yet/)
+  const measured = restarted.update({ ...walk, planes: { ...walk.planes, ceilings: 1 } })!
+  assert.equal(measured.done, true)
+  assert.equal(measured.canSkip, false)
+})
+
 test('measured surfaces take priority, never inferred from pose, tiles or an unavailable map', () => {
   const guide = new RescanGuide(sample.scope)
   const empty = { floors: 0, ceilings: 0, walls: 0 }
-  assert.match(guide.update({ ...sample, planes: empty })!.detail, /Floor planes · 0 → 0/)
+  assert.match(guide.update({ ...sample, planes: empty })!.detail, /Floor not detected yet/)
   assert.equal(guide.update({ ...sample, seen: 9 })!.done, false)
   const floor = { ...sample, planes: { ...empty, floors: 1 } }
   assert.equal(guide.update({ ...floor, tracking: false })!.done, false)
   assert.match(guide.update(floor)!.detail, /Floor planes · 0 → 1/)
   const next = new RescanGuide(sample.scope)
-  assert.match(next.update(floor)!.detail, /Ceiling planes/)
+  assert.match(next.update(floor)!.detail, /Ceiling not detected yet/)
   assert.equal(next.update({ ...sample, planes: { ...floor.planes, ceilings: 2 } })!.done, true)
   assert.equal(next.update({ ...sample, scope: 'walk-2' }), null)
 })

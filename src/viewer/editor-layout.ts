@@ -324,7 +324,12 @@ export function wireMenuDismiss(doc: Document = document): void {
     for (const menu of menus) {
       const held = menu.contains(doc.activeElement)
       menu.open = false
-      if (held) menu.querySelector('summary')?.focus()
+      if (held) {
+        const behindMore = (menu.id === 'account-menu' || menu.id === 'help-menu')
+          && doc.defaultView?.matchMedia?.(NARROW_LAYOUT_QUERY).matches
+        const trigger = behindMore ? doc.getElementById('rest-menu') : menu
+        trigger?.querySelector('summary')?.focus()
+      }
     }
   }, { capture: true })
 }
@@ -392,7 +397,17 @@ export function arrangeEditorLayout(moved: () => void = () => {}, doc: Document 
     entry.addEventListener('click', () => {
       ;(doc.getElementById('rest-menu') as HTMLDetailsElement).open = false
       const menu = doc.getElementById(entry.dataset['opens']!) as HTMLDetailsElement | null
-      if (menu) menu.open = true
+      if (!menu) return
+      // Help and Account have hidden summaries in this layout. Wait for the
+      // phone popover to open before handing focus to its heading.
+      menu.addEventListener('toggle', () => {
+        const heading = menu.querySelector<HTMLElement>('.ed-pop-title')
+        if (heading && menu.open) {
+          heading.tabIndex = -1
+          heading.focus({ preventScroll: true })
+        }
+      }, { once: true })
+      menu.open = true
     })
   }
   return createEditorPanels(moved, doc)

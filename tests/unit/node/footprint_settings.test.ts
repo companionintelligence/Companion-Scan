@@ -209,8 +209,15 @@ test('A31: Your server with its state, then Account, Memory and Photos for 3D, t
   assert.equal(page.querySelector('[role="switch"]')?.getAttribute('aria-checked'), 'true')
   assert.ok(rowTitled(page, 'Delete photos this phone sent')?.classList.contains('is-danger'), 'a red icon, Text words')
   assert.deepEqual(lists[1]!.querySelectorAll('.fp-row-title').map(text), [
-    'Location', 'Appearance', 'Scan environment', 'Help and tips', 'Privacy policy', 'Legal notices', 'Other devices', 'About',
+    'Location', 'Appearance', 'Scan environment',
   ])
+  assert.deepEqual(lists[2]!.querySelectorAll('.fp-row-title').map(text), [
+    'Help and tips', 'Privacy policy', 'Legal notices', 'Other devices', 'About',
+  ])
+  for (const list of lists) for (const row of list.querySelectorAll('.fp-row')) {
+    const icon = row.querySelector('.fp-row-lead')?.querySelector('svg')
+    assert.equal(icon?.getAttribute('aria-hidden'), 'true', 'each settings row has a decorative leading icon')
+  }
   assert.equal(text(rowTitled(page, 'Appearance')?.querySelector('.fp-row-value')), 'Match phone')
   assert.equal(rowTitled(page, 'Appearance')?.querySelectorAll('.fp-row-trail').length, 1, 'a value and a chevron')
   for (const title of ['Help and tips', 'Privacy policy', 'Legal notices']) rowTitled(page, title)!.click()
@@ -253,7 +260,8 @@ test('a site without a server: No server here, how to set one up and nothing tha
   const settings = openSettings(asDocument(doc), { ...VIEW, server: null, siteWithoutServer: true, memory: null, account: { state: 'hidden' }, naming, waiting: 0 }, h)
   let page = top(doc)
   const titles = () => page.querySelectorAll('.fp-list')[0]!.querySelectorAll('.fp-row-title').map(text)
-  assert.deepEqual(titles(), ['No server here'], 'no Photos for 3D and no Delete photos: none went anywhere')
+  assert.deepEqual(titles(), ['No server here', 'How to set one up'], 'only status and setup are offered until there is a server')
+  assert.ok(rowTitled(page, 'How to set one up')?.querySelector('.fp-row-lead'))
   assert.equal(text(rowTitled(page, 'No server here')?.querySelector('.fp-row-meta')), 'Scans stay on this phone and nothing gets named.')
   assert.equal(rowTitled(page, 'Where things get named'), undefined, 'a device\'s model comes from the server too')
   page.querySelectorAll('button').find((button) => text(button) === 'How to set one up')!.click()
@@ -261,7 +269,7 @@ test('a site without a server: No server here, how to set one up and nothing tha
 
   settings.update({ ...VIEW, server: null, siteWithoutServer: true, memory: null, account: { state: 'hidden' }, naming, waiting: 2 })
   page = top(doc)
-  assert.deepEqual(titles(), ['No server here', 'Scans on this phone (2)'])
+  assert.deepEqual(titles(), ['No server here', 'How to set one up', 'Scans on this phone (2)'])
   assert.doesNotMatch(text(rowTitled(page, 'Scans on this phone (2)')), /Waiting to send/, 'they are not going anywhere')
   rowTitled(page, 'Scans on this phone (2)')!.click()
   assert.deepEqual(calls, ['setUpServer', 'openWaiting'])

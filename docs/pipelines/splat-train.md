@@ -792,6 +792,30 @@ in CI, but the served-`.ply` → `SplatMesh` data path is identical to a real ru
 
 ## Screenshots
 
+### Editor walkthrough with synthetic data
+
+The [Chromium fixture](../../tests/mock-splat-train.spec.ts) exercises the editor without running a GPU trainer.
+On a selected scan, choose **Advanced → Advanced queue → Splat train** for a single training job.
+The fixture shows the control and a seeded output. It does not measure training quality.
+
+![Advanced queue with Splat train selected](splat-train/screenshots/viewer-job-dropdown-splat.png)
+
+Open **Splat tools** to choose training options or enter an object prompt.
+
+![Splat tools with training settings and a detection prompt](splat-train/screenshots/toolbox-panel.png)
+
+The following screenshots show what to check at each stage. The video upload test uses a mock response.
+The quality labels describe available artifacts, so even a synthetic splat can reach **Photoreal**.
+
+| Stage | What to look for |
+| --- | --- |
+| Upload | [Home after sending a video](splat-train/screenshots/scanner-upload-video.png) reports the build in progress. |
+| Check quality | Open **Advanced → Map Quality** to see [Preview](splat-train/screenshots/editor-quality-preview.png), the [processing message](splat-train/screenshots/editor-quality-processing.png) or [Photoreal](splat-train/screenshots/editor-quality-photoreal.png). |
+| Inspect the layer | [Splat tools](splat-train/screenshots/viewer-splat-panel.png) contains the visibility switch. Check [loaded layer status](splat-train/screenshots/viewer-splat-panel-loaded.png) and [compression details](splat-train/screenshots/viewer-splat-finish.png). |
+| Review objects | Look for the [detection count](splat-train/screenshots/toolbox-detect.png) above the prompt. |
+
+### Trained model and historical editor
+
 Real Brush output (334,681 gaussians, 15k iterations, trained on the multi-GPU AMD host's
 second RX 7900 XTX in ~6 minutes) loaded in the editor:
 
@@ -804,7 +828,21 @@ in the editor as it was before December 2026. Both are under **Advanced** on a s
 
 ![Advanced queue with splat-train selected](splat-train/screenshots/viewer-queue-splat-train.png)
 
-(The `viewer-splat-panel*.png` shots are captured automatically by
-`tests/mock-splat-train.spec.ts` on every run with the synthetic fixture.)
+### Refresh the synthetic examples
+
+Run the [layer](../../tests/mock-splat-train.spec.ts), [panel](../../tests/mock-splat-toolbox.spec.ts)
+and [quality](../../tests/mock-editor-quality.spec.ts) tests from the repo root.
+The quality test uploads two studios itself, so skip the extra seed data with `COUNT=0`. Run the [test box](../../scripts/test-box.mjs)
+in a separate checkout if another suite is using `.test-run`.
+
+```bash
+export SCAN_SCREENSHOT_DIR="$(mktemp -d)"
+COUNT=0 TEST_BOX_PROJECTS=chromium-mock npm run test:box -- \
+  tests/mock-splat-train.spec.ts tests/mock-splat-toolbox.spec.ts \
+  tests/mock-editor-quality.spec.ts --workers=1
+```
+
+Review the images in `$SCAN_SCREENSHOT_DIR/splat-train/screenshots/` before replacing fixture images.
+Keep the trained model and historical editor images above separate.
 
 See [the replay comparison](../testing/SPLAT_REPLAY.md) for matched image-only and recorded-camera runs.

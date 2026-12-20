@@ -1,5 +1,7 @@
 # Wave: 05-on-device-inference
 
+> **Model selection.** Before enabling inference for a build, check [how the runtime chooses an engine](../../../tests/unit/node/inference_router.test.ts) and [how model files are provisioned](../../../tests/unit/node/model_provisioning.test.ts).
+
 Make the WebGPU inference toggle real. The product offers *"On-device — no data leaves your
 phone"* (`src/ui/panel.ts:268`) and has never been able to honour it. Wave 04 ticket 0004
 gates that control; this wave earns it back.

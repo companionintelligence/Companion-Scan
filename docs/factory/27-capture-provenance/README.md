@@ -1,5 +1,7 @@
 # Wave 27 — Recognition provenance at capture
 
+> **Label provenance.** Trace recognition evidence through [scan source fields](../../../tests/unit/server/scan_source_fields.test.ts) and [exported GLB provenance](../../../tests/unit/node/glb_provenance.test.ts).
+
 Drafted as wave 23; renumbered 27 on rebasing onto main at `a65547f`, whose waves 21 to 24 are its own (wave 25's README).
 
 Planned on 2026-12-08, split out of wave 25. Wave 25 links a tag to a photo geometrically, by projecting the thing's

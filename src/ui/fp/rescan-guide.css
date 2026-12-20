@@ -27,6 +27,9 @@
 .page-scan .fp-camera:not([data-layout="bottom"], [data-layout="right"]):has(.fp-coach.is-block, .fp-coach-hint:not([hidden]), #infer-dialog.visible) .fp-guide,
 .page-scan:has(#project-calibration.fp-marks) .fp-guide,
 .page-scan .fp-camera:is(.is-loading, .is-adding, .is-syncing) .fp-guide { display: none; }
+/* Give one direction at a time. Keep the room name, tracking alerts and sync prompts. */
+.page-scan .fp-camera:has(.fp-guide.can-skip:not([hidden])):not(.is-loading, .is-adding, .is-syncing, :has(#infer-dialog.visible))
+  .fp-coach:not(.is-block):not(:has(.fp-coach-hint:not([hidden]))) .fp-coach-line { display: none; }
 /* On a phone the latest result lives in the dock, outside the picture. Keep the
    guide on the feed, but yield its actions to tracking and reanchor prompts. */
 .page-scan .fp-guide-pause { display: none; font: 600 15px/19px Manrope, system-ui, sans-serif; }

@@ -1,28 +1,21 @@
-# Companion Scan — Documentation Index
+# Companion Scan documentation
 
-Companion Scan turns a phone walk-through or uploaded media from a place you own
-into a private, structured, explorable **4D place record** — captured on phone
-or desktop, composed and reconstructed in the Companion Scan Editor,
-and shareable with scoped capabilities. Inference is
-**engine-agnostic**: `INFERENCE_MODE=ollama` (default) runs whatever
-`OLLAMA_MODEL` is set to (`qwen3-vl:4b` by default — see `npm run setup:models`), `onnx` runs the bundled
-`LiquidAI/LFM2.5-VL-1.6B-ONNX`, and `mock` is a deterministic colour-blob CV
-engine for CI and tests.
+[Project setup](../README.md) · [Current screenshots](images/screens/current/README.md) · [Architecture](architecture.md) · [Release gates](roadmap.md#release-gates)
 
-Docs are grouped by directory, and each doc owns exactly one thing. The
-directory is the grouping — if you are adding a doc, put it in the folder whose
-description it fits rather than at this level.
+## Choose a starting point
 
-| Folder | Owns |
-|---|---|
-| *(this level)* | The two cross-cutting authorities — system design and status — plus the Factory workflow. |
-| [`targets/`](targets/README.md) | One page per device target, and the common server: what each is, what has run on a device, entry points, build, run and test. |
-| [`product/`](product/) | What the product is and how it behaves: vocabulary, user journeys, UI reference. |
-| [`operations/`](operations/) | Running it: deploy, CI, and hardware subsystems. |
-| [`testing/`](testing/) | How it is verified: test architecture, on-device QA, fixture banks. |
-| [`pipelines/`](pipelines/) | The reconstruction processors and their integrations. |
-| [`adr/`](adr/) | Architecture Decision Records — decisions that outlive a single ticket. |
-| [`factory/`](factory/) | Ticket waves. Local-only; never pushed to an issue board. |
+| I want to… | Start here | Check the result |
+| --- | --- | --- |
+| Try the app without a device | [Explore a simulated space](SIMULATION.md) | [Repeat ten Ask Companion scenarios](product/SCANNER_REHEARSALS.md) |
+| Capture my first room | [Sign in, mark the floor and save](product/SCAN_A_ROOM.md) | [Verify the separate receipts](architecture.md#native-capture-receipts) |
+| Scan one room from two devices | [Join the same room](paired-room.md) | [Compare directed marks and measured walls](../tests/unit/node/room_sync.test.ts) |
+| Make a model | [Build a 3D room](targets/room-reconstruction.md) | [Inspect the room package](testing/ROOM_PACKAGE.md) or [review a splat](testing/SPLAT_REPLAY.md) |
+| Ask about a walk or saved Place | [Use the green orb](operations/SCENE_COMPANION.md) | [Inspect evidence and follow-ups](../tests/unit/server/scene_agent_conversation.test.ts) |
+| Connect an external assistant | [Grant limited MCP access](operations/AGENT_MCP.md) | [Review what spatial tools reveal](operations/SPATIAL_MCP.md) |
+| Operate a server | [Deploy Scan](operations/DEPLOY.md) | Check [vision requests](operations/HUB_POOL.md), [private workers](operations/SCAN_COMPUTE.md) and [access boundaries](architecture.md#roles--tokens-world_strict_auth) separately |
+| Decide what to ship | [Review the next release](roadmap.md#release-gates) | [Compare supported targets](targets/README.md) and [record hardware evidence](testing/DEVICE_TEST_KIT.md) |
+
+**For developers.** From the repository root, run `npm run test:companion:sim` with the dependencies and Playwright browsers installed. Open `test-results/companion-sim/review.html` to compare conversations, evidence and camera highlights. The [simulation runner](../tests/support/run-companion-sim.ts) uses local services. Read [how the scenarios work](product/SCANNER_REHEARSALS.md) before interpreting scripted replies or timing an optional model.
 
 ## Release and partner materials
 
@@ -34,8 +27,8 @@ description it fits rather than at this level.
 | Doc | What it covers |
 |---|---|
 | [../README.md](../README.md) | Front door: what Companion Scan is, the device-target matrix, the common server, quick setup, server settings and sign-in, the engine-agnostic inference explainer, and pointers into every other doc. |
-| [architecture.md](architecture.md) | **Canonical system-design authority** — architecture diagrams, the 4D world data model, the complete API + world-job tables, deployment topology, Design Decisions, and Implementation Notes. |
-| [roadmap.md](roadmap.md) | The **only** owner of timelines and status — what has shipped vs. what is planned. |
+| [architecture.md](architecture.md) | System diagrams, capture trace, access checks, route reference, job types and deployment topology. |
+| [roadmap.md](roadmap.md) | Release gates, implementation evidence, open questions and pilot acceptance checks. |
 | [FACTORY.md](FACTORY.md) | The Factory ticket workflow, the atlas, and how a wave justifies itself. |
 
 ## audits/ — dated reviews
@@ -53,29 +46,39 @@ description it fits rather than at this level.
 | [targets/web-webxr.md](targets/web-webxr.md) | The web scanner on WebXR: Android Chrome with ARCore, and the Meta Quest Browser, with the headset world editor. |
 | [targets/android-arcore.md](targets/android-arcore.md) | The Android app on its own ARCore session (`ScanAR`), with 8th Wall and WebXR as the fallback. |
 | [targets/android-8thwall.md](targets/android-8thwall.md) | The Android app built with `VITE_AR_RUNTIME=8thwall`, which starts on the 8th Wall engine. |
-| [targets/meta-quest.md](targets/meta-quest.md) | The native Meta Quest app: planned, no code yet. |
+| [targets/meta-quest.md](targets/meta-quest.md) | Native Spatial SDK capture and room sharing. [Measured-room tests](../meta/app/src/test/java/com/companionintelligence/scan/quest/scene/RoomCaptureTest.kt). |
 | [targets/ios.md](targets/ios.md) | The iOS app on ARKit (`ScanAR`, drawn with RealityKit, ADR 0012), with its world maps. |
 | [targets/server.md](targets/server.md) | The common Scan server: the Node API, the `WorldJob` system, the reconstruction and splat pipeline, and inference. |
-
-The desktop app, the one target that does not capture, is documented in
-[../desktop/README.md](../desktop/README.md).
+| [targets/android-webxr.md](targets/android-webxr.md) | WebXR-only shell and fallback checks. |
+| [targets/pico.md](targets/pico.md) | Browser, shell and runtime constraints. [First run](testing/FIRST_RUN_PICO_4_PRO.md). |
+| [targets/xreal-aura.md](targets/xreal-aura.md) | Aura browser and shell, [Android XR probe](../android-xr/README.md) and [Unity prototype](../unity/aura-scanner/README.md). |
+| [Desktop](../desktop/README.md) | Editor, viewer and [local Mac training](../tests/unit/node/mac_splat_solve.test.ts). |
 
 ## product/ — what it is and how it behaves
 
 | Doc | What it covers |
 |---|---|
+| [Current app screens](images/screens/current/README.md) | Visual reference for the current interface. |
+| [product/SCANNER_REHEARSALS.md](product/SCANNER_REHEARSALS.md) | Ten conversations, automation and review criteria for the camera and editor. |
 | [product/SCAN_A_ROOM.md](product/SCAN_A_ROOM.md) | Scan a room from QR sign-in through phone, Quest or browser capture, verify floor marks, and compare walks in the editor. |
 | [product/PLACE_SCAN_DESIGN.md](product/PLACE_SCAN_DESIGN.md) | **Current product contract** — Place/Area/Scan/Layer/Thing vocabulary, capture and upload flows, alignment, processing, sharing, GIS, and migration rules. |
 | [product/UX_FLOW.md](product/UX_FLOW.md) | The everyday-user first-time journey (FTUE) — the happy path from place selection through capture or upload, calibration, structure, reconstruct, and share. |
 | [product/UI_MANUAL.md](product/UI_MANUAL.md) | Surface-by-surface UI reference — the exhaustive control catalog for the AR HUD, start screen, and desktop editor. |
-| [ui-flow/](ui-flow/README.md) | Pictures of every screen of the phone app and the editor, taken by the browser tests. |
-| [product/ui-flow/](product/ui-flow/) | The phone's screens before wave 29. |
+| [ui-flow/](ui-flow/README.md) | Phone and editor flows captured by browser tests. |
+| [product/ui-flow/](product/ui-flow/) | Earlier phone flows for comparison. |
 | [product/ui-manual/](product/ui-manual/) | Screenshots backing the UI manual. |
 
 ## operations/ — running it
 
 | Doc | What it covers |
 |---|---|
+| [operations/SCENE_COMPANION.md](operations/SCENE_COMPANION.md) | Ask, guide, highlight, review and undo. |
+| [operations/AGENT_MCP.md](operations/AGENT_MCP.md) | Set up Place-scoped clients and revoke access. |
+| [operations/SPATIAL_MCP.md](operations/SPATIAL_MCP.md) | Query layout, measures and observation candidates. |
+| [operations/MEMORY_PLACES.md](operations/MEMORY_PLACES.md) | Send reviewed results to Companion Memory. |
+| [operations/PRIVACY.md](operations/PRIVACY.md) | Draft store notes for data collection, retention and deletion. |
+| [operations/SCAN_COMPUTE.md](operations/SCAN_COMPUTE.md) | Enroll private reconstruction, mask and splat workers. |
+| [operations/GPU_BACKENDS.md](operations/GPU_BACKENDS.md) | Compare compute paths and hardware requirements. |
 | [operations/DEPLOY.md](operations/DEPLOY.md) | Self-hosting and deployment — the API server, Vite proxy, Ollama, and Tailscale/HTTPS setup. |
 | [operations/PLATFORM_SUPPORT.md](operations/PLATFORM_SUPPORT.md) | What runs on which OS and accelerator, what is untested, and `server/capabilities.ts` — the probe that answers "what can this machine actually do?" for your own box. |
 | [operations/AR_DEVICE_SUPPORT.md](operations/AR_DEVICE_SUPPORT.md) | Which phones have run the live scanner and how we know, and where runtime anchors exist. |
@@ -89,6 +92,9 @@ The desktop app, the one target that does not capture, is documented in
 
 | Doc | What it covers |
 |---|---|
+| [Synthetic captures](testing/SCAN_SESSION_REPLAY.md) | Generate a controlled input, inspect the [Meta replay](testing/META_SIMULATOR_REPLAY.md) and compare [virtual paths](testing/VIRTUAL_SCAN_PATHS.md). |
+| [Scene review](testing/SCENE_REVIEW_PARITY.md) | Inspect [object identity](testing/OBJECT_IDENTITY_REVIEW.md), [reconstruction](testing/RECONSTRUCTION_REVIEW.md) and [return visits](testing/INDOOR_POSITION_REPLAY.md). |
+| [Field detection](testing/FIELD_DETECTION.md) | Compare panorama observations and [focused passes](testing/field-focus.md). |
 | [testing/SCAN_CONTROLS.md](testing/SCAN_CONTROLS.md) | Mobile, desktop and headset display checks, tracking recovery, saving and editor readback. |
 | [testing/TEST_INFRA.md](testing/TEST_INFRA.md) | Test architecture — tiers, mocks, the mock CV engine, and the npm test commands. |
 | [testing/DEVICE_TESTING.md](testing/DEVICE_TESTING.md) | On-device QA over the tailnet, the Android MCP device fleet, and the room-loop drift benchmark. |
@@ -103,14 +109,17 @@ The desktop app, the one target that does not capture, is documented in
 
 | Doc | What it covers |
 |---|---|
+| [Model selection](pipelines/spatial-model-review.md) | Compare [mask engines](pipelines/mask-engines.md), [nature surveys](pipelines/nature-mapping.md) and [species suggestions](pipelines/inat-species.md). |
+| [Scene graph](pipelines/scene-graph.md) | Trace [object tags](pipelines/scan-tags.md), [mask evidence](pipelines/grounded-sam2.md) and [mesh export](pipelines/object-mesh.md). |
+| [Registration](pipelines/place-register.md) | Evaluate a proposed transform, [refine poses](pipelines/pose-refine.md) or plan a [localization pilot](pipelines/openvps.md). |
 | [pipelines/colmap-poses.md](pipelines/colmap-poses.md) | COLMAP pose solve — the CPU path to `poses.json` + a sparse seed cloud, and the quality verdict that says whether the solve is usable. |
 | [pipelines/lingbot-map.md](pipelines/lingbot-map.md) | LingBot-Map reconstruction integration — point cloud + poses from a session. |
 | [pipelines/keyframe-depth.md](pipelines/keyframe-depth.md) | A measured depth map with each keyframe: the contract a capture device (the Quest first) writes to, and what the server keeps. |
 | [pipelines/splat-toolbox.md](pipelines/splat-toolbox.md) | Splat tools index — the desktop editor's Splat Toolbox (train, download `.ply`, splat-detect). |
-| [pipelines/splat-train.md](pipelines/splat-train.md) | 3DGS training deep-dive — the dataset converter, the skip contract, and **both `SPLAT_BACKEND` drivers** (Brush, the default, and Spirula Studio) with the measured A/B between them. |
+| [pipelines/splat-train.md](pipelines/splat-train.md) | Dataset conversion and Brush versus Spirula measurements. See [trainer selection](architecture.md#splat-trainers-are-a-selectable-backend-not-a-second-job-type) for the SplatKit path. |
 | [pipelines/splat-align.md](pipelines/splat-align.md) | Fitting a trained splat to the scan's metric ground calibration. |
 | [pipelines/panoptic-scan.md](pipelines/panoptic-scan.md) | Per-keyframe panoptic segmentation and the lift that turns its 2D segments into world positions. |
-| [pipelines/4d-person.md](pipelines/4d-person.md) | Person capture as an animated splat sequence — the one job type that delegates off-box (ADR 0006). |
+| [pipelines/4d-person.md](pipelines/4d-person.md) | Experimental person clips and sequence playback. [New capture is off by default](../tests/unit/node/capture_intent.test.ts). |
 | [pipelines/SPLAT_DETECT_ROADMAP.md](pipelines/SPLAT_DETECT_ROADMAP.md) | Where splat-based detection is heading. |
 
 ## adr/ — decisions

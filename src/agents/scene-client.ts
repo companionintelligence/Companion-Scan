@@ -33,10 +33,12 @@ const actions = { things: 'Show things', more: 'Scan options', guide: 'Guide res
 
 type WalkTarget = { live: ReturnType<typeof summarizeWalk>; walkLabels?: () => string[] }
 type Target = WalkTarget | { slug: string; scanIds: string[] | null; token: string }
+const removeRequestEnding = (text: string) => text.replace(/[.!?]+$/, '').replace(/,? please$/, '').trim()
+
 /** Keep direct camera commands, including any private names, out of chat history. */
 function walkCommand({ live, walkLabels }: WalkTarget, question: string): SceneReply | null {
   const request = squeezeText(question).toLowerCase().replace(/^(?:(?:can|could|would) you )?(?:please )?/, '')
-  const command = request.replace(/[.!?]+$/, '').replace(/,? please$/, '').trim()
+  const command = removeRequestEnding(request)
   const result = { local: true, source: 'On this device' }
   if (/^(?:undo|rename|relabel|delete)\b/.test(command)) {
     return { ...result, answer: 'Open Things to review a tag, or save the walk and edit it in the viewer.',
@@ -53,9 +55,9 @@ function walkCommand({ live, walkLabels }: WalkTarget, question: string): SceneR
   // Articles and possessives can be part of an actual private tag. Prefer the
   // full name, then peel off one optional qualifier at a time.
   const raw = match[1]!
-  const full = raw.replace(/[.!?]+$/, '').replace(/,? please$/, '').trim()
+  const full = removeRequestEnding(raw)
   const group = full.replace(/^all /, '')
-  const candidates = new Set([raw, full, group, group.replace(/^(?:the|my) /, '')])
+  const candidates = new Set([raw, raw.replace(/[.!?]$/, ''), full, group, group.replace(/^(?:the|my) /, '')])
   const named = new Map(labels.map(label => [squeezeText(label).toLowerCase(), label]))
   let kind: string | undefined
   for (const name of candidates) {
