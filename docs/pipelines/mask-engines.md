@@ -14,6 +14,7 @@ allows more candidates, including possible mistakes. A score of 70% does not est
 | First pass for room objects | RF-DETR-Seg Small, 384 px | `rf-detr-seg-small` |
 | Compare more detail at a higher compute budget | RF-DETR-Seg Medium, 432 px, or Large, 504 px | `rf-detr-seg-medium`, `rf-detr-seg-large` |
 | Separate objects and surfaces in one image | EoMT Small, 640 px, with a panoptic label map | `eomt-small-coco` |
+| Use a trusted instance segmentation export | Local ONNX exports | `yolo26-seg`, `yolo11-seg`, `yolov8-seg` |
 | Check for animals | [MegaDetector + SAM 2](scan-tags.md#animal-sightings) | `megadetector-sam2` |
 
 [RF-DETR](https://github.com/roboflow/rf-detr) supports overlapping instances.
@@ -30,6 +31,23 @@ verifies the source frame and scan. Surface labels and detections without regist
 stay available in photos. They do not create 3D object tags. [Depth tests](../../tests/unit/server/scan_tags.test.ts)
 cover the remaining pose and registration checks. Save the JSON or tagged GLB before comparing
 runs. A new successful room pass replaces the latest room masks for that session.
+
+## Survey a garden, forest or work area
+
+Choose **Grounded SAM 2**. Start with a wide view of the bed, trail, kitchen,
+desk or workshop. Choose a close-up list for leaves, mushrooms, ingredients
+or PC parts when the photos are close enough to show them. Edit the names to
+fit the subject. Switching lists preserves each draft while the panel is open.
+Reset restores the selected [starting list](../../src/shared/mask-presets.ts).
+The list changes the prompt. Select the relevant scan yourself. Save separate
+results before comparing jobs on the same session.
+
+Optional BioCLIP ranks supported crops locally. Select a mask in **Review latest
+masks** to see suggestions or a request for a better view. The [ranker](../../tests/unit/python/test_bioclip_field.py)
+abstains on invalid scores, a nonpositive winner or a cosine gap below 0.01.
+This is a heuristic. Verify each name independently. Never use these labels
+to decide what to eat. The [editor checks](../../tests/mock-editor-inventory.spec.ts)
+cover changed photos, unconfirmed names and separate export filters.
 
 ## Check room tags across views
 
@@ -49,7 +67,7 @@ uses seven photos without depth to check that no positions are invented.
 
 Use the [targeted installer](../../tests/unit/node/mask_setup.test.ts) once per desired engine.
 Normal jobs only load local weights. The [capability probe](../../tests/unit/server/capabilities.test.ts)
-checks the scan-tags interpreter and the three files for each fixed-category model. **Needs setup**
+checks the scan-tags interpreter and the three files for each COCO model or two files per ONNX export. **Needs setup**
 indicates a missing prerequisite. Workers verify the individual file hashes before loading.
 Use the full `npm run setup:scan-tags` for the optional BioCLIP and IFC components.
 
@@ -66,6 +84,49 @@ and median per-frame time in milliseconds and removes those copies. The median i
 image decode and mask encoding but excludes model loading and the 3D solve. Mask count is
 a workload measure. For labelled data, use the [seven-photo desk scorer](../../scripts/score_mask_instances.py)
 to check boxes separately. Map COCO `tv` to the desk reference's `monitor` on a copy before scoring.
+
+### Local YOLO segmentation
+
+Use a self-contained, trusted [ONNX export](https://docs.ultralytics.com/integrations/onnx/)
+with permission for the intended use. Check the [model licence](https://www.ultralytics.com/license)
+and dataset separately. Setup installs the CPU runtime. Supply the export and
+its expected SHA-256 from a trusted source. No graph comes with Scan.
+
+```sh
+npm run setup:mask-engine -- yolo26-seg
+.runtime/scan-tags/bin/python scripts/yolo_masks.py yolo26-seg /path/to/model.onnx "$EXPECTED_SHA256"
+npm run --silent bench:masks -- /path/to/session yolo26-seg
+```
+
+For an export without embedded names, append `--labels /path/to/classes.json`
+to the Python command. Use an ordered JSON array such as `["fern","tree trunk"]`
+matching class IDs from zero. Select a matching slot for each model family.
+The operator verifies the family and class order. The [installer](../../scripts/yolo_masks.py)
+checks task metadata when present, runs a dry inference, and refuses to overwrite
+a slot. To change models when idle, move the entire old folder out of
+`.runtime/scan-tags/weights/` and retain it for rollback. The mask JSON records
+graph and ordered vocabulary hashes. A file probe alone cannot verify either.
+
+- Use single-image FP32 NCHW, three channels and fixed spatial dimensions. Supply
+  two FP32 outputs, prototypes `[1,M,H,W]` and either raw `[1,4+C+M,N]`
+  or final `[1,K,6+M]` rows. C is class count and M is mask channels. The
+  [decoder tests](../../tests/unit/python/test_yolo_masks.py) cover both layouts,
+  class-aware suppression on raw rows, center padding, conflicting silhouettes
+  and changed manifests. Graphs with only boxes cannot supply masks.
+- Leave the editor filter empty for all classes or enter up to 16 exact class
+  names. When competing labels share at least 85% mask intersection over union,
+  both stay in photo review. No default scan job or [pool worker](../../server/compute/masks.ts)
+  selects a YOLO export. Jobs run on the selected server.
+- `SCAN_YOLO_DEVICE` accepts `auto`, `cpu` or `cuda`. Auto prefers the CUDA
+  execution provider when installed. Explicit CUDA requires that provider to
+  initialize. The reported provider is the session priority, not a per-operation
+  device trace. On GPU hosts install a compatible [ONNX Runtime GPU package](https://onnxruntime.ai/docs/get-started/with-python.html)
+  instead of the CPU wheel and supply the other dependencies in
+  [requirements](../../scripts/requirements-yolo-onnx.txt). Skip the CPU setup
+  step. Optional BioCLIP runs on CPU for these exports.
+- To repeat the [authenticated queue tests](../../tests/unit/server/grounded_sam2.test.ts),
+  stage three COCO segmentation exports and set `SCAN_YOLO_TEST_FRAMES` to
+  the seven desk JPEGs before running `node --test tests/unit/server/grounded_sam2.test.ts`.
 
 ### Accelerator selection
 

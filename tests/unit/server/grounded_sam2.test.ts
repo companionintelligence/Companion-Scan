@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { assert, assertEquals, assertFalse } from './assert.ts'
 import { companionSession, SIGN_IN_ON, startServer, waitForJob } from './server_core_harness.ts'
 import { dedupeKeyFor, parseJobRequest } from '../../../server/world/job_request.ts'
-import { isCocoEngine, MASK_ENGINES } from '../../../src/shared/mask-engines.ts'
+import { isOnnxEngine, isCocoEngine, MASK_ENGINES } from '../../../src/shared/mask-engines.ts'
 import { DEFAULT_PROMPT, medianMaskFrameMs, maskEngineName, maskKeyframes, maskRequestProblem } from '../../../server/grounded_sam2.ts'
 
 const type = 'grounded-sam2'
@@ -79,18 +79,19 @@ test('indoor masks prefer forward views in capture order and fill spare slots wi
   }
 })
 
-for (const mode of ['missing', 'room', 'wildlife', 'room-crosscheck', ...MASK_ENGINES.filter(m => m.kind === 'coco').map(m => m.id)]) {
+for (const mode of ['missing', 'room', 'wildlife', 'room-crosscheck', ...MASK_ENGINES.filter(m => m.kind === 'coco' || m.kind === 'onnx').map(m => m.id)]) {
   const cross = mode === 'room-crosscheck'
-  const fixed = isCocoEngine(mode)
+  const onnx = isOnnxEngine(mode)
+  const fixed = isCocoEngine(mode) || onnx
   const real = mode !== 'missing'
   const wildlife = mode === 'wildlife'
   const sample = cross ? process.env.SCAN_MASK_TEST_FRAMES && process.env.GROUNDED_SAM2_TEST_FRAMES
-    : fixed ? process.env.SCAN_MASK_TEST_FRAMES : wildlife ? process.env.MEGADETECTOR_TEST_FRAMES : process.env.GROUNDED_SAM2_TEST_FRAMES
+    : onnx ? process.env.SCAN_YOLO_TEST_FRAMES : fixed ? process.env.SCAN_MASK_TEST_FRAMES : wildlife ? process.env.MEGADETECTOR_TEST_FRAMES : process.env.GROUNDED_SAM2_TEST_FRAMES
   test(fixed || cross ? maskEngineName(mode) + ' on the TUM desk through the authenticated mask queue'
     : wildlife ? 'MegaDetector on four camera trap frames through the HTTP job queue'
     : real ? 'Grounded SAM 2 on seven TUM Freiburg 1 Desk frames through the HTTP job queue'
     : 'Grounded SAM 2 reports missing tools and leaves previous results and panoptic data alone', {
-    skip: real && !sample && (cross ? 'Set both SCAN_MASK_TEST_FRAMES and GROUNDED_SAM2_TEST_FRAMES' : fixed ? 'Set SCAN_MASK_TEST_FRAMES with all five models staged' : wildlife ? 'Set MEGADETECTOR_TEST_FRAMES to the prepared squirrel validation frames'
+    skip: real && !sample && (cross ? 'Set both SCAN_MASK_TEST_FRAMES and GROUNDED_SAM2_TEST_FRAMES' : onnx ? 'Set SCAN_YOLO_TEST_FRAMES with three staged COCO exports' : fixed ? 'Set SCAN_MASK_TEST_FRAMES with all five models staged' : wildlife ? 'Set MEGADETECTOR_TEST_FRAMES to the prepared squirrel validation frames'
       : 'Set GROUNDED_SAM2_TEST_FRAMES to the prepared TUM sample directory'),
   }, async () => {
     const server = await startServer({
@@ -167,6 +168,12 @@ for (const mode of ['missing', 'room', 'wildlife', 'room-crosscheck', ...MASK_EN
         assertEquals(evidence.objects, []) // no measured depth uploaded
         assertFalse((await fs.readdir(dir)).some(name => name.endsWith('.tmp.rf')))
       }
+      if (onnx) {
+        const data = result.json<{ models: Record<string, string>; objects: unknown[] }>()
+        assert(/^[a-f0-9]{64}$/.test(data.models[mode]!))
+        assert(/^[a-f0-9]{64}$/.test(data.models[mode + '/labels']!))
+        assertEquals(data.objects, [])
+      }
       if (fixed || cross) {
         const meta = job.artifacts?.[0]?.metadata as { engine?: string; medianFrameMs?: number; device?: string }
         assertEquals(meta.engine, mode)
@@ -198,7 +205,7 @@ test('all catalog engines select distinct jobs without allowing a client to over
     assert(parseJobRequest({ type, scanId: 'scan-a', payload }).ok)
     keys.add(dedupeKeyFor({ type, scanId: 'scan-a', payload }))
     assertEquals(maskEngineName(engine), label)
-    if (kind === 'coco') assert(maskRequestProblem({ ...payload, preferForward: true }))
+    if (kind === 'coco' || kind === 'onnx') assert(maskRequestProblem({ ...payload, preferForward: true }))
     for (const extra of [{ device: 'cuda' }, { model: 'outside' }, { engine: '../example' }]) {
       assert(maskRequestProblem({ ...payload, ...extra }))
     }

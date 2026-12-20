@@ -815,3 +815,9 @@ test('mask staging hints require the complete local triplet and remain separate 
   const entry = assessPipelines([row('scan-tags-python', true)]).find(p => p.id === 'scan-tag-masks')
   assertEquals(entry?.status, 'ready')
 })
+
+test('ONNX hints need the local graph and manifest, never just one file', async () => {
+  assertEquals(await maskModelFiles(async file => file.includes('yolo11-seg') ||
+    file.endsWith('model.onnx')), ['yolo11-seg'])
+  assertEquals(await maskModelFiles(async file => file.endsWith('manifest.json')), [])
+})

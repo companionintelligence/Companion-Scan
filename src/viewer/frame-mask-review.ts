@@ -4,7 +4,11 @@ import { maskEngineName, type MaskEngineId } from '../shared/mask-engines.ts'
 import { isServerSessionId } from '../shared/session-id.ts'
 import { maskPngBytes, maskResource, tintMask } from './scene-mask-review.ts'
 
-type Instance = { centroidPx?: number[]; label: string; detectorScore: number; review: string[]; maskPng: string }
+type Instance = {
+  centroidPx?: number[]; label: string; detectorScore: number; review: string[]; maskPng: string
+  biology?: { status?: unknown; candidates?: unknown }
+  biologySkipped?: unknown
+}
 type Frame = { file: string; sha256: string; width: number; height: number; instances: Instance[] }
 type Scope = { sessionId: string; scanId: string; engine: MaskEngineId }
 
@@ -15,6 +19,24 @@ function maskName(item: Instance) {
     ? item.label.replace(/-merged$/, '').replace(/-(other|stuff)$/, '').replace(/^floor-wood$/, 'wood floor').replaceAll('-', ' ')
     : item.label
   return label + ' · ' + Math.round(100 * item.detectorScore) + '% score'
+}
+
+// Keep candidate rankings separate from the detector label and its score.
+// BioCLIP cosine similarity is uncalibrated. Never render it as a probability.
+function biologyNote(item: Instance): string {
+  if (item.biologySkipped === 'small-crop') return 'BioCLIP needs a closer photo of this object.'
+  if (item.biologySkipped === 'ambiguous') return 'BioCLIP found no clear match. Try another angle.'
+  const candidates = item.biology?.candidates
+  if (item.biology?.status !== 'unconfirmed' || !Array.isArray(candidates) ||
+      !candidates.length || candidates.length > 3) return ''
+  const names: string[] = []
+  for (const candidate of candidates) {
+    const label = candidate?.label
+    if (typeof label !== 'string' || label.length > 80 || !label.trim() ||
+        /[<>\u202a-\u202e\u2066-\u2069]/.test(label)) return ''
+    names.push(label.trim())
+  }
+  return 'Unconfirmed BioCLIP suggestions · ' + names.join(', ') + '. Never use these suggestions to decide what to eat.'
 }
 
 /** This is the latest artifact for the scan, not a versioned copy owned by a
@@ -76,9 +98,11 @@ export async function reviewFrameMasks(scope: Scope) {
       <canvas role="img" hidden></canvas>
       <button class="ed-btn is-line" type="button" hidden></button>
       <small role="status">Checking the latest masks…</small>
+      <small class="mask-biology" aria-live="polite" hidden></small>
     </section>`
   dialog.querySelector('h2')!.textContent = maskEngineName(scope.engine) + ' · Photo masks'
   const status = dialog.querySelector('small')!
+  const biology = dialog.querySelector<HTMLElement>('.mask-biology')!
   const controls = dialog.querySelector<HTMLElement>('.ed-join')!
   const photos = controls.querySelector('select')!
   const select = controls.querySelector('select:last-child') as HTMLSelectElement
@@ -122,6 +146,8 @@ export async function reviewFrameMasks(scope: Scope) {
       const item = frame.instances[select.selectedIndex]!
       const text = name + ' · ' + maskName(item)
       canvas.hidden = toggle.hidden = true
+      biology.hidden = true
+      biology.textContent = ''
       toggle.onclick = null
       local.replaceChildren()
       status.textContent = 'Verifying photo…'
@@ -146,15 +172,18 @@ export async function reviewFrameMasks(scope: Scope) {
           mask.close()
         }
         canvas.hidden = toggle.hidden = false
+        const note = biologyNote(item)
+        biology.hidden = !note
+        biology.textContent = note
         const point = item.centroidPx
         if (Array.isArray(point) && point.length === 2 && point.every(Number.isFinite) &&
           point[0] >= 0 && point[0] < frame.width && point[1] >= 0 && point[1] < frame.height) {
           void offerLocalMask(local, original, { x: point[0] / frame.width, y: point[1] / frame.height }, signal)
         }
         status.textContent = item.review.includes('surface') ? 'Surface mask · Photo only'
+          : item.review.includes('conflicting-label') ? 'Photo only · Labels disagree'
           : item.review.includes('no-depth') ? 'Photo only · No depth data for this view'
           : item.review.includes('needs-another-view') ? 'Photo only · Move at least 5 cm and capture the same object again'
-          : item.review.includes('conflicting-label') ? 'Photo only · Labels disagree'
           : item.review.includes('weak-evidence') ? 'Photo only · Low confidence across views'
           : item.review.includes('overlapping-object') ? 'Photo only · Overlaps a stronger 3D tag'
           : item.review.length ? 'Photo only · Excluded from 3D placement'

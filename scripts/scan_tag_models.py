@@ -2,6 +2,7 @@
 import argparse
 import hashlib
 import io
+import math
 import os
 from pathlib import Path
 import sys
@@ -163,15 +164,43 @@ def fixed_segmenter(repo, device, labels, threshold, encode, limit):
     return run
 
 
-# Only compare compatible candidates. Scores are cosine similarities, never species confidences.
+# Compare only within the detector's exact prompt family. Botanical field
+# labels describe visible forms. In particular, a trunk cannot vote for an
+# ornamental plant, and fungus suggestions never name species or edibility.
 GROUPS = {
-    "plant": ("snake plant", "aloe vera", "sunflower", "spider plant", "agave", "daisy", "fern", "monstera", "orchid", "cactus"),
+    "plant": ("fern", "moss", "grass", "shrub", "vine", "seedling", "succulent", "herbaceous plant"),
+    "houseplant": ("snake plant", "aloe vera", "sunflower", "spider plant", "agave", "daisy", "monstera", "orchid", "cactus"),
+    "tree": ("broadleaf tree", "conifer", "palm tree", "leafless tree"),
+    "wood": ("fallen log", "tree stump", "standing tree trunk", "fallen branch"),
+    "leaf": ("simple leaf", "compound leaf", "needle cluster", "fern frond"),
+    "flower": ("single flower", "flower cluster", "flower bud", "spent flower"),
+    "fungus": ("cap and stem mushroom", "shelf fungus", "puffball fungus", "coral fungus", "cup fungus"),
+    "fruit": ("fruit cluster", "single fruit", "split fruit"),
+    "conifer cone": ("open conifer cone", "closed conifer cone", "conifer cone cluster"),
+    "vegetable": ("leafy vegetable", "root vegetable", "stem vegetable", "flowering vegetable"),
     "animal": ("dog", "cat", "budgerigar", "robin", "squirrel", "goldfish", "rabbit", "hamster", "pigeon", "sparrow",
                "chipmunk", "clownfish", "deer", "horse", "cow", "sheep"),
 }
 ALIASES = {name: group for group, names in GROUPS.items() for name in (*names, group)}
-ALIASES.update({"potted plant": "plant", "flower": "plant", "tree": "plant", "houseplant": "plant",
-                "bird": "animal", "fish": "animal", "pet": "animal", "wildlife": "animal"})
+ALIASES.update({
+    "potted plant": "plant", "fern": "plant", "bush": "plant", "sapling": "plant",
+    "tree trunk": "wood", "tree bark": "wood", "deadwood": "wood", "stump": "wood",
+    "leaves": "leaf", "blossom": "flower", "flowers": "flower", "wildflower": "flower",
+    "pine cone": "conifer cone", "pinecone": "conifer cone", "mushroom": "fungus", "mushrooms": "fungus", "fungi": "fungus",
+    "bird": "animal", "fish": "animal", "pet": "animal", "wildlife": "animal",
+})
+
+
+def biology_candidates(group, scores):
+    """Abstain on weak separation. The raw cosine gap is an uncalibrated heuristic."""
+    names = GROUPS[group]
+    if len(scores) != len(names) or any(not math.isfinite(s) or abs(s) > 1 for s in scores):
+        return []
+    ranked = sorted(range(len(names)), key=scores.__getitem__, reverse=True)
+    best, second = ranked[:2]
+    if scores[best] <= 0 or scores[best] - scores[second] < 0.01:
+        return []
+    return [{"label": names[i], "cosine": round(scores[i], 5)} for i in ranked[:3]]
 
 
 def bioclip(device, *, min_side=20):
@@ -183,15 +212,13 @@ def bioclip(device, *, min_side=20):
     model, _, transform = open_clip.create_model_and_transforms(name, device=device, require_pretrained=True)
     model.eval()
     tokenizer = open_clip.get_tokenizer(name)
-    with torch.inference_mode():
-        text = {g: model.encode_text(tokenizer([f"a photo of the {x}." for x in names]).to(device), normalize=True)
-                for g, names in GROUPS.items()}
+    text = {}  # Each job pays for only the prompt families present in its photos.
 
     @torch.inference_mode()
     def suggest(raw, instances):
         image = None
         for item in instances:
-            group = ALIASES.get(item["label"].casefold())
+            group = ALIASES.get(" ".join(item["label"].casefold().split()))
             if not group or item["review"]:
                 continue
             x, y, r, b = item["bboxPx"]
@@ -203,10 +230,14 @@ def bioclip(device, *, min_side=20):
             pad = round(0.1 * max(r-x+1, b-y+1))
             crop = image.crop((max(0, x-pad), max(0, y-pad), min(image.width, r+1+pad), min(image.height, b+1+pad)))
             vec = model.encode_image(transform(crop)[None].to(device), normalize=True)
-            scores = (vec @ text[group].T)[0].cpu().tolist()
-            item["biology"] = {"status": "unconfirmed", "group": group, "candidates": [
-                {"label": GROUPS[group][i], "cosine": round(scores[i], 5)}
-                for i in sorted(range(len(scores)), key=lambda i: -scores[i])[:3]]}
+            if group not in text:
+                prompts = [f"a photo of the {x}." for x in GROUPS[group]]
+                text[group] = model.encode_text(tokenizer(prompts).to(device), normalize=True)
+            candidates = biology_candidates(group, (vec @ text[group].T)[0].cpu().tolist())
+            if not candidates:
+                item["biologySkipped"] = "ambiguous"
+                continue
+            item["biology"] = {"status": "unconfirmed", "group": group, "candidates": candidates}
     return suggest
 
 

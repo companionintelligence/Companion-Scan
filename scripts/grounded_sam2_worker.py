@@ -16,6 +16,7 @@ import time
 from _exit_with_parent import exit_with_parent
 from grounding_dino_server import GroundingDinoDetector, RequestError, parse_labels, shape_detections
 import scan_tag_models as extra
+import yolo_masks
 
 DINO = "IDEA-Research/grounding-dino-tiny"
 SAM = "facebook/sam2.1-hiera-tiny"
@@ -164,7 +165,7 @@ def main():
     parser.add_argument("--prompt", required=True)
     parser.add_argument("--threshold", type=float, required=True)
     parser.add_argument("--device", default="auto")
-    parser.add_argument("--engine", choices=["grounded-sam2", "room-crosscheck", *extra.MASK_ENGINES, "megadetector-sam2"], default="grounded-sam2")
+    parser.add_argument("--engine", choices=["grounded-sam2", "room-crosscheck", *extra.MASK_ENGINES, *yolo_masks.ENGINES, "megadetector-sam2"], default="grounded-sam2")
     parser.add_argument("--bioclip", action="store_true")
     parser.add_argument("--scan-id")
     parser.add_argument("--evidence-only", action="store_true")
@@ -185,6 +186,8 @@ def main():
     if len(labels) > 16 or (not labels and (cross or args.engine == "grounded-sam2")) or not 0.1 <= args.threshold <= 1:
         parser.error("Expected 1 to 16 labels and a threshold between 0.1 and 1")
 
+    if args.engine in yolo_masks.ENGINES:
+        return infer(args, labels, None, None)
     import torch
     from _torch_device import resolve_mask_device
     try:
@@ -222,15 +225,19 @@ def infer(args, labels, chosen, torch):
     if cross:
         import room_crosscheck as room
         evidence = room.read_evidence(args.rf_evidence, args, MAX_OUTPUT)
-    device = chosen.device
     prepared = None
-    # The segmenters use fp32 even on devices that support fp16 autocast in the detector.
-    device_label = f"{device} ({chosen.vendor}, fp32)"
+    if args.engine in yolo_masks.ENGINES:
+        run, provider, revisions = yolo_masks.load(args.engine, args.device, labels, args.threshold, encode_instance, MAX_INSTANCES)
+        device_label = f"ONNX Runtime ({provider}, fp32)"
+        device = "cpu"  # Optional BioCLIP is separate from the ONNX execution provider.
+    else:
+        device = chosen.device
+        device_label = f"{device} ({chosen.vendor}, fp32)"
     if args.engine in extra.MASK_ENGINES:
         repo = extra.MASK_ENGINES[args.engine]
         run = extra.fixed_segmenter(repo, device, labels, args.threshold, encode_instance, MAX_INSTANCES)
         revisions = {repo: extra.REVISIONS[repo]}
-    else:
+    elif args.engine not in yolo_masks.ENGINES:
         from huggingface_hub.errors import LocalEntryNotFoundError
         try:
             paths = checkpoints(sam_only=wildlife)

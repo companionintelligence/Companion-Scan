@@ -14,6 +14,12 @@ export const MASK_ENGINES = [
     description: 'Highest resolution RF-DETR option here. Try it for fine edges and crowded scenes.' },
   { id: 'eomt-small-coco', label: 'EoMT Small', kind: 'coco',
     description: 'Segment objects and room surfaces together. Surface masks stay in the frame for review.' },
+  { id: 'yolo26-seg', label: 'YOLO26 Seg', kind: 'onnx',
+    description: 'Local ONNX instance masks. Use the class names from the installed export.' },
+  { id: 'yolo11-seg', label: 'YOLO11 Seg', kind: 'onnx',
+    description: 'Compare an existing YOLO11 segmentation export using its own class list.' },
+  { id: 'yolov8-seg', label: 'YOLOv8 Seg', kind: 'onnx',
+    description: 'Use a previously trained YOLOv8 segmentation export with its own class list.' },
   { id: 'megadetector-sam2', label: 'MegaDetector + SAM 2', kind: 'wildlife',
     description: 'Animal sightings only. Use BioCLIP for optional identification suggestions.' },
 ] as const
@@ -34,4 +40,8 @@ export function maskEngineName(id: unknown): string {
 
 export function isCocoEngine(id: unknown): boolean {
   return MASK_ENGINES.some(e => e.id === id && e.kind === 'coco')
+}
+
+export function isOnnxEngine(id: unknown): boolean {
+  return MASK_ENGINES.some(e => e.id === id && e.kind === 'onnx')
 }

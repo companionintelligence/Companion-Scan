@@ -7,7 +7,7 @@ import { sessionKeyframes } from './panoptic/panoptic_scan.ts'
 import { sampleEvenly } from './sample_even.ts'
 import { REPO_ROOT } from './repo-root.ts'
 import { budgetFromEnv, KILL_GRACE_MS, runWithDeadline } from './run_with_deadline.ts'
-import { isMaskEngine, isCocoEngine, maskEngineName } from '../src/shared/mask-engines.ts'
+import { isMaskEngine, isCocoEngine, isOnnxEngine, maskEngineName } from '../src/shared/mask-engines.ts'
 import { MaskSetupNeeded, poolMasks, runMaskBatches } from './compute/masks.ts'
 import { REPO_WORKER } from './subprocess.ts'
 
@@ -117,13 +117,16 @@ export async function runGroundedSam2(sessionDir: string, payload: Record<string
   if (!frames.length) return { status: 'skipped', remediation: 'Capture with Camera frames enabled and run again.' }
   const engine = String(payload.engine ?? 'grounded-sam2')
   const coco = isCocoEngine(engine)
+  const onnx = isOnnxEngine(engine)
   const cross = engine === 'room-crosscheck'
   const wildlife = engine === 'megadetector-sam2'
   const name = maskEngineName(engine)
   const setup = wildlife ? 'Run npm run setup:megadetector' + (payload.bioclip ? ' and npm run setup:scan-tags' : '') + ' on the Scan server.'
+    : onnx ? 'Install ONNX Runtime in the scan-tags environment and stage a licensed ' + name +
+      ' export with scripts/yolo_masks.py on the Scan server.' + (payload.bioclip ? ' Install BioCLIP with setup:scan-tags.' : '')
     : coco || cross ? 'Run npm run setup:mask-engine -- ' + engine + (payload.bioclip ? ' and npm run setup:scan-tags' : '') + ' on the Scan server.'
     : payload.bioclip ? 'Run npm run setup:scan-tags on the Scan server.' : SETUP
-  const python = await locateTool(runnerToolLookup(coco ? 'scan-tags-python' : 'grounded-sam2-python'))
+  const python = await locateTool(runnerToolLookup(coco || onnx ? 'scan-tags-python' : 'grounded-sam2-python'))
   if (!python.found || !python.path) return { status: 'skipped', remediation: setup }
   const rf = cross ? await locateTool(runnerToolLookup('scan-tags-python')) : null
   if (cross && (!rf?.found || !rf.path)) return { status: 'skipped', remediation: setup }
@@ -160,9 +163,9 @@ export async function runGroundedSam2(sessionDir: string, payload: Record<string
           ...(scanId ? ['--scan-id=' + scanId] : []), ...(payload.bioclip && !first ? ['--bioclip'] : []),
           ...(first ? ['--evidence-only'] : cross ? ['--rf-evidence', evidence] : []),
           '--engine', first ? 'rf-detr-seg-small' : engine,
-          '--prompt=' + (first ? '' : String(payload.prompt ?? (wildlife ? 'animal' : coco ? '' : DEFAULT_PROMPT))),
+          '--prompt=' + (first ? '' : String(payload.prompt ?? (wildlife ? 'animal' : coco || onnx ? '' : DEFAULT_PROMPT))),
           '--threshold', String(payload.threshold ?? 0.3),
-          '--device', ((first || coco) && process.env.SCAN_TAGS_DEVICE) || process.env.GROUNDED_SAM2_DEVICE || 'auto',
+          '--device', onnx ? process.env.SCAN_YOLO_DEVICE || 'auto' : ((first || coco) && process.env.SCAN_TAGS_DEVICE) || process.env.GROUNDED_SAM2_DEVICE || 'auto',
           ...frames.flatMap(name => ['--frame', name]),
         ]
         signal?.throwIfAborted()
@@ -195,7 +198,7 @@ export async function runGroundedSam2(sessionDir: string, payload: Record<string
       if (frame?.file !== frames[i] || !/^[a-f0-9]{64}$/.test(frame.sha256) || !Array.isArray(frame.instances) ||
           frame.instances.length > 12 || !frame.instances.every((item: Record<string, unknown>) =>
             (!cross || item?.maskSource === 'grounded-sam2' || item?.maskSource === 'rf-detr-seg-small') &&
-            validInstance(item, coco || (cross && item.maskSource === 'rf-detr-seg-small')) && (!wildlife || item.label === 'animal'))) throw new Error('Invalid frame or instance mask.')
+            validInstance(item, onnx || coco || (cross && item.maskSource === 'rf-detr-seg-small')) && (!wildlife || item.label === 'animal'))) throw new Error('Invalid frame or instance mask.')
       suggestions += frame.instances.filter((m: { biology?: unknown }) => m.biology).length
       instances += frame.instances.length
       for (const mask of frame.instances) if (mask.review?.includes('near-full-frame')) nearFullFrame++
@@ -209,8 +212,8 @@ export async function runGroundedSam2(sessionDir: string, payload: Record<string
   }
 }
 
-function validInstance(item: Record<string, unknown>, coco: boolean): boolean {
+function validInstance(item: Record<string, unknown>, fixedMasks: boolean): boolean {
   return typeof item?.label === 'string' && typeof item.maskPng === 'string' && item.maskPng.startsWith('iVBORw0KGgo') &&
     typeof item.areaPx === 'number' && item.areaPx > 0 && Array.isArray(item.bboxPx) && item.bboxPx.length === 4 &&
-    item.bboxPx.every(Number.isInteger) && Number.isFinite(item.detectorScore) && (coco ? item.predictedIoU === null : Number.isFinite(item.predictedIoU))
+    item.bboxPx.every(Number.isInteger) && Number.isFinite(item.detectorScore) && (fixedMasks ? item.predictedIoU === null : Number.isFinite(item.predictedIoU))
 }

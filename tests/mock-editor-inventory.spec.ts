@@ -14,6 +14,7 @@
 import { test, expect, type Page } from '@playwright/test'
 import { createHash } from 'node:crypto'
 import { MASK_ENGINES } from '../src/shared/mask-engines.ts'
+import { MASK_PRESETS } from '../src/shared/mask-presets.ts'
 import { openEditorTab, openScanPanel } from './support/editor-page'
 
 // The world API is mocked with page.route, which cannot see a request the editor's service worker makes. Once the
@@ -222,7 +223,7 @@ test.describe('editor inventory fixes with a loaded world', () => {
     await page.check('#mask-forward')
     await page.selectOption('#mask-engine', 'rf-detr-seg-nano')
     await expect(page.locator('#mask-forward')).toBeHidden()
-    await page.check('#mask-bioclip')
+    await page.getByRole('checkbox', { name: 'Suggest plant, fungus and animal labels with BioCLIP 2 (unconfirmed)' }).check()
     await page.click('#btn-queue-job')
     await expect.poll(() => captured.posts.length).toBe(1)
     expect(captured.posts[0]!.body.payload).not.toHaveProperty('preferForward')
@@ -286,6 +287,80 @@ test.describe('editor inventory fixes with a loaded world', () => {
     await expect(page.locator('.mask-job .job-title').first()).toHaveText('RF-DETR-Seg Large')
   })
 
+  test('field presets preserve separate wide, close-up and custom drafts on mobile', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 })
+    const captured = await openEditor(page)
+    await openScanPanel(page)
+    await page.locator('#queue-section > summary').click()
+    await page.selectOption('#job-type', 'grounded-sam2')
+    const list = page.getByLabel('Object list', { exact: true })
+    const prompt = page.locator('#grounded-sam2-prompt')
+    await expect(list).toHaveValue('custom')
+    await expect(list.locator('optgroup[label="Wide views"] option')).toHaveText(['Garden', 'Forest', 'Kitchen', 'PC workspace', 'Workshop'])
+    await expect(list.locator('optgroup[label="Close-ups"] option')).toHaveText(['Garden', 'Forest', 'Cooking', 'PC build'])
+    await prompt.fill('custom saw')
+    await page.check('#mask-forward')
+    for (const profile of MASK_PRESETS) {
+      await list.selectOption(profile.id)
+      await expect(prompt).toHaveValue(profile.prompt)
+      await expect(page.locator('#mask-preset-help')).toHaveText(profile.view + ' · ' + profile.guidance)
+      await expect(page.locator('#mask-preset-reset')).toBeHidden()
+      await expect(page.locator('#mask-forward')).toBeHidden()
+      await expect(page.locator('#mask-bioclip')).not.toBeChecked()
+      expect(await page.locator('#grounded-sam2-options').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+      await prompt.fill(profile.id + ' draft')
+    }
+    await list.selectOption('custom')
+    await expect(prompt).toHaveValue('custom saw')
+    await expect(page.locator('#mask-forward')).not.toBeChecked()
+    await expect(page.locator('#mask-budget')).toHaveValue('8')
+    await list.selectOption('garden-wide')
+    await expect(prompt).toHaveValue('garden-wide draft')
+    await prompt.clear()
+    await expect(page.locator('#mask-preset-help')).toContainText('common room objects')
+    await page.click('#mask-preset-reset')
+    await expect(prompt).toHaveValue('flower, shrub, tree, lawn, garden hose, hedge, fence, swimming pool, house, plant pot')
+    await list.selectOption('garden')
+    await expect(prompt).toHaveValue('garden draft')
+    await page.click('#btn-queue-job')
+    await expect.poll(() => captured.posts.length).toBe(1)
+    const { payload } = captured.posts[0]!.body
+    expect(payload).toMatchObject({ engine: 'grounded-sam2', prompt: 'garden draft', bioclip: false })
+    for (const key of ['preset', 'preferForward', 'maxFrames']) expect(payload).not.toHaveProperty(key)
+  })
+
+  for (const filter of ['', 'SSD, fan']) {
+    test('local ONNX exports isolate filters and queue ' + (filter || 'all classes'), async ({ page }) => {
+      await page.route('**/capabilities*', route => route.fulfill({ json: { pipelines: [], maskModelFiles: ['yolo26-seg'] } }))
+      const captured = await openEditor(page)
+      await openScanPanel(page)
+      await page.locator('#queue-section > summary').click()
+      await page.selectOption('#job-type', 'grounded-sam2')
+      await page.selectOption('#mask-preset', 'pc-build')
+      const picker = page.getByLabel('Segmentation model')
+      const prompt = page.locator('#grounded-sam2-prompt')
+      await expect(picker.locator('optgroup[label="Local ONNX exports"] option')).toHaveCount(3)
+      await expect(picker.locator('option[value="yolo11-seg"]')).toContainText('Needs setup')
+      await expect(picker.locator('option[value="yolo26-seg"]')).not.toContainText('Needs setup')
+      for (const model of ['yolo26-seg', 'yolo11-seg', 'yolov8-seg']) {
+        await picker.selectOption(model)
+        await expect(prompt).toHaveValue('')
+        await expect(prompt).toHaveAccessibleName('Exact export class names, separated by commas')
+        for (const id of ['mask-preset', 'mask-forward', 'mask-filters']) await expect(page.locator('#' + id)).toBeHidden()
+        await prompt.fill(model === 'yolo26-seg' ? filter : 'cable')
+      }
+      await picker.selectOption('yolo26-seg')
+      await expect(prompt).toHaveValue(filter)
+      await page.click('#btn-queue-job')
+      await expect.poll(() => captured.posts.length).toBe(1)
+      const { payload } = captured.posts[0]!.body
+      expect(payload).toMatchObject({ engine: 'yolo26-seg', bioclip: false })
+      if (filter) expect(payload).toHaveProperty('prompt', filter)
+      else expect(payload).not.toHaveProperty('prompt')
+      expect(payload).not.toHaveProperty('preferForward')
+    })
+  }
+
   test('EoMT can segment all classes without a custom prompt on a narrow screen', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 })
     await page.route('**/capabilities*', route => route.fulfill({ json: { pipelines: [], maskModelFiles: ['eomt-small-coco'] } }))
@@ -307,7 +382,7 @@ test.describe('editor inventory fixes with a loaded world', () => {
     for (const key of ['threshold', 'maxFrames', 'prompt', 'preferForward']) expect(payload).not.toHaveProperty(key)
   })
 
-  test('review 2D surfaces and unplaced masks on demand, refusing changed or unrelated evidence', async ({ page }) => {
+  test('review 2D masks and unconfirmed BioCLIP suggestions, refusing changed or unrelated evidence', async ({ page }) => {
     const captured = await openEditor(page)
     const { jpeg, png } = await page.evaluate(() => {
       const canvas = document.createElement('canvas')
@@ -322,11 +397,21 @@ test.describe('editor inventory fixes with a loaded world', () => {
     })
     const photo = Buffer.from(jpeg, 'base64')
     const sha256 = createHash('sha256').update(photo).digest('hex')
+    const plant = { label: 'potted plant', review: ['no-depth'], detectorScore: 0.75, maskPng: png }
+    const biology = { group: 'houseplant', status: 'unconfirmed', candidates: [
+      { label: 'orchid', cosine: 0.313 }, { label: 'daisy', cosine: 0.216 }, { label: 'sunflower', cosine: 0.147 },
+    ] }
     const frame = {
       file: 'kf-00001.jpg', width: 80, height: 60, sha256,
       instances: [
         { label: 'floor-wood', centroidPx: [40, 48], review: ['surface', 'no-depth'], detectorScore: 0.91, maskPng: png },
         { label: 'chair', review: ['no-depth'], detectorScore: 0.8, maskPng: png },
+        { ...plant, biology },
+        { ...plant, biology: { ...biology, candidates: [{ label: '<img src="bad">', cosine: 0.4 }] } },
+        { ...plant, biology: { ...biology, status: 'confirmed' } },
+        { ...plant, biologySkipped: 'ambiguous' },
+        { ...plant, biologySkipped: 'small-crop' },
+        { label: 'bed', review: ['conflicting-label', 'no-depth'], detectorScore: 0.84, maskPng: png },
       ],
     }
     const valid = { schemaVersion: 1, engine: 'eomt-small-coco', sessionId: 'sess-a', scanId: 'scan-a',
@@ -345,6 +430,7 @@ test.describe('editor inventory fixes with a loaded world', () => {
     await page.locator('#queue-section > summary').click()
     await page.selectOption('#job-type', 'grounded-sam2')
     await page.selectOption('#mask-engine', 'eomt-small-coco')
+    await page.check('#mask-bioclip')
     await page.click('#btn-queue-job')
     await expect.poll(() => captured.posts.length).toBe(1)
     // Keep the completed job in the list after the automatic queue refresh.
@@ -381,10 +467,33 @@ test.describe('editor inventory fixes with a loaded world', () => {
     expect(await green()).toBe(0)
     await select.selectOption({ index: 1 })
     await expect(dialog).toContainText('No depth data')
+    const note = dialog.locator('.mask-biology')
+    await expect(note).toBeHidden()
+    await select.selectOption({ index: 2 })
+    await expect(canvas).toHaveAccessibleName(/potted plant · 75% score highlighted/)
+    await expect(note).toHaveText('Unconfirmed BioCLIP suggestions · orchid, daisy, sunflower. Never use these suggestions to decide what to eat.')
+    await expect(select.locator('option:checked')).not.toContainText('orchid')
+    for (const index of [3, 4]) {
+      await select.selectOption({ index })
+      await expect(canvas).toBeVisible()
+      await expect(note).toBeHidden()
+      await expect(dialog.locator('img')).toHaveCount(0)
+    }
+    await select.selectOption({ index: 5 })
+    await expect(note).toContainText('no clear match')
+    await select.selectOption({ index: 6 })
+    await expect(note).toContainText('closer photo')
+    await select.selectOption({ index: 7 })
+    await expect(dialog).toContainText('Photo only · Labels disagree')
+    await expect(note).toBeHidden()
+    await select.selectOption({ index: 2 })
+    await expect(note).toBeVisible()
     expect(requests).toEqual(['/sessions/sess-a/grounded-sam2.json', '/sessions/sess-a/keyframes/kf-00001.jpg'])
     await dialog.getByLabel('Source photo').selectOption({ index: 1 })
     await expect(dialog).toContainText('could not be verified')
     await expect(canvas).toBeHidden()
+    await expect(note).toBeHidden()
+    await expect(dialog).not.toContainText('orchid')
     await dialog.getByText('Close').click()
     for (const invalid of [
       { engine: 'rf-detr-seg-small' }, { scanId: 'other' }, { sessionId: 'other' },
