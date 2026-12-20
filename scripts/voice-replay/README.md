@@ -35,8 +35,12 @@ The action is `android.speech.tts.engine.INSTALL_TTS_DATA` for package
 activity during initialization crashed that activity on this image. The test
 does not download, bundle or configure an engine.
 
-For the refusal path run `:app:testDebugUnitTest --tests '*SceneReadbackTest*'`
-from `meta`. For button states run the same task with
+Run `:app:testDebugUnitTest --tests '*SceneReadbackTest*'` from `meta` for
+voice selection, service interruptions and retries. The worker tests hold
+one engine during voice selection, then check that a replacement can speak
+and a late result cannot start the old answer. They also cover rejection
+when both slots are busy and a timeout during setup. These are JVM tests
+with a simulated service. For button states run the same task with
 `--tests '*ControlPanelScreensTest.companion*'`. These tests exercise
 offline voice selection, stale callbacks, timeouts and interruption controls.
 Use `--tests '*SceneSpeechTest*'` for synthetic recognition callbacks. The

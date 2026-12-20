@@ -1228,7 +1228,7 @@ class ControlPanel(
                 !scene.canAsk -> "Start a signed-in scan to send questions. The guide stays on this headset."
                 reading && !speaking -> "Starting offline voice… You can stop at any time."
                 reading -> "Reading aloud on this headset. Stop voice to interrupt."
-                readFailed -> "Local voice unavailable. Check your offline English voice and try again."
+                readFailed -> "Readback stopped. Try again or check your offline English voice."
                 else -> "Send shares text, recent chat, counts and tracking with Scan and Hub. Back clears chat."
             })
             val message = if (guiding) when {

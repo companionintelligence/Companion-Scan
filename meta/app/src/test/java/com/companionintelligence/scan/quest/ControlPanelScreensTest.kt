@@ -1903,7 +1903,7 @@ class ControlPanelScreensTest {
         assertTrue(draft.text.isEmpty())
         assertEquals("stop voice", calls.last())
         recorder.readDone?.invoke(false)
-        assertFalse(shown<android.widget.TextView>(root).any { it.text.contains("Local voice unavailable") })
+        assertFalse(shown<android.widget.TextView>(root).any { it.text.contains("Readback stopped") })
         press(root, "Inventory")
         press(root, "Send")
         recorder.reply?.invoke(CompanionReply("Look at the label."))
@@ -1932,7 +1932,7 @@ class ControlPanelScreensTest {
         recorder.reply?.invoke(CompanionReply("Check the door."))
         press(root, "Read aloud")
         recorder.readDone?.invoke(false)
-        assertTrue(shown<android.widget.TextView>(root).any { it.text.contains("Local voice unavailable") })
+        assertTrue(shown<android.widget.TextView>(root).any { it.text.contains("Readback stopped") })
         assertTrue(shown<android.widget.TextView>(root).any { it.text.contains("Check the door.") })
         assertTrue(button(root, "Follow up").isEnabled)
     }
