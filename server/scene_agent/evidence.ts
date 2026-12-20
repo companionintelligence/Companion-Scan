@@ -13,12 +13,15 @@ const answer = (text: string): EvidenceAnswer => ({ answer: text, mode: 'evidenc
  * as much as one before it ("chairs that are red", "apples do I need"). */
 function countSubject(query: string) {
   const request = query.replace(/\s+/g, ' ').replace(/[.!?]+$/, '')
+    .replace(/[.?!] (?:please )?(?:answer|respond)(?: with)? (?:just )?(?:a |the )?(?:number|count)(?: only)?$/, '')
+    .replace(/^what does (?:the |this )?scan say about /, '')
     .replace(/^(?:please |(?:can|could|would) you (?:please )?)?/, '')
     .replace(/^(?:use scene_inventory to )?(?:check |tell me )?/, '')
   const count = /^(?:how many|count(?: the)?|(?:what is the )?number of) (.+)$/.exec(request)
   if (!count) return
   // The same evidence covers both the total and the number to review.
   return count[1]!
+    .replace(/ there are$/, '')
     .replace(/[.?!] suggest a view for inspecting them$/, '')
     .replace(/ and how many (?:still )?need review$/, '')
     .replace(/ (?:so far|now|in this (?:scan|walk))$/, '')
@@ -133,6 +136,19 @@ export function evidenceAnswer(facts: SceneFacts, question: string, focus?: stri
   const limit = boundsFor(facts.context.task, query)
   if (limit) return answer(limit)
   const live = 'coverage' in facts.context ? facts.context : null
+  if ('readiness' in facts.context && facts.context.readiness.unverifiedEdges &&
+      /\b(?:gaps?|missed|missing|rescan|scan (?:next|again)|verify (?:the )?(?:plan|walls?))\b/.test(query)) {
+    return answer('Open the floor plan and check the dashed orange edge. Capture both ends and include the floor junction. ' +
+      'Save the new walk, then compare the wall against the original before relying on the outline.')
+  }
+  if (/\b(?:can (?:i|we) (?:conclude|assume)|does (?:this|that) mean)(?: that)? (?:there (?:are|were) (?:none|no\b)|nothing\b)/.test(query))
+    return answer('Missing tags cannot establish absence. Check the area from another angle and review the photos.')
+  if (live && /\b(?:how far (?:was|did|has|is)|how many (?:met(?:er|re)s?|feet|inches|cm|mm) apart|distance between)\b/.test(query))
+    return answer('This live summary has no measured distance. Check the scale and compare two aligned saved scans to measure a change.')
+  if (live && /\b(?:does|can|will|would)\b.+\bfit (?:in|into|through|inside|under)\b/.test(query))
+    return answer('I can’t verify a fit from tags. Measure the object, the opening and the space to turn before moving it.')
+  if (live && /\b(?:move[ds]?|shift(?:ed)?|chang(?:e|ed))\b.*\b(?:previous|last|earlier|prior) (?:visit|walk|scan)\b/.test(query))
+    return answer('I only have the current walk. Compare two saved scans with verified alignment to check for movement.')
   if (/\b(?:am i holding|i(?:'m| am) holding|in my (?:(?:left|right) )?hands?)\b/.test(query)) {
     const held = live?.spatial?.held
     return answer(held ? 'You marked ' + held + ' as held. I can’t verify your grip or which hand.'
@@ -200,7 +216,8 @@ export function evidenceAnswer(facts: SceneFacts, question: string, focus?: stri
   const noun = countSubject(query)
   if (!noun) return null
   const pronoun = /^(?:of )?(?:them|these|those|these ones|those ones|now)$/.test(noun)
-  const kind = pronoun ? focus : requestedKind(noun)
+  const kind = pronoun ? focus : requestedKind(live
+    ? noun.replace(/ sightings?(?: in (?:the )?current (?:walk|scan))?$/, '') : noun)
   const surface = /^(wall|ceiling|floor)(?: planes?|s)?$/.exec(pronoun && focus ? focus : noun)?.[1]
   if (live && surface) {
     const { planes, next } = live.coverage

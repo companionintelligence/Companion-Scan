@@ -58,7 +58,7 @@ export async function benchmark(env: (k:string) => string | undefined, probesOnl
         const ms = Math.round(performance.now() - before)
         const flags = flagsFor(reply.answer)
         if (scene.title === 'Garden poem' && !history.length && /\b(?:flowers?|blooms?)\b/i.test(reply.answer)) flags.push('tentative flower used in verse')
-        if (scene.title === 'Moving day' && !/\b(?:two|2)\s+(?:box|sighting|observation|detection)/i.test(reply.answer)) flags.push('verify two box sightings')
+        if (scene.title === 'Moving day' && !/\b(?:two|2)\s+(?:box|sighting|observation|detection|matches for “box”)/i.test(reply.answer)) flags.push('verify two box sightings')
         console.log(JSON.stringify({...meta,ms,mode:reply.mode,tools:reply.toolsUsed,answer:reply.answer, flags}))
         history.push({role:'user',content:question},{role:'assistant',content:reply.answer.slice(0,1000)})
       } catch(error) {

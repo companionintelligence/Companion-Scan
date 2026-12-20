@@ -126,7 +126,9 @@ export function liveFacts(live: Live, task: SceneTask, question = '') {
     source: 'Live walk', evidence, available: ['things', 'more', 'guide'] as View[], index: observations,
     context: { source: 'live', task, inventory, coverage: gaps, guidance: liveGuidance[task],
       ...(spatial ? { spatial, spatialBasis: 'Current turn only. lookingAt is a centered tag, not eye tracking. selected is a selection. held is a user declaration. Never infer a grip from a label.' } : {}),
-      ...(review.length ? { needsVerification: 'These sightings may be wrong. Mention them only as items to check, never as available or confirmed: ' + review.join(', ') } : {}),
+      ...(review.length ? { needsVerification: 'Uncertain subset of the totals above. Check the labels before use: ' + review.join(', '),
+        totalSightings: observations.filter(row => row.uncertain).map(row => row.kind + ' = ' + row.count +
+          ' sightings including ' + row.uncertain + ' to review').join('. ') } : {}),
       views: ['things', 'more', 'guide'],
       notes: ['Provisional detection counts, possibly repeated. No images, positions or measurements. Plane counts do not establish room closure.'] },
     reads: { scene_inventory: inventory, scene_examples: observations, scene_dimensions: { available: false }, capture_gaps: gaps },
@@ -170,7 +172,8 @@ export function sceneTurn(facts: ReturnType<typeof savedFacts | typeof liveFacts
   }
   function actions() {
     const task = facts.context.task
-    if (facts.available.includes('plan') && (task === 'remodel' || task === 'party')) offered.add('plan')
+    if (facts.available.includes('plan') && (task === 'remodel' || task === 'party' ||
+      ('readiness' in facts.context && facts.context.readiness.unverifiedEdges))) offered.add('plan')
     if (facts.available.includes('guide')) offered.add('guide')
     offered.add('things')
     if (facts.available.includes('photos')) offered.add('photos')

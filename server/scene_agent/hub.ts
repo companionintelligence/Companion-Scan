@@ -137,7 +137,7 @@ async function readReply(res: Response): Promise<unknown> {
   try { return JSON.parse(Buffer.concat(chunks).toString()) } catch { throw invalid() }
 }
 
-type Session = { pool: Pool; id: string; messages: Fields[]; signal: AbortSignal; current?: SceneHubTurn['current'] }
+type Session = { pool: Pool; id: string; messages: Fields[]; signal: AbortSignal; current?: SceneHubTurn['current']; rerouted?: boolean }
 
 async function complete(session: Session, tools?: Fields[]): Promise<Fields> {
   const { pool, messages, signal, current } = session
@@ -156,6 +156,16 @@ async function complete(session: Session, tools?: Fields[]): Promise<Fields> {
       ...(pool.key ? { Authorization: 'Bearer ' + pool.key } : {}) },
   })
   if (!response.ok) {
+    // One routing retry per turn, only for explicit gateway failure. The same
+    // endpoint, model, budget and access checks apply. A final answer reuses
+    // completed read results. Never dispatch tools again or retry refusal/busy.
+    if (!session.rerouted && (response.status === 502 || response.status === 504)) {
+      await response.body?.cancel()
+      signal.throwIfAborted()
+      session.rerouted = true
+      session.id = randomUUID()
+      return complete(session, tools)
+    }
     // Some models explicitly reject tool schemas. One text-only request is
     // allowed to this same model. Never change hosts, models or retry auth.
     if (tools && (response.status === 400 || response.status === 422)) {
