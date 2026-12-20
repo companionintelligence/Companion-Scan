@@ -22,6 +22,15 @@ const kinds = new Set([
   'heater', 'smoke alarm', 'fireplace', 'battery', 'charger', 'cord', 'saw', 'paint', 'paint can', 'workbench',
   'flower bed', 'flower pot', 'path', 'pond', 'lawn', 'vine', 'blossom', 'herb', 'butterfly', 'bee', 'squirrel',
   'potato', 'pepper', 'lemon', 'lime', 'avocado', 'cheese', 'pasta', 'rice', 'milk', 'bread', 'garlic', 'salad',
+  // Common garden, studio, classroom and outdoor observations. Keep exact nouns
+  // only. The text on a label, nameplate or folder is never part of a category.
+  'tray', 'seedling', 'label', 'planter', 'watering can', 'wheelbarrow', 'trowel', 'plant stake',
+  'kiln', 'pottery wheel', 'clay', 'spool', 'yarn', 'fabric', 'thread', 'needle', 'sewing machine',
+  'music stand', 'sheet music', 'folder', 'binder', 'easel', 'canvas', 'palette', 'sheet of paper',
+  'chessboard', 'chess piece', 'game board', 'die', 'puppet', 'string', 'wooden cross',
+  'award', 'trophy', 'medal', 'plaque', 'sticker', 'sign', 'nameplate', 'receipt',
+  'bridge', 'river', 'canal', 'curb', 'pier', 'trail marker', 'footpath', 'footbridge',
+  'helmet', 'life jacket', 'safety glasses', 'goggles', 'protective gloves',
 ].map(name => name.toLowerCase()))
 
 export function briefKind(label: string): string {
