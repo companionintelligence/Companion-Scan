@@ -130,3 +130,21 @@ test('landmarks describe a place but cannot establish paths to destinations', ()
   assert.equal(liveAnswerRisk(live,'Turn left at the fountain.', 'Give one line.',[assistant(route.content)]),'navigation')
   assert.match(checkLiveAnswer(live,'Turn left.',q)?.answer ?? '', /route|directions/i)
 })
+
+test('uncertain conclusions do not support a hidden count or a promise to inspect photos', () => {
+  const prompt = 'A volunteer put a sign beside the chairs. What did it mean?'
+  for (const answer of [
+    'That does not prove your three chairs are reserved.',
+    'I cannot tell if both of your 2 chairs are the same color.',
+    'I cannot confirm whether your seven tables are clean.',
+  ]) assert.equal(liveAnswerRisk(live, answer, prompt), 'individuals', answer)
+  for (const answer of [
+    'I cannot tell if there are three chairs.',
+    'I cannot confirm whether your two chair tags are distinct.',
+    'I cannot tell if your last photograph is sharp.',
+  ]) assert.equal(liveAnswerRisk(live, answer, prompt),null,answer)
+  assert.equal(liveAnswerRisk(live,'I cannot tell if your three chairs are reserved.',
+    'I counted three chairs. Are these reserved?'),null)
+  assert.equal(liveAnswerRisk(live,'I need to see another close-up photo.'), 'invented-view')
+  assert.equal(liveAnswerRisk(live,'You need to inspect a photo.'), null)
+})

@@ -74,3 +74,9 @@ test('repeated labels do not prove identity or ownership', () => {
   assert.equal(ask('How many unique plant IDs did I write down?'),null)
   assert.equal(ask('Do the tags show different colors?'),null)
 })
+
+test('a matching category still signals that the live inventory is partial', () => {
+  const view = liveFacts({ observations:[{kind:'chair',count:4,uncertain:1}],
+    tracking:true, truncated:true, planes:null, photos:3 }, 'overview')
+  assert.match(evidenceAnswer(view,'How many chair tags?')?.answer ?? '', /4 matches.*1 needs review.*partial.*repeat/)
+})

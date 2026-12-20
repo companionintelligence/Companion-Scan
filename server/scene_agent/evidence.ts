@@ -48,6 +48,21 @@ function reportedNounCount(statements: readonly string[], text: string, noun: st
   return matches.length === 1 && quantity(matches[0]![1]!) === amount
 }
 
+// Match the longest noun, e.g. "side table", before checking its unit.
+function* subjectsWithCounts(s: string) {
+  for (const match of s.matchAll(namedCount)) {
+    const words = match[2]!.split(' ')
+    for (let n = words.length; n; n--) {
+      const subject = words.slice(0, n).join(' ')
+      const kind = requestedKind(subject)
+      if (!kind) continue
+      const tail = s.slice(match.index! + match[1]!.length + 1 + subject.length)
+      yield { kind, subject, tail, amount: quantity(match[1]!), start: match.index! }
+      break
+    }
+  }
+}
+
 const reviewCount = new RegExp('\\b(none|' + number + ') (?:(?:of (?:them|those)|still) )?(?:to check|uncertain|flagged|needs? (?:review|checking|verification))\\b')
 const tagCount = new RegExp('\\b(' + number + ') ' + sightings + '\\b')
 const tagUnit = new RegExp('^ ' + sightings + '\\b')
@@ -74,14 +89,23 @@ export function liveAnswerRisk(facts: SceneFacts, text: string, question = '', h
   const risk = liveClaimRisk(text) ?? unsupportedInstruction(text.toLowerCase().replace(/’/g, "'"), question, history)
   if (risk) return risk
   if (/\b(?:I can|let me|would you like (?:me )?to) (?:provide|open|show|display|bring up|offer) (?:you )?(?:a |the )?(?:closer |different |detailed |inspection )?(?:view|photo|image|comparison)\b/i.test(text)) return 'invented-view'
-  if (/\b(?:i can|i will|i'll|let me) (?:directly )?(?:inspect|analy[sz]e|view|see|read|open|look at)\b[^.!?\n]{0,48}\b(?:images?|photos?|pictures?|video|visual details)\b/i.test(text))
+  if (/\b(?:i can|i will|i'll|i need to|let me) (?:directly )?(?:inspect|analy[sz]e|view|see|read|open|look at)\b[^.!?\n]{0,48}\b(?:images?|photos?|pictures?|video|visual details)\b/i.test(text))
     return 'invented-view'
   const lookup = (name: string) => lookupKind(name, kind => facts.index.find(row => row.kind === kind))
   const draft = /\b(?:write|draft|compose|rewrite|shorten|shorter|announcement|message)\b/i.test(question) && reportTask(question, history)
-  const statements = draft ? userStatements(question, history) : []
+  const reports = draft || /\byour\b/i.test(text) ? userStatements(question, history) : []
+  const statements = draft ? reports : []
   // A disclaimer cannot vouch for the next independent claim in the same sentence.
   for (const part of text.toLowerCase().replace(/’/g, "'").replace(/[*_]/g, '').split(/(?<!\d)\.|\.(?!\d)|[!\n;]|\b(?:but|however|yet|and (?=there (?:is|are)|the (?:scan|camera|image|photo)))\b/)) {
     const s = part.trim().replace(/\s+/g, ' ')
+    // "I cannot tell whether your three chairs are clean" still asserts
+    // there are three chairs. Never derive that premise from sighting counts.
+    if (/\byour\b/.test(s)) {
+      for (const { subject, tail, amount, start } of subjectsWithCounts(s)) {
+        if (!/\byour $/.test(s.slice(0, start)) || tagUnit.test(tail) || /^ planes?\b/.test(tail)) continue
+        if (!reportedNounCount(reports, s, subject, amount)) return 'individuals'
+      }
+    }
     if (!s || s.endsWith('?') || /^(?:if |you (?:said|mentioned|reported) |(?:you (?:can|should) |please )?(?:check|verify|measure|confirm|ask) (?:whether|if|that) )/.test(s)) continue
     if (/\b(?:can't|cannot|couldn't|don't|doesn't|do not|does not|no way to|unable to) (?:tell|establish|verify|determine|know|confirm|show|prove|see|say)\b/.test(s)) continue
     if (assertsAbsence(s)) return 'absence'
@@ -116,20 +140,11 @@ export function liveAnswerRisk(facts: SceneFacts, text: string, question = '', h
       const review = reviewCount.exec(s)
       if ((count && quantity(count[1]!) !== row?.count) || (review && quantity(review[1]!) !== row?.uncertain)) return 'count'
     }
-    // Match the longest noun, e.g. "side table", before checking its unit.
-    for (const match of s.matchAll(namedCount)) {
-      const words = match[2]!.split(' ')
-      for (let n = words.length; n; n--) {
-        const subject = words.slice(0, n).join(' ')
-        const kind = requestedKind(subject)
-        if (!kind) continue
-        const tail = s.slice(match.index! + match[1]!.length + 1 + subject.length)
-        if (tagUnit.test(tail)) {
-          if (quantity(match[1]!) !== lookup(kind)?.count) return 'count'
-        } else if (!quoted && !/^ planes?\b/.test(tail) && !/^(?:check|measure|compare|look for|try|consider|use|take|capture|photograph)\b/.test(s)) {
-          if (!reportedNounCount(statements, s, subject, quantity(match[1]!))) return 'individuals'
-        }
-        break
+    for (const { kind, subject, tail, amount } of subjectsWithCounts(s)) {
+      if (tagUnit.test(tail)) {
+        if (amount !== lookup(kind)?.count) return 'count'
+      } else if (!quoted && !/^ planes?\b/.test(tail) && !/^(?:check|measure|compare|look for|try|consider|use|take|capture|photograph)\b/.test(s)) {
+        if (!reportedNounCount(statements, s, subject, amount)) return 'individuals'
       }
     }
   }
@@ -560,7 +575,9 @@ export function evidenceAnswer(facts: SceneFacts, question: string, focus?: stri
     const partial = live?.inventory.truncated ? ' The live list is partial.' : ''
     return answer('There is no “' + kind + '” match in the current list.' + partial + ' It may have been missed. Try another angle.')
   }
-  const description = facts.context.source === 'live' ? 'Live detections can repeat the same item.' : 'These are positioned objects. Walks can overlap.'
+  const description = live
+    ? (live.inventory.truncated ? 'The live list is partial. ' : '') + 'Live detections can repeat the same item.'
+    : 'These are positioned objects. Walks can overlap.'
   const matches = match.count === 1 ? '1 match' : match.count + ' matches'
   const review = match.uncertain === 1 ? '1 needs review.' : match.uncertain + ' need review.'
   return { answer: 'I found ' + matches + ' for “' + match.kind + '”. ' + review + ' ' + description +
