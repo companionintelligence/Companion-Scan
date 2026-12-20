@@ -531,6 +531,8 @@ test('only a workstation browser offers the local Gimbal link', () => {
     [{ userAgent: 'Mozilla/5.0 (X11; Linux x86_64) OculusBrowser/32.0' }, false],
     [{ userAgent: 'Mozilla/5.0 (X11; Linux x86_64) PICO 4' }, false],
     [{ userAgent: 'Mozilla/5.0 (X11; Linux x86_64) XREAL' }, false],
+    [{ userAgent: 'Mozilla/5.0 (X11; Linux x86_64) XREAL_Aura' }, false],
+    [{ userAgent: 'Mozilla/5.0 (X11; Linux x86_64) AndroidXR' }, false],
     [{ userAgent: '' }, false],
   ] as const) {
     const doc = pageWithHistory()

@@ -296,3 +296,31 @@ test('PICO world-space sessions reach the renderer without waiting for a second 
   }
   assert.equal(provider.trackingOnly, false)
 })
+
+for (const [mode, failure, preview] of [
+  ['world-space', 'NotFoundError', true],
+  ['world-space', 'NotAllowedError', false],
+  ['world-space', 'NotReadableError', false],
+  ['screen-space', 'NotFoundError', false],
+] as const) {
+  test(mode + ' with ' + failure + ' uses tracking preview only when a headset has no image source', async () => {
+    reset()
+    Object.assign(world.session, { interactionMode: mode })
+    const provider = new WebXRProvider()
+    try {
+      const started = provider.start(canvasWithGl())
+      const prompt = await untilCameraAsked()
+      prompt.reject(new DOMException('camera test', failure))
+      await settledWithin(started, 'renderer')
+      assert.equal(world.cameraAsked, 1)
+      assert.equal(provider.trackingOnly, preview)
+      if (preview) {
+        await assert.rejects(provider.captureFrame(), /Camera images unavailable/)
+        assert.equal(internals(provider).captureQueue.length, 0)
+      }
+    } finally {
+      provider.stop()
+    }
+    assert.equal(provider.trackingOnly, false)
+  })
+}
