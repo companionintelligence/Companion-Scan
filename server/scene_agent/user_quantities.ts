@@ -1,3 +1,5 @@
+import { requestedKind } from '../../src/shared/scene-tasks.ts'
+
 /** Narrow arithmetic over explicitly reported measurements. Never infer a
  * measurement from an object name, detector score or assistant message. */
 type Quantity = { dimension: 'mass' | 'length', amount: number }
@@ -76,6 +78,36 @@ function difference(a: Quantity, b: Quantity) {
   return a.dimension === 'mass' ? (delta / 1000) + ' g' : (delta / 1_000_000) + ' m'
 }
 
+const small = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve']
+function count(value: string) {
+  return /^\d{1,5}$/.test(value) ? Number(value) : small.indexOf(value)
+}
+
+/** Only explicit movements out of a counted stock, or a target for items
+ * with one implied seat each. No positions, detector totals or past numbers. */
+function inventoryDelta(question: string) {
+  const report = /^i (?:personally )?(?:verified|counted) (\w{1,8}) ([a-z]{2,24}) (?:and|plus) (.+?)\. how many (.{1,72})\??$/.exec(question.trim().toLowerCase())
+  if (!report) return null
+  const start = count(report[1])
+  const kind = requestedKind(report[2])
+  if (start < 0 || !kind) return null
+  const out = /^(?:sold|used|removed|gave away) (\w{1,8})$/.exec(report[3])
+  if (out && /^(?:would |should )?(?:remain|be left|are left)(?: assuming no other changes)?\??$/.test(report[4])) {
+    const delta = count(out[1])
+    if (delta < 0 || delta > start) return null
+    return 'From your count, ' + (start - delta) + ' would remain assuming no other changes (' + start + ' − ' + delta + ').'
+  }
+  const other = /^(\w{1,8}) ([a-z]{2,24})$/.exec(report[3])
+  const goal = /^(?:additional|more) seats (?:to reach|do i need for) (\w{1,8})\??$/.exec(report[4])
+  const seat = (name?: string) => name === 'chair' || name === 'stool' || name === 'armchair'
+  if (!other || !goal || !seat(kind) || !seat(requestedKind(other[2]))) return null
+  const extra = /^(?:an|a)$/.test(other[1]) ? 1 : count(other[1])
+  const target = count(goal[1])
+  if (extra < 0 || target < 0) return null
+  return 'Using your counts and assuming one place per item, you need ' + Math.max(0, target - start - extra) +
+    ' more to reach ' + target + '.'
+}
+
 /** Relative time only. Never use the server clock, capture time or a clock tag
  * as the person's local time, or assert that an event actually happened. */
 export function reportedInterval(question: string, history: readonly Message[]): string | null {
@@ -99,6 +131,8 @@ export function reportedCalculation(question: string, history: readonly Message[
   const previous = history.findLast(m => m.role === 'user')?.content
   const sensitive = /\b(?:safety|safe|dos(?:e|ing)|medicin\w*|medication\w*|prescription\w*|drug\w*|chemical\w*|electrical|voltage|load[- ]bearing|flammable|explosive\w*)\b/i
   if (sensitive.test(question) || (previous && sensitive.test(previous))) return null
+  const stock = inventoryDelta(question)
+  if (stock) return stock
   const parsed = parse(question)
   if (!parsed) return null
   const { words, values } = parsed
@@ -113,6 +147,11 @@ export function reportedCalculation(question: string, history: readonly Message[
   if (/\?.*@|@ *\?|\?.*\?/.test(words)) return null
   const parts = words.split(/ *[.!?,;] *| and /).filter(Boolean)
   if (a.dimension === 'length') {
+    // Both quantities must describe the same axis. Return the magnitude
+    // only, never a fit decision or an implication of measured clearance.
+    const measured = /^i measured @ (?:(?:clear|door|opening|frame|cabinet|item|shelf) )?(width|height|length|depth) and @ (?:(?:clear|door|opening|frame|cabinet|item|shelf) )?\1\. what(?: is|'s) the difference(?: in \1)?\??$/.exec(words)
+    if (b && measured) return result('the ' + measured[1] + ' difference is ' +
+      (a.amount > b.amount ? difference(a, b) : difference(b, a)) + '.')
     if (parts.length === 4 && excludesUnrelated(parts)) parts.pop()
     if (!b || parts.length !== 3 ||
         !/^(?:is there a shortfall|how much (?:more|extra) (?:length )?do i need|how (?:much )?short am i)$/.test(parts[2])) return null
