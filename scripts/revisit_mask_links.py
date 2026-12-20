@@ -52,12 +52,29 @@ def candidates(current, previous):
             yield index, obj, cells
 
 
+def checked_frames(observation):
+    """Bind each accepted tag to unique, same-label masks within its own pass."""
+    frames = {f["file"]: f for f in observation["frames"]}
+    used = set()
+    for obj in observation["objects"]:
+        for name, index in obj["views"].items():
+            # Python would otherwise accept negative positions and booleans.
+            if (name not in frames or type(index) is not int or
+                    not 0 <= index < len(frames[name]["instances"]) or (name, index) in used):
+                raise ValueError("Invalid or repeated mask reference")
+            item = frames[name]["instances"][index]
+            if item["label"] != obj["label"] or item["review"] != []:
+                raise ValueError("Unconfirmed or mismatched mask reference")
+            used.add((name, index))
+    return frames
+
+
 def links(folder, current, previous):
     """Show the current observation alongside a prior candidate. Never create a new accepted tag."""
     rows = records(folder)
     verified_views(folder, rows, current["frames"] + previous["frames"])
-    history = {f["file"]: f for f in previous["frames"]}
-    targets = {f["file"]: f for f in current["frames"]}
+    history = checked_frames(previous)
+    targets = checked_frames(current)
     prior = list(candidates(current["objects"], previous["objects"]))
     output, cache = {}, {}
     for name, frame in targets.items():
