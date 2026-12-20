@@ -117,3 +117,18 @@ test('prefer an aligned ray to a translated crop at similar range with equal vis
   const order = supportingViews(eye, [gap, lateral, axial], first)
   assert.equal(order[1], axial)
 })
+
+test('reject accidental single-pixel agreement between oblique photos', () => {
+  const target = camera(), gap = source()
+  gap.depth.fill(Infinity)
+  const left = source(4, -.5), right = source(4, .5)
+  const middle = 3 * w + 4
+  // At Z=2 these positions shift the sample by one pixel each.
+  right.rgb.fill(210)
+  right.rgb.fill(17, 3 * (middle - 1), 3 * middle)
+  const isolated = projectView(target, [gap, left, right])
+  assert.equal(isolated.mask[middle], 0)
+  assert.equal(isolated.rgb[3 * middle], 0)
+  right.rgb.fill(17, 3 * (middle - 2), 3 * (middle + 1))
+  assert.equal(projectView(target, [gap, left, right]).mask[middle], 1)
+})

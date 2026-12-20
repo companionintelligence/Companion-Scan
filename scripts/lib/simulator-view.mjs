@@ -23,14 +23,23 @@ export function neighbours(target, sources) {
 /** Reconstruct a target view from a registered mesh and ordered source photos.
  * Backproject pixel centres, including the two eyes' different principal points.
  * A secondary view may repair a gap, never overwrite the primary measurement. */
-export function projectView(target, sources, measureParallax = false) {
+export function projectView(target, sources) {
+  const { rgb, mask } = render(target, sources, false)
+  return { rgb, mask }
+}
+
+// Probe pixels can be 15 original pixels apart. Do not use adjacent samples
+// on that coarse grid to test local colour support. Only a full rendering
+// can supply output colours, and it always applies the patch check.
+function render(target, sources, probe) {
   const { w, h, depth } = target
   const rgb = Buffer.alloc(w * h * 3)
   const mask = new Uint8Array(w * h)
   const toWorld = world(target)
   assert.equal(depth.length, w * h)
+  const votes = !probe && sources.length >= 3 ? new Uint16Array(w * h) : null
   const tentative = new Uint8Array(w * h)
-  const parallax = measureParallax ? new Float32Array(w * h) : null
+  const parallax = probe ? new Float32Array(w * h) : null
   assert(sources.length <= 255)
   for (const [index, source] of sources.entries()) {
     const { w: sw, h: sh, rgb: bytes } = source
@@ -81,7 +90,10 @@ export function projectView(target, sources, measureParallax = false) {
           if (tentative[i]) {
             if (independent[tentative[i]] &&
               Math.abs(rgb[3 * i] - r / sum) + Math.abs(rgb[3 * i + 1] - g / sum) +
-              Math.abs(rgb[3 * i + 2] - blue / sum) <= 3 * 12) mask[i] = 1
+              Math.abs(rgb[3 * i + 2] - blue / sum) <= 3 * 12) {
+              mask[i] = 1
+              if (votes) votes[i] = tentative[i] * 256 + index
+            }
             continue
           }
           tentative[i] = index
@@ -94,6 +106,18 @@ export function projectView(target, sources, measureParallax = false) {
     }
   }
   for (let i = 0; i < mask.length; ++i) {
+    // Slivers of accidental agreement can paint an occluder onto a wall.
+    // Require a small patch with the same camera pair and continuous depth.
+    // Use the unfiltered votes to avoid eroding along the traversal order.
+    if (votes?.[i]) {
+      const pair = votes[i], z = depth[i], step = .01 + .03 * z, x = i % w
+      let support = 0
+      if (x && votes[i - 1] === pair && Math.abs(depth[i - 1] - z) <= step) ++support
+      if (x + 1 < w && votes[i + 1] === pair && Math.abs(depth[i + 1] - z) <= step) ++support
+      if (votes[i - w] === pair && Math.abs(depth[i - w] - z) <= step) ++support
+      if (votes[i + w] === pair && Math.abs(depth[i + w] - z) <= step) ++support
+      if (support < 2) mask[i] = 0
+    }
     if (tentative[i] && !mask[i]) rgb.fill(0, 3 * i, 3 * i + 3)
   }
   return { rgb, mask, parallax }
@@ -117,7 +141,7 @@ export function supportingViews(target, ranked, first) {
     if (!first.mask[at]) depth[i] = target.depth[at]
   }
   const all = ranked.slice(1).map(view => {
-    const { mask, parallax } = projectView(probe, [view], true)
+    const { mask, parallax } = render(probe, [view], true)
     return { view, mask, parallax }
   })
   const choose = penalty => {
@@ -150,7 +174,7 @@ export function supportingViews(target, ranked, first) {
   if (broad.every((v, i) => v === close[i])) return broad
   // Rank by corroborated rays in the holes, penalizing parallax.
   const score = views => {
-    const { mask, parallax } = projectView(probe, views, true)
+    const { mask, parallax } = render(probe, views, true)
     let utility = 0
     for (let i = 0; i < mask.length; ++i) {
       if (mask[i]) utility += 1 / (1 + 8 * parallax[i])
