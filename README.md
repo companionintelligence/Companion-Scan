@@ -17,7 +17,7 @@
   <a href="https://docs.ci.computer/docs/apps-available/first-party-apps/spatial-scan"><img src="https://img.shields.io/badge/Companion%20Scan%20docs-Companion%20Scan%20docs-0a6358?style=for-the-badge&logo=googlechrome&logoColor=white" alt="Companion Scan docs" height="30"></a>
 </p>
 
-Open a **Place**, scan a room and check the things the scanner found. Ask Companion can help you find a tagged object during a walk. Later, open the same Place in the editor to check an answer against the saved evidence. [Follow a room walk](docs/product/SCAN_A_ROOM.md) or [rehearse ten conversations](docs/product/SCANNER_REHEARSALS.md).
+Open a **Place**, scan a room and check the things the scanner found. Ask Companion can help you find a tagged object during a walk. Later, open the same Place in the editor to check an answer against the saved evidence. [Follow a room walk](docs/product/SCAN_A_ROOM.md) or [rehearse 22 conversations](docs/product/SCANNER_REHEARSALS.md).
 
 <p align="center"><a href="docs/images/screens/current/README.md"><img src="docs/images/screens/current/evidence.png" width="840" alt="Companion Scan Editor with the Living room selected, tagged furniture in the 3D view and a desk and lamp cited in Ask Companion"></a></p>
 

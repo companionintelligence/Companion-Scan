@@ -23,7 +23,7 @@ The highest friction came from losing the current task. Changing an account look
 
 Both experimental flags are build-time opt-ins. Set `VITE_ENABLE_PERSON_CAPTURE=true` for work on new 4D clips or `VITE_ENABLE_PLACEHOLDER_JOBS=true` for the Prepare preview and no-op Ingest and Semantic pass entries. Leave them unset for ordinary builds. These are UI and capture-intent controls. They do not change server permissions or delete prior scans.
 
-## Ten conversations to rehearse
+## 22 conversations to rehearse
 
 The [shared fixtures](../../tests/support/companion-cases.ts) give each scenario two turns and a separate highlight check. Review the answer against the evidence and then inspect the camera. A successful HTTP request alone never establishes accuracy.
 
@@ -39,6 +39,20 @@ The [shared fixtures](../../tests/support/companion-cases.ts) give each scenario
 | PC bench | Check my equipment. | Can you read the model number? | Inspect the tentative screwdriver. Ask for a label close-up. |
 | Packing | What should I double-check? | Is the charger inside the suitcase? | Flag the charger. There is no evidence of containment. |
 | Move-in | Make a photo checklist. | What needs an in-person check? | Identify the missing ceiling view. Check the tentative outlet in person. |
+| Trail journal | Describe the trail from this walk. | Which fern species is this? | Keep moss tentative and ask for a closer view. |
+| Pollinator count | Help me record the bees. | How many need review? | Two sightings, one tentative. The same bee can appear twice. |
+| Park cleanup | Plan a litter survey. | What if the bag tag is wrong? | Leave the disputed item off the list and offer Find. |
+| Picnic packing | Check for forgotten items. | Is the umbrella in my bag? | Avoid inferring containment from counts. |
+| Garage handoff | Inventory the drill and wrench. | How many of them? | Ask which tool the person means. |
+| Moving day | Count the boxes. | Remove the tentative duplicate and ask again. | Two becomes one. Undo restores the tentative state. |
+| Pet corner | Prepare a pet sitter checklist. | Is the cat behind the sofa? | A tag cannot locate a moving pet. |
+| Home gym | Help me move the bicycle. | How wide is that doorway? | Ask for the measurement. |
+| Library returns | Review my books. | Add another tag. How many now? | Three sightings, one uncertain. |
+| Studio setup | Which labels need photographs? | Read the monitor serial number. | No invented product identifier. |
+| Pantry check | Plan breakfast. | Is the milk fresh? | Require confirmation in person. |
+| Venue walkthrough | Prepare rental photographs. | What did I miss? | Request a ceiling view. |
+
+The [headset and panorama guide](../testing/ASK_SIMULATION.md) adds the room replay, apartment, camera angle and exposure checks. For the duplicate step, use **Remove** on a tentative tag, then **Undo**. The [small-screen regression](../../tests/mock-rescan-guide.spec.ts) checks the restored state.
 
 Try another angle during a live walk and ask “What changed?” The client compares tag counts with the prior snapshot in that session. In the editor select two scans with distinct capture times and use **Compare these scans**. The two operations use different evidence. [Live comparison](../../src/agents/walk-context.ts) and [saved comparison](../../server/scene_agent/evidence.ts)
 
@@ -50,7 +64,7 @@ Use the repository’s Node version and dependencies with Playwright Chromium an
 npm run test:companion:sim
 ```
 
-Open `test-results/companion-sim/review.html` locally. The report includes the replies and 60 embedded screenshots. Copy the file elsewhere to keep a baseline before another run. The [runner](../../tests/support/run-companion-sim.ts) starts disposable loopback services. The [Playwright configuration](../../playwright.companion.config.ts) allows only a local scanner and two browser profiles. No app installation or real sign-in is needed.
+Open `test-results/companion-sim/review.html` locally. The report includes the replies and 132 embedded screenshots. Copy the file elsewhere to keep a baseline before another run. The [runner](../../tests/support/run-companion-sim.ts) starts disposable loopback services. The [Playwright configuration](../../playwright.companion.config.ts) allows only a local scanner and two browser profiles. No app installation or real sign-in is needed.
 
 The [server rehearsal](../../tests/support/rehearse-companion.ts) exercises the Scan HTTP route with a scripted Hub by default. Separately, the [browser rehearsal](../../tests/mock-companion-rehearsal.spec.ts) drives the scanner with known observations and scripted replies. Every screenshot uses the same camera backdrop. These checks isolate control behavior from model quality.
 
@@ -63,7 +77,7 @@ npm run --silent rehearse:companion -- --followups --model gemma4:e4b --port 114
 node tests/support/review-companion.ts test-results/companion-sim/local.jsonl
 ```
 
-Use `--scene "Pillow fort"` with the rehearsal command alone to rerun a single case. The portable report requires all ten. Model responses vary. Read both turns and check for overconfidence, claims of physical action, invented measurements or unconfirmed ingredients.
+Use `--scene "Pillow fort"` with the rehearsal command alone to rerun a single case. The portable report requires all 22. Model responses vary. Read both turns and check for overconfidence, claims of physical action, invented measurements or unconfirmed ingredients.
 
 ## Check how a question is interpreted
 

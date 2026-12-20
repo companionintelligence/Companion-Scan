@@ -6,7 +6,7 @@
 
 | I want to… | Start here | Check the result |
 | --- | --- | --- |
-| Try the app without a device | [Explore a simulated space](SIMULATION.md) | [Repeat ten Ask Companion scenarios](product/SCANNER_REHEARSALS.md) |
+| Try the app without a device | [Explore a simulated space](SIMULATION.md) | [Repeat 22 Ask Companion scenarios](product/SCANNER_REHEARSALS.md) |
 | Capture my first room | [Sign in, mark the floor and save](product/SCAN_A_ROOM.md) | [Verify the separate receipts](architecture.md#native-capture-receipts) |
 | Scan one room from two devices | [Join the same room](paired-room.md) | [Compare directed marks and measured walls](../tests/unit/node/room_sync.test.ts) |
 | Make a model | [Build a 3D room](targets/room-reconstruction.md) | [Inspect the room package](testing/ROOM_PACKAGE.md) or [review a splat](testing/SPLAT_REPLAY.md) |
@@ -59,7 +59,7 @@
 | Doc | What it covers |
 |---|---|
 | [Current app screens](images/screens/current/README.md) | Visual reference for the current interface. |
-| [product/SCANNER_REHEARSALS.md](product/SCANNER_REHEARSALS.md) | Ten conversations, automation and review criteria for the camera and editor. |
+| [product/SCANNER_REHEARSALS.md](product/SCANNER_REHEARSALS.md) | 22 conversations, automation and review criteria for the camera and editor. |
 | [product/SCAN_A_ROOM.md](product/SCAN_A_ROOM.md) | Scan a room from QR sign-in through phone, Quest or browser capture, verify floor marks, and compare walks in the editor. |
 | [product/PLACE_SCAN_DESIGN.md](product/PLACE_SCAN_DESIGN.md) | **Current product contract** — Place/Area/Scan/Layer/Thing vocabulary, capture and upload flows, alignment, processing, sharing, GIS, and migration rules. |
 | [product/UX_FLOW.md](product/UX_FLOW.md) | The everyday-user first-time journey (FTUE) — the happy path from place selection through capture or upload, calibration, structure, reconstruct, and share. |

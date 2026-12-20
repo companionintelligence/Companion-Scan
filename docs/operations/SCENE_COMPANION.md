@@ -14,7 +14,7 @@ A useful first question is “What should I scan next?” Move to another part o
 
 The scanner refreshes its suggested tasks from the current tags when you reopen or clear the panel. A question can carry the last two exchanges in this space. The server can use your previous question to resolve “those” in “How many of those?” Counts come from the current snapshot. Unknown measurements, relative positions and item conditions need a separate check. [Follow-up tests](../../tests/unit/server/scene_agent_conversation.test.ts)
 
-Use the [ten scanner rehearsals](../product/SCANNER_REHEARSALS.md) to try follow-ups and off-camera matches. The same suite includes [separate editor checks](../../tests/mock-scene-companion.spec.ts).
+Use the [22 scanner rehearsals](../product/SCANNER_REHEARSALS.md) to try follow-ups and off-camera matches. The same suite includes [separate editor checks](../../tests/mock-scene-companion.spec.ts).
 
 ## Guide a walk
 
