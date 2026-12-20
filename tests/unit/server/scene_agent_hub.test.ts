@@ -266,3 +266,52 @@ test('a final answer may recover without dispatching a tool a second time', asyn
   assert.equal(calls, 1)
   assert.equal(result.answer, 'Two sightings.')
 })
+
+test('live drafting and manual checks omit unrelated detections, stale model claims and read tools', async t => {
+  const payloads: Record<string, unknown>[] = []
+  t.mock.method(globalThis, 'fetch', async (_url: string, init: RequestInit) => {
+    payloads.push(JSON.parse(String(init.body)))
+    return response('A short note.')
+  })
+  const live = { ...turn, context: { source: 'live', inventory: { observations: [{ kind: 'lamp', count: 9 }] } },
+    history: [{ role: 'user' as const, content: 'Can you identify the print?' },
+      { role: 'assistant' as const, content: 'This stale message should stay out.' }] }
+  for (const question of [
+    'I checked the label and read ABC. Write a message for the owner.',
+    'What evidence would establish its identity?',
+    'How should I compare the samples without touching them?',
+    'Give me a manual check for that.',
+  ]) {
+    await askSceneHub(env(), { ...live, question })
+    const request = payloads.at(-1)!
+    assert.equal(request.tools, undefined)
+    const body = JSON.stringify(request.messages)
+    assert.match(body, /identify the print/)
+    assert.ok(body.includes(question))
+    assert.doesNotMatch(body, /lamp|stale message/)
+  }
+  for (const question of [
+    'How should I compare the samples using these tags?',
+    'I checked them. What does this scan show?',
+    'Write a note about everything in view.',
+    'Give me an inventory.',
+    'What am I looking at?',
+  ]) {
+    await askSceneHub(env(), { ...live, question })
+    assert.ok(payloads.at(-1)?.tools)
+    assert.match(JSON.stringify(payloads.at(-1)?.messages), /lamp/)
+  }
+  await askSceneHub(env(), { ...live, context: { source: 'saved', kind: 'lamp' }, question: 'Give me a manual check.' })
+  assert.ok(payloads.at(-1)?.tools)
+  assert.match(JSON.stringify(payloads.at(-1)?.messages), /lamp/)
+})
+
+test('manual questions still enforce evidence validation and reject unoffered reads', async t => {
+  let requests = 0
+  t.mock.method(globalThis, 'fetch', async () => { requests++; return response(null, [stool]) })
+  const live = { ...turn, question: 'Give me a manual check.', context: { source: 'live' } }
+  await assert.rejects(askSceneHub(env(), { ...live, context: { source: 'live', lat: 1 } }), error('invalid'))
+  assert.equal(requests, 0)
+  await assert.rejects(askSceneHub(env(), live), error('invalid'))
+  assert.equal(requests, 1)
+})
