@@ -1780,6 +1780,24 @@ test('two frames stamped alike are a millisecond apart, so a step between them i
   assert.ok(Number.isFinite(event?.speedMps), 'the speed that implies is finite')
 })
 
+test('a clamped frame interval cannot turn millimetres of motion into a jump or conceal a later map shift', () => {
+  // The WebKit scan-next replay delivered two ticks together, then a
+  // regular 40 ms tick. Extrapolating the 1 ms clamp would predict 46 cm.
+  for (const short of [0, 0.25, 1]) {
+    for (const jump of [false, true]) {
+      const tracker = established()
+      const dx = 0.01157
+      assert.equal(tracker.observe({ tMs: short, pose: pose(dx), status: 'NORMAL' }), null)
+      const result = tracker.observe({ tMs: short + 40, pose: pose(dx + (jump ? 40 * dx : 0.01142)), status: 'NORMAL' })
+      assert.equal(result?.cause, jump ? 'jump' : undefined, 'translation after ' + short + ' ms')
+      const turn = established()
+      assert.equal(turn.observe({ tMs: short, pose: pose(0, 1.5, 0, aboutY(0.5)), status: 'NORMAL' }), null)
+      const rotated = turn.observe({ tMs: short + 40, pose: pose(0, 1.5, 0, aboutY(jump ? 20.5 : 1)), status: 'NORMAL' })
+      assert.equal(rotated?.cause, jump ? 'jump' : undefined, 'yaw after ' + short + ' ms')
+    }
+  }
+})
+
 test('a step between frames the engine is unsure of, in the stretch after a resume, is part of the trip and not a second shift', () => {
   const tracker = established()
   tracker.noteResume(10_000)

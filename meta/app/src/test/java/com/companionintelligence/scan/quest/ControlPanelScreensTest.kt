@@ -1813,6 +1813,51 @@ class ControlPanelScreensTest {
     }
 
     @Test
+    fun companionKeepsTheAnswerWhenADictatedFollowUpIsInterruptedOrEmpty() {
+        val c = context()
+        val calls = mutableListOf<String>()
+        val recorder = Recorder(calls)
+        val panel = ControlPanel(recorder)
+        val root = panel.build(c, settings(c))
+        fun says(text: String) = shown<android.widget.TextView>(root).any { it.text.contains(text) }
+        panel.render(PanelStatus.snapshot(PanelFixtures.ready()).copy(scene = ControlPanel.Scene()))
+        press(root, "Ask")
+        assertFalse(button(root, "No dictation").isEnabled)
+        assertTrue(says("No offline dictation"))
+        press(root, "Back")
+        val scene = ControlPanel.Scene(viewer = RigidPose.IDENTITY, sessionId = "desk", canAsk = true,
+            canRead = true, voiceAvailable = true, voicePermitted = true)
+        panel.render(PanelStatus.snapshot(PanelFixtures.recording()).copy(scene = scene))
+        press(root, "Ask")
+        press(root, "Inventory")
+        press(root, "Send")
+        recorder.reply?.invoke(CompanionReply("Check both ends of the wall."))
+        press(root, "Read aloud")
+        recorder.readStarted?.invoke()
+        press(root, "Dictate")
+        assertEquals(listOf("stop voice", "dictate"), calls.takeLast(2))
+        assertTrue(says("Listening"))
+        val stale = requireNotNull(recorder.draft)
+        press(root, "Cancel mic")
+        assertTrue(says("Check both ends"))
+        assertTrue(button(root, "Read aloud").isEnabled)
+        press(root, "Dictate")
+        stale("discarded words")
+        assertTrue(says("Listening"))
+        recorder.draft?.invoke(null)
+        assertTrue(says("No speech recognized"))
+        assertTrue(says("Check both ends"))
+        assertTrue(button(root, "Follow up").isEnabled)
+        companionSnapshot(root, "11r-retry-dictation")
+        press(root, "Dictate")
+        recorder.draft?.invoke("How tall is it?")
+        assertFalse(says("Check both ends"))
+        assertFalse(says("No speech recognized"))
+        assertEquals("How tall is it?", shown<EditText>(root).single().text.toString())
+        assertEquals(1, calls.count { it.startsWith("send ") })
+    }
+
+    @Test
     fun companionFollowUpRequiresSendAndReadbackStopsOnEditExitAndOriginChange() {
         val c = context()
         val calls = mutableListOf<String>()
@@ -1858,7 +1903,7 @@ class ControlPanelScreensTest {
         assertTrue(draft.text.isEmpty())
         assertEquals("stop voice", calls.last())
         recorder.readDone?.invoke(false)
-        assertFalse(shown<android.widget.TextView>(root).any { it.text.contains("Local voice unavailable") })
+        assertFalse(shown<android.widget.TextView>(root).any { it.text.contains("Readback stopped") })
         press(root, "Inventory")
         press(root, "Send")
         recorder.reply?.invoke(CompanionReply("Look at the label."))
@@ -1887,7 +1932,7 @@ class ControlPanelScreensTest {
         recorder.reply?.invoke(CompanionReply("Check the door."))
         press(root, "Read aloud")
         recorder.readDone?.invoke(false)
-        assertTrue(shown<android.widget.TextView>(root).any { it.text.contains("Local voice unavailable") })
+        assertTrue(shown<android.widget.TextView>(root).any { it.text.contains("Readback stopped") })
         assertTrue(shown<android.widget.TextView>(root).any { it.text.contains("Check the door.") })
         assertTrue(button(root, "Follow up").isEnabled)
     }

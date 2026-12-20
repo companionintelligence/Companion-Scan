@@ -1,12 +1,16 @@
 package com.companionintelligence.scan.quest.scene
 
+import android.content.Context
 import android.content.Intent
 import android.content.pm.ResolveInfo
 import android.content.pm.ServiceInfo
+import android.os.Bundle
 import android.os.Looper
 import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
 import android.speech.tts.Voice
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -18,13 +22,16 @@ import org.robolectric.annotation.Config
 import org.robolectric.shadow.api.Shadow
 import org.robolectric.shadows.ShadowTextToSpeech
 import java.util.Locale
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executor
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.TimeUnit
 
 /** The TTS shadow simulates engine readiness and queueing without generating audio. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class SceneReadbackTest {
-    @Test
-    fun networkVoicesAndRetiredEnginesNeverReceiveAnAnswer() {
+    private fun fixture(): Context {
         val app = RuntimeEnvironment.getApplication()
         val service = ServiceInfo().apply {
             packageName = app.packageName
@@ -34,7 +41,227 @@ class SceneReadbackTest {
         }
         shadowOf(app.packageManager).addResolveInfoForIntent(Intent(TextToSpeech.Engine.INTENT_ACTION_TTS_SERVICE),
             ResolveInfo().apply { serviceInfo = service })
-        val reader = SceneReadback(app)
+        return app
+    }
+
+    private class Speaker(context: Context, val ready: OnInitListener) : TextToSpeech(context, ready) {
+        private val local = Voice("local", Locale.US, 300, 300, false, emptySet())
+        lateinit var listener: UtteranceProgressListener
+        var spoken: String? = null
+        var released = false
+        var startImmediately = true
+        var selectionThread: Thread? = null
+        var speakThread: Thread? = null
+        var enumerate = {}
+        override fun getVoices(): MutableSet<Voice> {
+            selectionThread = Thread.currentThread()
+            enumerate()
+            return mutableSetOf(local)
+        }
+        override fun setVoice(voice: Voice) = SUCCESS
+        override fun getVoice() = local
+        override fun setOnUtteranceProgressListener(value: UtteranceProgressListener): Int {
+            listener = value
+            return SUCCESS
+        }
+        override fun speak(text: CharSequence, mode: Int, args: Bundle?, id: String): Int {
+            speakThread = Thread.currentThread()
+            spoken = text.toString()
+            if (startImmediately) listener.onStart(id)
+            return SUCCESS
+        }
+        override fun stop() = SUCCESS
+        override fun shutdown() { released = true }
+    }
+
+    @Test
+    fun systemStopEndsOnlyTheCurrentTurnAndAllowsARetry() {
+        val main = shadowOf(Looper.getMainLooper())
+        lateinit var engine: Speaker
+        val reader = SceneReadback(fixture(), { context, ready -> Speaker(context, ready).also { engine = it } },
+            Executor { it.run() })
+        val completed = mutableListOf<Boolean>()
+        fun begin(text: String): Speaker {
+            reader.read(text) { completed.add(it) }
+            engine.ready.onInit(TextToSpeech.SUCCESS)
+            main.idle()
+            assertEquals(text, engine.spoken)
+            return engine
+        }
+        val interrupted = begin("First")
+        interrupted.listener.onStop("1", true)
+        main.idle()
+        assertEquals(listOf(false), completed)
+        assertTrue(interrupted.released)
+        val replacement = begin("Second")
+        interrupted.listener.onStop("1", false)
+        interrupted.listener.onDone("1")
+        replacement.listener.onDone("3")
+        main.idle()
+        assertEquals(listOf(false, true), completed)
+        assertTrue(replacement.released)
+        val flushed = begin("Third")
+        flushed.listener.onStop("5", false)
+        main.idle()
+        assertTrue(flushed.released)
+        assertEquals(listOf(false, true, false), completed)
+    }
+
+    @Test
+    fun slowBindingAndSynthesisShareOneStartupBudget() {
+        val main = shadowOf(Looper.getMainLooper())
+        lateinit var engine: Speaker
+        val reader = SceneReadback(fixture(), { context, ready -> Speaker(context, ready).also { engine = it } },
+            Executor { it.run() })
+        var starts = 0
+        val results = mutableListOf<Boolean>()
+        fun begin(): Speaker {
+            reader.read("Check the room", { starts++ }) { results.add(it) }
+            engine.startImmediately = false
+            return engine
+        }
+        val slow = begin()
+        main.idleFor(22, TimeUnit.SECONDS)
+        slow.ready.onInit(TextToSpeech.SUCCESS)
+        main.idle()
+        assertEquals("Check the room", slow.spoken)
+        main.idleFor(21, TimeUnit.SECONDS)
+        assertTrue(results.isEmpty())
+        slow.listener.onStart("1")
+        main.idleFor(4, TimeUnit.SECONDS)
+        assertTrue(results.isEmpty())
+        slow.listener.onDone("1")
+        main.idle()
+        assertEquals(listOf(true), results)
+        assertEquals(1, starts)
+
+        val expired = begin()
+        main.idleFor(35, TimeUnit.SECONDS)
+        expired.ready.onInit(TextToSpeech.SUCCESS)
+        main.idleFor(11, TimeUnit.SECONDS)
+        assertTrue(expired.released)
+        expired.listener.onStart("3")
+        expired.listener.onDone("3")
+        main.idle()
+        assertEquals(listOf(true, false), results)
+        assertEquals(1, starts)
+    }
+
+    @Test
+    fun canceledTimedOutAndLateWorkerResultsNeverStartOrStopTheNewAnswer() {
+        val main = shadowOf(Looper.getMainLooper())
+        val jobs = mutableListOf<Runnable>()
+        val completed = mutableListOf<Boolean>()
+        lateinit var engine: Speaker
+        val reader = SceneReadback(fixture(), { context, ready -> Speaker(context, ready).also { engine = it } },
+            Executor { jobs.add(it) })
+        fun begin(text: String): Speaker {
+            reader.read(text) { completed.add(it) }
+            engine.ready.onInit(TextToSpeech.SUCCESS)
+            main.idle()
+            assertNull(engine.spoken)
+            return engine
+        }
+        fun runSelection(): Thread {
+            val task = jobs.removeAt(0)
+            val worker = Thread(task)
+            worker.start()
+            worker.join(5_000L)
+            assertFalse(worker.isAlive)
+            return worker
+        }
+        val canceled = begin("Canceled before selection")
+        reader.stop()
+        runSelection()
+        val late = begin("Timed out during selection")
+        main.idleFor(46, TimeUnit.SECONDS)
+        assertEquals(listOf(false), completed)
+        runSelection()
+        val superseded = begin("Canceled after selection")
+        runSelection()
+        // The worker posted its result, but the UI hasn't accepted it yet.
+        val latest = begin("Current answer")
+        val worker = runSelection()
+        assertNull(latest.spoken)
+        main.idle()
+        for (stale in listOf(canceled, late, superseded)) {
+            assertTrue(stale.released)
+            assertNull(stale.spoken)
+        }
+        assertEquals(worker, latest.selectionThread)
+        assertEquals(Thread.currentThread(), latest.speakThread)
+        assertEquals("Current answer", latest.spoken)
+        assertFalse(latest.released)
+        latest.listener.onDone("6")
+        main.idleFor(241, TimeUnit.SECONDS)
+        assertTrue(latest.released)
+        assertEquals(listOf(false, true), completed)
+    }
+
+    @Test
+    fun blockedServiceLeavesTheRealWorkerPoolAbleToPrepareAReplacement() {
+        val main = shadowOf(Looper.getMainLooper())
+        lateinit var engine: Speaker
+        val reader = SceneReadback(fixture(), { context, ready -> Speaker(context, ready).also { engine = it } })
+        val completed = mutableListOf<Boolean>()
+        val entered = CountDownLatch(1)
+        val unblock = CountDownLatch(1)
+        fun awaitMain(condition: () -> Boolean) {
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+            while (!condition() && System.nanoTime() < deadline) {
+                main.idle()
+                Thread.yield()
+            }
+            assertTrue(condition())
+        }
+
+        reader.read("Do not speak") { completed.add(it) }
+        val blocked = engine
+        blocked.enumerate = {
+            entered.countDown()
+            unblock.await(10L, TimeUnit.SECONDS)
+            Unit
+        }
+        try {
+            blocked.ready.onInit(TextToSpeech.SUCCESS)
+            main.idle()
+            assertTrue(entered.await(5L, TimeUnit.SECONDS))
+            assertFalse(blocked.selectionThread === Thread.currentThread())
+            reader.stop()
+            assertFalse(blocked.released)
+            reader.read("Try again") { completed.add(it) }
+            engine.ready.onInit(TextToSpeech.SUCCESS)
+            awaitMain { engine.spoken != null }
+            assertEquals("Try again", engine.spoken)
+            assertEquals(Thread.currentThread(), engine.speakThread)
+        } finally {
+            unblock.countDown()
+        }
+        awaitMain { blocked.released }
+        assertNull(blocked.spoken)
+        assertFalse(engine.released)
+        assertTrue(completed.isEmpty())
+        reader.stop()
+    }
+
+    @Test
+    fun saturatedSelectionFailsWithoutQueueingAnAnswerOrKeepingAnEngineBound() {
+        lateinit var engine: Speaker
+        val reader = SceneReadback(fixture(), { context, ready -> Speaker(context, ready).also { engine = it } },
+            Executor { throw RejectedExecutionException() })
+        val completed = mutableListOf<Boolean>()
+        reader.read("Should stay private") { completed.add(it) }
+        engine.ready.onInit(TextToSpeech.SUCCESS)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(listOf(false), completed)
+        assertTrue(engine.released)
+        assertNull(engine.spoken)
+    }
+
+    @Test
+    fun networkVoicesAndRetiredEnginesNeverReceiveAnAnswer() {
+        val app = fixture()
+        val reader = SceneReadback(app, voiceWorker = Executor { it.run() })
         val main = shadowOf(Looper.getMainLooper())
         val completed = mutableListOf<Boolean>()
         var started = 0
@@ -69,7 +296,7 @@ class SceneReadbackTest {
         assertTrue(local.isShutdown)
 
         val cold = begin()
-        main.idleFor(21, java.util.concurrent.TimeUnit.SECONDS)
+        main.idleFor(46, TimeUnit.SECONDS)
         cold.onInitListener.onInit(TextToSpeech.SUCCESS)
         main.idle()
         assertEquals(listOf(false, true, false), completed)

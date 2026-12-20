@@ -903,6 +903,7 @@ class ControlPanel(
         private var readFailed = false
         private var readRevision = 0L
         private var listening = false
+        private var dictationNotice: String? = null
         private var waiting = false
         private var guiding = false
         private var suggestedGuide = false
@@ -950,6 +951,7 @@ class ControlPanel(
                 stopReading()
             } else if (answered && !guiding && last?.scene?.canRead == true) {
                 val turn = ++readRevision
+                dictationNotice = null
                 reading = true
                 speaking = false
                 readFailed = false
@@ -1038,6 +1040,7 @@ class ControlPanel(
 
         private fun result(text: String, kind: String? = null, suggestGuide: Boolean = false) {
             stopReading()
+            dictationNotice = null
             answered = false
             response = text
             find = kind
@@ -1072,13 +1075,17 @@ class ControlPanel(
                 revision++
                 listening = false
                 actions.onCancelVoice()
-                result("Dictation stopped.")
+                dictationNotice = "Dictation stopped."
             } else if (!s.scene.voicePermitted) {
                 if (!s.scanning && !s.saving && !s.withdrawing) actions.onPrepareVoice()
             } else if (s.scene.voiceAvailable) {
                 val turn = ++revision
                 listening = true
-                result("Listening on this headset…")
+                // Stop playback before opening the microphone. Only a successful
+                // transcript edits the draft and retires the previous answer.
+                stopReading()
+                scroll.scrollTo(0, 0)
+                dictationNotice = null
                 actions.onDictate { text ->
                     if (turn != revision || !listening) return@onDictate
                     listening = false
@@ -1087,7 +1094,7 @@ class ControlPanel(
                         draft.setSelection(0)
                         if (text.length > draft.length()) result("Draft shortened to 240 characters. Check it before sending.")
                         else if (!localFind) result("Check the words before sending.")
-                    } else result("No speech recognized. Try again or use a preset.")
+                    } else dictationNotice = "No speech recognized. Try again or type a question."
                     update()
                 }
             }
@@ -1193,7 +1200,7 @@ class ControlPanel(
                 !scene.voicePermitted -> "Enable mic"
                 else -> "Dictate"
             }, if (listening) PanelIcon.CLOSE else PanelIcon.RECORD, ButtonFill.NORMAL)
-            voice.isEnabled = !waiting && scene.voiceAvailable && (idle || scene.voicePermitted)
+            voice.isEnabled = listening || (!waiting && scene.voiceAvailable && (idle || scene.voicePermitted))
             send.isEnabled = waiting || (free && scene.canAsk && draft.text.isNotBlank())
             if (waiting) send.set("Cancel", PanelIcon.CLOSE, ButtonFill.NORMAL)
             else send.set("Send", PanelIcon.UPLOAD, if (find != null || suggestedGuide) ButtonFill.NORMAL else ButtonFill.PRIMARY)
@@ -1215,15 +1222,16 @@ class ControlPanel(
             }, if (guiding) PanelIcon.BACK else PanelIcon.CAMERA,
                 if (needsView && !guiding) ButtonFill.PRIMARY else ButtonFill.NORMAL)
             set(hint, when {
+                listening -> "Listening on this headset… Tap Cancel mic to stop."
                 !scene.canAsk && s.scanning && !hasTags -> "Send unavailable. Guide works on this headset."
                 !scene.canAsk && s.scanning -> "Send unavailable. Count tag and Guide work on this headset."
                 !scene.canAsk -> "Start a signed-in scan to send questions. The guide stays on this headset."
                 reading && !speaking -> "Starting offline voice… You can stop at any time."
                 reading -> "Reading aloud on this headset. Stop voice to interrupt."
-                readFailed -> "Local voice unavailable. Check your offline English voice and try again."
+                readFailed -> "Readback stopped. Try again or check your offline English voice."
                 else -> "Send shares text, recent chat, counts and tracking with Scan and Hub. Back clears chat."
             })
-            set(answer, if (guiding) when {
+            val message = if (guiding) when {
                 scene.viewer == null -> (find?.let { "No live $it tag. " } ?: "") +
                     "Pause and look around until tracking returns."
                 find != null && matches.isEmpty() -> "No live $find tag. Try another angle with all edges in view.\n" +
@@ -1246,14 +1254,17 @@ class ControlPanel(
                         if (response.isEmpty()) "" else "\n$response"
                 }
             } else response.ifEmpty {
-                if (idle) "Choose a question during a walk. Set up local dictation here before starting."
+                if (idle && !scene.voiceAvailable) "No offline dictation on this headset. Type a question or try Ideas during a walk."
+                else if (idle) "Choose a question during a walk. Set up local dictation here before starting."
                 else if (scene.canAsk && draft.text.isNotBlank()) "Check your question, then tap Send."
                 else if (s.scanning && scene.viewer == null) "Pause and look around until tracking returns."
                 else if (!hasTags && scene.canAsk) "No live tags yet. Try Ideas or tap Guide to check coverage."
                 else if (!hasTags) "No live tags yet. Tap Guide to check coverage."
                 else if (!scene.canAsk) "Use Count tag to find a match, or Guide to check coverage."
                 else "Try Ideas for a suggested question. Count tag lets you inspect a match without sending."
-            })
+            }
+            val notice = dictationNotice
+            set(answer, if (notice == null || listening) message else "$notice\n\n$message")
         }
     }
 

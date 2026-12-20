@@ -4,7 +4,8 @@
     <queries>
         <intent><action android:name="android.intent.action.TTS_SERVICE" /></intent>
     </queries>
-    <application android:label="Offline Readback Test">
+    <!-- Only the isolated replay APK permits run-as to fetch its fixed synthetic phrase. -->
+    <application android:label="Offline Readback Test" android:debuggable="true" android:allowBackup="false">
         <activity android:name=".Check" android:exported="true" />
     </application>
 </manifest>

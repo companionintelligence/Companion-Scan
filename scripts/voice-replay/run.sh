@@ -11,6 +11,8 @@ sdk="${ANDROID_HOME:?Missing Android SDK}/platforms/android-34/android.jar"
 export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/build-tools/${BUILD_TOOLS:-36.0.0}:$PATH"
 serial=${1:?Expected emulator serial and AVD name}
 name=${2:?Expected AVD name}
+output=${VOICE_REPLAY_WAV:-}
+[[ -z $output || ($output == /*.wav && ! -e $output) ]] || { echo "Use a new absolute WAV path" >&2; exit 2; }
 [[ $serial =~ ^emulator-[0-9]+$ && $name =~ ^[a-zA-Z0-9_.-]+$ ]] || exit 2
 guest() { adb -s "$serial" "$@"; }
 matches() {
@@ -27,12 +29,17 @@ fi
 libs="${GRADLE_USER_HOME:-$HOME/.gradle}/caches/modules-2/files-2.1/org.jetbrains.kotlin/kotlin-stdlib/2.1.20"
 kt=$(find "$libs" -name kotlin-stdlib-2.1.20.jar -print -quit)
 tmp=$(mktemp -d)
+lock="${TMPDIR:-/tmp}/scan-voice-${UID}-$serial.lock"
+locked=false
 installed=false
 cleanup() {
     if $installed && matches; then guest uninstall "$pkg" || true; fi
+    if $locked; then rmdir "$lock"; fi
     rm -rf "$tmp"
 }
 trap cleanup EXIT
+mkdir "$lock" || { echo "Another replay is using $serial" >&2; exit 2; }
+locked=true
 cd "$tmp"
 mkdir out dex
 javac -source 17 -target 17 -classpath "$sdk:$compiled:$kt" -d out "$src/Check.java"
@@ -44,6 +51,10 @@ keytool -genkeypair -noprompt -keystore temp.jks -storepass android -keypass and
     -alias simulator -keyalg RSA -validity 2 -dname "CN=Disposable guest"
 apksigner sign --ks temp.jks --ks-pass pass:android test.apk
 matches
+if guest shell pm path "$pkg" | grep -q '^package:'; then
+    echo "Guest package appeared during build. Stopping." >&2
+    exit 2
+fi
 guest install --no-incremental test.apk
 installed=true
 run="$(date +%s)$$"
@@ -51,8 +62,29 @@ guest shell am start -n "$pkg/.Check" --el run "$run"
 deadline=$((SECONDS + 140))
 while (( SECONDS < deadline )); do
     sleep 2
-    guest logcat -d -v raw -s ScanVoiceProof:I | awk -v id="$run" '$1==id {print $2}' >steps
+    guest logcat -d -v raw -s ScanVoiceProof:I | awk -v id="$run" '("x" $1)==("x" id) {print substr($0, length(id)+2)}' >events
+    awk '$1!="stage" {print $1}' events >steps
     if grep -qE '^(complete|fail)' steps; then break; fi
 done
-cat steps
-diff -u <(printf '%s\n' first-start stop second-start complete) steps
+cat events
+diff -u <(printf '%s\n' offline-recognizer first-start stop first-pcm second-start second-pcm complete) steps
+for turn in 1 2; do
+    grep -qE "^stage $turn [0-9]+ enumerate worker$" events
+done
+if grep -q ' enumerate main$' events; then exit 1; fi
+if [[ -n $output ]]; then
+    matches
+    guest exec-out run-as "$pkg" cat files/second.pcm >second.pcm
+    python3 - "$output" <<'PY'
+from pathlib import Path
+import sys, wave
+pcm = Path('second.pcm').read_bytes()
+_, hz, size, _ = next(line.split() for line in Path('events').read_text().splitlines()
+                      if line.startswith('second-pcm '))
+if len(pcm) != int(size):
+    raise SystemExit("Incomplete PCM export")
+with open(sys.argv[1], 'xb') as out, wave.open(out, 'wb') as w:
+    w.setparams((1, 2, int(hz), 0, 'NONE', 'not compressed'))
+    w.writeframes(pcm)
+PY
+fi

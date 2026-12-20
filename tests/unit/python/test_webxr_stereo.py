@@ -67,6 +67,55 @@ class WebXRStereo(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'support|flat pan'):
                 stereo.fuse(rows, pictures)
 
+    def test_low_contrast_depth_between_features_requires_real_matches(self):
+        rows, _ = self.load()
+        # Faint detail on two planes, with small distinct patches every
+        # sixteen pixels. Leave a blank strip through both planes.
+        y, x = np.indices((240, 320))
+        rng = np.random.default_rng(23)
+        faint = rng.integers(126, 133, (240, 320, 3), dtype=np.uint8)
+        clear = (x % 16 < 4) & (y % 16 < 4)
+        faint[clear] = rng.integers(48, 196, (clear.sum(), 3), dtype=np.uint8)
+        faint[:, 144:176] = 128
+        images = [np.vstack([np.roll(faint[:120], -12*step, axis=1), np.roll(faint[120:], -6*step, axis=1)])
+                  for step in (-1, 0, 1)]
+        _, _, depth, _ = stereo.fuse(rows, images)
+        self.assertGreater(np.mean(depth > 0), .60)
+        self.assertFalse(depth[:, 148:172].any())
+        expected = np.where(y < 120, 1.6, 3.2)
+        self.assertLess(np.percentile(np.abs(depth - expected)[depth > 0], 95), .025)
+
+    def test_depth_step_not_smoothed_across_an_occlusion(self):
+        rows, images = self.load()
+        _, _, depth, _ = stereo.fuse(rows, images)
+        # A neighbourhood covering both depths must abstain near the edge.
+        self.assertFalse(depth[117:123, 40:-40].any())
+
+    def test_fitted_depth_requires_two_dimensional_seeds_and_agreement(self):
+        y, x = np.indices((64, 64))
+        tilted = 1/(.25 + .0005*x + .001*y)
+        line = np.where(y == 32, tilted, 0.)
+        self.assertFalse(stereo.local_consensus(line, tilted).any())
+        sparse = np.where((y % 4 == 0) & (x % 4 == 0), tilted, 0.)
+        candidate = tilted.copy()
+        candidate[22, 22] = 0.
+        candidate[33, 33] *= 1.05
+        fitted = stereo.local_consensus(sparse, candidate)
+        self.assertEqual(fitted[22, 22], 0)
+        self.assertEqual(fitted[33, 33], 0)
+        np.testing.assert_allclose(fitted[24:32, 24:32], tilted[24:32, 24:32], atol=1e-6)
+
+    def test_supplied_scale_error_cannot_be_detected_from_the_images(self):
+        rows, images = self.load()
+        _, _, reference, _ = stereo.fuse(rows, images)
+        for i in [0, 2]:
+            pose = rows[i]['pose']['position']
+            pose['z'] = 3 + 1.05*(pose['z'] - 3)
+        _, _, biased, _ = stereo.fuse(rows, images)
+        common = (reference > 0) & (biased > 0)
+        self.assertGreater(common.mean(), .6)
+        np.testing.assert_allclose(biased[common], 1.05*reference[common], atol=1e-5)
+
     def test_no_or_inconsistent_displacement(self):
         rows, images = self.load()
         for z in (3., 2.96, 3.16, 10.):
@@ -96,6 +145,117 @@ class WebXRStereo(unittest.TestCase):
         file.symlink_to(self.rows[2]['file'])
         with self.assertRaises(ValueError):
             self.load()
+
+    def add_second_sweep(self, shift):
+        for row in list(self.rows):
+            other = json.loads(json.dumps(row))
+            other['index'] += 3
+            other['file'] = f"kf-{other['index']:05d}.jpg"
+            other['pose']['position']['y'] += shift
+            (self.root / other['file']).write_bytes((self.root / row['file']).read_bytes())
+            self.rows.append(other)
+        self.load()
+        return [[0, 1, 2], [3, 4, 5]]
+
+    def test_sweeps_share_one_origin_and_preserve_exact_samples(self):
+        groups = self.add_second_sweep(4.)
+        pts, rgb, meta = stereo.sweep_cloud(self.root, groups)
+        self.assertEqual((meta['arRunId'], meta['epoch']), ('run.2', 2))
+        first, second = meta['sweeps']
+        n = first['count']
+        self.assertGreater(n, 500)
+        self.assertEqual(second['offset'], n)
+        self.assertEqual(second['indices'], groups[1])
+        self.assertLess(pts[:n, 1].max(), pts[n:, 1].min())
+        self.assertEqual(len(pts), n + second['count'])
+        raw, colour, _, _ = stereo.fuse(*stereo.load(self.root, groups[0]))
+        originals = set(map(bytes, np.column_stack([raw, colour])))
+        self.assertTrue(all(bytes(p) in originals for p in np.column_stack([pts[:n], rgb[:n]])))
+        data = stereo.glb(pts, rgb, meta)
+        size = struct.unpack_from('<I', data, 12)[0]
+        self.assertEqual(json.loads(data[20:20+size])['nodes'][0]['extras'], meta)
+        # At a voxel boundary the GLB's float32 value can fall just to
+        # the other side of its float64 input. Test the exported points.
+        saved = np.frombuffer(data, '<f4', count=len(pts)*3, offset=28+size).reshape(-1, 3)
+        voxels = np.floor(saved.astype(float)/meta['voxelSizeM'])
+        self.assertEqual(len(np.unique(voxels, axis=0)), len(saved))
+
+    def test_sweeps_refuse_mixed_frame_even_when_each_sweep_is_valid(self):
+        groups = self.add_second_sweep(1.)
+        for k, v in [('epoch', 3), ('arRunId', 'separate.2')]:
+            old = self.rows[3][k]
+            for row in self.rows[3:]:
+                row[k] = v
+            self.load()
+            with self.assertRaisesRegex(ValueError, 'tracking frame'):
+                stereo.sweep_cloud(self.root, groups)
+            for row in self.rows[3:]:
+                row[k] = old
+        self.load()
+        with self.assertRaisesRegex(ValueError, 'ordered'):
+            stereo.sweep_cloud(self.root, [[0, 1, 2], [2, 3, 4]])
+
+    def test_repeated_view_never_doubles_the_point_count(self):
+        groups = self.add_second_sweep(0.)
+        pts, _, meta = stereo.sweep_cloud(self.root, groups)
+        self.assertEqual(meta['sweeps'][1]['count'], 0)
+        self.assertEqual(meta['sweeps'][0]['count'], len(pts))
+        for entry in meta['sweeps']:
+            self.assertEqual(entry['raw'], entry['lowSignal'] + entry['unsupportedPatch']
+                             + entry['conflicts'] + entry['duplicates'] + entry['count'])
+
+    def test_sparse_streaks_depth_steps_and_isolated_peaks_are_not_solid_surfaces(self):
+        y, x = np.indices((64, 96))
+        z = 1.5 + .003*x + .002*y
+        z[:24, 34:] += .3
+        z[40:48, :] = 0
+        z[43:46, :] = 1.
+        z[15, 71] -= .12
+        z[12, 16] = 0
+        mask = stereo.supported_patch(z)
+        self.assertTrue(mask[12, 15])   # Nearby smooth slope
+        self.assertFalse(mask[12, 16])  # No measurement
+        self.assertFalse(mask[15, 71])  # Isolated spike
+        self.assertFalse(mask[12, 34])  # Two layers
+        self.assertFalse(mask[44, :].any())  # Narrow streak
+        self.assertFalse(mask[0, 0])  # Edges cannot borrow reflected matches
+
+    def test_unusable_sweeps_are_reported_and_never_relax_the_required_count(self):
+        groups = self.add_second_sweep(4.)
+        for row in self.rows[:3]:
+            other = dict(row, index=row['index']+6, file=f"kf-{row['index']+6:05d}.jpg")
+            (self.root / other['file']).write_bytes((self.root / self.rows[1]['file']).read_bytes())
+            self.rows.append(other)
+        self.load()
+        bad = [6, 7, 8]
+        with self.assertRaisesRegex(ValueError, 'two supported'):
+            stereo.sweep_cloud(self.root, [groups[0], bad])
+        _, _, meta = stereo.sweep_cloud(self.root, [*groups, bad])
+        self.assertEqual(len(meta['rejected']), 1)
+        self.assertEqual(meta['rejected'][0]['indices'], bad)
+        self.assertIn('support', meta['rejected'][0]['reason'])
+
+    def test_conflict_filter_does_not_erase_occluded_points(self):
+        row = self.rows[1]
+        depth = np.full((240, 320), 2.)
+        pts = np.array([[1., 1., 3.], [0., 1., 3.], [-1., 1., 3.], [4., 1., 3.]])
+        np.testing.assert_array_equal(stereo.in_free_space(pts, row, depth), [True, False, False, False])
+        depth[118:122, 158:162] = 0
+        self.assertFalse(stereo.in_free_space(pts, row, depth).any())
+
+    def test_distance_gate_uses_both_baselines_and_horizontal_signal(self):
+        rows, _ = self.load()
+        y, x = np.indices((240, 320))
+        d = np.where(x < 160, 1., 5.)
+        ramp = np.repeat((x//2)[:, :, None], 3, axis=2).astype('uint8')
+        mask = stereo.distinguishable(rows, ramp, d)
+        self.assertTrue(mask[:, 10:150].all())
+        self.assertFalse(mask[:, 170:300].any())
+        self.assertFalse(stereo.distinguishable(rows, ramp.transpose(1, 0, 2)[:240], d[:, :240]).any())
+        # Smaller sideways steps lose disparity sooner, even if only one
+        # of the two steps is short.
+        rows[0]['pose']['position']['z'] = 3.04
+        self.assertFalse(stereo.distinguishable(rows, ramp, d).any())
 
 
 if __name__ == '__main__':

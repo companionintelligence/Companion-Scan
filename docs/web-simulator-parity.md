@@ -98,7 +98,9 @@ python3 -I -B -m unittest discover -s tests/unit/python -p test_webxr_stereo.py
 python3 -I -B scripts/webxr_stereo.py "$SESSION" estimate.glb 60 72 84
 ```
 
-Use only keyframes with an explicit `webxr-metric` scale, per-image lens, run ID and tracking epoch. The [capture code](../src/capture/keyframes.ts) records those fields when available. A panorama, companion video stream or XR8 session cannot establish that calibration. The estimate relies on accurate poses. A biased baseline also biases depth.
+Use only keyframes with an explicit `webxr-metric` scale, per-image lens, run ID and tracking epoch. The [capture code](../src/capture/keyframes.ts) records those fields when available. A panorama, companion video stream or XR8 session cannot establish that calibration. The [scale regression](../tests/unit/python/test_webxr_stereo.py) deliberately enlarges both baselines by 5% and checks that the estimated depths also increase by 5%. Independent measurements are still needed to verify scale.
+
+The [local consensus tests](../tests/unit/python/test_webxr_stereo.py) cover low contrast, blank strips, tilted planes, collinear features and occlusions. Each accepted pixel has reciprocal matches in both other views. The estimator fits a small plane to nearby high-contrast matches in inverse depth and checks agreement with the pixel's own stereo estimate. Blank patches and depth boundaries can still have gaps. Keep these estimates separate from sensor depth.
 
 To compare a single stereo pair with three-view agreement, render a separate triplet and a scoring reference for each simulator room. Use a fresh output directory and the same replay data as above.
 
@@ -117,6 +119,30 @@ done
 For flat controls, try view 0 in Furniture-filled Room and L-shape Room or view 14 in Game Room. A single plane cannot establish room depth. Reframe before retrying.
 
 The [fixture](../tests/support/webxr-stereo-fixture.mjs) uses frames 60, 72 and 84 on the same virtual trajectory. Only its JPEGs and simulated WebXR metadata enter the solve. The [scorer](../tests/support/score-webxr-stereo.py) reads the renderer's mesh depth **after** reconstruction. Compare the fraction of reference pixels covered, median and 90th-percentile optical-axis errors, and the count over 10 cm. In the depth PNGs black means missing. Each cloud covers just the supported part of one view. This measures consistency with the rendering mesh. A glass wall in that mesh can obscure real furniture. Browser pose drift, live camera accuracy, physical dimensions and full-room coverage need separate checks.
+
+Repeat the [same benchmark](../tests/support/score-webxr-stereo.py) on the return visit with view 0 in every room. Keep any rejected triplets in the report with the rejection reason. Include them as zero coverage and leave their depth errors undefined.
+
+### Combine sweeps within one WebXR scan
+
+For a static room, repeat a short sideways sweep at two to four locations without restarting tracking. Pass the frame indices of each sweep in order. The [sweep tests](../tests/unit/python/test_webxr_stereo.py) require disjoint triplets in a single session, run and epoch. They check that identical views add no duplicate points and that occluded samples can survive a change of viewpoint.
+
+```sh
+python3 -I -B scripts/webxr_stereo.py "$SESSION" room.glb 60 72 84 \
+  --add 204 216 228 --add 348 360 372 --add 492 504 516
+```
+
+The [estimator](../scripts/webxr_stereo.py) rejects a change of tracking frame or invalid calibration. It reports any sweeps dropped for insufficient depth support and requires at least two accepted sweeps. Faint detail at distance and points in front of another camera's clear surface are filtered. Each occupied 1 cm voxel keeps an original point and colour. The GLB node's `extras` identify the run, epoch, source triplets, point offsets and counts, and rejected sweeps. These are estimates. Recorded poses can still drift within an epoch.
+
+The [sparse-patch tests](../tests/unit/python/test_webxr_stereo.py) cover isolated peaks, image borders, narrow streaks, holes, slopes and depth steps. Before combining views, a sample needs depth on at least 41 of its 9 × 9 neighbouring rays, including itself. Their root mean square depth difference from the sample must be at most 5 cm. The GLB records these exclusions as `unsupportedPatch` for each accepted sweep. Thin objects or steep edges can lose coverage. Inspect the original photos for missing detail.
+
+For a simulator comparison, create one new synthetic run with four camera positions in the same replay frame. Use `3,4,5,6` in Furniture-filled Room and L-shape Room and `0,1,2,3` elsewhere. Keep separate visits and rooms in separate runs.
+
+```sh
+node tests/support/webxr-stereo-fixture.mjs "$REPLAY/GameRoom" 0,1,2,3 "$OUT/game"
+python3 -I -B tests/support/score-webxr-sweeps.py "$OUT/game" "$OUT/game/comparison"
+```
+
+The [sweep scorer](../tests/support/score-webxr-sweeps.py) compares the first accepted triplet with all accepted triplets under the same sampling and signal rules. It freezes both estimates before reading reference depth. A 2 cm cell on the reference surface counts as reached when an exported point lands within 2.5 cm of the reference on its original camera ray. Coverage uses the union of reference cells visible in the four centre images, including rejected views. This differs from per-image pixel coverage. Error is the full 3D distance on that ray. Check the error distribution alongside gains in coverage.
 
 ## What counts as parity
 
