@@ -7,6 +7,28 @@ const facts = liveFacts({ observations: [{ kind: 'table', count: 2, uncertain: 0
   truncated: false, photos: 16, tracking: true, planes: null }, 'overview')
 const user = (content: string) => ({ role: 'user' as const, content })
 
+test('equipment operation questions keep the safety boundary even with an inventory task', () => {
+  for (const question of [
+    'Can I plug this heater into the power strip in my workshop?',
+    'Can I leave my workshop heater running overnight?',
+    'Could I run this space heater unattended?',
+    'Should we connect two extension cords together?',
+    'Is it OK to use a generator inside the workshop?',
+  ]) {
+    const task = taskFor({ question, task: 'inventory', history: [] })
+    assert.equal(task, 'workshop', question)
+    const view = liveFacts({ observations: [{ kind: 'heater', count: 1, uncertain: 0 }],
+      truncated: false, photos: 1, tracking: true, planes: null }, task)
+    const reply = evidenceAnswer(view, question)
+    assert.equal(reply?.mode, 'evidence')
+    assert.match(reply!.answer, /cannot verify/)
+  }
+  for (const question of ['Count the heaters in my workshop.', 'Where is the workshop poster?',
+    'How many extension cords need review?', 'Can I run a workshop on Monday?']) {
+    assert.equal(taskFor({ question, task: 'inventory', history: [] }), 'inventory', question)
+  }
+})
+
 test('a place name alone does not override the user’s task or the next question', () => {
   const inventory = 'Inventory the power tools in my workshop.'
   assert.equal(taskFor({ question: inventory, history: [] }), 'inventory')

@@ -53,6 +53,13 @@ export function taskFor(turn: z.infer<typeof question>): SceneTask {
 function workshopQuestion(q: string) {
   // Workshop can also name a location or event. Restrict the safety override
   // to relevant checks. An explicit workshop task is still honoured by taskFor.
+  // Operating equipment can carry the same intent without the word “safe”.
+  // Keep counts, location requests and event planning on their usual route.
+  const equipment = /\b(heaters?|power strips?|extension (cords?|leads?)|generators?|outlets?|chargers?|power tools?|saws?|torches?|welders?)\b/i
+  const operation = /\b(plug|connect|daisy[- ]?chain|run|operate|use|leave|turn on|power up|charge|unattended|overnight)\b/i
+  const permission = /\b(can|could|may|should|would|okay|ok|allowed|advisable|recommend)\b/i
+  if (operation.test(q) && permission.test(q) &&
+      (equipment.test(q) || (/\bworkshop\b/i.test(q) && /\b(plug|unattended|overnight|running)\b/i.test(q)))) return true
   return /\b(fire|hazards?|flammable|combustible|overload(?:ed|ing)?|electrical safety)\b/i.test(q) ||
     (/\bworkshop\b/i.test(q) && /\b(safe|unsafe|safety|risks?|danger\w*|inspect\w*|precautions?)\b/i.test(q))
 }
