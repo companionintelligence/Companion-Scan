@@ -133,6 +133,8 @@ python3 -I -B scripts/webxr_stereo.py "$SESSION" room.glb 60 72 84 \
 
 The [estimator](../scripts/webxr_stereo.py) rejects a change of tracking frame or invalid calibration. It reports any sweeps dropped for insufficient depth support and requires at least two accepted sweeps. Faint detail at distance and points in front of another camera's clear surface are filtered. Each occupied 1 cm voxel keeps an original point and colour. The GLB node's `extras` identify the run, epoch, source triplets, point offsets and counts, and rejected sweeps. These are estimates. Recorded poses can still drift within an epoch.
 
+The [sparse-patch tests](../tests/unit/python/test_webxr_stereo.py) cover isolated peaks, image borders, narrow streaks, holes, slopes and depth steps. Before combining views, a sample needs depth on at least 41 of its 9 × 9 neighbouring rays, including itself. Their root mean square depth difference from the sample must be at most 5 cm. The GLB records these exclusions as `unsupportedPatch` for each accepted sweep. Thin objects or steep edges can lose coverage. Inspect the original photos for missing detail.
+
 For a simulator comparison, create one new synthetic run with four camera positions in the same replay frame. Use `3,4,5,6` in Furniture-filled Room and L-shape Room and `0,1,2,3` elsewhere. Keep separate visits and rooms in separate runs.
 
 ```sh

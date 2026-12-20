@@ -283,20 +283,36 @@ def distinguishable(rows, image, depth):
     return (depth > 0) & (.10*k[0, 0]*baseline*rms >= .75*depth*(depth+.10))
 
 
+def supported_patch(depth):
+    """Require a local surface around each stereo sample, without closing gaps."""
+    valid = (depth > 0) & np.isfinite(depth)
+    z = np.where(valid, depth, 0.)
+
+    def total(v):
+        return cv2.boxFilter(v, cv2.CV_64F, (9, 9), normalize=False, borderType=cv2.BORDER_CONSTANT)
+
+    count = total(valid.astype('float64'))
+    # Sum (neighbour - centre)^2 over supported rays. An isolated
+    # candidate or a patch straddling an occlusion can have very high
+    # horizontal contrast even when its depth is poorly constrained.
+    squared = total(z*z) - 2*z*total(z) + count*z*z
+    return valid & (count >= 41) & (squared <= count*.05**2)
+
+
 def combine(sweeps, rejected):
     """Merge accepted sweeps in one calibrated frame. Keep original samples only."""
     ref = sweeps[0][0][1]
     parts, ledger = [], []
-    for rows, points, rgb, _, weak in sweeps:
+    for rows, points, rgb, _, weak, unsupported in sweeps:
         anchor = rows[1]
         require((anchor['arRunId'], anchor['epoch']) == (ref['arRunId'], ref['epoch']),
                 'Sweeps must share a tracking frame')
         conflicts = np.zeros(len(points), dtype=bool)
-        for other, _, _, depth, _ in sweeps:
+        for other, _, _, depth, _, _ in sweeps:
             if other is not rows:
                 conflicts |= in_free_space(points, other[1], depth)
-        ledger.append(dict(indices=[r['index'] for r in rows], raw=len(points)+weak, lowSignal=weak,
-                           conflicts=int(conflicts.sum())))
+        ledger.append(dict(indices=[r['index'] for r in rows], raw=len(points)+weak+unsupported,
+                           lowSignal=weak, unsupportedPatch=unsupported, conflicts=int(conflicts.sum())))
         parts.append((points[~conflicts], rgb[~conflicts]))
     xyz, colours = (np.concatenate(v) for v in zip(*parts))
     require(len(xyz), 'No consistent samples across sweeps')
@@ -333,15 +349,18 @@ def solve_sweeps(folder, groups):
         frame = current
         try:
             xyz, rgb, depth, _ = fuse(rows, images)
-            keep = distinguishable(rows, images[1], depth)
+            signal = distinguishable(rows, images[1], depth)
+            keep = signal & supported_patch(depth)
             samples = keep[depth > 0]
             count = int(samples.sum())
             if count < max(256, .005*depth.size):
-                raise NoSupport('Insufficient contrast for multi-view depth')
+                raise NoSupport('Insufficient multi-view surface support')
         except NoSupport as error:
             rejected.append(dict(indices=group, reason=str(error)))
             continue
-        sweeps.append((rows, xyz[samples], rgb[samples], np.where(keep, depth, 0), len(xyz)-count))
+        strong = int(signal.sum())
+        sweeps.append((rows, xyz[samples], rgb[samples], np.where(keep, depth, 0),
+                       len(xyz)-strong, strong-count))
     require(len(sweeps) >= 2, 'Need two supported sweeps')
     return sweeps, rejected
 

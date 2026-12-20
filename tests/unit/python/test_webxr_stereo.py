@@ -200,6 +200,25 @@ class WebXRStereo(unittest.TestCase):
         pts, _, meta = stereo.sweep_cloud(self.root, groups)
         self.assertEqual(meta['sweeps'][1]['count'], 0)
         self.assertEqual(meta['sweeps'][0]['count'], len(pts))
+        for entry in meta['sweeps']:
+            self.assertEqual(entry['raw'], entry['lowSignal'] + entry['unsupportedPatch']
+                             + entry['conflicts'] + entry['duplicates'] + entry['count'])
+
+    def test_sparse_streaks_depth_steps_and_isolated_peaks_are_not_solid_surfaces(self):
+        y, x = np.indices((64, 96))
+        z = 1.5 + .003*x + .002*y
+        z[:24, 34:] += .3
+        z[40:48, :] = 0
+        z[43:46, :] = 1.
+        z[15, 71] -= .12
+        z[12, 16] = 0
+        mask = stereo.supported_patch(z)
+        self.assertTrue(mask[12, 15])   # Nearby smooth slope
+        self.assertFalse(mask[12, 16])  # No measurement
+        self.assertFalse(mask[15, 71])  # Isolated spike
+        self.assertFalse(mask[12, 34])  # Two layers
+        self.assertFalse(mask[44, :].any())  # Narrow streak
+        self.assertFalse(mask[0, 0])  # Edges cannot borrow reflected matches
 
     def test_unusable_sweeps_are_reported_and_never_relax_the_required_count(self):
         groups = self.add_second_sweep(4.)
