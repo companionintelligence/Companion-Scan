@@ -195,18 +195,74 @@ function returnedStock(question: string, previous?: string) {
     initial + ' − ' + removed + ' + ' + returned + '), assuming no other changes.'
 }
 
-// A complete, single-unit report. Requiring the same plural noun on the
-// pack size, any loose items and the requested total prevents mixing stock.
-function packedCount(question: string) {
-  const input = question.trim().toLowerCase().replace(/\s+/g, ' ')
-  const match = /^(?:i|we) (?:have|counted|verified) (\w{1,8}) (?:packs?|boxes|box|bags?|bundles?|sets?) of (\w{1,8}) ([a-z]{2,22}s)(?: each)?(?:(?: and| plus) (\w{1,8}) loose \3)?\. how many \3(?: are there)?(?: altogether| in total)?\??$/.exec(input)
+// Count a closed shipment, optionally accounting for a loan and a
+// subsequent return. A follow-up needs the original user report.
+function packedCount(question: string, previous?: string) {
+  const returned = /^(\w{1,8}) of the (?:loaned|borrowed) ([a-z]{2,22}s) (?:just )?came back\. how many (?:are here now|remain|are left)\??$/.exec(question)
+  const input = returned ? previous?.trim().toLowerCase() : question
+  if (!input) return null
+  const parts = input.replace(/\s+/g, ' ').split('. ')
+  if (parts.length < 2 || parts.length > 3) return null
+  const match = /^(?:i|we) (?:have|counted|verified|unpacked) (\w{1,8}) (?:packs?|boxes|box|bags?|bundles?|sets?) of (\w{1,8}) ([a-z]{2,22}s)(?: each)?(?:(?: and| plus) (\w{1,8}) loose \3)?$/.exec(parts[0])
   if (!match || !countable(match[3])) return null
   const packs = count(match[1])
   const size = count(match[2])
   const loose = match[4] ? count(match[4]) : 0
   if (packs < 1 || size < 1 || loose < 0) return null
+  const amount = packs * size + loose
   const expression = packs + ' × ' + size + (loose ? ' + ' + loose : '')
-  return 'From your figures, ' + (packs * size + loose) + ' in total (' + expression + ').'
+  const noun = match[3]
+  if (parts.length === 2) {
+    if (returned) return null
+    const ask = /^how many ([a-z]{2,22}s)(?: are there)?(?: altogether| in total)?\??$/.exec(parts[1])
+    return ask?.[1] === noun ? 'From your figures, ' + amount + ' in total (' + expression + ').' : null
+  }
+  const loan = /^(?:i|we) (?:lent|loaned) (\w{1,8}) ([a-z]{2,22}s)(?: to (?:the )?[a-z]+)?$/.exec(parts[1])
+  const ask = /^how many ([a-z]{2,22}s) (?:are left|remain)(?: in the room)?(?: from (?:this|that) shipment)?\??$/.exec(parts[2])
+  if (!loan || loan[2] !== noun || ask?.[1] !== noun || (returned && returned[2] !== noun)) return null
+  const out = count(loan[1]), back = returned ? count(returned[1]) : 0
+  if (out < 0 || out > amount || back < 0 || back > out) return null
+  return 'From your figures, ' + (amount - out + back) + ' of those ' + noun + ' remain (' +
+    expression + ' − ' + out + (returned ? ' + ' + back : '') + '), assuming no other changes.'
+}
+
+// Keep each span bound to the thing and axis it describes. The opening
+// provides available width, independent of which value came first.
+function spanDifference(question: string, previous?: string) {
+  const centered = /^if (?:i|we) cent(?:er|re) it, how much (?:is showing|is left|shows) at each end\??$/.test(question)
+  const source = centered ? previous : question
+  const parsed = source && parse(source)
+  if (!parsed || parsed.values.length !== 2 || parsed.values.some(v => v.dimension !== 'length')) return null
+  const [first, second, request, extra] = parsed.words.split('. ')
+  if (!request || extra !== undefined) return null
+  const [a, b] = parsed.values
+  const span = (s: string) => /^(?:my tape says )?(?:my|our|the) ([a-z]+(?: [a-z]+)?) (?:is|measures) @ (wide|high|tall|long)$/.exec(s)
+  const left = span(first)
+  if (!left) return null
+  const right = span(second)
+  const opening = /^(?:doorway|opening|gap|door|gate|entrance)$/
+  if (!centered && right && left[2] === right[2] && /^(?:wide|high|tall)$/.test(left[2])) {
+    const axis = left[2] === 'wide' ? 'width' : 'height'
+    const differenceOnly = /^(?:comparing (widths|heights) only, )?how much (width|height|room|space) is left\??$/.exec(request)
+    if (!differenceOnly || (differenceOnly[1] && differenceOnly[1] !== axis + 's') ||
+        !['space','room',axis].includes(differenceOnly[2])) return null
+    const gapFirst = opening.test(left[1])
+    if (gapFirst === opening.test(right[1]) || !requestedKind(gapFirst ? right[1] : left[1])) return null
+    const [available, needed] = gapFirst ? [a,b] : [b,a]
+    return 'From your measurements, ' + (available.amount < needed.amount
+      ? difference(needed, available) + ' short in ' : difference(available, needed) + ' left in ') + axis +
+      ' alone. That cannot establish a fit or turning space.'
+  }
+  // A one-dimensional cover can be centered only if the user asks us to
+  // assume it. Without centering, state the total difference across both ends.
+  if (!/^(?:how much (?:of the )?length is uncovered|how much is uncovered)(?: in total)?\??$/.test(request) ||
+      !/^(?:[a-z]+ )?(?:table|desk|bench|shelf)$/.test(left[1]) ||
+      left[2] !== 'long' || b.amount > a.amount) return null
+  const cover = right ? right[2] === 'long' && right[1] : /^i have (?:a|an) @ ([a-z ]+)$/.exec(second)?.[1]
+  if (!cover || !/^(?:runner|table runner|cover|cloth|tablecloth|mat|liner)$/.test(cover)) return null
+  const uncovered = (a.amount - b.amount) / (centered ? 2 : 1)
+  return 'From your measurements, ' + uncovered / 1_000_000 + ' m of length would be uncovered ' +
+    (centered ? 'at each end if centered.' : 'in total, assuming the cover lies flat within the ends.')
 }
 
 /** Only explicit movements out of a counted stock, or a target for items
@@ -265,9 +321,9 @@ export function reportedCalculation(question: string, history: readonly Message[
     return (delta < 0 ? '−' : delta > 0 ? '+' : '') + Math.abs(delta) / 1000 + ' °' + readings[2].toUpperCase()
   }
   const normalized = question.trim().toLowerCase()
-  const stock = inventoryDelta(question) ?? packedCount(question) ?? countedStock(normalized, previous) ?? returnedStock(normalized, previous)
+  const stock = inventoryDelta(question) ?? packedCount(normalized, previous) ?? countedStock(normalized, previous) ?? returnedStock(normalized, previous)
   if (stock) return stock
-  const sum = additiveMeasurement(question, previous)
+  const sum = additiveMeasurement(question, previous) ?? spanDifference(normalized, previous)
   if (sum) return sum
   const parsed = parse(question)
   if (!parsed) return null

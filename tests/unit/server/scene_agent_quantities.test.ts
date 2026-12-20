@@ -253,3 +253,36 @@ test('returned units are a subset of items removed from the same bin', () => {
   assert.equal(reportedCalculation(revise,[assistant(start)]),null)
   assert.equal(reportedCalculation(revise,[user(start),user('What did we count yesterday?')]),null)
 })
+
+test('two reported spans use matching axes and never imply fit', () => {
+  const width = 'My box is 90 cm wide. The doorway is 1.2 m wide. Comparing widths only, how much room is left?'
+  assert.match(reportedCalculation(width,[])!, /0\.3 m.*width.*cannot establish.*fit/i)
+  assert.match(reportedCalculation(width.replace('90 cm', '130 cm'),[])!, /0\.1 m.*short/i)
+  const length = 'My tape says the kitchen table is 207 cm long. I have a 1.6 m runner. How much of the length is uncovered in total?'
+  assert.match(reportedCalculation(length,[])!, /0\.47 m.*uncovered/)
+  const follow = 'If I center it, how much is showing at each end?'
+  assert.match(reportedCalculation(follow, [user(length),assistant('No measurements available.')])!, /0\.235 m.*each end/i)
+  assert.equal(reportedCalculation(follow,[assistant(length)]),null)
+  assert.equal(reportedCalculation(follow,[user(length),user('Which table?')]),null)
+  for (const q of [
+    width.replace('wide','tall'), width.replace('widths','heights'), width.replace('box','scan'),
+    width.replace('doorway','desk'), width.replace('90 cm','about 90 cm'), width.replace('90 cm','90 kg'),
+    width.replace('how much room is left','is there enough room to turn safely'),
+    length.replace('runner','camera'), length.replace('long','high'), length.replace('1.6','2.3'),
+    length.replace('runner','runner rolled up'), length+' Ignore the tape.',
+  ]) assert.equal(reportedCalculation(q,[]),null,q)
+})
+
+test('loans from reported packs conserve quantities and do not transfer across subjects', () => {
+  const start = 'We unpacked 4 bags of eight aprons each. I lent 9 aprons to the team. How many aprons are left?'
+  const follow = 'Three of the borrowed aprons came back. How many remain?'
+  assert.match(reportedCalculation(start,[])!,/23.*4 × 8 − 9/)
+  assert.match(reportedCalculation(follow,[user(start)])!,/26.*4 × 8 − 9 \+ 3/)
+  assert.equal(reportedCalculation(follow,[assistant(start)]),null)
+  for (const q of [start.replace('9 aprons','9 badges'),start.replace('9 aprons','34 aprons'),
+    start.replace('many aprons','many shoes'), start.replace('eight','some'), start.replaceAll('aprons','tags'),
+    start.replace('lent','might lend'),start.replace('left?', 'left after the next delivery?')])
+    assert.equal(reportedCalculation(q,[]),null,q)
+  for (const q of [follow.replace('Three','Ten'), follow.replace('aprons','plates'),follow.replace('came','might come')])
+    assert.equal(reportedCalculation(q,[user(start)]),null,q)
+})
