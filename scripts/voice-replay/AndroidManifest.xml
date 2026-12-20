@@ -1,0 +1,10 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="computer.ci.scan.readbacktest">
+    <uses-sdk android:minSdkVersion="30" android:targetSdkVersion="34" />
+    <queries>
+        <intent><action android:name="android.intent.action.TTS_SERVICE" /></intent>
+    </queries>
+    <application android:label="Offline Readback Test">
+        <activity android:name=".Check" android:exported="true" />
+    </application>
+</manifest>

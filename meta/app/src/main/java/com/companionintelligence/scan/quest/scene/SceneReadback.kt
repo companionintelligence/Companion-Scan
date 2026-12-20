@@ -31,7 +31,7 @@ internal class SceneReadback(context: Context) {
         runCatching { engine.shutdown() }
     }
 
-    fun read(answer: String, done: (Boolean) -> Unit) {
+    fun read(answer: String, onStarted: () -> Unit = {}, done: (Boolean) -> Unit) {
         stop()
         if (!available || answer.isBlank()) return done(false)
         val turn = ticket
@@ -41,7 +41,9 @@ internal class SceneReadback(context: Context) {
             done(ok)
         }
         val timeout = Runnable { finish(false) }
-        main.postDelayed(timeout, 10_000L)
+        // A cold offline engine can take over ten seconds in the XR guest.
+        // Bound setup separately from playback and allow Stop throughout.
+        main.postDelayed(timeout, 20_000L)
         current = runCatching {
             TextToSpeech(app) { status ->
                 main.post {
@@ -53,7 +55,15 @@ internal class SceneReadback(context: Context) {
                         val voice = offlineVoice(engine.voices.orEmpty()) ?: return@runCatching false
                         if (engine.setVoice(voice) != TextToSpeech.SUCCESS || engine.voice != voice) return@runCatching false
                         val listener = object : UtteranceProgressListener() {
-                            override fun onStart(id: String?) = Unit
+                            override fun onStart(id: String?) {
+                                main.post {
+                                    if (turn == ticket) {
+                                        main.removeCallbacks(timeout)
+                                        main.postDelayed(timeout, 240_000L)
+                                        onStarted()
+                                    }
+                                }
+                            }
                             override fun onDone(id: String?) { main.post { finish(true) } }
                             @Deprecated("Android fallback")
                             override fun onError(id: String?) { main.post { finish(false) } }
@@ -63,7 +73,7 @@ internal class SceneReadback(context: Context) {
                         engine.speak(answer.replace('<', ' ').replace('>', ' '), TextToSpeech.QUEUE_FLUSH,
                             null, turn.toString()) == TextToSpeech.SUCCESS
                     }.getOrDefault(false)
-                    if (!started) finish(false) else main.postDelayed(timeout, 240_000L)
+                    if (!started) finish(false) else main.postDelayed(timeout, 20_000L)
                 }
             }
         }.getOrNull()
