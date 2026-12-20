@@ -52,7 +52,9 @@ class SceneReadbackTest {
         var startImmediately = true
         var selectionThread: Thread? = null
         var speakThread: Thread? = null
+        var checkVoice = {}
         var enumerate = {}
+        var afterSet = {}
         var configured: Voice? = null
         var installed = mutableSetOf(local)
         var checks = 0
@@ -66,10 +68,12 @@ class SceneReadbackTest {
         }
         override fun setVoice(voice: Voice): Int {
             configured = voice
+            afterSet()
             return SUCCESS
         }
         override fun getVoice(): Voice? {
             checks++
+            checkVoice()
             return configured
         }
         override fun setOnUtteranceProgressListener(value: UtteranceProgressListener): Int {
@@ -269,6 +273,7 @@ class SceneReadbackTest {
         main.idle()
         assertEquals(1, engines.size)
         assertEquals(2, first.checks)
+        assertNull(first.selectionThread) // No redundant fallback list on restart.
         assertEquals("Second", first.spoken)
         old.onDone(id)
         first.listener.onStop(id, true)
@@ -577,6 +582,51 @@ class SceneReadbackTest {
     }
 
     @Test
+    fun noFallbackEnumerationWhenCanceledOrExpiredInsideTheVoiceCheck() {
+        val main = shadowOf(Looper.getMainLooper())
+        lateinit var service: Speaker
+        val reader = SceneReadback(fixture(), { app, ready -> Speaker(app, ready).also { service = it } },
+            Executor { it.run() })
+        val results = mutableListOf<Boolean>()
+        for (cancel in listOf(true, false)) {
+            reader.read("Do not share") { results.add(it) }
+            service.checkVoice = {
+                if (cancel) reader.interrupt()
+                else org.robolectric.shadows.ShadowSystemClock.advanceBy(46, TimeUnit.SECONDS)
+            }
+            service.ready.onInit(TextToSpeech.SUCCESS)
+            main.idle()
+            assertNull(service.selectionThread)
+            assertNull(service.configured)
+            assertNull(service.spoken)
+            assertTrue(service.released)
+        }
+        assertEquals(listOf(false), results)
+    }
+
+    @Test
+    fun onlyCurrentSelectionsRecheckTheInstalledFallbackAndRejectSubstitutions() {
+        val main = shadowOf(Looper.getMainLooper())
+        lateinit var service: Speaker
+        val reader = SceneReadback(fixture(), { app, ready -> Speaker(app, ready).also { service = it } },
+            Executor { it.run() })
+        val results = mutableListOf<Boolean>()
+        for (cancel in listOf(true, false)) {
+            reader.read("Do not share") { results.add(it) }
+            service.afterSet = {
+                if (cancel) reader.stop()
+                else service.configured = Voice("remote", Locale.US, 300, 300, true, emptySet())
+            }
+            service.ready.onInit(TextToSpeech.SUCCESS)
+            main.idle()
+            assertEquals(if (cancel) 1 else 2, service.checks)
+            assertNull(service.spoken)
+            assertTrue(service.released)
+        }
+        assertEquals(listOf(false), results)
+    }
+
+    @Test
     fun canceledTimedOutAndLateWorkerResultsNeverStartOrStopTheNewAnswer() {
         val main = shadowOf(Looper.getMainLooper())
         val jobs = mutableListOf<Runnable>()
@@ -617,6 +667,8 @@ class SceneReadbackTest {
             assertTrue(stale.released)
             assertNull(stale.spoken)
         }
+        assertEquals(0, canceled.checks)
+        assertEquals(0, late.checks)
         assertEquals(worker, latest.selectionThread)
         assertEquals(Thread.currentThread(), latest.speakThread)
         assertEquals("Current answer", latest.spoken)
@@ -668,6 +720,8 @@ class SceneReadbackTest {
         }
         awaitMain { blocked.released }
         assertNull(blocked.spoken)
+        assertNull(blocked.configured)
+        assertEquals(1, blocked.checks)
         assertFalse(engine.released)
         assertTrue(completed.isEmpty())
         reader.stop()

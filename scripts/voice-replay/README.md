@@ -44,6 +44,19 @@ another explicit tap. Every tap checks the current voice again before sharing
 text. `idleExpirySessionCloseAndFailedStopAllDisposeTheEngine` covers cleanup
 after 30 seconds idle, leaving Ask and failed cancellation.
 
+For an installed, local English default, expect a single `check worker`
+and `checked` per turn. Android may fetch the full voice list inside that
+one lookup. Look for an explicit `enumerate worker` and `select` only when
+the configured voice cannot be used. The selected replacement needs another
+check before any text leaves the app. Retaining a binding never skips that
+validation.
+
+Interrupting a lookup cannot cancel a service call already in progress.
+After each return the worker checks cancellation and the original startup
+deadline before requesting a fallback list, selecting a voice or verifying
+the selection. The JVM tests stop a turn at each boundary and cover a
+replacement engine that reports a network voice after a successful selection.
+
 ### Repeat under CPU contention
 
 ```sh
