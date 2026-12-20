@@ -359,27 +359,3 @@ test('the extra instruction is opt-in even on requests that already omit scan co
   assert.doesNotMatch(systems[0]!, /Keep quantities attached/)
   assert.match(systems[1]!, /Keep quantities attached/)
 })
-
-test('live reports keep their source in a mixed conversation without removing tools or disclosing private text', async t => {
-  const payloads: { messages: {role:string,content:string}[]; tools?: unknown[] }[] = []
-  t.mock.method(globalThis, 'fetch', async (_:string, init: RequestInit) => {
-    payloads.push(JSON.parse(String(init.body)))
-    return response('From your account, the rear shelf.')
-  })
-  const live = { ...turn, context: { source:'live', inventory:{ observations:[{kind:'desk',count:1}] } } }
-  const first = 'I moved the tools to the rear shelf. Where are they now?'
-  const history = [{role:'user' as const,content:first}, {role:'assistant' as const,content:'An outdated guess.'}]
-  await askSceneHub(env(), {...live,question:first})
-  await askSceneHub(env(), {...live,question:'Could you remind me where they are in the same room?',history})
-  for (const payload of payloads) {
-    assert.ok(payload.tools)
-    assert.match(payload.messages[0]!.content,/as a partial list/)
-    assert.doesNotMatch(payload.messages[0]!.content,/rear shelf|outdated guess/i)
-    assert.match(JSON.stringify(payload.messages),/rear shelf/)
-    assert.match(payload.messages.at(-1)!.content,/desk/)
-  }
-  await askSceneHub(env(), {...live,question:'Where are the tags?', history})
-  await askSceneHub(env(), {...live,question:'The sale begins on Monday. Which day is that?', history})
-  await askSceneHub(env(), {...live,context:{source:'saved'},question:first})
-  for (const p of payloads.slice(-3)) assert.doesNotMatch(p.messages[0]!.content,/as a partial list/)
-})

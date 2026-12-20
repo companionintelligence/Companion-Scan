@@ -154,14 +154,7 @@ function messagesFor(turn: SceneHubTurn, key: string, reportsOnly: boolean, exte
     return [{ role: 'system', content: extended ? extendedInstructions : reportInstructions }, { role: 'user',
       content: prior ? 'Earlier user messages\n' + prior + '\n\nCurrent request\n' + question : question }]
   }
-  const live = isObject(turn.context) && turn.context.source === 'live'
-  let system = live ? liveInstructions : instructions
-  // A person may be asking about their own account while walking. Keep
-  // tools available. No fragment of their account belongs in system text.
-  if (live && /\b(?:where|location|moved|left (?:my|the|it|them)|placed|put|packed|stored)\b/i.test(turn.question) &&
-      reportTask(turn.question, turn.history)) {
-    system += '\nFor a question about a user report, use the stated details even when there is no matching tag. Treat each report as a partial list. Update the position only for the named item. Omit guesses about the rest. If you cannot resolve a detail, ask for that specific detail.'
-  }
+  const system = isObject(turn.context) && turn.context.source === 'live' ? liveInstructions : instructions
   return [{ role: 'system', content: system }, ...history, {
     role: 'user', content: 'Scene data (JSON)\n' + context + '\n\nQuestion\n' + redactForAssist(turn.question.trim(), [key]),
   }]

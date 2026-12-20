@@ -88,6 +88,10 @@ export function liveAnswerRisk(facts: SceneFacts, text: string, question = '', h
   if (!('coverage' in facts.context)) return null
   const risk = liveClaimRisk(text) ?? unsupportedInstruction(text.toLowerCase().replace(/’/g, "'"), question, history)
   if (risk) return risk
+  // Read tools run only inside the scoped adapter. They are never controls
+  // a person can execute to fetch another view or inspect an unknown label.
+  if (/\b(?:find_kind|scene_inventory|scene_examples|scene_dimensions|capture_gaps|offer_view)\b/i.test(text))
+    return 'tool-instruction'
   if (/\b(?:I can|let me|would you like (?:me )?to) (?:provide|open|show|display|bring up|offer) (?:you )?(?:a |the )?(?:closer |different |detailed |inspection )?(?:view|photo|image|comparison)\b/i.test(text)) return 'invented-view'
   if (/\b(?:i can|i will|i'll|i need to|let me) (?:directly )?(?:inspect|analy[sz]e|view|see|read|open|look at)\b[^.!?\n]{0,48}\b(?:images?|photos?|pictures?|video|visual details)\b/i.test(text))
     return 'invented-view'
@@ -109,6 +113,11 @@ export function liveAnswerRisk(facts: SceneFacts, text: string, question = '', h
     if (!s || s.endsWith('?') || /^(?:if |you (?:said|mentioned|reported) |(?:you (?:can|should) |please )?(?:check|verify|measure|confirm|ask) (?:whether|if|that) )/.test(s)) continue
     if (/\b(?:can't|cannot|couldn't|don't|doesn't|do not|does not|no way to|unable to) (?:tell|establish|verify|determine|know|confirm|show|prove|see|say)\b/.test(s)) continue
     if (assertsAbsence(s)) return 'absence'
+    if (/\b(?:visible|detected|seen|missing|absent|identified) (?:in|from) (?:any of )?(?:the |your |these |all |any |every )?(?:available )?(?:views?|images?|photos?|pictures?)\b/.test(s))
+      return 'photo-inspection'
+    if (/\b(?:scene data|scan|tag count|inventory)\b/.test(s) &&
+        /\b(?:does not match your (?:stated |reported )?(?:numbers|figures|counts?)|your (?:report|count) is (?:wrong|incorrect)|not the \w+ you reported)\b/.test(s))
+      return 'conflicting-count'
     if (/\bi (?:can|will) (?:check|look|search) for (?:additional|other|new) (?:angles|views|photos)\b/.test(s)) return 'invented-view'
     if (/\b(?:coverage lacks|no|without) (?:floor|ceiling|wall) views?\b/.test(s)) return 'plane-as-photo'
     if (/\b(?:considered certain|identical observations|(?:other|remaining) sighting is uncertain)\b/.test(s)) return 'certainty'
@@ -155,6 +164,9 @@ export function checkLiveAnswer(facts: SceneFacts, text: string, question = '', 
   if (!('coverage' in facts.context)) return null
   const risk = liveAnswerRisk(facts, text, question, history)
   if (!risk) return null
+  if (risk === 'tool-instruction') return answer('A category alone cannot establish a specific match. Review the individual tags in Things and compare the original items.')
+  if (risk === 'photo-inspection') return answer('I cannot inspect photos from the tag list. Check the original image directly. A missing tag cannot tell me what is in the image.')
+  if (risk === 'conflicting-count') return answer('Tag counts cannot disprove your figures. Sightings can repeat or miss items. Check the actual items or use your own inventory record.')
   if (risk === 'navigation') return answer('A landmark alone cannot establish a route. Check the starting point and directions with someone who knows the path.')
   if (risk === 'equipment') return answer('I cannot verify the current operating state or connections. Check each device and its own connection before labeling it.')
   if (risk === 'absence') return answer('I can’t rule out an item from these tags. Check the area in person and capture another angle before recording a zero.')
@@ -208,6 +220,16 @@ function liveCountRequest(query: string) {
   const walk = /^(?:i|we) (?:walked|went|passed) (?:[a-z]+ ){0,5}(?:once|twice|again)$/.test(context)
   const background = /^(?:there is (?:an?|one) [a-z ]{1,36}|one of the [a-z]+ is (?:a|an) [a-z]+)$/.test(context)
   return walk || background ? ask : query
+}
+
+function reviewSubset(request: string) {
+  const single = /^how many (?:confirmed|unflagged) ([a-z ]{1,54}) (?:tags|sightings|detections)(?: are there)?(?:, ignoring guesses)?\??$/.exec(request)
+  if (single) return single
+  // An explicit request for tag status uses the live list, even when
+  // someone else reported a count. Never silently drop a filter.
+  const parts = request.split('. ')
+  if (parts.length > 2 || (parts.length === 2 && !/^(?:a |my |our |the )?[a-z]+ (?:thinks|reports|mentioned|says) [a-z0-9 ]+$/.test(parts[0]))) return
+  return /^(?:give|show|report) (?:the )?(?:(?:confirmed|unflagged) and (?:tentative|flagged)|(?:tentative|flagged) and (?:confirmed|unflagged)) ([a-z ]{1,54}) (?:tags?|sightings?|detections?)(?: counts?)?(?: separately)?[?.!]*$/.exec(parts.at(-1)!)
 }
 
 /** Consume the whole count request. A qualifier after the noun matters just
@@ -558,7 +580,7 @@ export function evidenceAnswer(facts: SceneFacts, question: string, focus?: stri
   // "Confirmed" is sometimes used to exclude flagged guesses. There
   // is no verified-object count here, only the review status of each tag.
   const request = live ? liveCountRequest(query) : query
-  const subset = live && /^how many (?:confirmed|unflagged) ([a-z ]{1,54}) (?:tags|sightings|detections)(?: are there)?(?:, ignoring guesses)?\??$/.exec(request)
+  const subset = live && reviewSubset(request)
   const noun = subset ? subset[1] : countSubject(request)
   if (!noun) return null
   const pronoun = /^(?:of )?(?:them|these|those|these ones|those ones|now)$/.test(noun)

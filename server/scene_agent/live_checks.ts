@@ -1,3 +1,5 @@
+import { requestedKind } from '../../src/shared/scene-tasks.ts'
+
 /** A calibration, a physical check and a label count need different evidence.
  * Match the final request, using the preceding account only for context. A
  * mention in a report is not itself a request to inspect that object. */
@@ -48,6 +50,21 @@ export function liveCheck(query: string, previous = '') {
   if (/\b(?:make|clear|navigate) (?:the|that|this) turn\b/.test(ask) &&
       /\b(?:turning|landing|doorway|stairs|staircase|corridor|hallway|furniture)\b/.test(query))
     return 'I cannot guarantee the turn from widths alone. Measure the item in its travel orientation and the available turning space, including corners and overhead obstructions.'
+  // Keep the source explicit. A relationship in someone's own sketch,
+  // or their recollection of a written word, can be queried separately.
+  const scan = /\b(?:scan|camera|tags?|sightings?|detections?|photos?|images?)\b/.test(ask)
+  if (scan && /^(?:can|does|do)\b/.test(ask) && /\b(?:tell|verify|establish|confirm|show|prove)\b/.test(ask) &&
+      /\b(?:direction|heading|position|under|behind|beside|between|above|below|next to|(?:north|south|east|west) of)\b/.test(ask))
+    return 'Live tags supply neither relative positions nor compass headings. Verify both objects together and check the direction against a fixed reference.'
+  if (scan && /^(?:can|could) (?:you|the (?:scan|camera)) (?:read|transcribe)\b/.test(ask))
+    return 'I cannot read text in images from these tags. Check the original image or capture a close-up of the writing and the item it belongs to.'
+  if (/^which (?:of (?:the|these) )?(?:scan |live )?(?:tags|sightings|detections) (?:is|matches|corresponds to)\b/.test(ask))
+    return 'The summary groups sightings by category. I cannot identify an individual from that list. Compare each match in Things with a distinctive marking.'
+  const identity = /^(?:is|was) (?:it|this|that) the same ([a-z ]{1,44}?) (?:in |on )?both (?:days|visits|walks|photos|views)\??$/.exec(ask)
+  if (identity && requestedKind(identity[1])) return 'A repeated tag cannot establish identity across views or dates. Compare a unique marking in the original records.'
+  if (/^(?:does that mean )?(?:i have|we have|have i|have we) already\b/.test(ask) &&
+      /\b(?:i|we) (?:intend|plan|want|hope) to\b/i.test(previous))
+    return 'A plan cannot establish whether the action was completed. Verify the outcome against an actual observation or dated record.'
   const short = ask.replace(/(?: (?:next|for tomorrow|for (?:the )?next (?:week|time|visit)|for opening time|to (?:check|verify) (?:that|it)))?[.?!]*$/, '')
   const follow = ask === query && (
     /^(?:give|suggest|name) (?:me |the [a-z]+ )?(?:one |a |an |a single )?(?:repeatable |short |visual |practical |simple )?(?:step|action|check|clue)$/.test(short) ||

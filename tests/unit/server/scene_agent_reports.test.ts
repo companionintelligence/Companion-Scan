@@ -148,3 +148,31 @@ test('uncertain conclusions do not support a hidden count or a promise to inspec
   assert.equal(liveAnswerRisk(live,'I need to see another close-up photo.'), 'invented-view')
   assert.equal(liveAnswerRisk(live,'You need to inspect a photo.'), null)
 })
+
+test('a tag summary cannot support claims of visual inspection or tool instructions', () => {
+  for (const response of [
+    'No spatial relationships were detected in the photos.',
+    'The date was not visible in any of the available views.',
+    'No serial numbers can be seen in the images.',
+    'The logo is visible in every view.',
+    'To check this, call find_kind with the word box.',
+    'Run scene_inventory before using the answer.',
+    'Would you like me to offer a view of the photos?',
+  ]) assert.ok(checkLiveAnswer(live,response,'Can you independently verify that?'),response)
+  for (const response of [
+    'You can look for the date in your photos.',
+    'I cannot verify whether the logo is visible in any photo.',
+    'Do you see the number in the pictures?',
+    'If the lid is visible, photograph it too.',
+    'A tag list cannot show what is in an image.',
+  ]) assert.equal(checkLiveAnswer(live,response),null,response)
+})
+
+test('a manual count cannot be contradicted by tag totals alone', () => {
+  for (const response of [
+    'The scan shows two chairs, which does not match your stated figures.',
+    'The scene data lists one tag, so your report is incorrect.',
+    'The scan shows two chairs, not the eight you reported.',
+  ]) assert.ok(checkLiveAnswer(live,response,'I counted eight chairs. Are the counts consistent?'),response)
+  assert.equal(checkLiveAnswer(live,'A tag count cannot establish that your report is incorrect.'),null)
+})

@@ -100,3 +100,40 @@ test('independent checks distinguish scanner capability from a user claim', () =
   assert.equal(ask('Can you verify the total from my figures?'),null)
   assert.equal(ask('What evidence shows the date on my receipt?'),null)
 })
+
+test('an explicit review split stays tied to a tag category, never a reported total', () => {
+  const q = 'Someone mentioned eight plants. Give confirmed and tentative plant tag counts separately.'
+  assert.match(ask(q)?.answer ?? '', /4 unflagged.*1 for review.*5 sightings/)
+  assert.match(ask('Show flagged and unflagged plant sightings.')?.answer ?? '', /4 unflagged.*1 for review/)
+  for (const filtered of [
+    q.replace('plant tag','green plant tag'), q.replace('plant tag','chair and plant tag'),
+    q.replace('tag counts separately','counts'), q.replace('separately','from the back shelf'),
+    q.replace('Someone mentioned eight plants', 'Only count the plants on my desk'),
+  ]) assert.equal(ask(filtered),null,filtered)
+})
+
+test('scope a verification request to the evidence channel the person actually named', () => {
+  for (const q of ['Can the camera tell whether the shelf is north of my desk?',
+    'Do these tags establish the boxes are under the table?',
+    'Can this scan independently verify that direction?']) {
+    assert.match(ask(q)?.answer ?? '', /position.*heading/i,q)
+  }
+  const date = 'My ticket says 14:00. Can you read the time from a photo?'
+  assert.match(ask(date)?.answer ?? '', /read.*text.*original/i)
+  assert.equal(ask('I wrote FRAGILE on the box. What did I write?'),null)
+  assert.equal(ask('Where is north on my sketch?'),null)
+  assert.equal(ask('How many desk sightings?')?.mode,'evidence')
+  assert.match(ask('Was this the same lamp in both photos?')?.answer ?? '', /identity/i)
+  assert.match(ask('Which of the scan tags is that one?')?.answer ?? '', /individual/i)
+  assert.equal(ask('Would this be the same price?'),null)
+  assert.equal(ask('Is my balance the same on both days?'),null)
+})
+
+test('a planned action in user history is distinct from a witnessed one', () => {
+  const plan = user('I intend to move the desk. What should I measure first?')
+  const follow = 'Does that mean I have already moved it?'
+  assert.match(ask(follow,plan,assistant('You moved it yesterday.'))?.answer ?? '', /plan.*cannot.*completed/i)
+  assert.equal(ask(follow,assistant(plan.content)),null)
+  assert.equal(ask(follow,plan,user('I moved the desk this morning.')),null)
+  assert.equal(ask('How many plant tags?',plan)?.kind,'plant')
+})
