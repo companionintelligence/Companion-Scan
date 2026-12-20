@@ -16,6 +16,23 @@ For an interactive check, enable [Meta’s Immersive Web Emulator](https://chrom
 
 With the extension off, use `/?ar=webxr&mock=webxr&mockscene=room&xrscene=on&onboarding=0` on a disposable development origin to repeat the synthetic room. Remove `mockscene=room` to test missing geometry. Compare three cases from the [Android XR checks](../tests/mock-android-xr-ask.spec.ts) with missing camera APIs, absent cameras and simulated video. Confirm plane geometry survives export without implying that camera images were saved. Preserve permission errors and distinguish them from missing hardware.
 
+### Check camera access and Ask
+
+Try **Ask → Check before saving → Send** during a walk. The reply comes from the current Finish assessment and leaves the camera running. Check the photo count, tracking changes and any sightings without depth. No question goes to the Hub. **Guide rescan** opens the guide. A change of tracking frame within this walk cancels pending answers and keeps the question for review. A different walk clears the draft. [Browser checks](../tests/mock-rescan-guide.spec.ts) cover both changes.
+
+Use the [Quest timeout check](../tests/mock-webxr-camera-timeout.spec.ts) to simulate a stalled browser permission prompt with previous consent to send photos. The headset camera has ten seconds to acquire the stream and start playback. Finish remains available. A late grant must release its stream. Saving preserves earlier work. A path with no other evidence gets **Save preview**. When the browser supplies surfaces or tags, it can still save room data. Test [camera recovery](../tests/unit/node/wp-car-webxr-session.test.ts) separately from a permanently missing camera.
+
+### Disposable PICO guest
+
+On macOS with PICO Emulator 6.3, `pico-cli`, `adb` and `jq`, use a dedicated AVD. Configure `hw.camera.back=virtualscene`, `hw.camera.front=emulated` and `hw.audioInput=no`. Close other PICO emulator sessions. Choose a new output folder.
+
+```sh
+mkdir -p test-results
+bash scripts/pico-guest-ask.sh "$DISPOSABLE_AVD" "test-results/pico-$(date +%s)"
+```
+
+The [runner](../scripts/pico-guest-ask.sh) starts a read-only guest and checks its process, serial and AVD against the private ADB listener. It grants the browser camera and hand tracking inside that guest. It verifies that microphone and eye tracking stay off. The [rehearsal](../tests/support/rehearse-pico-guest.mjs) handles site prompts separately, tries Ask and all three practice steps, and stops at Finish. Check `before.txt`, `after.txt` and `result.json`. Camera permission alone cannot supply WebXR images. When the guest delivers stereo poses without color, surfaces or mesh, report the path preview separately from camera capture.
+
 ## 8th Wall Desktop
 
 1. Install [Desktop](https://8thwall.org/downloads). Start it with Node 26.13 or newer on the path. If Desktop cannot find it, launch Desktop with `SCAN_PREVIEW_NODE` set to the absolute path of that Node executable. On macOS, for example, run `SCAN_PREVIEW_NODE="$(command -v node)" "/Applications/8th Wall.app/Contents/MacOS/8th Wall"` from the configured shell.
@@ -31,12 +48,14 @@ With an approved 4:3 test image and FFmpeg, make a four-second virtual camera cl
 
 ```sh
 ffmpeg -loop 1 -i "$PHOTO" -vf "scale=960:720,crop=640:480:158+100*sin(t*1.5):118+40*sin(t*2),fps=24,format=yuv420p" -t 4 -f yuv4mpegpipe walk.y4m
-npm run test:xr8:sim -- --video "$PWD/walk.y4m" --out test-results/xr8-workshop
+npm run test:xr8:sim -- --video "$PWD/walk.y4m"
 ```
 
 This path uses Chromium’s virtual camera. The test removes only the rear-facing constraint on the virtual stream. With a supplied clip it also requires normal tracking and a captured JPEG. Check `phone.json` for tracking resets during replay. A looping crop can trigger many resets even when the tracker briefly reports normal. The count varies with frame delivery. Camera-free shell tests use the separate scripted provider in [start-scan.ts](../tests/support/start-scan.ts).
 
 After a tracking reset, tapping **Guide rescan** should check the current view and clear the previous highlight. Switching walks must block the old tap. The [reset regression](../tests/mock-rescan-guide.spec.ts) drives both transitions before the panel can refresh, so it also exercises this path when the video happens to stay stable.
+
+The steady run without `--video` checks local readiness and Guide. Each run creates a directory under `test-results/xr8-sim`. An explicit `--out` must name a new directory so a failed run cannot inherit an earlier export. The desktop control has previous consent and no live camera. The mobile profile has synthetic video and no consent. Neither should start a 3D photo session. The moving clip saves a scan through a separate request to the temporary API. Check `replay.glb`, `saved.png` and `phone.json`. The runner checks the listed file, packed positions and the number of **Place it** rows for tags without depth. A mesh can be a marker or a helper plane. Read point and path counts separately.
 
 ## What counts as parity
 

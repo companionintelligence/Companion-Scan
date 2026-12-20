@@ -9,6 +9,30 @@ import { startPreview } from '../../scripts/serve-8thwall.mjs'
 import { KEYFRAME_CONSENT_COPY_VERSION } from '../../src/capture/keyframe-consent.ts'
 import { KEYFRAME_CONSENT_KEY } from '../../src/shared/storage-keys.ts'
 
+// A helper plane or an object marker is also a mesh. Count recorded samples
+// separately and check the actual packed positions, even after many resets.
+function samples(scene, bin, name) {
+  const node = scene.nodes.find(n => n.name === name)
+  if (!node) return 0
+  const primitive = scene.meshes[node.mesh].primitives[0]
+  const accessor = scene.accessors[primitive.attributes.POSITION]
+  const view = scene.bufferViews[accessor.bufferView]
+  assert.equal(view.buffer, 0)
+  assert.equal(accessor.type, 'VEC3')
+  assert.equal(accessor.componentType, 5126)
+  const stride = view.byteStride ?? 12
+  const start = view.byteOffset ?? 0
+  assert.ok(start + view.byteLength <= bin.length && stride >= 12)
+  for (let i = 0; i < accessor.count; i++) {
+    const offset = (accessor.byteOffset ?? 0) + i * stride
+    assert.ok(offset + 12 <= view.byteLength)
+    for (let axis = 0; axis < 3; axis++) {
+      assert.ok(Number.isFinite(bin.readFloatLE(start + offset + 4 * axis)), name + ' has an invalid position')
+    }
+  }
+  return accessor.count
+}
+
 const { values } = parseArgs({ options: { video: { type: 'string' }, out: { type: 'string' } } })
 const video = values.video && resolve(values.video)
 if (video) await access(video)
@@ -46,8 +70,10 @@ try {
     let trackingResets = 0
     const errors = []
     const starts = []
+    const questions = []
     page.on('request', request => {
       if (request.method() === 'POST' && new URL(request.url()).pathname === '/sessions') starts.push(request.url())
+      if (new URL(request.url()).pathname === '/capture/ask') questions.push(request.url())
     })
     // Exercise the return visit in a disposable context. A viewer cannot
     // take photos even if the user agreed on a previous walk.
@@ -99,6 +125,15 @@ try {
       await page.locator('.walk-companion').getByRole('button', { name: 'Ask Companion' }).tap()
       const chat = page.getByRole('dialog', { name: 'Ask Companion' })
       await page.screenshot({ path: resolve(out, 'ask.png') })
+      // Use the steady control for this turn. A moving crop can reset
+      // between taps, which deliberately cancels pending answers.
+      if (!video) {
+        await chat.getByRole('button', { name: 'Check before saving' }).tap()
+        await chat.getByRole('button', { name: 'Send question' }).tap()
+        await expect(chat.getByRole('log')).toContainText('On this device')
+        await expect(chat.getByRole('log')).toContainText('0 3D photos sent.')
+        await page.screenshot({ path: resolve(out, 'check.png') })
+      }
       try {
         await chat.getByRole('button', { name: 'Guide rescan' }).tap()
         await expect(chat).toBeHidden({ timeout: 15_000 })
@@ -134,12 +169,19 @@ try {
         assert.equal(bytes.toString('ascii', 16, 20), 'JSON')
         const scene = JSON.parse(bytes.toString('utf8', 20, 20 + bytes.readUInt32LE(12)))
         assert.ok(scene.scenes[scene.scene ?? 0].nodes.length)
+        const offset = 20 + bytes.readUInt32LE(12)
+        assert.equal(bytes.readUInt32LE(offset + 4), 0x004e4942, 'expected a BIN chunk')
+        const bin = bytes.subarray(offset + 8)
+        assert.equal(bytes.readUInt32LE(offset), bin.length)
+        assert.ok(scene.buffers[0].byteLength <= bin.length)
+        const points = samples(scene, bin, 'point-cloud')
+        const pathVertices = samples(scene, bin, 'camera-path')
         const listing = await page.request.get(new URL('/scans', base).href)
         assert.ok((await listing.json()).some(row => row.filename === filename && row.size === bytes.length))
         const detections = scene.nodes.filter(node => node.extras?.objectId)
         const unplaced = detections.filter(node => node.extras.placement === 'fallback')
         saved = { bytes: bytes.length, nodes: scene.nodes.length, meshes: scene.meshes?.length ?? 0,
-          tags: detections.length, photoOnly: unplaced.length }
+          points, pathVertices, tags: detections.length, photoOnly: unplaced.length }
         await writeFile(resolve(out, 'replay.glb'), bytes)
         await expect(page.locator('#room-page-title')).toHaveText('Workshop replay', { timeout: 45_000 })
         if (unplaced.length) {
@@ -152,6 +194,7 @@ try {
     assert.ok(assets.has('/xr.js') && assets.has('/xr-slam.js') && !assets.has('/test-fixtures/xr8-mock.js'))
     if (!phone) await expect(page.locator('#stream-btn')).not.toHaveClass(/\bactive\b/)
     assert.deepEqual(starts, [], 'No camera or no consent should open no 3D photo session')
+    assert.deepEqual(questions, [], 'Local controls must not submit a Hub question')
     assert.deepEqual(errors, [])
     const record = { profile: phone ? 'synthetic Android camera' : 'desktop', video: !!video && phone,
       events: [...events], trackingResets, saved }
