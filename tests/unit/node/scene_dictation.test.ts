@@ -5,12 +5,12 @@ import { installedDictation } from '../../../src/agents/scene-dictation.ts'
 test('a native microphone only runs on request and late results cannot fill another scene', async t => {
   const calls: string[] = []
   let supported = false
-  let resolve!: (value: { text: string }) => void
+  let resolve!: (value: { text?: string; enabled?: boolean }) => void
   const plugin = {
     available: async () => ({ available: supported }),
     listen: () => {
       calls.push('listen')
-      return new Promise<{ text: string }>(r => { resolve = r })
+      return new Promise<{ text?: string; enabled?: boolean }>(r => { resolve = r })
     },
     cancel: async () => { calls.push('cancel') },
   }
@@ -25,6 +25,15 @@ test('a native microphone only runs on request and late results cannot fill anot
   const start = await installedDictation()
   assert.ok(start)
   assert.equal(calls.length, 0)
+  const permission = new AbortController()
+  start(permission.signal, (text, error) => {
+    assert.equal(text, '')
+    assert.match(error ?? '', /Tap the mic again/)
+    calls.push('retap')
+  })
+  resolve({ enabled: true })
+  await Promise.resolve()
+  assert.deepEqual(calls.splice(0), ['listen', 'retap'])
   const first = new AbortController()
   start(first.signal, text => calls.push(text))
   first.abort()

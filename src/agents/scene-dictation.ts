@@ -18,7 +18,7 @@ interface Engine {
 
 interface LocalDictation {
   available(): Promise<{ available: boolean }>
-  listen(): Promise<{ text: string }>
+  listen(): Promise<{ text?: string; enabled?: boolean }>
   cancel(): Promise<void>
 }
 
@@ -32,11 +32,14 @@ async function nativeDictation(plugin: LocalDictation) {
     if (signal.aborted) return
     const cancel = () => { void plugin.cancel().catch(() => {}) }
     signal.addEventListener('abort', cancel, { once: true })
-    const done = (text: string) => {
+    const done = (text: string, error = failure) => {
       signal.removeEventListener('abort', cancel)
-      if (!signal.aborted) finish(text, text ? undefined : failure)
+      if (!signal.aborted) finish(text, text ? undefined : error)
     }
-    void plugin.listen().then(result => done(typeof result?.text === 'string' ? result.text.trim() : ''), () => done(''))
+    void plugin.listen().then(result => {
+      if (result?.enabled) return done('', 'Microphone enabled. Tap the mic again to dictate.')
+      done(typeof result?.text === 'string' ? result.text.trim() : '')
+    }, () => done(''))
   }
 }
 

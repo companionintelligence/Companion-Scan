@@ -236,7 +236,7 @@ import type {
   WorldJobType,
   WorldProject,
 } from '../world/types'
-import { apiBase, apiCredentials, apiUrl, captureSession, isNativeShell } from '../shared/api-base.ts'
+import { apiBase, apiCredentials, apiUrl, captureSession, isNativeShell, shellSessionReady } from '../shared/api-base.ts'
 import { mountSceneCompanion } from '../agents/scene-companion.ts'
 import { askScene } from '../agents/scene-client.ts'
 import { companionEdits } from './companion-edits.ts'
@@ -492,8 +492,8 @@ drawMay()
 function setMay(next: PlaceMay): void {
   const changed = next !== may
   may = next
-  refreshCompanion()
   drawMay()
+  refreshCompanion()
   drawBarSignIn()
   if (!changed) return
   placeExport?.refresh()
@@ -787,6 +787,7 @@ let world: WorldProject | null = null
 // started checks this and returns, so it cannot write into the Place now on screen.
 let worldGen = 0
 let companionLoaded = -1
+let companionSession: ReturnType<typeof captureSession> | undefined
 let editorCompanion: ReturnType<typeof mountSceneCompanion> | undefined
 function refreshCompanion() {
   const host = document.getElementById('editor-companion')
@@ -1828,7 +1829,11 @@ async function loadWorldProject(): Promise<void> {
   try {
     if (followsNewestScan && !world?.scans.length) await chooseStartWorld()
     else if (activeProjectId === 'proj-default' && !unassignedWorldSlug) unassignedWorldSlug = await newestUnassignedWorld()
+    // The iOS Keychain and Portal can finish signing in after module evaluation.
+    // Pin this read's account before the request, never a later account's token.
+    if (isNativeShell()) await shellSessionReady()
     if (gen !== worldGen) return
+    const readSession = captureSession()
     const [loadedWorld, locations, projects] = await Promise.all([
       fetchJson<WorldProject>(activeWorldUrl()),
       fetchJson<ProjectLocationEntry[]>('/project-locations').catch(() => null),
@@ -1851,6 +1856,7 @@ async function loadWorldProject(): Promise<void> {
     }
     currentProject = projects.find(project => project.projectId === activeProjectId) ?? null
     placeRead = activeProjectId
+    companionSession = readSession
     companionLoaded = gen
     refreshCompanion()
     if (roomView) {
@@ -12617,11 +12623,10 @@ if (solvedSplatId) {
 } else {
   const host = document.getElementById('editor-companion')
   const server = apiBase()
-  const session = captureSession()
   // The editor picks a scan for export even at Home. Only a visible room or
   // explicit filter narrows a Place. A room may have several overlapping walks.
   function target() {
-    if (!world || !placeIsRead() || !canEdit() || server !== apiBase() || !session.current() || companionLoaded !== worldGen) return null
+    if (!world || !placeIsRead() || !canEdit() || server !== apiBase() || !companionSession?.current() || companionLoaded !== worldGen) return null
     const room = homePicked
     const filtered = DESK_ON && (scanChoice === 'ticked' || scanChoice === 'newest')
     const whole = !room && !filtered && exportWhole && (DESK_ON || HOME_VIEW_ON)

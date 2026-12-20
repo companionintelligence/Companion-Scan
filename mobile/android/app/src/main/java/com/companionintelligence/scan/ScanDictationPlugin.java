@@ -56,13 +56,18 @@ public class ScanDictationPlugin extends Plugin {
 
     @PermissionCallback private void granted(PluginCall call) {
         main.post(() -> {
-            if (pending != call) return;
-            if (getPermissionState("speech") == PermissionState.GRANTED) begin(call);
-            else finish(call, null);
+            // A timed-out Capacitor permission request can return a null call.
+            // Permission alone never opens the microphone. Require a fresh tap.
+            if (call == null || pending != call) return;
+            if (getPermissionState("speech") != PermissionState.GRANTED) { finish(call, null); return; }
+            pending = null;
+            main.removeCallbacks(timeout);
+            call.resolve(new JSObject().put("enabled", true));
         });
     }
 
     private void begin(PluginCall call) {
+        if (call == null || call != pending) return;
         if (Build.VERSION.SDK_INT < 31 || !supported()) { finish(call, null); return; }
         try {
             speech = SpeechRecognizer.createOnDeviceSpeechRecognizer(getContext());
@@ -105,7 +110,7 @@ public class ScanDictationPlugin extends Plugin {
     }
 
     @Override protected void handleOnPause() {
-        // Granting microphone access can pause the activity. Do not start a mic in the background.
+        // The permission dialog can pause the activity. Only a live mic needs stopping here.
         if (speech != null) finish(pending, null);
     }
     @Override protected void handleOnStop() { finish(pending, null); }

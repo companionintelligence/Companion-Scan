@@ -176,7 +176,7 @@ import type { WaitingScan } from './project/home-model.ts'
 import { roomForSave, type NewRoom } from './project/new-room.ts'
 import { refreshAccountState, watchAccountState } from './ui/account-chip.ts'
 import { HEADSET_STEPS, openHelp } from './ui/help-page.ts'
-import { apiBase, apiCredentials, apiUrl, appHasNoServer, captureSession, editorPath, isDesktopShell, isNativeShell, SCAN_SERVER_CHANGE_EVENT } from './shared/api-base.ts'
+import { apiBase, apiCredentials, apiUrl, appHasNoServer, captureSession, editorPath, isDesktopShell, isNativeShell, SCAN_SERVER_CHANGE_EVENT, shellSessionReady } from './shared/api-base.ts'
 import { signedHref } from './shared/url-token.ts'
 import { downloadFile } from './shared/download-file.ts'
 import { announceScanUploaded, exportToGLB, onScanUploaded, type UploadOutcome } from './export/gltf'
@@ -3730,10 +3730,16 @@ async function main() {
     const host = document.createElement('span')
     host.className = 'walk-companion'
     cameraBar.append(host)
-    const session = captureSession()
     const server = apiBase()
+    // Keep rendering while the native credential store finishes its first read.
+    let session = isNativeShell() ? undefined : captureSession()
+    if (!session) void shellSessionReady().then(() => {
+      if (server !== apiBase() || !host.isConnected) return
+      session = captureSession()
+      walkCompanion?.refresh()
+    })
     function liveScope() {
-      return endingScan || arStopped || finishSheet?.open || server !== apiBase() || !session.current() ? null
+      return endingScan || arStopped || finishSheet?.open || server !== apiBase() || !session?.current() ? null
         : { key: JSON.stringify([server, store.sessionId, store.arRunId, scanFrameEpochs.currentEpoch]), label: 'Current walk' }
     }
     function liveCoverage() {

@@ -1,11 +1,42 @@
 /** Real editor and live walk, with a scripted answer at each Scan API boundary. */
 import { test, expect, type Page } from '@playwright/test'
-import { openSampleHome, sampleHome } from './support/sample-home'
+import { openSampleHome, sampleHome, sampleHomeDrawn } from './support/sample-home'
 import { startArScan, withoutSavedPlaces } from './support/start-scan'
 
 test.use({ serviceWorkers: 'block' })
 const panel = (page: Page) => page.getByRole('dialog', { name: 'Ask Companion' })
 const shot = (page: Page, name: string) => page.screenshot({ path: test.info().outputPath(`${name}.png`), animations: 'disabled' })
+
+test('iOS editor waits for the Keychain before binding Companion to its saved Place', async ({ page }) => {
+  await page.addInitScript(() => {
+    const server = location.origin
+    localStorage.setItem('companion-scan-server', server)
+    const ScanKeychain = {
+      async get({ key }: { key: string }) {
+        if (key !== 'companion-scan-shell-session') return {}
+        document.documentElement.dataset['keychain'] = 'waiting'
+        await new Promise<void>(resolve => window.addEventListener('release-keychain', () => resolve(), { once: true }))
+        return { value: JSON.stringify({ server, token: 'mock-ios-grant' }) }
+      },
+    }
+    Object.assign(window, { Capacitor: { isNativePlatform: () => true, getPlatform: () => 'ios', Plugins: { ScanKeychain } } })
+  })
+  await sampleHome(page)
+  await page.route(/\/worlds\/project-home\/ask$/, route => route.fulfill({ json: { answer: 'The saved Place has a desk.' } }))
+  await page.goto('/editor?project=home&mock=editor', { waitUntil: 'commit' })
+  await page.waitForSelector('html[data-keychain="waiting"]', { state: 'attached' })
+  await page.evaluate(() => window.dispatchEvent(new Event('release-keychain')))
+  await sampleHomeDrawn(page)
+  await page.locator('#editor-companion').getByRole('button', { name: 'Ask Companion' }).click({ timeout: 5000 })
+  const chat = panel(page)
+  await expect(chat).toContainText('Home · Whole Place')
+  const request = page.waitForRequest(/\/worlds\/project-home\/ask$/)
+  const input = chat.getByRole('textbox', { name: 'Question' })
+  await input.fill('What did I save?')
+  await input.press('Enter')
+  await expect(chat).toContainText('The saved Place has a desk.')
+  expect((await request).headers()['authorization']).toBe('Bearer mock-ios-grant')
+})
 
 test('saved Place • review the evidence before choosing a view', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 960 })
