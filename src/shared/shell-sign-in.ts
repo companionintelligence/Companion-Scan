@@ -35,7 +35,7 @@ import {
   shellSessionReady,
   shellSessionToken,
 } from './api-base.ts'
-import { dropPortalSession, keepPortalSession, loadPortalSession, portalTokenFor, type PortalSession } from './portal-session.ts'
+import { dropPortalSession, keepPortalSession, loadPortalSession, portalSession, portalTokenFor, type PortalSession } from './portal-session.ts'
 import { dropShellSession, keepShellSession, loadShellSession, storedShellToken } from './shell-session-store.ts'
 
 /** The phone app's URL scheme and sign-in host. Keep in step with SHELL_RETURN_URL in server/portal_auth.ts. */
@@ -128,11 +128,18 @@ let onPhoneSignIn: ((signedIn: boolean) => void) | undefined
 /** Use the same storage and page refresh path as an approved browser return. */
 export async function keepPhonePairSession(server: string, token: string): Promise<boolean> {
   if (!isCapacitorShell() || !server || server !== apiBase()) return false
+  await loadPortalSession()
+  if (server !== apiBase()) return false
   if (!await keepShellSession(server, token)) return false
   if (server !== apiBase()) {
     await dropShellSession(token)
     return false
   }
+  // Only after the replacement is stored. An old Portal account for this
+  // server must not come back when the newly paired session expires.
+  const previous = portalSession()
+  if (previous?.scan === server) await dropPortalSession(previous.refreshToken)
+  if (server !== apiBase() || storedShellToken(server) !== token) return false
   writeStorage(PENDING_KEY, null)
   onPhoneSignIn?.(true)
   return true

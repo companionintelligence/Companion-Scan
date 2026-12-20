@@ -8,7 +8,8 @@
  * a red icon and Text words: a page never carries red text.
  */
 import type { CaptureProfile } from '../../inference/prompt.ts'
-import { isNativeShell } from '../../shared/api-base.ts'
+import { apiBase, isCapacitorShell, isNativeShell } from '../../shared/api-base.ts'
+import { headsetGuidance } from '../platform-advice.ts'
 import { enterCodeLink, isGuestLink, pairLink, phonePairChoices } from '../pair-entry.ts'
 import { formatBytes } from '../../inference/model-provisioning.ts'
 import type { ThemeChoice } from '../theme.ts'
@@ -19,6 +20,7 @@ import { openPage, type PageHandle } from './page.ts'
 import { fpPill } from './pill.ts'
 import { fpList, fpRow } from './row.ts'
 import { fpSegmented } from './segmented.ts'
+import { openSheet } from './sheet.ts'
 import { fpSwitch } from './switch.ts'
 import {
   ABOUT_COPY,
@@ -374,6 +376,27 @@ export function openSettings(doc: Document, initial: SettingsView, handlers: Set
     })
   }
 
+  const phoneAccount = (): boolean => isCapacitorShell() && !isGuestLink(doc) && !headsetGuidance(doc)
+
+  const switchAccount = (): void => {
+    const server = apiBase()
+    const hint = server ? 'On your computer, sign in to ' + new URL(server).host + ' with the other account.'
+      : 'On your computer, sign in to Companion Scan with the other account.'
+    const close = (): void => sheet.close()
+    const sheet = openSheet(doc, {
+      title: 'Switch account',
+      body: [
+        h(doc, 'p', 'fp-t-body fp-pair-hint', {}, [hint]),
+        h(doc, 'p', 'fp-t-body', {}, ['Choose “Sign in another device”. Check the account above the QR code, then match the numbers before approving.']),
+      ],
+      actions: [
+        ...phonePairChoices(doc, server || undefined, close),
+        fpButton(doc, { label: SERVER_PAGE_COPY.changeServer, kind: 'secondary', block: true, onClick: () => { close(); handlers.changeServer() } }),
+        fpButton(doc, { label: 'Cancel', kind: 'text', onClick: close }),
+      ],
+    })
+  }
+
   const openAccount = (): void => {
     openChild(ACCOUNT_COPY.title, 'fp-set-account', (_body, next) => {
       const account = next.account
@@ -381,9 +404,10 @@ export function openSettings(doc: Document, initial: SettingsView, handlers: Set
       if (!isGuestLink(doc) && account.state !== 'hidden') {
         const pair = next.server?.signIn ? pairLink(doc) : null
         if (pair) links.push(pair)
-        if (account.state === 'signed-out') {
-          links.push(...phonePairChoices(doc))
-          if (pair && !isNativeShell()) links.push(enterCodeLink(doc))
+        if (account.state === 'signed-out' || phoneAccount()) {
+          // Pin an existing selection. Pairing never signs out first or silently changes servers.
+          links.push(...phonePairChoices(doc, apiBase() || undefined))
+          if (account.state === 'signed-out' && pair && !isNativeShell()) links.push(enterCodeLink(doc))
         }
       }
       if (account.state === 'signed-in') {
@@ -394,6 +418,13 @@ export function openSettings(doc: Document, initial: SettingsView, handlers: Set
         if (found) facts.push(h(doc, 'div', 'fp-row no-lead is-top', {}, [h(doc, 'p', 'fp-row-main fp-t-body', {}, [found])]))
         const out = fpButton(doc, { label: ACCOUNT_COPY.signOut, kind: 'secondary', block: true, onClick: () => handlers.signOut() })
         out.classList.add('fp-set-change')
+        if (phoneAccount()) {
+          const host = next.server?.host
+          const hint = host ? 'Use a sign-in QR code from ' + host + '. You stay signed in until you approve a switch.'
+            : 'Scan a sign-in QR code from your computer to connect to its server.'
+          const change = fpButton(doc, { label: 'Switch account', icon: 'log-in', kind: 'secondary', block: true, onClick: switchAccount })
+          return [fpList(doc, facts), h(doc, 'p', 'fp-t-secondary fp-pair-hint', {}, [hint]), ...links, change, out]
+        }
         return [fpList(doc, facts), ...links, out]
       }
       const sign = fpButton(doc, { label: ACCOUNT_COPY.signIn, kind: 'primary', icon: 'log-in', block: true, onClick: () => handlers.signIn() })
@@ -493,7 +524,13 @@ export function openSettings(doc: Document, initial: SettingsView, handlers: Set
       title: 'Check capture setup', secondary: 'Server, account, Place and processing',
       icon: 'server', trailing: { kind: 'chevron' }, onClick: handlers.captureSetup,
     }))
-    if (view.account.state !== 'hidden') first.push(fpRow(doc, { title: SETTINGS_COPY.account, trailing: { kind: 'chevron' }, onClick: openAccount }))
+    if (view.account.state !== 'hidden') {
+      const hint = view.account.state === 'signed-in' ? 'Scan QR or switch account' : 'Sign in with QR or code'
+      first.push(keyed(fpRow(doc, {
+        title: SETTINGS_COPY.account, ...(phoneAccount() ? { secondary: hint } : {}),
+        trailing: { kind: 'chevron' }, onClick: openAccount,
+      }), 'account'))
+    }
     if (view.server && view.memory) first.push(memoryRow(doc, view.memory, serverName))
     if (view.server) {
       first.push(photosRow(doc, view, serverName, handlers))

@@ -13,6 +13,9 @@ test.use({ serviceWorkers: 'block', viewport: { width: 320, height: 568 }, isMob
 
 async function syntheticCamera(page: Page, value?: string) {
   await page.addInitScript(svg => {
+    // Keep a stable test double. WebKit can recreate the native mediaDevices
+    // wrapper between taps and discard an assignment to its getUserMedia.
+    Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: {} })
     navigator.mediaDevices.getUserMedia = async () => {
       document.body.dataset['camera'] = 'requested'
       if (!svg) throw new Error('access denied')
@@ -145,6 +148,103 @@ test('camera denied, manual code, cancellation and sign-in preserved', async ({ 
   expect(await page.evaluate(key => localStorage.getItem(key), SHELL_SESSION_KEY)).toBe('session-before')
 })
 
+test.describe('phone QR camera', () => {
+  const start = (page: Page) => page.getByRole('button', { name: 'Scan sign-in QR' }).tap()
+
+  async function ios(page: Page) {
+    await page.evaluate(() => {
+      const w = window as unknown as { Capacitor: { getPlatform: () => string; Plugins: Record<string, unknown> } }
+      w.Capacitor.getPlatform = () => 'ios'
+      w.Capacitor.Plugins['ScanAR'] = {
+        openSettings: async () => { document.body.dataset['settings'] = 'opened' },
+      }
+    })
+  }
+
+  test('iOS permission prompt can hide and restore the page before granting video', async ({ page }) => {
+    const calls = await phone(page, { fresh: true, camera: SERVER + '/pair.html#' + INVITE })
+    await ios(page)
+    await page.evaluate(() => {
+      const capture = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices)
+      navigator.mediaDevices.getUserMedia = async options => {
+        for (const hidden of [true, false]) {
+          Object.defineProperty(document, 'hidden', { configurable: true, value: hidden })
+          document.dispatchEvent(new Event('visibilitychange'))
+        }
+        return capture(options)
+      }
+    })
+    await start(page)
+    await expect(page.getByText('Use this Scan server on this phone?')).toBeVisible()
+    await expect(page.locator('body')).toHaveAttribute('data-camera', 'ended')
+    expect(calls).toEqual([])
+  })
+
+  test('iOS denial opens Settings without automatically retrying the camera', async ({ page }) => {
+    const calls = await phone(page)
+    await ios(page)
+    await page.evaluate(() => {
+      navigator.mediaDevices.getUserMedia = async () => {
+        document.body.dataset['requests'] = (document.body.dataset['requests'] ?? '') + '1'
+        throw new DOMException('Denied', 'NotAllowedError')
+      }
+    })
+    await start(page)
+    await page.getByRole('button', { name: 'Open Settings' }).tap({ timeout: 4000 })
+    await expect(page.locator('body')).toHaveAttribute('data-settings', 'opened')
+    await expect(page.locator('body')).toHaveAttribute('data-requests', '1')
+    await expect(page.getByLabel(/8 letters/)).toBeVisible()
+    expect(calls).toEqual([])
+  })
+
+  test('playing without an image frees the camera and allows one explicit retry', async ({ page }) => {
+    await page.clock.install()
+    const calls = await phone(page, { fresh: true, camera: SERVER + '/pair.html#' + INVITE })
+    await page.evaluate(() => {
+      const play = HTMLMediaElement.prototype.play
+      HTMLMediaElement.prototype.play = async function () {
+        HTMLMediaElement.prototype.play = play
+        Object.defineProperty(this, 'readyState', { value: 0 })
+        this.dispatchEvent(new Event('playing'))
+        document.body.dataset['playing'] = 'yes'
+      }
+    })
+    await start(page)
+    await expect(page.locator('body')).toHaveAttribute('data-playing', 'yes')
+    await page.clock.fastForward(13_000)
+    await expect(page.getByRole('alert')).toContainText('No camera image')
+    await expect(page.locator('body')).toHaveAttribute('data-camera', 'ended')
+    await expect(page.getByLabel(/8 letters/)).toBeVisible()
+    await page.getByRole('button', { name: 'Scan QR code' }).tap()
+    await expect(page.getByText('Use this Scan server on this phone?')).toBeVisible()
+    expect(calls).toEqual([])
+  })
+
+  test('backgrounding an active camera still releases it and returns to the code', async ({ page }) => {
+    const calls = await phone(page)
+    await ios(page)
+    await page.evaluate(() => {
+      navigator.mediaDevices.getUserMedia = async () => {
+        const canvas = document.createElement('canvas')
+        const stream = canvas.captureStream(10)
+        const track = stream.getVideoTracks()[0]!
+        const stop = track.stop.bind(track)
+        track.stop = () => { stop(); document.body.dataset['camera'] = track.readyState }
+        return stream
+      }
+    })
+    await start(page)
+    await page.getByLabel('QR scanner').evaluate(video => {
+      if (!(video as HTMLVideoElement).srcObject) throw new Error('Expected active camera')
+      Object.defineProperty(document, 'hidden', { value: true })
+      document.dispatchEvent(new Event('visibilitychange'))
+    })
+    await expect(page.locator('body')).toHaveAttribute('data-camera', 'ended')
+    await expect(page.getByLabel(/8 letters/)).toBeVisible()
+    expect(calls).toEqual([])
+  })
+})
+
 test.describe('PICO 4 Ultra sign-in', () => {
   test.use({ userAgent: 'Mozilla/5.0 (Linux; Android 14; PICO 4 Ultra; wv) Mobile VR' })
 
@@ -161,7 +261,9 @@ test.describe('PICO 4 Ultra sign-in', () => {
       const request = route.request()
       const url = new URL(request.url())
       if (url.origin === 'https://localhost') {
-        return route.fulfill({ response: await page.request.get(baseURL + url.pathname + url.search) })
+        // Cold Vite starts can reset individual module sockets. Only retry
+        // the local fixture's read, never a request to the pairing server.
+        return route.fulfill({ response: await page.request.get(baseURL + url.pathname + url.search, { maxRetries: 2 }) })
       }
       if (url.origin !== SERVER) return route.abort()
       if (url.pathname === '/authenticate/pair/join') {

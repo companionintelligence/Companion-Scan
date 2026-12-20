@@ -178,7 +178,11 @@ export function signInAgain(doc: Document, changed: () => void): void {
     server: { origin, name: serverName(origin) },
     onCompanion: () => serverSignIn(doc, changed).signInWithAccount(),
     // The sign-in opens in the phone's browser and its return is finished by the page (initShellSignIn).
-    onServer: () => { void beginShellSignIn().catch(() => undefined) },
+    onServer: () => {
+      void beginShellSignIn().catch(() => showToast(doc, {
+        message: 'Could not open sign-in. Try again or use a sign-in code.', kind: 'err',
+      }))
+    },
   })
 }
 
@@ -302,6 +306,16 @@ export function openSettingsScreen(options: SettingsScreenOptions): SettingsPage
     read()
   })
 
+  const paired = (): void => {
+    if (!page.open) return
+    options.changed()
+    read()
+    showToast(doc, {
+      message: 'Signed in. Ready to scan.', kind: 'ok',
+      action: { label: 'Home', run: () => page.close() },
+    })
+  }
+
   const page = openSettings(doc, view, {
     retry: read,
     captureSetup: options.captureSetup ? () => { page.close(); options.captureSetup?.() } : undefined,
@@ -380,12 +394,12 @@ export function openSettingsScreen(options: SettingsScreenOptions): SettingsPage
       show(local())
     },
     closed: () => {
-      doc.removeEventListener?.(PHONE_PAIRED_EVENT, read)
+      doc.removeEventListener?.(PHONE_PAIRED_EVENT, paired)
       stopModel?.()
       options.closed?.()
     },
   })
-  doc.addEventListener?.(PHONE_PAIRED_EVENT, read)
+  doc.addEventListener?.(PHONE_PAIRED_EVENT, paired)
   // The model's download goes on with Settings shut. Opened again, it is drawn where it has got to.
   const model = options.naming?.device ? options.naming.model : null
   const stopModel = model?.onChange(() => show(local()))
