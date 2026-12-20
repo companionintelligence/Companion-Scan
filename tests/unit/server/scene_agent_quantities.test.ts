@@ -149,3 +149,86 @@ test('a requested note quotes short reported text without turning it into a came
     'I read LM on the blue one. Send the note.',
   ]) assert.equal(reportedCount(q), undefined)
 })
+
+test('reported equal packs and loose items keep the unit attached to each operand', () => {
+  assert.match(reportedCalculation('I counted 3 packs of 8 pencils each and 5 loose pencils. How many pencils altogether?', [])!, /29\b/)
+  assert.match(reportedCalculation('We have four boxes of twelve washers. How many washers are there in total?', [])!, /48\b/)
+  assert.match(reportedCalculation('I verified 12 bundles of 15 socks plus 0 loose socks. How many socks?', [])!, /180\b/)
+  for (const q of [
+    'I counted 3 packs of 8 pencils each and 5 loose pens. How many pens?',
+    'I have two bags of 5 apples. How many bags?',
+    'I have about 3 packs of 8 pens. How many pens?',
+    'Do we have three boxes of 5 lamps? How many lamps?',
+    'I have three bags of 200 grams. How many grams?',
+    'I have three bags of 200 tags. How many tags?',
+    'I have three bags of 200 tablets. What dose should I take?',
+    'The scan shows two bags of 8 seeds. How many seeds?',
+    'I had 3 packs of 8 books. I sold a pack. How many books?',
+  ]) assert.equal(reportedCalculation(q, []), null, q)
+})
+
+test('single-kind stock changes are ordered, bounded and never read from sighting or assistant counts', () => {
+  const initial = 'I counted 14 tents. I sold 8 and added three. How many tents remain?'
+  assert.match(reportedCalculation(initial, [])!, /9 in total.*14 − 8 \+ 3/)
+  assert.match(reportedCalculation('I have 12 sleeves. I removed two, then added 5. How many sleeves are left?', [])!, /15 in total/)
+  assert.match(reportedCalculation('Correction, I sold 6 instead. How many remain?', [user(initial),assistant('There were 51.')])!, /11 in total/)
+  assert.equal(reportedCalculation('Correction, I sold 6 instead. How many remain?', [assistant(initial)]), null)
+  assert.equal(reportedCalculation('Correction, I sold 6 instead. How many remain?', [user(initial),user('Do we have sleeping bags?')]), null)
+  for(const q of [
+    'I counted 5 tents. I sold 6 and added 8. How many tents remain?',
+    'I have 15 labels. I sold 6 and added 8. How many labels remain?',
+    'I counted 7 tents. I sold two flags and added 8. How many tents remain?',
+    'I counted 7 tents. I sold two and added 8. How many flags remain?',
+    'I counted 7 tents. I sold two or three and added 8. How many tents remain?',
+    'I counted 7 tents. I sold two and added 8. Is that safe?',
+  ]) assert.equal(reportedCalculation(q,[]), null,q)
+})
+
+test('a complete additive request uses compatible units, an explicit total and the last user report only', () => {
+  const initial = 'I measured 1.25 m, 18 cm and 32 mm. What is the total length?'
+  assert.match(reportedCalculation(initial,[])!, /1\.462 m/)
+  assert.match(reportedCalculation('I have 2 m available. How much is left?', [user(initial),assistant('10 cm')])!, /0\.538 m.*left/)
+  assert.match(reportedCalculation('I have 80 cm available. How much is left?', [user(initial)])!, /shortfall.*0\.662 m/)
+  assert.match(reportedCalculation('I weighed 2.5 kg and 15 grams. What is the combined weight?', [])!, /2515 g/)
+  for (const q of [
+    'I measured 5 cm and 4 kg. What is the total length?',
+    'I measured 5 cm and 4 cm. What is the total mass?',
+    'I measured 5 cm by 4 cm. What is the total length?',
+    'I measured 5 cm and maybe 4 cm. What is the total length?',
+    'I measured 5 cm and 4 cm. What is their difference?',
+    'I measured 5 cm and 4 cm. What is the total length? Do not include the first number.',
+  ]) assert.equal(reportedCalculation(q,[]),null,q)
+})
+
+test('a material qualifier stays in scope across stock changes and a single correction', () => {
+  const initial = 'We counted twelve steel brackets. We added 5 and used 4. How many brackets remain?'
+  assert.match(reportedCalculation(initial, [])!, /13 in total.*steel brackets/)
+  assert.match(reportedCalculation('Correction, I used 6 instead. How many remain?', [user(initial)])!, /11 in total.*steel brackets/)
+  for (const q of [
+    initial.replace('steel brackets', 'possible brackets'),
+    initial.replace('brackets remain', 'screws remain'),
+    initial.replace('steel brackets', 'metal tags'),
+    initial.replace('added 5', 'added 5 screws'),
+    initial.replace('steel brackets', 'missing brackets'),
+    initial.replace('steel brackets', 'steel plates and brackets'),
+  ]) assert.equal(reportedCalculation(q, []), null, q)
+})
+
+test('declared measurement lists check cardinality, compatible axes and the last supplied report', () => {
+  const list = 'We measured four pieces of cable: 2 m, 750 mm, 40 cm and 14 cm. What is their combined length?'
+  assert.match(reportedCalculation(list, [])!, /3\.29 m/)
+  assert.match(reportedCalculation(list.replace('four', '4'), [])!, /3\.29 m/)
+  const omit = 'If I remove the longest piece, how much length is left?'
+  assert.match(reportedCalculation(omit, [user(list), assistant('It is 5 m.')])!, /1\.29 m/)
+  assert.equal(reportedCalculation(omit, [assistant(list)]), null)
+  const mass = 'I weighed two portions of rice, 0.125 kg and 80 g. What is the total weight?'
+  assert.match(reportedCalculation(mass, [])!, /205 g/)
+  assert.equal(reportedCalculation(omit, [user(mass)]), null)
+  for (const q of [
+    list.replace('four', 'five'), list.replace('four', '3'), list.replace('40 cm', '40 kg'),
+    list.replace('pieces', 'widths'), list.replace('and', 'or'), list.replace('and', 'minus'),
+    list.replace('14 cm', 'about 14 cm'), list.replace('cable', 'chemical'),
+    list.replace('combined length?', 'combined length excluding scrap?'),
+    mass.replace('weight', 'length'),
+  ]) assert.equal(reportedCalculation(q, []), null, q)
+})

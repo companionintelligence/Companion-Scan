@@ -218,6 +218,25 @@ test('a server that stays behind is said for one hold, then not again for a minu
   assert.equal(coach.update(signals({ ...behind, notReaching: true }), again + 30_000).id, 'not-reaching')
 })
 
+test('a held start line cannot lose a tracking slip to continuing room or photo guidance', () => {
+  const photos = { next: 'down' as const, count: { up: 0, down: 0, level: 0 } }
+  for (const guidance of [{ sweep: 'both' as const }, { photos }]) {
+    const coach = new Coach()
+    const tick = (ms: number) => coach.update(signals({
+      ...guidance, posed: ms > 0, walkMs: ms, frameShifts: ms >= 3_000 ? 1 : 0,
+    }), ms)
+    // The camera UI samples every 750 ms. The slip arrives during the first
+    // five seconds, then the walls line stays for at least four seconds.
+    for (let ms = 0; ms <= 8_250; ms += 750) {
+      assert.equal(tick(ms).text, ms < 4_500 ? COACH_COPY.sideToSide : COACH_COPY.walls)
+    }
+    assert.equal(tick(9_000).text, COACH_COPY.slipped)
+    assert.equal(tick(12_750).text, COACH_COPY.slipped)
+    assert.match(tick(13_500).id, /^sweep-/)
+    assert.match(tick(18_000).id, /^sweep-/)
+  }
+})
+
 test('Tracking slipped is said once, after the phone finds its place again', () => {
   const coach = new Coach()
   coach.update(signals({ walkMs: 0 }), 0)

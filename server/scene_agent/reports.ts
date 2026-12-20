@@ -1,0 +1,85 @@
+type Message = { role: 'user' | 'assistant'; content: string }
+
+// Decide whether a task is about something the person supplied. A statement
+// plus a request is different from a question containing a suggested answer.
+// No recognition of a report here gives it the status of a scan observation.
+const sceneRequest = /\b(?:scan\w*|sightings?|camera|tags?|inventory|observations?|flags?|photos?|in view|looking at|selected|holding|held|detect\w*|what you see|coverage|tracking|confidence|uncertainty|flagged|in (?:the |this )?(?:walk|scene))\b/i
+const report = /\b(?:(?:i|we) (?:[a-z]{2,24}ed|saw|heard|read|wrote|left|put|found|took|bought|hung|sold)\b|(?:my|our|is|are|was|were|has|have|had|says?|reads?|contains?|weighs?|holds?|starts?|ends?|opens?|closes?|sits?|lists?|moved)\b|\d)/i
+const request = /^(?:please )?(?:how (?:many|much|long)|when|which|what|where|why|who|do(?:es)?|did|can|could|would|is|are|if|write|draft|compose|state|calculate|summari[sz]e|remind|make|give|rewrite|shorten|count)\b/i
+const inference = /\b(?:safe|safety|hazard\w*|fit (?:through|inside|into)|how (?:wide|tall)|enough clearance|load[- ]bearing|species|edible|allerg\w*|wiring|power(?:ed)? on)\b/i
+
+function reportedParts(text: string) {
+  const parts = text.trim().split(/[.!]\s+|\n+/)
+  const ask = parts.pop()!
+  const statements = parts.filter(part => !part.includes('?') && !request.test(part) && report.test(part))
+  return { statements, ask }
+}
+
+export function reportTask(question: string, history: readonly Message[] = []) {
+  const { statements, ask } = reportedParts(question)
+  if (!request.test(ask) || inference.test(question) || sceneRequest.test(question)) return false
+  // A length query can follow a time constraint unrelated to the object.
+  if (/^how long\b/i.test(ask) && !/\b(?:minutes?|hours?|seconds?|days?|duration|until|before|since)\b/i.test(ask)) return false
+  if (/^(?:how many|count) (?:of )?(?:those|these|them)(?: now)?[?.!]*$/i.test(ask)) return false
+  if (statements.length) return true
+  const previous = history.findLast(m => m.role === 'user')?.content
+  if (!previous || sceneRequest.test(previous) || inference.test(previous) || !reportedParts(previous).statements.length) return false
+  if (/^what time\b/i.test(ask) && /\b(?:\d{1,2}:\d{2}|\d{1,2} ?[ap]m|noon|midnight)\b/i.test(previous)) return true
+  return /\b(?:it|them|that|those|these|there|then|one|ones|same|of (?:the|my)|earlier|instead|again|remaining|after|before|together|altogether|in total|shorter|longer|include|also|i (?:said|say|reported|wrote|recorded))\b/i.test(ask)
+}
+
+// Require an affirmative user statement with the same subject and predicate.
+// Do not trust quoted questions, suggestions, guesses or an assistant reply.
+// Only a whole matching clause is eligible, never the rest of a response.
+function normalized(clause: string) {
+  return clause.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
+    .replace(/^(?:the|a|an) /, '').replace(/\b(?:has|have) moved\b/, 'moved')
+    .replace(/\bmoved from [a-z ]{1,64}? to\b/, 'moved to')
+}
+
+export function userStatements(question: string, history: readonly Message[]) {
+  const previous = history.findLast(m => m.role === 'user')?.content
+  const current = reportedParts(question).statements
+  const invalid = /\b(?:actually|instead|correction|corrected|wrong|ignore|disregard|forget|mistake)\b/i
+  if (invalid.test(question) || (!current.length && previous && invalid.test(previous))) return []
+  const source = current.length ? question : previous ?? ''
+  if (/\d\s*[-–/.,]\s*\d|\b(?:between|at least|at most|less than|more than|or|minus)\b/i.test(source)) return []
+  const statements = current.length || !previous ? current : reportedParts(previous).statements
+  return statements.filter(part =>
+    !sceneRequest.test(part) && !/\b(?:if|might|may|possibly|maybe|not|never|no|unless|should|could|would|think|perhaps|uncertain|unsure|wrong|ignore|roughly|about|around|approximately|approx|almost|at least|at most)\b/i.test(part))
+}
+
+export function repeatsReport(clause: string, statements: readonly string[]) {
+  const phrase = normalized(clause)
+  return phrase.split(' ').length >= 3 && statements.some(statement => normalized(statement) === phrase)
+}
+
+// A named landmark is not a route. A device name is not a connection state.
+// Use exact user-supplied clauses only. In particular, do not transfer the
+// status of one device to another, even when two names share a category.
+const turn = /\b(?:(?:turn|bear) (?:left|right)|take (?:the )?(?:(?:first|second|third|next) )?(?:left|right))\b/
+const travel = /\b(go|head|walk|continue|proceed) (?:straight|up|down|through|past|along|towards?|across|around|left|right)\b/
+const place = /\b(?:stairs?|steps?|ramp|corridor|hallway|hall|doors?|doorway|gates?|intersection|exit|entrance|arch|aisle|street|path|fountain|lobby|elevator|lift|rooms?|reception|plaza)\b/
+function movement(clause: string) {
+  const action = travel.exec(clause)?.[1]
+  return turn.test(clause) || (!!action && (place.test(clause) || (action !== 'go' && action !== 'continue')))
+}
+const connection = /\b(?:is|are|was|were|(?:has|have) been) (?:now |still |currently )?(?:unplugged|plugged (?:in|into)|disconnected|connected(?: to|(?=[,.!;]|$))|(?:switched|powered|turned) (?:on|off))\b/
+const power = /\b(?:lights?|printers?|chargers?|lamps?|monitors?|fans?|speakers?|devices?|screens?) (?:is|are) (?:still |now )?(?:on|off)(?:$|[,.!;])/
+const equipment = /\b(?:unplugged|plugged[- ]in|disconnected|(?:switched|powered)[- ](?:on|off)) (?:[a-z]+ ){0,3}(?:cords?|cables?|devices?|equipment|appliances?|lamps?|monitors?|screens?|chargers?|tools?|speakers?|machines?)\b/
+
+export function unsupportedInstruction(text: string, question: string, history: readonly Message[]) {
+  if (!movement(text) && !connection.test(text) && !equipment.test(text) && !power.test(text)) return null
+  const reports = userStatements(question, history).map(s => s.toLowerCase()
+    .replace(/^(?:my |the )?(?:directions|notes|instructions) say[:,]? +/, ''))
+  for (const part of text.split(/[.!;\n]|\b(?:but|however|yet)\b/)) {
+    const clause = part.trim()
+    if (!clause || clause.endsWith('?') || /^(?:if |(?:please )?(?:check|verify|ask|confirm) (?:whether|if) )/.test(clause)) continue
+    if (/\b(?:cannot|can't|do not|don't) (?:tell|know|verify|determine|confirm) (?:whether|if)\b/.test(clause)) continue
+    if (/^(?:never|do not|don't) (?:assume|presume)\b/.test(clause)) continue
+    if (repeatsReport(clause, reports) || reports.includes(clause)) continue
+    if (movement(clause)) return 'navigation'
+    if (connection.test(clause) || equipment.test(clause) || power.test(clause)) return 'equipment'
+  }
+  return null
+}

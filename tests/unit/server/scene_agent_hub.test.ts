@@ -315,3 +315,47 @@ test('manual questions still enforce evidence validation and reject unoffered re
   await assert.rejects(askSceneHub(env(), live), error('invalid'))
   assert.equal(requests, 1)
 })
+
+test('extended report routing requires a server opt-in, retains prior facts and yields to a scan request', async t => {
+  const sent: { messages: {content:string}[]; tools?: unknown[] }[] = []
+  t.mock.method(globalThis, 'fetch', async (_:string, init: RequestInit) => {
+    sent.push(JSON.parse(String(init.body)))
+    return response('From your report, noon.')
+  })
+  const first = 'The exhibit is in the atrium starting at noon. Where is it?'
+  const live = { ...turn, context: { source:'live', inventory:{ observations:[{kind:'desk',count:1}] } } }
+  const history = [{role:'user' as const,content:first}, {role:'assistant' as const,content:'An outdated model guess.'}]
+  const disabled: Record<string,string>[] = [{}, {SCAN_AGENT_EXTENDED_REPORTS:'0'}, {SCAN_AGENT_EXTENDED_REPORTS:'true'}]
+  for (const settings of disabled) {
+    await askSceneHub(env(settings), {...live,question:first})
+    await askSceneHub(env(settings), {...live,question:'When does it start?',history})
+  }
+  assert.ok(sent.every(payload => payload.tools && JSON.stringify(payload.messages).includes('desk')))
+  const experimental = env({SCAN_AGENT_EXTENDED_REPORTS:'1'})
+  await askSceneHub(experimental, {...live,question:first})
+  await askSceneHub(experimental, {...live,question:'When does it start?',history})
+  for (const body of sent.slice(-2)) {
+    assert.equal(body.tools, undefined)
+    assert.match(JSON.stringify(body.messages), /atrium/)
+    assert.doesNotMatch(JSON.stringify(body.messages), /desk|outdated model/)
+  }
+  await askSceneHub(experimental, {...live,question:'How many desk tags are there now?',history})
+  assert.ok(sent.at(-1)?.tools)
+  assert.match(JSON.stringify(sent.at(-1)?.messages), /observations/)
+})
+
+
+test('the extra instruction is opt-in even on requests that already omit scan context', async t => {
+  const systems:string[] = []
+  t.mock.method(globalThis, 'fetch', async (_:string, init: RequestInit) => {
+    const request = JSON.parse(String(init.body))
+    assert.equal(request.tools, undefined)
+    systems.push(request.messages[0].content)
+    return response('A draft.')
+  })
+  const task = {...turn, context:{source:'live'},question:'I counted them. Write a note.'}
+  await askSceneHub(env(), task)
+  await askSceneHub(env({SCAN_AGENT_EXTENDED_REPORTS:'1'}), task)
+  assert.doesNotMatch(systems[0]!, /Keep quantities attached/)
+  assert.match(systems[1]!, /Keep quantities attached/)
+})

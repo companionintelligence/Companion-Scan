@@ -8,7 +8,7 @@ type Message = { role: 'user' | 'assistant', content: string }
 // Use integer milligrams or micrometres, even when the user mixes units.
 const units = /\b(\d{1,6}(?:\.\d{1,3})?) *(kg|kilograms?|g|grams?|mm|millimet(?:er|re)s?|cm|centimet(?:er|re)s?|m|met(?:er|re)s?)\b/g
 
-function parse(text: string) {
+function parse(text: string, limit = 2) {
   const values: Quantity[] = []
   if (text.length > 1500 || text.includes('@')) return null
   const clean = text.trim().toLowerCase().replace(/’/g, "'").replace(/\s+/g, ' ')
@@ -22,7 +22,7 @@ function parse(text: string) {
     return '@'
   })
   // Unparsed numbers can be ranges, extra endpoints or different units.
-  if (/\d/.test(words) || values.length > 2 || words.includes('..')) return null
+  if (/\d/.test(words) || values.length > limit || words.includes('..')) return null
   return { words, values }
 }
 
@@ -83,6 +83,110 @@ function count(value: string) {
   return /^\d{1,5}$/.test(value) ? Number(value) : small.indexOf(value)
 }
 
+// Sum only a complete additive list. A size written as width by height,
+// a range or a conversion request has different semantics and must defer.
+function measuredParts(text: string): Quantity[] | null {
+  // A declared list size is a cross-check, never a term to add. Normalize
+  // just that slot so parse() still rejects every stray number elsewhere.
+  const list = text.replace(/^(\s*(?:i|we) (?:measured|weighed|recorded) )([2-6]) (?=[a-z])/i,
+    (_, start: string, n: string) => start + small[Number(n)] + ' ')
+  const parsed = parse(list, 6)
+  if (!parsed || parsed.values.length < 2) return null
+  const { words, values } = parsed
+  const sum = /^(?:i|we) (?:measured|weighed|recorded) (?:([a-z]+) (lengths|pieces|segments|portions|weights|masses)(?: of [a-z]{2,24})?[:,] )?@(?:, (?:and )?@| (?:and|plus) @){1,5}\. what(?: is|'s) (?:the|their) (?:total|combined) (length|mass|weight)(?: before (?:cutting|trimming))?\??$/.exec(words)
+  if (!sum) return null
+  const [, declared, kind, unit] = sum
+  const dimension = unit === 'length' ? 'length' : 'mass'
+  if (declared && count(declared) !== values.length) return null
+  if (kind && kind !== 'pieces' && (dimension === 'length') !== /^(lengths|segments)$/.test(kind)) return null
+  if (values.some(v => v.dimension !== dimension)) return null
+  return values
+}
+
+function totalOf(values: Quantity[]): Quantity {
+  return { dimension: values[0].dimension, amount: values.reduce((n, v) => n + v.amount, 0) }
+}
+
+function additiveMeasurement(question: string, previous?: string) {
+  const parts = measuredParts(question)
+  if (parts) {
+    const total = totalOf(parts)
+    return 'From your measurements, the total is ' + difference(total, { ...total, amount: 0 }) + '.'
+  }
+  if (!previous) return null
+  const current = parse(question)
+  if (!current) return null
+  const omit = /^if (?:i|we) (?:discard|remove|omit) the (shortest|longest|lightest|heaviest) (?:piece|part|segment|portion), (what total is left|how much (length|mass|weight) is left)\??$/.exec(current.words)
+  if (!omit && !/^i have @ available\. how much (?:is left|remains)\??$/.test(current.words)) return null
+  const prior = measuredParts(previous)
+  if (!prior) return null
+  const required = totalOf(prior)
+  if (omit) {
+    const length = required.dimension === 'length'
+    if (length !== /^(shortest|longest)$/.test(omit[1]) || (omit[3] && length !== (omit[3] === 'length'))) return null
+    const select = /^(shortest|lightest)$/.test(omit[1]) ? Math.min : Math.max
+    const amount = select(...prior.map(v => v.amount))
+    return 'From your measurements, removing one ' + omit[1] + ' piece leaves ' +
+      difference(required, { ...required, amount }) + '.'
+  }
+  const available = current.values[0]
+  if (required.dimension !== available.dimension) return null
+  return 'Using your reported total, you have ' + (available.amount >= required.amount
+    ? difference(available, required) + ' left.' : 'a shortfall of ' + difference(required, available) + '.')
+}
+
+// Keep one stock item and a bounded sequence of signed changes together.
+// A correction must refer to a single operation in the last user report.
+function countedStock(question: string, previous?: string) {
+  const correction = /^correction[, :] +i ([a-z]+) (\w{1,8}) instead\. how many (?:are left|remain)\??$/.exec(question)
+  const source = correction ? previous?.trim().toLowerCase() : question
+  if (!source) return null
+  const report = /^(?:i|we) (?:have|counted|verified) (\w{1,8}) (?:(wooden|wood|metal|plastic|steel|paper|glass|cardboard|aluminum|aluminium|ceramic|fabric) )?([a-z]{2,22}s)\. (?:i|we) ([a-z0-9, ]{3,160})\. how many (?:([a-z]{2,22}s) )?(?:are left|remain)\??$/.exec(source)
+  if (!report) return null
+  const [, initial, material, subject, movements, requested] = report
+  if (!countable(subject) || (requested && requested !== subject)) return null
+  const moves = movements.split(/, (?:then )?| (?:and|then) /)
+  if (moves.length > 5) return null
+  let amount = count(initial)
+  if (amount < 0) return null
+  let changed = false
+  let expression = String(amount)
+  for (const move of moves) {
+    const step = /^(added|received|bought|sold|used|removed) (\w{1,8})$/.exec(move)
+    if (!step) return null
+    const edit = correction && step[1] === correction[1]
+    if (edit && changed) return null
+    if (edit) changed = true
+    const n = count(edit ? correction[2] : step[2])
+    if (n < 0 || count(step[2]) < 0) return null
+    const incoming = ['added', 'received', 'bought'].includes(step[1])
+    amount += incoming ? n : -n
+    if (amount < 0) return null
+    expression += (incoming ? ' + ' : ' − ') + n
+  }
+  if (correction && !changed) return null
+  const scope = material ? ' for ' + material + ' ' + subject : ''
+  return 'From your figures, ' + amount + ' in total' + scope + ' (' + expression + '), assuming no other changes.'
+}
+
+function countable(noun: string) {
+  return !/^(?:tags|labels|detections|sightings|observations|grams|kilograms|meters|metres|litres|liters)$/.test(noun)
+}
+
+// A complete, single-unit report. Requiring the same plural noun on the
+// pack size, any loose items and the requested total prevents mixing stock.
+function packedCount(question: string) {
+  const input = question.trim().toLowerCase().replace(/\s+/g, ' ')
+  const match = /^(?:i|we) (?:have|counted|verified) (\w{1,8}) (?:packs?|boxes|box|bags?|bundles?|sets?) of (\w{1,8}) ([a-z]{2,22}s)(?: each)?(?:(?: and| plus) (\w{1,8}) loose \3)?\. how many \3(?: are there)?(?: altogether| in total)?\??$/.exec(input)
+  if (!match || !countable(match[3])) return null
+  const packs = count(match[1])
+  const size = count(match[2])
+  const loose = match[4] ? count(match[4]) : 0
+  if (packs < 1 || size < 1 || loose < 0) return null
+  const expression = packs + ' × ' + size + (loose ? ' + ' + loose : '')
+  return 'From your figures, ' + (packs * size + loose) + ' in total (' + expression + ').'
+}
+
 /** Only explicit movements out of a counted stock, or a target for items
  * with one implied seat each. No positions, detector totals or past numbers. */
 function inventoryDelta(question: string) {
@@ -138,8 +242,10 @@ export function reportedCalculation(question: string, history: readonly Message[
     const delta = Math.round(Number(readings[3]) * 1000) - Math.round(Number(readings[1]) * 1000)
     return (delta < 0 ? '−' : delta > 0 ? '+' : '') + Math.abs(delta) / 1000 + ' °' + readings[2].toUpperCase()
   }
-  const stock = inventoryDelta(question)
+  const stock = inventoryDelta(question) ?? packedCount(question) ?? countedStock(question.trim().toLowerCase(), previous)
   if (stock) return stock
+  const sum = additiveMeasurement(question, previous)
+  if (sum) return sum
   const parsed = parse(question)
   if (!parsed) return null
   const { words, values } = parsed
