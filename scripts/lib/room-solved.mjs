@@ -4,7 +4,7 @@ import { constants } from 'node:fs'
 import { open } from 'node:fs/promises'
 import { join } from 'node:path'
 import { Matrix4, Quaternion } from 'three'
-import { lensForPicture, readJpegDimensions, readSolvedPoseFile } from '../../server/splat/splat_train_dataset.ts'
+import { lensForFrame, lensForPicture, readJpegDimensions, readSolvedPoseFile } from '../../server/splat/splat_train_dataset.ts'
 
 // Read the JPEG header, not the full session, to match landscape/portrait
 // lenses before the room worker chooses which images it will actually decode.
@@ -37,7 +37,7 @@ function cameraPose(rows) {
   return { position: { x, y, z }, rotation: { x: q.x, y: q.y, z: q.z, w: q.w } }
 }
 
-function matchingLens(solution, recorded, w, h) {
+function matchingLens(solution, file, recorded, w, h) {
   const supplied = recorded && Number.isFinite(recorded.width) && recorded.width > 0 &&
     Number.isFinite(recorded.height) && recorded.height > 0 &&
     ((Number.isFinite(recorded.fx) && recorded.fx > 0 && Number.isFinite(recorded.fy) && recorded.fy > 0) ||
@@ -45,7 +45,7 @@ function matchingLens(solution, recorded, w, h) {
     ? lensForPicture([recorded], w, h) : null
   // Match the splat dataset's policy. The supplied video calibration outranks a
   // neural estimate. COLMAP's fitted lens outranks a supplied FOV.
-  const fitted = lensForPicture(solution.cameras, w, h)
+  const fitted = lensForFrame(solution, file, w, h)
   return solution.source === 'colmap.poses.json' ? fitted ?? supplied : supplied ?? fitted
 }
 
@@ -71,7 +71,7 @@ export async function solvedRows(sessionDir, records) {
     if (!pose) continue
     const size = await dimensions(join(sessionDir, row.file), header).catch(() => null)
     if (!size) continue
-    const intrinsics = matchingLens(solution, row.intrinsics, size.w, size.h)
+    const intrinsics = matchingLens(solution, row.file, row.intrinsics, size.w, size.h)
     if (intrinsics) out.push({ ...row, pose, intrinsics, poseSource: solution.source })
   }
   return out

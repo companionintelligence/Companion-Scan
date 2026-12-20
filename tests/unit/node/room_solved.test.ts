@@ -48,6 +48,19 @@ test('a solved photo import reaches the room camera reader with the right handed
   expected.forEach((row, i) => row.forEach((value, j) => assert.ok(Math.abs(camera.transform[i][j] - value) < 1e-6)))
 })
 
+test('a room import uses the assigned lens for same-size cameras and rejects incompatible assignments', async t => {
+  const { dir, json, first } = await fixture(t)
+  const zoom = { ...landscape, fx: 280, fy: 282 }
+  await json('colmap.poses.json', {
+    camera: landscape, otherCameras: [portrait, zoom],
+    frames: solve.frames.map(f => ({ ...f, cameraIndex: 2 })),
+  })
+  const rows = await solvedRows(dir, frames)
+  assert.deepEqual(rows.map(r => r.index), [0])
+  assert.deepEqual(rows[0].intrinsics, zoom)
+  assert.equal(cameraFor(rows[0], first).fx, 140)
+})
+
 test('a supplied video calibration outranks the neural lens and a collapsed solve is never mixed in', async t => {
   const { dir, json } = await fixture(t)
   await json('colmap.poses.json', solve)

@@ -44,6 +44,14 @@ interface Session {
 }
 
 const SESSIONS: Record<string, Session> = {
+  'sess-solved-same-size': {
+    records: [{}, {}, { intrinsics: { fx: 410, fy: 410, width: 640, height: 480 } }],
+    colmap: {
+      camera: LENS, otherCameras: [{ ...LENS, fx: 675, fy: 677 }],
+      frames: [1, 0, 2].map((cameraIndex, i) => ({ file: `kf-0000${i}.jpg`, cameraToWorld: COLMAP_AT_123, cameraIndex })),
+    },
+    images: [jpegHead(640, 480), jpegHead(640, 480), jpegHead(640, 480)],
+  },
   // Both solved it; COLMAP did not place the third picture.
   'sess-solved-colmap': {
     records: [{}, {}, {}],
@@ -119,6 +127,11 @@ test('a capture with poses of its own is left as it recorded them', async () => 
   const [first, second] = await framesOf('sess-solved-device')
   assertEquals([first!.posed, first!.poseSource, first!.pose.position], [true, 'device', { x: 7, y: 8, z: 9 }])
   assertEquals([second!.posed, second!.poseSource], [false, undefined])
+})
+
+test('frame review uses the fitted camera index and keeps the recorded lens on a bad reference', async () => {
+  const frames = await framesOf('sess-solved-same-size')
+  assertEquals(frames.map(f => f.intrinsics.fx), [675, 500, 410])
 })
 
 test('each picture of a set held both ways takes the lens of its own size', async () => {
