@@ -3,7 +3,7 @@ import { publishVisibleViewport } from '../ui/keyboard.ts'
 import { overArSession } from '../ui/top-layer.ts'
 import { makeOrb, localReader } from './scene-orb.ts'
 import { installedDictation } from './scene-dictation.ts'
-import { GUIDE_QUESTION, PLAN_QUESTION, REVIEW_QUESTION, SceneRequestError } from './scene-client.ts'
+import { FINISH_QUESTION, GUIDE_QUESTION, PLAN_QUESTION, REVIEW_QUESTION, SceneRequestError } from './scene-client.ts'
 import { tagCounts, walkChange } from './walk-context.ts'
 import { liveTagPicker } from './live-tag-picker.ts'
 import './scene-companion.css'
@@ -133,6 +133,7 @@ export function mountSceneCompanion({ host, surface, scope, ask, onAction, walkL
 
   let key: string | undefined
   let walkKey: string | undefined
+  let pendingQuestion = ''
   let active: AbortController | null = null
   let dictation: Awaited<ReturnType<typeof installedDictation>> = null
   let listening: AbortController | null = null
@@ -262,6 +263,7 @@ export function mountSceneCompanion({ host, surface, scope, ask, onAction, walkL
     reader.stop()
     active?.abort()
     active = null
+    pendingQuestion = ''
     input.value = ''
     history.length = 0
     log.replaceChildren()
@@ -274,10 +276,18 @@ export function mountSceneCompanion({ host, surface, scope, ask, onAction, walkL
   }
   function refresh() {
     const current = scope()
+    const sameWalk = walkKey && current?.walkKey === walkKey
     walkKey = current?.walkKey
     if (key !== current?.key) {
+      // A new coordinate frame invalidates answers and Find actions, but
+      // the user's unsent text still belongs to this walk. Never replay it.
+      const draft = sameWalk ? (active ? pendingQuestion : input.value) : ''
       key = current?.key
       reset()
+      if (draft) {
+        input.value = draft
+        status.textContent = 'Tracking changed. Review your question before sending.'
+      }
     }
     const label = current?.label ?? (surface === 'editor' ? 'No Place selected' : 'No active walk')
     if (title.textContent !== label) title.textContent = label
@@ -328,6 +338,7 @@ export function mountSceneCompanion({ host, surface, scope, ask, onAction, walkL
       if (labels.size) addPrompt('search', 'Check my tags', REVIEW_QUESTION, false)
       slots = labels.size ? 1 : 2
     } else if (scope()?.canCompare) addPrompt('layers', 'Compare these scans', 'What changed between these two scans?', false)
+    if (surface === 'scanner') addPrompt('grid-2x2-check', 'Check before saving', FINISH_QUESTION, false)
     ranked.forEach(([icon, name, question], i) => addPrompt(icon, name, question, i >= slots))
   }
   if (surface === 'editor') {
@@ -340,7 +351,8 @@ export function mountSceneCompanion({ host, surface, scope, ask, onAction, walkL
     if (!active) return
     active.abort()
     active = null
-    input.value = log.lastElementChild?.textContent ?? ''
+    input.value = pendingQuestion
+    pendingQuestion = ''
     log.lastElementChild?.remove()
     status.textContent = 'Stopped. Edit your question or try again.'
     update()
@@ -401,12 +413,14 @@ export function mountSceneCompanion({ host, surface, scope, ask, onAction, walkL
 
   form.onsubmit = async event => {
     event.preventDefault()
+    const previousScope = key
     refresh()
     const question = input.value.trim()
-    if (!key || !question || active || listening) return
+    if (!key || key !== previousScope || !question || active || listening) return
     reader.stop()
     const request = new AbortController()
     active = request
+    pendingQuestion = question
     if (surface === 'scanner') input.blur()
     input.value = ''
     const row = document.createElement('p')
@@ -438,6 +452,7 @@ export function mountSceneCompanion({ host, surface, scope, ask, onAction, walkL
       input.value = ''
       if (surface === 'scanner' && onAction && reply.cameraAction && !document.hidden && !panel.hidden) {
         active = null
+        pendingQuestion = ''
         update()
         useTool(reply.cameraAction)
       }
@@ -453,6 +468,7 @@ export function mountSceneCompanion({ host, surface, scope, ask, onAction, walkL
     } finally {
       if (request === active) {
         active = null
+        pendingQuestion = ''
         update()
       }
     }

@@ -5,6 +5,81 @@ import { startArScan, withoutSavedPlaces } from './support/start-scan'
 test.use({ serviceWorkers: 'block', viewport: { width: 411, height: 915 }, isMobile: true, hasTouch: true })
 test.beforeEach(withoutSavedPlaces)
 
+test('a tracking reset preserves a draft for review and switching walks discards it', async ({ page }) => {
+  await page.goto('/?onboarding=0')
+  const values = await page.evaluate(async () => {
+    const path = '/src/agents/scene-companion.ts'
+    const { mountSceneCompanion } = await import(/* @vite-ignore */ path) as typeof import('../src/agents/scene-companion')
+    let current = { key: 'kitchen/1', walkKey: 'kitchen', label: 'Kitchen' }
+    const companion = mountSceneCompanion({
+      host: document.body, surface: 'scanner', scope: () => current, walkLabels: () => ['table'],
+      ask: async () => { throw new Error('A draft must never be sent automatically') },
+    })
+    try {
+      companion.open('Which side of the table?')
+      const input = document.querySelector<HTMLTextAreaElement>('.scene-companion:not([hidden]) textarea')!
+      current = { ...current, key: 'kitchen/2' }
+      companion.refresh()
+      const sameWalk = input.value
+      current = { key: 'office/1', walkKey: 'office', label: 'Office' }
+      companion.refresh()
+      return [sameWalk, input.value]
+    } finally { companion.destroy() }
+  })
+  expect(values).toEqual(['Which side of the table?', ''])
+})
+
+test('resetting tracking cancels a pending answer and never runs its late camera action', async ({ page }) => {
+  await page.goto('/?onboarding=0')
+  const state = await page.evaluate(async () => {
+    const path = '/src/agents/scene-companion.ts'
+    const { mountSceneCompanion } = await import(/* @vite-ignore */ path) as typeof import('../src/agents/scene-companion')
+    let key = 'kitchen/1'
+    let answer!: () => void
+    let calls = 0
+    let aborted = false
+    const actions: string[] = []
+    const companion = mountSceneCompanion({
+      host: document.body, surface: 'scanner', scope: () => ({ key, walkKey: 'kitchen', label: 'Kitchen' }),
+      walkLabels: () => ['table'], onAction: id => { actions.push(id) },
+      ask: (_, __, signal) => new Promise(resolve => {
+        calls++
+        signal.addEventListener('abort', () => { aborted = true })
+        answer = () => resolve({ answer: 'Stale answer', cameraAction: 'find:table' })
+      }),
+    })
+    try {
+      companion.open('Find my table')
+      const input = document.querySelector<HTMLTextAreaElement>('.scene-companion:not([hidden]) textarea')!
+      input.form!.requestSubmit()
+      key = 'kitchen/2'
+      companion.refresh()
+      answer()
+      await new Promise(resolve => setTimeout(resolve, 0))
+      return { calls, aborted, actions, draft: input.value, stale: document.body.innerText.includes('Stale answer') }
+    } finally { companion.destroy() }
+  })
+  expect(state).toEqual({ calls: 1, aborted: true, actions: [], draft: 'Find my table', stale: false })
+})
+
+test('review before saving leaves the camera running and does not contact Ask or upload a scan', async ({ page }) => {
+  await startArScan(page)
+  await place(page, .28)
+  const requests: string[] = []
+  page.on('request', r => { if (/\/(capture\/ask|upload-scan)$/.test(r.url())) requests.push(r.url()) })
+  await page.locator('.walk-companion').getByRole('button', { name: 'Ask Companion' }).tap()
+  const chat = page.getByRole('dialog', { name: 'Ask Companion' })
+  await chat.getByRole('button', { name: 'Check before saving' }).tap()
+  await chat.getByRole('button', { name: 'Send question' }).tap()
+  await expect(chat.getByRole('log')).toContainText('On this device')
+  await expect(chat.getByRole('log')).toContainText('3D photos')
+  await expect(page.locator('dialog.fp-finish-sheet[open]')).toHaveCount(0)
+  await page.screenshot({ path: test.info().outputPath('before-saving.png') })
+  await chat.getByRole('button', { name: 'Guide rescan' }).tap()
+  await expect(page.getByRole('button', { name: 'Dismiss guide' })).toBeVisible()
+  expect(requests).toEqual([])
+})
+
 test('a Guide tap can cross a tracking reset, but cannot cross walks', async ({ page }) => {
   await page.goto('/?onboarding=0')
   const actions = await page.evaluate(async () => {

@@ -40,6 +40,7 @@ export interface FinishFacts {
   headset?: boolean
   /** The tracking preview only collected a path, without images or room content. */
   pathOnly?: boolean
+  cameraTimedOut?: boolean
   /** User left immersive AR. The existing walk can still be saved, but cannot resume. */
   xrEnded?: boolean
   things: number
@@ -154,8 +155,11 @@ function growHero(doc: Document, hero: HTMLElement, from: DOMRect | null): void 
   ], { duration: HERO_GROW_MS, easing: 'cubic-bezier(0.2, 0, 0, 1)' })
 }
 
-function finishTitle(facts: FinishFacts): string {
+/** Shared by Finish and the read-only, on-device Ask review. */
+export function finishTitle(facts: Pick<FinishFacts, 'pathOnly' | 'cameraTimedOut' | 'xrEnded' | 'guidanceCodes' |
+  'kind' | 'photos' | 'headset' | 'sweep' | 'ready' | 'things' | 'walkMs'>): string {
   if (facts.pathOnly) return 'Review tracking preview'
+  if (facts.cameraTimedOut) return 'Camera timed out. Review what was captured.'
   if (facts.xrEnded) return 'AR ended. Review your scan.'
   const codes = facts.guidanceCodes
   if (codes?.includes('tracking-not-started')) return 'Wait for tracking to start before scanning.'
@@ -285,6 +289,7 @@ export function openFinishSheet(doc: Document, facts: FinishFacts, deps: FinishD
   }
   if (sync) body.push(syncLine)
   if (facts.pathOnly) body.push(note(doc, 'Only the headset path is available. No photos, room surfaces or tags were captured.', 'fp-finish-trouble'))
+  if (facts.cameraTimedOut) body.push(note(doc, 'Save what you have before restarting the scan to retry the camera.', 'fp-finish-trouble'))
   body.push(...trouble, field.element)
   if (!object) body.push(chips)
   body.push(hint, placeRow, moved)

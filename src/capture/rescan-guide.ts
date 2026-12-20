@@ -16,6 +16,7 @@ export type GuideSample = {
   walkKey?: string
   tracking: boolean
   trackingOnly?: boolean
+  cameraTimedOut?: boolean
   captureIndex: number
   planes?: RoomCoverage['counts']
   tags: GuideTag[]
@@ -123,6 +124,10 @@ export class RescanGuide {
       return result('Tracking changed', 'Checking the new view.')
     }
     if (!sample.tracking) return result('Guide paused', 'Wait for tracking to return.')
+    if (sample.cameraTimedOut && !this.find) {
+      this.goal = undefined
+      return result('Camera timed out', 'Save this walk, then restart to try the camera again.')
+    }
     if (sample.trackingOnly && (this.goal?.type === 'check' || this.goal?.type === 'coverage')) this.goal = undefined
     if (sample.trackingOnly && this.goal?.type === 'surface' && !measured(sample)) this.goal = undefined
     if (this.goal?.type === 'practice' && (!sample.trackingOnly || this.missingSurface(sample))) this.goal = undefined

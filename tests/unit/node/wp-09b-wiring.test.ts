@@ -219,14 +219,14 @@ test('the camera says that recording is paused while it is held, and a held scan
   // Drawn from the status that has been through displayedStatus, not the base one: the coach's words and Finish both.
   assert.match(body, /const guidedVerdict = verdict === 'ready' && \(photos\?\.next \|\| sweep\) \? 'needs-review' : verdict/)
   assert.match(body, /\n\s+verdict: guidedVerdict,\n\s+posed:/)
-  assert.match(body, /verdictShown = trackingOnly \? 'needs-rescan' : guidedVerdict/)
+  assert.match(body, /verdictShown = trackingOnly \|\| timeoutAtLastFrame \? 'needs-rescan' : guidedVerdict/)
   assert.match(body, /\n\s+verdict: verdictShown,\n\s+points:/)
   assert.doesNotMatch(body.slice(body.indexOf('const now')), /base\.status/)
 })
 
 test('auto-capture does not ask for a capture while recording is held, so none is counted that was never taken', () => {
   // More's Pause photos (wave 29's A14) holds it too.
-  assert.match(main, /const autoCapture = new AutoCapture\(provider, doCapture, \{ hold: \(\) => reanchor\.recordingHeld \|\| photosPaused \}\)/)
+  assert.match(main, /const autoCapture = new AutoCapture\(provider, doCapture, \{ hold: \(\) => reanchor\.recordingHeld \|\| photosPaused \|\| cameraTimedOut\(\) \}\)/)
 })
 
 test('a capture asked for while the choice is open is refused in words, before it takes a frame', () => {
@@ -240,7 +240,7 @@ test('keyframes are not taken while it is held, and each carries the run the sto
   const options = made.slice(0, made.indexOf('\n  })'))
   // More's Pause photos (wave 29's A14) holds them too. So does the Finish sheet: on a real walk 14 of 92 photos were
   // taken after the tap on Finish, with the phone already pointing at the floor.
-  assert.match(options, /hold: \(\) => reanchor\.recordingHeld \|\| photosPaused \|\| endingScan \|\| finishSheet !== null,/)
+  assert.match(options, /hold: \(\) => reanchor\.recordingHeld \|\| photosPaused \|\| endingScan \|\| finishSheet !== null \|\| cameraTimedOut\(\),/)
   assert.match(options, /runId: \(\) => store\.arRunId,/)
 })
 

@@ -129,7 +129,7 @@ import { deviceModelSource } from './ui/fp/device-model.ts'
 import { PhotoRecognition } from './capture/photo-recognition.ts'
 import { createPhotoPreview } from './inference/preview.ts'
 import { finishAfterPhotos } from './capture/photo-finish.ts'
-import { openFinishSheet, type FinishAnswer, type FinishSheet } from './ui/fp/finish-sheet.ts'
+import { finishTitle, openFinishSheet, type FinishAnswer, type FinishSheet } from './ui/fp/finish-sheet.ts'
 import type { WalkKind } from './ui/fp/room-name.ts'
 import { destinationHold, openScansOnPhone, rowRefused, rowTooLarge } from './ui/fp/scans-on-phone.ts'
 import { fpFootprint, type FootprintRoom } from './ui/fp/footprint.ts'
@@ -1655,9 +1655,13 @@ async function main() {
   // ── 4. AR Overlay & Capture setup ──────────────────────────────────────────
   // Held while the choice about the scan's frame is open, while Pause photos is on (A14) and from the tap on Finish:
   // the walk is over unless Keep scanning closes the sheet and the phone points at the floor by then.
+  // A companion camera can also time out later, when replacing a stalled stream.
+  // Recheck each capture and start. An existing stream must still be stoppable.
+  const cameraTimedOut = () => activeWebXR(provider)?.cameraTimedOut === true
+  const cameraRetry = 'Camera timed out. Restart the scan to retry.'
   keyframes = new KeyframeStreamer(provider, {
     objectWalk: () => walkKind === 'object',
-    hold: () => reanchor.recordingHeld || photosPaused || endingScan || finishSheet !== null,
+    hold: () => reanchor.recordingHeld || photosPaused || endingScan || finishSheet !== null || cameraTimedOut(),
     runId: () => store.arRunId,
   })
   const arOverlay = new AROverlay(store, use8thWall, provider)
@@ -1678,6 +1682,7 @@ async function main() {
 
   // Shared capture handler used by both the manual button and auto-capture
   async function doCapture() {
+    if (cameraTimedOut()) return
     if (captureInFlight) {
       overlay.setStatus('Still processing last capture', 'sticky')
       return
@@ -2402,7 +2407,7 @@ async function main() {
   // The shutter follows the setting, not whether photos are being taken now: the camera is drawn before they start and
   // Finish stops them with its sheet up.
   const testerShutter = !autoCaptureWanted()
-  const autoCapture = new AutoCapture(provider, doCapture, { hold: () => reanchor.recordingHeld || photosPaused })
+  const autoCapture = new AutoCapture(provider, doCapture, { hold: () => reanchor.recordingHeld || photosPaused || cameraTimedOut() })
   autoCapture.busy = () => unread >= MAX_UNREAD_PHOTOS
   autoCapture.onStatusChange = (status) => {
     // Visual: the shutter reads Auto while it takes photos by itself, and its ring pulses while one is being read.
@@ -2584,7 +2589,8 @@ async function main() {
       poseCount: poseHistory.length,
       qualitySummary: currentQualitySummary(),
     }),
-    canStreamNow: () => !document.getElementById('start-screen') && activeXR8(provider)?.hasCameraStream !== false,
+    canStreamNow: () => !document.getElementById('start-screen') && !cameraTimedOut() &&
+      !headsetPreview(provider) && activeXR8(provider)?.hasCameraStream !== false,
   })
   kfStreamer.onAcceptedView = (view) => {
     if (!keyframeCountClosed) {
@@ -2592,7 +2598,7 @@ async function main() {
     }
   }
   function photoGuide(planes?: readonly ScenePlane[]) {
-    if (cameraHeld?.verdict || !kfStreamer.active || headsetPreview(provider)) return null
+    if (cameraHeld?.verdict || !kfStreamer.active || headsetPreview(provider) || cameraTimedOut()) return null
     const object = walkKind === 'object'
     return roomPhotoViews.guide(scanFrameEpochs.currentEpoch, store.arRunId, object,
       object ? undefined : planes ?? provider.sceneGraph?.snapshot().planes)
@@ -2656,6 +2662,10 @@ async function main() {
   /** Photos for 3D (More's switch, `#stream-btn`, which the headset panel presses too): starts or stops sending. */
   function toggleStream(): void {
     if (streamToggleBusy || kfStreamer.isTransitioning) return
+    if (!kfStreamer.active && cameraTimedOut()) {
+      overlay.setStatus(cameraRetry, 'sticky')
+      return
+    }
     if (!kfStreamer.active && activeXR8(provider)?.hasCameraStream === false) {
       overlay.setStatus('Wait for live camera images before sending photos.', 'sticky')
       return
@@ -2678,7 +2688,9 @@ async function main() {
       } else {
         // A tap that would start sending asks first when this device has not agreed. A tap that stops never does.
         // More's line and the camera's Sending pill say it has started.
-        cameraFrames.requestStart(() => kfStreamer.start())
+        cameraFrames.requestStart(async () => {
+          if (!cameraTimedOut()) await kfStreamer.start()
+        })
           .catch((e) => {
             const failed = startFailedNotice(e)
             if (failed) overlay.setStatus(failed)
@@ -2758,6 +2770,7 @@ async function main() {
   let xrEnded = false
   // The WebXR provider releases its camera state before the in-world Finish action.
   let previewAtLastFrame = false
+  let timeoutAtLastFrame = false
   const AR_STOPPED_TEXT = 'AR stopped. Tap Stop to save the scan.'
   /** The bytes of Finish's own upload as they go, for the sheet's bar: exportScan hands it to the outbox. */
   let finishUploadProgress: UploadProgress | undefined
@@ -2765,6 +2778,29 @@ async function main() {
   let autoBeforeSave: boolean | null = null
   /** A17b: after this long a save offers Go to Home. */
   const STILL_SENDING_MS = 20_000
+
+  // Ask and Finish must use the same camera and coverage evidence. Reading
+  // this snapshot never pauses capture, chooses a Place or starts a save.
+  function finishAssessment(things: number) {
+    const quality = currentQualitySummary()
+    const photos = photoGuide()
+    const timedOut = xrEnded ? timeoutAtLastFrame : cameraTimedOut()
+    const preview = timedOut || (xrEnded ? previewAtLastFrame : headsetPreview(provider))
+    const counts = preview ? provider.sceneGraph?.counts() : undefined
+    const pathOnly = preview && !things &&
+      !pointCloud.count && !lidarCloud.count && !latestKeyframeCount && !store.captureCounts('run').total &&
+      !counts?.planes && !counts?.meshes && !counts?.volumes
+    return {
+      photos, headset, xrEnded, pathOnly, cameraTimedOut: timedOut, things, kind: walkKind,
+      sweep: photos || cameraHeld?.verdict || preview ? null : roomSweep.missing,
+      ready: !preview && verdictShown === 'ready' && (cameraHeld?.verdict ?? quality.status) === 'ready',
+      walkMs: walkStartedAt === null ? 0 : performance.now() - walkStartedAt,
+      // driftEvents measures fast motion. Only frameShifts counts tracking resets.
+      frameShifts: quality.frameShifts ?? 0,
+      guidanceCodes: cameraHeld?.verdict ? undefined : quality.guidanceCodes,
+      lowLightFrames: quality.lowLightFrames,
+    }
+  }
 
   /**
    * Finish (A15): one sheet over the running camera with the room's picture, what the walk found, its name and its
@@ -2787,25 +2823,10 @@ async function main() {
     let place = finishDraft ? finishDraft.place : selectedProject
     if (place?.projectId === selectedProject?.projectId) place = selectedProject
     // A tracking reset or photo acknowledgement may have arrived during the capability check.
-    const quality = currentQualitySummary()
-    const photos = photoGuide()
     const canMark = nativeActive && walkKind !== 'object' && (!!provider.sceneGraph || phoneSync.lost) && !readOnlyScanner
-    const preview = xrEnded ? previewAtLastFrame : headsetPreview(provider)
-    const counts = preview ? provider.sceneGraph?.counts() : undefined
-    const pathOnly = preview && !detections.size &&
-      !pointCloud.count && !lidarCloud.count && !latestKeyframeCount && !store.captureCounts('run').total &&
-      !counts?.planes && !counts?.meshes && !counts?.volumes
+    const assessment = finishAssessment(detections.size)
     const sheet = openFinishSheet(document, {
-      photos, headset, xrEnded, pathOnly,
-      sweep: photos || cameraHeld?.verdict || headsetPreview(provider) ? null : roomSweep.missing,
-      ready: verdictShown === 'ready' && (cameraHeld?.verdict ?? quality.status) === 'ready',
-      things: detections.size,
-      walkMs: walkStartedAt === null ? 0 : performance.now() - walkStartedAt,
-      // driftEvents is the legacy name for fast motion, never a count of tracking resets.
-      frameShifts: quality.frameShifts ?? 0,
-      guidanceCodes: cameraHeld?.verdict ? undefined : quality.guidanceCodes,
-      lowLightFrames: quality.lowLightFrames,
-      kind: walkKind,
+      ...assessment,
       labels: [...detections.values()].map((det) => det.label),
       roomName: finishDraft?.name ?? walkRoomName,
       place: place?.name ?? null,
@@ -2838,7 +2859,7 @@ async function main() {
       },
       from: () => cameraHud?.panel.getBoundingClientRect() ?? null,
       unread: () => (readOnlyScanner ? 0 : unread + Number(captureInFlight)),
-      empty: () => pathOnly ? poseHistory.length < 2 : !hasUnsavedData() && !captureInFlight,
+      empty: () => assessment.pathOnly ? poseHistory.length < 2 : !hasUnsavedData() && !captureInFlight,
       subscribe: (listener) => {
         const timer = setInterval(listener, 500)
         return () => clearInterval(timer)
@@ -3470,7 +3491,7 @@ async function main() {
     syncPoint: () => nativeActive && walkKind !== 'object' && provider.sceneGraph
       ? { placed: phoneSync.placed(), start: () => { addThing.disarm(); phoneSync.arm() } }
       : null,
-    captureOff: () => captureOffReason,
+    captureOff: () => captureOffReason ?? (cameraTimedOut() && !kfStreamer.active ? cameraRetry : null),
     personOffered: PERSON_CAPTURE_ENABLED,
     personBlocked: personClipReason,
     personRecording: () => personRecordingLabel,
@@ -3777,7 +3798,7 @@ async function main() {
       }))
       return {
         scope: scope.key, walkKey: scope.walkKey, ...liveCoverage(), tags, captureIndex: captureCount, seen: footprintSeen,
-        trackingOnly: headsetPreview(provider),
+        trackingOnly: headsetPreview(provider), cameraTimedOut: cameraTimedOut(),
         visibleFocus: arOverlay.visibleFocus, focusDirection: arOverlay.focusDirection,
         gap: probeRuntimeLabel(provider, use8thWall) === '8thwall' ? null : footprintGap,
       }
@@ -3803,9 +3824,15 @@ async function main() {
       },
       ask: (question, history, signal) => {
         const { tracking, planes } = liveCoverage()
-        const review = walkReview(walkDetections().values(), d => thingIsUnsure(d, LOW_CONFIDENCE),
+        const tags = walkDetections()
+        const review = walkReview(tags.values(), d => thingIsUnsure(d, LOW_CONFIDENCE),
           tracking, latestKeyframeCount, planes)
-        return askScene({ ...review, walkLabels }, question, history, signal)
+        const beforeSave = () => {
+          const facts = finishAssessment(tags.size)
+          return { verdict: finishTitle(facts), pathOnly: facts.pathOnly, preview: headsetPreview(provider),
+            cameraTimedOut: facts.cameraTimedOut, pending: unread + Number(captureInFlight), resets: facts.frameShifts }
+        }
+        return askScene({ ...review, walkLabels, beforeSave }, question, history, signal)
       },
       onAction: id => {
         if (id === 'things') walkActions.things()
@@ -4221,7 +4248,9 @@ async function main() {
     if (!readOnlyScanner && autoCaptureWanted()) autoCapture.enable()
   }
   const xr8 = activeXR8(provider)
-  if (headsetPreview(provider)) {
+  if (cameraTimedOut()) {
+    disableCaptureControls(cameraRetry)
+  } else if (headsetPreview(provider)) {
     disableCaptureControls('Camera images unavailable in headset preview')
   } else if (xr8) {
     xr8.whenCameraStreams(startPhotos)
@@ -4341,14 +4370,18 @@ async function main() {
     const walkMs = walkStartedAt === null ? 0 : now - walkStartedAt
     const sending = sendingWatch.state(now, navigator.onLine)
     const trackingOnly = headsetPreview(provider)
-    if (!xrEnded) previewAtLastFrame = trackingOnly
-    const sweep = cameraHeld?.verdict || photos || trackingOnly ? null : roomSweep.missing
+    if (!xrEnded) {
+      previewAtLastFrame = trackingOnly
+      timeoutAtLastFrame = cameraTimedOut()
+    }
+    const sweep = cameraHeld?.verdict || photos || trackingOnly || timeoutAtLastFrame ? null : roomSweep.missing
     // An unfinished pass can lower a ready verdict. Never promote a tracking
     // hold or a rescan warning, even if every direction has been covered.
     const guidedVerdict = verdict === 'ready' && (photos?.next || sweep) ? 'needs-review' : verdict
     const line = coach.update({
       headset,
       trackingOnly,
+      cameraTimedOut: timeoutAtLastFrame,
       photos: !photosPaused && sending === 'sending' ? photos : null,
       sweep: photosPaused ? null : sweep,
       loading: walkStartedAt === null,
@@ -4370,7 +4403,7 @@ async function main() {
     }, now)
     coachShown = line
     // The footprint and shutter must agree with the tracking-only coach.
-    verdictShown = trackingOnly ? 'needs-rescan' : guidedVerdict
+    verdictShown = trackingOnly || timeoutAtLastFrame ? 'needs-rescan' : guidedVerdict
     // With the phone's place unknown nothing can be pinned to the room, so no mark shows (A11c1).
     arOverlay.setSuspended(line.id === 'lost-place')
     rescanGuide?.update()
@@ -4389,7 +4422,7 @@ async function main() {
       verdict: verdictShown,
       points: pointCloud.count,
       // Photos are taken as you walk; a tester who turned Auto photos off in Developer tools gets the shutter (decision 6).
-      shutter: testerShutter && !trackingOnly,
+      shutter: testerShutter && !trackingOnly && !timeoutAtLastFrame,
     })
   }
 

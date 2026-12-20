@@ -105,6 +105,10 @@ const MAX_GRID_ATTEMPTS = 2
  */
 const HIT_TEST_TIMEOUT_MS = 1_000
 
+// A second permission prompt can be hidden behind the immersive view. Bound
+// both the request and first playback, without timing out a phone's visible prompt.
+const HEADSET_CAMERA_TIMEOUT_MS = 10_000
+
 /**
  * How long the companion camera stream's `currentTime` must stay frozen
  * before a capture is refused as stale. A live `getUserMedia` stream
@@ -162,9 +166,12 @@ export class WebXRProvider implements ARProvider, ImageHitTestContract {
   /** Set while a session granted `camera-access` runs: it reads that session's own camera picture. */
   private cameraReader: CameraImageReader | null = null
   private _trackingOnly = false
+  private _cameraTimedOut = false
 
   /** The headset can track poses and any granted scene data, but has no image source. */
   get trackingOnly(): boolean { return this._trackingOnly }
+  /** Distinct from missing hardware. A new scan can retry camera access. */
+  get cameraTimedOut(): boolean { return this._cameraTimedOut }
   /** Requesting the optional overlay does not mean the browser will show HTML controls in AR. */
   get requiresImmersiveControls(): boolean { return !!this.session && !this.session.domOverlayState }
   /** The frame feed over those pictures. Costs nothing with nobody subscribed. */
@@ -178,6 +185,7 @@ export class WebXRProvider implements ARProvider, ImageHitTestContract {
   private _aspect = 1
   private videoStream: MediaStream | null = null
   private videoEl: HTMLVideoElement | null = null
+  private cancelCameraOpen: (() => void) | null = null
   private offscreen: OffscreenCanvas | null = null
   private offCtx: OffscreenCanvasRenderingContext2D | null = null
   /** Waiting `captureFrame()` calls (./provider-plumbing.ts). Normally one. */
@@ -307,7 +315,7 @@ export class WebXRProvider implements ARProvider, ImageHitTestContract {
       await this.setUpSession(canvas)
     } catch (e) {
       // A failed setup must not leave an immersive view and a live camera behind the error.
-      this.stop()
+      if (this.session === session) this.stop()
       throw e
     }
   }
@@ -322,15 +330,14 @@ export class WebXRProvider implements ARProvider, ImageHitTestContract {
     // Render the session immediately. Keep its own camera when granted and any scene features it supplies.
     this._trackingOnly = !ownPicture && granted.interactionMode === 'world-space' && isPicoHeadset(navigator.userAgent)
     if (!ownPicture && !this._trackingOnly) {
-      const camera = await this.openCompanionCamera()
+      const camera = await this.openCompanionCamera(granted)
+      this.liveSession(granted)
+      this._cameraTimedOut = camera === 'timeout'
       // Some glasses can track the room without exposing any colour camera.
       // Check the session, not its brand. A denied prompt or busy camera is
       // recoverable and must not silently turn a scan into a path-only save.
       this._trackingOnly = granted.interactionMode === 'world-space' && camera === 'absent'
     }
-    // The session can end while the camera prompt is open. See liveSession().
-    this.liveSession()
-
     const gl = canvas.getContext('webgl2', { xrCompatible: true }) as WebGL2RenderingContext
 
     // renderer.xr.setSession() below creates and installs its own XRWebGLLayer
@@ -351,12 +358,12 @@ export class WebXRProvider implements ARProvider, ImageHitTestContract {
     // supports.
     renderer.xr.setReferenceSpaceType('local-floor')
     try {
-      await renderer.xr.setSession(this.liveSession())
+      await renderer.xr.setSession(granted)
     } catch {
       renderer.xr.setReferenceSpaceType('local')
-      await renderer.xr.setSession(this.liveSession())
+      await renderer.xr.setSession(this.liveSession(granted))
     }
-    const session = this.liveSession()
+    const session = this.liveSession(granted)
     this.scene = new THREE.Scene()
     this.decalCamera = new THREE.PerspectiveCamera()
     if (ownPicture) this.cameraReader = new CameraImageReader(renderer)
@@ -388,7 +395,7 @@ export class WebXRProvider implements ARProvider, ImageHitTestContract {
       }),
       session.requestReferenceSpace('viewer'),
     ])
-    this.liveSession()
+    this.liveSession(granted)
     this.refSpace = localFloor
     this.refSpaceType = refSpaceType
     this.viewerSpace = viewer
@@ -594,23 +601,68 @@ export class WebXRProvider implements ARProvider, ImageHitTestContract {
    * in AR. A refusal is not fatal: tracking and hit tests still work, and only frame capture is unavailable (headsets,
    * emulated runtimes).
    */
-  private async openCompanionCamera(): Promise<'open' | 'absent' | 'failed'> {
+  private async openCompanionCamera(session: XRSession): Promise<'open' | 'absent' | 'failed' | 'timeout'> {
     if (!navigator.mediaDevices?.getUserMedia) return 'absent'
-    try {
-      this.videoStream = await navigator.mediaDevices.getUserMedia({
+    // getUserMedia itself cannot be cancelled. Keep ownership local until
+    // playback starts. A late grant must never reach this or a later walk.
+    let pending: MediaStream | undefined
+    let retired = false
+    const retire = () => {
+      retired = true
+      pending?.getTracks().forEach(t => t.stop())
+      pending = undefined
+    }
+    let timer: ReturnType<typeof setTimeout> | undefined
+    let cancel!: () => void
+    const interrupted = new Promise<'failed' | 'timeout'>(resolve => {
+      cancel = () => { retire(); resolve('failed') }
+      if (session.interactionMode === 'world-space') timer = setTimeout(() => resolve('timeout'), HEADSET_CAMERA_TIMEOUT_MS)
+    })
+    this.cancelCameraOpen = cancel
+    const acquire = async () => {
+      const stream = await navigator.mediaDevices.getUserMedia({
         video: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } },
         audio: false,
       })
-      this.videoEl = document.createElement('video')
-      this.videoEl.srcObject = this.videoStream
-      this.videoEl.playsInline = true
-      this.videoEl.muted = true
-      await this.videoEl.play()
+      if (retired) {
+        stream.getTracks().forEach(t => t.stop())
+        return 'failed' as const
+      }
+      pending = stream
+      const video = document.createElement('video')
+      video.srcObject = stream
+      video.playsInline = true
+      video.muted = true
+      await video.play()
+      return { stream, video }
+    }
+    try {
+      const camera = await Promise.race([acquire(), interrupted])
+      if (this.session !== session) return 'failed'
+      if (typeof camera === 'string') return camera
+      this.videoStream = camera.stream
+      this.videoEl = camera.video
+      pending = undefined
       return 'open'
     } catch (e) {
       console.warn('[webxr] No camera stream — frame capture disabled:', e)
-      return !this.videoStream && e instanceof DOMException && e.name === 'NotFoundError' ? 'absent' : 'failed'
+      return !pending && e instanceof DOMException && e.name === 'NotFoundError' ? 'absent' : 'failed'
+    } finally {
+      retire()
+      clearTimeout(timer)
+      if (this.cancelCameraOpen === cancel) this.cancelCameraOpen = null
     }
+  }
+
+  private closeCompanionCamera(): void {
+    this.cancelCameraOpen?.()
+    this.cancelCameraOpen = null
+    this._cameraTimedOut = false
+    this.videoStream?.getTracks().forEach(t => t.stop())
+    this.videoStream = null
+    if (this.videoEl) this.videoEl.srcObject = null
+    this.videoEl = null
+    this._videoLiveness = VIDEO_UNSEEN
   }
 
   /**
@@ -675,22 +727,14 @@ export class WebXRProvider implements ARProvider, ImageHitTestContract {
     }
   }
 
-  /**
-   * The live XR session, or a throw once it has ended. stop() nulls `this.session`,
-   * and the session can end while any await in setUpSession() is pending, so setup
-   * checks after each await. A camera stream that arrived after the teardown is
-   * released here, because stop() never saw it.
-   */
-  private liveSession(): XRSession {
-    if (!this.session) {
-      this.videoStream?.getTracks().forEach((t) => t.stop())
-      this.videoStream = null
-      throw new Error('AR session ended during setup — try again')
-    }
+  /** After each setup wait, reject both an ended session and a replacement. */
+  private liveSession(expected = this.session): XRSession {
+    if (!this.session || this.session !== expected) throw new Error('AR session ended during setup — try again')
     return this.session
   }
 
   stop(): void {
+    this.closeCompanionCamera()
     this.renderer?.setAnimationLoop(null)
     this.xrPanel?.dispose()
     this.xrPanel = null
@@ -719,7 +763,6 @@ export class WebXRProvider implements ARProvider, ImageHitTestContract {
     const endPromise = this.session?.end().catch(() => {})
     if (endPromise) void endPromise.then(() => renderer?.dispose())
     else renderer?.dispose()
-    this.videoStream?.getTracks().forEach((t) => t.stop())
     this.session = null
     this._trackingOnly = false
     this.hitTestSources = []
@@ -729,7 +772,6 @@ export class WebXRProvider implements ARProvider, ImageHitTestContract {
     this._gridError = null
     this._hitWrite = 0
     this._hitCount = 0
-    this._videoLiveness = VIDEO_UNSEEN
     this._recoveringStream = false
     for (const unwatch of this._unwatch.splice(0)) unwatch()
     // A later start() is a new session and a new map: the next pose starts a new epoch.
@@ -738,7 +780,6 @@ export class WebXRProvider implements ARProvider, ImageHitTestContract {
     this._poseAtMs = null
     this._frameMs = null
     this._sessionVisibility.reset()
-    this.videoStream = null
     this.viewerSpace = null
     this.refSpaceType = null
     this.renderer = null
@@ -783,9 +824,11 @@ export class WebXRProvider implements ARProvider, ImageHitTestContract {
   /**
    * The companion camera stream as the headset panel's REC line says it: `live` while its video advances, `stalled`
    * once it has stood still past the capture refusal margin, `off` when there is no stream (it was refused or never
-   * opened). `timeMs` is the XR frame clock the liveness is kept on.
+   * opened), `timeout` when the headset never answered or began playback.
+   * `timeMs` is the XR frame clock the liveness is kept on.
    */
   private companionCameraState(timeMs: number): PanelCameraState {
+    if (this.cameraTimedOut) return 'timeout'
     if (!this.videoStream || !this.videoEl || this.videoEl.readyState < 2) return 'off'
     return frozenForMs(this._videoLiveness, timeMs) >= VIDEO_STALL_THRESHOLD_MS ? 'stalled' : 'live'
   }
@@ -802,44 +845,24 @@ export class WebXRProvider implements ARProvider, ImageHitTestContract {
    */
   private async attemptStreamRecovery(): Promise<void> {
     if (this._recoveringStream || !this.session) return
+    const session = this.session
     this._recoveringStream = true
     try {
-      // Stop the stalled tracks before requesting a new stream — the same
-      // teardown stop() uses below, reused here so the old, no-longer-
-      // delivering tracks aren't still open (and possibly still holding the
-      // device) while a fresh request goes out.
-      this.videoStream?.getTracks().forEach((t) => t.stop())
-      this.videoStream = null
-
-      const newStream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } },
-        audio: false,
-      })
-
-      // stop() may have run (session ended) while getUserMedia() was pending.
-      if (!this.session) {
-        newStream.getTracks().forEach((t) => t.stop())
-        return
-      }
-
-      this.videoStream = newStream
-      if (!this.videoEl) this.videoEl = document.createElement('video')
-      this.videoEl.srcObject = newStream
-      this.videoEl.playsInline = true
-      this.videoEl.muted = true
-      await this.videoEl.play()
-
-      // Give the fresh stream a clean liveness baseline rather than judging
-      // it against currentTime readings from the stream it replaced.
-      this._videoLiveness = VIDEO_UNSEEN
-      console.info('[webxr] camera stream re-acquired after a detected stall')
+      // Drop the frozen video before another capture can read it. A second
+      // permission request is subject to the same lifetime as the first.
+      this.closeCompanionCamera()
+      const outcome = await this.openCompanionCamera(session)
+      if (this.session !== session) return
+      this._cameraTimedOut = outcome === 'timeout'
+      if (outcome === 'open') console.info('[webxr] camera stream re-acquired after a detected stall')
+      else console.warn('[webxr] camera stream recovery failed — restart the scan')
     } catch (e) {
       console.warn(
         '[webxr] camera stream recovery failed — captures will keep failing until the scan is restarted:',
         e,
       )
     } finally {
-      this._recoveringStream = false
+      if (this.session === session) this._recoveringStream = false
     }
   }
 
@@ -864,6 +887,7 @@ export class WebXRProvider implements ARProvider, ImageHitTestContract {
       return Promise.reject(new Error('No AR session. Start the scan first.'))
     }
     if (this._trackingOnly) return Promise.reject(new Error('Camera images unavailable in headset preview.'))
+    if (this.cameraTimedOut) return Promise.reject(new Error('Camera timed out. Restart the scan to retry.'))
     return queueCapture(this.captureQueue, timeoutMs)
   }
 

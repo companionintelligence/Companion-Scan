@@ -98,6 +98,10 @@ function canvas(): HTMLCanvasElement {
 
 type Internals = {
   session: FakeSession | null
+  videoStream: MediaStream | null
+  videoEl: HTMLVideoElement | null
+  companionCameraState(ms: number): string
+  attemptStreamRecovery(): Promise<void>
   captureQueue: Array<{ resolve: (f: unknown) => void; reject: (e: Error) => void; timeout: ReturnType<typeof setTimeout> }>
 }
 const internals = (p: WebXRProvider): Internals => p as unknown as Internals
@@ -276,6 +280,138 @@ test('CAR-6: stop() fails a capture that is still waiting, without waiting out i
   assert.equal(internals(provider).captureQueue.length, 0)
 })
 
+test('an unanswered headset prompt cannot block XR controls or silently become a path-only preview', async (t) => {
+  reset()
+  Object.assign(world.session, { interactionMode: 'world-space' })
+  const provider = new WebXRProvider()
+  let rendered = false
+  world.session.updateRenderState = () => { rendered = true }
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  try {
+    const starting = provider.start(canvasWithGl())
+    const prompt = await untilCameraAsked()
+    t.mock.timers.tick(10_000)
+    await settledWithin(starting, 'headset renderer')
+    assert.equal(rendered, true)
+    assert.equal(provider.trackingOnly, false)
+    assert.equal(provider.cameraTimedOut, true)
+    assert.equal(internals(provider).companionCameraState(10_000), 'timeout')
+    await assert.rejects(settledWithin(provider.captureFrame(), 'unavailable camera'), /timed out/i)
+    let released = 0
+    prompt.resolve({ getTracks: () => [{ stop: () => { released++ } }] })
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(released, 1)
+    assert.equal(internals(provider).videoStream, null)
+    assert.equal(internals(provider).videoEl, null)
+  } finally {
+    provider.stop()
+  }
+  assert.equal(provider.cameraTimedOut, false)
+})
+
+test('stop releases a pending setup immediately and an old camera grant cannot replace a new stream', async (t) => {
+  reset()
+  Object.assign(world.session, { interactionMode: 'world-space' })
+  const provider = new WebXRProvider()
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const starting = provider.start(canvasWithGl())
+  const abandoned = await untilCameraAsked()
+  provider.stop()
+  await assert.rejects(settledWithin(starting, 'cancelled prompt'), /AR session ended during setup/)
+  reset()
+  Object.assign(world.session, { interactionMode: 'world-space' })
+  let oldStops = 0
+  let newStops = 0
+  try {
+    const next = provider.start(canvasWithGl())
+    const prompt = await untilCameraAsked()
+    const fresh = { getTracks: () => [{ stop: () => { newStops++ } }] }
+    prompt.resolve(fresh)
+    await settledWithin(next, 'next renderer')
+    abandoned.resolve({ getTracks: () => [{ stop: () => { oldStops++ } }] })
+    await new Promise(resolve => setImmediate(resolve))
+    t.mock.timers.tick(20_000)
+    assert.equal(oldStops, 1)
+    assert.equal(newStops, 0)
+    assert.equal(internals(provider).videoStream, fresh)
+    assert.equal(internals(provider).videoEl?.srcObject, fresh)
+  } finally {
+    provider.stop()
+  }
+  assert.equal(newStops, 1)
+  assert.equal(internals(provider).videoEl, null)
+})
+
+test('a headset with a granted stream but stalled playback releases the camera before rendering', async (t) => {
+  reset()
+  Object.assign(world.session, { interactionMode: 'world-space' })
+  const provider = new WebXRProvider()
+  let released = 0
+  let playing = false
+  const create = document.createElement
+  t.mock.method(document, 'createElement', (tag: string) => tag === 'video'
+    ? { play: () => { playing = true; return new Promise(() => {}) } } : create(tag))
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  try {
+    const starting = provider.start(canvasWithGl())
+    const prompt = await untilCameraAsked()
+    prompt.resolve({ getTracks: () => [{ stop: () => { released++ } }] })
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(playing, true)
+    t.mock.timers.tick(10_000)
+    await settledWithin(starting, 'headset playback')
+    assert.equal(released, 1)
+    assert.equal(provider.trackingOnly, false)
+    assert.equal(internals(provider).videoStream, null)
+    assert.equal(internals(provider).videoEl, null)
+  } finally {
+    provider.stop()
+  }
+})
+
+test('a screen-space permission prompt still accepts a slow grant', async (t) => {
+  reset()
+  Object.assign(world.session, { interactionMode: 'screen-space' })
+  const provider = new WebXRProvider()
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const stream = { getTracks: () => [{ stop() {} }] }
+  try {
+    const starting = provider.start(canvasWithGl())
+    const prompt = await untilCameraAsked()
+    t.mock.timers.tick(60_000)
+    await new Promise(resolve => setImmediate(resolve))
+    prompt.resolve(stream)
+    await settledWithin(starting, 'phone renderer')
+    assert.equal(internals(provider).videoStream, stream)
+    assert.equal(provider.trackingOnly, false)
+  } finally {
+    provider.stop()
+  }
+})
+
+test('a stalled stream recovery cannot install a stream after the walk stops', async () => {
+  reset()
+  Object.assign(world.session, { interactionMode: 'world-space' })
+  const provider = new WebXRProvider()
+  let released = 0
+  const stream = { getTracks: () => [{ stop: () => { released++ } }] }
+  const starting = provider.start(canvasWithGl())
+  const initial = await untilCameraAsked()
+  initial.resolve(stream)
+  await settledWithin(starting, 'renderer')
+  const recovery = internals(provider).attemptStreamRecovery()
+  const late = await untilCameraAsked()
+  assert.notEqual(late, initial)
+  assert.equal(released, 1)
+  assert.equal(internals(provider).videoEl, null)
+  provider.stop()
+  await settledWithin(recovery, 'cancelled recovery')
+  late.resolve(stream)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(released, 2)
+  assert.equal(internals(provider).videoStream, null)
+})
+
 test('PICO world-space sessions reach the renderer without waiting for a second camera prompt', async () => {
   reset()
   Object.assign(navigator, { userAgent: 'Mozilla/5.0 PicoBrowser/5.0.0 VR' })
@@ -314,6 +450,7 @@ for (const [mode, failure, preview] of [
       await settledWithin(started, 'renderer')
       assert.equal(world.cameraAsked, 1)
       assert.equal(provider.trackingOnly, preview)
+      assert.equal(provider.cameraTimedOut, false)
       if (preview) {
         await assert.rejects(provider.captureFrame(), /Camera images unavailable/)
         assert.equal(internals(provider).captureQueue.length, 0)

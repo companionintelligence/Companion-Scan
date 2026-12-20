@@ -547,7 +547,9 @@ test('source shape: the stream tap asks before it starts, and a tap that stops n
   const start = main.indexOf('function toggleStream(): void {')
   const handler = main.slice(start, main.indexOf('\n  }\n', start))
   const stop = handler.indexOf('void kfStreamer.stop({')
-  const begin = handler.indexOf('cameraFrames.requestStart(() => kfStreamer.start())')
+  const begin = handler.indexOf('cameraFrames.requestStart(async () => {')
+  assert.match(handler.slice(begin), /^cameraFrames\.requestStart\(async \(\) => \{\s+if \(!cameraTimedOut\(\)\) await kfStreamer\.start\(\)\s+\}\)/,
+    'after asking, a camera timeout prevents an empty session')
   assert.ok(stop > 0 && begin > stop, 'stopping is the first branch and starts nothing')
   assert.ok(!handler.slice(stop, begin).includes('requestStart'), 'the stop branch never asks')
   assert.doesNotMatch(handler, /kfStreamer\.start\(\)\s*\n\s*\.then/, 'the only start is the one behind the ask')

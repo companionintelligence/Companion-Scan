@@ -107,6 +107,18 @@ function laidOut(buttons: ReturnType<typeof panelButtons>): boolean {
   return inside && apart
 }
 
+test('a camera timeout preserves exit and stopping a stream but cannot start new captures', () => {
+  const timedOut = { ...ROOM, camera: 'timeout' as const }
+  assert.match(panelLines(timedOut).join(' '), /timed out.*restart/i)
+  for (const streaming of [false, true]) {
+    const buttons = panelButtons({ ...timedOut, streaming })
+    assert.ok(laidOut(buttons))
+    assert.ok(buttons.some(b => b.action === 'finish-scan'))
+    assert.equal(buttons.some(b => b.action === 'capture'), false)
+    assert.equal(buttons.some(b => b.action === 'toggle-scan'), streaming)
+  }
+})
+
 test('local Ask and Things keep one ray target per label and both pages reachable with camera images off', () => {
   const hud = { querySelector: (s: string) => s === '.fp-guide' ? { hidden: true } : null } as unknown as HTMLElement
   const labels = [' Table ', 'TABLE', '', 'sofa', 'stool', 'speaker', 'lamp']
