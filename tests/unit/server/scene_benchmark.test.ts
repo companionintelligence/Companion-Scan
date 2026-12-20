@@ -155,3 +155,52 @@ test('benchmark additions and removals rebuild the current turn without editing 
     }
   }
 })
+
+test('a count of flagged tags is not a location or a physical condition', () => {
+  const facts = liveFacts({ observations: [{ kind: 'mug', count: 2, uncertain: 1 },
+    { kind: 'chair', count: 5, uncertain: 2 }, { kind: 'desk', count: 3, uncertain: 3 }],
+    truncated: false, photos: 6, tracking: true, planes: null }, 'inventory')
+  const q = 'How many chair and desk sightings are flagged in total?'
+  const result = evidenceAnswer(facts, q)
+  assert.match(result?.answer ?? '', /5 of 8.*flagged.*chair.*2.*5.*desk.*3.*3/is)
+  assert.doesNotMatch(result!.answer, /mug|relative/i)
+  const previous = { role: 'user' as const, content: q }
+  const next = liveFacts({ observations: [{ kind: 'chair', count: 1, uncertain: 0 },
+    { kind: 'desk', count: 4, uncertain: 1 }, { kind: 'table', count: 4, uncertain: 2 }],
+    truncated: true, photos: 7, tracking: true, planes: null }, 'inventory')
+  const follow = 'Give me only the breakdown of flagged versus total.'
+  const breakdown = evidenceAnswer(next, follow, undefined, [previous])
+  assert.match(breakdown?.answer ?? '', /partial.*chair.*0.*1.*desk.*1.*4/is)
+  assert.doesNotMatch(breakdown!.answer, /table/)
+  assert.equal(evidenceAnswer(next, follow, undefined, [{ ...previous, role: 'assistant' }]), null)
+  assert.match(evidenceAnswer(next, 'How many desks need review?')!.answer, /4 matches.*1 needs review/i)
+  assert.equal(evidenceAnswer(next, 'How many blue chairs and desks need review?'), null)
+  assert.match(evidenceAnswer(next, 'How many desks and books need review?')!.answer, /no.*book/i)
+  assert.doesNotMatch(evidenceAnswer(next, 'How many desks and books need review?')!.answer, /1 of 4 sightings flagged/i)
+  const subtype = liveFacts({ observations: [{ kind: 'power saw', count: 2, uncertain: 1 }],
+    truncated: false, photos: 1, tracking: true, planes: null }, 'inventory')
+  assert.match(evidenceAnswer(subtype, 'How many saw and power saw sightings are flagged?')!.answer, /1 of 2 sightings flagged/i)
+})
+
+test('reject size conclusions from counts, require direct checks for missing physical evidence', () => {
+  const facts = liveFacts({ observations: [{ kind: 'chair', count: 1, uncertain: 0 },
+    { kind: 'door', count: 1, uncertain: 1 }], truncated: false, photos: 6, tracking: true, planes: null }, 'overview')
+  for (const question of [
+    'Can I carry the chair through the door?',
+    'Will my sofa fit through this entrance?',
+  ]) assert.match(evidenceAnswer(facts, question)?.answer ?? '', /measure.*opening/i)
+  assert.match(evidenceAnswer(facts, 'Who owns that chair?')?.answer ?? '', /ownership/i)
+  assert.match(evidenceAnswer(facts, 'Are there enough chairs for everyone?')?.answer ?? '', /count.*person/i)
+  assert.match(evidenceAnswer(facts, 'Is the screen in focus?')?.answer ?? '', /focus.*test/i)
+  for (const draft of [
+    'The 1:1 ratio indicates the chair and door are roughly the same size.',
+    'The chair can fit through the door.',
+    'The cupboard is too wide to move.',
+    'The sofa will not fit in the room.',
+  ]) assert.ok(checkLiveAnswer(facts, draft, 'Does it fit?'), draft)
+  for (const draft of [
+    'I cannot tell whether the chair can fit through the opening.',
+    'Measure whether the sizes match.',
+    'Check whether the table is too wide.',
+  ]) assert.equal(checkLiveAnswer(facts, draft), null, draft)
+})

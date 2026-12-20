@@ -3,6 +3,13 @@
 export function missingInput(query: string, previous = '') {
   const follow = /^(?:what (?:else |extra |other )?(?:information|evidence|details|do i need|should i check|would help)|how (?:could|can|do) (?:i|we) (?:check|tell|verify))\b/.test(query)
   const topic = follow ? previous.toLowerCase() : ''
+  if (/\b(?:who owns|ownership|lent to|borrowed from|belongs? to)\b/.test(query))
+    return 'A tag cannot establish ownership. Match a unique identifier or marking to the receipt or loan record and confirm with the people involved.'
+  if (/\b(?:enough|sufficient)\b/.test(query) && /\b(?:seats?|chairs?|places to sit)\b/.test(query))
+    return 'Tags can repeat or miss seats. Count the usable seats in person and compare that number with the places you need.'
+  if (/\b(?:in focus|out of focus|blurry|sharp enough)\b/.test(query) ||
+      (/\b(?:manual check|test)\b/.test(query) && /\b(?:in focus|out of focus|blurry|sharp enough)\b/i.test(previous)))
+    return 'A tag cannot tell me about focus. Use a test image with fine text and check whether you can read it at the center and corners from the intended viewing position.'
   if (/\bsign off\b/.test(query) && /\b(?:view|scan|tags?|sightings?|photos?)\b/.test(query))
     return 'I cannot sign off from a tag list. Compare each requested detail in person with the reference, then record which details you checked and which are still open.'
   if (/\b(?:price|cost|cheapest|more expensive)\b/.test(query) && /\b(?:per (?:kg|kilo|unit|pound)|which|how much)\b/.test(query))
@@ -31,7 +38,8 @@ export function missingInput(query: string, previous = '') {
     return 'Check both object identities first. Then measure the distance between the intended endpoints in the same scaled room. Tag counts contain no depth.'
   if (/\b(?:is|are|were|was)\b.*\b(?:clean|washed|dirty|sanitized)\b/.test(query))
     return 'I have no evidence of cleanliness or washing history. Check each item in person and verify the last cleaning record if available.'
-  if (/\bwhat (?:should|do|must) (?:i|we) measure\b/.test(query) && /\b(?:move|carry|transport|fit)\b/.test(query))
+  if ((/\bwhat (?:should|do|must) (?:i|we) measure\b/.test(query) && /\b(?:move|carry|transport|fit)\b/.test(query)) ||
+      /\b(?:move|carry|transport|fit|pass)\b.{0,90}\bthrough\b.{0,32}\b(?:door|doorway|entrance|opening|passage|arch|gate|gap|hallway)\b/.test(query))
     return 'Measure the widest and tallest parts of the item, the narrowest opening and the turning space along the route. Tags cannot establish fit.'
   return null
 }

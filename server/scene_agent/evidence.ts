@@ -52,6 +52,7 @@ export function liveAnswerRisk(facts: SceneFacts, text: string) {
     const s = part.trim().replace(/\s+/g, ' ')
     if (!s || s.endsWith('?') || /^(?:if |you (?:said|mentioned|reported) |(?:check|verify|measure|confirm|ask) (?:whether|if|that) )/.test(s)) continue
     if (/\b(?:can't|cannot|couldn't|don't|doesn't|do not|does not|no way to|unable to) (?:tell|establish|verify|determine|know|confirm|show|prove|see|say)\b/.test(s)) continue
+    if (/\b(?:same size|too (?:wide|narrow|large|small|tall|short)|(?:will|would|can|cannot|can't|won't) (?:not )?fit (?:through|inside|in|under|between))\b/.test(s)) return 'measurement'
     if (/\b(?:single|one|only one) (?:photo |camera )?(?:angle|viewpoint)\b/.test(s) && /\b(?:limited|only|have|captured|from)\b/.test(s)) return 'viewpoint'
     if (/\b(?:missing|no|zero) (?:ceiling|wall|floor).*\b(?:indicate|mean|suggest|prove|show)s?\b/.test(s)) return 'plane-inference'
     if (/\b(?:no|zero|0) (?:ceiling|wall|floor) views?\b/.test(s)) return 'plane-as-photo'
@@ -210,6 +211,35 @@ function needsReview(facts: SceneFacts) {
   return answer(prefix + partial + 'A scan can still miss items or count them twice.')
 }
 
+// Consume every requested noun. Never guess a combined count when a name
+// is missing, qualified by a property, or outside the supported vocabulary.
+function reviewGroup(query: string) {
+  const subjects = /^(?:please )?how many (.+?) (?:are (?:still )?flagged|(?:still )?need (?:review|checking|a second look))(?: in total| altogether| now)?[?.!]*$/i.exec(query)?.[1]
+  if (!subjects) return
+  const words = subjects.toLowerCase().replace(/ (?:tags?|sightings?|detections?)$/, '').split(/, *(?:and )?| and /)
+  if (words.length < 2 || words.length > 6) return
+  const kinds = words.map(requestedKind)
+  if (kinds.every(kind => kind !== undefined)) return [...new Set(kinds)]
+}
+
+function groupBreakdown(facts: SceneFacts, query: string, previous?: string) {
+  if (!('coverage' in facts.context)) return
+  const follow = /^(?:give me |show me )?(?:only )?(?:the |a )?(?:per-category )?breakdown of flagged (?:versus|vs\.?) total[.!?]*$/.test(query)
+  const kinds = reviewGroup(follow ? previous ?? '' : query)
+  if (!kinds) return
+  const rows: SceneFacts['index'][number][] = []
+  for (const kind of kinds) {
+    const row = lookupKind(kind, name => facts.index.find(item => item.kind === name))
+    if (!row) return answer('No “' + kind + '” match in this list. I cannot give a combined count. Check that label from another angle.')
+    if (!rows.includes(row)) rows.push(row)
+  }
+  const flagged = rows.reduce((n, row) => n + row.uncertain, 0)
+  const total = rows.reduce((n, row) => n + row.count, 0)
+  const scope = facts.context.inventory.truncated ? 'Partial list. ' : ''
+  const summary = follow ? '' : flagged + ' of ' + total + ' sightings flagged. Sightings can repeat.\n'
+  return answer(scope + summary + rows.map(row => row.kind + ' · ' + row.uncertain + ' flagged of ' + row.count + ' total').join('\n'))
+}
+
 function boundsFor(task: SceneTask, query: string) {
   if (task === 'garden' && /\b(species|identify (?:it|them|this plant)|what kind of plant)\b/.test(query))
     return 'A plant label cannot establish the species. Photograph the whole plant and take a close-up of both sides of a leaf or frond for a separate identification check.'
@@ -282,7 +312,10 @@ export function evidenceAnswer(facts: SceneFacts, question: string, focus?: stri
     // A matched tag can still help people check the underlying object.
     const calculation = reportedCalculation(question, history) ?? reportedInterval(question, history)
     if (calculation) return answer(calculation)
-    const missing = missingInput(query, history.slice().reverse().find(m => m.role === 'user')?.content)
+    const previous = history.findLast(m => m.role === 'user')?.content
+    const breakdown = groupBreakdown(facts, query, previous)
+    if (breakdown) return breakdown
+    const missing = missingInput(query, previous)
     if (missing) return answer(missing)
     const note = reportedCount(question)
     if (note) return answer(note)
