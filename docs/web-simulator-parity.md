@@ -137,6 +137,8 @@ The [sparse-patch tests](../tests/unit/python/test_webxr_stereo.py) cover isolat
 
 The [reprojection tests](../tests/unit/python/test_webxr_stereo.py) compare the two side photos at the estimated position and at alternatives 10 cm nearer and farther along each centre ray. At least 25 pixels in a 7 × 7 patch must project into both photos for all three comparisons. The side views must agree more closely at the estimated depth and remain consistent with the centre photo. The estimator drops ambiguous samples and records their count as `ambiguousDepth` per accepted sweep. It never substitutes one of the alternatives. Exposure changes and repeating textures can still hide real surfaces or produce false matches.
 
+Near a silhouette, matches on the foreground can pull nearby background points forward. Add `--precision` to a multi-sweep command or the sweep scorer below to trim those edges. The [lateral support tests](../tests/unit/python/test_webxr_stereo.py) require five verified neighbours in each 3 × 7 strip immediately left and right of a sample. Missing pixels and the centre column cannot contribute. The GLB records `precision: true` and counts dropped samples as `oneSided`. This mode also removes some valid points on narrow objects and boundaries. Leave it off to retain more surface detail.
+
 For a simulator comparison, create one new synthetic run with four camera positions in the same replay frame. Use `3,4,5,6` in Furniture-filled Room and L-shape Room and `0,1,2,3` elsewhere. Keep separate visits and rooms in separate runs.
 
 ```sh

@@ -57,12 +57,13 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('fixture', type=Path)
     parser.add_argument('output', type=Path)
+    parser.add_argument('--precision', action='store_true', help='Apply the extra lateral support check')
     args = parser.parse_args()
     cv2.setNumThreads(1)
     session = args.fixture/'session'
     records = stereo.records(session)
     groups = [[144*s+i for i in (60, 72, 84)] for s in range(4)]
-    sweeps, rejected = stereo.solve_sweeps(session, groups)
+    sweeps, rejected = stereo.solve_sweeps(session, groups, precision=args.precision)
     # Apply identical point sampling to both. Freeze the two estimates before
     # loading any reference depth. Include all four views in the denominator.
     clouds = {'before': stereo.combine(sweeps[:1], []), 'after': stereo.combine(sweeps, rejected)}

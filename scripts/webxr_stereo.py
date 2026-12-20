@@ -348,21 +348,35 @@ def reprojection_support(rows, images, depth):
             & (anchor < 3*here + 6*count))
 
 
+def lateral_support(valid):
+    """Exclude one-sided matches near occluding edges in a sideways sweep."""
+    # A 7x7 patch can pass on the strength of just its foreground half.
+    # Require five independently supported rays in each 3x7 side strip.
+    # The strips are centred two pixels either side. Zero padding avoids
+    # reflected support at image boundaries. Never fill a rejected centre.
+    padded = np.pad(valid.astype('uint8'), ((0, 0), (2, 2)))
+    count = cv2.boxFilter(padded, -1, (3, 7), normalize=False, borderType=cv2.BORDER_CONSTANT)
+    return valid & (count[:, :-4] >= 5) & (count[:, 4:] >= 5)
+
+
 def combine(sweeps, rejected):
     """Merge accepted sweeps in one calibrated frame. Keep original samples only."""
     ref = sweeps[0][0][1]
     parts, ledger = [], []
-    for rows, points, rgb, _, weak, unsupported, ambiguous in sweeps:
+    for rows, points, rgb, _, weak, unsupported, ambiguous, one_sided in sweeps:
         anchor = rows[1]
         require((anchor['arRunId'], anchor['epoch']) == (ref['arRunId'], ref['epoch']),
                 'Sweeps must share a tracking frame')
         conflicts = np.zeros(len(points), dtype=bool)
-        for other, _, _, depth, _, _, _ in sweeps:
+        for other, _, _, depth, _, _, _, _ in sweeps:
             if other is not rows:
                 conflicts |= in_free_space(points, other[1], depth)
-        ledger.append(dict(indices=[r['index'] for r in rows], raw=len(points)+weak+unsupported+ambiguous,
+        raw = len(points)+weak+unsupported+ambiguous+(one_sided or 0)
+        ledger.append(dict(indices=[r['index'] for r in rows], raw=raw,
                            lowSignal=weak, unsupportedPatch=unsupported, ambiguousDepth=ambiguous,
                            conflicts=int(conflicts.sum())))
+        if one_sided is not None:
+            ledger[-1]['oneSided'] = one_sided
         parts.append((points[~conflicts], rgb[~conflicts]))
     xyz, colours = (np.concatenate(v) for v in zip(*parts))
     require(len(xyz), 'No consistent samples across sweeps')
@@ -380,10 +394,12 @@ def combine(sweeps, rejected):
         offset = stop
     provenance = dict(method='webxr-stereo-estimate', arRunId=ref['arRunId'], epoch=ref['epoch'],
                       scaleMode=ref['scaleMode'], voxelSizeM=.01, sweeps=ledger, rejected=rejected)
+    if 'oneSided' in ledger[0]:
+        provenance['precision'] = True
     return xyz[kept], colours[kept], provenance
 
 
-def solve_sweeps(folder, groups):
+def solve_sweeps(folder, groups, *, precision=False):
     """Only disjoint triplets of a single saved session, AR run and tracking epoch."""
     require(2 <= len(groups) <= 4, 'Choose two to four sweeps')
     indices = [i for group in groups for i in group]
@@ -401,7 +417,8 @@ def solve_sweeps(folder, groups):
             xyz, rgb, depth, _ = fuse(rows, images)
             signal = distinguishable(rows, images[1], depth)
             supported = signal & supported_patch(depth)
-            keep = supported & reprojection_support(rows, images, depth)
+            verified = supported & reprojection_support(rows, images, depth)
+            keep = lateral_support(verified) if precision else verified
             samples = keep[depth > 0]
             count = int(samples.sum())
             if count < max(256, .005*depth.size):
@@ -410,14 +427,15 @@ def solve_sweeps(folder, groups):
             rejected.append(dict(indices=group, reason=str(error)))
             continue
         strong, solid = int(signal.sum()), int(supported.sum())
+        clear = int(verified.sum()) if precision else count
         sweeps.append((rows, xyz[samples], rgb[samples], np.where(keep, depth, 0),
-                       len(xyz)-strong, strong-solid, solid-count))
+                       len(xyz)-strong, strong-solid, solid-clear, clear-count if precision else None))
     require(len(sweeps) >= 2, 'Need two supported sweeps')
     return sweeps, rejected
 
 
-def sweep_cloud(folder, groups):
-    return combine(*solve_sweeps(folder, groups))
+def sweep_cloud(folder, groups, *, precision=False):
+    return combine(*solve_sweeps(folder, groups, precision=precision))
 
 
 def glb(points, rgb, provenance=None):
@@ -450,10 +468,14 @@ def main():
     parser.add_argument('indices', type=int, nargs=3)
     parser.add_argument('--add', action='append', type=int, nargs=3,
                         help='Another ordered triplet in the same run and epoch (up to three)')
+    parser.add_argument('--precision', action='store_true',
+                        help='With --add, trim one-sided edge matches at the cost of some coverage')
     args = parser.parse_args()
+    if args.precision and not args.add:
+        parser.error('--precision requires --add')
     cv2.setNumThreads(1)
     if args.add:
-        points, rgb, provenance = sweep_cloud(args.session, [args.indices, *args.add])
+        points, rgb, provenance = sweep_cloud(args.session, [args.indices, *args.add], precision=args.precision)
         data = glb(points, rgb, provenance)
         report = dict(points=len(points), sweeps=provenance['sweeps'], rejected=provenance['rejected'])
     else:
