@@ -1,6 +1,6 @@
 import { apiCredentials, apiUrl, appHasNoServer } from '../shared/api-base.ts'
 import { noQueueHeaders } from '../project/frame-sync.ts'
-import { briefKind } from '../shared/scene-tasks.ts'
+import { briefKind, requestedKind } from '../shared/scene-tasks.ts'
 import { squeezeText } from '../shared/tag-limits.ts'
 import type { SceneReply, SceneTurn } from './scene-companion.ts'
 
@@ -64,6 +64,10 @@ function walkCommand({ live, walkLabels }: WalkTarget, question: string): SceneR
     const unquoted = name.replace(/^["“'‘](.*)["”'’]$/, '$1')
     kind = named.get(name) ?? named.get(unquoted) ?? (unquoted.endsWith('s') ? named.get(unquoted.slice(0, -1)) : undefined)
     if (kind) break
+  }
+  if (!kind) {
+    const category = requestedKind(group.replace(/^(?:the|my) /, ''))
+    if (category) kind = named.get(category)
   }
   if (!kind && /^(?:show me |where )/.test(command)) return null
   if (!kind || kind === 'object') return { ...result, answer: 'I couldn’t match that name. Choose Find a tag to see the names in this walk.',
