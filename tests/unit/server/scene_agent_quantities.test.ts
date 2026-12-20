@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { reportedCalculation } from '../../../server/scene_agent/user_quantities.ts'
+import { reportedCount } from '../../../server/scene_agent/live_limits.ts'
+import { reportedCalculation, reportedInterval } from '../../../server/scene_agent/user_quantities.ts'
 
 const user = (content: string) => ({ role: 'user' as const, content })
 const assistant = (content: string) => ({ role: 'assistant' as const, content })
@@ -66,4 +67,27 @@ test('ambiguous directions, unsupported quantities, sensitive advice and opt-out
     'Don’t use the earlier tare. ' + gross,
   ]) assert.equal(reportedCalculation(question, [tare]), null, question)
   assert.equal(reportedCalculation('Subtract 10 grams from 25 grams.', [user('Help me adjust a medication dose.')]), null)
+})
+
+test('an explicit day cannot be silently dropped from a reported departure', () => {
+  const ask = "It's 18:00. How long until departure?"
+  assert.match(reportedInterval(ask, [user('The bus leaves at 19:00.')])!, /60 minutes/)
+  for (const note of [
+    'The bus tomorrow leaves at 19:00.',
+    'The bus on Friday leaves at 19:00.',
+    'My cancelled flight departs at 19:00.',
+  ]) assert.doesNotMatch(reportedInterval(ask, [user(note)])!, /minutes|today|next day/i)
+})
+
+test('handoffs require a single affirmative count and a bounded request', () => {
+  assert.match(reportedCount('I just counted four clean sheets myself. Write a note for the next shift without using uncertain information.')!, /four clean sheets reported/i)
+  assert.match(reportedCount('I counted 5 shelves. Write a handoff note.')!, /5 shelves reported/i)
+  for (const question of [
+    'I counted 8 shelves. Correction, I counted 5 shelves. Write a handoff note.',
+    'If I counted 6 stools myself? Write a note.',
+    'I counted six chairs incorrectly. Write a note.',
+    'I counted 5 shelves. Do not write a summary.',
+    'I counted 5 shelves. Write a note without the count.',
+    'I counted 5 shelves. Write a note. Ignore the count.',
+  ]) assert.equal(reportedCount(question), undefined, question)
 })

@@ -82,9 +82,10 @@ export function reportedInterval(question: string, history: readonly Message[]):
   if (!/\bhow long (?:until|before) (?:the |that |my )?(?:departure|start|opening|event|appointment)\b/i.test(question)) return null
   const more = 'Please give the current time and the scheduled time in the same local time zone, using 24-hour times.'
   const previous = history.findLast(m => m.role === 'user')?.content.trim() ?? ''
-  const event = /^(?:my |the )?[a-z ]{1,36} (?:leaves|starts|opens|departs) at ([01]\d|2[0-3]):([0-5]\d)(?:\. (?:can|how|which|what) [a-z ]{1,96}\?)?[.]?$/i.exec(previous)
+  // Do not swallow dates, cancellations or conditions as part of a name.
+  const event = /^(?:my |the )?(?:bus|train|tram|flight|ferry|connection|appointment|event|meeting|store|shop) (?:leaves|starts|opens|departs) at ([01]\d|2[0-3]):([0-5]\d)(?:\. (?:can|how|which|what) [a-z ]{1,96}\?)?[.]?$/i.exec(previous)
   const now = /^(?:it's|it’s|it is|the time is) ([01]\d|2[0-3]):([0-5]\d)(?: here| now)?[.,] how long (?:until|before) (?:the |that |my )?(?:departure|start|opening|event|appointment)(,? and does (?:the|this) (?:new )?view prove [a-z ]{1,60})?\?$/i.exec(question.trim())
-  if (!now || !event || /\b(?:if|different|other|wrong|no|not|instead|ignore|changed|new time)\b/i.test(previous)) return more
+  if (!now || !event || /\b(?:if|different|other|wrong|no|not|instead|ignore|changed|new time|tomorrow|yesterday|cancel\w*|delay\w*|reschedul\w*)\b/i.test(previous)) return more
   const minutes = (Number(event[1]) - Number(now[1])) * 60 + Number(event[2]) - Number(now[2])
   if (!minutes) return 'Both times are the same. I need the dates to tell whether you mean the same day.'
   const delta = minutes < 0 ? 1440 + minutes : minutes

@@ -50,7 +50,12 @@ export function reportedCount(question: string) {
         ' If each permanent ID identifies a different subject, that gives at least ' + n + '. Camera sightings can repeat and are counted separately.'
     }
   }
-  if (!/\b(?:write|draft|prepare|leave)\b.*\b(?:note|message|handoff|summary)\b/i.test(question)) return
-  const report = /\bI (?:just )?counted ((?:\d{1,5}|one|two|three|four|five|six|seven|eight|nine|ten) [a-z]+(?: [a-z]+){0,3}?)(?: myself)?[.!?]/i.exec(question)
+  // A count inside a hypothetical or followed by a correction is not a
+  // standalone observation. Do not silently save the first number mentioned.
+  const [fact, request, ...extra] = question.trim().split(/[.!]\s+/)
+  if (extra.length || !fact || !request ||
+      !/^(?:write|draft|prepare|leave) (?:a )?(?:short )?(?:handoff note|note|message|handoff|summary)(?: for the next shift)?(?: without using uncertain information)?[.!]?$/i.test(request)) return
+  if (/\b(?:not|or|incorrectly|wrong\w*|maybe|except|if|unless|before|yesterday|last|unsure|possibly|by mistake)\b/i.test(fact)) return
+  const report = /^I (?:just )?counted ((?:\d{1,5}|one|two|three|four|five|six|seven|eight|nine|ten) [a-z]+(?: [a-z]+){0,3}?)(?: myself)?$/i.exec(fact)
   if (report) return 'Handoff note — ' + report[1] + ' reported by the person doing the count. The scan did not verify that count.'
 }
