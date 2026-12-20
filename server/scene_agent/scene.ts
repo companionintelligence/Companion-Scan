@@ -51,7 +51,10 @@ export function taskFor(turn: z.infer<typeof question>): SceneTask {
 }
 
 function workshopQuestion(q: string) {
-  return /\b(fire|hazards?|flammable|workshop|combustible|overload(?:ed|ing)?|electrical safety)\b/i.test(q)
+  // Workshop can also name a location or event. Restrict the safety override
+  // to relevant checks. An explicit workshop task is still honoured by taskFor.
+  return /\b(fire|hazards?|flammable|combustible|overload(?:ed|ing)?|electrical safety)\b/i.test(q) ||
+    (/\bworkshop\b/i.test(q) && /\b(safe|unsafe|safety|risks?|danger\w*|inspect\w*|precautions?)\b/i.test(q))
 }
 
 type Brief = ReturnType<typeof sceneBrief>

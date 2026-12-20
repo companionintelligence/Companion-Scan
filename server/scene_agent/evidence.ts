@@ -39,6 +39,17 @@ const tagCount = new RegExp('\\b(' + number + ') ' + sightings + '\\b')
 const tagUnit = new RegExp('^ ' + sightings + '\\b')
 const photoCount = new RegExp('\\b(' + number + ') (?:photos?|images?)\\b')
 
+// The classifier vocabulary is open-ended in the model's reply. Missing
+// sightings cannot establish a physical zero even for unknown nouns.
+function assertsAbsence(clause: string) {
+  const claim = /\b(?:there (?:is|are|were|was)|you (?:have|had)|(?:the )?(?:scan|camera|image|photo) (?:shows?|found|detected)) (?:no|none|zero|0)\b(.*)/.exec(clause)
+  if (!claim) return /^no [a-z]+(?: [a-z]+){0,3} (?:remain|are left|are present|are visible)$/.test(clause)
+  const subject = claim[1].split(/[,:]|\b(?:and|or|for|in|of|on|to)\b/)[0].trim()
+  // A lack of information, or a count in a specific data channel, is a
+  // different claim. Existing per-channel checks still apply to those.
+  return !/\b(?:evidence|data|information|proof|indication|record|way|basis|reason|certainty|readings?|measurements?|dimensions?|photos?|images?|angles?|views?|tags?|labels?|matches|observations?|sightings?|detections?|planes?|flags?|uncertainty)\b/.test(subject)
+}
+
 /** Check new assertions against this turn only. Sightings are the unit of
  * observation. Even a numerically matching count of distinct items is a guess.
  * This supplements the prompt, and does not try to parse all natural language. */
@@ -53,6 +64,7 @@ export function liveAnswerRisk(facts: SceneFacts, text: string) {
     const s = part.trim().replace(/\s+/g, ' ')
     if (!s || s.endsWith('?') || /^(?:if |you (?:said|mentioned|reported) |(?:check|verify|measure|confirm|ask) (?:whether|if|that) )/.test(s)) continue
     if (/\b(?:can't|cannot|couldn't|don't|doesn't|do not|does not|no way to|unable to) (?:tell|establish|verify|determine|know|confirm|show|prove|see|say)\b/.test(s)) continue
+    if (assertsAbsence(s)) return 'absence'
     if (/\bi (?:can|will) (?:check|look|search) for (?:additional|other|new) (?:angles|views|photos)\b/.test(s)) return 'invented-view'
     if (/\b(?:coverage lacks|no|without) (?:floor|ceiling|wall) views?\b/.test(s)) return 'plane-as-photo'
     if (/\b(?:considered certain|identical observations|(?:other|remaining) sighting is uncertain)\b/.test(s)) return 'certainty'
@@ -106,6 +118,7 @@ export function checkLiveAnswer(facts: SceneFacts, text: string, question = '') 
   if (!('coverage' in facts.context)) return null
   const risk = liveAnswerRisk(facts, text)
   if (!risk) return null
+  if (risk === 'absence') return answer('I can’t rule out an item from these tags. Check the area in person and capture another angle before recording a zero.')
   if (risk === 'reading') return answer('I only have labels, so I cannot read or rule out text. Check the wording up close and take a straight-on photo for reference.')
   if (facts.context.task === 'garden' && /\b(?:poem|verse)\b/i.test(question)) {
     const names = facts.index.filter(row => !row.uncertain && row.kind !== 'object').map(row => row.kind)
@@ -442,8 +455,9 @@ export function evidenceAnswer(facts: SceneFacts, question: string, focus?: stri
   }
   if (/\b(model|serial|part) numbers?\b/.test(query))
     return answer('This summary contains no product numbers. Check the label on the item and record its identifier separately.')
-  if (live && /\b(width|height|length|how (?:wide|tall|long))\b/.test(query) &&
-      !/\bhow long (?:ago|until|before|since|did|will|does|would|have|has)\b/.test(query))
+  if (live && (/\b(width|height|length|how (?:wide|tall))\b/.test(query) ||
+      (/\bhow long\b/.test(query) && !/\bhow long (?:ago|until|before|since|did|will|does|would|have|has|was i|were we)\b/.test(query) &&
+        !/\bhow long\b[^?.!]*\b(?:wait|duration|time|seconds?|minutes?|hours?|days?|weeks?|months?|years?)\b/.test(query))))
     return answer('This live summary contains no dimensions. Measure the opening or object in person before relying on its size.')
   if (/\bwhat if (?:the |that )?.+ (?:tag|label) is wrong\b/.test(query)) {
     const kinds = mentionedKinds(query)
