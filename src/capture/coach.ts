@@ -176,10 +176,12 @@ export function coachLine(input: CoachInput): CoachLine {
   if (input.catchingUp) return line('catching-up', COACH_COPY.catchingUp, 'guide')
   if (input.notReaching) return line('not-reaching', notReachingText(input.serverName), 'guide')
   if (input.walkMs >= COACH_LONG_WALK_MS) return line('long-walk', COACH_COPY.longWalk, 'guide')
-  if (input.photos?.next && input.trackingUsable && (input.photos.object || input.sinceFirstPoseMs >= COACH_WALLS_MS)) {
+  // A pending slip may have waited through the startup lines and their hold.
+  // Defer repeatable sweep prompts so they cannot hide it indefinitely.
+  if (!input.slipped && input.photos?.next && input.trackingUsable && (input.photos.object || input.sinceFirstPoseMs >= COACH_WALLS_MS)) {
     return line('sweep-photo-' + input.photos.next, viewHint(input.photos, !!input.headset)!, 'guide')
   }
-  if (input.sweep && input.trackingUsable && input.sinceFirstPoseMs >= COACH_WALLS_MS) {
+  if (!input.slipped && input.sweep && input.trackingUsable && input.sinceFirstPoseMs >= COACH_WALLS_MS) {
     const direction = input.sweep === 'ceiling' ? 'ceiling' : 'floor'
     return line(`sweep-${direction}`, SWEEP_HINT[direction], 'guide')
   }

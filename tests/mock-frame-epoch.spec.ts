@@ -12,12 +12,12 @@
  *
  * Run: npx playwright test --project=chromium-mock mock-frame-epoch
  */
-import { test, expect } from '@playwright/test'
+import { test, expect, type Page } from '@playwright/test'
 import { startArScan } from './support/start-scan'
 import { COACH_COPY } from '../src/capture/coach'
 
 const SLIPPED = COACH_COPY.slipped
-const coach = (page: import('@playwright/test').Page) => page.locator('#camera-hud .fp-coach-line')
+const coach = (page: Page) => page.locator('#camera-hud .fp-coach-line')
 
 test.use({
   viewport: { width: 393, height: 852 },
@@ -29,21 +29,40 @@ test.use({
 test.describe('a frame shift during a scan', () => {
   test.setTimeout(90_000)
 
+  async function scriptedWalk(page: Page, url?: string) {
+    // Poses are scripted per 33 ms tick. Drive performance.now() and the mock
+    // interval with the same clock so a host stall cannot change the motion.
+    await page.clock.install({ time: new Date('2026-01-01T00:00:00Z') })
+    await page.clock.pauseAt(new Date('2026-01-01T00:05:00Z'))
+    await startArScan(page, { url, waitForPoints: false })
+    // Let the asynchronous mock script and module setup finish. An idle clock
+    // would also prevent the scanner's 750 ms accumulation interval firing.
+    await expect.poll(async () => {
+      await page.clock.runFor(250)
+      return Number(await page.locator('#camera-hud').getAttribute('data-points'))
+    }, { timeout: 30_000 }).toBeGreaterThan(0)
+  }
+
   test('the coach says tracking slipped once the mock camera jumps, and the scan is not ready', async ({ page }) => {
     // The mock ticks at 30 fps: tick 90 is three seconds after the session starts, well after
     // tracking is NORMAL (tick 12) and the walk has given the detector steps to compare with.
-    await startArScan(page, { url: '/?mock=xr8&mockJumpAt=90' })
-    await expect(coach(page)).toHaveText(SLIPPED, { timeout: 20_000 })
+    await scriptedWalk(page, '/?mock=xr8&mockJumpAt=90')
+    // Startup and the four-second hold can delay the warning. Sample each
+    // second so it must actually reach the camera HUD before the next hint.
+    for (let i = 0; i < 12; i++) {
+      await page.clock.runFor(1_000)
+      if (await coach(page).textContent() === SLIPPED) break
+    }
+    await expect(coach(page)).toHaveText(SLIPPED)
     await expect(page.locator('#camera-hud')).not.toHaveAttribute('data-verdict', 'ready')
     await expect(page.locator('#stop-scan-btn')).not.toHaveClass(/is-ready/)
   })
 
   test('the same scan without the jump never says so', async ({ page }) => {
-    await startArScan(page)
-    // Long enough for the jump above to have happened and been shown, twice over: sampled each second, as the line
-    // holds 4 s once it shows.
-    for (let i = 0; i < 8; i++) {
-      await page.waitForTimeout(1_000)
+    await scriptedWalk(page)
+    // Include startup and the first opportunities to show a delayed warning.
+    for (let i = 0; i < 12; i++) {
+      await page.clock.runFor(1_000)
       await expect(coach(page)).not.toHaveText(SLIPPED)
     }
   })
