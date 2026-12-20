@@ -308,7 +308,7 @@ test('live drafting and manual checks omit unrelated detections, stale model cla
 
 test('manual questions still enforce evidence validation and reject unoffered reads', async t => {
   let requests = 0
-  t.mock.method(globalThis, 'fetch', async () => { requests++; return response(null, [stool]) })
+  t.mock.method(globalThis, 'fetch', async () => { requests++; return response('', [stool]) })
   const live = { ...turn, question: 'Give me a manual check.', context: { source: 'live' } }
   await assert.rejects(askSceneHub(env(), { ...live, context: { source: 'live', lat: 1 } }), error('invalid'))
   assert.equal(requests, 0)
