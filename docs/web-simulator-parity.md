@@ -98,7 +98,9 @@ python3 -I -B -m unittest discover -s tests/unit/python -p test_webxr_stereo.py
 python3 -I -B scripts/webxr_stereo.py "$SESSION" estimate.glb 60 72 84
 ```
 
-Use only keyframes with an explicit `webxr-metric` scale, per-image lens, run ID and tracking epoch. The [capture code](../src/capture/keyframes.ts) records those fields when available. A panorama, companion video stream or XR8 session cannot establish that calibration. The estimate relies on accurate poses. A biased baseline also biases depth.
+Use only keyframes with an explicit `webxr-metric` scale, per-image lens, run ID and tracking epoch. The [capture code](../src/capture/keyframes.ts) records those fields when available. A panorama, companion video stream or XR8 session cannot establish that calibration. The [scale regression](../tests/unit/python/test_webxr_stereo.py) deliberately enlarges both baselines by 5% and checks that the estimated depths also increase by 5%. Independent measurements are still needed to verify scale.
+
+The [local consensus tests](../tests/unit/python/test_webxr_stereo.py) cover low contrast, blank strips, tilted planes, collinear features and occlusions. Each accepted pixel has reciprocal matches in both other views. The estimator fits a small plane to nearby high-contrast matches in inverse depth and checks agreement with the pixel's own stereo estimate. Blank patches and depth boundaries can still have gaps. Keep these estimates separate from sensor depth.
 
 To compare a single stereo pair with three-view agreement, render a separate triplet and a scoring reference for each simulator room. Use a fresh output directory and the same replay data as above.
 
@@ -117,6 +119,8 @@ done
 For flat controls, try view 0 in Furniture-filled Room and L-shape Room or view 14 in Game Room. A single plane cannot establish room depth. Reframe before retrying.
 
 The [fixture](../tests/support/webxr-stereo-fixture.mjs) uses frames 60, 72 and 84 on the same virtual trajectory. Only its JPEGs and simulated WebXR metadata enter the solve. The [scorer](../tests/support/score-webxr-stereo.py) reads the renderer's mesh depth **after** reconstruction. Compare the fraction of reference pixels covered, median and 90th-percentile optical-axis errors, and the count over 10 cm. In the depth PNGs black means missing. Each cloud covers just the supported part of one view. This measures consistency with the rendering mesh. A glass wall in that mesh can obscure real furniture. Browser pose drift, live camera accuracy, physical dimensions and full-room coverage need separate checks.
+
+Repeat the [same benchmark](../tests/support/score-webxr-stereo.py) on the return visit with view 0 in every room. Keep any rejected triplets in the report with the rejection reason. Include them as zero coverage and leave their depth errors undefined.
 
 ## What counts as parity
 

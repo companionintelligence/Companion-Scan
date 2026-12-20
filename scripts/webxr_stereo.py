@@ -90,7 +90,7 @@ def load(folder, indices):
 
 
 def stereo(anchor, mate, a, b):
-    """One signed baseline. Reproject both estimates into the original anchor pixels."""
+    """One signed baseline. Return strong seeds and all candidates in the anchor image."""
     require(a.shape == b.shape, 'Mismatched dimensions')
     h, w = a.shape[:2]
     k, pos, rot = camera(anchor)
@@ -132,9 +132,10 @@ def stereo(anchor, mate, a, b):
     gy = cv2.Sobel(u, cv2.CV_32F, 0, 1, ksize=1, scale=.5)
     textured = cv2.boxFilter(gx*gx - .01*gy*gy, -1, (7, 7)) > 0
     contrast = cv2.dilate(u, np.ones((5, 5), 'uint8')) - cv2.erode(u, np.ones((5, 5), 'uint8'))
-    valid = ((d >= 3) & (d < n - 1) & textured & (contrast >= 10) & (u > 5) & (dest >= 3) & (x < w-3)
+    valid = ((d >= 3) & (d < n - 1) & textured & (contrast >= 2) & (u > 5) & (dest >= 3) & (x < w-3)
              & (np.abs(d - reverse[y, dest]) <= .75)
              & (np.abs(u.astype(float) - v[y, dest]) < 16))
+    strong = valid & (contrast >= 10)
     # Subpixel horizontal alignment. Fuse gradients over a small patch,
     # keep the reciprocal disparity if there is little horizontal texture.
     right_f = v.astype('float32')
@@ -144,7 +145,7 @@ def stereo(anchor, mate, a, b):
     for _ in range(2):
         sample = (x - d).astype('float32')
         err = cv2.remap(right_f, sample, line, cv2.INTER_LINEAR) - u
-        dx = cv2.remap(grad, sample, line, cv2.INTER_LINEAR) * valid
+        dx = cv2.remap(grad, sample, line, cv2.INTER_LINEAR) * strong
         energy = cv2.boxFilter(dx*dx, -1, (7, 7))
         offset = cv2.boxFilter(dx*err, -1, (7, 7)) / np.maximum(energy, 5)
         d = np.clip(d+offset, start-.5, start+.5)
@@ -157,21 +158,68 @@ def stereo(anchor, mate, a, b):
         uv[:, :, 0] = w-1-uv[:, :, 0]
     disparity = cv2.remap(np.where(valid, d, 0).astype('float32'), uv, None, cv2.INTER_NEAREST)
     depth = abs(q[0, 3]) / (np.maximum(disparity, 1) * ray[:, :, 2])
-    return np.where((disparity > 0) & (depth > .25) & (depth < 10), depth, 0)
+    pair = np.where((disparity > 0) & (depth > .25) & (depth < 10), depth, 0)
+    seeds = cv2.remap(strong.astype('uint8'), uv, None, cv2.INTER_NEAREST)
+    return seeds*pair, pair
+
+
+def local_consensus(seeds, candidates):
+    """Check weak stereo against a local plane fit using only high-contrast matches.
+
+    On a plane, inverse depth is affine in the anchor image. Compute its
+    least squares fit at every pixel using box sums of the same sufficient
+    statistics. A candidate always needs direct support on both baselines.
+    """
+    y, x = np.indices(seeds.shape, dtype='float64')
+    support = seeds > 0
+
+    def total(v):
+        # Don't count reflected copies of edge samples as extra matches.
+        return cv2.boxFilter(np.where(support, v, 0.), -1, (25, 25),
+                             normalize=False, borderType=cv2.BORDER_CONSTANT)
+
+    count = total(1.)
+    divisor = np.maximum(count, 1)
+
+    def mean(v):
+        return total(v)/divisor
+
+    q = 1/np.maximum(seeds, .25)
+    mx, my, mq = mean(x), mean(y), mean(q)
+    xx, xy, yy = mean(x*x)-mx*mx, mean(x*y)-mx*my, mean(y*y)-my*my
+    xq, yq, qq = mean(x*q)-mx*mq, mean(y*q)-my*mq, mean(q*q)-mq*mq
+    det = xx*yy-xy*xy
+    dx = (yy*xq-xy*yq)/np.maximum(det, .01)
+    dy = (xx*yq-xy*xq)/np.maximum(det, .01)
+    fit = mq + dx*(x-mx) + dy*(y-my)
+    rms = np.sqrt(np.maximum(0, qq-dx*xq-dy*yq))
+    # det / trace bounds the smaller variance from below. Reject lines
+    # of seeds and noisy patches crossing a depth step. Only keep a plane
+    # within 1% of the independent three-view candidate at this pixel.
+    accept = ((candidates > 0) & (count >= 18) & (det > .4*(xx+yy))
+              & (fit > .1) & (fit < 4) & (rms <= .006*fit)
+              & (np.abs(fit*candidates-1) <= .01))
+    return np.where(accept, 1/np.maximum(fit, .1), 0)
+
+
+def agreed(a, b):
+    both = (a > 0) & (b > 0) & (np.abs(a-b) <= .035*np.minimum(a, b))
+    return np.where(both, .5*(a+b), 0)
 
 
 def fuse(rows, images):
     k, pos, rot = camera(rows[1])
     offsets = [(camera(row)[1] - pos) @ rot[:, 0] for row in (rows[0], rows[2])]
     require(offsets[0]*offsets[1] < 0, 'Need a view on either side of the centre')
-    a, b = (stereo(rows[1], rows[i], images[1], images[i]) for i in (0, 2))
-    both = (a > 0) & (b > 0) & (np.abs(a-b) <= .035*np.minimum(a, b))
-    z = .5*(a[both]+b[both])
-    require(z.size >= max(256, .005*both.size), 'Insufficient stereo support')
+    (a, ca), (b, cb) = (stereo(rows[1], rows[i], images[1], images[i]) for i in (0, 2))
+    seeds = agreed(a, b)
+    minimum = max(256, .005*seeds.size)
+    require(np.count_nonzero(seeds) >= minimum, 'Insufficient stereo support')
     # A moving crop or a single tilted plane can match in both directions.
     # On a plane, inverse depth is affine in image coordinates. Trim isolated
     # mismatches before asking for depth variation beyond a single plane.
-    y, x = np.nonzero(both)
+    y, x = np.nonzero(seeds)
+    z = seeds[y, x]
     pixels = np.column_stack([x, y, np.ones_like(x)])
     keep = np.ones(len(z), dtype=bool)
     for _ in range(2):
@@ -179,9 +227,14 @@ def fuse(rows, images):
         error = np.abs(z*(pixels @ plane) - 1)
         keep = error <= np.percentile(error, 90)
     require(np.percentile(error, 90) > .02, 'Cannot distinguish a flat pan from depth')
+    depth = local_consensus(seeds, agreed(ca, cb))
+    y, x = np.nonzero(depth)
+    z = depth[y, x]
+    require(z.size >= minimum, 'Insufficient local stereo support')
+    pixels = np.column_stack([x, y, np.ones_like(x)])
     rays = pixels @ np.linalg.inv(k).T
     points = (rays * z[:, None]) @ rot.T + pos
-    return points, images[1][both], np.where(both, .5*(a+b), 0), a
+    return points, images[1][y, x], depth, a
 
 
 def glb(points, rgb):
