@@ -118,6 +118,25 @@ headset using the checks below. See [the Android build status](android-webxr.md#
 
 ## Rehearse Ask without a headset
 
+### Run the PICO OS 6.3 browser guest
+
+Use a disposable macOS PICO OS 6.3 arm64 AVD with Android 16, PICO Browser and its local debugging socket. Install the repository dependencies, Android platform tools, `pico-cli` and `jq`. Close other PICO guests first. The [guest runner](../../scripts/pico-guest-ask.sh) expects a prepared AVD in `~/.pico/avd` and the emulator in `~/.pico/6.3/emulator`. Configure the rear camera as `virtualscene`, the front camera as `emulated` and `hw.audioInput` as `no` in the disposable profile.
+
+From the repository root, substitute the disposable AVD name for `ScanTest`. The output directory must be new.
+
+```sh
+node --test tests/unit/node/pico_guest_runner.test.ts
+bash scripts/pico-guest-ask.sh ScanTest "$(mktemp -d)/evidence"
+```
+
+The [launcher checks](../../tests/unit/node/pico_guest_runner.test.ts) reject host camera inputs, audio input and an occupied private ADB port. The launcher starts a read-only guest without snapshots, checks the guest process and model and reserves ADB port 26347 for this run. Before PICO Browser opens, it grants that guest browser access to the virtual camera and simulated hands. This avoids a PICO OS permission dialog that can ignore simulated presses. Microphone and eye tracking must remain off.
+
+The [browser rehearsal](../../tests/support/rehearse-pico-guest.mjs) serves the local build to one loopback tab. It handles the two site prompts for room mapping and hands, checks stereo tracking, hides the duplicate XR panel and opens **Ask Companion → Guide rescan**. It checks all three practice steps and stops at **Save preview**. The launcher closes the guest and private server on exit. For a still of Ask, prefix the command with `PICO_GUEST_SCREENSHOT=1`. Screenshot capture can time out under load.
+
+Check `result.json` for the observed controls, session grants, stereo poses and surface counts. Use `before.txt` and `after.txt` to diagnose guest permissions. Camera permission alone cannot establish that WebXR supplies images. The guide can run with tracking alone. This rehearsal does not test Hub answers, physical hand alignment or image reconstruction.
+
+### What to expect
+
 In the December 20 PICO OS 6.3 browser rehearsal the guest reported 4,800 poses in 4,800 stereo frames, with local floor and anchors. No hit tests, camera images, planes or meshes were available. The browser stayed in front of the immersive card even without a DOM overlay. Fullscreen removed the title bar but left the window in place.
 
 Through the guest browser’s accessibility controls we hid the XR panel, opened **Ask Companion**, started **Guide rescan**, restored the panel, hid it again and opened **Finish**. We stopped before saving. This exercised the window controls in an empty preview. It did not verify a controller ray, physical hand input, scene recognition or a completed rescan.
