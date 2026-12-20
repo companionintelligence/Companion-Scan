@@ -109,6 +109,25 @@ test('counts take their subject from the user, never the last model answer or an
   assert.equal(fx.requests.length, 0)
 })
 
+test('a total cannot answer a filtered count, compound question or recipe quantity', async t => {
+  const fx = await startSceneFixture()
+  t.after(fx.stop)
+  const live = walk([row('chair', 12, 3), row('apple', 2), row('monitor', 4)])
+  for (const question of ['How many chairs are red?', 'How many red chairs?', 'How many chairs are in the kitchen?',
+    'How many chairs are there and how many monitors?', 'How many apples do I need for six pies?']) {
+    const reply = await ask(fx, question, live)
+    assert.equal(reply.mode, 'tools', question)
+    assert.doesNotMatch(reply.answer, /I found \d+ matches/)
+  }
+  const requests = fx.requests.length
+  for (const question of ['Count the monitors.', 'How many monitors have I scanned?', 'How many monitors did you see so far?']) {
+    const reply = await ask(fx, question, live)
+    assert.equal(reply.mode, 'evidence', question)
+    assert.match(reply.answer, /4 matches.*monitor/)
+  }
+  assert.equal(fx.requests.length, requests)
+})
+
 test('flagged and missing labels and a rescan use the current snapshot without treating chat as a baseline', async t => {
   const fx = await startSceneFixture()
   t.after(fx.stop)

@@ -5,6 +5,7 @@ import { makeOrb, localReader } from './scene-orb.ts'
 import { installedDictation } from './scene-dictation.ts'
 import { GUIDE_QUESTION, SceneRequestError } from './scene-client.ts'
 import { tagCounts, walkChange } from './walk-context.ts'
+import { liveTagPicker } from './live-tag-picker.ts'
 import './scene-companion.css'
 
 export interface SceneTurn { role: 'user' | 'assistant'; content: string }
@@ -142,6 +143,8 @@ export function mountSceneCompanion({ host, surface, scope, ask, onAction, walkL
   const picker = document.createElement('div')
   const find = control('Find a tag', 'search')
   const guide = control('Guide rescan', 'scan-line')
+  let tags: ReturnType<typeof liveTagPicker> | undefined
+  let chatOffset = 0
   picker.hidden = true
   if (surface === 'scanner' && onAction && walkLabels) {
     tools.className = 'sc-walk-tools'
@@ -155,39 +158,46 @@ export function mountSceneCompanion({ host, surface, scope, ask, onAction, walkL
     const top = document.createElement('div')
     header.replaceWith(top)
     top.append(header, tools)
-    scroller.prepend(picker)
+    scroller.before(picker)
+    tags = liveTagPicker(picker, walkLabels, label => useTool('find:' + label))
     guide.onclick = () => useTool('guide')
     find.onclick = () => {
       if (!key || active || listening) return
       if (!picker.hidden) return hidePicker()
-      const counts = tagCounts(walkLabels())
-      counts.delete('object')
-      const prompt = document.createElement('p')
-      prompt.textContent = counts.size ? 'Choose a tag to highlight in the camera.' : 'No named tags yet. Scan an object or add one in Things.'
-      picker.append(prompt)
-      for (const [label, count] of [...counts].sort(([a], [b]) => a.localeCompare(b))) {
-        const choice = document.createElement('button')
-        choice.type = 'button'
-        choice.textContent = label
-        const number = document.createElement('span')
-        number.textContent = String(count)
-        choice.append(number)
-        choice.onclick = () => useTool('find:' + label)
-        picker.append(choice)
-      }
-      picker.hidden = false
-      find.setAttribute('aria-expanded', 'true')
-      scroller.scrollTop = 0
+      showPicker(false)
     }
   }
 
+  function pickerMode(open: boolean) {
+    const label = open ? 'Back to chat' : 'Find a tag'
+    find.innerHTML = lucideIcon(open ? 'chevron-left' : 'search', { size: '20' })
+    find.append(label)
+    find.title = label
+    find.setAttribute('aria-label', label)
+    find.setAttribute('aria-expanded', String(open))
+    scroller.hidden = form.hidden = open
+    clear.hidden = open || (!log.childElementCount && !input.value)
+  }
+  function showPicker(missing: boolean) {
+    if (!tags) return
+    reader.stop()
+    if (picker.hidden) chatOffset = scroller.scrollTop
+    pickerMode(true)
+    tags.show(missing)
+  }
   function hidePicker() {
-    picker.hidden = true
-    picker.replaceChildren()
-    find.setAttribute('aria-expanded', 'false')
+    if (picker.hidden) return
+    tags?.hide()
+    pickerMode(false)
+    scroller.scrollTop = chatOffset
   }
   function useTool(id: string) {
     if (!key || active || listening || panel.hidden || scope()?.key !== key) return
+    // A card in chat or a row tapped between refreshes may name a removed tag.
+    if (tags && walkLabels && id.startsWith('find:') && !walkLabels().includes(id.slice(5))) {
+      showPicker(true)
+      return
+    }
     close()
     onAction?.(id)
   }
@@ -196,7 +206,7 @@ export function mountSceneCompanion({ host, surface, scope, ask, onAction, walkL
     tools.hidden = !key
     find.disabled = guide.disabled = !!active || !!listening
     if (active || listening || !key) hidePicker()
-    clear.hidden = !log.childElementCount && !input.value
+    clear.hidden = !picker.hidden || (!log.childElementCount && !input.value)
     submit.disabled = !input.value.trim() || !key || !!listening
     submit.hidden = !!active
     stop.hidden = !active
@@ -339,8 +349,7 @@ export function mountSceneCompanion({ host, surface, scope, ask, onAction, walkL
       button.onclick = () => {
         refresh()
         if (!log.contains(button) || !key || active) return
-        close()
-        onAction(action.id)
+        useTool(action.id)
       }
       if (surface === 'scanner' && action.id.startsWith('find:')) {
         button.className = 'sc-highlight'
@@ -387,8 +396,9 @@ export function mountSceneCompanion({ host, surface, scope, ask, onAction, walkL
       const observed = walkLabels && key ? tagCounts(walkLabels()) : undefined
       const difference = observed && walkChange(question, previous, observed)
       const reply: SceneReply = difference ? {
-        answer: difference, local: true, source: 'Current walk · On this device',
-        actions: [{ id: 'things', label: 'Show things' }],
+        answer: difference.answer, local: true, source: 'Current walk · On this device',
+        actions: [...difference.matches.map(label => ({ id: 'find:' + label, label: 'Find ' + label })),
+          { id: 'things', label: 'Show things' }],
       } : await ask(question, history.slice(), request.signal)
       if (request.signal.aborted) return
       refresh()
@@ -460,6 +470,7 @@ export function mountSceneCompanion({ host, surface, scope, ask, onAction, walkL
       watch = window.setInterval(() => {
         const current = scope()
         if (current?.key !== key || (current && current.label !== title.textContent)) refresh()
+        tags?.refresh()
       }, 750)
     }
     if (initialQuestion) prefill(initialQuestion)
@@ -485,7 +496,11 @@ export function mountSceneCompanion({ host, surface, scope, ask, onAction, walkL
   panel.onkeydown = event => {
     event.stopPropagation()
     if (event.isComposing) return
-    if (event.key === 'Escape') close()
+    if (event.key === 'Escape' && !picker.hidden) {
+      event.preventDefault()
+      hidePicker()
+      find.focus({ preventScroll: true })
+    } else if (event.key === 'Escape') close()
     else if (event.target === input && event.key === 'Enter' && !event.shiftKey) {
       event.preventDefault()
       form.requestSubmit()

@@ -5,6 +5,14 @@ import { startArScan, withoutSavedPlaces } from './support/start-scan'
 test.use({ serviceWorkers: 'block', viewport: { width: 411, height: 915 }, isMobile: true, hasTouch: true })
 test.beforeEach(withoutSavedPlaces)
 
+async function observe(page: Page, names: string[]) {
+  return page.evaluate(labels => {
+    type Hooks = { placeThings(things: Array<{ label: string, x: number, y: number, z: number }>): Promise<boolean> }
+    return (window as unknown as { __playwright_hooks: Hooks }).__playwright_hooks.placeThings(
+      labels.map((label, i) => ({ label, x: .4 * i, y: 1, z: -8 })))
+  }, names)
+}
+
 async function place(page: Page, confidence: number, crowd = false) {
   await page.evaluate(({ confidence, crowd }) => {
     type Hooks = { placeThings(things: Array<{ label: string, x: number, y: number, z: number, confidence?: number, captureIndex?: number }>): Promise<boolean> }
@@ -100,6 +108,65 @@ test('a direct highlight immediately returns to live rings and the local picker 
   expect(sends).toBe(0)
 })
 
+test('filter new tags without losing a draft or sharing the search', async ({ page }) => {
+  let sends = 0
+  await page.route(/\/capture\/ask$/, route => { sends++; return route.abort() })
+  await page.setViewportSize({ width: 320, height: 568 })
+  await startArScan(page)
+  await observe(page, ['lamp', 'desk', 'plant', 'pillow'])
+  const open = page.getByRole('button', { name: 'Ask Companion' })
+  const chat = page.getByRole('dialog', { name: 'Ask Companion' })
+  const draft = chat.getByRole('textbox', { name: 'Question' })
+  const find = chat.getByRole('button', { name: 'Find a tag' })
+  const search = chat.getByRole('searchbox', { name: 'Filter tags on this device' })
+  const row = chat.getByRole('button', { name: /private planter/ })
+  await open.tap()
+  await draft.fill('Help me plan my garden')
+  await find.tap()
+  await expect(draft).toBeHidden()
+  await search.fill('PriVate')
+  await search.press('Enter')
+  await expect(chat.getByRole('status')).toContainText('No matching tags')
+  await observe(page, ['lamp', 'desk', 'plant', 'pillow', 'private planter', 'private planter'])
+  await expect(row).toBeVisible()
+  await expect(row).toContainText('2')
+  await expect(chat.locator('.sc-picker button:visible')).toHaveCount(1)
+  await page.screenshot({ path: test.info().outputPath('local-filter.png') })
+  await search.press('Escape')
+  await expect(find).toBeFocused()
+  await expect(draft).toHaveValue('Help me plan my garden')
+  await find.tap()
+  await expect(search).toHaveValue('')
+  await row.tap()
+  await expect(page.locator('.fp-guide')).toContainText('Follow the rings')
+  await open.tap()
+  await expect(draft).toHaveValue('Help me plan my garden')
+  expect(sends).toBe(0)
+})
+
+test('a removed tag in an earlier answer opens current choices instead of an empty camera guide', async ({ page }) => {
+  let sends = 0
+  await page.route(/\/capture\/ask$/, route => { sends++; return route.abort() })
+  await startArScan(page)
+  await observe(page, ['lamp', 'desk'])
+  const open = page.getByRole('button', { name: 'Ask Companion' })
+  const chat = page.getByRole('dialog', { name: 'Ask Companion' })
+  await open.tap()
+  await chat.getByRole('textbox', { name: 'Question' }).fill('Highlight lamp')
+  await chat.getByRole('button', { name: 'Send question' }).tap()
+  await page.getByRole('button', { name: 'Dismiss guide' }).tap()
+  await page.locator('#camera-hud .fp-ar[data-key="lamp:0"] .fp-ar-dot').tap()
+  await page.locator('dialog.fp-thing-card[open]').getByRole('button', { name: 'Remove' }).tap()
+  await expect(page.locator('#things-btn')).toHaveAttribute('aria-label', 'Things, 1')
+  await open.tap()
+  await chat.getByRole('button', { name: 'Find lamp' }).tap()
+  await expect(chat.getByRole('status')).toContainText('That tag is gone')
+  await expect(page.locator('.fp-guide')).toBeHidden()
+  await chat.locator('.sc-picker').getByRole('button', { name: /desk/ }).tap()
+  await expect(page.locator('.fp-guide')).toContainText('Desk')
+  expect(sends).toBe(0)
+})
+
 test('long answers and untrusted tools cannot hide or auto-start the camera controls', async ({ page }) => {
   await page.route(/\/capture\/ask$/, route => route.fulfill({ json: {
     answer: 'Inspect the tags. '.repeat(180), cameraAction: 'find:chair', actions: [{ id: 'find:chair' }],
@@ -125,22 +192,20 @@ test('the live walk prioritizes matching ideas and compares later tags without s
     sends++
     return route.fulfill({ json: { answer: 'A possible plant.' } })
   })
-  const observe = async (names: string[]) => page.evaluate(labels => {
-    type Hooks = { placeThings(things: Array<{ label: string, x: number, y: number, z: number }>): Promise<boolean> }
-    return (window as unknown as { __playwright_hooks: Hooks }).__playwright_hooks.placeThings(
-      labels.map((label, i) => ({ label, x: .4 * i, y: 1, z: -8 })))
-  }, names)
-  await observe(['fern', 'flower'])
+  await observe(page, ['fern', 'flower'])
   await page.locator('.walk-companion').getByRole('button', { name: 'Ask Companion' }).tap()
   const chat = page.getByRole('dialog', { name: 'Ask Companion' })
   await expect(chat.getByRole('button', { name: 'Write a garden poem' })).toBeVisible()
   await chat.getByRole('textbox', { name: 'Question' }).fill('What do you see?')
   await chat.getByRole('button', { name: 'Send question' }).tap()
   await expect(chat).toContainText('A possible plant.')
-  await observe(['fern', 'flower', 'private planter'])
+  await observe(page, ['fern', 'flower', 'private planter'])
   await chat.getByRole('button', { name: 'What changed?' }).tap()
   await chat.getByRole('button', { name: 'Send question' }).tap()
   await expect(chat).toContainText('private planter · 0 → 1')
+  await chat.getByRole('button', { name: 'Find private planter' }).tap()
+  await expect(page.locator('.fp-guide')).toContainText('Follow the rings')
+  await page.locator('.walk-companion').getByRole('button', { name: 'Ask Companion' }).tap()
   await chat.getByRole('button', { name: 'Clear conversation' }).tap()
   await chat.getByRole('textbox', { name: 'Question' }).fill('What changed?')
   await chat.getByRole('button', { name: 'Send question' }).tap()
