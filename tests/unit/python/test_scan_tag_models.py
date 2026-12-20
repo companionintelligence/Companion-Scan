@@ -360,6 +360,32 @@ class GroundedBatch(unittest.TestCase):
             self.assertEqual(choose(protected, crop), protected)
             detector.shelf_boxes.assert_not_called()
 
+    @unittest.skipIf(np is None, "requires Pillow")
+    def test_only_an_independently_supported_rack_can_win_a_full_uncertain_slot(self):
+        from grounded_sam2_worker import _shelf_proposals
+        photo = io.BytesIO()
+        Image.new("RGB", (160, 120)).save(photo, format="PNG")
+        weak = dict(label="shelving unit", confidence=.34, bbox=[0, 70, 55, 45])
+        other = [dict(label="drill", bbox=[10*i, 8, 5, 8], confidence=.4) for i in range(11)]
+        rack = dict(label="shelving unit", bbox=[80, 0, 80, 60], region=(80, 0, 160, 60),
+                    focusLabel="shelving unit", confidence=.48)
+        detector = Mock()
+        detector.shelf_boxes.return_value = [rack]
+        def choose(answer):
+            detector.compact_boxes.return_value = answer
+            return _shelf_proposals(photo.getvalue(), [weak, *other], detector, .3)
+        # Padded crop begins at (72, 0). Keep the original detector score.
+        yes = dict(label="shelving unit", bbox=[8, 0, 80, 60], confidence=.68)
+        self.assertEqual(choose([yes]), [*other, rack])
+        self.assertEqual(Image.open(io.BytesIO(detector.compact_boxes.call_args.args[0])).size, (88, 66))
+        for wrong in [[], [dict(yes, confidence=.49)], [dict(yes, label="drill")],
+                      [dict(yes, bbox=[0, 0, 22, 8])]]:
+            self.assertEqual(choose(wrong), [dict(weak, needsAnotherView=True), *other])
+        detector.compact_boxes.reset_mock()
+        detector.shelf_boxes.return_value = [dict(rack, confidence=.39)]
+        choose([yes])
+        detector.compact_boxes.assert_not_called()
+
     def test_focus_recovers_other_trunks_without_evicting_or_repeating_wide_hits(self):
         detector = Mock()
         detector.detect.side_effect = [

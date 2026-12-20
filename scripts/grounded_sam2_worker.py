@@ -333,6 +333,30 @@ def _detect_boxes(raw, labels, threshold, detector, focus, *, reuse=False):
     return width, height, selected
 
 
+def _rack_in_context(raw, rack, detector, threshold):
+    """Recheck a crop-filling rack with more context before spending a contested slot."""
+    from PIL import Image
+
+    left, top, right, bottom = rack["region"]
+    w, h = right - left, bottom - top
+    if _box_iou(rack, {"bbox": [left, top, w, h]}) < .75:
+        return False
+    dx, dy = round(w * .1), round(h * .1)
+    with Image.open(io.BytesIO(raw)) as image:
+        box = (max(0, left-dx), max(0, top-dy), min(image.width, right+dx), min(image.height, bottom+dy))
+        if (box[2]-box[0]) * (box[3]-box[1]) < 1.15 * w*h:
+            return False
+        data = io.BytesIO()
+        image.crop(box).convert("RGB").save(data, format="PNG")
+    for item in detector.compact_boxes(data.getvalue(), [SHELVING], threshold):
+        x, y, width, height = item["bbox"]
+        mapped = dict(item, bbox=[x + box[0], y + box[1], width, height])
+        if (item["label"] == SHELVING and item["confidence"] >= max(.5, threshold)
+                and _box_iou(mapped, rack) >= .6):
+            return True
+    return False
+
+
 def _shelf_proposals(raw, selected, detector, threshold):
     """A focused query may refine a weak rack, never displace a different class."""
     shelves = [d for d in selected if d["label"] in ("shelf", SHELVING)]
@@ -357,12 +381,16 @@ def _shelf_proposals(raw, selected, detector, threshold):
             confirmed = union > 0 and shared >= .25 * union
             # Check the stronger duplicate before ordinary suppression.
             # Scores from shape_detections are rounded to four decimals.
-            if confirmed and round(rack["confidence"] - weak["confidence"], 4) >= .1:
+            # If the frame is full, a distinct new rack can win this one
+            # slot only with support in a second crop. It never upgrades
+            # the unconfirmed broad detection at the other location.
+            stronger = round(rack["confidence"] - weak["confidence"], 4) >= .1
+            if stronger and (confirmed or (full and _rack_in_context(raw, rack, detector, threshold))):
                 # Process foreground masks first so the rack can exclude them.
                 return [item for item in selected if item is not weak] + [rack]
         if not confirmed:
             selected = [dict(d, needsAnotherView=True) if d is weak else d for d in selected]
-    # A separate focused rack can use a spare slot, never the weak one's.
+    # With a spare slot keep both and preserve the review flag.
     if not full:
         return proposals([*selected, *focused])
     return selected
