@@ -37,8 +37,12 @@ test('a photo with a confident label and fallback depth gets a side view, then a
   assert.deepEqual(find.update(walk)!.target, { mode: 'find', kind: 'chair', unplaced: 1, keys: ['chair-1'] })
   assert.equal(find.update({ ...walk, tracking: false })!.target, undefined)
   assert.match(guide.update({ ...walk, tags: [{ ...photo, observedIndex: 21 }] })!.detail, /still unknown/)
+  const unresolved = guide.update({ ...walk, tags: [{ ...photo, observedIndex: 21 }] })!
+  assert.equal(unresolved.done, false)
+  assert.equal(unresolved.canSkip, true)
   const placed = { ...walk, tags: [{ ...photo, observedIndex: 22, unplaced: false }] }
   assert.equal(guide.update(placed)!.done, true)
+  assert.match(guide.update(placed)!.detail, /Depth now available/)
   assert.doesNotMatch(find.update(placed)!.detail, /unknown/)
   assert.equal(find.update(placed)!.target?.unplaced, 0)
   guide.next()
@@ -85,9 +89,12 @@ test('a late camera result, neighbor or manual confirmation cannot stand in for 
   assert.equal(guide.update({ ...sample, tracking: false })!.keys.length, 0)
   const confirmed = guide.update({ ...sample, tags: [{ ...chair, unsure: false, observedIndex: 0 }] })!
   assert.match(confirmed.detail, /No new sighting/)
+  assert.equal(confirmed.done, false)
   assert.match(guide.update({ ...sample, tags: [nearby] })!.title, /Tag changed/)
   const rechecked = guide.update({ ...sample, tags: [{ ...chair, observedIndex: 24 }] })!
   assert.match(rechecked.detail, /still unsure/)
+  assert.equal(rechecked.done, false)
+  assert.equal(rechecked.canSkip, true)
   const better = guide.update({ ...sample, tags: [{ ...chair, observedIndex: 30, unsure: false }] })!
   assert.match(better.detail, /clearer/)
 })

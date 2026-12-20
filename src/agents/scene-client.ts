@@ -36,9 +36,24 @@ const actions = { things: 'Show things', more: 'Scan options', guide: 'Guide res
 
 type WalkTarget = {
   live: ReturnType<typeof summarizeWalk>
+  /** Fresh at the time of the question. Held is a user declaration, never a guess. */
+  spatial?: { lookingAt?: string; selected?: string; held?: string }
   walkLabels?: () => string[]
   unplaced?: number
   beforeSave?: () => { verdict: string; pathOnly: boolean; preview: boolean; cameraTimedOut?: boolean; pending: number; resets: number }
+}
+
+// Send only a closed-vocabulary category that survives the current walk projection.
+// Do not send a coordinate, private name, hand pose, or stale/anonymous match.
+function focusAtSend({ live, spatial }: WalkTarget) {
+  const result: NonNullable<WalkTarget['spatial']> = {}
+  if (spatial && live.tracking) for (const field of ['lookingAt', 'selected', 'held'] as const) {
+    const label = spatial[field]
+    if (!label) continue
+    const kind = briefKind(label)
+    if (kind !== 'object' && live.observations.some(row => row.kind === kind)) result[field] = kind
+  }
+  return result
 }
 
 /** A confident name can still have no measured location. Count each sighting
@@ -90,6 +105,22 @@ function walkCommand(target: WalkTarget, question: string): SceneReply | null {
   const request = squeezeText(question).toLowerCase().replace(/^(?:(?:can|could|would) you )?(?:please )?/, '')
   const command = removeRequestEnding(request)
   const result = { local: true, source: 'On this device' }
+  const field = /^(?:what am i (?:looking|pointing) at|what(?:'s| is) in (?:the )?(?:centre|center) of (?:my )?view)$/.test(command) ? 'lookingAt'
+    : /^(?:what am i holding|what(?:'s| is) in my hands?)$/.test(command) ? 'held'
+    : /^(?:what (?:did|have) i select(?:ed)?|what(?:'s| is) selected)$/.test(command) ? 'selected' : undefined
+  if (field) {
+    if (!live.tracking) return { ...result, answer: 'Tracking paused. Wait for it to return, then ask again.' }
+    const kind = focusAtSend(target)[field]
+    if (!kind) return { ...result, answer: field === 'held' ? 'I have no confirmed item in your hand.'
+      : field === 'selected' ? 'I have no matching selected tag.' : 'I can’t match the center of the view to a placed tag.' }
+    const evidence = live.observations.find(row => row.kind === kind)!
+    const subject = field === 'held' ? 'You marked this as held' : field === 'selected' ? 'Selected tag' : 'Tag near the center of your view'
+    const label = walkLabels?.().find(name => name.toLowerCase() === kind)
+    return { ...result, answer: subject + ' · ' + kind + '.' +
+      (evidence.uncertain ? ' Check the label before relying on it.' : ''),
+      evidence: [evidence.count + (evidence.count === 1 ? ' sighting' : ' sightings') + ' · ' + evidence.uncertain + ' uncertain'],
+      actions: label ? [{ id: 'find:' + kind, label: 'Find ' + kind }] : [{ id: 'things', label: actions.things }] }
+  }
   if (target.beforeSave && /^(?:(?:am i ready to|can i|should i) (?:finish|save)(?: (?:this|the) scan| now)?|check before saving)$/.test(command)) {
     const check = target.beforeSave()
     const lines = [check.pathOnly ? 'Only the headset path is available. This preview has no room images or surfaces.'
@@ -174,7 +205,8 @@ async function requestAnswer(target: Target, question: string, history: readonly
   if (appHasNoServer()) throw new GuideUnavailable('Connect to a Scan server to ask Companion.')
   const live = 'live' in target
   const path = live ? '/capture/ask' : '/worlds/' + encodeURIComponent(target.slug) + '/ask'
-  const data = live ? { live: target.live } : !target.scanIds ? {}
+  const focus = live ? focusAtSend(target) : {}
+  const data = live ? { live: { ...target.live, ...(Object.keys(focus).length ? { spatial: focus } : {}) } } : !target.scanIds ? {}
     : target.scanIds.length === 1 ? { scanId: target.scanIds[0] } : { scanIds: target.scanIds }
   const response = await fetch(apiUrl(path), {
     method: 'POST', credentials: apiCredentials(), signal, redirect: 'error', cache: 'no-store', referrerPolicy: 'no-referrer',

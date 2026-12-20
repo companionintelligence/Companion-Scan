@@ -49,7 +49,7 @@ export function registerSceneAgent(app: Hono, deps: Dependencies) {
       let facts: ReturnType<typeof liveFacts | typeof savedFacts>
       let check: () => Promise<boolean>
       if ('live' in turn) {
-        facts = liveFacts(turn.live, task)
+        facts = liveFacts(turn.live, task, turn.question)
         check = () => deps.signedIn(c)
       } else {
         if (!world) return c.json(stale, 409)

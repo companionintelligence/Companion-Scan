@@ -159,21 +159,24 @@ export class RescanGuide {
       }
       case 'check': {
         const tag = sample.tags.find(t => t.key === goal.tag.key && t.kind === goal.tag.kind)
-        if (!tag) return result('Tag changed', 'Choose another target.', [], true)
+        if (!tag) return result('Tag changed', 'Choose another target.', [], false, true)
         const fresh = tag.observedIndex > goal.since
         const name = capital(tag.kind)
         if (tag.unplaced) {
           const view = result('Try a side view of the ' + tag.kind + '.',
-            fresh ? 'Seen again. Depth still unknown.' : 'Photo only. Depth unknown.', [tag.key], fresh, !fresh)
+            fresh ? 'Seen again. Depth still unknown.' : 'Photo only. Depth unknown.', [tag.key], false, true)
           return { ...view, target: { mode: 'check', kind: tag.kind, unplaced: 1, keys: view.keys } }
         }
-        if (!fresh && !tag.unsure) return result(name + ' updated', 'No new sighting.', [tag.key], true)
+        if (!fresh && !tag.unsure) return result(name + ' updated', 'No new sighting.', [tag.key], false, true)
         if (!fresh) {
           const hint = missingRing(sample, tag.kind, [tag.key])
           if (hint) return { ...hint, target: { mode: 'check', kind: tag.kind, unplaced: 0, keys: hint.keys } }
         }
+        if (fresh && !tag.unsure && goal.tag.unplaced)
+          return result(name + ' placed', 'Depth now available from a new view.', [tag.key], true)
         return result(fresh ? name + ' seen again' : 'Try another angle on the ' + tag.kind + '.',
-          'Unsure → ' + (fresh ? tag.unsure ? 'still unsure' : 'clearer' : 'waiting for a new view'), [tag.key], fresh)
+          'Unsure → ' + (fresh ? tag.unsure ? 'still unsure' : 'clearer' : 'waiting for a new view'),
+          [tag.key], fresh && !tag.unsure, fresh && tag.unsure)
       }
       case 'coverage': {
         const gained = sample.seen > goal.seen
