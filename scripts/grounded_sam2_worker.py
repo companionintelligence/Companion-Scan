@@ -12,6 +12,7 @@ import os
 from pathlib import Path
 import re
 import sys
+import threading
 import time
 
 from _exit_with_parent import exit_with_parent
@@ -78,7 +79,56 @@ def encode_instance(detection, mask, predicted_iou):
             "maskPng": base64.b64encode(buf.getvalue()).decode("ascii")}
 
 
+class KeyframeDetector(GroundingDinoDetector):
+    """Private to this serial worker. Never install a cache on the HTTP detector."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        # _run takes this lock for each prompt. Also hold it across the
+        # entire photo so a concurrent detect() cannot see another frame.
+        self._lock = threading.RLock()
+
+    def focused_boxes(self, raw, labels, threshold, focus):
+        with self._lock:
+            return self._one_frame(raw, labels, threshold, focus)
+
+    def _one_frame(self, raw, labels, threshold, focus):
+        # In the pinned Transformers model conv_encoder only sees the photo
+        # and padding mask. Prompt-dependent attention, scoring and NMS must
+        # still run independently. Keep the feature maps for one JPEG only.
+        backbone = getattr(getattr(self._model, "model", None), "backbone", None)
+        encoder = getattr(backbone, "conv_encoder", None)
+        if encoder is None or encoder.training:
+            return _detect_boxes(raw, labels, threshold, self, focus)
+
+        class OneFrame(self._torch.nn.Module):
+            def __init__(self, source):
+                super().__init__()
+                self.source = source
+                self.features = None
+
+            def forward(self, pixels, mask):
+                if self.features is None:
+                    self.features = self.source(pixels, mask)
+                return self.features
+
+        frame = OneFrame(encoder).eval()
+        backbone.conv_encoder = frame
+        try:
+            return _detect_boxes(raw, labels, threshold, self, focus)
+        finally:
+            # Restore before SAM, on an exception or on an accelerator retry.
+            backbone.conv_encoder = encoder
+            frame.features = None
+
+
 def detect_boxes(raw, labels, threshold, detector, focus=()):
+    if focus and isinstance(detector, KeyframeDetector):
+        return detector.focused_boxes(raw, labels, threshold, focus)
+    return _detect_boxes(raw, labels, threshold, detector, focus)
+
+
+def _detect_boxes(raw, labels, threshold, detector, focus):
     width, height, scores, boxes, names = detector.detect(raw, labels, threshold, 0.25)
     selected = proposals(shape_detections(scores, boxes, names, width, height, len(scores)))
     if not focus or len(selected) == MAX_INSTANCES:
@@ -87,7 +137,7 @@ def detect_boxes(raw, labels, threshold, detector, focus=()):
     # repeated subjects even when the broad pass found one instance of that class.
     groups = []
     for label in focus:
-        w, h, detections = detect_boxes(raw, [label], threshold, detector)
+        w, h, detections = _detect_boxes(raw, [label], threshold, detector, ())
         if (w, h) != (width, height):
             raise ValueError("Focused detection dimensions changed")
         groups.append([dict(d, focusLabel=label) for d in detections if d["label"] == label])
@@ -133,10 +183,13 @@ def segment_boxes(raw, boxes, processor, model, device, *, record_proposal=False
             inputs = processor(images=image.convert("RGB"), input_boxes=[prompts], return_tensors="pt")
             sizes = inputs.pop("original_sizes")
             output = model(**inputs.to(device), multimask_output=False)
-            # One image embedding for all boxes. Resize only one mask at a time at camera resolution.
+            # One embedding for all boxes. Copy the bounded low-resolution
+            # predictions once and expand one mask at a time at full resolution.
+            masks = output.pred_masks.cpu()
+            scores = output.iou_scores[0, :, 0].tolist()
             for i, item in enumerate(selected):
-                mask = processor.post_process_masks(output.pred_masks[:, i:i+1].cpu(), sizes)[0][0, 0]
-                instance = encode_instance(item, mask.numpy(), output.iou_scores[0, i, 0].item())
+                mask = processor.post_process_masks(masks[:, i:i+1], sizes)[0][0, 0]
+                instance = encode_instance(item, mask.numpy(), scores[i])
                 if instance:
                     if focused:
                         pixels = np.packbits(mask.numpy())
@@ -301,7 +354,7 @@ def infer(args, labels, chosen, torch):
             device_label = "MegaDetector CPU, SAM 2 " + device_label
             revisions = {md.MODEL: md.MODEL_SHA256, SAM: REVISIONS[SAM]}
         else:
-            detector = GroundingDinoDetector(paths[0], device, whole_phrases=True)
+            detector = KeyframeDetector(paths[0], device, whole_phrases=True)
             if detector.device != device:
                 raise RuntimeError("Grounding DINO lost the selected mask device")
             if chosen.use_autocast_fp16():

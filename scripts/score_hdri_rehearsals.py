@@ -19,7 +19,13 @@ MODES = ('wide', 'focus')
 THRESHOLD = .30
 # Directed scoring aliases only. The workshop prompt names the fixture more
 # specifically than its reference. Do not generalize free-form labels.
-ALIASES = {'monitor': ('computer monitor', 'tv'), 'bag': ('handbag',), 'light': ('fluorescent light',)}
+ALIASES = {
+    'monitor': ('computer monitor', 'tv'),
+    'bag': ('handbag', 'hanging bag'),
+    'light': ('fluorescent light',),
+    'saw': ('power saw',),
+    'shelf': ('shelving unit',),
+}
 
 
 def match(points, instances):
@@ -65,6 +71,24 @@ def sha(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def verified_views(folder, name, scene):
+    """Validate view rays and JPEG hashes before scoring or timing a rerun."""
+    views = json.loads((folder / 'views.json').read_text())
+    if len(views) != len(VIEWS):
+        raise ValueError(f'{name}: incomplete view set')
+    for i, (case, dy, pitch, ev) in enumerate(VIEWS):
+        file = f'kf-{i:05d}.jpg'
+        points = [dict(id=j, label=label, xy=xy) for j, (label, x, y) in enumerate(scene['reference'])
+                  if (xy := project(x, y, dy, pitch)) is not None]
+        if views[i] != dict(file=file, case=case, yaw=(scene['yaw'] + dy) % 360, pitch=pitch, ev=ev,
+                            points=points, sha256=sha(folder / file)):
+            raise ValueError(f'{name}/{case}: camera, point or frame hash mismatch')
+        with Image.open(folder / file, formats=['JPEG']) as image:
+            if image.size != (WIDTH, HEIGHT):
+                raise ValueError(f'{name}/{case}: wrong image resolution')
+    return views
+
+
 def score(root, manifest, source=None):
     """Require both modes for every listed scene and all five prescribed camera settings."""
     scenes = {}
@@ -73,19 +97,7 @@ def score(root, manifest, source=None):
         if source is not None and sha(source / (name + '_4k.exr')) != scene['sha256']:
             raise ValueError(f'{name}: source revision mismatch')
         folder = root / name
-        views = json.loads((folder / 'views.json').read_text())
-        if len(views) != len(VIEWS):
-            raise ValueError(f'{name}: incomplete view set')
-        for i, (case, dy, pitch, ev) in enumerate(VIEWS):
-            file = f'kf-{i:05d}.jpg'
-            points = [dict(id=j, label=label, xy=xy) for j, (label, x, y) in enumerate(scene['reference'])
-                      if (xy := project(x, y, dy, pitch)) is not None]
-            if views[i] != dict(file=file, case=case, yaw=(scene['yaw'] + dy) % 360, pitch=pitch, ev=ev,
-                                points=points, sha256=sha(folder / file)):
-                raise ValueError(f'{name}/{case}: camera, point or frame hash mismatch')
-            with Image.open(folder / file, formats=['JPEG']) as image:
-                if image.size != (WIDTH, HEIGHT):
-                    raise ValueError(f'{name}/{case}: wrong image resolution')
+        views = verified_views(folder, name, scene)
         for mode in MODES:
             data = json.loads((folder / (mode + '.json')).read_text())
             device = device or data['device']

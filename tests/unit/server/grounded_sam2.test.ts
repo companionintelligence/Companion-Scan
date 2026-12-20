@@ -14,6 +14,25 @@ const type = 'grounded-sam2'
 const prompt = 'monitor, keyboard, mouse, chair, bottle, cup, desk, plant'
 const options = { prompt, maxFrames: 7, threshold: 0.3 }
 
+test('Workshop keeps saved tool prompts valid and rehearses the actual wide preset', async () => {
+  const previous = {
+    prompt: 'work glove, saw, shelf, fluorescent light, bag, screwdriver, cable, workbench, hammer, drill, wrench, vise',
+    focusLabels: 'saw',
+  }
+  const preset = MASK_PRESETS.find(p => p.id === 'workshop-wide')!
+  const current = { prompt: preset.prompt, focusLabels: preset.focusLabels.join(', ') }
+  for (const payload of [previous, current, { ...current, focusLabels: previous.focusLabels }]) {
+    assert(parseJobRequest({ type, scanId: 'scan-a', payload }).ok)
+  }
+  const labels = current.prompt.split(', ')
+  for (const tool of previous.prompt.split(', ')) assert(labels.includes(tool))
+  const fixture = new URL('../../fixtures/hdri-rehearsals.json', import.meta.url)
+  const { workshop } = JSON.parse(await fs.readFile(fixture, 'utf8'))
+  assertEquals(workshop.prompt, current.prompt)
+  assertEquals(workshop.focus, [...preset.focusLabels])
+  assertEquals(workshop.focus, ['power saw'])
+})
+
 test('Grounded SAM 2 accepts bounded requests and deduplicates only matching prompts and settings', () => {
   assert(parseJobRequest({ type, scanId: 'scan-a', payload: options }).ok)
   assertEquals(maskRequestProblem({ prompt: DEFAULT_PROMPT }), null)

@@ -10,6 +10,7 @@ import unittest
 from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'scripts'))
+from benchmark_workshop import benchmark, conditions
 from rehearse_hdri import CX, CY, HEIGHT, VIEWS, WIDTH, project
 from score_hdri_rehearsals import FIXTURE, MAX_INSTANCES, REVISIONS, match, score, sha
 
@@ -49,6 +50,16 @@ class CameraTest(unittest.TestCase):
 
 
 class AssignmentTest(unittest.TestCase):
+    def test_workshop_subtypes_require_the_right_pixel_and_do_not_match_in_reverse(self):
+        pt = (20, 50)
+        for label, subtype in [('saw', 'power saw'), ('bag', 'hanging bag'), ('shelf', 'shelving unit')]:
+            with self.subTest(label=label):
+                point = dict(id=1, label=label, xy=pt)
+                self.assertEqual(match([point], [mask(subtype, pt)]), {'1': 0})
+                self.assertEqual(match([point], [mask(subtype, (21, 50)), mask(subtype, pt, held=True),
+                                                mask(subtype + ' stand', pt)]), {})
+                self.assertEqual(match([{**point, 'label': subtype}], [mask(label, pt)]), {})
+
     def test_fixture_specific_light_counts_only_in_the_supported_direction(self):
         pt = (501, 119)
         point = dict(id=3, label='light', xy=pt)
@@ -110,6 +121,38 @@ class PairTest(unittest.TestCase):
 
     def evaluate(self):
         return score(self.root, self.manifest, self.root)
+
+    def test_benchmark_excludes_warmup_reverses_pairs_and_rejects_different_masks(self):
+        prompts = conditions(self.manifest['scene'], self.views, None)
+        order = []
+
+        def run(raw, labels, focus, cached):
+            self.assertEqual((labels, focus), (['bag', 'chair'], ['bag']))
+            order.append(cached)
+            return [], 3 if cached else 7, 10
+
+        result = benchmark(self.folder, self.views, prompts, 2, run)
+        self.assertEqual(order[:6], [False, True, False, True, True, False])
+        self.assertEqual(order[12:14], [True, False])
+        self.assertEqual(len(order), 22)
+        self.assertEqual(len(result['samples']), 20)
+        self.assertEqual(result['medians']['cached'], {'detectorMs': 3, 'elapsedMs': 10})
+        with self.assertRaisesRegex(ValueError, 'cached masks'):
+            benchmark(self.folder, self.views, prompts, 1,
+                      lambda raw, labels, focus, cached: ([mask('bag', (480, 360))] if cached else [], 1, 2))
+
+    def test_benchmark_previous_preset_requires_matching_photo_hashes(self):
+        old = dict(self.runs['focus'], sessionId='workshop', focusLabels=['saw'],
+                   labels='work glove, saw, shelf, fluorescent light, bag, screwdriver, cable, '
+                          'workbench, hammer, drill, wrench, vise'.split(', '))
+        self.write('old', old)
+        previous = self.folder / 'old.json'
+        scene = self.manifest['scene']
+        self.assertEqual(conditions(scene, self.views, previous)['previousUncached'][1], ['saw'])
+        old['frames'][2]['sha256'] = 'changed'
+        self.write('old', old)
+        with self.assertRaisesRegex(ValueError, 'photo mismatch'):
+            conditions(scene, self.views, previous)
 
     def test_losses_and_gains_count_separately(self):
         result = self.evaluate()
