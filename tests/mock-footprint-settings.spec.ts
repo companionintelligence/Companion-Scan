@@ -580,6 +580,23 @@ test.describe('Place settings', () => {
 test.describe('Where things get named, in a browser that can name things itself', () => {
   test.setTimeout(90_000)
 
+  // WebKit's private contexts reject IndexedDB Blob writes, even for config.json.
+  // Give this cache test a fresh, automatically removed profile with real storage.
+  test.use({
+    context: async ({ context, browser, browserName, baseURL, ignoreHTTPSErrors, serviceWorkers,
+      viewport, deviceScaleFactor, isMobile, hasTouch }, use) => {
+      if (browserName !== 'webkit') return use(context)
+      const profile = await browser.browserType().launchPersistentContext('', {
+        baseURL, ignoreHTTPSErrors, serviceWorkers, viewport, deviceScaleFactor, isMobile, hasTouch,
+      })
+      try {
+        await use(profile)
+      } finally {
+        await profile.close()
+      }
+    },
+  })
+
   test('the AI model is downloaded, kept over a reload and removed', async ({ page }, testInfo) => {
     await scanServer(page)
     // Headless Chromium has no WebGPU adapter. The page only asks whether there is one.

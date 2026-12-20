@@ -19,6 +19,9 @@ export function fpSwitch(doc: Document, options: SwitchOptions): HTMLButtonEleme
   setSwitchOn(button, options.on ?? false)
   button.addEventListener('click', () => {
     if (button.classList.contains('is-busy') || button.classList.contains('is-locked')) return
+    // WebKit can dispatch a tap without focusing the button. Let the settings
+    // redraw find this control's key before onChange replaces the row.
+    if (doc.activeElement !== button) button.focus({ preventScroll: true })
     const on = button.getAttribute('aria-checked') !== 'true'
     setSwitchOn(button, on)
     options.onChange?.(on)
