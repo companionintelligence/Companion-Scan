@@ -149,3 +149,20 @@ test('a requested note quotes short reported text without turning it into a came
     'I read LM on the blue one. Send the note.',
   ]) assert.equal(reportedCount(q), undefined)
 })
+
+test('reported equal packs and loose items keep the unit attached to each operand', () => {
+  assert.match(reportedCalculation('I counted 3 packs of 8 pencils each and 5 loose pencils. How many pencils altogether?', [])!, /29\b/)
+  assert.match(reportedCalculation('We have four boxes of twelve washers. How many washers are there in total?', [])!, /48\b/)
+  assert.match(reportedCalculation('I verified 12 bundles of 15 socks plus 0 loose socks. How many socks?', [])!, /180\b/)
+  for (const q of [
+    'I counted 3 packs of 8 pencils each and 5 loose pens. How many pens?',
+    'I have two bags of 5 apples. How many bags?',
+    'I have about 3 packs of 8 pens. How many pens?',
+    'Do we have three boxes of 5 lamps? How many lamps?',
+    'I have three bags of 200 grams. How many grams?',
+    'I have three bags of 200 tags. How many tags?',
+    'I have three bags of 200 tablets. What dose should I take?',
+    'The scan shows two bags of 8 seeds. How many seeds?',
+    'I had 3 packs of 8 books. I sold a pack. How many books?',
+  ]) assert.equal(reportedCalculation(q, []), null, q)
+})

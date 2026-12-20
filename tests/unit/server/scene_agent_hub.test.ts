@@ -315,3 +315,24 @@ test('manual questions still enforce evidence validation and reject unoffered re
   await assert.rejects(askSceneHub(env(), live), error('invalid'))
   assert.equal(requests, 1)
 })
+
+test('a supplied report keeps its facts on a follow-up and yields to an explicit current scan request', async t => {
+  const sent: { messages: {content:string}[]; tools?: unknown[] }[] = []
+  t.mock.method(globalThis, 'fetch', async (_:string, init: RequestInit) => {
+    sent.push(JSON.parse(String(init.body)))
+    return response('From your report, noon.')
+  })
+  const first = 'The exhibit is in the atrium starting at noon. Where is it?'
+  const live = { ...turn, context: { source:'live', inventory:{ observations:[{kind:'desk',count:1}] } } }
+  const history = [{role:'user' as const,content:first}, {role:'assistant' as const,content:'An outdated model guess.'}]
+  await askSceneHub(env(), {...live,question:first})
+  await askSceneHub(env(), {...live,question:'When does it start?',history})
+  for (const body of sent) {
+    assert.equal(body.tools, undefined)
+    assert.match(JSON.stringify(body.messages), /atrium/)
+    assert.doesNotMatch(JSON.stringify(body.messages), /desk|outdated model/)
+  }
+  await askSceneHub(env(), {...live,question:'How many desk tags are there now?',history})
+  assert.ok(sent.at(-1)?.tools)
+  assert.match(JSON.stringify(sent.at(-1)?.messages), /observations/)
+})

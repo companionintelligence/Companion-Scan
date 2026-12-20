@@ -78,7 +78,7 @@ export function registerSceneAgent(app: Hono, deps: Dependencies) {
       const replyFromScene = direct ?? await askSceneHub(deps.env, {
         ...safe, context: subject ? { ...facts.context, focus: subject } : facts.context, tools, call, current, signal: c.req.raw.signal,
       })
-      const result = direct ?? checkLiveAnswer(facts, replyFromScene.answer, safe.question) ?? replyFromScene
+      const result = direct ?? checkLiveAnswer(facts, replyFromScene.answer, safe.question, safe.history) ?? replyFromScene
       // Only observed category names. The editor resolves actual objects in its current scope.
       const references = !live ? [...mentionedKinds(result.answer.slice(0, 2000))]
         .filter(kind => facts.index.some(row => row.kind === kind)).slice(0, 4) : []

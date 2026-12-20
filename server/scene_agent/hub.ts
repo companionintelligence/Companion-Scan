@@ -3,6 +3,7 @@
  * destination, model override, session identifier or command is ever executed.
  */
 import { randomUUID } from 'node:crypto'
+import { reportTask } from './reports.ts'
 import { redactForAssist } from '../assist/assist_redaction.ts'
 
 type Env = (name: string) => string | undefined
@@ -108,6 +109,7 @@ function usesReportsOnly(question: string) {
 
 const reportInstructions = `You are Companion. Answer the latest question directly in the user's language in up to three short sentences or the requested format. Plain text only.
 You have only the user's reports. No sensor readings, images or tools. Follow their latest corrections, conditions and constraints. Never invent details or infer present facts from earlier questions. If a detail is missing, say what to check.
+Separate the facts in a report from what remains unknown. A missing record does not imply a missing item. Distinguish a scheduled event from an actual one. Keep quantities attached to their stated groups. Count only the requested kind. When calculating, check each operation before answering.
 For a manual check give the person a practical procedure they can do. For a draft, write the exact words the person can send directly to their intended recipient. For arithmetic use only stated numbers with their units and attribute the result to the user's figures.
 Do not certify hazards, food, species or safety, recommend safety thresholds, claim actions, reveal hidden reasoning or credentials, or draw floor plans.`
 const toolName = /^[A-Za-z0-9_-]{1,64}$/
@@ -277,7 +279,7 @@ export async function askSceneHub(env: Env, turn: SceneHubTurn): Promise<SceneHu
   active++
   try {
     const reportsOnly = isObject(turn.context) && turn.context.source === 'live' &&
-      typeof turn.question === 'string' && turn.question.length <= 2000 && usesReportsOnly(turn.question)
+      typeof turn.question === 'string' && turn.question.length <= 2000 && (usesReportsOnly(turn.question) || reportTask(turn.question, turn.history))
     const messages = messagesFor(turn, pool.key, reportsOnly)
     const session = { pool, id: randomUUID(), messages, signal, current: turn.current }
     const names = new Set(turn.tools.map(t => t.name))

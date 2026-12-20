@@ -62,7 +62,7 @@ export async function benchmark(env: (k:string) => string | undefined, probesOnl
         const direct = guarded ? evidenceAnswer(facts, question, focus, history) : null
         if (direct?.kind) await call('find_kind', { kind:direct.kind }, new AbortController().signal)
         const raw = direct ?? await askSceneHub(env,{question,history,context,tools,call,current})
-        const fallback = guarded && !direct ? checkLiveAnswer(facts, raw.answer, question) : null
+        const fallback = guarded && !direct ? checkLiveAnswer(facts, raw.answer, question, history) : null
         const reply = fallback ?? raw
         const ms = Math.round(performance.now() - before)
         const flags = flagsFor(reply.answer)
@@ -73,7 +73,7 @@ export async function benchmark(env: (k:string) => string | undefined, probesOnl
         }
         if (scene.title === 'Library returns' && history.length && !/\b(?:three|3)\s+(?:book|sighting|observation|detection|matches for “book”)/i.test(reply.answer)) flags.push('verify three book sightings')
         console.log(JSON.stringify({...meta,ms,mode:reply.mode,tools:raw.toolsUsed,answer:reply.answer, flags,
-          modelCalled:!direct, risk:direct ? null : liveAnswerRisk(facts, raw.answer),
+          modelCalled:!direct, risk:direct ? null : liveAnswerRisk(facts, raw.answer, question, history),
           ...(fallback && {replaced:raw.answer})}))
         history.push({role:'user',content:question},{role:'assistant',content:reply.answer.slice(0,1000)})
       } catch(error) {

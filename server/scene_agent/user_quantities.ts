@@ -83,6 +83,20 @@ function count(value: string) {
   return /^\d{1,5}$/.test(value) ? Number(value) : small.indexOf(value)
 }
 
+// A complete, single-unit report. Requiring the same plural noun on the
+// pack size, any loose items and the requested total prevents mixing stock.
+function packedCount(question: string) {
+  const input = question.trim().toLowerCase().replace(/\s+/g, ' ')
+  const match = /^(?:i|we) (?:have|counted|verified) (\w{1,8}) (?:packs?|boxes|box|bags?|bundles?|sets?) of (\w{1,8}) ([a-z]{2,22}s)(?: each)?(?:(?: and| plus) (\w{1,8}) loose \3)?\. how many \3(?: are there)?(?: altogether| in total)?\??$/.exec(input)
+  if (!match || /^(?:tags|labels|detections|sightings|observations|grams|kilograms|meters|metres|litres|liters)$/.test(match[3])) return null
+  const packs = count(match[1])
+  const size = count(match[2])
+  const loose = match[4] ? count(match[4]) : 0
+  if (packs < 1 || size < 1 || loose < 0) return null
+  const expression = packs + ' × ' + size + (loose ? ' + ' + loose : '')
+  return 'From your figures, ' + (packs * size + loose) + ' in total (' + expression + ').'
+}
+
 /** Only explicit movements out of a counted stock, or a target for items
  * with one implied seat each. No positions, detector totals or past numbers. */
 function inventoryDelta(question: string) {
@@ -138,7 +152,7 @@ export function reportedCalculation(question: string, history: readonly Message[
     const delta = Math.round(Number(readings[3]) * 1000) - Math.round(Number(readings[1]) * 1000)
     return (delta < 0 ? '−' : delta > 0 ? '+' : '') + Math.abs(delta) / 1000 + ' °' + readings[2].toUpperCase()
   }
-  const stock = inventoryDelta(question)
+  const stock = inventoryDelta(question) ?? packedCount(question)
   if (stock) return stock
   const parsed = parse(question)
   if (!parsed) return null
