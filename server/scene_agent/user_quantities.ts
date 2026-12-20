@@ -173,6 +173,34 @@ function countable(noun: string) {
   return !/^(?:tags|labels|detections|sightings|observations|grams|kilograms|meters|metres|litres|liters)$/.test(noun)
 }
 
+// A batch allocated to several people. Every subtraction must be a loan
+// from this same batch. A later return requires its own location evidence.
+function loanBalance(question: string) {
+  const [stock, loans, ask, extra] = question.split('. ')
+  if (!ask || extra !== undefined) return null
+  const initial = /^(?:i|we) put (\w{1,8}) ([a-z]{2,24}s) in the (?:(?:large|small|red|blue|green|yellow|white|black) )?(box|basket|crate|drawer|bin|bag|tote|case)$/.exec(stock)
+  const action = /^(?:i|we) (?:loaned|lent) (\w{1,8}) from (?:it|the ([a-z]+)) (to .+)$/.exec(loans)
+  const target = /^(?:from (?:this|that) account,? )?how many (?:([a-z]+) )?(?:remain|are left) (?:inside|in the ([a-z]+))\??$/.exec(ask)
+  if (!initial || !action || !target || !countable(initial[2])) return null
+  if (action[2] && action[2] !== initial[3] || target[2] && target[2] !== initial[3] || target[1] && target[1] !== initial[2]) return null
+  const parts = (action[1] + ' ' + action[3]).split(/, (?:and )?| and /)
+  if (parts.length > 6) return null
+  const recipients = new Set<string>()
+  let remaining = count(initial[1])
+  let expression = String(remaining)
+  for (const part of parts) {
+    const item = /^(\w{1,8}) to ([a-z]{2,24})$/.exec(part)
+    if (!item || recipients.has(item[2])) return null
+    recipients.add(item[2])
+    const out = count(item[1])
+    if (out < 0 || out > remaining) return null
+    remaining -= out
+    expression += ' − ' + out
+  }
+  return 'From your figures, ' + remaining + ' of those ' + initial[2] + ' remain in the ' + initial[3] +
+    ' (' + expression + '), assuming nothing else changed.'
+}
+
 // A return reverses part of a reported withdrawal, unlike an unrelated
 // delivery. Require the same container, the same subject and a bounded
 // subset. Keep the answer scoped to the reported batch, even if other
@@ -226,9 +254,90 @@ function packedCount(question: string, previous?: string) {
     expression + ' − ' + out + (returned ? ' + ' + back : '') + '), assuming no other changes.'
 }
 
-// Keep each span bound to the thing and axis it describes. The opening
-// provides available width, independent of which value came first.
-function spanDifference(question: string, previous?: string) {
+// Keep a dimension attached to the object and axis in the user's sentence.
+// A correction may replace one matching value, never either by word order.
+type Span = { name: string, axis: 'width' | 'height' | 'length', value: Quantity }
+function namedSpan(clause: string, value: Quantity, inherited?: Span['axis']): Span | null {
+  if (value.dimension !== 'length' || !value.amount) return null
+  const over = /^my tape (?:reads|says) @ across (?:my|our|the) ([a-z]+(?: [a-z]+)?)$/.exec(clause)
+  const item = /^(?:my tape says )?(?:my|our|the|that) ([a-z]+(?: [a-z]+)?) (?:is|measures) @ (wide|across|high|tall|long)$/.exec(clause)
+    ?? /^(?:(?:i|we) measured )?(?:my|our|the) ([a-z]+(?: [a-z]+)?) at @(?: (wide|across|high|tall|long))?$/.exec(clause)
+  const name = over?.[1] ?? item?.[1]
+  if (!name || !requestedKind(name) && !/^(?:alcove|panel|crate|curtain|gap|door|gate|entrance|(?:display |storage |cabinet |door |window )?opening)$/.test(name)) return null
+  const word = over ? 'across' : item?.[2]
+  const axis = !word ? inherited : word === 'long' ? 'length' : /^(?:high|tall)$/.test(word) ? 'height' : 'width'
+  return axis ? { name, axis, value } : null
+}
+
+function comparisonPair(source: string) {
+  const parsed = parse(source)
+  if (!parsed || parsed.values.length !== 2) return null
+  const phrases = parsed.words.split('. ')
+  const request = phrases.pop()
+  const [first, second, extra] = phrases.join(' and ').split(' and ')
+  if (!first || !second || extra !== undefined || !request) return null
+  const a = namedSpan(first, parsed.values[0]), b = namedSpan(second, parsed.values[1])
+  if (!a || !b || a.axis !== b.axis || a.name === b.name) return null
+  return { spans: [a,b], request }
+}
+
+function compareNamedSpans(question: string, previous?: string) {
+  const revised = question.startsWith('correction, ')
+  const pair = comparisonPair(revised ? previous ?? '' : question)
+  if (!pair) return null
+  const { spans } = pair
+  const { axis } = spans[0]
+  let request = pair.request
+  if (revised) {
+    // Only revise an earlier comparison. Do not extract old numbers from
+    // an unrecognized task, hypothesis or instruction to discard them.
+    if (!spanAnswer(spans, request, false)) return null
+    const parsed = parse(question.slice('correction, '.length))
+    if (!parsed || parsed.values.length !== 1) return null
+    const parts = parsed.words.split('. ')
+    if (parts.length !== 2) return null
+    const changed = namedSpan(parts[0], parsed.values[0], axis)
+    if (!changed || changed.axis !== axis) return null
+    const candidates = spans.filter(s => s.name === changed.name || s.name.endsWith(' ' + changed.name))
+    if (candidates.length !== 1) return null
+    candidates[0].value = changed.value
+    request = parts[1]
+  }
+  return spanAnswer(spans, request, revised)
+}
+
+function spanAnswer(spans: Span[], request: string, revised: boolean) {
+  const [a,b] = spans
+  const { axis } = a
+  const [longer,shorter] = a.value.amount >= b.value.amount ? [a,b] : [b,a]
+  const delta = difference(longer.value,shorter.value)
+  const adjective = axis === 'width' ? 'wider' : axis === 'height' ? 'taller' : 'longer'
+  const which = /^which (?:one )?is (wider|taller|longer)(?: and by how much)?\??$/.exec(request)
+  const named = /^how much (wider|taller|longer) is (?:the|my|our) ([a-z]+(?: [a-z]+)?)\??$/.exec(request)
+  if (which || named) {
+    if ((which ?? named)![1] !== adjective || named && !spans.some(s => s.name === named[2])) return null
+    return 'From your measurements, ' + (a.value.amount === b.value.amount ? 'both are equal in ' + axis :
+      'the ' + longer.name + ' is ' + delta + ' ' + adjective + ' than the ' + shorter.name) + '.'
+  }
+  if (axis === 'length') return null
+  const clearance = /^how much (horizontal|vertical|overhead|sideways) clearance is there\??$/.exec(request)
+  const space = /^(?:comparing (widths|heights) only, )?how much (width|height|room|space) (is|would be) left( in total)?\??$/.exec(request)
+  const enough = revised && /^is it still (wide|tall) enough\??$/.exec(request)
+  if (enough) {
+    if ((enough[1] === 'wide') !== (axis === 'width')) return null
+  } else if (clearance) {
+    if (/^(horizontal|sideways)$/.test(clearance[1]) !== (axis === 'width')) return null
+  } else if (space) {
+    if (space[1] && space[1] !== axis + 's') return null
+    if (space[2] !== axis && (!['room','space'].includes(space[2]) || space[3] !== 'is' || space[4])) return null
+  } else return null
+  const opening = (s: Span) => /(?:^| )(?:door|doorway|opening|gate|gap|entrance)$/.test(s.name)
+  if (opening(a) === opening(b)) return null
+  return 'From your measurements, ' + delta + (opening(longer) || a.value.amount === b.value.amount ? ' left in ' : ' short in ') +
+    axis + ' alone. That cannot establish a fit or turning space.'
+}
+
+function coverDifference(question: string, previous?: string) {
   const centered = /^if (?:i|we) cent(?:er|re) it, how much (?:is showing|is left|shows) at each end\??$/.test(question)
   const source = centered ? previous : question
   const parsed = source && parse(source)
@@ -240,22 +349,6 @@ function spanDifference(question: string, previous?: string) {
   const left = span(first)
   if (!left) return null
   const right = span(second)
-  const opening = /^(?:doorway|opening|gap|door|gate|entrance)$/
-  if (!centered && right && left[2] !== 'long' && right[2] !== 'long' && (left[2] === 'wide') === (right[2] === 'wide')) {
-    const axis = left[2] === 'wide' ? 'width' : 'height'
-    const differenceOnly = /^(?:comparing (widths|heights) only, )?how much (width|height|room|space) is left\??$/.exec(request)
-    const clearance = /^how much (horizontal|vertical|overhead|sideways) clearance is there\??$/.exec(request)
-    if (clearance) {
-      if (/^(horizontal|sideways)$/.test(clearance[1]) !== (axis === 'width')) return null
-    } else if (!differenceOnly || (differenceOnly[1] && differenceOnly[1] !== axis + 's') ||
-        !['space','room',axis].includes(differenceOnly[2])) return null
-    const gapFirst = opening.test(left[1])
-    if (gapFirst === opening.test(right[1]) || !requestedKind(gapFirst ? right[1] : left[1])) return null
-    const [available, needed] = gapFirst ? [a,b] : [b,a]
-    return 'From your measurements, ' + (available.amount < needed.amount
-      ? difference(needed, available) + ' short in ' : difference(available, needed) + ' left in ') + axis +
-      ' alone. That cannot establish a fit or turning space.'
-  }
   // A one-dimensional cover can be centered only if the user asks us to
   // assume it. Without centering, state the total difference across both ends.
   if (!/^(?:how much (?:of the )?length is uncovered|how much is uncovered)(?: in total)?\??$/.test(request) ||
@@ -324,9 +417,10 @@ export function reportedCalculation(question: string, history: readonly Message[
     return (delta < 0 ? '−' : delta > 0 ? '+' : '') + Math.abs(delta) / 1000 + ' °' + readings[2].toUpperCase()
   }
   const normalized = question.trim().toLowerCase()
-  const stock = inventoryDelta(question) ?? packedCount(normalized, previous) ?? countedStock(normalized, previous) ?? returnedStock(normalized, previous)
+  const stock = inventoryDelta(question) ?? packedCount(normalized, previous) ?? countedStock(normalized, previous)
+    ?? returnedStock(normalized, previous) ?? loanBalance(normalized)
   if (stock) return stock
-  const sum = additiveMeasurement(question, previous) ?? spanDifference(normalized, previous)
+  const sum = additiveMeasurement(question, previous) ?? compareNamedSpans(normalized, previous) ?? coverDifference(normalized, previous)
   if (sum) return sum
   const parsed = parse(question)
   if (!parsed) return null
