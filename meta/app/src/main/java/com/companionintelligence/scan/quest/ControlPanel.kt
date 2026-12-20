@@ -108,8 +108,11 @@ class ControlPanel(
         fun onAskVoice(done: (SceneQuestion?) -> Unit) = done(null)
         fun onCancelVoice() {}
         fun onDictate(done: (String?) -> Unit) = done(null)
-        fun onAskCompanion(question: String, done: (CompanionReply) -> Unit) = done(CompanionReply("Unavailable"))
+        fun onAskCompanion(question: String, done: (CompanionReply) -> Unit) = done(CompanionReply("Unavailable", answered = false))
         fun onCancelCompanion() {}
+        fun onClearCompanion() {}
+        fun onReadCompanion(answer: String, done: (Boolean) -> Unit) = done(false)
+        fun onStopReading() {}
         fun onExportRoom(confirmedPlanes: List<String>) {}
         fun onCancelRoom() {}
         fun onReviewInput(event: String) {}
@@ -162,6 +165,8 @@ class ControlPanel(
         val voiceAvailable: Boolean = false,
         val voicePermitted: Boolean = false,
         val canAsk: Boolean = false,
+        val askEpoch: Int = 0,
+        val canRead: Boolean = false,
         val roomLoaded: Boolean = false,
         val roomSurfaces: List<RoomPlane> = emptyList(),
         val viewer: RigidPose? = null,
@@ -570,6 +575,7 @@ class ControlPanel(
     fun render(s: Snapshot) {
         val previous = last?.scene
         if (page == Page.COMPANION && (s.scene.sessionId != previous?.sessionId ||
+                s.scene.askEpoch != previous.askEpoch ||
                 last?.scanning == true && !s.scanning || previous?.canAsk == true && !s.scene.canAsk)) {
             companionPage?.reset()
         }
@@ -891,6 +897,10 @@ class ControlPanel(
     /** Presets and local speech only draft a question. Send is the sole network action. */
     private inner class CompanionPage(ui: Ui) {
         private var revision = 0L
+        private var answered = false
+        private var reading = false
+        private var readFailed = false
+        private var readRevision = 0L
         private var listening = false
         private var waiting = false
         private var guiding = false
@@ -929,12 +939,31 @@ class ControlPanel(
             maxLines = 2
             ui.autoSize(this, Type.STATUS_MIN, Type.SMALL)
         }
-        private fun preset(ui: Ui, label: String, icon: PanelIcon, prompt: String) = ui.button(label, icon) {
-            draft.setText(prompt)
-            draft.setSelection(0)
+        private val inventory = ui.button("Inventory", PanelIcon.APP) {
+            val follow = answered && !guiding
+            draft.setText(if (follow) "What else should I check from your last answer?" else "What objects can you see?")
+            if (follow) draft.selectAll() else draft.setSelection(0)
         }
-        private val inventory = preset(ui, "Inventory", PanelIcon.APP, "What objects can you see?")
-        private val next = preset(ui, "Rescan", PanelIcon.CAMERA, "What should I scan again and from which angle?")
+        private val next = ui.button("Rescan", PanelIcon.CAMERA) {
+            if (reading) {
+                stopReading()
+            } else if (answered && !guiding && last?.scene?.canRead == true) {
+                val turn = ++readRevision
+                reading = true
+                readFailed = false
+                actions.onReadCompanion(response) { ok ->
+                    if (turn == readRevision && reading) {
+                        reading = false
+                        readFailed = !ok
+                        update()
+                    }
+                }
+            } else {
+                draft.setText("What should I scan again and from which angle?")
+                draft.setSelection(0)
+            }
+            update()
+        }
         private val ideas = ui.button("Ideas", PanelIcon.COMPANION) {
             val tags = liveFrame()?.objects.orEmpty().filterNot { it.uncertain }
                 .mapNotNull { NanoDet.knownKind(it.label) }.toSet()
@@ -952,6 +981,7 @@ class ControlPanel(
         private val count = ui.button("Count tag", PanelIcon.KEYFRAMES) { countTag() }
         private val inspect = ui.button("Scene", PanelIcon.SHOW) { inspectLive() }
         private val guide = ui.button("Guide", PanelIcon.CAMERA) {
+            stopReading()
             guiding = !guiding
             scroll.scrollTo(0, 0)
             update()
@@ -990,7 +1020,18 @@ class ControlPanel(
             })
         }
 
+        private fun stopReading() {
+            if (reading) {
+                readRevision++
+                reading = false
+                actions.onStopReading()
+            }
+            readFailed = false
+        }
+
         private fun result(text: String, kind: String? = null, suggestGuide: Boolean = false) {
+            stopReading()
+            answered = false
             response = text
             find = kind
             localFind = false
@@ -1003,6 +1044,7 @@ class ControlPanel(
             revision++
             if (listening) actions.onCancelVoice()
             if (waiting) actions.onCancelCompanion()
+            actions.onClearCompanion()
             listening = false
             waiting = false
             result("")
@@ -1064,7 +1106,9 @@ class ControlPanel(
             actions.onAskCompanion(text) { reply ->
                 if (turn != revision || !waiting) return@onAskCompanion
                 waiting = false
+                if (reply.answered) draft.text.clear()
                 result(reply.text, reply.find, reply.guide)
+                answered = reply.answered
                 update()
             }
         }
@@ -1121,6 +1165,16 @@ class ControlPanel(
             val scene = s.scene
             val idle = !s.scanning && !s.saving && !s.withdrawing
             val free = !waiting && !listening
+            val follow = answered && !guiding
+            val prompt = if (follow) "Ask a follow-up" else "Ask about this walk"
+            if (draft.hint != prompt) draft.hint = prompt
+            inventory.set(if (follow) "Follow up" else "Inventory",
+                if (follow) PanelIcon.COMPANION else PanelIcon.APP, ButtonFill.NORMAL)
+            when {
+                reading -> next.set("Stop voice", PanelIcon.STOP, ButtonFill.NORMAL)
+                follow && scene.canRead -> next.set("Read aloud", PanelIcon.SPEAKER, ButtonFill.NORMAL)
+                else -> next.set("Rescan", PanelIcon.CAMERA, ButtonFill.NORMAL)
+            }
             inventory.isEnabled = free && s.scanning
             next.isEnabled = free && s.scanning
             ideas.isEnabled = free && s.scanning && scene.canAsk
@@ -1128,7 +1182,7 @@ class ControlPanel(
             stop.visibility = if (s.scanning) View.VISIBLE else View.GONE
             voice.set(when {
                 listening -> "Cancel mic"
-                !scene.voiceAvailable -> "No voice"
+                !scene.voiceAvailable -> "No dictation"
                 !scene.voicePermitted -> "Enable mic"
                 else -> "Dictate"
             }, if (listening) PanelIcon.CLOSE else PanelIcon.RECORD, ButtonFill.NORMAL)
@@ -1157,8 +1211,8 @@ class ControlPanel(
                 !scene.canAsk && s.scanning && !hasTags -> "Send unavailable. Guide works on this headset."
                 !scene.canAsk && s.scanning -> "Send unavailable. Count tag and Guide work on this headset."
                 !scene.canAsk -> "Start a signed-in scan to send questions. The guide stays on this headset."
-                scene.voiceAvailable && !scene.voicePermitted -> "Send shares text, counts and tracking with Scan and Hub. Enable voice before your next walk."
-                else -> "Send shares text, counts and tracking with Scan and Hub. Audio stays here."
+                readFailed -> "Local voice unavailable. You can still read the answer here."
+                else -> "Send shares text, recent chat, counts and tracking with Scan and Hub. Back clears chat."
             })
             set(answer, if (guiding) when {
                 scene.viewer == null -> (find?.let { "No live $it tag. " } ?: "") +

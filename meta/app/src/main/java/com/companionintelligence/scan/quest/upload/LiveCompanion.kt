@@ -24,7 +24,36 @@ import java.io.IOException
 import java.util.concurrent.TimeUnit
 
 /** Suggestions only. Never interpret model prose, URLs, ids or labels as instructions. */
-data class CompanionReply(val text: String, val find: String? = null, val guide: Boolean = false)
+data class CompanionReply(val text: String, val find: String? = null, val guide: Boolean = false, val answered: Boolean = true)
+
+internal data class CompanionTurn(val question: String, val answer: String)
+
+/** Main thread only. Keep completed pairs while Ask is open. A new owner,
+ * capture, or tracking origin retires even a reply arriving from the old one. */
+internal class CompanionHistory {
+    data class Scope(val owner: SentAs, val capture: Long, val epoch: Int)
+    private var scope: Scope? = null
+    private var turns = emptyList<CompanionTurn>()
+
+    fun previous(current: Scope): List<CompanionTurn> {
+        if (current != scope) {
+            clear()
+            scope = current
+        }
+        return turns
+    }
+
+    fun remember(current: Scope, question: String, reply: CompanionReply) {
+        if (scope != current || !reply.answered) return
+        val answer = reply.text.substringAfter("  ·  ").take(1000).dropLastWhile { it.isHighSurrogate() }
+        if (answer.isNotBlank()) turns = turns.takeLast(1) + CompanionTurn(question, answer)
+    }
+
+    fun clear() {
+        scope = null
+        turns = emptyList()
+    }
+}
 
 /** One explicit question about this live view, independent of the frame upload queue. */
 internal class LiveCompanion(authenticated: OkHttpClient) {
@@ -38,10 +67,11 @@ internal class LiveCompanion(authenticated: OkHttpClient) {
         }.build()
 
     fun ask(owner: SentAs, question: String, anchors: List<SceneAnchor>, tracking: Boolean,
-            photos: Int, planes: List<RoomPlane>?, done: (CompanionReply) -> Unit): Call {
+            photos: Int, planes: List<RoomPlane>?, history: List<CompanionTurn> = emptyList(),
+            done: (CompanionReply) -> Unit): Call {
         val base = owner.server.toHttpUrl()
         require(base.isHttps && owner.signedIn())
-        val body = summary(question, anchors, tracking, photos, planes)
+        val body = summary(question, anchors, tracking, photos, planes, history)
         val request = Request.Builder().url(ServerAddress.route(base, "capture", "ask"))
             .tag(SentAs::class.java, owner)
             .post(body.toString().toRequestBody("application/json".toMediaType())).build()
@@ -53,7 +83,7 @@ internal class LiveCompanion(authenticated: OkHttpClient) {
                         response.use {
                             val source = it.body?.source()
                             when {
-                                it.code == 401 || it.code == 403 -> CompanionReply("Check your sign-in after saving.")
+                                it.code == 401 || it.code == 403 -> CompanionReply("Check your sign-in after saving.", answered = false)
                                 !it.isSuccessful || source == null || source.request(65537L) -> failure
                                 else -> reply(source.readUtf8())
                             }
@@ -65,15 +95,23 @@ internal class LiveCompanion(authenticated: OkHttpClient) {
     }
 
     companion object {
-        private val failure = CompanionReply("Companion unavailable. Try again or use the local guide.")
+        private val failure = CompanionReply("Companion unavailable. Try again or use the local guide.", answered = false)
 
-        /** Current anchors only. No images, geometry, stored identifiers, custom names or history. */
+        /** Counts plus at most two previous completed exchanges. No image bytes, poses or anchor IDs. */
         internal fun summary(question: String, anchors: List<SceneAnchor>, tracking: Boolean,
-                             photos: Int, planes: List<RoomPlane>?): JsonObject {
+                             photos: Int, planes: List<RoomPlane>?, history: List<CompanionTurn> = emptyList()): JsonObject {
             require(question.isNotBlank() && question.length <= 240)
             val buckets = if (tracking) anchors.groupBy { NanoDet.knownKind(it.label) ?: "object" } else emptyMap()
             return buildJsonObject {
                 put("question", question)
+                if (history.isNotEmpty()) put("history", buildJsonArray {
+                    for (turn in history.takeLast(2)) {
+                        require(turn.question.isNotBlank() && turn.question.length <= 240)
+                        require(turn.answer.isNotBlank() && turn.answer.length <= 1000)
+                        add(buildJsonObject { put("role", "user"); put("content", turn.question) })
+                        add(buildJsonObject { put("role", "assistant"); put("content", turn.answer) })
+                    }
+                })
                 put("live", buildJsonObject {
                     put("tracking", tracking)
                     put("photos", photos.coerceIn(0, 100000))
