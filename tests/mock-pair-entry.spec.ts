@@ -183,6 +183,8 @@ test('a paired phone can reopen QR or code from Account and cancel without signi
     ;(window as unknown as Record<string, unknown>)['Capacitor'] = {
       isNativePlatform: () => true, getPlatform: () => 'ios', Plugins: {},
     }
+    // Keep the fake camera when WebKit recreates a mediaDevices wrapper.
+    Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: {} })
     navigator.mediaDevices.getUserMedia = () => {
       document.body.dataset['requested'] = 'true'
       return new Promise<MediaStream>(() => {})

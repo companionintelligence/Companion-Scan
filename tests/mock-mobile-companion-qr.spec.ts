@@ -19,6 +19,8 @@ async function setup(page: Page, platform: 'ios' | 'android' | 'browser', stored
       Object.assign(window, { Capacitor: { isNativePlatform: () => true, getPlatform: () => platform, Plugins: {} } })
     }
     for (const [key, value] of Object.entries(items)) localStorage.setItem(key, value)
+    // Keep the fake camera when WebKit recreates a mediaDevices wrapper.
+    Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: {} })
     navigator.mediaDevices.getUserMedia = async () => {
       document.body.dataset['camera'] = 'requested'
       throw new Error('Test camera unavailable')
