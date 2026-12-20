@@ -95,7 +95,7 @@ export interface PanelTag {
 /** Values from the same mounted walk HUD that runs on the phone. */
 export interface PanelWalk {
   page: 'walk' | 'things' | 'more' | 'ask'
-  guide?: 'available' | 'active' | 'skippable' | 'done'
+  guide?: 'available' | 'active' | 'skippable' | 'done' | 'tip'
   timer: string
   sending: string
   coach: string
@@ -261,8 +261,8 @@ export function panelButtons(state: PanelState): PanelButton[] {
       ...row(bottom, ROW_BUTTON_H, [
         things ? { action: 'more', label: 'More' } : { action: 'things', label: `Things   ${walk.things}` },
         ...(!things ? syncButton(state) : []),
-        ...(!things && (walk.guide === 'done' || walk.guide === 'skippable')
-          ? [{ action: 'guide' as const, label: walk.guide === 'done' ? 'Next' : 'Skip' }] : []),
+        ...(!things && (walk.guide === 'done' || walk.guide === 'skippable' || walk.guide === 'tip')
+          ? [{ action: 'guide' as const, label: walk.guide === 'skippable' ? 'Skip' : 'Next' }] : []),
         finish,
       ]),
     ]

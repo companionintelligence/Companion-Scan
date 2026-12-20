@@ -2752,6 +2752,8 @@ async function main() {
   // scanning leaves auto-capture paused.
   let arStopped = false
   let xrEnded = false
+  // The WebXR provider releases its camera state before the in-world Finish action.
+  let previewAtLastFrame = false
   const AR_STOPPED_TEXT = 'AR stopped. Tap Stop to save the scan.'
   /** The bytes of Finish's own upload as they go, for the sheet's bar: exportScan hands it to the outbox. */
   let finishUploadProgress: UploadProgress | undefined
@@ -2784,8 +2786,13 @@ async function main() {
     const quality = currentQualitySummary()
     const photos = photoGuide()
     const canMark = nativeActive && walkKind !== 'object' && (!!provider.sceneGraph || phoneSync.lost) && !readOnlyScanner
+    const preview = xrEnded ? previewAtLastFrame : headsetPreview(provider)
+    const counts = preview ? provider.sceneGraph?.counts() : undefined
+    const pathOnly = preview && !detections.size &&
+      !pointCloud.count && !lidarCloud.count && !latestKeyframeCount && !store.captureCounts('run').total &&
+      !counts?.planes && !counts?.meshes && !counts?.volumes
     const sheet = openFinishSheet(document, {
-      photos, headset, xrEnded,
+      photos, headset, xrEnded, pathOnly,
       sweep: photos || cameraHeld?.verdict || headsetPreview(provider) ? null : roomSweep.missing,
       ready: verdictShown === 'ready' && (cameraHeld?.verdict ?? quality.status) === 'ready',
       things: detections.size,
@@ -2827,7 +2834,7 @@ async function main() {
       },
       from: () => cameraHud?.panel.getBoundingClientRect() ?? null,
       unread: () => (readOnlyScanner ? 0 : unread + Number(captureInFlight)),
-      empty: () => !hasUnsavedData() && !captureInFlight,
+      empty: () => pathOnly ? poseHistory.length < 2 : !hasUnsavedData() && !captureInFlight,
       subscribe: (listener) => {
         const timer = setInterval(listener, 500)
         return () => clearInterval(timer)
@@ -3765,6 +3772,7 @@ async function main() {
       }))
       return {
         scope: scope.key, ...liveCoverage(), tags, captureIndex: captureCount, seen: footprintSeen,
+        trackingOnly: headsetPreview(provider),
         visibleFocus: arOverlay.visibleFocus, focusDirection: arOverlay.focusDirection,
         gap: probeRuntimeLabel(provider, use8thWall) === '8thwall' ? null : footprintGap,
       }
@@ -4323,6 +4331,7 @@ async function main() {
     const walkMs = walkStartedAt === null ? 0 : now - walkStartedAt
     const sending = sendingWatch.state(now, navigator.onLine)
     const trackingOnly = headsetPreview(provider)
+    if (!xrEnded) previewAtLastFrame = trackingOnly
     const sweep = cameraHeld?.verdict || photos || trackingOnly ? null : roomSweep.missing
     // An unfinished pass can lower a ready verdict. Never promote a tracking
     // hold or a rescan warning, even if every direction has been covered.

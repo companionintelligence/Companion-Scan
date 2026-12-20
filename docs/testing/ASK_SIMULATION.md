@@ -10,7 +10,13 @@ Use [22 two-turn stories](../product/SCANNER_REHEARSALS.md) to test conversation
 | [Quest and PICO browser profiles](../../tests/mock-webxr-ask.spec.ts) | I want to inspect the table while a walk is open. | **Ask → Find a tag → table** marks the matching tag. End the guide, try a coverage rescan, then finish. With no tags the guide is reachable and Find stays hidden. |
 | [PICO apartment](../../tests/unit/node/pico_apartment_ask.test.ts) | I need to find my things before moving out. | Page through all 13 groups and search locally. A missing box offers a rescan. The kitchen and grouped dining chairs must not become individual objects. [Replay steps](../targets/pico.md) |
 
-The wrist renderer runs on the JVM. IWER uses emulated Quest input for both browser profiles. PICO browser Ask shows local inventory and guidance even without camera images. Neither this panel nor apartment replay establishes native PICO OS support for speech, RGB or hand tracking. See the [PICO OS run and remaining browser-window issue](../targets/pico.md#rehearse-ask-without-a-headset).
+The wrist renderer runs on the JVM. IWER uses emulated Quest input for both browser profiles. PICO browser Ask shows local inventory and guidance even without camera images. The apartment replay cannot establish native PICO OS support for speech, RGB or hand tracking. See the [PICO OS emulator walkthrough](../targets/pico.md#rehearse-ask-without-a-headset).
+
+### Try the same walk with less evidence
+
+1. In the [Quest wrist renderer](../../meta/app/src/test/java/com/companionintelligence/scan/quest/ControlPanelScreensTest.kt), ask for a count with one weak tag. Check that it is marked uncertain and **Guide** asks for a second view. Lose tracking, recover it and check that the answer survives. End the session and confirm that the previous walk no longer supplies live matches.
+2. On the [PICO browser profile](../../tests/mock-webxr-ask.spec.ts), hide the XR panel if the flat window covers it. Ask **Plan a room scan**, then **Guide rescan** with no photos or measured planes. Step through the floor, ceiling and walls. [Practice steps](../../tests/unit/node/rescan_guide.test.ts) do not earn coverage. If a partial plane map disappears, check that the guide returns to the same practice step. Finish a path-only walk and check for **Save preview**. Count only [captures in this run](../../tests/unit/node/detection_store.test.ts). Repeat with [simulated room geometry](../../tests/mock-pico-webxr.spec.ts) and verify **Save room** and the offline model.
+3. In a [live walk fixture](../../tests/mock-rescan-guide.spec.ts), open **Check my tags**. Read the number of uncertain sightings for a tag, select **Find**, inspect its ring and return to the list. [Local review](../../tests/unit/node/scene_client.test.ts) omits private names and hides highlight actions when tracking is unavailable.
 
 ## Replay all nine rooms
 
@@ -42,7 +48,17 @@ The [generator](../../scripts/rehearse_hdri.py) can render only with `--prepare-
 
 The [mask conversation replay](../../scripts/rehearse-hdri-asks.mjs) picks the first focus category per panorama. It asks the loopback Scan API for a count in the level view and follows up independently on each alternate frame. Every candidate is tentative. A Find action requires a matching current label. The replay sends no pixels and supplies no tracked planes. An API match can still be a detector error.
 
-The score report records directed aliases. In particular, the workshop reference calls its fluorescent light a light. A mask labeled “fluorescent light” can cover that point. A generic light does not establish fixture type.
+The [scorer](../../scripts/score_hdri_rehearsals.py) accepts a power saw for a saw, a hanging bag for a bag, a shelving unit for a shelf and a fluorescent light for a light. Keep the same references and aliases when comparing runs. In [Ask](../../tests/unit/server/scene_agent_conversation.test.ts), try “How many saws?” with only power saws, then repeat with both labels. An exact label wins. A generic saw alone cannot establish that it is a power saw.
+
+### Time Workshop on the same images
+
+With the projection files above and cached weights, run the [offline benchmark](../../scripts/benchmark_workshop.py) in the worker environment.
+
+```sh
+"$WORKER_PYTHON" scripts/benchmark_workshop.py "$FRAMES/workshop" --device mps --rounds 2 > "$REPORT/workshop.json"
+```
+
+For a prompt comparison, append `--previous "$OLD_FRAMES/workshop/focus.json"` before the output redirection. It checks the original preset and image hashes, then reruns it locally. Both current-prompt conditions must produce identical mask records. [Regression tests](../../tests/unit/python/test_hdri_rehearsals.py) cover the comparison. Report the paired warm median for the detector and the complete mask pass separately. Time model startup, file I/O and pool scheduling separately if estimating the delay a scanner user will see.
 
 ## Next roleplays to automate
 

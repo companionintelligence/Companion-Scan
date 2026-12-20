@@ -2769,6 +2769,13 @@ html:has(> body.page-scan) .fp-stage {
         font: 600 15px/20px var(--font-sans); letter-spacing: 0; color: var(--foreground); cursor: pointer;
       }
 .page-scan .fp-cam-btn::after { content: ""; position: absolute; inset: -4px 0; }
+.page-scan .fp-cam-badges .fp-xr-switch {
+        min-width: 44px; min-height: 44px; flex: none; justify-content: center; white-space: nowrap;
+      }
+@media (max-width: 720px) {
+        .page-scan .fp-cam-badges .fp-xr-switch { padding: 0; }
+        .page-scan .fp-cam-badges .fp-xr-switch span { display: none; }
+      }
 .page-scan .fp-coach {
         position: absolute; left: 50%; top: calc(var(--fp-cam-top) + 62px); transform: translateX(-50%);
         box-sizing: border-box; width: max-content; min-width: 232px; max-width: min(360px, calc(100% - 24px));

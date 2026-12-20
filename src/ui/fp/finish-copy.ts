@@ -76,11 +76,11 @@ export function verdictLine(ready: boolean, count: number, ms: number, codes?: r
 }
 
 /** A15's trouble lines use tracking segments, never the legacy speed counter. */
-export function troubleLines(frameShifts: number, lowLightFrames: number): string[] {
+export function troubleLines(frameShifts: number, lowLightFrames: number, headset = false): string[] {
   const lines: string[] = []
   if (frameShifts > 0) {
     const times = frameShifts === 1 ? 'once' : frameShifts === 2 ? 'twice' : `${frameShifts} times`
-    lines.push(`The phone lost its place ${times}, so parts may be out of place.`)
+    lines.push(`The ${headset ? 'headset' : 'phone'} lost its place ${times}, so parts may be out of place.`)
   }
   if (lowLightFrames > 0) lines.push(FINISH_COPY.tooDark)
   return lines

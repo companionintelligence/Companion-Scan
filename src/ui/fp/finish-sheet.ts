@@ -38,6 +38,8 @@ export interface FinishFacts {
   sweep?: MissingSweep | null
   photos?: PhotoGuide | null
   headset?: boolean
+  /** The tracking preview only collected a path, without images or room content. */
+  pathOnly?: boolean
   /** User left immersive AR. The existing walk can still be saved, but cannot resume. */
   xrEnded?: boolean
   things: number
@@ -153,6 +155,7 @@ function growHero(doc: Document, hero: HTMLElement, from: DOMRect | null): void 
 }
 
 function finishTitle(facts: FinishFacts): string {
+  if (facts.pathOnly) return 'Review tracking preview'
   if (facts.xrEnded) return 'AR ended. Review your scan.'
   const codes = facts.guidanceCodes
   if (codes?.includes('tracking-not-started')) return 'Wait for tracking to start before scanning.'
@@ -172,10 +175,14 @@ function finishTitle(facts: FinishFacts): string {
 
 export function openFinishSheet(doc: Document, facts: FinishFacts, deps: FinishDeps, stack: BackStack = backStack()): FinishSheet {
   const hero = h(doc, 'div', 'fp-finish-hero')
-  deps.drawHero(hero)
+  if (facts.pathOnly) hero.hidden = true
+  else deps.drawHero(hero)
   const object = facts.kind === 'object'
   const verdict = finishTitle(facts)
-  const trouble = troubleLines(facts.frameShifts, facts.lowLightFrames).map((line) => note(doc, line, 'fp-finish-trouble'))
+  const warnings = facts.pathOnly
+    ? (facts.frameShifts > 0 ? ['Tracking was interrupted. The path may have gaps.'] : [])
+    : troubleLines(facts.frameShifts, facts.lowLightFrames, facts.headset)
+  const trouble = warnings.map((line) => note(doc, line, 'fp-finish-trouble'))
 
   // Once saving begins the sheet is left only by its own buttons or by leave().
   let saving = false
@@ -277,17 +284,18 @@ export function openFinishSheet(doc: Document, facts: FinishFacts, deps: FinishD
     }
   }
   if (sync) body.push(syncLine)
+  if (facts.pathOnly) body.push(note(doc, 'Only the headset path is available. No photos, room surfaces or tags were captured.', 'fp-finish-trouble'))
   body.push(...trouble, field.element)
   if (!object) body.push(chips)
   body.push(hint, placeRow, moved)
-  if (facts.server !== null) body.push(note(doc, threeDLine(facts.server, facts.photosSent, facts.canBuild), 'fp-finish-3d'))
-  if (facts.xrEnded && facts.server === null && !facts.photosSent) body.push(note(doc, FINISH_COPY.noPhotos))
+  if (!facts.pathOnly && facts.server !== null) body.push(note(doc, threeDLine(facts.server, facts.photosSent, facts.canBuild), 'fp-finish-3d'))
+  if (!facts.pathOnly && facts.xrEnded && facts.server === null && !facts.photosSent) body.push(note(doc, FINISH_COPY.noPhotos))
   if (facts.lidarLine) body.push(note(doc, facts.lidarLine, 'fp-finish-3d fp-finish-lidar'))
   const form = h(doc, 'div', 'fp-finish-form', {}, body.slice(1))
 
   // One save action. Pending recognition stays in the same walk until export.
   const save = fpButton(doc, {
-    label: object ? FINISH_COPY.saveObject : FINISH_COPY.saveRoom, kind: 'primary', block: true,
+    label: facts.pathOnly ? 'Save preview' : object ? FINISH_COPY.saveObject : FINISH_COPY.saveRoom, kind: 'primary', block: true,
     onClick: () => {
       if (saving) return
       // Do not silently save after a last-moment tracking reset.
@@ -367,7 +375,7 @@ export function openFinishSheet(doc: Document, facts: FinishFacts, deps: FinishD
   return handle(doc, sheet, hero, () => {
     saving = true
     unsubscribe()
-  }, (l) => { leave = l }, facts.xrEnded)
+  }, (l) => { leave = l }, !!(facts.headset || facts.xrEnded), facts.pathOnly)
 }
 
 /** The handle, with A17's states drawn into the same sheet. */
@@ -377,7 +385,8 @@ function handle(
   hero: HTMLElement,
   startSaving: () => void,
   setLeave: (leave: () => void) => void,
-  xrEnded = false,
+  headset = false,
+  pathOnly = false,
 ): FinishSheet {
   const dialog = sheet.element
   const title = dialog.querySelector('.fp-sheet-title') as HTMLElement
@@ -458,10 +467,11 @@ function handle(
       switch (ending.kind) {
         case 'offline':
         case 'kept-model': {
-          title.textContent = xrEnded ? 'Saved on this headset' : FINISH_COPY.savedOnPhone
+          title.textContent = headset ? 'Saved on this headset' : FINISH_COPY.savedOnPhone
           show(note(doc, ending.kind === 'offline'
             ? ending.hold ?? goesLater(ending.server, ending.signIn)
-            : xrEnded ? 'Find your saved model on Home.' : 'Find your saved model on Home under “3D models on this phone”.', 'fp-finish-state-line'))
+            : pathOnly ? 'Saved your tracking preview without room images.'
+            : headset ? 'Find your saved model on Home.' : 'Find your saved model on Home under “3D models on this phone”.', 'fp-finish-state-line'))
           title.prepend(iconEl(doc, 'cloud-off', 20))
           setPinned([fpButton(doc, { label: openRoom(ending.name), kind: 'primary', block: true, onClick: ending.open })])
           setLeave(ending.open)
@@ -471,11 +481,13 @@ function handle(
           title.textContent = refusedTitle(ending.server)
           title.prepend(iconEl(doc, 'circle-alert', 20))
           dialog.classList.add('is-refused')
-          const parts: HTMLElement[] = [note(doc, ending.tooBig ? tooBigLine(ending.server) : FINISH_COPY.keptLine, 'fp-finish-state-line')]
+          const kept = headset ? (ending.tooBig ? 'This scan is too large to send. ' : '') + 'A copy is kept on this headset.'
+            : ending.tooBig ? tooBigLine(ending.server) : FINISH_COPY.keptLine
+          const parts: HTMLElement[] = [note(doc, kept, 'fp-finish-state-line')]
           const details = ending.details
           const buttons: HTMLElement[] = []
           if (ending.tryAgain && !ending.tooBig) buttons.push(fpButton(doc, { label: FINISH_COPY.tryAgain, kind: 'primary', block: true, onClick: ending.tryAgain }))
-          buttons.push(fpButton(doc, { label: FINISH_COPY.scansOnPhone, kind: ending.tooBig ? 'primary' : 'secondary', block: true, onClick: ending.scans }))
+          buttons.push(fpButton(doc, { label: headset ? 'Scans on this headset' : FINISH_COPY.scansOnPhone, kind: ending.tooBig ? 'primary' : 'secondary', block: true, onClick: ending.scans }))
           if (details) {
             const more = h(doc, 'p', 'fp-sheet-note fp-finish-details', {}, [details])
             more.hidden = true
