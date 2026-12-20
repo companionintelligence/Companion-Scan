@@ -5,6 +5,7 @@ import type { ScanInput } from '../agent_mcp/place_facts.ts'
 import type { SceneFacts } from './scene.ts'
 import { taskFor } from './scene.ts'
 import { repeatsReport, reportTask, unsupportedInstruction, userStatements } from './reports.ts'
+import { liveCheck } from './live_checks.ts'
 import { missingInput, reportedCount } from './live_limits.ts'
 import { reportedCalculation, reportedInterval } from './user_quantities.ts'
 
@@ -183,6 +184,15 @@ export function checkLiveAnswer(facts: SceneFacts, text: string, question = '', 
   return answer(['I can verify the tag counts only. Sightings can repeat.', ...rows, hint].join('\n'))
 }
 
+// Only strip a walk description from an explicit request for live tags.
+// A numeric inventory, an exclusion or a filter may change the question.
+function liveCountRequest(query: string) {
+  if (/\b(?:only|except|filter|exclude|ignore|without|yesterday|last|never|not)\b/.test(query)) return query
+  const walk = /^(?:i|we) (?:walked|went|passed) (?:past |around |through |by )?(?:the |this |a )?(?:[a-z]+ ){0,3}(?:once|twice|again)\. ((?:how many|count) .+)$/i.exec(query)
+  const ask = walk?.[1]
+  return ask && /\b(?:tags|sightings|detections)\b/.test(ask) ? ask : query
+}
+
 /** Consume the whole count request. A qualifier after the noun matters just
  * as much as one before it ("chairs that are red", "apples do I need"). */
 function countSubject(query: string) {
@@ -201,7 +211,7 @@ function countSubject(query: string) {
     .replace(/ appear as (?:detections|sightings|tags)$/, '')
     .replace(/ (tags?|detections?|sightings?) (?:are (?:still )?flagged|(?:still )?need checking)$/, ' $1')
     .replace(/[.?!] suggest a view for inspecting them$/, '')
-    .replace(/ and how many (?:still )?need review$/, '')
+    .replace(/ and how many (?:still )?(?:need (?:review|checking|a second look)|are flagged)$/, '')
     .replace(/ (?:so far|now|in this (?:scan|walk))$/, '')
     .replace(/ (?:are there|(?:still )?need review|(?:were|have been) (?:detected|scanned|seen)|have (?:i|we|you) (?:detected|scanned|seen)|did (?:i|we|you) (?:detect|scan|see)|do (?:i|we) have)$/, '')
 }
@@ -379,7 +389,9 @@ export function evidenceAnswer(facts: SceneFacts, question: string, focus?: stri
         ...rows.slice(0, 6).map(row => row.kind + ' · ' + row.uncertain + ' flagged of ' + row.count + ' sightings'),
         'Compare two saved scans or provide both sets of counts.'].join('\n'))
     }
-    const breakdown = groupBreakdown(facts, query, previous)
+    const check = liveCheck(query, previous)
+    if (check) return answer(check)
+    const breakdown = groupBreakdown(facts, liveCountRequest(query), previous)
     if (breakdown) return breakdown
     const missing = missingInput(query, previous)
     if (missing) return answer(missing)
@@ -526,7 +538,7 @@ export function evidenceAnswer(facts: SceneFacts, question: string, focus?: stri
         mode: 'evidence', toolsUsed: ['find_kind'], kind: row.kind }
     }
   }
-  const noun = countSubject(query)
+  const noun = countSubject(live ? liveCountRequest(query) : query)
   if (!noun) return null
   const pronoun = /^(?:of )?(?:them|these|those|these ones|those ones|now)$/.test(noun)
   const kind = pronoun ? focus : requestedKind(live

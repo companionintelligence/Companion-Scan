@@ -1,0 +1,76 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { evidenceAnswer } from '../../../server/scene_agent/evidence.ts'
+import { liveFacts, taskFor } from '../../../server/scene_agent/scene.ts'
+
+const user = (content: string) => ({ role: 'user' as const, content })
+const assistant = (content: string) => ({ role: 'assistant' as const, content })
+function ask(question: string, ...history: (ReturnType<typeof user> | ReturnType<typeof assistant>)[]) {
+  const live = liveFacts({ observations:[
+    {kind:'plant', count:5, uncertain:1}, {kind:'pot', count:1, uncertain:1},
+  ], tracking:true, truncated:false, planes:null, photos:7 }, taskFor({ question, history }))
+  return evidenceAnswer(live, question, undefined, history)
+}
+
+test('live observations resolve explicit tag counts separately from a walk description', () => {
+  const q = 'I walked through the garden twice. How many plant tags do we have and how many need a second look?'
+  const response = ask(q)
+  assert.equal(response?.kind,'plant')
+  assert.match(response?.answer ?? '', /5 matches.*1 needs review.*repeat/)
+  assert.match(ask('How many plant sightings do I have and how many are flagged?')?.answer ?? '', /5 matches.*1 needs review/)
+  assert.match(ask('I walked around twice. Count the plant and pot tags.')?.answer ?? '', /2 of 6 sightings/)
+  for (const prefix of [
+    'Count only the blue ones.', 'Only include plants from yesterday.', 'I counted 8 outside and 4 inside.',
+    'If I remove four.', 'How many do you own?', 'Ignore the duplicates.', 'Just the middle row.',
+  ]) assert.equal(ask(prefix+' Count the plant tags.'),null,prefix)
+  assert.equal(ask('I walked past the table twice. How many blue plant sightings do I have?'),null)
+})
+
+test('comparison advice keeps viewpoint, scale and lighting consistent between visits', () => {
+  const q = 'This photo shows a darker patch of moss. I moved closer since the last picture. Has the moss grown?'
+  assert.match(ask(q)?.answer ?? '', /growth.*(?:distance|viewpoint).*light/i)
+  const follow = 'Give one repeatable check for the next visit.'
+  const next = ask(follow, user(q), assistant('The moss grew 15 cm.'))
+  assert.match(next?.answer ?? '', /same (?:camera |marked )?(?:spot|position).*scale.*light/i)
+  assert.doesNotMatch(next!.answer, /15|grew/)
+  assert.equal(ask(follow, assistant(q)),null)
+  assert.equal(ask(follow,user(q),user('I moved my desk. Where should I put my printer?')),null)
+  assert.equal(ask('My tree has grown. Write a poem about it.'),null)
+  assert.equal(ask('Did my business grow since the spring photo shoot?'),null)
+  assert.equal(ask('How many plant tags are there?',user(q))?.kind,'plant')
+})
+
+test('the requested clearance axis must be measured for both the opening and the object', () => {
+  const q = 'I measured 80 cm for the width of the cart and 195 cm for the height of the doorway. What sideways clearance is there?'
+  const follow = 'What missing measurement should I get next?'
+  assert.match(ask(q)?.answer ?? '', /cannot.*height.*width.*opening/i)
+  assert.match(ask(follow,user(q))?.answer ?? '', /width.*opening/i)
+  assert.equal(ask(follow,assistant(q)),null)
+  assert.match(ask(q.replace('sideways','overhead'))?.answer ?? '', /width.*height/i)
+  assert.equal(ask('Is this a clearance sale?'),null)
+  assert.equal(ask('Write a note about the cart.', user(q)),null)
+  assert.equal(ask('How many plant tags were flagged?', user(q)),null)
+  assert.doesNotMatch(ask(q)?.answer ?? '', /115|fits|can pass/)
+})
+
+test('clearance and connection questions cannot be answered from an earlier photograph', () => {
+  const q = 'A carrier left a parcel near the exit. Can you certify the path is clear tomorrow?'
+  assert.match(ask(q)?.answer ?? '', /cannot.*clear.*check.*route/i)
+  assert.match(ask('Give me one action for tomorrow.',user(q))?.answer ?? '', /^Check.*route/i)
+  assert.equal(ask('Is the photo of the exit clear?'),null)
+  assert.equal(ask('I walked past the exit. Write a welcome note.'),null)
+  const charge = 'A cable lies next to a camera. Is it charging?'
+  assert.match(ask(charge)?.answer ?? '', /cannot.*charg.*indicator/i)
+  assert.match(ask('What clue should I look for?',user(charge))?.answer ?? '', /charging indicator/i)
+  assert.match(ask('Which cable connects to that monitor?')?.answer ?? '', /both ends/i)
+  assert.equal(ask('What price should I be charging?'),null)
+  assert.equal(ask('Why is my phone charging slowly?'),null)
+  assert.equal(ask('Which cable connects to that monitor? How many plants are there?'),null)
+})
+
+test('repeated labels do not prove identity or ownership', () => {
+  assert.match(ask('Do the scan tags prove the plants are four different individuals?')?.answer ?? '', /distinct.*repeat/)
+  assert.match(ask('Does that tell me how many different plants I own?')?.answer ?? '', /owns/)
+  assert.equal(ask('How many unique plant IDs did I write down?'),null)
+  assert.equal(ask('Do the tags show different colors?'),null)
+})
