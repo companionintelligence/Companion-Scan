@@ -275,13 +275,13 @@ def _prompt_boxes(raw, labels, threshold, detector, focus):
 
 
 def region_mask(mask, region):
-    """Reject an entire crop mistaken for an object or a mask mostly outside it."""
+    """Require some support inside the crop, reject saturation and spill."""
     import numpy as np
 
     x, y, right, bottom = region
     inside = mask[y:bottom, x:right]
     area = np.count_nonzero(inside)
-    if area >= .9 * inside.size or area < .5 * np.count_nonzero(mask):
+    if not area or area >= .9 * inside.size or area < .5 * np.count_nonzero(mask):
         return None
     # Only pixels inside this query's field of view have detector support.
     clipped = np.zeros_like(mask)
@@ -298,7 +298,7 @@ def alternate_region_mask(prediction, processor, sizes, region):
         low_res = prediction.pred_masks[:, :, j:j+1].cpu()
         mask = processor.post_process_masks(low_res, sizes)[0][0, 0].numpy()
         clipped = region_mask(mask, region)
-        if clipped is not None and clipped.any():
+        if clipped is not None:
             return clipped, scores[j]
     return None, None
 

@@ -21,7 +21,7 @@ import scan_tag_models as models
 from _torch_device import resolve_mask_device
 from grounded_sam2_worker import (
     GroundingDinoDetector, KeyframeDetector, RequestError, detect_batch, detect_boxes, encode_instance,
-    alternate_region_mask, region_mask, repeats_mask, segment, shelf_region, with_memory_retry,
+    alternate_region_mask, region_mask, repeats_mask, segment, segment_boxes, shelf_region, with_memory_retry,
 )
 
 
@@ -149,6 +149,37 @@ class GroundedBatch(unittest.TestCase):
         self.assertEqual(selected.sum(), 8)
         self.assertEqual(mask.sum(), 10)
         self.assertFalse(selected[4, 1])
+
+    @unittest.skipIf(np is None, "NumPy and Pillow are needed for image tests")
+    def test_empty_or_outside_shelf_mask_retries_with_same_embedding(self):
+        from contextlib import nullcontext
+        from PIL import Image
+
+        raw = io.BytesIO()
+        Image.new("RGB", (8, 8)).save(raw, "PNG")
+        item = dict(label="shelving unit", focusLabel="shelving unit", confidence=.8,
+                    bbox=[2, 2, 4, 4], region=(2, 2, 6, 6))
+        torch = SimpleNamespace(inference_mode=nullcontext)
+        for outside in (False, True):
+            with self.subTest(outside=outside), patch.dict(sys.modules, {"torch": torch}):
+                first = np.zeros((8, 8), dtype=bool)
+                first[:2] = outside
+                self.assertIsNone(region_mask(first, item["region"]))
+                masks = SimpleNamespace(cpu=lambda: first[None, None, None])
+                initial = SimpleNamespace(pred_masks=masks, iou_scores=np.array([[[.85]]]), image_embeddings=object())
+                inputs = Mock(input_boxes=np.array([[[2, 2, 6, 6]]]))
+                inputs.to.return_value = {}
+                processor = Mock(return_value=inputs)
+                processor.post_process_masks.return_value = [np.array([[Tensor(first)]], dtype=object)]
+                model = Mock(side_effect=[initial, object()])
+                retry = np.zeros_like(first)
+                retry[3:5, 3:5] = True
+                with patch("grounded_sam2_worker.alternate_region_mask", return_value=(retry, .7)):
+                    _, _, instances = segment_boxes(raw.getvalue(), (8, 8, [item]), processor, model, "cpu")
+                self.assertEqual(model.call_count, 2)
+                self.assertIs(model.call_args.kwargs["image_embeddings"], initial.image_embeddings)
+                self.assertTrue(model.call_args.kwargs["multimask_output"])
+                self.assertEqual([(m["areaPx"], m["predictedIoU"]) for m in instances], [(4, .7)])
 
     @unittest.skipIf(np is None, "requires NumPy")
     def test_mask_alternatives_require_confidence_bounded_support_and_novel_pixels(self):
