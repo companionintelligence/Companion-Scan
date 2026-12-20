@@ -66,6 +66,7 @@ import type {
   FloorPlanAlignment, FloorPlanFile, FloorPlanManifest, FloorPlanObject, FloorPlanOpening, FloorPlanRoom, FloorPlanUnits,
   FloorPlanWall, ObjectBox, Quat, ScanManifest, SceneSource, Vec3,
 } from '../src/world/types.ts'
+import { fitWallExtents } from './mesh_wall_extent.ts'
 import { questRoomMesh, type QuestRoomMesh } from './quest_room.ts'
 import { renderFloorPlanSvg } from './floor_plan_svg.ts'
 import { readObjectBox, readQuat, readSidecarDetections, readVec3, type SidecarDetection } from './world/sidecar_detections.ts'
@@ -865,6 +866,7 @@ export interface ScenePlaneInput {
   /** The outline in the scan frame: the plane's own `outline`, else its `polygon` carried through its pose. */
   outline: Vec3[]
   questExtent?: true
+  questWallExtent?: true
 }
 
 export interface SceneVolumeInput {
@@ -996,7 +998,9 @@ export function scenePlanSource(original: Record<string, unknown>): ScenePlanSou
     const label = sceneLabelOf(record)
     if (label === 'floor' || label === 'wall' || label === 'ceiling') epochs.add(record['epoch'])
     const extent = g['source'] === 'meta-openxr' && label === 'floor' && record['boundary'] === 'extent'
-    planes.push({ id, label, position, rotation, outline, ...(extent ? { questExtent: true as const } : {}) })
+    const wallExtent = g['source'] === 'meta-openxr' && label === 'wall' && record['boundary'] === 'extent'
+    planes.push({ id, label, position, rotation, outline, ...(extent ? { questExtent: true as const } : {}),
+      ...(wallExtent ? { questWallExtent: true as const } : {}) })
   }
   if (!planes.some((plane) => plane.label === 'floor' || plane.label === 'wall')) return null
   const floors = planes.filter(p => p.label === 'floor')
@@ -1138,13 +1142,25 @@ function meshWallRoom(scene: ScenePlanSource) {
   if (walls.length < 3 || walls.length > 96) return null
   const bottom = walls.map(p => Math.min(...p.outline.map(v => v.y)))
   const top = walls.map(p => Math.max(...p.outline.map(v => v.y)))
-  const lo = Math.min(...bottom), hi = Math.max(...top)
+  let lo = Math.min(...bottom), hi = Math.max(...top)
   const tolerance = 0.08
-  if (hi - lo < 1.8 || Math.max(...bottom) - lo > tolerance || hi - Math.min(...top) > tolerance ||
+  const level = Math.max(...bottom) - lo <= tolerance && hi - Math.min(...top) <= tolerance
+  let polygon = level ? closedWallLoop(scene.planes, lo) : null
+  let meshFit: FloorPlanRoom['meshFit']
+  if (!polygon) {
+    if (!walls.every(p => p.questWallExtent && p.outline.length === 4)) return null
+    const segments = walls.map(verticalSegment).filter(w => w !== null)
+    if (segments.length !== walls.length) return null
+    const fit = fitWallExtents(segments, mesh)
+    if (!fit) return null
+    lo = fit.lo
+    hi = fit.hi
+    polygon = fit.polygon
+    meshFit = fit.meshFit
+  }
+  if (hi - lo < 1.8 ||
       (scene.floorY !== null && Math.abs(scene.floorY - lo) > tolerance) ||
       (scene.ceilingY !== null && Math.abs(scene.ceilingY - hi) > tolerance)) return null
-  const polygon = closedWallLoop(scene.planes, lo)
-  if (!polygon) return null
   const boundary = edges(polygon)
   const { area, perimeter } = polygonMeasures(polygon)
   const { positions: p, indices } = mesh
@@ -1192,7 +1208,7 @@ function meshWallRoom(scene: ScenePlanSource) {
         (level.maxZ - level.minZ + 1) / 10 < span(polygon.map(p => p[1])) / 2) return null
   }
   const mean = (cells: Map<number, number>) => [...cells.values()].reduce((a, b) => a + b, 0) / cells.size
-  return { polygon, area, perimeter, floor: mean(floor.cells), ceiling: mean(ceiling.cells) }
+  return { polygon, area, perimeter, floor: mean(floor.cells), ceiling: mean(ceiling.cells), meshFit }
 }
 
 /** Cut the measured mesh in the same tracking epoch as the floor. Preserve gaps between segments. */
@@ -1332,7 +1348,8 @@ export function buildScenePlan(scene: ScenePlanSource): FloorPlanFile {
   const ceilingHeights = scene.planes.filter((plane) => plane.label === 'ceiling').map((plane) => plane.position.y)
   const recovered = meshWallRoom(scene)
   if (recovered) {
-    rooms.push({ polygon: recovered.polygon, areaM2: round2(recovered.area), method: 'wall-loop' })
+    rooms.push({ polygon: recovered.polygon, areaM2: round2(recovered.area), method: 'wall-loop',
+      ...(recovered.meshFit ? { meshFit: recovered.meshFit } : {}) })
     perimeter += recovered.perimeter
   }
   const floorZ = scene.floorY ?? (floorHeights.length > 0 ? Math.min(...floorHeights) : recovered?.floor ?? null)
@@ -1381,7 +1398,9 @@ export function buildScenePlan(scene: ScenePlanSource): FloorPlanFile {
     ? meshSection(scene.measuredMesh, floorZ, ceilingZ) : undefined
   const extent = scene.planes.find(p => p.questExtent)
   const notice = recovered
-    ? '. Estimated outline from a closed wall loop. Native mesh confirms the floor and ceiling levels. No floor contour was supplied.'
+    ? '. Estimated outline from a closed wall loop. Native mesh confirms the floor and ceiling levels. No floor contour was supplied.' +
+      (recovered.meshFit ? ' Mesh returns corroborate adjusted wall extents.' : '') +
+      (recovered.meshFit?.rescanEdge !== undefined ? ' One occluded side of a narrow pier relies on its wall plane alone. Rescan that side.' : '')
     : !extent ? '' : extent.outline.length
       ? '. Estimated floor outline from a closed wall loop. Quest supplied only the floor bounds.'
       : '. Quest supplied only the floor bounds and the walls did not establish a single room. Rescan the floor and walls.'

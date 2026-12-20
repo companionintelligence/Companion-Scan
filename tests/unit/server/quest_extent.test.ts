@@ -151,3 +151,96 @@ test('unsupported walls, surfaces or epochs never manufacture a floor or ceiling
     assert.deepEqual(result.missingCoverage, ['floor', 'ceiling', 'walls'])
   }
 })
+
+// The SDK may pad all the walls beyond both horizontal levels, even though
+// independent triangles cover those levels and run up the wall faces.
+function nativeShell() {
+  const loop: Pair[] = [[0, 0], [4, 0], [4, -2], [0, -2]]
+  const records = walls(loop)
+  for (const { corners } of records) {
+    for (const p of corners) p[1] = p[1] ? 3.8 : -0.25
+  }
+  for (const p of records[0]!.corners) if (p[0] === 4) p[0] += 0.12
+  const meta = meshRoom(records, 4)
+  meta.roomMesh.indices.length = 12
+  for (let i = 0; i < 4; i++) {
+    const j = (i + 1) % 4
+    meta.roomMesh.indices.push(i, j, i + 4, j, i + 4, j + 4)
+  }
+  return { meta, records }
+}
+
+test('measured vertical returns can corroborate padded Quest wall extents and trim a crossing', () => {
+  const { meta } = nativeShell()
+  const raw = structuredClone(meta)
+  const result = plan(meta)
+  assert.equal(result.areaM2, 8)
+  assert.equal(result.rooms[0]?.method, 'wall-loop')
+  assert.equal(result.ceilingHeightM, 2.48)
+  assert.match(result.disclaimer, /extent/i)
+  assert.deepEqual(result.rooms[0]?.meshFit, { adjustedExtents: true })
+  assert.deepEqual(meta, raw)
+})
+
+test('never pad across a break, silently trim a contour or trust only horizontal returns', () => {
+  const { meta, records } = nativeShell()
+  const noVertical = structuredClone(meta)
+  noVertical.roomMesh.indices.length = 12
+  const mixed = structuredClone(meta)
+  mixed.sceneGraph.planes[0]!.boundary = 'contour'
+  const missingWall = structuredClone(meta)
+  missingWall.roomMesh.indices.length -= 6
+  const stale = structuredClone(meta)
+  stale.roomMesh.epoch++
+  const gap = structuredClone(records)
+  for (const p of gap[0]!.corners) if (p[0]! > 4) p[0] = 3.90
+  const partial = structuredClone(records)
+  for (const p of partial[1]!.corners) if (p[1]! < 0) p[1] = 0.15
+  for (const broken of [noVertical, mixed, missingWall, stale,
+    ...[gap, partial, [...records, records[2]!], records.slice(1)].map(r => ({
+      roomMesh: meta.roomMesh, sceneGraph: meshRoom(r).sceneGraph,
+    }))]) assert.equal(plan(broken).areaM2, null)
+})
+
+function pierShell(continuous: boolean, omit: number[] = []) {
+  // A short pier protrudes from a backing wall. Its cap separates two
+  // full-height returns. The mesh samples the whole perimeter except omit.
+  const ring: Pair[] = [[0, 0], [4, 0], [4, -2], [2.12, -2], [2.12, -1.35], [2, -1.35], [2, -2], [0, -2]]
+  const segments = walls(ring)
+  if (continuous) {
+    segments[2] = walls([[4, -2], [0, -2]])[0]!
+    segments.splice(6, 1)
+  }
+  for (const { corners } of segments) for (const p of corners) p[1] = p[1] ? 3.8 : -0.25
+  const meta = meshRoom(segments, 4)
+  meta.roomMesh.indices.length = 12
+  for (const [i, [x, z]] of ring.entries()) {
+    if (omit.includes(i)) continue
+    const [u, v] = ring[(i + 1) % ring.length]!
+    const n = meta.roomMesh.positions.length / 3
+    meta.roomMesh.positions.push(x, 0, z, u, 0, v, x, 2.5, z, u, 2.5, v)
+    meta.roomMesh.indices.push(n, n + 1, n + 2, n + 1, n + 2, n + 3)
+  }
+  return meta
+}
+
+test('a measured pier can meet a continuous backing wall without losing its two corners', () => {
+  for (const continuous of [false, true]) {
+    const result = plan(pierShell(continuous))
+    assert.equal(result.areaM2, 7.92)
+    assert.equal(result.rooms[0]?.polygon.length, 8)
+    assert.equal(plan(pierShell(continuous, [3, 5])).areaM2, null)
+    assert.equal(plan(pierShell(continuous, [4])).areaM2, null)
+  }
+})
+
+test('a single occluded pier side needs the opposite side and cap and must be disclosed', () => {
+  const partial = plan(pierShell(false, [3]))
+  assert.equal(partial.areaM2, 7.92)
+  assert.match(partial.disclaimer, /occluded/i)
+  const room = partial.rooms[0]!
+  const edge = room.meshFit?.rescanEdge
+  assert.ok(edge !== undefined)
+  assert.ok([edge, (edge + 1) % room.polygon.length].every(i => Math.abs(room.polygon[i]![0] - 2.12) < .001))
+  assert.equal(plan(pierShell(false, [2])).areaM2, null)
+})

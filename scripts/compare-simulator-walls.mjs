@@ -5,6 +5,7 @@
  */
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { distance, edges, pointSegmentDistance } from '../server/agent_mcp/spatial_geometry.ts'
 import { questCamera, questRoom } from '../server/quest_room.ts'
 import { floorPlanFromScenePlanes } from '../server/floor_plan.ts'
 import { trimSimulatorPadding } from './lib/simulator-wall-padding.mjs'
@@ -41,12 +42,29 @@ async function fit(folder, destination, trim = false) {
 const directed = (a, b) => Math.max(...a.map(([x, y]) =>
   Math.min(...b.map(([u, v]) => Math.hypot(x - u, y - v)))))
 
+// Extra corners can inflate vertex-to-vertex distances. Keep that metric
+// and also sample the actual outline in both directions at 2 cm or less.
+function boundaryWorst(a, b) {
+  let worst = 0
+  const lines = edges(b)
+  for (const [from, to] of edges(a)) {
+    const samples = Math.max(1, Math.ceil(distance(from, to) / .02))
+    for (let j = 0; j < samples; ++j) {
+      const p = from.map((v, k) => v + (to[k] - v) * j / samples)
+      worst = Math.max(worst, Math.min(...lines.map(line => pointSegmentDistance(p, line))))
+    }
+  }
+  return worst
+}
+
 function compare(plan, corners, area) {
   if (!plan || plan.areaM2 === null || plan.rooms.length !== 1) return null
   if (plan.units !== 'm' || plan.frame !== 'scan' || plan.upAxis !== 'y') throw new Error('Incompatible plan frame')
   const outline = plan.rooms[0].polygon
   return {
     areaM2: plan.areaM2,
+    ...(plan.rooms[0].meshFit ? { meshFit: plan.rooms[0].meshFit } : {}),
+    boundaryWorstM: +Math.max(boundaryWorst(outline, corners), boundaryWorst(corners, outline)).toFixed(3),
     absoluteErrorPct: +(100 * Math.abs(plan.areaM2 / area - 1)).toFixed(2),
     cornerWorstM: +Math.max(directed(outline, corners), directed(corners, outline)).toFixed(3),
   }
@@ -86,5 +104,7 @@ console.table(results.map(({ tag, pointOnly, meshAndWalls, paddingTrial }) => ({
   wallErrorPct: meshAndWalls?.absoluteErrorPct ?? null,
   pointWorstM: pointOnly?.cornerWorstM ?? null,
   wallWorstM: meshAndWalls?.cornerWorstM ?? null,
+  boundaryWorstM: meshAndWalls?.boundaryWorstM ?? null,
+  rescanEdge: meshAndWalls?.meshFit?.rescanEdge ?? null,
   ...(trial ? { trialErrorPct: paddingTrial?.absoluteErrorPct ?? null, trialWorstM: paddingTrial?.cornerWorstM ?? null } : {}),
 })))

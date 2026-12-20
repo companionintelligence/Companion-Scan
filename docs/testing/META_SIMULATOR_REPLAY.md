@@ -120,11 +120,15 @@ See [the alignment and replay checks](../../tests/unit/server/combine_tracked_ro
 
 The [scene plan job](../../server/floor_plan.ts) gives an observed Quest floor contour priority. A rectangular floor extent still requires an unambiguous wall loop within its bounds. Only **when the floor plane is absent** can the job estimate a room from walls and the native mesh. It runs automatically when generating a scene plan, including a rerun on a saved scan with the original sidecar.
 
-The estimate requires all of the following.
+The original [closed wall loop](../../tests/unit/server/quest_extent.test.ts) requires all of the following.
 
 - Meta OpenXR structural planes and native mesh agree on a single tracking epoch. Between 3 and 96 walls form one simple closed loop. Each endpoint has exactly one partner within 8 cm and lies within 8 cm of the intersecting corner. No gaps are bridged.
 - Wall bottoms and tops agree to 8 cm at each level, the room is at least 1.8 m high, and every referenced mesh vertex lies inside the shell within 8 cm.
 - Near-horizontal mesh faces within 8 cm of each level cover at least 1 m² and 15% of the enclosed area, spanning at least half the room in each horizontal axis. A 10 cm grid counts overlapping observations once. More than 250,000 candidate grid tests causes the fit to abstain.
+
+When wall rectangles include padding, the [second fit](../../server/mesh_wall_extent.ts) can use the measured mesh levels if every wall rectangle spans both levels within 8 cm. It clips up to 16 cm of overhang where the observed wall lines cross. It never extends a join across more than 8 cm of missing wall. Near-vertical triangles within 8 cm of each edge must span 65% of room height and occupy at least 11 of 20 horizontal strips. The same horizontal support, epoch, containment and simple loop checks still apply.
+
+A narrow pier may meet a continuous backing wall at two measured intersections. The [pier regressions](../../tests/unit/server/quest_extent.test.ts) require an inward projection with a cap and two observed sides. If just one side lacks corroborating triangles, the estimated outline keeps that side but the disclaimer and `rooms[i].meshFit.rescanEdge` call for a rescan. The index starts at zero and refers to the segment from that vertex to the next. A final index wraps to vertex zero. The plan preserves the unadjusted wall observations.
 
 Room geometry comes from the wall intersections. Mesh cells supply the missing heights. The result carries the `wall-loop` estimate label in the plan, editor and MCP confidence. A failed check leaves the native plan incomplete. It never turns a table, the mesh bounds or a walk path into a room.
 
@@ -136,9 +140,9 @@ node scripts/compare-simulator-walls.mjs "$SUITE" "$POINTS" "$WALLS"
 node --test tests/unit/server/quest_extent.test.ts
 ```
 
-The second run passes only the wall records, mesh and tracking metadata through the Quest validator and production plan writer. It reads the withheld floor contour for scoring after solving. Both comparisons stay in the same metric frame. Maximum corner error uses nearest vertices in both directions. A null wall score means the estimator declined a room. The point-only baseline remains separate.
+The second run passes only the wall records, mesh and tracking metadata through the Quest validator and production plan writer. It reads the withheld floor contour for scoring after solving. Both comparisons stay in the same metric frame. Maximum corner error uses nearest vertices in both directions. A second metric, `boundaryWorstM`, samples both perimeters at intervals up to 2 cm and finds the greatest distance to the opposite outline. A null wall score means the estimator declined a room. The point-only baseline remains separate.
 
-In the nine-room replay the Game Room mesh projects to a 29.12 m² convex hull. Point samples alone yielded 28.22 m². The ten walls and native mesh yielded 37.89 m² against the withheld 37.95 m² contour, reducing worst corner error from 2.287 m to 0.023 m. Living Room also passed the wall checks. The other seven scenes abstained. This measures agreement between related simulator signals. Physical accuracy still needs a tape or survey reference.
+In the nine-room replay the Game Room mesh projects to a 29.12 m² convex hull. Point samples alone yielded 28.22 m². The ten walls and native mesh yielded 37.89 m² against the withheld 37.95 m² contour, reducing worst corner error from 2.287 m to 0.023 m. Living Room also passed the original wall checks. The [wall replay](../../scripts/compare-simulator-walls.mjs) estimated seven additional outlines from padded extents. Office still needs another view of one pier side. Trapezoidal Room contained a mesh-supported pier absent from the simpler floor reference, a local boundary difference of 56 cm despite an area error under 3%. This measures agreement between related simulator signals. Physical accuracy still needs a tape or survey reference.
 
 ## Replay colour and depth together
 
