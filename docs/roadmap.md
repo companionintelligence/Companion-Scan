@@ -130,6 +130,16 @@ known-failures baseline" for what that file is and how the gate uses it.
 
 Realistic next steps that build directly on shipped surfaces.
 
+### Field surveys and step-by-step work
+
+Use [the six-panorama comparison and model decisions](testing/FIELD_DETECTION.md) to choose the next trial. These are development results. The [survey guide](pipelines/nature-mapping.md) and [spatial model review](pipelines/spatial-model-review.md) define the workflows and checks.
+
+1. **P0 · Find the right subject.** Offer separate wide and close-up prompts for a garden, forest, kitchen and PC bench. Save the exact prompt, model revision and source frame with each result. Keep conflicting labels in photo review. Count wrong-context suggestions and duplicate objects alongside misses.
+2. **P0 · Link evidence across distance.** Start at a plot, trail segment, counter or chassis. Select one patch, ingredient or slot, take a second angled view, then attach a detail. Preserve unplaced photos offline. Require independent geometry for 3D placement. Test adjacent shrubs, two similar DIMMs, a divided ingredient and reacquisition after tracking loss.
+3. **P0 · Keep uncertainty visible.** A descriptive short list can be useful even when species or part number remains unknown. Require confirmation before changing the inventory. Keep precise locations, EXIF, serials and private work images out of public shares and default agent responses.
+4. **P1 · Revisit and compare.** Add a dated map, list and evidence view with a prior-stage overlay. Register overlapping local segments to measured landmarks, retain uncertainty, and test a reversed route. Allow coarse geography to re-rank a taxon only by choice. Preserve the image-only candidates, taxonomy version and user decisions. Compare cultivated and wild plants separately.
+5. **P1 · Qualify specialist models.** Compare small custom segmentation exports with fixed and prompted baselines on independent sites, kitchens and boards. Verify vocabulary, precision, device, memory, latency, mask quality and identity continuity before allowing automatic jobs or pool scheduling. Use reviewed observations for any training set only with permission.
+
 ### Scene review and delivery
 
 The [SpAItial and Pointorama comparison](testing/SCENE_REVIEW_PARITY.md) links each gap to current tests and nine room replays. See [capture, quality and compute](testing/RECONSTRUCTION_REVIEW.md), [object review](testing/OBJECT_IDENTITY_REVIEW.md), [room packages](testing/ROOM_PACKAGE.md) and [plan corrections](../tests/unit/server/floor_plan_review.test.ts) for implementation and checks.
@@ -329,6 +339,10 @@ explain its next action without exposing a token. Extend the
 ## Later / Exploratory
 
 Promote a pilot only when its exit check passes. Keep the existing manual path available on every refusal. “Implemented” below means a change with a regression test in this branch. Physical trials, hosted services and third-party integrations require separate evidence.
+
+### Field and workspace experiments
+
+Use the [research matrix](pipelines/spatial-model-review.md) to gate each experiment. Compare panoramic features across seams, a four-view splat against a trained one, and stage retrieval against literal object search. Require a measured reference for CAD handoff. Keep motion forecasts separate from observations. Try regional retrieval and leaf-change features only on held-out visits with the necessary model and dataset rights. Do not promote a pilot solely on these development panoramas.
 
 ### First pilots · Find, hand off and deliver one Place
 

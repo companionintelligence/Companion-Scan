@@ -1,0 +1,347 @@
+{
+  "method": "One camera center per panorama, 90\u00b0 horizontal field of view at 960 \u00d7 720 pixels, yaw in 45\u00b0 steps. Count each proposal per view, including any marked for review. Matching requires a compatible label and a mask containing the selected pixel. A mask may claim only one point in a view. Scores at 0.45 and 0.60 use postfiltering. Timings use the worker frame interval and include the first frame in each batch. Thirty manually selected points on familiar scenes informed the context prompts. This is a diagnostic, not a held-out accuracy estimate. TV counts as a monitor and handbag as a bag. Single-center rotation does not establish metric depth.",
+  "models": {
+    "rf-detr-seg-small": {
+      "Roboflow/rf-detr-seg-small": "f4dbd7b1421861b638a68ceb50dbde7d64395307"
+    },
+    "grounded-sam2": {
+      "IDEA-Research/grounding-dino-tiny": "a2bb814dd30d776dcf7e30523b00659f4f141c71",
+      "facebook/sam2.1-hiera-tiny": "de431c4043854a71d8101e17995dfe596bf101a5"
+    }
+  },
+  "graphSha256": {
+    "yolo26-seg": "d4a4da5077847338d50788670b6a81f8f5525b516399bb656247a87b64f85964",
+    "yolo11-seg": "f2616a376c3999dfecad4e1e4488c7a2729edf1c74081e74fdc9bdff4a1d6547",
+    "yolov8-seg": "cb1e689c548b3fa019691c9c1762f38a76276981ce75d31f6c5aae396dbff78b"
+  },
+  "scenes": {
+    "suburban_garden": {
+      "source": {
+        "scene": "suburban_garden_4k",
+        "source": "suburban_garden_4k.exr",
+        "sha256": "fe13dafff24598869e908a9e4fc73b5b8f2cf973767774be76a108e5a8f2171c",
+        "exposure": 1.7107559599371844,
+        "href": "https://polyhaven.com/a/suburban_garden",
+        "width": 4096,
+        "height": 2048
+      },
+      "authors": "Dimitrios Savva, Jarod Guest",
+      "primaryYawDeg": 90,
+      "pointsLabelXY": [
+        [
+          "shrub",
+          251,
+          389
+        ],
+        [
+          "shrub",
+          382,
+          414
+        ],
+        [
+          "shrub",
+          479,
+          399
+        ],
+        [
+          "shrub",
+          549,
+          397
+        ],
+        [
+          "flower",
+          217,
+          452
+        ]
+      ],
+      "jpegSha256ByYaw": [
+        "d85f7f662158ee79d3236aa6c6fb2646c2bd0598a1d3252f955abd768af4ba92",
+        "37e0c5fed0ad9fab79a0d751926637e20c85cce14e8212c417af4e952ca3f75a",
+        "0afddb5a076785942170876dcb1e9f256ab95683469841ee783a85e198af588f",
+        "bbd40db835d0a422cb595c05aed4541a24a081a09225f3338e723f6f96e6919b",
+        "5bebca0022332bf15e8eef95809b9c51406a31040c130ecc274c157671a6aef6",
+        "3415a97f7cce75d74f69bbaa60b99eda3fd74eb45ad56bbb927a77580edead95",
+        "b8b749230854b871b74766cee3083184c217bdcb850328f6e922835b33e4832e",
+        "2edb5035875b698efdaec3de803044302df92709c3e0b5eb246808f63075009e"
+      ],
+      "prompts": {
+        "field": "flower, leaf, seedling, shrub, fruit, vegetable, plant pot, raised bed, watering can, garden tool",
+        "negative": "motherboard, graphics card, memory module, cpu cooler, power supply, computer case, fan, ssd, cable, screwdriver, screw",
+        "context": "flower, shrub, tree, lawn, garden hose, hedge, fence, swimming pool, house, plant pot"
+      }
+    },
+    "forest_slope": {
+      "source": {
+        "scene": "forest_slope_4k",
+        "source": "forest_slope_4k.exr",
+        "sha256": "2567b84123dd236f91801409733e1812c41495e2a0b8dfde574291054497ac23",
+        "exposure": 1.525087529047621,
+        "href": "https://polyhaven.com/a/forest_slope",
+        "width": 4096,
+        "height": 2048
+      },
+      "authors": "Andreas Mischok",
+      "primaryYawDeg": 45,
+      "pointsLabelXY": [
+        [
+          "tree trunk",
+          254,
+          303
+        ],
+        [
+          "tree trunk",
+          389,
+          294
+        ],
+        [
+          "tree trunk",
+          615,
+          342
+        ],
+        [
+          "tree trunk",
+          792,
+          296
+        ],
+        [
+          "rock",
+          726,
+          244
+        ]
+      ],
+      "jpegSha256ByYaw": [
+        "e87812965e666196057417028fa439849af8411e05a8930a055ba81dea3fa90f",
+        "ce90adb30156cdeb3f811f83316ad164088c8d922095c8a78de1a50e9211ad45",
+        "d55ae37432460195cff1dfc4347d9cde2cac95e80104de7c7e71d5e4c948551d",
+        "2f4c1b92f4dfb8e627c53c425bf236f1232af04bd855ba57e852fdd6cc0e1b37",
+        "3ab1aac9eb6b3fadf021545693a7f3b091dcd378a95628c20209b8d1c332cfaf",
+        "6e3028eb031024add5e09e3d5e54556bfae4a0e4cb67846c8b4d1c1f14eb6e01",
+        "d0d5d4f9112adca83c3c3c6535a75d0086a4e46fb1ee684ee237b70f3f312bb9",
+        "181232e79735638942557a30d68e7f65072ea4fe1bddcef5f3754eea7884a74a"
+      ],
+      "prompts": {
+        "field": "tree trunk, fallen log, stump, fern, moss, mushroom, pine cone, wildflower, rock, trail sign",
+        "negative": "cutting board, kitchen knife, bowl, pot, frying pan, spatula, whisk, bottle, onion, tomato, egg, bread",
+        "context": "tree trunk, tree stump, rock, branch, forest path, moss, bush, fallen log"
+      }
+    },
+    "kiara_interior": {
+      "source": {
+        "scene": "kiara_interior_4k",
+        "source": "kiara_interior_4k.exr",
+        "sha256": "cb8b049429553640ca6445b39df3a688941164b15ebcd9b367c4ca9524892929",
+        "exposure": 5.848944395578435,
+        "href": "https://polyhaven.com/a/kiara_interior",
+        "width": 4096,
+        "height": 2048
+      },
+      "authors": "Greg Zaal",
+      "primaryYawDeg": 135,
+      "pointsLabelXY": [
+        [
+          "refrigerator",
+          411,
+          289
+        ],
+        [
+          "cabinet",
+          545,
+          443
+        ],
+        [
+          "cabinet",
+          748,
+          411
+        ],
+        [
+          "kettle",
+          622,
+          346
+        ],
+        [
+          "chair",
+          938,
+          409
+        ]
+      ],
+      "jpegSha256ByYaw": [
+        "dc84d13ac44f2361d893a6caef159c2887381bc9fc9f29cd5f958b007a30ee83",
+        "a3ee63870aaab84689aa4edb8fffa1678746e422eab264d426cbc405ff3868fa",
+        "b07f86b72547f052d75f7705eaa9f7a6c2d4e868106a30ae10a80d1ad2ae4913",
+        "51f36b4b2098c7372f1be68764f98b23650ae5b75e7002c5c634e672fc88eaa8",
+        "9d66b27a64ffa35e2720453adf3263979d758183db5a0188366acd434cccda46",
+        "104866c463dea52db8132f5c84bf5a5a13f1f7dca49b70f10e3d6f8e2434c294",
+        "8e9ab1085826469898ce2d70220b19ea705130f538178be8e8601a9507156aff",
+        "185b5f39ca82b60afc2926f6674d78244462116901f31773c2d2e348d3905a8b"
+      ],
+      "prompts": {
+        "field": "cutting board, kitchen knife, bowl, pot, frying pan, spatula, whisk, bottle, onion, tomato, egg, bread",
+        "context": "refrigerator, oven, sink, kitchen counter, cabinet, dining table, chair, kettle, bowl, bottle, mug, flower"
+      }
+    },
+    "glasshouse_interior": {
+      "source": {
+        "scene": "glasshouse_interior_4k",
+        "source": "glasshouse_interior_4k.exr",
+        "sha256": "cc5646ada83c13dcb53329f3fed40a2a55af3a24e2d3275b67048224e02a108c",
+        "exposure": 0.40581568426878645,
+        "href": "https://polyhaven.com/a/glasshouse_interior",
+        "width": 4096,
+        "height": 2048
+      },
+      "authors": "Dario Barresi",
+      "primaryYawDeg": 135,
+      "pointsLabelXY": [
+        [
+          "flower",
+          301,
+          455
+        ],
+        [
+          "refrigerator",
+          925,
+          522
+        ],
+        [
+          "kettle",
+          603,
+          407
+        ],
+        [
+          "oven",
+          583,
+          480
+        ],
+        [
+          "dining table",
+          160,
+          555
+        ]
+      ],
+      "jpegSha256ByYaw": [
+        "99d3e6f7f0734215b65b95a3bf5711f54e25914eda3ac00e9374e3ebebe8f645",
+        "06a36bfd01be196ed8911f13bba81ab11339617f98827a52c1f2fd3eb70cb555",
+        "9f333f10f52d43f59d949d1772db8460b8878f7e696d9db6303084798fb7def0",
+        "1242f68c0c591d0edf89a9a94ddbcd0155e83195f46a394d2aaf156c17fd16e2",
+        "07cb6e8d7be499898e9632c9e91fefae4655f47d19c7ec454cab1f0bd9d966ee",
+        "0405e07a1548f29f4b039a164bc2acdb407c721dadd301678457d3dbe3006964",
+        "ae0399b8495e76b1e39055dea013665ea07fe79060f7741f08899bcdc0278136",
+        "ea508d2f394f4ed80041c9948691850d3855a1eb6bd0eaa364c3937b52a454e2"
+      ],
+      "prompts": {
+        "field": "flower, leaf, seedling, shrub, fruit, vegetable, plant pot, raised bed, watering can, garden tool",
+        "context": "refrigerator, oven, sink, kitchen counter, cabinet, dining table, chair, kettle, bowl, bottle, mug, flower"
+      }
+    },
+    "poly_haven_studio": {
+      "source": {
+        "scene": "poly_haven_studio_4k",
+        "source": "poly_haven_studio_4k.exr",
+        "sha256": "bbe1f503a6a302ad35ceb24c0f38f5b89c60d256781b0606b7f2215a9d06dd16",
+        "exposure": 0.6524479947536785,
+        "href": "https://polyhaven.com/a/poly_haven_studio",
+        "width": 4096,
+        "height": 2048
+      },
+      "authors": "Greg Zaal",
+      "primaryYawDeg": 225,
+      "pointsLabelXY": [
+        [
+          "monitor",
+          359,
+          358
+        ],
+        [
+          "monitor",
+          508,
+          368
+        ],
+        [
+          "computer case",
+          257,
+          628
+        ],
+        [
+          "computer case",
+          143,
+          628
+        ],
+        [
+          "chair",
+          520,
+          497
+        ]
+      ],
+      "jpegSha256ByYaw": [
+        "8bf06bc12026e7236fb2310971dfae5bce1991f69e3c780f91070d31cc186917",
+        "1ea8183e0fd9bdfc75b2bebb68a7d773462f45d3c1e74c312ac9e92fcc17ac14",
+        "b5fec1ee4d536235b9df8c907ba211ef447390c4de400b78f6e121d06b12e6fa",
+        "0c761d7f256a5d2792acd7660d30247bfd81ac56c16604f774e20ff03d2f01fe",
+        "6ca25e5e6482121cfdcaab51dc66cd757ac7bcc5a4390d837d34e4e79add4096",
+        "286c20ba4bc5d6da56227ecb53939961c4fd20a26196a8bf995e626209933bb3",
+        "7d648f37a32d440bf8b3d4d098ca1417ee984f118c24f6d81cc7d7cd1d272eda",
+        "e28b0a4786a05b8e1157b158049a40f4a09c710a0663e8f005da93d440f0bc0b"
+      ],
+      "prompts": {
+        "field": "motherboard, graphics card, memory module, cpu cooler, power supply, computer case, fan, ssd, cable, screwdriver, screw",
+        "negative": "tree trunk, fallen log, stump, fern, moss, mushroom, pine cone, wildflower, rock, trail sign",
+        "context": "computer case, computer monitor, keyboard, mouse, desk, chair, desk lamp, headphones, cable, fan"
+      }
+    },
+    "workshop": {
+      "source": {
+        "scene": "workshop_4k",
+        "source": "workshop_4k.exr",
+        "sha256": "b80be7c2cc43afd8e7feca2254118d192cc357f299d06fe833a7d307014853af",
+        "exposure": 1.7769425657478763,
+        "href": "https://polyhaven.com/a/workshop",
+        "width": 4096,
+        "height": 2048
+      },
+      "authors": "Dimitrios Savva, Jarod Guest",
+      "primaryYawDeg": 180,
+      "pointsLabelXY": [
+        [
+          "work glove",
+          905,
+          684
+        ],
+        [
+          "saw",
+          323,
+          385
+        ],
+        [
+          "shelf",
+          483,
+          356
+        ],
+        [
+          "light",
+          501,
+          119
+        ],
+        [
+          "bag",
+          889,
+          445
+        ]
+      ],
+      "jpegSha256ByYaw": [
+        "4cc580bedadf7892612b0d183d6e02da391f9f6ffee0445d7c457a125c820714",
+        "0100e63ca200fc7e9a60777a992f46719c30a260cc15ec118a14322bed3fb6f4",
+        "4a2fd7bca002337487a995eddda37a7ccc9125cd7cd64e605530db27cd5cae7d",
+        "f11baa85c1e324ac98cde919ae42de44da47dc966fc6e4e7cf7f72d25c9ec8d8",
+        "65819240053cc9af8457435d0f319f6d6f878c797399deb44aefc2cf375a89d8",
+        "2d5c60af0181663f541114c28a614d2ad799b333367e49c65b732ace45215a32",
+        "f263e4792fffb67418bf7d70858d7c80eac910cb494df153b690a7f6a32307bc",
+        "d872436123d7d1e9b5a4a5060ef8724076d3169ed9827237fcb8f2a8aa084b9e"
+      ],
+      "prompts": {
+        "field": "motherboard, graphics card, memory module, cpu cooler, power supply, computer case, fan, ssd, cable, screwdriver, screw",
+        "negative": "flower, leaf, seedling, shrub, fruit, vegetable, plant pot, raised bed, watering can, garden tool",
+        "context": "work glove, saw, shelf, fluorescent light, bag, screwdriver, cable, workbench, hammer, drill, wrench, vise"
+      }
+    }
+  }
+}
