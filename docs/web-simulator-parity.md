@@ -135,6 +135,8 @@ The [estimator](../scripts/webxr_stereo.py) rejects a change of tracking frame o
 
 The [sparse-patch tests](../tests/unit/python/test_webxr_stereo.py) cover isolated peaks, image borders, narrow streaks, holes, slopes and depth steps. Before combining views, a sample needs depth on at least 41 of its 9 × 9 neighbouring rays, including itself. Their root mean square depth difference from the sample must be at most 5 cm. The GLB records these exclusions as `unsupportedPatch` for each accepted sweep. Thin objects or steep edges can lose coverage. Inspect the original photos for missing detail.
 
+The [reprojection tests](../tests/unit/python/test_webxr_stereo.py) compare the two side photos at the estimated position and at alternatives 10 cm nearer and farther along each centre ray. At least 25 pixels in a 7 × 7 patch must project into both photos for all three comparisons. The side views must agree more closely at the estimated depth and remain consistent with the centre photo. The estimator drops ambiguous samples and records their count as `ambiguousDepth` per accepted sweep. It never substitutes one of the alternatives. Exposure changes and repeating textures can still hide real surfaces or produce false matches.
+
 For a simulator comparison, create one new synthetic run with four camera positions in the same replay frame. Use `3,4,5,6` in Furniture-filled Room and L-shape Room and `0,1,2,3` elsewhere. Keep separate visits and rooms in separate runs.
 
 ```sh

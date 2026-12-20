@@ -299,20 +299,70 @@ def supported_patch(depth):
     return valid & (count >= 41) & (squared <= count*.05**2)
 
 
+def reprojection_support(rows, images, depth):
+    """Check whether the two side views agree better here than 10 cm along the ray either way."""
+    k, pos, rot = camera(rows[1])
+    h, w = depth.shape
+    y, x = np.indices(depth.shape, dtype='float32')
+    x = (x-k[0, 2])/k[0, 0]
+    y = (y-k[1, 2])/k[1, 1]
+    # A fixed displacement in 3D corresponds to a smaller axial depth
+    # change towards the edges of the camera.
+    delta = .10/np.sqrt(1+x*x+y*y)
+    valid = (depth > 0) & np.isfinite(depth)
+    gray = [cv2.cvtColor(img, cv2.COLOR_RGB2GRAY).astype('float32') for img in images]
+    cameras = []
+    for i in (0, 2):
+        intr, origin, basis = camera(rows[i])
+        R = intr @ basis.T @ rot
+        t = intr @ basis.T @ (pos-origin)
+        cameras.append((gray[i], R, t))
+
+    costs = []
+    for index, z in enumerate((depth, depth-delta, depth+delta)):
+        sides = []
+        for pic, R, t in cameras:
+            u, v, d = ((a*x+b*y+c)*z+offset for (a, b, c), offset in zip(R, t))
+            valid &= (d > 0) & (u >= 0) & (u < d*(w-1)) & (v >= 0) & (v < d*(h-1))
+            div = np.where(d > 0, d, 1)
+            sides.append(cv2.remap(pic, (u/div).astype('float32'), (v/div).astype('float32'),
+                                   cv2.INTER_LINEAR))
+        costs.append(np.abs(sides[0]-sides[1]))
+        if index == 0:
+            # Both sides might see the same background behind an occluder.
+            middle = np.abs(sides[0]-gray[1]) + np.abs(sides[1]-gray[1])
+
+    def total(v):
+        return cv2.boxFilter(v, -1, (7, 7), normalize=False, borderType=cv2.BORDER_CONSTANT)
+
+    # Compare exactly the same directly observed pixels in every hypothesis.
+    # Require both a real margin in grey levels and a relative improvement
+    # over competing depths. Do not replace an ambiguous value with a guess.
+    count = total(valid.astype('float32'))
+    here, near, far = (total(np.where(valid, cost, 0.)) for cost in costs)
+    # Opposite views can share JPEG block alignment while the centre
+    # does not. Allow three grey levels of compression noise per side
+    # even if the side views happen to agree exactly.
+    anchor = total(np.where(valid, middle, 0.))
+    return (valid & (count >= 25) & (np.minimum(near, far) > 1.25*here + .25*count)
+            & (anchor < 3*here + 6*count))
+
+
 def combine(sweeps, rejected):
     """Merge accepted sweeps in one calibrated frame. Keep original samples only."""
     ref = sweeps[0][0][1]
     parts, ledger = [], []
-    for rows, points, rgb, _, weak, unsupported in sweeps:
+    for rows, points, rgb, _, weak, unsupported, ambiguous in sweeps:
         anchor = rows[1]
         require((anchor['arRunId'], anchor['epoch']) == (ref['arRunId'], ref['epoch']),
                 'Sweeps must share a tracking frame')
         conflicts = np.zeros(len(points), dtype=bool)
-        for other, _, _, depth, _, _ in sweeps:
+        for other, _, _, depth, _, _, _ in sweeps:
             if other is not rows:
                 conflicts |= in_free_space(points, other[1], depth)
-        ledger.append(dict(indices=[r['index'] for r in rows], raw=len(points)+weak+unsupported,
-                           lowSignal=weak, unsupportedPatch=unsupported, conflicts=int(conflicts.sum())))
+        ledger.append(dict(indices=[r['index'] for r in rows], raw=len(points)+weak+unsupported+ambiguous,
+                           lowSignal=weak, unsupportedPatch=unsupported, ambiguousDepth=ambiguous,
+                           conflicts=int(conflicts.sum())))
         parts.append((points[~conflicts], rgb[~conflicts]))
     xyz, colours = (np.concatenate(v) for v in zip(*parts))
     require(len(xyz), 'No consistent samples across sweeps')
@@ -350,7 +400,8 @@ def solve_sweeps(folder, groups):
         try:
             xyz, rgb, depth, _ = fuse(rows, images)
             signal = distinguishable(rows, images[1], depth)
-            keep = signal & supported_patch(depth)
+            supported = signal & supported_patch(depth)
+            keep = supported & reprojection_support(rows, images, depth)
             samples = keep[depth > 0]
             count = int(samples.sum())
             if count < max(256, .005*depth.size):
@@ -358,9 +409,9 @@ def solve_sweeps(folder, groups):
         except NoSupport as error:
             rejected.append(dict(indices=group, reason=str(error)))
             continue
-        strong = int(signal.sum())
+        strong, solid = int(signal.sum()), int(supported.sum())
         sweeps.append((rows, xyz[samples], rgb[samples], np.where(keep, depth, 0),
-                       len(xyz)-strong, strong-count))
+                       len(xyz)-strong, strong-solid, solid-count))
     require(len(sweeps) >= 2, 'Need two supported sweeps')
     return sweeps, rejected
 

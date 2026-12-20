@@ -202,7 +202,34 @@ class WebXRStereo(unittest.TestCase):
         self.assertEqual(meta['sweeps'][0]['count'], len(pts))
         for entry in meta['sweeps']:
             self.assertEqual(entry['raw'], entry['lowSignal'] + entry['unsupportedPatch']
-                             + entry['conflicts'] + entry['duplicates'] + entry['count'])
+                             + entry['ambiguousDepth'] + entry['conflicts'] + entry['duplicates'] + entry['count'])
+
+    def test_side_views_must_prefer_the_given_depth(self):
+        rows, images = self.load()
+        y, x = np.indices((240, 320))
+        truth = np.where(y < 120, 1.6, 3.2)
+        core = (x > 40) & (x < 280) & (np.abs(y-120) > 12)
+        # Both layers fit the texture, with the camera rotated into world -X.
+        good = stereo.reprojection_support(rows, images, truth)
+        self.assertGreater(good[core].mean(), .95)
+        for sign in (-1, 1):
+            biased = stereo.reprojection_support(rows, images, truth + sign*.10)
+            self.assertLess(biased[core].mean(), .05)
+        missing = truth.copy()
+        missing[:, 40:60] = 0
+        self.assertFalse(stereo.reprojection_support(rows, images, missing)[:, 40:60].any())
+
+    def test_identical_costs_and_unreflected_borders_cannot_confirm_depth(self):
+        rows, images = self.load()
+        same = [np.full_like(img, 145) for img in images]
+        z = np.full((240, 320), 1.6)
+        self.assertFalse(stereo.reprojection_support(rows, same, z).any())
+        # Matching side views cannot override a centre view occlusion.
+        blocked = [images[0], np.zeros_like(images[1]), images[2]]
+        self.assertFalse(stereo.reprojection_support(rows, blocked, z)[:100].any())
+        support = stereo.reprojection_support(rows, images, z)
+        self.assertFalse(support[:, :12].any())
+        self.assertFalse(support[:, -12:].any())
 
     def test_sparse_streaks_depth_steps_and_isolated_peaks_are_not_solid_surfaces(self):
         y, x = np.indices((64, 96))
