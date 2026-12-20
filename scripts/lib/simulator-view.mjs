@@ -23,13 +23,14 @@ export function neighbours(target, sources) {
 /** Reconstruct a target view from a registered mesh and ordered source photos.
  * Backproject pixel centres, including the two eyes' different principal points.
  * A secondary view may repair a gap, never overwrite the primary measurement. */
-export function projectView(target, sources) {
+export function projectView(target, sources, measureParallax = false) {
   const { w, h, depth } = target
   const rgb = Buffer.alloc(w * h * 3)
   const mask = new Uint8Array(w * h)
   const toWorld = world(target)
   assert.equal(depth.length, w * h)
   const tentative = new Uint8Array(w * h)
+  const parallax = measureParallax ? new Float32Array(w * h) : null
   assert(sources.length <= 255)
   for (const [index, source] of sources.entries()) {
     const { w: sw, h: sh, rgb: bytes } = source
@@ -85,6 +86,7 @@ export function projectView(target, sources) {
           }
           tentative[i] = index
         } else mask[i] = 1
+        if (parallax) parallax[i] = Math.max(0, 1 - dot * dot / lengths)
         rgb[3 * i] = Math.round(r / sum)
         rgb[3 * i + 1] = Math.round(g / sum)
         rgb[3 * i + 2] = Math.round(blue / sum)
@@ -94,12 +96,12 @@ export function projectView(target, sources) {
   for (let i = 0; i < mask.length; ++i) {
     if (tentative[i] && !mask[i]) rgb.fill(0, 3 * i, 3 * i + 3)
   }
-  return { rgb, mask }
+  return { rgb, mask, parallax }
 }
 
 /** A nearby camera can have exactly the same blind spot. Prefer sources
  * that see the missing part of the mesh, then seek additional positions
- * for corroboration. The probe uses only visibility, never target colour. */
+ * for corroboration. Use only mesh visibility, ray angles and agreement between sources. */
 export function supportingViews(target, ranked, first) {
   if (!ranked.length) return []
   // Odd stride keeps probe centres exactly on original target pixel centres.
@@ -114,24 +116,52 @@ export function supportingViews(target, ranked, first) {
     const at = x + y * target.w
     if (!first.mask[at]) depth[i] = target.depth[at]
   }
-  const options = ranked.slice(1).map(view => ({ view, mask: projectView(probe, [view]).mask }))
-  const selected = [ranked[0]]
-  const weights = new Float32Array(depth.length).fill(1)
-  while (selected.length < 6 && options.length) {
-    let best = -1, gain = 0
-    for (const [index, { view, mask }] of options.entries()) {
-      let benefit = 0
-      for (let i = 0; i < weights.length; ++i) benefit += weights[i] * mask[i]
-      // Diverse camera centres reduce the chance that one unmodelled
-      // foreground object supplies both votes at almost the same angle.
-      benefit /= 1 + separation(target, view) ** 2
-      if (selected.slice(1).some(other => separation(view, other) < .12)) benefit *= .1
-      if (benefit > gain) { best = index; gain = benefit }
+  const all = ranked.slice(1).map(view => {
+    const { mask, parallax } = projectView(probe, [view], true)
+    return { view, mask, parallax }
+  })
+  const choose = penalty => {
+    const options = all.slice()
+    const selected = [ranked[0]]
+    const weights = new Float32Array(depth.length).fill(1)
+    while (selected.length < 6 && options.length) {
+      let best = -1, gain = 0
+      for (const [index, { view, mask, parallax }] of options.entries()) {
+        let benefit = 0
+        for (let i = 0; i < weights.length; ++i) benefit += weights[i] * mask[i] / (1 + penalty * parallax[i])
+        // Diverse camera centres reduce the chance that one unmodelled
+        // foreground object supplies both votes at almost the same angle.
+        benefit /= 1 + separation(target, view) ** 2
+        if (selected.slice(1).some(other => separation(view, other) < .12)) benefit *= .1
+        if (benefit > gain) { best = index; gain = benefit }
+      }
+      if (best === -1) break
+      const [{ view, mask }] = options.splice(best, 1)
+      selected.push(view)
+      for (let i = 0; i < weights.length; ++i) if (mask[i]) weights[i] *= .35
     }
-    if (best === -1) break
-    const [{ view, mask }] = options.splice(best, 1)
-    selected.push(view)
-    for (let i = 0; i < weights.length; ++i) if (mask[i]) weights[i] *= .35
+    return selected
+  }
+  const broad = choose(0)
+  // Depth noise displaces a projected edge most when the rays disagree.
+  // A 7° change halves this alternative’s weight. Still compare against
+  // the broad set so a small nearby crop cannot starve wider coverage.
+  const close = choose(1 / Math.sin(7 * Math.PI / 180) ** 2)
+  if (broad.every((v, i) => v === close[i])) return broad
+  // Rank by corroborated rays in the holes, penalizing parallax.
+  const score = views => {
+    const { mask, parallax } = projectView(probe, views, true)
+    let utility = 0
+    for (let i = 0; i < mask.length; ++i) {
+      if (mask[i]) utility += 1 / (1 + 8 * parallax[i])
+    }
+    return utility
+  }
+  const selected = score(close) >= score(broad) ? close : broad
+  // A final independent view may confirm an oblique sample that the
+  // winning set could not verify. Keep earlier accepted pixels unchanged.
+  for (const view of selected === broad ? close : broad) {
+    if (!selected.includes(view)) return [...selected, view]
   }
   return selected
 }

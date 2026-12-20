@@ -103,3 +103,17 @@ test('neighbour selection looks for projected gaps, not repeated crops of the sa
   const selected = supportingViews(target, [first, redundant, useful], projectView(target, [first]))
   assert.deepEqual(selected, [first, useful])
 })
+
+test('prefer an aligned ray to a translated crop at similar range with equal visible support', () => {
+  const eye = camera(), gap = source()
+  gap.depth[3 * w + 4] = Infinity
+  const lateral = source(4, .29)
+  const axial = source()
+  axial.position[2] = axial.transform[2]![3] = .32
+  axial.depth.fill(2.32)
+  const first = projectView(eye, [gap])
+  // The nearer camera is offset sideways. A sparse test of projection
+  // support can favor the sharper on-axis photo even at greater range.
+  const order = supportingViews(eye, [gap, lateral, axial], first)
+  assert.equal(order[1], axial)
+})
