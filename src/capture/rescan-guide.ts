@@ -17,6 +17,8 @@ export type GuideSample = {
   tracking: boolean
   trackingOnly?: boolean
   cameraTimedOut?: boolean
+  /** Current XR8 segment only. Omitted for previews and other runtimes. */
+  webMapPoints?: number
   captureIndex: number
   planes?: RoomCoverage['counts']
   tags: GuideTag[]
@@ -33,6 +35,7 @@ type Goal =
   | { type: 'check'; tag: GuideTag; since: number }
   | { type: 'surface'; surface: Surface }
   | { type: 'practice' }
+  | { type: 'parallax' }
   | { type: 'coverage'; seen: number }
 
 /** A live focus can outlast a switch between the browser window and immersive UI.
@@ -71,6 +74,7 @@ function missingRing(sample: GuideSample, kind: string, keys: string[]) {
 export class RescanGuide {
   private goal?: Goal
   private tip = 0
+  private skipMap = false
   private readonly checked = new Set<string>()
   // A high ceiling or occluded surface can be out of reach. Defer only this
   // guide's prompt. Nothing is added to the walk, map, or Finish verdict.
@@ -95,6 +99,7 @@ export class RescanGuide {
 
   private choose(sample: GuideSample): Goal {
     if (this.find) return { type: 'find', kind: this.find, count: sample.tags.filter(t => t.kind === this.find).length }
+    if (!this.skipMap && sample.webMapPoints === 0 && !sample.trackingOnly) return { type: 'parallax' }
     const surface = this.missingSurface(sample)
     if (surface) return { type: 'surface', surface }
     if (sample.trackingOnly) return { type: 'practice' }
@@ -106,6 +111,7 @@ export class RescanGuide {
   /** Move to another target even when the fresh view was still inconclusive. */
   next(skipSurface = false) {
     if (this.goal?.type === 'practice') this.tip = Math.min(this.tip + 1, practice.length - 1)
+    if (skipSurface && this.goal?.type === 'parallax') this.skipMap = true
     if (skipSurface && this.goal?.type === 'surface') this.deferred.add(this.goal.surface)
     if (this.goal?.type === 'check') this.checked.add(this.goal.tag.key)
     this.goal = undefined
@@ -119,6 +125,7 @@ export class RescanGuide {
       this.scope = sample.scope
       this.goal = undefined
       this.tip = 0
+      this.skipMap = false
       this.checked.clear()
       this.deferred.clear()
       return result('Tracking changed', 'Checking the new view.')
@@ -128,11 +135,18 @@ export class RescanGuide {
       this.goal = undefined
       return result('Camera timed out', 'Save this walk, then restart to try the camera again.')
     }
+    if (this.goal?.type === 'parallax' && (sample.trackingOnly || sample.webMapPoints === undefined)) this.goal = undefined
     if (sample.trackingOnly && (this.goal?.type === 'check' || this.goal?.type === 'coverage')) this.goal = undefined
     if (sample.trackingOnly && this.goal?.type === 'surface' && !measured(sample)) this.goal = undefined
     if (this.goal?.type === 'practice' && (!sample.trackingOnly || this.missingSurface(sample))) this.goal = undefined
     const goal = this.goal ??= this.choose(sample)
     switch (goal.type) {
+      case 'parallax': {
+        const points = sample.webMapPoints ?? 0
+        return points > 0
+          ? result('Map points found', 'Current view · 0 → ' + points, [], true)
+          : result('Move the camera sideways.', 'Keep a detailed corner in view. No map points yet.', [], false, true)
+      }
       case 'practice': {
         const step = this.tip + 1
         return { ...result(practice[this.tip]!, 'Practice ' + step + ' of ' + practice.length + ' · No camera images'),

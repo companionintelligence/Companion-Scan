@@ -315,3 +315,15 @@ test('local change summary compares sightings only to the previous snapshot in t
   assert.deepEqual(walkChange('What changed?', prior, large)!.matches, ['private cabinet', 'oven'])
   assert.equal(walkChange('What changed in the other room?', prior, current), undefined)
 })
+
+test('XR8 local readiness flags a missing map instead of declaring an empty view complete', async t => {
+  t.mock.method(globalThis, 'fetch', () => assert.fail('local readiness must stay local'))
+  const signal = new AbortController().signal
+  const question = async (webMapPoints: number, tracking = true) => askScene({
+    live: summarizeWalk([], () => false, tracking, 0),
+    beforeSave: () => ({ verdict: 'Review room', webMapPoints, pending: 0, resets: 0, preview: false, pathOnly: false }),
+  }, 'Can I save?', [], signal)
+  assert.match((await question(0)).answer, /sideways/)
+  assert.match((await question(1)).answer, /Review room/)
+  assert.doesNotMatch((await question(0, false)).answer, /sideways/)
+})

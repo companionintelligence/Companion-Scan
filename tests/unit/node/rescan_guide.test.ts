@@ -1,4 +1,5 @@
 import test from 'node:test'
+import { PointCloud } from '../../../src/scene/pointcloud.ts'
 import assert from 'node:assert/strict'
 import { RescanGuide, type GuideSample } from '../../../src/capture/rescan-guide.ts'
 
@@ -197,4 +198,27 @@ test('Next advances past a tag with inconclusive new evidence', () => {
   assert.match(guide.update({ ...sample, tags })!.detail, /still unsure/)
   guide.next()
   assert.deepEqual(guide.update({ ...sample, tags })!.keys, ['chair-2'])
+})
+
+test('XR8 guide waits for current-segment map points and clears Skip on a tracking reset', () => {
+  const cloud = new PointCloud()
+  cloud.add([{ x: 1, y: .2, z: -1 }], 0)
+  const walk = { ...sample, walkKey: 'current', webMapPoints: cloud.pointsInEpoch(1) }
+  const guide = new RescanGuide(sample.scope, undefined, walk.walkKey)
+  assert.match(guide.update(walk)!.title, /sideways/)
+  assert.equal(guide.update({ ...walk, seen: 100, captureIndex: 90 })!.done, false)
+  assert.equal(guide.update({ ...walk, tracking: false })!.canSkip, false)
+  assert.deepEqual(new RescanGuide(walk.scope, 'chair').update(walk)!.keys, [chair.key])
+  guide.next(true)
+  assert.deepEqual(guide.update(walk)!.keys, [chair.key])
+  const reset = { ...walk, scope: 'new-segment' }
+  assert.match(guide.update(reset)!.title, /Tracking changed/)
+  assert.equal(guide.update(reset)!.done, false)
+  cloud.add([{ x: 1, y: .2, z: -1 }], 2)
+  const gained = guide.update({ ...reset, webMapPoints: cloud.pointsInEpoch(2) })!
+  assert.equal(gained.done, true)
+  assert.equal(gained.detail, 'Current view · 0 → 1')
+  assert.doesNotMatch(gained.title, /floor|complete/i)
+  cloud.clear()
+  assert.equal(cloud.pointsInEpoch(2), 0)
 })
