@@ -752,6 +752,7 @@ const ID_INPUTS: Record<string, { from: string; values: (answer: Structured) => 
 }
 /** Inputs the agent writes itself; a tool that needs one is given a value of the kind it takes. */
 const FREE_INPUTS: Record<string, unknown> = {
+  deviceFamily: 'Quest',
   task: 'overview',
   label: 'chair', category: 'furniture', material: 'wood', color: 'red', limit: 5, offset: 0, guests: 4,
   query: 'chair', since: '2026-11-01', until: '2026-12-01', object: 'lamp', other: 'table', room: 'living room',
@@ -1154,6 +1155,9 @@ test('object_history traces a single ID across sources and visits, never guesses
   assertEquals([lamp['deviceFamily'],older['deviceFamily']], ['iPhone','Quest'])
   assert(!JSON.stringify(all).includes('unrelated-private-data'))
   assertEquals((await call({objectId,until:lamp['capturedAt']}))['rows'],[older])
+  assertEquals((await call({objectId,deviceFamily:'Quest'}))['rows'],[older])
+  assertEquals((await call({objectId,deviceFamily:'iPhone'}))['rows'],[lamp])
+  assertEquals((await call({objectId,deviceFamily:'PICO'}))['status'],'unknown')
   assertEquals((await call({objectId,area:'area-study'}))['rows'],[])
   assertEquals((await call({objectId:'missing',offset:1,revision:first['revision']}))['status'],'unknown')
   assertEquals((await call({objectId,offset:1}))['status'],'unknown')

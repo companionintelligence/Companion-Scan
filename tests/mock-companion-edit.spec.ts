@@ -8,7 +8,8 @@ test.use({ serviceWorkers: 'block', viewport: { width: 1440, height: 960 } })
 
 async function editor(page: Page, overrides: Record<string, unknown> = {}) {
   // The test GLBs are authored in metres. Placement alone does not establish scale.
-  overrides = { scans:homeWorld().scans.map(scan => ({ ...scan, scaleKind:'metric' })), ...overrides }
+  const scans = homeWorld().scans as Record<string, unknown>[]
+  overrides = { scans:scans.map(scan => ({ ...scan, scaleKind:'metric' })), ...overrides }
   const home = await sampleHome(page, { world: overrides })
   const world = { ...homeWorld(), ...overrides } as unknown as WorldProject
   const store = (value: Partial<EditPatch>) => {

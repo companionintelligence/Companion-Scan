@@ -9,6 +9,12 @@ Use the [agent setup guide](AGENT_MCP.md) to connect an agent to one Place. Spat
 3. Ask “Would a 1.2 by 0.6 by 1.5 metre shelf fit upright with 10 cm clearance? Check the door separately.” Verify the actual opening, turns and usable space before buying anything.
 4. If the agent has only photo labels, ask “Which chair sightings have enough views to review a 3D position?” Set `includeCandidates` on `get_spatial_map`. Open the cited frames in the signed-in editor and compare them before adding anything to the inventory.
 
+## Trace one object across visits
+
+Ask “Where did I last see the desk lamp, and did both the Quest and phone see it?” Use `list_objects` or `find_object` to choose an ID. Call `object_history` with that `objectId` and the same `place`. Rows include the recording date, Area, scan and observation, plus the device family and score when available. A missing family stays unknown. Limit the search with `area`, `deviceFamily`, `since` (inclusive) or `until` (exclusive). Dates without times begin at midnight UTC. Continue with the same filters, the returned `revision` and `nextOffset` as `offset`. Restart if the observations change.
+
+Run Understand to preserve identities. Results marked temporary may change on the next match. Two sightings with the same label can refer to different things. Use `compare_visits` for displacement within a verified frame. A gap in the history gives no evidence of removal. See the [MCP protocol tests](../../tests/unit/server/agent_mcp_server.test.ts) for two-device selection, date boundaries, share restrictions and pagination.
+
 ## Tool inputs and evidence
 
 Each tool accepts `place`. Supply `frameId` when the map lists several coordinate frames. A named room must resolve uniquely. Prefer the returned IDs for objects, rooms, walls, windows and doors. IDs for room outlines and boundaries refer to one version of one scan. Refresh the map after rebuilding a plan.

@@ -137,6 +137,7 @@ export function registerCompareVisits(server: McpServer, source: PlaceSource, he
     description: 'Trace observations across visits and Areas in this Place by objectId from list_objects. Newest scan first. Filter by ISO capture time, since inclusive and until exclusive. Use compare_visits for measured displacement.',
     inputSchema: z.strictObject({
       place: selector, area: selector, objectId: selector, since: z.iso.date().or(z.iso.datetime({ offset: true })).optional(),
+      deviceFamily:z.enum(['Quest','PICO','Android','Android XR','XREAL','iPhone','iPad']).optional(),
       until: z.iso.date().or(z.iso.datetime({ offset: true })).optional(),
       limit: query.shape.limit, offset: query.shape.offset, revision: z.string().regex(/^[a-f0-9]{32}$/).optional(),
     }),
@@ -158,7 +159,8 @@ export function registerCompareVisits(server: McpServer, source: PlaceSource, he
     const inputs = await source.scans(world)
     const ends = walkEnds(inputs)
     const byId = new Map(inputs.filter(s => !ends.has(s.scan.scanId) && time(s) >= start && time(s) < end &&
-      (!args.area || areaOf(s) === args.area)).map(s => [s.scan.scanId, s]))
+      (!args.area || areaOf(s) === args.area) && (!args.deviceFamily || deviceFamily(s) === args.deviceFamily))
+      .map(s => [s.scan.scanId, s]))
     const inventory = placeObjects(world, inputs)
     // A label is never an identity. Restrict the history to visible sightings in the authorized scan set.
     const rows = inventory.things.flatMap(({ object, sightings, hidden }) => {
@@ -173,7 +175,8 @@ export function registerCompareVisits(server: McpServer, source: PlaceSource, he
           deviceFamily: deviceFamily(input), confidence: s.confidence ?? null, needsReview: !!object.needsReview || !comparable(input) }]
       })
     }).sort((a,b) => b.capturedAt.localeCompare(a.capturedAt) || a.observation.localeCompare(b.observation))
-    const revision = createHash('sha256').update(JSON.stringify([world.shareSlug, args.objectId, args.area, args.since, args.until, rows])).digest('hex').slice(0,32)
+    const revision = createHash('sha256').update(JSON.stringify([world.shareSlug, args.objectId, args.area, args.deviceFamily,
+      args.since, args.until, rows])).digest('hex').slice(0, 32)
     const offset = args.offset ?? 0
     const stale = (offset > 0 || !!args.revision) && args.revision !== revision
     const page = stale ? [] : pageOf(rows, offset, args.limit ?? 25)
