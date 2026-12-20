@@ -15,6 +15,7 @@ main{max-width:1460px;margin:auto;padding:32px 4vw;display:grid;grid-template-co
 button,select{font:inherit;color:inherit;cursor:pointer;min-height:44px;border:0;background:transparent;padding:6px 8px;text-align:left}
 select{border:1px solid #bccac2;border-radius:9px;padding:4px 12px;max-width:100%}
 @media (pointer: coarse) { input, textarea, select { font-size: 16px } }
+@media(min-width:1001px){nav{position:sticky;top:16px;align-self:start}#pages{max-height:calc(100dvh - 160px);overflow-y:auto;scroll-padding:4px;padding:4px}}
 nav button{width:100%;display:flex;align-items:center;gap:12px;font-size:15px;border-radius:9px}
 nav button span{font-size:12px;font-variant-numeric:tabular-nums;opacity:.85}
 button:hover{background:#e0eae1}button[aria-pressed=true]{background:#103d3c;color:#e2fff4}button:focus-visible,select:focus-visible{outline:3px solid #22896a;outline-offset:3px}
@@ -23,9 +24,11 @@ h2{font-size:18px;line-height:1.4;margin:8px 0 10px}
 h3{font-size:11px;text-transform:uppercase;letter-spacing:1.7px;color:#43635a;margin:12px 0}
 p{overflow-wrap:anywhere;white-space:pre-line;margin:8px 0 12px}
 article{padding:16px 0;border-top:1px solid #ced8d1}
-#tags{color:#206556;margin-bottom:18px}#tags span{display:inline-block;margin-right:12px}
-#tags span:not(:last-child):after{content:' ·';margin-left:8px}
-#note{background:#e3ede3;padding:14px 18px;font-size:14px;margin:0 0 24px;border-radius:10px}
+.observations{color:#206556;margin-bottom:18px}.observations span{display:inline-block;margin-right:12px}
+.observations span:not(:last-child):after{content:' ·';margin-left:8px}
+#review{margin:0 0 12px}
+#note{font-size:13px;color:#4d6869;margin:0 0 24px}
+#review-note{background:#e3ede3;padding:14px 18px;font-size:14px;margin:0 0 12px;border-radius:10px}
 aside{position:sticky;top:16px;align-self:start;text-align:center}
 figure{margin:0}
 #steps{display:flex;gap:3px;padding:6px 0;justify-content:center}
@@ -38,7 +41,7 @@ figcaption{margin-top:10px}#choose{display:none}
 <header><b><i aria-hidden="true"></i>Ask Companion</b><small>Scanner rehearsals · Synthetic scenes · Offline review</small></header>
 <main>
 <nav aria-label="Use cases"><h3>Scenarios</h3><div id="pages"></div><select id="choose" aria-label="Scenario"></select></nav>
-<section><div id="intro"><h3 id="index"></h3><h1 id="name"></h1><div id="tags"></div><p id="note"></p></div>
+<section><div id="intro"><h3 id="index"></h3><h1 id="name"></h1><div id="tags" class="observations"></div><div id="review-note"><strong>What to check</strong><div id="review"></div></div><p id="note"></p></div>
 <div id="conversation" aria-live="polite"></div></section>
 <aside><select id="device" aria-label="Browser"><option value="0">Chromium · phone layout</option><option value="1">WebKit · iPhone profile</option></select>
 <div id="steps"><button>Question</button><button>Evidence</button><button>Highlight</button></div>
@@ -55,18 +58,26 @@ function screen(){
   const s=scenes[current];
   shot.src=s.screens[Number(device.value)][stage];shot.alt=s.title+' · '+steps[stage].textContent;
 }
+function tags(node, items){
+  node.replaceChildren();
+  items.forEach(t=>put(node,'span',t.replace(/\?$/,' (uncertain)')));
+}
 function show(i){
   current=i;choose.value=String(i);stage=0;
   [...pages.children].forEach((b,n)=>b.setAttribute('aria-pressed',String(i===n)));
   const s=scenes[i], engine=s.replies[0].engine;
   by('name').textContent=s.title;by('index').textContent='Walk '+(i+1)+' of '+scenes.length+' · Simulated tags';
-  by('tags').replaceChildren();
-  s.tags.forEach(t=>put(by('tags'),'span',t.replace(/\?$/,' (uncertain)')));
+  tags(by('tags'),s.tags);
+  by('review').textContent=s.review;
   const method=s.replies.every(t=>t.mode==='evidence')?'Scan answered both turns directly from the recorded tags.':
     engine==='scripted'?'The Scan API used a scripted Hub for open questions.':'The Scan API used a local '+engine+' model for open questions.';
   by('note').textContent=method+' Screenshots use separate scripted replies to check controls. All detections are synthetic.';
   const root=by('conversation');root.replaceChildren();
-  for(const turn of s.replies){
+  for(const [index,turn] of s.replies.entries()){
+    if(index===1&&s.after){
+      put(root,'h3','Updated tags before the follow-up');
+      const next=put(root,'div','');next.className='observations';tags(next,s.after);
+    }
     const row=put(root,'article','');
     put(row,'h2',turn.question);
     const source=turn.mode==='evidence'?'Scan evidence':turn.engine==='scripted'?'Simulated reply':'Local model';

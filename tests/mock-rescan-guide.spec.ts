@@ -240,3 +240,26 @@ test('a live question crosses the local Scan API, carries its subject and offers
     expect(fx.requests).toHaveLength(2) // First question and tool result. The count needs no model.
   } finally { await fx.stop() }
 })
+
+test('review an uncertain tag in Things, remove it and undo without losing confidence', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 680 })
+  await startArScan(page)
+  await place(page, .28)
+  const things = page.locator('#things-btn')
+  await expect(things).toHaveAttribute('aria-label', 'Things, 2')
+  await things.tap()
+  const sheet = page.locator('dialog.fp-things-sheet[open]')
+  const check = sheet.locator('.fp-row.is-check')
+  await expect(check).toContainText('Chair?')
+  const remove = check.getByRole('button', { name: 'Remove' })
+  await remove.scrollIntoViewIfNeeded()
+  expect(await sheet.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+  await remove.tap()
+  await expect(check).toHaveCount(0)
+  await expect(things).toHaveAttribute('aria-label', 'Things, 1')
+  await sheet.locator('.fp-sheet-close').tap()
+  await page.locator('.fp-toast').last().getByRole('button', { name: 'Undo' }).tap()
+  await expect(things).toHaveAttribute('aria-label', 'Things, 2')
+  await things.tap()
+  await expect(check).toContainText('Chair?')
+})

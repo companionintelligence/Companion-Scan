@@ -15,6 +15,10 @@ const kinds = new Set([
   ...MASK_PRESETS.flatMap(preset => preset.prompt.split(', ')),
   'blanket', 'cushion', 'sheet', 'armchair', 'ottoman', 'bookcase', 'bookshelf', 'computer', 'desktop', 'bin',
   'wall', 'floor', 'ceiling', 'stairs', 'staircase', 'cabinetry', 'doorway', 'outlet', 'power strip', 'extension cord',
+  // Preserve the specificity of OpenXR anchors. A screen need not be a TV.
+  'screen', 'wall art', 'storage', 'light', 'water', 'ramp', 'pipe', 'stone wall',
+  'arch', 'column', 'railing', 'building', 'tile',
+  'beagle', 'side table', 'media console', 'entryway table', 'television', 'area rug', 'doormat',
   'heater', 'smoke alarm', 'fireplace', 'battery', 'charger', 'cord', 'saw', 'paint', 'paint can', 'workbench',
   'flower bed', 'flower pot', 'path', 'pond', 'lawn', 'vine', 'blossom', 'herb', 'butterfly', 'bee', 'squirrel',
   'potato', 'pepper', 'lemon', 'lime', 'avocado', 'cheese', 'pasta', 'rice', 'milk', 'bread', 'garlic', 'salad',
@@ -24,4 +28,17 @@ export function briefKind(label: string): string {
   if (typeof label !== 'string' || label.length > 80) return 'object'
   const name = label.trim().toLowerCase()
   return kinds.has(name) ? name : 'object'
+}
+
+// These are phrases a person can ask for. Never infer a category from a
+// free-form tag or send its contents through the network summary.
+const requested = new Map([
+  ['artwork', 'wall art'], ['artworks', 'wall art'],
+  ['storage unit', 'storage'], ['storage units', 'storage'],
+  ['art on the wall', 'wall art'], ['shelves', 'shelf'],
+])
+
+export function requestedKind(noun: string): string | undefined {
+  const names = [noun, noun.replace(/ies$/, 'y'), noun.replace(/es$/, ''), noun.replace(/s$/, '')]
+  return names.map(briefKind).find(kind => kind !== 'object') ?? requested.get(noun)
 }

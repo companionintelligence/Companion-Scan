@@ -4,6 +4,19 @@ import { askScene, summarizeWalk, SceneRequestError } from '../../../src/agents/
 import { liveQuestion, liveFacts, taskFor, sceneTurn } from '../../../server/scene_agent/scene.ts'
 import { NANODET_OBJECT_LABELS } from '../../../src/shared/quest-frame-tags.ts'
 
+test('room anchors stay specific and local Find prioritizes the literal tag over a user phrase', async () => {
+  const names = ['wall art', 'screen', 'storage', 'couch', 'artwork in private notes', 'other']
+  const live = summarizeWalk(names.map(label => ({ label })), () => false, true, 1)
+  assert.deepEqual(live.observations.map(row => row.kind), ['wall art', 'screen', 'storage', 'couch', 'object'])
+  const find = (phrase: string) => askScene({ live, walkLabels: () => names }, 'Find the ' + phrase, [], new AbortController().signal)
+  for (const [phrase, tag] of [['artwork', 'wall art'], ['storage units', 'storage'], ['couches', 'couch']] as const)
+    assert.equal((await find(phrase)).cameraAction, 'find:' + tag)
+  assert.equal((await find('red couches')).cameraAction, undefined)
+  assert.equal((await find('tv')).cameraAction, undefined)
+  names.push('artwork')
+  assert.equal((await find('artwork')).cameraAction, 'find:artwork')
+})
+
 test('the live tool sees provisional counts only. Tracking loss withholds the plane map', () => {
   const planes = { floors: 1, walls: 4, ceilings: 0, corners: ['private'] }
   const rows = [

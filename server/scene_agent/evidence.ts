@@ -1,4 +1,4 @@
-import { briefKind, type SceneTask } from '../../src/shared/scene-tasks.ts'
+import { requestedKind, type SceneTask } from '../../src/shared/scene-tasks.ts'
 import { sceneForTask } from '../agent_mcp/scene_brief.ts'
 import type { WorldProject } from '../../src/world/types.ts'
 import type { ScanInput } from '../agent_mcp/place_facts.ts'
@@ -8,13 +8,6 @@ import { taskFor } from './scene.ts'
 type Message = { role: 'user' | 'assistant'; content: string }
 type EvidenceAnswer = { answer: string; toolsUsed: string[]; mode: 'evidence'; kind?: string }
 const answer = (text: string): EvidenceAnswer => ({ answer: text, mode: 'evidence', toolsUsed: [] })
-
-// Accept whole categories only. A modifier such as "red" must not collapse
-// a count of red chairs into a count of every chair in the room.
-function category(noun: string) {
-  const names = [noun, noun.replace(/ies$/, 'y'), noun.replace(/es$/, ''), noun.replace(/s$/, '')]
-  return names.map(briefKind).find(kind => kind !== 'object')
-}
 
 /** Consume the whole count request. A qualifier after the noun matters just
  * as much as one before it ("chairs that are red", "apples do I need"). */
@@ -37,7 +30,7 @@ function mentionedKinds(text: string) {
   const found = new Set<string>()
   for (let i = 0; i < words.length; i++) {
     for (let n = Math.min(4, words.length - i); n > 0; n--) {
-      const match = category(words.slice(i, i + n).join(' '))
+      const match = requestedKind(words.slice(i, i + n).join(' '))
       if (!match) continue
       found.add(match)
       i += n - 1
@@ -185,10 +178,33 @@ export function evidenceAnswer(facts: SceneFacts, question: string, focus?: stri
   }
   if (/\b(?:which|what) (?:objects?|items?|labels?|tags?|ones|detections)\b.*\b(?:uncertain|dubious|wrong|review|check|another angle|unsure|suspect)\b/.test(query) && !focus)
     return needsReview(facts)
+  // A repeat sighting can be the same animal or item. Never turn a request
+  // to review one category into a claim about the number of individuals.
+  if (live) {
+    const request = /^(?:please )?(?:help me )?(?:review|record|check) (?:the |my )?(.+?)(?: before i return them| without (?:double[- ]counting|counting .+ twice))?[.!?]*$/.exec(query)
+    const subject = request?.[1]?.replace(/ in (?:the|my) garden$/, '')
+    const requested = subject && requestedKind(subject)
+    const row = requested && index.find(item => item.kind === requested)
+    if (row && (row.uncertain || row.count > 1)) {
+      const flags = row.uncertain === 1 ? '1 needs review.' : row.uncertain + ' need review.'
+      return { answer: 'I see ' + row.count + (row.count === 1 ? ' tag' : ' tags') + ' for “' + row.kind + '”. ' +
+        flags + ' These sightings can repeat. Use Find to compare the matches before recording a count.',
+        mode: 'evidence', toolsUsed: ['find_kind'], kind: row.kind }
+    }
+  }
   const noun = countSubject(query)
   if (!noun) return null
   const pronoun = /^(?:of )?(?:them|these|those|these ones|those ones|now)$/.test(noun)
-  const kind = pronoun ? focus : category(noun)
+  const kind = pronoun ? focus : requestedKind(noun)
+  const surface = /^(wall|ceiling|floor)(?: planes?|s)?$/.exec(pronoun && focus ? focus : noun)?.[1]
+  if (live && surface) {
+    const { planes, next } = live.coverage
+    if (!planes) return answer('I don’t have live plane counts. ' + next)
+    const count = surface === 'wall' ? planes.walls : surface === 'ceiling' ? planes.ceilings : planes.floors
+    const hint = count ? 'One surface can produce several planes. This does not establish room closure.'
+      : 'The surface may still be there. ' + next
+    return answer('This walk has detected ' + count + ' ' + surface + (count === 1 ? ' plane. ' : ' planes. ') + hint)
+  }
   if (!kind) return pronoun ? answer('Which label do you mean? Name one category to check its current count.') : null
   const match = index.find(row => row.kind === kind)
   if (!match) {

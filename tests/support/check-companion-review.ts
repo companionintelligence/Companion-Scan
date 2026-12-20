@@ -15,6 +15,9 @@ try {
     await page.locator('#pages button').nth(i).click()
     assert.equal(await page.locator('h1').textContent(), scene.title)
     assert.deepEqual(await page.locator('article h2').allTextContents(), [scene.question, scene.follow])
+    assert.equal(await page.locator('#review').textContent(), scene.review)
+    const changes = 'after' in scene ? scene.after.map(t => t.replace(/\?$/, ' (uncertain)')) : []
+    assert.deepEqual(await page.locator('#conversation .observations span').allTextContents(), changes)
     for (const profile of ['0', '1']) {
       await page.selectOption('#device', profile)
       for (const step of ['Question', 'Evidence', 'Highlight']) {
@@ -28,9 +31,11 @@ try {
   await page.locator('#pages button').first().click()
   if (process.argv[3]) await page.screenshot({ path: process.argv[3] + '/preview.png' })
   await page.setViewportSize({ width: 390, height: 844 })
-  await page.selectOption('#choose', '6')
-  assert.equal(await page.locator('h1').textContent(), rehearsals[6].title)
-  assert(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth))
+  for (const [index, scene] of rehearsals.entries()) {
+    await page.selectOption('#choose', String(index))
+    assert.equal(await page.locator('h1').textContent(), scene.title)
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), scene.title)
+  }
   if (process.argv[3]) await page.screenshot({ path: process.argv[3] + '/preview-mobile.png' })
   assert.deepEqual(errors, [])
   console.log('Verified offline navigation and ' + rehearsals.length * 6 + ' screenshots.')

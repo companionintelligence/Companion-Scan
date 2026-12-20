@@ -10,6 +10,35 @@ const walk = (observations: ReturnType<typeof row>[]) => ({
 })
 const user = (content: string) => ({ role: 'user', content })
 const assistant = (content: string) => ({ role: 'assistant', content })
+
+test('room questions separate live plane fragments, missing tracking and whole anchor categories', async t => {
+  const fx = await startSceneFixture()
+  t.after(fx.stop)
+  const live = walk([row('wall', 16), row('wall art', 2), row('storage', 3), row('screen')])
+  assert.match((await ask(fx, 'How many walls?', live)).answer, /4 wall planes.*several planes/)
+  assert.match((await ask(fx, 'How many ceiling planes did you detect?', live)).answer, /0 ceiling planes.*Include the ceiling/)
+  assert.match((await ask(fx, 'How many floors?', { ...live, tracking: false, planes: null })).answer, /Recover tracking/)
+  const reply = await ask(fx, 'How many artworks are there?', live)
+  assert.match(reply.answer, /2 matches.*wall art/)
+  assert.ok(reply.actions.some(a => a.id === 'find:wall art'))
+  assert.match((await ask(fx, 'Count the storage units.', live)).answer, /3 matches.*storage/)
+  assert.match((await ask(fx, 'How many screens?', live)).answer, /1 match.*screen/)
+  assert.match((await ask(fx, 'How many of those now?', live, [user('How many walls?')])).answer, /4 wall planes/)
+})
+
+test('a review request counts sightings without asserting how many distinct items or visitors exist', async t => {
+  const fx = await startSceneFixture()
+  t.after(fx.stop)
+  for (const [category, question] of [
+    ['bee', 'Help me record the bees in the garden without counting the same visitor twice.'],
+    ['book', 'Please help me review the books before I return them.'],
+  ] as const) {
+    const reply = await ask(fx, question, walk([row(category, 2, 1)]))
+    assert.equal(reply.mode, 'evidence')
+    assert.match(reply.answer, /2 tags.*1 needs review.*can repeat/)
+    assert.ok(reply.actions.some(a => a.id === 'find:' + category))
+  }
+})
 type Answer = { answer: string; mode: string; actions: { id: string }[]; toolsUsed: string[] }
 async function ask(fx: Awaited<ReturnType<typeof startSceneFixture>>, question: string, live: Live,
   history: ReturnType<typeof user>[] = []) {

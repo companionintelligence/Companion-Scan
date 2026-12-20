@@ -56,6 +56,12 @@ const smallButton = (doc: Document, label: string, run: () => void, icon?: Lucid
   return button
 }
 
+const removeButton = (doc: Document, run: () => void): HTMLButtonElement => {
+  const button = fpButton(doc, { label: WALK_COPY.remove, kind: 'danger-text', icon: 'trash-2', onClick: run })
+  button.classList.add('is-small')
+  return button
+}
+
 /** A row's 48 px photo crop, or the box icon for a thing with no photo (a tag placed by hand). */
 const thumb = (doc: Document, row: WalkThingRow): HTMLElement => {
   if (!row.photo) return h(doc, 'span', 'fp-walk-thumb is-none', {}, [iconEl(doc, 'box')])
@@ -107,6 +113,7 @@ function thingsBody(doc: Document, deps: ThingsSheetDeps, groups: WalkThingGroup
         h(doc, 'span', 'fp-row-meta', {}, [isItA(row.label)]),
         smallButton(doc, WALK_COPY.yes, () => deps.confirm(row.key)),
         smallButton(doc, WALK_COPY.rename, () => deps.rename(row.key)),
+        removeButton(doc, () => deps.remove(row.key)),
       ])
       const element = fpRow(doc, {
         title: `${thingTitle(row.label)}?`,
@@ -190,7 +197,7 @@ export interface ThingCardActions {
   remove(): void
 }
 
-/** A12: a tap on a dot or its name. An unsure find asks; a sure one offers Rename and Remove. */
+/** A12: a tap on a dot or its name. An unsure find can also be confirmed. Every tag can be renamed or removed. */
 export function openThingCard(doc: Document, card: ThingCard, actions: ThingCardActions, stack: BackStack = backStack()): SheetHandle {
   const body: HTMLElement[] = []
   if (card.lost) body.push(fpSheetNote(doc, WALK_COPY.namedFromPhoto))
@@ -204,13 +211,9 @@ export function openThingCard(doc: Document, card: ThingCard, actions: ThingCard
   if (card.unsure) {
     body.push(fpPill(doc, { label: notSureLine(card.confidence), kind: 'warning', icon: 'circle-help' }))
     body.push(h(doc, 'p', 'fp-walk-card-ask', {}, [isItA(card.label)]))
-    buttons.push(smallButton(doc, WALK_COPY.yes, run(actions.confirm)), smallButton(doc, WALK_COPY.rename, run(actions.rename)))
-  } else {
-    buttons.push(smallButton(doc, WALK_COPY.rename, run(actions.rename)))
-    const remove = fpButton(doc, { label: WALK_COPY.remove, kind: 'danger-text', icon: 'trash-2', onClick: run(actions.remove) })
-    remove.classList.add('is-small')
-    buttons.push(remove)
+    buttons.push(smallButton(doc, WALK_COPY.yes, run(actions.confirm)))
   }
+  buttons.push(smallButton(doc, WALK_COPY.rename, run(actions.rename)), removeButton(doc, run(actions.remove)))
   body.push(h(doc, 'div', 'fp-walk-card-actions', {}, buttons))
   sheet = openSheet(doc, { title: thingTitle(card.label), body, className: 'fp-thing-card' }, stack)
   return sheet
