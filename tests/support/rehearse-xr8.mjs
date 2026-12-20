@@ -1,8 +1,8 @@
 /** Exercise the shipped XR8 engine without a webcam. Static motion fixtures
  * cannot establish depth or scale. Use Desktop for synchronized motion. */
 import assert from 'node:assert/strict'
-import { access, mkdir, writeFile } from 'node:fs/promises'
-import { resolve } from 'node:path'
+import { access, mkdir, mkdtemp, writeFile } from 'node:fs/promises'
+import { dirname, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { chromium, expect } from '@playwright/test'
 import { startPreview } from '../../scripts/serve-8thwall.mjs'
@@ -10,10 +10,15 @@ import { KEYFRAME_CONSENT_COPY_VERSION } from '../../src/capture/keyframe-consen
 import { KEYFRAME_CONSENT_KEY } from '../../src/shared/storage-keys.ts'
 
 const { values } = parseArgs({ options: { video: { type: 'string' }, out: { type: 'string' } } })
-const out = resolve(values.out ?? 'test-results/xr8-sim')
 const video = values.video && resolve(values.video)
 if (video) await access(video)
-await mkdir(out, { recursive: true })
+// Isolate each run, including failures. A previous saved GLB or JSON receipt
+// in a reused folder must never count as evidence for a camera-only run.
+const root = values.out ? dirname(resolve(values.out)) : resolve('test-results/xr8-sim')
+await mkdir(root, { recursive: true })
+const out = values.out ? resolve(values.out) : await mkdtemp(resolve(root, 'run-'))
+if (values.out) await mkdir(out)
+console.log('XR8 replay evidence', out)
 const { app, close } = await startPreview(0)
 let browser
 try {
@@ -37,6 +42,7 @@ try {
     await page.route('**/*', r => new URL(r.request().url()).origin === new URL(base).origin ? r.continue() : r.abort())
     const assets = new Set()
     const events = new Set()
+    let saved
     let trackingResets = 0
     const errors = []
     const starts = []
@@ -105,13 +111,50 @@ try {
       const dismiss = page.getByRole('button', { name: 'Dismiss guide' })
       await dismiss.tap()
       await expect(dismiss).toBeHidden()
+      if (video) {
+        await page.locator('#stop-scan-btn').tap()
+        const sheet = page.locator('dialog.fp-finish-sheet[open]:not(.is-closing)')
+        await expect(sheet).toBeVisible()
+        await page.screenshot({ path: resolve(out, 'finish.png') })
+        await sheet.getByLabel('Room name').fill('Workshop replay')
+        const [response] = await Promise.all([
+          page.waitForResponse(r => new URL(r.url()).pathname === '/upload-scan' && r.request().method() === 'POST',
+            { timeout: 90_000 }),
+          sheet.getByRole('button', { name: 'Save room', exact: true }).tap(),
+        ])
+        assert.equal(response.ok(), true)
+        const { filename } = await response.json()
+        assert.match(filename, /\.glb$/)
+        const res = await page.request.get(new URL('/scans/' + encodeURIComponent(filename), base).href)
+        assert.equal(res.status(), 200)
+        const bytes = await res.body()
+        assert.equal(bytes.toString('ascii', 0, 4), 'glTF')
+        assert.equal(bytes.readUInt32LE(4), 2)
+        assert.equal(bytes.readUInt32LE(8), bytes.length)
+        assert.equal(bytes.toString('ascii', 16, 20), 'JSON')
+        const scene = JSON.parse(bytes.toString('utf8', 20, 20 + bytes.readUInt32LE(12)))
+        assert.ok(scene.scenes[scene.scene ?? 0].nodes.length)
+        const listing = await page.request.get(new URL('/scans', base).href)
+        assert.ok((await listing.json()).some(row => row.filename === filename && row.size === bytes.length))
+        const detections = scene.nodes.filter(node => node.extras?.objectId)
+        const unplaced = detections.filter(node => node.extras.placement === 'fallback')
+        saved = { bytes: bytes.length, nodes: scene.nodes.length, meshes: scene.meshes?.length ?? 0,
+          tags: detections.length, photoOnly: unplaced.length }
+        await writeFile(resolve(out, 'replay.glb'), bytes)
+        await expect(page.locator('#room-page-title')).toHaveText('Workshop replay', { timeout: 45_000 })
+        if (unplaced.length) {
+          const place = page.locator('#room-page-check').getByRole('button', { name: 'Place it', exact: true })
+          await expect(place).toHaveCount(unplaced.length, { timeout: 20_000 })
+        }
+        await page.screenshot({ path: resolve(out, 'saved.png') })
+      }
     }
     assert.ok(assets.has('/xr.js') && assets.has('/xr-slam.js') && !assets.has('/test-fixtures/xr8-mock.js'))
     if (!phone) await expect(page.locator('#stream-btn')).not.toHaveClass(/\bactive\b/)
     assert.deepEqual(starts, [], 'No camera or no consent should open no 3D photo session')
     assert.deepEqual(errors, [])
     const record = { profile: phone ? 'synthetic Android camera' : 'desktop', video: !!video && phone,
-      events: [...events], trackingResets }
+      events: [...events], trackingResets, saved }
     console.log(record)
     await writeFile(resolve(out, phone ? 'phone.json' : 'desktop.json'), JSON.stringify(record, null, 2))
     await page.close()
