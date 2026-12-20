@@ -2003,6 +2003,66 @@ class ControlPanelScreensTest {
     }
 
     @Test
+    fun companionChecksTheUncertainMatchInTheLatestFrameDuringGuide() {
+        val c = context()
+        val calls = mutableListOf<String>()
+        val panel = ControlPanel(Recorder(calls))
+        val root = panel.build(c, settings(c))
+        val laptop = ControlPanel.SceneItem("5", "laptop", "Estimated 3D box")
+        val cup = laptop.copy(id = "6", label = "cup")
+        val chair = laptop.copy(id = "7", label = "chair")
+        val weak = chair.copy(id = "8", uncertain = true)
+        val frame = ControlPanel.SceneFrame(7, listOf(laptop, cup, cup.copy(id = "9"), chair, weak))
+        val scene = ControlPanel.Scene(
+            frames = listOf(frame), viewer = RigidPose.IDENTITY, sessionId = "office", canAsk = false,
+        )
+        val live = PanelStatus.snapshot(PanelFixtures.recording()).copy(scene = scene)
+        fun says(text: String) = shown<android.widget.TextView>(root).any { it.text.contains(text) }
+        panel.render(live)
+        press(root, "Ask")
+        press(root, "Count tag")
+        assertTrue(says("chair × 2 · 1 uncertain"))
+        press(root, "Count tag")
+        assertTrue(says("cup × 2"))
+        assertTrue(says("check for duplicate sightings"))
+        companionSnapshot(root, "11n-ask-duplicates")
+        press(root, "Count tag")
+        assertTrue(says("laptop × 1"))
+        press(root, "Count tag")
+        panel.setSceneSelectionFromGaze(chair.id)
+        press(root, "Guide")
+        assertTrue(says("Check an uncertain chair tag"))
+        companionSnapshot(root, "11o-ask-weak-match")
+        val current = frame.copy(index = 8, objects = listOf(chair, weak.copy(id = "10")))
+        panel.render(live.copy(scene = scene.copy(frames = listOf(frame, current))))
+        assertTrue(calls.isEmpty())
+        press(root, "Find chair")
+        assertEquals(listOf("scene 8 10"), calls)
+    }
+
+    @Test
+    fun companionRespectsTheSelectedMatchOutsideGuide() {
+        val c = context()
+        val calls = mutableListOf<String>()
+        val panel = ControlPanel(Recorder(calls))
+        val root = panel.build(c, settings(c))
+        val monitor = ControlPanel.SceneItem("2", "laptop", "Estimated 3D box")
+        val frame = ControlPanel.SceneFrame(3, listOf(
+            monitor.copy(id = "0", label = "mouse", uncertain = true),
+            monitor.copy(id = "1", uncertain = true), monitor,
+        ))
+        val scene = ControlPanel.Scene(
+            frames = listOf(frame), viewer = RigidPose.IDENTITY, sessionId = "studio", canAsk = false,
+        )
+        panel.render(PanelStatus.snapshot(PanelFixtures.recording()).copy(scene = scene))
+        panel.setSceneSelectionFromGaze(monitor.id)
+        press(root, "Ask")
+        press(root, "Count tag")
+        press(root, "Find laptop")
+        assertEquals(listOf("scene 3 2"), calls)
+    }
+
+    @Test
     fun companionNeverHighlightsAPreviousWalkWhileIdle() {
         val c = context()
         val calls = mutableListOf<String>()

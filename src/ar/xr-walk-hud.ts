@@ -13,6 +13,19 @@ export function walkLabels(doc: Document): string[] {
   return labels
 }
 
+// Preserve discovery order within each group. Only two review buttons fit on
+// Ask. Keep the full Things list in its original order for stable paging.
+function reviewLabels(counts: Map<string, number>): string[] {
+  const repeated: string[] = []
+  const other: string[] = []
+  for (const [name, count] of counts) {
+    if (count > 1) repeated.push(name)
+    else if (other.length < 2) other.push(name)
+    if (repeated.length === 2) return repeated
+  }
+  return repeated.concat(other).slice(0, 2)
+}
+
 export function readWalk(hud: HTMLElement, page: PanelWalk['page'], labels: string[], index: number): PanelWalk {
   const text = (selector: string) => hud.querySelector(selector)?.textContent?.trim() ?? ''
   const upload = hud.querySelector<HTMLButtonElement>('.fp-cam-sending')
@@ -27,8 +40,8 @@ export function readWalk(hud: HTMLElement, page: PanelWalk['page'], labels: stri
     if (kind) counts.set(kind, (counts.get(kind) ?? 0) + 1)
   }
   const pages = Math.max(1, Math.ceil(counts.size / PAGE_SIZE))
-  const at = Math.max(0, Math.min(pages - 1, index))
-  const names = [...counts.keys()].slice(at * PAGE_SIZE, (at + 1) * PAGE_SIZE)
+  const at = page === 'ask' ? 0 : Math.max(0, Math.min(pages - 1, index))
+  const names = page === 'ask' ? reviewLabels(counts) : [...counts.keys()].slice(at * PAGE_SIZE, (at + 1) * PAGE_SIZE)
   return {
     page,
     timer: text('.fp-cam-timer:not([hidden]) .fp-pill-label'),
@@ -137,8 +150,10 @@ export function drawWalk(ctx: CanvasRenderingContext2D, state: PanelState, walk:
     ctx.fillStyle = live ? '#ff8080' : rec
     ctx.fill()
     text(preview ? 'Preview' : walk.timer || 'Starting', 80, 42, 128, 28)
+    // Camera frames may still be live when automatic 3D photos are off.
+    // Keep the red camera indicator independent of the upload setting.
     const summary = preview ? 'No images' : state.streaming
-      ? (/Offline|Not sending/.test(sending) ? 'Not sending' : state.sent + ' sent') : 'Photos off'
+      ? (/Offline|Not sending/.test(sending) ? 'Not sending' : state.sent + ' sent') : '3D photos off'
     text(walk.guide ? summary : preview ? status : sending, 250, 42, walk.guide ? 192 : 375,
       27, /Offline|Not sending/.test(sending) ? AMBER : WHITE)
     if (map) {
@@ -164,7 +179,7 @@ export function drawWalk(ctx: CanvasRenderingContext2D, state: PanelState, walk:
       state.roomPlanes || (state.scene ? sceneLine(state.scene) : ''), left, 293, space, 24, SAGE)
     text(!preview ? (state.camera === 'off' ? 'Camera off · tracking only' : camera) : 'Tracking only',
       40, 355, 436, 24, blocked ? AMBER : rec)
-    text(guiding ? 'End guide to stop' : walk.things ? 'Pinch a tag to inspect it' : 'More to add a tag', 494, 355, 346, 24, SAGE)
+    text(guiding ? 'End guide clears tips' : walk.things ? 'Pinch a tag to inspect it' : 'More to add a tag', 494, 355, 346, 24, SAGE)
     text('Finish & exit to review and save in the browser.', 40, 399, 800, 24, '#bdcfd5', 500)
     return
   }
@@ -175,14 +190,19 @@ export function drawWalk(ctx: CanvasRenderingContext2D, state: PanelState, walk:
     ctx.fill()
     text('Ask Companion', 90, 37, 360, 38, WHITE, 700)
     if (live) text('● REC', 478, 49, 140, 26, rec)
-    text(preview ? 'On this headset · Tracking only' : 'On this headset · Current walk', 40, 112, 800, 25, SAGE)
-    text(walk.things ? walk.things + (walk.things === 1 ? ' tag so far' : ' tags so far')
-      : 'No tags yet', 40, 159, 800, 36, WHITE, 700)
-    const examples = walk.labels.map((name, i) => name + ((walk.labelCounts?.[i] ?? 0) > 1 ? ' × ' + walk.labelCounts![i] : ''))
-    text(examples.join('  ·  ') || (preview ? 'Practice a room scan with the guide.'
-      : state.scene ? 'Add a tag to the room or follow the guide.' : 'Use the guide to check coverage.'),
-      40, 211, 800, 29)
-    text(state.roomPlanes || (state.scene ? sceneLine(state.scene) : 'Check tags in person before relying on them.'), 40, 270, 800, 26, SAGE)
+    const source = preview ? 'On this headset · Tracking only' : 'On this headset · Current walk'
+    text(source + (walk.things ? ` · ${walk.things} ${walk.things === 1 ? 'tag' : 'tags'}` : ''), 40, 96, 800, 25, SAGE)
+    if (walk.guide && walk.labels.length) {
+      const repeated = (walk.labelCounts?.[0] ?? 0) > 1
+      text(state.note || (repeated ? 'Select a tag to check for duplicate sightings.' : 'Select a tag to highlight it in the room.'),
+        40, 140, 800, 28, state.note ? AMBER : WHITE)
+    } else {
+      text(state.note || (walk.labels.length ? 'Open All tags to review the walk.' : 'No tags yet'), 40, 152, 800, 33, state.note ? AMBER : WHITE)
+      text(preview ? 'Practice a room scan with the guide.'
+        : state.scene ? 'Add a tag to the room or follow the guide.' : 'Use the guide to check coverage.',
+        40, 211, 800, 29)
+    }
+    text(state.roomPlanes || (state.scene ? sceneLine(state.scene) : 'Check tags in person before relying on them.'), 40, 289, 800, 26, SAGE)
     return
   }
   if (walk.page === 'things') {

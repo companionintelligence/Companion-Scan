@@ -19,9 +19,10 @@ Use this directory for the native Quest app. For the browser path, follow the [W
 
 ### Find a tag without sending a question
 
-During a walk, tap **Count tag** to count current tags. Tap again to cycle through the labels. Use **Find chair** to inspect a chair, or type or dictate “Where are the chairs?” to bring up the same local action.
+During a walk, tap **Count tag** to count current tags. Tap again to cycle through the labels. Your selected object comes first, followed by uncertain and repeated labels. Use **Find chair** to inspect a chair, or type or dictate “Where are the chairs?” to bring up the same local action.
 
-- If the count includes **uncertain** tags, tap **Guide**. Pause at a second angle with the whole object in view. A tag can be uncertain because the label is weak or its position is unresolved. **Ideas** skips those tags when choosing a question.
+- A repeated label may refer to several objects or several sightings of one object. Use **Find** to check the boxes before relying on the count.
+- If the count includes **uncertain** tags, tap **Guide**. Pause at a second angle with the whole object in view. **Find** in the guide favors a match that still needs verification. A tag can be uncertain because the label is weak or its position is unresolved. **Ideas** skips those tags when choosing a question.
 - If a tag disappears, **Find** opens the guide. When tracking and the tag return, tap **Find** to inspect the current box. **Close guide** restores the answer. Editing the question clears actions from the old reply.
 
 The [wrist flow tests](app/src/test/java/com/companionintelligence/scan/quest/ControlPanelScreensTest.kt) exercise these steps with simulated observations, including a walk without assistant access. Saved walks cannot supply a live match.

@@ -1,15 +1,8 @@
-import { test, expect, type Page } from '@playwright/test'
-import { writeFile } from 'node:fs/promises'
-import { PANEL_PX } from '../src/ar/xr-panel-layout'
+import { test, expect } from '@playwright/test'
+import { ADD_MANUAL_TAG_EVENT } from '../src/shared/scan-events'
 import { AUTO_CAPTURE_KEY } from '../src/shared/storage-keys'
-import { panel, pressButton } from './support/xr-panel'
+import { capturePanel as capture, panel, pressButton, watchPanelCanvas } from './support/xr-panel'
 import { finishSheet } from './support/finish'
-
-async function capture(page: Page, name: string) {
-  const png = await page.evaluate(() => (window as Window & { __card?: HTMLCanvasElement }).__card?.toDataURL())
-  if (!png) throw new Error('Missing panel canvas')
-  await writeFile(test.info().outputPath(name + '.png'), Buffer.from(png.split(',')[1]!, 'base64'))
-}
 
 // Both profiles use IWER's Quest input model. PICO exercises browser detection and
 // its tracking-only fallback here, not the vendor runtime or native hand input.
@@ -23,18 +16,8 @@ for (const profile of ['Quest', 'PICO'] as const) {
       await page.route('**/capture/ask*', route => { requests++; return route.abort() })
       const walk = async () => (await panel(page))?.state.walk
       const highlighted = () => page.evaluate(() => window.__xrSessionPanel?.tabs.filter(t => t.highlighted).length)
-      await page.addInitScript(({ key, width, height }) => {
-        localStorage.setItem(key, 'off')
-        const original = HTMLCanvasElement.prototype.getContext
-        HTMLCanvasElement.prototype.getContext = new Proxy(original, {
-          apply(target, canvas, params) {
-            if (params[0] === '2d' && canvas.width === width && canvas.height === height) {
-              Object.assign(window, { __card: canvas })
-            }
-            return Reflect.apply(target, canvas, params)
-          },
-        })
-      }, { key: AUTO_CAPTURE_KEY, ...PANEL_PX })
+      await page.addInitScript(key => localStorage.setItem(key, 'off'), AUTO_CAPTURE_KEY)
+      await watchPanelCanvas(page)
       await page.goto('/?ar=webxr&xrscene=on&mock=webxr&mockscene=room&onboarding=0')
       await expect.poll(() => page.evaluate(() => '__iwerDevice' in window), { timeout: 15_000 }).toBe(true)
       await page.locator('#start-ar-btn').click()
@@ -46,6 +29,16 @@ for (const profile of ['Quest', 'PICO'] as const) {
       await expect.poll(async () => (await walk())?.labels).toEqual(expect.arrayContaining(['sofa', 'table']))
       if (profile === 'PICO') expect(await page.evaluate(() => window.__xrSessionPanel?.state.camera)).toBe('no-images')
       await capture(page, profile + '-ask')
+      const shortcut = (await panel(page))?.buttons.find(b => b.label === 'sofa')
+      expect(shortcut).toBeDefined()
+      await pressButton(page, shortcut!.action, 'hand')
+      await expect.poll(highlighted).toBe(1)
+      await expect.poll(async () => (await walk())?.context).toBe('Find · sofa')
+      await capture(page, profile + '-quick-find')
+      await pressButton(page, 'dismiss-guide', 'controller')
+      await expect.poll(highlighted).toBe(0)
+      await pressButton(page, 'ask', 'controller')
+      await expect.poll(async () => (await walk())?.page).toBe('ask')
       await pressButton(page, 'things', 'controller')
       await expect.poll(async () => (await walk())?.page).toBe('things')
       await capture(page, profile + '-things')
@@ -59,6 +52,20 @@ for (const profile of ['Quest', 'PICO'] as const) {
       await expect.poll(async () => (await walk())?.context).toBe('Find · table')
       await expect.poll(async () => (await walk())?.coach).toContain('gold tag')
       await capture(page, profile + '-find')
+      await pressButton(page, 'dismiss-guide', 'hand')
+      await expect.poll(highlighted).toBe(0)
+      // A second placement is a sighting to check, not proof of a second sofa.
+      await page.evaluate(event => window.dispatchEvent(new CustomEvent(event, {
+        detail: { label: 'sofa', worldPos: { x: -0.8, y: 0.5, z: -1.8 } },
+      })), ADD_MANUAL_TAG_EVENT)
+      await expect.poll(async () => (await walk())?.things).toBe(3)
+      await pressButton(page, 'ask', 'hand')
+      await expect.poll(async () => (await panel(page))?.buttons.find(b => b.action === 'find-0')?.label).toBe('sofa × 2')
+      await capture(page, profile + '-review')
+      await pressButton(page, 'find-0', 'controller')
+      await expect.poll(highlighted).toBe(2)
+      await expect.poll(async () => (await walk())?.coach).toContain('2 gold tags')
+      await capture(page, profile + '-compare')
       await pressButton(page, 'dismiss-guide', 'hand')
       await expect.poll(highlighted).toBe(0)
       await pressButton(page, 'ask', 'controller')

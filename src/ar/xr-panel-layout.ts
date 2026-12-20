@@ -155,7 +155,7 @@ const ROW_BUTTON_H = 100
 const ROW_GAP = 16
 
 /** A row of buttons across the card at `y`, each as wide as the row allows. */
-function row(y: number, h: number, buttons: Array<Pick<PanelButton, 'action' | 'label' | 'enabled'>>): PanelButton[] {
+function row(y: number, h: number, buttons: Array<Pick<PanelButton, 'action' | 'label' | 'enabled' | 'find'>>): PanelButton[] {
   if (!buttons.length) return []
   const w = (PANEL_PX.width - MARGIN * (buttons.length + 1)) / buttons.length
   return buttons.map((b, k) => ({ ...b, x: MARGIN + k * (w + MARGIN), y, w, h }))
@@ -222,9 +222,20 @@ export function panelButtons(state: PanelState): PanelButton[] {
     label: walk.page === 'walk' ? 'More' : 'Back',
     x: 664, y: 24, w: 176, h: 76,
   }] : []
+  if (walk?.guide && (walk.page === 'ask' || walk.page === 'things')) {
+    const actions = ['find-0', 'find-1', 'find-2', 'find-3'] as const
+    const tags = walk.labels.slice(0, walk.page === 'ask' ? 2 : 4).map((find, i) => {
+      const count = walk.labelCounts?.[i] ?? 1
+      return { action: actions[i]!, find, label: find + (count > 1 ? ' × ' + count : '') }
+    })
+    if (walk.page === 'ask') nav.push(...row(185, 86, tags))
+    else tags.forEach((tag, i) => {
+      nav.push({ ...tag, x: 40 + (i % 2) * 410, y: 136 + Math.floor(i / 2) * 100, w: 390, h: 86 })
+    })
+  }
   if (walk?.page === 'ask') {
     const choices: Array<Pick<PanelButton, 'action' | 'label'>> = []
-    if (walk.labels.length) choices.push({ action: 'things', label: 'Find a tag' })
+    if (walk.labels.length) choices.push({ action: 'things', label: 'All tags' })
     else if (state.scene) choices.push({ action: 'add-tag', label: 'Add a tag' })
     if (walk.guide === 'available') choices.push({ action: 'guide', label: 'Guide rescan' })
     else if (walk.guide) choices.push({ action: 'dismiss-guide', label: 'End guide' })
@@ -237,16 +248,6 @@ export function panelButtons(state: PanelState): PanelButton[] {
         ...(walk.guide === 'available' ? { action: 'ask' as const, label: 'Ask' }
           : { action: 'dismiss-guide' as const, label: 'End guide' }),
         x: 472, y: 24, w: 176, h: 76,
-      })
-    }
-    if (things && walk.guide) {
-      const actions = ['find-0', 'find-1', 'find-2', 'find-3'] as const
-      walk.labels.slice(0, 4).forEach((find, i) => {
-        const count = walk.labelCounts?.[i] ?? 1
-        nav.push({
-          action: actions[i]!, find, label: find + (count > 1 ? ' × ' + count : ''),
-          x: 40 + (i % 2) * 410, y: 136 + Math.floor(i / 2) * 100, w: 390, h: 86,
-        })
       })
     }
     const pageButtons: Array<Pick<PanelButton, 'action' | 'label' | 'enabled'>> = []
