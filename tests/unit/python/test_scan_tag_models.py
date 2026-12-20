@@ -181,7 +181,8 @@ def load_tests(loader, tests, pattern):
                 raise unittest.SkipTest("Install scripts/requirements-vps-cpu.txt for indoor mask tests")
             tests.addTest(unittest.FunctionTestCase(unavailable))
         else:
-            for name in ("test_fuse_masks", "test_indoor_sampling", "test_mask_geometry"):
+            for name in ("test_fuse_masks", "test_indoor_sampling", "test_mask_geometry",
+                         "test_room_art", "test_room_furniture", "test_room_storage"):
                 tests.addTests(loader.loadTestsFromName(name))
     return tests
 

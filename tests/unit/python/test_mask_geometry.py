@@ -210,6 +210,17 @@ class GeometryTests(unittest.TestCase):
         table, = self._fixture("table", [(ledge | leg, 0.7), (ledge, 0.7)])
         self.assertAlmostEqual(table["visibleSizeM"]["y"], 0.8)
 
+    def test_repeated_broad_top_outweighs_low_angle_clutter_only_across_three_views(self):
+        top = {(x, 15, z) for x in range(15) for z in range(12)}
+        low = {(x, y, 0) for x in range(24) for y in range(11)}
+        views = [(top | low, .70), (top, .75)]
+        table, = self._fixture("table", views)
+        self.assertGreater(table["visibleSizeM"]["y"], .60)
+        table, = self._fixture("table", [*views, (top, .76)])
+        self.assertLess(table["visibleSizeM"]["y"], .10)
+        self.assertAlmostEqual(table["worldPos"]["y"], .775)
+        self.assertIn([23, 0, 0, 1], table["cells5cm"])
+
     def test_rotated_wall_art_needs_a_clean_independent_pair_to_override_one_dispute(self):
         art = {(x, y, x) for x in range(16) for y in range(14)}
         foreground = {(x, 7, z) for x in range(8) for z in range(25, 30)}

@@ -14,6 +14,7 @@ from mask_geometry import lift, pose, records, samples
 CELL = 0.23
 MAX_CELLS = 1024
 MAX_INSTANCES = 12
+PAIR_BASELINE = .85
 
 
 def coverage(folder, name, row):
@@ -59,7 +60,7 @@ def anchors(views, count):
             if len(shared) < 3:
                 continue
             score = np.minimum(encoded[i][1][a], encoded[j][1][b])
-            pairs.append((i, j, shared, score, min(1, .85/baseline)*alignment))
+            pairs.append((i, j, shared, score, min(1, PAIR_BASELINE/baseline)*alignment))
     used, chosen = set(), []
     covered = np.zeros(len(cells))
     for _ in range(count):
@@ -127,6 +128,48 @@ def floor_revisit(views, seeds, chosen, votes):
     return sorted(set(chosen).difference(vacant[:len(pair)]).union(pair))
 
 
+def diversify(views, seeds, chosen, votes, slots, coverage_scores):
+    """Spend a redundant pair on a poorly supported surface at two angles."""
+    def repeats(i):
+        pos, look, weights = views[i]
+        total = sum(weights.values())
+        if total <= 0:
+            return False
+        nearby = 0
+        for j in seeds:
+            other, direction, grid = views[j]
+            if look @ direction < .96 or np.linalg.norm(pos-other) > .6:
+                continue
+            if sum(min(w, grid.get(c, 0)) for c, w in weights.items()) >= .80 * total:
+                nearby += 1
+        return nearby >= 2
+
+    expendable = [i for i in chosen if i not in seeds and repeats(i)]
+    if len(expendable) < 2:
+        return chosen
+    best, pair = 0, ()
+    for k, (_, cells, _, need) in enumerate(slots):
+        # Prefer surfaces still short by at least two independent views.
+        if need - np.count_nonzero(votes[chosen, k] > .15) < 2:
+            continue
+        level, down = [], []
+        for i, (_, look, _) in enumerate(views):
+            if i in chosen or coverage_scores[i, k] < .15:
+                continue
+            if abs(look[1]) < .25:
+                level.append((coverage_scores[i, k], i))
+            elif look[1] < -.50:
+                down.append((coverage_scores[i, k], i))
+        if level and down:
+            a, i = max(level)
+            b, j = max(down)
+            # Estimate how many measured cells both new views can support.
+            strength = min(a, b) * len(cells)
+            if strength > best and np.linalg.norm(views[i][0]-views[j][0]) >= .055:
+                best, pair = strength, (i, j)
+    return sorted(set(chosen).difference(expendable[:len(pair)]).union(pair))
+
+
 def revisit(views, names, slots, chosen, limit):
     seeds = chosen[:]
     # A level sweep can leave more ambiguous surfaces in a single sightline
@@ -134,6 +177,7 @@ def revisit(views, names, slots, chosen, limit):
     # across that clutter, where the horizontal surfaces are easier to see.
     pitched = {}
     votes = np.zeros((len(views), len(slots)))
+    coverage_scores = np.zeros_like(votes)
     for i, (pos, look, weights) in enumerate(views):
         if i in chosen:
             continue
@@ -145,15 +189,19 @@ def revisit(views, names, slots, chosen, limit):
                 other, direction, _ = views[names.index(name)]
                 baseline = np.linalg.norm(other - pos)
                 if baseline >= .055:
-                    quality = max(quality, 0, (look @ direction)*min(1, .85/baseline))
+                    quality = max(quality, 0, (look @ direction)*min(1, PAIR_BASELINE/baseline))
             overlap = sum(weights.get(cell, 0) for cell in cells)/len(cells)
+            if quality < 0:
+                continue
+            coverage_scores[i, k] = overlap
             # Coverage already discounts downwards views by up to 87%.
             # Require a weaker vote in *both* views to nominate a pair.
-            if i in pitched and overlap > .05 and quality >= 0:
+            if i in pitched and overlap > .05:
                 pitched[i].add(k)
-            if overlap > .20 and quality >= 0:
+            if overlap > .20:
                 votes[i, k] = np.sqrt(overlap)*(.2+.8*quality)*(.35+score)
     best, pair = MAX_INSTANCES, ()
+    wide = None
     for i, hits in pitched.items():
         if len(hits) <= best:
             continue
@@ -161,13 +209,27 @@ def revisit(views, names, slots, chosen, limit):
         for j, other in pitched.items():
             if j >= i:
                 break
+            baseline = np.linalg.norm(pos - views[j][0])
+            if baseline < .055 or look @ views[j][1] < .7:
+                continue
+            # A wide pair can graze the same coarse cells from opposite
+            # sides of an occluder. Discount it like an anchor pair before
+            # letting it displace other revisits (including upper surfaces).
             shared = len(hits & other)
-            if shared > best and look @ views[j][1] >= .7 and np.linalg.norm(pos - views[j][0]) >= .055:
-                best, pair = shared, (j, i)
+            support = shared * min(1, PAIR_BASELINE/baseline)
+            if support > best:
+                best, pair = support, (j, i)
+            elif not pair and shared > MAX_INSTANCES and wide is None:
+                wide = j
     chosen.extend(pair)
     remaining = np.array([slot[3] for slot in slots], dtype=float)
     counts = Counter(key for i in chosen for key in views[i][2])
     while len(chosen) < limit:
+        # Keep one view into the clutter if the other would be too far
+        # away. Let other surfaces get their revisits first.
+        if not pair and wide is not None and len(chosen) == limit-1 and wide not in chosen:
+            chosen.append(wide)
+            break
         credit = votes @ np.where(remaining > 0, 1/np.sqrt(np.maximum(1, remaining)), .10)
         for i, (_, _, weights) in enumerate(views):
             if i in chosen:
@@ -187,6 +249,7 @@ def revisit(views, names, slots, chosen, limit):
         remaining[votes[best] > .15] -= 1
         counts.update(views[best][2].keys())
         chosen.append(best)
+    chosen = diversify(views, seeds, chosen, votes, slots, coverage_scores)
     return floor_revisit(views, seeds, chosen, votes)
 
 
