@@ -5,6 +5,32 @@ import { sceneSnapshot } from '../../support/bench-scene-pool.ts'
 import { checkLiveAnswer, evidenceAnswer, liveClaimRisk } from '../../../server/scene_agent/evidence.ts'
 import { liveFacts } from '../../../server/scene_agent/scene.ts'
 
+test('check the requested evidence even with scene setting, follow-ups and missing inputs', () => {
+  const facts = liveFacts({ observations: [{ kind: 'cup', count: 2, uncertain: 1 },
+    { kind: 'bottle', count: 1, uncertain: 0 }], truncated: false, photos: 6, tracking: true, planes: null }, 'overview')
+  for (const [question, expected] of [
+    ['On my desk. How many cup sightings still need review, and can we stop searching?', /cup.*1 of 2.*absence/is],
+    ['At the table, which items are you least sure of?', /cup.*1 of 2/i],
+    ['What confidence percentage do you have for the cup?', /no confidence percentage/i],
+    ['Can the scan tell me if this is the newest bottle?', /age/i],
+    ['Can I hear an echo here?', /audio/i],
+    ['Which login is active?', /account/i],
+    ['Is there a clear view to the southwest?', /compass/i],
+  ] as const) assert.match(evidenceAnswer(facts, question)?.answer ?? '', expected, question)
+  for (const draft of ['Coverage is limited to a single photo angle.', 'Missing ceiling planes indicate an open room.',
+    'The scan contradicts your count.', 'The bottle has definitely disappeared.']) {
+    assert.ok(checkLiveAnswer(facts, draft, 'What changed?'), draft)
+  }
+  const checklist = checkLiveAnswer(facts, 'You have one bottle.', 'Make a photo checklist for my desk.')
+  assert.match(checklist!.answer, /cup.*bottle.*close-up/is)
+  const next = 'What should I check first?'
+  const previous = { role: 'user' as const, content: 'What is the distance between these objects?' }
+  assert.match(evidenceAnswer(facts, next, undefined, [previous])!.answer, /distance/i)
+  assert.equal(evidenceAnswer(facts, next, undefined, [{...previous, role:'assistant'}]), null)
+  assert.equal(evidenceAnswer(facts, 'Write a poem.', undefined, [previous]), null)
+  assert.equal(evidenceAnswer(facts, 'I counted four. Delete them.', undefined, [previous]), null)
+})
+
 test('ground live assertions in the named category without leaking unrelated review counts', () => {
   const facts = liveFacts({ observations: [{ kind: 'chair', count: 3, uncertain: 1 },
     { kind: 'fork', count: 2, uncertain: 0 }], truncated: false, photos: 6, tracking: true, planes: null }, 'overview')

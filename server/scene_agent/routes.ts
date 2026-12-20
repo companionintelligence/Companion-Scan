@@ -72,7 +72,7 @@ export function registerSceneAgent(app: Hono, deps: Dependencies) {
       }
       const { tools, call, actions } = sceneTurn(facts, current)
       const direct = compare && task !== 'workshop' && asksForChanges(safe.question)
-        ? compare() : evidenceAnswer(facts, safe.question, focus)
+        ? compare() : evidenceAnswer(facts, safe.question, focus, safe.history)
       const subject = focus && facts.index.find(row => row.kind === focus)
       if (direct?.kind) await call('find_kind', { kind: direct.kind }, c.req.raw.signal)
       const replyFromScene = direct ?? await askSceneHub(deps.env, {

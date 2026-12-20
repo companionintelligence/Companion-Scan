@@ -4,6 +4,7 @@ import type { WorldProject } from '../../src/world/types.ts'
 import type { ScanInput } from '../agent_mcp/place_facts.ts'
 import type { SceneFacts } from './scene.ts'
 import { taskFor } from './scene.ts'
+import { missingInput, reportedCount } from './live_limits.ts'
 
 type Message = { role: 'user' | 'assistant'; content: string }
 type EvidenceAnswer = { answer: string; toolsUsed: string[]; mode: 'evidence'; kind?: string }
@@ -49,6 +50,10 @@ export function liveAnswerRisk(facts: SceneFacts, text: string) {
     const s = part.trim().replace(/\s+/g, ' ')
     if (!s || s.endsWith('?') || /^(?:if |you (?:said|mentioned|reported) |(?:check|verify|measure|confirm|ask) (?:whether|if|that) )/.test(s)) continue
     if (/\b(?:can't|cannot|couldn't|don't|doesn't|do not|does not|no way to|unable to) (?:tell|establish|verify|determine|know|confirm|show|prove|see|say)\b/.test(s)) continue
+    if (/\b(?:single|one|only one) (?:photo |camera )?(?:angle|viewpoint)\b/.test(s) && /\b(?:limited|only|have|captured|from)\b/.test(s)) return 'viewpoint'
+    if (/\b(?:missing|no|zero) (?:ceiling|wall|floor).*\b(?:indicate|mean|suggest|prove|show)s?\b/.test(s)) return 'plane-inference'
+    if (/\b(?:contradicts?|inconsistent with|does not (?:align|agree|match)(?: with)?) (?:your|the manual) count\b/.test(s)) return 'conflicting-count'
+    if (/\b(?:clearly visible|seen clearly|definitely (?:disappeared|present|gone)|with no doubt)\b/.test(s)) return 'certainty'
     if (/\b\d+(?:\.\d+)?\s*(?:%|(?:percent|cm|mm|m|ft|inches|feet|met(?:er|re)s?)\b)/.test(s)) return 'measurement'
     if (/\b(?:appear|seem)s? (?:to be )?(?:confirmed|verified|clear)\b|\b(?:is|are) (?:all )?(?:clear|definite|certain|real)\b/.test(s)) return 'certainty'
     if (/\b(?:i (?:can )?see (?:the|your|my|an?) |(?:is|are|was|were) (?:currently )?(?:visible|missing|absent|present|open|closed|locked|unlocked|clean|empty|full|blue|red|green|black|white|made of|next to|beside|behind|under|on top of)|(?:has|have) (?:been )?(?:moved|disappeared|removed|changed sides))\b/.test(s)) return 'appearance'
@@ -94,9 +99,21 @@ export function checkLiveAnswer(facts: SceneFacts, text: string, question = '') 
       'and let the garden write the rest.'].join('\n'))
   }
   const subjects = mentionedKinds(question)
-  const relevant = subjects.size ? facts.index.filter(row => subjects.has(row.kind)) : facts.index
+  const checklist = /\b(?:checklist|inventory|equipment list|pack(?:ing)?|photograph|photo shoot)\b/i.test(question)
+  const relevant = subjects.size && !checklist ? facts.index.filter(row => subjects.has(row.kind)) : [...facts.index]
+  if (checklist) relevant.sort((a, b) => b.uncertain - a.uncertain)
   const rows = relevant.slice(0, 6).map(row =>
     row.kind + ' · ' + row.count + (row.count === 1 ? ' sighting' : ' sightings') + ' · ' + row.uncertain + ' to check')
+  if (checklist && rows.length) {
+    const detail = /\b(?:photos?|photograph|shoot|close-up|labels?)\b/i.test(question)
+      ? 'Take a wider photo for context, then a close-up of each label. Include a second angle on anything uncertain.'
+      : 'Check each match in person. Compare repeated tags before treating them as separate items.'
+    return answer(['Checklist from this walk', ...rows.map(row => '□ Verify ' + row), detail].join('\n'))
+  }
+  if (rows.length && /\b(?:sketch|draw|illustrate)\b/i.test(question))
+    return answer('Try a silhouette sketch inspired by the tags. Check the outline in person before adding details. Sightings can repeat.\n' + rows.join('\n'))
+  if (rows.length && /\b(?:journal|field notes?)\b/i.test(question))
+    return answer('Field notes from the walk\n' + rows.join('\n') + '\nI’ll revisit the tentative labels before adding details.')
   const hint = risk === 'measurement' ? 'Tags supply neither dimensions nor confidence percentages. Check the object directly.'
     : risk === 'plane-as-photo' || risk === 'photos' ? 'This walk has ' + facts.context.coverage.photos + ' photos. I cannot see their contents here.'
     : rows.length ? 'Compare the matches in Things and check a distinguishing detail from another angle.'
@@ -215,7 +232,7 @@ function closedRecipe(query: string) {
 /** In replay even a small, correct count attracted invented details, and a
  * model guessed a clearance from the word 'heater'. Keep these replies tied
  * to observed labels. See docs/operations/SCENE_COMPANION.md. */
-export function evidenceAnswer(facts: SceneFacts, question: string, focus?: string): EvidenceAnswer | null {
+export function evidenceAnswer(facts: SceneFacts, question: string, focus?: string, history: Message[] = []): EvidenceAnswer | null {
   const index = facts.index
   const query = question.toLowerCase().trim()
   if (facts.context.task === 'workshop') {
@@ -253,17 +270,22 @@ export function evidenceAnswer(facts: SceneFacts, question: string, focus?: stri
   if (live) {
     // These questions depend on observations not present in the live summary.
     // A matched tag can still help people check the underlying object.
+    const missing = missingInput(query, history.slice().reverse().find(m => m.role === 'user')?.content)
+    if (missing) return answer(missing)
+    const note = reportedCount(question)
+    if (note) return answer(note)
     if (/\b(?:stop looking|stop searching|rule out|prove (?:that )?(?:someone|it was removed))\b/.test(query)) {
       const first = query.split(/,?\s+and\s+(?:can|could|should|may) (?:i|we)\b/)[0]!
-      const names = [...mentionedKinds(first)]
+      const request = /\bhow many (.+)$/.exec(first)
+      const names = [...mentionedKinds(request?.[1] ?? '')]
       const row = names.length === 1 && index.find(item => item.kind === names[0])
-      const summary = /^how many\b/.test(first) && first !== query
+      const summary = request && first !== query
         ? row ? row.kind + ' · ' + row.uncertain + ' of ' + row.count + ' sightings flagged for review. '
           : names.length ? 'I have no matching review count. ' : needsReview(facts).answer + ' '
         : ''
       return answer(summary + 'A missing tag cannot prove absence or removal. Check the area from another angle and compare the actual objects.')
     }
-    if (/\b(?:least (?:sure|certain|confident)|which (?:tags|labels) (?:still )?need (?:checking|review))\b/.test(query) && !mentionedKinds(query).size)
+    if (/\b(?:least (?:sure|certain|confident)|which (?:tags|labels) (?:still )?need (?:checking|review))\b/.test(query))
       return needsReview(facts)
     if (/\b(?:change sides|changed sides|viewpoint change|swapped places|moved since)\b/.test(query))
       return answer('I cannot distinguish a change of viewpoint from object movement here. Compare two saved scans aligned to the same fixed point.')

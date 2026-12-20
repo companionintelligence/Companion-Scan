@@ -59,7 +59,7 @@ export async function benchmark(env: (k:string) => string | undefined, probesOnl
         const focus = followUpKind(facts.context.task, question, history)
         const subject = guarded && focus && facts.index.find(row => row.kind === focus)
         const context = subject ? { ...facts.context, focus:subject } : facts.context
-        const direct = guarded ? evidenceAnswer(facts, question, focus) : null
+        const direct = guarded ? evidenceAnswer(facts, question, focus, history) : null
         if (direct?.kind) await call('find_kind', { kind:direct.kind }, new AbortController().signal)
         const raw = direct ?? await askSceneHub(env,{question,history,context,tools,call,current})
         const fallback = guarded && !direct ? checkLiveAnswer(facts, raw.answer, question) : null
