@@ -19,6 +19,10 @@ internal object NanoDet {
         "dining table,toilet,TV,laptop,mouse,remote,keyboard,phone,microwave,oven,toaster,sink," +
         "refrigerator,book,clock,vase,scissors,teddy bear,hair dryer,toothbrush"
     ).split(',')
+    // Never turn a user-edited name into a prompt. Class zero (person) is excluded.
+    private val nouns = labels.drop(1).map { it.lowercase() }.toSet()
+    fun knownKind(label: String): String? = label.trim().lowercase().takeIf { it in nouns }
+
     private val mean = floatArrayOf(103.53f, 116.28f, 123.675f)
     private val std = floatArrayOf(57.375f, 57.12f, 58.395f)
 

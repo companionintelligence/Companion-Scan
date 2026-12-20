@@ -73,6 +73,7 @@ test('live questions require an account and only offer views, never dispatch act
   assert.equal(answer.source, 'Live walk · Companion Hub')
   assert.deepEqual(answer.toolsUsed, ['scene_inventory', 'offer_view'])
   assert.deepEqual(answer.actions[0], { id: 'more', label: 'Scan options' })
+  assert.deepEqual(answer.actions[1], { id: 'guide', label: 'Guide rescan' })
   assert(answer.evidence.some(row => row.includes('chair × 4')))
   assert.equal(requests.length, 2)
   for (const req of requests) {

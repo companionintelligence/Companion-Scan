@@ -9,6 +9,8 @@ import './scene-companion.css'
 export interface SceneTurn { role: 'user' | 'assistant'; content: string }
 export interface SceneReply {
   answer: string
+  /** Only set by local commands. Keep both sides of the turn off the Hub. */
+  local?: boolean
   source?: string
   evidence?: string[]
   actions?: Array<{ id: string; label: string }>
@@ -204,6 +206,11 @@ export function mountSceneCompanion({ host, surface, scope, ask, onAction }: Sce
   }
   if (surface === 'scanner') addPrompt('scan-line', 'What should I scan next?', 'What should I scan next? What detail is missing from my walk?', false)
   examples.forEach(([icon, name, question], i) => addPrompt(icon, name, question, i >= (surface === 'scanner' ? 2 : 3)))
+  if (surface === 'editor') {
+    const hint = document.createElement('p')
+    hint.textContent = 'Try “Highlight desk”, “Rename desk to workbench” or “Undo rename”.'
+    more.append(hint)
+  }
 
   function cancel() {
     if (!active) return
@@ -282,8 +289,10 @@ export function mountSceneCompanion({ host, surface, scope, ask, onAction }: Sce
       if (!reply.answer?.trim()) throw new Error('Missing answer')
       status.textContent = ''
       showReply(reply)
-      history.push({ role: 'user', content: question }, { role: 'assistant', content: reply.answer.slice(0, 1000) })
-      if (history.length > 4) history.splice(0, 2)
+      if (!reply.local) {
+        history.push({ role: 'user', content: question }, { role: 'assistant', content: reply.answer.slice(0, 1000) })
+        if (history.length > 4) history.splice(0, 2)
+      }
       input.value = ''
     } catch (error) {
       if (request.signal.aborted) return

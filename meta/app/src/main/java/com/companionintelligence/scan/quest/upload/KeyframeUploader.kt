@@ -296,6 +296,11 @@ class KeyframeUploader(
         }
     }
 
+    /** An optional live question is confined to the active upload's original consent. */
+    internal fun questionOwner() = synchronized(lock) {
+        if (state == State.ACTIVE) client?.sentAs?.takeIf { it.signedIn() } else null
+    }
+
     fun status(): Status = synchronized(lock) {
         Status(
             state, sessionId, sent, queuedFrames, skipped, failed, lastError, signInRequired, finalized, withdrawnOpening.isNotEmpty(),

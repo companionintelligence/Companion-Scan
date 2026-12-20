@@ -279,6 +279,13 @@ and [map and retry checks](../../meta/app/src/test/java/com/companionintelligenc
    button, such as “Where is it?” or “Next view”. **Cancel** stops listening. Buttons work without
    a microphone and on headsets lacking an on-device speech recognition service. This local interaction
    uses a fixed set of questions. It sends no audio, transcript or question to an agent.
+
+   For a connected walk, open **Ask** on the main wrist panel instead. **Inventory**, **Rescan** and
+   **Count tag** fill a draft. You can also dictate on a supported headset. Check the draft before **Send**.
+   [Ask Companion](../operations/SCENE_COMPANION.md#guide-a-walk) can send the question and a summary of
+   the walk to Scan and the Hub. **Find** opens a matching box in Scene. **Guide rescan** shows what
+   to try next. **Back** returns to the main panel. **Stop & save** ends the walk.
+
 6. **Check the next view.** After floor and ceiling views the app tracks eight headings near level.
    Turning in place can cover the headings while missing depth cues. If there is space to move, keep
    an object in view from another position. A tracking reset clears the count. **Next view** repeats

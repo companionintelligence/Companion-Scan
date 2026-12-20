@@ -684,6 +684,11 @@ export class XrSessionPanel {
       void this.finish()
       return
     }
+    if (action === 'guide' || action === 'dismiss-guide') {
+      this.doc.getElementById('camera-hud')?.querySelector('.fp-guide')?.dispatchEvent(new Event('scan:xr-' + action))
+      this.walkPage = 'walk'
+      return
+    }
     if (action === 'more' || action === 'things' || action === 'back') {
       this.walkPage = action === 'back' ? 'walk' : action
       this.thingPage = 0

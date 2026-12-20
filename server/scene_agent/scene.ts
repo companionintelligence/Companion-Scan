@@ -51,8 +51,8 @@ function workshopQuestion(q: string) {
 }
 
 type Brief = ReturnType<typeof sceneBrief>
-type View = 'things' | 'plan' | 'photos' | 'more'
-const views: Record<View, string> = { things: 'Show things', plan: 'Show floor plan', photos: 'Review photos', more: 'Scan options' }
+type View = 'things' | 'plan' | 'photos' | 'more' | 'guide'
+const views: Record<View, string> = { things: 'Show things', plan: 'Show floor plan', photos: 'Review photos', more: 'Scan options', guide: 'Guide rescan' }
 const tools = {
   scene_inventory: 'Read observed kinds and counts. Photo-only clues are separate and can repeat an item.',
   scene_examples: 'Read available object details, including uncertainty. These are examples, not an exhaustive list.',
@@ -108,8 +108,8 @@ export function liveFacts(live: Live, task: SceneTask) {
     ...(truncated ? ['Partial list'] : []),
   ]
   return {
-    source: 'Live walk', evidence, available: ['things', 'more'] as View[], index: observations,
-    context: { source: 'live', task, inventory, coverage: gaps, guidance: liveGuidance[task], views: ['things', 'more'],
+    source: 'Live walk', evidence, available: ['things', 'more', 'guide'] as View[], index: observations,
+    context: { source: 'live', task, inventory, coverage: gaps, guidance: liveGuidance[task], views: ['things', 'more', 'guide'],
       notes: ['Provisional detection counts, possibly repeated. No images, positions or measurements. Plane counts do not establish room closure.'] },
     reads: { scene_inventory: inventory, scene_examples: observations, scene_dimensions: { available: false }, capture_gaps: gaps },
   }
@@ -187,6 +187,7 @@ export function sceneTurn(facts: ReturnType<typeof savedFacts | typeof liveFacts
   function actions() {
     const task = facts.context.task
     if (facts.available.includes('plan') && (task === 'remodel' || task === 'party')) offered.add('plan')
+    if (facts.available.includes('guide')) offered.add('guide')
     offered.add('things')
     if (facts.available.includes('photos')) offered.add('photos')
     const buttons = [...offered].map(id => ({ id: String(id), label: views[id] }))

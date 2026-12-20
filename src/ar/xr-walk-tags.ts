@@ -121,11 +121,11 @@ export class XrWalkTags {
   }
   private paint(t: Tab, hover: boolean) {
     const selected = this.selected === t.tag.key
-    const name = t.tag.name + (t.tag.unsure ? ' ?' : '')
+    const name = (t.tag.highlighted ? '◎ ' : '') + t.tag.name + (t.tag.unsure ? ' ?' : '')
     const label = JSON.stringify([name, hover, selected, t.tag.unsure, t.tag.pinned])
     if (t.label === label) return
     t.label = label
-    const color = t.tag.unsure ? '#ffca79' : '#9bf4dc'
+    const color = t.tag.highlighted || t.tag.unsure ? '#ffca79' : '#9bf4dc'
     t.wire.material.color.set(selected ? '#ffffff' : color)
     t.wire.material.opacity = selected ? 1 : hover ? 0.84 : 0.42
     const map = t.face.material.map!
@@ -137,7 +137,7 @@ export class XrWalkTags {
     else ctx.rect(4, 4, 376, 80)
     ctx.fillStyle = selected || hover ? color : '#082029'
     ctx.fill()
-    ctx.lineWidth = selected ? 7 : 3
+    ctx.lineWidth = selected || t.tag.highlighted ? 7 : 3
     ctx.strokeStyle = hover ? 'white' : color
     ctx.stroke()
     ctx.fillStyle = selected || hover ? '#082029' : color
@@ -156,7 +156,7 @@ export class XrWalkTags {
       const candidates = readWalkTags(this.doc)
         .map((tag) => ({ tag, d: position(tag.point).distanceTo(this.eye) }))
         .filter((v) => v.d >= 0.15 && v.d <= 10)
-      const rank = (t: WalkTag) => (t.key === this.selected ? 0 : t.pinned ? 1 : t.unsure ? 3 : 2)
+      const rank = (t: WalkTag) => (t.key === this.selected ? 0 : t.highlighted ? 1 : t.pinned ? 2 : t.unsure ? 4 : 3)
       candidates.sort((a, b) => rank(a.tag) - rank(b.tag) || a.d - b.d)
       const keep = new Set<string>()
       const room = candidates.length ? snapshot() : null

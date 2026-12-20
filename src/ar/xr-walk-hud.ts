@@ -16,16 +16,21 @@ export function walkLabels(doc: Document): string[] {
 export function readWalk(hud: HTMLElement, page: PanelWalk['page'], labels: string[], index: number): PanelWalk {
   const text = (selector: string) => hud.querySelector(selector)?.textContent?.trim() ?? ''
   const upload = hud.querySelector<HTMLButtonElement>('.fp-cam-sending')
+  const card = hud.querySelector<HTMLElement>('.fp-guide')
+  const blocked = !!hud.querySelector('.fp-coach.is-block')
+  const hint = text('.fp-coach-hint:not([hidden])')
+  const guiding = card && !card.hidden && !blocked && !hint
   const pages = Math.max(1, Math.ceil(labels.length / PAGE_SIZE))
   const at = Math.max(0, Math.min(pages - 1, index))
   return {
     page,
     timer: text('.fp-cam-timer:not([hidden]) .fp-pill-label'),
     sending: upload && !upload.hidden ? upload.textContent?.trim() ?? '' : '',
-    coach: text('.fp-coach-line'),
-    context: text('.fp-coach-ctx:not([hidden])'),
-    hint: text('.fp-coach-hint:not([hidden])'),
-    blocked: !!hud.querySelector('.fp-coach.is-block'),
+    guide: !card ? undefined : card.hidden ? 'available' : guiding && card.classList.contains('is-done') ? 'done' : 'active',
+    coach: text(guiding ? '.fp-guide-title' : '.fp-coach-line'),
+    context: text(guiding ? '.fp-guide-detail' : '.fp-coach-ctx:not([hidden])'),
+    hint,
+    blocked,
     ready: !!hud.querySelector('.fp-cam-finish.is-ready'),
     things: Number(text('.fp-cam-count')) || 0,
     labels: labels.slice(at * PAGE_SIZE, (at + 1) * PAGE_SIZE),
@@ -130,7 +135,9 @@ export function drawWalk(ctx: CanvasRenderingContext2D, state: PanelState, walk:
     const space = 840 - left
     text(walk.context || 'Companion Scan', left, 119, space, 25, SAGE)
     const blocked = state.camera === 'off' || state.camera === 'stalled'
-    const guidance = (preview ? 'Look around to check the room.' : walk.coach || state.sweepHint || state.status) || 'Look around the room.'
+    const guiding = walk.guide === 'active' || walk.guide === 'done'
+    const guidance = (preview && !guiding && !walk.blocked ? 'Look around to check the room.'
+      : walk.coach || state.sweepHint || state.status) || 'Look around the room.'
     const remaining = guidance.split(/\s+/)
     for (let i = 0; i < 3 && remaining.length; i++) {
       ctx.font = '700 33px Manrope, system-ui, sans-serif'
@@ -143,7 +150,7 @@ export function drawWalk(ctx: CanvasRenderingContext2D, state: PanelState, walk:
       state.roomPlanes || (state.scene ? sceneLine(state.scene) : ''), left, 293, space, 24, SAGE)
     text(!preview ? (state.camera === 'off' ? 'Camera off · tracking only' : camera) : 'Tracking only',
       40, 355, 436, 24, blocked ? AMBER : rec)
-    text(walk.things ? 'Pinch a tag to inspect it' : 'More to add a tag', 494, 355, 346, 24, SAGE)
+    text(guiding ? 'More to end the guide' : walk.things ? 'Pinch a tag to inspect it' : 'More to add a tag', 494, 355, 346, 24, SAGE)
     text('Finish & exit to review and save in the browser.', 40, 399, 800, 24, '#bdcfd5', 500)
     return
   }

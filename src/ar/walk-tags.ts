@@ -8,6 +8,7 @@ export interface WalkTag {
   name: string
   point: Vec3
   pinned: boolean
+  highlighted?: boolean
   unsure: boolean
   box?: ObjectBox
   sceneId?: string

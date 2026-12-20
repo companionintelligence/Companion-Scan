@@ -157,8 +157,8 @@ The [SpAItial and Pointorama comparison](testing/SCENE_REVIEW_PARITY.md) links e
 
 1. **P0 · Verify the conversation on real walks.** The [green orb and API](operations/SCENE_COMPANION.md) share task evidence with [MCP](operations/AGENT_MCP.md#ask-about-a-task). Repeat the [browser scenarios](../tests/mock-scene-companion.spec.ts) on phone and desktop shells. Verify the on-device microphone, audio interruption, tracking latency and a change of account mid-question. Check that the spoken answer stops when the room changes.
 2. **P0 · Benchmark evidence and speed separately.** Extend the [route regressions](../tests/unit/server/scene_agent_routes.test.ts) with shuffled categories, conflicting views, multilingual prompts, partial floor plans and unanswered questions. Require an observation or an explicit unknown for every numeric claim. Time the first request and warm requests independently.
-3. **P1 · Give the headset the same conversation.** Adapt the orb to a wrist panel with a push-to-talk draft. Bind requests to the current walk. Verify on Quest, PICO and Android XR that the panel leaves tracking, passthrough and Stop reachable.
-4. **P1 · Close the feedback loop.** Highlight the specific observation behind a claim. After the user takes another view, compare the two observations and ask which to keep. Require a preview, a fresh editor grant, explicit confirmation and undo before enabling any write.
+3. **P1 · Verify headset controls.** The [Quest wrist panel and immersive WebXR guide](operations/SCENE_COMPANION.md#guide-a-walk) have automated coverage. Confirm in passthrough that Stop stays reachable, declining voice access leaves the presets usable and tracking loss pauses guidance. Check PICO and Android XR input separately before promising parity with Quest.
+4. **P1 · Compare observations.** [Highlight, guided rescans and confirmed renames with undo](operations/SCENE_COMPANION.md#change-a-name-in-the-editor) establish the interaction. Add side-by-side evidence for choosing between sightings and separate review and undo for any future move, delete or merge action.
 
 ### Indoor mapping and return visits
 

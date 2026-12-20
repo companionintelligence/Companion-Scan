@@ -27,10 +27,36 @@ export function summarizeWalk<T extends { label: string }>(
 }
 
 export class SceneRequestError extends Error {}
-const actions = { things: 'Show things', more: 'Scan options', plan: 'Show floor plan', photos: 'Review photos' }
+const actions = { things: 'Show things', more: 'Scan options', guide: 'Guide rescan', plan: 'Show floor plan', photos: 'Review photos' }
 
 type Target = { live: ReturnType<typeof summarizeWalk> } | { slug: string; scanIds: string[] | null; token: string }
+/** Keep direct camera commands, including any private names, out of chat history. */
+function walkCommand(live: ReturnType<typeof summarizeWalk>, question: string): SceneReply | null {
+  const command = question.trim().toLowerCase().replace(/[.!?]+$/, '')
+  const result = { local: true, source: 'On this device' }
+  if (/^(?:undo|rename|relabel|delete)\b/.test(command)) {
+    return { ...result, answer: 'Open Things to review a tag, or save the walk and edit it in the viewer.',
+      actions: [{ id: 'things', label: actions.things }] }
+  }
+  if (/^(?:guide (?:a |my )?rescan|rescan|guide me)$/.test(command)) {
+    return { ...result, answer: 'Start the guide to see what needs another view as you move.',
+      actions: [{ id: 'guide', label: actions.guide }] }
+  }
+  const match = /^(?:highlight|rescan|find)\s+(?:(?:all|the|my)\s+)?(.+)$/.exec(command)
+  if (!match) return null
+  const row = live.observations.find(({ kind }) => kind !== 'object' && (kind === match[1] || kind + 's' === match[1]))
+  if (!row) return { ...result, answer: 'I couldn’t match that name in this walk’s summary. Check Things for other tags.',
+    actions: [{ id: 'things', label: actions.things }, { id: 'guide', label: actions.guide }] }
+  return { ...result, answer: 'Tap Find to highlight the matching tags and try another angle.',
+    actions: [{ id: 'find:' + row.kind, label: 'Find ' + row.kind }, { id: 'things', label: actions.things }] }
+}
+
 export async function askScene(target: Target, question: string, history: readonly SceneTurn[], signal: AbortSignal): Promise<SceneReply> {
+  signal.throwIfAborted()
+  if ('live' in target) {
+    const local = walkCommand(target.live, question)
+    if (local) return local
+  }
   if (appHasNoServer()) throw new SceneRequestError('Connect to a Scan server to ask Companion.')
   const live = 'live' in target
   const path = live ? '/capture/ask' : '/worlds/' + encodeURIComponent(target.slug) + '/ask'
@@ -59,7 +85,7 @@ export async function askScene(target: Target, question: string, history: readon
   if (typeof result?.answer !== 'string' || !result.answer.trim()) throw new Error('No answer')
   const ids = new Set<string>(Array.isArray(result.actions) ? result.actions.map((a: unknown) =>
     typeof a === 'object' && a && 'id' in a && typeof a.id === 'string' ? a.id : '') : [])
-  const allowed = live ? ['things', 'more'] as const : ['things', 'plan', 'photos'] as const
+  const allowed = live ? ['guide', 'things', 'more'] as const : ['things', 'plan', 'photos'] as const
   const buttons = allowed.filter(id => ids.has(id)).map(id => ({ id: String(id), label: actions[id] }))
   for (const id of ids) {
     if (!id.startsWith('find:')) continue

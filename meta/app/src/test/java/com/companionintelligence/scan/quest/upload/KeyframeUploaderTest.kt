@@ -66,6 +66,25 @@ class KeyframeUploaderTest {
     }
 
     @Test
+    fun questionsRequireTheActiveUploadAndItsOriginalSignIn() {
+        holdingServer()
+        val u = newUploader()
+        val client = https.scanClient().scanAs("me@example.org")
+        assertEquals(null, u.questionOwner())
+        assertTrue(u.start(client))
+        awaitState(u, KeyframeUploader.State.ACTIVE)
+        assertEquals(client.sentAs, u.questionOwner())
+        u.finish()
+        assertEquals(null, u.questionOwner())
+        awaitState(u, KeyframeUploader.State.FINISHED)
+        assertTrue(u.start(https.scanClient().scanAs(null)))
+        awaitState(u, KeyframeUploader.State.ACTIVE)
+        assertEquals(null, u.questionOwner())
+        u.withdraw()
+        assertEquals(null, u.questionOwner())
+    }
+
+    @Test
     fun finishCannotPassTheLastReservedFrameOfAReviewedRoom() {
         val planes = listOf(RoomPlane(-1, "Floor", listOf(Vec3.ZERO, Vec3.X, Vec3.X + Vec3.Z, Vec3.Z)))
         val approved = RoomCapture.begin(7, planes)!!.snapshot(7, planes)!!.approve(true, 7, true)!!

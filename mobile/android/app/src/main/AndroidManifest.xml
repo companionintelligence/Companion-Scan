@@ -72,6 +72,12 @@
     <!-- Asked for through the WebView: the camera for the walkthrough, and the location
          for where it was taken. Device motion needs no Android permission. -->
     <uses-permission android:name="android.permission.CAMERA" />
+    <!-- Ask Companion dictation is optional and only uses an on-device recognizer. -->
+    <uses-feature android:name="android.hardware.microphone" android:required="false" />
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <queries>
+        <intent><action android:name="android.speech.RecognitionService" /></intent>
+    </queries>
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
 </manifest>

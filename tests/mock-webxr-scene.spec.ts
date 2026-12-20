@@ -124,7 +124,7 @@ test.describe('WebXR scene mode on an emulated Quest 3 with a room', () => {
       .toEqual(['more', 'things', 'tag-sync', 'finish-scan'])
     await pressButton(page, 'more')
     const actions = (await panel(page))!.buttons.map((b) => b.action)
-    expect(actions).toEqual(['back', 'export', 'add-tag', 'toggle-scan', 'capture', 'finish-scan'])
+    expect(actions).toEqual(['back', 'export', 'add-tag', 'guide', 'toggle-scan', 'capture', 'finish-scan'])
     // During navigation into More the first objects may already have enabled Export.
     await expect.poll(async () => (await panel(page))!.buttons.find(b => b.action === 'export')?.enabled
       === await page.locator('#panel-export-glb-btn').isEnabled()).toBe(true)
@@ -133,11 +133,20 @@ test.describe('WebXR scene mode on an emulated Quest 3 with a room', () => {
     await expect(page.locator('#room-plane-counts')).toHaveText(planes, { timeout: 10_000 })
     await expect.poll(async () => (await panel(page))?.state.roomPlanes).toBe(planes)
 
+    // This controller action runs locally while the document is hidden in WebXR.
+    const guide = page.locator('#camera-hud .fp-guide')
+    await expect(guide).toBeHidden()
+    await pressButton(page, 'guide')
+    await expect(guide).toBeVisible()
+    await expect.poll(async () => (await panel(page))?.state.walk?.page).toBe('walk')
+    await pressButton(page, 'more')
+    await pressButton(page, 'dismiss-guide')
+    await expect(guide).toBeHidden()
+
     // Pinch alone must give both a visible aim preview and a select event.
     await page.evaluate(() => { (window as never as { __iwerDevice: any }).__iwerDevice.primaryInputMode = 'hand' })
     // Add tag: the one tag menu (wave 27, 0004). Its groups in its order: Next steps to the second, Previous back to the
     // first. Open it, one step along its labels, then the floor 1.5 m ahead.
-    await pressButton(page, 'back')
     await pressButton(page, 'tag-sync')
     await expect.poll(async () => (await panel(page))?.state.tag?.sync).toBe('origin')
     await pressButton(page, 'tag-back')

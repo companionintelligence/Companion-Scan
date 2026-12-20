@@ -4,6 +4,22 @@ Tap the green orb beside **More** during a walk or in the editor toolbar. Check 
 
 A useful first question is “What should I scan next?” Move to another part of the room and ask again. Each send takes a new snapshot. After saving, open that room in the editor and ask “Which objects still need review?” A saved answer can use positioned objects and measurements that a live walk lacks. The conversation starts fresh when the selected space changes. [Scope tests](../../tests/mock-scene-companion.spec.ts) and [evidence tests](../../tests/unit/node/scene_client.test.ts)
 
+## Guide a walk
+
+1. Ask “What should I scan next?” and tap **Guide rescan**, or enter “Guide me” for the local shortcut. The guide checks tracking, surfaces, uncertain detections and coverage. In an immersive WebXR session use **More → Guide**. Use **End guide** to return to the regular controls.
+2. Try “Highlight chairs” and tap **Find chair**. The camera marks the matching tags. Unplaced objects may only appear in Things. A repeated label can represent multiple detections of one object.
+3. When prompted, take a new view. The guide distinguishes a new sighting from a changed label and pauses if tracking is lost. Use **Next** to move on or **Dismiss guide** to stop. Guidance neither sends another question nor starts a recording.
+
+On Quest, use the wrist panel’s **Ask** while scanning. **Inventory**, **Rescan** and **Count tag** prepare a question. On supported devices **Dictate** fills the draft with one spoken phrase. Review it and choose **Send**. Use **Find** to inspect an available box in Scene. **Stop & save** stays within reach. [Quest controls](../targets/meta-quest.md) and [WebXR tests](../../tests/mock-webxr-session-panel.spec.ts)
+
+## Change a name in the editor
+
+* Enter “Highlight desk” and choose the object to frame it in 3D. When names repeat, use the room and object choices to select the right match. A room filter includes a linked Thing only if its latest sighting is in scope. Return to the whole Place to find it elsewhere.
+* Enter “Rename this to workbench” with the object selected, or “Rename desk to workbench”. Choose **Review rename**, check the target and linked observations, then choose **Save rename**. Cancel leaves the stored name unchanged.
+* Use **Undo** after saving, or enter “Undo rename” and confirm the offered action. If someone edited the Place in the meantime, reload and review the item again.
+
+The commands above run in the client. Their text stays out of Hub history. The editor sends a confirmed change to the Scan server under the existing editor grant. A model response or MCP client cannot invoke an edit through chat. [Editor tests](../../tests/mock-companion-edit.spec.ts) · [Walk tests](../../tests/mock-rescan-guide.spec.ts)
+
 ## What to try
 
 | Goal | Question to start with | What to verify |

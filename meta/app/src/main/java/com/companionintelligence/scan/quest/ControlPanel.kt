@@ -50,7 +50,9 @@ import com.companionintelligence.scan.quest.scene.RoomWalk
 import com.companionintelligence.scan.quest.scene.SceneFocus
 import com.companionintelligence.scan.quest.scene.SceneQuestion
 import com.companionintelligence.scan.quest.scene.SyncMarks
+import com.companionintelligence.scan.quest.upload.CompanionReply
 import com.companionintelligence.scan.quest.upload.ServerAddress
+import com.companionintelligence.scan.quest.vision.NanoDet
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
@@ -105,6 +107,9 @@ class ControlPanel(
         fun onPrepareVoice() {}
         fun onAskVoice(done: (SceneQuestion?) -> Unit) = done(null)
         fun onCancelVoice() {}
+        fun onDictate(done: (String?) -> Unit) = done(null)
+        fun onAskCompanion(question: String, done: (CompanionReply) -> Unit) = done(CompanionReply("Unavailable"))
+        fun onCancelCompanion() {}
         fun onExportRoom(confirmedPlanes: List<String>) {}
         fun onCancelRoom() {}
         fun onReviewInput(event: String) {}
@@ -153,6 +158,7 @@ class ControlPanel(
         val roomAction: String? = null,
         val voiceAvailable: Boolean = false,
         val voicePermitted: Boolean = false,
+        val canAsk: Boolean = false,
         val roomLoaded: Boolean = false,
         val roomSurfaces: List<RoomPlane> = emptyList(),
         val viewer: RigidPose? = null,
@@ -302,7 +308,7 @@ class ControlPanel(
     data class Consent(val title: String, val body: String)
 
     /** The panel's pages; internal so that the screenshot test can open each. */
-    internal enum class Page { MAIN, SETTINGS, DETAILS, SCENE, EDIT, ACCOUNT, PAIR, JOIN, CONSENT, ROOM, LICENCES }
+    internal enum class Page { MAIN, SETTINGS, DETAILS, SCENE, COMPANION, EDIT, ACCOUNT, PAIR, JOIN, CONSENT, ROOM, LICENCES }
 
     /**
      * The account page's views that change with the sign-in. Each button keeps its own column, so no column changes what
@@ -331,6 +337,8 @@ class ControlPanel(
     private var headline: TextView? = null
     private var progressRow: Row? = null
     private var settingsButton: PanelButton? = null
+    private var companionButton: PanelButton? = null
+    private var companionPage: CompanionPage? = null
     private var sceneButton: PanelButton? = null
     private var stopHint: TextView? = null
     private var syncButton: PanelButton? = null
@@ -433,7 +441,7 @@ class ControlPanel(
             // Restrict recovery to the fixed capture controls. Never replay a sign-in,
             // mesh opt-in, deletion, or a gesture in a scroll container.
             when (page) {
-                Page.MAIN -> listOfNotNull(startStop, walkMap, sceneButton, roomButton, settingsButton, syncButton,
+                Page.MAIN -> listOfNotNull(startStop, walkMap, sceneButton, companionButton, roomButton, settingsButton, syncButton,
                     toolsButton?.takeIf { last?.scene?.syncStep == 0 })
                 Page.ROOM -> if (mappedReview && clockMs() >= roomReadyAt) listOfNotNull(addRoom) else emptyList()
                 else -> emptyList()
@@ -448,6 +456,7 @@ class ControlPanel(
     fun build(context: Context, settings: AppSettings): View {
         // Any button but Withdraw puts an armed Withdraw back.
         val ui = Ui(context) { pressed -> if (pressed !== withdrawButton) disarm() }
+        companionPage?.reset()
         browserButtons.clear()
         shownBadge = null
         shownNotice = null
@@ -539,6 +548,7 @@ class ControlPanel(
             Page.SETTINGS to settingsPage(ui, settings),
             Page.LICENCES to licencesPage(ui),
             Page.DETAILS to detailsPage(ui),
+            Page.COMPANION to CompanionPage(ui).also { companionPage = it }.root,
             Page.SCENE to ScenePage(ui).also { scenePage = it }.root,
             Page.EDIT to EditPage(ui).also { editPage = it }.root,
             Page.ACCOUNT to accountPage(ui),
@@ -556,6 +566,10 @@ class ControlPanel(
 
     fun render(s: Snapshot) {
         val previous = last?.scene
+        if (page == Page.COMPANION && (s.scene.sessionId != previous?.sessionId ||
+                last?.scanning == true && !s.scanning || previous?.canAsk == true && !s.scene.canAsk)) {
+            companionPage?.reset()
+        }
         if (s.scene.sessionId != previous?.sessionId ||
             (s.scene.frames.isEmpty() && s.scene.planes.isEmpty() &&
                 (previous.frames.isNotEmpty() || previous.planes.isNotEmpty()))
@@ -578,6 +592,8 @@ class ControlPanel(
         if (page == Page.EDIT) {
             if (boxes == null) show(Page.MAIN) else editPage?.render(boxes)
         }
+        companionButton?.isEnabled = !placingSync && !s.withdrawing
+        if (page == Page.COMPANION) companionPage?.update()
         if (page == Page.SCENE) scenePage?.update()
         val mapped = s.scene.roomSurfaces
         walkMap?.let { map ->
@@ -753,6 +769,7 @@ class ControlPanel(
     internal fun show(p: Page) {
         contact.reset()
         disarm()
+        if (page == Page.COMPANION && p != page) companionPage?.reset()
         if (page == Page.SCENE && p != page) scenePage?.reset()
         if (page == Page.EDIT && p != page) editPage?.reset()
         if (page == Page.JOIN && p != page) {
@@ -771,6 +788,7 @@ class ControlPanel(
         }
         page = p
         pages.forEach { (key, view) -> view.visibility = if (key == p) View.VISIBLE else View.GONE }
+        if (p == Page.COMPANION) companionPage?.update()
         if (p == Page.SCENE) scenePage?.followSelection()
         if (p == Page.EDIT) last?.scene?.boxes?.let { editPage?.render(it) }
         renderReader()
@@ -826,6 +844,7 @@ class ControlPanel(
             Page.SETTINGS -> "Settings"
             Page.LICENCES -> "Licences"
             Page.DETAILS -> "Details"
+            Page.COMPANION -> "Ask Companion"
             Page.SCENE -> "Scene"
             Page.EDIT -> "Object boxes"
             Page.ACCOUNT -> s?.account?.title ?: PanelStatus.SIGN_IN_TITLE
@@ -840,6 +859,7 @@ class ControlPanel(
         }
         set(title, text)
         titleIcon?.icon = when (page) {
+            Page.COMPANION -> PanelIcon.COMPANION
             Page.MAIN, Page.SCENE, Page.EDIT -> PanelIcon.APP
             Page.SETTINGS -> PanelIcon.SETTINGS
             Page.DETAILS, Page.LICENCES -> PanelIcon.DETAILS
@@ -861,7 +881,259 @@ class ControlPanel(
     }
 
     fun voicePermissionChanged(granted: Boolean) {
+        if (page == Page.COMPANION) companionPage?.permission(granted)
         if (page == Page.SCENE) scenePage?.voicePermissionChanged(granted)
+    }
+
+    /** Presets and local speech only draft a question. Send is the sole network action. */
+    private inner class CompanionPage(ui: Ui) {
+        private var revision = 0L
+        private var listening = false
+        private var waiting = false
+        private var guiding = false
+        private var suggestedGuide = false
+        private var find: String? = null
+        private var localFind = false
+        private var counted: String? = null
+        private val draft = ui.field("", "Ask about this walk").apply {
+            contentDescription = "Question for Companion"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+            imeOptions = EditorInfo.IME_ACTION_DONE or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
+            filters = arrayOf(android.text.InputFilter.LengthFilter(240))
+            isSaveEnabled = false
+            importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
+        }
+        private val answer = ui.text("", Type.BODY, Theme.BODY).apply {
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        }
+        private val scroll = ScrollView(ui.context).apply {
+            isVerticalScrollBarEnabled = true
+            addView(answer)
+        }
+        private val hint = ui.text("", Type.SMALL, Theme.TITLE).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            maxLines = 2
+            ui.autoSize(this, Type.STATUS_MIN, Type.SMALL)
+        }
+        private fun preset(ui: Ui, label: String, icon: PanelIcon, prompt: String) = ui.button(label, icon) {
+            draft.setText(prompt)
+            draft.setSelection(0)
+            result("Review your question, then tap Send.")
+            update()
+        }
+        private val inventory = preset(ui, "Inventory", PanelIcon.APP, "What objects can you see?")
+        private val next = preset(ui, "Rescan", PanelIcon.CAMERA, "What should I scan again and from which angle?")
+        private val voice = ui.button("Dictate", PanelIcon.RECORD) { speak() }
+        private val send = ui.button("Send", PanelIcon.UPLOAD, ButtonFill.PRIMARY) { submit() }
+        private val count = ui.button("Count tag", PanelIcon.KEYFRAMES) { countTag() }
+        private val inspect = ui.button("Scene", PanelIcon.SHOW) { inspectLive() }
+        private val guide = ui.button("Guide", PanelIcon.CAMERA) {
+            guiding = !guiding
+            scroll.scrollTo(0, 0)
+            update()
+        }
+        private val stop = ui.button("Stop & save", PanelIcon.STOP, ButtonFill.DANGER) {
+            if (last?.scanning == true) actions.onStopCapture()
+        }
+        private var response = ""
+
+        val root = LinearLayout(ui.context).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(ui.grid(
+                inventory to GridRow.Cell(0), next to GridRow.Cell(1), voice to GridRow.Cell(2),
+            ), ui.rowParams(Dimen.SMALL, 16f))
+            addView(ui.grid(draft to GridRow.Cell(0, 2), send to GridRow.Cell(2)), ui.rowParams(Dimen.SMALL, 16f))
+            addView(hint, ui.rowParams(54f))
+            addView(scroll, LinearLayout.LayoutParams(MATCH, 0, 1f))
+            addView(ui.grid(
+                count to GridRow.Cell(0), inspect to GridRow.Cell(1), guide to GridRow.Cell(2),
+            ), ui.rowParams(Dimen.SMALL, 16f))
+            addView(ui.grid(
+                ui.button("Back", PanelIcon.BACK) { show(Page.MAIN) } to GridRow.Cell(0),
+                stop to GridRow.Cell(1), columns = 2,
+            ), ui.rowParams(Dimen.BUTTON, 16f))
+            draft.addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+                override fun afterTextChanged(s: Editable?) {
+                    if (localFind) result("")
+                    update()
+                }
+            })
+        }
+
+        private fun result(text: String, kind: String? = null, suggestGuide: Boolean = false) {
+            response = text
+            find = kind
+            localFind = false
+            guiding = false
+            suggestedGuide = suggestGuide
+            scroll.scrollTo(0, 0)
+        }
+
+        fun reset() {
+            revision++
+            if (listening) actions.onCancelVoice()
+            if (waiting) actions.onCancelCompanion()
+            listening = false
+            waiting = false
+            result("")
+            counted = null
+            draft.text.clear()
+            answer.text = ""
+        }
+
+        fun permission(granted: Boolean) {
+            result(if (granted) "Microphone enabled. Tap Dictate to start a draft." else "Use a preset or type a question.")
+            update()
+        }
+
+        private fun speak() {
+            val s = last ?: return
+            if (listening) {
+                revision++
+                listening = false
+                actions.onCancelVoice()
+                result("Dictation stopped.")
+            } else if (!s.scene.voicePermitted) {
+                if (!s.scanning && !s.saving && !s.withdrawing) actions.onPrepareVoice()
+            } else if (s.scene.voiceAvailable) {
+                val turn = ++revision
+                listening = true
+                result("Listening on this headset…")
+                actions.onDictate { text ->
+                    if (turn != revision || !listening) return@onDictate
+                    listening = false
+                    if (!text.isNullOrBlank()) {
+                        draft.setText(text)
+                        draft.setSelection(0)
+                        val command = text.lowercase().trimEnd('.', '?', '!')
+                        val noun = when {
+                            command.startsWith("find ") -> command.removePrefix("find ")
+                            command.startsWith("highlight ") -> command.removePrefix("highlight ")
+                            else -> ""
+                        }
+                        val kind = NanoDet.knownKind(noun.removePrefix("the "))
+                        result(if (text.length > draft.length()) "Draft shortened to 240 characters. Check it before sending."
+                            else "Check the words before sending.", kind)
+                        localFind = kind != null
+                    } else result("No speech recognized. Try again or use a preset.")
+                    update()
+                }
+            }
+            update()
+        }
+
+        private fun submit() {
+            if (waiting) {
+                revision++
+                waiting = false
+                actions.onCancelCompanion()
+                result("Request canceled.")
+                update()
+                return
+            }
+            val text = draft.text.toString().trim()
+            if (text.isEmpty() || listening || last?.scene?.canAsk != true) return
+            val turn = ++revision
+            waiting = true
+            draft.clearFocus()
+            result("Asking Companion…")
+            update()
+            actions.onAskCompanion(text) { reply ->
+                if (turn != revision || !waiting) return@onAskCompanion
+                waiting = false
+                result(reply.text, reply.find, reply.guide)
+                update()
+            }
+        }
+
+        /** A keyboard-free way to compose a question. Give the wearer's selected tag first place. */
+        private fun countTag() {
+            val items = last?.scene?.takeIf { it.viewer != null }?.frames?.lastOrNull()?.objects ?: return
+            val names = items.sortedByDescending { it.id == sceneSelection }.mapNotNull { NanoDet.knownKind(it.label) }.distinct()
+            if (names.isEmpty()) return
+            val kind = names[(names.indexOf(counted) + 1) % names.size]
+            counted = kind
+            draft.setText("Count $kind")
+            draft.setSelection(0)
+            result(if (names.size == 1) "Review your question, then tap Send."
+                else "Tap Count tag again to choose another label, then tap Send.")
+            update()
+        }
+
+        /** Look up the kind again on tap. Never project a historic image detection onto a different view. */
+        private fun inspectLive() {
+            val kind = find
+            if (kind != null) {
+                val current = last?.scene?.takeIf { it.viewer != null }?.frames?.lastOrNull()
+                val item = current?.objects?.firstOrNull { NanoDet.knownKind(it.label) == kind }
+                if (item == null) {
+                    result("No live $kind. Restore tracking and look at it from another angle.", kind)
+                    update()
+                    return
+                }
+                selectSceneItem(current.index, item)
+            }
+            show(Page.SCENE)
+        }
+
+        fun update() {
+            val s = last ?: return
+            val scene = s.scene
+            val idle = !s.scanning && !s.saving && !s.withdrawing
+            val free = !waiting && !listening
+            inventory.isEnabled = free
+            next.isEnabled = free
+            draft.isEnabled = free
+            stop.visibility = if (s.scanning) View.VISIBLE else View.GONE
+            voice.set(when {
+                listening -> "Cancel mic"
+                !scene.voiceAvailable -> "No voice"
+                !scene.voicePermitted -> "Enable mic"
+                else -> "Dictate"
+            }, if (listening) PanelIcon.CLOSE else PanelIcon.RECORD, ButtonFill.NORMAL)
+            voice.isEnabled = !waiting && scene.voiceAvailable && (idle || scene.voicePermitted)
+            send.isEnabled = waiting || (free && scene.canAsk && draft.text.isNotBlank())
+            if (waiting) send.set("Cancel", PanelIcon.CLOSE, ButtonFill.NORMAL)
+            else send.set("Send", PanelIcon.UPLOAD, ButtonFill.PRIMARY)
+            count.isEnabled = free && s.scanning && scene.viewer != null &&
+                scene.frames.lastOrNull()?.objects?.any { NanoDet.knownKind(it.label) != null } == true
+            inspect.set(find?.let { "Find $it" } ?: "Scene", PanelIcon.SHOW, ButtonFill.NORMAL)
+            guide.isEnabled = free && s.scanning
+            guide.set(when {
+                guiding -> "Close guide"
+                suggestedGuide -> "Guide rescan"
+                else -> "Guide"
+            }, if (guiding) PanelIcon.BACK else PanelIcon.CAMERA, ButtonFill.NORMAL)
+            set(hint, when {
+                !scene.canAsk -> "Start a signed-in scan to send questions. The guide stays on this headset."
+                scene.voiceAvailable && !scene.voicePermitted -> "Send shares text, counts and tracking with Scan and Hub. Enable voice before your next walk."
+                else -> "Scan and Hub receive your text, counts and tracking status. Audio stays on this headset."
+            })
+            set(answer, if (guiding) when {
+                scene.viewer == null -> "Pause and look around until tracking returns."
+                else -> listOfNotNull(
+                    find?.let { kind ->
+                        if (scene.frames.lastOrNull()?.objects?.any { NanoDet.knownKind(it.label) == kind } == true)
+                            "Keep the $kind in view from another angle. Pause for a clear photo."
+                        else "Look for the $kind again. Keep its edges in view."
+                    },
+                    s.scanGuide ?: scene.roomIssue ?: "Check corners and edges from another angle. Pause at each view.",
+                ).joinToString("\n")
+            } else if (localFind && find != null) {
+                val matches = scene.frames.lastOrNull()?.objects?.count { NanoDet.knownKind(it.label) == find } ?: 0
+                when {
+                    !s.scanning -> "Start a walk to find tags."
+                    scene.viewer == null -> "Pause and look around until tracking returns."
+                    matches == 0 -> "No live $find tag. Try another angle."
+                    else -> "On this headset · $find × $matches. Tap Find $find to highlight a match without sending."
+                }
+            } else response.ifEmpty {
+                if (idle) "Choose a question during a walk. Set up local dictation here before starting."
+                else "Pick a question or write your own. Results describe this view and can miss objects."
+            })
+        }
     }
 
     private fun nextLiveObject(): SceneItem? {
@@ -1684,7 +1956,7 @@ class ControlPanel(
                         actions.onLoadRoom()
                     }
                 }.also { roomButton = it } to GridRow.Cell(1),
-                columns = 2,
+                ui.button("Ask", PanelIcon.COMPANION) { show(Page.COMPANION) }.also { companionButton = it } to GridRow.Cell(2),
             ), LinearLayout.LayoutParams(MATCH, rowHeight),
         )
         tools.addView(
@@ -2934,7 +3206,7 @@ class ControlPanel(
             val textLeft = if (stacked) (w - textWidth) / 2 else left + icon + gap
             val ink = ink()
             if (stacked) shape.drawSocket(canvas, w / 2, cy, icon)
-            iconDrawable.color = ink
+            iconDrawable.color = if (iconDrawable.icon == PanelIcon.COMPANION && isEnabled) Theme.ACCENT else ink
             iconDrawable.setBounds(left.roundToInt(), (cy - icon / 2).roundToInt(), (left + icon).roundToInt(), (cy + icon / 2).roundToInt())
             iconDrawable.draw(canvas)
             paint.color = ink

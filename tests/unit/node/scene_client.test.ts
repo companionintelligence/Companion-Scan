@@ -38,7 +38,7 @@ test('the live protocol marks partial inventories, bounds history and rejects ex
     assert.ok('error' in (await flow.call(tool, args, signal) as object))
   }
   assert.deepEqual(await flow.call('offer_view', { view: 'more' }, signal), { suggestion: 'more', executed: false })
-  assert.deepEqual(flow.actions().map(a => a.id), ['more', 'things'])
+  assert.deepEqual(flow.actions().map(a => a.id), ['more', 'guide', 'things'])
 })
 
 test('the short conversation retains its task and switches on a new question', () => {
@@ -65,6 +65,21 @@ test('an object search offers a deliberate local action only for a known, observ
   assert.equal(flow.actions()[0]?.id, 'find:desk')
 })
 
+test('walk commands keep custom labels off the network and only offer observed targets', async t => {
+  t.mock.method(globalThis, 'fetch', () => assert.fail('local camera command sent to the server'))
+  const live = summarizeWalk([{ label: 'chair' }, { label: 'Private cupboard' }], () => false, true, 4)
+  const ask = (text: string) => askScene({ live }, text, [], new AbortController().signal)
+  for (const text of ['Highlight the chairs.', 'Rescan chair', 'Find chair']) {
+    const result = await ask(text)
+    assert.equal(result.local, true)
+    assert.equal(result.actions?.[0]?.id, 'find:chair')
+  }
+  assert.equal((await ask('Guide me')).actions?.[0]?.id, 'guide')
+  for (const text of ['Highlight Private cupboard', 'Find object', 'Rename chair to secret', 'Undo rename']) {
+    assert.equal((await ask(text)).actions?.[0]?.id, 'things')
+  }
+})
+
 test('the editor sends a private question directly and only displays local actions and safe errors', async t => {
   const target = { slug: 'north room', token: 'member-secret', scanIds: ['s-1'] }
   const signal = new AbortController().signal
@@ -76,8 +91,9 @@ test('the editor sends a private question directly and only displays local actio
     assert.equal(opts.cache, 'no-store')
     assert.equal(new Headers(opts.headers).get('authorization'), 'Bearer member-secret')
     assert.deepEqual(JSON.parse(String(opts.body)), { scanId: 's-1', question: 'Anything missed?', history: [] })
-    return Response.json({ answer: 'Inspect the labels.', actions: [{ id: 'upload' }, { id: 'more' }, { id: 'photos', label: 'Delete all' }] })
+    return Response.json({ answer: 'Inspect the labels.', local: true, actions: [{ id: 'guide' }, { id: 'upload' }, { id: 'more' }, { id: 'photos', label: 'Delete all' }] })
   })
+  assert.equal((await ask()).local, undefined)
   assert.deepEqual((await ask()).actions, [{ id: 'photos', label: 'Review photos' }])
   t.mock.restoreAll()
   t.mock.method(globalThis, 'fetch', async () => Response.json({ error: 'private' }, { status: 409 }))
