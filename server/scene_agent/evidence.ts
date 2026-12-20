@@ -165,6 +165,7 @@ export function liveAnswerRisk(facts: SceneFacts, text: string, question = '', h
     if (/\b(?:appear|seem)s? (?:to be )?(?:confirmed|verified|clear)\b|\b(?:is|are) (?:all )?(?:clear|definite|certain|real)\b/.test(s)) return 'certainty'
     const quoted = statements.length > 0 && repeatsReport(s, statements)
     const physical = s.replace(/\b(?:evidence|information|data|context|proof|detail|recording) is missing\b/g, '')
+      .replace(/\b(?:could|may|might|would) have (?:been )?moved(?=$| (?:to|since|from|after|before)\b)/g, '')
     if (!quoted && /\b(?:i (?:can )?see (?:the|your|my|an?) |(?:is|are|was|were) (?:currently )?(?:visible|missing|absent|present|open|closed|locked|unlocked|clean|empty|full|blue|red|green|black|white|made of|next to|beside|behind|under|on top of)|(?:has|have) (?:been )?(?:moved|disappeared|removed|changed sides))\b/.test(physical)) return 'appearance'
     const photos = photoCount.exec(s)
     if (photos && quantity(photos[1]!) !== facts.context.coverage.photos) return 'photos'
@@ -186,10 +187,14 @@ export function liveAnswerRisk(facts: SceneFacts, text: string, question = '', h
   return null
 }
 
+const bearingLimit = 'I can’t determine relative positions from live tags. Check both items in one view against a fixed reference. For compass directions, check the heading too.'
+const movementLimit = 'I only have the current walk. Compare two saved scans with verified alignment to check for movement.'
+
 export function checkLiveAnswer(facts: SceneFacts, text: string, question = '', history: Message[] = []) {
   if (!('coverage' in facts.context)) return null
   const risk = liveAnswerRisk(facts, text, question, history)
   if (!risk) return null
+  if (risk === 'bearing') return answer(bearingLimit)
   if (risk === 'tool-instruction') return answer('A category alone cannot establish a specific match. Review the individual tags in Things and compare the original items.')
   if (risk === 'photo-inspection') return answer('I cannot inspect photos from the tag list. Check the original image directly. A missing tag cannot tell me what is in the image.')
   if (risk === 'conflicting-count') return answer('Tag counts cannot disprove your figures. Sightings can repeat or miss items. Check the actual items or use your own inventory record.')
@@ -231,6 +236,7 @@ export function checkLiveAnswer(facts: SceneFacts, text: string, question = '', 
   if (rows.length && /\b(?:journal|field notes?)\b/i.test(question))
     return answer('Field notes from the walk\n' + rows.join('\n') + '\nI’ll revisit the tentative labels before adding details.')
   const hint = risk === 'measurement' ? 'Tags supply neither dimensions nor confidence percentages. Check the object directly.'
+    : risk === 'displacement' ? movementLimit
     : risk === 'plane-as-photo' || risk === 'photos' ? 'This walk has ' + facts.context.coverage.photos + ' photos. I cannot see their contents here.'
     : rows.length ? 'Compare the matches in Things and check a distinguishing detail from another angle.'
     : 'No matching tag in this list. Try a closer view. A missing tag cannot establish absence.'
@@ -541,7 +547,13 @@ export function evidenceAnswer(facts: SceneFacts, question: string, focus?: stri
   if (live && /\b(?:does|can|will|would)\b.+\bfit (?:in|into|through|inside|under)\b/.test(query))
     return answer('I can’t verify a fit from tags. Measure the object, the opening and the space to turn before moving it.')
   if (live && /\b(?:move[ds]?|shift(?:ed)?|chang(?:e|ed))\b.*\b(?:previous|last|earlier|prior) (?:visit|walk|scan)\b/.test(query))
-    return answer('I only have the current walk. Compare two saved scans with verified alignment to check for movement.')
+    return answer(movementLimit)
+  if (live && !reported) {
+    if (/^(?:where (?:is|are|was|were)|is|are|was|were)\b[^?.!]{1,96}\b(?:relative to|(?:north|south|east|west|(?:north|south)[ -]?(?:east|west)|left|right|in front) of)\b/.test(query))
+      return answer(bearingLimit)
+    if (/^(?:did|has|have|was|were) (?:the |this |that |those |these )?(?:[a-z]+ ){1,4}(?:move|moved|shift|shifted|change position|changed position)\??$/.test(query))
+      return answer(movementLimit)
+  }
   if (/\b(?:am i holding|i(?:'m| am) holding|in my (?:(?:left|right) )?hands?)\b/.test(query)) {
     const held = live?.spatial?.held
     return answer(held ? 'You marked ' + held + ' as held. I can’t verify your grip or which hand.'

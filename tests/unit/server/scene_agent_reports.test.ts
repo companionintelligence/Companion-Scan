@@ -68,6 +68,30 @@ test('a verification step is not an assertion of movement, identity or visual ac
   assert.equal(liveAnswerRisk(live, 'I cannot inspect images.'), null)
 })
 
+test('live tags give neither a compass bearing nor a movement history', () => {
+  for (const q of ['Where are the keys relative to the chair?', 'Is the stool southwest of the table?']) {
+    assert.match(evidenceAnswer(live,q)?.answer ?? '', /position.*reference/i)
+  }
+  for (const q of ['Did the chair move?', 'Have the chairs been moved?', 'Has it shifted?']) {
+    assert.match(evidenceAnswer(live,q)?.answer ?? '', /two saved scans.*alignment/i)
+  }
+  for (const text of ['The keys are east of the chair.', 'It sits to the right of the lamp.',
+    'The chair moved across the room.', 'It shifted.', 'The scan shows the chairs were moved.']) {
+    assert.match(checkLiveAnswer(live,text)?.answer ?? '', /reference|alignment/i, text)
+  }
+  for (const text of ['Check whether the chair moved.', 'I cannot tell if the chair moved.',
+    'It is unclear whether the lamp was moved.', 'The chair might have moved.',
+    'A label does not indicate whether the chair shifted.',
+    'You could move the chair to the left of the cabinet.', 'Is the stool east of the table?']) {
+    assert.equal(checkLiveAnswer(live,text), null, text)
+  }
+  const report = 'The table is west of the chairs. Where is the table?'
+  assert.equal(checkLiveAnswer(live,'The table is west of the chairs.',report), null)
+  assert.ok(checkLiveAnswer(live,'The table is east of the chairs.',report))
+  assert.ok(checkLiveAnswer(live,'I cannot tell if the chair moved, but it is west of the door.'))
+  assert.ok(checkLiveAnswer(live,'The table is west of the chairs.', 'Where is the table?', [assistant(report)]))
+})
+
 test('explicit label counts retain the uncertain subset, qualifiers and current scope', () => {
   for (const q of ['How many chair tags are flagged?', 'How many chair detections need checking?', 'Count the chair sightings.'])
     assert.match(evidenceAnswer(live,q)?.answer ?? '', /2 matches.*1 needs review/, q)

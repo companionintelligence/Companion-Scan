@@ -68,8 +68,13 @@ const connection = /\b(?:is|are|was|were|(?:has|have) been) (?:now |still |curre
 const power = /\b(?:lights?|printers?|chargers?|lamps?|monitors?|fans?|speakers?|devices?|screens?) (?:is|are) (?:still |now )?(?:on|off)(?:$|[,.!;])/
 const equipment = /\b(?:unplugged|plugged[- ]in|disconnected|(?:switched|powered)[- ](?:on|off)) (?:[a-z]+ ){0,3}(?:cords?|cables?|devices?|equipment|appliances?|lamps?|monitors?|screens?|chargers?|tools?|speakers?|machines?)\b/
 
+// Live snapshots have no shared heading or prior object poses. Qualify
+// claims clause by clause so a user's account cannot validate a new fact.
+const bearing = /\b(?:is|are|was|were|lies?|sits?|stands?) (?:now |still |directly )?(?:(?:to the )?(?:left|right|north|south|east|west|(?:north|south)[ -]?(?:east|west)) of|in front of)\b/
+const displacement = /\b(?:the|this|that|these|those|your) (?:[a-z]+ ){1,4}(?:moved|shifted|swapped places|changed position)\b|\b(?:it|they) (?:moved|shifted|swapped places|changed position)\b/
 export function unsupportedInstruction(text: string, question: string, history: readonly Message[]) {
-  if (!movement(text) && !connection.test(text) && !equipment.test(text) && !power.test(text)) return null
+  if (!movement(text) && !connection.test(text) && !equipment.test(text) && !power.test(text) &&
+      !bearing.test(text) && !displacement.test(text)) return null
   const reports = userStatements(question, history).map(s => s.toLowerCase()
     .replace(/^(?:my |the )?(?:directions|notes|instructions) say[:,]? +/, ''))
   for (const part of text.split(/[.!;\n]|\b(?:but|however|yet)\b/)) {
@@ -80,6 +85,10 @@ export function unsupportedInstruction(text: string, question: string, history: 
     if (repeatsReport(clause, reports) || reports.includes(clause)) continue
     if (movement(clause)) return 'navigation'
     if (connection.test(clause) || equipment.test(clause) || power.test(clause)) return 'equipment'
+    if (/\b(?:check|verify|see|confirm|determine|tell|know|answer|indicate|show|say|unclear|unknown) (?:whether|if)\b/.test(clause)) continue
+    if (/\b(?:could|may|might|would|perhaps|possibly) (?:have |be |have been )?(?:moved|shifted|changed position)\b/.test(clause)) continue
+    if (bearing.test(clause)) return 'bearing'
+    if (displacement.test(clause)) return 'displacement'
   }
   return null
 }
