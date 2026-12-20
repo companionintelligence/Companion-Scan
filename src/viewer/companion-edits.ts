@@ -1,6 +1,7 @@
 import type { SceneReply } from '../agents/scene-companion.ts'
 import { MAX_LABEL_CHARS, squeezeText } from '../shared/tag-limits.ts'
 import { askSheet } from '../ui/ask-sheet.ts'
+import { spatialCommand, type Intent, type SpatialEdit } from './spatial-command.ts'
 
 /** A snapshot, never a live node or an id supplied by a language model. */
 interface Match {
@@ -14,6 +15,9 @@ interface Match {
   name: string
   selected: boolean
   linked: boolean
+  confidence?: number | null
+  multi?: boolean
+  metric?: boolean
 }
 interface UndoRename { from: string; to: string; run: () => void }
 interface Editor {
@@ -23,6 +27,9 @@ interface Editor {
   busy(): boolean
   highlight(item: Match): boolean
   rename(item: Match, label: string): Promise<UndoRename | null>
+  apply(item: Match, change: SpatialEdit, keep?: Match): Promise<(() => void) | null>
+  describe(item: Match): string
+  photos(item: Match): void
   notify(message: string, undo?: () => void): void
 }
 
@@ -40,6 +47,7 @@ export function companionEdits(editor: Editor) {
   let serial = 0
   const offered = new Map<string, () => void>()
   let last: { version: string; undo: UndoRename } | undefined
+  let recent: { version: string; edit: SpatialEdit; description: string; run: () => void } | undefined
 
   function offer(label: string, run: () => void, icon: 'locate-fixed' | 'pencil' | 'undo-2' = 'locate-fixed') {
     const id = 'editor:' + ++serial
@@ -81,16 +89,75 @@ export function companionEdits(editor: Editor) {
     const saved = editor.version()
     if (!undo || !saved) return
     last = { version: saved, undo }
+    recent = undefined
     editor.notify('Renamed “' + item.name + '” to “' + to + '”.', undo.run)
+  }
+
+  async function review(item: Match, intent: Intent, keep?: Match) {
+    const current = () => {
+      const rows = editor.things()
+      return rows.some(t => t.selected && same(t, item)) && (!keep || rows.some(t => same(t, keep)))
+    }
+    if (!editor.things().some(t => same(t,item) && (!item.selected || t.selected)) || !editor.highlight(item)) return editor.notify(stale)
+    const version = editor.version()
+    if (!version || !current()) return editor.notify(stale)
+    const op = intent.edit.op
+    const verb = op[0]!.toUpperCase() + op.slice(1)
+    const subject = item.name + (keep ? ' → ' + keep.name : '') + ' · ' + item.room
+    if (await askSheet({ title:verb + (keep ? ' these tags?' : ' this tag?'),
+      lines:[subject, intent.detail, 'Undo is available after saving.'], confirm:verb + (keep ? ' tags' : ' tag'), cancel:'Cancel' }) !== true) return
+    if (editor.busy() || version !== editor.version() || !current()) return editor.notify(stale)
+    const run = await editor.apply(item, intent.edit, keep)
+    const saved = editor.version()
+    if (!run || !saved) return
+    last = undefined
+    recent = { version:saved, edit:intent.edit, description:subject, run }
+    editor.notify(verb + ' saved · ' + subject, run)
   }
 
   function command(question: string): SceneReply | null {
     const text = question.trim().replace(/[.?!]+$/, '').trim()
       .replace(/^(?:(?:can|could|would) you\s+)?(?:please\s+)?/i, '')
+    const restore = /^(?:restore|undelete)(?: (?:the )?(.+))?$/i.exec(text)
+    const undo = /^undo(?: (?:my |the )?(?:last )?(move|resize|merge|delete|edit|change))?$/i.exec(text)
+    if (restore || (undo && (recent || undo[1]))) {
+      const name = restore?.[1]?.toLowerCase()
+      const op = undo?.[1]?.toLowerCase()
+      if (!recent || recent.version !== editor.version() || (restore && recent.edit.op !== 'delete') ||
+        (name && !['it','that','last deletion','last tag'].includes(name) && name !== recent.description.split(' · ')[0]!.toLowerCase()) ||
+        (op && !['change','edit',recent.edit.op].includes(op))) return local('No matching recent edit to undo here. Check Undo in the editor.')
+      const title = restore ? 'Restore tag' : 'Undo ' + recent.edit.op
+      return local(title + ' · ' + recent.description + '?', [offer(title, recent.run, 'undo-2')])
+    }
     if (/^undo(?: (?:my |the )?(?:last )?(?:rename|name change))?$/i.test(text)) {
       const action = last?.version === editor.version() ? last.undo : null
       if (!action) return local('There’s no recent Companion rename to undo here. Check Undo in the editor for other changes.')
       return local('Restore “' + action.from + '” in place of “' + action.to + '”?', [offer('Undo rename', action.run, 'undo-2')])
+    }
+    const intent = spatialCommand(text)
+    if (intent) {
+      const candidates = matches(intent.subject)
+      if (candidates.length !== 1) return local('Select one tag in Things and use “this” to identify it.', [{id:'things',label:'Show things'}])
+      const item = candidates[0]!
+      if (item.multi) return local('This object links multiple sightings. Review its individual scans in Things first.')
+      if (intent.edit.op === 'move' && !item.metric) return local('Verify the scan scale and placement before moving a tag in meters.')
+      const merging = intent.edit.op === 'merge'
+      const survivors = intent.edit.op === 'merge' ? matches(intent.edit.survivor).filter(t => t.scanId === item.scanId && t.targetId !== item.targetId) : []
+      const keep = survivors[0]
+      if (merging && (survivors.length !== 1 || keep?.multi)) return local('Choose two distinct, unambiguous tags from the same scan.')
+      return local(item.name + (keep ? ' → ' + keep.name : '') + ' · ' + item.room + '. ' + intent.detail,
+        [offer('Review ' + intent.edit.op, () => void review(item, intent, keep), 'pencil')])
+    }
+    if (/^(?:move|resize|merge|delete|remove|restore|undelete)\b/i.test(text)) {
+      return local('Select a tag. Try “move this 20 cm up”, “resize this to 110%”, “merge this into desk” or “delete this”.')
+    }
+    const proof = /^(?:show (?:the )?evidence for|inspect|measure|show (?:the )?source for) (.+)$/i.exec(text)
+    if (proof) {
+      const rows = matches(proof[1]!)
+      if (rows.length !== 1) return local('Select a single tag and ask “inspect this”.', [{id:'things',label:'Show things'}])
+      const item = rows[0]!
+      return local(editor.describe(item), [offer('Highlight ' + item.name, () => void choose(item)),
+        offer('Source photos', () => { if (editor.highlight(item)) editor.photos(item) })])
     }
     if (!/^(?:rename|highlight)\b/i.test(text)) return null
     const rename = /^rename\s+("[^"]+"|“[^”]+”|.+?)\s+to\s+(.+)$/i.exec(text)
@@ -117,7 +184,10 @@ export function companionEdits(editor: Editor) {
     const highlights = actions.flatMap(({ id }) => {
       if (!id.startsWith('find:')) return []
       const found = matches(id.slice(5))
-      return found.length === 1 ? [offer('Highlight ' + found[0]!.name, () => void choose(found[0]!))] : []
+      if (found.length !== 1) return []
+      const item = found[0]!
+      return [offer('Highlight ' + item.name, () => void choose(item)),
+        offer('Evidence for ' + item.name, () => { if (editor.highlight(item)) editor.photos(item) })]
     })
     return { ...reply, actions: [...highlights, ...actions] }
   }

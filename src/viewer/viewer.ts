@@ -6099,12 +6099,12 @@ async function saveSelectedTransform(target: THREE.Object3D | null = selectedTra
  * headset, and the Thing's objects in the other scans follow. Saved as a place in the Place frame and as the spot in the
  * scan's own, which carries it when that scan is placed again.
  */
-async function moveThingWith(scanId: string, targetId: string, put: Vec3, gen: number, base: number): Promise<void> {
-  const thing = thingForTarget(targetId)
+async function moveThingWith(scanId: string, targetId: string, put: Vec3, gen: number, base: number, immediate = false): Promise<void> {
+  const thing = thingForTarget(targetId, scanId)
   if (!thing || gen !== worldGen) return
   const placement = world?.scans.find((scan) => scan.scanId === scanId)?.localToWorld
   const position = toMm(placement?.length === 16 ? transformPoint(placement, put) : put)
-  await postEditPatch({ scope: 'thing', scanId, targetId: thing.thingId, originTargetId: targetId, transform: { position, scanPosition: put } }, base)
+  await postEditPatch({ scope: 'thing', scanId, targetId: thing.thingId, originTargetId: targetId, transform: { position, scanPosition: put } }, base, immediate)
   if (gen !== worldGen) return
   const edits = resolvedEdits()
   for (const loaded of loadedScans.values()) if (loaded.loaded) standMovedThings(loaded.root, loaded.manifest, edits, thing.thingId)
@@ -6654,9 +6654,9 @@ function inOverlay(node: THREE.Object3D): boolean {
   return false
 }
 
-function thingForTarget(targetId: string) {
+function thingForTarget(targetId: string, scanId?: string) {
   if (!world) return null
-  const observation = (world.thingObservations ?? []).find(obs => obs.targetId === targetId)
+  const observation = (world.thingObservations ?? []).find(obs => obs.targetId === targetId && (!scanId || obs.scanId === scanId))
   if (!observation) return null
   return (world.things ?? []).find(thing => thing.thingId === observation.thingId) ?? null
 }
@@ -12738,8 +12738,12 @@ if (solvedSplatId) {
         const row = state.rows.get(id)
         if (!row || (scene.scanIds && !scene.scanIds.includes(row.item.scanId))) return []
         const source = row.first.originTargetId ? row.first : row.item
+        const manifest = loadedScans.get(row.item.scanId)?.manifest
         return [{
           id, name, roomId, room: rooms.get(roomId) ?? HOME_COPY.noRoom, selected: state.picked === id,
+          confidence: row.item.confidence,
+          multi: !!row.first.originTargetId && (world?.thingObservations ?? []).filter(o => o.thingId === row.first.id).length > 1,
+          metric: manifest?.calibrationStatus === 'verified' && manifest.scaleKind !== 'arbitrary',
           scanId: row.item.scanId, targetId: itemTargetId(row.item), linked: !!row.first.originTargetId,
           editScan: source.scanId, editTarget: source.originTargetId ?? source.id,
         }]
@@ -12760,6 +12764,96 @@ if (solvedSplatId) {
         lookAt({ min: box.min.toArray(), max: box.max.toArray() })
       }
       return true
+    },
+    describe(item) {
+      const scan = loadedScans.get(item.scanId)
+      const node = scan?.loaded && findObjectByTargetId(scan.root, item.targetId)
+      const score = item.confidence
+      const facts = [item.name, item.room]
+      facts.push(node && !isUserObject(node) && score != null && score >= 0 && score <= 1
+        ? 'Detection score ' + Math.round(score * 100) + '%' : 'No detection score')
+      const box = node && !isUserObject(node) && item.metric && new THREE.Box3().setFromObject(node)
+      facts.push(box && !box.isEmpty() ? 'Model bounds (X × Y × Z) ' +
+        box.getSize(new THREE.Vector3()).toArray().map(x => x.toFixed(2)).join(' × ') + ' m' : 'No verified metric bounds')
+      return facts.join(' · ')
+    },
+    photos(item) {
+      switchSidebarTab('photos')
+      photoInventory.focusObject(item.scanId, { id: item.targetId, label: item.name })
+    },
+    async apply(item, change, keep) {
+      const key = target()?.key
+      const scan = loadedScans.get(item.scanId)
+      const node = scan?.loaded && findObjectByTargetId(scan.root, item.targetId)
+      if (!key || !scan || !node || !node.parent || node === scan.root || node !== selectedTransformTarget ||
+          busy() || item.multi || stitch?.isUnsaved(node) || stitch?.isUnsaved(scan.root) || editSaves.hasDraft()) {
+        say({ message: 'Save any pending changes and select the tag again.', kind: 'info' })
+        return null
+      }
+      const gen = worldGen
+      const base = editBases.revision
+      const before = objectUndo.newest()
+      const body: PatchBody = { scope: 'object', scanId: item.scanId, targetId: stableObjectId(node) }
+      if (change.op === 'merge' || change.op === 'delete') {
+        body.visible = false
+        if (change.op === 'merge') {
+          if (!keep || keep.scanId !== item.scanId || keep.targetId === body.targetId || keep.targetId.length > 200 ||
+              !findObjectByTargetId(scan.root, keep.targetId) ||
+              resolvedEdits().objects.get(objectKey(item.scanId, body.targetId))?.tag.fields?.['Duplicate of']) {
+            say({ message: 'Check both tags and existing duplicate links in Things.', kind:'info' })
+            return null
+          }
+          body.fields = { 'Duplicate of': { type: 'string', value: keep.targetId } }
+        }
+      } else {
+        // Compute in Place coordinates. Restore the drawing before yielding to the network.
+        const position = node.position.clone(), scale = node.scale.clone()
+        try {
+          const to = anchorOf(node)
+          if (change.op === 'move') to[change.axis] += change.delta
+          else node.scale.multiplyScalar(change.factor)
+          const from = anchorOf(node)
+          node.position.add(node.parent.worldToLocal(to).sub(node.parent.worldToLocal(from)))
+          const transform = serializeTransform(node)!
+          if (change.op === 'move') transform.scanPosition = anchorInScan(scan.root, node)
+          body.transform = transform
+        } finally {
+          node.position.copy(position)
+          node.scale.copy(scale)
+          node.updateMatrix()
+          node.updateWorldMatrix(true, true)
+        }
+      }
+      try {
+        await savingSetting(async () => {
+          await postEditPatch(body, base, true)
+          if (key !== target()?.key) return
+          if (body.visible === false) clearSelection()
+          redrawPatchedScans(item.scanId)
+          applyLayerVisibility()
+          refreshPanel()
+          renderWorldPanel()
+          if (body.transform?.scanPosition && item.linked)
+            await moveThingWith(item.scanId, body.targetId, body.transform.scanPosition, gen, base, true)
+        })
+      } catch {
+        if (key === target()?.key) say({ message: before === objectUndo.newest()
+          ? 'Couldn’t confirm the save. Check the tag before trying again.'
+          : 'Scan saved. Check the linked object or undo the move.', kind: 'err' })
+        return null
+      }
+      if (key !== target()?.key) return null
+      editorCompanion?.reset()
+      const entry = objectUndo.newest()
+      if (!entry || entry === before || entry.scanId !== item.scanId || entry.targetId !== body.targetId) {
+        say({ message: 'Check the saved tag and Undo in the editor.', kind: 'info' })
+        return null
+      }
+      return () => {
+        if (key !== target()?.key || busy() || entry !== objectUndo.newest()) return staleUndo()
+        editorCompanion?.reset()
+        void undoObjectEdit(true)
+      }
     },
     async rename(item, to) {
       const key = target()?.key

@@ -39,6 +39,44 @@ async function editor(page: Page, overrides: Record<string, unknown> = {}) {
 
 const sheet = (page: Page) => page.getByRole('dialog', { name: 'Rename this object?' })
 
+test('Inspect shows calibrated model extents and a detection score on the matching object', async ({ page }) => {
+  const { ask, chat, action, writes } = await editor(page)
+  await ask('Inspect desk')
+  await expect(chat).toContainText('Detection score 93%')
+  await expect(chat).toContainText('Model bounds')
+  await page.screenshot({ path: test.info().outputPath('evidence.png') })
+  await action('Source photos').click()
+  await expect(page.locator('.label3d.is-picked:visible')).toHaveText('Desk')
+  expect(writes).toHaveLength(0)
+})
+
+for (const [question, op, fields] of [
+  ['Move desk 20 cm up', 'move', { transform: { position: { y: expect.closeTo(0.58, 2) } } }],
+  ['Resize desk to 120%', 'resize', { transform: { scale: { x: expect.closeTo(1.44) } } }],
+  ['Merge desk into shelf', 'merge', { visible: false, fields: { 'Duplicate of': { type:'string', value:'s-living:shelf:lod' } } }],
+  ['Delete desk', 'delete', { visible: false }],
+] as const) {
+  test('Review, confirm and reverse a spatial edit · ' + op, async ({ page }) => {
+    const { ask, action, writes } = await editor(page, { things:[], thingObservations:[] })
+    await ask(question)
+    await action('Review ' + op).click()
+    const verb = op[0]!.toUpperCase() + op.slice(1)
+    const dialog = page.getByRole('dialog', { name: verb + (op === 'merge' ? ' these tags?' : ' this tag?') })
+    await expect(dialog).toContainText('Desk')
+    expect(writes).toHaveLength(0)
+    await page.screenshot({ path: test.info().outputPath(op + '.png') })
+    await dialog.getByRole('button', { name: verb + (op === 'merge' ? ' tags' : ' tag') }).click()
+    await expect(page.locator('#edit-undo-btn')).toBeEnabled()
+    expect(writes).toHaveLength(1)
+    expect(writes[0]?.body).toMatchObject({ scope:'object', targetId:'s-living:desk:lod', baseRevision:0, ...fields })
+    await ask(op === 'delete' ? 'Restore desk' : 'Undo ' + op)
+    await action(op === 'delete' ? 'Restore tag' : 'Undo ' + op).click()
+    await expect(page.locator('#edit-undo-btn')).toBeDisabled()
+    expect(writes[1]?.body).toMatchObject({patchId:'p-1', ...(['move','resize'].includes(op)
+      ? { transform:{ scale:{x:expect.closeTo(1.2)}, position:{y:expect.closeTo(0.38)} } } : {})})
+  })
+}
+
 test('Companion focus selects a 3D node from evidence and ignores model write actions', async ({ page }) => {
   const { ask, action, writes } = await editor(page)
   await ask('Where is my desk?')
