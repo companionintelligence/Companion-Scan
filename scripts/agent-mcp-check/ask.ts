@@ -224,7 +224,7 @@ try {
     'the exact read-only tool set and only the enabled photo tool',
     names.join(',') === ['list_places','describe_place','scene_brief','list_objects','estimate_floor_area','estimate_seating',
       'room_colors','get_3d_model','get_object_tracks','query_scene_graph','find_object','what_changed','inventory','count_objects',
-      'search_sightings','compare_visits','get_spatial_map','objects_near','object_relations','measure','free_space','will_it_fit','route',
+      'search_sightings','compare_visits','object_history','get_spatial_map','objects_near','object_relations','measure','free_space','will_it_fit','route',
       ...(conn.variant.photos ? ['get_scan_photo'] : [])].sort().join(','),
     `got ${names.join(', ')}`,
   )

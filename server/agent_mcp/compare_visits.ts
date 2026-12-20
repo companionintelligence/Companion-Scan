@@ -118,7 +118,79 @@ function compare(world: WorldProject, inputs: ScanInput[], args: Query) {
   }
 }
 
+function deviceFamily(input: ScanInput) {
+  const model = (input.meta['device'] as { model?: unknown } | undefined)?.model
+  const value = typeof model === 'string' ? model.slice(0, 64).toLowerCase() : ''
+  if (input.scan.source === 'quest-passthrough' || /^(?:(?:oculus|meta) )?quest/.test(value)) return 'Quest'
+  if (/^iphone/.test(value)) return 'iPhone'
+  if (/^ipad/.test(value)) return 'iPad'
+  if (/^pico/.test(value)) return 'PICO'
+  if (/^xreal/.test(value)) return 'XREAL'
+  if (/^android xr/.test(value)) return 'Android XR'
+  if (/^(?:pixel |android )/.test(value)) return 'Android'
+  return null
+}
+
 export function registerCompareVisits(server: McpServer, source: PlaceSource, helpers: SpatialToolHelpers) {
+  server.registerTool('object_history', {
+    title: 'Trace a saved object',
+    description: 'Trace observations across visits and Areas in this Place by objectId from list_objects. Newest scan first. Filter by ISO capture time, since inclusive and until exclusive. Use compare_visits for measured displacement.',
+    inputSchema: z.strictObject({
+      place: selector, area: selector, objectId: selector, since: z.iso.date().or(z.iso.datetime({ offset: true })).optional(),
+      until: z.iso.date().or(z.iso.datetime({ offset: true })).optional(),
+      limit: query.shape.limit, offset: query.shape.offset, revision: z.string().regex(/^[a-f0-9]{32}$/).optional(),
+    }),
+    outputSchema: z.object({
+      notice: z.string(), place: z.string(), status: z.enum(['available','unknown']), notes:z.array(z.string()),
+      revision:z.string().optional(), total:z.number(), nextOffset:z.number().nullable(),
+      rows:z.array(visit.extend({
+        id:z.string(), label:z.string(), observation:z.string(), observedAt:z.string().nullable(),
+        source:z.string().nullable(), deviceFamily:z.string().nullable(), confidence:z.number().nullable(), needsReview:z.boolean(),
+      })),
+    }),
+    annotations: { title: 'Trace a saved object', ...helpers.READ_ONLY },
+  }, async args => {
+    const world = await helpers.resolvePlace(source, args.place)
+    if (typeof world === 'string') return helpers.refusal(world)
+    const start = args.since ? Date.parse(args.since) : -Infinity
+    const end = args.until ? Date.parse(args.until) : Infinity
+    if (!(start < end)) return helpers.refusal('Use a since date earlier than until.')
+    const inputs = await source.scans(world)
+    const ends = walkEnds(inputs)
+    const byId = new Map(inputs.filter(s => !ends.has(s.scan.scanId) && time(s) >= start && time(s) < end &&
+      (!args.area || areaOf(s) === args.area)).map(s => [s.scan.scanId, s]))
+    const inventory = placeObjects(world, inputs)
+    // A label is never an identity. Restrict the history to visible sightings in the authorized scan set.
+    const rows = inventory.things.flatMap(({ object, sightings, hidden }) => {
+      if (args.objectId && object.id !== args.objectId) return []
+      const concealed = new Set(hidden?.map(s => s.observationId))
+      return sightings.flatMap(s => {
+        const input = byId.get(s.scanId)
+        if (!input || concealed.has(s.observationId)) return []
+        const source = input.scan.source
+        return [{ ...ref(input), id:object.id, label:object.label, ...evidence(s),
+          source: source && ['video-ingest','photo-ingest','station-dome','session-stream','quest-passthrough'].includes(source) ? source : null,
+          deviceFamily: deviceFamily(input), confidence: s.confidence ?? null, needsReview: !!object.needsReview || !comparable(input) }]
+      })
+    }).sort((a,b) => b.capturedAt.localeCompare(a.capturedAt) || a.observation.localeCompare(b.observation))
+    const revision = createHash('sha256').update(JSON.stringify([world.shareSlug, args.objectId, args.area, args.since, args.until, rows])).digest('hex').slice(0,32)
+    const offset = args.offset ?? 0
+    const stale = (offset > 0 || !!args.revision) && args.revision !== revision
+    const page = stale ? [] : pageOf(rows, offset, args.limit ?? 25)
+    const response = await helpers.answer(source, [world], { place: world.shareSlug, revision,
+      status: stale || !rows.length ? 'unknown' : 'available', rows:page, total:stale ? 0 : rows.length,
+      nextOffset: !stale && offset + page.length < rows.length ? offset + page.length : null,
+      notes: stale ? ['Restart at offset zero without revision.'] : [
+        'These are dated scan observations. Missing observations cannot establish absence. Source describes capture mode only. Equal labels do not indicate the same object.',
+        'Check uncertain matches in Things. Use compare_visits for measured changes between aligned scans.',
+        ...(!world.things.length ? ['Temporary matches only. Run Understand to save identities.'] : []),
+        ...(inventory.scansNotMatched.length ? ['Some visits have not been matched.'] : []),
+      ],
+    })
+    if (source.observationsCurrent && !await source.observationsCurrent(world, inputs))
+      return helpers.refusal('The shared scans changed while tracing this object. Start a new query.')
+    return response
+  })
   server.registerTool('compare_visits', {
     title: 'Compare two visits',
     description: 'Compare aligned walks in one Area by matched Thing ID. Includes last observed evidence, measured displacements and items unobserved on one walk. Use describe_place for scan IDs.',

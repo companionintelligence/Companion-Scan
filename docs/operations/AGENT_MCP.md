@@ -146,6 +146,7 @@ its newest 12 sightings and scans, with `observationsOmitted` and `scanIdsOmitte
 | `search_sightings` | Retained Quest photo evidence, with source references and counts. |
 | `scene_brief` | A shortlist for a task in one Place or one saved walk. Includes counts, examples, separate photo clues, what needs checking and which tools to call next. [Scope and evidence tests](../../tests/unit/server/agent_mcp_server.test.ts) |
 | `compare_visits` | Changes across compatible dated scans with stable identities. Spatial access required. |
+| `object_history` | Newest sightings of a matched object across rooms, capture dates and device families in one Place. Spatial access required. |
 | `get_spatial_map`, `objects_near`, `object_relations`, `measure`, `free_space`, `will_it_fit`, `route` | Same-frame geometry with explicit limitations. Spatial access required. |
 | `list_places` | The Places the key opens, with scan counts, the last scan time, and when the key expires. |
 | `describe_place` | One Place at a glance: its scans (each with its id and how many camera frames it keeps), its Areas, floor area, object counts, seats, object colours and materials. |
