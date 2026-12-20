@@ -247,9 +247,9 @@ export interface CapabilityReport {
 
 /** The fast probe must not import Python, download weights, or hash hundreds of MB. */
 export async function maskModelFiles(isFile: (path: string) => Promise<boolean>): Promise<MaskEngineId[]> {
-  const found = await Promise.all(MASK_ENGINES.filter(e => e.kind === 'coco').map(async ({ id }) => {
+  const found = await Promise.all(MASK_ENGINES.filter(e => e.kind === 'coco' || e.kind === 'onnx').map(async ({ id, kind }) => {
     const dir = id === 'eomt-small-coco' ? 'coco_panoptic_eomt_small_640_2x' : id
-    const files = ['config.json', 'preprocessor_config.json', 'model.safetensors']
+    const files = kind === 'onnx' ? ['model.onnx', 'manifest.json'] : ['config.json', 'preprocessor_config.json', 'model.safetensors']
     const present = await Promise.all(files.map(name =>
       isFile(fileURLToPath(new URL('.runtime/scan-tags/weights/' + dir + '/' + name, REPO_ROOT)))))
     return present.every(Boolean) ? id : null

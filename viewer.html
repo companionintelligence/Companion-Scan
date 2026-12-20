@@ -810,9 +810,17 @@
                       <select id="mask-engine" class="ci-select" aria-describedby="mask-model-help"></select>
                       <p class="ed-say" id="mask-model-help" role="status"></p>
                       <div class="ed-stack" id="mask-prompt-option">
+                        <div class="ed-stack" id="mask-preset-option">
+                          <label for="mask-preset" class="ed-say">Object list</label>
+                          <select id="mask-preset" class="ci-select" aria-describedby="mask-preset-help">
+                            <option value="custom">Custom</option>
+                          </select>
+                          <p class="ed-say" id="mask-preset-help" role="status" hidden></p>
+                        </div>
                         <label for="grounded-sam2-prompt" class="ed-say" id="mask-prompt-label">Object names, separated by commas</label>
                         <input id="grounded-sam2-prompt" class="ci-input" type="text" maxlength="200"
                           placeholder="Leave blank for common room objects" />
+                        <button type="button" class="ed-btn is-line" id="mask-preset-reset" hidden>Reset list</button>
                         <div id="mask-filters" class="ed-join" hidden>
                           <button type="button" class="ed-btn is-line" id="mask-room">Room objects</button>
                           <button type="button" class="ed-btn is-line" id="mask-surfaces">Room surfaces</button>
@@ -840,7 +848,7 @@
                         </label>
                       </div>
                       <p class="ed-say" id="mask-limits-help">Fewer photos run faster. A higher score filters out weaker detections. Reconstruction keeps all photos.</p>
-                      <label class="ed-check"><input id="mask-bioclip" type="checkbox" /> Suggest plant and animal names with BioCLIP 2</label>
+                      <label class="ed-check"><input id="mask-bioclip" type="checkbox" /> Suggest plant, fungus and animal labels with BioCLIP 2 (unconfirmed)</label>
                       <p class="ed-say">Models run on the Scan server and must be installed there. 3D tags require registered depth and camera poses. Review suggested names before use.</p>
                     </div>
                     <div id="object-mesh-options" hidden>

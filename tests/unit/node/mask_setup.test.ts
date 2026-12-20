@@ -57,3 +57,14 @@ test('indoor cross-check stages the two models in separate environments', () => 
   assert.deepEqual(stdout.trim().split(/\r?\n/).map(s => s.split('--mask-engine ')[1]),
     ['grounded-sam2', 'rf-detr-seg-small'])
 })
+
+test('YOLO setup installs a runtime without fetching a graph or touching the other model families', () => {
+  for (const { id, kind } of MASK_ENGINES) {
+    if (kind !== 'onnx') continue
+    const { status, stdout, stderr } = setup('--mask-engine', id)
+    assert.equal(status, 0, stderr)
+    assert.match(stdout, /scan-tags.*requirements-yolo-onnx\.txt/)
+    assert.match(stdout, new RegExp('yolo_masks.py ' + id))
+    assert.doesNotMatch(stdout, /--install|https?:|grounded_sam2_worker|ultralytics/)
+  }
+})

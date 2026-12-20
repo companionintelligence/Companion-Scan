@@ -12,7 +12,7 @@ It installs [Grounded SAM 2](grounded-sam2.md), [RF-DETR Seg Nano](https://huggi
 [BioCLIP 2](https://huggingface.co/imageomics/bioclip-2) and IfcOpenShell.
 RF-DETR and BioCLIP have [pinned revisions and file digests](../../scripts/scan_tag_models.py).
 Use `GROUNDED_SAM2_PYTHON` or `SCAN_TAGS_PYTHON` for custom interpreters.
-The latter runs RF-DETR, EoMT and IFC. BioCLIP runs in the selected detector's
+The latter runs RF-DETR, EoMT, [optional YOLO exports](mask-engines.md#local-yolo-segmentation) and IFC. BioCLIP runs in the selected detector's
 environment. The server [probes interpreters](../../tests/unit/server/capabilities.test.ts).
 A detected interpreter alone cannot establish that weights are ready.
 
@@ -21,9 +21,10 @@ A detected interpreter alone cannot establish that weights are ready.
    RF-DETR and EoMT for fixed vocabularies. Leave the RF-DETR field empty to use all
    of its classes. [Animal sightings](#animal-sightings) have a separate
    installer and output. [Editor test](../../tests/mock-editor-inventory.spec.ts).
-2. Optionally enable BioCLIP. For supported plant or animal labels the
+2. Optionally enable BioCLIP. For supported plant, fungus or animal labels the
    [worker](../../scripts/scan_tag_models.py) scores padded crops against a
-   small list. The top three cosine similarities are unconfirmed suggestions.
+   small list. **Review latest masks** shows up to three unconfirmed suggestions.
+   [Ambiguous crops](../../tests/unit/python/test_bioclip_field.py) can return no match.
    A true species outside the list cannot win. Never replace a reviewed label
    with the best match. Select **Queue Job**.
 3. **Download tagged GLB** for the selected scan or run **Export world** again

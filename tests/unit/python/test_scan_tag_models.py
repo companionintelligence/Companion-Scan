@@ -96,6 +96,15 @@ class GroundedBatch(unittest.TestCase):
 
 
 class MaskModels(unittest.TestCase):
+    def test_onnx_slots_match_the_editor_catalog(self):
+        import yolo_masks
+        output = subprocess.check_output([
+            "node", "--input-type=module", "-e",
+            "import { MASK_ENGINES } from './src/shared/mask-engines.ts';"
+            "console.log(JSON.stringify(MASK_ENGINES.filter(e => e.kind === 'onnx').map(e => e.id)))"
+        ], cwd=ROOT)
+        self.assertCountEqual(json.loads(output), yolo_masks.ENGINES)
+
     def test_operator_client_and_worker_agree_on_fixed_engines(self):
         output = subprocess.check_output([
             "node", "--input-type=module", "-e",
@@ -182,7 +191,8 @@ def load_tests(loader, tests, pattern):
             tests.addTest(unittest.FunctionTestCase(unavailable))
         else:
             for name in ("test_fuse_masks", "test_indoor_sampling", "test_mask_geometry",
-                         "test_room_art", "test_room_furniture", "test_room_storage"):
+                         "test_room_art", "test_room_furniture", "test_room_storage",
+                         "test_bioclip_field", "test_yolo_masks"):
                 tests.addTests(loader.loadTestsFromName(name))
     return tests
 
