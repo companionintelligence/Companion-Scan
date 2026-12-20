@@ -45,6 +45,7 @@ export function liveAnswerRisk(facts: SceneFacts, text: string) {
   if (!('coverage' in facts.context)) return null
   const risk = liveClaimRisk(text)
   if (risk) return risk
+  if (/\b(?:I can|let me|would you like (?:me )?to) (?:provide|open|show|display|bring up|offer) (?:you )?(?:a |the )?(?:closer |different |detailed |inspection )?(?:view|photo|image|comparison)\b/i.test(text)) return 'invented-view'
   const lookup = (name: string) => lookupKind(name, kind => facts.index.find(row => row.kind === kind))
   for (const part of text.toLowerCase().replace(/’/g, "'").replace(/[*_]/g, '').split(/(?<!\d)\.|\.(?!\d)|[!\n;]|\b(?:but|however|yet)\b/)) {
     const s = part.trim().replace(/\s+/g, ' ')
@@ -52,6 +53,9 @@ export function liveAnswerRisk(facts: SceneFacts, text: string) {
     if (/\b(?:can't|cannot|couldn't|don't|doesn't|do not|does not|no way to|unable to) (?:tell|establish|verify|determine|know|confirm|show|prove|see|say)\b/.test(s)) continue
     if (/\b(?:single|one|only one) (?:photo |camera )?(?:angle|viewpoint)\b/.test(s) && /\b(?:limited|only|have|captured|from)\b/.test(s)) return 'viewpoint'
     if (/\b(?:missing|no|zero) (?:ceiling|wall|floor).*\b(?:indicate|mean|suggest|prove|show)s?\b/.test(s)) return 'plane-inference'
+    if (/\b(?:no|zero|0) (?:ceiling|wall|floor) views?\b/.test(s)) return 'plane-as-photo'
+    if (/\b(?:as observed|seen|located|positioned) (?:in|on|near|under|next to) (?:the|an?)\b/.test(s)) return 'location'
+    if (/:\s*present\b|\bclear sightings?\b/.test(s)) return 'certainty'
     if (/\b(?:contradicts?|inconsistent with|does not (?:align|agree|match)(?: with)?) (?:your|the manual) count\b/.test(s)) return 'conflicting-count'
     if (/\b(?:clearly visible|seen clearly|definitely (?:disappeared|present|gone)|with no doubt)\b/.test(s)) return 'certainty'
     if (/\b\d+(?:\.\d+)?\s*(?:%|(?:percent|cm|mm|m|ft|inches|feet|met(?:er|re)s?)\b)/.test(s)) return 'measurement'
@@ -108,7 +112,8 @@ export function checkLiveAnswer(facts: SceneFacts, text: string, question = '') 
     const detail = /\b(?:photos?|photograph|shoot|close-up|labels?)\b/i.test(question)
       ? 'Take a wider photo for context, then a close-up of each label. Include a second angle on anything uncertain.'
       : 'Check each match in person. Compare repeated tags before treating them as separate items.'
-    return answer(['Checklist from this walk', ...rows.map(row => '□ Verify ' + row), detail].join('\n'))
+    const gaps = /\b(?:missing|gaps?|coverage)\b/i.test(question) ? [facts.context.coverage.next] : []
+    return answer(['Checklist from this walk', ...rows.map(row => '□ Verify ' + row), detail, ...gaps].join('\n'))
   }
   if (rows.length && /\b(?:sketch|draw|illustrate)\b/i.test(question))
     return answer('Try a silhouette sketch inspired by the tags. Check the outline in person before adding details. Sightings can repeat.\n' + rows.join('\n'))
