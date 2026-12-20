@@ -11,7 +11,11 @@ import java.util.Locale
 
 /** One explicit tap per utterance. Bind the system engine only while reading.
  * Reject network and missing voices before giving the engine any scene text. */
-internal class SceneReadback(context: Context) {
+internal class SceneReadback(
+    context: Context,
+    // The isolated emulator test wraps Android's listener to inspect its fixed speech buffers.
+    private val createEngine: (Context, TextToSpeech.OnInitListener) -> TextToSpeech = ::TextToSpeech,
+) {
     private val app = context.applicationContext
     private val main = Handler(Looper.getMainLooper())
     private var current: TextToSpeech? = null
@@ -45,7 +49,7 @@ internal class SceneReadback(context: Context) {
         // Bound setup separately from playback and allow Stop throughout.
         main.postDelayed(timeout, 20_000L)
         current = runCatching {
-            TextToSpeech(app) { status ->
+            createEngine(app) { status ->
                 main.post {
                     if (turn != ticket) return@post
                     val engine = current

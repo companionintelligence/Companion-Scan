@@ -12,9 +12,19 @@ bash scripts/voice-replay/run.sh emulator-5788 ScanXR581
 Substitute the emulator serial and AVD name. The script checks both and the
 QEMU property. It installs a temporary test package, never replaces Scan and
 removes its own package on exit. A pass requires the exact sequence
-`first-start → stop → second-start → complete`. An interrupted callback,
-startup failure or missing callback fails the replay. See [Check.java](Check.java)
-and [run.sh](run.sh). Only fixed example text is used.
+`first-start → stop → first-pcm → second-start → second-pcm → complete` after
+the offline recognizer availability check. An interrupted completion, startup
+failure, missing callback or silent synthesis fails the replay. The PCM rows
+show the sample rate in Hz, byte count and number of samples with absolute
+amplitude above 128. Both turns must contain at least 50 ms of active samples
+in 16-bit mono PCM. These counts measure synthesis, including buffered speech
+that might never reach a speaker. See [Check.java](Check.java) and [run.sh](run.sh).
+
+To inspect the replacement phrase, supply an unused absolute path with
+`VOICE_REPLAY_WAV="$PWD/second.wav"`. The optional export uses Python 3
+and `run-as` on the temporary, debuggable test APK. It only writes the
+synthetic phrase “Check both ends of the wall.” The APK has no microphone
+or network permissions. No sound card or physical headset is required.
 
 For the API 34 Android XR preview, the stock image used during testing lacked
 an installed English voice. Our fixture used [eSpeak NG 1.52.0](https://github.com/espeak-ng/espeak-ng/releases/tag/1.52.0)
@@ -29,5 +39,7 @@ For the refusal path run `:app:testDebugUnitTest --tests '*SceneReadbackTest*'`
 from `meta`. For button states run the same task with
 `--tests '*ControlPanelScreensTest.companion*'`. These tests exercise
 offline voice selection, stale callbacks, timeouts and interruption controls.
-The guest replay observes Android synthesis events. Audible playback, speech
-input and interaction inside an actual headset require separate checks.
+Use `--tests '*SceneSpeechTest*'` for synthetic recognition callbacks. The
+guest replay observes synthesis buffers and availability of the on-device
+recognizer. Audible playback, microphone input and headset interaction
+require separate checks.
