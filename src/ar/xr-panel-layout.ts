@@ -15,7 +15,7 @@
  * the room (not at the card) places it, filed under the group. Groups goes back to the groups.
  */
 import type { Pose } from './provider.ts'
-import type { ChatAction, ConversationPage } from './xr-conversation.ts'
+import type { ChatAction, ConversationPage } from './xr-conversation-types.ts'
 import { rotateVector } from './xr-camera-model.ts'
 import { MIN_SYNC_DISTANCE_M } from '../shared/room-sync.ts'
 

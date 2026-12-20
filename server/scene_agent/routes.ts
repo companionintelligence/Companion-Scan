@@ -5,7 +5,7 @@ import { sceneForTask } from '../agent_mcp/scene_brief.ts'
 import type { PlaceSource } from '../agent_mcp/mcp_server.ts'
 import { isJsonContentType, readTextCapped } from '../wp-a-body.ts'
 import { askSceneHub, sceneHubConfigured, SceneHubError } from './hub.ts'
-import { asksForChanges, compareScans, evidenceAnswer, followUpKind } from './evidence.ts'
+import { asksForChanges, compareScans, evidenceAnswer, followUpKind, mentionedKinds } from './evidence.ts'
 import { liveFacts, liveQuestion, savedFacts, savedQuestion, sceneTurn, taskFor } from './scene.ts'
 
 interface Dependencies {
@@ -78,7 +78,11 @@ export function registerSceneAgent(app: Hono, deps: Dependencies) {
       const result = direct ?? await askSceneHub(deps.env, {
         ...safe, context: subject ? { ...facts.context, focus: subject } : facts.context, tools, call, current, signal: c.req.raw.signal,
       })
+      // Only observed category names. The editor resolves actual objects in its current scope.
+      const references = !live ? [...mentionedKinds(result.answer.slice(0, 2000))]
+        .filter(kind => facts.index.some(row => row.kind === kind)).slice(0, 4) : []
       const reply = await source.redact({
+        ...(references.length ? { references } : {}),
         answer: result.answer, toolsUsed: result.toolsUsed, mode: result.mode,
         source: facts.source + (direct ? ' · Scan evidence' : ' · Companion Hub'), evidence: facts.evidence, actions: actions(),
       }, worlds)

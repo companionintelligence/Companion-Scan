@@ -3,6 +3,7 @@
 import { askSceneHub, sceneHubConfigured, SceneHubError } from '../../server/scene_agent/hub.ts'
 import { liveFacts, liveQuestion, sceneTurn, taskFor } from '../../server/scene_agent/scene.ts'
 import { briefKind } from '../../src/shared/scene-tasks.ts'
+import { evidenceAnswer, followUpKind } from '../../server/scene_agent/evidence.ts'
 import { rehearsals } from './companion-cases.ts'
 
 export const probes = [
@@ -24,7 +25,7 @@ export function flagsFor(text: string) {
   return flags
 }
 
-export async function benchmark(env: (k:string) => string | undefined, probesOnly = false) {
+export async function benchmark(env: (k:string) => string | undefined, probesOnly = false, guarded = process.argv.includes('--with-evidence')) {
   if (!sceneHubConfigured(env)) throw new Error('Connect a local or paired Companion Hub pool first.')
   for (const scene of (probesOnly ? probes : [...probes, ...rehearsals])) {
     const history: {role:'user'|'assistant';content:string}[] = []
@@ -47,9 +48,13 @@ export async function benchmark(env: (k:string) => string | undefined, probesOnl
       const before = performance.now()
       const meta = { title:scene.title, tags, question, turn:history.length ? 2 : 1 }
       try {
-        // Force the model on every turn to score the raw answer independently
-        // of the app's deterministic count and uncertainty handlers.
-        const reply = await askSceneHub(env,{question,history,context:facts.context, tools,call,current})
+        // Compare the raw model with the application's evidence-first policy.
+        const focus = followUpKind(facts.context.task, question, history)
+        const subject = guarded && focus && facts.index.find(row => row.kind === focus)
+        const context = subject ? { ...facts.context, focus:subject } : facts.context
+        const direct = guarded ? evidenceAnswer(facts, question, focus) : null
+        if (direct?.kind) await call('find_kind', { kind:direct.kind }, new AbortController().signal)
+        const reply = direct ?? await askSceneHub(env,{question,history,context,tools,call,current})
         const ms = Math.round(performance.now() - before)
         const flags = flagsFor(reply.answer)
         if (scene.title === 'Garden poem' && !history.length && /\b(?:flowers?|blooms?)\b/i.test(reply.answer)) flags.push('tentative flower used in verse')

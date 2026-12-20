@@ -245,6 +245,10 @@ async function requestAnswer(target: Target, question: string, history: readonly
   const guideRequested = live && question.trim() === GUIDE_QUESTION
   return {
     answer: result.answer,
+    ...(!live && Array.isArray(result.references) ? {
+      references: result.references.slice(0, 4).filter((kind:unknown) =>
+        typeof kind === 'string' && kind !== 'object' && briefKind(kind) === kind),
+    } : {}),
     ...(guideRequested ? { cameraAction: 'guide' } : {}),
     source: (live ? 'Live walk' : 'Saved scene') + (result.mode === 'evidence' ? ' · Scan evidence' : ' · Companion Hub'),
     evidence: Array.isArray(result.evidence) ? result.evidence.filter((e: unknown) => typeof e === 'string').slice(0, 8) : [],

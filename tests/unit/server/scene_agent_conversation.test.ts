@@ -209,3 +209,12 @@ test('open prompts retain their topic and an unambiguous follow-up focus but swi
   assert.equal((await ask(fx, 'Write a garden poem about them.', live, history)).answer, 'garden none')
   assert.equal((await ask(fx, 'How would you prepare them?', walk([row('flower')]), history)).answer, 'recipes none')
 })
+test('hand questions use only current declarations and never infer a side from the image', async t => {
+  const fx = await startSceneFixture()
+  t.after(fx.stop)
+  const live = walk([row('cup')])
+  assert.match((await ask(fx, 'Am I holding the cup?', live)).answer, /can’t tell/)
+  const marked = { ...live, spatial:{ held:'cup' } }
+  assert.match((await ask(fx, 'What am I holding in my right hand?', marked)).answer, /marked cup.*can’t verify/)
+  assert.equal(fx.requests.length, 0)
+})

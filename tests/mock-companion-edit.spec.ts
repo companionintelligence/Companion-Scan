@@ -22,7 +22,7 @@ async function editor(page: Page, overrides: Record<string, unknown> = {}) {
     return route.fulfill(plan.ok ? store(plan.patch) : { status: plan.status, json: { error: plan.message } })
   })
   await page.route(/\/worlds\/project-home\/ask$/, route => route.fulfill({ json: {
-    answer: 'The desk is in the living room.',
+    answer: 'The desk is in the living room.', references:['desk', 'nonexistent', 'editor:1'],
     actions: [{ id: 'find:desk' }, { id: 'editor:1', label: 'Save rename' }],
   } }))
   await openSampleHome(page)
@@ -82,6 +82,11 @@ test('Companion focus selects a 3D node from evidence and ignores model write ac
   await ask('Where is my desk?')
   await expect(action('Highlight Desk')).toBeVisible()
   await expect(action('Save rename')).toHaveCount(0)
+  await page.locator('.scene-companion details summary').last().click()
+  const source = page.locator('.sc-proof')
+  await expect(source).toHaveCount(1)
+  await expect(source).toContainText('Desk · Living room · Detection score 93%')
+  await page.screenshot({ path: test.info().outputPath('proof.png') })
   await action('Highlight Desk').click()
   await expect(page.locator('.label3d.is-picked:visible')).toHaveText('Desk')
   await page.screenshot({ path: test.info().outputPath('highlight.png') })

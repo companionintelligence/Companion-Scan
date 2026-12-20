@@ -2,18 +2,8 @@ import { installedDictation } from '../agents/scene-dictation.ts'
 import type { localReader } from '../agents/scene-orb.ts'
 import type { SceneReply } from '../agents/scene-companion.ts'
 import type { WalkFocus } from './walk-focus.ts'
-
-export type ChatAction = 'chat-overview' | 'chat-focus' | 'chat-ready' | 'chat-change' | 'chat-next' |
-  'chat-mic' | 'chat-send' | 'chat-discard' | 'chat-again' | 'chat-read' | 'chat-stop' | 'chat-find' |
-  'chat-follow' | 'chat-clear' | 'chat-hold' | 'chat-release' | 'chat-look' | 'chat-held' | 'chat-selected' | 'chat-guide'
-type Choice = { action: ChatAction; label: string }
-export interface ConversationPage {
-  title: string
-  lines: string[]
-  choices: Choice[]
-  tools: Choice[]
-  revision: number
-}
+import type { ChatAction, ConversationPage, Choice } from './xr-conversation-types.ts'
+export type { ChatAction, ConversationPage } from './xr-conversation-types.ts'
 
 interface Options {
   /** Only the mounted scanner can authorize a turn. Never trigger a hidden form button. */

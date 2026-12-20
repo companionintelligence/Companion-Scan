@@ -40,7 +40,7 @@ const local = (answer: string, actions?: SceneReply['actions']): SceneReply =>
 const clean = (s: string) => squeezeText(s.trim().replace(/^["“](.*)["”]$/, '$1'))
 const same = (a: Match, b: Match) => a.id === b.id && a.scanId === b.scanId &&
   a.targetId === b.targetId && a.roomId === b.roomId && a.name === b.name && a.linked === b.linked &&
-  a.editScan === b.editScan && a.editTarget === b.editTarget
+  a.editScan === b.editScan && a.editTarget === b.editTarget && a.multi === b.multi && a.metric === b.metric
 
 /** Only explicit user commands enter this path. A remote find suggestion can focus a node, never propose a write. */
 export function companionEdits(editor: Editor) {
@@ -181,15 +181,23 @@ export function companionEdits(editor: Editor) {
 
   function addHighlights(reply: SceneReply) {
     const actions = reply.actions ?? []
-    const highlights = actions.flatMap(({ id }) => {
-      if (!id.startsWith('find:')) return []
-      const found = matches(id.slice(5))
-      if (found.length !== 1) return []
+    const referenced = new Set([...actions.flatMap(a => a.id.startsWith('find:') ? [a.id.slice(5)] : []),
+      ...(reply.references ?? [])])
+    const proofs = []
+    const highlights = []
+    const linked = new Set<string>()
+    for (const kind of referenced) {
+      const found = matches(kind)
+      if (found.length !== 1) continue
       const item = found[0]!
-      return [offer('Highlight ' + item.name, () => void choose(item)),
-        offer('Evidence for ' + item.name, () => { if (editor.highlight(item)) editor.photos(item) })]
-    })
-    return { ...reply, actions: [...highlights, ...actions] }
+      linked.add('find:' + kind)
+      highlights.push(offer('Highlight ' + item.name, () => void choose(item)))
+      proofs.push(offer(editor.describe(item) + ' · Check photos', () => {
+        if (!editor.things().some(t => same(t, item)) || !editor.highlight(item)) return editor.notify(stale)
+        editor.photos(item)
+      }))
+    }
+    return { ...reply, proofs, actions: [...highlights, ...actions.filter(a => !linked.has(a.id))] }
   }
 
   return {

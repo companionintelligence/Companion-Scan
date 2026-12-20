@@ -17,6 +17,9 @@ export interface SceneReply {
   local?: boolean
   source?: string
   evidence?: string[]
+  /** Observed kinds mentioned in the answer. Only locally resolved references are actionable. */
+  references?: string[]
+  proofs?: Array<{ label:string; id:string }>
   actions?: Array<{ id: string; label: string; icon?: LucideName }>
   /** Local camera intent only. Never hydrate this field from a server response. */
   cameraAction?: string
@@ -401,19 +404,29 @@ export function mountSceneCompanion({ host, surface, scope, ask, onAction, walkL
     const answer = document.createElement('p')
     answer.textContent = reply.answer
     entry.append(answer)
-    if (reply.evidence?.length) {
+    if (reply.evidence?.length || reply.proofs?.length) {
       const details = document.createElement('details')
       const summary = document.createElement('summary')
       summary.innerHTML = lucideIcon('chevron-down', { size: '16' })
-      summary.append('Scene evidence (' + reply.evidence.length + ')')
+      summary.append('Scene evidence (' + ((reply.evidence?.length ?? 0) + (reply.proofs?.length ?? 0)) + ')')
       details.append(summary)
+      for (const proof of reply.proofs ?? []) {
+        const button = control(proof.label, 'locate-fixed')
+        button.className = 'sc-proof'
+        button.append(proof.label)
+        button.onclick = () => {
+          refresh()
+          if (log.contains(button) && key && !active) useTool(proof.id)
+        }
+        details.append(button)
+      }
       const list = document.createElement('ul')
-      for (const fact of reply.evidence) {
+      for (const fact of reply.evidence ?? []) {
         const li = document.createElement('li')
         li.textContent = fact
         list.append(li)
       }
-      details.append(list)
+      if (list.childElementCount) details.append(list)
       entry.append(details)
     }
     if (onAction) for (const action of reply.actions ?? []) {
