@@ -27,6 +27,7 @@ REVISIONS = {
     SAM: "de431c4043854a71d8101e17995dfe596bf101a5",
 }
 MAX_INSTANCES = 12
+SHELVING = "shelving unit"
 MAX_OUTPUT = 32 * 1024 * 1024
 
 
@@ -79,6 +80,39 @@ def encode_instance(detection, mask, predicted_iou):
             "maskPng": base64.b64encode(buf.getvalue()).decode("ascii")}
 
 
+def shelf_region(image):
+    """Find one patch of stacked horizontal edges and uprights. Only DINO can label it."""
+    import numpy as np
+
+    ratio = min(1., 320 / max(image.size))
+    width, height = (round(n * ratio) for n in image.size)
+    if min(width, height) < 100:
+        return None
+    # Lift shadows in this cheap search only. Both models see the original colors.
+    gray = np.asarray(image.convert("L").resize((width, height)), dtype=np.float32)
+    dy, dx = (np.abs(a) for a in np.gradient(np.sqrt(255 * gray)))
+    side = round(min(gray.shape) * .30)
+
+    def edge_power(a, b):
+        # Reward long aligned runs rather than a few high-contrast pixels.
+        edges = ((a > 8) & (a > 1.5 * b)).astype(np.float32)
+        pad = np.pad(edges, ((1, 1), (0, 0)))
+        runs = np.maximum.reduce([pad[:-2], edges, pad[2:]])
+        sums = np.cumsum(runs, axis=1)
+        density = (sums[:, side:] - sums[:, :-side]) / side
+        sums = np.cumsum(density ** 2, axis=0)
+        return (sums[side:] - sums[:-side]) / side
+
+    horizontal = edge_power(dy, dx)
+    y, x = map(int, np.unravel_index(horizontal.argmax(), horizontal.shape))
+    if horizontal[y, x] < .45 or not .04 <= edge_power(dx.T, dy.T)[x, y] <= .2:
+        return None
+    # Keep context beyond the leading edges. Return full-resolution, clamped XYXY.
+    x, y, size = (round(n / ratio) for n in (x, y, side))
+    px, py = round(.3 * size), round(.1 * size)
+    return max(0, x-px), max(0, y-py), min(image.width, x+size+px), min(image.height, y+size+py)
+
+
 class KeyframeDetector(GroundingDinoDetector):
     """Private to this serial worker. Never install a cache on the HTTP detector."""
 
@@ -87,10 +121,90 @@ class KeyframeDetector(GroundingDinoDetector):
         # _run takes this lock for each prompt. Also hold it across the
         # entire photo so a concurrent detect() cannot see another frame.
         self._lock = threading.RLock()
+        self._frame_inputs = None
+        self._cache_inputs = False
+        self._host_tokens = getattr(self, "_device", None) == "mps" and self._whole_phrases
+        if self._host_tokens:
+            # In the pinned Grounding DINO, phrase boundaries are built using
+            # many scalar reads. Build them on the host, then transfer just the
+            # completed masks and positions when each consumer needs them.
+            core = self._model.model
+
+            def text_inputs(module, args):
+                return tuple(value.to("mps") for value in args)
+
+            def encoder_inputs(module, args, kwargs):
+                for key in ("text_self_attention_masks", "text_position_ids"):
+                    kwargs[key] = kwargs[key].to("mps")
+                return args, kwargs
+
+            core.text_backbone.register_forward_pre_hook(text_inputs)
+            core.encoder.register_forward_pre_hook(encoder_inputs, with_kwargs=True)
+
+    def _run(self, frame, labels, threshold, text_threshold):
+        # The base constructor warms up the model before the hooks are installed.
+        if not getattr(self, "_host_tokens", False):
+            return super()._run(frame, labels, threshold, text_threshold)
+        from grounding_dino_server import phrase_at_token
+        from transformers.image_transforms import center_to_corners_format
+
+        with self._lock, self._torch.inference_mode():
+            if self._frame_inputs is None:
+                pixels = self._processor.image_processor(images=frame, return_tensors="pt").to(self._device)
+                if self._cache_inputs:
+                    self._frame_inputs = pixels
+            else:
+                pixels = self._frame_inputs
+            text = self._processor(text=[labels], return_tensors="pt")
+            text["attention_mask"] = text["attention_mask"].to(self._device)
+            outputs = self._model(**text, **pixels)
+            # No partial text decoding. Match the winning token to its original
+            # phrase. Read the small query results once instead of synchronizing
+            # the GPU for each selected token.
+            scores, indices = outputs.logits[0].sigmoid().max(dim=-1)
+            scores, indices = scores.cpu(), indices.cpu()
+            keep = scores > threshold
+            boxes = center_to_corners_format(outputs.pred_boxes[0].cpu()[keep])
+            boxes *= self._torch.tensor([frame.width, frame.height] * 2)
+            tokens = text.input_ids[0].tolist()
+            period = self._processor.tokenizer.convert_tokens_to_ids(".")
+            names = [phrase_at_token(labels, tokens, period, i) for i in indices[keep].tolist()]
+            return scores[keep].tolist(), boxes.tolist(), names
+
+    def shelf_boxes(self, raw, threshold):
+        """Run only after the full-frame inputs and encoder cache have been released."""
+        from PIL import Image
+
+        with Image.open(io.BytesIO(raw)) as image:
+            region = shelf_region(image)
+            if region is None:
+                return []
+            crop = image.crop(region).convert("RGB")
+
+        with self._lock:
+            processor = self._processor.image_processor
+            previous = processor.size
+            try:
+                processor.size = {"shortest_edge": 384, "longest_edge": 640}
+                scores, boxes, names = self._run(crop, [SHELVING], threshold, .25)
+            finally:
+                processor.size = previous
+        detections = shape_detections(scores, boxes, names, crop.width, crop.height, len(scores))
+        for item in detections:
+            x, y, width, height = item["bbox"]
+            if item["label"] == SHELVING and width * height >= .25 * crop.width * crop.height:
+                return [dict(item, bbox=[x + region[0], y + region[1], width, height],
+                             focusLabel=SHELVING, region=region)]
+        return []
 
     def focused_boxes(self, raw, labels, threshold, focus):
         with self._lock:
-            return self._one_frame(raw, labels, threshold, focus)
+            self._cache_inputs = True
+            try:
+                return self._one_frame(raw, labels, threshold, focus)
+            finally:
+                self._frame_inputs = None
+                self._cache_inputs = False
 
     def _one_frame(self, raw, labels, threshold, focus):
         # In the pinned Transformers model conv_encoder only sees the photo
@@ -99,7 +213,7 @@ class KeyframeDetector(GroundingDinoDetector):
         backbone = getattr(getattr(self._model, "model", None), "backbone", None)
         encoder = getattr(backbone, "conv_encoder", None)
         if encoder is None or encoder.training:
-            return _detect_boxes(raw, labels, threshold, self, focus)
+            return _prompt_boxes(raw, labels, threshold, self, focus)
 
         class OneFrame(self._torch.nn.Module):
             def __init__(self, source):
@@ -115,7 +229,7 @@ class KeyframeDetector(GroundingDinoDetector):
         frame = OneFrame(encoder).eval()
         backbone.conv_encoder = frame
         try:
-            return _detect_boxes(raw, labels, threshold, self, focus)
+            return _prompt_boxes(raw, labels, threshold, self, focus)
         finally:
             # Restore before SAM, on an exception or on an accelerator retry.
             backbone.conv_encoder = encoder
@@ -123,12 +237,24 @@ class KeyframeDetector(GroundingDinoDetector):
 
 
 def detect_boxes(raw, labels, threshold, detector, focus=()):
-    if focus and isinstance(detector, KeyframeDetector):
-        return detector.focused_boxes(raw, labels, threshold, focus)
-    return _detect_boxes(raw, labels, threshold, detector, focus)
+    return _detect_boxes(raw, labels, threshold, detector, focus, reuse=True)
 
 
-def _detect_boxes(raw, labels, threshold, detector, focus):
+def _detect_boxes(raw, labels, threshold, detector, focus, *, reuse=False):
+    # A crop must never read the full image's cached features. Also give all
+    # ordinary prompts their slots first, even in the uncached benchmark.
+    shelf = SHELVING in focus and isinstance(detector, KeyframeDetector)
+    regular = [name for name in focus if name != SHELVING] if shelf else focus
+    if regular and reuse and isinstance(detector, KeyframeDetector):
+        width, height, selected = detector.focused_boxes(raw, labels, threshold, regular)
+    else:
+        width, height, selected = _prompt_boxes(raw, labels, threshold, detector, regular)
+    if shelf and len(selected) < MAX_INSTANCES:
+        selected = proposals([*selected, *detector.shelf_boxes(raw, threshold)])
+    return width, height, selected
+
+
+def _prompt_boxes(raw, labels, threshold, detector, focus):
     width, height, scores, boxes, names = detector.detect(raw, labels, threshold, 0.25)
     selected = proposals(shape_detections(scores, boxes, names, width, height, len(scores)))
     if not focus or len(selected) == MAX_INSTANCES:
@@ -137,7 +263,7 @@ def _detect_boxes(raw, labels, threshold, detector, focus):
     # repeated subjects even when the broad pass found one instance of that class.
     groups = []
     for label in focus:
-        w, h, detections = _detect_boxes(raw, [label], threshold, detector, ())
+        w, h, detections = _prompt_boxes(raw, [label], threshold, detector, ())
         if (w, h) != (width, height):
             raise ValueError("Focused detection dimensions changed")
         groups.append([dict(d, focusLabel=label) for d in detections if d["label"] == label])
@@ -148,11 +274,44 @@ def _detect_boxes(raw, labels, threshold, detector, focus):
     return width, height, selected
 
 
+def region_mask(mask, region):
+    """Reject an entire crop mistaken for an object or a mask mostly outside it."""
+    import numpy as np
+
+    x, y, right, bottom = region
+    inside = mask[y:bottom, x:right]
+    area = np.count_nonzero(inside)
+    if area >= .9 * inside.size or area < .5 * np.count_nonzero(mask):
+        return None
+    # Only pixels inside this query's field of view have detector support.
+    clipped = np.zeros_like(mask)
+    clipped[y:bottom, x:right] = inside
+    return clipped
+
+
+def alternate_region_mask(prediction, processor, sizes, region):
+    """Choose the most confident bounded alternative. Never accept a solid crop."""
+    scores = prediction.iou_scores[0, 0].tolist()
+    for j in sorted(range(len(scores)), key=lambda k: scores[k], reverse=True):
+        if not .5 <= scores[j] <= 1:
+            continue
+        low_res = prediction.pred_masks[:, :, j:j+1].cpu()
+        mask = processor.post_process_masks(low_res, sizes)[0][0, 0].numpy()
+        clipped = region_mask(mask, region)
+        if clipped is not None and clipped.any():
+            return clipped, scores[j]
+    return None, None
+
+
 def repeats_mask(item, pixels, kept):
     """Compare at native resolution. Keep nested parts, reject competing copies."""
     import numpy as np
     for previous, packed in kept:
         a, b = previous["areaPx"], item["areaPx"]
+        # A focused crop can be a subset of an existing full-frame shelf.
+        if item["label"] == SHELVING and previous["label"] in (SHELVING, "shelf"):
+            if np.unpackbits(packed & pixels).sum() >= .8 * b:
+                return True
         limit = .60 if previous["label"] == item["label"] else .85
         if min(a, b) < limit * max(a, b):
             continue
@@ -189,10 +348,22 @@ def segment_boxes(raw, boxes, processor, model, device, *, record_proposal=False
             scores = output.iou_scores[0, :, 0].tolist()
             for i, item in enumerate(selected):
                 mask = processor.post_process_masks(masks[:, i:i+1], sizes)[0][0, 0]
-                instance = encode_instance(item, mask.numpy(), scores[i])
+                bitmap = mask.numpy()
+                if "region" in item:
+                    bitmap = region_mask(bitmap, item["region"])
+                    if bitmap is None:
+                        # Reuse SAM's image features. Ask for alternatives for
+                        # this single ambiguous box, never the whole prompt set.
+                        alternatives = model(image_embeddings=output.image_embeddings,
+                                             input_boxes=inputs.input_boxes[:, i:i+1],
+                                             multimask_output=True)
+                        bitmap, scores[i] = alternate_region_mask(alternatives, processor, sizes, item["region"])
+                        if bitmap is None:
+                            continue
+                instance = encode_instance(item, bitmap, scores[i])
                 if instance:
                     if focused:
-                        pixels = np.packbits(mask.numpy())
+                        pixels = np.packbits(bitmap)
                         if "focusLabel" in item:
                             if repeats_mask(instance, pixels, kept):
                                 continue

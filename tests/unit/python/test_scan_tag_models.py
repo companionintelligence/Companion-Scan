@@ -21,7 +21,7 @@ import scan_tag_models as models
 from _torch_device import resolve_mask_device
 from grounded_sam2_worker import (
     GroundingDinoDetector, KeyframeDetector, RequestError, detect_batch, detect_boxes, encode_instance,
-    repeats_mask, segment, with_memory_retry,
+    alternate_region_mask, region_mask, repeats_mask, segment, shelf_region, with_memory_retry,
 )
 
 
@@ -37,6 +37,32 @@ class Tensor:
 
 
 class GroundedBatch(unittest.TestCase):
+    def test_host_preparation_only_moves_tokens_for_mps_whole_phrase_workers(self):
+        def setup(detector, name, device, whole_phrases):
+            detector._device = device
+            detector._whole_phrases = whole_phrases
+            detector._model = SimpleNamespace(model=SimpleNamespace(text_backbone=Mock(), encoder=Mock()))
+
+        with patch.object(GroundingDinoDetector, "__init__", setup):
+            for device, whole in [("cpu", True), ("cuda", True), ("mps", False)]:
+                detector = KeyframeDetector("fixture", device, whole_phrases=whole)
+                detector._model.model.text_backbone.register_forward_pre_hook.assert_not_called()
+                detector._model.model.encoder.register_forward_pre_hook.assert_not_called()
+            detector = KeyframeDetector("fixture", "mps", whole_phrases=True)
+        core = detector._model.model
+        tokens = Mock()
+        hook = core.text_backbone.register_forward_pre_hook.call_args.args[0]
+        self.assertEqual(hook(None, (tokens,)), (tokens.to.return_value,))
+        tokens.to.assert_called_once_with("mps")
+        hook = core.encoder.register_forward_pre_hook.call_args.args[0]
+        mask, positions, pixels = Mock(), Mock(), Mock()
+        args, kwargs = hook(None, (), {"text_self_attention_masks": mask, "text_position_ids": positions,
+                                      "vision_features": pixels})
+        self.assertEqual(args, ())
+        self.assertIs(kwargs["text_self_attention_masks"], mask.to.return_value)
+        self.assertIs(kwargs["text_position_ids"], positions.to.return_value)
+        pixels.to.assert_not_called()
+
     def test_reuses_only_the_image_encoder_for_one_photo_even_on_failure(self):
         class Module:
             def eval(self):
@@ -77,6 +103,92 @@ class GroundedBatch(unittest.TestCase):
         encoder.training = True
         detect_boxes(b"uncached", labels, .3, detector, labels[:2])
         self.assertEqual(encoder.call_count, 7)
+
+    @unittest.skipIf(np is None, "NumPy and Pillow are needed for image tests")
+    def test_shelf_requires_geometry_then_a_real_detector_hit(self):
+        from PIL import Image, ImageDraw
+
+        image = Image.new("L", (240, 170), 38)
+        draw = ImageDraw.Draw(image)
+        for y in range(45, 131, 8):
+            draw.rectangle((80, y, 180, y+2), fill=220)
+        self.assertIsNone(shelf_region(image))  # stripes without posts
+        for x in range(80, 180, 24):
+            draw.rectangle((x, 40, x+1, 135), fill=220)
+        region = shelf_region(image)
+        self.assertIsNotNone(region)
+        left, top, right, bottom = region
+        self.assertTrue(0 <= left < right <= image.width and 0 <= top < bottom <= image.height)
+        raw = io.BytesIO()
+        image.save(raw, "PNG")
+        with patch.object(GroundingDinoDetector, "__init__", return_value=None):
+            detector = KeyframeDetector("fixture", "cpu")
+        processor = SimpleNamespace(size={"shortest_edge": 800})
+        detector._processor = SimpleNamespace(image_processor=processor)
+        detector._run = Mock(return_value=([], [], []))
+        self.assertEqual(detector.shelf_boxes(raw.getvalue(), .3), [])
+        detector._run.return_value = ([.8], [[0, 0, right-left, bottom-top]], ["shelving unit"])
+        result = detector.shelf_boxes(raw.getvalue(), .3)
+        self.assertEqual(result[0]["bbox"], [left, top, right-left, bottom-top])
+        self.assertEqual(result[0]["region"], region)
+        self.assertEqual(result[0]["focusLabel"], "shelving unit")
+        detector._run.side_effect = MemoryError()
+        with self.assertRaises(MemoryError):
+            detector.shelf_boxes(raw.getvalue(), .3)
+        self.assertEqual(processor.size, {"shortest_edge": 800})
+
+    @unittest.skipIf(np is None, "requires NumPy")
+    def test_crop_saturation_and_spill_are_not_object_evidence(self):
+        mask = np.ones((12, 12), dtype=bool)
+        self.assertIsNone(region_mask(mask, (2, 2, 6, 6)))
+        mask[2:4] = False
+        self.assertIsNone(region_mask(mask, (2, 2, 6, 6)))
+        mask[:] = False
+        mask[4:6, 1:6] = True
+        selected = region_mask(mask, (2, 2, 6, 6))
+        self.assertEqual(selected.sum(), 8)
+        self.assertEqual(mask.sum(), 10)
+        self.assertFalse(selected[4, 1])
+
+    @unittest.skipIf(np is None, "requires NumPy")
+    def test_mask_alternatives_require_confidence_bounded_support_and_novel_pixels(self):
+        class Masks:
+            def __init__(self, data):
+                self.data = data
+
+            def __getitem__(self, index):
+                return Tensor(self.data[index])
+
+        proposals = np.ones((1, 1, 3, 8, 8), dtype=bool)
+        proposals[0, 0, 1:, 3:, :] = False
+        prediction = SimpleNamespace(pred_masks=Masks(proposals), iou_scores=np.array([[[.95, .71, .42]]]))
+        processor = SimpleNamespace(post_process_masks=lambda data, _: [Masks(data.numpy()[0])])
+        mask, score = alternate_region_mask(prediction, processor, None, (0, 0, 8, 8))
+        self.assertEqual(score, .71)
+        self.assertEqual(mask.sum(), 24)
+        prediction.iou_scores[0, 0, 1] = .4
+        self.assertEqual(alternate_region_mask(prediction, processor, None, (0, 0, 8, 8)), (None, None))
+        whole = np.ones((8, 8), dtype=bool)
+        candidate = {"label": "shelving unit", "areaPx": 24}
+        prior = [({"label": "shelf", "areaPx": 64}, np.packbits(whole))]
+        self.assertTrue(repeats_mask(candidate, np.packbits(mask), prior))
+        prior[0][0]["label"] = "workbench"
+        self.assertFalse(repeats_mask(candidate, np.packbits(mask), prior))
+
+    def test_extra_shelf_pass_runs_after_other_prompts_and_never_evicts(self):
+        with patch.object(GroundingDinoDetector, "__init__", return_value=None):
+            detector = KeyframeDetector("fixture", "cpu")
+        focus = ["power saw", "shelving unit"]
+        full = [{"label": "saw", "bbox": [i * 5, 1, 4, 4]} for i in range(12)]
+        detector.focused_boxes = Mock(return_value=(64, 48, full))
+        detector.shelf_boxes = Mock(return_value=[{"label": "shelving unit", "bbox": [1, 1, 12, 12]}])
+        self.assertEqual(detect_boxes(b"photo", focus, .3, detector, focus)[2], full)
+        detector.focused_boxes.assert_called_once_with(b"photo", focus, .3, ["power saw"])
+        detector.shelf_boxes.assert_not_called()
+        detector.focused_boxes.return_value = (64, 48, full[:-1])
+        result = detect_boxes(b"photo", focus, .3, detector, focus)[2]
+        self.assertEqual(result[:-1], full[:-1])
+        self.assertEqual(result[-1]["label"], "shelving unit")
 
     def test_focus_recovers_other_trunks_without_evicting_or_repeating_wide_hits(self):
         detector = Mock()

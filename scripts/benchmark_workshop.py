@@ -6,9 +6,10 @@ both pinned models already installed, run the worker's Python interpreter:
   python scripts/benchmark_workshop.py out/workshop --device mps --rounds 2
 
 Optionally add --previous old/workshop/focus.json to rerun the former
-preset on the same images. This changes the prompt only. All conditions
-use the current segmenter. Timings exclude model loads, disk IO, scoring
-and one warm-up per condition. Output is JSON on stdout.
+preset on the same images. The preset condition uses the shelf crop.
+The cached and uncached conditions use the same full-frame power saw query
+to exercise feature reuse. All conditions use the current worker. Timings
+exclude model loads, disk IO, scoring and one warm-up per condition. Output is JSON on stdout.
 """
 import argparse
 import hashlib
@@ -27,17 +28,26 @@ from score_hdri_rehearsals import FIXTURE, THRESHOLD, match, verified_views
 
 def conditions(scene, views, previous):
     prompts = {}
+    labels = scene['prompt'].split(', ')
     if previous is not None:
         old = json.loads(previous.read_text())
         expected = dict(schemaVersion=1, sessionId='workshop', engine='grounded-sam2',
                         models=REVISIONS, threshold=THRESHOLD, maxInstancesPerFrame=MAX_INSTANCES,
                         labels='work glove, saw, shelf, fluorescent light, bag, screwdriver, cable, '
                                'workbench, hammer, drill, wrench, vise'.split(', '), focusLabels=['saw'])
+        if old.get('focusLabels') == ['power saw'] and 'power saw' in labels:
+            expected.update(labels=labels, focusLabels=['power saw'])
         if (any(old.get(k) != v for k, v in expected.items()) or
                 [(f['file'], f['sha256']) for f in old['frames']] != [(v['file'], v['sha256']) for v in views]):
             raise ValueError('Previous Workshop preset, model or photo mismatch')
         prompts['previousUncached'] = (old['labels'], old['focusLabels'])
-    prompts['uncached'] = prompts['cached'] = (scene['prompt'].split(', '), scene['focus'])
+    # The crop is a different image. It cannot reuse the broad encoder.
+    # Keep an explicit full-frame pair to detect cache regressions.
+    if scene['focus'] == ['shelving unit'] and 'power saw' in labels:
+        prompts['preset'] = (labels, scene['focus'])
+        prompts['uncached'] = prompts['cached'] = (labels, ['power saw'])
+    else:
+        prompts['uncached'] = prompts['cached'] = (labels, scene['focus'])
     return prompts
 
 
@@ -55,7 +65,7 @@ def benchmark(folder, views, prompts, rounds, run):
                 names.reverse()
             results = {}
             for name in names:
-                items, detection_ms, total_ms = run(raw, *prompts[name], name == 'cached')
+                items, detection_ms, total_ms = run(raw, *prompts[name], name in ('cached', 'preset'))
                 results[name] = items
                 if step >= 0:
                     rows.append(dict(condition=name, case=view['case'], round=step + 1, sha256=view['sha256'],
