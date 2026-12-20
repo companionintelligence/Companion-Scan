@@ -13,7 +13,9 @@ See the [immersive browser rehearsal](../../tests/mock-webxr-conversation.spec.t
 
 ## Verify an answer and edit the saved scene
 
-In the saved editor ask “Where is my desk?” Expand Scene evidence, select the matching desk, then check its source photos. The score belongs to the detection. Dimensions refer to the current model box. No photo or metric value can be inferred from a score. An ambiguous label requires choosing one record.
+In the saved editor ask “Where is my desk?” Expand Scene evidence, select the matching desk and choose **Check photos**. A recorded photo must match an explicit frame reference in this scan. A detection counter is separate from a keyframe index. Without a retained match, the editor labels possible views as projections of the current tag position. An intervening wall may hide the object. Markers are projected even on a recorded photo. Check the [photo evidence tests](../../tests/unit/node/photo_viewer.test.ts).
+
+The score belongs to the original detection. Rename the desk and check that the score is identified as predating the rename. Resize the desk, ask “measure this” and check that edited bounds cannot supply a verified capture dimension. An ambiguous label requires choosing one record.
 
 Use “inspect desk”, “move this 20 cm up”, “resize this to 120%”, “merge this into shelf” or “delete this”. Check the review sheet before submitting. Try Cancel first. After saving, try “undo move”, “undo resize”, “undo merge” or “restore desk”. The restore shortcut targets the latest matching deletion in this session. The editor Undo stack remains available separately.
 

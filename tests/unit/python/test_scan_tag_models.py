@@ -339,7 +339,21 @@ class GroundedBatch(unittest.TestCase):
         full = [rack, *others]
         self.assertEqual(choose(full, crop), [*others, crop])
         self.assertEqual(choose(full, dict(crop, confidence=.36)), full)
-        self.assertEqual(choose(full, dict(crop, bbox=[50, 4, 9, 32])), full)
+        held = dict(rack, needsAnotherView=True)
+        for box in ([50, 4, 9, 32], [44, 2, 19, 32], [25, 5, 2, 3]):
+            other = dict(crop, bbox=box)
+            with self.subTest(box=box):
+                # A separate rack cannot validate this one or take its slot
+                # at capacity. With a spare slot, both get a mask.
+                self.assertEqual(choose(full, other), [held, *others])
+                self.assertEqual(choose([rack], other), [held, other])
+        # A crop with enough support can confirm the weak detection without
+        # earning a replacement. A higher score is required for a swap.
+        self.assertEqual(choose([rack], crop), [crop])
+        duplicate = dict(crop, bbox=[16, 1, 30, 32])
+        self.assertEqual(choose([rack], duplicate), [duplicate])
+        self.assertEqual(choose([rack], dict(duplicate, confidence=.44)), [rack])
+        self.assertEqual(choose([rack], dict(duplicate, confidence=.45)), [dict(duplicate, confidence=.45)])
         for protected in [[dict(rack, confidence=.8), *others], [rack, dict(rack, label="shelf"), *others[:-1]]]:
             self.assertEqual(choose(protected, crop), protected)
             detector.shelf_boxes.assert_not_called()

@@ -7,7 +7,7 @@
  * reads them off the object nodes the editor has already resolved (applyStoredPatches). An edit made anywhere calls
  * `refresh` here, so it shows on the photo.
  *
- * Which photos show which tags is worked out, not recorded: each object's position projected through each photo's
+ * Markers on the photos are projected, even when a tag cites its original frame. We use each object's position, the photo's
  * pose and pinhole (src/shared/frame-projection.ts). There is no occlusion test, so a thing behind a wall that is in
  * the camera's field of view counts as seen.
  *
@@ -26,6 +26,7 @@ import { OTHER_LABEL, TAG_MENU, thingCategoryFor, type ThingCategory } from '../
 /** A scan the Photos tab lists: its frames, and the root its objects and frames hang from. */
 export interface PhotoScan {
   scanId: string
+  sessionId?: string | null
   name: string
   /** The room it is in, as the panel names it. */
   room: string
@@ -159,6 +160,22 @@ export function frameNumber(frameId: string): number | null {
   return match ? Number(match[1]) : null
 }
 
+/** Only a recorded frame reference within this scan can identify a source.
+ * Capture counters (including captureObservations[].captureIndex) belong
+ * to the detection stream. They are not server keyframe indexes. */
+export function recordedPhoto(scan: Pick<PhotoScan, 'scanId' | 'sessionId' | 'frames'>, data: Record<string, unknown>) {
+  const { frameId, frameIndex, keyframeIndex } = data
+  const index = frameIndex ?? keyframeIndex
+  if (frameIndex != null && keyframeIndex != null && frameIndex !== keyframeIndex) return
+  if (index != null && (typeof index !== 'number' || !Number.isSafeInteger(index) || index < 0)) return
+  const indexedId = scan.sessionId && index != null ? scan.sessionId + '-' + String(index).padStart(5, '0') : null
+  if (frameId != null && indexedId && frameId !== indexedId) return
+  const id = frameId ?? indexedId
+  if (!id || typeof id !== 'string') return
+  const found = scan.frames.filter(frame => frame.scanId === scan.scanId && frame.frameId === id)
+  return found.length === 1 ? found[0] : undefined
+}
+
 interface Elements {
   /** The Photos tab's list. */
   list: HTMLElement
@@ -194,7 +211,7 @@ export function createPhotoInventory(host: PhotoInventoryHost, elements: Element
   /** How far the open photo is faded into the view behind it. The next one starts solid. */
   let fade = 0
   /** Narrow the list to photos showing this object (a 3D selection), or to labels matching the filter text. */
-  let focus: { scanId: string; objectId: string; label: string } | null = null
+  let focus: { scanId: string; objectId: string; label: string; evidence: boolean } | null = null
 
   const objectsWithPositions = (scan: PhotoScan) =>
     host.objects(scan.scanId).map((object) => ({ ...object, position: scanPosition(object.node, scan.root) }))
@@ -210,6 +227,7 @@ export function createPhotoInventory(host: PhotoInventoryHost, elements: Element
     list.replaceChildren()
     const listed = host.listedScans()
     const scans = host.scans().filter((scan) => scan.frames.length > 0 && (!listed || listed.has(scan.scanId) || focus?.scanId === scan.scanId))
+    let recorded = false
     let shown = 0
     let total = 0
     const groups = new Map<string, { count: number; grid: HTMLElement }>()
@@ -220,9 +238,15 @@ export function createPhotoInventory(host: PhotoInventoryHost, elements: Element
       if (focus) {
         if (focus.scanId !== scan.scanId) continue
         const target = objects.find((object) => object.id === focus!.objectId)
-        const seeing = target ? framesSeeing(scan.frames, target.position) : []
-        const order = new Map(seeing.map((sighting, i) => [sighting.frame.frameId, i]))
-        frames = frames.filter((entry) => order.has(entry.frame.frameId)).sort((a, b) => order.get(a.frame.frameId)! - order.get(b.frame.frameId)!)
+        const original = focus.evidence && target && recordedPhoto(scan, target.node.userData)
+        if (original) {
+          recorded = true
+          frames = frames.filter(entry => entry.frame === original)
+        } else {
+          const seeing = target ? framesSeeing(scan.frames.filter(frame => frame.scanId === scan.scanId), target.position) : []
+          const order = new Map(seeing.map((sighting, i) => [sighting.frame, i]))
+          frames = frames.filter(entry => order.has(entry.frame)).sort((a, b) => order.get(a.frame)! - order.get(b.frame)!)
+        }
       }
       frames = frames.filter((entry) => matchesFilter(entry.tags))
       if (frames.length === 0) continue
@@ -248,14 +272,16 @@ export function createPhotoInventory(host: PhotoInventoryHost, elements: Element
       const all = el('button', 'ed-btn is-text is-small', 'Show all')
       all.type = 'button'
       all.addEventListener('click', () => { focus = null; render() })
-      elements.summary.append(el('span', '', `With ${focus.label} in them`), all)
+      const description = recorded ? `Recorded photo for ${focus.label} · Markers are projected`
+        : `Possible views of ${focus.label} · Projected from the current tag position`
+      elements.summary.append(el('span', '', description), all)
     } else {
       elements.summary.textContent = shown === total || shown === 0 ? '' : `${shown} of ${total} photos`
     }
     if (shown === 0) {
       list.append(el('p', 'ed-say', total === 0
         ? 'No photos here. A scan made on a phone brings its photos with it.'
-        : focus ? `No photo shows ${focus.label}.` : 'No photo shows a thing with that name.'))
+        : focus ? `No matching views for ${focus.label}.` : 'No photo shows a thing with that name.'))
     }
   }
 
@@ -484,8 +510,8 @@ export function createPhotoInventory(host: PhotoInventoryHost, elements: Element
   }
 
   /** Narrow the list to the photos that show one object, best view first. */
-  function focusObject(scanId: string, object: Pick<PhotoObject, 'id' | 'label'>): void {
-    focus = { scanId, objectId: object.id, label: object.label }
+  function focusObject(scanId: string, object: Pick<PhotoObject, 'id' | 'label'>, mode: 'views' | 'evidence' = 'views'): void {
+    focus = { scanId, objectId: object.id, label: object.label, evidence: mode === 'evidence' }
     elements.filter.value = ''
     render()
   }

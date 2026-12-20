@@ -157,7 +157,10 @@ export function companionEdits(editor: Editor) {
       if (rows.length !== 1) return local('Select a single tag and ask “inspect this”.', [{id:'things',label:'Show things'}])
       const item = rows[0]!
       return local(editor.describe(item), [offer('Highlight ' + item.name, () => void choose(item)),
-        offer('Source photos', () => { if (editor.highlight(item)) editor.photos(item) })])
+        offer('Check photos', () => {
+          if (!editor.things().some(t => same(t, item)) || !editor.highlight(item)) return editor.notify(stale)
+          editor.photos(item)
+        })])
     }
     if (!/^(?:rename|highlight)\b/i.test(text)) return null
     const rename = /^rename\s+("[^"]+"|“[^”]+”|.+?)\s+to\s+(.+)$/i.exec(text)

@@ -48,7 +48,7 @@ test('Inspect shows calibrated model extents and a detection score on the matchi
   await expect(chat).toContainText('Detection score 93%')
   await expect(chat).toContainText('1.20 × 0.75 × 0.60 m')
   await page.screenshot({ path: test.info().outputPath('evidence.png') })
-  await action('Source photos').click()
+  await action('Check photos').click()
   await expect(page.locator('.label3d.is-picked:visible')).toHaveText('Desk')
   expect(writes).toHaveLength(0)
 })
@@ -90,6 +90,17 @@ for (const [question, op, fields] of [
   })
 }
 
+test('resizing a calibrated desk does not manufacture new captured measurements', async ({ page }) => {
+  const { ask, action, chat } = await editor(page)
+  await ask('Resize desk to 200%')
+  await action('Review resize').click()
+  await page.getByRole('dialog', {name:'Resize this tag?'}).getByRole('button', {name:'Resize tag'}).click()
+  await expect(page.locator('#edit-undo-btn')).toBeEnabled()
+  await ask('Measure desk')
+  await expect(chat).toContainText('Edited bounds · No verified capture dimensions')
+  await expect(chat).not.toContainText('2.40 × 1.50 × 1.20 m')
+})
+
 test('a linked move uses one revision for the observation and the Thing, with one undo', async ({ page }) => {
   const { ask, action, writes } = await editor(page)
   await ask('Move desk 20 cm up')
@@ -125,7 +136,7 @@ test('Companion focus selects a 3D node from evidence and ignores model write ac
 })
 
 test('A selected object can be renamed after preview and undone through the saved patch', async ({ page }) => {
-  const { ask, action, writes } = await editor(page)
+  const { ask, action, writes, chat } = await editor(page)
   await ask('Highlight the desk.')
   await action('Highlight Desk').click()
   await ask('Rename this to Workbench')
@@ -140,6 +151,8 @@ test('A selected object can be renamed after preview and undone through the save
     scope: 'thing', targetId: 't-desk', originTargetId: 's-living:desk:lod', scanId: 's-living', label: 'Workbench', baseRevision: 0,
   } }])
   await expect(page.locator('.label3d.is-picked:visible')).toHaveText('Workbench')
+  await ask('Inspect Workbench')
+  await expect(chat).toContainText('Original detection score before rename 93%')
   await ask('Undo rename')
   await action('Undo rename').click()
   await expect(page.locator('#edit-undo-btn')).toBeDisabled()

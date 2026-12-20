@@ -8,7 +8,7 @@
 import { test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import * as THREE from 'three'
-import { createPhotoInventory, type PhotoInventoryHost, type PhotoObject } from '../../../src/viewer/photo-inventory.ts'
+import { createPhotoInventory, recordedPhoto, type PhotoInventoryHost, type PhotoObject } from '../../../src/viewer/photo-inventory.ts'
 import type { FrameObservation } from '../../../src/world/types.ts'
 import { asDocument, FakeDocument, type FakeElement } from '../../support/fake-dom.ts'
 
@@ -42,8 +42,9 @@ function photo(t: TestContext) {
     intrinsics: { width: 640, height: 480 }, frustum: { nearM: 0.05, farM: 6, fovYDeg: 60, aspect: 4 / 3 },
   }
   let picked: string | null = null
+  const frames = [frame]
   const host = {
-    scans: () => [{ scanId: 'scan-a', name: 'Today at 9:05', room: 'Living room', root, frames: [frame] }],
+    scans: () => [{ scanId: 'scan-a', name: 'Today at 9:05', room: 'Living room', root, frames }],
     listedScans: () => null,
     listShown: () => false,
     objects: () => things,
@@ -65,10 +66,11 @@ function photo(t: TestContext) {
     return element
   }
   const viewer = add('div')
-  const photos = createPhotoInventory(host, { list: add('div'), summary: add('p'), filter: add('input'), viewer } as never)
+  const list = add('div'), summary = add('p')
+  const photos = createPhotoInventory(host, { list, summary, filter: add('input'), viewer } as never)
   photos.show('scan-a', 'kf-00001')
   const name = (id: string): FakeElement => viewer.querySelector(`[data-thing="${id}"]`)!
-  return { doc, photos, name }
+  return { doc, photos, name, frames, things, list, summary }
 }
 
 test('a name pressed on the photo lights up there and the other steps back', (t) => {
@@ -87,4 +89,36 @@ test('the keyboard stays on the name it was on when the photo is drawn again', (
   // An edit anywhere draws the photo again.
   photos.refresh()
   assert.equal(doc.activeElement, name('lamp-1'))
+})
+
+test('only an explicit reference to one retained frame of this scan identifies a recorded photo', t => {
+  const { frames } = photo(t)
+  const scan = { scanId: 'scan-a', sessionId: 'kf', frames }
+  for (const data of [{ frameId:'kf-00001' }, { frameIndex:1 }, { keyframeIndex:1 }]) {
+    assert.equal(recordedPhoto(scan, data), frames[0])
+  }
+  for (const data of [
+    { captureIndex:1, captureObservations:[{captureIndex:1}] }, { frameIndex:0 }, { keyframeIndex:-1 },
+    { frameIndex:1, keyframeIndex:2 }, { frameId:'old-00001', frameIndex:1 },
+  ]) assert.equal(recordedPhoto(scan, data), undefined)
+  assert.equal(recordedPhoto({ ...scan, scanId:'different' }, { frameId:'kf-00001' }), undefined)
+  assert.equal(recordedPhoto({ ...scan, sessionId:'other' }, { frameIndex:1 }), undefined)
+  frames.push({ ...frames[0]! })
+  assert.equal(recordedPhoto(scan, { frameId:'kf-00001' }), undefined)
+})
+
+test('evidence stays on the recorded frame after a move and marks projected alternatives explicitly', t => {
+  const { photos, frames, things, list, summary } = photo(t)
+  const sofa = things[0]!
+  const source = frames[0]!
+  frames.push({ ...source, frameId:'kf-00002', pose: { ...source.pose, position:{ x:10,y:0,z:0 } } })
+  sofa.node.position.x = 10
+  sofa.node.userData['frameId'] = source.frameId
+  photos.focusObject('scan-a', sofa, 'evidence')
+  assert.match(summary.textContent, /Recorded photo for sofa/)
+  assert.equal(list.querySelector('.photo-card')!.dataset['frameId'], 'kf-00001')
+  delete sofa.node.userData['frameId']
+  photos.render()
+  assert.match(summary.textContent, /Possible views of sofa · Projected/)
+  assert.equal(list.querySelector('.photo-card')!.dataset['frameId'], 'kf-00002')
 })

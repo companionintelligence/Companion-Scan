@@ -316,21 +316,27 @@ def _shelf_proposals(raw, selected, detector, threshold):
     if full and weak is None:
         return selected
     focused = detector.shelf_boxes(raw, threshold, selected)
-    if weak and not focused:
-        # Keep the mask available in the photo without lifting a placement.
-        return [dict(d, needsAnotherView=True) if d is weak else d for d in selected]
+    if weak:
+        confirmed = False
+        if focused:
+            # The same rack can extend outside the crop, but two boxes
+            # touching along a thin strip do not corroborate each other.
+            rack = focused[0]
+            x, y, w, h = weak["bbox"]
+            a, b, c, d = rack["bbox"]
+            shared = max(0, min(x+w, a+c)-max(x, a)) * max(0, min(y+h, b+d)-max(y, b))
+            union = w*h + c*d - shared
+            confirmed = union > 0 and shared >= .25 * union
+            # Check the stronger duplicate before ordinary suppression.
+            # Scores from shape_detections are rounded to four decimals.
+            if confirmed and round(rack["confidence"] - weak["confidence"], 4) >= .1:
+                # Process foreground masks first so the rack can exclude them.
+                return [item for item in selected if item is not weak] + [rack]
+        if not confirmed:
+            selected = [dict(d, needsAnotherView=True) if d is weak else d for d in selected]
+    # A separate focused rack can use a spare slot, never the weak one's.
     if not full:
         return proposals([*selected, *focused])
-    if weak and focused:
-        # At capacity, update only that same slot when a braced rack
-        # overlaps its proposal and wins by at least ten score points.
-        rack = focused[0]
-        x, y, w, h = weak["bbox"]
-        a, b, c, d = rack["bbox"]
-        if (rack["confidence"] >= weak["confidence"] + .1 and
-                max(x, a) < min(x+w, a+c) and max(y, b) < min(y+h, b+d)):
-            # Process foreground masks first so the rack can exclude them.
-            return [item for item in selected if item is not weak] + [rack]
     return selected
 
 

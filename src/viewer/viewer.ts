@@ -603,11 +603,12 @@ loader.setDRACOLoader(dracoLoader)
 // KHR_gaussian_splatting splat (SPZ_2, L-GSC) is refused, not drawn as transparent zeros (./khr-splat.ts).
 loader.register(khrSplatSourcePlugin)
 const editor = new SceneEditor()
-const measure = new MeasureTool(() => scene, document.getElementById('viewport')!, (object) =>
+const measurementSource = (object: THREE.Object3D) =>
   describeHit(object, (scanId) => world?.scans.find((scan) => scan.scanId === scanId), {
     editPatches: () => world?.editPatches ?? [],
     isUnsaved: (node) => stitch?.isUnsaved(node) ?? false,
-  }))
+  })
+const measure = new MeasureTool(() => scene, document.getElementById('viewport')!, measurementSource)
 /** The Add object tool: while on, a click on a scanned surface places a new object there (./add-object-tool.ts). */
 const addTool = new AddObjectTool(() => scene)
 /**
@@ -9852,7 +9853,7 @@ const photoInventory = createPhotoInventory({
   scans: () => [...scanFrameLayers].flatMap(([scanId, layers]) => {
     const loaded = loadedScans.get(scanId)
     if (!loaded?.loaded || !scanRendered(loaded)) return []
-    return [{ scanId, name: loaded.manifest.name || loaded.manifest.filename, room: roomNameOf(loaded.manifest), root: loaded.root, frames: layers.frames }]
+    return [{ scanId, sessionId: loaded.manifest.sessionId, name: loaded.manifest.name || loaded.manifest.filename, room: roomNameOf(loaded.manifest), root: loaded.root, frames: layers.frames }]
   }),
   listedScans: () => (homePicked === null ? null : new Set((world?.scans ?? []).map((scan) => scan.scanId).filter(inRoomHere))),
   listShown: photosTabOpen,
@@ -12773,11 +12774,20 @@ if (solvedSplatId) {
       const node = scan?.loaded && findObjectByTargetId(scan.root, item.targetId)
       const score = item.confidence
       const facts = [item.name, item.room]
+      const original = node && editor.getInspectorData(node).aiLabel
+      const renamed = node && (node.userData['labelSource'] === 'user' ||
+        (original && original.trim().toLowerCase() !== item.name.trim().toLowerCase()))
+      const source = node && measurementSource(node)
+      const scoreLabel = renamed ? 'Original detection score before rename ' : 'Detection score '
       facts.push(node && !isUserObject(node) && score != null && score >= 0 && score <= 1
-        ? 'Detection score ' + Math.round(score * 100) + '%' : 'No detection score')
+        ? scoreLabel + Math.round(score * 100) + '%' : 'No detection score')
+      if (source && source.scale === 'edited') {
+        facts.push('Edited bounds · No verified capture dimensions')
+        return facts.join(' · ')
+      }
       // LOD children include decorative stand-ins and label sprites. Use only the
       // detection's own extent, on its own axes, with the editor's scale check.
-      const extent = node && item.metric && !isUserObject(node) && node.userData['dimensionsBasis'] !== 'marker'
+      const extent = node && source && source.scale === 'metric' && item.metric && !isUserObject(node) && node.userData['dimensionsBasis'] !== 'marker'
         ? node.userData['boxExtent'] as Aabb | undefined : undefined
       const size = node && extent ? new THREE.Vector3().subVectors(extent.max, extent.min)
         .multiply(node.getWorldScale(new THREE.Vector3())).toArray().map(Math.abs) : null
@@ -12788,7 +12798,7 @@ if (solvedSplatId) {
     },
     photos(item) {
       switchSidebarTab('photos')
-      photoInventory.focusObject(item.scanId, { id: item.targetId, label: item.name })
+      photoInventory.focusObject(item.scanId, { id: item.targetId, label: item.name }, 'evidence')
     },
     async apply(item, change, keep) {
       const key = target()?.key
