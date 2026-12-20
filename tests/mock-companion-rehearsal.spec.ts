@@ -49,6 +49,64 @@ const scripts: Record<typeof rehearsals[number]['title'], [string, string]> = {
     'Photograph the door, window and wall. Check the possible outlet. I have no floor or ceiling tags.',
     'Inspect the window seal, door latch and wall condition in person.',
   ],
+  'Trail journal': [
+    'Log the fern, tree and path. Get a closer look at the possible moss.',
+    'The fern tag cannot establish a species. Capture the whole plant and a close view of its fronds.',
+  ],
+  'Pollinator count': [
+    'Record bee sightings separately from visitor totals. The same bee could appear twice.',
+    'Two bee sightings, one uncertain. Check it from another angle before counting individuals.',
+  ],
+  'Park cleanup': [
+    'Check the bottle and possible bag. Photograph each item before recording it as litter.',
+    'Leave the bag out of the report until you can check the label.',
+  ],
+  'Picnic packing': [
+    'Check the backpack, bottle and possible umbrella before leaving the bench area.',
+    'The umbrella label is uncertain. Look inside the backpack to check.',
+  ],
+  'Garage handoff': [
+    'One drill and one wrench were tagged. Check the items and record their condition together.',
+    'Which label do you mean, drill or wrench?',
+  ],
+  'Moving day': [
+    'There are two box sightings. Check the uncertain match before counting it.',
+    'One box tag remains after your correction. Check the crate separately.',
+  ],
+  'Pet corner': [
+    'Show the sitter the bowl and bed. The cat sighting needs checking.',
+    'I cannot locate the cat from a possible sighting. Look behind the sofa in person.',
+  ],
+  'Home gym': [
+    'Measure the bicycle and the clear opening of the doorway.',
+    'There is no doorway width in this summary. Measure across the narrowest point.',
+  ],
+  'Library returns': [
+    'Check the two book sightings against your loan list. One needs review.',
+    'The new view brings the count to three book tags. One needs checking and sightings may repeat.',
+  ],
+  'Studio setup': [
+    'Check the monitor, laptop and lamp. Confirm the cable before recording it.',
+    'A monitor tag cannot tell me its serial number. Photograph the label for your records.',
+  ],
+  'Pantry check': [
+    'Please confirm the bread, apple and cheese and check the milk label before choosing breakfast.',
+    'Tags cannot confirm freshness. Check the milk separately before planning a meal.',
+  ],
+  'Venue walkthrough': [
+    'Photograph the door, table and chair. Check the window tag from a second angle.',
+    'Check the ceiling and corners for missing coverage. A missing tag cannot establish absence.',
+  ],
+}
+
+function snapshot(tags: readonly string[]) {
+  const observations = [...new Set(tags.map(t => t.replace(/\?$/, '')))].map(kind => ({
+    kind, count: tags.filter(t => t === kind || t === kind + '?').length,
+    uncertain: tags.filter(t => t === kind + '?').length,
+  })).sort((a, b) => b.count - a.count)
+  const live = { observations, truncated: false, tracking: true, photos: 0, planes: null }
+  const evidence = observations.map(row => row.kind + ' · ' + row.count + (row.uncertain ? ' (' + row.uncertain + ' uncertain)' : ''))
+  return { live, evidence }
 }
 
 for (const [index, scene] of rehearsals.entries()) {
@@ -59,13 +117,9 @@ for (const [index, scene] of rehearsals.entries()) {
       label: tag.replace(/\?$/, ''), confidence: tag.endsWith('?') ? .28 : .95,
       x: i === 0 ? 0 : i % 2 ? -1 : 1, y: i === 0 ? 1.3 : i < 3 ? .4 : 2.2, z: behind && i === 0 ? 8 : -8,
     }))
-    const target = sightings[0]!.label
-    const observations = [...new Set(sightings.map(s => s.label))].map(kind => ({
-      kind, count: scene.tags.filter(t => t === kind || t === kind + '?').length,
-      uncertain: scene.tags.filter(t => t === kind + '?').length,
-    })).sort((a, b) => b.count - a.count)
-    const live = { observations, truncated: false, tracking: true, photos: 0, planes: null }
-    const evidence = observations.map(row => row.kind + ' · ' + row.count + (row.uncertain ? ' (' + row.uncertain + ' uncertain)' : ''))
+    const suggested = 'check' in scene && 'find' in scene.check ? scene.check.find : null
+    const target = suggested ?? sightings[0]!.label
+    let { live, evidence } = snapshot(scene.tags)
     const requests: unknown[] = []
     const [answer, follow] = scripts[scene.title]
     const turns = [[scene.question, answer], [scene.follow, follow]]
@@ -84,10 +138,11 @@ for (const [index, scene] of rehearsals.entries()) {
       } })
     })
     await startArScan(page)
-    await page.evaluate(things => {
+    const place = (items: typeof sightings) => page.evaluate(things => {
       type Hooks = { placeThings(input: typeof things): Promise<boolean> }
       return (window as unknown as { __playwright_hooks: Hooks }).__playwright_hooks.placeThings(things)
-    }, sightings)
+    }, items)
+    await place(sightings)
     await expect(page.locator('#things-btn')).toHaveAttribute('aria-label', 'Things, ' + sightings.length)
     await page.locator('.walk-companion').getByRole('button', { name: 'Ask Companion' }).tap()
     const chat = page.getByRole('dialog', { name: 'Ask Companion' })
@@ -97,6 +152,18 @@ for (const [index, scene] of rehearsals.entries()) {
       await chat.getByRole('button', { name: 'Send question' }).tap()
     }
     for (const [i, [question, reply]] of turns.entries()) {
+      if (i === 1 && 'after' in scene) {
+        if (scene.title === 'Moving day') {
+          await chat.getByRole('button', { name: 'Close companion' }).tap()
+          await page.locator('#camera-hud .fp-ar[data-key="box:2"] .fp-ar-dot').tap()
+          await page.locator('dialog.fp-thing-card[open]').getByRole('button', { name: 'Remove' }).tap()
+          await page.locator('.walk-companion').getByRole('button', { name: 'Ask Companion' }).tap()
+        } else {
+          await place([...sightings, { label: 'book', x: 1, y: 2.2, z: -8, confidence: .95 }])
+        }
+        await expect(page.locator('#things-btn')).toHaveAttribute('aria-label', 'Things, ' + scene.after.length)
+        ;({ live, evidence } = snapshot(scene.after))
+      }
       await send(question)
       await expect(log.getByText(reply, { exact: true })).toBeVisible()
       const history = turns.slice(Math.max(0, i - 2), i).flatMap(([q, a]) => [
@@ -117,11 +184,12 @@ for (const [index, scene] of rehearsals.entries()) {
       }
     }
 
-    // The direct instruction must not need a second tap on Find or make another HTTP call.
-    await send('Highlight the ' + target)
+    // Exercise both a suggested Find button and a direct camera command. Neither calls the Hub.
+    if (suggested) await log.getByRole('button', { name: 'Find ' + target, exact: true }).last().tap()
+    else await send('Highlight the ' + target)
     await expect(chat).toBeHidden()
     const guide = page.getByRole('region', { name: 'Companion guide' })
-    const ring = page.locator('.is-companion-match[aria-label="' + target + '"] .fp-ar-dot')
+    const ring = page.locator('.is-companion-match[aria-label="' + target + '"] .fp-ar-dot').first()
     if (behind) {
       await expect(guide).toContainText('Open List')
       await expect(ring).toBeHidden()

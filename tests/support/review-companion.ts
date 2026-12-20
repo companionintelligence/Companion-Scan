@@ -9,9 +9,10 @@ const records = readFileSync(process.argv[2] || join(folder, 'replies.jsonl'), '
   .trim().split('\n').map(line => JSON.parse(line))
 const dirs = readdirSync(folder).filter(d => d.startsWith('mock-companion-rehearsal-'))
 const scenes = rehearsals.map((scene, i) => {
-  const replies = [scene.question, scene.follow].map(question => {
+  const replies = [scene.question, scene.follow].map((question, index) => {
     const turn = records.find(r => r.title === scene.title && r.question === question)
     assert(turn?.status === 200 && typeof turn.answer === 'string', 'Missing reply for ' + scene.title)
+    assert.deepEqual(turn.tags, index && 'after' in scene ? scene.after : scene.tags, 'Outdated scenario inputs for ' + scene.title)
     return { question, answer: turn.answer, engine: turn.engine, ms: turn.ms, mode: turn.mode, tools: turn.tools }
   })
   const prefix = String(i + 1).padStart(2, '0') + '-'
@@ -24,7 +25,8 @@ const scenes = rehearsals.map((scene, i) => {
       return 'data:image/png;base64,' + readFileSync(join(folder, dir, filename)).toString('base64')
     })
   })
-  return { title: scene.title, tags: scene.tags, replies, screens }
+  return { title: scene.title, review: scene.review, tags: scene.tags,
+    after: 'after' in scene ? scene.after : undefined, replies, screens }
 })
 const doc = readFileSync(new URL('./companion-review.html', import.meta.url), 'utf8')
 const json = JSON.stringify(scenes).replaceAll('<', '\\u003c')
