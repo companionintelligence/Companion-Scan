@@ -42,3 +42,15 @@ export function requestedKind(noun: string): string | undefined {
   const names = [noun, noun.replace(/ies$/, 'y'), noun.replace(/es$/, ''), noun.replace(/s$/, '')]
   return names.map(briefKind).find(kind => kind !== 'object') ?? requested.get(noun)
 }
+
+// Use a more specific detection only when the literal category is absent.
+// A generic "saw" tag can never establish that someone owns a power saw.
+const workshopSubtypes = new Map([
+  ['saw', 'power saw'], ['shelf', 'shelving unit'], ['bag', 'hanging bag'], ['light', 'fluorescent light'],
+])
+
+export function lookupKind<T>(kind: string, lookup: (name: string) => T | undefined): T | undefined {
+  const exact = lookup(kind)
+  const subtype = workshopSubtypes.get(kind)
+  return exact ?? (subtype ? lookup(subtype) : undefined)
+}

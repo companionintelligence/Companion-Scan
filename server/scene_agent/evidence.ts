@@ -1,4 +1,4 @@
-import { requestedKind, type SceneTask } from '../../src/shared/scene-tasks.ts'
+import { lookupKind, requestedKind, type SceneTask } from '../../src/shared/scene-tasks.ts'
 import { sceneForTask } from '../agent_mcp/scene_brief.ts'
 import type { WorldProject } from '../../src/world/types.ts'
 import type { ScanInput } from '../agent_mcp/place_facts.ts'
@@ -184,7 +184,7 @@ export function evidenceAnswer(facts: SceneFacts, question: string, focus?: stri
     const request = /^(?:please )?(?:help me )?(?:review|record|check) (?:the |my )?(.+?)(?: before i return them| without (?:double[- ]counting|counting .+ twice))?[.!?]*$/.exec(query)
     const subject = request?.[1]?.replace(/ in (?:the|my) garden$/, '')
     const requested = subject && requestedKind(subject)
-    const row = requested && index.find(item => item.kind === requested)
+    const row = requested && lookupKind(requested, name => index.find(item => item.kind === name))
     if (row && (row.uncertain || row.count > 1)) {
       const flags = row.uncertain === 1 ? '1 needs review.' : row.uncertain + ' need review.'
       return { answer: 'I see ' + row.count + (row.count === 1 ? ' tag' : ' tags') + ' for “' + row.kind + '”. ' +
@@ -206,7 +206,7 @@ export function evidenceAnswer(facts: SceneFacts, question: string, focus?: stri
     return answer('This walk has detected ' + count + ' ' + surface + (count === 1 ? ' plane. ' : ' planes. ') + hint)
   }
   if (!kind) return pronoun ? answer('Which label do you mean? Name one category to check its current count.') : null
-  const match = index.find(row => row.kind === kind)
+  const match = lookupKind(kind, name => index.find(row => row.kind === name))
   if (!match) {
     if ('dimensions' in facts.context && facts.context.inventory.photoCluesOnly.includes(kind))
       return answer('“' + kind + '” appears only as a photo clue. I cannot count it as a positioned object. Review the photos.')

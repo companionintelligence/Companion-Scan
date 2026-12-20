@@ -213,6 +213,24 @@ test('the live walk prioritizes matching ideas and compares later tags without s
   expect(sends).toBe(1)
 })
 
+test('Check my tags works locally and lets me inspect an uncertain tag before returning to the camera', async ({ page }) => {
+  await startArScan(page)
+  let sends = 0
+  await page.route(/\/capture\/ask$/, route => { sends++; return route.abort() })
+  await place(page, .28)
+  await page.locator('.walk-companion').getByRole('button', { name: 'Ask Companion' }).tap()
+  const chat = page.getByRole('dialog', { name: 'Ask Companion' })
+  await chat.getByRole('button', { name: 'Check my tags' }).tap()
+  await chat.getByRole('button', { name: 'Send question' }).tap()
+  await expect(chat.getByRole('log')).toContainText('chair · 1 of 1')
+  await expect(chat.getByRole('log')).toContainText('On this device')
+  await expect(chat.getByRole('button', { name: 'Find lamp', exact: true })).toHaveCount(0)
+  await chat.getByRole('button', { name: 'Find chair', exact: true }).tap()
+  await expect(chat).toBeHidden()
+  await expect(page.locator('.is-companion-match[aria-label="chair"] .fp-ar-dot')).toBeInViewport()
+  expect(sends).toBe(0)
+})
+
 test('a live question crosses the local Scan API, carries its subject and offers a real camera match', async ({ page }) => {
   const { startSceneFixture } = await import('./unit/server/scene_agent_fixture')
   const fx = await startSceneFixture()

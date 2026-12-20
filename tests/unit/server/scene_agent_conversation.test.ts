@@ -26,6 +26,18 @@ test('room questions separate live plane fragments, missing tracking and whole a
   assert.match((await ask(fx, 'How many of those now?', live, [user('How many walls?')])).answer, /4 wall planes/)
 })
 
+test('workshop questions offer the actual detected subtype without assuming one from a generic tag', async t => {
+  const fx = await startSceneFixture()
+  t.after(fx.stop)
+  const live = walk([row('power saw', 2, 1), row('shelving unit', 3, 2)])
+  const reply = await ask(fx, 'How many saws?', live)
+  assert.match(reply.answer, /2 matches.*power saw.*1 needs review/)
+  assert.ok(reply.actions.some(a => a.id === 'find:power saw'))
+  assert.match((await ask(fx, 'Review the shelves.', live)).answer, /3 tags.*shelving unit/)
+  assert.match((await ask(fx, 'How many power saws?', walk([row('saw')]))).answer, /no “power saw” match/)
+  assert.match((await ask(fx, 'Count saws.', walk([row('power saw', 2), row('saw')]))).answer, /1 match for “saw”/)
+})
+
 test('a review request counts sightings without asserting how many distinct items or visitors exist', async t => {
   const fx = await startSceneFixture()
   t.after(fx.stop)
