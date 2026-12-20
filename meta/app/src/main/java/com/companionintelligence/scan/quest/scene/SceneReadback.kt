@@ -26,6 +26,9 @@ internal class SceneReadback @JvmOverloads constructor(
     private val app = context.applicationContext
     private val main = Handler(Looper.getMainLooper())
     private var current: TextToSpeech? = null
+    private var idle: TextToSpeech? = null
+    private val idleTimeout = Runnable { takeIdle()?.let(::release) }
+    private var playing = false
     private var timer: Runnable? = null
     private var selectionDone: ((Boolean) -> Unit)? = null
     private var ticket = 0L
@@ -35,14 +38,41 @@ internal class SceneReadback @JvmOverloads constructor(
         }.getOrDefault(false)
     }
 
+    /** Pause, account changes and leaving Ask must always release the service. */
     fun stop() {
+        takeIdle()?.let(::release)
+        endTurn(false)
+    }
+
+    /** A local interruption may be followed immediately by another explicit Read tap. */
+    fun interrupt() = endTurn(true)
+
+    private fun takeIdle(): TextToSpeech? {
+        main.removeCallbacks(idleTimeout)
+        val engine = idle
+        idle = null
+        return engine
+    }
+
+    private fun endTurn(allowReuse: Boolean) {
         ticket++
         timer?.let(main::removeCallbacks)
         timer = null
         selectionDone = null
+        val canReuse = playing && allowReuse
+        playing = false
         val engine = current ?: return
         current = null
-        release(engine)
+        // Retain only the service binding. Clear the listener (which can
+        // capture the old panel) and never cache a voice or reply.
+        val reusable = canReuse && runCatching {
+            engine.stop() == TextToSpeech.SUCCESS &&
+                engine.setOnUtteranceProgressListener(detached) == TextToSpeech.SUCCESS
+        }.getOrDefault(false)
+        if (reusable) {
+            idle = engine
+            main.postDelayed(idleTimeout, 30_000L)
+        } else release(engine)
     }
 
     private fun release(engine: TextToSpeech) {
@@ -58,6 +88,9 @@ internal class SceneReadback @JvmOverloads constructor(
         try {
             voiceWorker.execute {
                 val selected = runCatching {
+                    // getVoice itself enumerates voices on Android. If the configured
+                    // voice is already local English we can skip the full list + reset.
+                    if (engine.voice?.let(::usable) == true) return@runCatching true
                     val local = offlineVoice(engine.voices.orEmpty()) ?: return@runCatching false
                     engine.setVoice(local) == TextToSpeech.SUCCESS && engine.voice == local
                 }.getOrDefault(false)
@@ -77,12 +110,16 @@ internal class SceneReadback @JvmOverloads constructor(
     }
 
     fun read(answer: String, onStarted: () -> Unit = {}, done: (Boolean) -> Unit) {
-        stop()
-        if (!available || answer.isBlank()) return done(false)
+        if (!available || answer.isBlank()) {
+            stop()
+            return done(false)
+        }
+        val bound = takeIdle()
+        endTurn(false)
         val turn = ticket
         fun finish(ok: Boolean) {
             if (turn != ticket) return
-            stop()
+            endTurn(ok)
             done(ok)
         }
         val timeout = Runnable { finish(false) }
@@ -91,6 +128,24 @@ internal class SceneReadback @JvmOverloads constructor(
         // and queueing share one budget that only playback can replace.
         val deadline = SystemClock.uptimeMillis() + 45_000L
         main.postAtTime(timeout, deadline)
+        fun prepare(engine: TextToSpeech) {
+            selectionDone = ready@{ selected ->
+                if (!selected || SystemClock.uptimeMillis() >= deadline) return@ready finish(false)
+                // Keep the final ticket check and speak on the same main
+                // turn. A canceled answer can never start on the worker.
+                val queued = speak(engine, answer, turn, ::finish) {
+                    if (!playing) {
+                        playing = true
+                        main.removeCallbacks(timeout)
+                        main.postDelayed(timeout, 240_000L)
+                        onStarted()
+                    }
+                }
+                if (!queued) finish(false)
+            }
+            select(engine, turn)
+        }
+        if (bound != null) return prepare(bound)
         var initialized = false
         current = runCatching {
             createEngine(app) { status ->
@@ -100,18 +155,7 @@ internal class SceneReadback @JvmOverloads constructor(
                     val engine = current
                     if (status != TextToSpeech.SUCCESS || engine == null ||
                         SystemClock.uptimeMillis() >= deadline) return@post finish(false)
-                    selectionDone = ready@{ selected ->
-                        if (!selected || SystemClock.uptimeMillis() >= deadline) return@ready finish(false)
-                        // Keep the final ticket check and speak on the same main
-                        // turn. A canceled answer can never start on the worker.
-                        val started = speak(engine, answer, turn, ::finish) {
-                            main.removeCallbacks(timeout)
-                            main.postDelayed(timeout, 240_000L)
-                            onStarted()
-                        }
-                        if (!started) finish(false)
-                    }
-                    select(engine, turn)
+                    prepare(engine)
                 }
             }
         }.getOrNull()
@@ -121,17 +165,23 @@ internal class SceneReadback @JvmOverloads constructor(
     private fun speak(
         engine: TextToSpeech, answer: String, turn: Long, finish: (Boolean) -> Unit, started: () -> Unit,
     ): Boolean = runCatching {
+        // A reused engine can deliver callbacks for the previous utterance
+        // through its new listener. Filter the Android ID as well as the turn.
+        val utterance = turn.toString()
         val listener = object : UtteranceProgressListener() {
-            override fun onStart(id: String?) { main.post { if (turn == ticket) started() } }
-            override fun onDone(id: String?) { main.post { finish(true) } }
-            override fun onStop(id: String?, interrupted: Boolean) { main.post { finish(false) } }
+            private fun dispatch(id: String?, action: () -> Unit) {
+                if (id == utterance) main.post { if (turn == ticket) action() }
+            }
+            override fun onStart(id: String?) = dispatch(id, started)
+            override fun onDone(id: String?) = dispatch(id) { finish(true) }
+            override fun onStop(id: String?, interrupted: Boolean) = dispatch(id) { finish(false) }
             @Deprecated("Android fallback")
-            override fun onError(id: String?) { main.post { finish(false) } }
-            override fun onError(id: String?, code: Int) { main.post { finish(false) } }
+            override fun onError(id: String?) = dispatch(id) { finish(false) }
+            override fun onError(id: String?, code: Int) = dispatch(id) { finish(false) }
         }
         if (engine.setOnUtteranceProgressListener(listener) != TextToSpeech.SUCCESS) return@runCatching false
         engine.speak(answer.replace('<', ' ').replace('>', ' '), TextToSpeech.QUEUE_FLUSH,
-            null, turn.toString()) == TextToSpeech.SUCCESS
+            null, utterance) == TextToSpeech.SUCCESS
     }.getOrDefault(false)
 
     companion object {
@@ -142,10 +192,18 @@ internal class SceneReadback @JvmOverloads constructor(
             { task -> Thread(task, "ScanVoiceSelection").apply { isDaemon = true } },
         )
 
+        private val detached = object : UtteranceProgressListener() {
+            override fun onStart(id: String?) {}
+            override fun onDone(id: String?) {}
+            @Deprecated("Android fallback")
+            override fun onError(id: String?) {}
+        }
+
+        private fun usable(voice: Voice) = !voice.isNetworkConnectionRequired &&
+            TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED !in voice.features.orEmpty() &&
+            voice.locale.language == Locale.ENGLISH.language
+
         internal fun offlineVoice(voices: Collection<Voice>): Voice? =
-            voices.filter { !it.isNetworkConnectionRequired &&
-                TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED !in it.features.orEmpty() &&
-                it.locale.language == Locale.ENGLISH.language }
-                .maxByOrNull { if (it.locale == Locale.getDefault()) 1 else 0 }
+            voices.filter(::usable).maxByOrNull { if (it.locale == Locale.getDefault()) 1 else 0 }
     }
 }

@@ -68,10 +68,12 @@ while (( SECONDS < deadline )); do
 done
 cat events
 diff -u <(printf '%s\n' offline-recognizer first-start stop first-pcm second-start second-pcm complete) steps
+grep -qE '^stage 1 [0-9]+ bind$' events
+grep -qE '^stage 2 [0-9]+ reuse$' events
 for turn in 1 2; do
-    grep -qE "^stage $turn [0-9]+ enumerate worker$" events
+    grep -qE "^stage $turn [0-9]+ check worker$" events
 done
-if grep -q ' enumerate main$' events; then exit 1; fi
+if grep -qE ' (check|enumerate) main$' events; then exit 1; fi
 if [[ -n $output ]]; then
     matches
     guest exec-out run-as "$pkg" cat files/second.pcm >second.pcm

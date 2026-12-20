@@ -1723,7 +1723,7 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
         readback.read(answer, started, done)
     }
 
-    override fun onStopReading() = readback.stop()
+    override fun onStopReading() = readback.interrupt()
 
     override fun onCancelCompanion() {
         questionRevision++
