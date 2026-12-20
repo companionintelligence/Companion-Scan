@@ -49,6 +49,7 @@ class SceneReadbackTest {
         lateinit var listener: UtteranceProgressListener
         var spoken: String? = null
         var released = false
+        var startImmediately = true
         var selectionThread: Thread? = null
         var speakThread: Thread? = null
         var enumerate = {}
@@ -66,7 +67,7 @@ class SceneReadbackTest {
         override fun speak(text: CharSequence, mode: Int, args: Bundle?, id: String): Int {
             speakThread = Thread.currentThread()
             spoken = text.toString()
-            listener.onStart(id)
+            if (startImmediately) listener.onStart(id)
             return SUCCESS
         }
         override fun stop() = SUCCESS
@@ -104,6 +105,46 @@ class SceneReadbackTest {
         main.idle()
         assertTrue(flushed.released)
         assertEquals(listOf(false, true, false), completed)
+    }
+
+    @Test
+    fun slowBindingAndSynthesisShareOneStartupBudget() {
+        val main = shadowOf(Looper.getMainLooper())
+        lateinit var engine: Speaker
+        val reader = SceneReadback(fixture(), { context, ready -> Speaker(context, ready).also { engine = it } },
+            Executor { it.run() })
+        var starts = 0
+        val results = mutableListOf<Boolean>()
+        fun begin(): Speaker {
+            reader.read("Check the room", { starts++ }) { results.add(it) }
+            engine.startImmediately = false
+            return engine
+        }
+        val slow = begin()
+        main.idleFor(22, TimeUnit.SECONDS)
+        slow.ready.onInit(TextToSpeech.SUCCESS)
+        main.idle()
+        assertEquals("Check the room", slow.spoken)
+        main.idleFor(21, TimeUnit.SECONDS)
+        assertTrue(results.isEmpty())
+        slow.listener.onStart("1")
+        main.idleFor(4, TimeUnit.SECONDS)
+        assertTrue(results.isEmpty())
+        slow.listener.onDone("1")
+        main.idle()
+        assertEquals(listOf(true), results)
+        assertEquals(1, starts)
+
+        val expired = begin()
+        main.idleFor(35, TimeUnit.SECONDS)
+        expired.ready.onInit(TextToSpeech.SUCCESS)
+        main.idleFor(11, TimeUnit.SECONDS)
+        assertTrue(expired.released)
+        expired.listener.onStart("3")
+        expired.listener.onDone("3")
+        main.idle()
+        assertEquals(listOf(true, false), results)
+        assertEquals(1, starts)
     }
 
     @Test
@@ -255,7 +296,7 @@ class SceneReadbackTest {
         assertTrue(local.isShutdown)
 
         val cold = begin()
-        main.idleFor(21, TimeUnit.SECONDS)
+        main.idleFor(46, TimeUnit.SECONDS)
         cold.onInitListener.onInit(TextToSpeech.SUCCESS)
         main.idle()
         assertEquals(listOf(false, true, false), completed)

@@ -20,6 +20,15 @@ amplitude above 128. Both turns must contain at least 50 ms of active samples
 in 16-bit mono PCM. These counts measure synthesis, including buffered speech
 that might never reach a speaker. See [Check.java](Check.java) and [run.sh](run.sh).
 
+The guest also reports `stage` rows with the turn number, elapsed milliseconds
+from engine construction and the operation or result code. Both turns must
+enumerate voices on a worker. Use the `init`, `offline-english`, `select`,
+`queued`, `synthesis` and `start` rows to locate delays. Only the fixture
+logs stages. It omits speech text and voice names. The
+`SceneReadbackTest.slowBindingAndSynthesisShareOneStartupBudget` test checks
+that binding, selection and queueing share a 45-second limit, and an expired
+start callback cannot revive the old answer.
+
 To inspect the replacement phrase, supply an unused absolute path with
 `VOICE_REPLAY_WAV="$PWD/second.wav"`. The optional export uses Python 3
 and `run-as` on the temporary, debuggable test APK. It only writes the

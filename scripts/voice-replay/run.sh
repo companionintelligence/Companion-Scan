@@ -63,11 +63,15 @@ deadline=$((SECONDS + 140))
 while (( SECONDS < deadline )); do
     sleep 2
     guest logcat -d -v raw -s ScanVoiceProof:I | awk -v id="$run" '("x" $1)==("x" id) {print substr($0, length(id)+2)}' >events
-    cut -d' ' -f1 events >steps
+    awk '$1!="stage" {print $1}' events >steps
     if grep -qE '^(complete|fail)' steps; then break; fi
 done
 cat events
 diff -u <(printf '%s\n' offline-recognizer first-start stop first-pcm second-start second-pcm complete) steps
+for turn in 1 2; do
+    grep -qE "^stage $turn [0-9]+ enumerate worker$" events
+done
+if grep -q ' enumerate main$' events; then exit 1; fi
 if [[ -n $output ]]; then
     matches
     guest exec-out run-as "$pkg" cat files/second.pcm >second.pcm

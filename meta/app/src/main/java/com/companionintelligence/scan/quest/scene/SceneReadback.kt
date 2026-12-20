@@ -87,10 +87,10 @@ internal class SceneReadback @JvmOverloads constructor(
         }
         val timeout = Runnable { finish(false) }
         timer = timeout
-        // Cold XR engines can spend tens of seconds enumerating voices. Allow
-        // 20 s each for binding and queueing, with one deadline for all startup.
+        // Cold XR engines divide setup time differently. Binding, voice selection
+        // and queueing share one budget that only playback can replace.
         val deadline = SystemClock.uptimeMillis() + 45_000L
-        main.postDelayed(timeout, 20_000L)
+        main.postAtTime(timeout, deadline)
         var initialized = false
         current = runCatching {
             createEngine(app) { status ->
@@ -98,9 +98,8 @@ internal class SceneReadback @JvmOverloads constructor(
                     if (turn != ticket || initialized) return@post
                     initialized = true
                     val engine = current
-                    if (status != TextToSpeech.SUCCESS || engine == null) return@post finish(false)
-                    main.removeCallbacks(timeout)
-                    main.postAtTime(timeout, deadline)
+                    if (status != TextToSpeech.SUCCESS || engine == null ||
+                        SystemClock.uptimeMillis() >= deadline) return@post finish(false)
                     selectionDone = ready@{ selected ->
                         if (!selected || SystemClock.uptimeMillis() >= deadline) return@ready finish(false)
                         // Keep the final ticket check and speak on the same main
@@ -110,9 +109,7 @@ internal class SceneReadback @JvmOverloads constructor(
                             main.postDelayed(timeout, 240_000L)
                             onStarted()
                         }
-                        if (!started) return@ready finish(false)
-                        main.removeCallbacks(timeout)
-                        main.postAtTime(timeout, minOf(deadline, SystemClock.uptimeMillis() + 20_000L))
+                        if (!started) finish(false)
                     }
                     select(engine, turn)
                 }
