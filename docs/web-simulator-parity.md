@@ -73,6 +73,35 @@ The camera travels 56 cm from side to side at constant height over a six-second 
 
 The [scanner](../tests/unit/node/engine_config.test.ts) requests [XR8 world points](https://8thwall.org/docs/api/engine/xrcontroller/configure) and rejects empty slots. [Guidance](../tests/unit/node/rescan_guide.test.ts) should ask for another angle if the current segment has no map. Verify [client actions](../tests/unit/node/scene_client.test.ts) still allow skipping that step. Record photo-only labels separately from mapped points. Inference remains simulated throughout this test.
 
+### Check calibrated WebXR depth separately
+
+The [offline estimator](../scripts/webxr_stereo.py) reads a saved WebXR session and writes a separate coloured GLB point cloud for inspection. Give it three ordered keyframe indices from a short sideways sweep in a static scene. Choose a centre view and another view about 14 cm either side. The [stereo tests](../tests/unit/python/test_webxr_stereo.py) cover two known depths and a rotated camera, image swaps, a flat crop, missing calibration and tracking changes. They run with the [CPU solver dependencies](../scripts/requirements-vps-cpu.txt).
+
+```sh
+python3 -I -B -m unittest discover -s tests/unit/python -p test_webxr_stereo.py
+python3 -I -B scripts/webxr_stereo.py "$SESSION" estimate.glb 60 72 84
+```
+
+Use only keyframes with an explicit `webxr-metric` scale, per-image lens, run ID and tracking epoch. The [capture code](../src/capture/keyframes.ts) records those fields when available. A panorama, companion video stream or XR8 session cannot establish that calibration. The estimate relies on accurate poses. A biased baseline also biases depth.
+
+To compare a single stereo pair with three-view agreement, render a separate triplet and a scoring reference for each simulator room. Use a fresh output directory and the same replay data as above.
+
+```sh
+set -eu
+mkdir "$OUT"
+for room in Bedroom Corridor Furniture-filledRoom GameRoom High-ceilingRoom L-shapeRoom LivingRoom Office TrapezoidalRoom
+do
+  view=0
+  case "$room" in Furniture-filledRoom|L-shapeRoom) view=3 ;; esac
+  node tests/support/webxr-stereo-fixture.mjs "$REPLAY/$room" "$view" "$OUT/$room"
+  python3 -I -B tests/support/score-webxr-stereo.py "$OUT/$room" "$OUT/$room/score"
+done
+```
+
+For flat controls, try view 0 in Furniture-filled Room and L-shape Room or view 14 in Game Room. A single plane cannot establish room depth. Reframe before retrying.
+
+The [fixture](../tests/support/webxr-stereo-fixture.mjs) uses frames 60, 72 and 84 on the same virtual trajectory. Only its JPEGs and simulated WebXR metadata enter the solve. The [scorer](../tests/support/score-webxr-stereo.py) reads the renderer's mesh depth **after** reconstruction. Compare the fraction of reference pixels covered, median and 90th-percentile optical-axis errors, and the count over 10 cm. In the depth PNGs black means missing. Each cloud covers just the supported part of one view. This measures consistency with the rendering mesh. A glass wall in that mesh can obscure real furniture. Browser pose drift, live camera accuracy, physical dimensions and full-room coverage need separate checks.
+
 ## What counts as parity
 
 | Task | Repeatable check | Remaining validation |
