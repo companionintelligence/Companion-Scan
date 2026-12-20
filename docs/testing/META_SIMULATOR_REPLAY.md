@@ -169,3 +169,14 @@ node --test tests/unit/node/simulator_wall_padding.test.ts tests/unit/server/que
 ```
 
 This optional simulator diagnostic runs only where the regular wall reconstruction declined the room. The [padding tests](../../tests/unit/node/simulator_wall_padding.test.ts) require at least three walls and half of all walls to agree with both mesh levels within 8 cm. At least two other walls must share the same outward padding at both ends within 1 cm. Mixed epochs, partial walls and ambiguous levels disqualify the trial. The second input trims only vertical overhang and goes through the same wall-loop, mesh, epoch and closure checks. It never supplies the reference floor contour to the solver. A failed check remains empty. The `paddingTrial` result stays separate from `meshAndWalls` and does not change the production solver.
+
+## Review tags from a different angle
+
+For a static simulator room, lift two disjoint photo sets against **one** pose-corrected session from [replay-mask-depth](../../scripts/replay-mask-depth.mjs). Supply the resulting current and previous room-crosscheck JSON files. Limit the two sets together to 32 photos.
+
+```sh
+python3 scripts/revisit_mask_links.py "$POSED_SESSION" "$CURRENT_JSON" "$PREVIOUS_JSON"
+python3 -m unittest discover -s tests/unit/python -p 'test_revisit_mask_links.py'
+```
+
+The [link checker](../../scripts/revisit_mask_links.py) considers uncertain masks that need another view. It requires a matching earlier object with at least three images, shared measured cells, and overlap when projected in both directions. A mask with an alternative label requires 90% overlap each way. The [input and duplicate regressions](../../tests/unit/python/test_revisit_mask_links.py) exercise file, frame and placement checks. Results are review suggestions with both photo IDs and mask indices. They do not update tags or establish movement between visits. Score these suggestions separately from recognition on the current photos alone.
