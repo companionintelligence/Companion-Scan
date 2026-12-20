@@ -47,6 +47,13 @@ test('a path-only preview never promises room imagery or an accurate model', asy
   const detail = await askScene(partial, 'Can I finish?', [], new AbortController().signal)
   assert.match(detail.answer, /Review these tags after saving/)
   assert.doesNotMatch(detail.answer, /side view|Only the headset path/)
+  const interrupted = { ...partial, live: summarizeWalk([{ label: 'table' }], () => false, true, 4),
+    beforeSave: () => ({ ...partial.beforeSave(), verdict: 'Camera timed out.', preview: false, cameraTimedOut: true }) }
+  const recovery = await askScene(interrupted, 'Can I finish?', [], new AbortController().signal)
+  assert.match(recovery.answer, /4 3D photos sent/)
+  assert.match(recovery.answer, /restarting the scan/)
+  assert.doesNotMatch(recovery.answer, /side view|Tracking preview/)
+  assert.deepEqual(recovery.actions?.map(a => a.id), ['things'])
 })
 
 test('walking review prioritizes uncertain sightings and never treats unknowns as a highlight target', async t => {

@@ -626,6 +626,15 @@ test('headset coaching respects preview limits, tracking loss and the original p
   assert.equal(coach.update(preview, 10_000).id, 'headset-preview')
 })
 
+test('a headset camera timeout immediately replaces movement and photo prompts without masking tracking loss', () => {
+  const coach = new Coach()
+  coach.update(signals({ walkMs: 0 }), 0)
+  const stalled = signals({ cameraTimedOut: true, verdict: 'ready', lighting: 'too-dark' })
+  assert.match(coach.update(stalled, 100).text, /Finish/)
+  assert.equal(coach.update({ ...stalled, lostSustained: true }, 200).id, 'lost-place')
+  assert.equal(coach.update(stalled, 400).id, 'camera-timeout')
+})
+
 test('the phone and in-headset prompts distinguish missing image angles from measured planes', () => {
   const { doc, hud, q } = mounted()
   const photos = { count: { down: 2, up: 2, level: 0 }, next: 'level' as const }

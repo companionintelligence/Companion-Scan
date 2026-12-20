@@ -5,6 +5,16 @@ import { RescanGuide, type GuideSample } from '../../../src/capture/rescan-guide
 const chair = { key: 'chair-1', kind: 'chair', observedIndex: 10, unsure: true }
 const sample: GuideSample = { scope: 'walk-1', captureIndex: 20, tracking: true, tags: [chair], gap: 'left', seen: 4 }
 
+test('camera timeout cancels the request for another photo, but Find can still use an existing tag', () => {
+  const guide = new RescanGuide(sample.scope)
+  assert.deepEqual(guide.update(sample)?.keys, [chair.key])
+  const timedOut = { ...sample, cameraTimedOut: true }
+  const paused = guide.update(timedOut)!
+  assert.deepEqual(paused.keys, [])
+  assert.match(paused.detail, /Save this walk/)
+  assert.deepEqual(new RescanGuide(sample.scope, 'chair').update(timedOut)?.keys, [chair.key])
+})
+
 test('only a general guide resumes in the same walk after a tracking reset, with no old targets', () => {
   const first = { ...sample, walkKey: 'home' }
   const guide = new RescanGuide(first.scope, undefined, first.walkKey)

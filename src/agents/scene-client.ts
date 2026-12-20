@@ -38,7 +38,7 @@ type WalkTarget = {
   live: ReturnType<typeof summarizeWalk>
   walkLabels?: () => string[]
   unplaced?: number
-  beforeSave?: () => { verdict: string; pathOnly: boolean; preview: boolean; pending: number; resets: number }
+  beforeSave?: () => { verdict: string; pathOnly: boolean; preview: boolean; cameraTimedOut?: boolean; pending: number; resets: number }
 }
 
 /** A confident name can still have no measured location. Count each sighting
@@ -95,16 +95,17 @@ function walkCommand(target: WalkTarget, question: string): SceneReply | null {
     const lines = [check.pathOnly ? 'Only the headset path is available. This preview has no room images or surfaces.'
       : !live.tracking ? 'Hold still until tracking returns, then check the scan again.' : check.verdict]
     if (check.resets) lines.push('Tracking changed. Check that the edges still line up.')
+    if (check.cameraTimedOut) lines.push('Save what you have before restarting the scan to retry the camera.')
     if (!check.pathOnly) {
       if (check.preview) lines.push('Tracking preview. No camera images are available.')
       else lines.push(live.photos === 1 ? '1 photo sent for 3D.' : live.photos + ' 3D photos sent.')
       if (check.pending) lines.push('Still checking ' + check.pending + (check.pending === 1 ? ' photo.' : ' photos.'))
       if (target.unplaced) lines.push((target.unplaced === 1 ? '1 sighting has' : target.unplaced + ' sightings have') +
-        ' no measured position. ' + (check.preview ? 'Review these tags after saving.' : 'Try a side view.'))
+        ' no measured position. ' + (check.preview || check.cameraTimedOut ? 'Review these tags after saving.' : 'Try a side view.'))
     }
     return { ...result, answer: lines.join('\n\n'), actions: [
       ...(live.observations.length ? [{ id: 'things', label: actions.things }] : []),
-      { id: 'guide', label: actions.guide },
+      ...(check.cameraTimedOut ? [] : [{ id: 'guide' as const, label: actions.guide }]),
     ] }
   }
   if (command === removeRequestEnding(REVIEW_QUESTION.toLowerCase()) ||

@@ -29,6 +29,39 @@ test('a tracking reset preserves a draft for review and switching walks discards
   expect(values).toEqual(['Which side of the table?', ''])
 })
 
+test('resetting tracking cancels a pending answer and never runs its late camera action', async ({ page }) => {
+  await page.goto('/?onboarding=0')
+  const state = await page.evaluate(async () => {
+    const path = '/src/agents/scene-companion.ts'
+    const { mountSceneCompanion } = await import(/* @vite-ignore */ path) as typeof import('../src/agents/scene-companion')
+    let key = 'kitchen/1'
+    let answer!: () => void
+    let calls = 0
+    let aborted = false
+    const actions: string[] = []
+    const companion = mountSceneCompanion({
+      host: document.body, surface: 'scanner', scope: () => ({ key, walkKey: 'kitchen', label: 'Kitchen' }),
+      walkLabels: () => ['table'], onAction: id => { actions.push(id) },
+      ask: (_, __, signal) => new Promise(resolve => {
+        calls++
+        signal.addEventListener('abort', () => { aborted = true })
+        answer = () => resolve({ answer: 'Stale answer', cameraAction: 'find:table' })
+      }),
+    })
+    try {
+      companion.open('Find my table')
+      const input = document.querySelector<HTMLTextAreaElement>('.scene-companion:not([hidden]) textarea')!
+      input.form!.requestSubmit()
+      key = 'kitchen/2'
+      companion.refresh()
+      answer()
+      await new Promise(resolve => setTimeout(resolve, 0))
+      return { calls, aborted, actions, draft: input.value, stale: document.body.innerText.includes('Stale answer') }
+    } finally { companion.destroy() }
+  })
+  expect(state).toEqual({ calls: 1, aborted: true, actions: [], draft: 'Find my table', stale: false })
+})
+
 test('review before saving leaves the camera running and does not contact Ask or upload a scan', async ({ page }) => {
   await startArScan(page)
   await place(page, .28)

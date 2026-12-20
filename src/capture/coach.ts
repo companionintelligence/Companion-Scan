@@ -98,6 +98,7 @@ export interface CoachInput {
   /** Guidance can be chosen before a session starts. Only the provider can confirm a tracking-only preview. */
   headset?: boolean
   trackingOnly?: boolean
+  cameraTimedOut?: boolean
   /** From the Scan a room tap until the AR session has started. */
   loading: boolean
   /** The Recording timer, in ms. */
@@ -152,8 +153,8 @@ export function verdictLine(verdict: CoachVerdict): CoachLine {
 /** A blocking line, or null. These take the line at once, whatever the pace. */
 export function blockingLine(input: CoachInput): CoachLine | null {
   if (input.loading) return null
-  if (!input.trackingOnly && input.lighting === 'too-dark') return line('too-dark', COACH_COPY.tooDark, 'block', 'moon')
-  if (input.lostSustained && input.sinceFirstPoseMs !== null) return line('lost-place', input.headset || input.trackingOnly ? HEADSET_COACH.lostPlace : COACH_COPY.lostPlace, 'block', 'locate-off')
+  if (!input.trackingOnly && !input.cameraTimedOut && input.lighting === 'too-dark') return line('too-dark', COACH_COPY.tooDark, 'block', 'moon')
+  if (input.lostSustained && input.sinceFirstPoseMs !== null) return line('lost-place', input.headset || input.trackingOnly || input.cameraTimedOut ? HEADSET_COACH.lostPlace : COACH_COPY.lostPlace, 'block', 'locate-off')
   return null
 }
 
@@ -164,6 +165,7 @@ export function blockingLine(input: CoachInput): CoachLine | null {
  */
 export function coachLine(input: CoachInput): CoachLine {
   // No camera images means no photo quality or completion verdict, even if pose tracking is excellent.
+  if (input.cameraTimedOut) return blockingLine(input) ?? line('camera-timeout', 'Choose Finish to review what you have.', 'guide')
   if (input.trackingOnly) return blockingLine(input) ?? line('headset-preview', HEADSET_COACH.preview, 'guide')
   if (input.loading) return startLine(input)
   if (input.walkMs < COACH_START_MS) return startLine(input)
@@ -271,7 +273,7 @@ export class Coach {
     const held = current !== null && current.kind !== 'block' && current.id !== 'loading' && now - this.shownAt < COACH_HOLD_MS
     // Do not carry "Looks complete" into a new tracking epoch or past the first real photo.
     const newSweep = current?.kind === 'ready' && (signals.photos?.next || signals.sweep)
-    if (held && !blocks && !newSweep && !input.trackingOnly) return current
+    if (held && !blocks && !newSweep && !input.trackingOnly && !input.cameraTimedOut) return current
     if (next.id === 'slipped') {
       this.slippedOwed = false
       this.slippedAt = now
