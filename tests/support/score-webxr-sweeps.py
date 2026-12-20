@@ -57,7 +57,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('fixture', type=Path)
     parser.add_argument('output', type=Path)
-    parser.add_argument('--precision', action='store_true', help='Apply the extra lateral support check')
+    parser.add_argument('--precision', action='store_true', help='Apply two-scale fitting and silhouette checks')
     args = parser.parse_args()
     cv2.setNumThreads(1)
     session = args.fixture/'session'
