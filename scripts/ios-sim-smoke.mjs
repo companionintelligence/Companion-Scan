@@ -311,7 +311,7 @@ async function main() {
   await warmUp(`http://127.0.0.1:${vitePort}`, vite)
 
   await bootIfNeeded(device)
-  await settle(udid)
+  const screen = await settle(udid)
 
   const shots = new Map()
   const shoot = async (name) => {
@@ -328,7 +328,6 @@ async function main() {
       return null
     }
   }
-  const screen = await screenSize(udid)
 
   log(`opening ${pageUrl}`)
   await run('xcrun', ['simctl', 'openurl', udid, pageUrl])
@@ -383,8 +382,9 @@ async function settle(udid) {
   let last = ''
   while (Date.now() - started < SETTLE_MS) {
     try {
-      await run('axe', ['describe-ui', '--minimal-keys', '--point', '10,10', '--udid', udid], { timeout: 20_000 })
-      return
+      // A point in the rounded status-bar corner may have no accessible element
+      // even when Safari is ready. Require the actual window frame we use below.
+      return await screenSize(udid)
     } catch (error) {
       last = (error.stderr || error.message || '').trim().split('\n')[0]
     }
@@ -394,9 +394,9 @@ async function settle(udid) {
 }
 
 async function screenSize(udid) {
-  const tree = JSON.parse(await run('axe', ['describe-ui', '--minimal-keys', '--udid', udid]))
+  const tree = JSON.parse(await run('axe', ['describe-ui', '--minimal-keys', '--udid', udid], { timeout: 20_000 }))
   const frame = tree?.[0]?.frame
-  if (!frame?.width) throw new Error('AXe did not report the screen size')
+  if (!(frame?.width > 0 && frame.height > 0)) throw new Error('AXe did not report the screen size')
   return { width: frame.width, height: frame.height }
 }
 

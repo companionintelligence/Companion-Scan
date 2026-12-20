@@ -76,7 +76,11 @@ test('the line by the job buttons follows a thing picked in another scan', async
   await page.evaluate(() => (window as unknown as { __editorTest: { selectFirstMesh: (scanId: string) => unknown } }).__editorTest.selectFirstMesh('kitchen'))
   await openScanPanel(page)
   await expect(page.locator('#job-target-guided')).toHaveText('Runs on the selected scan, Kitchen.')
-  await page.click('[data-workflow="prepare"]')
+  await expect(page.locator('[data-workflow="prepare"]')).toHaveCount(0)
+  await expect(page.locator('#job-type option:is([value="ingest"],[value="semantic-pass"])')).toHaveCount(0)
+  const request = page.waitForRequest(req => req.method() === 'POST' && req.url().endsWith('/jobs'))
+  await page.click('[data-workflow="understand"]')
+  expect((await request).postDataJSON()).toMatchObject({ type: 'thing-correspondence', scanId: 'kitchen' })
   await expect(page.locator('#job-list')).not.toContainText('No jobs queued yet.')
 })
 

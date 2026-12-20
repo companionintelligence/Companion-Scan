@@ -37,13 +37,13 @@ export function taskFor(turn: z.infer<typeof question>): SceneTask {
   for (const q of [turn.question, ...turn.history.filter(t => t.role === 'user').map(t => t.content).reverse()]) {
     if (workshopQuestion(q)) return 'workshop'
     if (/\b(recipes?|ingredients?|cook\w*|dinner|lunch|breakfast|meal)\b/i.test(q)) return 'recipes'
-    if (/\b(fort|pillow|blanket)s?\b/i.test(q)) return 'fort'
+    if (/\b(fort|pillow|blanket|cushion)s?\b/i.test(q)) return 'fort'
     if (/\b(gardens?|yard|plants?|flowers?|poem|forest)\b/i.test(q)) return 'garden'
-    if (/\b(remodel\w*|renovat\w*|contractor)\b/i.test(q)) return 'remodel'
+    if (/\b(remodel\w*|renovat\w*|contractor|load[- ]bearing|floor area)\b/i.test(q)) return 'remodel'
     if (/\b(party|guests?|rearrange|furniture)\b/i.test(q)) return 'party'
     if (/\b(inventory|office|equipment|assets?)\b/i.test(q)) return 'inventory'
   }
-  return 'overview'
+  return /\b(monitors?|keyboards?|laptops?|printers?)\b/i.test(turn.question) ? 'inventory' : 'overview'
 }
 
 function workshopQuestion(q: string) {
@@ -87,17 +87,19 @@ export function savedFacts(brief: Brief, scans: number, index: Live['observation
 
 const liveGuidance: Record<SceneTask, string> = {
   overview: 'Ask for an additional angle when coverage is uncertain.',
-  garden: 'For a poem use observed details. Ask for a close-up before discussing species.',
-  fort: 'Suggest light materials and open exits. Verify stable supports in person.',
+  garden: 'Use only the strongest sightings for a poem. Omit uncertain details from verse. Ask for a close-up before discussing species.',
+  fort: 'Suggest a simple first step using soft materials. Treat doors and openings only as paths to leave clear. Verify stable supports in person.',
   workshop: 'Offer only visible prompts for a personal check. No safety clearance or code assessment.',
   inventory: 'Group observations by type. Flag possible duplicates and unreadable identifiers.',
-  remodel: 'Suggest measurements to take. Do not infer dimensions, services or load-bearing structures.',
-  party: 'Ask about guest count, paths and distances. Do not infer clearance or capacity.',
-  recipes: 'Check ingredients and allergies with the person. Do not infer edibility or freshness from a label.',
+  remodel: 'Suggest measurements to take. Never assume a wall count or room shape. Do not infer dimensions, services or load-bearing structures.',
+  party: 'Separate movable furnishings from fixed features. Doorways are paths to keep clear. Ask for missing guest count, paths and distances. Do not infer clearance or capacity.',
+  recipes: 'Check ingredients and allergies with the person. After confirmation, suggest a short recipe using only the ingredients they confirmed. Do not infer edibility or freshness from a label.',
 }
 export function liveFacts(live: Live, task: SceneTask) {
   const { observations, truncated, ...coverage } = live
   const inventory = { observations, truncated }
+  const review = observations.filter(row => row.uncertain)
+    .map(row => row.kind + ' (' + row.uncertain + ' of ' + row.count + ')')
   const gaps = { ...coverage, next: !live.tracking ? 'Recover tracking first.' : !live.planes ? 'Surface coverage unknown.'
     : !live.planes.floors ? 'Include the floor.' : !live.planes.ceilings ? 'Include the ceiling.'
     : !live.planes.walls ? 'Include the walls.' : 'Check corners and unobserved areas.' }
@@ -109,47 +111,15 @@ export function liveFacts(live: Live, task: SceneTask) {
   ]
   return {
     source: 'Live walk', evidence, available: ['things', 'more', 'guide'] as View[], index: observations,
-    context: { source: 'live', task, inventory, coverage: gaps, guidance: liveGuidance[task], views: ['things', 'more', 'guide'],
+    context: { source: 'live', task, inventory, coverage: gaps, guidance: liveGuidance[task],
+      ...(review.length ? { needsVerification: 'These sightings may be wrong. Mention them only as items to check, never as available or confirmed: ' + review.join(', ') } : {}),
+      views: ['things', 'more', 'guide'],
       notes: ['Provisional detection counts, possibly repeated. No images, positions or measurements. Plane counts do not establish room closure.'] },
     reads: { scene_inventory: inventory, scene_examples: observations, scene_dimensions: { available: false }, capture_gaps: gaps },
   }
 }
 
-type SceneFacts = ReturnType<typeof savedFacts | typeof liveFacts>
-
-/** In replay even a small, correct count attracted invented details, and a
- * model guessed a clearance from the word 'heater'. Keep these replies tied
- * to observed labels. See docs/operations/SCENE_COMPANION.md. */
-export function evidenceAnswer(facts: SceneFacts, question: string) {
-  const index = facts.index
-  if (facts.context.task === 'workshop') {
-    const notes: string[] = []
-    const check = (kinds: string[], prompt: string) => {
-      const labels = index.filter(row => kinds.includes(row.kind)).map(row => row.kind)
-      if (labels.length) notes.push(labels.join(', ') + ' — ' + prompt)
-    }
-    check(['heater', 'oven', 'fireplace', 'stove'], 'Check what is close to the heat source against the equipment instructions.')
-    check(['power strip', 'cable', 'extension cord', 'cord', 'outlet', 'battery', 'charger'],
-      'Check the condition of the equipment and how it is connected.')
-    check(['paint', 'paint can'], 'Read the container label and verify storage conditions in person.')
-    check(['door', 'doorway', 'exit'], 'Check that the exit is accessible.')
-    if (!notes.length) notes.push('I have no specific matches to check. Inspect heat sources, electrical equipment, stored materials and exits in person.')
-    return { answer: ['Possible labels to check in person', ...notes,
-      'A scan cannot verify distances, contents, equipment condition or fire safety. Ask a qualified professional to assess the site.'].join('\n\n'),
-      mode: 'evidence' as const, toolsUsed: [] }
-  }
-  const query = question.toLowerCase()
-  const count = /\b(?:how many|count(?: the)?|number of)\s+([a-z ]+?)(?=\s+(?:have|do|did|are|were|need|still|in this scan|so far)\b|[?.!]|$)/.exec(query)
-  if (!count || /\b(fit|could|would|can|buy|enough|near|under|left|right|per|beside|inside)\b/.test(query)) return null
-  const noun = count[1]!.trim()
-  const match = index.find(row => row.kind !== 'object' && (row.kind === noun || row.kind + 's' === noun))
-  if (!match) return null
-  const description = facts.context.source === 'live' ? 'Live detections can repeat the same item.' : 'These are positioned objects. Walks can overlap.'
-  const matches = match.count === 1 ? '1 match' : match.count + ' matches'
-  const review = match.uncertain === 1 ? '1 needs review.' : match.uncertain + ' need review.'
-  return { answer: 'I found ' + matches + ' for “' + match.kind + '”. ' + review + ' ' + description +
-    ' Use Find to inspect the matches.', mode: 'evidence' as const, toolsUsed: ['find_kind'], kind: match.kind }
-}
+export type SceneFacts = ReturnType<typeof savedFacts | typeof liveFacts>
 
 /** Only suggest navigation. No tool dispatches a click, queues a job, moves a thing or edits the scan. */
 export function sceneTurn(facts: ReturnType<typeof savedFacts | typeof liveFacts>, current: () => Promise<boolean>) {

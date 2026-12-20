@@ -113,9 +113,9 @@ test('where the page offers no sign-in, Help says so, and points at no control t
 test('in a phone app with no Scan server, Help leaves out what main hides there', () => {
   const controls = (server: boolean) => helpSections('scanner', 'phone', true, server)[2]!.lines
   const without = controls(false).map((line) => line.name)
-  assert.deepEqual(controls(true).map((line) => line.name).filter((name) => !without.includes(name)), [WALK_COPY.photos3d, WALK_COPY.recordPerson])
+  assert.deepEqual(controls(true).map((line) => line.name).filter((name) => !without.includes(name)), [WALK_COPY.photos3d])
   assert.equal(controls(false)[0]!.text, controls(true)[0]!.text, 'Scan a room is the same with or without a server')
-  // The same two are what More hides without a server (.needs-server).
+  // Both the default photo switch and the optional recorder require a server.
   assert.match(walkSheets, /photos\.classList\.add\('is-top', 'needs-server'\)/)
   assert.match(walkSheets, /person\.classList\.add\('needs-server'\)/)
 
@@ -146,7 +146,8 @@ test('in a phone app with no Scan server, Help leaves out what main hides there'
 
 test("Help names More's rows in the walk's own words, and none of the rail's", () => {
   const names = helpSections('scanner', 'phone')[2]!.lines.map((line) => line.name)
-  for (const word of [WALK_COPY.photos3d, WALK_COPY.pausePhotos, WALK_COPY.addThing, WALK_COPY.recordPerson, WALK_COPY.roomOutline, WALK_COPY.checkLinesUp, WALK_COPY.tips, WALK_COPY.discard]) {
+  assert.ok(!names.includes(WALK_COPY.recordPerson))
+  for (const word of [WALK_COPY.photos3d, WALK_COPY.pausePhotos, WALK_COPY.addThing, WALK_COPY.roomOutline, WALK_COPY.checkLinesUp, WALK_COPY.tips, WALK_COPY.discard]) {
     assert.ok(names.includes(word), word)
   }
   for (const gone of ['Tag', 'Auto', 'Stream', 'Person', 'Room', 'History', '3D', 'Export', 'Switch', 'Account', 'Help']) {

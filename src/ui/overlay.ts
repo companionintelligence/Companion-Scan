@@ -24,6 +24,7 @@ import { pipelineDrewRecently } from './frame-loop.ts'
 import { thingIsUnsure } from './detection-facts.ts'
 import { LOW_CONFIDENCE } from '../viewer/scan-health.ts'
 import { ArMarkLayout, type ArThing, type Rect, type NameSide } from './ar-marks.ts'
+import { collectFocus, turnHint } from './companion-focus.ts'
 
 declare const XR8: {
   addCameraPipelineModule(mod: object): void
@@ -70,7 +71,21 @@ export class AROverlay {
   /** A thing removed with its Undo still on offer (src/main.ts): it has no mark until the removal is undone or done. */
   hidden: (key: string) => boolean = () => false
   /** Temporary camera focus. Never persist Companion matches as pinned tags. */
-  focused: ReadonlySet<string> = new Set()
+  private requested: ReadonlySet<string> = new Set()
+  private readonly visible = new Set<string>()
+  private direction?: string
+  get focused(): ReadonlySet<string> { return this.requested }
+  set focused(keys: ReadonlySet<string>) {
+    if (keys.size !== this.requested.size || [...keys].some(key => !this.requested.has(key))) this.clearFeedback()
+    this.requested = keys
+  }
+  get visibleFocus(): ReadonlySet<string> { return this.visible }
+  get focusDirection(): string | undefined { return this.direction }
+
+  private clearFeedback(): void {
+    this.visible.clear()
+    this.direction = undefined
+  }
   private outline: SVGPathElement | null = null
   private outlineClip = ''
   private glass: HTMLElement[] | null = null
@@ -116,6 +131,7 @@ export class AROverlay {
   setSuspended(suspended: boolean): void {
     if (suspended === this._suspended) return
     this._suspended = suspended
+    if (suspended) this.clearFeedback()
     this.container.classList.toggle('is-suspended', suspended)
   }
 
@@ -136,6 +152,7 @@ export class AROverlay {
     const camera = dets?.size ? this._buildCameraFromProvider() : null
     if (!camera || !dets) {
       // A latched last position is a bad hit target after a tracking loss.
+      this.clearFeedback()
       if (this.dots.size || this.bubbles.size) {
         this.outline?.setAttribute('d', '')
         this._draw([], [], null)
@@ -245,6 +262,15 @@ export class AROverlay {
     }
     const avoid = this._zoneGlass()
     const { dots, bubbles } = this.layout.layout(things, { width: w, height: h, image, avoid }, nowMs)
+    if (this.focused.size) {
+      // Read visibility before the DOM writes below. Sync and calibration can
+      // hide the entire marks layer without dropping any stored detections.
+      if (this._suspended || this.container.checkVisibility?.() === false) this.clearFeedback()
+      else {
+        collectFocus(this.visible, this.focused, dots, bubbles)
+        this.direction = this.visible.size || this.use8thWall ? undefined : this.directionToFocus(camera, dets)
+      }
+    }
     // Restrict outlines to named, measured objects. Uncertain observations
     // keep a question mark without a guessed solid extent.
     const paths: string[] = []
@@ -276,6 +302,25 @@ export class AROverlay {
       if (this.outline.getAttribute('d') !== path) this.outline.setAttribute('d', path)
     }
     this._draw(dots, bubbles, dets)
+  }
+
+  /** Prefer the smallest angular turn. Never point toward a guessed depth,
+   * an object being removed, or a tag too far away to draw even after turning. */
+  private directionToFocus(camera: THREE.Camera, dets: ReadonlyMap<string, StoredDetection>): string | undefined {
+    let best = -Infinity
+    let hint: string | undefined
+    for (const key of this.focused) {
+      const det = dets.get(key)
+      if (!det || det.placement === 'fallback' || this.hidden(key)) continue
+      const { x, y, z } = this.projected.copy(det.worldPos).applyMatrix4(camera.matrixWorldInverse)
+      const distance = this.projected.length()
+      if (!(distance > 0 && distance <= MAX_PIN_DISTANCE_M)) continue
+      const alignment = -z / distance
+      if (alignment <= best) continue
+      const direction = turnHint(x, y, z, camera.projectionMatrix.elements)
+      if (direction) { best = alignment; hint = direction }
+    }
+    return hint
   }
 
   private _draw(

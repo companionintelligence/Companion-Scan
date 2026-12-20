@@ -43,6 +43,39 @@ test('category highlights follow the current walk and expire at the tracking bou
   assert.equal(guide.update({ ...sample, scope: 'new-epoch' }), null)
 })
 
+test('Find only promises a ring if one of the requested tags actually drew', () => {
+  const guide = new RescanGuide(sample.scope, 'chair')
+  const request = { ...sample, visibleFocus: new Set<string>(), focusDirection: 'Turn left slowly' }
+  const away = guide.update(request)!
+  assert.match(away.title, /Turn left slowly/)
+  assert.match(away.detail, /List/)
+  assert.deepEqual(away.keys, [chair.key])
+  assert.equal(away.done, false)
+  const visible = guide.update({ ...request, visibleFocus: new Set([chair.key]) })!
+  assert.match(visible.title, /Follow the rings/)
+  assert.equal(visible.detail, 'Tags · 1 → 1')
+  const obscured = guide.update({ ...sample, visibleFocus: new Set(['lamp']) })!
+  assert.doesNotMatch(obscured.title, /Follow|Turn/)
+  assert.match(obscured.detail, /List/)
+  assert.deepEqual(guide.update({ ...request, tracking: false })!.keys, [])
+  assert.match(guide.update({ ...request, tags: [] })!.title, /No matches/)
+})
+
+test('an offscreen tag keeps its list and original evidence clock until a fresh sighting', () => {
+  const guide = new RescanGuide(sample.scope)
+  const request = { ...sample, visibleFocus: new Set<string>() }
+  const waiting = guide.update(request)!
+  assert.deepEqual(waiting.keys, [chair.key])
+  assert.match(waiting.detail, /List/)
+  const tilt = guide.update({ ...request, focusDirection: 'Tilt up slowly' })!
+  assert.match(tilt.title, /Tilt up slowly/)
+  const shown = { ...sample, visibleFocus: new Set([chair.key]) }
+  assert.match(guide.update(shown)!.title, /Try another angle/)
+  const fresh = guide.update({ ...shown, tags: [{ ...chair, observedIndex: 21, unsure: false }] })!
+  assert.equal(fresh.detail, 'Unsure → clearer')
+  assert.equal(fresh.done, true)
+})
+
 test('coverage waits for new measured tile coverage, not a change of heading', () => {
   const guide = new RescanGuide(sample.scope)
   const empty = { ...sample, tags: [] }

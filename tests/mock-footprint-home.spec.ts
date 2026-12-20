@@ -193,11 +193,11 @@ test.describe('Home', () => {
     await expect(page.locator('#home-tray-heading')).toHaveCount(0)
     await expect(page.getByRole('heading', { level: 2, name: 'Ways to scan' })).toBeVisible()
     const ways = page.getByRole('list', { name: 'Ways to scan' }).locator('[data-way]:visible')
-    await expect(ways.locator('.fp-row-title')).toHaveText(['Whole home', 'Object', 'Person', 'Tripod', 'Video', 'Photos'])
+    await expect(page.locator('#home-way-person')).toHaveCount(0)
+    await expect(ways.locator('.fp-row-title')).toHaveText(['Whole home', 'Object', 'Tripod', 'Video', 'Photos'])
     await expect(ways.locator('.fp-row-meta')).toHaveText([
       'One walk through every room, saved as one plan.',
       'One thing in 3D, scanned as you circle it.',
-      'A 3D recording of someone moving.',
       'The room\'s shape from 3 to 5 spots. No walking needed.',
       'The room\'s shape from a video.',
       'The room\'s shape from 20 or more photos.',
@@ -237,7 +237,8 @@ test.describe('Home', () => {
     await expect(page.locator('#home-use-tripod')).toBeVisible()
     await expect(page.locator('#home-use-tripod')).toHaveText('Use a tripod')
     await expect(page.locator('#start-ar-btn')).toBeHidden()
-    await expect(page.locator('#home-ways [data-way]:visible .fp-row-title')).toHaveText(['Tripod', 'Video', 'Photos', 'Person'])
+    await expect(page.locator('#home-ways [data-way]:visible .fp-row-title')).toHaveText(['Tripod', 'Video', 'Photos'])
+    await expect(page.locator('#home-way-person')).toHaveCount(0)
     const off = page.locator('#home-ways-off')
     await expect(off).toBeVisible()
     await expect(off).toHaveAttribute('role', 'group')

@@ -35,6 +35,19 @@ export function headsetGuidance(doc: Document = globalThis.document): boolean {
   return isAndroidShell() && doc?.querySelector?.('meta[name="scan-ar-runtime"]')?.getAttribute('content') === 'webxr'
 }
 
+/** localhost:8787 resolves to the viewing device. Only a computer can host the gimbal service. */
+export function offersGimbalLink(doc: Document): boolean {
+  if (isDesktopShell()) return true
+  if (isCapacitorShell() || headsetGuidance(doc)) return false
+  const nav = doc.defaultView?.navigator
+  const ua = nav?.userAgent ?? ''
+  const hints = (nav as (Navigator & { userAgentData?: { mobile?: boolean; platform?: string } }) | undefined)?.userAgentData
+  if (hints?.mobile || /Android|iOS/.test(hints?.platform ?? '') || /Android|iPhone|iPad|iPod|Mobile|visionOS/i.test(ua)) return false
+  // Safari on iPad can report the same desktop user agent as macOS.
+  if (/Macintosh/.test(ua) && (nav?.maxTouchPoints ?? 0) > 1) return false
+  return /Windows NT|Macintosh|X11|CrOS|Linux (?:x86_64|i686)/i.test(ua)
+}
+
 /**
  * Start a separate browser session with the headset's optional scene features.
  * Never forward app credentials, a pairing code, or any of the current page's parameters.

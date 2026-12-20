@@ -100,10 +100,9 @@ test.describe('WebXR session-start failure', () => {
     await page.evaluate(() => (document.getElementById('scan-more-btn') as HTMLButtonElement).click())
     const more = page.locator('dialog.fp-more-sheet[open]')
     await expect(more).toBeVisible()
-    for (const id of ['add-thing-btn', 'person-capture-btn']) {
-      await expect(more.locator(`#${id}`), `More's #${id} must be unavailable after a failed AR start`).toHaveAttribute('aria-disabled', 'true')
-      await expect(more.locator(`#${id} .fp-row-reason`)).toHaveText('AR did not start — live capture is unavailable')
-    }
+    await expect(more.locator('#person-capture-btn')).toHaveCount(0)
+    await expect(more.locator('#add-thing-btn')).toHaveAttribute('aria-disabled', 'true')
+    await expect(more.locator('#add-thing-btn .fp-row-reason')).toHaveText('AR did not start — live capture is unavailable')
     await expect(more.locator('#stream-btn')).toBeDisabled()
     await more.locator('.fp-sheet-close').click()
     await expect(page.locator('dialog.fp-more-sheet')).toHaveCount(0)

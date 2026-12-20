@@ -143,6 +143,15 @@ test.describe("Account in Home's Settings, without onboarding", () => {
     await expect(account.getByRole('button', { name: ACCOUNT_COPY.signOut })).toBeVisible()
   })
 
+  test('phone developer tools keep capture controls and omit pages missing from the app bundle', async ({ page }) => {
+    await androidApp(page, {})
+    await openSettingsFromHome(page)
+    await row(page, 'About').tap()
+    await row(page, 'Developer tools').tap()
+    await expect(settings(page).getByRole('switch', { name: 'Auto photos' })).toBeVisible()
+    await expect(settings(page)).not.toContainText(/Camera check|Compass bench|Smoke page|Gimbal link/)
+  })
+
   test('in the Android app, signed out at its server, Account offers the Portal sign-in', async ({ page }) => {
     await androidApp(page, { [SCAN_SERVER_KEY]: SCAN })
     await page.route(`${SCAN}/**`, (route) => (

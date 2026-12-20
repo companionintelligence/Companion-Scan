@@ -1,6 +1,7 @@
 import { apiCredentials, apiUrl, appHasNoServer } from '../shared/api-base.ts'
 import { noQueueHeaders } from '../project/frame-sync.ts'
 import { briefKind } from '../shared/scene-tasks.ts'
+import { squeezeText } from '../shared/tag-limits.ts'
 import type { SceneReply, SceneTurn } from './scene-companion.ts'
 
 type Planes = { floors: number; walls: number; ceilings: number }
@@ -27,37 +28,68 @@ export function summarizeWalk<T extends { label: string }>(
 }
 
 export class SceneRequestError extends Error {}
+export const GUIDE_QUESTION = 'What should I scan next? What detail is missing from my walk?'
 const actions = { things: 'Show things', more: 'Scan options', guide: 'Guide rescan', plan: 'Show floor plan', photos: 'Review photos' }
 
-type Target = { live: ReturnType<typeof summarizeWalk> } | { slug: string; scanIds: string[] | null; token: string }
+type WalkTarget = { live: ReturnType<typeof summarizeWalk>; walkLabels?: () => string[] }
+type Target = WalkTarget | { slug: string; scanIds: string[] | null; token: string }
 /** Keep direct camera commands, including any private names, out of chat history. */
-function walkCommand(live: ReturnType<typeof summarizeWalk>, question: string): SceneReply | null {
-  const command = question.trim().toLowerCase().replace(/[.!?]+$/, '')
+function walkCommand({ live, walkLabels }: WalkTarget, question: string): SceneReply | null {
+  const request = squeezeText(question).toLowerCase().replace(/^(?:(?:can|could|would) you )?(?:please )?/, '')
+  const command = request.replace(/[.!?]+$/, '').replace(/,? please$/, '').trim()
   const result = { local: true, source: 'On this device' }
   if (/^(?:undo|rename|relabel|delete)\b/.test(command)) {
     return { ...result, answer: 'Open Things to review a tag, or save the walk and edit it in the viewer.',
       actions: [{ id: 'things', label: actions.things }] }
   }
-  if (/^(?:guide (?:a |my )?rescan|rescan|guide me)$/.test(command)) {
-    return { ...result, answer: 'Start the guide to see what needs another view as you move.',
+  if (/^(?:guide (?:a |my )?rescan|rescan|guide me(?: through (?:a |the )?rescan)?|what should i (?:re)?scan next|what (?:do i|should i) (?:need to )?rescan)$/.test(command)) {
+    return { ...result, answer: 'The camera guide shows what needs another view.', cameraAction: 'guide',
       actions: [{ id: 'guide', label: actions.guide }] }
   }
-  const match = /^(?:highlight|rescan|find)\s+(?:(?:all|the|my)\s+)?(.+)$/.exec(command)
+  const match = /^(?:highlight|rescan|find|locate|show me|where (?:is|are)|where[’']s)\s+(.+)$/.exec(request)
   if (!match) return null
-  const row = live.observations.find(({ kind }) => kind !== 'object' && (kind === match[1] || kind + 's' === match[1]))
-  if (!row) return { ...result, answer: 'I couldn’t match that name in this walk’s summary. Check Things for other tags.',
+  // Keep locally named objects searchable even if the 32-category network summary omitted them.
+  const labels = walkLabels?.() ?? live.observations.map(row => row.kind)
+  // Articles and possessives can be part of an actual private tag. Prefer the
+  // full name, then peel off one optional qualifier at a time.
+  const raw = match[1]!
+  const full = raw.replace(/[.!?]+$/, '').replace(/,? please$/, '').trim()
+  const group = full.replace(/^all /, '')
+  const candidates = new Set([raw, full, group, group.replace(/^(?:the|my) /, '')])
+  const named = new Map(labels.map(label => [squeezeText(label).toLowerCase(), label]))
+  let kind: string | undefined
+  for (const name of candidates) {
+    const unquoted = name.replace(/^["“'‘](.*)["”'’]$/, '$1')
+    kind = named.get(name) ?? named.get(unquoted) ?? (unquoted.endsWith('s') ? named.get(unquoted.slice(0, -1)) : undefined)
+    if (kind) break
+  }
+  if (!kind && /^(?:show me |where )/.test(command)) return null
+  if (!kind || kind === 'object') return { ...result, answer: 'I couldn’t match that name. Choose Find a tag to see the names in this walk.',
     actions: [{ id: 'things', label: actions.things }, { id: 'guide', label: actions.guide }] }
-  return { ...result, answer: 'Tap Find to highlight the matching tags and try another angle.',
-    actions: [{ id: 'find:' + row.kind, label: 'Find ' + row.kind }, { id: 'things', label: actions.things }] }
+  return { ...result, answer: 'Look for the highlighted tags in the camera. Use List to review the matches.', cameraAction: 'find:' + kind,
+    actions: [{ id: 'find:' + kind, label: 'Find ' + kind }, { id: 'things', label: actions.things }] }
 }
 
 export async function askScene(target: Target, question: string, history: readonly SceneTurn[], signal: AbortSignal): Promise<SceneReply> {
   signal.throwIfAborted()
   if ('live' in target) {
-    const local = walkCommand(target.live, question)
+    const local = walkCommand(target, question)
     if (local) return local
   }
-  if (appHasNoServer()) throw new SceneRequestError('Connect to a Scan server to ask Companion.')
+  return requestAnswer(target, question, history, signal).catch(error => {
+    // A cancelled question must never change the camera. The guide only needs local evidence.
+    signal.throwIfAborted()
+    if ('live' in target && question.trim() === GUIDE_QUESTION && (error instanceof TypeError || error instanceof GuideUnavailable)) {
+      return { answer: 'Companion is unavailable. The camera guide is using this walk’s tags and coverage.',
+        cameraAction: 'guide', source: 'On this device', local: true }
+    }
+    throw error
+  })
+}
+
+class GuideUnavailable extends SceneRequestError {}
+async function requestAnswer(target: Target, question: string, history: readonly SceneTurn[], signal: AbortSignal): Promise<SceneReply> {
+  if (appHasNoServer()) throw new GuideUnavailable('Connect to a Scan server to ask Companion.')
   const live = 'live' in target
   const path = live ? '/capture/ask' : '/worlds/' + encodeURIComponent(target.slug) + '/ask'
   const data = live ? { live: target.live } : !target.scanIds ? {}
@@ -77,9 +109,10 @@ export async function askScene(target: Target, question: string, history: readon
       504: 'The Hub took too long. Try asking about one part of the scene.',
     }
     if (response.status === 503 && (await response.json().catch(() => null))?.code === 'unconfigured') {
-      throw new SceneRequestError('Connect this Scan server to a Companion Hub model to enable questions.')
+      throw new GuideUnavailable('Connect this Scan server to a Companion Hub model to enable questions.')
     }
-    throw new SceneRequestError(messages[response.status] ?? 'Companion couldn’t read the scene. Refresh and try again.')
+    const Failure = response.status === 429 || response.status >= 500 ? GuideUnavailable : SceneRequestError
+    throw new Failure(messages[response.status] ?? 'Companion couldn’t read the scene. Refresh and try again.')
   }
   const result = await response.json()
   if (typeof result?.answer !== 'string' || !result.answer.trim()) throw new Error('No answer')
@@ -94,8 +127,11 @@ export async function askScene(target: Target, question: string, history: readon
     if (live && !target.live.observations.some(row => row.kind === kind)) continue
     buttons.unshift({ id, label: 'Find ' + kind + (live ? '' : ' in Place') })
   }
+  // A model may offer actions. Only a direct user request may take over the live camera.
+  const guideRequested = live && question.trim() === GUIDE_QUESTION
   return {
     answer: result.answer,
+    ...(guideRequested ? { cameraAction: 'guide' } : {}),
     source: (live ? 'Live walk' : 'Saved scene') + (result.mode === 'evidence' ? ' · Scan evidence' : ' · Companion Hub'),
     evidence: Array.isArray(result.evidence) ? result.evidence.filter((e: unknown) => typeof e === 'string').slice(0, 8) : [],
     actions: buttons.slice(0, 3),

@@ -250,9 +250,9 @@ test('no copy anywhere prints machinery at the user', () => {
   for (const term of banned) assert.doesNotMatch(question, term, `the question must not say ${term}`)
 })
 
-test('the question asks about the subject, and offers all four', () => {
+test('the question offers the supported subjects and omits experimental person capture by default', () => {
   assert.match(SUBJECT_QUESTION, /what are you capturing/i)
-  assert.deepEqual(SUBJECT_CHOICES.map(c => c.subject), SUBJECTS)
+  assert.deepEqual(SUBJECT_CHOICES.map(c => c.subject), ['room', 'place', 'object'])
   // The chips sit in a row on a 393px screen; two words each is what fits.
   for (const choice of SUBJECT_CHOICES) {
     assert.ok(

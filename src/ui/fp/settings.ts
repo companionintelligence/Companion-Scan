@@ -4,12 +4,11 @@
  * {@link SettingsHandlers}. ./settings-screen.ts reads the state and does the work.
  *
  * The server comes first under its own heading, with what goes to it (Account, Companion Memory, Photos for 3D). A
- * 24 px gap, then the app's own settings. Rows carry no icons except the server and the one destructive row, which gets
- * a red icon and Text words: a page never carries red text.
+ * 24 px gap, then the app's own settings. Opening account management takes the person to Companion Hub.
  */
 import type { CaptureProfile } from '../../inference/prompt.ts'
 import { apiBase, isCapacitorShell, isNativeShell } from '../../shared/api-base.ts'
-import { headsetGuidance } from '../platform-advice.ts'
+import { headsetGuidance, offersGimbalLink } from '../platform-advice.ts'
 import { enterCodeLink, isGuestLink, pairLink, phonePairChoices } from '../pair-entry.ts'
 import { formatBytes } from '../../inference/model-provisioning.ts'
 import type { ThemeChoice } from '../theme.ts'
@@ -378,6 +377,17 @@ export function openSettings(doc: Document, initial: SettingsView, handlers: Set
 
   const phoneAccount = (): boolean => isCapacitorShell() && !isGuestLink(doc) && !headsetGuidance(doc)
 
+  const manageAccount = () => keyed(fpRow(doc, {
+    title: SETTINGS_COPY.accountDeletion, secondary: SETTINGS_COPY.accountDestination, icon: 'external-link',
+    onClick: () => handlers.accountDeletion(),
+  }), 'manage-account')
+
+  const waitingRow = (next: SettingsView) => keyed(fpRow(doc, {
+    title: scansOnPhone(next.waiting),
+    ...(next.server ? { secondary: waitingToSend(next.server.name) } : {}),
+    trailing: { kind: 'chevron' }, onClick: () => handlers.openWaiting(),
+  }), 'waiting')
+
   const switchAccount = (): void => {
     const server = apiBase()
     const hint = server ? 'On your computer, sign in to ' + new URL(server).host + ' with the other account.'
@@ -400,8 +410,14 @@ export function openSettings(doc: Document, initial: SettingsView, handlers: Set
   const openAccount = (): void => {
     openChild(ACCOUNT_COPY.title, 'fp-set-account', (_body, next) => {
       const account = next.account
+      const access = [
+        h(doc, 'h2', 'fp-t-heading fp-h-section', {}, [ACCOUNT_COPY.access]),
+        fpList(doc, [...(next.waiting > 0 ? [waitingRow(next)] : []), manageAccount()]),
+      ]
+      // A change of server can turn off sign-in while this page is still open.
+      if (account.state === 'hidden') return access
       const links: HTMLElement[] = []
-      if (!isGuestLink(doc) && account.state !== 'hidden') {
+      if (!isGuestLink(doc)) {
         const pair = next.server?.signIn ? pairLink(doc) : null
         if (pair) links.push(pair)
         if (account.state === 'signed-out' || phoneAccount()) {
@@ -423,13 +439,13 @@ export function openSettings(doc: Document, initial: SettingsView, handlers: Set
           const hint = host ? 'Use a sign-in QR code from ' + host + '. You stay signed in until you approve a switch.'
             : 'Scan a sign-in QR code from your computer to connect to its server.'
           const change = fpButton(doc, { label: 'Switch account', icon: 'log-in', kind: 'secondary', block: true, onClick: switchAccount })
-          return [fpList(doc, facts), h(doc, 'p', 'fp-t-secondary fp-pair-hint', {}, [hint]), ...links, change, out]
+          return [fpList(doc, facts), h(doc, 'p', 'fp-t-secondary fp-pair-hint', {}, [hint]), ...links, change, ...access, out]
         }
-        return [fpList(doc, facts), ...links, out]
+        return [fpList(doc, facts), ...links, ...access, out]
       }
       const sign = fpButton(doc, { label: ACCOUNT_COPY.signIn, kind: 'primary', icon: 'log-in', block: true, onClick: () => handlers.signIn() })
       sign.classList.add('fp-set-change')
-      return [h(doc, 'p', 'fp-t-body', {}, [ACCOUNT_COPY.signInLine]), sign, ...links]
+      return [h(doc, 'p', 'fp-t-body', {}, [ACCOUNT_COPY.signInLine]), sign, ...links, ...access]
     })
   }
 
@@ -485,10 +501,13 @@ export function openSettings(doc: Document, initial: SettingsView, handlers: Set
         fpRow(doc, { title: text, trailing: { kind: 'chevron' }, onClick: () => handlers.openTool(which) })
       )
       return [fpList(doc, [
-        tool(ABOUT_COPY.cameraCheck, 'camera-check'),
-        tool(ABOUT_COPY.compassBench, 'compass-bench'),
-        tool(ABOUT_COPY.smokePage, 'smoke'),
-        tool(ABOUT_COPY.gimbalLink, 'gimbal'),
+        // scripts/native/build-web.mjs excludes the browser diagnostics.
+        ...(!isNativeShell() ? [
+          tool(ABOUT_COPY.cameraCheck, 'camera-check'),
+          tool(ABOUT_COPY.compassBench, 'compass-bench'),
+          tool(ABOUT_COPY.smokePage, 'smoke'),
+        ] : []),
+        offersGimbalLink(doc) ? tool(ABOUT_COPY.gimbalLink, 'gimbal') : null,
         fpRow(doc, {
           title: ABOUT_COPY.autoPhotos,
           trailing: { kind: 'control', element: keyed(fpSwitch(doc, { label: ABOUT_COPY.autoPhotos, on: next.autoPhotos, onChange: (on) => handlers.setAutoPhotos(on) }), 'auto-photos') },
@@ -517,7 +536,7 @@ export function openSettings(doc: Document, initial: SettingsView, handlers: Set
     else if (view.siteWithoutServer) {
       first.push(fpRow(doc, { title: SETTINGS_COPY.siteWithoutServer, secondary: SETTINGS_COPY.siteWithoutServerLine, icon: 'server' }))
       first.push(keyed(fpButton(doc, { label: SETTINGS_COPY.setUpServer, kind: 'text', onClick: () => handlers.setUpServer() }), 'set-up-server'))
-      if (view.waiting > 0) first.push(fpRow(doc, { title: scansOnPhone(view.waiting), trailing: { kind: 'chevron' }, onClick: () => handlers.openWaiting() }))
+      if (view.waiting > 0) first.push(waitingRow(view))
     }
     else first.push(fpRow(doc, { title: SETTINGS_COPY.noServer, icon: 'server', trailing: { kind: 'chevron' }, onClick: () => handlers.changeServer() }))
     if (handlers.captureSetup) first.push(fpRow(doc, {
@@ -537,14 +556,7 @@ export function openSettings(doc: Document, initial: SettingsView, handlers: Set
       const remove = fpRow(doc, { title: SETTINGS_COPY.deletePhotos, icon: 'trash-2', onClick: () => handlers.deletePhotos() })
       remove.classList.add('is-danger')
       first.push(remove)
-      if (view.waiting > 0) {
-        first.push(fpRow(doc, {
-          title: scansOnPhone(view.waiting),
-          secondary: waitingToSend(serverName),
-          trailing: { kind: 'chevron' },
-          onClick: () => handlers.openWaiting(),
-        }))
-      }
+      if (view.waiting > 0) first.push(waitingRow(view))
     }
     const app: HTMLElement[] = [
       fpRow(doc, { title: SETTINGS_COPY.location, trailing: { kind: 'chevron' }, onClick: openLocation }),
@@ -565,7 +577,8 @@ export function openSettings(doc: Document, initial: SettingsView, handlers: Set
     app.push(
       fpRow(doc, { title: SETTINGS_COPY.help, trailing: { kind: 'chevron' }, onClick: () => handlers.help() }),
       fpRow(doc, { title: SETTINGS_COPY.privacy, trailing: { kind: 'chevron' }, onClick: () => handlers.privacy() }),
-      fpRow(doc, { title: SETTINGS_COPY.accountDeletion, trailing: { kind: 'chevron' }, onClick: () => handlers.accountDeletion() }),
+      // Without a sign-in submenu, keep the Hub destination directly accessible.
+      ...(view.account.state === 'hidden' ? [manageAccount()] : []),
       fpRow(doc, { title: SETTINGS_COPY.legal, trailing: { kind: 'chevron' }, onClick: () => handlers.legal() }),
       fpRow(doc, { title: SETTINGS_COPY.otherDevices, trailing: { kind: 'chevron' }, onClick: openOtherDevices }),
       fpRow(doc, { title: SETTINGS_COPY.about, trailing: { kind: 'chevron' }, onClick: openAbout }),

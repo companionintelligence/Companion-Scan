@@ -6,6 +6,7 @@
  */
 import type { LucideName } from '../icons.ts'
 import type { MemberRole } from '../../world/types.ts'
+import { PERSON_CAPTURE_ENABLED } from '../../capture/person-capture-feature.ts'
 
 /** Home's fixed words. */
 export const HOME_COPY = {
@@ -15,6 +16,8 @@ export const HOME_COPY = {
   noRooms: 'No rooms yet',
   /** In place of the place's name, with places to open and none chosen. Not the design's, which draws no such Home. */
   choosePlace: 'Choose a place',
+  sharedRoom: 'Start or join a room',
+  sharedRoomLine: 'Scan with a second device',
   emptyPlan: 'Each room you scan joins this plan.',
   lookAround: 'Look around in 3D',
   trayHeading: 'Not lined up yet',
@@ -49,7 +52,9 @@ export interface Way {
 export const WAYS: readonly Way[] = [
   { id: 'whole-home', icon: 'house', title: 'Whole home', line: 'One walk through every room, saved as one plan.', live: true, rebuilds: false },
   { id: 'object', icon: 'orbit', title: 'Object', line: 'One thing in 3D, scanned as you circle it.', live: true, rebuilds: false },
-  { id: 'person', icon: 'person-standing', title: 'Person', line: 'A 3D recording of someone moving.', live: false, rebuilds: false },
+  ...(PERSON_CAPTURE_ENABLED ? [
+    { id: 'person', icon: 'person-standing', title: 'Person', line: 'A 3D recording of someone moving.', live: false, rebuilds: false } as const,
+  ] : []),
   { id: 'tripod', icon: 'rotate-3d', title: 'Tripod', line: 'The room\'s shape from 3 to 5 spots. No walking needed.', live: false, rebuilds: true },
   { id: 'video', icon: 'video', title: 'Video', line: 'The room\'s shape from a video.', live: false, rebuilds: true },
   { id: 'photos', icon: 'images', title: 'Photos', line: 'The room\'s shape from 20 or more photos.', live: false, rebuilds: true },

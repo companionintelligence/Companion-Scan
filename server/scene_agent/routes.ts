@@ -5,7 +5,8 @@ import { sceneForTask } from '../agent_mcp/scene_brief.ts'
 import type { PlaceSource } from '../agent_mcp/mcp_server.ts'
 import { isJsonContentType, readTextCapped } from '../wp-a-body.ts'
 import { askSceneHub, sceneHubConfigured, SceneHubError } from './hub.ts'
-import { evidenceAnswer, liveFacts, liveQuestion, savedFacts, savedQuestion, sceneTurn, taskFor } from './scene.ts'
+import { asksForChanges, compareScans, evidenceAnswer, followUpKind } from './evidence.ts'
+import { liveFacts, liveQuestion, savedFacts, savedQuestion, sceneTurn, taskFor } from './scene.ts'
 
 interface Dependencies {
   env: (name: string) => string | undefined
@@ -41,9 +42,10 @@ export function registerSceneAgent(app: Hono, deps: Dependencies) {
     const source = deps.source(c, canRead)
     const worlds = world ? [world] : []
     const turn = parsed.data
-    const task = taskFor(turn)
     let changed = false
     try {
+      const task = taskFor(turn)
+      let compare: (() => ReturnType<typeof compareScans>) | undefined
       let facts: ReturnType<typeof liveFacts | typeof savedFacts>
       let check: () => Promise<boolean>
       if ('live' in turn) {
@@ -53,22 +55,28 @@ export function registerSceneAgent(app: Hono, deps: Dependencies) {
         if (!world) return c.json(stale, 409)
         const ids = turn.scanId ? [turn.scanId] : turn.scanIds
         const selected = ids && new Set(ids)
+        // Redaction also reads the request's cached scan inputs. Bind them to the selection first.
         const inputs = await source.scans(selected ? { ...world, scans: world.scans.filter(s => selected.has(s.scanId)) } : world)
-        if (ids && (inputs.length !== ids.length || new Set(inputs.map(row => row.scan.scanId)).size !== ids.length)) return c.json(stale, 409)
+        if (selected && (inputs.some(row => !selected.has(row.scan.scanId)) || inputs.length !== selected.size ||
+          new Set(inputs.map(row => row.scan.scanId)).size !== selected.size)) return c.json(stale, 409)
         check = async () => !!await source.observationsCurrent?.(world, inputs)
         const { brief, index } = cutNames(await source.redact(sceneForTask(world, inputs, task), worlds))
         facts = savedFacts(brief, inputs.length, index)
+        compare = () => compareScans(world, inputs)
       }
       const safe = await source.redact({ question: turn.question, history: turn.history }, worlds)
+      const focus = followUpKind(task, safe.question, safe.history)
       const current = async () => {
         if (!await check()) changed = true
         return !changed
       }
       const { tools, call, actions } = sceneTurn(facts, current)
-      const direct = evidenceAnswer(facts, safe.question)
+      const direct = compare && task !== 'workshop' && asksForChanges(safe.question)
+        ? compare() : evidenceAnswer(facts, safe.question, focus)
+      const subject = focus && facts.index.find(row => row.kind === focus)
       if (direct?.kind) await call('find_kind', { kind: direct.kind }, c.req.raw.signal)
       const result = direct ?? await askSceneHub(deps.env, {
-        ...safe, context: facts.context, tools, call, current, signal: c.req.raw.signal,
+        ...safe, context: subject ? { ...facts.context, focus: subject } : facts.context, tools, call, current, signal: c.req.raw.signal,
       })
       const reply = await source.redact({
         answer: result.answer, toolsUsed: result.toolsUsed, mode: result.mode,

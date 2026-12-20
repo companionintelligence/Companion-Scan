@@ -14,6 +14,10 @@ export type GuideSample = {
   captureIndex: number
   planes?: RoomCoverage['counts']
   tags: GuideTag[]
+  /** Focused tag IDs in the last drawn dots or groups, after HUD clipping. */
+  visibleFocus?: ReadonlySet<string>
+  /** A camera-relative hint, only when the current pose supports one. */
+  focusDirection?: string
   gap: GapDirection | null
   seen: number
 }
@@ -32,6 +36,14 @@ const surfaces = {
 
 const capital = (word: string) => word.charAt(0).toUpperCase() + word.slice(1)
 const result = (title: string, detail: string, keys: string[] = [], done = false) => ({ title, detail, keys, done })
+
+function missingRing(sample: GuideSample, kind: string, keys: string[]) {
+  if (!keys.length || keys.some(key => sample.visibleFocus?.has(key))) return
+  // The tag may also be under a control or outside the projection range.
+  // Don't claim a physical object is behind the phone based on absence alone.
+  return result(capital(kind) + ' · ' + (sample.focusDirection ?? 'No ring in view'),
+    'Open List to review the matching tags.', keys)
+}
 
 /** Freeze the request, not the scene. Only one locally chosen goal per explicit tap.
  * No captures, chat turns, writes to the scene, or changes to the Finish verdict. */
@@ -77,7 +89,7 @@ export class RescanGuide {
       }
       case 'find': {
         const keys = sample.tags.filter(t => t.kind === goal.kind).map(t => t.key)
-        return result(capital(goal.kind) + (keys.length ? ' · Follow the rings' : ' · No matches now'),
+        return missingRing(sample, goal.kind, keys) ?? result(capital(goal.kind) + (keys.length ? ' · Follow the rings' : ' · No matches now'),
           'Tags · ' + goal.count + ' → ' + keys.length, keys)
       }
       case 'check': {
@@ -86,6 +98,10 @@ export class RescanGuide {
         const fresh = tag.observedIndex > goal.since
         const name = capital(tag.kind)
         if (!fresh && !tag.unsure) return result(name + ' updated', 'No new sighting.', [tag.key], true)
+        if (!fresh) {
+          const hint = missingRing(sample, tag.kind, [tag.key])
+          if (hint) return hint
+        }
         return result(fresh ? name + ' seen again' : 'Try another angle on the ' + tag.kind + '.',
           'Unsure → ' + (fresh ? tag.unsure ? 'still unsure' : 'clearer' : 'waiting for a new view'), [tag.key], fresh)
       }

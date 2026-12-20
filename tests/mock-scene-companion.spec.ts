@@ -1,6 +1,7 @@
 /** Real editor and live walk, with a scripted answer at each Scan API boundary. */
 import { test, expect, type Page } from '@playwright/test'
 import { openSampleHome, sampleHome, sampleHomeDrawn } from './support/sample-home'
+import { closeShow, openShow } from './support/editor-page'
 import { startArScan, withoutSavedPlaces } from './support/start-scan'
 
 test.use({ serviceWorkers: 'block' })
@@ -130,6 +131,31 @@ test('whole Place • stop a follow-up and leave the conversation behind when en
   await expect(chat.getByText('Late reply')).toHaveCount(0)
   await chat.getByRole('button', { name: 'Clear conversation' }).click()
   await expect(chat.getByRole('log')).toBeEmpty()
+})
+
+test('the open assistant retires Compare when a room narrows two scans to one', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 960 })
+  const home = await sampleHome(page)
+  await openSampleHome(page)
+  await openShow(page)
+  await page.selectOption('#show-scans', 'ticked')
+  for (const name of ['Hall', 'Bedroom']) {
+    await page.locator('#show-ticks label', { hasText: name }).click()
+  }
+  await closeShow(page)
+  await page.locator('#editor-companion').getByRole('button', { name: 'Ask Companion' }).click()
+  const chat = panel(page)
+  const compare = chat.getByRole('button', { name: 'Compare these scans' })
+  await expect(compare).toBeVisible()
+  await compare.click()
+  const question = chat.getByRole('textbox', { name: 'Question' })
+  await expect(question).toHaveValue(/between these two scans/)
+  await page.locator('.ed-row[data-room="living"] .ed-row-main').click()
+  await expect(chat).toContainText('Home · Living room')
+  await expect(question).toHaveValue('')
+  await expect(compare).toHaveCount(0)
+  await expect(chat.getByRole('button', { name: 'Inventory my office' })).toBeVisible()
+  expect(home.writes).toEqual([])
 })
 
 test('a view-only share link cannot open the assistant', async ({ page }) => {
@@ -267,6 +293,24 @@ test('dictation • only an installed local language can fill a draft, and sendi
 test.describe('live walk', () => {
   test.use({ viewport: { width: 411, height: 915 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true })
   test.beforeEach(withoutSavedPlaces)
+  test('Clear reprioritizes prompts for tags added while Ask stayed open', async ({ page }) => {
+    await startArScan(page)
+    await page.locator('.walk-companion').getByRole('button', { name: 'Ask Companion' }).tap()
+    const chat = panel(page)
+    const garden = chat.getByRole('button', { name: 'Write a garden poem' })
+    await expect(garden).toBeHidden()
+    await chat.getByRole('textbox', { name: 'Question' }).fill('Draft')
+    await page.evaluate(() => {
+      type Hooks = { placeThings(things: Array<{ label: string, x: number, y: number, z: number }>): Promise<boolean> }
+      return (window as unknown as { __playwright_hooks: Hooks }).__playwright_hooks.placeThings([
+        { label: 'fern', x: 0, y: 1, z: -8 }, { label: 'flower', x: .4, y: 1, z: -8 },
+      ])
+    })
+    await chat.getByRole('button', { name: 'Clear conversation' }).tap()
+    await expect(garden).toBeVisible()
+    await expect(chat.getByRole('textbox', { name: 'Question' })).toHaveValue('')
+  })
+
   test('a tap sends counts without raw labels or poses, and opens Things only by request', async ({ page }) => {
     await page.route(/\/capture\/ask$/, route => route.fulfill({ json: {
       answer: 'Move closer to the chair to confirm it.', evidence: ['Chair · 1'],
@@ -285,13 +329,13 @@ test.describe('live walk', () => {
     const chat = panel(page)
     await expect(chat).toContainText('Current walk')
     await shot(page, 'scanner-ideas')
-    await chat.getByRole('button', { name: 'What should I scan next?' }).tap()
+    await chat.getByRole('textbox', { name: 'Question' }).fill('What did I capture?')
     const request = page.waitForRequest(/\/capture\/ask$/)
     await chat.getByRole('button', { name: 'Send question' }).tap()
     const sent = await request
     expect(sent.method()).toBe('POST')
     expect(sent.postDataJSON()).toEqual({
-      question: expect.stringMatching(/^What should I scan next/), history: [],
+      question: 'What did I capture?', history: [],
       live: {
         observations: [{ kind: 'chair', count: 1, uncertain: 0 }, { kind: 'object', count: 1, uncertain: 0 }],
         truncated: false, tracking: expect.any(Boolean), photos: expect.any(Number), planes: null,

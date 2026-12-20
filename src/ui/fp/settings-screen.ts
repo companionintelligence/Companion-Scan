@@ -25,6 +25,7 @@ import { fetchFtueSnapshot, SIGNED_OUT, siteHasNoServer, type FtueSnapshot } fro
 import { settingsPhotos } from '../keyframe-consent-ui.ts'
 import { ACCOUNT_MANAGEMENT_URL, openLegalNotices, PRIVACY_POLICY_URL } from '../legal-notices.ts'
 import { openSignOutResult } from '../portal-sign-in-dialog.ts'
+import { offersGimbalLink } from '../platform-advice.ts'
 import { checkServer } from '../server-setting.ts'
 import { readThemeChoice, saveThemeChoice, type ThemeChoice } from '../theme.ts'
 import { confirmSheet } from './confirm.ts'
@@ -135,8 +136,9 @@ function serverOrigin(): string | null {
 
 function openExternal(doc: Document, url: string): void {
   const opener = isNativeShell() ? systemBrowser() : null
-  if (opener) void opener(url).catch(() => doc.defaultView?.open(url, '_blank', 'noopener'))
-  else doc.defaultView?.open(url, '_blank', 'noopener')
+  const openTab = () => doc.defaultView?.open(url, '_blank', 'noopener,noreferrer')
+  if (opener) void opener(url).catch(openTab)
+  else openTab()
 }
 
 /**
@@ -386,8 +388,9 @@ export function openSettingsScreen(options: SettingsScreenOptions): SettingsPage
     accountDeletion: () => openExternal(doc, ACCOUNT_MANAGEMENT_URL),
     legal: () => { openLegalNotices() },
     openTool: (tool) => {
-      if (tool === 'gimbal') doc.defaultView?.open(GIMBAL_URL, '_blank', 'noopener,noreferrer')
-      else doc.defaultView?.location.assign(TOOL_PATHS[tool])
+      if (tool === 'gimbal') {
+        if (offersGimbalLink(doc)) doc.defaultView?.open(GIMBAL_URL, '_blank', 'noopener,noreferrer')
+      } else doc.defaultView?.location.assign(TOOL_PATHS[tool])
     },
     setAutoPhotos: (on) => {
       options.autoPhotos.set(on)

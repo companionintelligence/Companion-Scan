@@ -99,3 +99,65 @@ test('the editor sends a private question directly and only displays local actio
   t.mock.method(globalThis, 'fetch', async () => Response.json({ error: 'private' }, { status: 409 }))
   await assert.rejects(ask, (e: unknown) => e instanceof SceneRequestError && e.message.includes('changed') && !e.message.includes('private'))
 })
+
+test('live camera intent comes from the local request, including private tags outside the summary', async t => {
+  const live = summarizeWalk([{ label: 'sink' }], () => false, true, 2)
+  let sends = 0
+  t.mock.method(globalThis, 'fetch', async (_url: string, opts: RequestInit) => {
+    sends++
+    assert.doesNotMatch(String(opts.body), /private|walkLabels/)
+    return Response.json({ answer: 'Answer', cameraAction: 'find:sink', actions: [{ id: 'find:sink' }] })
+  })
+  const ask = (q: string) => askScene({ live, walkLabels: () => ['sink', 'private cupboard'] }, q, [], new AbortController().signal)
+  for (const q of ['Please highlight all the sinks', 'Can you find my sink?', 'Where is the sink?', 'Find sink, please.']) {
+    assert.equal((await ask(q)).cameraAction, 'find:sink')
+  }
+  assert.equal((await ask('Highlight private cupboard')).cameraAction, 'find:private cupboard')
+  const tagged = (q: string) => askScene({
+    live, walkLabels: () => ['desk', 'my desk', 'the beatles', 'all stars', 'r&d!', 'code  red'],
+  }, q, [], new AbortController().signal)
+  assert.equal((await tagged('Highlight my desk')).cameraAction, 'find:my desk')
+  assert.equal((await tagged('Where is The Beatles?')).cameraAction, 'find:the beatles')
+  assert.equal((await tagged('Where is “The Beatles”?')).cameraAction, 'find:the beatles')
+  assert.equal((await tagged('Where is R&D!')).cameraAction, 'find:r&d!')
+  assert.equal((await tagged('Can   you  find   code red?')).cameraAction, 'find:code  red')
+  assert.equal((await tagged('Where are all my desks?')).cameraAction, 'find:my desk')
+  assert.equal((await tagged('Show me all stars')).cameraAction, 'find:all stars')
+  assert.equal((await tagged('Please find all the desks.')).cameraAction, 'find:desk')
+  assert.equal((await ask('What should I scan next?')).cameraAction, 'guide')
+  assert.equal((await ask('Highlight unknown')).cameraAction, undefined)
+  assert.equal((await ask('Delete the sink')).cameraAction, undefined)
+  assert.equal(sends, 0)
+  assert.equal((await ask('Describe my kitchen')).cameraAction, undefined)
+  assert.equal(sends, 1)
+})
+
+test('scan-next works locally on a disconnected phone and still honors cancellation', async t => {
+  const { GUIDE_QUESTION } = await import('../../../src/agents/scene-client.ts')
+  const live = summarizeWalk([], () => false, true, 1)
+  t.mock.method(globalThis, 'fetch', async () => { throw new TypeError('Offline') })
+  const ctrl = new AbortController()
+  const ask = (q: string) => askScene({ live }, q, [], ctrl.signal)
+  const result = await ask(GUIDE_QUESTION)
+  assert.equal(result.cameraAction, 'guide')
+  assert.equal(result.local, true)
+  await assert.rejects(ask('What is in the room?'), /Offline/)
+  ctrl.abort()
+  await assert.rejects(ask(GUIDE_QUESTION), { name: 'AbortError' })
+})
+
+test('local change summary compares sightings only to the previous snapshot in this walk', async () => {
+  const { walkChange, tagCounts } = await import('../../../src/agents/walk-context.ts')
+  const prior = tagCounts(['sink', 'chair'])
+  const current = tagCounts(['desk', 'chair', 'chair'])
+  assert.match(walkChange('What changed?', undefined, prior)!.answer, /first look/)
+  const delta = walkChange('What changed since my last question?', prior, current)!
+  assert.match(delta.answer, /sink · 1 → 0/)
+  assert.match(delta.answer, /chair · 1 → 2/)
+  assert.match(delta.answer, /desk · 0 → 1/)
+  assert.deepEqual(delta.matches, ['desk', 'chair'])
+  assert.deepEqual(walkChange('What changed?', prior, prior)!.matches, [])
+  const large = tagCounts(['object', 'private cabinet', 'oven', 'sink', 'fern', 'cabinet', 'desk'])
+  assert.deepEqual(walkChange('What changed?', prior, large)!.matches, ['private cabinet', 'oven'])
+  assert.equal(walkChange('What changed in the other room?', prior, current), undefined)
+})

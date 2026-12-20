@@ -274,7 +274,8 @@ test('Scan again starts a walk whose Finish names the room; any other walk names
   const main = read('src/main.ts')
   assert.match(main, /scanAgain: \(name\) => \{\s*walkKind = 'room'\s*walkRoomName = name/)
   assert.match(main, /roomName: finishDraft\?\.name \?\? walkRoomName,/)
-  assert.match(main, /const runWay = \(id: WayId\): void => \{\s*walkRoomName = null/)
+  // A rejected capture must leave a pending room name alone. Every allowed mode resets it.
+  assert.match(main, /const runWay = \(id: WayId\): void => \{\s*if \(id === 'person' && !PERSON_CAPTURE_ENABLED\) return\s*walkRoomName = null/)
   const finish = read('src/ui/fp/finish-sheet.ts')
   assert.match(finish, /facts\.roomName && facts\.kind !== 'object' \? \{ name: facts\.roomName, suggested: false \}/)
 })

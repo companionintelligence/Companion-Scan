@@ -11,37 +11,44 @@ export function mountRescanGuide(
   const doc = hud.ownerDocument
   const title = h(doc, 'strong', 'fp-guide-title')
   const detail = h(doc, 'span', 'fp-guide-detail')
+  const pause = h(doc, 'span', 'fp-guide-pause', {}, ['Guide paused. Follow the camera prompt.'])
   const step = h(doc, 'button', 'fp-guide-step', { type: 'button' })
   const dismiss = h(doc, 'button', 'fp-guide-stop', { type: 'button', 'aria-label': 'Dismiss guide' }, ['×'])
   const card = h(doc, 'section', 'fp-guide', { 'aria-label': 'Companion guide' }, [
-    h(doc, 'div', '', { role: 'status', 'aria-atomic': 'true' }, [title, detail]), step, dismiss,
+    h(doc, 'div', '', { role: 'status', 'aria-atomic': 'true' }, [title, detail, pause]), step, dismiss,
   ])
   card.hidden = true
   hud.append(card)
   let guide: RescanGuide | undefined
   let matches: string[] = []
   let next = false
+  function setMatches(keys: string[]) {
+    // The overlay builds a focus set. Keep it across pose ticks with unchanged tags.
+    if (keys.length === matches.length && keys.every((key, index) => key === matches[index])) return
+    matches = keys
+    focus(matches)
+    card.classList.toggle('has-matches', matches.length > 0)
+  }
   function close() {
     guide = undefined
     next = false
     card.hidden = true
-    matches = []
-    focus(matches)
+    setMatches([])
   }
   function update(sample = guide && read()) {
     if (!guide) return
     const view = sample && guide.update(sample)
     if (!view) return close()
-    matches = view.keys
-    focus(matches)
+    setMatches(view.keys)
     if (title.textContent !== view.title) title.textContent = view.title
     if (detail.textContent !== view.detail) detail.textContent = view.detail
     next = view.done
     card.classList.toggle('is-done', next)
     const caption = next ? 'Next' : 'List'
     if (step.textContent !== caption) step.textContent = caption
-    step.hidden = !view.done && !matches.length
-    card.hidden = false
+    const hideStep = !view.done && !matches.length
+    if (step.hidden !== hideStep) step.hidden = hideStep
+    if (card.hidden) card.hidden = false
   }
   function start(kind?: string) {
     const sample = read()

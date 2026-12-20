@@ -209,13 +209,16 @@ test('A31: Your server with its state, then Account, Memory and Photos for 3D, t
   assert.equal(page.querySelector('[role="switch"]')?.getAttribute('aria-checked'), 'true')
   assert.ok(rowTitled(page, 'Delete photos this phone sent')?.classList.contains('is-danger'), 'a red icon, Text words')
   assert.deepEqual(lists[1]!.querySelectorAll('.fp-row-title').map(text), [
-    'Location', 'Appearance', 'Scan environment', 'Help and tips', 'Privacy policy', 'Account and deletion', 'Legal notices', 'Other devices', 'About',
+    'Location', 'Appearance', 'Scan environment', 'Help and tips', 'Privacy policy', 'Legal notices', 'Other devices', 'About',
   ])
   assert.equal(text(rowTitled(page, 'Appearance')?.querySelector('.fp-row-value')), 'Match phone')
   assert.equal(rowTitled(page, 'Appearance')?.querySelectorAll('.fp-row-trail').length, 1, 'a value and a chevron')
-  for (const title of ['Help and tips', 'Privacy policy', 'Account and deletion', 'Legal notices']) rowTitled(page, title)!.click()
+  for (const title of ['Help and tips', 'Privacy policy', 'Legal notices']) rowTitled(page, title)!.click()
   rowTitled(page, 'Delete photos this phone sent')!.click()
-  assert.deepEqual(calls, ['help', 'privacy', 'accountDeletion', 'legal', 'deletePhotos'])
+  assert.deepEqual(calls, ['help', 'privacy', 'legal', 'deletePhotos'])
+  rowTitled(page, 'Account')!.click()
+  rowTitled(top(doc), 'Manage or delete account')!.click()
+  assert.deepEqual(calls.at(-1), 'accountDeletion')
 })
 
 test('the server\'s other states: not answering with Try again, Not working and No server yet', () => {
@@ -273,6 +276,7 @@ test('Memory not reachable takes a warning pill and says what waits; a waiting s
   assert.ok(memory.querySelector('.fp-pill')?.classList.contains('is-warning'))
   assert.equal(text(memory.querySelector('.fp-row-note')), 'beta-red can\'t reach your Memory right now. Sending to Memory waits until it can.')
   assert.equal(rowTitled(page, 'Account'), undefined, 'no account on a server with sign-in off')
+  assert.ok(rowTitled(page, 'Manage or delete account'), 'management is still available without server sign-in')
   const waiting = rowTitled(page, 'Scans on this phone (2)')!
   assert.equal(text(waiting.querySelector('.fp-row-meta')), 'Waiting to send to beta-red')
   waiting.click()
@@ -337,6 +341,21 @@ test('Account: signed in with what it found and Sign out; signed out with the li
   assert.deepEqual(page.querySelectorAll('p').map(text), ['Finds your server and Companion Memory on your account.'])
   page.querySelectorAll('button').find((button) => text(button) === 'Sign in with Companion Account')!.click()
   assert.deepEqual(calls, ['signOut', 'signIn'])
+})
+
+test('Account keeps access to waiting scans and management through a sign-in state change', () => {
+  const doc = pageWithHistory()
+  const { calls, handlers: h } = handlers()
+  const settings = openSettings(asDocument(doc), { ...VIEW, waiting: 2 }, h)
+  rowTitled(top(doc), 'Account')!.click()
+  const page = top(doc)
+  rowTitled(page, 'Scans on this phone (2)')!.click()
+  assert.deepEqual(calls, ['openWaiting'])
+  settings.update({ ...VIEW, account: { state: 'hidden' } })
+  assert.equal(rowTitled(page, 'Scans on this phone (2)'), undefined)
+  assert.doesNotMatch(text(page), /Signed in as|Sign in with Companion Account|Sign out/)
+  rowTitled(page, 'Manage or delete account')!.click()
+  assert.deepEqual(calls, ['openWaiting', 'accountDeletion'])
 })
 
 test('Scan environment shows on the phone server path, reflects the selection and hides for local naming', () => {
@@ -476,6 +495,7 @@ test('the model\'s source: what the store says, one download at a time that neve
 
 test('Other devices lists the three with a line each; About shows the version and Developer tools', () => {
   const doc = pageWithHistory()
+  Object.assign(doc.defaultView!, { navigator: { userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X)', maxTouchPoints: 0 } })
   const { calls, handlers: h } = handlers()
   openSettings(asDocument(doc), VIEW, h)
   rowTitled(top(doc), 'Other devices')!.click()
@@ -490,6 +510,29 @@ test('Other devices lists the three with a line each; About shows the version an
   for (const title of ['Camera check', 'Compass bench', 'Smoke page', 'Gimbal link']) rowTitled(tools, title)!.click()
   tools.querySelector('[role="switch"]')!.click()
   assert.deepEqual(calls, ['openTool:camera-check', 'openTool:compass-bench', 'openTool:smoke', 'openTool:gimbal', 'setAutoPhotos:false'])
+})
+
+test('only a workstation browser offers the local Gimbal link', () => {
+  for (const [navigator, available] of [
+    [{ userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)', maxTouchPoints: 10 }, true],
+    [{ userAgent: 'Mozilla/5.0 (X11; Linux x86_64)' }, true],
+    [{ userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17)' }, false],
+    [{ userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X)', maxTouchPoints: 5 }, false],
+    [{ userAgent: 'Mozilla/5.0 (Linux; Android 15)' }, false],
+    [{ userAgent: 'Mozilla/5.0 (X11; Linux x86_64)', userAgentData: { platform: 'Android' } }, false],
+    [{ userAgent: 'Mozilla/5.0 (X11; Linux x86_64) OculusBrowser/32.0' }, false],
+    [{ userAgent: 'Mozilla/5.0 (X11; Linux x86_64) PICO 4' }, false],
+    [{ userAgent: 'Mozilla/5.0 (X11; Linux x86_64) XREAL' }, false],
+    [{ userAgent: '' }, false],
+  ] as const) {
+    const doc = pageWithHistory()
+    Object.assign(doc.defaultView!, { navigator })
+    openSettings(asDocument(doc), VIEW, handlers().handlers)
+    rowTitled(top(doc), 'About')!.click()
+    rowTitled(top(doc), 'Developer tools')!.click()
+    assert.equal(!!rowTitled(top(doc), 'Gimbal link'), available, navigator.userAgent)
+    assert.ok(rowTitled(top(doc), 'Camera check'))
+  }
 })
 
 test('Back on Settings closes every page over it and says so once', () => {

@@ -211,7 +211,7 @@ function guidedSteps(): Record<string, string[]> {
 function guidedCopy(): Record<string, string> {
   const html = read('viewer.html')
   return Object.fromEntries(
-    [...html.matchAll(/<div class="processing-step"><div><strong>\d\. (\w+)<\/strong><span>([^<]*)<\/span>/g)].map((m) => [m[1]!.toLowerCase(), m[2]!]),
+    [...html.matchAll(/<div class="processing-step"><div><strong>(\w+)<\/strong><span>([^<]*)<\/span>/g)].map((m) => [m[1]!.toLowerCase(), m[2]!]),
   )
 }
 
@@ -241,7 +241,7 @@ test('source shape: the guided copy no longer claims a result the jobs it queues
   assert.doesNotMatch(read('viewer.html'), /check alignment/i)
 })
 
-test('source shape: the advanced job menu offers align-scan as the check it is, drops merge-points and extract-layers, and keeps the rest', () => {
+test('the advanced job menu offers alignment checks and no placeholder jobs by default', () => {
   const html = read('viewer.html')
   const menu = /<select class="ci-select" id="job-type"[^>]*>([\s\S]*?)<\/select>/.exec(html)?.[1]
   assert.ok(menu, 'the job menu moved')
@@ -257,8 +257,9 @@ test('source shape: the advanced job menu offers align-scan as the check it is, 
   assert.doesNotMatch(align[1], /^Align\b/i, 'not "Align scan": nothing is aligned until a person applies a proposal')
   // Two placeholders G22 named, which compute nothing, are no longer offered as if they did.
   for (const type of ['merge-points', 'extract-layers']) assert.ok(!offered.includes(type), `${type} has no worker and is still offered`)
-  for (const type of ['ingest', 'semantic-pass', 'depth-reconstruct', 'lingbot-map-reconstruct', 'splat-train', 'place-register']) {
-    assert.ok(offered.includes(type), `${type} is gone from the menu: only merge-points and extract-layers were meant to go`)
+  assert.ok(!offered.some(type => isPlaceholderJobType(type as WorldJobType)))
+  for (const type of ['depth-reconstruct', 'lingbot-map-reconstruct', 'splat-train', 'place-register']) {
+    assert.ok(offered.includes(type), `${type} is gone from the menu`)
   }
 })
 

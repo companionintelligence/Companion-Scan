@@ -4,10 +4,18 @@ Tap the green orb beside **More** during a walk or in the editor toolbar. Check 
 
 A useful first question is “What should I scan next?” Move to another part of the room and ask again. Each send takes a new snapshot. After saving, open that room in the editor and ask “Which objects still need review?” A saved answer can use positioned objects and measurements that a live walk lacks. The conversation starts fresh when the selected space changes. [Scope tests](../../tests/mock-scene-companion.spec.ts) and [evidence tests](../../tests/unit/node/scene_client.test.ts)
 
+## Continue a conversation
+
+Try **What changed?** during the same walk. Scan compares the current label counts with the last question's snapshot on this device. A different angle or a correction can change a count. Clearing the conversation discards that baseline. In the editor select two saved scans and choose **Compare these scans** to compare their positioned label counts by capture time. [Live comparison tests](../../tests/mock-rescan-guide.spec.ts) · [Saved comparison tests](../../tests/unit/server/scene_agent_routes.test.ts)
+
+The scanner refreshes its suggested tasks from the current tags when you reopen or clear the panel. A question can carry the last two exchanges in this space. The server can use your previous question to resolve “those” in “How many of those?” Counts come from the current snapshot. Unknown measurements, relative positions and item conditions need a separate check. [Follow-up tests](../../tests/unit/server/scene_agent_conversation.test.ts)
+
+Use the [ten offline rehearsals](../product/SCANNER_REHEARSALS.md) to try follow-ups, off-camera matches and the editor without connecting a device.
+
 ## Guide a walk
 
-1. Ask “What should I scan next?” and tap **Guide rescan**, or enter “Guide me” for the local shortcut. The guide checks tracking, surfaces, uncertain detections and coverage. In an immersive WebXR session use **More → Guide**. Use **End guide** to return to the regular controls.
-2. Try “Highlight chairs” and tap **Find chair**. The camera marks the matching tags. Unplaced objects may only appear in Things. A repeated label can represent multiple detections of one object.
+1. In the phone or browser scanner, send “What should I scan next?” to start guidance in the camera. Reopen Ask to read the response. **Guide rescan** and “Guide me” start the guide locally. It checks tracking, surfaces, uncertain detections and coverage. In an immersive WebXR session use **More → Guide**. Use **End guide** to return to the regular controls.
+2. Try “Highlight chairs” or choose **Find a tag** and select a name. The camera automatically marks matching tags. If the tag is outside the view, follow the direction when available or open **List**. Unplaced objects may only appear in Things. A repeated label can represent multiple detections of one object.
 3. When prompted, take a new view. The guide distinguishes a new sighting from a changed label and pauses if tracking is lost. Use **Next** to move on or **Dismiss guide** to stop. Guidance neither sends another question nor starts a recording.
 
 On Quest, use the wrist panel’s **Ask** while scanning. **Inventory**, **Rescan** and **Count tag** prepare a question. On supported devices **Dictate** fills the draft with one spoken phrase. Review it and choose **Send**. Use **Find** to inspect an available box in Scene. **Stop & save** stays within reach. [Quest controls](../targets/meta-quest.md) and [WebXR tests](../../tests/mock-webxr-session-panel.spec.ts)
