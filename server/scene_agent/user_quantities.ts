@@ -131,6 +131,13 @@ export function reportedCalculation(question: string, history: readonly Message[
   const previous = history.findLast(m => m.role === 'user')?.content
   const sensitive = /\b(?:safety|safe|dos(?:e|ing)|medicin\w*|medication\w*|prescription\w*|drug\w*|chemical\w*|electrical|voltage|load[- ]bearing|flammable|explosive\w*)\b/i
   if (sensitive.test(question) || (previous && sensitive.test(previous))) return null
+  // Two chronological readings can establish a signed difference only.
+  // Both units must be explicit. Do not infer safety or intervening values.
+  const readings = /^i (?:measured|logged|recorded) (-?\d{1,4}(?:\.\d{1,3})?) ?°?([cf]) (?:then|at (?:pickup|departure|start) and) (-?\d{1,4}(?:\.\d{1,3})?) ?°?\2(?: at (?:arrival|delivery|finish))?\. (?:give (?:only )?the change(?:, no advice)?\.?|what is the change\?)$/i.exec(question.trim())
+  if (readings) {
+    const delta = Math.round(Number(readings[3]) * 1000) - Math.round(Number(readings[1]) * 1000)
+    return (delta < 0 ? '−' : delta > 0 ? '+' : '') + Math.abs(delta) / 1000 + ' °' + readings[2].toUpperCase()
+  }
   const stock = inventoryDelta(question)
   if (stock) return stock
   const parsed = parse(question)

@@ -231,3 +231,49 @@ test('optical, tactile and ownership checks leave room for useful follow-ups', (
   assert.match(evidenceAnswer(facts, 'Which rope is softer to the touch?')!.answer, /touch/i)
   assert.match(evidenceAnswer(facts, 'Does the sign allow skating?')!.answer, /wording|text/i)
 })
+
+test('reason about a missing evidence channel before asking a model to infer its contents', () => {
+  const facts = liveFacts({ observations: [{kind:'book',count:2,uncertain:1}, {kind:'sign',count:2,uncertain:0}],
+    truncated:false, photos:12, tracking:true, planes:{floors:1,walls:3,ceilings:0} }, 'overview')
+  for (const [question, pattern] of [
+    ['Which boxes contain spare cables?', /contents/i],
+    ['Can you read the next number on the display?', /text|read/i],
+    ['Can the plaque identify the sculptor?', /text|read/i],
+    ['What photos should I take to document ownership?', /wide.*close/i],
+    ['Does that mean the museum has none at all?', /absence/i],
+    ['How many pottery wheels appear as detections?', /no.*pottery wheel/i],
+    ['Which folder has my initials?', /text|read/i],
+    ['Do you know whether the bags stayed warm?', /temperature/i],
+    ['Compare the flags to my last question.', /current.*previous/i],
+    ['What about now for books only?', /book.*2.*1|2.*book.*1/i],
+    ['Which of the machines is newer?', /age/i],
+  ] as const) assert.match(evidenceAnswer(facts, question)?.answer ?? '', pattern, question)
+  assert.equal(evidenceAnswer(facts, 'Which ingredients contain milk?'), null)
+  assert.equal(evidenceAnswer(facts, 'What about now for blue books only?'), null)
+  for (const draft of [
+    'I can check for additional angles.',
+    'The other sighting is considered certain.',
+    'The current coverage lacks ceiling views.',
+    'The screen tag shows 123.',
+    'The cue on screen is BK-2.',
+    'The sightings are identical observations.',
+    'There are two sightings with one requiring review. The other sighting is uncertain.',
+  ]) assert.ok(checkLiveAnswer(facts, draft), draft)
+})
+
+test('follow-ups offer the next verification step without trusting history for counts', () => {
+  const facts = liveFacts({ observations:[{kind:'desk',count:3,uncertain:2}, {kind:'shelf',count:1,uncertain:0}],
+    truncated:false, tracking:true, photos:3, planes:null }, 'overview')
+  const ask = (question:string, topic:string) => evidenceAnswer(facts, question, undefined, [
+    {role:'user', content:topic}, {role:'assistant',content:'I found 90 desks.'},
+  ])?.answer ?? ''
+  const flags = ask('Compare flags with my last question.', 'Review the desk tags.')
+  assert.match(flags, /desk.*2.*3|2.*3.*desk/)
+  assert.doesNotMatch(flags, /90|shelf/)
+  const age = ask('What steps would help me check?', 'Which cart is newer?')
+  assert.match(age, /1\..*date.*2\./is)
+  assert.doesNotMatch(age, /desk|shelf/)
+  const log = ask('I checked one. What should I mark as unknown?', 'Which cabinets contain bolts?')
+  assert.match(log, /unverified.*contents/i)
+  assert.doesNotMatch(log, /remaining two|desk|shelf/)
+})

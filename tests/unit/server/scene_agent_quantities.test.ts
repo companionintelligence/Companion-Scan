@@ -123,3 +123,29 @@ test('inventory arithmetic requires explicit verified counts and never supplies 
     'I counted 2 chairs plus 3 stools. How many seats are safe for children?',
   ]) assert.equal(reportedCalculation(q, []), null, q)
 })
+
+test('differences of explicit readings retain their dimension, sign and units', () => {
+  assert.equal(reportedCalculation('I logged 12 C at pickup and 8 C at arrival. Give only the change, no advice.', []), '−4 °C')
+  assert.equal(reportedCalculation('I measured 3.5 °F then 6 °F. What is the change?', []), '+2.5 °F')
+  assert.equal(reportedCalculation('I measured 18 C then 18 C. What is the change?', []), '0 °C')
+  for (const question of [
+    'I measured 3 C then 9 F. What is the change?',
+    'I measured 3 C then 9 C. Is this safe?',
+    'I recorded 4 C and discarded that note. Then 3 C. What is the change?',
+    'The tag reads 3 C then 6 C. What is the change?',
+  ]) assert.equal(reportedCalculation(question, []), null)
+})
+
+test('a requested note quotes short reported text without turning it into a camera reading', () => {
+  const cue = reportedCount('The cue I wrote down is AB-5, not AB-8. Draft a one-line message for the operator.')
+  assert.match(cue!, /wrote down.*AB-5.*not AB-8/)
+  assert.doesNotMatch(cue!, /screen|tag|confirmed|correct/i)
+  const note = reportedCount('I read TZ on the green one. Make a brief note stating just what I read.')
+  assert.match(note!, /read TZ on the green one/)
+  assert.doesNotMatch(note!, /bag|case|tag|screen|camera/i)
+  for (const q of [
+    'The PIN I wrote down is AB-5, not AB-8. Draft a one-line message for the operator.',
+    'I read LM on the blue one. Actually, I guessed. Make a brief note stating just what I read.',
+    'I read LM on the blue one. Send the note.',
+  ]) assert.equal(reportedCount(q), undefined)
+})

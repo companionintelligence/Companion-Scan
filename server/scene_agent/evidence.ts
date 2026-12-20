@@ -53,6 +53,10 @@ export function liveAnswerRisk(facts: SceneFacts, text: string) {
     const s = part.trim().replace(/\s+/g, ' ')
     if (!s || s.endsWith('?') || /^(?:if |you (?:said|mentioned|reported) |(?:check|verify|measure|confirm|ask) (?:whether|if|that) )/.test(s)) continue
     if (/\b(?:can't|cannot|couldn't|don't|doesn't|do not|does not|no way to|unable to) (?:tell|establish|verify|determine|know|confirm|show|prove|see|say)\b/.test(s)) continue
+    if (/\bi (?:can|will) (?:check|look|search) for (?:additional|other|new) (?:angles|views|photos)\b/.test(s)) return 'invented-view'
+    if (/\b(?:coverage lacks|no|without) (?:floor|ceiling|wall) views?\b/.test(s)) return 'plane-as-photo'
+    if (/\b(?:considered certain|identical observations|(?:other|remaining) sighting is uncertain)\b/.test(s)) return 'certainty'
+    if (/\b(?:(?:screen|display|sign|plaque) (?:tag )?(?:shows|says|reads)|on (?:the )?(?:screen|display|sign|plaque) is)\b/.test(s)) return 'reading'
     if (/\b(?:(?:sign|label|notice|plaque) (?:reads|says)|no (?:text|words|writing) (?:visible|can be seen|on the))\b/.test(s)) return 'reading'
     if (/\b(?:same size|too (?:wide|narrow|large|small|tall|short)|(?:will|would|can|cannot|can't|won't) (?:not )?fit (?:through|inside|in|under|between))\b/.test(s)) return 'measurement'
     if (/\b(?:single|one|only one) (?:photo |camera )?(?:angle|viewpoint)\b/.test(s) && /\b(?:limited|only|have|captured|from)\b/.test(s)) return 'viewpoint'
@@ -138,6 +142,8 @@ export function checkLiveAnswer(facts: SceneFacts, text: string, question = '') 
 /** Consume the whole count request. A qualifier after the noun matters just
  * as much as one before it ("chairs that are red", "apples do I need"). */
 function countSubject(query: string) {
+  const follow = /^what about now for ([a-z ]{1,64}) only[?!.]*$/.exec(query)
+  if (follow && requestedKind(follow[1])) return follow[1]
   const request = query.replace(/\s+/g, ' ').replace(/[.!?]+$/, '')
     .replace(/[.?!] (?:please )?(?:answer|respond)(?: with)? (?:just )?(?:a |the )?(?:number|count)(?: only)?$/, '')
     .replace(/^what does (?:the |this )?scan say about /, '')
@@ -148,6 +154,7 @@ function countSubject(query: string) {
   // The same evidence covers both the total and the number to review.
   return count[1]!
     .replace(/ there are$/, '')
+    .replace(/ appear as (?:detections|sightings|tags)$/, '')
     .replace(/[.?!] suggest a view for inspecting them$/, '')
     .replace(/ and how many (?:still )?need review$/, '')
     .replace(/ (?:so far|now|in this (?:scan|walk))$/, '')
@@ -316,6 +323,15 @@ export function evidenceAnswer(facts: SceneFacts, question: string, focus?: stri
     const calculation = reportedCalculation(question, history) ?? reportedInterval(question, history)
     if (calculation) return answer(calculation)
     const previous = history.findLast(m => m.role === 'user')?.content
+    if (/\bcompare\b.*\b(?:counts?|flags?|sightings?|tags?)\b.*\b(?:message|turn|question)\b/.test(query)) {
+      // Past messages can scope the subject, never supply a baseline count.
+      const kinds = mentionedKinds(query)
+      const subjects = kinds.size ? kinds : mentionedKinds(previous ?? '')
+      const rows = index.filter(row => subjects.has(row.kind))
+      return answer(['I have only the current tag snapshot. A previous chat reply is not a saved scan.',
+        ...rows.slice(0, 6).map(row => row.kind + ' · ' + row.uncertain + ' flagged of ' + row.count + ' sightings'),
+        'Compare two saved scans or provide both sets of counts.'].join('\n'))
+    }
     const breakdown = groupBreakdown(facts, query, previous)
     if (breakdown) return breakdown
     const missing = missingInput(query, previous)
