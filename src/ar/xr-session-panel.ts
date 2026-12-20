@@ -177,7 +177,6 @@ export class XrSessionPanel {
    */
   private walkPage: PanelWalk['page'] = 'walk'
   private fromAsk = false
-  private finding: string | null = null
   private thingPage = 0
   private thingLabels: string[] = []
   private lastThingsMs = -Infinity
@@ -423,16 +422,7 @@ export class XrSessionPanel {
       this.thingLabels = walkLabels(doc)
       this.lastThingsMs = this.lastFrameMs
     }
-    const walk = hud && readWalk(hud, this.walkPage, this.thingLabels, this.thingPage)
-    if (walk?.guide === 'available') this.finding = null
-    // The phone's visible rings and List are unavailable during immersion.
-    // Report placed XR tabs, never assert an occluded tag is currently in view.
-    if (walk && this.finding && !walk.blocked && !walk.hint && hud?.querySelector('.fp-guide.has-matches')) {
-      const placed = this.walkTags.highlightedCount()
-      walk.context = 'Find · ' + this.finding
-      walk.coach = placed > 1 ? `Check the ${placed} gold tags for duplicate sightings.`
-        : placed ? 'Look for the gold tag in the room.' : 'No 3D match nearby. Check Things.'
-    }
+    const walk = hud && readWalk(hud, this.walkPage, this.thingLabels, this.thingPage, this.walkTags, camera)
     return {
       ...(walk ? { walk } : {}),
       mode,
@@ -764,7 +754,6 @@ export class XrSessionPanel {
       return
     }
     if (action === 'guide' || action === 'dismiss-guide') {
-      this.finding = null
       this.doc.getElementById('camera-hud')?.querySelector('.fp-guide')?.dispatchEvent(new Event('scan:xr-' + action))
       this.walkPage = 'walk'
       return
@@ -776,7 +765,6 @@ export class XrSessionPanel {
       if (!name || !hud) return
       const request = new CustomEvent('scan:xr-find', { detail: name, cancelable: true })
       if (hud.dispatchEvent(request)) return this.say('Tag unavailable. Choose another.')
-      this.finding = name
       this.walkPage = 'walk'
       this.note = null
       this.thingLabels = []

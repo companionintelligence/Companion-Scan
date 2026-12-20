@@ -149,7 +149,12 @@ export class XrWalkTags {
   }
   update(eye: Vec3 | null, time: number, snapshot: () => SceneGraphSummary | null, lookup: Geometry): void {
     this.root.visible = !!eye
-    if (!eye) return
+    if (!eye) {
+      // A guide can end or tracking can reset while the tabs are hidden.
+      // Re-read them before the very first visible frame after recovery.
+      this.lastRead = -Infinity
+      return
+    }
     this.eye.copy(eye)
     if (time - this.lastRead >= 160) {
       this.lastRead = time
@@ -232,9 +237,11 @@ export class XrWalkTags {
       selected: this.selected === tag.key,
     }))
   }
-  highlightedCount() {
+  highlightedCount(keys: readonly string[]) {
+    if (!this.root.visible) return 0
     let n = 0
-    for (const { tag } of this.tabs.values()) if (tag.highlighted) n++
+    // The guide can switch before the next 160 ms tag refresh.
+    for (const key of keys) if (this.tabs.get(key)?.tag.highlighted) n++
     return n
   }
   dispose() {

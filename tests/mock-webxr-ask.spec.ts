@@ -86,6 +86,34 @@ for (const profile of ['Quest', 'PICO'] as const) {
 
 test.describe('PICO browser window in front of the immersive card', () => {
   test.use({ userAgent: 'Mozilla/5.0 (Linux; Android 16; Pico-emulator OS6.3.0; wv) Mobile VR', serviceWorkers: 'block' })
+  test('switching Find in the window replaces the immersive target and clears it on dismissal', async ({ page }) => {
+    await page.addInitScript(key => localStorage.setItem(key, 'off'), AUTO_CAPTURE_KEY)
+    await watchPanelCanvas(page)
+    await page.goto('/?ar=webxr&xrscene=on&mock=webxr&mockscene=room&onboarding=0')
+    await page.locator('#start-ar-btn').click()
+    const walk = async () => (await panel(page))?.state.walk
+    await expect.poll(async () => (await walk())?.things, { timeout: 30_000 }).toBe(2)
+    await pressButton(page, 'ask', 'hand')
+    await expect.poll(async () => (await walk())?.labels).toContain('sofa')
+    const sofa = (await panel(page))!.buttons.find(b => b.label === 'sofa')!
+    await pressButton(page, sofa.action, 'controller')
+    await expect.poll(async () => (await walk())?.context).toBe('Find · sofa')
+    await page.getByRole('button', { name: 'Hide XR panel' }).press('Enter')
+    await page.getByRole('button', { name: 'Ask Companion', exact: true }).press('Enter')
+    const chat = page.getByRole('dialog', { name: 'Ask Companion' })
+    await chat.getByRole('button', { name: 'Find a tag' }).press('Enter')
+    await chat.locator('.sc-picker').getByRole('button', { name: /table/i }).press('Enter')
+    await expect(page.locator('.fp-guide')).toContainText(/table/i)
+    await page.getByRole('button', { name: 'Show XR panel' }).press('Enter')
+    await expect.poll(async () => (await panel(page))?.placed).toBe(true)
+    await expect.poll(async () => (await walk())?.coach).toContain('gold tag')
+    await capture(page, 'pico-find-switched')
+    expect((await walk())?.context).toBe('Find · table')
+    await pressButton(page, 'dismiss-guide', 'controller')
+    await expect(page.locator('.fp-guide')).toBeHidden()
+    await expect.poll(() => page.evaluate(() => window.__xrSessionPanel?.tabs.some(t => t.highlighted))).toBe(false)
+  })
+
   test('window-only mode keeps guidance and tags, releases hidden targets and restores the XR panel', async ({ page }) => {
     await page.addInitScript(key => localStorage.setItem(key, 'off'), AUTO_CAPTURE_KEY)
     await page.goto('/?ar=webxr&xrscene=on&mock=webxr&mockscene=room&onboarding=0')
