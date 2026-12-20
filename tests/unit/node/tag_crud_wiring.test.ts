@@ -64,7 +64,8 @@ test('TAM-1: a scan delete the server answers by putting the replaced copy back 
 test('TAM-7: the editor\'s object saves name the revision they were made on, and Place saves the version they replace', () => {
   // The revision is the one drawn when the edit was made, not the one held when it is sent (src/viewer/edit-bases.ts; the
   // behaviour is in edit_conflict.test.ts, inputs 2 and 3). A save made at once takes the revision drawn when it is sent.
-  const post = functionBody(viewer, 'async function postEditPatch(body: PatchBody, base?: number): Promise<void> {')
+  const post = functionBody(viewer, 'async function postEditPatch(body: PatchBody, base?: number, immediate = false): Promise<void> {')
+  assert.match(post, /immediate \? noQueueHeaders\(\)/)
   assert.match(post, /body: JSON\.stringify\(\{ \.\.\.body, baseRevision: base \?\? movedNodeBase\(body\) \?\? editBases\.revision \}\)/)
   assert.doesNotMatch(viewer, /baseRevision: currentPatchRevision\(world\)/, 'never the revision of the world held when the save is sent')
   // Object fields: staged with the revision drawn then, sent with it, forgotten once nothing of them is left staged.
@@ -132,7 +133,7 @@ test('TAM-7: every world the editor takes draws the patches in it the editor has
     const after = viewer.slice(match.index! + match[0].length).split('\n').filter((line) => !line.trim().startsWith('//')).slice(0, 2).join('\n')
     assert.match(after, /drawTakenWorld\(/, `drawn after world = scopeWorldToActiveProject(${match[2]})`)
   }
-  const post = functionBody(viewer, 'async function postEditPatch(body: PatchBody, base?: number): Promise<void> {')
+  const post = functionBody(viewer, 'async function postEditPatch(body: PatchBody, base?: number, immediate = false): Promise<void> {')
   assert.match(post, /if \(drawTakenWorld\(payload\.patch \?\? null\)\) refreshPanel\(\)/, 'the answer\'s own patch is on screen already')
   assert.match(functionBody(viewer, 'async function takeRemotePatches('), /drawTakenWorld\(null, scans\.map\(\(scanId\) => scanId \|\| null\)\)/)
   const draw = functionBody(viewer, 'function drawTakenWorld(')
@@ -142,7 +143,7 @@ test('TAM-7: every world the editor takes draws the patches in it the editor has
 
 test('TAM-7: a save refused for a conflict drops the refused value before the other person\'s is drawn, and is not sent again', () => {
   // The behaviour of each step is in edit_conflict.test.ts; these are the lines of viewer.ts that take them.
-  const post = functionBody(viewer, 'async function postEditPatch(body: PatchBody, base?: number): Promise<void> {')
+  const post = functionBody(viewer, 'async function postEditPatch(body: PatchBody, base?: number, immediate = false): Promise<void> {')
   assert.match(post, /const fields = reply\.conflicts\.length > 0 \? conflictingFields\(body, reply\.conflicts\) : null\n\s+if \(gen === worldGen\) takeEditRefusal\(body, reply, fields\)/)
   // Dropped first: the redraw lays whatever is still staged over the world the refusal answered with.
   const refusal = functionBody(viewer, 'function takeEditRefusal(body: PatchBody, reply: RefusalReply, fields: string[] | null): void {')
@@ -176,7 +177,8 @@ test('TAM-14: the Undo button is in the top bar, which nothing closes and asks t
   const button = html.indexOf('id="edit-undo-btn"')
   assert.ok(bar > 0 && button > bar && html.indexOf('id="main-area"') > button)
   assert.match(viewer, /document\.getElementById\('edit-undo-btn'\)\?\.addEventListener\('click', \(\) => void undoObjectEdit\(\)\)/)
-  const undo = functionBody(viewer, 'async function undoObjectEdit(): Promise<void> {')
+  const undo = functionBody(viewer, 'async function undoObjectEdit(immediate = false): Promise<void> {')
+  assert.match(undo, /immediate \? noQueueHeaders\(\)/)
   assert.match(undo, /\/patches\/revert`/)
   assert.match(undo, /await requestObjectRevert\(/)
   // A change the server keeps no patch of is saved back instead (undoSetting).
