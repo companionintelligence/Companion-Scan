@@ -105,6 +105,36 @@ class GroundedBatch(unittest.TestCase):
         self.assertEqual(encoder.call_count, 7)
 
     @unittest.skipIf(np is None, "NumPy and Pillow are needed for image tests")
+    def test_competing_edges_ignore_small_foreground_objects_in_full_frame_coordinates(self):
+        from PIL import Image, ImageDraw
+
+        # Two identical grids. The detector tells us which is a smaller
+        # foreground object. Either side may be obscured, even after resizing.
+        image = Image.new("L", (288, 180), 38)
+        draw = ImageDraw.Draw(image)
+        for left in (40, 180):
+            for y in range(46, 129, 11):
+                draw.rectangle((left, y, left+73, y+2), fill=220)
+            for x in range(left, left+75, 24):
+                draw.rectangle((x, 42, x+1, 134), fill=220)
+        for scale in (1, 2):
+            frame = image.resize((288*scale, 180*scale), Image.Resampling.NEAREST)
+            original = frame.tobytes()
+            baseline = shelf_region(frame)
+            self.assertIsNotNone(baseline)
+            for x in (51, 187):
+                with self.subTest(scale=scale, x=x):
+                    box = dict(label="drill", bbox=[x*scale, 60*scale, 42*scale, 42*scale])
+                    region = shelf_region(frame, [box])
+                    self.assertIsNotNone(region)
+                    self.assertEqual(region[0] > frame.width/2, x == 51)
+                    for label in ("shelf", "shelving unit"):
+                        self.assertEqual(shelf_region(frame, [dict(box, label=label)]), baseline)
+            wide = dict(label="workbench", bbox=[0, 0, frame.width, frame.height])
+            self.assertEqual(shelf_region(frame, [wide]), baseline)
+            self.assertEqual(frame.tobytes(), original)
+
+    @unittest.skipIf(np is None, "NumPy and Pillow are needed for image tests")
     def test_shelf_requires_geometry_then_a_real_detector_hit(self):
         from PIL import Image, ImageDraw
 
@@ -218,6 +248,7 @@ class GroundedBatch(unittest.TestCase):
         detector.shelf_boxes.assert_not_called()
         detector.focused_boxes.return_value = (64, 48, full[:-1])
         result = detect_boxes(b"photo", focus, .3, detector, focus)[2]
+        detector.shelf_boxes.assert_called_once_with(b"photo", .3, full[:-1])
         self.assertEqual(result[:-1], full[:-1])
         self.assertEqual(result[-1]["label"], "shelving unit")
 

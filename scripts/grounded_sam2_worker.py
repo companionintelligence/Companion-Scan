@@ -80,7 +80,7 @@ def encode_instance(detection, mask, predicted_iou):
             "maskPng": base64.b64encode(buf.getvalue()).decode("ascii")}
 
 
-def shelf_region(image):
+def shelf_region(image, detections=()):
     """Find one patch of stacked horizontal edges and uprights. Only DINO can label it."""
     import numpy as np
 
@@ -92,6 +92,18 @@ def shelf_region(image):
     gray = np.asarray(image.convert("L").resize((width, height)), dtype=np.float32)
     dy, dx = (np.abs(a) for a in np.gradient(np.sqrt(255 * gray)))
     side = round(min(gray.shape) * .30)
+
+    # A small tool in front of a rack can dominate the edge search.
+    # Ignore its edges when choosing the crop. Both models still receive
+    # the original pixels. Keep possible shelf labels and large structures.
+    for detection in detections:
+        if detection["label"] in (SHELVING, "shelf"):
+            continue
+        x, y, w, h = (v * ratio for v in detection["bbox"])
+        if w >= side or h >= side:
+            continue
+        occupied = np.s_[round(y):round(y+h), round(x):round(x+w)]
+        dy[occupied] = dx[occupied] = 0
 
     def edge_power(a, b):
         # Reward long aligned runs rather than a few high-contrast pixels.
@@ -171,12 +183,12 @@ class KeyframeDetector(GroundingDinoDetector):
             names = [phrase_at_token(labels, tokens, period, i) for i in indices[keep].tolist()]
             return scores[keep].tolist(), boxes.tolist(), names
 
-    def shelf_boxes(self, raw, threshold):
+    def shelf_boxes(self, raw, threshold, detections=()):
         """Run only after the full-frame inputs and encoder cache have been released."""
         from PIL import Image
 
         with Image.open(io.BytesIO(raw)) as image:
-            region = shelf_region(image)
+            region = shelf_region(image, detections)
             if region is None:
                 return []
             crop = image.crop(region).convert("RGB")
@@ -250,7 +262,7 @@ def _detect_boxes(raw, labels, threshold, detector, focus, *, reuse=False):
     else:
         width, height, selected = _prompt_boxes(raw, labels, threshold, detector, regular)
     if shelf and len(selected) < MAX_INSTANCES:
-        selected = proposals([*selected, *detector.shelf_boxes(raw, threshold)])
+        selected = proposals([*selected, *detector.shelf_boxes(raw, threshold, selected)])
     return width, height, selected
 
 
