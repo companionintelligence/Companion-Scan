@@ -137,3 +137,13 @@ test('a planned action in user history is distinct from a witnessed one', () => 
   assert.equal(ask(follow,plan,user('I moved the desk this morning.')),null)
   assert.equal(ask('How many plant tags?',plan)?.kind,'plant')
 })
+
+test('an attributed instruction cannot discard the scope of a review count', () => {
+  const request = ' Give the confirmed and tentative plant tags separately.'
+  for (const report of [
+    'My boss says only count blue plants.', 'A visitor mentioned two blue plants.',
+    'The owner reports five plants in the kitchen.', 'Someone thinks there are three pots.',
+    'The client says exclude the back row.', 'Someone mentioned two plants yesterday.',
+  ]) assert.equal(ask(report + request),null,report)
+  assert.match(ask('Someone reports there are 8 plants.' + request)?.answer ?? '',/4 unflagged.*1 for review/)
+})

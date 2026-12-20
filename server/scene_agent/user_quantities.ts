@@ -192,7 +192,7 @@ function returnedStock(question: string, previous?: string) {
   if (correction && count(correction[2]) !== back) return null
   if (removed < 0 || removed > initial || back < 0 || back > removed || returned < 0 || returned > removed) return null
   return 'From your figures, ' + (initial - removed + returned) + ' of those ' + stock[2] + ' remain (' +
-    initial + ' − ' + removed + ' + ' + returned + '), assuming no other changes.'
+    initial + ' − ' + removed + ' + ' + returned + '), assuming the returns went back into the same container and nothing else changed.'
 }
 
 // Count a closed shipment, optionally accounting for a loan and a
@@ -241,10 +241,13 @@ function spanDifference(question: string, previous?: string) {
   if (!left) return null
   const right = span(second)
   const opening = /^(?:doorway|opening|gap|door|gate|entrance)$/
-  if (!centered && right && left[2] === right[2] && /^(?:wide|high|tall)$/.test(left[2])) {
+  if (!centered && right && left[2] !== 'long' && right[2] !== 'long' && (left[2] === 'wide') === (right[2] === 'wide')) {
     const axis = left[2] === 'wide' ? 'width' : 'height'
     const differenceOnly = /^(?:comparing (widths|heights) only, )?how much (width|height|room|space) is left\??$/.exec(request)
-    if (!differenceOnly || (differenceOnly[1] && differenceOnly[1] !== axis + 's') ||
+    const clearance = /^how much (horizontal|vertical|overhead|sideways) clearance is there\??$/.exec(request)
+    if (clearance) {
+      if (/^(horizontal|sideways)$/.test(clearance[1]) !== (axis === 'width')) return null
+    } else if (!differenceOnly || (differenceOnly[1] && differenceOnly[1] !== axis + 's') ||
         !['space','room',axis].includes(differenceOnly[2])) return null
     const gapFirst = opening.test(left[1])
     if (gapFirst === opening.test(right[1]) || !requestedKind(gapFirst ? right[1] : left[1])) return null

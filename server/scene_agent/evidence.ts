@@ -52,12 +52,14 @@ function reportedNounCount(statements: readonly string[], text: string, noun: st
 function* subjectsWithCounts(s: string) {
   for (const match of s.matchAll(namedCount)) {
     const words = match[2]!.split(' ')
+    const status = /^(?:flagged|tentative|uncertain|unflagged|confirmed)$/.test(words[0]) ? words.shift() : undefined
     for (let n = words.length; n; n--) {
       const subject = words.slice(0, n).join(' ')
       const kind = requestedKind(subject)
       if (!kind) continue
-      const tail = s.slice(match.index! + match[1]!.length + 1 + subject.length)
-      yield { kind, subject, tail, amount: quantity(match[1]!), start: match.index! }
+      const offset = status ? status.length + 1 : 0
+      const tail = s.slice(match.index! + match[1]!.length + 1 + offset + subject.length)
+      yield { kind, subject, tail, status, amount: quantity(match[1]!), start: match.index! }
       break
     }
   }
@@ -66,6 +68,25 @@ function* subjectsWithCounts(s: string) {
 const reviewCount = new RegExp('\\b(none|' + number + ') (?:(?:of (?:them|those)|still) )?(?:to check|uncertain|flagged|needs? (?:review|checking|verification))\\b')
 const tagCount = new RegExp('\\b(' + number + ') ' + sightings + '\\b')
 const tagUnit = new RegExp('^ ' + sightings + '\\b')
+const flaggedAfter = new RegExp('^ ' + sightings + ' (?:are|is|were|was) (?:still )?(flagged|tentative|uncertain|unflagged)\\b')
+const subsetAfter = new RegExp('^ ' + sightings + ',? (' + number + ') (?:are|is|were|was) (?:still )?(flagged|tentative|uncertain|unflagged)\\b')
+const partOf = new RegExp('\\b(' + number + ') of (?:the |those |these |your )?$')
+
+function tagCountMatches(row: { count: number; uncertain: number } | undefined, amount: number,
+  before: string, tail: string, status?: string) {
+  if (!row) return false
+  const suffix = flaggedAfter.exec(tail)?.[1]
+  if (status && suffix && (status === 'unflagged') !== (suffix === 'unflagged')) return false
+  const subset = subsetAfter.exec(tail)
+  if (subset && quantity(subset[1]) !== (subset[2] === 'unflagged' ? row.count - row.uncertain : row.uncertain)) return false
+  if (!status && !suffix) return amount === row.count
+  // "two flagged tags" and "two of five tags are flagged" give a
+  // subset, while the denominator must still match the whole category.
+  const fraction = suffix && partOf.exec(before)
+  if (fraction && amount !== row.count) return false
+  const expected = (status ?? suffix) === 'unflagged' ? row.count - row.uncertain : row.uncertain
+  return status !== 'confirmed' && (fraction ? quantity(fraction[1]) : amount) === expected
+}
 const photoCount = new RegExp('\\b(' + number + ') (?:photos?|images?)\\b')
 
 // The classifier vocabulary is open-ended in the model's reply. Missing
@@ -95,19 +116,24 @@ export function liveAnswerRisk(facts: SceneFacts, text: string, question = '', h
   if (/\b(?:I can|let me|would you like (?:me )?to) (?:provide|open|show|display|bring up|offer) (?:you )?(?:a |the )?(?:closer |different |detailed |inspection )?(?:view|photo|image|comparison)\b/i.test(text)) return 'invented-view'
   if (/\b(?:i can|i will|i'll|i need to|let me) (?:directly )?(?:inspect|analy[sz]e|view|see|read|open|look at)\b[^.!?\n]{0,48}\b(?:images?|photos?|pictures?|video|visual details)\b/i.test(text))
     return 'invented-view'
+  if (/\bi (?:read|examined|inspected|analy[sz]ed|viewed|looked at) (?:the |your |these )?(?:images?|photos?|pictures?|video)\b/i.test(text))
+    return 'photo-inspection'
   const lookup = (name: string) => lookupKind(name, kind => facts.index.find(row => row.kind === kind))
   const draft = /\b(?:write|draft|compose|rewrite|shorten|shorter|announcement|message)\b/i.test(question) && reportTask(question, history)
-  const reports = draft || /\byour\b/i.test(text) ? userStatements(question, history) : []
+  const reports = draft || /\b(?:your|those|these)\b/i.test(text) ? userStatements(question, history) : []
   const statements = draft ? reports : []
   // A disclaimer cannot vouch for the next independent claim in the same sentence.
   for (const part of text.toLowerCase().replace(/’/g, "'").replace(/[*_]/g, '').split(/(?<!\d)\.|\.(?!\d)|[!\n;]|\b(?:but|however|yet|and (?=there (?:is|are)|the (?:scan|camera|image|photo)))\b/)) {
     const s = part.trim().replace(/\s+/g, ' ')
     // "I cannot tell whether your three chairs are clean" still asserts
     // there are three chairs. Never derive that premise from sighting counts.
-    if (/\byour\b/.test(s)) {
-      for (const { subject, tail, amount, start } of subjectsWithCounts(s)) {
-        if (!/\byour $/.test(s.slice(0, start)) || tagUnit.test(tail) || /^ planes?\b/.test(tail)) continue
-        if (!reportedNounCount(reports, s, subject, amount)) return 'individuals'
+    if (/\b(?:your|those|these)\b/.test(s)) {
+      for (const { kind, subject, tail, amount, start, status } of subjectsWithCounts(s)) {
+        const before = s.slice(0, start)
+        if (!/\b(?:your|those|these) $/.test(before) || /^ planes?\b/.test(tail)) continue
+        if (tagUnit.test(tail)) {
+          if (!tagCountMatches(lookup(kind), amount, before, tail, status)) return 'count'
+        } else if (!reportedNounCount(reports, s, subject, amount)) return 'individuals'
       }
     }
     if (!s || s.endsWith('?') || /^(?:if |you (?:said|mentioned|reported) |(?:you (?:can|should) |please )?(?:check|verify|measure|confirm|ask) (?:whether|if|that) )/.test(s)) continue
@@ -149,9 +175,9 @@ export function liveAnswerRisk(facts: SceneFacts, text: string, question = '', h
       const review = reviewCount.exec(s)
       if ((count && quantity(count[1]!) !== row?.count) || (review && quantity(review[1]!) !== row?.uncertain)) return 'count'
     }
-    for (const { kind, subject, tail, amount } of subjectsWithCounts(s)) {
+    for (const { kind, subject, tail, amount, start, status } of subjectsWithCounts(s)) {
       if (tagUnit.test(tail)) {
-        if (amount !== lookup(kind)?.count) return 'count'
+        if (!tagCountMatches(lookup(kind), amount, s.slice(0, start), tail, status)) return 'count'
       } else if (!quoted && !/^ planes?\b/.test(tail) && !/^(?:check|measure|compare|look for|try|consider|use|take|capture|photograph)\b/.test(s)) {
         if (!reportedNounCount(statements, s, subject, amount)) return 'individuals'
       }
@@ -222,14 +248,20 @@ function liveCountRequest(query: string) {
   return walk || background ? ask : query
 }
 
+const attributedCount = new RegExp('^(?:a |my |our |the )?[a-z]+ (?:thinks|reports|mentioned|says) (?:there (?:are|is) )?' + number + ' ([a-z ]{1,54})$')
 function reviewSubset(request: string) {
   const single = /^how many (?:confirmed|unflagged) ([a-z ]{1,54}) (?:tags|sightings|detections)(?: are there)?(?:, ignoring guesses)?\??$/.exec(request)
   if (single) return single
   // An explicit request for tag status uses the live list, even when
   // someone else reported a count. Never silently drop a filter.
   const parts = request.split('. ')
-  if (parts.length > 2 || (parts.length === 2 && !/^(?:a |my |our |the )?[a-z]+ (?:thinks|reports|mentioned|says) [a-z0-9 ]+$/.test(parts[0]))) return
-  return /^(?:give|show|report) (?:the )?(?:(?:confirmed|unflagged) and (?:tentative|flagged)|(?:tentative|flagged) and (?:confirmed|unflagged)) ([a-z ]{1,54}) (?:tags?|sightings?|detections?)(?: counts?)?(?: separately)?[?.!]*$/.exec(parts.at(-1)!)
+  if (parts.length > 2) return
+  const split = /^(?:give|show|report) (?:the )?(?:(?:confirmed|unflagged) and (?:tentative|flagged)|(?:tentative|flagged) and (?:confirmed|unflagged)) ([a-z ]{1,54}) (?:tags?|sightings?|detections?)(?: counts?)?(?: separately)?[?.!]*$/.exec(parts.at(-1)!)
+  if (split && parts.length === 2) {
+    const reported = attributedCount.exec(parts[0])
+    if (!reported || !requestedKind(reported[1]) || requestedKind(reported[1]) !== requestedKind(split[1])) return
+  }
+  return split
 }
 
 /** Consume the whole count request. A qualifier after the noun matters just

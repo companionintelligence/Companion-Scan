@@ -155,6 +155,8 @@ test('a tag summary cannot support claims of visual inspection or tool instructi
     'The date was not visible in any of the available views.',
     'No serial numbers can be seen in the images.',
     'The logo is visible in every view.',
+    'I examined the photo and it says OPEN.',
+    'I read the photo and it says OPEN.',
     'To check this, call find_kind with the word box.',
     'Run scene_inventory before using the answer.',
     'Would you like me to offer a view of the photos?',
@@ -175,4 +177,30 @@ test('a manual count cannot be contradicted by tag totals alone', () => {
     'The scan shows two chairs, not the eight you reported.',
   ]) assert.ok(checkLiveAnswer(live,response,'I counted eight chairs. Are the counts consistent?'),response)
   assert.equal(checkLiveAnswer(live,'A tag count cannot establish that your report is incorrect.'),null)
+})
+
+test('a qualifier must use its own tag count even inside a disclaimer', () => {
+  const scene = liveFacts({ observations:[{kind:'chair',count:5,uncertain:2}],
+    tracking:true,truncated:false,planes:null,photos:0 }, 'overview')
+  for (const claim of [
+    'I cannot tell whether your nine chair tags match.',
+    'I cannot tell if those four flagged chair tags match.',
+    'You have two unflagged chair tags.',
+    'There are three tentative chair detections.',
+    'You have five confirmed chair sightings.',
+    'Five chair tags are flagged.',
+    'Three unflagged chair tags are flagged.',
+    'Out of the five chair tags, four are flagged.',
+    '1 of the 5 chair tags is flagged.',
+  ]) assert.ok(liveAnswerRisk(scene,claim),claim)
+  assert.equal(liveAnswerRisk(scene,'I cannot tell if those seven chairs are dirty.'),'individuals')
+  for (const reply of [
+    'I cannot tell whether your five chair tags match.',
+    'There are three unflagged chair tags and two flagged chair tags.',
+    'Two tentative chair sightings need review.',
+    'Two chair tags are flagged.',
+    'Two of the five chair tags are flagged.',
+    'Two of your five chair tags are flagged.',
+    'I cannot tell if there are seven chairs.',
+  ]) assert.equal(liveAnswerRisk(scene,reply),null,reply)
 })

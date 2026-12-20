@@ -239,7 +239,7 @@ test('returned units are a subset of items removed from the same bin', () => {
   const revise = 'Correction, only two went back, not five. What is the revised count?'
   assert.match(reportedCalculation(revise,[user(start),assistant('You returned one.')])!, /14.*21 − 9 \+ 2/)
   const storage = 'I counted 31 boxes in storage. I handed out 10 and received three back. How many boxes do I have in storage now?'
-  assert.match(reportedCalculation(storage,[])!, /24.*boxes/)
+  assert.match(reportedCalculation(storage,[])!, /24.*boxes.*same container/)
   assert.match(reportedCalculation(start.replace('plastic trays','empty trays').replace('We removed','We later removed'),[])!, /17.*trays/)
   for (const question of [
     start.replace('bin now','box now'), start.replace('many trays','many bottles'), start.replace('plastic trays','plastic tags'),
@@ -258,6 +258,12 @@ test('two reported spans use matching axes and never imply fit', () => {
   const width = 'My box is 90 cm wide. The doorway is 1.2 m wide. Comparing widths only, how much room is left?'
   assert.match(reportedCalculation(width,[])!, /0\.3 m.*width.*cannot establish.*fit/i)
   assert.match(reportedCalculation(width.replace('90 cm', '130 cm'),[])!, /0\.1 m.*short/i)
+  const horizontal = 'The opening is 95 cm wide. My chair is 78 cm wide. How much horizontal clearance is there?'
+  const vertical = 'The doorway is 180 cm high. The chair is 160 cm tall. Comparing heights only, how much room is left?'
+  assert.match(reportedCalculation(horizontal,[])!, /0\.17 m.*width.*cannot establish/)
+  assert.match(reportedCalculation(vertical,[])!, /0\.2 m.*height.*cannot establish/)
+  assert.equal(reportedCalculation(horizontal.replace('horizontal','vertical'),[]),null)
+  assert.equal(reportedCalculation(vertical.replace('tall','long'),[]),null)
   const length = 'My tape says the kitchen table is 207 cm long. I have a 1.6 m runner. How much of the length is uncovered in total?'
   assert.match(reportedCalculation(length,[])!, /0\.47 m.*uncovered/)
   const follow = 'If I center it, how much is showing at each end?'
