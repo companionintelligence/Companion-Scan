@@ -1,4 +1,10 @@
-/** Only reviewed current claims and safe identity fields cross this boundary. Never forward raw graph extras. */
+/**
+ * Only reviewed current claims and safe identity fields cross this boundary. Never forward raw graph extras.
+ * The answer goes to the agent's model, which may be hosted, so the text a person typed on an object stays here. An
+ * overlay (a dashboard, a label or a note, each with a typed title) passes as its kind alone. A state value passes only
+ * when it is true, false or a number. Object names and state keys are names and still pass
+ * (docs/operations/AGENT_MCP.md, "What an agent's model can see").
+ */
 import { z } from 'zod'
 import { querySceneGraph, sceneNeighbors } from '../scene_graph/graph.ts'
 import { NOT_PLACE_CONTENTS } from './place_facts.ts'
@@ -20,8 +26,10 @@ export const sceneOutput = {
       reviewRequired: z.boolean(),
       stale: z.boolean(),
       position: positionFigureSchema.nullable(),
-      state: z.array(z.object({ key: z.string(), value: z.string(), observedAt: z.string() })),
-      overlays: z.array(z.object({ kind: z.string(), title: z.string() })),
+      state: z.array(
+        z.object({ key: z.string(), value: z.union([z.boolean(), z.number()]).nullable(), observedAt: z.string() }),
+      ),
+      overlays: z.array(z.object({ kind: z.string() })),
     }),
   ),
   relations: z.array(
@@ -29,6 +37,16 @@ export const sceneOutput = {
   ),
   neighbors: z.array(z.object({ id, label: z.string(), reviewRequired: z.boolean(), distance: figureSchema })),
   notes: z.array(z.string()),
+}
+
+const NUMBER = /^-?\d+(?:\.\d+)?$/
+
+/** A state value as the agent may see it: true, false or a number. Anything else is a person's text and is withheld (null). */
+function stateValueForAgent(value: string): boolean | number | null {
+  const word = value.trim().toLowerCase()
+  if (word === 'true' || word === 'false') return word === 'true'
+  const number = NUMBER.test(word) ? Number(word) : NaN
+  return Number.isFinite(number) ? number : null
 }
 
 export function sceneGraphForAgent(place: string, graph: SceneGraph, query: SceneGraphQuery) {
@@ -62,11 +80,13 @@ export function sceneGraphForAgent(place: string, graph: SceneGraph, query: Scen
                 frame: 'place',
               }
             : null,
-        state: [...state.values()].slice(-16).map(({ key, value, observedAt }) => ({ key, value, observedAt })),
+        state: [...state.values()]
+          .slice(-16)
+          .map(({ key, value, observedAt }) => ({ key, value: stateValueForAgent(value), observedAt })),
         overlays: selected.annotations
           .filter((a) => a.nodeId === n.id && !a.stale)
           .slice(0, 8)
-          .map(({ kind, title }) => ({ kind, title })),
+          .map(({ kind }) => ({ kind })),
       }
     }),
     relations: selected.relations
@@ -83,6 +103,7 @@ export function sceneGraphForAgent(place: string, graph: SceneGraph, query: Scen
     notes: [
       'A candidate needs review. Relations and state are operator observations. Distance by itself does not establish a relationship.',
       'Positions are in the Place display scene. Positions without a shared metric frame are omitted.',
+      'Overlay text and state values written as words stay in the Place editor. An overlay shows only its kind. A state value is true, false or a number; one a person wrote as words is null.',
     ],
   }
 }
