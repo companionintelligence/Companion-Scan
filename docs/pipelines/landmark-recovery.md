@@ -78,6 +78,30 @@ models. Each version ran once under shared load. Initial detection, network
 transfer and Hub queue time are excluded. The extra crops cost compute.
 Measure whole jobs on the intended pool before enabling this for every scan.
 
+## Audit gains across two recovery runs
+
+The [paired scorer](../../tests/support/compare_field_recovery.py) compares two
+complete focused passes on the same device backend. Give it the
+[prepared deck](../testing/ASK_SIMULATION.md), two roots containing
+`<scene>/focus.json` and a new output path. The scorer checks the original
+pixels, camera views, model revisions, thresholds and prompts before writing
+a CSV and a summary. It leaves the input runs unchanged.
+
+~~~sh
+python tests/support/compare_field_recovery.py "$FIELD" "$BEFORE" "$AFTER" "$REPORT"
+python -m unittest discover -s tests/unit/python -p test_compare_field_recovery.py
+~~~
+
+Count the repeated observations of one marked position in a panorama as
+one group. Keep video timepoints separate because their subjects can move.
+For this Apple replay, the number of groups matched at least once rose from
+170 to 171 out of 176. The branch in Pathway Morning was newly visible to
+the detector in four of four eligible views. The other nine gains recovered
+additional views of marks already matched somewhere. Five groups remain
+unseen, including moss, a tree stump and a crate. These group IDs track
+the test annotations. They cannot identify the same physical object across
+different panoramas.
+
 ## Earlier recovery baseline
 
 The 44-scene replay used 220 photos and 600 positive landmark checks.
