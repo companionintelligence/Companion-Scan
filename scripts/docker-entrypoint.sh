@@ -11,6 +11,10 @@
 # folder's own file system. If a change fails (a mount that refuses chown, such as NFS with root_squash), the server
 # runs as root as it did before and the log says why: the data then stays writable.
 #
+# A certificate of the operator's own (TLS_CERT_FILE, TLS_KEY_FILE) is never given: it is read where it is, maybe from a
+# folder other services share. When node cannot read it (a key at mode 600 that root owns), the server runs as root
+# too, as before, so HTTPS still starts.
+#
 # Started as another user (docker run --user, or `user:` in a compose file), it runs the command as that user and
 # changes nothing.
 #
@@ -41,8 +45,15 @@ done
 # PROJECTS_FILE unset keeps the Places file in the worlds folder (server/places_file.ts).
 if [ -n "${PROJECTS_FILE:-}" ]; then give "$(dirname "$PROJECTS_FILE")"; fi
 
+for file in "${TLS_CERT_FILE:-}" "${TLS_KEY_FILE:-}"; do
+  if [ -n "$file" ] && [ -e "$file" ] && ! setpriv --reuid=node --regid=node --init-groups -- test -r "$file"; then
+    say "the node user cannot read $file, named by TLS_CERT_FILE or TLS_KEY_FILE"
+    given=0
+  fi
+done
+
 if [ "$given" = 0 ]; then
-  say "could not give the node user every data folder (above), so the server runs as root, as before this image"
+  say "the node user could not have every file the server needs (above), so the server runs as root, as before this image"
   exec "$@"
 fi
 export HOME=/home/node USER=node LOGNAME=node

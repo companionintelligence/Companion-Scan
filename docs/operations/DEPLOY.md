@@ -98,8 +98,10 @@ The server runs as the image's `node` user (uid 1000), not root. At each start t
 such as those the server wrote as root under earlier images. Every start walks those folders. Only
 the first one after the update changes anything: some seconds for a scans folder of hundreds of
 thousands of files. A volume that refuses `chown` (read-only, or NFS with `root_squash`) leaves the
-server running as root, as before, with a line in the log that says so. Started with `--user`, the image
-runs as that user and changes nothing.
+server running as root, as before, with a line in the log that says so. So does a `TLS_CERT_FILE` or
+`TLS_KEY_FILE` that `node` cannot read, such as a key at mode 600 that root owns: the image reads your
+certificate where it is and never changes its owner. Started with `--user`, the image runs as that user
+and changes nothing.
 
 A container keeps only what is on a volume. The Places (names, addresses, map positions, areas and floors) are
 `places/projects.json` in the worlds folder, so the worlds volume above holds them. `PROJECTS_FILE` names another file;

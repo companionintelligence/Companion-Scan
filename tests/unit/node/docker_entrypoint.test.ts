@@ -101,8 +101,31 @@ test('when a folder cannot be given, the server runs as root as before and says 
   assert.equal(run.status, 0, run.out)
   assert.deepEqual(run.setpriv, [], 'no drop to node: it could not write its data')
   assert.match(run.out, /Read-only file system/)
-  assert.match(run.out, /\[entrypoint\] could not give the node user every data folder \(above\), so the server runs as root, as before this image/)
+  assert.match(run.out, /\[entrypoint\] the node user could not have every file the server needs \(above\), so the server runs as root, as before this image/)
   assert.match(run.out, /command ran: HOME=\/root USER=root/)
+})
+
+test('a certificate of the operator\'s own that node cannot read keeps the server root, as before, so HTTPS still starts', () => {
+  // The stand-in setpriv runs `test -r` as whoever runs this test, so a file at mode 000 is one that user cannot read.
+  if (process.getuid?.() === 0) return // root reads any file: there is nothing here that it cannot read
+  const certs = join(SCRATCH, 'certs')
+  mkdirSync(certs, { recursive: true })
+  writeFileSync(join(certs, 'cert.pem'), 'cert\n')
+  writeFileSync(join(certs, 'key.pem'), 'key\n')
+  const readable = entrypoint({ env: { TLS_CERT_FILE: join(certs, 'cert.pem'), TLS_KEY_FILE: join(certs, 'key.pem') } })
+  assert.equal(readable.status, 0, readable.out)
+  assert.ok(!readable.walked.includes(certs), 'the certificate folder is never given')
+  assert.match(readable.out, /command ran: HOME=\/home\/node USER=node/, 'readable by node: the server runs as node')
+  chmodSync(join(certs, 'key.pem'), 0o000)
+  try {
+    const closed = entrypoint({ env: { TLS_CERT_FILE: join(certs, 'cert.pem'), TLS_KEY_FILE: join(certs, 'key.pem') } })
+    assert.equal(closed.status, 0, closed.out)
+    assert.match(closed.out, new RegExp(`\\[entrypoint\\] the node user cannot read ${join(certs, 'key.pem')}, named by TLS_CERT_FILE or TLS_KEY_FILE`))
+    assert.match(closed.out, /so the server runs as root, as before this image/)
+    assert.match(closed.out, /command ran: HOME=\/root USER=root/)
+  } finally {
+    chmodSync(join(certs, 'key.pem'), 0o600)
+  }
 })
 
 test('started as another user (docker run --user, a compose user: line) it changes nothing and runs the command', () => {
