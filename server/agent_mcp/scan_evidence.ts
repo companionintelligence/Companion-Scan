@@ -19,6 +19,7 @@ const point = z.tuple([coord, coord])
 const plan = z.object({
   units: z.literal('m'),
   frame: z.literal('scan'),
+  upAxis: z.literal('y').optional(),
   measuredEpoch: z.number().int().nonnegative().optional(),
   floorZ: coord.nullish(),
   missingCoverage: z

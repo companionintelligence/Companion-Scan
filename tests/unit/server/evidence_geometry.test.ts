@@ -304,3 +304,24 @@ test('each walk reports an unknown physical count despite repeated tags and oppo
     assert.equal(plan.coverageVerified, false)
   }
 })
+
+test('ignore collapsed floor outlines and include valid boundary hits in either winding', () => {
+  const flat: [number, number][] = [[0, 0], [1, 0], [2, 0]]
+  const square: [number, number][] = [[0, 1], [2, 1], [2, 3], [0, 3]]
+  assert.equal(floorProjection(1, 0, [flat]), null)
+  assert.deepEqual(floorProjection(1, 0, [flat, square]), { inside: false, edgeOffsetM: -1 })
+  for (const border of [square, [...square].reverse()]) {
+    assert.deepEqual(floorProjection(1, 1, [border]), { inside: true, edgeOffsetM: 0 })
+  }
+  for (const polygon of [overhead.polygon, [...overhead.polygon].reverse()]) {
+    const check = referenceSurfaces(reviewSchema.parse({ ...fixedReview, surfaces: [{ ...overhead, polygon }] }))
+    assert.equal(check({ u: 1, v: 0, up: 0 })?.belowCeilingPatch, true)
+    assert.equal(check({ u: 1.001, v: 0, up: 0 }), undefined)
+  }
+})
+
+test('reject plans with a different explicit vertical axis before interpreting measurements', () => {
+  const { metadata, plan, ids } = makeWalk('A', false)
+  assert.doesNotThrow(() => projectScan('A', metadata, { ...plan, upAxis: 'y' }, ids, []))
+  assert.throws(() => projectScan('A', metadata, { ...plan, upAxis: 'z' }, ids, []))
+})

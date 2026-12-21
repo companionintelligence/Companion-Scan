@@ -1,5 +1,5 @@
 /** Offline review only. Never export raw pixels, poses or the registration observations to MCP. */
-import { pointInPolygon } from '../../src/ar/scene-geometry.ts'
+import { pointInPolygon, polygonArea } from '../../src/ar/scene-geometry.ts'
 import { z } from 'zod'
 import { rotateVectorByQuat } from '../../src/shared/pose-math.ts'
 
@@ -218,9 +218,14 @@ function edgeDistance(point: UV, poly: UV[]) {
   )
 }
 export function floorProjection(u: number, v: number, outlines: UV[][]) {
-  if (!outlines.length) return null
+  const patches = outlines.filter((poly) => polygonArea(poly) > 1e-10)
+  if (!patches.length) return null
   // Signed offset to a measured patch, never a claim about a closed room.
-  const offsets = outlines.map((poly) => edgeDistance([u, v], poly) * (pointInPolygon(u, v, poly) ? 1 : -1))
+  const offsets = patches.map((poly) => {
+    const gap = edgeDistance([u, v], poly)
+    if (gap <= 1e-8) return 0
+    return pointInPolygon(u, v, poly) ? gap : -gap
+  })
   const signed = Math.max(...offsets)
   return { inside: signed >= 0, edgeOffsetM: Math.round(signed * 1000) / 1000 }
 }
@@ -271,7 +276,7 @@ export function referenceSurfaces(spec: Review) {
     for (const { kind, project, outline, distance, n, side } of planes) {
       const d = distance(q)
       const uv = project(kind === 'wall' ? q : add(q, [0, -d / n[1], 0]))
-      const inside = pointInPolygon(...uv, outline)
+      const inside = pointInPolygon(...uv, outline) || edgeDistance(uv, outline) <= 1e-8
       if (kind === 'wall' && inside && Math.abs(d) < nearestWall && Math.abs(d) <= 0.6) {
         nearestWall = Math.abs(d)
         result.wallOffsetM = mm(nearestWall)
