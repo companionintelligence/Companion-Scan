@@ -602,7 +602,10 @@ accessors the Draco decoder fills left out) is not opened. glTF-Transform fills 
 with `count` zeros, so a file of a few hundred bytes could otherwise ask for gigabytes. The upload is kept. Its optimize
 job fails with the declared and the real size and nothing is written beside it. Every other stage that reads a stored
 scan with `getGltfReadIO().readBinary` refuses it the same way (`tests/unit/server/pipeline_inflated_glb.test.ts`). The
-LAS export reads the JSON first and keeps its own cap, `LIVE_GLB_MAX_ACCESSOR_VALUES`.
+LAS export reads the JSON first and keeps its own cap, `LIVE_GLB_MAX_ACCESSOR_VALUES`. A splat compressed as
+`KHR_gaussian_splatting_compression_spz_2` declares several times its file too, but its accessors hold no data of their
+own and the server has no SPZ decoder. They are read as empty and left out of the sum (`compressedSplatAccessors`), so
+such a file is skipped or refused as a splat, as above.
 
 ### Progressive Loading (Companion Scan Editor)
 
