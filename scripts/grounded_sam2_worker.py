@@ -674,6 +674,50 @@ def _replaceable_repeat(selected, focus, threshold):
     return min(repeats, key=lambda d: d["confidence"], default=None)
 
 
+def _shore_candidates(selected, labels, width, height):
+    """Find ambiguous foreground paths meeting the waterline, and low vegetation."""
+    water = [d["bbox"] for d in selected if d["label"] == "water" and d["confidence"] >= .45]
+    targets = {}
+    for i, item in enumerate(selected):
+        if item["confidence"] >= .5 or item.get("needsAnotherView"):
+            continue
+        x, y, w, h = item["bbox"]
+        if (item["label"] == "path" and y+h >= .9*height and w >= .3*width and h >= .25*height
+                and any(a <= x+w+.1*width and x <= a+c+.1*width and b <= y <= b+d+.1*height
+                        for a, b, c, d in water)):
+            targets[i] = ("paved ramp", "ramp")
+        elif (item["label"] == "tree" and "bush" in labels and w >= 1.2*h and h <= .3*height
+              and min(x, y, width-x-w, height-y-h) > .02*min(width, height)):
+            targets[i] = ("low bush", "bush")
+    return targets if any(name == "ramp" for _, name in targets.values()) else {}
+
+
+def _contrast_shore(selected, targets, detections, focus):
+    """Keep the original geometry. Only change a label with independent, local support."""
+    revised = list(selected)
+    for i, (phrase, label) in targets.items():
+        if revised[i].get("needsAnotherView"):
+            continue
+        item = selected[i]
+        matched = [d for d in detections if _box_iou(item, d) >= .8]
+        best = max(matched, key=lambda d: d["confidence"], default=None)
+        if (not best or best["label"] != phrase or best["confidence"] < max(.4, .9*item["confidence"])
+                or any(d["label"] == label and _box_iou(item, d) > .65 for d in revised)):
+            continue
+        revised[i] = dict(item, label=label, confidence=best["confidence"])
+        # The score came from a second query. Only a requested focus can
+        # count as a focused hit; a nearby bush may be incidental evidence.
+        if label in focus:
+            revised[i]["focusLabel"] = label
+        # The original label's weaker duplicate would otherwise bypass
+        # same-class mask review after its primary gets a more specific name.
+        for j, other in enumerate(revised):
+            if (other["label"] == item["label"] and other["confidence"] < item["confidence"]
+                    and _box_iou(item, other) >= .6):
+                revised[j] = dict(other, needsAnotherView=True)
+    return revised
+
+
 def _prompt_boxes(raw, labels, threshold, detector, focus):
     recover = focus and isinstance(detector, KeyframeDetector) and .1 < threshold <= .5
     cutoff = max(.1, .8 * threshold) if recover else threshold
@@ -705,9 +749,21 @@ def _prompt_boxes(raw, labels, threshold, detector, focus):
                     and any(d["label"] == label and d["confidence"] >= .5 for d in selected)
                     and not any(name == label for _, _, name in weak)):
                 continue
-        w, h, detections, _ = _prompt_boxes(raw, [label], threshold, detector, ())
+        targets = _shore_candidates(selected, labels, width, height) if recover and label == "ramp" else {}
+        query = [label]
+        if targets:
+            # Contrast a launch slope with an ordinary path using the existing
+            # focus pass. A generic "ramp" alone can also select the beach.
+            query = ["paved ramp", "sloped path"]
+            if any(name == "bush" for _, name in targets.values()):
+                query.append("low bush")
+        w, h, detections, _ = _prompt_boxes(raw, query, threshold, detector, ())
         if (w, h) != (width, height):
             raise ValueError("Focused detection dimensions changed")
+        if targets:
+            selected = _contrast_shore(selected, targets, detections, focus)
+            repeat = _replaceable_repeat(selected, focus, threshold)
+            continue
         # A near-identical box under another label usually gets suppressed
         # downstream. Let a distinct subject take the limited decoder slot.
         groups.append([dict(d, focusLabel=label) for d in detections
