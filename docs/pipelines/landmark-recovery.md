@@ -50,3 +50,23 @@ photos retained identical mask bytes, scores and review flags in this replay.
 An alternating-order CPU replay on 12 scenes took 9.397 and 8.974 CPU
 seconds respectively. That test excluded model execution. Measure end-to-end
 latency on the deployment worker before turning the feature on broadly.
+
+## Replay a saved job through the real server
+
+The [Mossy Forest replay](../../tests/support/replay-focused-masks.mjs) uses the
+five original JPEGs from the simulator review. Unpack the review archive first.
+Use a local worker interpreter with the pinned Grounding DINO and SAM 2 models
+already cached. Run from the repository root with Node 26.
+
+```sh
+GROUNDED_SAM2_PYTHON=/absolute/path/to/python \
+  node tests/support/replay-focused-masks.mjs /path/to/review/assets
+```
+
+The script checks the five input hashes before uploading them to a disposable
+local server. It finalizes the walk and submits a focused mask job through the
+authenticated job queue. It checks for trunk and rock evidence, preserved photo
+order and refusal of anonymous reads. These views have no measured poses, so
+the server must produce zero located objects. The reported time starts when
+the test queues the job and includes worker startup. It cannot be compared
+directly with warm inference timings.
