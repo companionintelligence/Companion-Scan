@@ -45,7 +45,9 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="${authScheme}" android:host="auth" />
             </intent-filter>
-            <!-- The sign-in QR opens the trusted web page first, which offers to continue in Scan. -->
+            <!-- An invitation link from a web page. Scan's own pair page no longer sends one, because any
+                 app can claim this scheme. A page from an older Scan server still can. The app asks before
+                 it joins, and only on its saved server (openScanPairDialog in src/ui/scan-pair-dialog.ts). -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
