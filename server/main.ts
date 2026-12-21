@@ -341,6 +341,7 @@ import {
   isOwnerEmail,
   isPersonClipFetch,
   portalConfigProblem,
+  refuseCrossOriginCookieWrites,
   registerPortalAuth,
   requireScanSession,
   scanSessionFor,
@@ -1044,6 +1045,11 @@ app.use(
     credentials: true,
   }),
 )
+
+// A write that another origin made in a signed-in browser, carried by the session cookie alone, is refused on every
+// route (portal_auth.ts isCrossOriginCookieWrite): the guard below and the world routes would take that cookie as the
+// person's. Every Hub app is a subdomain of one parent domain, so the cookie's SameSite=Lax does not keep it off.
+app.use(refuseCrossOriginCookieWrites())
 
 // Once sign-in is on, every data, write and compute route needs a Companion session, because the
 // Scan can be reached from the public web. /health, /authenticate/* and the app bundle stay open.
