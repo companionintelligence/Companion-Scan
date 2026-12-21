@@ -12,7 +12,8 @@
  * Before, each answered 200 to a viewer's share link and, with WORLD_STRICT_AUTH=1, to a request with no credential at all.
  * A withdrawal that takes the scans made from a session's frames (`DELETE /sessions/:id?withScans=1`) asks what
  * `DELETE /scans/:filename` asks of each of them, so it is no way around it. Nor is a merge (`POST /projects/:id/merge`),
- * which moves a Place's scans and removes it: it asks for an editor of both Places.
+ * which moves a Place's scans and removes it: it asks for an editor of both Places. Nor is the bulk delete
+ * (`DELETE /scans?confirm=delete-all`): it asks for an editor of the world of every stored scan.
  *
  *  - Sign-in off, no strict switch: a viewer, commenter or scanner token of the world is a 403 and changes nothing; an editor
  *    token is let in. A request with no token is still the open install's editor (server/world/world_access.ts).
@@ -274,6 +275,35 @@ test('POST /projects/:id/merge asks for an editor of both Places, as a move and 
       assertEquals(reply.status, 200, `${strict ? 'strict' : 'open'}, an editor of both: ${reply.text}\n${server.log()}`)
       assertEquals(JSON.parse(await fs.readFile(`${server.scansDir}/attic-1.json`, 'utf8')).projectId, into.projectId, 'the scan is filed under the target')
       assertFalse((await fs.readFile(server.projectsFile, 'utf8')).includes(from.projectId), 'the source is gone')
+    } finally {
+      await server.stop()
+    }
+  }
+})
+
+test('DELETE /scans?confirm=delete-all asks what DELETE /scans/:filename asks of every stored scan, before it deletes anything', async () => {
+  for (const strict of [true, false]) {
+    const server = await startServer(strict ? { WORLD_STRICT_AUTH: '1' } : {})
+    try {
+      const place = await makePlace(server, 'Cellar', ['cellar-1.glb'])
+      const other = await makePlace(server, 'Garage', ['garage-1.glb'])
+      const clear = (who: RequestOptions) => server.request('DELETE', '/scans?confirm=delete-all', who)
+      const refused: Array<[label: string, who: RequestOptions, status: number]> = [
+        ...(strict ? [['no token', {}, 401] as [string, RequestOptions, number]] : []),
+        ['a viewer token', { token: place.tokens.viewer }, 403],
+        ['an editor of one of the two Places', { token: place.tokens.editor }, 403],
+      ]
+      for (const [label, who, status] of refused) {
+        const before = await stored(server)
+        const reply = await clear(who)
+        assertEquals(reply.status, status, `${strict ? 'strict' : 'open'}, ${label}: ${reply.text}\n${server.log()}`)
+        assertEquals(await stored(server), before, `${label}: every scan is kept`)
+      }
+      // An editor of each Place a scan is filed in: one token in the query, the other as Bearer.
+      const reply = await clear({ token: place.tokens.editor, bearer: other.tokens.editor })
+      assertEquals(reply.status, 200, `${strict ? 'strict' : 'open'}, an editor of both: ${reply.text}\n${server.log()}`)
+      const left = await filesUnder(server.scansDir)
+      assertFalse(left.includes('cellar-1.glb') || left.includes('garage-1.glb'), `both scans are gone: ${left.join(', ')}`)
     } finally {
       await server.stop()
     }

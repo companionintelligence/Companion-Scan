@@ -2081,9 +2081,10 @@ app.post('/scans/:filename/optimize', async (c) => {
 
 // A tag of an uploaded scan edited or deleted on the phone that took it (TAM-5, server/world/scan_tag_edit.ts): stored
 // as the editor's object patch in the scan's Place, so the editor, the Memory push and the world export see it. Under
-// the scans' session guard, as the scan's upload and delete are: the phone holds no world token. A Place whose world
-// was never written has no patches yet either: that is a 404 with no `code`, which the phone keeps trying, and its next
-// save of the scan carries the edit. A refusal's `code` and a reply's `kept` are planScanTagEdit's.
+// the scans' session guard, as the scan's upload is (its delete asks for an editor of its world): the phone holds no
+// world token. A Place whose world was never written has no patches yet either: that is a 404 with no `code`, which the
+// phone keeps trying, and its next save of the scan carries the edit. A refusal's `code` and a reply's `kept` are
+// planScanTagEdit's.
 app.post('/scans/:filename/tag-edits', async (c) => {
   const filename = safeScanName(c.req.param('filename'))
   if (!filename || !filename.endsWith('.glb') || isDerivedScanFile(filename)) {
@@ -2449,11 +2450,15 @@ app.delete('/scans/:filename', async (c) => {
   return c.json(reply.body, reply.status)
 })
 
+// DELETE /scans?confirm=delete-all deletes every scan, each as DELETE /scans/:filename would: it asks first what that route
+// asks of each stored scan, an editor of the scan's world (scanWorldsDenial), so it is no way around it.
 app.delete('/scans', async (c) => {
   const confirm = c.req.query('confirm')
   if (confirm !== 'delete-all') {
     return c.json({ error: 'Add ?confirm=delete-all to clear scan storage' }, 400)
   }
+  const denied = await scanWorldsDenial(c, await storedScanNames())
+  if (denied) return denied
   // This answers that everything is deleted: not from a folder that cannot tell what it should hold. A sessions folder
   // directly in such a scans folder has only to be there, the one from the start: it may count as new just because nothing
   // was ever streamed to it (an install that only uploads). One set apart (SESSIONS_DIR) may be on a disk that was away.
@@ -5806,6 +5811,19 @@ async function storedWorldMembers(slug: string): Promise<WorldProject['members']
 async function worldEditorDenial(c: WorldRequest, slug: string | null): Promise<Response | null> {
   const members = slug === null ? [] : await storedWorldMembers(slug)
   return (await worldAccess(c, { members }, 'editor')).denied
+}
+
+/**
+ * The name of every stored scan: each GLB in the scans folder that is not a file derived from one (isDerivedScanFile). None
+ * when the folder cannot be listed, which DELETE /scans?confirm=delete-all answers with its 503 next.
+ */
+async function storedScanNames(): Promise<string[]> {
+  try {
+    const files = new Set((await fs.readdir(SCANS_DIR, { withFileTypes: true })).filter((entry) => entry.isFile()).map((entry) => entry.name))
+    return [...files].filter((name) => name.endsWith('.glb') && !isDerivedScanFile(name, files))
+  } catch {
+    return []
+  }
 }
 
 /**
