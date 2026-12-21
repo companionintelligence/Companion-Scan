@@ -158,17 +158,31 @@ class GroundedBatch(unittest.TestCase):
         self.assertEqual(shelf['storageMatch'], storage)
         self.assertEqual(shelf['bbox'], storage['bbox'])
 
-    def test_host_preparation_only_moves_tokens_for_mps_whole_phrase_workers(self):
+    def test_host_preparation_is_scoped_to_verified_phrase_workers(self):
+        from _torch_device import VENDOR_NVIDIA, VENDOR_ROCM
+
         def setup(detector, name, device, whole_phrases):
             detector._device = device
+            detector._vendor = name
             detector._whole_phrases = whole_phrases
             detector._model = SimpleNamespace(model=SimpleNamespace(text_backbone=Mock(), encoder=Mock()))
 
         with patch.object(GroundingDinoDetector, "__init__", setup):
-            for device, whole in [("cpu", True), ("cuda", True), ("mps", False)]:
-                detector = KeyframeDetector("fixture", device, whole_phrases=whole)
+            for name, device, whole in [
+                ("fixture", "cpu", True), ("fixture", "cuda", True), ("fixture", "mps", False),
+                (VENDOR_NVIDIA, "cuda", False), (VENDOR_ROCM, "cuda", True)
+            ]:
+                detector = KeyframeDetector(name, device, whole_phrases=whole)
                 detector._model.model.text_backbone.register_forward_pre_hook.assert_not_called()
                 detector._model.model.encoder.register_forward_pre_hook.assert_not_called()
+            gpu = KeyframeDetector(VENDOR_NVIDIA, "cuda:1", whole_phrases=True)
+            tokens, positions, mask = Mock(), Mock(), Mock()
+            core = gpu._model.model
+            core.text_backbone.register_forward_pre_hook.call_args.args[0](None, (tokens,))
+            core.encoder.register_forward_pre_hook.call_args.args[0](None, (), {
+                "text_position_ids": positions, "text_self_attention_masks": mask})
+            for value in (tokens, positions, mask):
+                value.to.assert_called_once_with("cuda:1")
             detector = KeyframeDetector("fixture", "mps", whole_phrases=True)
         core = detector._model.model
         tokens = Mock()

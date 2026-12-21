@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import contextlib
 import gc
 import hashlib
 import io
@@ -224,19 +225,22 @@ class KeyframeDetector(GroundingDinoDetector):
         self._lock = threading.RLock()
         self._frame_inputs = None
         self._cache_inputs = False
-        self._host_tokens = getattr(self, "_device", None) == "mps" and self._whole_phrases
+        from _torch_device import VENDOR_NVIDIA
+        self._host_tokens = (getattr(self, "_device", None) == "mps" or
+                             getattr(self, "_vendor", None) == VENDOR_NVIDIA) and self._whole_phrases
         if self._host_tokens:
             # In the pinned Grounding DINO, phrase boundaries are built using
             # many scalar reads. Build them on the host, then transfer just the
             # completed masks and positions when each consumer needs them.
             core = self._model.model
+            device = self._device
 
             def text_inputs(module, args):
-                return tuple(value.to("mps") for value in args)
+                return tuple(value.to(device) for value in args)
 
             def encoder_inputs(module, args, kwargs):
                 for key in ("text_self_attention_masks", "text_position_ids"):
-                    kwargs[key] = kwargs[key].to("mps")
+                    kwargs[key] = kwargs[key].to(device)
                 return args, kwargs
 
             core.text_backbone.register_forward_pre_hook(text_inputs)
@@ -258,14 +262,16 @@ class KeyframeDetector(GroundingDinoDetector):
                 pixels = self._frame_inputs
             text = self._processor(text=[labels], return_tensors="pt")
             text["attention_mask"] = text["attention_mask"].to(self._device)
-            outputs = self._model(**text, **pixels)
+            with (self._torch.autocast(device_type="cuda", dtype=self._torch.float16)
+                  if self._autocast else contextlib.nullcontext()):
+                outputs = self._model(**text, **pixels)
             # No partial text decoding. Match the winning token to its original
             # phrase. Read the small query results once instead of synchronizing
             # the GPU for each selected token.
             scores, indices = outputs.logits[0].sigmoid().max(dim=-1)
             scores, indices = scores.cpu(), indices.cpu()
             keep = scores > threshold
-            boxes = center_to_corners_format(outputs.pred_boxes[0].cpu()[keep])
+            boxes = center_to_corners_format(outputs.pred_boxes[0].cpu()[keep]).float()
             boxes *= self._torch.tensor([frame.width, frame.height] * 2)
             tokens = text.input_ids[0].tolist()
             period = self._processor.tokenizer.convert_tokens_to_ids(".")
