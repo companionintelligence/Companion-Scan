@@ -22,12 +22,12 @@ const SCAN = 'https://scan.example'
 const OTHER = 'https://other.example'
 const SENSOR_KEYS = ['deviceOrientation8w', 'deviceMotion8w', 'gps8w'] as const
 
-/** A window at `SCAN` that has run the guard `runs` times, then had a listener added the way the engine adds its own. */
-function page(runs = 1) {
+/** A window at `origin` that has run the guard `runs` times, then had a listener added the way the engine adds its own. */
+function page(runs = 1, origin = SCAN) {
   const target = new EventTarget()
   let messageListeners = 0
   const win: Record<string, unknown> = {
-    location: { origin: SCAN },
+    location: { origin },
     addEventListener: (type: string, listener: EventListener, options?: AddEventListenerOptions | boolean) => {
       if (type === 'message') messageListeners += 1
       target.addEventListener(type, listener, options)
@@ -57,15 +57,25 @@ test('a sensor reading posted from another origin never reaches a listener added
   // A reading with an unrelated field beside it. Then one from an opaque origin (a sandboxed frame, a data: page).
   post({ type: 'loadMesh', gps8w: reading.gps8w }, OTHER)
   post({ deviceOrientation8w: reading.deviceOrientation8w }, 'null')
+  // No data at all: the engine's listener reads A.data.deviceOrientation8w off it and throws.
+  post(null, OTHER)
+  post(undefined, OTHER)
   assert.deepEqual(taken, [])
 })
 
-test('a reading from this origin passes, as does every message from another origin without a sensor key', () => {
+test('on a page whose own origin is opaque, a reading from another opaque origin is still stopped', () => {
+  const { taken, post } = page(1, 'null')
+  post(reading, 'null')
+  post(null, 'null')
+  assert.deepEqual(taken, [])
+})
+
+test('a reading from this origin passes, as does every message from another origin with data and no sensor key', () => {
   const { taken, post } = page()
   post(reading, SCAN)
   // The engine posts its own mesh messages to itself (window.postMessage({type}, window.location.origin)).
   post({ type: 'loadMesh', encodedBase64Mesh: 'AA==', meshId: 1 }, SCAN)
-  const foreign = [{ type: 'hello' }, 'deviceOrientation8w', null, 7, ['gps8w'], { device: 'Orientation8w' }]
+  const foreign = [{ type: 'hello' }, 'deviceOrientation8w', 0, 7, ['gps8w'], { device: 'Orientation8w' }]
   for (const data of foreign) post(data, OTHER)
   assert.deepEqual(taken, [reading, { type: 'loadMesh', encodedBase64Mesh: 'AA==', meshId: 1 }, ...foreign])
 })
