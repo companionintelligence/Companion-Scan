@@ -40,6 +40,15 @@ interface Invitation {
 }
 
 const lifetime = 180_000
+/** How long a browser's own sign-in (`browser`, below) waits at most. */
+const browserLifetime = 300_000
+/** Sign-ins waiting at once, every caller's together. Past it, a new one waits for an old one to expire. */
+const maxInvites = 64
+/**
+ * Browser sign-ins one address may start over a sign-in's lifetime: a quarter of the pool. `browser` needs no session, so
+ * without this one caller could fill the pool and turn every phone and headset away until it expired.
+ */
+const browserStartsPerAddress = maxInvites / 4
 const opaque = /^[A-Za-z0-9_-]{43}$/
 const manual = new RegExp('^[' + USER_CODE_ALPHABET + ']{4}-?[' + USER_CODE_ALPHABET + ']{4}$')
 const digest = (code: string) => createHash('sha256').update(code).digest('hex')
@@ -47,6 +56,7 @@ const digest = (code: string) => createHash('sha256').update(code).digest('hex')
 export function registerQrSignIn(app: Hono, deps: Dependencies) {
   const invites = new Map<string, Invitation>()
   const starts = new HitLimiter(20, 60_000)
+  const browserStarts = new HitLimiter(browserStartsPerAddress, browserLifetime)
   const joins = new HitLimiter(20, 60_000)
   const polls = new HitLimiter(240, 60_000)
   const now = deps.now ?? Date.now
@@ -115,9 +125,9 @@ export function registerQrSignIn(app: Hono, deps: Dependencies) {
       return c.json({ mode: entry.mode, deviceCode, ...approval(entry), expiresIn: remaining(entry), interval: grant.interval })
     }
     if (action === 'browser') {
-      if (!starts.allow(address, time) || invites.size >= 64) return limited()
+      if (!starts.allow(address, time) || !browserStarts.allow(address, time) || invites.size >= maxInvites) return limited()
       const deviceCode = generateDeviceCode()
-      const entry: Invitation = { mode, issuer, userCode: '', expires: time + 300_000, state: 'claimed',
+      const entry: Invitation = { mode, issuer, userCode: '', expires: time + browserLifetime, state: 'claimed',
         client: 'browser', deviceHash: digest(deviceCode) }
       invites.set(digest(generateDeviceCode()), entry)
       return browserGrant(entry, deviceCode)
@@ -130,7 +140,7 @@ export function registerQrSignIn(app: Hono, deps: Dependencies) {
         for (const [key, entry] of invites) {
           if (entry.owner?.sid === session.sid && entry.state !== 'approved') { delete entry.deviceHash; invites.delete(key) }
         }
-        if (invites.size >= 64) return limited()
+        if (invites.size >= maxInvites) return limited()
         const code = generateDeviceCode()
         let userCode = generateUserCode()
         while (Array.from(invites.values()).some(e => e.userCode === userCode)) userCode = generateUserCode()

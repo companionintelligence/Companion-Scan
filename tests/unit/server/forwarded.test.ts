@@ -24,6 +24,7 @@ import {
 } from '../../../server/forwarded.ts'
 import { hostAllowlist, hubAllowedHosts } from '../../../server/host_check.ts'
 import { registerPortalAuth, SESSION_COOKIE, signSession, type PortalAuthConfig } from '../../../server/portal_auth.ts'
+import { CODE_REQUESTS_PER_WINDOW } from '../../../server/device_sign_in.ts'
 import { serveFetch } from './http_server.ts'
 
 /** The names a stock install on the tailnet answers to: its tailnet name, as main.ts builds the list. */
@@ -310,8 +311,8 @@ test('device code: from a peer that is not a trusted proxy, forged headers choos
   assertEquals(first.status, 200)
   const body = await first.json() as { verification_uri: string }
   assertEquals(body.verification_uri, 'http://box.tail1234.ts.net:8000/authenticate/device', 'the address the request itself came to')
-  // Each request names a different client in X-Forwarded-For: they are all the one peer, and its budget is 20.
-  for (let i = 2; i <= 20; i++) {
+  // Each request names a different client in X-Forwarded-For: they are all the one peer, with one address's budget.
+  for (let i = 2; i <= CODE_REQUESTS_PER_WINDOW; i++) {
     const res = await askForCode(app, '203.0.113.7', { ...FORGED, 'x-forwarded-for': `198.51.100.${i}` })
     assertEquals(res.status, 200, `request ${i}`)
     await res.body?.cancel()
@@ -329,7 +330,7 @@ test('device code: behind a trusted proxy each client has its own budget, and th
   const first = await viaVite('100.101.102.103')
   const code = await first.json() as { user_code: string; verification_uri: string }
   assertEquals(code.verification_uri, 'https://box.tail1234.ts.net:5173/authenticate/device', 'the page the phone opened')
-  for (let i = 2; i <= 20; i++) {
+  for (let i = 2; i <= CODE_REQUESTS_PER_WINDOW; i++) {
     const res = await viaVite('100.101.102.103')
     assertEquals(res.status, 200, `request ${i}`)
     await res.body?.cancel()

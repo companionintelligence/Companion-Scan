@@ -9,7 +9,9 @@ import { Hono } from 'hono'
 import { test } from 'node:test'
 import {
   cleanDeviceText,
+  CODE_REQUESTS_PER_WINDOW,
   DEVICE_CLIENTS,
+  DEVICE_CODE_TTL_MS,
   DEVICE_GRANT_TYPE,
   formatUserCode,
   generateDeviceCode,
@@ -253,11 +255,25 @@ test('code: with sign-in off on this server, there is no code route', async () =
 
 test('code: an address past its budget gets 429 with Retry-After, and other addresses are untouched', async () => {
   const t = makeApp()
-  for (let i = 0; i < 20; i++) assertEquals((await requestCode(t, undefined, '10.9.9.9')).status, 200, `request ${i + 1}`)
+  for (let i = 0; i < CODE_REQUESTS_PER_WINDOW; i++) assertEquals((await requestCode(t, undefined, '10.9.9.9')).status, 200, `request ${i + 1}`)
   const over = await requestCode(t, undefined, '10.9.9.9')
   assertEquals(over.status, 429)
   assert(over.headers.get('retry-after'), 'Retry-After')
   assertEquals((await requestCode(t, undefined, '10.9.9.10')).status, 200, 'another address')
+})
+
+// The pool of waiting codes is the whole server's. One address that keeps asking must leave the rest of it to other
+// devices: before the budget was a code's lifetime long, one address held 20 of the 32 and two filled it.
+test('code: one address holds at most a quarter of the codes that may wait, so other devices still get theirs', async () => {
+  const t = makeApp()
+  let held = 0
+  for (let i = 0; i < MAX_PENDING_CODES; i++) if ((await requestCode(t, undefined, '10.7.7.7')).status === 200) held++
+  assertEquals(held, MAX_PENDING_CODES / 4, 'codes one address holds')
+  for (let i = 0; i < MAX_PENDING_CODES - held; i++) {
+    assertEquals((await requestCode(t, undefined, `10.8.${i}.1`)).status, 200, `another device, code ${i + 1}`)
+  }
+  t.clock.ms += DEVICE_CODE_TTL_MS
+  assertEquals((await requestCode(t, undefined, '10.7.7.7')).status, 200, 'its budget comes back as its codes expire')
 })
 
 test('code: past the cap of waiting sign-ins the answer is 503, until old codes expire', async () => {

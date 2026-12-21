@@ -194,3 +194,22 @@ for (const standalone of [false, true]) {
     assert.equal((await post('token', { deviceCode })).status, 410)
   })
 }
+
+// POST /authenticate/pair/browser needs no session. Its sign-ins share one pool of 64 with every QR a signed-in browser
+// shows. One address that keeps asking used to fill it (20 a minute, each kept five minutes). Then no phone or headset
+// could sign in until they expired. Now it holds a quarter of the pool at most.
+test('one address cannot fill the pool with browser sign-ins: past a quarter it gets 429 while another address still gets in', async () => {
+  const { app, advance } = await harness()
+  const from = (address: string) => app.request(base + '/authenticate/pair/browser', {
+    method: 'POST', body: JSON.stringify({ mode: 'server' }),
+    headers: { 'Content-Type': 'application/json', Origin: base, 'X-Scan-Pair': '1' },
+  }, { incoming: { socket: { remoteAddress: address } } })
+  const statuses: number[] = []
+  for (let i = 0; i < 64; i++) {
+    // Past the per-minute budget, which alone let one address fill the pool.
+    if (i > 0 && i % 20 === 0) advance(61_000)
+    statuses.push((await from('10.3.3.3')).status)
+  }
+  assert.ok(statuses.slice(16).every(status => status === 429), 'the address is refused once it holds its share: ' + statuses.join(','))
+  assert.equal((await from('10.4.4.4')).status, 200, 'another address still starts a sign-in')
+})
