@@ -39,3 +39,14 @@ test('a reported title does not give the assistant license to invent an item typ
   assert.equal(liveAnswerRisk(view(question),'You said Sea has a blue border.',question),null)
   assert.equal(liveAnswerRisk(view(question),reply,question,[{role:'assistant',content:'It is a book.'}]),'attribution')
 })
+
+test('a source noun must positively identify the named item in a user statement', () => {
+  const ask = ' What did I report?'
+  const text = 'You said the novel called Fern has a blue spine.'
+  for (const report of ['It is not a novel.', 'My novel is called Dew. Fern is a painting.',
+    'Neither is a novel called Fern.', 'Is it a novel called Fern?', 'Maybe a novel called Fern.',
+    'I have a calendar called Fern.', 'The novel called Fern Valley has a green cover.']) {
+    assert.equal(liveAnswerRisk(view(report),text,report+ask),'attribution',report)
+  }
+  assert.equal(liveAnswerRisk(view(ask), text, 'My novel is titled “Fern”.'+ask),null)
+})

@@ -395,3 +395,10 @@ test('upright comparisons require the matching width and height on both sides', 
   for (const s of [q.replace('the entrance?', 'the door?'),q.replace('across','deep'),q.replace('upright','sideways'),
     q.replace('83 cm', 'at most 83 cm'),q.replace('cart','opening')]) assert.equal(reportedCalculation(s,[]),null,s)
 })
+
+test('approximate withdrawals cannot be mistaken for named recipients', () => {
+  for (const word of ['over','around','roughly','approximately','nearly','almost','under','maybe','possibly','about','upwards','more','only','some','another','Over']) {
+    const q = 'We packed 25 badges in the case. We lent ' + word + ' 6 from that case. How many badges should remain in our case?'
+    assert.equal(reportedCalculation(q,[]),null,word)
+  }
+})

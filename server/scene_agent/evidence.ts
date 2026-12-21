@@ -102,6 +102,23 @@ function assertsAbsence(clause: string) {
   return !/\b(?:evidence|data|information|proof|indication|records?|way|basis|reason|certainty|verified|confirmed|readable|audio|video|recordings?|readings?|measurements?|dimensions?|photos?|images?|angles?|views?|tags?|labels?|matches|observations?|sightings?|detections?|planes?|flags?|uncertainty)\b/.test(subject)
 }
 
+function reportedTitle(category: string, title: string, question: string, history: Message[]) {
+  const clean = (s: string) => s.toLowerCase().trim().replace(/^["“]|["”]$/g, '')
+  const name = clean(title)
+  const previous = history.findLast(m => m.role === 'user')?.content
+  // Only declarative user text can supply the category and title together.
+  // Discard questions and never join the category and title across sentences.
+  const input = question.includes('. ') ? question : previous ?? ''
+  const reports = input.split(/[.!]\s+/).slice(0, -1)
+  return reports.some(sentence => {
+    const m = /^(?:my|the|our) (?:(?:two|three|four) )?([a-z]+(?: [a-z]+){0,2}?) (?:(?:is|are) )?(?:called|titled|named) (.+)$/i.exec(sentence)
+    if (!m || m[2].includes('?') || !name) return false
+    const subject = clean(m[1])
+    return (subject === clean(category) || subject === clean(category)+'s') &&
+      m[2].split(/, (?:and )?| and /i).some(value => clean(value) === name)
+  })
+}
+
 /** Check new assertions against this turn only. Sightings are the unit of
  * observation. Even a numerically matching count of distinct items is a guess.
  * This supplements the prompt, and does not try to parse all natural language. */
@@ -112,11 +129,10 @@ export function liveAnswerRisk(facts: SceneFacts, text: string, question = '', h
   // A title or name in a report is not a category. The model can fill in
   // a plausible noun even when no one supplied it. Check the attribution
   // before allowing a clause that begins "you said" through as a quote.
-  const attribution = /\byou (?:reported|said|mentioned) (?:that )?(?:the|a|an|your) ([a-z]+(?: [a-z]+){0,2}?) (?:titled|called|named)\b/i.exec(text)
-  if (attribution) {
-    const kind = requestedKind(attribution[1].toLowerCase())
-    const previous = history.findLast(m => m.role === 'user')?.content ?? ''
-    if (kind && !mentionedKinds(question).has(kind) && !mentionedKinds(previous).has(kind)) return 'attribution'
+  const attribution = /\byou (?:reported|said|mentioned) (?:that )?(?:the|a|an|your) ([a-z]+(?: [a-z]+){0,2}?) (?:titled|called|named)\s+([^.!?\n]+)/gi
+  for (const [, category, description] of text.matchAll(attribution)) {
+    const title = description.split(/ (?:has|is|was|had|appears|with|looks|shows|features) /i)[0]
+    if (!reportedTitle(category, title, question, history)) return 'attribution'
   }
   // Read tools run only inside the scoped adapter. They are never controls
   // a person can execute to fetch another view or inspect an unknown label.

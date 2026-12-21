@@ -176,9 +176,10 @@ function countable(noun: string) {
 // A batch allocated to several people. Every subtraction must be a loan
 // from this same batch. A later return requires its own location evidence.
 function loanBalance(question: string, previous?: string) {
-  const back = /^([a-z]{2,24}) returned (\w{1,8}) to (?:the|my|our) ([a-z]+)\. how many does each person still have,? and what is (?:the|my|our) new ([a-z]+) count\??$/.exec(question)
-  const input = back ? previous?.trim().toLowerCase() : question
-  if (!input) return null
+  const back = /^([a-z]{2,24}) returned (\w{1,8}) to (?:the|my|our) ([a-z]+)\. how many does each person still have,? and what is (?:the|my|our) new ([a-z]+) count\??$/.exec(question.toLowerCase())
+  const original = back ? previous?.trim() : question
+  const input = original?.toLowerCase()
+  if (!input || !original) return null
   const [stock, loans, ask, extra] = input.split('. ')
   if (!ask || extra !== undefined) return null
   const initial = /^(?:i|we) (?:put|packed) (\w{1,8}) ([a-z]{2,24}s) in the (?:(?:large|small|red|blue|green|yellow|white|black) )?(box|basket|crate|drawer|bin|bag|tote|case)$/.exec(stock)
@@ -186,21 +187,23 @@ function loanBalance(question: string, previous?: string) {
   if (!initial || !target || !countable(initial[2])) return null
   if (target[2] && target[2] !== initial[3] || target[1] && target[1] !== initial[2]) return null
   const action = /^(?:i|we) (?:loaned|lent) (\w{1,8}) from (?:it|the ([a-z]+)) (to .+)$/.exec(loans)
-  const named = /^(?:i|we) (?:loaned|lent) (.+) from (?:the|that) ([a-z]+)$/.exec(loans)
+  const named = /^(?:i|we) (?:loaned|lent) (.+) from (?:the|that) ([a-z]+)$/i.exec(original.split('. ')[1])
   if (!action && !named) return null
-  const source = action ? action[2] : named![2]
+  const source = action ? action[2] : named![2].toLowerCase()
   if (source && source !== initial[3]) return null
+  // In the name-first form, a bare word before a number can be a
+  // qualifier. Require an explicit name on each recipient in the source.
   const parts = (action ? action[1] + ' ' + action[3] : named![1]).split(/, (?:and )?| and /)
   if (parts.length > 6) return null
   const recipients = new Map<string, number>()
   let remaining = count(initial[1])
   let expression = String(remaining)
   for (const part of parts) {
-    const item = action ? /^(\w{1,8}) to ([a-z]{2,24})$/.exec(part) : /^([a-z]{2,24}) (\w{1,8})$/.exec(part)
+    const item = action ? /^(\w{1,8}) to ([a-z]{2,24})$/.exec(part) : /^([A-Z][a-z]{1,23}) (\w{1,8})$/.exec(part)
     if (!item) return null
-    const person = item[action ? 2 : 1]
-    if (recipients.has(person) || /^(?:each|everyone|all|them|both|another|about|plus|minus)$/.test(person)) return null
-    const out = count(item[action ? 1 : 2])
+    const person = item[action ? 2 : 1].toLowerCase()
+    if (recipients.has(person) || count(person) >= 0 || /^(?:each|everyone|all|them|both|another|about|plus|minus|over|around|roughly|approximately|nearly|almost|under|maybe|possibly|upwards|more|less|only|some)$/.test(person)) return null
+    const out = count(item[action ? 1 : 2].toLowerCase())
     recipients.set(person, out)
     if (out < 0 || out > remaining) return null
     remaining -= out
@@ -502,7 +505,7 @@ export function reportedCalculation(question: string, history: readonly Message[
   }
   const normalized = question.trim().toLowerCase()
   const stock = inventoryDelta(question) ?? packedCount(normalized, previous) ?? countedStock(normalized, previous)
-    ?? returnedStock(normalized, previous) ?? loanBalance(normalized, previous) ?? pairedBalances(normalized, previous)
+    ?? returnedStock(normalized, previous) ?? loanBalance(question.trim(), previous) ?? pairedBalances(normalized, previous)
   if (stock) return stock
   const sum = additiveMeasurement(question, previous) ?? envelopeComparison(normalized, previous)
     ?? compareNamedSpans(normalized, previous) ?? coverDifference(normalized, previous)
