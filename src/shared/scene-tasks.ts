@@ -26,6 +26,7 @@ const kinds = new Set([
   // only. The text on a label, nameplate or folder is never part of a category.
   'tray', 'seedling', 'label', 'planter', 'watering can', 'wheelbarrow', 'trowel', 'plant stake',
   'kiln', 'pottery wheel', 'clay', 'spool', 'yarn', 'fabric', 'thread', 'needle', 'sewing machine',
+  'poster', 'calendar', 'envelope', 'jar', 'display case', 'picture frame',
   'music stand', 'sheet music', 'folder', 'binder', 'easel', 'canvas', 'palette', 'sheet of paper',
   'chessboard', 'chess piece', 'game board', 'die', 'puppet', 'string', 'wooden cross',
   'award', 'trophy', 'medal', 'plaque', 'sticker', 'sign', 'nameplate', 'receipt',

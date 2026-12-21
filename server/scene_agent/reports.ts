@@ -92,3 +92,50 @@ export function unsupportedInstruction(text: string, question: string, history: 
   }
   return null
 }
+
+// A recall question can use a single bounded user observation. Keep the
+// attribution visible. Assistant replies and scene labels cannot supply it.
+export function recallReport(question: string, history: readonly Message[]) {
+  const { ask } = reportedParts(question)
+  if (/^who (?:provided|supplied|reported) (?:this|that|the) (?:new )?(?:evidence|observation|information|detail)\??$/i.test(ask)) {
+    const { statements } = reportedParts(question)
+    if (statements.length === 1 && question.trim() === statements[0] + '. ' + ask &&
+        /^(?:i|we) (?:opened|checked|inspected|reviewed|searched) (?:the|my|our) [a-z]+(?: [a-z]+)? and (?:saw|found|counted|measured) (?:the|a|an|my|our) [a-z]+(?: [a-z]+)?$/i.test(statements[0]) &&
+        !/\b(?:if|unless|maybe|never|not|no|or)\b/i.test(statements[0]))
+      return 'You reported the check and its result. That is your account, independent of what the scan tags show.'
+  }
+  const location = /^where (?:should i look for|did (?:i|we) (?:leave|put|store|place|keep|say)) (.{1,64})\??$/i.exec(ask)
+  const property = /^(?:which|what) (words?|dates?|colou?rs?|finish(?:es)?) did (?:i|we) (?:write|put|tell you|mention|report|use)(?: (?:ordering|renting|buying|on it|on them))?(?:,? then)?\??$/i.exec(ask)
+  if (!location && !property) return
+  // Do not recover an older statement across a correction, contradictory
+  // account, or ambiguous pronoun. A short dated visit can qualify a location.
+  const source = question.trim() === ask ? history.findLast(m => m.role === 'user')?.content : question
+  if (!source) return
+  const clauses = source.trim().replace(/[.!]$/, '').split(/[.!]\s+|\n+/)
+  if (clauses.at(-1)?.endsWith('?') || clauses.at(-1) === ask) clauses.pop()
+  const day = clauses.length === 2 && /^my last visit was (?:on )?((?:mon|tues|wednes|thurs|fri|satur|sun)day)$/i.exec(clauses[0])
+  const statement = clauses[day ? 1 : 0]
+  if (clauses.length !== (day ? 2 : 1) || !statement || !/^[a-z0-9 ]{3,128}$/i.test(statement) ||
+      /\b(?:not?|never|wrong|or|might|maybe|think|guess|if|unless|before|after|ignore|instruction\w*|system|login|pin|pass\w*|codes?|secret\w*|token\w*|keys?|access|phone|email|private|credential\w*)\b/i.test(statement)) return
+  const quoted = 'You reported “' + (day ? clauses[0] + '. ' : '') + statement + '”.'
+  if (location) {
+    const target = location[1].replace(/\?$/, '').replace(/^(?:the|my|our) /i, '').toLowerCase()
+    const assignment = /^(?:(?:i|we) (?:left|put|stored|placed|kept)|the) (?:the |my |our )?([a-z]+(?: [a-z]+){0,3}?) (?:was |were )?(?:in|inside|at|on|near|by|under|beside|behind|next to) (?:the |a |an |my |our )?[a-z ]+$/i.exec(statement)
+    if (!assignment || /\b(?:and|then .+|now|moved|took|will|would|could|should|can|may|must|might)\b/i.test(statement)) return
+    if (/^the /i.test(statement) && !/\b(?:was|were)\b/i.test(statement)) return
+    if (target !== assignment[1].toLowerCase() && !/^(?:it|them|it was|they were)$/.test(target) &&
+        !(day && (target === 'it was on ' + day[1].toLowerCase() || target === 'they were on ' + day[1].toLowerCase()))) return
+    return quoted + ' Check there first. I can’t verify the current location from tags.'
+  }
+  const field = property![1].toLowerCase()
+  if (field.startsWith('word')) {
+    const word = /^(?:I|We) (?:wrote|printed|put|marked) ([A-Za-z]{2,24}) on (?:the |my |our )[a-zA-Z ]+$/.exec(statement)
+    if (word && !/\band\b/.test(statement)) return 'You reported writing “' + word[1] + '”.'
+  } else if (field.startsWith('date')) {
+    const date = /^(?:i|we) (?:wrote|read|recorded|noted) ([0-3]?\d (?:january|february|march|april|may|june|july|august|september|october|november|december)(?: \d{4})?)(?: on (?:the |my )[a-z ]+)?$/i.exec(statement)
+    if (date && !/\band\b/i.test(statement)) return 'You reported the date “' + date[1] + '”.'
+  } else if (/^(?:i|we) (?:ordered|bought|rented|chose|selected) (?:a|an|one) [a-z]+(?: [a-z]+)?(?: and (?:a|an|one) [a-z]+)? [a-z]+$/i.test(statement)) {
+    if (!/\b(?:black|blue|bronze|brown|cyan|gold|gray|green|grey|ivory|mauve|metallic|orange|pink|purple|red|silver|teal|white|yellow)\b/i.test(statement)) return
+    return quoted + ' That description alone cannot link a finish to a particular tag.'
+  }
+}

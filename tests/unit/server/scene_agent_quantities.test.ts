@@ -292,3 +292,113 @@ test('loans from reported packs conserve quantities and do not transfer across s
   for (const q of [follow.replace('Three','Ten'), follow.replace('aprons','plates'),follow.replace('came','might come')])
     assert.equal(reportedCalculation(q,[user(start)]),null,q)
 })
+
+test('two named dimensions preserve object, axis and corrections across a follow-up', () => {
+  const pair = 'My tape reads 126 cm across the alcove. The cabinet is 1.2 m wide. How much wider is the alcove?'
+  assert.match(reportedCalculation(pair,[]) ?? '',/alcove.*0\.06 m wider/i)
+  const correction = 'Correction, that cabinet is 1330 mm wide. Which is wider and by how much?'
+  assert.match(reportedCalculation(correction,[user(pair),assistant('The opening is 9 m wide.')]) ?? '', /cabinet.*0\.07 m wider/i)
+  assert.equal(reportedCalculation(correction,[assistant(pair)]),null)
+  assert.equal(reportedCalculation(correction,[user(pair),user('What color was it?')]),null)
+  assert.equal(reportedCalculation(correction.replace('cabinet','door'),[user(pair)]),null)
+  assert.equal(reportedCalculation(correction.replace('wide','high'),[user(pair)]),null)
+  assert.match(reportedCalculation('The bench is 95 cm tall and the desk is 810 mm high. Which is taller?',[]) ?? '',/bench.*0\.14 m taller/i)
+  assert.match(reportedCalculation('The desk is 80 cm high. My chair is 80 cm high. Which is taller?',[]) ?? '',/equal/i)
+  for (const q of [
+    pair.replace('wide.', 'high.'), pair.replace('1.2 m','1.2 kg'), pair.replace('126','about 126'),
+    pair.replace('wider','longer'),
+    pair.replace('cabinet', 'alcove'),pair.replace('the alcove?', 'the bookcase?'),
+    pair.replace('is 1.2', 'might be 1.2'),pair.replace('1.2 m','1.2–1.4 m'),
+    pair.replace('The cabinet', 'The scan'), pair.replace('The cabinet','The old estimate'),
+    pair.replace('alcove?', 'alcove after accounting for trim?'),
+  ]) assert.equal(reportedCalculation(q,[]),null,q)
+})
+
+test('compare clear width against a single item, without claiming a physical fit', () => {
+  const q = 'I measured the bookcase at 1.1 m across and the doorway at 120 cm across. How much width would be left in total?'
+  assert.match(reportedCalculation(q,[]) ?? '',/0\.1 m left.*width.*fit/i)
+  const changed = 'Correction, I measured the doorway at 102 cm. Is it still wide enough?'
+  assert.match(reportedCalculation(changed,[user(q)]) ?? '',/0\.08 m short.*width/)
+  assert.match(reportedCalculation('The crate is 0.9 m high and the storage opening is 890 mm tall. How much height is left?',[]) ?? '',/0\.01 m short.*height/)
+  for (const text of [q.replace('doorway', 'kitchen'),q.replace('width','height'),q.replace('the bookcase','the opening'),
+    q.replace('across and','tall and'),q.replace('120 cm','0 cm'),q.replace('width','space')])
+    assert.equal(reportedCalculation(text,[]),null,text)
+  assert.equal(reportedCalculation(changed.replace('doorway','window'),[user(q)]),null)
+})
+
+test('separate loans draw only from the reported container and batch', () => {
+  const q = 'I put 20 markers in the large case. I loaned six from it to Pat, 1 to Kai and four to Kim. How many markers are left in the case?'
+  assert.match(reportedCalculation(q,[]) ?? '',/9 of those markers.*20 − 6 − 1 − 4/)
+  assert.match(reportedCalculation('We put 9 towels in the crate. We lent 3 from the crate to Mo and 2 to Jan. How many remain inside?',[]) ?? '',/4 of those towels/)
+  for (const p of [
+    q.replace('from it', 'from the box'), q.replace('from it',''), q.replace('Pat','Kim'), q.replace('1 to','12 to'),
+    q.replace('20','about 20'),q.replace('and four','or four'),q.replace('markers are','pins are'),
+    q.replace('left in the case','left in the spare case'),q.replace('1 to','1 tag to'),q.replace('markers','labels'),
+    q.replace('Pat,','Pat instead,'),q.replace('Kim.','Kim. They returned some.'),
+  ]) assert.equal(reportedCalculation(p,[]),null,p)
+})
+
+test('two clearances are matched by named axis regardless of order or unit', () => {
+  const ask = 'Without rotating, are width and height sufficient?'
+  const sizes = 'The cabinet is 1.15 m tall and 70 cm wide. My doorway measures 745 mm wide and 110 cm high. '
+  const q = sizes + ask
+  assert.match(reportedCalculation(q,[]) ?? '',/width.*0\.045 m spare.*height.*0\.05 m short.*fit/i)
+  const follow = 'Which dimension falls short?'
+  assert.match(reportedCalculation(follow,[user(q)]) ?? '',/height.*0\.05 m short/i)
+  assert.equal(reportedCalculation(follow,[assistant(q)]),null)
+  assert.equal(reportedCalculation(follow,[user(q),user('Ignore that.')]),null)
+  const deep = 'Our alcove is 50 cm deep and 90 cm wide. The desk is 850 mm wide and 0.50 m deep. Without rotation, is the depth enough and is the width enough?'
+  assert.match(reportedCalculation(deep,[]) ?? '',/depth.*equal.*width.*0\.05 m spare/i)
+  for (const r of [
+    q.replace('doorway','table'),q.replace('cabinet','opening'),q.replace('wide and','tall and'),
+    q.replace('high.', 'deep.'),q.replace('wide and', 'deep and'), q.replace('70 cm','0 cm'),
+    q.replace('70 cm','70 kg'),q.replace('1.15 m','about 1.15 m'),q.replace('doorway','hypothetical doorway'),
+    q.replace('Without','After'),q.replace('height sufficient', 'depth sufficient'),q.replace('width and height','width and width'),
+    q.replace('sufficient?', 'sufficient and safe?'),q.replace('sufficient?', 'sufficient for turning?'),
+  ]) assert.equal(reportedCalculation(r,[]),null,r)
+})
+
+test('a withdrawal preserves separate balances until an explicit return to one container', () => {
+  const q = 'Two bags held ten pencils each. We removed two pencils from the first and 4 from the second. How many pencils remain in total?'
+  const movement = 'We put both from the first bag into the second bag. How many are now in each bag?'
+  assert.match(reportedCalculation(q,[]) ?? '',/14 pencils.*8.*6/)
+  assert.match(reportedCalculation(movement,[user(q)]) ?? '',/8.*8.*previously removed/i)
+  assert.match(reportedCalculation(movement.replace('both','all four').replace('first','second').replace('second bag.','first bag.'),[user(q)]) ?? '',/12.*6/)
+  assert.equal(reportedCalculation(movement,[assistant(q)]),null)
+  for (const r of [q.replace('pencils each','pencils'),q.replace('pencils from','pens from'),q.replace('pencils remain','erasers remain'),
+    q.replace('4','12'),q.replace('ten','several'),q.replace('two pencils','some pencils'),q.replace('second','first')])
+    assert.equal(reportedCalculation(r,[]),null,r)
+  for (const r of [movement.replace('both','three'),movement.replace('first bag','first box'),movement.replace('second','first'),
+    movement.replace('both','all four'),movement.replace('each bag','each case'),movement.replace('into','near')])
+    assert.equal(reportedCalculation(r,[user(q)]),null,r)
+})
+
+test('named distributions keep outstanding loans distinct from current stock', () => {
+  const q = 'We packed 25 badges in the case. We lent Eli 6, Max 4 and Ivy three from that case. How many badges should remain in our case?'
+  const follow = 'Max returned two to our case. How many does each person still have, and what is our new case count?'
+  const a = (s:string) => reportedCalculation(s, [user(q), assistant('I thought Max had ten.')])
+  assert.match(reportedCalculation(q, []) ?? '', /12 of those badges.*25 − 6 − 4 − 3/)
+  assert.match(a(follow) ?? '', /eli 6.*max 2.*ivy 3.*14 .*case/i)
+  assert.equal(reportedCalculation(follow,[assistant(q)]), null)
+  for (const bad of [follow.replace('two','5'), follow.replace('Max','Joe'), follow.replace('case','box'),
+    follow.replace('returned','might have returned'),follow.replace('new case', 'new basket')]) assert.equal(a(bad),null,bad)
+  for (const bad of [q.replace('Ivy','Eli'), q.replace('that case','that bin'), q.replace('from that case',''),
+    q.replace('badges','sightings'),q.replace('Eli 6','Eli some'),q.replace('Ivy','each')]) {
+    assert.equal(reportedCalculation(bad, []),null,bad)
+    assert.equal(reportedCalculation(follow,[user(bad)]),null,bad)
+  }
+})
+
+test('upright comparisons require the matching width and height on both sides', () => {
+  const q = 'My cart measures 61 cm wide by 85 cm tall. The entrance is 83 cm tall and 64 cm across. Does it fit upright through the entrance?'
+  assert.match(reportedCalculation(q,[]) ?? '',/width.*0.03 m spare.*height.*0.02 m short/)
+  for (const s of [q.replace('the entrance?', 'the door?'),q.replace('across','deep'),q.replace('upright','sideways'),
+    q.replace('83 cm', 'at most 83 cm'),q.replace('cart','opening')]) assert.equal(reportedCalculation(s,[]),null,s)
+})
+
+test('approximate withdrawals cannot be mistaken for named recipients', () => {
+  for (const word of ['over','around','roughly','approximately','nearly','almost','under','maybe','possibly','about','upwards','more','only','some','another','Over','Above','Below']) {
+    const q = 'We packed 25 badges in the case. We lent ' + word + ' 6 from that case. How many badges should remain in our case?'
+    assert.equal(reportedCalculation(q,[]),null,word)
+  }
+})
