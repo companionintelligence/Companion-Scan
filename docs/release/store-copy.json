@@ -15,9 +15,9 @@
   },
   "pico": {
     "appName": "Companion Scan",
-    "shortDescription": "Explore a practice room and read its floor plan on PICO 4 Ultra.",
-    "description": "Learn to read a room map on PICO 4 Ultra. Open a practice room, follow the prompts from floor to ceiling and compare the room with its floor plan. You can try the sample without a server.\n\nFor an immersive preview, follow the link to PICO Browser when offered. Use Finish & exit to return to the window for review. If the browser cannot read a sign-in QR code, enter the code by hand.\n\nWebXR support varies by browser. A headset can track movement without providing camera images. If you see Preview only, return to the sample room to practice.\n\nFor connected features, choose a Companion-hosted or self-hosted Scan server. Check the destination before sending data. Get permission before scanning and verify measurements on site.",
-    "releaseNotes": "Explore a practice room and its floor plan. If immersive mode is unavailable in the app, try the browser option when offered or return to the sample room."
+    "shortDescription": "Explore a practice room and inspect tagged objects on PICO 4 Ultra.",
+    "description": "Try a practice room on PICO 4 Ultra without connecting to a server. Pick a sample scene, select an object to face it and compare the scene with its estimated depth and mesh.\n\nFor an immersive preview, follow the link to PICO Browser when offered. Use Finish & exit to return to the window for review. If the browser cannot read a sign-in QR code, enter the code by hand.\n\nWebXR support varies by browser. A headset can track movement without providing camera images. If you see Preview only, return to the sample room to practice.\n\nFor connected features, choose a Companion-hosted or self-hosted Scan server. Check the destination before sending data. Get permission before scanning and verify measurements on site.",
+    "releaseNotes": "Explore a sample room and switch between Scene, Depth and Mesh. If immersive mode is unavailable in the app, try the browser option when offered or return to the sample room."
   },
   "meta_horizon": {
     "appName": "Scan for Quest",

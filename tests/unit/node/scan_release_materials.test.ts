@@ -39,6 +39,8 @@ test('listing drafts separate preview, capture and conditional processing claims
     assert.match(listings[key].releaseNotes, /first minute/i)
   }
   assert.match(listings.pico.description, /practice room/i)
+  // The sample panorama opens Scene, Depth and Mesh. A saved plan is a different flow.
+  assert.doesNotMatch(JSON.stringify(listings.pico), /floor[ -]?plan/i)
   assert.match(listings.pico.description, /WebXR[\s\S]+without providing camera images/i)
   assert.match(listings.microsoft_store_and_desktop.description, /when a compatible server.*Gaussian splat/i)
 })
