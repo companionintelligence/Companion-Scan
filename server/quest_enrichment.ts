@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto'
 import { lstat, opendir } from 'node:fs/promises'
 import { InferenceBusyError, type RawDetection } from './inference.ts'
 import { roomDetections } from '../src/shared/quest-frame-tags.ts'
-import { questFrameSnapshot, questResults, readQuestFile, QUEST_RESULTS, type QuestResults } from './quest_frame_tags.ts'
+import { questFrameDigests, questFrameSnapshot, questResults, readQuestFile, QUEST_RESULTS, type QuestResults } from './quest_frame_tags.ts'
 import { scanIdFor } from './scan_id.ts'
 import { scanIsBeingDeleted, sessionIsBeingDeleted } from './scan_job_guard.ts'
 import { ownerFromRecord } from './scan_owner.ts'
@@ -203,8 +203,8 @@ export class QuestEnrichment {
     // Recheck after decoding. Start the request under the lock but do not
     // await inference inside it, so deletion and Save remain responsive.
     return await this.locked(id, async (path, state) => {
-      const digests = new Map<number, string>()
-      if (!await questFrameSnapshot(path, this.opts.maxFrames, false, digests) ||
+      const digests = await questFrameDigests(path, this.opts.maxFrames)
+      if (!digests ||
           scanIsBeingDeleted(`${id}.glb`) || sessionIsBeingDeleted(id)) return
       if (digests.get(frame.index) !== frame.digest || Object.hasOwn(state.results, frame.digest)) {
         // A keyframe retry or concurrent checkpoint won while we decoded.
@@ -228,9 +228,8 @@ export class QuestEnrichment {
   private step(id: string, completed?: Result) {
     return this.locked(id, async (dir, state, record, scan) => {
       const { maxFrames, scanMetaPath, writeJsonAtomic } = this.opts
-      const digests = new Map<number, string>()
-      let snapshot = await questFrameSnapshot(dir, maxFrames, false, digests)
-      if (!snapshot) return
+      const digests = await questFrameDigests(dir, maxFrames)
+      if (!digests) return
       const retained = new Set(digests.values())
       for (const digest of Object.keys(state.results)) if (!retained.has(digest)) delete state.results[digest]
       // A retried upload can replace one occurrence of a duplicate. The
@@ -247,7 +246,7 @@ export class QuestEnrichment {
       // from these digests and re-publishes without a second model call.
       const cachePath = `${dir}/${QUEST_RESULTS}`
       await writeJsonAtomic(cachePath, state)
-      snapshot = await questFrameSnapshot(dir, maxFrames)
+      const snapshot = await questFrameSnapshot(dir, maxFrames)
       if (!snapshot || scanIsBeingDeleted(`${id}.glb`) || sessionIsBeingDeleted(id)) return
       const failed = frames.filter(frame => state.results[frame.digest] === null).length
       const questEnrichment = {

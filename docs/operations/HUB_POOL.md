@@ -132,7 +132,9 @@ workers. This is a server-wide setting. Keep it off on a shared install without 
   Phone requests, the primary Hub and reconstruction inputs are unaffected. Compare box placement and
   small-object recall with your model before changing the limit.
 - With six total slots, at most four background images run at a time. Four to eight slots reserve two slots
-  for live requests. Two or three reserve one. A serial engine starts a background request only when idle.
+  for live requests. Two or three reserve one. A live request uses its reserved slot first. With six slots
+  and two live requests, four saved frames can still run. A third live request reduces that to three.
+  A serial engine starts a background request only when idle.
 - Active walks take turns as slots open. Each image's result is saved as soon as it arrives. If one worker
   is slow, the others keep processing photos. After a restart, only images missing from the checkpoint need
   another request. See the [delayed image and restart tests](../../tests/unit/server/quest_enrichment.test.ts).
