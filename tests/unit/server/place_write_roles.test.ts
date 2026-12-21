@@ -11,7 +11,8 @@
  *
  * Before, each answered 200 to a viewer's share link and, with WORLD_STRICT_AUTH=1, to a request with no credential at all.
  * A withdrawal that takes the scans made from a session's frames (`DELETE /sessions/:id?withScans=1`) asks what
- * `DELETE /scans/:filename` asks of each of them, so it is no way around it.
+ * `DELETE /scans/:filename` asks of each of them, so it is no way around it. Nor is a merge (`POST /projects/:id/merge`),
+ * which moves a Place's scans and removes it: it asks for an editor of both Places.
  *
  *  - Sign-in off, no strict switch: a viewer, commenter or scanner token of the world is a 403 and changes nothing; an editor
  *    token is let in. A request with no token is still the open install's editor (server/world/world_access.ts).
@@ -243,6 +244,36 @@ test('DELETE /sessions/:id?withScans=1 asks what DELETE /scans/:filename asks of
       assertEquals(reply.status, 200, `${strict ? 'strict, the editor' : 'open, no token'}: ${reply.text}\n${server.log()}`)
       assertEquals(reply.json<{ scans: unknown }>().scans, [{ filename: 'porch-1.glb', status: 200 }])
       assertFalse((await filesUnder(server.scansDir)).includes('porch-1.glb'), 'the scan is gone')
+    } finally {
+      await server.stop()
+    }
+  }
+})
+
+test('POST /projects/:id/merge asks for an editor of both Places, as a move and a Place\'s deletion do, before anything moves', async () => {
+  for (const strict of [true, false]) {
+    const server = await startServer(strict ? { WORLD_STRICT_AUTH: '1' } : {})
+    try {
+      const from = await makePlace(server, 'Attic', ['attic-1.glb'])
+      const into = await makePlace(server, 'Loft', [])
+      const merge = (who: RequestOptions) => server.request('POST', `/projects/${into.projectId}/merge`, { ...who, json: { sourceProjectId: from.projectId } })
+      const refused: Array<[label: string, who: RequestOptions, status: number]> = [
+        ...(strict ? [['no token', {}, 401] as [string, RequestOptions, number]] : []),
+        ['an editor of the target alone', { token: into.tokens.editor }, 403],
+        ['an editor of the source alone', { token: from.tokens.editor }, 403],
+        ['a viewer of the source beside an editor of the target', { token: from.tokens.viewer, bearer: into.tokens.editor }, 403],
+      ]
+      for (const [label, who, status] of refused) {
+        const before = await stored(server)
+        const reply = await merge(who)
+        assertEquals(reply.status, status, `${strict ? 'strict' : 'open'}, ${label}: ${reply.text}\n${server.log()}`)
+        assertEquals(await stored(server), before, `${label}: nothing moved and both Places are kept`)
+      }
+      // An editor of each: the source's token in the query, the target's as Bearer.
+      const reply = await merge({ token: from.tokens.editor, bearer: into.tokens.editor })
+      assertEquals(reply.status, 200, `${strict ? 'strict' : 'open'}, an editor of both: ${reply.text}\n${server.log()}`)
+      assertEquals(JSON.parse(await fs.readFile(`${server.scansDir}/attic-1.json`, 'utf8')).projectId, into.projectId, 'the scan is filed under the target')
+      assertFalse((await fs.readFile(server.projectsFile, 'utf8')).includes(from.projectId), 'the source is gone')
     } finally {
       await server.stop()
     }

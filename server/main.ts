@@ -10997,12 +10997,19 @@ app.delete('/projects/:id', async (c) => {
   }
 })
 
+// A merge files every scan of the source Place under the target and removes the source. So it asks what a move and a Place's
+// deletion ask (PATCH /projects/:id/scans/:scanId, DELETE /projects/:id): an editor of both Places' worlds, before anything
+// moves (worldEditorDenial).
 app.post('/projects/:id/merge', async (c) => {
   const targetProjectId = c.req.param('id')
   const body = await jsonBody(c) as { sourceProjectId?: string; acceptFrameMismatch?: boolean }
   const sourceProjectId = body.sourceProjectId
   if (!sourceProjectId) return c.json({ error: 'sourceProjectId is required' }, 400)
   if (sourceProjectId === targetProjectId) return c.json({ error: 'cannot merge a project into itself' }, 400)
+  for (const projectId of [targetProjectId, String(sourceProjectId)]) {
+    const denied = await worldEditorDenial(c, projectWorldSlug(projectId))
+    if (denied) return denied
+  }
 
   const merged = await mutateProjects<{ target: ProjectRecord | null; alreadyMerged?: boolean; photosFailed?: boolean; mapsFailed?: boolean; mapJobs?: Array<{ jobId: string; type: string }>; mismatch?: FrameMismatchBody }>(async (projects) => {
     const target = projects.find(p => p.projectId === targetProjectId) ?? null
