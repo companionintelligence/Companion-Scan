@@ -478,7 +478,8 @@ so only the server's owner may send it: the first account on `PORTAL_OIDC_ALLOWE
 for. These deletions then work as before (`tests/unit/server/walk_owner_deletes.test.ts`).
 
 **A scan names only a walk of its own account.** With sign-in on, `POST /upload-scan` whose metadata names another account's
-walk (`sessionId`) is refused with 403. Nothing is stored. A finalize that names another account's scan as the walk's
+walk (`sessionId`) is refused with 403. Nothing is stored. So is `POST /upload-summary` that names one: a summary goes with the
+walk it names. A finalize that names another account's scan as the walk's
 (`glbFilename`, `followsGlbFilename`) finalizes the walk without that name. It is not refused, because the phone keeps a finalize
 refused with 403 and sends it again after every sign-in, so the walk would never be finalized. Such a link would make the walk the
 scan's: its frames would go when the scan is deleted. A Place the scan is filed in would also open the walk's photos to the

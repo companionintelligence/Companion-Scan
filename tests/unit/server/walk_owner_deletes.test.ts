@@ -9,7 +9,8 @@
  *     first allowlisted account) is no exception. A record that names no owner is every allowlisted account's.
  *   - ?withScans=1 by the walk's owner leaves a scan another account made that names the walk.
  *   - DELETE /scans?confirm=delete-all, which clears every account's scans, is the server's owner's alone.
- *   - A scan names only its own account's walk: POST /upload-scan refuses `sessionId` of another account's walk.
+ *   - A scan names only its own account's walk: POST /upload-scan refuses `sessionId` of another account's walk. So
+ *     does POST /upload-summary.
  *     Finalize takes the walk without a `glbFilename` or `followsGlbFilename` of another account's scan. Deleting a
  *     scan whose link was stored before these checks leaves the other account's walk (session_deletion.ts
  *     sessionIdsLinkedToScan). No Place, job or photo method reads a frame of the walk through it either (main.ts
@@ -68,6 +69,16 @@ function uploadScan(server: RunningServer, metadata: Record<string, unknown>, be
   form.append('metadata', JSON.stringify(metadata))
   return server.request('POST', '/upload-scan', { body: form, ...(bearer ? { bearer } : {}) })
 }
+
+/** POST /upload-summary of a short summary naming walk `sessionId`, as `bearer` (or with no session). */
+function uploadSummary(server: RunningServer, sessionId: string, bearer?: string): Promise<Reply> {
+  const form = new FormData()
+  form.append('file', new Blob(['# A walk'], { type: 'text/markdown' }), 'summary.md')
+  form.append('sessionId', sessionId)
+  return server.request('POST', '/upload-summary', { body: form, ...(bearer ? { bearer } : {}) })
+}
+
+const summariesOf = (server: RunningServer, id: string) => fs.readdir(`${server.summariesDir}/${id}`).catch(() => [])
 
 const glbsIn = async (server: RunningServer) => (await fs.readdir(server.scansDir)).filter((name) => name.endsWith('.glb')).sort()
 
@@ -218,6 +229,12 @@ test('sign-in on: an upload cannot name another account\'s walk; deleting a scan
     assertEquals(await glbsIn(server), before, 'nothing is stored')
     const own = await uploadScan(server, { sessionId: walk, name: 'Mine' }, a)
     assertEquals(own.status, 200, why(own))
+    // A summary would go when the walk is deleted, with whatever its writer put in it.
+    const summary = await uploadSummary(server, walk, b)
+    assertEquals([summary.status, summary.json<{ error: string }>().error], [403, 'Only the owner of this walk can add a summary to it.'], why(summary))
+    assertEquals(await summariesOf(server, walk), [], 'no summary is stored')
+    const ownSummary = await uploadSummary(server, walk, a)
+    assertEquals([ownSummary.status, ownSummary.json<{ sessionId: string }>().sessionId], [200, walk], why(ownSummary))
 
     // A scan stored before uploads were checked, naming another walk of A's that no scan of A's names. B deletes it.
     // A's frames stay.
@@ -354,6 +371,8 @@ for (const [mode, env] of [['sign-in off', {}], ['WORLD_STRICT_AUTH=1 alone', { 
       await fs.writeFile(`${server.sessionsDir}/${other}/session.json`, JSON.stringify({ ...await record(server, other), owner: ownerB }))
       const named = await uploadScan(server, { sessionId: other })
       assertEquals(named.status, 200, why(named))
+      const summary = await uploadSummary(server, other)
+      assertEquals([summary.status, summary.json<{ sessionId: string }>().sessionId], [200, other], why(summary))
       await writeScan(server, 'scan-b', { owner: ownerB })
       const mine = await openWalk(server)
       const finalized = await server.post(`/sessions/${mine}/finalize`, { glbFilename: 'scan-b.glb' })

@@ -10326,6 +10326,13 @@ app.post('/upload-summary', async (c) => {
     console.warn('[server] /upload-summary: Missing file field')
     return c.json({ error: 'Missing file field (expected .md)' }, 400)
   }
+  // A summary is kept under the walk it names and goes when that walk is deleted (scan_summaries.ts). So only the walk's
+  // owner names it, as for a scan (POST /upload-scan). The scanner has downloaded the summary before it sends this copy
+  // (src/export/summary.ts), so a refusal loses nothing on the phone.
+  const namedWalk = form.get('sessionId')
+  if (typeof namedWalk === 'string' && await madeByAnotherAccount(c, () => sessionRecordOf(namedWalk))) {
+    return c.json({ error: 'Only the owner of this walk can add a summary to it.' }, 403)
+  }
   try {
     const stored = await storeSummary({
       summariesDir: SUMMARIES_DIR,
