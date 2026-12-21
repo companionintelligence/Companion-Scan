@@ -7227,10 +7227,11 @@ async function _runPanopticScanJob(slug: string, jobId: string, signal?: AbortSi
     const start = await claimSessionJob(slug, jobId)
     if (!start) return
     const { scan, sessionId, sessionPath, payload } = start
+    // No model from the payload: the worker downloads and loads whatever Hugging Face repo it is named, so the model is
+    // the operator's (PANOPTIC_MODEL, else the default checkpoint), never a request's.
     const result = await runPanopticScan({
       sessionDir: sessionPath,
       signal,
-      model: asString(payload?.['model']) ?? undefined,
       maxFrames: typeof payload?.['maxFrames'] === 'number' ? payload['maxFrames'] as number : undefined,
       sessionId: scan.sessionId ?? undefined,
       scanId: scan.scanId ?? undefined,
