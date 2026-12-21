@@ -716,6 +716,7 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
             splats.shutdown()
             vision.close()
         }
+        settings.diagnostics?.close()
         uploader.close()
         signInIo.shutdownNow()
         probes.shutdownNow()
@@ -1180,6 +1181,7 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
     private fun endMappedSegment() {
         if (captureRoom == null || !::capture.isInitialized || !capture.isCapturing) return
         Log.i(TAG, "capture: tracking changed, ending mapped walk")
+        settings.diagnostics?.report(QuestDiagnostics.Failure.TRACKING)
         interruptedByTracking = true
         onStopCapture()
     }
@@ -2291,10 +2293,19 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
         }
         val found = view.scanServer
         val withdrawal = withdrawals.view()
+        val upload = uploader.status()
+        settings.diagnostics?.observe(
+            camera = c.cameraError,
+            upload = !upload.signInRequired && (upload.failed > 0 ||
+                (upload.state == KeyframeUploader.State.FAILED && upload.sessionId == null)),
+            save = !upload.signInRequired && upload.state == KeyframeUploader.State.FAILED &&
+                upload.sessionId != null && upload.failed == 0,
+            room = upload.finalized && upload.room?.complete == false,
+        )
         return PanelStatus.snapshot(
             PanelInputs(
                 capture = c,
-                upload = uploader.status(),
+                upload = upload,
                 serverAddress = settings.serverAddress,
                 recordLocalDataset = settings.recordLocalDataset,
                 session = settings.session,

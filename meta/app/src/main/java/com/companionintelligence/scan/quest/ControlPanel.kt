@@ -2414,6 +2414,17 @@ class ControlPanel(
         )
         splatNote = ui.text("", Type.SMALL, Theme.BODY).also { column.addView(it) }
         column.addView(ui.section("Privacy & notices"))
+        settings.diagnostics?.let { reports ->
+            column.addView(
+                ui.check("Share error codes with Sentry on this headset", reports.enabled) { reports.enabled = it },
+                LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = ui.px(Dimen.GAP) },
+            )
+            column.addView(ui.text(
+                "Optional. Sentry receives the error type, app build, time and network IP. " +
+                    "Scan photos, room data and account details stay out of reports. Turn off here at any time.",
+                Type.SMALL, Theme.BODY,
+            ))
+        }
         column.addView(
             ui.text(
                 "Privacy policy\nhttps://ci.computer/privacy/companion-scan\n" +

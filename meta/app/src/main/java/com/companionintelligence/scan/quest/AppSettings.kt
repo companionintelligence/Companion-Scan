@@ -66,6 +66,7 @@ class AppSettings(
     private val clockMs: () -> Long = { System.nanoTime() / 1_000_000L },
 ) : SignInStore, PortalStore, WithdrawalStore, ScanConsent.Store {
     private val prefs = context.getSharedPreferences("companion-scan-quest", Context.MODE_PRIVATE)
+    internal val diagnostics = QuestDiagnostics.create(prefs, BuildConfig.SENTRY_DSN)
 
     // The sealed values opened once and kept here, so the panel's four reads a second do not each go to the Keystore. Only
     // held for a moment (a map read or a swap): the panel reads them on the main thread while another thread seals.

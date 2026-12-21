@@ -18,6 +18,7 @@ extension ScanARPlugin {
                 try KeptModels.write(data, to: name, first: index == 0, last: last)
                 call.resolve()
             } catch {
+                DispatchQueue.main.async { [weak self] in self?.reportDiagnostic(.saveFailed) }
                 call.reject("The model could not be written: \(error.localizedDescription)")
             }
         }

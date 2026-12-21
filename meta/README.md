@@ -76,6 +76,14 @@ In `meta/app/build/outputs/ui-screens`, compare `11j-ask-tracking-lost` with `11
 
 The [wrist tests](app/src/test/java/com/companionintelligence/scan/quest/ControlPanelScreensTest.kt) render `11p-read-follow-up` and `11q-stop-voice` with a simulated reader. Check speech availability and audio on a headset before relying on playback.
 
+### Optional error reports
+
+In a configured build, open **Settings → Privacy & notices** to share error codes with Sentry. Sharing starts off. Enable or disable it independently of room sharing on each headset. Sentry receives an error category, build and timestamp. Like other network services it also receives the connection IP. The [diagnostics tests](app/src/test/java/com/companionintelligence/scan/quest/QuestDiagnosticsTest.kt) check that reports omit scan content, raw errors and account information.
+
+Set `SENTRY_DSN` to the public Sentry Cloud project DSN before building, or configure the same repository variable for the [Quest release workflow](../.github/workflows/quest-release.yml). Leave it empty to omit the setting and disable reporting. Never supply an API token. Events cover camera, tracking, upload, save and room failures. The app drops pending reports when reporting is switched off. Confirm the submitted privacy disclosures cover this option before release.
+
+### Build checks
+
 Install the [Android and JDK prerequisites](../docs/targets/meta-quest.md#build). From the repository root run
 
 ```sh

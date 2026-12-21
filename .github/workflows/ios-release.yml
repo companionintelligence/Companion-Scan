@@ -62,6 +62,8 @@ permissions:
 # onnxruntime-node's install script downloads a CUDA build that answers 404 on Linux x64 (see mobile-build.yml); no job
 # here runs a model.
 env:
+  # Public ingest address only. The client still requires local opt-in.
+  VITE_SENTRY_DSN: ${{ vars.SENTRY_DSN }}
   ONNXRUNTIME_NODE_INSTALL_CUDA: skip
 
 # A newer run cancels an older one, but never a signing run, which may be waiting for its environment's approval.

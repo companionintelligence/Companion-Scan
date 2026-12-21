@@ -131,6 +131,29 @@ class ControlPanelScreensTest {
     }
 
     @Test
+    fun optionalReportsAreSeparateFromRoomConsentAndDisabledUntilChecked() {
+        val calls = mutableListOf<String>()
+        val panel = ControlPanel(Recorder(calls))
+        val context = context()
+        val prefs = settings(context)
+        val root = panel.build(context, prefs)
+        panel.render(PanelStatus.snapshot(PanelFixtures.ready()))
+        panel.show(ControlPanel.Page.SETTINGS)
+        lay(root)
+        val toggle = shown<CheckBox>(root).singleOrNull { it.text.contains("Sentry") }
+        assertEquals(BuildConfig.SENTRY_DSN.isNotBlank(), toggle != null)
+        if (toggle != null) {
+            assertFalse(toggle.isChecked)
+            toggle.performClick()
+            assertTrue(prefs.diagnostics!!.enabled)
+            assertTrue(settings(context).diagnostics!!.enabled)
+            toggle.performClick()
+            assertFalse(settings(context).diagnostics!!.enabled)
+        }
+        assertTrue(calls.isEmpty())
+    }
+
+    @Test
     fun licenceReaderOpensFromSettingsAndReturnsWithoutSigningInOrCapturing() {
         val calls = mutableListOf<String>()
         val panel = ControlPanel(Recorder(calls))

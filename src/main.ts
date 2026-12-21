@@ -10,6 +10,7 @@
  *   6. Wire capture button → infer → resolve → store → UI update loop
  *   7. Wire auto-capture toggle → pose-delta-based automated capture
  */
+import { diagnostics, installDiagnostics, reportFailure } from './shared/diagnostics.ts'
 import { createEighthWallProvider, EighthWallProvider, preloadSlamChunk } from './ar/eighthwall'
 import { createNativeARProvider, NativeARProvider } from './ar/native'
 import { rememberRoomModel, roomModelOffered, roomModelWanted } from './ar/room-model.ts'
@@ -176,7 +177,7 @@ import type { WaitingScan } from './project/home-model.ts'
 import { roomForSave, type NewRoom } from './project/new-room.ts'
 import { refreshAccountState, watchAccountState } from './ui/account-chip.ts'
 import { HEADSET_STEPS, openHelp } from './ui/help-page.ts'
-import { apiBase, apiCredentials, apiUrl, appHasNoServer, captureSession, editorPath, isDesktopShell, isNativeShell, SCAN_SERVER_CHANGE_EVENT, shellSessionReady } from './shared/api-base.ts'
+import { apiBase, apiCredentials, apiUrl, appHasNoServer, captureSession, editorPath, isAndroidShell, isCapacitorShell, isDesktopShell, isNativeShell, SCAN_SERVER_CHANGE_EVENT, shellSessionReady } from './shared/api-base.ts'
 import { signedHref } from './shared/url-token.ts'
 import { downloadFile } from './shared/download-file.ts'
 import { announceScanUploaded, exportToGLB, onScanUploaded, type UploadOutcome } from './export/gltf'
@@ -362,6 +363,13 @@ function cameraDeniedStatus(): string {
 }
 
 async function main() {
+  if (diagnostics.available) {
+    installDiagnostics(isAndroidShell() ? 'android' : isCapacitorShell() ? 'ios' : isDesktopShell() ? 'desktop'
+      : new URLSearchParams(location.search).get('ar') === 'webxr' ? 'webxr' : 'web')
+    if (isCapacitorShell() && !isAndroidShell()) {
+      try { void scanARPlugin()?.addListener('diagnostic', e => reportFailure(e.code)).catch(() => {}) } catch { /* optional bridge */ }
+    }
+  }
   // Camera frames kept from before the app was last opened are deleted, before anything that can fail or return: a
   // page that never gets as far as sending must not keep them either (src/capture/held-frames.ts).
   void forgetFramesFromBeforeLaunch().then(sayFramesFromBeforeLaunch)
@@ -2147,6 +2155,7 @@ async function main() {
       // could not, and telling someone their scan is "saved locally" when no
       // file exists is worse than telling them it failed.
       // A scan the outbox kept is on this phone, in "Scans on this phone": that is a copy the device has, not "no local copy".
+      reportFailure('upload_failed')
       const msg = result.keptOnDevice
         ? 'Server did not take the scan — it is kept on this phone'
         : result.savedLocally
@@ -2158,6 +2167,7 @@ async function main() {
       return { outcome: result.savedLocally || result.keptOnDevice ? 'local-only' : 'failed' }
     } catch (error) {
       overlay.setStatus('✕ Export failed\n• Try again', 'sticky')
+      reportFailure('save_failed')
       setAutosaveStatus('Export failed — try again')
       console.error('[export]', error)
       return { outcome: 'failed' }
@@ -5513,6 +5523,7 @@ function applyPreflightVerdict(
  * started and then gave no picture, where Home is gone and everything but a late pose leads to a page loaded again.
  */
 function showCantStart(problem: StartProblem): void {
+  if (problem === 'camera') reportFailure('camera_failed')
   const homeStands = (): boolean => document.getElementById('start-screen') !== null
   if (homeStands()) cameraHud?.hide()
   settleFirstWalk(false)
@@ -5893,6 +5904,7 @@ function showProcessingResult(result: { action: string; result: string }): void 
 }
 
 main().catch((e: unknown) => {
+  reportFailure('startup_failed')
   console.error('[main]', e)
   // The place won't be read now: Tripod, Video and Photos open without one, the one tapped during the boot included.
   placeComing = false

@@ -20,6 +20,8 @@ import { fpPill } from './pill.ts'
 import { fpList, fpRow } from './row.ts'
 import { fpSegmented } from './segmented.ts'
 import { openSheet } from './sheet.ts'
+import { showToast } from './toast.ts'
+import { diagnostics } from '../../shared/diagnostics.ts'
 import { fpSwitch } from './switch.ts'
 import {
   ABOUT_COPY,
@@ -586,6 +588,15 @@ export function openSettings(doc: Document, initial: SettingsView, handlers: Set
         trailing: { kind: 'value', text: PROFILE_COPY[view.profile].title, opens: true },
         onClick: openProfile,
       }), 'profile'))
+    }
+    if (diagnostics.available) {
+      app.push(switchRow(doc, 'Share error reports',
+        'Send error categories, platform and version to Sentry. Never sends scans, photos or conversations.',
+        diagnostics.enabled(), on => {
+          const changed = diagnostics.change(on)
+          draw()
+          if (!changed) showToast(doc, { message: 'Could not save this preference on this device.', kind: 'warn' })
+        }))
     }
     const support = [
       fpRow(doc, { title: SETTINGS_COPY.help, icon: 'circle-help', trailing: { kind: 'chevron' }, onClick: () => handlers.help() }),

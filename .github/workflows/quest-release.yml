@@ -19,7 +19,7 @@ name: Quest Release
 #
 # Only the sign job sees the secrets. Create the environment (Settings, Environments) with a required reviewer and main
 # as its only deployment branch before adding them: GitHub creates a missing environment on first use, with no
-# protection. No server address, key or secret is built into the app.
+# protection. Only the optional public Sentry ingestion DSN is bundled. Signing credentials stay in the sign job.
 on:
   workflow_dispatch:
     inputs:
@@ -92,6 +92,8 @@ jobs:
       # The release build uses the versions in app/gradle.lockfile and fails on a library it does not list.
       - name: Unit tests and the release APK
         working-directory: meta
+        env:
+          SENTRY_DSN: ${{ vars.SENTRY_DSN }}
         run: ./gradlew :app:testDebugUnitTest :app:assembleRelease --no-daemon
       # Rebuild the references independently of Gradle's packaged assets, before comparing their bytes.
       - name: Regenerate third-party notices from the locked dependencies

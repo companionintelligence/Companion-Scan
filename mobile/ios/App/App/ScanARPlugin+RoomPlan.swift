@@ -72,7 +72,7 @@ extension ScanARPlugin {
     /// Closes RoomPlan's screen, if it is open, because the session it runs on is ending (tearDown). Its call is rejected
     /// with `reason`. Call on the main queue.
     func endRoomCapture(_ reason: String) {
-        (roomCapture as? RoomCaptureController)?.end(.failed(reason))
+        (roomCapture as? RoomCaptureController)?.end(.sessionEnded(reason))
     }
 
     private func presentRoomCapture(on session: ARSession, from presenter: UIViewController, answering call: CAPPluginCall) {
@@ -85,7 +85,10 @@ extension ScanARPlugin {
                 call.resolve(["room": ScanARPlugin.roomObject(room, frame: frame)])
             case .cancelled:
                 call.resolve(["cancelled": true])
+            case .sessionEnded(let reason):
+                call.reject(reason)
             case .failed(let reason):
+                self?.reportDiagnostic(.roomFailed)
                 call.reject(reason)
             }
         }
@@ -161,6 +164,7 @@ final class RoomCaptureController: UIViewController, RoomCaptureViewDelegate {
     enum Outcome {
         case kept(CapturedRoom)
         case cancelled
+        case sessionEnded(String)
         case failed(String)
     }
 
