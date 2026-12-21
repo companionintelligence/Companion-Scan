@@ -9,7 +9,7 @@
 import test from 'node:test'
 import { spawnSync } from 'node:child_process'
 import assert from 'node:assert/strict'
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -371,6 +371,30 @@ test('the build workflows pin their actions, use no third-party action outside t
     assertPinnedActions(file, wf)
     assert.doesNotMatch(wf, /^\s*VITE_API_BASE\s*:/m, `${file}: no server address built in`)
     assert.doesNotMatch(wf, /android-actions\/setup-android|dtolnay\/rust-toolchain/, `${file}: no third-party action`)
+  }
+})
+
+/**
+ * A workflow with a job that can write (to the repository, to packages or an OIDC token), that names an environment
+ * or that reads a secret runs every action from a commit, never from a tag its owner can move. The tag stays in a
+ * comment beside it. Its read-only jobs too: the container workflow's build job fills the build cache its publish job
+ * builds from.
+ */
+test('a workflow that can write or read a secret runs every action from a commit, its tag beside it', () => {
+  const workflows = readdirSync(join(ROOT, '.github/workflows')).filter((name) => /\.ya?ml$/.test(name)).sort()
+    .map((name) => [name, read(`.github/workflows/${name}`).replace(/\r\n/g, '\n')] as const)
+  const privileged = workflows.filter(([, wf]) => /^ +[\w-]+: write$|^ *permissions: write-all$|^ {4}environment:|\bsecrets\./m.test(wf))
+  for (const name of ['docker-publish.yml', 'native-release.yml']) assert.ok(privileged.some(([file]) => file === name), `${name} is one`)
+  for (const [name, wf] of privileged) {
+    for (const [, action, rest] of wf.matchAll(/^[ -]*uses: (\S+)(.*)$/gm)) {
+      if (action!.startsWith('./')) continue
+      if (action!.startsWith('docker://')) {
+        assert.match(action!, /@sha256:[0-9a-f]{64}$/, `${name}: ${action} runs from a digest`)
+        continue
+      }
+      assert.match(action!, /^[\w.-]+\/[\w./-]+@[0-9a-f]{40}$/, `${name}: ${action} runs from a commit`)
+      assert.match(rest!, /^ # v\d/, `${name}: ${action} says which tag that commit is`)
+    }
   }
 })
 
