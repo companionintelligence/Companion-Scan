@@ -1,0 +1,36 @@
+name: Apple Notary Check
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  check:
+    if: github.ref == 'refs/heads/main'
+    runs-on: macos-latest
+    environment: desktop-signing
+    timeout-minutes: 3
+    steps:
+      - name: Verify Apple notary access
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$APPLE_ID" || -z "$APPLE_PASSWORD" || -z "$APPLE_TEAM_ID" ]]; then
+            echo "::error::NOTARY_MISSING_CREDENTIALS"
+            exit 1
+          fi
+          # Discard submission history and keep diagnostics out of the log.
+          if ! diagnostic=$(xcrun notarytool history --apple-id "$APPLE_ID" --password "$APPLE_PASSWORD" \
+              --team-id "$APPLE_TEAM_ID" --output-format json 2>&1 >/dev/null); then
+            case "$diagnostic" in
+              *"HTTP status code: 401"*) echo "::error::NOTARY_UNAUTHORIZED" ;;
+              *"HTTP status code: 403"*) echo "::error::NOTARY_FORBIDDEN" ;;
+              *) echo "::error::NOTARY_CHECK_FAILED" ;;
+            esac
+            exit 1
+          fi
+          echo "NOTARY_OK"
