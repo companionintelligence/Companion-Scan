@@ -143,7 +143,7 @@ import {
 import { loadSessionIndex, sessionForScan, sessionsForTake, type SessionIndex } from './scan_index.ts'
 import { isClientId, isTakeId } from './take_id.ts'
 import { buildTakeSync, exchangeFailed } from './world/take_sync.ts'
-import { notModified, rangedResponse, readFileRange } from './http_range.ts'
+import { fileBody, notModified, rangedResponse, readFileRange } from './http_range.ts'
 import { isJsonContentType, photoUploadRefusal, readFormDataCapped, readTextCapped } from './wp-a-body.ts'
 import { HUB_APP_HOST_VARIABLES, hostAllowlist, hostGuard, hubAllowedHosts } from './host_check.ts'
 import { ingestUploadFailure, type StreamedForm, streamFormToDisk } from './multipart_stream.ts'
@@ -2818,7 +2818,9 @@ function servedArtifactBody(mime: string, data: Uint8Array<ArrayBuffer>): Uint8A
 // Contract for a ranged response: one 206 carries at most 8 MiB (MAX_RANGE_BYTES,
 // server/http_range.ts). A request for more, such as `bytes=0-` on a long clip,
 // gets the first 8 MiB, and Content-Range states the bytes sent. A client must
-// follow Content-Range to fetch the rest. The person-4D downloader is the
+// follow Content-Range to fetch the rest. A request with no Range, or one that
+// is ignored, gets the whole clip in a 200, read from disk as it is sent (fileBody,
+// server/http_range.ts). The person-4D downloader is the
 // 4d-capture service (subsystems/4d-capture/), which runs off-box and fetches
 // with `Authorization: Bearer <FDANYONE_TOKEN>`; with the session guard on, that
 // token opens this route and the pose track and nothing else (portal_auth.ts
@@ -2900,22 +2902,16 @@ app.get('/sessions/:id/clip/:file', async (c) => {
   if (!mime) return c.json({ error: 'Invalid clip path' }, 400)
 
   const path = `${dir}/${file}`
-  let size: number
-  try {
-    const stat = await fs.stat(path)
-    if (!stat.isFile()) return c.json({ error: 'Not found' }, 404)
-    size = stat.size
-  } catch {
-    return c.json({ error: 'Not found' }, 404)
-  }
+  const clip = await fileBody(path)
+  if (!clip) return c.json({ error: 'Not found' }, 404)
 
   return await rangedResponse({
     rangeHeader: c.req.header('range'),
-    size,
+    size: clip.stat.size,
     contentType: mime,
     cacheControl: 'private, max-age=300',
     readRange: (start, length) => readFileRange(path, start, length),
-    readAll: () => readBytes(path),
+    streamAll: clip.stream,
   })
 })
 
@@ -2933,6 +2929,13 @@ app.get('/sessions/:id/:artifact{(?:(?:grounded|megadetector)-sam2\\.json|lingbo
     } catch { /* no manifest, so there is no verdict to act on */ }
     const refusal = degenerateCloudRefusal(manifest)
     if (refusal) return c.json(refusal, 409)
+    // Sent as it is read, as the clip is. A cloud holds up to a point for each pixel of each frame the model saw, and a
+    // copy held per request let a few requests fill the memory.
+    const cloud = await fileBody(`${dir}/${artifact}`)
+    if (!cloud) return c.json({ error: 'Artifact not found' }, 404)
+    return new Response(cloud.stream(), {
+      headers: { 'Content-Type': mime, 'Content-Length': String(cloud.stat.size), 'Cache-Control': 'private, max-age=300' },
+    })
   }
   try {
     let data = await readBytes(`${dir}/${artifact}`)

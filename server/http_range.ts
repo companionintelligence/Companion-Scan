@@ -20,7 +20,9 @@
  *
  * See docs/factory/10-4d-person-capture/0004-durable-clip-storage.md.
  */
+import type { Stats } from 'node:fs'
 import * as fs from 'node:fs/promises'
+import { Readable } from 'node:stream'
 
 export interface ParsedRange {
   /** First byte, inclusive. */
@@ -187,6 +189,69 @@ export function notModified(ifNoneMatch: string | null | undefined, etag: string
   if (ifNoneMatch.trim() === '*') return true
   const weak = (tag: string) => tag.trim().replace(/^W\//, '')
   return ifNoneMatch.split(',').some(tag => weak(tag) === weak(etag))
+}
+
+/** A file to send whole: see fileBody. */
+export interface FileBody {
+  /** The file as fileBody found it. Its size is the body's Content-Length. */
+  readonly stat: Stats
+  /** The file's bytes, read from disk as they are sent. Each call reads it again from the start. */
+  stream(): ReadableStream<Uint8Array>
+}
+
+/**
+ * The file at `path` as a response body that is read from disk as it is sent, so a slow download holds a few chunks
+ * of it and never the whole file. Null when there is no file there.
+ *
+ * The file is opened at the first read, not before. Hono answers a HEAD by running the GET and dropping its body unread,
+ * and a body that opened its file at once would keep it open, one descriptor per HEAD. A body cancelled by a client
+ * that went away closes its file. The body is the size `stat` gives and no more: a file that is no longer the one this
+ * call found when it is opened (replaced, or written to), or that runs short while it is read, fails the read rather
+ * than sending bytes its Content-Length does not describe.
+ */
+export async function fileBody(path: string): Promise<FileBody | null> {
+  const stat = await fs.stat(path).catch(() => null)
+  if (!stat?.isFile()) return null
+  return { stat, stream: () => openedAtFirstRead(path, stat) }
+}
+
+function openedAtFirstRead(path: string, expected: Stats): ReadableStream<Uint8Array> {
+  let reader: ReadableStreamDefaultReader<Uint8Array> | undefined
+  let cancelled = false
+  let sent = 0
+  return new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      if (expected.size === 0) return controller.close()
+      if (!reader) {
+        const file = await fs.open(path, 'r')
+        const found = await file.stat().catch(() => null)
+        if (cancelled || !found || found.dev !== expected.dev || found.ino !== expected.ino ||
+          found.size !== expected.size || found.mtimeMs !== expected.mtimeMs) {
+          await file.close()
+          if (!cancelled) controller.error(new Error('The file changed after its headers were made.'))
+          return
+        }
+        // Ends at the size the headers state, even if the file grows. The stream closes the file when it ends or is
+        // cancelled.
+        reader = (Readable.toWeb(file.createReadStream({ start: 0, end: expected.size - 1 })) as ReadableStream<Uint8Array>).getReader()
+      }
+      const { done, value } = await reader.read()
+      if (cancelled) return
+      if (!done) {
+        sent += value.byteLength
+        controller.enqueue(value)
+      } else if (sent < expected.size) {
+        controller.error(new Error('The file ended before the length its headers state.'))
+      } else {
+        controller.close()
+      }
+    },
+    async cancel(reason) {
+      cancelled = true
+      await reader?.cancel(reason)
+    },
+    // Nothing is pulled, so nothing is opened, until a read asks.
+  }, { highWaterMark: 0 })
 }
 
 /**

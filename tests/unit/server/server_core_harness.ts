@@ -71,6 +71,8 @@ export interface RunningServer {
   post(path: string, json: unknown, opts?: RequestOptions): Promise<Reply>
   /** The port the server listens on. */
   port: number
+  /** The server's process id, to read what it holds from /proc on Linux. */
+  pid: number
   /** What the server printed so far, for a failure message. */
   log(): string
   stop(): Promise<void>
@@ -229,6 +231,7 @@ export async function startServer(
     return {
       ...dirs,
       port: outcome.port,
+      pid: child.pid,
       request,
       get: (path, opts = {}) => request('GET', path, opts),
       post: (path, json, opts = {}) => request('POST', path, { ...opts, json }),
