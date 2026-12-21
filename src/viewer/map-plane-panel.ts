@@ -23,6 +23,7 @@ import { attributionHtml, tileUrl } from '../geo/tile-source.ts'
 import { fetchScanGeoPose, saveScanGeoPose, type ScanGeoClientEnv } from '../world/scan-geo-client.ts'
 import type { FootprintShape } from '../world/scan-geo.ts'
 import type { WorldProject } from '../world/types.ts'
+import { escapeHtml } from './html.ts'
 import { MapPlane, type MapPlaneTileSource } from './map-plane.ts'
 import {
   MAP_PLANE_DEFAULT_OPACITY,
@@ -148,10 +149,6 @@ class PlaneDriver {
   }
 }
 
-function escapeText(text: string): string {
-  return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
-}
-
 /** The basemap's words and buttons, and the credit while tiles are drawn, into the elements a panel gives. */
 function renderBasemap(
   driver: PlaneDriver,
@@ -159,7 +156,7 @@ function renderBasemap(
   parts: { status: HTMLElement | null; actions: HTMLElement | null; credit: HTMLElement | null },
 ): void {
   const words = planeBasemapWords(driver.basemap.status)
-  if (parts.status) parts.status.innerHTML = `<strong>${escapeText(words.headline)}</strong>${words.detail ? ` ${escapeText(words.detail)}` : ''}`
+  if (parts.status) parts.status.innerHTML = `<strong>${escapeHtml(words.headline)}</strong>${words.detail ? ` ${escapeHtml(words.detail)}` : ''}`
   if (parts.actions) {
     parts.actions.replaceChildren(...planeBasemapActions(driver.basemap.status, driver.basemap.revocable).map(({ action, label }) => {
       const button = doc.createElement('button')
