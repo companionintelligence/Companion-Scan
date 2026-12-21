@@ -38,7 +38,7 @@ async function answer(route: Route, seen: Seen[], place = 'kitchen'): Promise<vo
   const json = (value: unknown, status = 200) => route.fulfill({ status, headers: { ...cors, 'Content-Type': 'application/json' }, body: JSON.stringify(value) })
   if (url.pathname === '/worlds') return json([{ shareSlug: 'kitchen', name: 'Kitchen', scanCount: 2 }])
   if (url.pathname === '/worlds/kitchen/members') {
-    if (request.method() === 'POST') return json({ token: VIEW_KEY, member: { agentScope: 'facts', expiresAt: '2099-01-01' } }, 201)
+    if (request.method() === 'POST') return json({ token: VIEW_KEY, member: { agentScope: 'facts', expiresAt: new Date(Date.now() + 86_400_000).toISOString() } }, 201)
     return json({ assigned: true, scans: 2, enabled: true, members: [] })
   }
   // As the Scan server answers a request with no key, agent access being on: its own 401, as a JSON-RPC error.
@@ -113,6 +113,42 @@ test.describe('the Connect an AI agent page in the Android app', () => {
     expect(calls.slice(1).map((s) => s.protocol)).toEqual(['2025-06-18', '2025-06-18'])
 
     expect(askedOwnOrigin).toEqual([])
+  })
+
+  test('ChatGPT keeps the one-day facts key separate from the bridge command and chat URL', async ({ page }) => {
+    const seen: Seen[] = []
+    await page.route(`${SERVER}/**`, (route) => answer(route, seen))
+    await page.goto('/agents.html?world=kitchen')
+    await page.locator('#grant-scope').selectOption('spatial')
+    await page.getByRole('tab', { name: 'ChatGPT' }).click()
+    await expect(page.locator('#grant-scope')).toHaveValue('facts')
+    await expect(page.locator('#grant-scope')).toBeDisabled()
+    await expect(page.locator('#grant-days')).toHaveValue('1')
+    await expect(page.locator('#grant-days')).toBeDisabled()
+    await expect(page.locator('#test-connection')).toBeHidden()
+    const granted = page.waitForRequest(request => request.method() === 'POST' && request.url().endsWith('/members'))
+    await page.click('#grant-create')
+    expect((await granted).postDataJSON()).toEqual({ label: 'ChatGPT', days: 1, scope: 'facts' })
+    await expect(page.locator('#copy-private-key')).toBeEnabled()
+    await expect(page.locator('#reveal-snippet')).toBeHidden()
+    await expect(page.locator('#client-steps')).toContainText('OAuth')
+    await expect(page.locator('#client-snippet')).toContainText('SCAN_PLACE="kitchen"')
+    await expect(page.locator('#client-snippet')).toContainText(`SCAN_MCP_URL="${SERVER}/api/mcp"`)
+    await expect(page.locator('#client-snippet')).toContainText('SCAN_VIEWER_FILE')
+    await expect(page.locator('#client-snippet')).not.toHaveClass(/masked/)
+    await expect(page.locator('#client-snippet')).not.toContainText('?token=')
+    await expect(page.locator('#questions li')).toHaveCount(1)
+    await expect(page.locator('#questions')).toContainText('inventory')
+    expect(await page.content()).not.toContain(VIEW_KEY)
+    if (process.env['SHOTS']) await page.screenshot({ fullPage: true, path: `${process.env['SHOTS']}/chatgpt-web.png` })
+    await page.setViewportSize({ width: 320, height: 680 })
+    expect(await page.locator('#client-snippet').evaluate(node => node.scrollWidth <= node.clientWidth + 1)).toBe(true)
+    await page.getByRole('tab', { name: 'Hermes' }).click()
+    await expect(page.locator('#grant-days')).toBeEnabled()
+    await expect(page.locator('#grant-scope')).toBeEnabled()
+    await expect(page.locator('#grant-scope')).toHaveValue('spatial')
+    await expect(page.locator('#copy-snippet')).toBeDisabled()
+    await expect(page.locator('#test-connection')).toBeVisible()
   })
 
   test('a reply about another Place cannot verify a connection', async ({ page }) => {

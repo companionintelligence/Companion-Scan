@@ -62,7 +62,7 @@ See `tests/unit/server/agent_mcp_keys.test.ts` and `tests/unit/server/agent_mcp_
 | --- | --- | --- |
 | Claude Code | `claude mcp add --transport http --scope user companion-scan <url> --header "Authorization: Bearer <key>"` | Yes: it connects from your computer |
 | Claude Desktop | `claude_desktop_config.json`, through the `mcp-remote` bridge (pinned to `mcp-remote@0.1.49`) | Yes. Claude's own custom connectors connect from Anthropic's servers and cannot |
-| ChatGPT (legacy only) | Settings > Apps & Connectors, Developer mode, "No authentication", the key in the URL (`AGENT_MCP_URL_KEYS=1`) | No: the server must be on the public internet over HTTPS (for example Tailscale Funnel). Not yet tried against ChatGPT |
+| ChatGPT | [Single-place OAuth bridge](CHATGPT_BRIDGE.md) with a dedicated expiring facts key. The UI issues a one-day key. Read-only object types. | Yes, when the bridge can reach Scan and ChatGPT can reach the bridge over HTTPS. |
 | Hermes | `mcp_servers.companion_scan` in `config.yaml`: `url`, `headers.Authorization`, timeouts, no `transport` line (the shape CI-Hermes's `configure-hub-mcp.py` writes) | Yes, from a device on the tailnet |
 | OpenClaw | `mcp.servers.companion-scan` in `openclaw.json` with `transport: streamable-http` and `Authorization: Bearer ${COMPANION_SCAN_KEY}`; the key in OpenClaw's environment (as CI-OpenClaw keeps its Hub key) | Yes, from a device on the tailnet |
 | OpenCode v2 | `mcp.servers.companion-scan` with type `remote`, `oauth: false` and `Authorization: Bearer {env:COMPANION_SCAN_KEY}`. Start the service with the variable set and refresh the list after startup. | Yes, from a device on the tailnet |
@@ -75,7 +75,7 @@ The exact snippets are built by `src/agents/agent-setup.ts` (`tests/unit/node/ag
 CI-Hermes image) and OpenClaw 2026.12.6 (the CI-OpenClaw image) connect with the generated setup and list the 11 tools, and
 Claude Code 2.1.329 reports the server connected; each is refused with HTTP 401 for a wrong or a revoked key. Hermes names the
 tools `mcp__companion_scan__<tool>`. A setup added to either agent's config by hand survived the config-writing steps of its
-start-up scripts, run twice offline from the image. Claude Desktop and ChatGPT have not been tried.
+start-up scripts, run twice offline from the image. Those historical checks excluded Claude Desktop and ChatGPT. For the current ChatGPT flow see the [bridge setup and tests](CHATGPT_BRIDGE.md).
 
 ### Certificates, when the address is HTTPS
 
@@ -391,4 +391,4 @@ built from more than 256 MiB of stored scans, is refused. Tests: `tests/unit/ser
 
 [Scan assist](../../subsystems/scan-assist/README.md) is a local stdio MCP server that explains why a scan needs attention
 (`SCAN_ASSIST=1`). This endpoint answers questions about what the scans found, over HTTP, so agents on other machines
-(Hermes and OpenClaw on a Hub, Claude Desktop, ChatGPT) can reach it without a checkout of this repository. Scoped agent keys work only on the HTTP MCP surface. Scan assist requires its own supported credentials. See `tests/unit/server/agent_mcp_key_routes.test.ts`.
+(Hermes and OpenClaw on a Hub, Claude Desktop) can reach it without a checkout of this repository. Scoped agent keys work only on the HTTP MCP surface. Scan assist requires its own supported credentials. See `tests/unit/server/agent_mcp_key_routes.test.ts`.

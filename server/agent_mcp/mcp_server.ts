@@ -824,7 +824,7 @@ export function buildAgentMcpServer(options: AgentMcpOptions): McpServer {
 /**
  * The keys an agent request carries: the Bearer header, which may list several Places' viewer tokens separated by
  * commas so one connection can cover a home and an office, and `?token=` only when `allowQuery` (AGENT_MCP_URL_KEYS=1,
- * for ChatGPT, which cannot send a header): a key in a URL lands in proxy logs and browser histories.
+ * legacy clients only). Use OAuth for ChatGPT. URL keys can appear in logs and browser history.
  */
 export function agentMcpTokens(queryToken: string | undefined | null, authorization: string | undefined | null, allowQuery = false): string[] {
   const raw: string[] = []

@@ -655,9 +655,9 @@ is a list of what is worth taking and where it is, so objects' values are sent o
 `AGENT_MCP_VALUES=1`, and the inventory gives no positions. No camera frame or other image (unless the owner also sets
 `AGENT_MCP_PHOTOS=1`), detection description, URL, host name, GPS position or other position on the Earth, comment,
 member record or token is copied into an answer, and every answer goes through the scan assist redaction
-(`tests/unit/server/agent_mcp_server.test.ts`, `tests/unit/server/agent_mcp_place_source.test.ts`). A key in a URL is refused unless the owner sets
-`AGENT_MCP_URL_KEYS=1`, which ChatGPT needs, and which also needs the server on the public internet. The camera-frame
-consent words do not cover it.
+(`tests/unit/server/agent_mcp_server.test.ts`, `tests/unit/server/agent_mcp_place_source.test.ts`). Leave legacy URL keys off. Scoped credentials belong in headers only.
+
+**ChatGPT inventory.** The optional [private bridge](CHATGPT_BRIDGE.md) reads one Place with an expiring facts grant stored on the bridge host. The setup screen issues a one-day key. Operators can choose a longer expiry for a managed service. In service mode, a private file holds session digests and expiry records across restarts. Clearing sessions or changing the bound grant invalidates them. The bridge sends ChatGPT the distinct generic object types it recognizes and whether the answer is partial. It withholds custom labels, counts, positions, images, measurements, identifiers and keys. The words you type into ChatGPT and the conversation itself are handled by that service. Choose a Place you are comfortable sharing. Disconnect in ChatGPT and revoke the grant in Scan when finished. See [bridge filtering and revocation tests](../../tests/unit/server/chatgpt_bridge.test.ts).
 
 **Agent keys.** An agent can be given a key of its own instead of the view-only link's token: a viewer member that expires
 after 1 to 365 days (30 by default) and that the owner can revoke at any time (`server/world/world_members.ts`,
