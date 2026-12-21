@@ -165,7 +165,10 @@ for (const approve of [true, false]) {
     if (approve) {
       await page.getByRole('button', { name: 'Enlarge QR code' }).click()
       await phone.goto(link!)
-      await expect(phone.getByText('Open in Companion Scan')).toHaveAttribute('href', 'com.companionintelligence.scan://pair#' + invitation)
+      await expect(phone.locator('#message')).toHaveText('Open Companion Scan and choose Scan sign-in QR to read the code on your computer. Or continue in this browser.')
+      // An app's URL scheme can be claimed by any app, so the invitation leaves this page only in a request to this server.
+      expect(await phone.evaluate(() => [...document.links].every(a => a.origin === location.origin))).toBe(true)
+      expect(await phone.content()).not.toContain(invitation)
       expect(new URL(phone.url()).hash).toBe('')
       await phone.getByText('Use this browser').click()
     } else {
@@ -215,22 +218,23 @@ for (const mode of ['server', 'portal']) {
   })
 }
 
-for (const [agent, label, scheme] of [
-  ['Android OculusBrowser Quest 3', 'Scan for Quest', '.quest'],
-  ['Android PICO Browser', 'Scan WebXR', '.webxr'],
-  ['Android XR', 'Scan WebXR', '.webxr'],
-  ['Android XREAL', 'Scan WebXR', '.webxr'],
-  ['Android', 'Companion Scan', ''],
+for (const [agent, guidance] of [
+  ['Android OculusBrowser Quest 3', 'Open Scan for Quest and choose Scan QR to read the code on your computer.'],
+  ['Android PICO Browser', 'Open Scan WebXR and choose Enter code or scan QR. Use the server address and the eight letters on your computer.'],
+  ['Android XR', 'Open Scan WebXR and choose Enter code or scan QR. Use the server address and the eight letters on your computer.'],
+  ['Android XREAL', 'Open Scan WebXR and choose Enter code or scan QR. Use the server address and the eight letters on your computer.'],
+  ['Android', 'Open Companion Scan or Scan WebXR and choose Scan sign-in QR to read the code on your computer.'],
+  ['iPhone', 'Open Companion Scan and choose Scan sign-in QR to read the code on your computer.'],
 ] as const) {
-  test('QR opens the correct app on ' + agent, async ({ browser, baseURL }) => {
+  test('QR page names the app that reads the code on ' + agent + ' and links to no app', async ({ browser, baseURL }) => {
     const device = await browser.newPage({ baseURL, userAgent: agent, serviceWorkers: 'block', ignoreHTTPSErrors: true })
     try {
       await device.goto('/pair.html#' + invitation)
-      await expect(device.locator('#actions a.primary')).toHaveText('Open in ' + label)
-      await expect(device.locator('#actions a.primary')).toHaveAttribute('href', 'com.companionintelligence.scan' + scheme + '://pair#' + invitation)
-      if (agent === 'Android') {
-        await expect(device.getByText('Open in Scan WebXR')).toHaveAttribute('href', 'com.companionintelligence.scan.webxr://pair#' + invitation)
-      }
+      await expect(device.locator('#message')).toHaveText(guidance + ' Or continue in this browser.')
+      // Any app can claim a URL scheme. No link may leave this origin or carry the invitation.
+      await expect(device.locator('#actions a')).toHaveCount(0)
+      expect(await device.evaluate(() => [...document.links].every(a => a.origin === location.origin))).toBe(true)
+      expect(await device.content()).not.toContain(invitation)
       expect(new URL(device.url()).hash).toBe('')
       await expect(device.getByText('Use this browser')).toBeVisible()
     } finally {
