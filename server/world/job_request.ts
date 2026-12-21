@@ -41,7 +41,7 @@
  * off this server or delete it are the exception (F-04): `jobNeedsCredential`.
  */
 import type { WorldJob, WorldJobType } from '../../src/world/types.ts'
-import { worldJobTarget } from './world_job_pump.ts'
+import { MAX_WORLD_JOB_HISTORY, worldJobTarget } from './world_job_pump.ts'
 import { maskRequestProblem } from '../grounded_sam2.ts'
 import { meshRequestProblem } from '../../src/shared/object-mesh.ts'
 import { requestsPhotoMethod } from '../../src/world/register-proposal.ts'
@@ -127,6 +127,14 @@ export function jobNeedsScan(type: WorldJobType): boolean {
 /** Whether a job of this type reads a capture session's camera frames. A type the table does not know reads none. */
 export function jobReadsSession(type: string): boolean {
   return WORLD_JOB_RULES[type as WorldJobType]?.readsSession ?? false
+}
+
+/**
+ * Whether the `scanId` a request carries is what the job works on, so that it must name a scan of the world: every
+ * type but the whole-world ones, which the editor sends with its selected scan whatever they work on (FN-148).
+ */
+export function scanIdIsTarget(type: WorldJobType): boolean {
+  return WORLD_JOB_RULES[type].dedupe === 'target'
 }
 
 // ── What makes two requests the same job ─────────────────────────────────────
@@ -403,6 +411,26 @@ export function parseJobRequest(body: unknown): ParsedJobRequest {
     return refuse('Use payload.memoryMode = "summary" for label counts or omit it for a full push.')
   }
   return { ok: true, type: type as WorldJobType, scanId, payload }
+}
+
+// ── How many may wait ────────────────────────────────────────────────────────
+
+/**
+ * Jobs a world may hold waiting before POST /worlds/:slug/jobs refuses a new one. Each waiting job keeps its payload in
+ * the world file, which every read parses and every job change rewrites. The bounded history keeps every waiting job
+ * (trimWorldJobHistory) and the pump runs one job at a time, so before this bound a request with a new scanId, prompt
+ * or file each time added one more behind a job of hours, without end. The bound is the history's own because the
+ * Memory send queues one job for each scan of a Place at once (src/ui/fp/share.ts). A request that a waiting job
+ * already does is answered with that job however many wait. A job the server queues itself (an upload's, a chain's)
+ * is queued whatever the count. It still counts toward it.
+ */
+export const JOB_REQUEST_MAX_WAITING = MAX_WORLD_JOB_HISTORY
+
+/** Whether `jobs` already holds as many waiting jobs as a request may add to (`JOB_REQUEST_MAX_WAITING`). */
+export function jobQueueIsFull(jobs: readonly Pick<WorldJob, 'status'>[]): boolean {
+  let waiting = 0
+  for (const job of jobs) if (job.status === 'queued') waiting += 1
+  return waiting >= JOB_REQUEST_MAX_WAITING
 }
 
 // ── F-04 ─────────────────────────────────────────────────────────────────────
