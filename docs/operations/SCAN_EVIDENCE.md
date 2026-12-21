@@ -49,6 +49,16 @@ For manual review, add a `reviewFile` path to the walk selection. Prepare this p
 
 A grouped tag tells you how many selected detections were associated with the landmark. The physical count stays unknown. Registration can leave a feature just outside a measured boundary. Verify the source images and the reference outline before using the estimate.
 
+### Interpret a counter at the edge of a measured floor
+
+The floor patch often stops at a cabinet. The signed `floorPatchOffsetM` measures a vertical projection relative to the measured patch, positive inward. A point within 10 cm of the edge is flagged even when the projection is inside. Neither side of that boundary establishes whether a fixture exists or whether a person can walk there.
+
+The reference walk's review can include an optional `surfaces` array. Each entry has a `kind` of `wall`, `ceiling` or `counter`, the measured reference `epoch`, and a `polygon` of ordered [x, y, z] vertices in metres, Y up. Use the actual measured outlines. Confirm the counter classification visually. Only the derived proximity values are shared. The export keeps the original floor polygon and landmark positions.
+
+* A wall offset requires a perpendicular projection onto the finite wall patch within 60 cm. The camera-side flag needs agreement among the reference views. A ceiling match requires a measured patch directly overhead.
+* A counter match requires a height difference within 5 cm and a horizontal projection within 8 cm of the patch. Check `counterEdgeGapM` before treating the location as directly over the measured surface.
+* A location request returns `physicalCountStatus` as `unknown`. Tag groups, floor projections and nearby surfaces provide no verified physical count. A count of zero would also need independent evidence. Consult the [surface and count tests](../../tests/unit/server/evidence_geometry.test.ts) for the exact response.
+
 ## Connect one client
 
 **Local MCP clients.** Configure a trusted client that can spawn a local stdio server. Set its command to the absolute Node path and its sole argument to the absolute path of [scripts/scan-evidence-stdio.ts](../../scripts/scan-evidence-stdio.ts). Supply the absolute package path in that process's `SCAN_BRIDGE_EVIDENCE_FILE` environment variable. The parent process is the access boundary. Anyone who can read the file can access the selected evidence. A local client may send tool results and photos to its model provider. Choose the provider before connecting and enable image input to test photos.
