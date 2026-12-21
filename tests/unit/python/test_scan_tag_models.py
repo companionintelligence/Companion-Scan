@@ -39,6 +39,125 @@ class Tensor:
 
 
 class GroundedBatch(unittest.TestCase):
+    @staticmethod
+    def candidate(label, box, score=.55):
+        return dict(label=label, bbox=box, confidence=score)
+
+    def test_cafe_distinguishes_the_stand_from_a_light_and_holds_the_tray(self):
+        from grounded_sam2_worker import _check_coat_rack
+        d = self.candidate
+        rack = [24, 10, 12, 70]
+        lamp = d('lamp', [40, 10, 12, 16], .76)
+        tray = d('coat rack', [78, 65, 17, 8], .58)
+        broad = [d('lamp', rack, .34), lamp, tray]
+        detector = Mock()
+        detector.compact_boxes.return_value = [
+            d('wall light', lamp['bbox'], .61), d('freestanding coat rack', rack, .52)]
+        found = _check_coat_rack(b'frame', detector, broad, .3, ['coat rack'], 100)
+        self.assertEqual([it for it in found if it['label']=='lamp'], [lamp])
+        self.assertEqual([it for it in found if it.get('needsAnotherView')], [dict(tray, needsAnotherView=True)])
+        self.assertEqual(found[-1], dict(d('coat rack', rack, .52), focusLabel='coat rack'))
+        # A light without a second, separate detection must remain a light.
+        detector.compact_boxes.return_value = [d('freestanding coat rack', rack, .52)]
+        held = dict(tray, needsAnotherView=True)
+        for cutoff in (.3, .7):
+            self.assertEqual(_check_coat_rack(b'frame', detector, broad, cutoff, [], 100), [*broad[:2], held])
+        self.assertEqual(_check_coat_rack(b'frame', detector, [tray], .3, [], 100), [held])
+        self.assertNotIn('needsAnotherView', tray)
+
+    def test_coat_query_keeps_the_requested_inventory_label(self):
+        with patch.object(GroundingDinoDetector, "__init__", return_value=None):
+            detector = KeyframeDetector("fixture")
+            detector.detect = Mock(return_value=(100, 100, [.75], [[10, 10, 34, 80]], ['freestanding coat rack']))
+            self.assertEqual(detect_boxes(b'f', ['coat rack'], .3, detector)[2][0]['label'], 'coat rack')
+            self.assertEqual(detector.detect.call_args.args[1], ['freestanding coat rack'])
+
+    @unittest.skipIf(np is None, 'numpy required')
+    def test_stool_only_holds_a_contained_fragment(self):
+        from grounded_sam2_worker import _review_stool_fragments
+        def stool(x, length):
+            mask = np.zeros(100, dtype=bool)
+            mask[x:x+length] = True
+            return dict(label='stool', predictedIoU=.76, areaPx=length, review=[]), np.packbits(mask)
+        full, part, neighbor = stool(10, 50), stool(33, 30), stool(55, 30)
+        _review_stool_fragments([part, full, neighbor])
+        self.assertEqual(part[0]['review'], ['needs-another-view'])
+        self.assertEqual(full[0]['review'], [])
+        self.assertEqual(neighbor[0]['review'], [])
+
+    def test_coat_hooks_dont_count_as_a_second_stand_or_require_a_retry(self):
+        from grounded_sam2_worker import _check_coat_rack
+        detector = Mock()
+        post = self.candidate('coat rack', [20, 10, 16, 80])
+        hooks = self.candidate('coat rack', [20, 10, 17, 13])
+        self.assertEqual(_check_coat_rack(b'f', detector, [hooks, post], .3, [], 100), [post])
+        self.assertEqual(_check_coat_rack(b'f', detector, [], .3, [], 100), [])
+        detector.compact_boxes.assert_not_called()
+
+    def test_context_table_needs_a_supporting_layout_and_cannot_steal_an_unrelated_slot(self):
+        from grounded_sam2_worker import _add_context
+        d = self.candidate
+        box = [5, 55, 82, 34]
+        counter = d('kitchen counter', box, .53)
+        chairs = [d('chair', [x, 43, 18, 50]) for x in (10, 50)]
+        labels = ['chair', 'kitchen counter', 'dining table']
+        detector = Mock()
+        def run(items):
+            return _add_context(b'f', detector, labels, .3, items, ['chair'], 100, 100)
+        detector.compact_boxes.return_value = [d('table', box, .81)]
+        self.assertEqual(run([counter, *chairs]), [*chairs, d('dining table', box, .81)])
+        far = [d('chair', [x, 1, 14, 12]) for x in (10, 50)]
+        self.assertEqual(run(far), far)
+        for rows in ([counter, chairs[0]], [d('cupboard', box), *chairs], [dict(counter, confidence=.83), *chairs]):
+            self.assertEqual(run(rows), rows)
+        detector.compact_boxes.return_value = [d('table', box, .25)]
+        self.assertEqual(run([counter, *chairs]), [counter, *chairs])
+
+    def test_unrelated_lamp_does_not_block_the_table_check(self):
+        with patch.object(GroundingDinoDetector, "__init__", return_value=None):
+            frame = KeyframeDetector("fixture", "cpu")
+            frame._model = None
+            frame.detect = Mock(return_value=(100, 100, [.7, .65, .62],
+                [[10, 43, 28, 93], [50, 43, 68, 93], [1, 2, 22, 30]], ['chair', 'chair', 'lamp']))
+            frame.compact_boxes = Mock(return_value=[self.candidate('table', [5, 55, 82, 34], .81)])
+            labels = ['chair', 'dining table', 'lamp', 'coat rack']
+            result = detect_boxes(b'f', labels, .3, frame, ['chair'])[2]
+            self.assertIn('dining table', [d['label'] for d in result])
+            frame.compact_boxes.assert_called_once()
+
+    def test_clean_single_subject_avoids_repeated_full_inference_but_keeps_weak_hints(self):
+        with patch.object(GroundingDinoDetector, "__init__", return_value=None):
+            detector = KeyframeDetector("fixture", "cpu")
+        detector._model = None
+        for extra, count in (([], 1), ([.26], 2)):
+            detector.detect = Mock(return_value=(100, 80, [.8, *extra], [[1, 1, 30, 60], [45, 1, 74, 55]], ['sink', 'sink']))
+            self.assertEqual(detect_boxes(b'frame', ['sink', 'door'], .3, detector, ['sink'])[2][0]['label'], 'sink')
+            self.assertEqual(detector.detect.call_count, count)
+
+    @unittest.skipIf(np is None, "requires NumPy")
+    def test_open_storage_requires_separated_rails_texture_and_an_independent_query(self):
+        from grounded_sam2_worker import _stacked_storage
+        frame = np.zeros((200, 140), dtype=np.uint8)
+        frame[25:185:50, :] = 240
+        storage = self.candidate('cabinet', [28, 10, 73, 180], .37)
+        self.assertIsNone(_stacked_storage(Image.fromarray(frame), [storage]))
+        frame[33:60, ::4] = frame[85:118, ::4] = 128
+        image = Image.fromarray(frame)
+        self.assertIsNotNone(_stacked_storage(image, [storage]))
+        for change in (dict(label='window'), dict(confidence=.82), dict(bbox=[0, 0, 120, 70])):
+            self.assertIsNone(_stacked_storage(image, [dict(storage, **change)]))
+        raw = io.BytesIO()
+        image.save(raw, format='PNG')
+        with patch.object(GroundingDinoDetector, '__init__', return_value=None):
+            detector = KeyframeDetector('fixture', 'cpu')
+        detector._processor = SimpleNamespace(image_processor=SimpleNamespace(size={}))
+        detector._run = Mock(return_value=([.75], [[0, 0, 39, 180]], ['shelving unit']))
+        self.assertEqual(detector.shelf_boxes(raw.getvalue(), .30, [storage]), [])
+        detector._run.return_value = ([.57], [[26, 10, 99, 190]], ['shelving unit'])
+        shelf, = detector.shelf_boxes(raw.getvalue(), .30, [storage])
+        self.assertEqual(shelf['storageMatch'], storage)
+        self.assertEqual(shelf['bbox'], storage['bbox'])
+
     def test_host_preparation_only_moves_tokens_for_mps_whole_phrase_workers(self):
         def setup(detector, name, device, whole_phrases):
             detector._device = device

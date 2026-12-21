@@ -37,7 +37,7 @@ test('Grounded SAM 2 accepts bounded requests and deduplicates only matching pro
   assert(parseJobRequest({ type, scanId: 'scan-a', payload: options }).ok)
   assertEquals(maskRequestProblem({ prompt: DEFAULT_PROMPT }), null)
   const labels = DEFAULT_PROMPT.split(', ')
-  for (const name of ['dresser', 'shelf', 'cabinet', 'lamp', 'monitor']) assert(labels.includes(name))
+  for (const name of ['dresser', 'shelf', 'cabinet', 'lamp', 'monitor', 'coat rack']) assert(labels.includes(name))
   assertFalse(labels.includes('television')) // Competes with monitor in the seven-photo desk replay.
   assert(maskRequestProblem({ engine: 'room-crosscheck', prompt: 'cup' }))
   assert(maskRequestProblem({ engine: 'room-crosscheck', preferForward: true }))
