@@ -17,6 +17,7 @@ import type { ScanManifest, WorldProject } from '../../src/world/types.ts'
 import { normalizeThingLabel, scanTakesPartInThingMatching } from '../thing_match.ts'
 import type { ScanTags } from '../scan_tags.ts'
 import { composeWorldDocument, readScanGlb } from '../world_export.ts'
+import { createIngestSlots } from '../ingest_slots.ts'
 import { cutNames, oneLine } from './answer_contract.ts'
 import type { AgentMcpOptions } from './mcp_server.ts'
 import { NOT_PLACE_CONTENTS } from './place_facts.ts'
@@ -24,6 +25,12 @@ import { NOT_PLACE_CONTENTS } from './place_facts.ts'
 /** The most stored GLB read to write one file, and the largest file sent. */
 export const MAX_SOURCE_BYTES = 256 * 1024 * 1024
 export const MAX_MODEL_BYTES = 32 * 1024 * 1024
+/**
+ * How many files are written at once, across every key and Place. Each holds up to MAX_SOURCE_BYTES of stored GLB and
+ * the documents read from it, so a burst is answered 503 with Retry-After, as the room exports are (server/main.ts).
+ */
+export const MODEL_BUILDS_AT_ONCE = 1
+const builds = createIngestSlots(MODEL_BUILDS_AT_ONCE)
 
 export interface AgentModelScan {
   scan: ScanManifest
@@ -248,8 +255,8 @@ export async function agentModel(world: WorldProject, scans: readonly AgentModel
   return { glb, unreadable }
 }
 
-function refuse(status: number, error: string): Response {
-  return new Response(JSON.stringify({ error }), { status, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'private, no-store' } })
+function refuse(status: number, error: string, headers: Record<string, string> = {}): Response {
+  return new Response(JSON.stringify({ error }), { status, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'private, no-store', ...headers } })
 }
 
 /**
@@ -265,9 +272,11 @@ export async function handleAgentModelRequest(options: AgentMcpOptions, place: s
   if (wanted.length === 0) return refuse(404, 'There is no 3D model of that here.')
   const tooLarge = () => refuse(413, filename === null ? 'The whole Place is too large for one file: take its scans\' files one by one.' : 'This scan is too large to send as a 3D model.')
   if (wanted.reduce((sum, model) => sum + model.bytes, 0) > MAX_SOURCE_BYTES) return tooLarge()
-  const scans: AgentModelScan[] = []
-  for (const model of wanted) scans.push({ scan: model.scan, placed: scanTakesPartInThingMatching(model.scan), glb: await model.read(), tags: await model.tags?.() })
+  const giveBack = builds.take()
+  if (!giveBack) return refuse(503, 'Export busy. Try again shortly.', { 'Retry-After': '5' })
   try {
+    const scans: AgentModelScan[] = []
+    for (const model of wanted) scans.push({ scan: model.scan, placed: scanTakesPartInThingMatching(model.scan), glb: await model.read(), tags: await model.tags?.() })
     const { glb, unreadable } = await agentModel(world, scans, {
       photos: options.photos,
       values: options.values === true,
@@ -292,5 +301,7 @@ export async function handleAgentModelRequest(options: AgentMcpOptions, place: s
   } catch (err) {
     if (err instanceof AgentModelTooLarge) return tooLarge()
     throw err
+  } finally {
+    giveBack()
   }
 }

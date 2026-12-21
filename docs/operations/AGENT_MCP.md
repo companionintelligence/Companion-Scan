@@ -384,8 +384,11 @@ What a person hid or deleted is not in it, their names and moves are applied, an
 not placed in the Place keeps its own frame (`"frame": "scan"` on its node) and is not in the whole-Place file. The
 coordinates are in the scans' [units](#units); the answer's notes name the scans that are not in metres. A file
 over 32 MiB leaves its point clouds out (`pointsLeftOut` in the scene extras); one still over it, or one that would be
-built from more than 256 MiB of stored scans, is refused. Tests: `tests/unit/server/agent_mcp_model_export.test.ts` and
-`agent_mcp_routes.test.ts`.
+built from more than 256 MiB of stored scans, is refused. The server writes one of these files at a time, for every key
+and Place together: a request that comes while one is being written is answered 503 with `Retry-After: 5`, as the room
+exports are. `query_scene_graph` loads its graph in a slot of its own, so an agent that loops it is told to retry and the
+editor's scene graph keeps answering. Tests: `tests/unit/server/agent_mcp_model_export.test.ts`,
+`agent_mcp_routes.test.ts` and `agent_mcp_busy.test.ts`.
 
 ## Scan assist and this endpoint
 
