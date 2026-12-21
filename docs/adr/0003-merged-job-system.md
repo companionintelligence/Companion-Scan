@@ -216,6 +216,14 @@ should be revisited for that type specifically — that's an owner decision at t
 that type is added, not something this merge needs to solve for placeholder types
 with no runner yet.
 
+One limit on requeue-always: a job the boot finds `processing` counts one interrupted
+run on `WorldJob.interruptedRuns`. At `MAX_INTERRUPTED_RUNS` (3) the boot marks it
+failed instead of requeueing it, with the note "The server stopped 3 times while this
+job was running, so it was not run again." (`server/world/world_job_pump.ts`
+`recoverStuckWorldJobs`). A job that kills the server it runs in would otherwise be
+requeued and kill the next server too, at every boot. Three lets a long job survive
+two ordinary restarts. A job found `queued` is not counted: it never ran.
+
 ### A job nothing runs
 
 Boot recovery handles a job left behind by a process that died. A job can also be left
