@@ -154,3 +154,30 @@ test('a tile request survives a changing grid origin, ignores other tiles and st
   assert.equal(reset.done,false)
   assert.equal(reset.tile,undefined)
 })
+
+for (const label of ['wall','ceiling','floor'] as const) {
+  test('a new '+label+' requires fresh evidence at one stable patch during camera capture', () => {
+    const {take,read,guide} = setup()
+    take({coverageDepth:depth(4)})
+    const plane = { ...wall('target'), semanticLabel:label }
+    const missing = { ...read([]), requested:1, planes:{ floors:1,walls:1,ceilings:1,[label+'s']:0 } }
+    assert.equal(guide.update(missing)!.done,false)
+    const check = () => guide.update(read([plane]))!
+    assert.equal(check().patch?.planeId,'target')
+    assert.equal(guide.update(read([{...plane,id:'other'}]))!.done,false)
+    take({ pose:pose(6) })
+    assert.equal(check().done,false)
+    take()
+    assert.equal(check().evidence,'image')
+    assert.match(guide.update(read([plane],pose(5)))!.title,/Turn/)
+    assert.match(guide.update(read([plane],pose(0,-1.2)))!.title,/Return|Turn|Tilt/)
+    assert.equal(check().done,false)
+    take({pose:pose(.05)})
+    assert.equal(check().done,false)
+    take({pose:pose(.4)})
+    assert.equal(check().evidence,'angles')
+    assert.equal(check().done,true)
+    take({pose:pose(.4),coverageDepth:depth(4)})
+    assert.equal(check().evidence,'depth')
+  })
+}

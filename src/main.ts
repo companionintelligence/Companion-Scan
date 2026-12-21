@@ -3796,12 +3796,13 @@ async function main() {
         planes: surfaces, epoch, tracking,
         trackingOnly: headsetPreview(provider), photosSent: latestKeyframeCount, setupAvailable: false,
       }).counts
-      const patches = forGuide && surfaces && !photosPaused && kfStreamer.active &&
+      const canVerify = forGuide && surfaces && !photosPaused && kfStreamer.active &&
         !headsetPreview(provider) && !cameraTimedOut() && !use8thWall && (provider.getFrameEpoch?.() ?? epoch) === epoch
+      const patches = canVerify && surfaces
         ? roomPhotoViews.patches(surfaces, epoch, store.arRunId, kfStreamer.requestsStarted,
           provider.floorView ? provider.floorView()?.pose ?? null : provider.getPose())
         : undefined
-      return { tracking, planes, patches }
+      return { tracking, planes, patches, requested: canVerify ? kfStreamer.requestsStarted : undefined }
     }
     // Local matches can include custom labels. Only summarizeWalk's closed vocabulary leaves the device.
     const walkLabels = () => Array.from(walkDetections().values(), d => d.label.trim().toLowerCase())
@@ -3815,8 +3816,11 @@ async function main() {
       const tags = [...walkDetections()].map(([key, d]) => ({
         key, kind: d.label.trim().toLowerCase(), unsure: thingIsUnsure(d, LOW_CONFIDENCE), unplaced: d.placement === 'fallback',
         observedIndex: d.labelSource === 'user' || d.origin === 'user' ? 0
-          : d.observations.reduce((index, view) => view.sessionId === store.sessionId
-            ? Math.max(index, view.captureIndex ?? 0) : index, d.captureIndex ?? 0),
+          : d.observations.reduce((index, view) => view.sessionId === store.sessionId &&
+              view.label.trim().toLowerCase() === d.label.trim().toLowerCase() &&
+              (thingIsUnsure(d, LOW_CONFIDENCE) || view.confidence >= LOW_CONFIDENCE)
+            // Current-run detector records may predate the observation list.
+            ? Math.max(index, view.captureIndex ?? 0) : index, d.observations.length ? 0 : d.captureIndex ?? 0),
       }))
       return {
         scope: scope.key, walkKey: scope.walkKey, ...liveCoverage(true), tags, captureIndex: captureCount, seen: footprintSeen,

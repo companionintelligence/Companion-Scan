@@ -80,6 +80,8 @@ test('camera and XR card agree on which patch needs another view and when it was
   expect(result.guide).toBe('done')
   expect(result.coach).toBe('Second angle saved')
   expect(result.context).toContain('depth unverified')
+  await expect(guide).toHaveAttribute('data-evidence','angles')
+  await expect(guide.locator('.fp-guide-proof')).toHaveText('Two views')
   await expect(reticle).toBeHidden()
   await page.screenshot({path:info.outputPath('verified.png')})
   await guide.getByRole('button',{name:'Next'}).tap()
