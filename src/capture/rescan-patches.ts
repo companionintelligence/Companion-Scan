@@ -21,8 +21,10 @@ export interface RescanPatch {
 }
 
 export interface PatchSource {
+  /** Pin an inset on the named surface as soon as the runtime maps it. */
+  locate?(label: string, since: number): RescanPatch | undefined
   choose(skip: ReadonlySet<string>): RescanPatch | undefined
-  check(patch: RescanPatch): { title: string, detail: string, done?: boolean, changed?: boolean }
+  check(patch: RescanPatch): { title: string, detail: string, done?: boolean, changed?: boolean, evidence?: 'image' | 'angles' | 'depth', origin?: Vec3 }
 }
 
 // A photo projection alone says nothing about depth. Never use an invalid
@@ -94,6 +96,14 @@ export function rescanPatches(
   requested: number, pose: Pose | null,
 ): PatchSource {
   return {
+    locate(label, since) {
+      for (const plane of planes.slice(0, 64)) {
+        if (!usable(plane, epoch) || plane.semanticLabel !== label) continue
+        for (const { key, point } of candidates(plane))
+          return { key, point, epoch, run, label, planeId: plane.id, since, need: 'frame' }
+      }
+      return undefined
+    },
     choose(skip) {
       let angle: RescanPatch | undefined
       for (const plane of planes.slice(0, 64)) {
@@ -128,6 +138,8 @@ export function rescanPatches(
       }
       let blocked = target.need === 'obstructed' ? target.origin : undefined
       let unsure = false
+      let first: Vec3 | undefined
+      let angles = false
       for (const lens of lenses) {
         if (lens.requested === undefined || lens.requested <= target.since) continue
         const seen = sighting(lens, target.point)
@@ -136,11 +148,19 @@ export function rescanPatches(
         if (seen === 'uncertain' || (blocked && seen !== 'supported')) { unsure = true; continue }
         if (blocked && !sideView(target.point, blocked, lens.pose.position)) continue
         if (target.origin && !sideView(target.point, target.origin, lens.pose.position)) continue
-        return {
+        // A registered sample outweighs projections, even if its upload
+        // arrived later. Do not lose a new occlusion behind an old photo.
+        if (seen === 'supported') return {
           title: target.need === 'angle' ? 'Second angle saved' : 'Photo saved',
-          detail: target.label + (seen === 'supported' ? ' · Photo and depth agree' : ' · In frame, depth unverified'),
-          done: true,
+          detail: target.label + ' · Photo and depth agree', done: true, evidence: 'depth',
         }
+        angles ||= target.need === 'angle' || (!!first && sideView(target.point, first, lens.pose.position))
+        first ??= lens.pose.position
+      }
+      if (first && !blocked) return {
+        title: angles ? 'Second angle saved' : 'Photo saved',
+        detail: target.label + ' · In frame, depth unverified',
+        done: true, evidence: angles ? 'angles' : 'image', origin: first,
       }
       const reason = unsure ? 'Depth unclear' : blocked ? 'View blocked' : target.need === 'angle' ? 'Need side view' : 'Need photo'
       return { title: cue(pose, blocked ? { ...target, origin: blocked } : target), detail: target.label + ' · ' + reason }

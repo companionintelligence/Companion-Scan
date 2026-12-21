@@ -23,6 +23,8 @@ export type GuideSample = {
   captureIndex: number
   planes?: RoomCoverage['counts']
   patches?: PatchSource
+  /** Present only during calibrated camera capture. The OS plane map may arrive first. */
+  requested?: number
   footprint?: FootprintSnapshot
   tags: GuideTag[]
   /** Focused tag IDs in the last drawn dots or groups, after HUD clipping. */
@@ -36,8 +38,8 @@ type Surface = keyof NonNullable<RoomCoverage['counts']>
 type Goal =
   | { type: 'find'; kind: string; count: number }
   | { type: 'check'; tag: GuideTag; since: number }
-  | { type: 'surface'; surface: Surface }
-  | { type: 'patch'; patch: RescanPatch }
+  | { type: 'surface'; surface: Surface; since?: number }
+  | { type: 'patch'; patch: RescanPatch; confirm?: boolean; single?: boolean }
   | { type: 'tile'; tile: GuideTile }
   | { type: 'practice' }
   | { type: 'parallax' }
@@ -56,7 +58,7 @@ const surfaces = {
 const capital = (word: string) => word.charAt(0).toUpperCase() + word.slice(1)
 const result = (title: string, detail: string, keys: string[] = [], done = false, canSkip = false) =>
   ({ title, detail, keys, done, canSkip, nextTip: false })
-type GuideView = ReturnType<typeof result> & { target?: GuideTarget, patch?: RescanPatch, tile?: GuideTile }
+type GuideView = ReturnType<typeof result> & { evidence?: 'depth' | 'angles' | 'object' | 'image' | 'map', target?: GuideTarget, patch?: RescanPatch, tile?: GuideTile }
 
 // Rehearsal steps are advanced by the wearer. No pose counts as a photo or a measured surface.
 const practice = [
@@ -108,7 +110,7 @@ export class RescanGuide {
     if (this.find) return { type: 'find', kind: this.find, count: sample.tags.filter(t => t.kind === this.find).length }
     if (!this.skipMap && sample.webMapPoints === 0 && !sample.trackingOnly) return { type: 'parallax' }
     const surface = this.missingSurface(sample)
-    if (surface) return { type: 'surface', surface }
+    if (surface) return { type: 'surface', surface, since: sample.requested }
     if (sample.trackingOnly) return { type: 'practice' }
     const tag = sample.tags.find(t => (t.unsure || t.unplaced) && !this.checked.has(t.key))
     if (tag) return { type: 'check', tag, since: Math.max(sample.captureIndex, tag.observedIndex) }
@@ -126,7 +128,7 @@ export class RescanGuide {
     if (skipSurface && this.goal?.type === 'parallax') this.skipMap = true
     if (skipSurface && this.goal?.type === 'surface') this.deferred.add(this.goal.surface)
     if (this.goal?.type === 'check') this.checked.add(this.goal.tag.key)
-    if (this.goal?.type === 'patch') this.visitedPatches.add(this.goal.patch.key)
+    if (this.goal?.type === 'patch' && (skipSurface || !this.goal.single)) this.visitedPatches.add(this.goal.patch.key)
     if (skipSurface && this.goal?.type === 'tile') this.skippedTiles.add(this.goal.tile.col + ',' + this.goal.tile.row)
     this.goal = undefined
   }
@@ -175,7 +177,13 @@ export class RescanGuide {
         const count = sample.planes?.[goal.surface]
         if (count === undefined) return result('Guide paused', 'Waiting for room surfaces.', [], false, true)
         if (!count) return result(hint, name + ' not detected yet.', [], false, true)
-        return result(name + ' detected', name + ' planes · 0 → ' + count, [], true)
+        if (goal.since !== undefined && !sample.trackingOnly) {
+          const patch = sample.patches?.locate?.(name.toLowerCase(), goal.since)
+          if (!patch) return result(name + ' detected', 'Waiting for a mapped spot and a photo.', [], false, true)
+          this.goal = { type: 'patch', patch, confirm: true }
+          return this.update(sample)
+        }
+        return { ...result(name + ' detected', name + ' planes · 0 → ' + count, [], true), evidence: 'map' }
       }
       case 'find': {
         const matches = sample.tags.filter(t => t.kind === goal.kind)
@@ -205,15 +213,21 @@ export class RescanGuide {
           if (hint) return { ...hint, target: { mode: 'check', kind: tag.kind, unplaced: 0, keys: hint.keys } }
         }
         if (fresh && !tag.unsure && goal.tag.unplaced)
-          return result(name + ' placed', 'Depth now available from a new view.', [tag.key], true)
-        return result(fresh ? name + ' seen again' : 'Try another angle on the ' + tag.kind + '.',
+          return { ...result(name + ' placed', 'Depth now available from a new view.', [tag.key], true), evidence: 'object' }
+        const checked = result(fresh ? name + ' seen again' : 'Try another angle on the ' + tag.kind + '.',
           'Unsure → ' + (fresh ? tag.unsure ? 'still unsure' : 'clearer' : 'waiting for a new view'),
           [tag.key], fresh && !tag.unsure, fresh && tag.unsure)
+        return checked.done ? { ...checked, evidence: 'object' } : checked
       }
       case 'patch': {
         const view = sample.patches?.check(goal.patch)
         if (!view) return result('Guide paused', 'Waiting for room photos.', [], false, true)
-        const status = result(view.title, view.detail, [], !!view.done, !view.done)
+        goal.single = view.evidence === 'image'
+        if (goal.confirm && goal.single) {
+          return { ...result('If clear, step to the side.', goal.patch.label + ' · 1 photo, need another angle', [], false, true),
+            evidence: 'image', patch: goal.patch }
+        }
+        const status = { ...result(view.title, view.detail, [], !!view.done, !view.done), evidence: view.evidence }
         return view.done || view.changed ? status : { ...status, patch: goal.patch }
       }
       case 'tile': {
