@@ -7,7 +7,9 @@
 # - Substitutes absolute paths into the unit templates (user units do not get
 #   your login shell PATH, so npm/node must be absolute).
 # - Seeds ~/.config/cscan/env from deploy/cscan.env.example if absent, merging
-#   ~/.config/cscan/env.lingbot (LingBot-Map worker config) when present.
+#   ~/.config/cscan/env.lingbot (LingBot-Map worker config) when present. The
+#   env file is made readable by you alone (mode 600) on every run, since it can
+#   hold tokens. tests/unit/node/install_services_env_file.test.ts runs this.
 # - Enables + starts cscan-server, cscan-web, and the weekly cert timer.
 # - With --with-gdino, also installs and starts cscan-gdino, the Grounding DINO
 #   detection service, run by $GDINO_PYTHON (default ~/.venvs/cv-gpu/bin/python,
@@ -78,14 +80,20 @@ fi
 # pattern as vite.config.ts/main.ts's hostname resolution; see CLAUDE.md).
 mkdir -p "$ENV_DIR" "$UNIT_DST"
 if [ ! -f "$ENV_FILE" ]; then
-  sed -e "s|__HOSTNAME__|$HOSTNAME_TS|g" \
-      -e "s|__OLLAMA_MODEL__|${OLLAMA_MODEL:-qwen3-vl:4b}|g" \
-      -e "s|__PATH__|$SERVICE_PATH|g" \
-      "$REPO/deploy/cscan.env.example" > "$ENV_FILE"
+  ( umask 077
+    sed -e "s|__HOSTNAME__|$HOSTNAME_TS|g" \
+        -e "s|__OLLAMA_MODEL__|${OLLAMA_MODEL:-qwen3-vl:4b}|g" \
+        -e "s|__PATH__|$SERVICE_PATH|g" \
+        "$REPO/deploy/cscan.env.example" > "$ENV_FILE" )
   echo "[install-services] seeded $ENV_FILE"
 else
   echo "[install-services] keeping existing $ENV_FILE"
 fi
+# The env file holds tokens and secrets, so only the user the units run as may read it. An older installer wrote it
+# world-readable: a re-run closes that file too. The units run as this user, so the file must be this user's.
+[ -O "$ENV_FILE" ] \
+  || die "$ENV_FILE belongs to $(stat -c %U "$ENV_FILE"), not $(id -un), who the services run as (sudo chown $(id -un): $ENV_FILE, then re-run)"
+chmod 600 "$ENV_FILE"
 # Merge LingBot-Map worker config if the setup workstream produced one
 if [ -f "$ENV_DIR/env.lingbot" ] && ! grep -q '^LINGBOT_MAP_PYTHON=' "$ENV_FILE"; then
   { echo ""; echo "# merged from env.lingbot"; cat "$ENV_DIR/env.lingbot"; echo "HIP_VISIBLE_DEVICES=1"; } >> "$ENV_FILE"
