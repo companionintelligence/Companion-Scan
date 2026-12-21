@@ -545,7 +545,8 @@ def solve_sweeps(folder, groups, *, precision=False):
         sweeps.append(Sweep(rows, xyz[samples], rgb[samples], np.where(keep, depth, 0),
                             len(xyz)-strong, strong-solid, solid-clear,
                             clear-count if precision else None, error))
-    require(len(sweeps) >= 2, 'Need two supported sweeps')
+    if len(sweeps) < 2:
+        raise NoSupport('Need two supported sweeps')
     return sweeps, rejected
 
 
