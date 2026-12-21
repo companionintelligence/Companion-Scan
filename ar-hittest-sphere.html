@@ -16,7 +16,10 @@
       the build jsDelivr serves; its chunks then load from here too. XRExtras
       and the landing page are not in the repository. They load from jsDelivr
       at an exact version with integrity, so the browser refuses any other
-      bytes. three.js is the app's own, bundled by Vite.
+      bytes. That covers those two files only. The landing page adds three.js
+      r131 scripts from jsDelivr when its media is a model. XRExtras.Stats
+      adds stats.js. Neither has integrity, so this page uses neither.
+      three.js is the app's own, bundled by Vite.
       tests/unit/node/external_scripts.test.ts holds every page to this.
       The page's value is isolating the SLAM engine from the rest of the app
       for on-device debugging, not a different engine build.

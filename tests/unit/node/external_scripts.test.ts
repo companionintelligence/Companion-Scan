@@ -5,7 +5,9 @@
  * worker's cache so it runs again on later visits.
  *
  * What is read: every root page (each Vite input is one; the build carries its inline scripts into assets/), every
- * page and script of public/ (copied into the build as it is) and the app's source under src/ (bundled into the pages).
+ * page, SVG and script of public/ (copied into the build as it is) and the app's source and SVGs under src/ (bundled
+ * into the pages). URLs and attributes are read as the browser reads them, so a backslash, a character reference or a
+ * second copy of an attribute cannot hide a host.
  * The XR Engine in public/ is Niantic's bytes and may not be edited (scripts/native/check-xr-engine.mjs), so the URLs
  * written into it are held to what the engine does with them instead.
  *
@@ -32,12 +34,28 @@ function filesUnder(dir: string, extensions: readonly string[]): string[] {
 }
 
 const ROOT_PAGES = readdirSync(ROOT).filter((name) => name.endsWith('.html')).sort()
-const PAGES = [...ROOT_PAGES, ...filesUnder('public', ['.html'])]
+// An SVG opened on its own is a page too. Its <script> runs as the Scan origin. public/ serves SVGs as they are. An SVG
+// that src/ imports is served from assets/.
+const PAGES = [...ROOT_PAGES, ...filesUnder('public', ['.html', '.svg']), ...filesUnder('src', ['.svg'])]
 const SCRIPTS = [...filesUnder('public', ['.js', '.mjs', '.cjs']), ...filesUnder('src', ['.ts', '.js', '.mjs'])]
 const ENGINE_SCRIPTS = Object.keys(ENGINE_SHA256).filter((file) => file.endsWith('.js')).map((file) => `public/${file}`)
 
-/** An absolute or protocol-relative URL: a host other than the page's. */
-const isExternal = (url: string): boolean => /^(?:https?:)?\/\//i.test(url.trim())
+/** The origin a page's URLs are resolved against here. */
+const PAGE_ORIGIN = 'https://scan.invalid'
+
+/**
+ * A URL on a host other than the page's. It is resolved as the browser resolves it, so `\\host/a.js`, `/\host/a.js`,
+ * `http:host/a.js` and a URL with a tab or newline inside all name the host they name there.
+ */
+function isExternal(url: string): boolean {
+  let resolved: URL
+  try {
+    resolved = new URL(url, `${PAGE_ORIGIN}/page.html`)
+  } catch {
+    return false
+  }
+  return (resolved.protocol === 'https:' || resolved.protocol === 'http:') && resolved.origin !== PAGE_ORIGIN
+}
 
 /** An exact package version in the URL, as `name@1.2.3/`. A range (`@1`, `@^1.0`, `@latest`) can change under the page. */
 const isPinned = (url: string): boolean => /@\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?\//.test(url)
@@ -46,7 +64,10 @@ const isPinned = (url: string): boolean => /@\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?\/
 const isIntegrity = (value: string | undefined): boolean =>
   !!value && value.trim().split(/\s+/).every((token) => /^sha(?:256|384|512)-[A-Za-z0-9+/]+={0,2}$/.test(token))
 
-/** The script and worker URLs a piece of JavaScript names: module specifiers, worker sources and any URL string ending in .js. */
+/**
+ * The script and worker URLs a piece of JavaScript names: module specifiers, worker sources, any URL given to a `src`
+ * (a script's address need not end in .js, as `https://host/api/js?key=` does not) and any URL string ending in .js.
+ */
 function scriptUrlsInCode(code: string): string[] {
   const urls: string[] = []
   const patterns = [
@@ -55,24 +76,52 @@ function scriptUrlsInCode(code: string): string[] {
     /\bimport\s*\(\s*(['"`])([^'"`]+)\1/g,
     /\b(?:new\s+(?:Shared)?Worker|importScripts|serviceWorker\.register)\s*\(\s*(['"`])([^'"`]+)\1/g,
     /(['"`])((?:https?:)?\/\/[^'"`\s]*?\.m?js(?:[?#][^'"`\s]*)?)\1/g,
+    /(?:\.src\s*=|\bsrc\s*:|\bsetAttribute\(\s*['"]src['"]\s*,)\s*(['"`])([^'"`]+)\1/g,
   ]
   for (const pattern of patterns) for (const match of code.matchAll(pattern)) urls.push(match[2])
   return [...new Set(urls)]
 }
 
-const attributesOf = (tag: string): Map<string, string> =>
-  new Map([...tag.matchAll(/([\w:-]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g)]
-    .map((m) => [m[1].toLowerCase(), m[2] ?? m[3] ?? m[4] ?? '']))
+/** The character references a URL can be spelled with. Any other named one is left as it is written. */
+const NAMED_REFERENCES: Record<string, string> = {
+  amp: '&', apos: "'", bsol: '\\', colon: ':', commat: '@', gt: '>', lt: '<', newline: '\n', period: '.', quot: '"', sol: '/', tab: '\t',
+}
+
+/** An attribute value as the browser reads it, with its character references (`&#58;`, `&colon;`, `&sol;`) decoded. */
+const decodeReferences = (value: string): string =>
+  value.replace(/&(?:#x([0-9a-f]+)|#(\d+)|([a-z]+));?/gi, (whole, hex: string | undefined, decimal: string | undefined, name: string | undefined) => {
+    if (hex === undefined && decimal === undefined) return NAMED_REFERENCES[name!.toLowerCase()] ?? whole
+    const code = hex !== undefined ? parseInt(hex, 16) : Number(decimal)
+    return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : '\uFFFD'
+  })
+
+/** A tag's attributes by name. An attribute written twice keeps its first value, the one the browser uses. */
+function attributesOf(tag: string): Map<string, string> {
+  const attributes = new Map<string, string>()
+  for (const m of tag.matchAll(/([\w:-]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g)) {
+    const name = m[1].toLowerCase()
+    if (!attributes.has(name)) attributes.set(name, decodeReferences(m[2] ?? m[3] ?? m[4] ?? ''))
+  }
+  return attributes
+}
 
 interface PageScript { page: string; url: string; problems: string[] }
 
 /** The external scripts of a page, each with what it lacks: an exact version, integrity, crossorigin. */
 function externalScriptsOfPage(page: string, source = read(page)): PageScript[] {
-  const html = source.replace(/<!--[\s\S]*?-->/g, '')
+  let html = source.replace(/<!--[\s\S]*?-->/g, '')
+  // An SVG is XML, where <script href="..."/> is a whole element with no end tag.
+  if (page.endsWith('.svg')) html = html.replace(/<script\b([^>]*?)\/>/gi, '<script$1></script>')
   const found: PageScript[] = []
+  // A <base> on another host moves every relative script of the page there, /xr.js included.
+  for (const [tag] of html.matchAll(/<base\b[^>]*>/gi)) {
+    const href = attributesOf(tag.slice(5, -1)).get('href') ?? ''
+    if (isExternal(href)) found.push({ page, url: href, problems: ['base on another host'] })
+  }
   for (const [, rawAttributes, body] of html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script\s*>/gi)) {
     const attributes = attributesOf(rawAttributes)
-    const src = attributes.get('src')
+    // An SVG script names its file with href (or xlink:href), not src.
+    const src = attributes.get('src') ?? attributes.get('href') ?? attributes.get('xlink:href')
     if (src !== undefined) {
       if (!isExternal(src)) continue
       const problems: string[] = []
@@ -82,7 +131,8 @@ function externalScriptsOfPage(page: string, source = read(page)): PageScript[] 
       found.push({ page, url: src, problems })
       continue
     }
-    const type = (attributes.get('type') ?? '').toLowerCase()
+    // The browser strips the spaces around a type before it reads it.
+    const type = (attributes.get('type') ?? '').trim().toLowerCase()
     // An import map points a bare specifier at a URL. The page's module scripts then load it. It is how a plain page
     // (public/ is copied as it is) loads three.js from a CDN, so an entry on another host counts as an inline import
     // does.
@@ -90,9 +140,24 @@ function externalScriptsOfPage(page: string, source = read(page)): PageScript[] 
       for (const [, , url] of body.matchAll(/(["'])((?:https?:)?\/\/[^"'\s]+)\1/g)) found.push({ page, url, problems: ['import map entry'] })
       continue
     }
-    if (!['', 'module', 'text/javascript', 'application/javascript'].includes(type)) continue
+    // Every other inline script is read whatever its type. The browser runs more types than module and text/javascript
+    // (text/ecmascript, application/x-javascript, text/jscript and others). A data block such as JSON-LD names no import
+    // or worker to find.
     // An inline import, worker or injected script has nowhere to carry integrity.
     for (const url of scriptUrlsInCode(body).filter(isExternal)) found.push({ page, url, problems: ['inline, cannot carry integrity'] })
+  }
+  // Code in an attribute runs as the page too: an event handler (onload, onerror), a javascript: URL and an iframe's
+  // srcdoc, which is a document of this origin. Script bodies are left out first, so a `<` in their code is not read as
+  // a tag.
+  const markup = html.replace(/(<script\b[^>]*>)[\s\S]*?(<\/script\s*>)/gi, '$1$2')
+  for (const [, rawAttributes] of markup.matchAll(/<[a-z][\w:-]*((?:[^>"']|"[^"]*"|'[^']*')*)>/gi)) {
+    for (const [name, value] of attributesOf(rawAttributes)) {
+      // The browser drops tabs and newlines from a URL, so `java\tscript:` is a javascript: URL.
+      const url = value.replace(/[\t\n\r]/g, '').trim()
+      const code = name.startsWith('on') ? value : /^javascript:/i.test(url) ? url.slice('javascript:'.length) : ''
+      for (const external of scriptUrlsInCode(code).filter(isExternal)) found.push({ page, url: external, problems: ['in an attribute, cannot carry integrity'] })
+      if (name === 'srcdoc') found.push(...externalScriptsOfPage(page, value))
+    }
   }
   for (const [tag] of html.matchAll(/<link\b[^>]*>/gi)) {
     const attributes = attributesOf(tag.slice(5, -1))
@@ -130,6 +195,47 @@ test('a page is read for each way it can name a script on another host', () => {
   ])
 })
 
+test('a page is read as the browser reads it, so no spelling of a URL or a tag hides its host', () => {
+  const html = [
+    '<base href="https://cdn.example.com/">',
+    '<script src="\\\\cdn.example.com/backslashes.js"></script>',
+    '<script src="/\\cdn.example.com/slash-backslash.js"></script>',
+    '<script src="/\t/cdn.example.com/tab.js"></script>',
+    '<script src="https&#58;//cdn.example.com/reference.js"></script>',
+    '<script src="https&colon;&sol;&sol;cdn.example.com/named-reference.js"></script>',
+    '<script src="https://cdn.example.com/twice.js" src="/same-origin.js"></script>',
+    '<script src="/same-origin.js" src="https://cdn.example.com/second-is-ignored.js"></script>',
+    '<script type=" module ">import "https://cdn.example.com/padded-type.js"</script>',
+    '<script type="text/ecmascript">import("https://cdn.example.com/ecmascript.js")</script>',
+    '<script>document.head.append(Object.assign(document.createElement("script"), { src: "https://cdn.example.com/api/js?key=1" }))</script>',
+    '<script>s.src = "https://cdn.example.com/loader"</script>',
+    '<svg><script href="https://cdn.example.com/svg.js"></script></svg>',
+    '<img src="/a.png" onerror="import(\'https://cdn.example.com/handler.js\')">',
+    '<a href="java\tscript:import(\'https://cdn.example.com/javascript-url.js\')">a</a>',
+    '<iframe srcdoc="&lt;script src=&quot;https://cdn.example.com/srcdoc.js&quot;&gt;&lt;/script&gt;"></iframe>',
+  ].join('\n')
+  assert.deepEqual(externalScriptsOfPage('example.svg', '<svg><script href="https://cdn.example.com/self-closed.js"/></svg>').map((s) => s.url), [
+    'https://cdn.example.com/self-closed.js',
+  ])
+  assert.deepEqual(externalScriptsOfPage('example.html', html).map((s) => s.url), [
+    'https://cdn.example.com/',
+    '\\\\cdn.example.com/backslashes.js',
+    '/\\cdn.example.com/slash-backslash.js',
+    '/\t/cdn.example.com/tab.js',
+    'https://cdn.example.com/reference.js',
+    'https://cdn.example.com/named-reference.js',
+    'https://cdn.example.com/twice.js',
+    'https://cdn.example.com/padded-type.js',
+    'https://cdn.example.com/ecmascript.js',
+    'https://cdn.example.com/api/js?key=1',
+    'https://cdn.example.com/loader',
+    'https://cdn.example.com/svg.js',
+    'https://cdn.example.com/handler.js',
+    'https://cdn.example.com/javascript-url.js',
+    'https://cdn.example.com/srcdoc.js',
+  ])
+})
+
 test('every external script of a page is at an exact version and carries integrity and crossorigin', () => {
   const scripts = PAGES.flatMap((page) => externalScriptsOfPage(page))
   assert.deepEqual(scripts.filter((s) => s.problems.length).map((s) => `${s.page}: ${s.url} (${s.problems.join(', ')})`), [])
@@ -158,6 +264,11 @@ test('the 8th Wall diagnostics run the engine this origin serves, which is the o
     assert.ok(html.includes('<script src="/xr.js" async data-preload-chunks="slam"></script>'), `${page} loads /xr.js`)
     assert.ok(!/<script[^>]*engine-binary/.test(html), `${page} loads the engine from a CDN`)
     assert.ok(html.includes("import * as THREE from 'three'\n"), `${page} bundles the app's three.js`)
+    // Integrity covers XRExtras and the landing page themselves, not the scripts they add later. The landing page appends
+    // three.js r131's OrbitControls and GLTFLoader from cdn.jsdelivr.net/gh when its media is a .glb or .gltf (its
+    // mediaSrc, or else the page's og:image). window.THREE here has neither of them. XRExtras.Stats appends stats.js from
+    // XRExtras's own folder. Neither carries integrity, so neither page may reach them.
+    assert.doesNotMatch(html.replace(/<!--[\s\S]*?-->/g, ''), /og:image|mediaSrc|LandingPage\.configure|XRExtras\.Stats/, page)
   }
   assert.ok(ENGINE_SCRIPTS.includes('public/xr.js') && ENGINE_SCRIPTS.includes('public/xr-slam.js'))
 })
