@@ -41,7 +41,7 @@ owner took its recommended answer to each of its four questions on 2026-12-18 (b
 
 | # | Ticket | Needs | Status |
 |---|---|---|---|
-| 0001 | [Opening a place](0001-opening-a-place.md) | none | built (#522) |
-| 0002 | [The top bar on a phone](0002-phone-top-bar.md) | none | built (#523) |
+| 0001 | [Opening a place](0001-opening-a-place.md) | none | merged, #522 |
+| 0002 | [The top bar on a phone](0002-phone-top-bar.md) | none | merged, #523 |
 
 Each one's file is written before its work starts, from the code as it is then.
