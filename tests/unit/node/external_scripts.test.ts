@@ -67,8 +67,8 @@ const attributesOf = (tag: string): Map<string, string> =>
 interface PageScript { page: string; url: string; problems: string[] }
 
 /** The external scripts of a page, each with what it lacks: an exact version, integrity, crossorigin. */
-function externalScriptsOfPage(page: string): PageScript[] {
-  const html = read(page).replace(/<!--[\s\S]*?-->/g, '')
+function externalScriptsOfPage(page: string, source = read(page)): PageScript[] {
+  const html = source.replace(/<!--[\s\S]*?-->/g, '')
   const found: PageScript[] = []
   for (const [, rawAttributes, body] of html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script\s*>/gi)) {
     const attributes = attributesOf(rawAttributes)
@@ -83,6 +83,13 @@ function externalScriptsOfPage(page: string): PageScript[] {
       continue
     }
     const type = (attributes.get('type') ?? '').toLowerCase()
+    // An import map points a bare specifier at a URL. The page's module scripts then load it. It is how a plain page
+    // (public/ is copied as it is) loads three.js from a CDN, so an entry on another host counts as an inline import
+    // does.
+    if (type === 'importmap') {
+      for (const [, , url] of body.matchAll(/(["'])((?:https?:)?\/\/[^"'\s]+)\1/g)) found.push({ page, url, problems: ['import map entry'] })
+      continue
+    }
     if (!['', 'module', 'text/javascript', 'application/javascript'].includes(type)) continue
     // An inline import, worker or injected script has nowhere to carry integrity.
     for (const url of scriptUrlsInCode(body).filter(isExternal)) found.push({ page, url, problems: ['inline, cannot carry integrity'] })
@@ -104,8 +111,27 @@ test('the pages read here include every page the web build makes', () => {
   assert.ok(PAGES.includes('ar-hittest-sphere.html') && PAGES.includes('ar-ground-anchor.html') && PAGES.includes('public/smoke.html'))
 })
 
+test('a page is read for each way it can name a script on another host', () => {
+  const html = [
+    '<!-- <script src="https://cdn.example.com/commented-out.js"></script> -->',
+    '<script src="/same-origin.js"></script>',
+    '<script src="https://cdn.example.com/a@1/a.js"></script>',
+    '<script type="module">import "https://cdn.example.com/b.js"</script>',
+    '<script type="importmap">{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.184.0/build/three.module.js" },',
+    '  "scopes": { "/x/": { "c": "//cdn.example.com/c" } } }</script>',
+    '<link rel="modulepreload" href="https://cdn.example.com/d.js">',
+  ].join('\n')
+  assert.deepEqual(externalScriptsOfPage('example.html', html).map((s) => `${s.url} (${s.problems.join(', ')})`), [
+    'https://cdn.example.com/a@1/a.js (no exact version, no integrity, no crossorigin)',
+    'https://cdn.example.com/b.js (inline, cannot carry integrity)',
+    'https://cdn.jsdelivr.net/npm/three@0.184.0/build/three.module.js (import map entry)',
+    '//cdn.example.com/c (import map entry)',
+    'https://cdn.example.com/d.js (preload with no exact version or integrity)',
+  ])
+})
+
 test('every external script of a page is at an exact version and carries integrity and crossorigin', () => {
-  const scripts = PAGES.flatMap(externalScriptsOfPage)
+  const scripts = PAGES.flatMap((page) => externalScriptsOfPage(page))
   assert.deepEqual(scripts.filter((s) => s.problems.length).map((s) => `${s.page}: ${s.url} (${s.problems.join(', ')})`), [])
   // The whole list, so a new one is a decision someone makes here. The engine and three.js come from this origin.
   assert.deepEqual(scripts.map((s) => `${s.page}: ${s.url}`), [
