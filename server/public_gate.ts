@@ -37,12 +37,13 @@
  *
  * A source checkout serves the page through Vite on this machine. A tunnel there (Tailscale Funnel, ngrok, Caddy)
  * reaches Vite from loopback. Vite keeps the X-Forwarded-For such a tunnel writes and appends the address it saw
- * (vite.config.ts), so the client is the one the tunnel named and an internet one is refused. A caller that reaches Vite
- * from another address is that address, and what it wrote before it is read as from a proxy that is not listed: one
- * that writes 127.0.0.1 from an internet address is refused, and so is a proxy on the LAN, or one on this machine that
- * opens Vite by its LAN or tailnet name, that names an internet client in either header. Vite passes X-Real-IP on as it
- * was sent. Every believed hop counts, so a proxy listed in HUB_TRUSTED_PROXY_CIDRS at an internet address makes every
- * request through it from the internet, even when it passes on a client's own X-Forwarded-For that names this machine.
+ * (vite.config.ts), so the client is the one the tunnel named and an internet one is refused. A proxy listed in
+ * HUB_TRUSTED_PROXY_CIDRS in front of Vite is read the same way. Any other caller that reaches Vite from another
+ * address is that address, and what it wrote before it is read as from a proxy that is not listed: one that writes
+ * 127.0.0.1 from an internet address is refused, and so is a proxy on the LAN, or one on this machine that opens Vite
+ * by its LAN or tailnet name, that names an internet client in either header. Vite passes X-Real-IP on as it was sent.
+ * Every believed hop counts, so a proxy listed in HUB_TRUSTED_PROXY_CIDRS at an internet address makes every request
+ * through it from the internet, even when it passes on a client's own X-Forwarded-For that names this machine.
  *
  * What the gate cannot see is a relay that names no client. One that reaches the server, or Vite, from a private address
  * and writes neither header (a TCP port forward, or a proxy set up to send neither) looks private, and every request

@@ -29,11 +29,11 @@
  *
  * Vite keeps a client's own X-Forwarded-Host and adds to a client's X-Forwarded-Proto, so vite.config.ts drops the
  * client's copies before Vite writes its own. It keeps a client's X-Forwarded-For and appends the address it saw, so a
- * proxy on this machine in front of Vite names its client here. From any other address the walk above stops at that
- * address. On a Hub's Private VPN path, `tailscale serve` reaches the container from an address in neither set: there
- * the headers are ignored and every tailnet visitor is the sidecar's address. A narrower answer, never a spoofable one,
- * as CI-Hub puts it. A Hub sets APP_BASE_URL for the app, so the addresses sign-in sends people to do not depend on the
- * headers there.
+ * proxy on this machine in front of Vite names its client here, and so does one in HUB_TRUSTED_PROXY_CIDRS. From any
+ * other address the walk above stops at that address. On a Hub's Private VPN path, `tailscale serve` reaches the
+ * container from an address in neither set: there the headers are ignored and every tailnet visitor is the sidecar's
+ * address. A narrower answer, never a spoofable one, as CI-Hub puts it. A Hub sets APP_BASE_URL for the app, so the
+ * addresses sign-in sends people to do not depend on the headers there.
  *
  * Tests: tests/unit/server/forwarded.test.ts (the rules, with the peer given), sign_in_vite_server.test.ts (the real
  * server behind the real Vite, `vite` and `vite preview`), forwarded_server.test.ts (the real server reached from
