@@ -4,6 +4,7 @@ import { briefKind, lookupKind, requestedKind } from '../shared/scene-tasks.ts'
 import { wantsPreviousLive } from '../shared/previous-live.ts'
 import { squeezeText } from '../shared/tag-limits.ts'
 import type { SceneReply, SceneTurn } from './scene-companion.ts'
+import { sightingCards } from './scene-evidence.ts'
 
 type Planes = { floors: number; walls: number; ceilings: number }
 const bounded = (n: number) => Number.isFinite(n) ? Math.min(100_000, Math.max(0, Math.trunc(n))) : 0
@@ -273,8 +274,10 @@ async function requestAnswer(target: Target, question: string, history: readonly
   }
   // A model may offer actions. Only a direct user request may take over the live camera.
   const guideRequested = live && question.trim() === GUIDE_QUESTION
+  const citations = live ? [] : sightingCards(result.citations)
   return {
     answer: result.answer,
+    ...(citations.length ? { citations, savedEvidence: result.mode === 'evidence' } : {}),
     ...(compare ? { comparedLive: true } : {}),
     ...(!live && Array.isArray(result.references) ? {
       references: result.references.slice(0, 4).filter((kind:unknown) =>

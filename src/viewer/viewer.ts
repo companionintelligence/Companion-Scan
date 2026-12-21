@@ -240,6 +240,7 @@ import type {
 } from '../world/types'
 import { apiBase, apiCredentials, apiUrl, captureSession, isNativeShell, shellSessionReady } from '../shared/api-base.ts'
 import { mountSceneCompanion } from '../agents/scene-companion.ts'
+import { resolveSighting } from '../agents/scene-evidence.ts'
 import { askScene } from '../agents/scene-client.ts'
 import { companionEdits } from './companion-edits.ts'
 import { mountVisitMemory } from './visit-memory.ts'
@@ -835,8 +836,13 @@ const macSplats = new Map<string, LoadedSplat>()
 const macSplatLoads = new Map<string, Promise<void>>()
 let placesPanel: PlacesPanel | null = null
 
-function scanRendered(loaded: Pick<LoadedScan, 'visible' | 'offFloor'> | null | undefined): boolean {
-  return !!loaded && loaded.visible && !loaded.offFloor
+// Temporary, display-only isolation. Never change Show, the user's ticked scans
+// or the set the editor can ask about when moving the visit thumb.
+let visitPreview: { scan: string; room: Set<string> } | null = null
+function scanRendered(loaded: (Pick<LoadedScan, 'visible' | 'offFloor'> & Partial<Pick<LoadedScan, 'manifest'>>) | null | undefined): boolean {
+  if (!loaded || !loaded.visible || loaded.offFloor) return false
+  const id = loaded.manifest?.scanId
+  return !visitPreview || !id || !visitPreview.room.has(id) || id === visitPreview.scan
 }
 
 const sceneAuthoring = mountSceneAuthoring({
@@ -12730,6 +12736,19 @@ if (solvedSplatId) {
     }
   }
   const busy = () => !!doing || undoWaits() || editSaves.refusedCount > 0
+  function highlightSighting(scanId: string, targetId: string) {
+    const scan = loadedScans.get(scanId)
+    if (busy() || !scan?.loaded || !scanRendered(scan)) return false
+    const node = findObjectByTargetId(scan.root, targetId)
+    if (!node || node === scan.root || stableObjectId(node) !== targetId || hiddenByPatch(node)) return false
+    selectEditableObject(node, false)
+    const box = new THREE.Box3().setFromObject(node)
+    if (!box.isEmpty()) {
+      box.expandByScalar(0.25)
+      lookAt({ min: box.min.toArray(), max: box.max.toArray() })
+    }
+    return selectedTransformTarget === node
+  }
   if (DESK_ON) visitMemory = mountVisitMemory(document.getElementById('tab-scans')!, {
     scene() {
       if (panelTab !== 'scans' || !homePicked || !world || scansRefused) return null
@@ -12739,18 +12758,16 @@ if (solvedSplatId) {
       const key = JSON.stringify([scene.key, editBases.revision, scans.map(s => [s.scanId, s.capturedAt, s.name])])
       return { slug: scene.slug, key, token: accessToken, scans }
     },
-    highlight(scanId, targetId) {
-      const scan = loadedScans.get(scanId)
-      if (busy() || !scan?.loaded || !scanRendered(scan)) return false
-      const node = findObjectByTargetId(scan.root, targetId)
-      if (!node || node === scan.root || stableObjectId(node) !== targetId || hiddenByPatch(node)) return false
-      selectEditableObject(node, false)
-      const box = new THREE.Box3().setFromObject(node)
-      if (!box.isEmpty()) {
-        box.expandByScalar(0.25)
-        lookAt({ min: box.min.toArray(), max: box.max.toArray() })
-      }
-      return selectedTransformTarget === node
+    highlight: highlightSighting,
+    preview(scanId, scans) {
+      if (scanId) {
+        const loaded = loadedScans.get(scanId)
+        if (busy() || !loaded?.loaded || !loaded.visible || loaded.offFloor) return false
+        if (selectedScanId && selectedScanId !== scanId) clearSelection()
+        visitPreview = { scan: scanId, room: new Set(scans.map(s => s.scanId)) }
+      } else visitPreview = null
+      applyLayerVisibility()
+      return true
     },
   })
   const edits = companionEdits({
@@ -12951,7 +12968,22 @@ if (solvedSplatId) {
       const command = edits.command(question)
       if (command) return command
       const reply = await askScene({ ...scene, token: accessToken }, question, history, signal)
-      return signal.aborted || scene.key !== target()?.key ? reply : edits.addHighlights(reply)
+      // An exact historical sighting must never fall back to a current label match.
+      return signal.aborted || scene.key !== target()?.key || reply.citations?.length ? reply : edits.addHighlights(reply)
+    },
+    async onSighting(citation, view, signal) {
+      const scene = target()
+      if (!scene || busy()) return false
+      const revision = editBases.revision
+      const hit = await resolveSighting({ ...scene, token: accessToken }, citation.reference, signal)
+      if (!hit || signal.aborted || revision !== editBases.revision || scene.key !== target()?.key || busy()) return false
+      visitMemory?.release()
+      if (!highlightSighting(hit.scanId, hit.targetId)) return false
+      if (view === 'photos') {
+        switchSidebarTab('photos')
+        photoInventory.inspectSighting(hit.scanId, { id: hit.targetId, label: citation.kind })
+      }
+      return true
     },
     onAction: id => {
       if (id.startsWith('editor:')) edits.act(id)

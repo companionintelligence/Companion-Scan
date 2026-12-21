@@ -124,7 +124,7 @@ export function compareVisits(world: WorldProject, inputs: ScanInput[], args: Qu
   }
 }
 
-function deviceFamily(input: ScanInput) {
+export function deviceFamily(input: ScanInput) {
   const model = (input.meta['device'] as { model?: unknown } | undefined)?.model
   const value = typeof model === 'string' ? model.slice(0, 64).toLowerCase() : ''
   if (input.scan.source === 'quest-passthrough' || /^(?:(?:oculus|meta) )?quest/.test(value)) return 'Quest'

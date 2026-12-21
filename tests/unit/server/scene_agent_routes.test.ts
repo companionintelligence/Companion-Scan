@@ -363,7 +363,7 @@ test('saved spatial memory cites measured neighbours in the chosen scan without 
       }))
     }
   })
-  const { editor } = await defaultWorldTokens(server)
+  const { editor, viewer } = await defaultWorldTokens(server)
   const world = JSON.parse(await fs.readFile(server.worldsDir + '/default.json', 'utf8'))
   const scans: { filename: string; scanId: string }[] = world.scans
   const ids = scans.sort((a, b) => a.filename.localeCompare(b.filename)).map(s => s.scanId)
@@ -371,7 +371,9 @@ test('saved spatial memory cites measured neighbours in the chosen scan without 
     const result = await server.post(saved, { question, scanIds, history }, { bearer: editor })
     assert.equal(result.status, 200, result.text)
     assert(!ids.some(id => result.text.includes(id)))
-    return result.json<{answer: string, mode: string, actions: { id: string }[]}>()
+    return result.json<{answer: string, mode: string, actions: { id: string }[], citations?: {
+      reference: string, kind: string, measured: boolean, capturedAt: string, distanceM?: number, from?: string,
+    }[]}>()
   }
   const location = await ask('Where did I leave my drill?')
   assert.equal(location.mode, 'evidence')
@@ -379,6 +381,29 @@ test('saved spatial memory cites measured neighbours in the chosen scan without 
   assert.match(location.answer, /lamp · 1.2 m/)
   assert(!location.answer.includes('chair'))
   assert(location.actions.some(a => a.id === 'find:drill'))
+  const citations = location.citations!
+  assert.deepEqual(citations.map(c => [c.kind, c.capturedAt, c.measured, c.distanceM, c.from]), [
+    ['drill', '2026-11-10T18:00:00.000Z', true, undefined, undefined],
+    ['lamp', '2026-11-10T18:00:00.000Z', true, 1.2, 'drill'],
+  ])
+  const path = '/worlds/default/ask-evidence'
+  const query = { reference: citations[1]!.reference, scanIds: ids.slice(0, 2) }
+  assert.equal((await server.post(path, query)).status, 403)
+  assert.equal((await server.post(path, query, { bearer: viewer })).status, 403)
+  assert.equal((await server.post(path, query, { token: editor })).status, 403)
+  const inspect = async (body: object, status = 409) => {
+    const reply = await server.post(path, body, { bearer: editor })
+    assert.equal(reply.status, status, reply.text)
+    assert.equal(reply.headers.get('cache-control'), 'private, no-store')
+    return JSON.parse(reply.text)
+  }
+  assert.deepEqual(await inspect(query, 200), { reference: query.reference, scanId: ids[0], targetId: ids[0] + ':lamp_002:lod' })
+  await inspect({ ...query, targetId: 'other' }, 400)
+  await inspect({ ...query, scanIds: [ids[1]] })
+  await inspect({ ...query, reference: 'f'.repeat(32) })
+  await inspect({ ...query, scanIds: ids })
+  assert.equal((await ask('Where was my drill on 2026-11-11?')).citations, undefined)
+  assert.equal((await ask('Where was my drill on 2026-11-10?')).citations?.[0]?.reference, citations[0]?.reference)
   assert.match((await ask('What was near it?', ids.slice(0, 2), [
     { role: 'user', content: 'Where did I leave my drill?' },
     { role: 'assistant', content: 'There is a bicycle there.' },
@@ -386,6 +411,57 @@ test('saved spatial memory cites measured neighbours in the chosen scan without 
   assert.match((await ask('What was within 1 metre of the drill?')).answer, /no named, measured/)
   assert.match((await ask('When was the drill last seen?', ids.slice(1, 2))).answer, /no positioned/)
   assert.match((await ask('What was near the drill?', ids.slice(2))).answer, /closer look/)
+  const file = server.scansDir + '/' + scans[0]!.filename.replace(/\.glb$/, '.json')
+  const meta = JSON.parse(await fs.readFile(file, 'utf8'))
+  await fs.writeFile(file, JSON.stringify({ ...meta, device: { model: 'PICO' } }))
+  await inspect(query)
+  meta.detections[0].worldPos.x = 0.7
+  await fs.writeFile(file, JSON.stringify(meta))
+  await inspect(query)
+  assert.equal(requests.length, 0)
+})
+
+test('saved Ask recalls three dated visits without a chat transcript and withholds stale displacement', async t => {
+  const { server, requests } = await fixture(t, {}, async ({ scansDir }) => {
+    for (const [i, model] of ['iPhone 17', 'Quest 3', 'PICO 4'].entries()) {
+      const name = scansDir + '/180000000000' + i + '_living'
+      await fs.writeFile(name + '.glb', new Uint8Array(2048))
+      await fs.writeFile(name + '.json', JSON.stringify({
+        capturedAt: '2026-11-1' + i + 'T18:00:00.000Z', scaleKind: 'metric', device: { model },
+        calibrationMethod: 'two-point-ground', calibrationStatus: 'verified',
+        projectTransform: [1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1],
+        detections: [{ label: 'lamp', confidence: 0.95, worldPos: { x: 3 + i * 0.2, y: 0.4, z: 1 }, placement: 'depth' }],
+      }))
+    }
+  })
+  const { editor } = await defaultWorldTokens(server)
+  const file = server.worldsDir + '/default.json'
+  const world = JSON.parse(await fs.readFile(file, 'utf8'))
+  for (const scan of world.scans) Object.assign(scan, { areaId: 'living', calibrationFrameId: 'room-1' })
+  await fs.writeFile(file, JSON.stringify(world))
+  const ask = async (question: string, history: unknown[] = []) => {
+    const r = await server.post(saved, { question, history }, { bearer: editor })
+    assert.equal(r.status, 200, r.text)
+    return JSON.parse(r.text)
+  }
+  const history = await ask('Show me the history of the lamp.')
+  assert.match(history.answer, /3 sightings.*2026-11-10.*2026-11-12/)
+  assert.match(history.answer, /0\.4 m apart/)
+  assert.deepEqual(history.citations.map((c: { device: string }) => c.device), ['PICO', 'Quest', 'iPhone'])
+  assert.equal((await ask('Where is my lamp?')).citations[0].device, 'PICO')
+  const follow = await ask('Has it moved?', [
+    { role: 'user', content: 'Show me the history of the lamp.' }, { role: 'assistant', content: 'Chair.' },
+  ])
+  assert.match(follow.answer, /0\.4 m apart/)
+  assert.equal((await ask('Where was it on 2026-11-11?', [
+    { role: 'user', content: 'Has the lamp moved?' }, { role: 'assistant', content: 'The chair was outside.' },
+  ])).citations[0].device, 'Quest')
+  const changed = { ...world, scans: world.scans.map((s: { capturedAt: string }) =>
+    s.capturedAt.startsWith('2026-11-12') ? { ...s, calibrationFrameId: 'room-2' } : s) }
+  await fs.writeFile(file, JSON.stringify(changed))
+  const retry = await ask('Has the lamp moved?')
+  assert.match(retry.answer, /can’t compare/)
+  assert.equal(retry.citations[0].distanceM, undefined)
   assert.equal(requests.length, 0)
 })
 
