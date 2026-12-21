@@ -5562,8 +5562,12 @@ function shareLinks(
   const byRole = linkTokensByRole(world)
   const links: Partial<Record<MemberRole, string>> = {}
   for (const role of roles) {
+    // A role with no link in force, such as one whose link answers to an account that has left, gets none: a link with an
+    // empty token would be copied and sent as if it opened the Place. The owner turns the old one off to make a new one.
+    const token = byRole.get(role)
+    if (!token) continue
     const page = role === 'scanner' ? 'scanner.html' : 'editor'
-    links[role] = `${base}/${page}?world=${world.shareSlug}&token=${encodeURIComponent(byRole.get(role) ?? '')}`
+    links[role] = `${base}/${page}?world=${world.shareSlug}&token=${encodeURIComponent(token)}`
   }
   return links
 }

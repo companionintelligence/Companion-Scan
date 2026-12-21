@@ -228,6 +228,12 @@ test('sign-in on: the tokens an account made stop working once it is off the all
   }
   assertEquals((await worldFile(server, 'their-world')).members.filter((member) => member.revokedAt).map((member) => member.memberId), [commenterId],
     'nothing was revoked in the file: the refusal is made where a token is read')
+  // The owner account's share panel offers none of their links, not even one with an empty token, only the one it made.
+  const panel = await server.get('/worlds/their-world/share', { bearer: owner })
+  assertEquals(panel.status, 200, why('the owner account\'s share panel'))
+  const offered = panel.json<{ links: Record<string, string> }>().links
+  assertEquals(Object.keys(offered), ['commenter'], `only the link the owner account made is offered: ${JSON.stringify(offered)}`)
+  assertEquals(new URL(offered['commenter']!).searchParams.get('token'), replacement.token)
 
   for (const [what, path, token] of [
     ['the owner account\'s own owner token', '/worlds/owner-world/share', ourOwner],
