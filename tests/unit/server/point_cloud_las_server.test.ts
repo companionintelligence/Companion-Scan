@@ -100,6 +100,8 @@ test('with sign-in on, the LAS download needs a Companion session, as the scan d
 
 /** The answer a download gets while two others are being built (buildTagDownload in server/main.ts). */
 const BUSY = { error: 'Two model downloads are already being built. Try again shortly.' }
+/** Its Retry-After, in seconds: the room exports' busy answer gives the same. */
+const BUSY_RETRY_AFTER = '5'
 
 /**
  * A video ingest whose LingBot-Map cloud is a FIFO, and its LAS download, asked for at once: it waits at the read, inside
@@ -138,10 +140,12 @@ test('two LAS downloads being built hold the cap the model downloads share: a th
     const third = await server.get(path(BASE))
     assertEquals(third.status, 503, `a third LAS download: ${third.text.slice(0, 200)}`)
     assertEquals(third.json(), BUSY)
+    // As the server's other busy answers do, it says when to ask again.
+    assertEquals(third.headers.get('retry-after'), BUSY_RETRY_AFTER)
     const live = await server.get(path(BASE, '?source=live'))
-    assertEquals([live.status, live.json()], [503, BUSY], 'the live source too')
+    assertEquals([live.status, live.json(), live.headers.get('retry-after')], [503, BUSY, BUSY_RETRY_AFTER], 'the live source too')
     const ifc = await server.get(`/scans/${BASE}.glb/floor-plan.ifc`)
-    assertEquals([ifc.status, ifc.json()], [503, BUSY], 'the IFC download shares the cap')
+    assertEquals([ifc.status, ifc.json(), ifc.headers.get('retry-after')], [503, BUSY, BUSY_RETRY_AFTER], 'the IFC download shares the cap')
 
     // The held downloads finish as any other does, and free their slots.
     const cloud = lingbotPly([[0, 0, 0], [1, 2, 3]], [[1, 2, 3], [4, 5, 6]])

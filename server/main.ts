@@ -1823,10 +1823,13 @@ app.get('/scans/:filename/point-cloud.las', async (c) => {
 })
 
 // Bound memory across the downloads built on request: the floor plan's review and IFC, the tagged GLB and GeoJSON
-// and the LAS point cloud, two at a time between them. None creates a permanent copy.
+// and the LAS point cloud, two at a time between them. None creates a permanent copy. A refused one is told when to ask
+// again, as the room exports' busy answer is.
 let tagDownloads = 0
 async function buildTagDownload(c: Context, build: () => Promise<Response>) {
-  if (tagDownloads >= 2) return c.json({ error: 'Two model downloads are already being built. Try again shortly.' }, 503)
+  if (tagDownloads >= 2) {
+    return c.json({ error: 'Two model downloads are already being built. Try again shortly.' }, 503, { 'Retry-After': '5' })
+  }
   tagDownloads++
   try {
     return await build()
