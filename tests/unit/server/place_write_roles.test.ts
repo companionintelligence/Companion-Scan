@@ -310,6 +310,62 @@ test('DELETE /scans?confirm=delete-all asks what DELETE /scans/:filename asks of
   }
 })
 
+test('DELETE /scans?confirm=delete-all with no stored scan still deletes camera frames, so no world\'s token gets past it', async () => {
+  for (const strict of [true, false]) {
+    const server = await startServer(strict ? { WORLD_STRICT_AUTH: '1' } : {})
+    try {
+      const place = await makePlace(server, 'Pantry', [])
+      const opened = await server.post('/sessions', {})
+      assertEquals(opened.status, 201, `${opened.text}\n${server.log()}`)
+      const sessionId = opened.json<{ sessionId: string }>().sessionId
+      const framesKept = async () => (await filesUnder(server.sessionsDir)).some((name) => name.startsWith(`${sessionId}/`))
+      const clear = (who: RequestOptions) => server.request('DELETE', '/scans?confirm=delete-all', who)
+      const refused: Array<[label: string, who: RequestOptions, status: number]> = [
+        ...(strict ? [['no token', {}, 401] as [string, RequestOptions, number]] : []),
+        ['an editor token of a Place', { token: place.tokens.editor }, 403],
+      ]
+      for (const [label, who, status] of refused) {
+        const reply = await clear(who)
+        assertEquals(reply.status, status, `${strict ? 'strict' : 'open'}, ${label}: ${reply.text}\n${server.log()}`)
+        assert(await framesKept(), `${label}: the frames are kept`)
+      }
+      if (!strict) {
+        const reply = await clear({})
+        assertEquals(reply.status, 200, `open, no token: ${reply.text}\n${server.log()}`)
+        assertFalse(await framesKept(), 'the open install\'s request with no token deletes the frames')
+      }
+    } finally {
+      await server.stop()
+    }
+  }
+})
+
+test('DELETE /scans/:filename of a scan whose files are gone asks about the worlds that still list it, and about none once none does', async () => {
+  const server = await startServer()
+  try {
+    const place = await makePlace(server, 'Larder', ['larder-1.glb', 'larder-2.glb'])
+    const defaults = await defaultWorldTokens(server)
+    // Its GLB and sidecar are gone, and the Place's world still lists it: the default world's editor may not take it out.
+    const worldFile = `${server.worldsDir}/${place.slug}.json`
+    const world = JSON.parse(await fs.readFile(worldFile, 'utf8')) as { scans: Array<Record<string, unknown>> }
+    world.scans.push({ scanId: scanIdFor('larder-1.glb'), filename: 'larder-1.glb', projectId: place.projectId })
+    await fs.writeFile(worldFile, JSON.stringify(world))
+    await fs.rm(`${server.scansDir}/larder-1.glb`)
+    await fs.rm(`${server.scansDir}/larder-1.json`)
+    const byDefault = await server.request('DELETE', '/scans/larder-1.glb', { token: defaults.editor })
+    assertEquals(byDefault.status, 403, `the default world's editor: ${byDefault.text}\n${server.log()}`)
+    const byPlace = await server.request('DELETE', '/scans/larder-1.glb', { token: place.tokens.editor })
+    assertEquals(byPlace.status, 200, `the Place's editor: ${byPlace.text}\n${server.log()}`)
+    // Asked again by the editor that deleted it, a deletion is the 404 that tells the app it is gone, not a refusal.
+    const first = await server.request('DELETE', '/scans/larder-2.glb', { token: place.tokens.editor })
+    assertEquals(first.status, 200, `${first.text}\n${server.log()}`)
+    const again = await server.request('DELETE', '/scans/larder-2.glb', { token: place.tokens.editor })
+    assertEquals(again.status, 404, `asked again: ${again.text}\n${server.log()}`)
+  } finally {
+    await server.stop()
+  }
+})
+
 test('sign-in on: a signed-in account makes each of the six writes, with a viewer\'s link beside it or none; a link alone is no session', async () => {
   const server = await startServer(SIGN_IN_ON)
   try {

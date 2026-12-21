@@ -679,6 +679,23 @@ test('a scan moved to a Place with another frame: 409 with a sentence and nothin
   }
 })
 
+test('a move into another frame by an editor of the target alone is refused before the 409, which would describe the frame of the Place the scan is in', async () => {
+  const server = await startServer({ seed: seedHouses })
+  try {
+    const read = await server.send('GET', '/worlds/project-proj-b')
+    assertEquals(read.status, 200, `House B's world is built on first read: ${read.text}`)
+    const editor = (await server.worldFile('project-proj-b')).members.find((member) => member.role === 'editor')?.token
+    assert(editor, 'House B\'s world has an editor token')
+    const moved = await server.send('PATCH', `/projects/proj-b/scans/${scanIdOf(KITCHEN)}`, {}, editor)
+    assertEquals(moved.status, 403, moved.text)
+    assertEquals((moved.json as { source?: unknown }).source, undefined, 'nothing of House A\'s frame is told')
+    // The open install's request with no token is an editor of both, and gets the 409 a person reads.
+    assertEquals((await server.send('PATCH', `/projects/proj-b/scans/${scanIdOf(KITCHEN)}`, {})).status, 409)
+  } finally {
+    await server.stop()
+  }
+})
+
 test('a scan placed by its world\'s origin moves freely with its notes; the placement set by hand against that origin stays in the old world, and the answer says so', async () => {
   const server = await startServer({ seed: seedHouses })
   try {
