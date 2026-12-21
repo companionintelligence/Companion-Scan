@@ -27,6 +27,7 @@ import { isServerSessionId } from '../../src/shared/session-id.ts'
 import type { ScanManifest, WorldJob, WorldJobType } from '../../src/world/types.ts'
 import { budgetFromEnv, describeBudget, within } from '../run_with_deadline.ts'
 import { safeSlug } from '../scan_id.ts'
+import { isDeletionJob } from '../scan_job_guard.ts'
 
 // ── Single-flight pump (ADR 0003 "Single-flight execution") ──────────────────
 
@@ -495,6 +496,10 @@ export function markJobFailed(job: WorldJob, reason: string, now: string = new D
  * reboot during a multi-hour splat-train or LingBot-Map run is ordinary. Two of those in one run should not lose
  * it. A job that was running at three deaths is the likeliest cause of them. Every job running at the time counts, so
  * with a worker pool (SCAN_COMPUTE_SLOTS) a job running beside the cause counts too.
+ *
+ * A deletion kept for later (isDeletionJob) is left out. The server answered 202 for it, which tells a person that what
+ * they withdrew will go. Failing it would list and serve that again. It runs alone and is over in seconds, so it is not
+ * what keeps killing the server.
  */
 export const MAX_INTERRUPTED_RUNS = 3
 
@@ -510,7 +515,8 @@ export const INTERRUPTED_JOB_NOTE =
  * requeued. A `processing` job was running when the process stopped: its
  * `interruptedRuns` goes up by one and it is requeued until that reaches
  * MAX_INTERRUPTED_RUNS, when it is failed instead (markJobFailed) and so is
- * never picked up at a later boot. Requeued means `status` becomes
+ * never picked up at a later boot. A deletion is not counted and is always
+ * requeued (see MAX_INTERRUPTED_RUNS). Requeued means `status` becomes
  * `'queued'` and `result` the recovery note, with `updatedAt` bumped.
  * Returns every job it touched, requeued or failed, so the caller can
  * persist and broadcast them and seed the pump with the queued ones. No I/O
@@ -523,7 +529,7 @@ export function recoverStuckWorldJobs(
   const recovered: WorldJob[] = []
   for (const job of jobs) {
     if (job.status !== 'processing' && job.status !== 'queued') continue
-    if (job.status === 'processing') {
+    if (job.status === 'processing' && !isDeletionJob(job)) {
       // A value a person edited into the file that is not a count counts as none.
       const before = Number.isInteger(job.interruptedRuns) && job.interruptedRuns! > 0 ? job.interruptedRuns! : 0
       job.interruptedRuns = before + 1

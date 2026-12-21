@@ -6221,7 +6221,7 @@ async function _dispatchWorldJob(slug: string, jobId: string, signal?: AbortSign
  * module-level consts the seeded pump dispatch can reach). A job found
  * `'processing'` at its MAX_INTERRUPTED_RUNS-th boot is failed instead of
  * requeued, so one that kills the server is not run at every start
- * (recoverStuckWorldJobs).
+ * (recoverStuckWorldJobs). A deletion is the exception: it is always requeued.
  */
 async function recoverWorldJobsOnBoot(): Promise<void> {
   // Broadcasting/enqueueing happens after the mutateWorldFiles() pass below
@@ -6238,9 +6238,8 @@ async function recoverWorldJobsOnBoot(): Promise<void> {
   })
   // A deletion kept for later (C-01) goes before every other job, and the marks it held go up again before any job is handed
   // to the pump: nothing starts on what it deletes, and none of it is served, from boot until it has run.
-  // One that recovery failed instead (MAX_INTERRUPTED_RUNS) will not run: its marks stay down, as a deletion that fails as it
-  // runs leaves them.
-  const deletions = recoveredByWorld.flatMap(({ shareSlug, jobs }) => jobs.filter((job) => job.status === 'queued' && isDeletionJob(job)).map((job) => ({ shareSlug, job })))
+  // Recovery always requeues a deletion: MAX_INTERRUPTED_RUNS leaves deletions out.
+  const deletions = recoveredByWorld.flatMap(({ shareSlug, jobs }) => jobs.filter((job) => isDeletionJob(job)).map((job) => ({ shareSlug, job })))
   for (const { job } of deletions) {
     const filename = asString(job.payload?.['filename'])
     const sessionId = asString(job.payload?.['sessionId'])
@@ -11574,10 +11573,8 @@ async function _runKeyframePurgeJob(slug: string, jobId: string, signal?: AbortS
 // DELETE /scans/:filename and DELETE /sessions/:id ask the jobs working on what they delete to stop, and when one has not
 // ended within a short wait they queue one of these to finish the deletion as soon as it has (server/scan_deletion.ts,
 // server/session_deletion.ts). The pump runs it before any job waiting, and a restart runs it first (recoverWorldJobsOnBoot),
-// so a deletion a person asked for is not dropped by a restart. The one exception is a deletion the server stopped in
-// MAX_INTERRUPTED_RUNS times. The boot fails it as it does any job and leaves what it would delete unmarked, as a
-// deletion that fails as it runs does. Until it has run, what it deletes stays marked: no job starts on it, and none of
-// it is listed or served.
+// so a deletion a person asked for is never dropped: the limit on interrupted runs (MAX_INTERRUPTED_RUNS) leaves
+// deletions out. Until it has run, what it deletes stays marked: no job starts on it, and none of it is listed or served.
 
 /** Puts a deletion job back at the front of the queue, to run again once the jobs `after` have ended. */
 async function requeueDeletionJob(slug: string, jobId: string, after: readonly string[]): Promise<void> {

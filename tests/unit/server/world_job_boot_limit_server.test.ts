@@ -59,10 +59,10 @@ const optimizedFiles = (names: string[], filename: string) => {
   return names.filter((name) => name.startsWith(`${base}.opt`) || name.startsWith(`${base}.lod`) || name === `${base}.manifest.json`)
 }
 
-test(`a deletion kept for later that the server stopped in ${MAX_INTERRUPTED_RUNS} times is failed at boot and leaves its scan listed, served and deletable again`, async () => {
-  // A deletion found queued at boot holds its scan's marks until it has run, so nothing lists or serves the scan. One the
-  // boot fails instead never runs, so nothing would ever lift marks raised for it: the scan would stay hidden until the
-  // next restart. A DELETE of it would be answered as for a scan already going.
+test(`a deletion kept for later that the server stopped in ${MAX_INTERRUPTED_RUNS} times is still requeued at boot: it runs and its scan is never served again`, async () => {
+  // The server answered 202 for this deletion, a promise to a person that what they withdrew goes. The interrupted-run
+  // limit leaves deletions out: one runs alone and is over in seconds. Failed instead, it would lift its marks and the
+  // scan would be listed and served again.
   const filename = '1700000000000_kept.glb'
   const at = new Date().toISOString()
   const server = await startServer({}, async (dirs) => {
@@ -92,14 +92,14 @@ test(`a deletion kept for later that the server stopped in ${MAX_INTERRUPTED_RUN
     }, null, 2))
   })
   try {
-    const deletion = (await jobsOf(server)).find((job) => job.jobId === 'job-delete-interrupted')!
-    assertEquals(deletion.status, 'failed', server.log())
-    assertEquals(deletion.error, INTERRUPTED_JOB_NOTE)
-    assertEquals((await server.get(`/scans/${filename}`)).status, 200, 'the scan is served')
-    assert((await server.get('/scans')).json<Array<{ filename: string }>>().some((scan) => scan.filename === filename), 'and listed')
-    const again = await server.request('DELETE', `/scans/${filename}`)
-    assertEquals(again.status, 200, `${again.text}\n${server.log()}`)
-    assertEquals((await server.get(`/scans/${filename}`)).status, 404, 'asked again, it is deleted')
+    assertEquals((await server.get(`/scans/${filename}`)).status, 404, 'from boot on the scan is not served')
+    const deletion = await settled(server, 'job-delete-interrupted')
+    assertEquals(deletion.status, 'completed', `${JSON.stringify(deletion)}\n${server.log()}`)
+    assertEquals(deletion.interruptedRuns, MAX_INTERRUPTED_RUNS - 1, 'a deletion is not counted')
+    assertFalse(server.log().includes('job-delete-interrupted (scan-delete) in world \'default\' was not requeued'), server.log())
+    assertEquals((await server.get(`/scans/${filename}`)).status, 404)
+    assertFalse((await server.get('/scans')).json<Array<{ filename: string }>>().some((scan) => scan.filename === filename), 'nor listed')
+    assertFalse((await fs.readdir(server.scansDir)).includes(filename), 'and its file is gone')
   } finally {
     await server.stop()
   }

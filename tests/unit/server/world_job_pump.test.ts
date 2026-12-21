@@ -283,11 +283,23 @@ test(`recoverStuckWorldJobs: a job the server stopped in ${MAX_INTERRUPTED_RUNS}
   assertEquals(killer.updatedAt, '2026-12-21T10:09:00.000Z')
 })
 
-test('recoverStuckWorldJobs: the limit holds for every job type and only a processing job counts', () => {
-  for (const type of ['optimize-scan', 'splat-train', 'memory-push', 'export-world', 'scan-delete'] as const) {
+test('recoverStuckWorldJobs: the limit holds for every job type but a deletion and only a processing job counts', () => {
+  for (const type of ['optimize-scan', 'splat-train', 'memory-push', 'export-world', 'place-register'] as const) {
     const job = makeJob({ jobId: `job-${type}`, type, status: 'processing', interruptedRuns: MAX_INTERRUPTED_RUNS - 1 })
     recoverStuckWorldJobs([job])
     assertEquals(job.status, 'failed', type)
+  }
+  // A deletion kept for later was promised to a person when the server answered 202. It runs alone and is over in
+  // seconds, so it is requeued however often the server stopped while it ran. Its count is left as it was.
+  for (const type of ['scan-delete', 'session-delete'] as const) {
+    const job = makeJob({ jobId: `job-${type}`, type, status: 'processing', interruptedRuns: MAX_INTERRUPTED_RUNS - 1 })
+    for (let boot = 0; boot < MAX_INTERRUPTED_RUNS + 1; boot++) {
+      assertEquals(recoverStuckWorldJobs([job]), [job], type)
+      assertEquals(job.status, 'queued', type)
+      assertEquals(job.result, 'requeued after restart', type)
+      job.status = 'processing'
+    }
+    assertEquals(job.interruptedRuns, MAX_INTERRUPTED_RUNS - 1, type)
   }
   // A job still queued never started, so it cannot be what stopped the server: requeued, with its count as it was.
   const waiting = makeJob({ jobId: 'job-waiting', status: 'queued', interruptedRuns: MAX_INTERRUPTED_RUNS - 1 })

@@ -223,7 +223,11 @@ job was running, so it was not run again." (`server/world/world_job_pump.ts`
 `recoverStuckWorldJobs`). A job that kills the server it runs in would otherwise be
 requeued and kill the next server too, at every boot. Three lets a long job survive
 two ordinary restarts. A job found `queued` is not counted: it was not running when the
-server stopped.
+server stopped. Nor is a deletion kept for later (`scan-delete`, `session-delete`,
+`isDeletionJob`): the server answered 202 for it, which tells a person that what they
+withdrew will go. Failing it would list and serve that again. It runs alone and is over
+in seconds, so it is always requeued
+(`tests/unit/server/world_job_boot_limit_server.test.ts`).
 
 ### A job nothing runs
 
