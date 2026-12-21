@@ -1,8 +1,8 @@
 # Companion Scan
 
-> Companion Scan is a web app for iPhone and Android that captures a 3D map of a room with your phone's camera. Scans are saved in your browser and sent to a Companion Scan server you run, such as a Companion Hub.
+> Try a sample room or scan with a compatible phone camera. Review tags and floor plans with a Companion-hosted or self-hosted Scan server.
 
-Companion Scan is part of the Companion Intelligence platform (https://ci.computer/). It installs to the home screen as a web app. AR capture needs a phone with a camera; the 3D viewer and the server also run on a computer. The docs cover installing it from the Companion Hub App Store, setup and where scans are stored.
+Companion Scan is part of the Companion Intelligence platform (https://ci.computer/). You can install Scan Web from a supported browser. Room capture depends on camera access and motion tracking. The 3D viewer and server can run on a computer. The docs cover installing it from the Companion Hub App Store, setup and where scans are stored.
 
 ## Pages
 

@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict'
-import { readFileSync, statSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { test } from 'node:test'
+import { drafts, exportDrafts, reviewFields } from '../../../scripts/release/store-copy.mjs'
 
 const docs = new URL('../../../docs/', import.meta.url)
 const read = (name: string) => readFileSync(new URL(name, docs), 'utf8')
@@ -22,6 +25,69 @@ test('store drafts include a server choice and fit the release kit field budgets
     }
     assert.match(listing.description, /Companion-hosted or self-hosted/i)
     assert.doesNotMatch(JSON.stringify(listing), /@|https?:\/\/|demo-[12]|\.ts\.net|localhost/i)
+  }
+})
+
+test('listing drafts separate preview, capture and conditional processing claims', () => {
+  assert.equal(listings.meta_horizon.appName, 'Scan for Quest')
+  assert.equal(listings.microsoft_store_and_desktop.appName, 'Companion Scan Editor')
+  for (const key of ['apple_app_store', 'google_play', 'pico']) {
+    assert.equal(listings[key].appName, 'Companion Scan')
+  }
+  for (const key of ['apple_app_store', 'google_play']) {
+    assert.match(listings[key].description, /location is optional/i)
+    assert.match(listings[key].releaseNotes, /first minute/i)
+  }
+  assert.match(listings.pico.description, /practice room/i)
+  assert.match(listings.pico.description, /WebXR[\s\S]+without providing camera images/i)
+  assert.match(listings.microsoft_store_and_desktop.description, /when a compatible server.*Gaussian splat/i)
+})
+
+test('the Scan Web manifest, previews and structured descriptions agree', () => {
+  const html = read('../index.html')
+  const { name, description } = JSON.parse(read('../public/manifest.json'))
+  assert.deepEqual(drafts.browser, { appName: 'Scan Web', description })
+  assert.equal(name, drafts.browser.appName)
+  for (const label of ['description', 'og:description', 'twitter:description']) {
+    assert.ok(html.includes(`"${label}" content="${description}"`), label)
+  }
+  const data = JSON.parse(html.match(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/)![1])
+  for (const type of ['WebPage', 'WebApplication']) {
+    assert.equal(data['@graph'].find((entry: Record<string, string>) => entry['@type'] === type)?.description, description)
+  }
+  assert.ok(read('../public/llms.txt').includes('> ' + description + '\n'))
+})
+
+test('listing checks reject malformed fields, private review notes and multibyte overflow', () => {
+  for (const changes of [
+    { subtitle: 'é'.repeat(16) }, { subtitle: 'One\nTwo' }, { releaseNotes: ' ' },
+    { description: 'A room map' }, { privateNotes: 'only for review' }, { appName: 'draft' },
+    { keywords: 'https://example.org' }, { promotionalText: 'Contact review@example.org' },
+  ]) {
+    assert.throws(() => reviewFields({ ...drafts, apple_app_store: { ...drafts.apple_app_store, ...changes } }))
+  }
+})
+
+test('offline listing handoff preserves exact copy, separates holds and refuses to overwrite', () => {
+  const root = mkdtempSync(join(tmpdir(), 'scan-listings-'))
+  try {
+    const folder = join(root, 'fields')
+    const output = (path: string) => readFileSync(join(folder, path), 'utf8')
+    const receipt = exportDrafts(folder)
+    assert.equal(receipt.status, 'draft')
+    assert.match(receipt.holds.meta_horizon, /18\+/)
+    assert.deepEqual(JSON.parse(output('receipt.json')), receipt)
+    assert.deepEqual(JSON.parse(output('drafts.json')), drafts)
+    assert.equal(receipt.checks.length, 24)
+    assert.equal(new Set(receipt.checks.map(({ path }) => path)).size, 24)
+    for (const { path, channel, field, bytes, budget } of receipt.checks) {
+      assert.equal(output(path), drafts[channel][field])
+      assert.equal(bytes, Buffer.byteLength(output(path)))
+      assert.ok(bytes <= budget)
+    }
+    assert.throws(() => exportDrafts(folder), { code: 'EEXIST' })
+  } finally {
+    rmSync(root, { recursive: true, force: true })
   }
 })
 
