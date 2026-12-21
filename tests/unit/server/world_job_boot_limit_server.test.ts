@@ -59,6 +59,52 @@ const optimizedFiles = (names: string[], filename: string) => {
   return names.filter((name) => name.startsWith(`${base}.opt`) || name.startsWith(`${base}.lod`) || name === `${base}.manifest.json`)
 }
 
+test(`a deletion kept for later that the server stopped in ${MAX_INTERRUPTED_RUNS} times is failed at boot and leaves its scan listed, served and deletable again`, async () => {
+  // A deletion found queued at boot holds its scan's marks until it has run, so nothing lists or serves the scan. One the
+  // boot fails instead never runs, so nothing would ever lift marks raised for it: the scan would stay hidden until the
+  // next restart. A DELETE of it would be answered as for a scan already going.
+  const filename = '1700000000000_kept.glb'
+  const at = new Date().toISOString()
+  const server = await startServer({}, async (dirs) => {
+    await fs.mkdir(dirs.worldsDir, { recursive: true })
+    await fs.writeFile(`${dirs.scansDir}/${filename}`, await writeGlb(pointsScanDocument(50)))
+    await fs.writeFile(`${dirs.scansDir}/${filename.replace(/\.glb$/, '.json')}`, JSON.stringify({ name: 'Kept' }))
+    const nowhere = { lat: null, lng: null, altitudeM: null, bearing: null, accuracyM: null }
+    await fs.writeFile(`${dirs.worldsDir}/default.json`, JSON.stringify({
+      worldId: 'world-default',
+      name: 'Default World Scan',
+      shareSlug: 'default',
+      projectId: null,
+      originGeoPose: nowhere,
+      localFrame: { type: 'ENU_Y_UP', origin: nowhere, units: 'meters', axes: { x: 'east', y: 'up', z: 'north' } },
+      scans: [],
+      things: [],
+      thingObservations: [],
+      members: [],
+      comments: [],
+      editPatches: [],
+      jobs: [{
+        jobId: 'job-delete-interrupted', worldId: 'world-default', type: 'scan-delete', status: 'processing', payload: { filename },
+        capabilities: [], progress: 0.35, interruptedRuns: MAX_INTERRUPTED_RUNS - 1, createdAt: at, updatedAt: at,
+      }],
+      createdAt: at,
+      updatedAt: at,
+    }, null, 2))
+  })
+  try {
+    const deletion = (await jobsOf(server)).find((job) => job.jobId === 'job-delete-interrupted')!
+    assertEquals(deletion.status, 'failed', server.log())
+    assertEquals(deletion.error, INTERRUPTED_JOB_NOTE)
+    assertEquals((await server.get(`/scans/${filename}`)).status, 200, 'the scan is served')
+    assert((await server.get('/scans')).json<Array<{ filename: string }>>().some((scan) => scan.filename === filename), 'and listed')
+    const again = await server.request('DELETE', `/scans/${filename}`)
+    assertEquals(again.status, 200, `${again.text}\n${server.log()}`)
+    assertEquals((await server.get(`/scans/${filename}`)).status, 404, 'asked again, it is deleted')
+  } finally {
+    await server.stop()
+  }
+})
+
 test(`a job found processing at boot ${MAX_INTERRUPTED_RUNS} times is failed and not run while the job beside it runs, then stays failed at the next boot`, async () => {
   const scratch = await makeTempDir({ prefix: 'boot-limit-' })
   try {
