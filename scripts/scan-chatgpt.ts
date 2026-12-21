@@ -4,9 +4,19 @@
  */
 import { createServer } from 'node:http'
 import { constants, open } from 'node:fs/promises'
+import { serviceFiles } from '../server/agent_mcp/bridge_service.ts'
 import { createInterface } from 'node:readline'
 import { createChatBridge, readInventory } from '../server/agent_mcp/chatgpt_bridge.ts'
 
+const home = process.env['SCAN_BRIDGE_HOME']
+const service = home ? serviceFiles(home) : undefined
+if (process.argv.length > 2) {
+  const command = process.argv.slice(2).join(' ')
+  if (!service || !/^(?:pending|clear|approve [A-F0-9]{12})$/.test(command))
+    throw new Error('Use pending, approve ID or clear with SCAN_BRIDGE_HOME')
+  await new Promise<void>((resolve) => service.command(command).once('close', () => resolve()))
+  process.exit(process.exitCode ?? 0)
+}
 function setting(name: string) {
   const value = process.env[name]
   if (!value) throw new Error('Missing setting ' + name)
@@ -37,11 +47,12 @@ const port = Number(process.env['SCAN_BRIDGE_PORT'] ?? 18876)
 if (!Number.isInteger(port) || port < 1024 || port > 65535) throw new Error('Invalid loopback port')
 const config = {
   origin,
+  sessions: service?.sessions,
   upstream: setting('SCAN_MCP_URL'),
   place: setting('SCAN_PLACE'),
   viewer: await grant(),
   onApproval(match: string) {
-    console.log('New ChatGPT request. Only if your browser shows the same ID, type approve ' + match)
+    if (!service) console.log('New ChatGPT request. Only if your browser shows the same ID, type approve ' + match)
   },
   onInventory() {
     console.log(new Date().toISOString(), 'Inventory read succeeded.')
@@ -53,6 +64,18 @@ try {
 } catch {
   throw new Error('Cannot read the configured place. Check Scan, MCP and the facts grant.')
 }
+// Bound public work without storing client addresses. Keep sign-in and inventory budgets separate.
+const counters = new Map<string, { until: number; count: number }>()
+function allowed(path: string) {
+  const bucket = path === '/mcp' ? 'mcp' : path === '/authorize' ? 'consent' : 'other'
+  const now = Date.now()
+  const counter = counters.get(bucket)
+  if (!counter || counter.until <= now) {
+    counters.set(bucket, { until: now + 10_000, count: 1 })
+    return true
+  }
+  return ++counter.count <= (bucket === 'consent' ? 10 : 180)
+}
 const server = createServer({ requestTimeout: 15_000, headersTimeout: 10_000 }, async (req, res) => {
   res.setHeader('Cache-Control', 'no-store')
   try {
@@ -60,8 +83,21 @@ const server = createServer({ requestTimeout: 15_000, headersTimeout: 10_000 }, 
       res.writeHead(421).end()
       return
     }
+    if (!allowed(new URL(origin + req.url).pathname)) {
+      res.writeHead(429, { 'Retry-After': '10' }).end()
+      return
+    }
     const headers = new Headers()
-    for (const name of ['content-type', 'accept', 'authorization', 'cookie', 'origin', 'mcp-protocol-version']) {
+    for (const name of [
+      'content-type',
+      'accept',
+      'authorization',
+      'cookie',
+      'origin',
+      'mcp-protocol-version',
+      'mcp-method',
+      'mcp-name',
+    ]) {
       const value = req.headers[name]
       if (typeof value === 'string') headers.set(name, value)
     }
@@ -93,7 +129,16 @@ const server = createServer({ requestTimeout: 15_000, headersTimeout: 10_000 }, 
         '/.well-known/oauth-authorization-server',
       ].includes(path)
     ) {
-      console.log(new Date().toISOString(), req.method, path, answer.status)
+      const protocol = headers.get('mcp-protocol-version') ?? ''
+      const method = headers.get('mcp-method') ?? ''
+      const routing =
+        path === '/mcp'
+          ? [
+              /^\d{4}-\d{2}-\d{2}$/.test(protocol) ? protocol : '-',
+              ['server/discover', 'tools/list', 'tools/call', 'initialize', 'ping'].includes(method) ? method : '-',
+            ]
+          : []
+      console.log(new Date().toISOString(), req.method, path, answer.status, ...routing)
     }
     res.writeHead(answer.status, Object.fromEntries(answer.headers)).end(Buffer.from(await answer.arrayBuffer()))
   } catch {
@@ -102,25 +147,33 @@ const server = createServer({ requestTimeout: 15_000, headersTimeout: 10_000 }, 
   }
 })
 server.maxConnections = 64
-const input = createInterface({ input: process.stdin })
-input.on('line', (line) => {
+function command(line: string): string {
+  if (line === 'pending') return bridge.pending().join('\n') || 'No pending requests.'
   if (line === 'clear') {
     bridge.clear()
-    console.log('Cleared all authorizations.')
-    return
+    return 'Cleared all authorizations.'
   }
   const match = /^approve ([A-F0-9]{12})$/.exec(line.trim())
-  console.log(match && bridge.approve(match[1]!) ? 'Approved. Continue in your browser.' : 'No matching request.')
-})
+  return match && bridge.approve(match[1]!) ? 'Approved. Continue in your browser.' : 'No matching request.'
+}
+const input = service ? undefined : createInterface({ input: process.stdin })
+input?.on('line', (line) => console.log(command(line)))
+let control: ReturnType<NonNullable<typeof service>['listen']> | undefined
 const stop = () => {
-  bridge.clear()
+  if (!service) bridge.clear()
   server.close()
   server.closeAllConnections()
-  input.close()
+  input?.close()
+  control?.close()
 }
 process.once('SIGINT', stop)
 process.once('SIGTERM', stop)
 server.listen(port, '127.0.0.1', () => {
+  control = service?.listen(command)
   console.log('ChatGPT inventory bridge:', origin + '/mcp', 'for', config.place, 'on loopback port', port)
-  console.log('Use OAuth. Type clear to revoke all sessions or stop this process to disconnect.')
+  console.log(
+    service
+      ? 'Use the private control socket to approve or clear sessions.'
+      : 'Use OAuth. Type clear to revoke all sessions or stop this process to disconnect.',
+  )
 })

@@ -30,14 +30,14 @@ const payload = {
 type Form = Record<string, string>
 type Pair = { access_token: string, refresh_token: string, expires_in: number, scope: string }
 
-function fixture() {
+function fixture(sessions?: ChatBridgeConfig['sessions']) {
   let now = 0
   const calls: Request[] = []
   const approvals: string[] = []
   const records: string[][] = []
   const source = { reply: () => Response.json({ jsonrpc: '2.0', id: 1, result: { structuredContent: payload } }) }
   const config: ChatBridgeConfig = {
-    origin, upstream, viewer, place, now: () => now,
+    origin, upstream, viewer, place, sessions, now: () => now,
     onApproval: match => approvals.push(match),
     onInventory: names => records.push(names),
     fetchFn: async (url, init) => {
@@ -200,9 +200,10 @@ test('access expiry, refresh rotation, revocation, and bridge shutdown respect e
   assert.equal((await f.refresh(a.access_token)).status, 400)
   const rotated = await (await f.refresh(a.refresh_token)).json() as Pair
   assert.notEqual(rotated.refresh_token, a.refresh_token)
-  assert.equal((await f.refresh(a.refresh_token)).status, 400)
   assert.equal((await f.probe(a.access_token)).status, 401)
   assert.equal((await f.probe(rotated.access_token)).status, 200)
+  assert.equal((await f.refresh(a.refresh_token)).status, 400)
+  assert.equal((await f.probe(rotated.access_token)).status, 401)
   assert.equal((await f.post('/revoke', { client_id: CHATGPT_CLIENT, token: rotated.access_token })).status, 200)
   assert.equal((await f.refresh(rotated.refresh_token)).status, 400)
   assert.equal((await f.probe(rotated.access_token)).status, 401)
@@ -312,4 +313,118 @@ test('a revoked upstream key or invalid inventory cannot reuse an earlier result
   }
   assert.equal(f.records.length, 1)
   assert.equal(f.calls.length, reasons.length + 1)
+})
+
+const modernVersion = '2026-07-28'
+const envelope = {
+  'io.modelcontextprotocol/protocolVersion': modernVersion,
+  'io.modelcontextprotocol/clientCapabilities': {},
+  'io.modelcontextprotocol/clientInfo': { name: 'room-inventory', version: '1' },
+}
+
+function modernPost(
+  token: string, method: string,
+  options: { headers?: Form, meta?: Record<string, unknown>, args?: Form, name?: string } = {},
+) {
+  const name = options.name ?? 'inventory'
+  const call = method === 'tools/call'
+  return new Request(resource, {
+    method: 'POST',
+    headers: {
+      authorization: 'Bearer ' + token, 'content-type': 'application/json', accept: 'application/json, text/event-stream',
+      'mcp-protocol-version': modernVersion, 'mcp-method': method, ...(call ? { 'mcp-name': name } : {}),
+      ...options.headers,
+    },
+    body: JSON.stringify({
+      jsonrpc: '2.0', id: 9, method,
+      params: { _meta: options.meta ?? envelope, ...(call ? { name, arguments: options.args ?? {} } : {}) },
+    }),
+  })
+}
+
+test('direct 2026 discovery, list and inventory work without initialization and preserve legacy JSON', async () => {
+  const f = fixture()
+  const { access_token } = await f.connect()
+  // A new client may call the tool immediately, even before discovery or tools/list.
+  const call = await f.handle(modernPost(access_token, 'tools/call'))
+  assert.equal(call.status, 200)
+  assert.equal(call.headers.get('cache-control'), 'private, no-store')
+  const result = (await call.json()).result
+  assert.equal(result.resultType, 'complete')
+  assert.deepEqual(result.structuredContent, { types: ['chair', 'lamp', 'sofa', 'table'], partial: false })
+  for (const secret of [viewer, upstream, place, payload.address, 'private.jpg']) {
+    assert.ok(!JSON.stringify(result).includes(secret))
+  }
+  const info = await f.handle(modernPost(access_token, 'server/discover'))
+  assert.equal(info.status, 200)
+  assert.ok((await info.json()).result.supportedVersions.includes(modernVersion))
+  const list = await f.handle(modernPost(access_token, 'tools/list'))
+  assert.equal(list.status, 200)
+  const tools = (await list.json()).result.tools
+  assert.equal(tools.length, 1)
+  assert.equal(tools[0].name, 'inventory')
+  assert.equal(tools[0].annotations.readOnlyHint, true)
+  assert.deepEqual(tools[0]._meta.securitySchemes, [{ type: 'oauth2', scopes: [scope] }])
+  const legacy = await f.probe(access_token)
+  assert.equal(legacy.status, 200)
+  assert.match(legacy.headers.get('content-type')!, /^application\/json/)
+  assert.equal((await legacy.json()).result.tools[0].name, 'inventory')
+  assert.equal(f.calls.length, 1)
+})
+
+test('modern routing errors and unauthorized calls never fall back or read Scan', async () => {
+  const f = fixture()
+  const { access_token, refresh_token } = await f.connect()
+  for (const token of [refresh_token, viewer]) {
+    assert.equal((await f.handle(modernPost(token, 'tools/call'))).status, 401)
+  }
+  const mismatches: Form[] = [
+    { 'mcp-method': 'tools/list' }, { 'mcp-name': 'other' }, { 'mcp-protocol-version': '2025-06-18' },
+  ]
+  for (const headers of mismatches) {
+    const response = await f.handle(modernPost(access_token, 'tools/call', { headers }))
+    assert.equal(response.status, 400)
+    assert.equal((await response.json()).error.code, -32020)
+  }
+  const malformed = await f.handle(modernPost(access_token, 'tools/call', { meta: {} }))
+  assert.equal(malformed.status, 400)
+  assert.equal((await malformed.json()).error.code, -32602)
+  const future = await f.handle(modernPost(access_token, 'tools/call', {
+    headers: { 'mcp-protocol-version': '2099-01-01' },
+    meta: { ...envelope, 'io.modelcontextprotocol/protocolVersion': '2099-01-01' },
+  }))
+  assert.equal(future.status, 400)
+  assert.equal((await future.json()).error.code, -32022)
+  const crossRoom = await f.handle(modernPost(access_token, 'tools/call', { args: { place: 'other' } }))
+  assert.equal((await crossRoom.json()).result.isError, true)
+  const unknown = await f.handle(modernPost(access_token, 'tools/call', { name: 'get_scan_photo' }))
+  assert.equal((await unknown.json()).error.code, -32602)
+  assert.equal(f.calls.length, 0)
+})
+
+
+test('a service restart preserves only bound, unexpired session digests and spent-token detection', async () => {
+  let disk: unknown
+  const sessions = { load: () => disk, save: (value: unknown) => { disk = structuredClone(value) } }
+  const f = fixture(sessions)
+  const first = await f.connect()
+  const pending = await f.start()
+  assert.deepEqual(f.pending(), [pending.match])
+  const snapshot = JSON.stringify(disk)
+  for (const secret of [first.access_token, first.refresh_token, pending.match, viewer]) assert.ok(!snapshot.includes(secret))
+  const g = fixture(sessions)
+  assert.deepEqual(g.pending(), [])
+  assert.equal((await g.probe(first.access_token)).status, 200)
+  const next = await (await g.refresh(first.refresh_token)).json() as Pair
+  const h = fixture(sessions)
+  assert.equal((await h.probe(next.access_token)).status, 200)
+  assert.equal((await h.refresh(first.refresh_token)).status, 400)
+  assert.equal((await fixture(sessions).probe(next.access_token)).status, 401)
+  const other = await h.connect()
+  createChatBridge({ ...h.config, place: 'different' })
+  assert.equal((await fixture(sessions).probe(other.access_token)).status, 401)
+  const i = fixture(sessions)
+  const last = await i.connect()
+  i.clear()
+  assert.equal((await fixture(sessions).probe(last.access_token)).status, 401)
 })

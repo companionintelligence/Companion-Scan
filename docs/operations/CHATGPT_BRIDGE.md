@@ -8,7 +8,7 @@ The bridge serves one read-only tool, **inventory**, with no arguments. Each cal
 
 1. Use a Place you are comfortable sharing with ChatGPT. In Scan, enable the read-only agent endpoint and open **Share → Ask an AI** or **/agents.html**. Select one Place and the **ChatGPT** tab. Create a one-day facts key for this connection. Use a fresh key even if you have connected another assistant before. [Web tests](../../tests/mock-agents-page-app-server.spec.ts) and [mobile tests](../../tests/mock-footprint-share.spec.ts) cover the setup.
 2. Use a trusted machine that can reach Scan's **/api/mcp**. The bridge can reach a private Scan installation over Tailscale. Use HTTPS or same-machine loopback. On that machine, install the repository dependencies with the project version of Node 26.
-3. Provide a dedicated HTTPS origin for the bridge. Forward requests for that origin to **127.0.0.1:18876** on the bridge host, preserve the original Host, and pass through the Authorization, Origin, Cookie and Set-Cookie headers. The host must serve the root discovery, consent, token, revocation and MCP routes. Disable caching, request-body logging and query-string logging on the proxy. Apply normal rate limits there. Keep the main Scan listener private. A temporary HTTPS address is appropriate only for a short test with synthetic data. Use a stable host for a lasting installation.
+3. Provide a dedicated HTTPS origin for the bridge. Forward requests for that origin to **127.0.0.1:18876** on the bridge host, preserve the original Host, and pass through the Authorization, Origin, Cookie, Set-Cookie, MCP-Method, MCP-Name and MCP-Protocol-Version headers. The host must serve the root discovery, consent, token, revocation and MCP routes. Disable caching, request-body logging and query-string logging on the proxy. Apply normal rate limits there. Keep the main Scan listener private. A temporary HTTPS address is appropriate only for a short test with synthetic data. Use a stable host for a lasting installation.
 4. Copy the key into a private, owner-only file outside the repository on the bridge host. The file should hold exactly the key plus an optional newline. Use a file editor or secret manager. Keep credentials out of links, command history, screenshots, prompts and version control. On macOS or Linux set permissions before writing the key.
 
 ```sh
@@ -41,11 +41,36 @@ The [command](../../scripts/scan-chatgpt.ts) checks the grant and Place before l
 
 The [Chromium consent regression](../../tests/mock-chatgpt-consent.spec.ts) checks the real browser form and its same-origin submission without sending an OAuth code to ChatGPT. The [server suite](../../tests/unit/server/chatgpt_bridge.test.ts) covers scopes, denial, timeouts, one-use codes, revocation and the restricted tool response.
 
+## Run continuously on Linux
+
+Use a dedicated unprivileged service identity and private, persistent state directory. Use the same environment as above. If the owner deliberately wants longer access, the [member endpoint](../../server/world/world_members.ts) supports an explicit expiration of up to 365 days. Create one **facts** grant for just the chosen Place. Set a renewal reminder. A process restart cannot renew a Scan key.
+
+```sh
+export SCAN_BRIDGE_HOME="$HOME/.local/state/scan-chatgpt"
+install -d -m 700 "$SCAN_BRIDGE_HOME"
+umask 077
+flock -n --no-fork "$SCAN_BRIDGE_HOME/lock" node scripts/scan-chatgpt.ts
+```
+
+Run that last command under a supervisor such as systemd, with the repository root as its working directory, absolute executable and file paths, an owner-only umask and restart on failure. Use one exclusive process per directory and HTTPS origin. Route only the bridge listener through a dedicated TLS proxy. Keep the control socket and Scan listener private. Serve the verified host verbatim. Disable caching and request logging, cap body sizes and rate-limit public requests.
+
+In a second terminal under the same OS account, set SCAN_BRIDGE_HOME and run the commands below as needed. Check the ID shown in your own browser against the pending list. Only approve a request you initiated.
+
+```sh
+node scripts/scan-chatgpt.ts pending
+node scripts/scan-chatgpt.ts approve MATCHING_ID
+node scripts/scan-chatgpt.ts clear
+```
+
+The [service tests](../../tests/unit/server/chatgpt_service.test.ts) exercise the operator socket, restart and revocation. Session digests and expirations are bound to the issuer, client, Scan endpoint, Place and viewer grant. Access lasts 15 minutes. Refresh tokens rotate and expire after 24 hours of inactivity. Replaying a spent refresh token revokes its family. Pending approvals and codes do not survive a restart. Never restore session snapshots from backup.
+
+The [transport tests](../../tests/unit/server/chatgpt_bridge.test.ts) exercise [modern direct requests and legacy initialization](https://ts.sdk.modelcontextprotocol.io/v2/protocol-versions). The bridge logs status codes and recognized routing headers without tokens, prompts or arguments. A 400 for a valid direct request warrants checking that the proxy preserved the protocol and routing headers. A mismatched method, name or protocol should still fail.
+
 ## Stop access
 
-- Type **clear** in the bridge terminal to clear all outstanding requests, codes and sessions. Stop the process to close the listener. Authorization is held in memory, so restarting requires reconnecting.
+- Type **clear** in the bridge terminal to clear all outstanding requests, codes and sessions. Stop the process to close the listener. Interactive mode holds sessions in memory. In service mode, run the clear command before stopping if you also intend to revoke connections.
 - Revoke the matching key in Scan to stop the upstream reads. To reconnect after expiry, issue a fresh key, replace the private file, restart and authorize again. Rotating OAuth tokens cannot extend the Scan grant.
-- Disconnect the plugin in ChatGPT before retiring an endpoint. A dedicated installation should use one stable origin per owner and Place. This version has no multi-user identity mapping, shared service database or production failover.
+- Disconnect the plugin in ChatGPT before retiring an endpoint. A dedicated installation should use one stable origin per owner and Place. This version supports one owner and one running instance per origin.
 
 ## Troubleshooting
 

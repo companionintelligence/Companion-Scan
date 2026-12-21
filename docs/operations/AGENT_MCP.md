@@ -62,7 +62,7 @@ See `tests/unit/server/agent_mcp_keys.test.ts` and `tests/unit/server/agent_mcp_
 | --- | --- | --- |
 | Claude Code | `claude mcp add --transport http --scope user companion-scan <url> --header "Authorization: Bearer <key>"` | Yes: it connects from your computer |
 | Claude Desktop | `claude_desktop_config.json`, through the `mcp-remote` bridge (pinned to `mcp-remote@0.1.49`) | Yes. Claude's own custom connectors connect from Anthropic's servers and cannot |
-| ChatGPT | [Single-place OAuth bridge](CHATGPT_BRIDGE.md) with a separate one-day facts key. Read-only object types. | Yes, when the bridge can reach Scan and ChatGPT can reach the bridge over HTTPS. |
+| ChatGPT | [Single-place OAuth bridge](CHATGPT_BRIDGE.md) with a dedicated expiring facts key. The UI issues a one-day key. Read-only object types. | Yes, when the bridge can reach Scan and ChatGPT can reach the bridge over HTTPS. |
 | Hermes | `mcp_servers.companion_scan` in `config.yaml`: `url`, `headers.Authorization`, timeouts, no `transport` line (the shape CI-Hermes's `configure-hub-mcp.py` writes) | Yes, from a device on the tailnet |
 | OpenClaw | `mcp.servers.companion-scan` in `openclaw.json` with `transport: streamable-http` and `Authorization: Bearer ${COMPANION_SCAN_KEY}`; the key in OpenClaw's environment (as CI-OpenClaw keeps its Hub key) | Yes, from a device on the tailnet |
 | OpenCode v2 | `mcp.servers.companion-scan` with type `remote`, `oauth: false` and `Authorization: Bearer {env:COMPANION_SCAN_KEY}`. Start the service with the variable set and refresh the list after startup. | Yes, from a device on the tailnet |

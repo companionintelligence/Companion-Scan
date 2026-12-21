@@ -616,7 +616,7 @@ const KEYFRAME_SESSION_MAX_BYTES = Number(process.env.KEYFRAME_SESSION_MAX_BYTES
 const WORLD_STRICT_AUTH = worldStrictAuthOn((name) => process.env[name], portalAuthConfig().enabled)
 // The agent MCP server (server/agent_mcp/, docs/operations/AGENT_MCP.md): off unless AGENT_MCP=1, because what it
 // answers goes on to the agent's model provider. AGENT_MCP_PHOTOS=1 adds get_scan_photo, which hands an agent camera
-// frames. AGENT_MCP_URL_KEYS=1 takes a key in `?token=`, which ChatGPT needs, since it cannot send a header.
+// frames. AGENT_MCP_URL_KEYS=1 takes a key in `?token=`, a legacy opt-in. Use the OAuth bridge for ChatGPT.
 // AGENT_MCP_VALUES=1 adds objects' values to `inventory`: with them, an inventory is a list of what is worth taking.
 // Hub's private switch is intentionally separate from the legacy share-link mode.
 const PRIVATE_AGENT_MCP = ['true','1'].includes(process.env.AGENT_MCP_PRIVATE ?? '')
@@ -9119,7 +9119,7 @@ function normaliseIntrinsics(value: unknown): FrameObservation['intrinsics'] {
 // The agent MCP server (server/agent_mcp/, docs/operations/AGENT_MCP.md): read-only tools an AI agent calls to answer
 // questions about the Places its key opens. Off unless AGENT_MCP=1, like the scan assist reads, because what it answers
 // goes on to the agent's model provider. The key is a Place's viewer token, in the Bearer header, several Places' keys
-// comma-separated; in `?token=` only with AGENT_MCP_URL_KEYS=1, for ChatGPT. Every answer is cut by the scan assist
+// comma-separated; in `?token=` only with AGENT_MCP_URL_KEYS=1 for legacy clients. Every answer is cut by the scan assist
 // redaction, so it needs the Places registry, which PROJECTS_FILE (declared further down) names, read per request.
 if (AGENT_MCP) {
   // The reads a request's keys open, or the 401 an agent gets without a usable one.
@@ -9129,7 +9129,7 @@ if (AGENT_MCP) {
     if (PRIVATE_AGENT_MCP && tokens.some(t => !scopedToken(t))) return agentMcpUnauthorized('Use a private key from the Place owner or editor.')
     if (tokens.length === 0) {
       return agentMcpUnauthorized(queryKey
-        ? 'A key in the URL is off on this server: send it as Authorization: Bearer, or set AGENT_MCP_URL_KEYS=1 for ChatGPT.'
+        ? 'A key in the URL is off on this server. Use the Authorization header or connect ChatGPT through the Scan OAuth bridge.'
         : 'Companion Scan needs a key: open the editor, then Share > Ask an AI and copy the setup for your agent.')
     }
     const source = createFilePlaceSource({
