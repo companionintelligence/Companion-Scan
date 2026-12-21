@@ -11,8 +11,8 @@ from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts"))
 from grounded_sam2_worker import PhotoEmbeddings, encode_instance
-from mask_recovery import (_local_tracks, _packed, _refine, apply, bitmap, inspect_crop, retry_queries,
-                           revisit, select, terrain_crop)
+from mask_recovery import (_can_add, _can_refine, _can_segment, _local_tracks, _packed, _refine, apply,
+                           bitmap, inspect_crop, retry_queries, revisit, select, terrain_crop)
 
 
 def item(label, x, y, width, height, score=.4):
@@ -27,6 +27,35 @@ def frame(name, raw, *items):
 
 
 class MaskRecoveryTests(unittest.TestCase):
+    def test_full_protected_frame_skips_only_append_work(self):
+        photo = frame("one", b"x", item("chair", 4, 6, 35, 45))
+        self.assertFalse(_can_add(photo, ["chair"], 1))
+        fail = Mock(side_effect=AssertionError)
+        revisit([photo], lambda _: b"x", fail, fail, ["counter", "chair"], ["chair"], .3, 1, cv2=fail)
+        fail.assert_not_called()
+        self.assertEqual(len(photo["instances"]), 1)
+
+    def test_low_confidence_repeats_can_still_make_space(self):
+        photo = frame("one", b"x", *(item("leaf", x, 6, 8, 20, .31) for x in (4, 20, 40)))
+        self.assertFalse(_can_segment(photo, [dict(confidence=.31)], [], 3))
+        self.assertTrue(_can_segment(photo, [dict(confidence=.31), dict(confidence=.35)], [], 3))
+        self.assertFalse(_can_segment(photo, [dict(confidence=.35)], ["leaf"], 3))
+
+    def test_a_small_projection_does_not_drop_its_viable_batch_partner(self):
+        photo = frame("one", b"x")
+        tiny = dict(projection=bitmap(item("stem", 3, 3, 5, 25)), confidence=.6)
+        larger = dict(projection=bitmap(item("stem", 3, 3, 12, 120)), confidence=.6)
+        self.assertFalse(_can_segment(photo, [tiny], [], 12))
+        self.assertTrue(_can_segment(photo, [tiny, larger], [], 12))
+
+    def test_refinement_can_update_full_photo_but_needs_target_evidence(self):
+        trunk = item("tree trunk", 3, 4, 50, 120, .4)
+        retry = dict(label="tree trunk", confidence=.55)
+        self.assertTrue(_can_refine([trunk], retry, [], 1, encode_instance))
+        self.assertFalse(_can_refine([], retry, [], 12, encode_instance))
+        self.assertFalse(_can_refine([trunk], dict(retry, confidence=.41), [], 12, encode_instance))
+        self.assertFalse(_can_refine([trunk], dict(retry, label="rock"), [], 12, encode_instance))
+
     def test_same_photo_features_stay_inside_job_storage_budget(self):
         features = [Mock(), Mock()]
         for tensor in features:

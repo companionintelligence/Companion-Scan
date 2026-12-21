@@ -156,6 +156,39 @@ def _slot(items, candidate, focus):
     return min(eligible)[1] if eligible else None
 
 
+def _can_add(frame, focus, limit, score=1.):
+    """An upper bound, never a reservation. In-place repairs need no slot."""
+    items = frame["instances"]
+    best_case = {"detectorScore": score, "areaPx": frame["width"] * frame["height"]}
+    return len(items) < limit or _slot(items, best_case, focus) is not None
+
+
+def _can_segment(frame, prompts, focus, limit):
+    # Skip the entire batch or preserve every prompt in its original order.
+    # A projected mask needs >= .65 IoU and >= .009 frame area. Even a perfect
+    # superset cannot meet both if the source footprint is smaller than this.
+    minimum = .65 * .009 * frame["width"] * frame["height"]
+    return any(("projection" not in p or np.count_nonzero(p["projection"]) >= minimum)
+               and _can_add(frame, focus, limit, p["confidence"]) for p in prompts)
+
+
+def _can_refine(items, proposal, sources, limit, encode):
+    """Mirror necessary preconditions of _refine before spending a SAM decode."""
+    label, score = proposal["label"], proposal["confidence"]
+    if label == "fallen log":
+        return len(items) < limit and any(it["label"] == label and it.get("recoveredAtScale") and
+                                          it["review"] == ["needs-another-view"] for it in items)
+    if label == "tree trunk":
+        return encode is not None and any(it["label"] == label and not it["review"] and
+                                          score >= it["detectorScore"] + .03 for it in items)
+    if label == "rock":
+        return (any(it["label"] == "tree stump" and not it["review"] and
+                    score >= it["detectorScore"] + .08 for it in items) and
+                any(it["label"] == "rock" and not it["review"] and .70 <= it["predictedIoU"] <= 1
+                    for other, view in sources if view is not None for it in other["instances"]))
+    return False
+
+
 def bitmap(item):
     with Image.open(io.BytesIO(base64.b64decode(item["maskPng"]))) as mask:
         return np.asarray(mask, dtype=bool)
@@ -457,16 +490,17 @@ def revisit(frames, load, detect, segment, labels, focus, threshold, limit, *, c
         shape = frame["width"], frame["height"]
         terrain = terrain_crop(labels, frame["instances"], *shape) if detail else None
         queries = retry_queries(labels, frame["instances"])
-        if queries:
+        if queries and _can_add(frame, focus, limit):
             checks = detect(raw, frame["file"], queries)
             chosen = select(frame, checks, labels, threshold)
-            if chosen:
+            if _can_segment(frame, chosen, focus, limit):
                 masks = segment(raw, (*shape, chosen))[2]
                 apply(frame, masks, chosen, focus, limit)
         # Only attempt local registration for ordinary-sized photographs.
         sources = []
         target = None
-        if cv2 is not None and max(shape) <= 1600:
+        slot_available = _can_add(frame, focus, limit)
+        if cv2 is not None and max(shape) <= 1600 and (slot_available or terrain):
             nearby = range(max(0, index - 4), min(len(frames), index + 5))
             cache = {i: v for i, v in cache.items() if i in nearby}
             for i in nearby:
@@ -475,13 +509,13 @@ def revisit(frames, load, detect, segment, labels, focus, threshold, limit, *, c
                     cache[i] = _features(checked(source), cv2)
             sources = [(originals[i], cache[i]) for i in nearby if i != index and i in cache]
             target = cache[index]
-            prompts = project(target, originals[index], sources, cv2, pack=pack)
-            if prompts:
+            prompts = project(target, originals[index], sources, cv2, pack=pack) if slot_available else []
+            if _can_segment(frame, prompts, focus, limit):
                 masks = segment(raw, (*shape, prompts))[2]
                 apply(frame, masks, prompts, focus, limit)
         if terrain:
             options = detail(raw, frame["file"], terrain)
-            if options:
+            if any(_can_refine(frame["instances"], option, sources, limit, encode) for option in options):
                 proposals = {item["label"]: item for item in options}
                 masks = segment(raw, (*shape, options))[2]
                 witnesses = [(f, source) for f, source in sources if f["sha256"] != frame["sha256"]]
