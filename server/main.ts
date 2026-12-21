@@ -7342,6 +7342,10 @@ async function _runGroundedSam2Job(slug: string, jobId: string, signal?: AbortSi
         job.result = `${engine} found ${result.instances} instance masks in ${result.frames} frame(s). ${result.objects} candidate 3D tags.`
         job.result += ' ' + result.device + (result.medianFrameMs == null ? '.' : ' · ' + result.medianFrameMs + ' ms/frame median.')
         if (result.remoteFrames) job.result += ' Pool processed ' + result.remoteFrames + ' frames.'
+        if (result.attention) {
+          const { rare, weak, directions } = result.attention
+          job.result += ' Priority views · ' + rare + ' uncommon, ' + weak + ' weak, ' + directions + ' directions.'
+        }
         if (result.sampling === 'adaptive') job.result += ' Follow-up views selected from the first pass.'
         if (result.focused !== undefined) job.result += ` Focused passes added ${result.focused} masks.`
         if (result.suggestions) job.result += ` BioCLIP 2 suggested labels for ${result.suggestions} sightings.`

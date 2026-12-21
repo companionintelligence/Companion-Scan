@@ -163,5 +163,15 @@ class SamplingTests(unittest.TestCase):
         self.assertEqual(select(self.folder, self.names, 4), [])
 
 
+class PriorityTests(unittest.TestCase):
+    def test_prioritize_only_a_geometry_supported_partner(self):
+        weights = {(x,0,0): 1 for x in range(12)}
+        look = np.array([0.,0.,-1.])
+        views = [(np.array([i*.12,0,0]), look, weights if i<3 else {}) for i in range(4)]
+        self.assertEqual(anchors(views,1),[0])
+        self.assertEqual(anchors(views,1,{2}),[2])
+        self.assertNotIn(3,anchors(views,1,{3}))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { dispatch } from './pool.ts'
 import { REPO_ROOT } from '../repo-root.ts'
-import { indoorSamples } from '../indoor_sampling.ts'
+import { indoorSamples, pooledMaskSample } from '../indoor_sampling.ts'
 import { REPO_WORKER } from '../subprocess.ts'
 import { KILL_GRACE_MS, runWithDeadline } from '../run_with_deadline.ts'
 import { isCocoEngine } from '../../src/shared/mask-engines.ts'
@@ -108,7 +108,7 @@ export async function runMaskBatches(job: Job) {
       const path = await batch(names, true)
       anchors = names
       return path
-    }) : { frames: job.frames, sampling: 'even' }
+    }, job.pool) : await pooledMaskSample(dir, job.limit, job.frames, signal)
     await batch(selection.frames, false)
     return { ...selection, remoteFrames }
   } finally {
