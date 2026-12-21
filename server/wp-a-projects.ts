@@ -272,15 +272,15 @@ export function placeBodyError(body: unknown, mode: 'create' | 'replace'): strin
   if (body.parentProjectId !== undefined && body.parentProjectId !== null && typeof body.parentProjectId !== 'string') {
     return 'parentProjectId must be text or null'
   }
-  if (body.address !== undefined && body.address !== null && typeof body.address !== 'string') {
-    return 'address must be text'
-  }
-  if (body.notes !== undefined && body.notes !== null && typeof body.notes !== 'string') {
-    return 'notes must be text'
+  // The address and the names the editor's hierarchy fields offer and match: clients call string methods on each.
+  for (const field of ['address', 'notes', 'buildingName', 'floorName', 'roomName'] as const) {
+    if (!isTextOrNone(body[field])) return `${field} must be text`
   }
   if (body.geoPose !== undefined && body.geoPose !== null && !isRecord(body.geoPose)) {
     return 'geoPose must be an object'
   }
+  // The pin's address is the Place's address on the map (`projectLocation`, server/world/project_locations.ts) when it has none of its own.
+  if (isRecord(body.geoPose) && !isTextOrNone(body.geoPose.address)) return 'geoPose.address must be text'
   // The north the pose's bearing counts from (G31, `GeoPose.bearingReference`): the Place keeps the pose as it is sent, both on
   // create and on a whole-record PUT, so a north nothing reads is refused rather than stored. None is a pose from before the field.
   if (isRecord(body.geoPose) && !isBearingReference(body.geoPose.bearingReference)) {
@@ -295,9 +295,12 @@ export function placeBodyError(body: unknown, mode: 'create' | 'replace'): strin
     if (!Array.isArray(body.floors)) return 'floors must be a list'
     for (const floor of body.floors) {
       if (!isRecord(floor) || typeof floor.floorId !== 'string') return 'each floor needs a floorId'
+      if (!isTextOrAbsent(floor.name)) return 'each floor name must be text'
       if (!Array.isArray(floor.rooms)) return 'each floor needs a rooms list'
       for (const room of floor.rooms) {
         if (!isRecord(room) || typeof room.roomId !== 'string') return 'each room needs a roomId'
+        // A room becomes an Area of the same name when the Place lists none (`withDerivedAreas`).
+        if (!isTextOrAbsent(room.name)) return 'each room name must be text'
       }
     }
   }
@@ -305,9 +308,23 @@ export function placeBodyError(body: unknown, mode: 'create' | 'replace'): strin
     if (!Array.isArray(body.areas)) return 'areas must be a list'
     for (const area of body.areas) {
       if (!isRecord(area) || typeof area.areaId !== 'string') return 'each area needs an areaId'
+      if (!isTextOrAbsent(area.name)) return 'each area name must be text'
     }
   }
   return null
+}
+
+/** An optional text field a Place may also clear with null, as `address` and `notes` are. */
+function isTextOrNone(value: unknown): boolean {
+  return value === undefined || value === null || typeof value === 'string'
+}
+
+/**
+ * A name a floor, room or Area holds. Absent is left as it was taken before the check, so a record saved without one
+ * can still be saved again; anything there must be text.
+ */
+function isTextOrAbsent(value: unknown): boolean {
+  return value === undefined || typeof value === 'string'
 }
 
 /** Whether a Place already holds a frame. A stored `null` is none. */

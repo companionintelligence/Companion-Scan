@@ -290,6 +290,37 @@ test('a body that is not an object, and a non-text name or id, are refused', () 
   assertEquals(placeBodyError({ ...CLIENT_PLACE, parentProjectId: 7 }, 'replace'), 'parentProjectId must be text or null')
 })
 
+// A floor named 5 was stored and the editor's hierarchy fields called trim() on it, so the Place stopped loading with
+// "World load error". A pin address of 5 did the same to the editor's place menu.
+test('a floor, room or Area name, a hierarchy name or a pin address that is not text is refused, on create and on replace', () => {
+  const floors = (floor: Record<string, unknown>) => ({ ...CLIENT_PLACE, floors: [{ ...CLIENT_PLACE.floors[0], ...floor }] })
+  const replaced: Array<[Record<string, unknown>, string]> = [
+    [floors({ name: 5 }), 'each floor name must be text'],
+    [floors({ name: null }), 'each floor name must be text'],
+    [floors({ rooms: [{ roomId: 'room-1', name: 3 }] }), 'each room name must be text'],
+    [{ ...CLIENT_PLACE, areas: [{ ...CLIENT_PLACE.areas[0], name: 2 }] }, 'each area name must be text'],
+    [{ ...CLIENT_PLACE, areas: [{ ...CLIENT_PLACE.areas[0], name: ['Kitchen'] }] }, 'each area name must be text'],
+  ]
+  for (const [body, error] of replaced) assertEquals(placeBodyError(body, 'replace'), error, JSON.stringify(body))
+  // An Area is checked on create as well, as its id already was.
+  assertEquals(placeBodyError({ name: 'Home', areas: [{ areaId: 'a', name: 7 }] }, 'create'), 'each area name must be text')
+  for (const mode of ['create', 'replace'] as const) {
+    const pose = (address: unknown) => ({ ...CLIENT_PLACE, geoPose: { ...CLIENT_PLACE.geoPose, address } })
+    assertEquals(placeBodyError(pose(5), mode), 'geoPose.address must be text', mode)
+    assertEquals(placeBodyError(pose({ street: '1 Example Road' }), mode), 'geoPose.address must be text', mode)
+    for (const field of ['address', 'notes', 'buildingName', 'floorName', 'roomName']) {
+      assertEquals(placeBodyError({ ...CLIENT_PLACE, [field]: 5 }, mode), `${field} must be text`, `${mode} ${field}`)
+      assertEquals(placeBodyError({ ...CLIENT_PLACE, [field]: null }, mode), null, `${mode} ${field}: null clears it`)
+      assertEquals(placeBodyError({ ...CLIENT_PLACE, [field]: 'Main building' }, mode), null, `${mode} ${field}`)
+    }
+    for (const address of [undefined, null, '1 Example Road', '']) assertEquals(placeBodyError(pose(address), mode), null, `${mode} ${String(address)}`)
+  }
+  // Text is taken as before. So is a name left out, as a record saved without one has it.
+  assertEquals(placeBodyError(floors({ name: 'Level 5', rooms: [{ roomId: 'room-1' }] }), 'replace'), null)
+  assertEquals(placeBodyError(floors({ name: undefined }), 'replace'), null)
+  assertEquals(placeBodyError({ ...CLIENT_PLACE, areas: [{ areaId: 'area-1', kind: 'site' }] }, 'replace'), null)
+})
+
 // ── The frame in a whole-record body, and the one route that replaces it ──────────────────────────
 
 test('a spatialFrame in a replace body has to be an object, and nothing else about it is judged there', () => {
