@@ -1217,13 +1217,20 @@ def focus_queue(args, labels):
     return priority + [entry["index"] for entry in later], later
 
 
-def detect_batch(paths, detector, labels, threshold, focus=()):
+def detect_batch(paths, detector, labels, threshold, focus=(), *, recovery=None):
     """Keep only bounded, native Python proposals between GPU stages."""
     results = []
     for path in paths:
         started = time.monotonic()
         raw = read_frame(path)
         boxes = detect_boxes(raw, labels, threshold, detector, focus)
+        if recovery is not None:
+            # CUDA frees DINO before loading SAM. Mask review may change
+            # the context, so only reuse an exact query match later.
+            from mask_recovery import retry_queries
+            query = retry_queries(labels, boxes[2])
+            if query:
+                recovery[path.name] = (query, detector.compact_boxes(raw, list(query), threshold))
         results.append((hashlib.sha256(raw).hexdigest(), boxes, time.monotonic() - started))
     return results
 
@@ -1271,6 +1278,7 @@ def main():
     parser.add_argument("--species", action="store_true")
     parser.add_argument("--focus", action="append", default=[])
     parser.add_argument("--prioritize-focus", action="store_true")
+    parser.add_argument("--recover-focus", action="store_true")
     parser.add_argument("--scan-id")
     parser.add_argument("--evidence-only", action="store_true")
     parser.add_argument("--raw-masks", action="store_true", help="Return only 2D evidence for local fusion")
@@ -1286,6 +1294,8 @@ def main():
         parser.error("Choose one or two distinct focus labels from a multi-label Grounded SAM 2 prompt")
     if args.prioritize_focus and (not args.focus or not args.scan_id or args.raw_masks or args.evidence_only):
         parser.error("Focus priority requires a saved, focused mask job")
+    if args.recover_focus and (not args.focus or args.bioclip):
+        parser.error("Focus recovery requires a Grounded SAM 2 focus job without BioCLIP")
     cross = args.engine == "room-crosscheck"
     if cross != bool(args.rf_evidence) or (args.evidence_only and (args.engine != "rf-detr-seg-small" or labels or args.bioclip)):
         parser.error("Expected a paired RF-DETR Small and Grounded SAM 2 job")
@@ -1338,6 +1348,7 @@ def infer(args, labels, chosen, torch):
         import room_crosscheck as room
         evidence = room.read_evidence(args.rf_evidence, args, MAX_OUTPUT)
     prepared = None
+    recovery = {} if getattr(args, "recover_focus", False) else None
     if args.engine in yolo_masks.ENGINES:
         run, provider, revisions = yolo_masks.load(args.engine, args.device, labels, args.threshold, encode_instance, MAX_INSTANCES)
         device_label = f"ONNX Runtime ({provider}, fp32)"
@@ -1375,7 +1386,7 @@ def infer(args, labels, chosen, torch):
                 # A shared GPU may only have room for one model. Detect every frame first
                 # and release DINO before loading SAM. Never cache the full JPEG batch.
                 prepared = detect_batch((args.session_dir / args.frame[i] for i in order),
-                                        detector, labels, args.threshold, args.focus)
+                                        detector, labels, args.threshold, args.focus, recovery=recovery)
                 del detector
                 gc.collect()
                 torch.cuda.empty_cache()
@@ -1423,6 +1434,25 @@ def infer(args, labels, chosen, torch):
         print(f"{file}: {len(frame['instances'])} instances ({frame['elapsedMs']} ms)", file=sys.stderr, flush=True)
     if args.prioritize_focus:
         data["focusSchedule"] = {"order": order, "drained": later}
+    if recovery is not None:
+        import mask_recovery
+        try:
+            import cv2
+        except ImportError:
+            cv2 = None
+        data["focusRecovery"] = {"registeredPrompts": cv2 is not None}
+
+        def contrast(raw, file, queries):
+            if prepared is not None:
+                original, checks = recovery.get(file, (None, []))
+                return checks if original == queries else []
+            return detector.compact_boxes(raw, list(queries), args.threshold)
+
+        mask_recovery.revisit(data["frames"], lambda name: read_frame(args.session_dir / name),
+                              contrast, lambda raw, boxes: segment_boxes(raw, boxes, processor, model, device),
+                              labels, args.focus, args.threshold, MAX_INSTANCES, cv2=cv2)
+        if len(json.dumps(data, allow_nan=False)) > MAX_OUTPUT - 4096:
+            raise ValueError("Mask output exceeds 32 MiB. Request fewer frames or labels.")
     if not (args.evidence_only or args.raw_masks):
         data["objects"] = lift(args.session_dir, data["frames"], single_frame=wildlife,
                                review_groups=room.review_groups if cross else None)

@@ -244,7 +244,10 @@ def lift(folder, frames, *, single_frame=False, review_groups=None):
                 item["review"].append(reason)
             continue
         for index, item in enumerate(frame["instances"]):
-            if item["review"]:
+            # A fresh target segmentation constrains a projected outline,
+            # but the category still comes from just one source photograph.
+            # Keep it as 2D evidence only, never an independent vote in 3D.
+            if item["review"] or str(item.get("confirmation", "")).startswith("registered:"):
                 continue
             xyz = support(item, grid)
             if xyz is None:

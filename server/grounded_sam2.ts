@@ -139,6 +139,7 @@ export async function runGroundedSam2(sessionDir: string, payload: Record<string
   // The durable world job still owns every selected frame. The worker only
   // alters execution order and restores capture order before the single lift.
   const prioritize = !!scanId && !!focus.length && process.env.SCAN_MASK_FOCUS_PRIORITY !== '0'
+  const recover = !!scanId && !!focus.length && !payload.bioclip && process.env.SCAN_MASK_FOCUS_RECOVERY === '1'
   const coco = isCocoEngine(engine)
   const onnx = isOnnxEngine(engine)
   const cross = engine === 'room-crosscheck'
@@ -186,6 +187,7 @@ export async function runGroundedSam2(sessionDir: string, payload: Record<string
           ...(scanId ? ['--scan-id=' + scanId] : []), ...(payload.bioclip && !first ? ['--bioclip'] : []),
           ...(payload.species && !first ? ['--species'] : []), ...focus.map(name => '--focus=' + name),
           ...(prioritize ? ['--prioritize-focus'] : []),
+          ...(recover ? ['--recover-focus'] : []),
           ...(first ? ['--evidence-only'] : cross ? ['--rf-evidence', evidence] : []),
           '--engine', first ? 'rf-detr-seg-small' : engine,
           '--prompt=' + (first ? '' : String(payload.prompt ?? (wildlife ? 'animal' : coco || onnx ? '' : DEFAULT_PROMPT))),

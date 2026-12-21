@@ -30,6 +30,33 @@ and 3D grouping stay in capture order. To compare with ordinary processing,
 set `SCAN_MASK_FOCUS_PRIORITY=0` on the server. This changes neither the
 photo budget nor the automatic room cross-check on save.
 
+### Optional recovery on saved scans
+
+Set `SCAN_MASK_FOCUS_RECOVERY=1` on the Scan server to try a second look on
+local Grounded SAM 2 focused jobs without BioCLIP. The Python worker switch
+is `--recover-focus` with `--focus`. This is off by default. It adds inference
+time and does not affect streaming, pooled inference or automatic cross-checks.
+The [recovery stage](../../scripts/mask_recovery.py) checks competing descriptions
+for counters, cabinets and landscaping. It can send up to two additional boxes
+per photo to SAM. It keeps the requested labels, threshold and 12-mask limit.
+In a full frame a stronger large subject can replace a small, weak repeat.
+Review holds and focused categories are protected.
+
+If OpenCV with SIFT is available in the worker environment (tested with 4.11),
+photos up to 1600 pixels on the long edge can supply up to two more box
+prompts from nearby views. The worker requires global registration, local
+texture matches and agreement with a fresh SAM mask in the target image.
+It does not paint missing pixels or carry a recovered result into another
+view. This is most useful for overlapping photos of static scenes with little
+parallax. The source detector score belongs to the source view. Repeated
+observations of one object are correlated evidence. Registered prompts are
+kept as photo evidence and never count as independent 3D votes.
+
+Look for `focusRecovery.registeredPrompts` to check whether registration was
+available. An extra mask carries `confirmation` with the alternate prompt or
+`registered:<source filename>`. Verify against the photo before accepting an
+object. SAM's predicted mask quality does not establish the object's identity.
+
 The [worker](../../scripts/grounded_sam2_worker.py) implements the image path of
 [Grounded SAM 2](https://github.com/IDEA-Research/Grounded-SAM-2). It uses
 [Scan's detector](../../scripts/grounding_dino_server.py) in-process, then
