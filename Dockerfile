@@ -83,6 +83,7 @@ COPY src/geo/tile-source.ts ./src/geo/tile-source.ts
 # server/agent_mcp/place_facts.ts imports ../../src/ar/scene-geometry.ts, for the AR scene's own polygon test on floor
 # outlines. One file, not src/ar/: the rest of that folder runs in the browser.
 COPY src/ar/scene-geometry.ts ./src/ar/scene-geometry.ts
+COPY src/agents/mcp-call.ts ./src/agents/mcp-call.ts
 
 # Runtime worker scripts. The Python workers (lingbot-map, splat-detect) and
 # the Brush trainer need GPU-capable hosts — install them on the host and point
@@ -94,6 +95,8 @@ COPY src/ar/scene-geometry.ts ./src/ar/scene-geometry.ts
 # ingest routes in a real install. server/splat/splat_frame_selection.ts imports
 # ingest-quality.mjs as well, so without it the server does not start.
 COPY scripts/lingbot_map_worker.py ./scripts/lingbot_map_worker.py
+# Code only. The optional local worker runtime and weights are supplied separately.
+COPY scripts/mapanything_worker.py scripts/mapanything_geometry.py scripts/webxr_stereo.py ./scripts/
 # Both Python workers import this sibling for device selection (NVIDIA/AMD/
 # Apple/CPU). Omitting it does not fail the build — the workers degrade to
 # 'skipped' with a copy hint at run time, which reads like a missing GPU tool
