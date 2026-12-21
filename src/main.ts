@@ -1368,8 +1368,8 @@ async function main() {
     roomPhotoViews.reset()
     qualityMonitor.reset()
     scanFrameEpochs.reset()
-    resetFootprint(scanFrameEpochs.currentEpoch)
     reanchor.noteScanReset()
+    resetFootprint(scanFrameEpochs.currentEpoch)
     geoSession.reset()
     // A Clear keeps the live session, so the count only rises. A load or a delete may have
     // moved the store to another session, or to none, and that one counts from its own history.
