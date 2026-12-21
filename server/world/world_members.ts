@@ -17,6 +17,11 @@
  *   and the old link stops working.
  * - **Share links** are each role's first member that never expires and is not revoked (`linkTokensByRole`): an agent key
  *   is never handed out as a share link.
+ * - **Whose.** A token made by a request with a Companion account behind it records that account (`createdBy`). With
+ *   sign-in on, main.ts asks the allowlist about it (`useCreatorCheck`). A token whose account has left the allowlist is
+ *   refused as a revoked one is, wherever it is presented (`creatorLeft`). Putting the account back on the list lets
+ *   its tokens in again. A token the server made, or one made with no account behind it, answers to nobody and is never
+ *   refused for this.
  */
 import type { MemberRole, WorldMember, WorldProject } from '../../src/world/types.ts'
 
@@ -35,9 +40,28 @@ export function isLinkMember(member: WorldMember): boolean {
   return !member.expiresAt
 }
 
-/** Neither revoked nor past its expiry. */
+/** The account a token records it answers to (`WorldMember.createdBy`). */
+export type TokenCreator = NonNullable<WorldMember['createdBy']>
+
+/** Whether a token's account may still use it. Every account may until main.ts says otherwise (`useCreatorCheck`). */
+let creatorAllowed: (creator: TokenCreator) => boolean = () => true
+
+/**
+ * Sets the question asked of a token's account at every use: main.ts asks the allowlist, with sign-in on only. Null puts
+ * back the default, under which every account may.
+ */
+export function useCreatorCheck(check: ((creator: TokenCreator) => boolean) | null): void {
+  creatorAllowed = check ?? (() => true)
+}
+
+/** A token whose account is no longer let in: refused as a revoked one is. A token that answers to nobody never is. */
+export function creatorLeft(member: Pick<WorldMember, 'createdBy'>): boolean {
+  return !!member.createdBy && !creatorAllowed(member.createdBy)
+}
+
+/** Neither revoked nor past its expiry nor made by an account that has left (`creatorLeft`). */
 export function isActiveMember(member: WorldMember, now = Date.now()): boolean {
-  if (member.revokedAt) return false
+  if (member.revokedAt || creatorLeft(member)) return false
   return !member.expiresAt || Date.parse(member.expiresAt) > now
 }
 
