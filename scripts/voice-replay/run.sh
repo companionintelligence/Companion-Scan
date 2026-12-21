@@ -12,6 +12,10 @@ export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/build-tools/${BUILD_TOOL
 serial=${1:?Expected emulator serial and AVD name}
 name=${2:?Expected AVD name}
 output=${VOICE_REPLAY_WAV:-}
+lead=${VOICE_REPLAY_LEAD_MS:-0}
+load=${VOICE_REPLAY_LOAD:-false}
+[[ $lead =~ ^(0|[1-9][0-9]{0,4})$ && $lead -le 15000 ]] || exit 2
+[[ $load == true || $load == false ]] || exit 2
 [[ -z $output || ($output == /*.wav && ! -e $output) ]] || { echo "Use a new absolute WAV path" >&2; exit 2; }
 [[ $serial =~ ^emulator-[0-9]+$ && $name =~ ^[a-zA-Z0-9_.-]+$ ]] || exit 2
 guest() { adb -s "$serial" "$@"; }
@@ -60,7 +64,7 @@ fi
 guest install --no-incremental test.apk
 installed=true
 run="$(date +%s)$$"
-guest shell am start -n "$pkg/.Check" --el run "$run"
+guest shell am start -n "$pkg/.Check" --el run "$run" --ei lead_ms "$lead" --ez load "$load"
 deadline=$((SECONDS + 140))
 while (( SECONDS < deadline )); do
     sleep 2
@@ -72,6 +76,16 @@ cat events
 diff -u <(printf '%s\n' offline-recognizer first-start stop first-pcm second-start second-pcm complete) steps
 grep -qE '^offline-recognizer (false SERVICE|true PERMISSION)$' events
 grep -qE '^stage 1 [0-9]+ bind$' events
+if [[ $load == true ]]; then
+    grep -qE '^stage 1 [0-9]+ load$' events
+    grep -qE '^stage 1 [0-9]+ signal$' events
+    grep -qE '^stage 2 [0-9]+ signal$' events
+fi
+awk -v lead="$lead" '$1=="stage" && $2==1 {
+    if ($4=="bind") bound=1
+    if ($4=="read") { if (lead > 0 && !bound) exit 1; read=1 }
+    if (!read && ($4=="queue" || $4=="check" || $4=="synthesis" || $4=="start")) exit 1
+} END { if (!read) exit 1 }' events
 grep -qE '^stage 2 [0-9]+ reuse$' events
 if grep -q ' rebind$' events; then
     grep -qE '^stage 1 [0-9]+ init -1$' events

@@ -236,7 +236,7 @@ class GroundedBatch(unittest.TestCase):
         self.assertFalse(selected[4, 1])
 
     @unittest.skipIf(np is None, "NumPy and Pillow are needed for image tests")
-    def test_empty_or_outside_shelf_mask_retries_with_same_embedding(self):
+    def test_empty_outside_or_weak_shelf_mask_retries_with_same_embedding(self):
         from contextlib import nullcontext
         from PIL import Image
 
@@ -245,13 +245,15 @@ class GroundedBatch(unittest.TestCase):
         item = dict(label="shelving unit", focusLabel="shelving unit", confidence=.8,
                     bbox=[2, 2, 4, 4], region=(2, 2, 6, 6))
         torch = SimpleNamespace(inference_mode=nullcontext)
-        for outside in (False, True):
-            with self.subTest(outside=outside), patch.dict(sys.modules, {"torch": torch}):
+        for case in ("empty", "outside", "weak"):
+            with self.subTest(case=case), patch.dict(sys.modules, {"torch": torch}):
                 first = np.zeros((8, 8), dtype=bool)
-                first[:2] = outside
-                self.assertIsNone(region_mask(first, item["region"]))
+                first[:2] = case == "outside"
+                first[2:4, 2:4] = case == "weak"
+                self.assertEqual(region_mask(first, item["region"]) is None, case != "weak")
                 masks = SimpleNamespace(cpu=lambda: first[None, None, None])
-                initial = SimpleNamespace(pred_masks=masks, iou_scores=np.array([[[.85]]]), image_embeddings=object())
+                score = .1 if case == "weak" else .85
+                initial = SimpleNamespace(pred_masks=masks, iou_scores=np.array([[[score]]]), image_embeddings=object())
                 inputs = Mock(input_boxes=np.array([[[2, 2, 6, 6]]]))
                 inputs.to.return_value = {}
                 processor = Mock(return_value=inputs)
@@ -359,6 +361,75 @@ class GroundedBatch(unittest.TestCase):
         for protected in [[dict(rack, confidence=.8), *others], [rack, dict(rack, label="shelf"), *others[:-1]]]:
             self.assertEqual(choose(protected, crop), protected)
             detector.shelf_boxes.assert_not_called()
+
+    @unittest.skipIf(np is None, "requires Pillow")
+    def test_only_an_independently_supported_rack_can_win_a_full_uncertain_slot(self):
+        from grounded_sam2_worker import _shelf_proposals
+        photo = io.BytesIO()
+        Image.new("RGB", (160, 120)).save(photo, format="PNG")
+        weak = dict(label="shelving unit", confidence=.34, bbox=[0, 70, 55, 45])
+        other = [dict(label="drill", bbox=[10*i, 8, 5, 8], confidence=.4) for i in range(11)]
+        rack = dict(label="shelving unit", bbox=[80, 0, 80, 60], region=(80, 0, 160, 60),
+                    focusLabel="shelving unit", confidence=.48)
+        detector = Mock()
+        detector.shelf_boxes.return_value = [rack]
+        def choose(answer):
+            detector.compact_boxes.return_value = answer
+            return _shelf_proposals(photo.getvalue(), [weak, *other], detector, .3)
+        # Padded crop begins at (72, 0). Keep the original detector score.
+        yes = dict(label="shelving unit", bbox=[8, 0, 80, 60], confidence=.68)
+        self.assertEqual(choose([yes]), [*other, rack])
+        self.assertEqual(Image.open(io.BytesIO(detector.compact_boxes.call_args.args[0])).size, (88, 66))
+        for wrong in [[], [dict(yes, confidence=.49)], [dict(yes, label="drill")],
+                      [dict(yes, bbox=[0, 0, 22, 8])]]:
+            self.assertEqual(choose(wrong), [dict(weak, needsAnotherView=True), *other])
+        detector.compact_boxes.reset_mock()
+        detector.shelf_boxes.return_value = [dict(rack, confidence=.39)]
+        choose([yes])
+        detector.compact_boxes.assert_not_called()
+
+    def test_branch_refinement_only_queries_elongated_uncertain_tree_limbs(self):
+        from grounded_sam2_worker import _branch_prompt
+        branch = dict(label="branch", bbox=[100, 20, 420, 90])
+        self.assertTrue(_branch_prompt(branch, .51, 960, 720))
+        self.assertTrue(_branch_prompt(dict(branch, label="tree branch", bbox=[20, 30, 43, 600]),
+                                       .63, 960, 720))
+        for other in [dict(label="pipe"), dict(bbox=[25, 20, 65, 60]), dict(recovered=True),
+                      dict(region=[0, 0, 100, 100]), dict(bbox=[0, 0, 0, 500])]:
+            self.assertFalse(_branch_prompt(dict(branch, **other), .51, 960, 720))
+        for score in (0, .3, .7, .98):
+            self.assertFalse(_branch_prompt(branch, score, 960, 720))
+
+    @unittest.skipIf(np is None, "requires numpy")
+    def test_branch_mask_rejects_a_fragment_a_shift_and_a_worse_fit(self):
+        from grounded_sam2_worker import _branch_mask
+        original = np.zeros((80, 120), dtype=bool)
+        original[10:30, 10:110] = True
+        tight = np.zeros_like(original)
+        tight[13:27, 15:105] = True
+        kept, score = _branch_mask(original, .5, tight, .6)
+        self.assertIs(kept, tight)
+        self.assertEqual(score, .6)
+        piece = original.copy()
+        piece[:, 65:] = False
+        for alt, quality in [(piece, .82), (np.roll(tight, 30, axis=0), .78),
+                             (tight, .45), (tight, 1.1), (original, .7), (tight & False, .8)]:
+            kept, score = _branch_mask(original, .5, alt, quality)
+            self.assertIs(kept, original)
+            self.assertEqual(score, .5)
+
+    @unittest.skipIf(np is None, "requires numpy")
+    def test_branch_mask_rejects_perpendicular_spurs_on_both_axes(self):
+        from grounded_sam2_worker import _branch_mask
+        original = np.zeros((120, 160), dtype=bool)
+        original[20:40, 10:110] = True
+        spur = np.zeros_like(original)
+        spur[21:39, 10:50] = True
+        spur[39:99, 21:28] = True
+        for source, candidate in [(original, spur), (original.T, spur.T)]:
+            kept, score = _branch_mask(source, .5, candidate, .84)
+            self.assertIs(kept, source)
+            self.assertEqual(score, .5)
 
     def test_focus_recovers_other_trunks_without_evicting_or_repeating_wide_hits(self):
         detector = Mock()

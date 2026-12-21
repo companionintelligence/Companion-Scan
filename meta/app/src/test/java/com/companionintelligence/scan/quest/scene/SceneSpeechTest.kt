@@ -26,6 +26,27 @@ import java.util.concurrent.TimeUnit
 @Config(sdk = [34])
 class SceneSpeechTest {
     @Test
+    fun pendingEnglishPackDoesNotOpenTheMicrophoneOrRequestADownload() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        shadowOf(activity.application).grantPermissions(Manifest.permission.RECORD_AUDIO)
+        ShadowSpeechRecognizer.setIsOnDeviceRecognitionAvailable(true)
+        val speech = SceneSpeech(activity)
+        val main = shadowOf(Looper.getMainLooper())
+        var ready = false
+        val issues = mutableListOf<SpeechIssue?>()
+        speech.dictate({ ready = true }) { text, issue -> assertNull(text); issues.add(issue) }
+        main.idle()
+        val rec: ShadowSpeechRecognizer = Shadow.extract(ShadowSpeechRecognizer.getLatestSpeechRecognizer())
+        rec.triggerSupportResult(RecognitionSupport.Builder().addPendingOnDeviceLanguage("en-GB").build())
+        main.idle()
+        assertFalse(ready)
+        assertEquals(listOf(SpeechIssue.PENDING), issues)
+        assertNull(rec.latestModelDownloadIntent)
+        assertNull(rec.lastRecognizerIntent)
+        assertTrue(rec.isDestroyed)
+    }
+
+    @Test
     fun noOfflineServiceNeverOpensARecognizer() {
         val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
         shadowOf(activity.application).grantPermissions(Manifest.permission.RECORD_AUDIO)
@@ -109,12 +130,18 @@ class SceneSpeechTest {
         expired.triggerSupportResult(installed)
         main.idle()
         assertNull(expired.lastRecognizerIntent)
+        val stalled = begin()
+        stalled.triggerSupportResult(installed)
+        // The support callback is already ahead of the timeout in the main queue.
+        android.os.SystemClock.sleep(3500L)
+        main.idle()
+        assertNull(stalled.lastRecognizerIntent)
         val revoked = begin()
         shadowOf(activity.application).denyPermissions(Manifest.permission.RECORD_AUDIO)
         revoked.triggerSupportResult(installed)
         main.idle()
         assertNull(revoked.lastRecognizerIntent)
-        assertEquals(listOf(null, SpeechIssue.TIMEOUT, SpeechIssue.PERMISSION), issues)
+        assertEquals(listOf(null, SpeechIssue.TIMEOUT, SpeechIssue.TIMEOUT, SpeechIssue.PERMISSION), issues)
     }
 
     @Test

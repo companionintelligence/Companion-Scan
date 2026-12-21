@@ -11,7 +11,7 @@
 import { type CameraIntrinsics } from '../src/shared/camera-intrinsics.ts'
 import { quatFromRotationMatrix } from '../src/shared/pose-math.ts'
 import type { FrameObservation } from '../src/world/types.ts'
-import { lensForPicture, readJpegDimensions, readSolvedPoseFile } from './splat/splat_train_dataset.ts'
+import { lensForFrame, readJpegDimensions, readSolvedPoseFile } from './splat/splat_train_dataset.ts'
 import * as fs from 'node:fs/promises'
 
 /** As much of a JPEG as its size is read from: the start-of-frame marker comes after the EXIF and the like. */
@@ -47,12 +47,13 @@ export async function readSolvedFrames(sessionDir: string): Promise<SolvedFrames
       }
     },
     async lens(file, recorded) {
+      if (!solved.poses.has(file)) return null
       if (source === 'lingbot' && [recorded.fx, recorded.fy, recorded.fovYDeg].some((value) => value !== undefined)) return null
       let lens: CameraIntrinsics | null = solved.cameras.length === 1 ? solved.cameras[0]! : null
-      // A session held both ways has a lens for each size of picture: the picture says which is its own.
-      if (solved.cameras.length > 1) {
+      // A damaged table may leave just one valid lens. Check explicit assignments even then.
+      if (solved.cameras.length > 1 || solved.frameLenses) {
         const size = await jpegSize(`${sessionDir}/${file}`)
-        lens = size && lensForPicture(solved.cameras, size.w, size.h)
+        lens = size && lensForFrame(solved, file, size.w, size.h)
       }
       if (!lens) return null
       const { fx, fy, cx, cy, width, height } = lens

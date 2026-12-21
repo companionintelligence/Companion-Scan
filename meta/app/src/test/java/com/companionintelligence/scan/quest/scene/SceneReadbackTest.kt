@@ -91,6 +91,118 @@ class SceneReadbackTest {
     }
 
     @Test
+    fun overlappingServiceStartupAvoidsATimeoutWithoutExtendingTheTapBudget() {
+        val main = shadowOf(Looper.getMainLooper())
+        fun attempt(warm: Boolean) {
+            val jobs = mutableListOf<Runnable>()
+            val results = mutableListOf<Boolean>()
+            lateinit var engine: Speaker
+            val reader = SceneReadback(fixture(), { app, ready -> Speaker(app, ready).also { engine = it } },
+                Executor { jobs.add(it) })
+            // Same simulated 29 s binding and 19 s worker delay in both runs.
+            if (warm) reader.prepareForRead()
+            main.idleFor(5, TimeUnit.SECONDS)
+            reader.read("Current answer") { results.add(it) }
+            main.idleFor(if (warm) 24L else 29L, TimeUnit.SECONDS)
+            engine.ready.onInit(TextToSpeech.SUCCESS)
+            main.idle()
+            main.idleFor(19, TimeUnit.SECONDS)
+            jobs.single().run()
+            main.idle()
+            if (warm) {
+                assertEquals("Current answer", engine.spoken)
+                assertTrue(results.isEmpty())
+            } else {
+                assertNull(engine.spoken)
+                assertTrue(engine.released)
+                assertEquals(listOf(false), results)
+            }
+            reader.stop()
+        }
+        attempt(false)
+        attempt(true)
+    }
+
+    @Test
+    fun preparingBeforeReadBindsOnceWithoutSelectingAVoiceOrSpeaking() {
+        val main = shadowOf(Looper.getMainLooper())
+        val engines = mutableListOf<Speaker>()
+        val reader = SceneReadback(fixture(), { context, ready -> Speaker(context, ready).also { engines.add(it) } },
+            Executor { it.run() })
+        reader.prepareForRead()
+        reader.prepareForRead()
+        val prepared = engines.single()
+        prepared.ready.onInit(TextToSpeech.SUCCESS)
+        main.idle()
+        reader.prepareForRead()
+        assertEquals(1, engines.size)
+        assertEquals(0, prepared.checks)
+        assertNull(prepared.spoken)
+        prepared.configured = Voice("remote", Locale.US, 300, 300, true, emptySet())
+        prepared.installed.clear()
+        val answers = mutableListOf<Boolean>()
+        reader.read("Private") { answers.add(it) }
+        main.idle()
+        assertEquals(listOf(false), answers)
+        assertNull(prepared.spoken)
+        assertTrue(prepared.released)
+    }
+
+    @Test
+    fun aTapCanJoinAnUnfinishedBindingAndKeepsItsOwnReadDeadline() {
+        val main = shadowOf(Looper.getMainLooper())
+        val engines = mutableListOf<Speaker>()
+        val reader = SceneReadback(fixture(), { context, ready -> Speaker(context, ready).also { engines.add(it) } },
+            Executor { it.run() })
+        reader.prepareForRead()
+        main.idleFor(24, TimeUnit.SECONDS)
+        reader.read("The answer") { error("Unexpected callback") }
+        reader.prepareForRead()
+        main.idleFor(11, TimeUnit.SECONDS)
+        val pending = engines.single()
+        assertFalse(pending.released)
+        pending.ready.onInit(TextToSpeech.SUCCESS)
+        main.idle()
+        assertEquals("The answer", pending.spoken)
+        reader.stop()
+        reader.prepareForRead()
+        reader.read("Discard") { error("Unexpected callback") }
+        reader.interrupt()
+        engines.last().ready.onInit(TextToSpeech.SUCCESS)
+        main.idle()
+        assertTrue(engines.last().released)
+        assertNull(engines.last().spoken)
+    }
+
+    @Test
+    fun lateOrFailedPreparationsNeverRetainTheServiceOrStartRetries() {
+        val main = shadowOf(Looper.getMainLooper())
+        val engines = mutableListOf<Speaker>()
+        val reader = SceneReadback(fixture(), { context, ready -> Speaker(context, ready).also { engines.add(it) } },
+            Executor { it.run() })
+        reader.prepareForRead()
+        val closed = engines.single()
+        reader.stop()
+        reader.prepareForRead()
+        closed.ready.onInit(TextToSpeech.SUCCESS)
+        main.idleFor(15, TimeUnit.SECONDS)
+        engines.last().ready.onInit(TextToSpeech.ERROR)
+        main.idle()
+        assertEquals(2, engines.size)
+        reader.prepareForRead()
+        main.idleFor(16, TimeUnit.SECONDS)
+        assertFalse(engines.last().released)
+        main.idleFor(15, TimeUnit.SECONDS)
+        engines.last().ready.onInit(TextToSpeech.SUCCESS)
+        main.idle()
+        reader.prepareForRead()
+        engines.last().ready.onInit(TextToSpeech.SUCCESS)
+        main.idleFor(31, TimeUnit.SECONDS)
+        assertEquals(4, engines.size)
+        assertTrue(engines.all { it.released && it.checks == 0 && it.spoken == null })
+    }
+
+    @Test
     fun anInstalledEnglishDefaultNeedsOnlyOneVoiceLookup() {
         val main = shadowOf(Looper.getMainLooper())
         lateinit var engine: Speaker

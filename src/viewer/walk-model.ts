@@ -101,6 +101,59 @@ export function solvedViews(raw: unknown, frames: Pick<Frame, 'index'>[]) {
 
 type Tag = Frame['tags'][number]
 
+/** Resolve vertical field of view by frame. Two different focal lengths can
+ * share a resolution. Invalid references fall back to the frame's own FOV. */
+export function walkLenses(raw: unknown, frames: Pick<Frame, 'index' | 'intrinsics'>[]) {
+  const result = new Map<number, { fy: number; height: number }>()
+  if (!raw || typeof raw !== 'object') return result
+  const source = raw as { camera?: unknown; otherCameras?: unknown; frames?: unknown }
+  const others = Array.isArray(source.otherCameras) ? source.otherCameras : []
+  if (others.length >= SESSION_MAX_FRAMES) return result
+  const cameras = [source.camera, ...others].map(value => {
+    if (!value || typeof value !== 'object') return null
+    const { fy, width, height } = value as Record<string, unknown>
+    const valid = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n) && n > 0
+    return valid(fy) && valid(width) && valid(height) ? { fy, width, height } : null
+  })
+  const assignments = new Map<string, number>()
+  const rows = Array.isArray(source.frames) ? source.frames.slice(0, SESSION_MAX_FRAMES) : []
+  const indexed = rows.some(row => row && Object.hasOwn(row, 'cameraIndex'))
+  if (indexed) {
+    for (const row of rows) {
+      if (typeof row?.file !== 'string') continue
+      const id = row.cameraIndex
+      const valid = !assignments.has(row.file) && Number.isSafeInteger(id) && id >= 0 && id < cameras.length
+      assignments.set(row.file, valid ? id : -1)
+    }
+  }
+  // Old solves have no cameraIndex. Accept an unambiguous matching lens
+  // without scanning the entire set of cameras again for each photo.
+  const fallback = new Map<string, (typeof cameras)[number]>()
+  for (const { index, intrinsics: { width, height } } of frames) {
+    const id = assignments.get(keyframeFileName(index))
+    const matches = (camera: (typeof cameras)[number]) =>
+      camera && (!width || !height || Math.abs(width * camera.height - height * camera.width) <= camera.width + camera.height)
+    if (indexed) {
+      // The server can omit dimensions after rejecting a missing or
+      // incompatible JPEG. An index alone cannot validate its calibration.
+      if (!(width && height && width > 0 && height > 0)) continue
+      const camera = id === undefined ? null : cameras[id]
+      if (camera && matches(camera)) result.set(index, camera)
+      continue
+    }
+    const size = width + 'x' + height
+    if (!fallback.has(size)) {
+      const compatible = cameras.filter(matches)
+      const exact = compatible.filter(c => c && c.width === width && c.height === height)
+      const candidates = exact.length ? exact : compatible
+      fallback.set(size, candidates.length === 1 ? candidates[0]! : null)
+    }
+    const camera = fallback.get(size)
+    if (camera) result.set(index, camera)
+  }
+  return result
+}
+
 /** One outline for nearly identical regions. Preserve disagreements instead of
  * turning one guess into an authoritative label. The stored boxes stay intact. */
 export function groupedTags(tags: Tag[]) {

@@ -333,6 +333,30 @@ def _detect_boxes(raw, labels, threshold, detector, focus, *, reuse=False):
     return width, height, selected
 
 
+def _rack_in_context(raw, rack, detector, threshold):
+    """Recheck a crop-filling rack with more context before spending a contested slot."""
+    from PIL import Image
+
+    left, top, right, bottom = rack["region"]
+    w, h = right - left, bottom - top
+    if _box_iou(rack, {"bbox": [left, top, w, h]}) < .75:
+        return False
+    dx, dy = round(w * .1), round(h * .1)
+    with Image.open(io.BytesIO(raw)) as image:
+        box = (max(0, left-dx), max(0, top-dy), min(image.width, right+dx), min(image.height, bottom+dy))
+        if (box[2]-box[0]) * (box[3]-box[1]) < 1.15 * w*h:
+            return False
+        data = io.BytesIO()
+        image.crop(box).convert("RGB").save(data, format="PNG")
+    for item in detector.compact_boxes(data.getvalue(), [SHELVING], threshold):
+        x, y, width, height = item["bbox"]
+        mapped = dict(item, bbox=[x + box[0], y + box[1], width, height])
+        if (item["label"] == SHELVING and item["confidence"] >= max(.5, threshold)
+                and _box_iou(mapped, rack) >= .6):
+            return True
+    return False
+
+
 def _shelf_proposals(raw, selected, detector, threshold):
     """A focused query may refine a weak rack, never displace a different class."""
     shelves = [d for d in selected if d["label"] in ("shelf", SHELVING)]
@@ -357,12 +381,16 @@ def _shelf_proposals(raw, selected, detector, threshold):
             confirmed = union > 0 and shared >= .25 * union
             # Check the stronger duplicate before ordinary suppression.
             # Scores from shape_detections are rounded to four decimals.
-            if confirmed and round(rack["confidence"] - weak["confidence"], 4) >= .1:
+            # If the frame is full, a distinct new rack can win this one
+            # slot only with support in a second crop. It never upgrades
+            # the unconfirmed broad detection at the other location.
+            stronger = round(rack["confidence"] - weak["confidence"], 4) >= .1
+            if stronger and (confirmed or (full and _rack_in_context(raw, rack, detector, threshold))):
                 # Process foreground masks first so the rack can exclude them.
                 return [item for item in selected if item is not weak] + [rack]
         if not confirmed:
             selected = [dict(d, needsAnotherView=True) if d is weak else d for d in selected]
-    # A separate focused rack can use a spare slot, never the weak one's.
+    # With a spare slot keep both and preserve the review flag.
     if not full:
         return proposals([*selected, *focused])
     return selected
@@ -603,6 +631,34 @@ def _slender_prompts(selected, width, height):
     return rows[:3]
 
 
+def _branch_prompt(item, score, width, height):
+    """A long branch may include more canopy than wood in its detector rectangle."""
+    if (item["label"] not in ("branch", "tree branch") or item.get("recovered")
+            or "region" in item or not .4 <= score < .7):
+        return False
+    _, _, w, h = item["bbox"]
+    return min(w, h) > 0 and max(w, h) >= max(.4 * min(width, height), 3 * min(w, h))
+
+
+def _branch_mask(mask, score, alternative, quality):
+    """Allow a tighter outline only when it improves the score and follows the same limb."""
+    import numpy as np
+    if not score < quality <= 1:
+        return mask, score
+    area = np.count_nonzero(mask)
+    total = np.count_nonzero(alternative)
+    common = mask & alternative
+    if not (area and .4 * area <= total < area and np.count_nonzero(common) >= .5 * total):
+        return mask, score
+    # An inset query can latch onto a twig at just one end. Require the
+    # tighter result to cover most of the original long axis.
+    spans = [np.count_nonzero(mask.any(axis=k)) for k in (0, 1)]
+    axis = 0 if spans[0] >= spans[1] else 1
+    if np.count_nonzero(common.any(axis=axis)) >= .65 * spans[axis]:
+        return alternative, quality
+    return mask, score
+
+
 def segment_boxes(raw, boxes, processor, model, device, *, record_proposal=False):
     import numpy as np
     import torch
@@ -622,24 +678,38 @@ def segment_boxes(raw, boxes, processor, model, device, *, record_proposal=False
             masks = output.pred_masks.cpu()
             scores = output.iou_scores[0, :, 0].tolist()
             narrow = [i for i in _slender_prompts(selected, width, height) if .8 <= scores[i] < 1]
-            if narrow:
+            branch = next((i for i, d in enumerate(selected)
+                           if _branch_prompt(d, scores[i], width, height)), None)
+            refine = narrow + ([branch] if branch is not None else [])
+            if refine:
+                queries = inputs.input_boxes[:, refine]
+                if branch is not None:
+                    # These are SAM coordinates. Advanced indexing produced
+                    # a copy, so the original prompts stay intact for retries.
+                    inset = (queries[:, -1, 2:] - queries[:, -1, :2]) * .1
+                    queries[:, -1, :2] += inset
+                    queries[:, -1, 2:] -= inset
                 detail = model(image_embeddings=output.image_embeddings,
-                               input_boxes=inputs.input_boxes[:, narrow],
+                               input_boxes=queries,
                                multimask_output=True)
                 detail_scores = detail.iou_scores[0].tolist()
             for i, item in enumerate(selected):
                 mask = processor.post_process_masks(masks[:, i:i+1], sizes)[0][0, 0]
                 bitmap = mask.numpy()
-                if i in narrow:
-                    j = narrow.index(i)
+                if i in refine:
+                    j = refine.index(i)
                     best = max(range(len(detail_scores[j])), key=detail_scores[j].__getitem__)
                     quality = detail_scores[j][best]
-                    if .8 <= scores[i] < quality <= 1:
+                    if scores[i] < quality <= 1:
                         low = detail.pred_masks[:, j:j+1, best:best+1].cpu()
                         alt = processor.post_process_masks(low, sizes)[0][0, 0].numpy()
-                        bitmap, scores[i] = _slender_mask(bitmap, scores[i], alt, quality)
+                        pick = _branch_mask if i == branch else _slender_mask
+                        bitmap, scores[i] = pick(bitmap, scores[i], alt, quality)
                 if "region" in item:
-                    bitmap = region_mask(bitmap, item["region"])
+                    # Require the same support from the first shelf mask as
+                    # from a retry, even when it happens to fit in the crop.
+                    weak_shelf = item.get("focusLabel") == SHELVING and not .5 <= scores[i] <= 1
+                    bitmap = None if weak_shelf else region_mask(bitmap, item["region"])
                     if bitmap is None:
                         # Reuse SAM's image features. Ask for alternatives for
                         # this single ambiguous box, never the whole prompt set.

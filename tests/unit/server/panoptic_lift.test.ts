@@ -939,6 +939,26 @@ test('a solved frame is lifted through the lens of its own picture size', async 
   })
 })
 
+test('a panoptic ray uses its own COLMAP focal length when the other camera has identical dimensions', async () => {
+  await withTmp(async (tmp) => {
+    const file = 'kf-00000.jpg'
+    const sessionDir = await makeSession(tmp, [{ file }], [{ file, label: 'chair', centroidPx: [650, 480] }])
+    const lens = { cx: 360, cy: 480, width: 720, height: 960 }
+    await fs.writeFile(`${sessionDir}/colmap.poses.json`, JSON.stringify({
+      camera: { ...lens, fx: 500, fy: 500 },
+      otherCameras: [{ ...lens, fx: 1450, fy: 1450 }],
+      frames: [{ file, cameraToWorld: IDENTITY_W2C, cameraIndex: 1 }],
+    }))
+    await fs.writeFile(`${tmp}/scan.splat-align.manifest.json`, alignManifest())
+    const chair = solverSlab(12, 40).map((v, i) => (i % 3 === 0 ? v + 2.4 : v))
+    const detectionsPath = `${tmp}/scan.panoptic.detections.json`
+    const result = await runPanopticLift({ sessionDir, scanGlbPath: `${tmp}/scan.glb`, detectionsPath, _readCloud: cloudSeam(chair) })
+    assertEquals(result.confidentCount, 1, JSON.stringify(result.reasons))
+    const { worldPos } = (await readSidecar(detectionsPath)).detections[0]
+    assert(worldPos && Math.abs(worldPos.x - (10 + 2.4 * ALIGN_SCALE)) < 0.05, `x was ${worldPos?.x}`)
+  })
+})
+
 test('the frame declaration survives a rotated alignment — it is the inverse, not the transform again', async () => {
   await withTmp(async (tmp) => {
     // The fixture above cannot tell R from R-transpose, because its rotation is

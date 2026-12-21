@@ -170,11 +170,11 @@ import {
 import {
   deriveIntrinsics,
   type KeyframeRecord,
-  lensForPicture,
+  lensForFrame,
   poseToMatrix,
   readJpegDimensions,
   readKeyframes,
-  readSolvedCameras,
+  readSolvedPoseFile,
   readSolvedPoses,
   recordHasPose,
 } from '../splat/splat_train_dataset.ts'
@@ -879,7 +879,7 @@ export async function runPanopticLift(opts: PanopticLiftRunOptions): Promise<Pan
   //     tracker's frame, so solved cameras are off the table for the whole
   //     capture; only a capture that tracked nothing can reach the alignment
   //     path, and only if the alignment verified.
-  const solved = [...records.values()].some(recordHasPose) ? null : await readSolvedPoses(sessionDir)
+  const solved = [...records.values()].some(recordHasPose) ? null : await readSolvedPoseFile(sessionDir)
   let metric: MetricFrame | null = null
   let metricRefusal: { why: string; next: string } | undefined
   let rayCloud = cloud
@@ -892,14 +892,6 @@ export async function runPanopticLift(opts: PanopticLiftRunOptions): Promise<Pan
       metricRefusal = { why: lookup.why, next: lookup.next }
     }
   }
-  // COLMAP fits f, cx, cy to the images it actually solved, which beats
-  // deriveIntrinsics' 55-degree default for a capture whose keyframes.jsonl
-  // records carry no intrinsics at all — the measured state of both
-  // video-ingest sessions on disk. `deriveIntrinsics` still owns the rescale
-  // to the JPEG's real pixels, so this is one more source for it, not a second
-  // lens path (ADR 0001).
-  const solvedCameras = metric ? await readSolvedCameras(sessionDir) : []
-
   // 4. Lift, counting per frame so segmentIndex is stable across re-runs:
   //    splitPanopticSegments preserves the worker's order, and the worker walks
   //    `segments_info` in a fixed order for a given segments file. That makes
@@ -933,7 +925,7 @@ export async function runPanopticLift(opts: PanopticLiftRunOptions): Promise<Pan
     const cameraToWorld = rec && recordHasPose(rec)
       ? poseToMatrix(rec.pose ?? {})
       : metric
-      ? solvedCameraInProject(solved?.get(seg.file), metric)
+      ? solvedCameraInProject(solved?.poses.get(seg.file), metric)
       : null
     if (!cameraToWorld || !size) {
       // A join failure, not a geometry verdict — `liftSegment` never produces
@@ -947,8 +939,10 @@ export async function runPanopticLift(opts: PanopticLiftRunOptions): Promise<Pan
     const fromSolved = !(rec && recordHasPose(rec))
     if (fromSolved) record.cameraSource = 'solved'
 
+    // Use the lens from the same solve as this pose. A zoom can leave the
+    // image size unchanged. deriveIntrinsics still owns rescaling (ADR 0001).
     const intr = deriveIntrinsics(
-      (fromSolved ? lensForPicture(solvedCameras, size.w, size.h) : null) ?? rec?.intrinsics ?? {},
+      (fromSolved && solved ? lensForFrame(solved, seg.file, size.w, size.h) : null) ?? rec?.intrinsics ?? {},
       size.w,
       size.h,
     )

@@ -249,6 +249,84 @@ class WebXRStereo(unittest.TestCase):
         valid[5, 7] = True
         self.assertTrue(stereo.lateral_support(valid)[4, 4])
 
+    def test_precision_rescues_a_locally_supported_plane_without_filling_missing_rays(self):
+        y, x = np.indices((64, 64))
+        tilted = 1/(.25 + .0005*x + .001*y)
+        # The large patch straddles two planes. The smaller one at x=24
+        # sees only the near side and still needs independent stereo.
+        pair = np.where(x < 32, tilted, tilted + 1.)
+        seeds = pair.copy()
+        seeds[18:42, 16:31] = 0
+        wide = stereo.local_consensus(seeds, pair)
+        self.assertEqual(wide[30, 24], 0.)
+        stable = stereo.precision_consensus(seeds, pair, pair, 150.)
+        self.assertAlmostEqual(stable[30, 24], tilted[30, 24], places=6)
+        self.assertEqual(stable[30, 31], 0.)
+        self.assertEqual(stable[30, 32], 0.)
+        np.testing.assert_array_equal(stable[wide > 0], wide[wide > 0])
+        gap = pair.copy()
+        gap[30, 24] = 0.
+        self.assertEqual(stereo.precision_consensus(seeds, pair, gap, 150.)[30, 24], 0.)
+
+    def test_precision_refuses_disagreement_in_a_weak_patch(self):
+        left = np.full((41, 41), 2.)
+        right = np.full_like(left, 2.05)
+        # A 2.5% disagreement passes the broad high-contrast screen.
+        # It must not seed a plane when high-contrast matches are absent.
+        self.assertTrue(stereo.agreed(left, right).all())
+        self.assertFalse(stereo.precision_consensus(np.zeros_like(left), left, right, 150.).any())
+
+    def test_faint_plane_needs_resolvable_disparity_on_the_shorter_baseline(self):
+        pair = np.full((41, 41), 3.)
+        seeds = np.zeros_like(pair)
+        # A 10 cm change at 3 m displaces a ray by 0.65 px for fx*B=60
+        # and 0.86 px for fx*B=80. The reciprocal tolerance is 0.75 px.
+        self.assertFalse(stereo.precision_consensus(seeds, pair, pair, 60.).any())
+        self.assertAlmostEqual(stereo.precision_consensus(seeds, pair, pair, 80.)[20, 20], 3.)
+        # A confident wide fit takes precedence, including at distance.
+        self.assertAlmostEqual(stereo.precision_consensus(pair, pair, pair, 60.)[20, 20], 3.)
+
+    def test_precision_rejects_a_horizontal_as_well_as_a_vertical_silhouette(self):
+        valid = np.ones((31, 31), dtype=bool)
+        valid[16:] = False
+        valid[7, 8] = False
+        self.assertTrue(stereo.lateral_support(valid)[15, 12])
+        keep = stereo.silhouette_support(valid)
+        self.assertFalse(keep[14:].any())
+        self.assertFalse(keep[7, 8])
+        self.assertTrue(keep[7, 12])
+        self.assertFalse(keep[0].any())
+        self.assertFalse(keep[:, 0].any())
+        flipped = stereo.silhouette_support(valid[::-1, ::-1])
+        np.testing.assert_array_equal(keep, flipped[::-1, ::-1])
+        self.assertFalse(stereo.silhouette_support(valid.T)[:, 14:].any())
+
+    def test_complete_surface_can_bridge_faint_texture_but_never_a_hole(self):
+        # The centre has good two-sided matches nearby but no verified
+        # outer strips. Require geometric support for all 49 patch rays.
+        verified = np.zeros((17, 17), bool)
+        verified[6:11, 6:11] = True
+        surface = np.ones_like(verified)
+        self.assertFalse(stereo.silhouette_support(verified)[8, 8])
+        self.assertTrue(stereo.silhouette_support(verified, surface)[8, 8])
+        for y, x in ((5, 5), (11, 11), (5, 8), (8, 11)):
+            surface[y, x] = False
+            self.assertFalse(stereo.silhouette_support(verified, surface)[8, 8])
+            surface[y, x] = True
+        verified[8, 8] = False
+        self.assertFalse(stereo.silhouette_support(verified, surface)[8, 8])
+
+    def test_full_depth_patch_cannot_replace_two_sided_verification(self):
+        surface = np.ones((17, 17), bool)
+        verified = surface.copy()
+        verified[9:] = False
+        for mask in (verified, verified.T, verified[::-1], verified[::-1].T):
+            self.assertFalse(stereo.silhouette_support(mask, surface)[8, 8])
+        # A patch at the image boundary cannot use reflected neighbours.
+        valid = np.ones_like(verified)
+        self.assertFalse(stereo.silhouette_support(valid, surface)[2, 8])
+        self.assertFalse(stereo.silhouette_support(valid, surface)[8, 2])
+
     def test_side_views_must_prefer_the_given_depth(self):
         rows, images = self.load()
         y, x = np.indices((240, 320))

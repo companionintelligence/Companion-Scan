@@ -1,5 +1,8 @@
 # Capture engine and editor integrations
 
+See the [comparison of FeedForward, Gaussian Skills and ROS MCP](SPATIAL_TOOL_REVIEW.md)
+for camera interchange, evidence inspection and simulator ingestion.
+
 ## Capture assistance
 
 [Open Reality](https://github.com/reality-opened/openreality) takes a phone video through reconstruction and exposes the persistent scene, object inventory, measurement, path queries, jobs, and exports through its [MCP interface](https://github.com/reality-opened/openreality/tree/main/mcp). Its scene tools carry scale provenance through to the answer. The project is BSD-2-Clause and documents separate noncommercial terms for its default self-hosted VGGT reconstruction stack. Companion Scan can deliver similar inspection with its existing Place, jobs, calibrated geometry, and reconstruction workers.

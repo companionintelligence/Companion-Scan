@@ -173,8 +173,8 @@ def stereo(anchor, mate, a, b):
     return seeds*pair, pair
 
 
-def local_consensus(seeds, candidates):
-    """Check weak stereo against a local plane fit using only high-contrast matches.
+def local_consensus(seeds, candidates, *, window=25):
+    """Check weak stereo against a local plane fit from reliable matches.
 
     On a plane, inverse depth is affine in the anchor image. Compute its
     least squares fit at every pixel using box sums of the same sufficient
@@ -185,7 +185,7 @@ def local_consensus(seeds, candidates):
 
     def total(v):
         # Don't count reflected copies of edge samples as extra matches.
-        return cv2.boxFilter(np.where(support, v, 0.), -1, (25, 25),
+        return cv2.boxFilter(np.where(support, v, 0.), -1, (window, window),
                              normalize=False, borderType=cv2.BORDER_CONSTANT)
 
     count = total(1.)
@@ -217,7 +217,23 @@ def agreed(a, b):
     return np.where(both, .5*(a+b), 0)
 
 
-def fuse(rows, images):
+def precision_consensus(seeds, left, right, disparity_scale):
+    """Recover directly matched rays where a wide plane fit fails."""
+    candidates = agreed(left, right)
+    wide = local_consensus(seeds, candidates)
+    # A large window can straddle two surfaces or have too little contrast.
+    # Try half the radius with seeds from both reciprocal stereo pairs.
+    # Require agreement within 1% for these seeds even on faint texture.
+    stable = np.where(np.abs(left-right) <= .01*candidates, candidates, 0.)
+    narrow = local_consensus(stable, candidates, window=13)
+    # For weaker fits a 10 cm axial change should shift disparity by
+    # at least the 0.75 px reciprocal tolerance on the shorter baseline.
+    resolvable = .10*disparity_scale >= .75*narrow*(narrow+.10)
+    narrow = np.where(resolvable, narrow, 0.)
+    return np.where(wide > 0, wide, narrow)
+
+
+def fuse(rows, images, *, precision=False):
     k, pos, rot = camera(rows[1])
     offsets = [(camera(row)[1] - pos) @ rot[:, 0] for row in (rows[0], rows[2])]
     require(offsets[0]*offsets[1] < 0, 'Need a view on either side of the centre')
@@ -239,7 +255,10 @@ def fuse(rows, images):
         keep = error <= np.percentile(error, 90)
     if np.percentile(error, 90) <= .02:
         raise NoSupport('Cannot distinguish a flat pan from depth')
-    depth = local_consensus(seeds, agreed(ca, cb))
+    if precision:
+        depth = precision_consensus(seeds, ca, cb, k[0, 0]*min(map(abs, offsets)))
+    else:
+        depth = local_consensus(seeds, agreed(ca, cb))
     y, x = np.nonzero(depth)
     z = depth[y, x]
     if z.size < minimum:
@@ -348,15 +367,32 @@ def reprojection_support(rows, images, depth):
             & (anchor < 3*here + 6*count))
 
 
-def lateral_support(valid):
+def lateral_support(valid, *, distance=2):
     """Exclude one-sided matches near occluding edges in a sideways sweep."""
     # A 7x7 patch can pass on the strength of just its foreground half.
     # Require five independently supported rays in each 3x7 side strip.
-    # The strips are centred two pixels either side. Zero padding avoids
+    # The nearest strips are centred two pixels either side. Zero padding avoids
     # reflected support at image boundaries. Never fill a rejected centre.
-    padded = np.pad(valid.astype('uint8'), ((0, 0), (2, 2)))
+    padded = np.pad(valid.astype('uint8'), ((0, 0), (distance, distance)))
     count = cv2.boxFilter(padded, -1, (3, 7), normalize=False, borderType=cv2.BORDER_CONSTANT)
-    return valid & (count[:, :-4] >= 5) & (count[:, 4:] >= 5)
+    return valid & (count[:, :-2*distance] >= 5) & (count[:, 2*distance:] >= 5)
+
+
+def silhouette_support(valid, surface=None):
+    """Keep bilateral matches on both axes, including near horizontal edges."""
+    # All strips use the same verified mask. Cascading the filters would
+    # erode whole surfaces, including pixels that have direct support.
+    near = lateral_support(valid)
+    outer = lateral_support(valid, distance=4) & lateral_support(valid.T, distance=4).T
+    if surface is None:
+        return near & outer
+    # A texture gap can break the outer strips on an otherwise solid surface.
+    # Only shorten the vertical check when the entire 7x7 reprojection patch
+    # has geometrically supported stereo depths. The centre and both pairs
+    # of nearby strips must still pass the photometric checks.
+    complete = cv2.erode(surface.astype('uint8'), np.ones((7, 7), 'uint8'),
+                         borderType=cv2.BORDER_CONSTANT, borderValue=0)
+    return near & (outer | ((complete > 0) & lateral_support(valid.T).T))
 
 
 def combine(sweeps, rejected):
@@ -414,11 +450,12 @@ def solve_sweeps(folder, groups, *, precision=False):
         require(frame is None or frame == current, 'Sweeps must share a tracking frame')
         frame = current
         try:
-            xyz, rgb, depth, _ = fuse(rows, images)
+            xyz, rgb, depth, _ = fuse(rows, images, precision=precision)
             signal = distinguishable(rows, images[1], depth)
-            supported = signal & supported_patch(depth)
+            surface = supported_patch(depth)
+            supported = signal & surface
             verified = supported & reprojection_support(rows, images, depth)
-            keep = lateral_support(verified) if precision else verified
+            keep = silhouette_support(verified, surface) if precision else verified
             samples = keep[depth > 0]
             count = int(samples.sum())
             if count < max(256, .005*depth.size):
@@ -469,7 +506,7 @@ def main():
     parser.add_argument('--add', action='append', type=int, nargs=3,
                         help='Another ordered triplet in the same run and epoch (up to three)')
     parser.add_argument('--precision', action='store_true',
-                        help='With --add, trim one-sided edge matches at the cost of some coverage')
+                        help='With --add, retry narrow plane fits and verify both axes near silhouettes')
     args = parser.parse_args()
     if args.precision and not args.add:
         parser.error('--precision requires --add')

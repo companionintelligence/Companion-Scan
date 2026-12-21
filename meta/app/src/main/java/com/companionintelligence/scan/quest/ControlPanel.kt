@@ -112,6 +112,7 @@ class ControlPanel(
         fun onAskCompanion(question: String, done: (CompanionReply) -> Unit) = done(CompanionReply("Unavailable", answered = false))
         fun onCancelCompanion() {}
         fun onClearCompanion() {}
+        fun onPrepareReadback() {}
         fun onReadCompanion(answer: String, started: () -> Unit, done: (Boolean) -> Unit) = done(false)
         fun onStopReading() {}
         fun onExportRoom(confirmedPlanes: List<String>) {}
@@ -796,9 +797,13 @@ class ControlPanel(
             set(roomBody, "")
             roomPreview?.show(emptyList(), null, null)
         }
+        val openingAsk = p == Page.COMPANION && page != p
         page = p
         pages.forEach { (key, view) -> view.visibility = if (key == p) View.VISIBLE else View.GONE }
         if (p == Page.COMPANION) companionPage?.update()
+        if (openingAsk && last?.let { it.scanning && it.scene.canAsk && it.scene.canRead } == true) {
+            actions.onPrepareReadback()
+        }
         if (p == Page.SCENE) scenePage?.followSelection()
         if (p == Page.EDIT) last?.scene?.boxes?.let { editPage?.render(it) }
         renderReader()

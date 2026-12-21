@@ -9,6 +9,7 @@ import {
   readWalkSplat,
   pathDiagram,
   solvedViews,
+  walkLenses,
   groupedTags,
   openingFrame,
 } from '../../../src/viewer/walk-model.ts'
@@ -94,6 +95,43 @@ test('path excludes estimated views and never connects two epochs or hallucinate
   assert.equal(pathDiagram([tracked[0]!, tracked[0]!]), null)
   assert.equal(pathDiagram([tracked[0]!, frames[3]!]), null)
 })
+test('walk review keeps same-size zooms tied to their own files, including downscaled photos', () => {
+  const wide = { width: 640, height: 480, fy: 481 }
+  const zoom = { ...wide, fy: 506 }
+  const frames = [0, 1, 2, 3].map(index => ({ index, intrinsics: { width: 320, height: 240 } }))
+  const source = {
+    camera: wide, otherCameras: [zoom], frames: [
+      { file: 'kf-00001.jpg', cameraIndex: 1 },
+      { file: 'kf-00000.jpg', cameraIndex: 0 },
+      { file: 'kf-00002.jpg', cameraIndex: '0' },
+      { file: '../kf-00003.jpg', cameraIndex: 0 },
+    ],
+  }
+  const result = walkLenses(source, frames)
+  assert.equal(result.get(0)?.fy, 481)
+  assert.equal(result.get(1)?.fy, 506)
+  assert.equal(result.size, 2)
+  assert.equal(walkLenses({ ...source, otherCameras: [null, zoom] }, frames).has(1), false)
+  assert.equal(walkLenses({ ...source, camera: { ...wide, fy: Infinity } }, frames).has(0), false)
+  assert.equal(walkLenses({ camera: wide }, frames).size, 4)
+  // A server that could not validate an indexed JPEG can leave dimensions absent.
+  // Never restore that lens in the review. Legacy single-camera files still work.
+  const unknown = [{ index: 0, intrinsics: {} }]
+  assert.equal(walkLenses(source, unknown).size, 0)
+  assert.equal(walkLenses(source, [{ index: 0, intrinsics: { width: 640 } }]).size, 0)
+  assert.equal(walkLenses({ camera: wide }, unknown).size, 1)
+  assert.equal(walkLenses({ camera: wide, otherCameras: [{ ...wide, width: 480, height: 640 }] }, frames).size, 4)
+  assert.equal(walkLenses({ ...source, frames: [] }, frames).size, 0)
+  assert.equal(walkLenses({ ...source, frames: [source.frames[0], source.frames[0]] }, frames).size, 0)
+  assert.equal(walkLenses({ camera: wide, frames: [{ file: 'kf-00000.jpg', cameraIndex: -1 }] }, frames).has(0), false)
+  assert.equal(walkLenses({ camera: wide, frames: [
+    { file: 'kf-00000.jpg', cameraIndex: 0 }, { file: 'kf-00001.jpg' },
+  ] }, frames).size, 1)
+  assert.equal(walkLenses({ camera: wide, frames: [
+    { file: 'kf-00000.jpg' }, { file: 'kf-00000.jpg', cameraIndex: 0 },
+  ] }, frames).size, 0)
+})
+
 test('only solved views matched by filename enter the point cloud. Invert COLMAP world-to-camera and change axes', () => {
   const { frames } = reviewInput(scanId, sessionId, record, raw)
   const pose = {

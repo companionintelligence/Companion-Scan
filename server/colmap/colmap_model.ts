@@ -466,34 +466,42 @@ function worldToCamera3x4(img: ColmapImage): number[][] {
  * keeps the folder instead, because the basename is the same in every session:
  * see {@link buildJointPosesJson}.
  *
- * `camera` is the lens most of the images were taken with. A session with pictures of more than one size (the phone held
- * both ways) has a camera for each, and the rest are under `otherCameras`; each is for the pictures of its own size.
+ * `camera` is the most used lens. With multiple cameras each frame also gets a zero-based index into
+ * `[camera, ...otherCameras]`. Equal image dimensions alone cannot distinguish a zoom or a change of device.
  */
 export function buildPosesJson(images: ColmapImage[], tool = 'colmap', cameras: readonly ColmapCamera[] = []): {
   tool: string
   camera?: JointCameraRecord
   otherCameras?: JointCameraRecord[]
-  frames: Array<{ file: string; cameraToWorld: number[][] }>
+  frames: Array<{ file: string; cameraToWorld: number[][]; cameraIndex?: number | null }>
 } {
-  const frames = images.map((img) => ({
-    file: img.name.split('/').pop() ?? img.name,
-    cameraToWorld: worldToCamera3x4(img),
-  }))
   // The solved intrinsics ride along with the poses deliberately: they were fit
   // to these exact images, in this exact model, so splitting them into a second
   // sidecar would let a consumer pair one solver's poses with another's lens.
   // Omitted entirely when COLMAP gave us nothing usable, so a reader can tell
   // "not solved" from "solved as zero". A camera none of the images used was
   // never fitted: it still holds what COLMAP started from.
-  const uses = (c: ColmapCamera) => images.filter((img) => img.cameraId === c.cameraId).length
-  const [camera, ...otherCameras] = cameras
-    .filter((c) => uses(c) > 0)
-    .sort((a, b) => uses(b) - uses(a))
+  const uses = new Map<number, number>()
+  for (const { cameraId } of images) uses.set(cameraId, (uses.get(cameraId) ?? 0) + 1)
+  const ranked = cameras
+    .filter((c) => uses.has(c.cameraId))
+    .sort((a, b) => uses.get(b.cameraId)! - uses.get(a.cameraId)!)
+  // The index refers to the emitted order after unused cameras are removed.
+  // Missing or duplicate IDs cannot identify a lens. Preserve that fact as null.
+  const slots = new Map<number, number | null>()
+  ranked.forEach(({ cameraId }, i) => slots.set(cameraId, slots.has(cameraId) ? null : i))
+  const multiple = ranked.length > 0 && (uses.size > 1 || ranked.length > 1)
+  const frames = images.map((img) => ({
+    file: img.name.split('/').pop() ?? img.name,
+    cameraToWorld: worldToCamera3x4(img),
+    ...(multiple ? { cameraIndex: slots.get(img.cameraId) ?? null } : {}),
+  }))
+  const [camera, ...otherCameras] = ranked
     .map(({ fx, fy, cx, cy, width, height }) => ({ fx, fy, cx, cy, width, height }))
   return { tool, ...(camera ? { camera } : {}), ...(otherCameras.length > 0 ? { otherCameras } : {}), frames }
 }
 
-/** A solved lens, as the poses files record it: of one session in a joint solve's, of one picture size in a single one's. */
+/** A solved lens, per session in a joint solve or per registered camera in a single session. */
 export interface JointCameraRecord {
   fx: number
   fy: number

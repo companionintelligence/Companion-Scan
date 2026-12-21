@@ -28,6 +28,22 @@ public final class Check extends Activity {
     private boolean secondStarted;
     private Probe probe;
     private int bindings;
+    private Thread guestLoad;
+    private volatile long work;
+
+    // Optional replay-only CPU contention on a disposable guest. The host
+    // never sees audio and the worker has a hard stop if startup stalls.
+    private void startLoad() {
+        guestLoad = new Thread(() -> {
+            long until = SystemClock.elapsedRealtime() + 85000;
+            while (!Thread.currentThread().isInterrupted() && SystemClock.elapsedRealtime() < until) {
+                long n = work + 1;
+                for (int i = 0; i < 8192; ++i) n = 31 * n + i;
+                work = n;
+            }
+        }, "ScanReplayLoad");
+        guestLoad.start();
+    }
 
     // Timing and result codes only. Do not include answer text or engine voice names.
     private static void stage(long run, int turn, long began, String detail) {
@@ -43,10 +59,12 @@ public final class Check extends Activity {
         final int number;
         volatile String utterance;
         volatile int rate;
+        int activeSamples;
+        volatile boolean signal;
         Turn(long run, int number) {
             this.run = run;
             this.number = number;
-            mark(number == 1 ? "bind" : "reuse");
+            mark(number == 1 ? "ask" : "reuse");
         }
         void mark(String detail) { stage(run, number, began, detail); }
         boolean matches(String id) { return id != null && id.equals(utterance); }
@@ -110,7 +128,18 @@ public final class Check extends Activity {
                     if (format == AudioFormat.ENCODING_PCM_16BIT && channels == 1) capture.rate = hz;
                 }
                 @Override public void onAudioAvailable(String id, byte[] chunk) {
-                    if (capture.matches(id) && capture.pcm.size() < 2_000_000) capture.pcm.write(chunk, 0, chunk.length);
+                    if (!capture.matches(id)) return;
+                    synchronized (capture.pcm) {
+                        if (capture.pcm.size() >= 2_000_000) return;
+                        capture.pcm.write(chunk, 0, chunk.length);
+                        if (!capture.signal && capture.rate > 0) {
+                            capture.activeSamples += activeSamples(chunk);
+                            if (capture.activeSamples >= capture.rate / 20) {
+                                capture.signal = true;
+                                capture.mark("signal");
+                            }
+                        }
+                    }
                 }
                 @Override public void onStart(String id) {
                     if (capture.matches(id)) capture.mark("start");
@@ -124,14 +153,19 @@ public final class Check extends Activity {
         }
     }
 
-    private boolean checkAudio(String label) {
-        byte[] bytes = probe.turn.pcm.toByteArray();
-        int hz = probe.turn.rate;
+    private static int activeSamples(byte[] bytes) {
         int active = 0;
         for (int i = 0; i + 1 < bytes.length; i += 2) {
             int sample = (bytes[i] & 255) | (bytes[i + 1] << 8);
             if (Math.abs(sample) > 128) active++;
         }
+        return active;
+    }
+
+    private boolean checkAudio(String label) {
+        byte[] bytes = probe.turn.pcm.toByteArray();
+        int hz = probe.turn.rate;
+        int active = activeSamples(bytes);
         if (hz < 8000 || hz > 96000 || bytes.length % 2 != 0 || bytes.length >= 2_000_000 ||
                 active < hz / 20) {
             event("fail-" + label + "-pcm " + hz + " " + bytes.length + " " + active);
@@ -180,10 +214,17 @@ public final class Check extends Activity {
             return;
         }
         event("offline-recognizer " + speech.getAvailable() + " " + expected);
+        int lead = Math.max(0, Math.min(15000, getIntent().getIntExtra("lead_ms", 0)));
+        Turn firstTurn = new Turn(run, 1);
+        if (getIntent().getBooleanExtra("load", false)) {
+            startLoad();
+            firstTurn.mark("load");
+        }
         reader = new SceneReadback(this, (app, ready) -> {
             Turn first;
             if (++bindings == 1) {
-                first = new Turn(run, 1);
+                first = firstTurn;
+                first.mark("bind");
             } else if (bindings == 2 && probe.turn.number == 1 && probe.turn.utterance == null) {
                 first = probe.turn;
                 first.mark("rebind");
@@ -192,16 +233,35 @@ public final class Check extends Activity {
             }
             return probe = new Probe(app, ready, first);
         });
+        if (lead > 0) {
+            reader.prepareForRead();
+            main.postDelayed(() -> read(firstTurn), lead);
+        } else read(firstTurn);
+    }
+
+    private void read(Turn first) {
+        first.mark("read");
         reader.read("There are two chair sightings. One needs another view. " +
                 "Compare the matches and check each label from another angle.", () -> {
             event("first-start");
-            main.postDelayed(this::interrupt, 350);
+            // A busy service may announce onStart with no PCM yet. The
+            // ordinary 350 ms interrupt remains a separate fast-stop test.
+            if (guestLoad != null) awaitSignal(SystemClock.elapsedRealtime() + 6000);
+            else main.postDelayed(this::interrupt, 350);
             return Unit.INSTANCE;
         }, ok -> {
             event("fail-first-callback-" + ok);
             finish();
             return Unit.INSTANCE;
         });
+    }
+
+    private void awaitSignal(long deadline) {
+        if (probe.turn.signal) main.postDelayed(this::interrupt, 350);
+        else if (SystemClock.elapsedRealtime() >= deadline) {
+            event("fail-no-signal");
+            finish();
+        } else main.postDelayed(() -> awaitSignal(deadline), 50);
     }
 
     private void interrupt() {
@@ -222,7 +282,8 @@ public final class Check extends Activity {
 
     @Override protected void onDestroy() {
         main.removeCallbacksAndMessages(null);
-        reader.stop();
+        if (guestLoad != null) guestLoad.interrupt();
+        if (reader != null) reader.stop();
         super.onDestroy();
     }
 }

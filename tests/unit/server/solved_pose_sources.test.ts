@@ -15,11 +15,15 @@ import { test } from 'node:test'
 import * as fs from 'node:fs/promises'
 import { assert, assertAlmostEquals, assertEquals } from './assert.ts'
 import { makeTempDir } from '../../../server/fs_util.ts'
+import { buildPosesJson } from '../../../server/colmap/colmap_model.ts'
 import {
   buildBrushDataset,
+  lensForFrame,
+  lensForPicture,
   openCvC2wToOpenGl,
   openCvW2cToC2w,
   readLingbotPoses,
+  readSolvedPoseFile,
   readSolvedPoses,
 } from '../../../server/splat/splat_train_dataset.ts'
 import { runSplatTrain } from '../../../server/splat/splat_train.ts'
@@ -305,6 +309,74 @@ test('a picture taken with the phone turned keeps its own lens beside COLMAP\'s'
     const lenses = frames.map((f) => [f.fl_x, f.fl_y, f.cx, f.cy].map((v) => Math.round(v)))
     assertEquals(lenses, [[800, 800, 355, 470], [400, 400, 178, 235], [700, 700, 480, 360], [600, 601, 266, 353]])
   })
+})
+
+test('same-size COLMAP cameras keep their frame association through sorting and Brush export', async () => {
+  await withWalk(async (dir) => {
+    const images = [7, 9, 9, 9].map((cameraId, i) => ({
+      imageId: i + 1, name: `images/${kf(i)}`, cameraId,
+      qvec: [1, 0, 0, 0] as [number, number, number, number],
+      tvec: [-i, 0, 0] as V3,
+    }))
+    const camera = (cameraId: number, fx: number) => ({
+      cameraId, modelId: 1, width: 640, height: 480, fx, fy: fx + 1, cx: 320, cy: 240,
+    })
+    const payload = buildPosesJson(images, 'colmap', [camera(7, 480), camera(8, 999), camera(9, 505)])
+    assertEquals(payload.camera?.fx, 505)
+    assertEquals(payload.otherCameras?.map(c => c.fx), [480])
+    await fs.writeFile(`${dir}/colmap.poses.json`, JSON.stringify(payload))
+    for (const [i, w] of [640, 640, 320, 640].entries()) await fs.writeFile(`${dir}/${kf(i)}`, jpeg(w, w * 3 / 4))
+    const ds = await buildBrushDataset({ sessionDir: dir })
+    const { frames } = JSON.parse(await fs.readFile(ds.transformsPath, 'utf8')) as {
+      frames: Array<{ fl_x: number; fl_y: number }>
+    }
+    assertEquals(frames.map(f => [f.fl_x, f.fl_y]), [[480, 481], [505, 506], [252.5, 253], [505, 506]])
+    assertEquals(payload.frames.map(f => f.cameraIndex), [1, 0, 0, 0])
+  })
+})
+
+test('camera indices preserve invalid slots and cannot borrow a different lens', async () => {
+  await withWalk(async (dir) => {
+    const indices = [0, 1, 2, '2', null, -1, 0.5, 3, undefined, 0]
+    const frames = indices.map((cameraIndex, i) => ({ file: kf(i), cameraToWorld: colmapEntry(WALK[0]!), cameraIndex }))
+    // One bad entry cannot shift camera 2 to index 1. Two poses for the
+    // same file cannot establish which camera belongs to the kept pose.
+    frames.push({ ...frames[9]!, cameraIndex: 2 })
+    const turned = { ...COLMAP_LENS, width: 960, height: 720, fx: 535 }
+    await fs.writeFile(`${dir}/colmap.poses.json`, JSON.stringify({
+      camera: COLMAP_LENS, otherCameras: [{ ...COLMAP_LENS, fy: 0 }, turned], frames,
+    }))
+    const solved = await readSolvedPoseFile(dir)
+    assert(solved)
+    assertEquals(solved.cameras, [COLMAP_LENS, turned])
+    assertEquals(lensForFrame(solved, kf(0), 360, 480), COLMAP_LENS)
+    assertEquals(lensForFrame(solved, kf(2), 960, 720), turned)
+    assertEquals(lensForFrame(solved, kf(2), 720, 960), null)
+    for (const i of [1, 3, 4, 5, 6, 7, 8, 9]) {
+      assertEquals(lensForFrame(solved, kf(i), 720, 960), null, `invalid association ${i}`)
+      assertEquals(lensForFrame(solved, kf(i), 960, 720), null)
+    }
+  })
+})
+
+test('an old solve can still identify a unique lens, but size or aspect alone cannot choose between two', () => {
+  const lenses = [COLMAP_LENS, { ...COLMAP_LENS, fx: 900 }]
+  assertEquals(lensForPicture(lenses, 720, 960), null)
+  assertEquals(lensForPicture(lenses, 360, 480), null)
+  assertEquals(lensForPicture([COLMAP_LENS], 360, 480), COLMAP_LENS)
+})
+
+test('an unknown or repeated COLMAP ID has no assignment, even when one camera remains usable', () => {
+  const images = [3, 5, 7].map((cameraId, i) => ({
+    imageId: i + 1, name: kf(i), cameraId,
+    qvec: [1, 0, 0, 0] as [number, number, number, number], tvec: [0, 0, 0] as V3,
+  }))
+  const a = { ...COLMAP_LENS, modelId: 1, cameraId: 3 }
+  const b = { ...a, cameraId: 5 }
+  const assigned = buildPosesJson(images, 'colmap', [a, b, b])
+  assertEquals(assigned.frames.map(f => f.cameraIndex), [0, null, null])
+  const one = buildPosesJson(images.slice(0, 1), 'colmap', [a, b])
+  assertEquals('cameraIndex' in one.frames[0]!, false)
 })
 
 test('each picture takes the lens COLMAP fitted to its own size, else to its shape', async () => {

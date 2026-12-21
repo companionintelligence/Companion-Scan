@@ -21,9 +21,11 @@ in 16-bit mono PCM. These counts measure synthesis, including buffered speech
 that might never reach a speaker. See [Check.java](Check.java) and [run.sh](run.sh).
 
 The guest also reports `stage` rows with the turn number, elapsed milliseconds
-from binding or reuse and the operation or result code. The first turn must
+from Ask entry or reuse and the operation or result code. The first turn must
 bind the service and the replacement must use the same binding. Both must
-check the configured voice on a worker. Use the `init`, `check`, `checked`,
+check the configured voice on a worker. On the first turn subtract the
+`read` timestamp from `start` for tap-to-speech latency. The first `start`
+timestamp alone includes the simulated wait in Ask. Use the `init`, `check`, `checked`,
 `queued`, `synthesis` and `start` rows to locate delays. If the configured
 voice is unsuitable, `enumerate`, `offline-english` and `select` report the
 search for a local alternative. Only the fixture
@@ -41,6 +43,44 @@ checks that an interrupted or finished reply can leave the binding ready for
 another explicit tap. Every tap checks the current voice again before sharing
 text. `idleExpirySessionCloseAndFailedStopAllDisposeTheEngine` covers cleanup
 after 30 seconds idle, leaving Ask and failed cancellation.
+
+### Repeat under CPU contention
+
+```sh
+VOICE_REPLAY_LEAD_MS=5000 VOICE_REPLAY_LOAD=true bash scripts/voice-replay/run.sh emulator-5788 ScanXR581
+```
+
+The optional lead simulates drafting a question and waiting before tapping
+Read aloud. Choose 0–15000 ms. The default 0 exercises the direct path.
+With a positive lead the replay calls `prepareForRead()` on Ask entry and
+requires binding before Read. The application connects only on eligible
+walks and can reconnect after a long draft. Preparing the service never
+hands it scene text. The replay rejects voice checks or speech before the
+Read tap. If a request is canceled or the user leaves Ask, its pending
+binding is discarded. An unused binding expires in 30 seconds.
+
+With load enabled, the fixture runs one CPU worker inside the guest for
+the duration of the test, up to 85 seconds. It stops when the fixture
+is destroyed. The default is off. The ordinary replay interrupts 350 ms
+after the first start callback. In the loaded replay, Android can announce
+a start before sending any audio buffers. The fixture waits up to six seconds
+for 50 ms of active PCM before the 350 ms interruption. Both turns must
+produce `signal` rows and pass the final PCM checks. A silent or completed
+first turn still fails. Compare trials on the same guest,
+alternate their order, stop the guest's speech service between cold
+trials and report timeouts separately. Device speed, scheduling and host
+contention can change both the actual lead and observed times.
+
+`SceneReadbackTest.overlappingServiceStartupAvoidsATimeoutWithoutExtendingTheTapBudget`
+models a 29 s bind, 19 s voice check and 5 s lead. It tests a fixed
+timing boundary independently of emulator scheduling.
+`ControlPanelScreensTest.companionOpensOneTextFreeBindingOnlyOnEnteringAnEligibleWalk`
+covers Ask entry and checks that reopening a visible panel does not prepare
+twice. See `SceneSpeechTest.pendingEnglishPackDoesNotOpenTheMicrophoneOrRequestADownload`
+and `expiredCanceledOrRevokedChecksCannotStartDictation` for pending
+models and delayed Android responses.
+
+### Inspect offline speech
 
 To inspect the replacement phrase, supply an unused absolute path with
 `VOICE_REPLAY_WAV="$PWD/second.wav"`. The optional export uses Python 3

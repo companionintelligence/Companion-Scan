@@ -12,6 +12,7 @@ import {
   reviewInput,
   readWalkSplat,
   solvedViews,
+  walkLenses,
   visibleTags,
   openingFrame,
   pathDiagram,
@@ -203,7 +204,7 @@ export function openWalk(host: Host, initial: Layer) {
       layer: Layer = initial,
       shown: Frame[] = frames
     let solved = new Map<number, number[]>()
-    let lens: { fy?: number; height?: number } | undefined
+    let lenses = new Map<number, { fy: number; height: number }>()
     const loaded: Partial<Record<Layer, Promise<void>>> = {}
     const buttons = new Map<Layer, HTMLButtonElement>()
     const tagButtons = new Map<string, HTMLButtonElement>()
@@ -391,7 +392,7 @@ export function openWalk(host: Host, initial: Layer) {
       if (!allowed()) return
       stage ??= walkStage(canvas)
       const poses = direct ? null : await api(session + '/colmap.poses.json').catch(() => null)
-      lens = poses?.camera
+      lenses = walkLenses(poses, frames)
       if (layer === 'room') {
         if (!hasRoom) throw Error('No aligned model')
         const bytes = await readBodyWithin(await one('.glb/room.glb'), device)
@@ -509,7 +510,7 @@ export function openWalk(host: Host, initial: Layer) {
         stage?.focus(
           f,
           layer === 'points' ? (direct ? 'capture' : solved.get(f.index)) : undefined,
-          lens,
+          lenses.get(f.index),
           showOther && mode
             ? mode === 'combined' && showSamples
               ? 'combined-points'

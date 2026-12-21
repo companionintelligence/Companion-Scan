@@ -746,10 +746,11 @@ export interface SolvedPoseFile {
   /** Row-major 4×4 OpenGL camera-to-world, by keyframe file. */
   poses: Map<string, number[][]>
   /**
-   * The file's own lenses, the one of most pictures first: COLMAP's fit or LingBot-Map's estimate for each picture
-   * size. Empty in a file from before its solver wrote one.
+   * The file's own usable lenses, the one of most pictures first. Empty in older files.
    */
   cameras: SolvedCamera[]
+  /** Validated COLMAP frame assignments. Null means an explicit association was unusable. */
+  frameLenses?: ReadonlyMap<string, SolvedCamera | null>
   /** True for a COLMAP solve that judged itself unusable, which is read only when there is no other. */
   degenerate: boolean
 }
@@ -779,8 +780,8 @@ export async function readSolvedPoseFile(sessionDir: string): Promise<SolvedPose
 }
 
 /**
- * The solver's own camera intrinsics, when the pose file carries them: one lens for each size of picture it was given
- * ({@link lensForPicture} picks a picture's).
+ * The solver's own camera intrinsics, when the pose file carries them. For a particular picture use
+ * {@link lensForFrame} with the complete pose file because two cameras may share an image size.
  *
  * COLMAP fits f, cx, cy to the actual uploaded images, which beats
  * `deriveIntrinsics`'s fallback in two ways that matter: the fallback has only
@@ -808,7 +809,8 @@ function parseSolvedCamera(value: unknown): SolvedCamera | null {
   // required to be finite — not positive-nonzero like a focal length.
   const cx = typeof c['cx'] === 'number' && Number.isFinite(c['cx']) ? c['cx'] : null
   const cy = typeof c['cy'] === 'number' && Number.isFinite(c['cy']) ? c['cy'] : null
-  if (fx === null || fy === null || cx === null || cy === null || width === null || height === null) return null
+  if (fx === null || fy === null || cx === null || cy === null || width === null || height === null ||
+      !Number.isSafeInteger(width) || !Number.isSafeInteger(height)) return null
   return { fx, fy, cx, cy, width, height }
 }
 
@@ -818,11 +820,19 @@ function sameShape(lens: SolvedCamera, w: number, h: number): boolean {
 }
 
 /**
- * The lens for a `w` x `h` picture: the one solved on pictures of that size, else on pictures of that shape, else none.
- * A lens solved with the phone held the other way is no guide to where a turned picture's middle or edges are.
+ * Legacy files without assignments can identify a lens only by a unique size or, after a resize, a unique shape.
  */
 export function lensForPicture(cameras: readonly SolvedCamera[], w: number, h: number): SolvedCamera | null {
-  return cameras.find((lens) => lens.width === w && lens.height === h) ?? cameras.find((lens) => sameShape(lens, w, h)) ?? null
+  const exact = cameras.filter((lens) => lens.width === w && lens.height === h)
+  const matches = exact.length ? exact : cameras.filter((lens) => sameShape(lens, w, h))
+  return matches.length === 1 ? matches[0]! : null
+}
+
+/** Never substitute a different camera for an invalid assignment or an incompatible JPEG. */
+export function lensForFrame(solved: SolvedPoseFile, file: string, w: number, h: number): SolvedCamera | null {
+  if (!solved.frameLenses) return lensForPicture(solved.cameras, w, h)
+  const assigned = solved.frameLenses.get(file)
+  return assigned && sameShape(assigned, w, h) ? assigned : null
 }
 
 /**
@@ -841,7 +851,7 @@ function solverLens(
   w: number,
   h: number,
 ): SolvedCamera | null {
-  const lens = solved && lensForPicture(solved.cameras, w, h)
+  const lens = solved && rec.file && lensForFrame(solved, rec.file, w, h)
   if (!lens) return null
   if (solved.source === 'colmap.poses.json') return posedBySolver || !solved.degenerate ? lens : null
   const { fx, fy, fovYDeg } = rec.intrinsics ?? {}
@@ -854,29 +864,42 @@ export async function readLingbotPoses(sessionDir: string): Promise<Map<string, 
 }
 
 /** One solver's file: its poses, each matrix converted as that solver means it, and its lens. Null when it poses no frame. */
-async function readPoseFile(sessionDir: string, source: PoseSource): Promise<Pick<SolvedPoseFile, 'poses' | 'cameras'> | null> {
+async function readPoseFile(sessionDir: string, source: PoseSource): Promise<Pick<SolvedPoseFile, 'poses' | 'cameras' | 'frameLenses'> | null> {
   let raw: string
   try {
     raw = await fs.readFile(`${sessionDir}/${source}`, 'utf8')
   } catch {
     return null
   }
-  let parsed: { camera?: unknown; otherCameras?: unknown; frames?: Array<{ file?: string; cameraToWorld?: unknown }> }
+  let parsed: { camera?: unknown; otherCameras?: unknown; frames?: Array<{ file?: string; cameraToWorld?: unknown; cameraIndex?: unknown }> }
   try {
     parsed = JSON.parse(raw) as typeof parsed
   } catch {
     return null
   }
-  if (!Array.isArray(parsed.frames)) return null
+  if (!Array.isArray(parsed?.frames)) return null
+  // Resolve indices before compacting the catalogue. A bad middle entry cannot
+  // move another camera into its slot. Only the COLMAP schema defines this field.
+  const others: unknown[] = Array.isArray(parsed.otherCameras) ? parsed.otherCameras : []
+  const slots = [parsed.camera, ...others].map(parseSolvedCamera)
+  // Under an indexed schema a missing reference is unknown, even if the
+  // remaining catalogue contains a plausible lens for the image dimensions.
+  const indexed = source === 'colmap.poses.json' && parsed.frames.some(f => f && Object.hasOwn(f, 'cameraIndex'))
+  const frameLenses = new Map<string, SolvedCamera | null>()
   const poses = new Map<string, number[][]>()
   for (const frame of parsed.frames) {
     if (typeof frame?.file !== 'string') continue
     const c2w = POSE_CONVERSIONS[source](frame.cameraToWorld)
-    if (c2w) poses.set(frame.file, c2w)
+    if (!c2w) continue
+    if (indexed) {
+      const i = frame.cameraIndex
+      const valid = !poses.has(frame.file) && typeof i === 'number' && Number.isSafeInteger(i) && i >= 0 && i < slots.length
+      frameLenses.set(frame.file, valid ? slots[i]! : null)
+    }
+    poses.set(frame.file, c2w)
   }
   if (poses.size === 0) return null
-  const others: unknown[] = Array.isArray(parsed.otherCameras) ? parsed.otherCameras : []
-  return { poses, cameras: [parsed.camera, ...others].map(parseSolvedCamera).filter((lens) => lens !== null) }
+  return { poses, cameras: slots.filter((lens) => lens !== null), ...(indexed ? { frameLenses } : {}) }
 }
 
 /**
