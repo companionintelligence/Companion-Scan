@@ -299,7 +299,10 @@ LAS 1.2 file of one of the scan's stored clouds (`lingbot-map` when no source is
 named). It is made on request by `server/point_cloud_las.ts`, with no library,
 and nothing is stored. It is under `/scans`, so the session guard covers it as it
 covers the scan itself, and the answer is not cached
-(`tests/unit/server/point_cloud_las_server.test.ts`). In the editor,
+(`tests/unit/server/point_cloud_las_server.test.ts`). At most two such files
+and the server's other built downloads (the floor plan's IFC and review, the
+tagged GLB and GeoJSON) are made at once. One more is answered `503` and can be
+asked for again shortly (same test). In the editor,
 the **LingBot-Map** section (the scan's page, **Advanced**) offers **Download LAS** once a reconstruction has loaded
 and **Download live-scan LAS** for a scan whose upload recorded points
 (`tests/unit/server/point_cloud_las_links.test.ts`,

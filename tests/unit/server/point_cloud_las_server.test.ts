@@ -5,14 +5,17 @@
  */
 import { assert, assertEquals, assertStringIncludes } from './assert.ts'
 
+import { execFileSync } from 'node:child_process'
+import { constants } from 'node:fs'
 import * as fs from 'node:fs/promises'
 import { test } from 'node:test'
+import { setTimeout as sleep } from 'node:timers/promises'
 
 import { scanIdFor } from '../../../server/scan_id.ts'
 import type { PointCloudLasProvenance } from '../../../src/world/types.ts'
 import { writeCapturedRoom } from './floor_plan_fixtures.ts'
 import { lasProvenance, lingbotPly, readLas } from './las_reader.ts'
-import { companionSession, type RunningServer, SIGN_IN_ON, startServer } from './server_core_harness.ts'
+import { companionSession, type Reply, type RunningServer, SIGN_IN_ON, startServer } from './server_core_harness.ts'
 
 const BASE = '1700000000000_room'
 const SESSION = 'sess-las-route'
@@ -91,6 +94,70 @@ test('with sign-in on, the LAS download needs a Companion session, as the scan d
     const bearer = await companionSession()
     assertEquals((await download(server, path(BASE), { bearer })).las.pointCount, 2)
   } finally {
+    await server.stop()
+  }
+})
+
+/** The answer a download gets while two others are being built (buildTagDownload in server/main.ts). */
+const BUSY = { error: 'Two model downloads are already being built. Try again shortly.' }
+
+/**
+ * A video ingest whose LingBot-Map cloud is a FIFO, and its LAS download, asked for at once: it waits at the read, inside
+ * the cap, until the test writes the cloud. `writer` gives the writing end once the server has the FIFO open.
+ */
+async function heldScan(server: RunningServer, id: string): Promise<{ reply: Promise<Reply>; writer: () => Promise<fs.FileHandle> }> {
+  await fs.mkdir(`${server.sessionsDir}/${id}`, { recursive: true })
+  execFileSync('mkfifo', [`${server.sessionsDir}/${id}/lingbot-map.point-cloud.ply`])
+  await fs.writeFile(`${server.scansDir}/${id}.json`, JSON.stringify({ sessionId: id, source: 'video-ingest' }))
+  const reply = server.get(path(id))
+  // Read when the test gets that far. A failure before then stops the server under it, which is no error of its own.
+  reply.catch(() => {})
+  // A writer opened without blocking is refused (ENXIO) until a reader has the FIFO open: then the download holds a slot.
+  const writer = async () => {
+    for (let tries = 0; ; tries++) {
+      try {
+        return await fs.open(`${server.sessionsDir}/${id}/lingbot-map.point-cloud.ply`, constants.O_WRONLY | constants.O_NONBLOCK)
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENXIO' || tries > 400) throw error
+        await sleep(25)
+      }
+    }
+  }
+  return { reply, writer }
+}
+
+test('two LAS downloads being built hold the cap the model downloads share: a third, or an IFC, is told the server is busy', {
+  skip: process.platform === 'win32' && 'needs a FIFO',
+}, async () => {
+  const server = await startServer({}, seed)
+  const writers: fs.FileHandle[] = []
+  try {
+    const held = [await heldScan(server, 'sess-las-held-1'), await heldScan(server, 'sess-las-held-2')]
+    for (const scan of held) writers.push(await scan.writer())
+
+    const third = await server.get(path(BASE))
+    assertEquals(third.status, 503, `a third LAS download: ${third.text.slice(0, 200)}`)
+    assertEquals(third.json(), BUSY)
+    const live = await server.get(path(BASE, '?source=live'))
+    assertEquals([live.status, live.json()], [503, BUSY], 'the live source too')
+    const ifc = await server.get(`/scans/${BASE}.glb/floor-plan.ifc`)
+    assertEquals([ifc.status, ifc.json()], [503, BUSY], 'the IFC download shares the cap')
+
+    // The held downloads finish as any other does, and free their slots.
+    const cloud = lingbotPly([[0, 0, 0], [1, 2, 3]], [[1, 2, 3], [4, 5, 6]])
+    for (const writer of writers.splice(0)) {
+      await writer.write(cloud)
+      await writer.close()
+    }
+    for (const scan of held) {
+      const reply = await scan.reply
+      assertEquals(reply.status, 200, reply.text.slice(0, 200))
+      assertEquals(readLas(reply.body).pointCount, 2)
+    }
+    assertEquals((await download(server, path(BASE))).las.pointCount, 2, 'built once a slot is free')
+  } finally {
+    // A reader still waiting at the FIFO gets end of file and lets go of its slot.
+    for (const writer of writers) await writer.close().catch(() => {})
     await server.stop()
   }
 })

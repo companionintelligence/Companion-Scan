@@ -1789,37 +1789,41 @@ app.get('/scans/:filename/point-cloud.las', async (c) => {
   if (!filename || !filename.endsWith('.glb') || isDerivedScanFile(filename)) return c.json({ error: 'Invalid filename' }, 400)
   const source = asPointCloudSource(c.req.query('source') ?? 'lingbot-map')
   if (!source) return c.json({ error: 'source is lingbot-map or live' }, 400)
-  try {
-    const sidecar = await readScanSidecar(filename)
-    // A video or photo ingest scan has a sidecar and, until a solve writes one, no GLB.
-    const stored = sidecar !== null || await fs.stat(`${SCANS_DIR}/${filename}`).then(() => true, () => false)
-    if (!stored) return c.json({ error: 'Scan not found' }, 404)
-    const result = await scanPointCloudLas({
-      filename,
-      source,
-      scansDir: SCANS_DIR,
-      sessionsDir: SESSIONS_DIR,
-      meta: await readScanMeta(filename, await loadSessionIndex(SESSIONS_DIR)),
-      sidecar,
-    })
-    if (!result.ok) return c.json(result.body, result.status)
-    return new Response(result.bytes, {
-      headers: {
-        'Content-Type': POINT_CLOUD_LAS_MIME,
-        'Content-Disposition': `attachment; filename="${result.downloadName}"`,
-        'X-Content-Type-Options': 'nosniff',
-        ...originResponseHeaders(c.req.header('origin'), ORIGIN_ALLOWLIST),
-        // Session-guarded once sign-in is on, so no shared cache may keep it. Made afresh each time.
-        'Cache-Control': 'private, no-store',
-      },
-    })
-  } catch (err) {
-    console.error('[point-cloud las error]', err)
-    return c.json({ error: 'Internal server error' }, 500)
-  }
+  // Each one reads the whole cloud and every session record, so it shares the cap the other built downloads keep.
+  return buildTagDownload(c, async () => {
+    try {
+      const sidecar = await readScanSidecar(filename)
+      // A video or photo ingest scan has a sidecar and, until a solve writes one, no GLB.
+      const stored = sidecar !== null || await fs.stat(`${SCANS_DIR}/${filename}`).then(() => true, () => false)
+      if (!stored) return c.json({ error: 'Scan not found' }, 404)
+      const result = await scanPointCloudLas({
+        filename,
+        source,
+        scansDir: SCANS_DIR,
+        sessionsDir: SESSIONS_DIR,
+        meta: await readScanMeta(filename, await loadSessionIndex(SESSIONS_DIR)),
+        sidecar,
+      })
+      if (!result.ok) return c.json(result.body, result.status)
+      return new Response(result.bytes, {
+        headers: {
+          'Content-Type': POINT_CLOUD_LAS_MIME,
+          'Content-Disposition': `attachment; filename="${result.downloadName}"`,
+          'X-Content-Type-Options': 'nosniff',
+          ...originResponseHeaders(c.req.header('origin'), ORIGIN_ALLOWLIST),
+          // Session-guarded once sign-in is on, so no shared cache may keep it. Made afresh each time.
+          'Cache-Control': 'private, no-store',
+        },
+      })
+    } catch (err) {
+      console.error('[point-cloud las error]', err)
+      return c.json({ error: 'Internal server error' }, 500)
+    }
+  })
 })
 
-// Bound memory across the on-demand model downloads. Neither route creates a permanent copy.
+// Bound memory across the downloads built on request: the floor plan's review and IFC, the tagged GLB and GeoJSON
+// and the LAS point cloud, two at a time between them. None creates a permanent copy.
 let tagDownloads = 0
 async function buildTagDownload(c: Context, build: () => Promise<Response>) {
   if (tagDownloads >= 2) return c.json({ error: 'Two model downloads are already being built. Try again shortly.' }, 503)
