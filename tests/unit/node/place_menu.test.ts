@@ -38,6 +38,24 @@ test('the open place is first, then the ones at its address and the ones near it
   assert.deepEqual([view.shared, view.older], [[], null])
 })
 
+test('an address that is not text, from a pin saved before the server took only text, is read as text and stops nothing', () => {
+  // GET /project-locations answers a Place's pin address as it was stored (server/world/project_locations.ts).
+  const pin = (projectId: string, name: string, address: unknown) => ({ ...at(projectId, name), address }) as unknown as ReturnType<typeof at>
+  const view = placeMenuView(
+    [pin('home', 'Home', 12), pin('shed', 'Shed', ' 12 '), pin('attic', 'Attic', 7), pin('barn', 'Barn', null)],
+    [project('home', 1), project('shed', 0), project('attic', 0), project('barn', 0)],
+    'home',
+  )
+  assert.deepEqual(view.own.map((row) => [row.name, row.meta]), [
+    ['Home', '1 room.'],
+    ['Shed', 'No rooms yet. Same address.'],
+    ['Attic', 'No rooms yet'],
+    ['Barn', 'No rooms yet'],
+  ])
+  // And an open place whose own address is the number: the others are still listed.
+  assert.deepEqual(placeMenuView([pin('attic', 'Attic', 7), pin('home', 'Home', null)], [], 'attic').own.map((row) => row.name), ['Attic', 'Home'])
+})
+
 test('a place with no rooms says so in a sentence of its own, before how near it is', () => {
   const view = placeMenuView(
     [at('home', 'Home', { lat: 51.5, lng: -0.1 }), at('near', 'Shed', { lat: 51.5001, lng: -0.1 }), at('far', 'Attic')],

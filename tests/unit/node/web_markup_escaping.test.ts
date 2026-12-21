@@ -1,8 +1,8 @@
 /**
  * What the web client writes into markup from data it did not make: a Place's name in its map pin, a floor, area or
- * address that is not text, an icon's label and class, and the Memory address a toast offers to open. Each is data, not
- * markup, so each goes through the one HTML escape (src/viewer/html.ts) or, for an address, is opened only when it is a
- * web address.
+ * address that is not text (in markup and in the editor's building and floor names), the label and class of an icon
+ * and the Memory address a toast offers to open. Each is data, not markup, so each goes through the one HTML escape
+ * (src/viewer/html.ts) or its text coercion, or, for an address, is opened only when it is a web address.
  *
  * Run: node --no-warnings --test tests/unit/node/web_markup_escaping.test.ts
  */
@@ -15,6 +15,7 @@ import { addressReach } from '../../../src/agents/agent-setup.ts'
 import { icon, iconLabel, lucideIcon } from '../../../src/ui/icons.ts'
 import { escapeHtml } from '../../../src/viewer/html.ts'
 import { loadCompiledQrCode } from '../../../scripts/lib/qr-code-compiled.mjs'
+import type { Project } from '../../../src/world/types.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
 const read = (path: string): string => readFileSync(join(ROOT, path), 'utf8')
@@ -48,6 +49,28 @@ test('the shared escape writes a number as its text, null and undefined as nothi
   assert.equal(escapeHtml(null), '')
   assert.equal(escapeHtml(undefined), '')
   assert.equal(escapeHtml(`<a href='x' title="y">Tom & Kim's</a>`), '&lt;a href=&#39;x&#39; title=&quot;y&quot;&gt;Tom &amp; Kim&#39;s&lt;/a&gt;')
+})
+
+test('the editor\'s building and floor names read a name that is not text as text, so the Place still loads', async () => {
+  const { hierarchyNameCandidates, normalizedHierarchyName } = await import('../../../src/viewer/place-hierarchy.ts')
+  const { textOf } = await import('../../../src/viewer/html.ts')
+  // A Place saved before the server took only text for these, or written by hand: GET /projects serves it as stored.
+  const places = [
+    { projectId: 'p1', name: 'Annex', placeType: 'building', buildingName: 12, floorName: 3, floors: [{ floorId: 'f1', name: 5, level: 0, rooms: [] }],
+      areas: [{ areaId: 'a1', name: 4, kind: 'floor' }, { areaId: 'a2', name: 6, kind: 'building' }, { areaId: 'a3', name: null, kind: 'floor' }] },
+    { projectId: 'p2', name: 'Level 2', placeType: 'floor', buildingName: ' Annex ', floors: [{ floorId: 'f2', name: ' Ground ', level: 0, rooms: [] }] },
+    { projectId: 'p3', name: 'Shed', floors: [{ floorId: 'f3', level: 0, rooms: [] }] },
+  ] as unknown as Project[]
+  assert.deepEqual(hierarchyNameCandidates(places, 'floor'), ['3', '4', '5', 'Ground', 'Level 2'])
+  assert.deepEqual(hierarchyNameCandidates(places, 'building'), ['12', '6', 'Annex'])
+  assert.equal(normalizedHierarchyName(12), '12')
+  assert.equal(normalizedHierarchyName(' Annex '), 'annex')
+  assert.equal(normalizedHierarchyName(undefined), '')
+  for (const [value, text] of [[5, '5'], [0, '0'], [null, ''], [undefined, ''], [' Kitchen ', ' Kitchen ']] as const) assert.equal(textOf(value), text)
+  // viewer.ts asks the module, with no copy of its own that calls trim() on a name.
+  const viewer = read('src/viewer/viewer.ts')
+  assert.match(viewer, /^import \{ hierarchyNameCandidates, normalizedHierarchyName \} from '\.\/place-hierarchy\.ts'$/m)
+  assert.doesNotMatch(viewer, /function (hierarchyNameCandidates|normalizedHierarchyName)\(/)
 })
 
 test('a map popup whose address is not text is drawn, so the pins after it are too', async () => {
