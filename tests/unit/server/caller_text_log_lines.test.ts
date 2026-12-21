@@ -7,10 +7,13 @@
  *   - POST /client-logs: the entry's level and msg. client-logs.jsonl still holds the text as it was sent, JSON-encoded.
  *   - POST /process-scan: the action of a request that names no scan; the action and filename of one that does.
  *   - /rtc-signal: a capture member's clientId, when it joins, reconnects and leaves.
+ *   - POST /upload-scan: the field name of a crop part it leaves out, and the sessionId of the sidecar it keeps, which
+ *     GET /worlds/:slug/frames/:scanId prints when that session has no folder.
  *   - scripts/logs-watch.mjs: a record's level and msg, read from client-logs.jsonl.
  */
 import { assert, assertEquals } from './assert.ts'
 import { type RunningServer, startServer } from './server_core_harness.ts'
+import { emptyGlb } from './georef_server_support.ts'
 import { spawn } from 'node:child_process'
 import * as fs from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
@@ -114,6 +117,37 @@ test('a /rtc-signal capture clientId prints on one line with control characters 
     second.ws.close()
     await second.closed
     assertEquals((await logLine(server, ') left room "r1"')).trim(), `[rtc] capture (${shown}) left room "r1"`)
+    assertNothingForged(server.log())
+  } finally {
+    await server.stop()
+  }
+})
+
+test('an uploaded crop field name and sidecar sessionId print on one line with control characters escaped', async () => {
+  const server = await startServer()
+  try {
+    const form = new FormData()
+    form.append('file', new Blob([emptyGlb()], { type: 'model/gltf-binary' }), 'forged.glb')
+    form.append('metadata', JSON.stringify({ sessionId: `sess${FORGED}` }))
+    // The form sends each line break in a field name as CRLF, encoded as %0D%0A, and the server's form parser decodes it.
+    form.append(`crop:x${FORGED}`, new Blob([new Uint8Array([0xff, 0xd8, 0xff])], { type: 'image/jpeg' }), 'crop.jpg')
+    const upload = await server.request('POST', '/upload-scan', { body: form })
+    assertEquals(upload.status, 200, upload.text)
+    const crops = await logLine(server, '[scan] Left out 1 crop(s)')
+    const fieldEscaped = '\\r\\n[portal-auth] admin@example.com signed in via Companion Account\\u001b[2J\\r\\n'
+    assertEquals(crops.trim(), `[scan] Left out 1 crop(s) of forged.glb: crop:x${fieldEscaped}: not an objectId`)
+
+    const world = await server.get('/worlds/default')
+    const scan = world.json<{ scans: Array<{ scanId: string; filename: string }> }>().scans
+      .find((candidate) => candidate.filename.endsWith('_forged.glb'))
+    assert(scan !== undefined, `the upload is not in the default world: ${world.text}`)
+    const frames = await server.get(`/worlds/default/frames/${encodeURIComponent(scan.scanId)}`)
+    assertEquals(frames.status, 200, frames.text)
+    const missing = await logLine(server, '[frames] scan ')
+    assert(
+      missing.includes(`names session 'sess${FORGED_ESCAPED}', which has no directory`),
+      `the stored session id is not on one escaped line: ${JSON.stringify(missing)}`,
+    )
     assertNothingForged(server.log())
   } finally {
     await server.stop()

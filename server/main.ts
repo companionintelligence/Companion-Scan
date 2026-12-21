@@ -1558,8 +1558,8 @@ app.post('/upload-scan', async (c) => {
 
     // The detections' photo crops, each its own `crop:<objectId>` part, stored as `<name>.crops/<objectId>.jpg`; the
     // GLB's references to them are written under the name the scan gets (server/scan_crops.ts). A refused crop never
-    // refuses the scan.
-    if (cropsRefused.length > 0) console.warn(`[scan] Left out ${cropsRefused.length} crop(s) of ${safeName}: ${cropsRefused.slice(0, 5).join('; ')}`)
+    // refuses the scan. A refused part is named by its form field name, which is the caller's text.
+    if (cropsRefused.length > 0) console.warn(`[scan] Left out ${cropsRefused.length} crop(s) of ${safeName}: ${escapeControlChars(cropsRefused.slice(0, 5).join('; '))}`)
     const cropIds = new Set(crops.keys())
 
     // A scan sent again for the capture session it was made in (the Quest app's resave after a tag edit) is stored over
@@ -9010,8 +9010,9 @@ async function frameObservationsForScan(scan: ScanManifest, limit: number): Prom
   // are different failures and only one of them is a bug, so say which.
   const dir = await resolveSessionDirFor(scan.sessionId)
   if (!dir) {
+    // The session id comes from the sidecar the upload sent, so it is the caller's text.
     console.warn(
-      `[frames] scan ${scan.scanId} names session '${scan.sessionId}', which has no directory under ` +
+      `[frames] scan ${scan.scanId} names session '${escapeControlChars(scan.sessionId)}', which has no directory under ` +
       `${SESSIONS_DIR}. Its keyframes are unreachable — the id is stale or was never a server session.`,
     )
     return { frames: [], total: 0 }
