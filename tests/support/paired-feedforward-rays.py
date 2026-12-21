@@ -1,5 +1,6 @@
 """Score two depth candidates only on the same source pixels in each calibrated centre view."""
 import argparse
+import base64
 import importlib.util
 import json
 from pathlib import Path
@@ -38,17 +39,27 @@ def project(row, result, mode):
     return keys, points
 
 
-def compare(target, first, second):
+def compare(target, first, second, *, error_maps=None):
     """The point order and the count of valid predictions can differ."""
+    if error_maps is not None:
+        depth.stereo.require(target.shape == (480, 640, 3), "Error maps require 640 × 480 reference images")
     target = target.reshape(-1, 3)
     keys, a, b = np.intersect1d(first[0], second[0], return_indices=True, assume_unique=True)
     ok = np.isfinite(target[keys]).all(axis=1)
     reference = target[keys[ok]]
+    if error_maps is not None:
+        y, x = np.divmod(keys[ok], 640)
+        pixel = (y // 4) * 160 + x // 4
     out = dict(matched=len(reference))
     for model, (indices, xyz), order in zip(MODELS, (first, second), (a, b)):
         errors = np.linalg.norm(reference - xyz[order[ok]], axis=1)
+        near, far = errors < .025, errors > .100
         out[model] = dict(eligible=int(np.isfinite(target[indices]).all(axis=1).sum()),
-                          under25mm=int((errors < .025).sum()), over10cm=int((errors > .100).sum()))
+                          under25mm=int(near.sum()), over10cm=int(far.sum()))
+        if error_maps is not None:
+            codes = np.zeros(160 * 120, dtype=np.uint8)
+            codes[pixel] = np.where(near, 1, np.where(far, 3, 2))
+            error_maps[model] = base64.b64encode(codes).decode("ascii")
     return out
 
 
@@ -59,7 +70,7 @@ def aggregate(items):
     return counts
 
 
-def score_room(fixture, baseline, mapped):
+def score_room(fixture, baseline, mapped, *, error_maps=None):
     manifests = [json.loads(depth.stereo.read(p / "predictions.json")) for p in (baseline, mapped)]
     identities = [depth.predictor(m) for m in manifests]
     depth.stereo.require(identities[0]["model"] == depth.MODEL and "mode" in identities[1],
@@ -76,18 +87,25 @@ def score_room(fixture, baseline, mapped):
         row = rows[index]
         target = depth.sweeps.read_reference(fixture, row, index == 72)
         frame = dict(index=index, stereoScale={k: r[4] for k, r in zip(MODELS, (left, right))})
+        maps = {mode: {} for mode in MODES} if error_maps is not None else {}
         for mode in MODES:
-            frame[mode] = compare(target, project(row, left, mode), project(row, right, mode))
+            frame[mode] = compare(target, project(row, left, mode), project(row, right, mode),
+                                  error_maps=maps.get(mode))
+        if error_maps is not None:
+            error_maps.append(dict(index=index, **maps))
         frames.append(frame)
     return dict(models=dict(zip(MODELS, identities)), frames=frames,
                 **{mode: aggregate([f[mode] for f in frames]) for mode in MODES})
 
 
-def evaluate(fixtures, baseline, mapped):
+def evaluate(fixtures, baseline, mapped, *, error_maps=None):
     rooms = {}
     for folder in sorted(fixtures.iterdir()):
         if folder.is_dir():
-            rooms[folder.name] = score_room(folder, baseline/folder.name, mapped/folder.name)
+            frames = [] if error_maps is not None else None
+            rooms[folder.name] = score_room(folder, baseline/folder.name, mapped/folder.name, error_maps=frames)
+            if error_maps is not None:
+                error_maps[folder.name] = frames
     depth.stereo.require(bool(rooms), "No rooms to score")
     depth.stereo.require(all(r["models"] == next(iter(rooms.values()))["models"] for r in rooms.values()),
                          "Models or conditioning changed between rooms")
@@ -101,8 +119,13 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("fixtures", "baseline", "mapped", "output"):
         parser.add_argument(name, type=Path)
+    parser.add_argument("--error-maps", type=Path, help="Write 160 × 120 per-ray error categories as base64 JSON")
     args = parser.parse_args()
-    result = evaluate(args.fixtures, args.baseline, args.mapped)
+    maps = {} if args.error_maps else None
+    result = evaluate(args.fixtures, args.baseline, args.mapped, error_maps=maps)
     with args.output.open("x") as f:
         f.write(json.dumps(result, indent=2, allow_nan=False)+"\n")
+    if args.error_maps:
+        with args.error_maps.open("x") as f:
+            json.dump(maps, f, allow_nan=False)
     print(json.dumps(result["totals"]))

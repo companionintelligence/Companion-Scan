@@ -83,7 +83,10 @@ Use one subdirectory per room, named identically in each input root. The fixture
 
 ```sh
 "$PY" tests/support/paired-feedforward-rays.py \
-  "$WORK/sweeps" "$WORK/baseline" "$WORK/mapped" "$WORK/paired.json"
+  "$WORK/sweeps" "$WORK/baseline" "$WORK/mapped" "$WORK/paired.json" \
+  --error-maps "$WORK/error-maps.json"
 ```
+
+For 640 × 480 references, the optional `--error-maps` file preserves each scored ray's location. Look up the room name, frame position, mode and model in that order. Decode the base64 string into a 160 × 120 row-major array of unsigned bytes. Each cell at `(x, y)` corresponds to the source pixel at `(4x, 4y)`. A zero means the reference or either estimate was unavailable. Codes 1, 2 and 3 mean below 25 mm, 25–100 mm inclusive and above 100 mm respectively. Omit the flag for other resolutions.
 
 The [paired evaluator](../../tests/support/paired-feedforward-rays.py) uses the [depth evaluator](../../tests/support/score-feedforward-depth.py) to validate the saved inputs and fit scale from odd stereo rows. It scores the four centre views on a separate four-pixel grid, once at raw scale and again after stereo scaling. A view without a usable scale contributes only to the raw result. Read `totals`, `rooms` and each room’s `frames` in the new JSON file. For each mode, divide `under25mm` or `over10cm` by `matched` to compare Euclidean error on the same valid rays. A zero denominator means there is no comparison. Also report each model's `eligible` count before intersection so missing predictions stay visible. These fractions measure ray accuracy. Use the separate depth evaluator for coverage of unique surface cells. The [pairing tests](../../tests/unit/python/test_paired_feedforward_rays.py) cover missing and reordered pixels, unsupported views and strict threshold boundaries.
