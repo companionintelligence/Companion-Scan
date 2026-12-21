@@ -66,7 +66,9 @@ function entrypoint({ uid = 0, env = {}, findFails = false }: { uid?: number; en
 test('as root it gives node the default data folders, changing only what node does not own and following no link, then runs the command as node', () => {
   const run = entrypoint()
   assert.equal(run.status, 0, run.out)
-  assert.deepEqual(run.walked, ['./scans', './worlds', './summaries', './.runtime'])
+  // .runtime/tls on its own as well: DEPLOY.md keeps the certificate on a volume there, which the walk of .runtime does not
+  // enter (-xdev), so a key a root server made would stay root's and HTTPS would not start.
+  assert.deepEqual(run.walked, ['./scans', './worlds', './summaries', './.runtime', './.runtime/tls'])
   for (const dir of run.walked) assert.ok(existsSync(join(run.cwd, dir)), `${dir} is made when missing, as the server would`)
   for (const call of run.finds) {
     assert.match(call, / -xdev \\?\( ! -user node -o ! -group node \\?\) -exec chown -h node:node \{\} \+$/, call)
@@ -128,6 +130,10 @@ test('the folders it gives are every data folder the server writes, by the setti
     assert.ok(fallback.startsWith('./.runtime/'), fallback)
   }
   assert.match(readFileSync(join(ROOT, 'server', 'https_listen.ts'), 'utf8'), /DEFAULT_TLS_DIR = '\.\/\.runtime\/tls'/)
+  assert.ok(entry.includes('"${TLS_DIR:-./.runtime/tls}"'), 'the entrypoint gives the TLS folder the server uses when TLS_DIR is unset')
+  for (const file of ['Dockerfile', join('docs', 'operations', 'DEPLOY.md')]) {
+    assert.match(readFileSync(join(ROOT, file), 'utf8'), /-v cscan-tls:\/app\/\.runtime\/tls\b/, `${file} keeps the certificate on a volume of its own`)
+  }
 })
 
 test('the Docker image starts the server through the entrypoint, with no USER line, so the first step can be root', () => {

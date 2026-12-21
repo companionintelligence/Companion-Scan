@@ -32,8 +32,10 @@ give() {
   find "$1" -xdev \( ! -user node -o ! -group node \) -exec chown -h node:node {} + || given=0
 }
 
+# The TLS folder is named even when TLS_DIR is unset: the Dockerfile and docs/operations/DEPLOY.md keep the certificate
+# on a volume of its own at .runtime/tls, which the walk of .runtime does not enter, being another file system.
 for dir in "${SCANS_DIR:-./scans}" "${SESSIONS_DIR:-}" "${PROJECT_MEDIA_DIR:-}" "${WORLDS_DIR:-./worlds}" \
-  "${SUMMARIES_DIR:-./summaries}" ./.runtime "${TLS_DIR:-}" "${WORKER_GROUPS_DIR:-}" "${TILE_CACHE_DIR:-}"; do
+  "${SUMMARIES_DIR:-./summaries}" ./.runtime "${TLS_DIR:-./.runtime/tls}" "${WORKER_GROUPS_DIR:-}" "${TILE_CACHE_DIR:-}"; do
   give "$dir"
 done
 # PROJECTS_FILE unset keeps the Places file in the worlds folder (server/places_file.ts).
