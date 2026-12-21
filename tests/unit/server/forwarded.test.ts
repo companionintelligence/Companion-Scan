@@ -182,6 +182,24 @@ test('X-Forwarded-For is walked back from the peer past trusted proxies only, so
   assertEquals(client('127.0.0.1', ''), '127.0.0.1')
 })
 
+test('chain: every address the reading believed, from the peer back to the client (from an untrusted peer, that peer alone)', () => {
+  const proxies = trustedProxies('172.18.0.2/32')
+  const read = (peer: string, forwardedFor: string) =>
+    readForwarded({ peer, url: 'http://localhost:8000/', header: headers({ 'x-forwarded-for': forwardedFor }) }, proxies, TAILNET_HOSTS)
+  assertEquals(read('203.0.113.7', '127.0.0.1').chain, ['203.0.113.7'], 'an untrusted peer: its header is not read')
+  assertEquals(read('127.0.0.1', '').chain, ['127.0.0.1'])
+  // Vite on this machine, behind a tunnel on this machine that named an internet client: Vite appended the tunnel's address.
+  assertEquals(read('127.0.0.1', '203.0.113.7,::1').chain, ['127.0.0.1', '::1', '203.0.113.7'])
+  // A caller that reached Vite from an internet address and wrote 127.0.0.1 itself: the walk stops at the caller.
+  assertEquals(read('127.0.0.1', '127.0.0.1,198.51.100.9').chain, ['127.0.0.1', '198.51.100.9'])
+  assertEquals(read('127.0.0.1', '10.0.0.4, 172.18.0.2, ::ffff:127.0.0.1').chain, ['127.0.0.1', '::ffff:127.0.0.1', '172.18.0.2', '10.0.0.4'])
+  assertEquals(read('127.0.0.1', '198.51.100.9, garbage').chain, ['127.0.0.1'], 'an entry that is not an address ends it')
+  for (const forwardedFor of ['', '203.0.113.7,::1', '127.0.0.1,198.51.100.9', '10.0.0.4, 172.18.0.2']) {
+    const seen = read('127.0.0.1', forwardedFor)
+    assertEquals(seen.chain.at(-1), seen.clientAddress, `the last is the client: ${forwardedFor}`)
+  }
+})
+
 test('X-Forwarded-Proto: the last entry, the one the trusted proxy wrote, decides', () => {
   const https = (proto: string | undefined, url = 'http://localhost:8000/') =>
     readForwarded({ peer: '127.0.0.1', url, header: headers(proto === undefined ? {} : { 'x-forwarded-proto': proto }) }, trustedProxies(undefined), TAILNET_HOSTS).https

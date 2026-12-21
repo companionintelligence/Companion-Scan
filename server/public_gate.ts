@@ -21,8 +21,10 @@
  * 10/8, 172.16/12, 192.168/16, 169.254/16, 100.64/10 (carrier-grade NAT, where a tailnet's addresses are), fc00::/7
  * (unique local, a tailnet's IPv6 among them) and fe80::/10, also as IPv4-mapped IPv6. A request is from the internet
  * when any of these holds:
- *  - its client address is anything else, or cannot be read;
- *  - it carries the headers a Cloudflare tunnel's edge adds (`cf-connecting-ip`, `cf-ray`);
+ *  - an address forwarded.ts believed is anything else, or cannot be read: the client's and, from a trusted proxy, each
+ *    proxy between the client and this server as well (its `chain`);
+ *  - it carries the headers a Cloudflare tunnel's edge adds (`cf-connecting-ip`, `cf-ray`), or the one Tailscale Funnel
+ *    adds (`Tailscale-Funnel-Request`, which `tailscale serve` sets on a Funnel request and deletes from any other);
  *  - it came from a peer forwarded.ts does not trust, and an address in its X-Forwarded-For or X-Real-IP is not private.
  *
  * The last rule is for a proxy that is not listed in HUB_TRUSTED_PROXY_CIDRS. Its forwarded headers are not believed, so
@@ -32,15 +34,23 @@
  * passed over. A proxy that is listed is read as forwarded.ts reads it, the same for sign-in, the per-address budgets and
  * this gate, so a proxy in front of the server belongs in that list.
  *
- * What the gate cannot see is a relay that names no client. One that reaches the server from a private address and
- * writes neither header (a TCP port forward, or a proxy set up to send neither) looks private, and every request through
- * it passes. This is a backstop, not sign-in.
+ * A source checkout serves the page through Vite on this machine. A tunnel there (Tailscale Funnel, ngrok, Caddy)
+ * reaches Vite from loopback. Vite keeps the X-Forwarded-For such a tunnel writes and appends the address it saw
+ * (vite.config.ts), so the client is the one the tunnel named and an internet one is refused. A caller that reaches Vite
+ * from another address is that address, whatever it wrote before it: one that writes 127.0.0.1 from an internet address
+ * is refused. Every believed hop counts, so a proxy listed in HUB_TRUSTED_PROXY_CIDRS at an internet address makes every
+ * request through it from the internet, even when it passes on a client's own X-Forwarded-For that names this machine.
+ *
+ * What the gate cannot see is a relay that names no client. One that reaches the server, or Vite, from a private address
+ * and writes neither header (a TCP port forward, or a proxy set up to send neither) looks private, and every request
+ * through it passes. In front of Vite, what its client wrote in X-Forwarded-For is then read as the relay's word. This is
+ * a backstop, not sign-in.
  *
  * On a Companion Hub the rule changes nothing that works. Traefik is in HUB_TRUSTED_PROXY_CIDRS. Private VPN's
  * `tailscale serve` reaches the app from a bridge address the Hub does not list, and sets X-Forwarded-For to the
  * visitor's tailnet address, which is private, or, for a Funnel request, to the public client's.
  *
- * Tests: tests/unit/server/public_gate.test.ts.
+ * Tests: tests/unit/server/public_gate.test.ts and sign_in_vite_server.test.ts (the gate behind the real Vite).
  */
 import type { Context } from 'hono'
 import { BlockList, isIP } from 'node:net'
@@ -62,6 +72,9 @@ export const PUBLIC_REFUSAL = 'This Scan answers its own network only while sign
 export const PUBLIC_GATE_LINE = 'SCAN_REQUIRE_AUTH=public: with sign-in off, the data and world routes answer this machine ' +
   `and private networks only. List a proxy in front of this server in ${TRUSTED_PROXIES_VARIABLE}. A relay that names no ` +
   'client in X-Forwarded-For or X-Real-IP, such as a TCP port forward, makes every request through it look private.'
+
+/** The headers an internet edge adds, read only to refuse: a Cloudflare tunnel's and Tailscale Funnel's (above). */
+const EDGE_HEADERS = ['cf-connecting-ip', 'cf-ray', 'tailscale-funnel-request'] as const
 
 /** The headers a proxy names its client in, read only to refuse: X-Forwarded-For's list, or X-Real-IP's one address. */
 const CLIENT_HEADERS = ['x-forwarded-for', 'x-real-ip'] as const
@@ -110,8 +123,8 @@ export function isPrivateAddress(address: string): boolean {
   }
 }
 
-/** What the gate needs of forwarded.ts's reading of a request: the client's address, and whether the peer is trusted. */
-export type ClientReading = Pick<ForwardedRequest, 'clientAddress' | 'trusted'>
+/** What the gate needs of forwarded.ts's reading of a request: every address it believed and whether the peer is trusted. */
+export type ClientReading = Pick<ForwardedRequest, 'chain' | 'trusted'>
 
 /** Whether X-Forwarded-For or X-Real-IP names an address that is not private. Entries that are not addresses are passed over. */
 export function namesInternetClient(c: ForwardedRequestLike): boolean {
@@ -127,8 +140,9 @@ export function namesInternetClient(c: ForwardedRequestLike): boolean {
 
 /** Whether a request came in from the internet (above). `seen` is forwarded.ts's reading of it. */
 export function isFromInternet(c: ForwardedRequestLike, seen: ClientReading): boolean {
-  if (c.req.header('cf-connecting-ip') !== undefined || c.req.header('cf-ray') !== undefined) return true
-  if (!isPrivateAddress(seen.clientAddress)) return true
+  if (EDGE_HEADERS.some((name) => c.req.header(name) !== undefined)) return true
+  // The client's address is the last in the chain. The proxies it came through are the others.
+  if (seen.chain.length === 0 || !seen.chain.every(isPrivateAddress)) return true
   // From a peer forwarded.ts does not trust, the client's address is the peer's own. A proxy there that forwarded the
   // request for an internet address is refused, as a request from that address would be (above).
   return !seen.trusted && namesInternetClient(c)
