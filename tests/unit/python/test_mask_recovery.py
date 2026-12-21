@@ -141,6 +141,20 @@ class MaskRecoveryTests(unittest.TestCase):
         self.assertEqual(len(photo["instances"]), 1)
         np.testing.assert_array_equal(bitmap(photo["instances"][0]), mask | bitmap(repair))
 
+    def test_crop_cannot_turn_a_registered_trunk_into_an_independent_vote(self):
+        mask = np.zeros((200, 320), bool)
+        mask[20:170, 100:170] = True
+        mask[90:120, 125:145] = False
+        trunk = encode_instance(dict(label="tree trunk", confidence=.34), mask, .81)
+        trunk["confirmation"] = "registered:kf-00000.jpg"
+        photo = frame("two", b"x", trunk)
+        proposal = dict(label="tree trunk", confidence=.45, confirmation="crop:tree trunk")
+        repair = item("tree trunk", 125, 85, 20, 40, score=.45)
+        _refine(photo, repair, proposal, encode_instance, None, [], None, 12)
+        self.assertEqual(photo["instances"][0]["confirmation"], "registered:kf-00000.jpg")
+        np.testing.assert_array_equal(bitmap(photo["instances"][0]), mask)
+        self.assertFalse(_can_refine(photo["instances"], proposal, [], 12, encode_instance))
+
     def test_a_single_competing_detection_cannot_displace_a_stump(self):
         old = item("tree stump", 230, 65, 60, 60, score=.32)
         photo = frame("one", b"x", old)

@@ -172,18 +172,23 @@ def _can_segment(frame, prompts, focus, limit):
                and _can_add(frame, focus, limit, p["confidence"]) for p in prompts)
 
 
+def _registered_prompt(item):
+    return str(item.get("confirmation", "")).startswith("registered:")
+
+
 def _can_refine(items, proposal, sources, limit, encode):
     """Mirror necessary preconditions of _refine before spending a SAM decode."""
     label, score = proposal["label"], proposal["confidence"]
+    local = (it for it in items if not _registered_prompt(it))
     if label == "fallen log":
         return len(items) < limit and any(it["label"] == label and it.get("recoveredAtScale") and
-                                          it["review"] == ["needs-another-view"] for it in items)
+                                          it["review"] == ["needs-another-view"] for it in local)
     if label == "tree trunk":
         return encode is not None and any(it["label"] == label and not it["review"] and
-                                          score >= it["detectorScore"] + .03 for it in items)
+                                          score >= it["detectorScore"] + .03 for it in local)
     if label == "rock":
         return (any(it["label"] == "tree stump" and not it["review"] and
-                    score >= it["detectorScore"] + .08 for it in items) and
+                    score >= it["detectorScore"] + .08 for it in local) and
                 any(it["label"] == "rock" and not it["review"] and .70 <= it["predictedIoU"] <= 1
                     for other, view in sources if view is not None for it in other["instances"]))
     return False
@@ -261,6 +266,10 @@ def _refine(frame, candidate, proposal, encode, target, sources, cv2, limit):
     if len(matches) != 1:
         return
     index, old, common = matches[0]
+    # The crop cannot vouch for the entire outline projected from a neighbour.
+    # Preserve that provenance even when another local mask allowed this batch.
+    if _registered_prompt(old):
+        return
     evidence = dict(confidence=candidate["detectorScore"], predictedIoU=quality, bboxPx=candidate["bboxPx"])
     if label == "fallen log" and old["label"] == label:
         if (len(items) >= limit or old["review"] != ["needs-another-view"] or
