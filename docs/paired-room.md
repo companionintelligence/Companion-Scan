@@ -13,14 +13,23 @@ distinctive corner for A and another spot about two metres away for B.
    ten-minute timer ends. Check the destination. One code selects one walk.
    It cannot sign anyone in or grant access to a different account. A server
    restart, reference change or deleted room means you need a new code.
-3. Load the Quest room and check the outline. **Start + room** includes
-   the approved planes when you stop and save. Mesh requires a separate choice.
-   Check the camera stays inside the measured room. A photos-only walk can
-   still be saved without a measured plan.
-4. Mark A then B in the same order on each device. Take in the floor, two
-   adjoining walls and ceiling. In the phone Finish screen choose **Mark two
-   floor spots** if needed. Check for **Sync point ready** and choose **Save
-   with sync point**. **Save without sync** keeps that walk separate.
+3. On Quest choose **Enable camera** and **Allow room** if prompted.
+   With permission and tracking, the [idle scanner reads the saved Quest room](../meta/app/src/test/java/com/companionintelligence/scan/quest/RoomSetupTest.kt)
+   automatically. If needed, complete **Space Setup**. Check the outline. Choose
+   **Start scan**, verify the destination, then choose **Start + room**. Mesh sharing
+   requires a separate choice. **Photos only** skips the plan and floor marks.
+4. Mark A then B in the same order on each device. On Quest choose **Sync point**.
+   Point with your free hand. Wait for **Ready**, [pinch thumb to index finger](../meta/app/src/test/java/com/companionintelligence/scan/quest/HandPinchTest.kt)
+   and release fully. Repeat on the same floor at least 60 cm away. A or the
+   trigger also places a mark. Check **Sync point set** and both map numbers.
+   Take in the floor, two adjoining walls and ceiling.
+   - On Quest, **Stop & save** [pauses new photos](../meta/app/src/test/java/com/companionintelligence/scan/quest/capture/CaptureGatesTest.kt)
+     if the pair is incomplete. Choose **Resume to mark floor** to start or
+     **Resume to mark 2** to keep mark 1 and finish. **Resume scan** continues
+     the walk. **Save without sync**
+     keeps this walk separate. [Stop options](../meta/app/src/test/java/com/companionintelligence/scan/quest/ControlPanelScreensTest.kt)
+   - On the phone Finish screen choose **Mark two floor spots** if needed.
+     Check for **Sync point ready** and choose **Save with sync point**.
 5. In the signed-in browser open **Capture status** at `/capture/console`.
    Check each saved point and direction and its floor plan. The photo count
    alone cannot verify a match. If a point was rejected, check tracking and
@@ -29,6 +38,17 @@ distinctive corner for A and another spot about two metres away for B.
    arrows and wall agreement before overlaying. A combined GLB is a new
    export. Keep both originals for edits and follow-up work. A comparison
    bookmark lasts for the browser tab and is checked again when you reopen it.
+
+### If the phone says tracking shifted
+
+**Save this part** keeps the earlier part and begins a new one. Hold the
+phone steady until the floor is visible again. Mark A and B again in the
+same order. A tag named **Sync point** on the earlier part may still be
+visible even when the direction is no longer valid. Use the part whose
+saved room and floor plan both confirm the mark. Leave the others separate.
+
+The [interruption checklist](release/device-load.md#test-a-tracking-interruption-separately)
+covers photo counts and how to check the saved parts.
 
 See the [phone tests](../tests/unit/node/shared_room.test.ts),
 [Quest room tests](../meta/app/src/test/java/com/companionintelligence/scan/quest/upload/RoomJoinTest.kt),

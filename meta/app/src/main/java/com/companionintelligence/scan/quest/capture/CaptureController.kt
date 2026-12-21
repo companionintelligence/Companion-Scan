@@ -85,6 +85,13 @@ class CaptureController(
     @Volatile private var camera = CameraState("Camera not opened yet")
     val calibration: CameraCalibration? get() = camera.calibration
     @Volatile private var capturing = false
+    @Volatile private var reviewPaused = false
+
+    /** Leave the session, approved geometry and pending uploads intact. */
+    internal fun pauseForReview(paused: Boolean) {
+        if (capturing) reviewPaused = paused
+    }
+
     @Volatile private var uploading = false
     private class Recording(val generation: Int, val writer: Mq3dreconDatasetWriter, val lens: CameraCalibration)
     @Volatile private var dataset: Recording? = null
@@ -171,6 +178,7 @@ class CaptureController(
             datasetBacklog = datasetBacklog.get(),
             visionReady = vision.status is VisionStatus.Ready && visionIdle.get(),
             visionDue = { visionGate.due(realtime) },
+            reviewPaused = reviewPaused,
         )
         if (plan.datasetDropped) datasetFramesDropped.incrementAndGet()
         if (!plan.any) return
@@ -238,6 +246,7 @@ class CaptureController(
         tagError = false
         lastVision = null
         uploading = upload
+        reviewPaused = false
         capturing = true
         if (datasetDir != null) {
             val baseRealtime = SystemClock.elapsedRealtimeNanos()
@@ -581,7 +590,9 @@ class CaptureController(
                 datasetBacklog: Int,
                 visionReady: Boolean,
                 visionDue: () -> Boolean,
+                reviewPaused: Boolean = false,
             ): FramePlan {
+                if (reviewPaused) return FramePlan(false, false, false, false)
                 val keyframe = capturing && uploading && keyframeDue()
                 val datasetIsDue = capturing && hasWriter && datasetDue()
                 val dataset = datasetIsDue && datasetBacklog < DATASET_QUEUE

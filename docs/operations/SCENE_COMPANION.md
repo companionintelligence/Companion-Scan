@@ -8,7 +8,7 @@ A useful first question is “What should I scan next?” Move to another part o
 
 ## Continue a conversation
 
-**During a walk**, ask “What changed?” Scan compares the current label counts with the last question’s snapshot on this device. A different angle or a correction can change a count. Clearing the conversation discards that baseline. [Live comparison tests](../../tests/mock-rescan-guide.spec.ts)
+**During a walk**, leave the green orb panel open after an answer and take another view. Ask “What changed?” for a comparison on this device. A different angle or a correction can change a count. To ask the Scan server about the last view, follow [Compare live counts](#compare-live-counts). [Local comparison tests](../../tests/mock-rescan-guide.spec.ts)
 
 **For saved walks**, start at the whole Place in the desktop editor. Choose **Show → Scans → The ones you tick** and leave exactly two scans with different capture times checked. Open **Ask Companion**, choose **Compare these scans** and press **Send**. Scan compares counts of positioned labels from earlier to later. A difference alone cannot establish whether an object moved. [Selecting two scans](../../tests/mock-scene-companion.spec.ts) · [Saved comparison tests](../../tests/unit/server/scene_agent_routes.test.ts)
 
@@ -16,13 +16,29 @@ The scanner refreshes its suggested tasks from the current tags when you reopen 
 
 Use the [22 scanner rehearsals](../product/SCANNER_REHEARSALS.md) to try follow-ups and off-camera matches. The same suite includes [separate editor checks](../../tests/mock-scene-companion.spec.ts).
 
+## Compare live counts
+
+The following examples use the scanner client and server with the [inventory and comparison changes](../roadmap.md#release-gates). Check the features on both ends when testing a build.
+
+1. While tracking, send a connected question such as “What items are in this scan?” Wait for the answer. Keep Ask open and look at a second angle.
+2. Send “What changed since the previous view?” The scanner can now include the previous sighting counts and review flags with the current summary. Scan compares categories on the server. **Unlisted** means the count is unknown. The flagged sightings are already included in the total.
+3. Check the changed labels in **Things**. A second sighting can show the same object. To establish movement across saved visits, review [both walks](../product/SCAN_A_ROOM.md#compare-walks).
+
+Only the **next question** can reuse that summary. After a local command, cancellation, failed request, closed panel, hidden page or gap in tracking, send a new connected question before comparing again. The client omits the comparison details from subsequent chat history. Ordinary follow-ups use current counts. [Scanner tests](../../tests/mock-rescan-guide.spec.ts) · [Request and history checks](../../tests/unit/node/scene_client.test.ts) · [Route tests](../../tests/unit/server/scene_agent_routes.test.ts)
+
+## Plan a kit from sightings
+
+Try “Each kit needs a binder, two pencils and one camera. How many complete kits can I make?” Follow with “What do I need for four kits?” Check the latest counts, flagged tags and shortages for **each** category. A kit estimate assumes distinct sightings. A partial list or missing ingredient needs another look. Check quantities and condition in person before handing anything over. The [inventory tests](../../tests/unit/server/scene_agent_inventory.test.ts) cover these English prompts, revised targets and ambiguous requests.
+
+For a coaching prompt, ask “How can I teach a trainee to check the packing list?” Have the trainee demonstrate the check. To rehearse a count against a saved walk, use the separate [read-only MCP exercise](AGENT_MCP.md#rehearse-an-inventory-handoff). The [pilot plan](../product/SCENE_COACH.md) describes proposed instructor tools and the limits of simulator scores.
+
 ## Guide a walk
 
 1. In the phone or browser scanner, send “What should I scan next?” to start guidance in the camera. Reopen Ask to read the response. **Guide rescan** and “Guide me” start the guide locally. It checks tracking, surfaces, uncertain detections and coverage. In an immersive WebXR session use **More → Guide**. Use **End guide** to return to the regular controls.
 2. Try “Highlight chairs” or choose **Find a tag** and select a name. The camera automatically marks matching tags. If the tag is outside the view, follow the direction when available or open **List**. Unplaced objects may only appear in Things. A repeated label can represent multiple detections of one object.
 3. When prompted, take a new view. The guide distinguishes a new sighting from a changed label and pauses if tracking is lost. Use **Next** to move on. If a surface is out of reach, **Skip** defers that prompt for this guide. The measured count stays unchanged. Restart the guide to revisit it. Use **Dismiss guide** to stop. [Surface and tracking tests](../../tests/unit/node/rescan_guide.test.ts)
 
-On Quest, use the wrist panel’s **Ask** while scanning. **Inventory**, **Rescan** and **Count tag** prepare a question. On supported devices **Dictate** fills the draft with one spoken phrase. Review it and choose **Send**. Use **Find** to inspect an available box in Scene. **Stop & save** stays within reach. [Quest controls](../targets/meta-quest.md) and [WebXR tests](../../tests/mock-webxr-session-panel.spec.ts)
+On Quest, use the wrist panel’s **Ask** while scanning. **Inventory** and **Rescan** prepare a question. [**Count tag**](../../meta/README.md#find-a-tag-without-sending-a-question) counts current tags on the headset. On supported devices **Dictate** fills the draft with one spoken phrase. Review it and choose **Send**. Use **Find** to inspect an available box in Scene. **Stop & save** stays within reach. [Quest controls](../targets/meta-quest.md) and [WebXR tests](../../tests/mock-webxr-session-panel.spec.ts)
 
 ## Change a name in the editor
 
@@ -59,6 +75,17 @@ By default the Hub keeps live scene context for open-ended questions. Some manua
 
 On a browser with an installed on-device recognizer, tap the microphone to dictate a draft. Review it and press Send. **Read aloud** requires a local voice. Typing works when either capability is unavailable. Scan does not install speech packs or fall back to a cloud recognizer. The embedded view uses a lightweight SVG and CSS adaptation of [Companion Avatar’s Green Orb](https://github.com/companionintelligence/companion-avatar/blob/main/docs/avatar.md#drawn-avatars-the-green-orb). The pulse shows activity while composing, thinking and speaking. [Speech tests](../../tests/unit/node/scene_orb.test.ts) · [Dictation and cancellation tests](../../tests/mock-scene-companion.spec.ts) · [Browser local recognition requirement](https://developer.mozilla.org/en-US/docs/Web/API/SpeechRecognition/processLocally)
 
+## If Ask cannot answer
+
+| Symptom | Check |
+| --- | --- |
+| No connected answer | Confirm the signed-in account and the server's [Hub connection](HUB_POOL.md). Check `SCAN_SCENE_AGENT`. For saved questions confirm editor access. A [working facts key](AGENT_MCP.md#keys) is separate. |
+| Earlier counts are missing | Keep Ask open, wait for tracking and a completed connected answer, then ask for the previous view. [Comparison cases](../../tests/mock-rescan-guide.spec.ts) |
+| The wrong room is named | Check the active room and scan filters, then reload after a conflict. [Selection tests](../../tests/mock-scene-companion.spec.ts) |
+| No voice options | Check on-device recognition and playback separately. Continue by typing. [Speech checks](../../tests/unit/node/scene_orb.test.ts) |
+
+For a repeatable issue, record the client and server builds, question, active scope and result with [private details removed](../change-evidence.md). The [HTTP tests](../../tests/unit/server/scene_agent_routes.test.ts) distinguish missing configuration, rejected access and stale data.
+
 ## Direct API
 
 Read `GET /api/scan/v1` for `links.askWalk` and `links.askSaved`. The server publishes the enabled routes and JSON request shapes at `GET /api/scan/v1/openapi.json`. Use an authenticated session or Authorization bearer header. Keep credentials out of URLs. Post JSON up to 32 KiB with a question of up to 1,000 characters. The optional `history` array accepts up to four messages total. The app includes at most two previous question and answer pairs from the same conversation. [Discovery and validation tests](../../tests/unit/server/scene_agent_routes.test.ts) · [History limits](../../tests/unit/node/scene_client.test.ts) · [Multi-turn rehearsal](../../tests/mock-companion-rehearsal.spec.ts)
@@ -77,6 +104,10 @@ Read `GET /api/scan/v1` for `links.askWalk` and `links.askSaved`. The server pub
   }
 }
 ```
+
+For an explicit tracked comparison the client can also send `previousLive`. It contains only `truncated` and up to 32 `observations` with `kind`, `count` and `uncertain`. Include a completed user and assistant pair at the end of `history`. The server rejects a second full live payload, invalid counts, missing tracking or a question outside the [recognized comparison phrases](../../src/shared/previous-live.ts). Both snapshots come from the requester. [Validation cases](../../tests/unit/server/scene_agent_routes.test.ts)
+
+For “Do not use tags. How many chairs are here?”, the server asks for a manual count and returns no evidence or actions. The current summary still goes to the Scan server. Treat the instruction as a constraint on the answer. Use local inspection if you want to avoid sending a question. [Withholding tests](../../tests/unit/server/scene_agent_routes.test.ts) · [Data handling](PRIVACY.md)
 
 **Saved Place** uses `POST /worlds/{slug}/ask`. Replace the slug and IDs with values from the opened Place. Supply `scanId` for one walk, `scanIds` for a selection of up to 64 distinct walks, or omit both to use that Place. A missing requested walk produces a conflict. The client never substitutes the whole Place for a failed selection. [Scope tests](../../tests/unit/server/scene_agent_routes.test.ts)
 

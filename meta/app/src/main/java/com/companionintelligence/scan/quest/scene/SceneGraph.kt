@@ -5,6 +5,7 @@ import com.companionintelligence.scan.quest.pose.PinholeIntrinsics
 import com.companionintelligence.scan.quest.pose.RigidPose
 import com.companionintelligence.scan.quest.pose.Vec3
 import com.companionintelligence.scan.quest.vision.FrameTag
+import java.lang.ref.WeakReference
 import java.util.Collections
 import kotlin.math.abs
 
@@ -16,6 +17,15 @@ private fun Vec3.unit(): Vec3? {
 }
 
 private fun RigidPose.valid() = isFinite() && rotation.norm() in 0.5..1.5
+
+/** Require a head within 35 cm of the finite, vertical opening. A missed wall, a
+ * distant room or a point beside a jamb cannot qualify just by sharing its plane. */
+private fun RoomPlane.atDoor(eye: Vec3?): Boolean {
+    if (eye == null || label != "Door frame" && label != "Door" || corners.size < 3) return false
+    val normal = (corners[1] - corners[0]).cross(corners[2] - corners[0]).unit() ?: return false
+    if (abs(normal.y) > .2 || abs((eye - corners[0]).dot(normal)) > .35) return false
+    return intersection(corners, eye + normal, -normal) != null
+}
 
 /**
  * One bearing observation. Rays are unit directions in Spatial scene axes, all originating at
@@ -56,6 +66,8 @@ data class SceneSnapshot(
     val nodes: List<SceneNode>,
     /** Separate from this photo's detections. Live-only, confirmed markers in the current STAGE. */
     val anchors: List<SceneAnchor> = emptyList(),
+    /** Already aligned. Do not refit these estimates to an empty or unrelated plane set. */
+    internal val doorwayPreview: Boolean = false,
 ) {
     /** Current photo only. A renamed or hidden object must match the scene list and overlay. */
     internal fun liveLabels(editor: BoxEditor?): List<String> =
@@ -101,25 +113,64 @@ class SceneGraph {
     private val tracks = mutableMapOf<Long, Track>()
 
     @Volatile private var evidence: RoomEvidence? = null
+    // MRUK can briefly report no containing room while the wearer leans across a threshold.
+    // Keep only the last visible estimates for display there. The old map cannot supply
+    // new detections, floor marks or approvals. Never retain a strong reference to a mesh.
+    private class Doorway(val opening: RoomPlane, val planes: List<RoomPlane>, val preview: SceneSnapshot)
+    private class Parked(
+        val epoch: Int, val footprint: Set<Long>, val time: Long,
+        val mesh: WeakReference<RoomMesh>?, val fixed: List<Track>, val door: Doorway?,
+    ) {
+        val timeout get() = if (door == null) MAP_GAP_NS else DOORWAY_NS
+        fun sameMesh(current: RoomMesh?) = if (mesh == null) current == null else current != null && mesh.get() === current
+    }
+    private var parked: Parked? = null
 
     // Aggregate diagnostics only. No rays, locations, images or object names leave this tracker.
-    internal data class FitCounts(val surfaces: Int, val rejected: Int, val duplicates: Int)
+    internal data class FitCounts(val surfaces: Int, val rejected: Int, val duplicates: Int,
+        val mapChanges: Int = 0, val restored: Int = 0)
     private var refitNeeded = false
     private var surfaces = 0
     private var rejected = 0
     private var duplicates = 0
+    private var mapChanges = 0
+    private var restored = 0
 
     @Synchronized
-    internal fun fitCounts() = FitCounts(surfaces, rejected, duplicates)
+    internal fun fitCounts() = FitCounts(surfaces, rejected, duplicates, mapChanges, restored)
 
     @Synchronized
-    internal fun room(epoch: Int, planes: List<RoomPlane>, mesh: RoomMesh?) {
+    internal fun room(epoch: Int, planes: List<RoomPlane>, mesh: RoomMesh?, outsideEye: Vec3? = null) {
         if (generation == null) return
+        if (parked?.epoch != epoch) parked = null
         val old = evidence
-        if (old == null && planes.isEmpty()) return
+        if (old == null && planes.isEmpty()) {
+            if (parked?.door?.opening?.atDoor(outsideEye) == false) parked = null
+            return
+        }
         if (old?.epoch == epoch && old.planes == planes && old.mesh === mesh) return
         val next = if (planes.isEmpty()) null else RoomEvidence(epoch, planes, mesh)
+        val waiting = parked
+        if (waiting?.door != null && next != null &&
+            (waiting.footprint != next.footprint || !waiting.sameMesh(mesh))) parked = null
         if (old?.footprint != next?.footprint || old?.epoch != next?.epoch || old?.mesh !== next?.mesh) {
+            val last = live
+            if (old != null) mapChanges++
+            if (parked == null && old != null && old.epoch == epoch && last != null && last.epoch == epoch &&
+                old.footprint.isNotEmpty() && old.footprint != next?.footprint) {
+                val fixed = tracks.values.filter { it.anchor?.estimated == true }
+                if (fixed.isNotEmpty()) {
+                    val opening = if (next == null && outsideEye != null) old.planes.firstOrNull { it.atDoor(outsideEye) } else null
+                    val door = opening?.let {
+                        val inside = old.planes.singleOrNull { it.label == "Floor" && !it.extentOnly } ?: return@let null
+                        val markers = last.anchors.filter { a ->
+                            a.estimated && intersection(inside.corners, a.center, -Vec3.Y) != null
+                        }
+                        Doorway(it, old.planes, last.copy(nodes = emptyList(), anchors = frozen(markers), doorwayPreview = true))
+                    }
+                    parked = Parked(epoch, old.footprint, last.timestampNs, old.mesh?.let { WeakReference(it) }, fixed, door)
+                }
+            }
             tracks.clear()
             live = null
         }
@@ -138,10 +189,13 @@ class SceneGraph {
     internal fun stop() {
         generation = null
         evidence = null
+        parked = null
         refitNeeded = false
         surfaces = 0
         rejected = 0
         duplicates = 0
+        mapChanges = 0
+        restored = 0
         tracks.clear()
         live = null
     }
@@ -158,8 +212,14 @@ class SceneGraph {
     fun history(): List<SceneSnapshot> = saved
 
     @Synchronized
-    fun snapshot(nowNs: Long): SceneSnapshot? =
-        live?.let { frame ->
+    fun snapshot(nowNs: Long): SceneSnapshot? {
+        val held = parked
+        val door = held?.door
+        // Bridge the interval between a successful room read and the next vision frame
+        // only for identical geometry. A changed outline must pass the worker's fit first.
+        if (door != null && nowNs - held.time in 0L..held.timeout &&
+            (evidence == null || evidence?.planes == door.planes)) return door.preview
+        return live?.let { frame ->
             if (nowNs < frame.timestampNs) return@let null
             if (nowNs - frame.timestampNs <= LIVE_NS) return@let frame
             // Inference stalls do not invalidate a triangulated STAGE point.
@@ -167,6 +227,7 @@ class SceneGraph {
             val fixed = frame.anchors.filter { it.estimated }
             if (fixed.isEmpty()) null else frame.copy(nodes = emptyList(), anchors = frozen(fixed))
         }
+    }
 
     internal fun observe(
         generation: Int,
@@ -218,14 +279,38 @@ class SceneGraph {
             } else if (timestampNs - previous.timestampNs > LIVE_NS) {
                 tracks.values.removeAll { it.anchor?.estimated != true }
             }
+            val held = parked
+            if (held != null) {
+                if (epoch != held.epoch || timestampNs - held.time !in 1L..held.timeout) {
+                    parked = null
+                } else if (geometry != null && geometry.footprint == held.footprint) {
+                    parked = null
+                    // No proposal is carried across a mesh replacement or loss of consent.
+                    if (held.sameMesh(geometry.mesh)) for (track in held.fixed) {
+                        val checked = geometry.fit(track.anchor!!, track.origin, track.measured)
+                            ?.takeIf { it.plausible() } ?: continue
+                        tracks[track.node.id] = track.copy(anchor = checked)
+                        restored++
+                    }
+                }
+            }
             val nodes = associate(observed, timestampNs, camera, geometry, samples)
             val frame = SceneSnapshot(timestampNs, epoch, head, camera, intrinsics, frozen(nodes))
-            live = frame.copy(anchors = frozen(tracks.values.mapNotNull { it.anchor }))
+            live = frame.copy(anchors = frozen(displayedAnchors()))
             val last = saved.firstOrNull()
             if (nodes.isNotEmpty() && (last == null || timestampNs - last.timestampNs >= HISTORY_STEP_NS)) {
                 saved = frozen(listOf(frame) + saved.take(19))
             }
         }
+    }
+
+    // Keep IDs and slot order stable. A newly confirmed guide can temporarily occupy
+    // the slot of an older estimate behind the wearer without deleting its position.
+    private fun displayedAnchors(): List<SceneAnchor> {
+        val confirmed = tracks.values.filter { it.anchor != null }
+        if (confirmed.size <= MAX_ANCHORS) return confirmed.mapNotNull { it.anchor }
+        val visible = confirmed.sortedByDescending { it.time }.take(MAX_ANCHORS).mapTo(hashSetOf()) { it.node.id }
+        return confirmed.mapNotNull { track -> track.anchor?.takeIf { it.id in visible } }
     }
 
     /**
@@ -323,13 +408,15 @@ class SceneGraph {
             }
             tracks[node.id] = Track(node, now, origin, reference, anchor, hits, best, measured)
         }
-        // Cap both scene geometry and candidate memory. A flood of single-frame false
-        // positives cannot evict a confirmed box or reshuffle the other render slots.
+        // Bound persistent estimates separately from temporary guides. Deleting every
+        // new guide in a room with 12 fixed boxes prevented it from ever triangulating.
         if (tracks.size > MAX_ANCHORS) {
-            val confirmed = tracks.values.filter { it.anchor != null }
-            if (confirmed.size > MAX_ANCHORS) {
-                confirmed.sortedWith(compareBy<Track> { it.anchor?.estimated == true }.thenBy { it.time }).take(confirmed.size - MAX_ANCHORS).forEach { tracks.remove(it.node.id) }
-            }
+            val fixed = tracks.values.filter { it.anchor?.estimated == true }
+            if (fixed.size > MAX_ANCHORS) fixed.sortedBy { it.time }
+                .take(fixed.size - MAX_ANCHORS).forEach { tracks.remove(it.node.id) }
+            val guides = tracks.values.filter { it.anchor?.estimated == false }
+            if (guides.size > MAX_ANCHORS) guides.sortedBy { it.time }
+                .take(guides.size - MAX_ANCHORS).forEach { tracks.remove(it.node.id) }
         }
         if (tracks.size > 32) {
             tracks.values.filter { it.anchor == null }.sortedBy { it.time }
@@ -344,6 +431,9 @@ class SceneGraph {
 
     internal companion object {
         const val MAX_ANCHORS = 12
+        private const val MAP_GAP_NS = 4_000_000_000L
+        // A six-second threshold crossing plus containment polling and detector latency.
+        private const val DOORWAY_NS = 9_000_000_000L
         private const val MIN_SIGHTING = .40f
         private const val GUIDE_NS = 5_000_000_000L
         private const val LIVE_NS = 1_200_000_000L

@@ -30,10 +30,14 @@ internal class RoomMapper(private val activity: Activity, private val feature: M
     private var state = State.OFF
     private var currentRoom: MRUKRoom? = null
     private var revision = 0
+    private var loadSince: Long? = null
     private var lastRead = -1000L
     private val ids = mutableMapOf<UUID, Long>()
     private var nextId = -1L
     var planes: List<RoomPlane> = emptyList()
+        private set
+    /** Only a successful containment query may signal a doorway, never invalid tracking or revoked access. */
+    var outsideMappedRoom = false
         private set
     var status = "Load room to see mapped planes."
         private set
@@ -56,6 +60,15 @@ internal class RoomMapper(private val activity: Activity, private val feature: M
 
     fun permitted() = activity.checkSelfPermission(USE_SCENE) == PackageManager.PERMISSION_GRANTED
 
+    /** Never call request() here. Its manual behavior can display a system
+     * permission dialog, start Space Setup or toggle an already loaded map. */
+    fun loadExisting(): Boolean {
+        if (state != State.OFF || !permitted()) return false
+        state = State.BUSY
+        load(setup = false)
+        return true
+    }
+
     fun request() {
         if (state == State.BUSY) return
         if (state == State.READY) return clear()
@@ -75,6 +88,8 @@ internal class RoomMapper(private val activity: Activity, private val feature: M
 
     private fun load(setup: Boolean) {
         val token = ++revision
+        // An OS permission prompt or a user completing Space Setup has no deadline.
+        loadSince = if (setup) null else android.os.SystemClock.uptimeMillis()
         status = if (setup) "Complete Quest Space Setup." else "Loading room…"
         try {
             val result = if (setup) feature.requestSceneCapture().thenCompose {
@@ -84,6 +99,7 @@ internal class RoomMapper(private val activity: Activity, private val feature: M
             result.whenComplete { code, _ ->
                 activity.runOnUiThread {
                     if (token != revision || activity.isDestroyed) return@runOnUiThread
+                    loadSince = null
                     when (code) {
                         MRUKLoadDeviceResult.SUCCESS -> {
                             state = State.READY
@@ -105,6 +121,7 @@ internal class RoomMapper(private val activity: Activity, private val feature: M
     }
 
     private fun fail(text: String) {
+        loadSince = null
         invalidate()
         status = text
         state = State.ERROR
@@ -112,11 +129,13 @@ internal class RoomMapper(private val activity: Activity, private val feature: M
 
     fun invalidate() {
         currentRoom = null
+        outsideMappedRoom = false
         planes = emptyList()
         lastRead = -1000L
     }
 
     fun clear() {
+        loadSince = null
         ++revision
         invalidate()
         ids.clear()
@@ -127,13 +146,19 @@ internal class RoomMapper(private val activity: Activity, private val feature: M
 
     /** getCurrentRoom can fall back to the first known room, so check containment explicitly. */
     fun update(nowMs: Long, head: Vec3, force: Boolean = false) {
+        if (state == State.BUSY && loadSince?.let { nowMs - it >= 15_000L } == true) {
+            revision++
+            return fail("Quest did not return a map. Choose Retry room.")
+        }
         if (state != State.READY || (!force && nowMs - lastRead < 750L)) return
         lastRead = nowMs
         if (!permitted()) return fail("Spatial data access was removed.")
         try {
             val point = Vector3(head.x.toFloat(), head.y.toFloat(), head.z.toFloat())
-            val room = feature.rooms.firstOrNull { it.isPositionInRoom(point) }
+            val rooms = feature.rooms
+            val room = rooms.firstOrNull { it.isPositionInRoom(point) }
             currentRoom = room
+            outsideMappedRoom = room == null && rooms.isNotEmpty()
             if (room == null) {
                 planes = emptyList()
                 status = "Move inside the mapped room."

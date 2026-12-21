@@ -1,6 +1,6 @@
 # Scan simulation
 
-Select **Try a simulated room** on Welcome, Your first room or Home. You can also open [the Seaview suite](/?simulation=1&scene=relax_inn_seaview_suite_4k) on a running Scan server. Select **Environment** to switch scenes. The [entry tests](../tests/mock-footprint-simulation.spec.ts) cover these three links.
+Select **Try a simulated room** on Welcome, Your first room or Home. You can also open `/?simulation=1&scene=relax_inn_seaview_suite_4k` on a [running Scan server](../README.md#quick-setup) to see the Seaview suite. Select **Environment** to switch scenes. The [entry tests](../tests/mock-footprint-simulation.spec.ts) cover these three links.
 
 ## Explore and export
 

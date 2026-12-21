@@ -5,8 +5,9 @@ import { makeOrb, localReader } from './scene-orb.ts'
 import { installedDictation } from './scene-dictation.ts'
 import { connectConversation } from '../ar/xr-conversation.ts'
 import type { WalkFocus } from '../ar/walk-focus.ts'
-import { FINISH_QUESTION, GUIDE_QUESTION, PLAN_QUESTION, REVIEW_QUESTION, SceneRequestError } from './scene-client.ts'
-import { tagCounts, walkChange } from './walk-context.ts'
+import { askScene, FINISH_QUESTION, GUIDE_QUESTION, PLAN_QUESTION, REVIEW_QUESTION, SceneRequestError,
+  observationSummary, type PreviousLive, type WalkTarget } from './scene-client.ts'
+import { localWalkChange } from './walk-context.ts'
 import { liveTagPicker } from './live-tag-picker.ts'
 import './scene-companion.css'
 
@@ -15,6 +16,8 @@ export interface SceneReply {
   answer: string
   /** Only set by local commands. Keep both sides of the turn off the Hub. */
   local?: boolean
+  /** The reply contains historical counts authorized only for this turn. */
+  comparedLive?: boolean
   source?: string
   evidence?: string[]
   /** Observed kinds mentioned in the answer. Only locally resolved references are actionable. */
@@ -25,18 +28,20 @@ export interface SceneReply {
   cameraAction?: string
 }
 
-export interface SceneCompanionOptions {
+export type SceneCompanionOptions = {
   host: HTMLElement
   immersiveHost?: HTMLElement
   focus?: WalkFocus
   surface: 'editor' | 'scanner'
   /** Change the key when the conversation would refer to another Place, visit, walk or account. */
-  scope: () => { key: string; label: string; walkKey?: string; canCompare?: boolean; preview?: boolean } | null
-  ask: (question: string, history: readonly SceneTurn[], signal: AbortSignal) => Promise<SceneReply>
+  scope: () => { key: string; label: string; walkKey?: string; limitedMs?: number; canCompare?: boolean; preview?: boolean } | null
   /** Live tag names for the on-device picker only. Never add them to a turn. */
   walkLabels?: () => string[]
   onAction?: (id: string) => void
-}
+} & (
+  | { surface: 'scanner'; walkTarget: () => WalkTarget; ask?: never }
+  | { walkTarget?: never; ask: (question: string, history: readonly SceneTurn[], signal: AbortSignal) => Promise<SceneReply> }
+)
 
 const examples: Array<[LucideName, string, string, string[]]> = [
   ['box', 'Inventory my office', 'Make an office inventory. Group similar items and flag possible duplicates.', ['desk', 'printer', 'monitor', 'laptop', 'keyboard']],
@@ -74,7 +79,7 @@ function control(name: string, icon: LucideName): HTMLButtonElement {
 let nextId = 0
 
 /** A HUD on the live and saved scenes. All text from scans, models and tools stays plain text. */
-export function mountSceneCompanion({ host, surface, scope, ask, onAction, walkLabels, immersiveHost, focus }: SceneCompanionOptions) {
+export function mountSceneCompanion({ host, surface, scope, ask, walkTarget, onAction, walkLabels, immersiveHost, focus }: SceneCompanionOptions) {
   const panel = document.createElement('section')
   panel.id = 'scene-companion-' + ++nextId
   panel.className = 'scene-companion'
@@ -146,10 +151,18 @@ export function mountSceneCompanion({ host, surface, scope, ask, onAction, walkL
   let listening: AbortController | null = null
   let watch: number | undefined
   const history: SceneTurn[] = []
-  let previous: Map<string, number> | undefined
+  let previous: { summary: PreviousLive; shared: boolean } | undefined
+  let continuity = 0
+  let limitedMs: number | undefined
+  function forgetComparison() {
+    continuity++
+    if (!previous) return
+    previous = undefined
+    log.querySelector('.sc-compare')?.remove()
+  }
   const lifetime = new AbortController()
   const xr = immersiveHost && focus && walkLabels && surface === 'scanner' ? connectConversation(immersiveHost, {
-    focus, reader, labels: walkLabels, clear: reset,
+    focus, reader, labels: walkLabels, clear: reset, onGap: forgetComparison,
     guide: () => onAction?.('guide'),
     available() {
       if (!panel.hidden || lifetime.signal.aborted || document.hidden) return false
@@ -299,7 +312,7 @@ export function mountSceneCompanion({ host, surface, scope, ask, onAction, walkL
   function reset() {
     xr?.reset()
     hidePicker()
-    previous = undefined
+    forgetComparison()
     cancelDictation()
     reader.stop()
     active?.abort()
@@ -318,8 +331,11 @@ export function mountSceneCompanion({ host, surface, scope, ask, onAction, walkL
   function refresh() {
     const current = scope()
     const sameWalk = walkKey && current?.walkKey === walkKey
+    if (limitedMs !== current?.limitedMs) forgetComparison()
+    limitedMs = current?.limitedMs
+    const changed = key !== current?.key || walkKey !== current?.walkKey
     walkKey = current?.walkKey
-    if (key !== current?.key) {
+    if (changed) {
       // A new coordinate frame invalidates answers and Find actions, but
       // the user's unsent text still belongs to this walk. Never replay it.
       const draft = sameWalk ? (active ? pendingQuestion : input.value) : ''
@@ -399,7 +415,7 @@ export function mountSceneCompanion({ host, surface, scope, ask, onAction, walkL
     update()
   }
 
-  function showReply(reply: SceneReply) {
+  function showReply(reply: SceneReply, canCompare: boolean) {
     const entry = document.createElement('article')
     const answer = document.createElement('p')
     answer.textContent = reply.answer
@@ -450,11 +466,10 @@ export function mountSceneCompanion({ host, surface, scope, ask, onAction, walkL
     reader.attach(source, reply.answer)
     entry.append(source)
     log.append(entry)
-    if (surface === 'scanner' && previous && key) {
+    if (canCompare) {
       const check = control('What changed?', 'scan-line')
       check.append('What changed?')
       check.onclick = () => prefill('What changed since my last question?')
-      log.querySelector('.sc-compare')?.remove()
       check.className = 'sc-compare'
       entry.insertBefore(check, source)
     }
@@ -469,7 +484,7 @@ export function mountSceneCompanion({ host, surface, scope, ask, onAction, walkL
   async function submitQuestion(question: string, immersive = false) {
     const previousScope = key
     refresh()
-    if (!key || key !== previousScope || !question || active || listening) return
+    if (!key || key !== previousScope || !question || active || listening || document.hidden || (!immersive && panel.hidden)) return
     reader.stop()
     const request = new AbortController()
     active = request
@@ -484,26 +499,35 @@ export function mountSceneCompanion({ host, surface, scope, ask, onAction, walkL
     update()
     scroller.scrollTop = scroller.scrollHeight
     try {
-      const observed = walkLabels && key ? tagCounts(walkLabels()) : undefined
-      const difference = observed && walkChange(question, previous, observed)
+      // Consume on submit. A stop, error, lost frame or local command must
+      // never let a later network turn reach past this question.
+      const prior = previous
+      forgetComparison()
+      const started = continuity
+      const target = walkTarget?.()
+      const difference = target && localWalkChange(question, prior?.summary, target)
       const reply: SceneReply = difference ? {
         answer: difference.answer, local: true, source: 'Current walk · On this device',
         actions: [...difference.matches.map(label => ({ id: 'find:' + label, label: 'Find ' + label })),
           { id: 'things', label: 'Show things' }],
-      } : await ask(question, history.slice(), request.signal)
+      } : ask ? await ask(question, history.slice(), request.signal)
+        : await askScene(target!, question, history.slice(), request.signal, prior?.shared ? prior.summary : undefined)
       if (request.signal.aborted) return
       refresh()
       if (request !== active) return
       if (!reply.answer?.trim()) throw new Error('Missing answer')
-      previous = observed
       status.textContent = ''
-      showReply(reply)
+      const observed = target?.live.tracking && walkKey && started === continuity ? observationSummary(target.live) : undefined
+      showReply(reply, !!observed)
       if (!reply.local) {
-        history.push({ role: 'user', content: question }, { role: 'assistant', content: reply.answer.slice(0, 1000) })
+        const content = reply.comparedLive ? 'Live comparison details omitted.' : reply.answer.slice(0, 1000)
+        history.push({ role: 'user', content: question }, { role: 'assistant', content })
         if (history.length > 4) history.splice(0, 2)
       }
       if (!immersive) input.value = ''
       xr?.show(reply)
+      if (observed && started === continuity && request === active && !document.hidden)
+        previous = { summary: observed, shared: !reply.local }
       if (surface === 'scanner' && onAction && reply.cameraAction && !document.hidden && !panel.hidden) {
         active = null
         pendingQuestion = ''
@@ -531,6 +555,7 @@ export function mountSceneCompanion({ host, surface, scope, ask, onAction, walkL
   }
   function close() {
     if (panel.hidden) return
+    forgetComparison()
     hidePicker()
     window.clearInterval(watch)
     cancelDictation()
@@ -567,7 +592,7 @@ export function mountSceneCompanion({ host, surface, scope, ask, onAction, walkL
       // If a session changes outside the app's navigation handlers, retire its transcript too.
       watch = window.setInterval(() => {
         const current = scope()
-        if (current?.key !== key || (current && current.label !== title.textContent)) refresh()
+        if (current?.key !== key || current?.limitedMs !== limitedMs || (current && current.label !== title.textContent)) refresh()
         tags?.refresh()
         showHold()
       }, 750)
@@ -614,10 +639,10 @@ export function mountSceneCompanion({ host, surface, scope, ask, onAction, walkL
   for (const el of [trigger, panel]) el.addEventListener('beforexrselect', event => event.preventDefault())
   window.addEventListener('pagehide', () => { close(); reset() }, { signal: lifetime.signal })
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden) { xr?.close(); cancelDictation(); reader.stop() }
+    if (document.hidden) { xr?.close(); forgetComparison(); cancel(); cancelDictation(); reader.stop() }
   }, { signal: lifetime.signal })
   return {
-    open, close, reset, refresh,
+    open, close, reset, refresh, trackingLost: forgetComparison,
     destroy() {
       window.clearInterval(watch)
       lifetime.abort()

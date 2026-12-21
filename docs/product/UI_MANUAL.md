@@ -11,6 +11,8 @@ Start with the [current screen tour](../images/screens/current/README.md) and [s
 | Manage a space | Use the Place name to switch spaces. **More → Place settings** shows its name, type, rooms and marks. | [Home](../../tests/mock-footprint-home.spec.ts) |
 | Line up two walks | On a supported phone, open **Set sync point**. Mark the start and a second point in the same direction on both walks. | [Floor guide](../../tests/mock-native-ar.spec.ts) |
 | Check what was seen | Open the map for coverage, **Things** for sightings or the green orb to find a tag. | [Rehearsals](SCANNER_REHEARSALS.md) |
+| Compare two angles | Keep Ask open after a connected reply. Ask “What changed since the previous view?” and inspect the review flags. After a tracking gap, ask a new question first. | [One-turn comparison](../operations/SCENE_COMPANION.md#compare-live-counts) · [Client checks](../../tests/mock-rescan-guide.spec.ts) |
+| Compare saved walks | Choose **Show → Scans → The ones you tick**, select two dated walks, then use **Ask Companion → Compare these scans → Send**. Check positioning separately in **Review scan**. | [Selection tests](../../tests/mock-scene-companion.spec.ts) · [Overlay](../../tests/mock-editor-paired-walks.spec.ts) |
 | Recover a room | Review **Finish**. If the upload fails, keep the local copy and retry from **Scans on this phone**. | [Recovery](../../tests/mock-footprint-finish.spec.ts) |
 | Review on a small screen | Open the room list, then collapse it for a larger view. **Show** controls the layers. Press Escape to return from a menu. | [Editor navigation](../../tests/mock-editor-navigation.spec.ts) |
 

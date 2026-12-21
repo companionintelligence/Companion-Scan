@@ -12,6 +12,7 @@ where your scan data may go: read [What a hosted model can see](#what-a-hosted-m
 | --- | --- | --- |
 | Diagnose an incomplete scan | This local service and its [tools](#tools) | [MCP adapter](test/mcp-server.test.mjs) |
 | Ask an external agent about a private Place | [Scan server’s Agent MCP endpoint](../../docs/operations/AGENT_MCP.md#connect-a-private-place). Grant a separate expiring key per client and Place. | [Key scope and revocation](../../tests/unit/server/agent_mcp_key_routes.test.ts) |
+| Practice a stock handoff | Use [`scene_brief` on the Scan server](../../docs/operations/AGENT_MCP.md#rehearse-an-inventory-handoff) with one authorized walk. | [Practice cases](../../tests/unit/server/agent_mcp_server.test.ts) |
 | Find a tag or ask for another angle while scanning | [Ask Companion](../../docs/operations/SCENE_COMPANION.md#guide-a-walk) in the scanner | [Guided rescans](../../tests/mock-rescan-guide.spec.ts) |
 
 Access instructions below apply to this local service. A viewer link and a scoped agent key serve different clients.

@@ -24,6 +24,7 @@ import okhttp3.mockwebserver.MockResponse
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
@@ -42,6 +43,21 @@ class RoomCaptureTest {
         val ready = RoomOffer("https://server/", null to null, 7, planes, RoomRecovery.RELOAD)
         assertFalse(ready.mayRequest(RoomRecovery.RELOAD, emptyList()))
         assertTrue(ready.approve(7, planes, true, false) != null)
+    }
+
+    @Test fun lateRoomNeedsANewReviewAndTheSameDestinationAndEpoch() {
+        val identity = "a" to "b"
+        val waiting = RoomOffer("scan", identity, 7, emptyList(), RoomRecovery.CHECK)
+        assertNull(waiting.refresh("other", identity, 7, planes, RoomRecovery.RELOAD) { null })
+        assertNull(waiting.refresh("scan", null to null, 7, planes, RoomRecovery.RELOAD) { null })
+        assertNull(waiting.refresh("scan", identity, 8, planes, RoomRecovery.RELOAD) { null })
+        assertNull(waiting.refresh("scan", identity, 7, emptyList(), RoomRecovery.CHECK) { null })
+        val review = waiting.refresh("scan", identity, 7, planes, RoomRecovery.RELOAD) { null }!!
+        assertNotNull(review.snapshot)
+        assertNull(waiting.approve(7, planes, true, false))
+        assertNull(review.refresh("scan", identity, 7, planes, RoomRecovery.RELOAD) { null })
+        assertNull(review.approve(7, planes, false, false))
+        assertNotNull(review.approve(7, planes, true, false))
     }
 
     private val floor = listOf(Vec3.ZERO, Vec3.X * 4.0, Vec3(4.0, 0.0, 3.0), Vec3.Z * 3.0)

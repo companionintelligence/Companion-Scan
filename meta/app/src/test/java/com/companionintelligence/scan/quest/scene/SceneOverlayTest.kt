@@ -27,6 +27,25 @@ class SceneOverlayTest {
 
     private val anchor = Bearing(camera.position, node.centerRay).resolve(node, camera, null)!!
 
+    @Test fun aFailedCaptionDoesNotKillOtherTagsAndRetriesAfterABoundedPause() {
+        val failed = mutableListOf<Int>()
+        val recovered = mutableListOf<Int>()
+        val guard = OverlayRecovery(2, { i, _ -> failed.add(i) }, { recovered.add(it) })
+        val visible = mutableListOf<Int>()
+        guard.draw(0, 100L) { error("native object lost") }
+        guard.draw(1, 100L) { visible.add(1) }
+        guard.draw(0, 399L) { visible.add(0) }
+        assertEquals(listOf(1), visible)
+        guard.draw(0, 400L) { error("still lost") }
+        guard.draw(0, 999L) { visible.add(0) }
+        assertEquals(listOf(0, 0), failed)
+        assertTrue(recovered.isEmpty())
+        guard.draw(0, 1000L) { visible.add(0) }
+        guard.draw(0, 1001L) { visible.add(0) }
+        assertEquals(listOf(1, 0, 0), visible)
+        assertEquals(listOf(0), recovered)
+    }
+
     @Test fun revealFollowsTracksAcrossSelectionAndShortTrackingGaps() {
         val box = overlayMarks(snapshot.copy(anchors = listOf(anchor)), null, emptyList()).single()
         val fresh = box.copy(id = 11L)

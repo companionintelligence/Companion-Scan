@@ -167,7 +167,7 @@ Checks from the first-run list:
    for that answer.
 3. `adb install -r mobile/android/app/build/outputs/apk/debug/app-debug.apk`, built as on
    [android-webxr.md](android-webxr.md#build).
-4. Open Scan from the launcher, and set the Scan server on the first-run screen's Server row.
+4. Open **Scan WebXR**. [Connect your server](../../mobile/README.md#server-address) and check the account. Test [the headset browser](web-webxr.md) separately from the WebView and the diagnostic probe.
 
 XREAL's guide says to plug the glasses in again if their display does not come back after an adb
 session.

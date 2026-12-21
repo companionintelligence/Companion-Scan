@@ -27,7 +27,7 @@ import { roomCoverage, type RoomCoverage } from './capture/room-coverage'
 import { mountRescanGuide } from './ui/fp/rescan-guide.ts'
 import './ui/fp/rescan-guide.css'
 import { mountSceneCompanion } from './agents/scene-companion.ts'
-import { askScene, walkReview } from './agents/scene-client.ts'
+import { walkReview } from './agents/scene-client.ts'
 import { connectWalkTags, readWalkTags, walkTag, type WalkTag } from './ar/walk-tags.ts'
 import { walkFocus } from './ar/walk-focus.ts'
 import { finishMarkReady, placeSync } from './ui/place-sync.ts'
@@ -3826,10 +3826,11 @@ async function main() {
         if (!current) return null
         const count = walkDetections().size
         const preview = headsetPreview(provider)
-        return { key: current.key, walkKey: current.walkKey, label: (preview ? 'Tracking preview' : 'Current walk') +
+        return { key: current.key, walkKey: current.walkKey, limitedMs: scanFrameEpochs.limitedMs,
+          label: (preview ? 'Tracking preview' : 'Current walk') +
           ' · ' + count + (count === 1 ? ' tag' : ' tags'), preview }
       },
-      ask: (question, history, signal) => {
+      walkTarget: () => {
         const { tracking, planes } = liveCoverage()
         const tags = walkDetections()
         const review = walkReview(tags.values(), d => thingIsUnsure(d, LOW_CONFIDENCE),
@@ -3840,8 +3841,7 @@ async function main() {
             webMapPoints: webMapPoints(), cameraTimedOut: facts.cameraTimedOut,
             pending: unread + Number(captureInFlight), resets: facts.frameShifts }
         }
-        const target = { ...review, walkLabels, beforeSave, spatial: tracking ? focus.snapshot().spatial : {} }
-        return askScene(target, question, history, signal)
+        return { ...review, walkLabels, beforeSave, spatial: tracking ? focus.snapshot().spatial : {} }
       },
       onAction: id => {
         if (id === 'things') walkActions.things()
@@ -3905,6 +3905,7 @@ async function main() {
     // shift and one from after it are never taken for one frame's geometry.
     // Nothing is recorded while the choice about the scan's frame is open (src/ar/reanchor-flow.ts).
     const held = reanchor.recordingHeld || endingScan
+    if (!trackingUsable || held || !provider.isTracking()) walkCompanion?.trackingLost()
     const inserted = trackingUsable && !held ? pointCloud.add(frame.points, frame.epoch) : []
     const added = inserted.length
     // The footprint's surface points are the ones the cloud took, over the floor the cloud has found (0006).

@@ -308,3 +308,44 @@ test('live overclaims fall back to verifiable counts, while qualified observatio
     assert.equal((await ask(text)).answer, text)
   }
 })
+
+test('a comparison uses two bounded client reports, never conversational counts or a Hub call', async t => {
+  const { server, requests } = await fixture(t, SIGN_IN_ON)
+  const auth = { bearer: await companionSession() }
+  const previousLive = { truncated: true, observations: [
+    { kind: 'chair', count: 3, uncertain: 2 }, { kind: 'desk', count: 1, uncertain: 0 },
+  ] }
+  const comparison = {
+    question: 'What changed since the previous view?', previousLive, live,
+    history: [{ role: 'user', content: 'What did you count?' }, { role: 'assistant', content: '77 chairs were moved' }],
+  }
+  assert.equal((await server.post(capture, comparison)).status, 401)
+  const result = await server.post(capture, comparison, auth)
+  assert.equal(result.status, 200, result.text)
+  const response = result.json<{ mode: string; answer: string; actions: unknown[] }>()
+  assert.equal(response.mode, 'evidence')
+  assert.match(response.answer, /partial lists.*chair · 3 \(2 flagged\) → 4 \(1 flagged\).*desk · 1 \(0 flagged\) → unlisted/s)
+  assert.doesNotMatch(response.answer, /77|chairs were moved/)
+  assert.match(response.answer, /cannot prove/)
+  for (const change of [
+    { previousLive: { ...previousLive, name: 'personal' } }, { previousLive: live },
+    { previousLive: { truncated: false, observations: [...previousLive.observations, ...previousLive.observations] } },
+    { previousLive: { truncated: false, observations: [{ kind: 'chair', count: 2, uncertain: 3 }] } },
+    { previousLive: { truncated: false, observations: [{ kind: 'free text', count: 1, uncertain: 0 }] } },
+    { question: 'Describe the desk' }, { live: { ...live, tracking: false, planes: null } },
+    { history: [] }, { history: comparison.history.slice(1) },
+  ]) assert.equal((await server.post(capture, { ...comparison, ...change }, auth)).status, 400, JSON.stringify(change))
+  assert.equal(requests.length, 0)
+})
+
+test('withheld categories never reappear in live answer chips or Hub requests', async t => {
+  const { server, requests } = await fixture(t, SIGN_IN_ON)
+  const auth = { bearer: await companionSession() }
+  for (const question of ['Do not use tags. How many chairs are here?', 'Do not show the chairs. What items are here?']) {
+    const result = await server.post(capture, { live, question }, auth)
+    assert.equal(result.status, 200)
+    assert.doesNotMatch(result.text, /chair|4 sightings|floor/i)
+    assert.deepEqual(result.json<{evidence: unknown[]}>().evidence, [])
+  }
+  assert.equal(requests.length, 0)
+})

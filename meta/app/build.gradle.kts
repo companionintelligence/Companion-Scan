@@ -15,8 +15,8 @@ android {
         applicationId = "com.companionintelligence.scan.quest"
         minSdk = 34
         targetSdk = 34
-        versionCode = 2
-        versionName = "0.1.0"
+        versionCode = 29
+        versionName = "0.1.1"
 
         // Quest 3 and 3S run arm64 only. Without this filter ONNX Runtime would add its armeabi-v7a, x86 and
         // x86_64 libraries to the APK as well. Filtering needs no NDK.

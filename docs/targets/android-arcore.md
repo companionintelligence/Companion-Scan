@@ -82,7 +82,7 @@ ARCore session as the AR runtime. It is the scanner and the editor. The full she
   `8deb264`. On 2026-11-25 `9872ccb` was built on a Mac: a debug APK, an unsigned release APK, and
   the 19 JVM tests, which pass ([Builds of 9872ccb](README.md#builds-of-9872ccb-2026-11-25)). That
   debug APK installed and started on an Android 16 emulator, which has no ARCore and no camera
-  pose, so the native session could not run there. No build has been installed on a phone.
+  pose, so the native session could not run there. The later Galaxy Z Fold7 sessions above used a physical phone.
 - **Web side: tested without a device.** `npm run test:native-ar` covers the codec, the provider
   against a fake plugin (with the fallback) and the runtime choice. `tests/mock-native-ar.spec.ts`
   runs the scanner in Chromium on a stand-in plugin and checks the handover to the 8th Wall mock.
@@ -124,13 +124,8 @@ are in [mobile/README.md](../../mobile/README.md#build) and [Releases](README.md
 
 1. Install `mobile/android/app/build/outputs/apk/debug/app-debug.apk` on an ARCore-capable phone
    with Google Play Services for AR installed (`adb install -r ...`).
-2. Set the Scan server on the first-run screen's Server row (Add server, then
-   `https://<host>:5173` for a dev box), unless the build named one.
-3. Tap Walk the room: the location prompt comes as the Place picker opens, not at launch. Pick or
-   create a Place, and confirm. The camera prompt should follow. No motion prompt comes: Android
-   needs no permission for device motion ([mobile/README.md](../../mobile/README.md), Android
-   permissions), and only WebKit asks for it (`src/ui/platform-advice.ts`;
-   `tests/unit/node/mobile_shell_config.test.ts`).
+2. For a new installation, choose **Type the address**, enter the HTTPS origin and choose **Connect**, or use **Sign in with Companion Account**. On a paired phone check **Settings → Your server** and **Account**. [First run](../../tests/mock-footprint-first-run.spec.ts) · [Existing pairing](../../tests/mock-pair-entry.spec.ts)
+3. Select a test Place on Home, choose **Scan a room** and allow camera access. Check which runtime actually starts in the WebView console. Finish and [verify the saved room](../testing/SCAN_CONTROLS.md#verify-the-saved-room). [Home tests](../../tests/mock-footprint-home.spec.ts) · [Runtime choice](../../tests/unit/node/native_ar_runtime_select.test.ts)
 
 The emulator is the quickest way to see the shell boot. It has no ARCore and no camera pose, so it
 shows that the shell starts, not that AR works

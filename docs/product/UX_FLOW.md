@@ -9,6 +9,8 @@ Use the [current controls](UI_MANUAL.md#current-controls) and [screen tour](../i
 3. **Check the result.** Finish, confirm the destination, then look for the saved room or a local copy awaiting retry. [Finish](../../tests/mock-footprint-finish.spec.ts)
 4. **Open the editor.** Select a room and ask about a specific thing. Check the cited evidence and match before making an edit. [Saved scenes](../../tests/mock-scene-companion.spec.ts)
 
+If a count will guide a decision, [compare live sightings](../operations/SCENE_COMPANION.md#compare-live-counts) and inspect the flagged matches. For saved walks, [check photos](../testing/ASK_SPATIAL_REHEARSAL.md#verify-an-answer-and-edit-the-saved-scene) before acting on a label. An external reader can [practice a handoff](../operations/AGENT_MCP.md#rehearse-an-inventory-handoff) without changing the Place. [Practice tests](../../tests/unit/server/agent_mcp_server.test.ts)
+
 ## Design history
 
 **Related docs:** [README.md](../README.md) · [../architecture.md](../architecture.md) (canonical system design) · [UI_MANUAL.md](./UI_MANUAL.md) (exhaustive control catalog) · [../roadmap.md](../roadmap.md) (timelines / shipped-vs-planned)

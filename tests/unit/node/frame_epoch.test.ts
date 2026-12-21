@@ -1096,6 +1096,32 @@ function steadyUntil(tracker: FrameEpochTracker, t: number, x: number): void {
   for (const dt of [2, 1, 0]) tracker.observe({ tMs: t - dt * FRAME_MS, pose: pose(x), status: 'NORMAL' })
 }
 
+test('a short mobile relocalization stays separate from a smooth turn with the same endpoints', () => {
+  // Synthetic 60 Hz trajectories. A correction can move the map and snap it
+  // back before the first photo. Do not suppress the initial discontinuity
+  // or force two consecutive Save this part decisions for that correction.
+  const dt = 1000 / 60
+  for (const yaw of [45, 57]) {
+    for (const steps of [1, 36]) {
+      const tracker = new FrameEpochTracker()
+      const events: FrameDiscontinuity[] = []
+      for (let i = -4; i <= 2 * steps + 40; i++) {
+        const phase = Math.max(0, Math.min(1, i / steps, (2 * steps + 6 - i) / steps))
+        const t = (1 - Math.cos(Math.PI * phase)) / 2
+        const event = tracker.observe({
+          tMs: (i + 5) * dt,
+          pose: pose(0.345 * t, 1.5, 0, aboutY(yaw * t)),
+          status: 'NORMAL',
+        })
+        if (event) events.push(event)
+      }
+      assert.deepEqual(events.map(e => e.cause), steps === 1 ? ['jump'] : [])
+      assert.equal(tracker.epoch, steps === 1 ? 1 : 0)
+      assert.equal(tracker.diagnostics().suppressedJumps, steps === 1 ? 1 : 0)
+    }
+  }
+})
+
 test('a second jump close behind the first is one disturbance: no new epoch, and it is counted', () => {
   const tracker = established()
   assert.equal(tracker.observe({ tMs: FRAME_MS, pose: pose(0.4), status: 'NORMAL' })?.cause, 'jump')

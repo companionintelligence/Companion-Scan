@@ -1,34 +1,34 @@
 {
   "apple_app_store": {
     "appName": "Companion Scan",
-    "description": "Walk through a room and revisit it later. See where you put a tool, check a furniture layout or leave a visual record for the next person working in the space.\n\n- Follow the prompts to include the floor, walls and ceiling. Check the coverage map for places you missed.\n- Review the objects Scan suggests. Correct a name or remove a mistaken tag.\n- Save the room and open it on a larger screen. Compare the floor plan with the 3D view.\n\nYou need a compatible camera. Connect to a Companion Scan server. Check the destination before scanning. Your selected server can be Companion-hosted or self-hosted. Processing depends on the services enabled there. Get permission before capturing a space. Verify measurements on site.",
+    "description": "Walk through a room and revisit it later. See where you put a tool, check a furniture layout or leave a visual record for the next person working in the space.\n\n- Follow the prompts to include the floor, walls and ceiling. Check the coverage map for places you missed.\n- Review the objects Scan suggests. Correct a name or remove a mistaken tag.\n- Ask Companion about a tag or get a suggestion for the next view on a compatible server. Check suggestions against the room.\n- Save the room and open it on a larger screen. Compare the floor plan with the 3D view.\n\nYou need a compatible camera. Connect to a Companion Scan server. Check the destination before scanning. Your selected server can be Companion-hosted or self-hosted. Processing depends on the services enabled there. Get permission before capturing a space. Verify measurements on site.",
     "subtitle": "Map rooms and find objects",
-    "promotionalText": "Walk a room, check what you missed on the coverage map and revisit saved objects in 3D on a larger screen.",
+    "promotionalText": "See what you missed on the room map, ask about a tagged object and return to your saved space in 3D. Ask requires a compatible server.",
     "keywords": "floor plan,spatial,inventory,home,office,ar,walkthrough,furniture,layout",
-    "releaseNotes": "The camera has more room. Guidance sits next to the coverage map and the scan controls are grouped together."
+    "releaseNotes": "Find sign-in and account switching together in Settings. Ask about a selected tag or get help choosing the next view. Check the coverage map, then finish the room and reopen it in the editor. Ask requires a compatible server."
   },
   "google_play": {
     "appName": "Companion Scan",
-    "description": "Walk through a room and revisit it later. See where you put a tool, check a furniture layout or leave a visual record for the next person working in the space.\n\n- Follow the prompts to include the floor, walls and ceiling. Check the coverage map for places you missed.\n- Review the objects Scan suggests. Correct a name or remove a mistaken tag.\n- Save the room and open it on a larger screen. Compare the floor plan with the 3D view.\n\nYou need a compatible camera. Connect to a Companion Scan server. Check the destination before scanning. Your selected server can be Companion-hosted or self-hosted. Processing depends on the services enabled there. Get permission before capturing a space. Verify measurements on site.",
+    "description": "Walk through a room and revisit it later. See where you put a tool, check a furniture layout or leave a visual record for the next person working in the space.\n\n- Follow the prompts to include the floor, walls and ceiling. Check the coverage map for places you missed.\n- Review the objects Scan suggests. Correct a name or remove a mistaken tag.\n- Ask Companion about a tag or get a suggestion for the next view on a compatible server. Check suggestions against the room.\n- Save the room and open it on a larger screen. Compare the floor plan with the 3D view.\n\nYou need a compatible camera. Connect to a Companion Scan server. Check the destination before scanning. Your selected server can be Companion-hosted or self-hosted. Processing depends on the services enabled there. Get permission before capturing a space. Verify measurements on site.",
     "shortDescription": "Walk a room, review object tags and explore your floor plan in 3D.",
-    "releaseNotes": "The camera has more room. Guidance sits next to the coverage map and the scan controls are grouped together."
+    "releaseNotes": "Find sign-in and account switching together in Settings. Ask about a selected tag or get help choosing the next view. Check the coverage map, then finish the room and reopen it in the editor. Ask requires a compatible server."
   },
   "pico": {
     "appName": "Companion Scan",
-    "description": "Connect to your Scan server, allow the requested permissions and enter the room view. Follow the prompts, check coverage and review the objects you mark. Finish and exit to review the walk in the browser, then save it. Camera access and immersive features depend on your headset and runtime. If a camera is unavailable, use the manual controls offered on your device.\n\nYou need access to a Companion Scan server. Check the destination before scanning. Your selected server can be Companion-hosted or self-hosted. Processing depends on the services enabled there. Get permission before capturing a space. Verify measurements on site.",
-    "shortDescription": "Walk a room in a compatible headset and review it in your browser.",
-    "releaseNotes": "The room panel groups coverage, tags and sync controls. Finish and exit returns you to review the walk."
+    "description": "Explore a practice room on PICO 4 Ultra. Check the floor and ceiling, inspect the floor plan and try immersive preview in a compatible browser. Return to the window to review the room.\n\nIf camera access is unavailable, enter the sign-in code. A browser may track movement without providing images. In that case use preview and manual controls. Photo reconstruction requires captured images.\n\nYou need access to a Companion Scan server. Check the destination before scanning. Your selected server can be Companion-hosted or self-hosted. Processing depends on the services enabled there. Get permission before capturing a space. Verify measurements on site.",
+    "shortDescription": "Explore a practice room and inspect its floor plan on PICO 4 Ultra.",
+    "releaseNotes": "Try Ask Companion in a supported room and return to the panel after a tracking interruption. Finish and exit to review the walk. Features depend on server support and browser permissions."
   },
   "meta_horizon": {
     "appName": "Scan for Quest",
     "description": "Choose a wrist for the controls. Start a walk, check how many images have reached your server and inspect the room map. Point at a tag to review its label or adjust the box. Set a sync point to help line up another walk. Choose Stop & save and check the result on your server.\n\nRoom geometry requires supported hardware, room setup and permission. Object suggestions can be wrong. Check the result before using it.\n\nYou need access to a Companion Scan server. Check the destination before scanning. Your selected server can be Companion-hosted or self-hosted. Processing depends on the services enabled there. Get permission before capturing a space. Verify measurements on site.",
     "shortDescription": "Tag objects and check your room map from your wrist.",
-    "releaseNotes": "Wrist controls show upload progress and room coverage. Use the room map to check your position and edit object boxes."
+    "releaseNotes": "Use Ask from your wrist to ask about a tag. Follow the coverage map, adjust a box and check upload progress before Stop & save. Ask requires a compatible server."
   },
   "microsoft_store_and_desktop": {
     "appName": "Companion Scan Editor",
     "description": "Open a saved space, find an object on its floor plan and inspect it in 3D. Correct a label or position, then save your edits. Available layers depend on what you captured and what the server processed. Use a compatible phone or headset to capture a walk.\n\nYou need access to a Companion Scan server. Check the destination before scanning. Your selected server can be Companion-hosted or self-hosted. Processing depends on the services enabled there. Get permission before capturing a space. Verify measurements on site.",
     "shortDescription": "Review room scans, edit tags and compare views on a larger screen.",
-    "releaseNotes": "Review the room from the floor plan and inspect a selected object in the 3D view."
+    "releaseNotes": "Ask about a saved space, inspect the relevant tags and compare the plan with the 3D view. Ask requires a compatible server. Available layers depend on the scan."
   }
 }

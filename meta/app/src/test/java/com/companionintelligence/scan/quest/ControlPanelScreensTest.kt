@@ -89,6 +89,8 @@ class ControlPanelScreensTest {
         shows("04-details", PanelFixtures.recording(), "session ${PanelFixtures.SESSION_ID}", ControlPanel.Page.DETAILS)
         shows("04a-details-bottom", PanelFixtures.recording(), PanelFixtures.VISION, ControlPanel.Page.DETAILS, scrolled = true)
         shows("06-settings", PanelFixtures.ready(), PanelStatus.SIGNED_IN_TITLE, ControlPanel.Page.SETTINGS)
+        shows("06g-controller-guide", PanelFixtures.ready(), "Swipe forward twice", ControlPanel.Page.CONTROLS)
+        shows("06h-settings-sign-in", PanelFixtures.noServer(), "Scan QR", ControlPanel.Page.SETTINGS, typed = "")
         shows("06f-settings-invalid-address", PanelFixtures.ready(), "Not saved", ControlPanel.Page.SETTINGS) { root ->
             shown<EditText>(root).first().setText("http://scan.example.org:5173")
             press(root, "Save")
@@ -215,7 +217,9 @@ class ControlPanelScreensTest {
         press(root, "Retry camera")
         assertEquals(listOf("enable camera"), calls)
         panel.render(PanelStatus.snapshot(PanelFixtures.noServer()))
-        press(root, "Set up server")
+        press(root, "Sign in")
+        assertEquals("open pairing", calls.removeAt(calls.lastIndex))
+        press(root, "Settings")
         assertEquals(ControlPanel.Page.SETTINGS, panel.shownPage)
         panel.show(ControlPanel.Page.MAIN)
         panel.render(PanelStatus.snapshot(PanelFixtures.ready()))
@@ -239,6 +243,43 @@ class ControlPanelScreensTest {
         assertEquals(square, bounds(button(root, "Saving…")))
         panel.startFromController()
         assertEquals(listOf("enable camera", "start"), calls)
+    }
+
+    @Test
+    fun permissionAndRoomReadNeverStartAWalkAndReviewNeedsFreshApproval() {
+        val c = context()
+        val calls = mutableListOf<String>()
+        val panel = ControlPanel(Recorder(calls)) { now }
+        val root = panel.build(c, settings(c))
+        val ready = PanelStatus.snapshot(PanelFixtures.ready())
+        fun state(setup: RoomSetup, action: String?) {
+            panel.render(ready.copy(scene = ControlPanel.Scene(setup = setup, roomAction = action)))
+            val (width, height) = lay(root)
+            val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+            root.draw(Canvas(bitmap))
+            dir.mkdirs()
+            File(dir, "01-setup-${setup.name.lowercase()}.png").outputStream().use {
+                bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)
+            }
+        }
+        state(RoomSetup.ACCESS, "Allow room")
+        press(root, "Allow room")
+        state(RoomSetup.WAIT, null)
+        assertFalse(button(root, "Loading…").isEnabled)
+        assertTrue(button(root, "Start scan").isEnabled)
+        assertEquals(listOf("load room"), calls)
+        panel.askAboutRoom(null, PanelFixtures.SERVER, "Reading", RoomRecovery.CHECK)
+        now += 1000
+        panel.askAboutRoom(questSnapshot(), PanelFixtures.SERVER)
+        button(root, "Start + room").performClick()
+        assertEquals(listOf("load room"), calls)
+        now += 501
+        panel.render(ready)
+        press(root, "Start + room")
+        assertEquals(listOf("load room", "room true"), calls)
+        state(RoomSetup.SETUP, "Space Setup")
+        state(RoomSetup.RETRY, "Retry room")
+        assertTrue(button(root, "Start scan").isEnabled)
     }
 
     @Test
@@ -320,6 +361,219 @@ class ControlPanelScreensTest {
         assertEquals(listOf("stop"), calls)
         panel.render(PanelStatus.snapshot(PanelFixtures.saving()))
         assertFalse(button(root, "Saving…").isEnabled)
+    }
+
+    @Test
+    fun controllerLabelsAndHandShortcutsFollowTheActionAndItsGuards() {
+        val calls = mutableListOf<String>()
+        val context = context()
+        val panel = ControlPanel(Recorder(calls)) { now }
+        val root = panel.build(context, settings(context))
+        val ready = PanelStatus.snapshot(PanelFixtures.ready())
+        val live = PanelStatus.snapshot(PanelFixtures.recording())
+        panel.render(PanelStatus.snapshot(PanelFixtures.cameraError()))
+        assertNull(button(root, "Retry camera").stateDescription)
+        panel.render(ready)
+        lay(root)
+        assertEquals("Left controller, press X", button(root, "Start scan").stateDescription)
+        assertEquals("Left controller, press Y", button(root, "Ask").stateDescription)
+        press(root, "Settings")
+        lay(root)
+        press(root, "Server")
+        lay(root)
+        assertTrue(shown<ScrollView>(root).single().scrollY > 0)
+        press(root, "Controls")
+        lay(root)
+        val guide = shown<ScrollView>(root).single()
+        assertTrue("All mappings fit", guide.getChildAt(0).height <= guide.height)
+        assertFalse(panel.askAvailable)
+        panel.openAskShortcut()
+        assertEquals(ControlPanel.Page.CONTROLS, panel.shownPage)
+        val thumb = HandShortcuts()
+        val forward = com.meta.spatial.runtime.MicrogestureBits.RightMicrogestureSwipeForward
+        fun rehearse(at: Long, bits: Int) {
+            assertNull(thumb.update(at, Hand.RIGHT, bits, bits, false, false, false, practice = true))
+            panel.thumbFeedback(thumb, Hand.RIGHT, null)
+            lay(root)
+        }
+        val before = calls.toList()
+        rehearse(0, 0)
+        rehearse(40, forward)
+        assertTrue(shown<android.widget.TextView>(root).any { it.text.startsWith("1 of 2 · Start scan") })
+        rehearse(120, 0)
+        rehearse(240, forward)
+        assertTrue(shown<android.widget.TextView>(root).any { it.text.startsWith("2 of 2 · Start scan") })
+        assertEquals(before, calls)
+        assertEquals(ControlPanel.Page.CONTROLS, panel.shownPage)
+        assertTrue("Practice fits", guide.getChildAt(0).height <= guide.height)
+        press(root, "Back")
+        press(root, "Back")
+        panel.askAboutRoom(questSnapshot(), PanelFixtures.SERVER)
+        now += 500
+        panel.render(ready)
+        assertEquals("Right controller, hold A", button(root, "Start + room").stateDescription)
+        panel.openAskShortcut()
+        assertEquals(ControlPanel.Page.ROOM, panel.shownPage)
+        press(root, "Back")
+        panel.render(live.copy(scene = ControlPanel.Scene(syncStep = 1, syncAction = "Cancel")))
+        assertEquals("Right controller, press B", button(root, "Stop & save").stateDescription)
+        assertNull(button(root, "Ask").stateDescription)
+        panel.openAskShortcut()
+        assertEquals(ControlPanel.Page.MAIN, panel.shownPage)
+        panel.render(live)
+        assertTrue(panel.askAvailable)
+        panel.openAskShortcut()
+        assertEquals(ControlPanel.Page.COMPANION, panel.shownPage)
+        assertTrue("Opening Ask cannot start capture, listen or send", calls.isEmpty())
+        press(root, "Back")
+        panel.render(PanelStatus.snapshot(PanelFixtures.saving()))
+        assertNull(button(root, "Saving…").stateDescription)
+    }
+
+    @Test
+    fun unmarkedWalkPausesBeforePlacementOrExplicitSaveFromEveryStopPath() {
+        val calls = mutableListOf<String>()
+        val context = context()
+        val recorder = Recorder(calls)
+        val panel = ControlPanel(recorder) { now }
+        val root = panel.build(context, settings(context))
+        val live = PanelStatus.snapshot(PanelFixtures.recording())
+        val unmarked = live.copy(scene = ControlPanel.Scene(syncAction = "Sync point", sessionId = "walk"))
+        val half = live.copy(scene = unmarked.scene.copy(syncAction = "Cancel", syncStep = 2))
+        panel.render(unmarked)
+        press(root, "Stop & save")
+        assertEquals(ControlPanel.Page.SAVE_SYNC, panel.shownPage)
+        assertTrue(recorder.paused)
+        assertFalse(button(root, "Resume scan").isEnabled)
+        assertFalse(button(root, "Save without sync").isEnabled)
+        panel.stopFromShortcut()
+        button(root, "Save without sync").performClick()
+        assertTrue(calls.isEmpty())
+        now += 500
+        panel.render(unmarked)
+        press(root, "Resume to mark floor")
+        assertFalse(recorder.paused)
+        assertEquals(listOf("sync"), calls)
+        assertEquals(ControlPanel.Page.MAIN, panel.shownPage)
+        panel.render(half)
+        panel.stopFromShortcut()
+        now += 500
+        panel.render(half)
+        val (width, height) = lay(root)
+        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        root.draw(Canvas(bitmap))
+        dir.mkdirs()
+        File(dir, "02h3-confirm-save.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        assertTrue(shown<android.widget.TextView>(root).any { "Photos paused" in it.text.toString() })
+        assertTrue(shown<android.widget.TextView>(root).any { "one of two" in it.text.toString() })
+        assertEquals("Right controller, press B", button(root, "Save without sync").stateDescription)
+        press(root, "Resume to mark 2")
+        assertFalse(recorder.paused)
+        assertEquals("Do not toggle away the first mark", listOf("sync"), calls)
+        for (page in listOf(ControlPanel.Page.DETAILS, ControlPanel.Page.SCENE, ControlPanel.Page.COMPANION)) {
+            panel.show(page)
+            press(root, "Stop & save")
+            assertEquals(ControlPanel.Page.SAVE_SYNC, panel.shownPage)
+            now += 500
+            panel.render(half)
+            assertTrue(recorder.paused)
+            press(root, "Resume scan")
+            assertFalse(recorder.paused)
+            assertEquals(ControlPanel.Page.MAIN, panel.shownPage)
+        }
+        assertFalse("No stop from a cancelled review", calls.contains("stop"))
+        panel.stopFromShortcut()
+        now += 500
+        panel.render(half)
+        press(root, "Save without sync")
+        assertTrue("Saving never resumes capture", recorder.paused)
+        assertEquals(1, calls.count { it == "stop" })
+        panel.render(unmarked)
+        panel.stopFromShortcut()
+        now += 500
+        panel.stopFromShortcut()
+        assertEquals(2, calls.count { it == "stop" })
+        panel.render(half)
+        panel.stopFromShortcut()
+        panel.render(PanelStatus.snapshot(PanelFixtures.saving()))
+        assertEquals(ControlPanel.Page.MAIN, panel.shownPage)
+        panel.stopFromShortcut()
+        assertEquals(2, calls.count { it == "stop" })
+        panel.render(half.copy(scene = half.scene.copy(syncPlaced = true, syncAction = "Keep sync")))
+        panel.stopFromShortcut()
+        assertEquals("A redo preserves the last pair", 3, calls.count { it == "stop" })
+    }
+
+    @Test
+    fun recoveredMarksKeepPhotosPausedUntilTheUserFinishes() {
+        val calls = mutableListOf<String>()
+        val c = context()
+        val recorder = Recorder(calls)
+        val panel = ControlPanel(recorder) { now }
+        val root = panel.build(c, settings(c))
+        val live = PanelStatus.snapshot(PanelFixtures.recording())
+        val missing = ControlPanel.Scene(reviewedRoom = true, sessionId = "same")
+        panel.render(live.copy(scene = missing))
+        panel.stopFromShortcut()
+        now += 501
+        panel.render(live.copy(scene = missing.copy(syncPlaced = true)))
+        assertTrue(recorder.paused)
+        assertEquals(ControlPanel.Page.SAVE_SYNC, panel.shownPage)
+        press(root, "Save with sync")
+        assertTrue(recorder.paused)
+        assertEquals(listOf("stop"), calls)
+    }
+
+    @Test
+    fun losingFloorTrackingDoesNotBypassReviewOrDiscardAnExistingPair() {
+        val calls = mutableListOf<String>()
+        val context = context()
+        val panel = ControlPanel(Recorder(calls)) { now }
+        val root = panel.build(context, settings(context))
+        val live = PanelStatus.snapshot(PanelFixtures.recording())
+        val missing = ControlPanel.Scene(reviewedRoom = true, roomIssue = "Waiting for tracking. Look around.")
+        panel.render(live.copy(scene = missing))
+        panel.stopFromShortcut()
+        assertEquals(ControlPanel.Page.SAVE_SYNC, panel.shownPage)
+        assertFalse(button(root, "Resume to mark floor").isEnabled)
+        assertTrue(calls.isEmpty())
+        now += 501
+        panel.render(live.copy(scene = missing.copy(syncAction = "Cancel", syncStep = 2)))
+        press(root, "Resume to mark 2")
+        assertEquals(ControlPanel.Page.MAIN, panel.shownPage)
+        assertTrue(calls.isEmpty())
+        panel.render(live.copy(scene = missing.copy(syncPlaced = true)))
+        panel.stopFromShortcut()
+        assertEquals(listOf("stop"), calls)
+        panel.render(live.copy(scene = ControlPanel.Scene()))
+        panel.stopFromShortcut()
+        assertEquals("Photos only never needs floor marks", listOf("stop", "stop"), calls)
+    }
+
+    @Test
+    fun welcomeCanSwitchFromManualEntryToPhoneApprovalWithoutOpeningTheCamera() {
+        val calls = mutableListOf<String>()
+        val context = context()
+        val panel = ControlPanel(Recorder(calls))
+        val root = panel.build(context, settings(context, ""))
+        panel.render(PanelStatus.snapshot(PanelFixtures.noServer()))
+        panel.openPairing("")
+        panel.renderPairing(WebPairing.View(WebPairing.Step.ENTRY, "Open Companion Scan on your computer."))
+        lay(root)
+        press(root, "Enter code")
+        val code = shown<EditText>(root).last()
+        code.setText("ABCD-EFJK")
+        assertTrue(shown<View>(root).none { it.contentDescription == "Use phone" })
+        press(root, "Back")
+        assertTrue(code.text.isEmpty())
+        assertEquals(ControlPanel.Page.PAIR, panel.shownPage)
+        press(root, "Use phone")
+        assertEquals(ControlPanel.Page.ACCOUNT, panel.shownPage)
+        assertEquals(listOf("open account"), calls)
+        panel.render(PanelStatus.snapshot(PanelFixtures.signInCode()))
+        press(root, "Cancel")
+        assertEquals(ControlPanel.Page.MAIN, panel.shownPage)
+        assertEquals(listOf("open account", "cancel sign-in"), calls)
     }
 
     @Test
@@ -406,6 +660,7 @@ class ControlPanelScreensTest {
         panel.openAccount(ControlPanel.Page.MAIN)
         lay(root)
         press(root, "Scan QR")
+        panel.render(PanelStatus.snapshot(PanelFixtures.noServer()))
         panel.openPairing(PanelFixtures.SERVER)
         fun screen(name: String, state: WebPairing.View) {
             panel.renderPairing(state)
@@ -426,11 +681,15 @@ class ControlPanelScreensTest {
             }
         }
         screen("10-web-qr", WebPairing.View(WebPairing.Step.ENTRY, "On your computer, open Companion Scan and choose “Sign in another device”. Keep the QR code on screen."))
+        assertTrue(button(root, "Use phone").isEnabled)
+        val welcome = shown<ScrollView>(root).single()
+        assertTrue("Both choices fit", welcome.getChildAt(0).height <= welcome.height)
         assertTrue(shown<EditText>(root).isEmpty())
         press(root, "Scan QR")
         screen("10a-reading", WebPairing.View(WebPairing.Step.READING, "Look at the QR on your computer. Keep the code in view above this panel. Images stay on this headset and are never saved."))
         assertTrue(shown<EditText>(root).isEmpty())
         screen("10b-confirm", WebPairing.View(WebPairing.Step.CONFIRM, "Sign in to this Scan server?\n\nhttps://scan.example.ts.net:18443\n\nContinue only if this is the address on your computer. Approval saves it on this headset."))
+        assertTrue(shown<View>(root).none { it.contentDescription == "Use phone" })
         press(root, "Connect")
         screen("10c-match", WebPairing.View(WebPairing.Step.MATCH, "Compare all six digits with your computer. Approve there only if they match.", "014523"))
         assertTrue(shown<android.widget.TextView>(root).any { it.text.toString() == "014523" })
@@ -651,7 +910,7 @@ class ControlPanelScreensTest {
         shown<EditText>(root).first { it.text.toString() == PanelFixtures.SERVER }.setText("https://scan.example.org:5174")
         press(root, "Save")
         press(root, "Clear")
-        press(root, PanelStatus.SIGNED_IN_TITLE)
+        press(root, "Sign in by phone")
         assertEquals(ControlPanel.Page.ACCOUNT, panel.shownPage)
         panel.render(PanelStatus.snapshot(PanelFixtures.signInCode()))
         press(root, "New code")
@@ -1590,6 +1849,37 @@ class ControlPanelScreensTest {
     }
 
     @Test
+    fun onlyConfirmedSavesOfferLocalFrameReview() {
+        val c = context()
+        val calls = mutableListOf<String>()
+        val panel = ControlPanel(Recorder(calls))
+        val root = panel.build(c, settings(c))
+        val saved = PanelFixtures.upload(KeyframeUploader.State.FINISHED, sent = 140)
+            .copy(room = RoomResult(7, "7 room planes saved · Sync point saved"))
+        val chair = ControlPanel.SceneItem("chair-1", "Chair", "91% confidence")
+        val scene = ControlPanel.Scene(frames = listOf(ControlPanel.SceneFrame(5, listOf(chair))),
+            roomLoaded = true, roomSurfaces = questPlanes(window = true))
+        fun status(done: Boolean) = PanelStatus.snapshot(PanelFixtures.inputs(upload = saved.copy(finalized = done)))
+        panel.render(status(false).copy(scene = scene))
+        assertTrue(button(root, "Scene").isEnabled)
+        panel.render(status(true))
+        assertTrue(button(root, "Scene").isEnabled)
+        panel.render(status(true).copy(scene = scene))
+        val (width, height) = lay(root)
+        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        root.draw(Canvas(bitmap))
+        dir.mkdirs()
+        File(dir, "03d-scan-review.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        press(root, "Review")
+        lay(root)
+        assertEquals(ControlPanel.Page.SCENE, panel.shownPage)
+        press(root, "1 · Chair")
+        lay(root)
+        assertTrue(shown<android.widget.TextView>(root).any { it.text.contains("91% confidence") })
+        assertFalse(calls.contains("start"))
+    }
+
+    @Test
     fun roomOnMainLeadsToALocalMapAndNeverApprovesAnUpload() {
         val c = context()
         val calls = mutableListOf<String>()
@@ -1622,6 +1912,7 @@ class ControlPanelScreensTest {
         panel.render(live.copy(scene = scene.copy(syncAction = "Sync point", boxes = ControlPanel.Boxes(savesWithRoom = true)), warning = null))
         save("02g-room-sync")
         assertTrue(shown<android.widget.TextView>(root).any { it.text.contains("Set a sync point") })
+        assertTrue(shown<android.widget.TextView>(root).any { it.text.contains("Stop asks before saving") })
         press(root, "Sync point")
         assertEquals("sync", calls.last())
         val first = scene.copy(syncAction = "Cancel", syncStep = 1, syncReady = true,
@@ -1634,7 +1925,12 @@ class ControlPanelScreensTest {
         }
         expectVisible("Ready to place mark 1")
         expectVisible("ring says Ready")
-        expectVisible("Stop now saves the room without sync")
+        expectVisible("pinch thumb to index finger")
+        expectVisible("your right hand")
+        expectVisible("Stop asks before saving")
+        panel.render(live.copy(scene = first, warning = null, panelWrist = Hand.RIGHT))
+        lay(root)
+        expectVisible("your left hand")
         assertTrue(button(root, "Stop & save").isEnabled)
         val pair = SyncMarks(Vec3(.8, 0.0, .7), Vec3(.8, 0.0, 2.0))
         val second = first.copy(syncStep = 2, syncReady = false, syncStatus = "35 cm · Move farther",
@@ -2607,6 +2903,8 @@ class ControlPanelScreensTest {
         }
         override fun onSceneSelection(frameIndex: Int?, itemId: String?) { calls += "scene $frameIndex $itemId" }
         override fun onLoadRoom() { calls += "load room" }
+        var paused = false
+        override fun onPauseForReview(paused: Boolean) { this.paused = paused }
         override fun onSyncPoint() { calls += "sync" }
         override fun onResetSync(remove: Boolean) { calls += if (remove) "remove sync" else "restart sync" }
         var deferReady = false

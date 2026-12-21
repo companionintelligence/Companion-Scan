@@ -1,0 +1,38 @@
+[
+  {
+    "id": "desk-check",
+    "title": "Before you move the studio",
+    "score": "core",
+    "voices": "bf_lily=0.55,bf_alice=0.30,bf_emma=0.15",
+    "frames": 1050,
+    "shots": [
+      {"id": "studio", "source": "office", "view": "photo", "frames": 90, "headline": "What’s coming\nwith us?", "text": "What’s coming with us\nwhen we move?", "speed": 0.99, "cue": [0.1, 2]},
+      {"id": "walk", "source": "studio-camera", "view": "screen", "frames": 75, "headline": "Start with\nyour phone.", "text": "Scan the desk with your phone.", "speed": 0.99, "cue": [3.1, 5.01]},
+      {"id": "ask", "source": "studio-ask", "view": "screen", "frames": 75, "headline": "What did I tag\nat my desk?", "text": "What did I tag at my desk?", "speed": 0.99, "cue": [5.6, 7.44]},
+      {"id": "evidence", "source": "studio-evidence", "view": "screen", "frames": 120, "headline": "Check the\nevidence.", "text": "Open the evidence.\nA chair and a monitor.", "speed": 0.99, "cue": [8.1, 10.57]},
+      {"id": "inspect", "source": "studio-find", "view": "screen", "frames": 90, "headline": "Take another\nlook.", "text": "Tap Find to check the monitor.", "speed": 0.99, "cue": [12.1, 13.93]},
+      {"id": "headset", "source": "headset", "view": "photo", "frames": 75, "headline": "A view from\nyour headset.", "text": "Here’s the headset view.", "speed": 0.99, "cue": [15.1, 16.85]},
+      {"id": "save", "source": "server", "view": "photo", "frames": 90, "headline": "Your scan,\nyour server.", "text": "Save the scan on\nyour own server.", "speed": 0.99, "cue": [17.6, 19.69]},
+      {"id": "place", "source": "access", "view": "screen", "frames": 105, "headline": "Share just\nthe studio.", "text": "Choose the place\nyou want to share.", "speed": 0.945, "cue": [20.6, 22.59]},
+      {"id": "clients", "source": "clients", "view": "screen", "frames": 150, "headline": "Connect\nvia MCP.", "text": "For MCP, choose Claude,\nOpenClaw or Hermes.", "read": "For M C P, choose Claude, Open Claw or Hermes.", "speed": 0.99, "cue": [24.1, 27.25]},
+      {"id": "pack", "source": "mic", "view": "photo", "frames": 90, "headline": "And don’t forget\nthe mic.", "text": "Pack the mic, too.", "speed": 0.945, "trimSyntheticTailMs": 130, "cue": [29.1, 30.41]},
+      {"id": "close", "source": "logo", "view": "photo", "frames": 90, "headline": "Companion\nScan", "text": "Companion Scan.", "read": "Companion Scan", "speed": 0.945, "cue": [32.1, 33.38]}
+    ]
+  },
+  {
+    "id": "window-seat",
+    "title": "Where’s the telescope?",
+    "score": "memory",
+    "voices": "bf_lily=0.55,bf_alice=0.30,bf_emma=0.15",
+    "frames": 558,
+    "shots": [
+      {"id": "home", "source": "outside", "view": "photo", "frames": 72, "headline": "Where’s the\ntelescope?", "text": "Where’s the telescope?", "speed": 0.99, "cue": [0.1, 1.71]},
+      {"id": "room", "source": "table", "view": "photo", "frames": 72, "headline": "Start with\na room scan.", "text": "Start with a room scan.", "speed": 0.99, "cue": [2.5, 4.14]},
+      {"id": "open", "source": "window-open", "view": "screen", "frames": 72, "headline": "Tap\nFind a tag.", "text": "Tap Find a tag to search.", "speed": 0.99, "cue": [4.9, 6.69]},
+      {"id": "pick", "source": "window-picker", "view": "screen", "frames": 72, "headline": "Pick the\ntelescope.", "text": "Pick the telescope\nfrom the list.", "speed": 0.99, "cue": [7.3, 9.19]},
+      {"id": "check", "source": "window-find", "view": "screen", "frames": 90, "headline": "Check the\nmatch.", "text": "Check the camera view.", "speed": 0.945, "cue": [9.7, 11.2]},
+      {"id": "window", "source": "window", "view": "photo", "frames": 90, "headline": "There, by\nthe window.", "text": "There it is. By the window.", "speed": 0.99, "cue": [12.7, 14.42]},
+      {"id": "close", "source": "logo", "view": "photo", "frames": 90, "headline": "Companion\nScan", "text": "Companion Scan.", "read": "Companion Scan", "speed": 0.945, "cue": [15.7, 16.98]}
+    ]
+  }
+]

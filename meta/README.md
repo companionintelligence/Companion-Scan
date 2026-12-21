@@ -4,9 +4,41 @@ Use this directory for the native Quest app. For the browser path, follow the [W
 
 ## Start from the wrist panel
 
-- **Pair.** Leave the computer’s **Sign in another device** tab open. Choose **Scan QR** at first launch or under **Settings** when signed out. If the invitation cannot be read, use **Enter code** and the eight letters. Check the server and approval prompt together. [Pairing walkthrough](../docs/targets/meta-quest.md#sign-in-and-scan) · [Panel checks](app/src/test/java/com/companionintelligence/scan/quest/ControlPanelScreensTest.kt)
-- **Capture.** Set a wrist in **Settings**. For measured outlines, load the room before starting. Use the left square to start and confirm **Start + room** when the review appears. Check the frame and upload counts, then **Stop & save**. [Room controls](../docs/product/SCAN_A_ROOM.md#quest) · [Consent tests](app/src/test/java/com/companionintelligence/scan/quest/ScanConsentTest.kt)
+- **Pair.** Keep **Sign in another device** open on your computer. **Scan QR** asks for camera access if needed. To sign in without the camera, choose **Enter code** for the eight letters or **Use phone** for Companion Account approval. Check the server and match the approval prompt. [Pairing walkthrough](../docs/targets/meta-quest.md#sign-in-and-scan) · [Panel checks](app/src/test/java/com/companionintelligence/scan/quest/ControlPanelScreensTest.kt)
+- **Prepare.** Select **Enable camera** if prompted. For floor marks, choose **Allow room** when prompted. Once the camera and tracking are ready, the idle scanner automatically reads the saved Quest room with your permission. Check the outline. If there’s no map, choose **Space Setup**. These steps leave recording off. [Room setup tests](app/src/test/java/com/companionintelligence/scan/quest/RoomSetupTest.kt)
+- **Capture.** Press the left square **Start scan**. Review the destination and choose **Start + room** for measured outlines or **Photos only** to skip the map and floor marks. Check the frame and upload counts, then choose **Stop & save**. [Room controls](../docs/product/SCAN_A_ROOM.md#quest) · [Consent tests](app/src/test/java/com/companionintelligence/scan/quest/ScanConsentTest.kt)
 - **Review.** Open the saved walk in the [editor](../desktop/README.md#review-a-saved-space). For a phone and headset comparison, follow [the shared floor marks](../docs/paired-room.md). A room code selects a destination. It cannot establish alignment. [Paired walk checks](../tests/mock-editor-paired-walks.spec.ts)
+
+The [Quest 3 field record](../docs/targets/meta-quest.md#status) covers an earlier photo and pose upload. Repeat [wrist input, live labels, voice and saved room checks](../docs/testing/FIRST_RUN_QUEST_3.md) on each candidate. Keep a separate result for Quest Browser.
+
+## Hands and controllers
+
+Raise your left wrist and operate the panel with your right hand. To swap sides, choose **Settings → Right wrist**. During a walk you can look down or rest your wrist. The [panel](app/src/test/java/com/companionintelligence/scan/quest/HandPanelTest.kt) stays near its last position while it’s in reach. Raise your wrist to bring it back. Room review comes forward for a separate choice. Sign-in sits lower to leave the QR visible. **Settings → Controls** shows the guide and labels beside raised controllers.
+
+<img src="../docs/images/screens/scan-controls/quest-controls.png" width="510" alt="Controls guide for Quest showing X, B, Y, A, trigger, pinch and double thumb gestures">
+
+| Action | Controller | Hand |
+| --- | --- | --- |
+| Choose a button | Aim and pull the trigger | Tap it or point and pinch |
+| Start from the main panel | Left X | Swipe thumb forward twice |
+| Include mapped outlines on review | Release and hold right A | Choose **Start + room** |
+| Place a floor mark | A or the pointing trigger | Pinch at a **Ready** ring and release |
+| Open Ask from the main panel | Left Y | Tap thumb against index finger twice |
+| Stop and review the save | Right B | Swipe thumb back twice |
+
+To try gestures without starting a scan, open **Settings → Controls**. The **Practice** panel shows which thumb movement it detected. Keep your free hand clear of the wrist panel and release between movements. Return to the main panel to use the shortcuts.
+
+For [hand shortcuts](app/src/test/java/com/companionintelligence/scan/quest/HandShortcutsTest.kt), stay on the main panel. Make a loose fist with your free hand away from the menu. Swipe or tap your thumb twice on your curled index finger within 0.9 seconds. Shortcuts require compatible hand tracking and pause during floor marking and review. Use the buttons if gestures are unavailable. Opening Ask leaves the question unsent.
+
+**Sync point** needs two spots on the same measured floor. Point with your free hand. When the ring says **Ready**, [pinch thumb to index finger](app/src/test/java/com/companionintelligence/scan/quest/HandPinchTest.kt) and release fully. Repeat at least 60 cm away in the same order as the other device. Look for **Sync point set** and the [1 → 2 line](app/src/test/java/com/companionintelligence/scan/quest/scene/SyncGuideTest.kt).
+
+At a [mapped doorway](app/src/test/java/com/companionintelligence/scan/quest/scene/SceneGraphTest.kt), Scan can keep the last visible in-room tags on screen for up to nine seconds if you stay within 35 cm of the opening. These are previews. When you return, Scan checks the map, mesh and tracking session before restoring eligible tags. Moving into another room or losing tracking clears the preview.
+
+**Stop & save** pauses new photos if the mapped walk lacks a complete pair. At **Photos paused**, choose **Resume to mark floor** or **Resume to mark 2** to finish the pair. **Resume scan** lets you keep scanning. **Save without sync** or a fresh B press once the buttons are active keeps the walk separate. [Stop and resume tests](app/src/test/java/com/companionintelligence/scan/quest/ControlPanelScreensTest.kt)
+
+After the server confirms the save, choose **Review** to see recent tagged frames on the headset. Select an object to read its details. If there are no local samples, the button stays **Scene**. Open the web editor to inspect the saved photos. Starting the next walk clears this local history.
+
+<img src="../docs/images/screens/scan-controls/quest-review.png" width="510" alt="Sample Quest receipt showing the room and sync point saved, with Review beside Start scan">
 
 ## Ask Companion on your wrist
 
@@ -19,6 +51,8 @@ Use this directory for the native Quest app. For the browser path, follow the [W
 **Send** shares your question, up to two completed question and answer pairs, and a summary of the current view with your signed-in Scan server for processing with Companion Hub. The app clears this context when you leave Ask, the account or walk changes, or the tracking origin resets. Check your draft for private information before sending it.
 
 The summary includes category and uncertainty counts, tracking status and a photo count. Plane counts require a reviewed room and current tracking. The app adds no photos, raw audio, coordinates, object IDs or custom tag names to the summary. The regular scan upload is separate. The local guide works without an assistant connection. [Request and history tests](app/src/test/java/com/companionintelligence/scan/quest/upload/LiveCompanionTest.kt)
+
+The [web scanner’s previous-view comparison](../docs/operations/SCENE_COMPANION.md#compare-live-counts) uses a different request. The native wrist sends its current summary and recent exchanges. Use [saved scan review](../desktop/README.md#review-a-saved-space) to compare two finished walks.
 
 ### Find a tag without sending a question
 

@@ -23,6 +23,7 @@ import {
 } from '../../../server/agent_mcp/mcp_server.ts'
 import type { ScanInput } from '../../../server/agent_mcp/place_facts.ts'
 import { sceneBrief, SCENE_TASKS, briefKind } from '../../../server/agent_mcp/scene_brief.ts'
+import { CONCLUSIONS, evaluatePractice } from '../../../src/shared/scene-practice.ts'
 import { buildSceneGraph } from '../../../server/scene_graph/graph.ts'
 import { runThingCorrespondence, thingLikesForScan } from '../../../server/thing_match.ts'
 import { readSidecarDetections } from '../../../server/world/sidecar_detections.ts'
@@ -221,6 +222,89 @@ test('scene_brief prioritizes a task without changing the inventory or upgrading
     if (task === 'workshop') assert(data.guidance.join(' ').includes('on-site check'))
     if (task === 'recipes') assert(data.guidance.join(' ').includes('Never infer edibility'))
   }
+})
+
+test('a facts reader can practice on one saved walk, retry and hand off without claiming readiness', async t => {
+  const inputs: ScanInput[] = [{ scan: HOME.scans[0]!, meta: { detections: [d('chair', 2, 0), d('chair', 6, 0)] } }]
+  let current = true
+  const source = { ...fakeSource([HOME]), scans: async () => inputs, observationsCurrent: async () => current }
+  const client = await connect({ source, factsOnly: true })
+  t.after(() => client.close())
+  const ask = (args: Structured) => client.callTool({ name: 'scene_brief', arguments: args })
+  const query = { place: 'home', scan: 'scan-home', task: 'inventory' }
+  const trial = { kind: 'chair', goal: 3 }
+  assert(!('practice' in structured(await ask(query))))
+  const exercise = async (options: Structured) => {
+    const reply = await ask({ ...query, practice: { ...trial, ...options } })
+    assert(!/worldPos|position":|sess-scan|cameraPath|glbUrl|geoPose|https?:/.test(JSON.stringify(reply)))
+    return structured(reply)['practice'] as Structured
+  }
+  const { stage, revision } = await exercise({})
+  assertEquals(stage, 'observe')
+  assert(typeof revision === 'string' && revision.length === 64)
+  const answer = { revision, count: 2 }
+  assertEquals((await exercise({ answer: { revision, count: 3 } }))['stage'], 'retry')
+  assertEquals((await exercise({ answer }))['stage'], 'decide')
+  for (const conclusion of ['match', 'ready', 'review', 'surplus']) {
+    assertEquals((await exercise({ answer: { ...answer, conclusion } }))['stage'], 'decide')
+  }
+  const finished = { answer: { ...answer, conclusion: 'short' } }
+  const done = await exercise(finished)
+  assertEquals(done['stage'], 'complete')
+  assert(String(done['feedback']).endsWith('Practice only. Check the items and their condition in person.'))
+  assertEquals((await exercise({ ...finished, goal: 2 }))['stage'], 'recapture')
+  inputs[0]!.meta = { detections: [d('chair', 2, 0)] }
+  assertEquals((await exercise(finished))['stage'], 'recapture')
+  current = false
+  assert((await ask({ ...query, practice: trial })).isError)
+})
+
+test('practice declines wider scopes, client supplied scores and stale evidence from another walk', async t => {
+  const client = await connect({ worlds: [HOUSE, DRIFT] })
+  t.after(() => client.close())
+  const scope = { place: 'house', scan: 'house-2' }
+  const practice = { kind: 'lamp', goal: 1 }
+  const ask = (args: Structured) => client.callTool({ name: 'scene_brief', arguments: args })
+  for (const args of [{ place: 'house', practice }, { ...scope, scan: 'drift-1', practice },
+    ...[{ goal: 0 }, { goal: 3.5 }, { goal: 1000 }, { kind: 'object' }, { kind: '12 Example Lane' },
+      { score: 1 }, { answer: { count: 1 } }, { answer: { revision: 'a'.repeat(64), count: -1 } },
+      { answer: { revision: 'a'.repeat(64), count: 1, conclusion: 'approve' } }].map(p => ({ ...scope, practice: { ...practice, ...p } }))]) {
+    assert((await ask(args)).isError, JSON.stringify(args))
+  }
+  const question = structured(await ask({ ...scope, practice }))['practice'] as Structured
+  const answer = { revision: question['revision'], count: 1, conclusion: 'match' }
+  const retry = structured(await ask({ ...scope, scan: 'house-1', practice: { ...practice, answer } }))
+  assertEquals((retry['practice'] as Structured)['stage'], 'recapture')
+  // A flag from drift across walks must not disclose information about a different walk.
+  const single = structured(await ask({ place: 'drift', scan: 'drift-1', practice: { kind: 'chair', goal: 1 } }))
+  assertEquals((single['readiness'] as Structured)['needsReview'], 0)
+})
+
+test('practice checks confidence before arithmetic and never accepts physical readiness', () => {
+  for (const confidence of ['low', 'medium', 'high'] as const) {
+    for (const [count, expected] of [[1, 'short'], [2, 'match'], [3, 'surplus']] as const) {
+      const evidence = { kind: 'chair', count, confidence }
+      const accepted = CONCLUSIONS.filter(conclusion =>
+        evaluatePractice(evidence, 2, { count, conclusion })['stage'] === 'complete')
+      assertEquals(accepted, [confidence === 'low' ? 'review' : expected])
+      const result = evaluatePractice(evidence, 2, { count, conclusion: accepted[0]! })
+      assert(result.feedback.length <= 120)
+      assertEquals(evaluatePractice(evidence, 2, { count: 0, conclusion: expected })['stage'], 'retry')
+    }
+  }
+})
+
+test('practice never counts unlinked photo labels or grades a missing kind as zero', async t => {
+  const photoTags: ScanInput['photoTags'] = [{ index: 0, detections: [{ label: 'chair', confidence: 0.7, bbox: [0, 0, 0.5, 0.5] }] }]
+  const source = { ...fakeSource([HOME]), scans: async () => [{ scan: HOME.scans[0]!, meta: { detections: [] }, photoTags }] }
+  const client = await connect({ source })
+  t.after(() => client.close())
+  const brief = structured(await client.callTool({ name: 'scene_brief', arguments: {
+    scan: 'scan-home', practice: { kind: 'chair', goal: 4 },
+  } }))
+  assertEquals(brief['photoLabels'], [{ label: 'chair', scanId: 'scan-home' }])
+  assertEquals((brief['practice'] as Structured)['stage'], 'recapture')
+  assert(!('revision' in (brief['practice'] as Structured)))
 })
 
 test('scene_brief isolates a walk, retains review flags and refuses malformed or wider scopes', async t => {
@@ -753,6 +837,7 @@ const ID_INPUTS: Record<string, { from: string; values: (answer: Structured) => 
 /** Inputs the agent writes itself; a tool that needs one is given a value of the kind it takes. */
 const FREE_INPUTS: Record<string, unknown> = {
   deviceFamily: 'Quest',
+  practice: { kind: 'chair', goal: 2 },
   task: 'overview',
   label: 'chair', category: 'furniture', material: 'wood', color: 'red', limit: 5, offset: 0, guests: 4,
   query: 'chair', since: '2026-11-01', until: '2026-12-01', object: 'lamp', other: 'table', room: 'living room',
@@ -768,6 +853,11 @@ test('every id a tool takes is one another tool returns', async () => {
     const schema = tool.inputSchema as { properties?: Record<string, unknown>; required?: string[] }
     // The tool's free inputs go with every call, so that a refusal can only be about the id.
     const free = Object.fromEntries(Object.keys(schema.properties ?? {}).filter((name) => name in FREE_INPUTS).map((name) => [name, FREE_INPUTS[name]]))
+    // Practice also requires a valid scan when we test its Place input.
+    if (tool.name === 'scene_brief') {
+      const place = structured(await client.callTool({ name: 'describe_place', arguments: {} }))
+      free['scan'] = ID_INPUTS['scan']!.values(place)[0]
+    }
     for (const input of Object.keys(schema.properties ?? {})) {
       if (input in FREE_INPUTS) continue
       // Revision IDs are issued by the tool whose pages they guard.

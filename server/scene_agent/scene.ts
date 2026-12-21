@@ -19,6 +19,8 @@ const observations = z.array(z.object({
 
 const observedKind = z.string().min(1).max(60).optional()
 export const liveQuestion = question.extend({
+  // Only an immediately preceding client summary. Never attach it to model context.
+  previousLive: z.strictObject({ observations, truncated: z.boolean() }).optional(),
   live: z.object({
     observations, tracking: z.boolean(), photos: count, truncated: z.boolean(),
     spatial: z.strictObject({ lookingAt: observedKind, selected: observedKind, held: observedKind }).optional(),

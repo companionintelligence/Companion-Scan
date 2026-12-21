@@ -6,6 +6,8 @@ import android.graphics.Color
 import android.os.SystemClock
 import android.text.TextPaint
 import android.util.Log
+import com.companionintelligence.scan.quest.Hand
+import com.companionintelligence.scan.quest.pose.RigidPose
 import com.companionintelligence.scan.quest.pose.Quat
 import com.companionintelligence.scan.quest.pose.Vec3
 import com.meta.spatial.core.Quaternion
@@ -133,7 +135,7 @@ internal fun overlayMarks(
             // A user fit already has a frozen upright basis. Do not turn or truncate it
             // when the measured plane set changes.
             val manual = editor != null && (editor.edits.any { it.id == source.id } || editor.preview === source)
-            val anchor = if (manual) source else source.aligned(yaw).bounded(planes) ?: continue
+            val anchor = if (manual || snapshot?.doorwayPreview == true) source else source.aligned(yaw).bounded(planes) ?: continue
             if (eye != null && planes.blocks(eye, anchor.center)) continue
             val path = anchor.wireframe()
             if (!valid(path.dropLast(1))) continue
@@ -158,6 +160,34 @@ internal fun overlayMarks(
 
 private fun Vec3.vector() = Vector3(x.toFloat(), y.toFloat(), z.toFloat())
 
+/** Native scene objects can go stale during focus changes. Isolate each failed draw
+ * and pause retries rather than allocating a replacement at the display frame rate. */
+internal class OverlayRecovery(
+    size: Int,
+    private val failed: (Int, RuntimeException) -> Unit,
+    private val recovered: (Int) -> Unit,
+) {
+    private val after = LongArray(size)
+    private val delayMs = LongArray(size)
+
+    inline fun draw(index: Int, now: Long, render: () -> Unit) {
+        if (now < after[index]) return
+        try {
+            render()
+        } catch (failure: RuntimeException) {
+            delayMs[index] = (delayMs[index] * 2).coerceIn(300L, 10_000L)
+            after[index] = now + delayMs[index]
+            failed(index, failure)
+            return
+        }
+        if (delayMs[index] > 0) {
+            delayMs[index] = 0
+            after[index] = 0
+            recovered(index)
+        }
+    }
+}
+
 /**
  * Draw on the same scene thread as the hand panel. No entities, collision shapes,
  * system-wide anchors or Android panels are added to the user's interaction space.
@@ -167,6 +197,36 @@ internal class SceneOverlay(private val scene: Scene, private val layout: Surfac
     // Separate pools keep the native paths and their materials stable when the
     // detection count changes, including one dedicated slot for the selection.
     private val slots = arrayOfNulls<Slot>(SLOT_COUNT)
+    // Independent slots keep controller movement off the scene and vision update path.
+    private val legends = arrayOfNulls<Slot>(4)
+    private var legendFailed = false
+
+    fun controllerLabels(head: RigidPose?, left: Vec3? = null, right: Vec3? = null) {
+        if (closed || legendFailed) return
+        if (head == null) {
+            for (slot in legends) slot?.hide()
+            return
+        }
+        try {
+            for (side in Hand.entries) {
+                val marks = controllerLegend(head, side.of(left, right), side)
+                for (row in 0..1) {
+                    val i = side.of(0, 2) + row
+                    val mark = marks.getOrNull(row)
+                    if (mark == null) legends[i]?.hide()
+                    else {
+                        val slot = legends[i] ?: Slot(scene, SLOT_COUNT + i).also { legends[i] = it }
+                        slot.show(mark, head.position, null, 0L)
+                    }
+                }
+            }
+        } catch (failure: RuntimeException) {
+            legendFailed = true
+            for (slot in legends) runCatching { slot?.hide() }
+            Log.w("SceneOverlay", "Controller labels unavailable (${failure.javaClass.simpleName})")
+        }
+    }
+
     private val arrivals = TagArrivals()
     private var animating = false
     private var dither: SurfaceDither? = null
@@ -174,6 +234,25 @@ internal class SceneOverlay(private val scene: Scene, private val layout: Surfac
     private var fill: SelectionFill? = null
     private var fillUnavailable = false
     private var closed = false
+    // The final guard is for the shared viewer pose and layout. A bad line, pin or
+    // caption only retires its own native resources. close() is for teardown only.
+    private val recovery = OverlayRecovery(SLOT_COUNT + 1, failed = { index, failure ->
+        if (index == SLOT_COUNT) {
+            animating = false
+            for (slot in slots) runCatching { slot?.hide() }
+            runCatching { fill?.hide() }
+            runCatching { dither?.update(emptyList()) }
+        } else {
+            runCatching { slots[index]?.close() }
+            slots[index] = null
+        }
+        Log.w("SceneOverlay", "Overlay retry $index (${failure.javaClass.simpleName})")
+    }, recovered = { index -> Log.i("SceneOverlay", "Overlay recovered $index") })
+
+    private fun hide(index: Int, now: Long) {
+        val slot = slots[index] ?: return
+        recovery.draw(index, now) { slot.hide() }
+    }
 
     fun update(
         snapshot: SceneSnapshot?, selectedId: Long?, planes: List<RoomPlane>,
@@ -181,10 +260,10 @@ internal class SceneOverlay(private val scene: Scene, private val layout: Surfac
         north: Vec3 = Vec3.Z,
     ) {
         if (closed) return
-        try {
+        val now = SystemClock.uptimeMillis()
+        recovery.draw(SLOT_COUNT, now) {
             val viewer = scene.getViewerPose()
             val eye = Vec3(viewer.t.x.toDouble(), viewer.t.y.toDouble(), viewer.t.z.toDouble())
-            val now = SystemClock.uptimeMillis()
             val marks = overlayMarks(snapshot, selectedId, planes, eye, editor, north, layout) + listOfNotNull(sync, cursor)
             arrivals.update(now, marks)
             animating = false
@@ -210,15 +289,17 @@ internal class SceneOverlay(private val scene: Scene, private val layout: Surfac
                         mark.id < 0 -> surfaces++
                         else -> boxes++
                     }
-                    val slot = slots[index] ?: Slot(scene, index).also { slots[index] = it }
-                    if (slot.show(mark, eye, arrivals.since(mark), now)) animating = true
+                    recovery.draw(index, now) {
+                        val slot = slots[index] ?: Slot(scene, index).also { slots[index] = it }
+                        if (slot.show(mark, eye, arrivals.since(mark), now)) animating = true
+                    }
                 }
             }
-            for (i in boxes until MAX_BOXES) slots[i]?.hide()
-            for (i in surfaces until slots.lastIndex - 2) slots[i]?.hide()
-            if (sync == null) slots[slots.lastIndex - 1]?.hide()
-            if (cursor == null) slots[slots.lastIndex - 2]?.hide()
-            if (!selected) slots.last()?.hide()
+            for (i in boxes until MAX_BOXES) hide(i, now)
+            for (i in surfaces until slots.lastIndex - 2) hide(i, now)
+            if (sync == null) hide(slots.lastIndex - 1, now)
+            if (cursor == null) hide(slots.lastIndex - 2, now)
+            if (!selected) hide(slots.lastIndex, now)
             if (!fillUnavailable) {
                 try {
                     val bounds = marks.firstOrNull { it.fill != null }?.fill
@@ -231,22 +312,16 @@ internal class SceneOverlay(private val scene: Scene, private val layout: Surfac
                     Log.w("SceneOverlay", "Selection tint unavailable (${failure.javaClass.simpleName})")
                 }
             }
-        } catch (failure: RuntimeException) {
-            // An optional visual aid failing must not stop capture or the controls.
-            Log.w("SceneOverlay", "Overlay unavailable (${failure.javaClass.simpleName})")
-            close()
         }
     }
 
     /** Scene cadence for the reveal only. Do not resample vision or upload pixels here. */
     fun animate(now: Long) {
         if (closed || !animating) return
-        try {
-            animating = false
-            for (slot in slots) if (slot?.animate(now) == true) animating = true
-        } catch (failure: RuntimeException) {
-            Log.w("SceneOverlay", "Tag animation unavailable (${failure.javaClass.simpleName})")
-            close()
+        animating = false
+        for (i in slots.indices) {
+            val slot = slots[i] ?: continue
+            recovery.draw(i, now) { if (slot.animate(now)) animating = true }
         }
     }
 
@@ -255,6 +330,8 @@ internal class SceneOverlay(private val scene: Scene, private val layout: Surfac
         closed = true
         for (slot in slots) slot?.close()
         slots.fill(null)
+        for (slot in legends) slot?.close()
+        legends.fill(null)
         layout.marks(emptyList(), null, Vec3.Z)
         dither?.close()
         dither = null
@@ -337,14 +414,14 @@ internal class SceneOverlay(private val scene: Scene, private val layout: Surfac
                 stroke.setAlbedoColor(Color.valueOf(Color.BLACK or strokeRgb))
             }
             if (mark.pin == null) pin?.hide()
-            if (!shown || lastPath != mark.path) {
+            if (mark.path.isNotEmpty() && (!shown || lastPath != mark.path)) {
                 path.setPath(mark.path.map { it.vector() })
                 lastPath = mark.path
             }
-            path.setVisible(mark.solid)
+            path.setVisible(mark.solid && mark.path.isNotEmpty())
             // LineMesh builds eye-facing ribbons. Refresh their orientation after a head
             // movement even when every STAGE vertex stayed fixed.
-            if (mark.solid) path.update()
+            if (mark.solid && mark.path.isNotEmpty()) path.update()
             if (mark.text.isEmpty()) {
                 sign.setIsVisible(false)
                 shown = true

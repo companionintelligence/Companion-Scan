@@ -91,6 +91,7 @@ internal object PanelStatus {
         // A sign-in held for a scan is being kept: the account is about to change, so Start waits for it (StartWait).
         val finishing = !c.capturing && (i.signInHeld || i.signInKeeping || i.portal.finishing)
         val idle = !c.capturing && !sending && !withdrawing && !finishing && !i.startWaiting && somewhere
+        val savedWalk = !c.capturing && !withdrawing && u.state == State.FINISHED && u.finalized && u.sent > 0
         val sign = SignIns(i, choice)
         return ControlPanel.Snapshot(
             badge = badge(i, parsed, server, saving, withdrawing),
@@ -103,9 +104,8 @@ internal object PanelStatus {
             camera = cameraRow(i),
             keyframes = keyframesRow(c, u, saving),
             upload = uploadRow(i, server, withdrawing),
-            roomReceipt = u.room?.message?.takeIf {
-                !c.capturing && !withdrawing && u.state == State.FINISHED && u.finalized && u.sent > 0
-            },
+            roomReceipt = u.room?.message?.takeIf { savedWalk },
+            savedWalk = savedWalk,
             tags = tagsRow(c),
             message = i.message,
             warning = c.warnings.firstOrNull(),

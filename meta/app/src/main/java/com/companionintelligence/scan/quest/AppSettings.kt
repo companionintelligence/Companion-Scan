@@ -101,6 +101,11 @@ class AppSettings(
         if (!prefs.getBoolean(KEY_WELCOME_DONE, false)) prefs.edit().putBoolean(KEY_WELCOME_DONE, true).apply()
     }
 
+    /** Honor an explicit Hide room even when Quest has already granted spatial access. */
+    var roomHidden: Boolean
+        get() = prefs.getBoolean(KEY_ROOM_HIDDEN, false)
+        set(value) = prefs.edit().putBoolean(KEY_ROOM_HIDDEN, value).apply()
+
     var serverAddress: String
         get() = prefs.getString(KEY_SERVER, "") ?: ""
         set(value) = prefs.edit().putString(KEY_SERVER, value).apply()
@@ -439,6 +444,7 @@ class AppSettings(
 
     private companion object {
         const val TAG = "AppSettings"
+        const val KEY_ROOM_HIDDEN = "roomHidden"
         const val KEY_WELCOME_DONE = "welcomeCompleted"
         const val KEY_SERVER = "serverAddress"
         const val KEY_DATASET = "recordLocalDataset"

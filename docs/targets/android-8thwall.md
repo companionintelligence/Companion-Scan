@@ -91,8 +91,7 @@ package first, which removes the scans it keeps on the phone.
 
 ## Run
 
-As for the default shell ([android-arcore.md](android-arcore.md#run)): install the APK, set the
-Scan server on the Server row, then tap Walk the room. ARCore is not needed on the phone.
+Install **Scan 8W**, verify the app ID and [connect the server](android-arcore.md#run). On Home select the Place and choose **Scan a room**. Check for 8th Wall tracking even on a phone with ARCore. [Variant tests](../../mobile/tests/native-config.test.mjs) · [Home tests](../../tests/mock-footprint-home.spec.ts)
 
 ## Test
 

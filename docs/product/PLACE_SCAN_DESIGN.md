@@ -11,12 +11,7 @@ Companion Scan lets a person build a private, trustworthy spatial record of a
 real place. They can capture it with AR, upload existing media, and return to a
 desktop editor to inspect, align, process, share, and understand it over time.
 
-The three primary entry points are intentionally equal:
-
-1. **Scan a Place** opens the 8th Wall or WebXR scanner for a new AR capture.
-2. **Upload Content from a Place** accepts photos, video, and other media from
-   phone or desktop, then follows the same place-selection flow.
-3. **Place Scan Editor** opens the existing place workspace at `/editor`.
+Start with the selected Place. **Scan a room** opens capture there. The phone shell prefers its native AR runtime. Browser capture depends on the available engine. An upload adds existing media to the Place. **Companion Scan Editor** opens the saved workspace at `/editor`. [Home tests](../../tests/mock-footprint-home.spec.ts) · [Runtime selection](../../tests/unit/node/native_ar_runtime_select.test.ts) · [Editor opening](../../tests/mock-editor-opening.spec.ts)
 
 Capture and upload never need to understand reconstruction tooling. The editor
 is where a user decides how much processing to run and reviews its results.

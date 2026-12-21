@@ -33,12 +33,7 @@ Plan: [wave 17](../factory/17-xr-device-targets/README.md).
   - ARCore's disclosure stays, because the library is in the APK.
 - **No runtime switch.** The button that switches between WebXR and 8th Wall is hidden: this
   bundle has no 8th Wall.
-- **Where WebXR is missing.** In a WebView without WebXR, the start screen's headline reads "WebXR is not
-  available here", and the app does not capture.
-  - The line under it says: "To capture, open your Scan server's /webxr.html page in the browser."
-  - The app is then the editor, the viewer, the Places map, the Scan server setting and sign-in.
-  - Before [0006](../factory/17-xr-device-targets/0006-webxr-build-help-line.md), that line asked for
-    Google Play Services for AR. The first install on an Aura showed it.
+- **If tracking fails**, check the browser separately. On PICO, **Live tracking unavailable** can offer a browser attempt at `/webxr.html?xrscene=on` on the configured server. Without a server, use a simulated room to inspect controls. A preview can have planes and poses without camera images. Verify a saved photo separately. [Browser recovery and preview tests](../../tests/mock-pico-webxr.spec.ts)
 - Scan WebXR uses `com.companionintelligence.scan.webxr` for its package and sign-in scheme.
   `ExampleInstrumentedTest.onlyThisVariantsSignInReturnOpensTheApp` checks the return on Android.
 - **No device's own libraries, permissions or manifest entries.** Native runtimes for Android XR

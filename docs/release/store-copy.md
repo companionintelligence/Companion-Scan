@@ -1,6 +1,6 @@
 # Companion Scan store copy
 
-English release candidates · 18 December 2026
+English release candidates · 20 December 2026
 
 Use the product text below only with a matching, tested build. The machine-readable [listing fields](store-copy.json) are the source for individual consoles. Keep existing app identifiers and approved names. Review the [walkthrough](../product/SCAN_A_ROOM.md) and [device checks](../testing/SCAN_CONTROLS.md) before replacing images. These drafts make no change to a submission.
 
@@ -12,15 +12,18 @@ Walk through a room and revisit it later. See where you put a tool, check a furn
 
 - Follow the prompts to include the floor, walls and ceiling. Check the coverage map for places you missed.
 - Review the objects Scan suggests. Correct a name or remove a mistaken tag.
+- Ask Companion about a tag or get a suggestion for the next view on a compatible server. Check suggestions against the room.
 - Save the room and open it on a larger screen. Compare the floor plan with the 3D view.
 
 You need a compatible camera and access to a Companion Scan server. Check the destination before scanning. Your selected server can be Companion-hosted or self-hosted. Processing depends on the services enabled there. Get permission before capturing a space. Verify measurements on site.
 
 ## PICO
 
-**Companion Scan** · Walk a room in a compatible headset and review it in your browser.
+**Companion Scan** · Explore a practice room and inspect its floor plan on PICO 4 Ultra.
 
-Connect to your Scan server, allow the requested permissions and enter the room view. Follow the prompts, check coverage and review the objects you mark. Finish and exit to review the walk in the browser, then save it. Camera access and immersive features depend on your headset and runtime. If a camera is unavailable, use the manual controls offered on your device.
+Explore a practice room on PICO 4 Ultra. Check the floor and ceiling, inspect the floor plan and try immersive preview in a compatible browser. Return to the window to review the room.
+
+If camera access is unavailable, enter the sign-in code. A browser may track movement without providing images. In that case use preview and manual controls. Photo reconstruction requires captured images.
 
 ## Meta Quest
 
@@ -36,6 +39,12 @@ Room geometry requires supported hardware, room setup and permission. Object sug
 
 Open a saved space, find an object on its floor plan and inspect it in 3D. Correct a label or position, then save your edits. Available layers depend on what you captured and what the server processed. Use a compatible phone or headset to capture a walk.
 
+## Before showing Ask in a listing
+
+Use the release notes in [the listing fields](store-copy.json). Verify the answer against the selected tag and reproduce it on the signed app with the server a reviewer can reach. Check the [device load walkthrough](device-load.md). Leave out voice, camera capture and reconstruction claims on runtimes where you only verified the preview. For the desktop package, verify Ask in the installed editor before using that line.
+
+Keep promotional scenes separate from store evidence. Record real navigation on the approved build, obscure accounts and pairing codes, and keep object labels legible. Clear the voice, music and footage for public use before uploading.
+
 ## Release checks
 
 - Use the shared server and consent disclosure in [the listing fields](store-copy.json) for every client. Keep reviewer credentials, private addresses and room imagery out of public copy.
@@ -47,3 +56,5 @@ Open a saved space, find an object on its floor plan and inspect it in 3D. Corre
 ## Evidence
 
 [Walk and map](../../tests/mock-footprint-walk.spec.ts) · [Object review](../../tests/mock-footprint-things.spec.ts) · [Save flow](../../tests/mock-footprint-finish.spec.ts) · [PICO](../../tests/mock-pico-webxr.spec.ts) · [WebXR controls](../../tests/mock-webxr-session-panel.spec.ts) · [Quest panel fixtures](../../meta/app/src/test/java/com/companionintelligence/scan/quest/ControlPanelScreensTest.kt) · [Editor views](../../tests/mock-editor-space-views.spec.ts) · [Device support](../targets/README.md)
+
+[Account access](../../tests/mock-account-chip.spec.ts) · [Camera guidance](../../tests/mock-phone-guide-dock.spec.ts) · [Ask on headsets](../../tests/mock-webxr-conversation.spec.ts) · [Ask with saved scans](../../tests/unit/node/scene_client.test.ts) · [Listing fields](../../tests/unit/node/scan_release_materials.test.ts)

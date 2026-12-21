@@ -381,6 +381,10 @@ On supported Android devices the optional microphone uses on-device speech recog
 You can cancel it or continue without microphone access. The editor’s local highlight and rename commands
 stay out of the conversation sent to the Hub. Confirmed edits and undo update the saved Place on the Scan server.
 
+In the web scanner, “What changed?” compares counts locally. After a connected answer, an explicit [previous-view comparison](SCENE_COMPANION.md#compare-live-counts) can also send one prior category summary to Scan. It includes counts, uncertainty and a partial-list flag. The scanner discards the prior summary on a tracking gap or when you close the panel. A request to leave tags out of the answer still sends the current summary to Scan. [Client checks](../../tests/mock-rescan-guide.spec.ts) · [Server checks](../../tests/unit/server/scene_agent_routes.test.ts)
+
+The optional [practice exercise](AGENT_MCP.md#rehearse-an-inventory-handoff) returns evidence to an existing external reader. Scan stores no practice attempt. Check the receiving client's retention settings before sharing a brief or entering a learner's answer. [Tool tests](../../tests/unit/server/agent_mcp_server.test.ts)
+
 **Save map** is a separate export. If you confirm and select a destination in the system file picker,
 the file describes your mapped surfaces and their outlines in metres. It omits the camera images,
 tracking identifiers and scan path. Keep the destination private and delete exported copies separately.

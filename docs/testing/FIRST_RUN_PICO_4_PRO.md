@@ -13,9 +13,7 @@ Sister checklists: [FIRST_RUN_XREAL_AURA.md](FIRST_RUN_XREAL_AURA.md), [FIRST_RU
 
 - **Each install needs the owner's yes.**
 - **Keyframes show a room.** Keep logs and screenshots out of the repository.
-- The scanner's Android builds share one app id (`com.companionintelligence.scan`). The headset gets the WebXR-only
-  build. A build signed with another key fails with `INSTALL_FAILED_UPDATE_INCOMPATIBLE`, and uninstalling it deletes
-  that app's data, so that is the owner's call too.
+- Verify **Scan WebXR** and `com.companionintelligence.scan.webxr` against the [current build](../targets/android-webxr.md#build). The older headset prerelease used the default phone ID. Preserve existing pairings and local scans. If an update conflicts with the installed signature, stop that install and record the conflict. [Variant tests](../../mobile/tests/native-config.test.mjs)
 - PICO headsets have no physical Back button and no system Back gesture: every screen must be left from the app's
   own controls.
 
@@ -66,20 +64,19 @@ PICO documents WebXR in its browser on PICO OS 5 (Chromium M125). This is the ca
 
 ## 2. The WebXR-only app
 
-Nobody knows yet whether PICO OS 5's WebView has WebXR. Without it the app is the editor, the viewer, the Places map,
-the Server row and sign-in, with no capture.
+Check whether this WebView grants an immersive session. If the app reports **Live tracking unavailable**, try the configured server in PICO Browser. An available preview may have poses without images. Check the actual saved result. [Browser recovery tests](../../tests/mock-pico-webxr.spec.ts)
 
 ```bash
 adb install -r scan-android-webxr-pico-xreal-debug.apk
 ```
 
-Open **Scan** and set the Scan server on the first-run screen's Server row.
+Open **Scan WebXR** and [connect the server](../../mobile/README.md#server-address).
 
 **Record** (checks 2 to 6):
 
 - **The window:** how the app opens, whether the portrait window suits the headset, and whether the controller's ray
   and a pinch act as taps. Whether every screen can be left from Scan's own controls.
-- **Sign-in:** the shell signs in through a browser sheet and comes back on `com.companionintelligence.scan://auth`.
+- **Sign-in:** the shell signs in through a browser sheet and comes back on `com.companionintelligence.scan.webxr://auth`.
   Whether the sheet opens, in which browser, and whether the return reaches the app.
 - **WebXR in the WebView**, in `chrome://inspect`:
   - `navigator.xr`, and `await navigator.xr?.isSessionSupported('immersive-ar')`;

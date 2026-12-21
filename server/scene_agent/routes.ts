@@ -1,5 +1,7 @@
 import type { Context, Hono } from 'hono'
 import type { WorldProject } from '../../src/world/types.ts'
+import { wantsPreviousLive } from '../../src/shared/previous-live.ts'
+import { compareLiveReports, withholdLiveInventory } from './live_comparison.ts'
 import { cutNames } from '../agent_mcp/answer_contract.ts'
 import { sceneForTask } from '../agent_mcp/scene_brief.ts'
 import type { PlaceSource } from '../agent_mcp/mcp_server.ts'
@@ -49,6 +51,10 @@ export function registerSceneAgent(app: Hono, deps: Dependencies) {
       let facts: ReturnType<typeof liveFacts | typeof savedFacts>
       let check: () => Promise<boolean>
       if ('live' in turn) {
+        if (turn.previousLive && (!turn.live.tracking || !wantsPreviousLive(turn.question) ||
+          turn.history.at(-2)?.role !== 'user' || turn.history.at(-1)?.role !== 'assistant')) {
+          return c.json(invalid, 400)
+        }
         facts = liveFacts(turn.live, task, turn.question)
         check = () => deps.signedIn(c)
       } else {
@@ -65,14 +71,24 @@ export function registerSceneAgent(app: Hono, deps: Dependencies) {
         compare = () => compareScans(world, inputs)
       }
       const safe = await source.redact({ question: turn.question, history: turn.history }, worlds)
+      if ('live' in turn && withholdLiveInventory(safe.question)) {
+        const reply = await source.redact({
+          answer: 'I left the scan details out. Which manual count or list should I use instead?',
+          source: 'Your request', evidence: [], actions: [], toolsUsed: [], mode: 'evidence',
+        }, worlds)
+        if (!await check()) return c.json(stale, 409)
+        return c.json(reply)
+      }
       const focus = followUpKind(task, safe.question, safe.history)
       const current = async () => {
         if (!await check()) changed = true
         return !changed
       }
       const { tools, call, actions } = sceneTurn(facts, current)
-      const direct = compare && task !== 'workshop' && asksForChanges(safe.question)
-        ? compare() : evidenceAnswer(facts, safe.question, focus, safe.history)
+      const previous = 'live' in turn && turn.previousLive && task !== 'workshop' && wantsPreviousLive(safe.question)
+        ? compareLiveReports(turn.previousLive, turn.live) : null
+      const direct: ReturnType<typeof evidenceAnswer> = previous ?? (compare && task !== 'workshop' && asksForChanges(safe.question)
+        ? compare() : evidenceAnswer(facts, safe.question, focus, safe.history))
       const subject = focus && facts.index.find(row => row.kind === focus)
       if (direct?.kind) await call('find_kind', { kind: direct.kind }, c.req.raw.signal)
       const replyFromScene = direct ?? await askSceneHub(deps.env, {

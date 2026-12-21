@@ -5,6 +5,8 @@ It is for browsers with WebXR AR, the kind that shows the room through: Chrome o
 with ARCore, and the Meta Quest Browser. Safari on iOS has no WebXR AR, so on an iPhone the page
 has to be opened inside a WebXR-enabled iOS browser such as HelloXR.
 
+For a headset, start with [browser sign-in](../../tests/mock-xr-browser-sign-in.spec.ts) and the [immersive panel](../product/SCAN_A_ROOM.md#browser). Check an actual session, changing poses, camera images and the saved result separately. A [tracking-only preview](../../tests/mock-pico-webxr.spec.ts) can show guidance without supplying photos. For **Ask**, rehearse [pointing, holding and voice interruption](../testing/ASK_SPATIAL_REHEARSAL.md) before testing on hardware.
+
 ## What it is
 
 - One client for every browser. At `/` the scanner asks
@@ -43,10 +45,7 @@ has to be opened inside a WebXR-enabled iOS browser such as HelloXR.
   Sweep the camera slowly across surfaces: points grow slower than with SLAM, as expected.
 - Capture frames are the session's own camera picture where the browser grants `camera-access`
   (`src/ar/webxr-camera-image.ts`): the image it tracks against, with that frame's pose and lens,
-  up to 1920 px. Without it, a phone hands the scan to 8th Wall; a headset, or a page opened with
-  `?ar=webxr`, takes them from a second camera stream (`getUserMedia`) beside the session, which
-  is not matched to the pose. A capture whose companion video has frozen is refused rather than
-  re-encoding the old frame.
+  up to 1920 px. Without a session image a phone can fall back to 8th Wall. A WebXR-only session can attempt a separate camera stream whose pixels may have a different pose. Check the scene and camera status independently. On PICO a world-space session without a camera image skips that second request and shows a tracking preview. Other headsets can enter preview when no camera exists. A denied or busy camera requires recovery. [Camera tests](../../tests/unit/node/webxr_camera_image.test.ts) · [Preview tests](../../tests/mock-pico-webxr.spec.ts) · [Provider](../../src/ar/webxr.ts)
 - Runtime anchors are asked for, not used yet. When the browser grants `anchors`, the capability
   exists (`src/ar/anchors.ts`), and the build makes no anchor of its own
   ([AR_DEVICE_SUPPORT.md](../operations/AR_DEVICE_SUPPORT.md#what-is-built-and-what-is-not)).

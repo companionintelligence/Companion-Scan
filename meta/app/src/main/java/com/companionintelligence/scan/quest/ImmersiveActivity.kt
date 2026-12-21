@@ -90,6 +90,8 @@ import com.meta.spatial.toolkit.AvatarSystem
 import com.meta.spatial.toolkit.Controller
 import com.meta.spatial.toolkit.ControllerType
 import com.meta.spatial.toolkit.DpDisplayOptions
+import com.meta.spatial.toolkit.Microgestures
+import com.meta.spatial.toolkit.MicrogesturesSystem
 import com.meta.spatial.toolkit.Panel
 import com.meta.spatial.toolkit.PanelInputOptions
 import com.meta.spatial.toolkit.PanelRegistration
@@ -337,6 +339,19 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
     private var lastCaptureState: String? = null
     private val startShortcut = CaptureShortcut()
     private val stopShortcut = CaptureShortcut()
+    private val askShortcut = CaptureShortcut()
+    private val handShortcuts = HandShortcuts()
+    private val gestureEdges = GestureEdges()
+    private val handInput = HandInput()
+    private val handPinch = HandPinch()
+    private var inputDisplayTimeNs = 0L
+    private var lastGestureLogMs = -1000L
+    private var lastGestureBlock: String? = null
+    private var lastInputLogMs = -1000L
+    private var lastInputState = ""
+    private var lastGestureComponent: Boolean? = null
+    private var aimSource: Long? = null
+    private var canAimByHead = false
     private var trailOverlay: CaptureTrailOverlay? = null
     private var sceneGeneration = 0L
     private val companion by lazy { LiveCompanion(http) }
@@ -406,7 +421,7 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
         // otherwise run the discovery before it.
         if (!openPairLink(intent)) finishSignIn(intent)
         // A cold start into Web QR needs neither camera access nor passthrough to type or review a code.
-        if (panel.shownPage != ControlPanel.Page.PAIR) enableCamera()
+        if (panel.shownPage != ControlPanel.Page.PAIR) resumeGrantedCamera()
         // The Scan server the account lists may have moved since the last launch. The deletes a withdrawal left go once
         // that discovery has ended (snapshot) when the Portal's token may be the one they need, at once otherwise. A Start
         // meanwhile waits for it (StartWait).
@@ -432,13 +447,27 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
         // Not grabbable: it follows a hand (updatePanel), and a grab would fight that.
         panelEntity = Entity.create(listOf(Panel(R.id.control_panel), Transform(Pose(Vector3(0f, 1.3f, 0.9f)))))
             .also(::observePanel)
-        if (cameraEnabled) enableCamera()
+        if (cameraEnabled) {
+            scene.enablePassthrough(true)
+            openCameraIfPermitted(askIfMissing = false)
+        }
     }
 
     /** Observe the panel before the SDK converts a finger contact to an Android event. */
     private fun observePanel(entity: Entity) {
         removeContactObserver?.invoke()
         removeContactObserver = null
+        gestureEdges.reset()
+        val gestures = systemManager.tryFindSystem<MicrogesturesSystem>()
+        val handle = gestures?.addListener { bit, active ->
+            gestureEdges.accept(bit, active, SystemClock.uptimeMillis())
+        }
+        Log.i(TAG, "input: thumb listener=" + (handle != null))
+        val removeGestures = {
+            if (gestures != null && handle != null) gestures.removeListener(handle)
+            gestureEdges.reset()
+        }
+        removeContactObserver = removeGestures
         val input = systemManager.tryFindSystem<IsdkSystem>()
         if (input == null) {
             onPanelInput("pointer unavailable")
@@ -453,22 +482,29 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
                 PointerEventType.Cancel.id -> PanelContact.Edge.CANCEL
                 else -> return@registerInteractableObserver
             }
-            val finger = input.getInteractionEventSourceBehavior(event) ==
-                InteractionEventSourceBehavior.COLLIDER_HOVER_CONTACT_ACTUATE &&
-                event.source.tryGetComponent<Controller>()?.let {
-                    it.isActive && it.type == ControllerType.HAND && it.directTouchEnabled
-                } == true
+            val behavior = input.getInteractionEventSourceBehavior(event)
+            val controller = event.source.tryGetComponent<Controller>()
+            val hand = controller?.isActive == true && controller.type == ControllerType.HAND
+            val finger = hand && controller.directTouchEnabled &&
+                behavior == InteractionEventSourceBehavior.COLLIDER_HOVER_CONTACT_ACTUATE
+            // Recover only explicit SDK hand Select/Unselect pairs at the
+            // same fixed key. PanelContact still gives Android first refusal.
+            val pinch = hand && behavior == InteractionEventSourceBehavior.FAR_FIELD_HOVER_SIGNAL_ACTUATE
             if (edge != PanelContact.Edge.MOVE && edge != PanelContact.Edge.LEAVE) {
-                onPanelInput((if (finger) "finger " else "pointer ") + edge.name.lowercase(Locale.ROOT))
+                val source = if (finger) "finger " else if (pinch) "pinch " else "pointer "
+                onPanelInput(source + edge.name.lowercase(Locale.ROOT))
             }
             if (edge == PanelContact.Edge.CANCEL || edge == PanelContact.Edge.LEAVE) {
                 panel.finger(event.source.id, edge, 0f, 0f)
-            } else if (finger && event.semanticType == SemanticType.Select.id && freshHead() != null) {
+            } else if ((finger || pinch) && event.semanticType == SemanticType.Select.id && freshHead() != null) {
                 val uv = event.hitInfo.textureCoordinate
                 panel.finger(event.source.id, edge, uv.x, uv.y)
             } else if (edge == PanelContact.Edge.SELECT && panel.fingerOnPanel) panel.cancelContact()
         }
-        removeContactObserver = { input.unregisterInteractableObserver(observer) }
+        removeContactObserver = {
+            removeGestures()
+            input.unregisterInteractableObserver(observer)
+        }
         onPanelInput("pointer ready")
     }
 
@@ -479,12 +515,23 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
         openCameraIfPermitted(askIfMissing = true)
     }
 
+    // A manual sign-in, skipping QR or a relaunch must never summon a permission dialog.
+    private fun resumeGrantedCamera() {
+        if (cameraEnabled || checkSelfPermission(HEADSET_CAMERA) != PackageManager.PERMISSION_GRANTED) return
+        cameraEnabled = true
+        if (panelEntity != null) {
+            scene.enablePassthrough(true)
+            openCameraIfPermitted(askIfMissing = false)
+        }
+    }
+
     private fun cameraNeedsAction() =
         !cameraEnabled || checkSelfPermission(HEADSET_CAMERA) != PackageManager.PERMISSION_GRANTED
 
     /** Show the newly saved account and the next action together, without starting a capture. */
     private fun promptForScan() {
         settings.finishWelcome()
+        resumeGrantedCamera()
         message = PanelStatus.signedInPrompt(cameraNeedsAction())
         panel.render(snapshot())
     }
@@ -517,7 +564,7 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
             if (capture.isCapturing) {
                 val epoch = epochs.current()
                 val mesh = captureRoom?.takeIf { it.mismatch(epoch, room.planes) == null }?.fittingMesh
-                capture.sceneGraph.room(epoch, room.planes, mesh)
+                capture.sceneGraph.room(epoch, room.planes, mesh, eye?.position?.takeIf { room.outsideMappedRoom })
             }
             val frame = capture.sceneSnapshot(SystemClock.elapsedRealtimeNanos())
             // Losing focus can clear MRUK just before onPause. Absence alone is not a new origin.
@@ -539,7 +586,7 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
                 lastOverlayLogMs = now
                 Log.i(TAG, "scene: ${frame.anchors.size} boxes, ${room.planes.size} planes")
                 val counts = capture.sceneGraph.fitCounts()
-                Log.i(TAG, "fit: ${counts.surfaces} mesh fits, ${counts.rejected} conflicts, ${counts.duplicates} duplicates")
+                Log.i(TAG, "fit: ${counts.surfaces} mesh fits, ${counts.rejected} conflicts, ${counts.duplicates} duplicates, ${counts.mapChanges} map changes, ${counts.restored} markers restored")
             }
         } else overlay?.animate(now)
         if (now - lastUiMs >= UI_PERIOD_MS) {
@@ -558,7 +605,7 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
                 pairing.tick()
             }
             startWait.tick()
-            val ui = snapshot()
+            val ui = prepareRoom(snapshot(), busy)
             panel.render(ui)
             // Only log transitions. Never log destinations, sign-in details, room names or poses here.
             val state = when {
@@ -577,13 +624,51 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
         }
     }
 
+    private var scannerResumed = false
+    private var lastSetup = RoomSetup.NONE
+
+    private fun prepareRoom(ui: ControlPanel.Snapshot, busy: Boolean): ControlPanel.Snapshot {
+        if (busy || panelEntity == null || !scannerResumed || isFinishing || isDestroyed) return ui
+        if (panel.shownPage == ControlPanel.Page.ROOM) {
+            // A Start can race the asynchronous room read. Upgrade the review
+            // only, with the same guards as a new deliberate approval.
+            val offer = roomQuestion ?: return ui
+            if (offer.snapshot != null || !room.loaded || !room.permitted() || panel.touchingPanel || panel.fingerOnPanel) return ui
+            val server = choice().baseUrl ?: return ui
+            val next = offer.refresh(server.toString(), sentAs(server), epochs.current(), ui.scene.roomSurfaces,
+                room.recovery, room::freezeMesh) ?: return ui
+            roomQuestion = next
+            panel.askAboutRoom(next.snapshot, next.server, destination = roomJoin.destination?.place)
+            Log.i(TAG, "setup: mapped review ready")
+            return ui
+        }
+        if (panel.shownPage != ControlPanel.Page.MAIN || !ui.canStart || ui.scanning) return ui
+        var step = RoomSetup.next(true, !busy, ui.canStart, freshHead() != null,
+            settings.roomHidden, room.permitted(), room.recovery)
+        if (step == RoomSetup.LOAD && room.loadExisting()) step = RoomSetup.WAIT
+        if (lastSetup != step) {
+            lastSetup = step
+            Log.i(TAG, "setup: room $step")
+        }
+        val action = when (step) {
+            RoomSetup.ACCESS -> "Allow room"
+            RoomSetup.WAIT -> null
+            else -> ui.scene.roomAction
+        }
+        return ui.copy(scene = ui.scene.copy(setup = step, roomAction = action))
+    }
+
     override fun onResume() {
         super.onResume()
+        scannerResumed = true
+        handInput.resume()
         speech.refresh()
         if (cameraEnabled && ::camera.isInitialized) openCameraIfPermitted(askIfMissing = false)
     }
 
     override fun onPause() {
+        scannerResumed = false
+        handInput.close(if (panelEntity != null) scene else null)
         panel.cancelContact()
         onClearCompanion()
         speech.cancel()
@@ -593,8 +678,7 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
             qrReader.stop()
             pairing.enter("QR scanning paused. Tap Scan QR to start again.")
         }
-        startShortcut.reset()
-        stopShortcut.reset()
+        resetShortcuts()
         trailOverlay?.hide()
         if (panel.shownPage == ControlPanel.Page.JOIN) panel.show(ControlPanel.Page.SETTINGS)
         // Dismiss unanswered offers. A running walk already has its own explicit choice.
@@ -606,6 +690,7 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
             if (capture.isCapturing || captureRoom != null) finishCapture()
             camera.close()
         }
+        overlay?.controllerLabels(null)
         overlay?.update(null, null, emptyList())
         room.invalidate()
         super.onPause()
@@ -647,8 +732,10 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
 
     override fun onRecenter(isUserInitiated: Boolean) {
         super.onRecenter(isUserInitiated)
+        Log.i(TAG, "setup: recenter user=$isUserInitiated")
         epochs.bump(SystemClock.elapsedRealtimeNanos())
         panelFollower.reset()
+        resetShortcuts()
         trailOverlay?.hide()
         room.invalidate()
         selection = null
@@ -858,7 +945,7 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
         qrPermissionPending = false
         qrReader.stop()
         pairing.cancel()
-        if (!cameraEnabled) enableCamera() // Back on the main capture screen.
+        resumeGrantedCamera()
     }
 
     /** Use browser: the chosen Scan server's own sign-in, in the system browser. */
@@ -1062,8 +1149,7 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
         if (approved != null) Log.i(TAG, "room: approved before capture")
         resetBoxes(epochs.current())
         sceneGeneration++
-        startShortcut.reset()
-        stopShortcut.reset()
+        resetShortcuts()
         Log.i(TAG, "capture: recording started")
         scanStartedMs = SystemClock.elapsedRealtime()
         message = buildString {
@@ -1098,6 +1184,14 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
         onStopCapture()
     }
 
+    override fun onPauseForReview(paused: Boolean) {
+        if (!capture.isCapturing) return
+        capture.pauseForReview(paused)
+        resetAim()
+        handShortcuts.reset()
+        Log.i(TAG, if (paused) "capture: review paused" else "capture: review resumed")
+    }
+
     override fun onStopCapture() {
         if (!capture.isCapturing) return
         Log.i(TAG, "capture: stop requested")
@@ -1112,8 +1206,7 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
         if (panel.shownPage == ControlPanel.Page.COMPANION) panel.show(ControlPanel.Page.MAIN)
         onCancelCompanion()
         capture.stop()
-        startShortcut.reset()
-        stopShortcut.reset()
+        resetShortcuts()
         trailOverlay?.hide()
         val save = captureRoom?.finish(epochs.current(), room.permitted(), room.planes,
             syncTool.point, syncTool.active || syncLost)
@@ -1309,6 +1402,8 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
      */
     @OptIn(SpatialSDKExperimentalAPI::class)
     private fun samplePose() {
+        // A rejected head sample must never replay the previous frame's hand joints.
+        inputDisplayTimeNs = 0L
         val viewer = scene.getViewerPose()
         val readRealtime = SystemClock.elapsedRealtimeNanos()
         val readMonotonic = System.nanoTime()
@@ -1324,13 +1419,20 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
             Quat(viewer.q.x.toDouble(), viewer.q.y.toDouble(), viewer.q.z.toDouble(), viewer.q.w.toDouble()),
         )
         if (!pose.isFinite() || pose.rotation.norm() < 0.5) return
+        // STAGE reports an exact zero position before head tracking is available.
+        // Never publish that placeholder as a teleport to the floor.
+        if (pose.position == Vec3.ZERO) return
         val previous = lastPose
         if (previous != null && EpochTracker.isTrackingJump(previous, pose, stamp.realtimeNs - lastPoseNs)) {
-            if (epochs.noteJump(stamp.realtimeNs)) room.invalidate()
+            if (epochs.noteJump(stamp.realtimeNs)) {
+                Log.i(TAG, "setup: pose discontinuity")
+                room.invalidate()
+            }
         }
         if (poses.add(stamp.realtimeNs, pose, stamp.xrTimeNs, stamp.source)) {
             lastPose = pose
             lastPoseNs = stamp.realtimeNs
+            inputDisplayTimeNs = if (timing?.isValid == true) stamp.xrTimeNs ?: 0L else 0L
             poseSource = stamp.source
             if (stamp.source == PoseTimeSource.PREDICTED_DISPLAY_TIME) {
                 displayLeadMs = displayLeadMs * 0.95 + (stamp.realtimeNs - readRealtime) / 1e6 * 0.05
@@ -1353,6 +1455,25 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
         mxInkState = state
         mxInkReading = reading
         mxInkFinding = finding
+    }
+
+    private fun resetShortcuts() {
+        startShortcut.reset()
+        stopShortcut.reset()
+        askShortcut.reset()
+        handShortcuts.reset()
+        gestureEdges.reset()
+        resetAim()
+    }
+
+    private fun resetAim() {
+        handPinch.reset()
+        lastInputState = ""
+        pointer = null
+        canAimByHead = false
+        syncTool.forgetAim()
+        rayPress.press(false, false)
+        gazePress.press(false, false)
     }
 
     /**
@@ -1389,45 +1510,159 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
         val rightController = rightHand?.tryGetComponent<Controller>()
         // B remains usable even with the hand panel out of reach. Only stop recording,
         // never make the subsequent room-sharing choice or approve a sign-in.
-        val physical = rightController?.isActive == true && rightController.type == ControllerType.CONTROLLER
-        val leftActive = leftController?.isActive == true && leftController.type == ControllerType.CONTROLLER
-        val xDown = leftController != null && (leftController.buttonState and ButtonBits.ButtonX) != 0
-        if (startShortcut.update(leftActive, xDown, panel.startAvailable && !panel.pressingCaptureControl)) {
+        val physical = rightController?.isActive == true && rightController.type == ControllerType.CONTROLLER &&
+            held != Hand.RIGHT
+        val leftActive = leftController?.isActive == true && leftController.type == ControllerType.CONTROLLER &&
+            held != Hand.LEFT
+        val headTracked = freshHead() != null
+        if (headTracked && panel.shownPage == ControlPanel.Page.CONTROLS) {
+            overlay?.controllerLabels(head,
+                if (leftActive) trackedPosition(leftHand, leftController) else null,
+                if (physical) trackedPosition(rightHand, rightController) else null)
+        } else overlay?.controllerLabels(null)
+        val xDown = leftActive && leftController != null && (leftController.buttonState and ButtonBits.ButtonX) != 0
+        if (startShortcut.update(leftActive, xDown, panel.startAvailable && headTracked && !touching)) {
             Log.i(TAG, "capture: controller start")
             panel.startFromController()
         }
-        val bDown = rightController != null && (rightController.buttonState and ButtonBits.ButtonB) != 0
+        val bDown = physical && rightController != null && (rightController.buttonState and ButtonBits.ButtonB) != 0
         if (stopShortcut.update(physical, bDown, ::capture.isInitialized && capture.isCapturing)) {
             Log.i(TAG, "capture: controller stop")
-            onStopCapture()
+            panel.stopFromShortcut()
         }
-        val aDown = rightController != null && rightController.isActive &&
+        val aDown = physical && rightController != null &&
             (rightController.buttonState and ButtonBits.ButtonA) != 0
         // A separate hold after release on the mapped review only. Consume the
         // completion frame so A cannot also pick an object in the new walk.
-        if (panel.updateRoomHold(physical && freshHead() != null && held != Hand.RIGHT, aDown)) return
+        if (panel.updateRoomHold(physical && headTracked, aDown)) return
+        val yDown = leftActive && leftController != null && (leftController.buttonState and ButtonBits.ButtonY) != 0
+        if (askShortcut.update(leftActive, yDown,
+                headTracked && !touching && !syncing && !xDown && !aDown && !bDown && panel.askAvailable)) {
+            Log.i(TAG, "companion: controller shortcut")
+            panel.openAskShortcut()
+        }
         val editing = panel.shownPage == ControlPanel.Page.EDIT && liveEditor() != null
-        val headTracked = freshHead() != null
         val picking = headTracked && !touching && (editing ||
             panel.shownPage == ControlPanel.Page.MAIN || panel.shownPage == ControlPanel.Page.SCENE)
         val hand = hands.pressing
         val input = hand.of(leftController, rightController)
         val tracked = hand.of(leftHand, rightHand)?.takeIf { input?.isActive == true }
+        if (aimSource != tracked?.id) {
+            resetAim()
+            handShortcuts.reset()
+            aimSource = tracked?.id
+        }
+        // Only a right controller without an operating pointer can use gaze
+        // for a floor mark. A blocked or invalid hand ray never becomes gaze.
+        canAimByHead = picking && physical && tracked == null
         val trigger = hand.of(ButtonBits.ButtonTriggerL, ButtonBits.ButtonTriggerR)
         val pen = mxInkReading?.takeIf { it.ownActionsSynced }?.hand(hand)?.takeIf { it.active && it.holdsStylus }
-        val down = input != null && ((input.buttonState and trigger) != 0 ||
+        val sdkDown = input != null && ((input.buttonState and trigger) != 0 ||
             (pen != null && (pen.middleForce >= .5f || pen.tipForce > .1f)))
+        var panelAim = false
         pointer = if (!picking) null else tracked?.tryGetComponent<Transform>()?.transform?.let { p ->
             val q = Quat(p.q.x.toDouble(), p.q.y.toDouble(), p.q.z.toDouble(), p.q.w.toDouble())
             val pos = trackedPosition(tracked, input) ?: return@let null
             if (!q.isFinite() || q.norm() !in .5..1.5) return@let null
-            RigidPose(pos, q.normalized()).takeUnless {
-                it.nearPanel(panelFollower.current, PANEL_WIDTH_M, PANEL_HEIGHT_M)
+            val ray = RigidPose(pos, q.normalized())
+            panelAim = ray.nearPanel(panelFollower.current, PANEL_WIDTH_M, PANEL_HEIGHT_M)
+            if (panelAim) null else ray
+        }
+        val activeHand = tracked != null && input?.type == ControllerType.HAND && pen == null
+        val index = if (activeHand && syncing && pointer != null)
+            handInput.index(scene, hand, inputDisplayTimeNs) else HandPinch.UNAVAILABLE
+        val down = handPinch.down(now, sdkDown, index)
+        if (index == HandPinch.SYSTEM) pointer = null
+        if (syncing && pointer == null && !canAimByHead) syncTool.forgetAim()
+
+        // Thumb shortcuts use a curled hand. The runtime can briefly hide
+        // its ray even when the tracked hand is actively reporting gestures.
+        val pulse = gestureEdges.take(now)
+        val practice = panel.shownPage == ControlPanel.Page.CONTROLS
+        val blocked = when {
+            !scannerResumed || !headTracked -> "tracking"
+            !practice && panel.shownPage != ControlPanel.Page.MAIN -> "page"
+            touching || panelAim -> "panel"
+            !activeHand -> "inactive hand"
+            syncing -> "sync"
+            down -> "pinch"
+            aDown || bDown || xDown || yDown -> "controller"
+            else -> null
+        }
+        if (blocked != null) {
+            handShortcuts.reset()
+            if (pulse != 0 && now - lastGestureLogMs >= 120L) {
+                Log.i(TAG, "input: thumb blocked=$blocked")
+                lastGestureLogMs = now
+            }
+            // Practice has no capture or Ask route. Do not leave a stale
+            // first-gesture hint after a pinch, hand loss or page change.
+            val hint = if (practice) when (blocked) {
+                "inactive hand" -> "Show your ${hand.word} hand without a controller."
+                "tracking" -> "Waiting for tracking."
+                else -> "Release, then try again away from the menu."
+            } else null
+            panel.thumbFeedback(handShortcuts, hand, hint)
+        } else {
+            val micro = tracked?.tryGetComponent<Microgestures>()
+            if (lastGestureComponent != (micro != null)) {
+                lastGestureComponent = micro != null
+                Log.i(TAG, "input: avatar thumb component=" + lastGestureComponent)
+            }
+            val state = (micro?.microgestureState ?: 0) or pulse
+            val changed = (micro?.changedMicrogestures ?: 0) or pulse
+            micro?.recycle()
+            val action = handShortcuts.update(now, hand, state, changed,
+                panel.startAvailable, ::capture.isInitialized && capture.isCapturing, panel.askAvailable, practice)
+            val outcome = handShortcuts.result
+            if (outcome != null && (outcome == HandShortcuts.Result.FIRST ||
+                    outcome == HandShortcuts.Result.RECOGNIZED || now - lastGestureLogMs >= 120L)) {
+                val context = if (practice) "practice" else "main"
+                val signal = if (pulse != 0) "listener" else "component"
+                Log.i(TAG, "input: thumb $context $signal ${handShortcuts.detected ?: "none"} $outcome")
+                lastGestureLogMs = now
+            }
+            val hint = if (practice && lastGestureBlock != null && outcome == null)
+                "Try twice with your ${hand.word} hand. No action will run." else null
+            panel.thumbFeedback(handShortcuts, hand, hint)
+            if (!practice && action != null) {
+                Log.i(TAG, "hand shortcut: $action")
+                when (action) {
+                    HandShortcuts.Action.START -> panel.startFromController()
+                    HandShortcuts.Action.STOP -> panel.stopFromShortcut()
+                    HandShortcuts.Action.ASK -> panel.openAskShortcut()
+                }
+                resetAim()
+                return
             }
         }
+        lastGestureBlock = blocked
         val gesture = editing && boxEditor.active
         val press = rayPress.press(!gesture && pointer != null, down)
-        val gaze = gazePress.press(!gesture && picking && physical, aDown)
+        val gaze = gazePress.press(!gesture && picking && physical && (!syncing || syncRay(head) != null), aDown)
+        if (syncing) {
+            val state = when {
+                !headTracked -> "tracking"
+                touching || panelAim -> "panel"
+                index == HandPinch.SYSTEM -> "system"
+                canAimByHead -> "head"
+                pointer == null -> "no ray"
+                !activeHand -> "controller"
+                index == HandPinch.UNAVAILABLE -> "hand SDK"
+                else -> "hand index"
+            }
+            if (state != lastInputState && now - lastInputLogMs >= 450L) {
+                Log.i(TAG, "input: sync source=" + state)
+                lastInputState = state
+                lastInputLogMs = now
+            }
+            if (press || gaze) Log.i(TAG, "input: sync edge=" + when {
+                gaze -> "A"
+                !activeHand -> "trigger"
+                sdkDown -> "SDK pinch"
+                else -> "index pinch"
+            })
+        }
         if (gesture) {
             // A second pinch (or trigger) fits the actual span of the two tracked grips.
             // No ray aimed through a panel, or held over a tracking loss, can commit a change.
@@ -1446,7 +1681,7 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
             }
         } else if (gaze && syncing) syncRay(head)?.let { selectAtRay(it, head) }
         else if (gaze) selectAtRay(head, head)
-        else if (press) pointer?.let { selectAtRay(it, head) }
+        else if (press) pointer?.let { selectAtRay(it, head, handPress = activeHand) }
         val left = leftHand?.let { trackedPosition(it, leftController) }
         val right = rightHand?.let { trackedPosition(it, rightController) }
         logPanelPosition(now, head, hands.panel, left, right)
@@ -1467,9 +1702,10 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
             pairing = panel.shownPage == ControlPanel.Page.PAIR,
             readingQr = panel.readingQr,
             recording = ::capture.isInitialized && capture.isCapturing,
-            review = panel.shownPage == ControlPanel.Page.ROOM || panel.shownPage == ControlPanel.Page.CONSENT,
+            review = panel.shownPage == ControlPanel.Page.ROOM || panel.shownPage == ControlPanel.Page.CONSENT ||
+                panel.shownPage == ControlPanel.Page.SAVE_SYNC,
             startScreen = panel.shownPage == ControlPanel.Page.MAIN,
-            interacting = touching || (input?.isActive == true && picking && down),
+            interacting = touching || (input?.isActive == true && picking && down && pointer == null),
             wrist = hands.panel,
             editing = panel.shownPage == ControlPanel.Page.EDIT || syncing,
         )
@@ -1590,7 +1826,7 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
 
     /** Where a hand (or controller) is, or null when it is not tracked: inactive, or with no pose yet. */
     private fun trackedPosition(hand: Entity, controller: Controller?): Vec3? {
-        if (controller?.isActive == false) return null
+        if (controller?.isActive != true) return null
         val t = hand.tryGetComponent<Transform>()?.transform?.t ?: return null
         val p = Vec3(t.x.toDouble(), t.y.toDouble(), t.z.toDouble())
         return if (p.isFinite() && p.length() > 0.05) p else null
@@ -1633,6 +1869,7 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
     override fun onLoadRoom() {
         if (scanBusy()) return
         if ((selection ?: 0L) < 0) selection = null
+        settings.roomHidden = room.loaded
         room.request()
     }
 
@@ -1867,8 +2104,8 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
     }
 
     private fun releaseSyncInputs() {
-        rayPress.press(false, false)
-        gazePress.press(false, false)
+        resetAim()
+        handShortcuts.reset()
         panel.render(snapshot())
     }
 
@@ -1876,13 +2113,16 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
 
     // A, trigger and pinch all sample the visible ring. Gaze is a fallback when
     // there is no pointing ray, and never goes through the wrist controls.
-    private fun syncRay(head: RigidPose) = pointer ?: head.takeUnless {
-        panel.touchingPanel || panel.pressingCaptureControl ||
+    private fun syncRay(head: RigidPose): RigidPose? {
+        if (panel.touchingPanel || panel.pressingCaptureControl || panel.fingerOnPanel) return null
+        return (pointer ?: head.takeIf { canAimByHead })?.takeUnless {
             it.nearPanel(panelFollower.current, PANEL_WIDTH_M, PANEL_HEIGHT_M)
+        }
     }
 
     private fun aimCursor(head: RigidPose): OverlayMark? {
-        if (syncing) return syncTool.cursor(syncRay(head), room.planes)
+        if (syncing) return syncTool.cursor(syncRay(head), room.planes,
+            SystemClock.uptimeMillis(), drawRay = pointer != null)
         val ray = pointer ?: return null
         val center = if (boxEditor.active) {
             boxEditor.cursor ?: return null
@@ -1899,15 +2139,20 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
         return OverlayMark(Long.MIN_VALUE + 1, "", path, center, false)
     }
 
-    private fun selectAtRay(ray: RigidPose, head: RigidPose) {
+    private fun selectAtRay(ray: RigidPose, head: RigidPose, handPress: Boolean = false) {
         if (syncing) {
             if (!capture.isCapturing) return
+            val pressedAt = SystemClock.uptimeMillis()
             val mapped = trackedPlanes()
             val walk = captureRoom ?: return
             val current = epochs.current()
-            if (walk.mismatch(current, mapped) != null) return
+            if (walk.mismatch(current, mapped) != null) {
+                Log.i(TAG, "input: sync rejected map unavailable")
+                return
+            }
             val before = syncTool.step
-            syncTool.select(ray, current, mapped)
+            val result = syncTool.selectShown(ray, current, mapped, pressedAt, handPress)
+            Log.i(TAG, "input: sync mark $before result=$result")
             if (!syncTool.active) syncLost = true
             else if (before != syncTool.step) Log.i(TAG, if (syncTool.placing)
                 "room: sync mark 1 set" else "room: sync point placed")
@@ -1974,7 +2219,9 @@ class ImmersiveActivity : AppSystemActivity(), ControlPanel.Actions {
                     "Set a sync point to match your phone scan."
                 else -> syncTool.prompt
             },
-            syncPlaced = canSync && syncTool.point != null,
+            reviewedRoom = scanning && uploading && walk != null,
+            syncPlaced = scanning && uploading && walk != null && syncTool.point != null &&
+                (canSync || mapped.isEmpty()),
             syncStep = if (canSync) syncTool.step else 0,
             syncStatus = if (canSync) syncTool.status else null,
             syncReady = canSync && syncTool.ready,

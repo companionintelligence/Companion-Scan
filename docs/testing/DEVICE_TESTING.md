@@ -10,6 +10,12 @@ app, Checklist E for the Android app.
 A Meta Quest 3 runs the WebXR scanner in scene mode, on the room the headset already knows,
 from `/quest.html`: Checklist F.
 
+## Current controls
+
+Use [the first walk](../product/SCAN_A_ROOM.md) for the current menus. In older procedures “Start AR” and “Walk the room” refer to **Scan a room** on Home (`#start-ar-btn`). Select the Place before starting. On an already paired phone check **Settings → Account** first. For a fresh connection choose **Type the address** or **Sign in with Companion Account**. [Home](../../tests/mock-footprint-home.spec.ts) · [First run](../../tests/mock-footprint-first-run.spec.ts) · [Account](../../tests/mock-pair-entry.spec.ts)
+
+Start with [capture and recovery](SCAN_CONTROLS.md) and [the native Quest checklist](FIRST_RUN_QUEST_3.md) when applicable. Use a disposable test installation for reset, delete or reinstall cases. Keep a paired device’s unsent scans intact. [Recovery tests](../../tests/mock-native-ar.spec.ts)
+
 ## Prerequisites
 
 - Phone has the Tailscale app installed, logged into the tailnet, VPN **on**.
@@ -471,10 +477,10 @@ run there.
 
 | # | Step | Expected result |
 |---|------|-----------------|
-| 1 | Launch the app | The start screen appears, with no location prompt: the app asks for location when the Place picker opens (row 4). The first-run Server row names the Scan server, or "None set" when the build named none |
+| 1 | Launch the app | Check the connection options on a fresh install or verify the server and account in Settings on a configured device. Record any permission prompts |
 | 2 | Before AR starts: `await Capacitor.Plugins.ScanAR.capabilities()` | `platform` is `android`, `engine` is `arcore`, `supported` is true and `checking` is false. `depth` says whether the device has the ARCore depth API, and `planes` is true (row 14). Right after launch `checking` can still be true: ask again a second later, as the page does |
 | 3 | Read the status line before AR starts | It reads "ARCore ready", which says only that the native runtime was chosen |
-| 4 | Tap Walk the room, pick or create a Place, confirm, and allow the camera | Android asks for location as the Place picker opens, and the list then puts the Places within 100 m first. It asks for the camera when the session starts. The camera shows behind the web view, fitted whole (contain fit), with the HUD on top. The console shows `[native-ar] trackingStatus:` lines and no `[native-ar] the native session did not start; using the web runtime:` warning |
+| 4 | Select the test Place on Home, tap **Scan a room** and allow the camera | Record when location and camera prompts appear. The camera shows behind the web view, fitted whole (contain fit), with the HUD on top. The console shows `[native-ar] trackingStatus:` lines and no `[native-ar] the native session did not start; using the web runtime:` warning |
 | 5 | Walk slowly around the room | The overlay moves with the phone and the HUD tracking reads NORMAL. The point cloud and the hit samples grow |
 | 6 | Aim at a wall: `await Capacitor.Plugins.ScanAR.hitTest({ x: 0.5, y: 0.5 })` | `hit` is true; `rotation` is not `[0,0,0,1]`, and its Y axis is horizontal (the wall's normal), so a placed item faces the wall |
 | 7 | Press Home, wait 10 s, then return to the app | While the app is away, another camera app can open the camera: the paused session released it. On return the console logs `[native-ar] trackingStatus: NOT_AVAILABLE`, then `LIMITED` with no reason, then `NORMAL` once ARCore tracks again. Record whether the overlay sits on the same spot of the floor |
@@ -482,14 +488,12 @@ run there.
 | 9 | Only where row 2 said `depth: true`: quit the app, relaunch, then `await Capacitor.Plugins.ScanAR.start({ depth: true, hitGrid: 20 })` and `await Capacitor.Plugins.ScanAR.captureFrame({ depth: true })` | The start resolves, and the frame has a `depth` payload with `width`, `height` and `metersBase64`. Where row 2 said `depth: false`, the start rejects: "This device has no ARCore depth support, so depth capture is unavailable." |
 | 10 | Take the camera back (`adb shell pm revoke com.companionintelligence.scan android.permission.CAMERA`), relaunch, start AR and choose Don't allow | `start()` rejects with "Camera permission was not granted, so AR cannot start." Android asks once: the scanner does not try 8th Wall, whose camera request would ask again. The start screen says "Camera access is blocked" and tells you to turn Camera on in the app's permissions in Settings |
 | 11 | On a Scan server with sign-in on (`PORTAL_OIDC_ENABLED`), tap Sign in with Companion Account | Custom Tabs opens the server's sign-in. After CI-Portal, Android returns to the app on `com.companionintelligence.scan://auth`, the tab closes and the Sign-in row reads "Signed in." Skip it on a server with sign-in off |
-| 12 | Install the 8th Wall build over the app (`scan-android-8thwall-debug.apk`, or `npm run build:8thwall` in `mobile/` and Gradle) and repeat rows 3 to 5 | The status line reads "8th Wall ready", and no `[native-ar] trackingStatus:` line appears. `[8thwall] Camera status:` lines say whether the start got past `hasStream` to `hasVideo`, then `[8thwall] trackingStatus:` reads NORMAL. Press Start again if it stalls at `hasStream` (on a Beam Pro in Chrome, about 2 starts in 8 reach video) |
+| 12 | Install the separate **Scan 8W** build (`scan-android-8thwall-debug.apk`, or `npm run build:8thwall` in `mobile/` and Gradle) and repeat rows 3 to 5 | The status line reads "8th Wall ready", and no `[native-ar] trackingStatus:` line appears. `[8thwall] Camera status:` lines say whether the start got past `hasStream` to `hasVideo`, then `[8thwall] trackingStatus:` reads NORMAL. Press Start again if it stalls at `hasStream` (on a Beam Pro in Chrome, about 2 starts in 8 reach video) |
 | 13 | On a device without ARCore, or with Google Play Services for AR uninstalled: launch, read `capabilities()` and the status line, then start AR | `supported` is false, and `reason` says why: "This device does not support ARCore." or "ARCore is not installed. Install or update Google Play Services for AR." Where ARCore can run but is missing, `installable` is true and the status line reads "ARCore is not installed, using 8th Wall". The scanner runs on 8th Wall |
 | 14 | Planes. With AR running, in the console: `await Capacitor.Plugins.ScanAR.addListener('planes', (e) => console.log(e.planes.length, JSON.stringify(e.planes.map((p) => [p.id, p.type, p.polygon.length])), e.subsumed ?? []))`, then walk the floor and pass a wall and a table | One line at most every second, and only while a plane grows or a new one appears. Each plane has an `arplane-<n>` id that stays the same from line to line, a `type` of `HORIZONTAL_UPWARD_FACING`, `HORIZONTAL_DOWNWARD_FACING` or `VERTICAL`, and at most 64 outline vertices. When two floor planes merge, the one taken over is named once in `subsumed` and is not listed again. Write down how many seconds pass before the floor's first line, and whether a table top comes up as its own upward plane |
 | 15 | Leave a scan without End scan. Start AR as in row 4 and walk until tracking reads NORMAL. Then run `location.reload()` in the console. Start AR again, and repeat with `location.assign('/')` | Within a second or two of the page going, the green camera dot at the top of the screen goes off, and another camera app can open the camera. The page that loads hears nothing from the old session: no `[native-ar] trackingStatus:` line until AR is started from it, and AR starts from it as in row 4 |
 
-Rows 2, 6, 8, 9 and 14 test the plugin directly. An install signed with the same key keeps the app's
-scans; one signed with another key needs the app uninstalled first, which deletes them. Not run on
-a device yet.
+Rows 2, 6, 8, 9 and 14 test the plugin directly. The [Android configuration tests](../../mobile/tests/native-config.test.mjs) check distinct IDs for the phone, 8th Wall and WebXR packages. Check the signature before updating an existing package. Preserve pending scans on any conflict. The [Galaxy Z Fold7 record](../targets/android-arcore.md#status) covers an earlier walk.
 
 Row 15 checks on the device what `tests/unit/node/wp-leave-scanner.test.ts` reads in the Java and in Capacitor's Android
 bridge: the bridge calls each plugin's `removeAllListeners()` as the WebView starts to load another page, and the plugin

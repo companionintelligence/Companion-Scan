@@ -152,7 +152,7 @@ private fun hasOneFloor(planes: List<RoomPlane>) =
 internal class RoomOffer(
     val server: String,
     private val identity: Pair<String?, String?>,
-    epoch: Int,
+    private val epoch: Int,
     planes: List<RoomPlane>,
     val recovery: RoomRecovery = RoomRecovery.CHECK,
     mesh: () -> RoomMesh? = { null },
@@ -165,6 +165,14 @@ internal class RoomOffer(
     fun mayRequest(current: RoomRecovery, planes: List<RoomPlane>) =
         snapshot == null && recovery == current && recovery != RoomRecovery.CHECK &&
             (current != RoomRecovery.RELOAD || !hasOneFloor(planes))
+
+    /** Replace an unavailable preview, never an approval. Releasing and selecting
+     * again on the newly rendered review is required to include the map. */
+    fun refresh(server: String, identity: Pair<String?, String?>, current: Int, planes: List<RoomPlane>,
+                recovery: RoomRecovery, mesh: () -> RoomMesh?): RoomOffer? {
+        if (snapshot != null || current != epoch || !matches(server, identity) || !hasOneFloor(planes)) return null
+        return RoomOffer(server, identity, current, planes, recovery, mesh).takeIf { it.snapshot != null }
+    }
 
     fun matches(server: String, identity: Pair<String?, String?>) =
         server == this.server && identity == this.identity

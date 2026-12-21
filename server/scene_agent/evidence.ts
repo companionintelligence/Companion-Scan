@@ -5,6 +5,8 @@ import type { ScanInput } from '../agent_mcp/place_facts.ts'
 import type { SceneFacts } from './scene.ts'
 import { taskFor } from './scene.ts'
 import { recallReport, repeatsReport, reportTask, unsupportedInstruction, userStatements } from './reports.ts'
+import { claimsCompletion, demonstrationCheck, requiresDemonstration } from './practice_evidence.ts'
+import { inventoryPlan, inventoryRecovery } from './inventory_plan.ts'
 import { liveCheck } from './live_checks.ts'
 import { missingInput, reportedCount } from './live_limits.ts'
 import { reportedCalculation, reportedInterval } from './user_quantities.ts'
@@ -125,6 +127,7 @@ function reportedTitle(category: string, title: string, question: string, histor
  * This supplements the prompt, and does not try to parse all natural language. */
 export function liveAnswerRisk(facts: SceneFacts, text: string, question = '', history: Message[] = []) {
   if (!('coverage' in facts.context)) return null
+  if (claimsCompletion(text)) return 'unverified-completion'
   const risk = liveClaimRisk(text) ?? unsupportedInstruction(text.toLowerCase().replace(/’/g, "'"), question, history)
   if (risk) return risk
   // A title or name in a report is not a category. The model can fill in
@@ -220,6 +223,7 @@ export function checkLiveAnswer(facts: SceneFacts, text: string, question = '', 
   if (!('coverage' in facts.context)) return null
   const risk = liveAnswerRisk(facts, text, question, history)
   if (!risk) return null
+  if (risk === 'unverified-completion') return answer(demonstrationCheck)
   if (risk === 'attribution') return answer('I couldn’t verify what kind of item that name refers to. What should I call it?')
   if (risk === 'bearing') return answer(bearingLimit)
   if (risk === 'tool-instruction') return answer('A category alone cannot establish a specific match. Review the individual tags in Things and compare the original items.')
@@ -237,6 +241,9 @@ export function checkLiveAnswer(facts: SceneFacts, text: string, question = '', 
       names[2] ? 'I save a line for “' + names[2] + '”' : 'I leave a little space',
       'and let the garden write the rest.'].join('\n'))
   }
+  const subjects = mentionedKinds(question)
+  const recovery = inventoryRecovery(facts.context.inventory, question, subjects)
+  if (recovery) return answer(recovery)
   // If a report-only response fails validation, invented scan details are
   // no help. Ask for the missing operands or a precise personal observation.
   if (reportTask(question, history)) {
@@ -245,7 +252,6 @@ export function checkLiveAnswer(facts: SceneFacts, text: string, question = '', 
       ? 'I couldn’t verify the result. Give the starting quantity with its unit, then list what to add or subtract.'
       : 'I couldn’t verify that detail from your account. Which specific observation should I use, and what should stay uncertain?')
   }
-  const subjects = mentionedKinds(question)
   const checklist = /\b(?:checklist|inventory|equipment list|pack(?:ing)?|photograph|photo shoot)\b/i.test(question)
   const relevant = subjects.size && !checklist ? facts.index.filter(row => subjects.has(row.kind)) : [...facts.index]
   if (checklist) relevant.sort((a, b) => b.uncertain - a.uncertain)
@@ -266,6 +272,7 @@ export function checkLiveAnswer(facts: SceneFacts, text: string, question = '', 
     : risk === 'displacement' ? movementLimit
     : risk === 'plane-as-photo' || risk === 'photos' ? 'This walk has ' + facts.context.coverage.photos + ' photos. I cannot see their contents here.'
     : rows.length ? 'Compare the matches in Things and check a distinguishing detail from another angle.'
+    : facts.index.length ? 'I couldn’t connect this request to a specific tag. Which category in the list should I check?'
     : 'No matching tag in this list. Try a closer view. A missing tag cannot establish absence.'
   return answer(['I can verify the tag counts only. Sightings can repeat.', ...rows, hint].join('\n'))
 }
@@ -328,6 +335,8 @@ export function mentionedKinds(text: string) {
   const found = new Set<string>()
   for (let i = 0; i < words.length; i++) {
     for (let n = Math.min(4, words.length - i); n > 0; n--) {
+      // A bare modal verb is not an object reference.
+      if (n === 1 && words[i] === 'can' && !/^(?:a|the|one|this|that|each)$/.test(words[i - 1] ?? '')) continue
       const match = requestedKind(words.slice(i, i + n).join(' '))
       if (!match) continue
       found.add(match)
@@ -482,6 +491,7 @@ export function evidenceAnswer(facts: SceneFacts, question: string, focus?: stri
   const live = 'coverage' in facts.context ? facts.context : null
   const reported = !!live && reportTask(question, history)
   if (live) {
+    if (requiresDemonstration(question)) return answer(demonstrationCheck)
     // These questions depend on observations not present in the live summary.
     // A matched tag can still help people check the underlying object.
     const calculation = reportedCalculation(question, history) ?? reportedInterval(question, history)
@@ -502,6 +512,8 @@ export function evidenceAnswer(facts: SceneFacts, question: string, focus?: stri
     if (breakdown) return breakdown
     const missing = missingInput(query, previous)
     if (missing) return answer(missing)
+    const inventory = inventoryPlan(live.inventory, question, previous)
+    if (inventory) return answer(inventory)
     const note = reportedCount(question)
     if (note) return answer(note)
     // A short handoff separates a check reported by this user from a label

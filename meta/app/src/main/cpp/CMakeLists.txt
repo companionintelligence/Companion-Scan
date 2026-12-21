@@ -33,3 +33,12 @@ target_link_options(ci_mxink_layer PRIVATE
     -Wl,--gc-sections
     -Wl,--no-undefined)
 target_link_libraries(ci_mxink_layer PRIVATE log)
+
+# Independent from the MX Ink API layer. Resolve optional hand-tracking
+# functions on the Spatial SDK's existing session without linking a loader.
+add_library(ci_hand_input SHARED hand_input.cpp)
+set_target_properties(ci_hand_input PROPERTIES CXX_STANDARD 17 CXX_VISIBILITY_PRESET hidden)
+target_include_directories(ci_hand_input PRIVATE third_party/openxr/include)
+target_compile_definitions(ci_hand_input PRIVATE XR_NO_PROTOTYPES)
+target_compile_options(ci_hand_input PRIVATE -Wall -Wextra)
+target_link_options(ci_hand_input PRIVATE -Wl,--exclude-libs,ALL -Wl,--no-undefined)

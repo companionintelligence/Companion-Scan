@@ -11,7 +11,10 @@
 | Scan one room from two devices | [Join the same room](paired-room.md) | [Compare directed marks and measured walls](../tests/unit/node/room_sync.test.ts) |
 | Make a model | [Build a 3D room](targets/room-reconstruction.md) | [Inspect the room package](testing/ROOM_PACKAGE.md) or [review a splat](testing/SPLAT_REPLAY.md) |
 | Ask about a walk or saved Place | [Use the green orb](operations/SCENE_COMPANION.md) | [Inspect evidence and follow-ups](../tests/unit/server/scene_agent_conversation.test.ts) |
+| Compare inventory | [Live counts and planning](operations/SCENE_COMPANION.md#compare-live-counts) | [Test a changed view or a partial count](testing/ASK_SPATIAL_REHEARSAL.md#inventory-and-practice-checks) |
+| Rehearse a handoff | [Practice on one saved walk](operations/AGENT_MCP.md#rehearse-an-inventory-handoff) | [Separate practice from the proposed instructor pilot](product/SCENE_COACH.md) |
 | Connect an external assistant | [Grant limited MCP access](operations/AGENT_MCP.md) | [Review what spatial tools reveal](operations/SPATIAL_MCP.md) |
+| Troubleshoot a walk | [Camera or save issues](product/SCAN_A_ROOM.md#check-the-save) · [Ask issues](operations/SCENE_COMPANION.md#if-ask-cannot-answer) | [Check hardware evidence](operations/AR_DEVICE_SUPPORT.md) and [record a repeatable case](change-evidence.md) |
 | Operate a server | [Deploy Scan](operations/DEPLOY.md) | Check [vision requests](operations/HUB_POOL.md), [private workers](operations/SCAN_COMPUTE.md) and [access boundaries](architecture.md#roles--tokens-world_strict_auth) separately |
 | Decide what to ship | [Review the next release](roadmap.md#release-gates) | [Compare supported targets](targets/README.md) and [record hardware evidence](testing/DEVICE_TEST_KIT.md) |
 
@@ -19,6 +22,8 @@
 
 ## Release and partner materials
 
+- [Device and load checks](release/device-load.md) · [Capture and save benchmark](../scripts/bench-capture-save.mjs)
+- [Change and release evidence](change-evidence.md) · [Build channels](targets/README.md#releases) · [License FAQ](License-FAQ.md)
 - [Store listing copy](release/store-copy.md)
 - [AMD evaluation guide](partners/amd-evaluation.md)
 
@@ -35,6 +40,8 @@
 
 | Doc | What it covers |
 |---|---|
+| [Editor artifacts](audits/2026-08-30-scan-artifacts-and-editor.md) · [Scan review](audits/2026-11-02-companion-scan-review.md) | Earlier editor and product assessments. |
+| [Publish readiness](audits/2026-11-11-publish-readiness.md) · [Goal readiness](audits/2026-11-13-goal-readiness.md) | November snapshots. Use the current release gates for decisions. |
 | [audits/2026-11-27-mobile-room-scan-parity.md](audits/2026-11-27-mobile-room-scan-parity.md) | Phone/LiDAR room scanning, a static Quest scan-app comparison, open-source options, and a staged parity plan. |
 
 ## targets/ — device targets
@@ -59,19 +66,23 @@
 | Doc | What it covers |
 |---|---|
 | [Current app screens](images/screens/current/README.md) | Visual reference for the current interface. |
+| [Camera exchange](product/RECONSTRUCTION_INTERCHANGE.md) · [Local splat inspection](product/SPLAT_INSPECTION.md) | Convert calibrated captures, check depth and inspect Gaussian centres without editing a Place. |
+| [Capture integrations](product/CAPTURE_ENGINE_INTEGRATIONS.md) · [Spatial tool review](product/SPATIAL_TOOL_REVIEW.md) | Implemented inspection paths and proposed integrations. |
+| [Station handoff pilot](product/SCENE_COACH.md) · [EducationXR comparison](product/EDUCATIONXR_COMPARISON.md) | Open-book exercise, evaluation results and proposed training workflows. |
 | [product/SCANNER_REHEARSALS.md](product/SCANNER_REHEARSALS.md) | 22 conversations, automation and review criteria for the camera and editor. |
 | [product/SCAN_A_ROOM.md](product/SCAN_A_ROOM.md) | Scan a room from QR sign-in through phone, Quest or browser capture, verify floor marks, and compare walks in the editor. |
 | [product/PLACE_SCAN_DESIGN.md](product/PLACE_SCAN_DESIGN.md) | **Current product contract** — Place/Area/Scan/Layer/Thing vocabulary, capture and upload flows, alignment, processing, sharing, GIS, and migration rules. |
 | [product/UX_FLOW.md](product/UX_FLOW.md) | The everyday-user first-time journey (FTUE) — the happy path from place selection through capture or upload, calibration, structure, reconstruct, and share. |
 | [product/UI_MANUAL.md](product/UI_MANUAL.md) | Surface-by-surface UI reference — the exhaustive control catalog for the AR HUD, start screen, and desktop editor. |
 | [ui-flow/](ui-flow/README.md) | Phone and editor flows captured by browser tests. |
-| [product/ui-flow/](product/ui-flow/) | Earlier phone flows for comparison. |
+| [product/ui-flow/](product/ui-flow/README.md) | Earlier phone flows for comparison. |
 | [product/ui-manual/](product/ui-manual/) | Screenshots backing the UI manual. |
 
 ## operations/ — running it
 
 | Doc | What it covers |
 |---|---|
+| [Capture patterns](operations/CAPTURE_PATTERNS.md) · [Room details](operations/ROOM_TRACKING.md) | Choose a path and inspect changes in a room. |
 | [operations/SCENE_COMPANION.md](operations/SCENE_COMPANION.md) | Ask, guide, highlight, review and undo. |
 | [operations/AGENT_MCP.md](operations/AGENT_MCP.md) | Set up Place-scoped clients and revoke access. |
 | [operations/SPATIAL_MCP.md](operations/SPATIAL_MCP.md) | Query layout, measures and observation candidates. |
@@ -92,6 +103,10 @@
 
 | Doc | What it covers |
 |---|---|
+| [Web scanner parity](web-simulator-parity.md) · [Synthetic round trip](testing/STEEL_THREAD.md) | Separate fixture, browser engine and server readback checks. |
+| [Ask simulations](testing/ASK_SIMULATION.md) · [Spatial rehearsal](testing/ASK_SPATIAL_REHEARSAL.md) | Rehearse headset input, review evidence and check inventory practice. |
+| [Quest 3](testing/FIRST_RUN_QUEST_3.md) · [XREAL Aura](testing/FIRST_RUN_XREAL_AURA.md) · [PICO 4 Pro](testing/FIRST_RUN_PICO_4_PRO.md) | Device-specific first runs and limitations. |
+| [Indoor mapping matrix](testing/INDOOR_MAPPING_MATRIX.md) | Compare positioning options and evidence requirements. |
 | [Synthetic captures](testing/SCAN_SESSION_REPLAY.md) | Generate a controlled input, inspect the [Meta replay](testing/META_SIMULATOR_REPLAY.md) and compare [virtual paths](testing/VIRTUAL_SCAN_PATHS.md). |
 | [Scene review](testing/SCENE_REVIEW_PARITY.md) | Inspect [object identity](testing/OBJECT_IDENTITY_REVIEW.md), [reconstruction](testing/RECONSTRUCTION_REVIEW.md) and [return visits](testing/INDOOR_POSITION_REPLAY.md). |
 | [Field detection](testing/FIELD_DETECTION.md) | Compare panorama observations and [focused passes](testing/field-focus.md). |
@@ -109,6 +124,9 @@
 
 | Doc | What it covers |
 |---|---|
+| [Visual positioning](pipelines/visual-positioning.md) · [VPS worker](../subsystems/vps-worker/README.md) | Localize against retained references. |
+| [Segmentation choices](pipelines/segmentation-models.md) · [Interactive assets](pipelines/physag3d.md) | Compare mask models and inspect the single-keyframe asset job. |
+| [Unsplat](pipelines/unsplat.md) · [Splat detection setup](splat-detect.md) | Export for Blender or configure detection over a trained splat. |
 | [Model selection](pipelines/spatial-model-review.md) | Compare [mask engines](pipelines/mask-engines.md), [nature surveys](pipelines/nature-mapping.md) and [species suggestions](pipelines/inat-species.md). |
 | [Scene graph](pipelines/scene-graph.md) | Trace [object tags](pipelines/scan-tags.md), [mask evidence](pipelines/grounded-sam2.md) and [mesh export](pipelines/object-mesh.md). |
 | [Registration](pipelines/place-register.md) | Evaluate a proposed transform, [refine poses](pipelines/pose-refine.md) or plan a [localization pilot](pipelines/openvps.md). |
@@ -121,6 +139,13 @@
 | [pipelines/panoptic-scan.md](pipelines/panoptic-scan.md) | Per-keyframe panoptic segmentation and the lift that turns its 2D segments into world positions. |
 | [pipelines/4d-person.md](pipelines/4d-person.md) | Experimental person clips and sequence playback. [New capture is off by default](../tests/unit/node/capture_intent.test.ts). |
 | [pipelines/SPLAT_DETECT_ROADMAP.md](pipelines/SPLAT_DETECT_ROADMAP.md) | Where splat-based detection is heading. |
+
+## Companion tools and fixtures
+
+- Compare [Scan assist](../subsystems/scan-assist/README.md), [the Agent MCP test server](../scripts/agent-mcp-check/README.md) and [local splat inspection](product/SPLAT_INSPECTION.md).
+- Rehearse [speech interruption](../scripts/voice-replay/README.md) or [a simulator reconstruction](../scripts/simulator-nerf/README.md). Check [real photo provenance](../test-data/real/README.md) before using example data.
+- Review [object tracks](../server/tracking/README.md), [person clips](../subsystems/4d-capture/README.md) or [gimbal control](../subsystems/osmo-ble/README.md).
+- Check [verification gates](../spec/README.md) and the [scan contract fixtures](../tests/fixtures/scan-contract/README.md).
 
 ## adr/ — decisions
 

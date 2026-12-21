@@ -1,12 +1,16 @@
 # Companion Scan User Test Suite
 
-Last updated: 2026-08-20
+For current release checks use [the device kit](DEVICE_TEST_KIT.md), [the control checklist](SCAN_CONTROLS.md) and [the capture walkthrough](../product/SCAN_A_ROOM.md). Run [Ask and inventory rehearsals](ASK_SPATIAL_REHEARSAL.md) with known inputs before checking physical observations. Preserve existing pairings and local scans. Use a disposable test account for destructive steps.
 
-## Live Tablet Target
+## Historical tablet suite from August 20, 2026
 
-The Galaxy Tab S9 Ultra MCP is reachable through the local `.mcp.local.json` config. Do not commit that file or any bearer token.
+The following matrix describes an earlier interface and harness. Recheck device access and command availability before reusing an individual case. The earlier Menu, Session history and processing steps are historical references.
 
-Confirmed live app over Tailscale:
+### Live Tablet Target
+
+The Galaxy Tab S9 Ultra MCP was reached through the local `.mcp.local.json` config. Do not commit that file or any bearer token.
+
+The earlier run used these Tailscale routes.
 
 - Scanner / uploader: `https://<deploy-host>.<tailnet>.ts.net:5173/?project=default`
 - Mock scanner for repeatable tablet smoke: `https://<deploy-host>.<tailnet>.ts.net:5173/?mock=xr8&onboarding=0&project=default`

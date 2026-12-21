@@ -11,6 +11,8 @@ temp data folders, mock inference, a fake host name), so no real scan is read an
 | `serve.ts` | Boots the real server on the scene with `AGENT_MCP=1`, mints an agent key each for the check script, Hermes and OpenClaw (and one it revokes), writes `connection.json` and each agent's setup, and stays up |
 | `ask.ts` | 16 questions an agent would ask, each against the tool that answers it, then protocol, privacy and access checks. `--list` prints the questions with the answer a correct agent gives |
 
+For the separate [inventory practice checks](../../docs/testing/ASK_SPATIAL_REHEARSAL.md#inventory-and-practice-checks), run `node --test tests/unit/server/agent_mcp_server.test.ts` from the root. That [fixture](../../tests/unit/server/agent_mcp_server.test.ts) exercises retries, stale evidence and limits on a facts reader. It needs no real Place.
+
 ## Run it
 
 Run these commands from the repository root with [the pinned Node version](../../.node-version) and root dependencies installed. List the expected answers before starting a server.

@@ -57,6 +57,8 @@ internal class SyncTool {
     private var completed: SyncPoint? = null
     private var editing = false
     private var away = false
+    private data class Preview(val ray: RigidPose, val floorId: Long, val position: Vec3, val atMs: Long)
+    private var preview: Preview? = null
     val active get() = epoch != null
     val point get() = completed.takeUnless { away }
     val placing get() = editing && !away
@@ -95,7 +97,7 @@ internal class SyncTool {
         completed = null
         editing = false
         away = false
-        distanceCm = null
+        forgetAim()
         floorIds = emptySet()
     }
 
@@ -105,11 +107,11 @@ internal class SyncTool {
         if (!active) return
         if (current != epoch) return clear()
         if (planes.isEmpty()) {
-            distanceCm = null
+            forgetAim()
             return
         }
         away = !sameRoom
-        if (away) distanceCm = null else check(current, planes)
+        if (away) forgetAim() else check(current, planes)
     }
 
     fun check(current: Int, planes: List<RoomPlane>) {
@@ -142,6 +144,11 @@ internal class SyncTool {
 
     fun restart() {
         base = null
+        forgetAim()
+    }
+
+    fun forgetAim() {
+        preview = null
         distanceCm = null
     }
 
@@ -172,10 +179,42 @@ internal class SyncTool {
         return hit
     }
 
+    enum class Press { NO_RING, TRACKING_CHANGED, EXPIRED, BLOCKED, MOVED, FLOOR_CHANGED, PLACED }
+
+    // Closing thumb and index can rotate the hand by a few degrees. Allow
+    // a small angular slip at range only for a hand pinch. Never move the
+    // saved point off the visible ring or accept a stale or obscured floor.
+    fun selectShown(ray: RigidPose, current: Int, planes: List<RoomPlane>, nowMs: Long,
+                    handPress: Boolean = false): Press {
+        val shown = preview ?: return Press.NO_RING
+        preview = null
+        check(current, planes)
+        if (!ready) return Press.TRACKING_CHANGED
+        val maxAge = if (handPress) 180L else 120L
+        if (nowMs - shown.atMs !in 0L..maxAge) return Press.EXPIRED
+        val live = hit(ray, planes) ?: return Press.BLOCKED
+        val tolerance = if (handPress) {
+            if ((shown.ray.position - ray.position).length() > .09 ||
+                shown.ray.rotation.rotate(Vec3.Z).dot(ray.rotation.rotate(Vec3.Z)) < .9945) return Press.MOVED
+            ((shown.position - shown.ray.position).length() * .065).coerceIn(.12, .18)
+        } else RADIUS
+        if (live.first != shown.floorId || (live.second - shown.position).length() > tolerance) return Press.MOVED
+        val rechecked = target(shown.ray, planes) ?: return Press.BLOCKED
+        if (!ready || rechecked.first != shown.floorId || (rechecked.second - shown.position).length() > .01)
+            return Press.FLOOR_CHANGED
+        place(rechecked, current)
+        return Press.PLACED
+    }
+
     fun select(ray: RigidPose, current: Int, planes: List<RoomPlane>) {
+        preview = null
         check(current, planes)
         if (!placing) return
         val hit = target(ray, planes) ?: return
+        place(hit, current)
+    }
+
+    private fun place(hit: Pair<Long, Vec3>, current: Int) {
         val first = base
         if (first == null) {
             base = hit
@@ -188,13 +227,12 @@ internal class SyncTool {
         }
     }
 
-    /** Both the visible ring and the press use target() and the same input ray. */
-    fun cursor(ray: RigidPose?, planes: List<RoomPlane>): OverlayMark? {
-        if (ray == null) {
-            distanceCm = null
-            return null
-        }
-        val p = target(ray, planes)?.second?.plus(LIFT) ?: return null
+    /** Draw the tracked pointer to the measured hit. No synthetic beam from the eyes. */
+    fun cursor(ray: RigidPose?, planes: List<RoomPlane>, nowMs: Long = 0L, drawRay: Boolean = false): OverlayMark? {
+        forgetAim()
+        if (ray == null) return null
+        val hit = target(ray, planes) ?: return null
+        val p = hit.second + LIFT
         val first = base?.second?.plus(LIFT)
         val label = when {
             first == null -> "1 · Ready"
@@ -203,8 +241,13 @@ internal class SyncTool {
         }
         // At the first mark keep a single ring and label until the user moves away.
         if (first != null && (p - first).length() < .18) return null
-        val guide = if (first == null) emptyList() else listOf(first)
-        return OverlayMark(Long.MIN_VALUE + 1, label, guide + ring(p), p + Vec3.Y * .14, false,
+        if (ready) preview = Preview(ray, hit.first, hit.second, nowMs)
+        val guide = buildList {
+            if (first != null) add(first)
+            addAll(ring(p))
+            if (drawRay) add(ray.position + ray.rotation.rotate(Vec3.Z) * .055)
+        }
+        return OverlayMark(Long.MIN_VALUE + 1, label, guide, p + Vec3.Y * .14, false,
             accent = if (ready) 0x4FD1B5 else 0xFFC65C)
     }
 
@@ -228,10 +271,11 @@ internal class SyncTool {
     private fun ring(p: Vec3) = RING.map { p + it }
 
     companion object {
+        private const val RADIUS = .085
         private val LIFT = Vec3.Y * .018
         private val RING = listOf(Vec3.ZERO) + (0..16).map { i ->
             val angle = Math.PI * i / 8
-            Vec3(cos(angle) * .085, 0.0, sin(angle) * .085)
-        } + listOf(-Vec3.X * .085, Vec3.ZERO, Vec3.Z * .085, -Vec3.Z * .085, Vec3.ZERO)
+            Vec3(cos(angle) * RADIUS, 0.0, sin(angle) * RADIUS)
+        } + listOf(-Vec3.X * RADIUS, Vec3.ZERO, Vec3.Z * RADIUS, -Vec3.Z * RADIUS, Vec3.ZERO)
     }
 }

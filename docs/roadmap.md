@@ -6,6 +6,8 @@ The first release goal is a walk someone can **save, reopen and question**. A se
 
 ## Release gates
 
+**Scope of the December 20 review.** The baseline at `48065872` includes [camera exchange and voice changes](https://github.com/companionintelligence/Companion-Scan/pull/591) and [Ask claim checks](https://github.com/companionintelligence/Companion-Scan/pull/592). The local candidate through `b994b45b` adds [kit calculations](../tests/unit/server/scene_agent_inventory.test.ts), [one-turn live comparison](../tests/mock-rescan-guide.spec.ts) and [saved-walk practice](../tests/unit/server/agent_mcp_server.test.ts). Check the installed client and server revisions before using these examples. [Instructor approval, assignments and transfer testing](product/SCENE_COACH.md) remain proposals.
+
 P0 protects the current walk and its evidence. P1 expands what a person can do with verified results. These are proposed exit checks. No item here establishes a store submission, a deployment or hardware acceptance.
 
 | Order | Owner and outcome | What to do next | Evidence required to advance |
@@ -40,7 +42,7 @@ For each run keep the revision, target, scenario and input revision, expected re
 | [Synthetic room replay](testing/META_SIMULATOR_REPLAY.md) | Differences between implementations on the same inputs | Real tracking stability, measurement error and physical input |
 | [Field walk](testing/HOUSE_VALIDATION.md) | Behavior on the named build, runtime, device and property | Other hardware, other sites and release availability |
 
-## Shipped
+## Implemented in source
 
 This section inventories implemented paths in the checkout. The linked tests define their scope. See [the target matrix](targets/README.md) for prior build and device evidence and [test infrastructure](testing/TEST_INFRA.md) for broader suite coverage.
 
@@ -112,6 +114,12 @@ The [SpAItial and Pointorama comparison](testing/SCENE_REVIEW_PARITY.md) links e
 2. **P0 · Benchmark evidence and speed separately.** Extend the [route regressions](../tests/unit/server/scene_agent_routes.test.ts) with shuffled categories, conflicting views, multilingual prompts, partial floor plans and unanswered questions. Require an observation or an explicit unknown for every numeric claim. Time the first request and warm requests independently.
 3. **P1 · Verify headset controls.** The [Quest wrist panel and immersive WebXR guide](operations/SCENE_COMPANION.md#guide-a-walk) have automated coverage. Confirm in passthrough that Stop stays reachable, declining voice access leaves the presets usable and tracking loss pauses guidance. Check PICO and Android XR input separately before promising parity with Quest.
 4. **P1 · Compare observations.** [Live differences](../tests/mock-rescan-guide.spec.ts) and [saved comparisons](../tests/unit/server/scene_agent_routes.test.ts) cover label counts. [Confirmed renames](operations/SCENE_COMPANION.md#change-a-name-in-the-editor) have an undo path. Add side-by-side evidence for choosing between sightings and separate review and undo for any future move, delete or merge action.
+
+### Teach a task in a scanned space
+
+1. **P0 · Rehearse a handoff.** The [read-only exercise](operations/AGENT_MCP.md#rehearse-an-inventory-handoff) asks for a count and an evidence-limited decision. Test missing categories, low confidence, stale answers and unsupported claims of physical readiness. Grade unfamiliar tasks separately from known replays.
+2. **P0 · Prepare an instructor pilot.** Follow the [scene coach plan](product/SCENE_COACH.md) to attach reviewed checklist steps to a versioned station, assign a restricted view and invalidate changed bindings. Keep instructor approval separate from model feedback.
+3. **P1 · Measure transfer.** Compare an unaided second attempt in a different layout against an illustrated checklist. Use the [EducationXR review](product/EDUCATIONXR_COMPARISON.md) to decide when embedded delivery, instructor controls or LMS exchange justify their cost.
 
 ### Indoor mapping and return visits
 

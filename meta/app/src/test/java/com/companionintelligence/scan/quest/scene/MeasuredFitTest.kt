@@ -197,6 +197,23 @@ class MeasuredFitTest {
         assertEquals("chair", snapshot.nodes.single().label)
     }
 
+    @Test fun aBriefLossCanRestoreTheSameMeshButNotAReplacementOrWithdrawnMesh() {
+        val original = panel(1.0)
+        for (next in listOf(original, panel(1.0), null)) {
+            graph.begin(1)
+            graph.room(0, room, original)
+            frame(1)
+            val held = frame(2).anchors.single()
+            assertTrue(held.estimated)
+            graph.room(0, emptyList(), null)
+            graph.room(0, room, next)
+            graph.observe(1, 3, 0, RigidPose(eye, Quat.IDENTITY), RigidPose.IDENTITY, k, emptyList())
+            val restored = graph.snapshot(3)!!.anchors
+            if (next === original) assertEquals(held.id, restored.single().id)
+            else assertTrue(restored.isEmpty())
+        }
+    }
+
     @Test fun meshIsUsedOnlyForTheMatchingRoomAndInterval() {
         val offer = RoomOffer("https://example.org", null to "test", 0, room, mesh = { panel(1.0) })
         assertNull(offer.approve(0, room, true, false)!!.fittingMesh)

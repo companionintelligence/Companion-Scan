@@ -1,13 +1,31 @@
-/** Session-local counts for answering a live follow-up. Never include in a Hub request. */
+import type { PreviousLive, WalkTarget } from './scene-client.ts'
+
+/** Local counts for the picker or a reply. Never include in a Hub request. */
 export function tagCounts(labels: readonly string[]) {
   const counts = new Map<string, number>()
   for (const label of labels) if (label) counts.set(label, (counts.get(label) ?? 0) + 1)
   return counts
 }
 
+const localChange = /^what(?:’s|'s| has)? changed(?: since (?:then|last time|my last question))?[?!.]*$/i
+
+/** The on-device shortcut can still name a newly added private tag when the
+ * previous summary contained no anonymous sightings. Otherwise compare the
+ * anonymous total, without retaining names or guessing which one changed. */
+export function localWalkChange(question: string, before: PreviousLive | undefined, { live, walkLabels }: WalkTarget) {
+  if (!localChange.test(question.trim())) return
+  if (!live.tracking) return { matches: [], answer: 'Wait for tracking to return before comparing tags.' }
+  if (before?.truncated || live.truncated)
+    return { matches: [], answer: 'The tag list is partial. Check the full list in Things before comparing counts.' }
+  const counts = (summary: PreviousLive) => new Map(summary.observations.map(row => [row.kind, row.count]))
+  const prior = before && counts(before)
+  const now = prior && !prior.has('object') && walkLabels ? tagCounts(walkLabels()) : counts(live)
+  return walkChange(question, prior, now)
+}
+
 /** Only offer a camera action for a named group that is still present in this walk. */
 export function walkChange(question: string, before: Map<string, number> | undefined, now: Map<string, number>) {
-  if (!/^what(?:’s|'s| has)? changed(?: since (?:then|last time|my last question))?[?!.]*$/i.test(question.trim())) return
+  if (!localChange.test(question.trim())) return
   const matches: string[] = []
   if (!before) return { matches, answer: 'This is my first look at the tags in this walk. Ask again after scanning another view.' }
   const changes: string[] = []

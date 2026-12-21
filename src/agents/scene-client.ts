@@ -1,6 +1,7 @@
 import { apiCredentials, apiUrl, appHasNoServer } from '../shared/api-base.ts'
 import { noQueueHeaders } from '../project/frame-sync.ts'
 import { briefKind, lookupKind, requestedKind } from '../shared/scene-tasks.ts'
+import { wantsPreviousLive } from '../shared/previous-live.ts'
 import { squeezeText } from '../shared/tag-limits.ts'
 import type { SceneReply, SceneTurn } from './scene-companion.ts'
 
@@ -34,13 +35,26 @@ export const REVIEW_QUESTION = 'Which tags need a closer look?'
 export const FINISH_QUESTION = 'Am I ready to save?'
 const actions = { things: 'Show things', more: 'Scan options', guide: 'Guide rescan', plan: 'Show floor plan', photos: 'Review photos' }
 
-type WalkTarget = {
+export type WalkTarget = {
   live: ReturnType<typeof summarizeWalk>
   /** Fresh at the time of the question. Held is a user declaration, never a guess. */
   spatial?: { lookingAt?: string; selected?: string; held?: string }
   walkLabels?: () => string[]
   unplaced?: number
   beforeSave?: () => { verdict: string; pathOnly: boolean; preview: boolean; webMapPoints?: number; cameraTimedOut?: boolean; pending: number; resets: number }
+}
+
+export type PreviousLive = Pick<WalkTarget['live'], 'observations' | 'truncated'>
+
+/** Keep just the categories and counts. Never retain target callbacks, focus,
+ * coverage, private labels, or an open-ended object supplied by a caller. */
+export function observationSummary({ observations, truncated }: PreviousLive): PreviousLive {
+  return {
+    observations: observations.slice(0, 32).map(({ kind, count, uncertain }) => ({
+      kind: briefKind(kind), count: bounded(count), uncertain: bounded(Math.min(count, uncertain)),
+    })),
+    truncated: truncated || observations.length > 32,
+  }
 }
 
 // Send only a closed-vocabulary category that survives the current walk projection.
@@ -186,13 +200,14 @@ function walkCommand(target: WalkTarget, question: string): SceneReply | null {
     actions: [{ id: 'find:' + kind, label: 'Find ' + kind }, { id: 'things', label: actions.things }] }
 }
 
-export async function askScene(target: Target, question: string, history: readonly SceneTurn[], signal: AbortSignal): Promise<SceneReply> {
+export async function askScene(target: Target, question: string, history: readonly SceneTurn[], signal: AbortSignal,
+  previousLive?: PreviousLive): Promise<SceneReply> {
   signal.throwIfAborted()
   if ('live' in target) {
     const local = walkCommand(target, question)
     if (local) return local
   }
-  return requestAnswer(target, question, history, signal).catch(error => {
+  return requestAnswer(target, question, history, signal, previousLive).catch(error => {
     // A cancelled question must never change the camera. The guide only needs local evidence.
     signal.throwIfAborted()
     if ('live' in target && question.trim() === GUIDE_QUESTION && (error instanceof TypeError || error instanceof GuideUnavailable)) {
@@ -204,18 +219,21 @@ export async function askScene(target: Target, question: string, history: readon
 }
 
 class GuideUnavailable extends SceneRequestError {}
-async function requestAnswer(target: Target, question: string, history: readonly SceneTurn[], signal: AbortSignal): Promise<SceneReply> {
+async function requestAnswer(target: Target, question: string, history: readonly SceneTurn[], signal: AbortSignal,
+  previousLive?: PreviousLive): Promise<SceneReply> {
   if (appHasNoServer()) throw new GuideUnavailable('Connect to a Scan server to ask Companion.')
   const live = 'live' in target
   const path = live ? '/capture/ask' : '/worlds/' + encodeURIComponent(target.slug) + '/ask'
   const focus = live ? focusAtSend(target) : {}
+  const compare = live && target.live.tracking && previousLive && wantsPreviousLive(question)
+    && history.at(-2)?.role === 'user' && history.at(-1)?.role === 'assistant'
   const data = live ? { live: { ...target.live, ...(Object.keys(focus).length ? { spatial: focus } : {}) } } : !target.scanIds ? {}
     : target.scanIds.length === 1 ? { scanId: target.scanIds[0] } : { scanIds: target.scanIds }
   const response = await fetch(apiUrl(path), {
     method: 'POST', credentials: apiCredentials(), signal, redirect: 'error', cache: 'no-store', referrerPolicy: 'no-referrer',
     headers: { 'Content-Type': 'application/json', ...noQueueHeaders(),
       ...(!live && target.token ? { Authorization: 'Bearer ' + target.token } : {}) },
-    body: JSON.stringify({ question, history, ...data }),
+    body: JSON.stringify({ question, history, ...data, ...(compare ? { previousLive: observationSummary(previousLive) } : {}) }),
   })
   if (!response.ok) {
     const messages: Record<number, string> = {
@@ -248,6 +266,7 @@ async function requestAnswer(target: Target, question: string, history: readonly
   const guideRequested = live && question.trim() === GUIDE_QUESTION
   return {
     answer: result.answer,
+    ...(compare ? { comparedLive: true } : {}),
     ...(!live && Array.isArray(result.references) ? {
       references: result.references.slice(0, 4).filter((kind:unknown) =>
         typeof kind === 'string' && kind !== 'object' && briefKind(kind) === kind),

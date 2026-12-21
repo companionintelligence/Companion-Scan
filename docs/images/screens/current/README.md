@@ -48,6 +48,8 @@ For matching walks, use the same two floor points in the same order. Tap the map
 
 Try “Highlight the desk” during a walk. The rings point to matching tags. For a saved Place, select the room first. Inspect the evidence before following a match or reviewing a rename. [Walk scenarios](../../../product/SCANNER_REHEARSALS.md) · [Live and saved context](../../../../tests/mock-scene-companion.spec.ts)
 
+When comparing angles, keep the scanner panel open and [check the earlier and current sightings](../../../operations/SCENE_COMPANION.md#compare-live-counts). For the editor, compare two dated scans and verify the underlying photos. The images here illustrate separate fixtures. [Tracking gap tests](../../../../tests/mock-rescan-guide.spec.ts) · [Photo evidence](../../../../tests/unit/node/photo_viewer.test.ts)
+
 [![Saved room with evidence for the desk and lamp](evidence.png)](evidence.png)
 
 | Start at the whole Place | Find a desk across the Place |

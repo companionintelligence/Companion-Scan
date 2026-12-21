@@ -1,6 +1,8 @@
 # Companion Scan — product video
 
-Generates a **16:9 desktop cut** and a **9:16 mobile cut** of Companion Scan's product video, about
+For the two shorter private previews, see [Studio move and Telescope](promos/README.md). They have their own source, timing and compilation check.
+
+The original storyboard targets a **16:9 desktop cut** and a **9:16 mobile cut** of Companion Scan's product video, about
 51 seconds, from this repo's own UI. Both are produced from [`storyboard.json`](storyboard.json).
 
 **This storyboard's shots and voice are not recorded yet**: see [The film](#the-film).

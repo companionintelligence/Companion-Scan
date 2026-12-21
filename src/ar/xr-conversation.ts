@@ -11,6 +11,7 @@ interface Options {
   ask(question: string): Promise<void>
   stop(): void
   clear(): void
+  onGap?(): void
   guide(): void
   labels(): string[]
   reader: ReturnType<typeof localReader>
@@ -70,6 +71,7 @@ export function connectConversation(host: HTMLElement, opts: Options) {
   function close() {
     if (!active) return
     active = false
+    opts.onGap?.()
     stop()
     camera = undefined
     cached = draft = notice = ''
@@ -234,7 +236,8 @@ export function connectConversation(host: HTMLElement, opts: Options) {
   }
   const binding = {
     open, close, reset, press, read, show, available: opts.available,
-    select: opts.focus.select, trackingLost: opts.focus.trackingLost, observeHands: opts.focus.observeHands,
+    select: opts.focus.select, observeHands: opts.focus.observeHands,
+    trackingLost() { opts.focus.trackingLost(); opts.onGap?.() },
     error(message: string) { notice = message },
     destroy() { reset(); if (sessions.get(host) === binding) sessions.delete(host) },
   }

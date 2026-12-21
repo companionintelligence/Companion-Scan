@@ -1,5 +1,7 @@
 # UI flow screenshots
 
+For pairing, Ask Companion and editor evidence, start with the [current screen tour](../images/screens/current/README.md). The gallery below uses browser fixtures. Verify [camera input, voice and save receipts](../testing/SCAN_CONTROLS.md) separately on each target.
+
 [Current screen tour](../images/screens/current/README.md) · [Scan a room](../product/SCAN_A_ROOM.md) · [Rehearse Ask Companion](../product/SCANNER_REHEARSALS.md)
 
 | Start a walk | Review things | Save the room | Recover offline |

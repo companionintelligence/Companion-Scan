@@ -18,18 +18,18 @@ import { runStep, stepScript } from './support/workflow-steps.ts'
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
 const read = (path: string) => readFileSync(join(ROOT, path), 'utf8')
 
-test('the desktop, Android and iOS apps are all 0.2.2, written the same in all seven places', () => {
+test('the desktop, Android and iOS apps are all 0.2.3, written the same in all seven places', () => {
   const versions = appVersions()
   assert.equal(Object.keys(versions).length, 7)
-  for (const [file, version] of Object.entries(versions)) assert.equal(version, '0.2.2', file)
-  assert.equal(androidVersionCode(), 15, 'headset sign-in and Finish are build 15 of 0.2.2')
-  assert.equal(iosBuildNumber(), 15, 'the iOS build number is the Android versionCode, so one bump raises both')
+  for (const [file, version] of Object.entries(versions)) assert.equal(version, '0.2.3', file)
+  assert.equal(androidVersionCode(), 33, 'Android build for 0.2.3')
+  assert.equal(iosBuildNumber(), 33, 'the iOS build number is the Android versionCode, so one bump raises both')
   assert.deepEqual(versionProblems(), [])
 })
 
 test('a release tag must be v and the apps\' version, with no suffix the MSI installer would refuse', () => {
-  assert.deepEqual(versionProblems('v0.2.2'), [])
-  assert.match(versionProblems('v0.2.3').join(), /does not match the apps' version 0\.2\.2/)
+  assert.deepEqual(versionProblems('v0.2.3'), [])
+  assert.match(versionProblems('v0.2.4').join(), /does not match the apps' version 0\.2\.3/)
   assert.match(versionProblems('0.2.0').join(), /is not v and a plain x\.y\.z version/)
   assert.match(versionProblems('v0.2.0-alpha.1').join(), /is not v and a plain x\.y\.z version/)
 })
@@ -196,7 +196,7 @@ test('the release key reaches the step that runs Gradle only in a run that signs
         chmodSync(join(dir, name), 0o755)
       }
       const env = stepEnv(android, 'Build the release APK', { inputs: { android_signing: signing, publish }, secrets })
-      const result = runStep(script, { cwd: dir, env: { ...env, TAG: 'v0.2.2', PATH: `${dir}:${process.env.PATH}` } })
+      const result = runStep(script, { cwd: dir, env: { ...env, TAG: 'v0.2.3', PATH: `${dir}:${process.env.PATH}` } })
       const seen = (file: string) => (existsSync(join(dir, file)) ? readFileSync(join(dir, file), 'utf8') : '')
       return { ...result, env, gradle: seen('seen-env'), keystore: seen('seen-keystore'), mode: result.outputs.match(/^mode=(\w+)$/m)?.[1] }
     } finally {

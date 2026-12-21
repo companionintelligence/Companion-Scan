@@ -359,3 +359,35 @@ test('the extra instruction is opt-in even on requests that already omit scan co
   assert.doesNotMatch(systems[0]!, /Keep quantities attached/)
   assert.match(systems[1]!, /Keep quantities attached/)
 })
+
+test('live teaching asks for a demonstration and keeps user reports distinct from tags', async t => {
+  t.mock.method(globalThis, 'fetch', async (_url: string, init: RequestInit) => {
+    const { messages } = JSON.parse(String(init.body))
+    assert.match(messages[0].content, /planned step is not proof/)
+    assert.match(messages[0].content, /ask the learner to demonstrate/)
+    assert.match(messages[0].content, /Never award a pass from tags/)
+    return response('How would you check the labels against your stocktake?')
+  })
+  const result = await askSceneHub(env(), { ...turn, context: { source: 'live' },
+    question: 'Teach a new assistant to check a stocktake against scan tags.' })
+  assert.match(result.answer, /stocktake/)
+})
+
+test('only the current or preceding user request selects live coaching, including a report-only exercise', async t => {
+  const requests: {messages: {content:string}[], tools?: unknown[]}[] = []
+  t.mock.method(globalThis, 'fetch', async (_url: unknown, init: RequestInit) => {
+    requests.push(JSON.parse(String(init.body)))
+    return response('Which marking would you verify first?')
+  })
+  const live = { ...turn, context: { source: 'live', inventory: { observations: [{ kind: 'lamp', count: 2 }] } } }
+  const teaching = 'I am teaching a new teammate to read the list.'
+  const next = 'Give me a single question.'
+  await askSceneHub(env(), { ...live, question: teaching })
+  await askSceneHub(env(), { ...live, question: next, history: [{ role: 'user', content: teaching }] })
+  await askSceneHub(env(), { ...live, question: next, history: [{ role: 'user', content: 'Help me.' }, { role: 'assistant', content: teaching }] })
+  await askSceneHub(env(), { ...live, question: 'Give me a manual check for the trainee.' })
+  for (const i of [0, 1, 3]) assert.match(requests[i]!.messages[0]!.content, /without revealing the answer/)
+  assert.doesNotMatch(requests[2]!.messages[0]!.content, /without revealing the answer/)
+  assert.equal(requests[3]!.tools, undefined)
+  assert.doesNotMatch(JSON.stringify(requests[3]), /lamp/)
+})

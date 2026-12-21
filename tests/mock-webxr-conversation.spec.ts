@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
+import { RECOVERY_SUSPECT_MS } from '../src/ar/frame-epoch'
 import { AUTO_CAPTURE_KEY } from '../src/shared/storage-keys'
 import { ADD_MANUAL_TAG_EVENT } from '../src/shared/scan-events'
 import { capturePanel, panel, pressButton, watchPanelCanvas } from './support/xr-panel'
@@ -169,11 +170,17 @@ test.describe('PICO window and immersive handoff on IWER', () => {
     await page.evaluate(() => { Object.defineProperty(XRViewerPose.prototype, 'emulatedPosition', { configurable: true, value: true }) })
     await expect.poll(() => body(page)).toContain('no clear tag')
     expect(await choices(page)).not.toContain('chat-held')
+    const pausedAt = await page.evaluate(() => performance.now())
     await pressButton(page, 'chat-look', 'hand')
     await expect.poll(() => body(page)).toContain('Tracking paused')
     await capturePanel(page, 'tracking-paused')
+    // A sustained loss starts a new tracking epoch. Do not let frame rate or
+    // screenshot time decide whether the previous conversation survives.
+    await page.waitForFunction(until => performance.now() >= until, pausedAt + RECOVERY_SUSPECT_MS)
     await page.evaluate(() => { Reflect.deleteProperty(XRViewerPose.prototype, 'emulatedPosition') })
-    await pressButton(page, 'chat-again', 'hand')
+    await expect.poll(() => choices(page)).toContain('chat')
+    await pressButton(page, 'chat', 'hand')
+    await expect.poll(() => choices(page)).toContain('chat-focus')
     await pressButton(page, 'chat-focus', 'hand')
     await expect.poll(() => body(page)).toContain('Near center: cup')
     expect(await choices(page)).not.toContain('chat-held')

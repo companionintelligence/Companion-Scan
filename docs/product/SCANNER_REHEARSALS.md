@@ -83,6 +83,10 @@ Use `--scene "Pillow fort"` with the rehearsal command alone to rerun a single c
 
 Ask “How many monitors are there?” with the [office fixture](../../tests/support/companion-cases.ts) open. There are two sightings and one needs checking. Then ask “How many monitors are there and how many keyboards?” The second question needs two answers. The single-label counter should yield to the assistant instead of returning one total. Repeat with “How many apples do I need for six pies?” to check that a recipe question does not become a room count. [Conversation tests](../../tests/unit/server/scene_agent_conversation.test.ts)
 
+## Additional checks for the candidate
+
+Run the [inventory and practice cases](../testing/ASK_SPATIAL_REHEARSAL.md#inventory-and-practice-checks) separately from the 22 browser stories. They cover changed counts, incomplete evidence and a read-only MCP exercise. For the short synthetic model evaluation, see [the station pilot report](SCENE_COACH.md#december-20-simulator-evidence). Record [physical capture and audio](../testing/SCAN_CONTROLS.md) independently.
+
 ## Remaining validation
 
 1. Compare visible detections and the saved room after a real walk. The synthetic camera cannot validate recognition, occlusion, pose accuracy or physical anchor stability.

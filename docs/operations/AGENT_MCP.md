@@ -188,6 +188,25 @@ unverified photo labels out of counts. Confirm ingredients before proposing
 a recipe. A workshop brief is a list of things to inspect in person. A
 scan cannot certify fire safety.
 
+### Rehearse an inventory handoff
+
+Check the [candidate scope](../roadmap.md#release-gates). In `tools/list`, look for the optional `practice` input on `scene_brief`. If it is absent, use the ordinary brief for inspection. [Reader and retry tests](../../tests/unit/server/agent_mcp_server.test.ts) · [Reproduce a two-chair exercise](../testing/ASK_SPATIAL_REHEARSAL.md#inventory-and-practice-checks)
+
+A reader who already has access to a Place can practice interpreting one saved walk. This is an open-book exercise. The same response includes the evidence. It cannot certify a person, check the real contents of a kit, publish a lesson or write a grade. Do not distribute a Place grant as a learner invitation.
+
+1. Call `describe_place`, pick a scan and request an ordinary `scene_brief` for it. Choose a named category from `kinds`. A category missing from this shortlist might be omitted. A photo clue never counts as a positioned item.
+2. Ask for a rehearsal. Use a hypothetical target of 1–999. For example, a host might need three chairs.
+
+   ```json
+   {"place":"example-flat","scan":"living-room-walk","task":"party","practice":{"kind":"chair","goal":3}}
+   ```
+
+3. Read `practice.prompt` to the learner and let them inspect the category row, basis and confidence. Offer `hint` on request. Wait for the learner's number. Keep the same arguments and add `practice.answer` with the exact `revision` returned and their integer `count`. A mismatch asks for another count.
+4. At `decide`, present the choices in plain language. The learner can request review, compare the recorded number with the goal (short, equal or surplus), or claim the actual kit is ready. Repeat the request including the number and their `conclusion`. The codes are `review`, `short`, `match`, `surplus` and `ready`. Low-confidence counts require review first. A claim of physical readiness never completes the exercise.
+5. Read the feedback and let the person retry. At `recapture`, discard the previous answer and check the current evidence. At `complete`, ask what they would check in person.
+
+The comparison key binds this question to the Place, walk, task, goal, category, displayed count evidence and example identity. It cannot detect a physical change that was never recorded or a change outside that projection. It conveys no authority. The server rereads the authorized scan and rechecks observation access for each response. No attempt is persisted. See the [rules](../../src/shared/scene-practice.ts) and [MCP transport tests](../../tests/unit/server/agent_mcp_server.test.ts).
+
 ## Figures
 
 Every figure an answer gives (an area, a size, a position, a count of objects or seats, a share of a frame's pixels) has

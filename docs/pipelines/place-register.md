@@ -493,7 +493,7 @@ false-accept rate below 10% at n of 29, 5% at 59, 2% at 149 and 1% at 299 (95% c
 and a success rate to +-10% needs about 97 independent pairs (worst case). The pairs of one
 room share sessions, so they are not independent, and 252 is the most they can show, not a
 guarantee. The procedure is in
-[`DEVICE_TESTING.md`](../testing/DEVICE_TESTING.md#procedure-5--server-registration-on-real-scans-dx9).
+[`DEVICE_TESTING.md`](../testing/DEVICE_TESTING.md#procedure-9--server-registration-on-real-scans-dx9).
 
 What to record per pair is what the job already stores, and
 [`scripts/dx9-collect.ts`](../../scripts/dx9-collect.ts) puts it in one table, read-only and
