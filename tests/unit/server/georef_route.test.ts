@@ -345,15 +345,21 @@ test('a location made for another alignment of the Place is refused, and one wit
 interface GuardMode {
   name: string
   env: Record<string, string>
-  /** The status a credential gets from a route behind the Companion session guard. */
+  /** The status a credential gets from the two writes: the whole-record PUT and the georeference PUT. */
   status: (who: string) => number
+  /** The status it gets from the seed, a read. The writes' when absent. */
+  seed?: (who: string) => number
   sessions: boolean
 }
+
+/** Who may write to a Place on an install open by design: an editor of its world. A request with no token is one. */
+const OPEN_WRITERS = new Set(['anonymous', 'an editor token', 'an owner token in a header'])
 
 const GUARD_MODES: GuardMode[] = [
   { name: 'sign-in on', env: SIGN_IN_ON, sessions: true, status: (who) => (who === 'an allowlisted session' ? 200 : 401) },
   { name: 'SCAN_REQUIRE_AUTH=1, sign-in off', env: { SCAN_REQUIRE_AUTH: '1' }, sessions: false, status: () => 401 },
-  { name: 'an install open by design', env: {}, sessions: false, status: () => 200 },
+  // No session guard. The writes still ask for an editor of the Place's world (server/main.ts worldEditorDenial); the seed asks nothing.
+  { name: 'an install open by design', env: {}, sessions: false, status: (who) => (OPEN_WRITERS.has(who) ? 200 : 403), seed: () => 200 },
 ]
 
 for (const mode of GUARD_MODES) {
@@ -362,9 +368,9 @@ for (const mode of GUARD_MODES) {
       try {
         // The world tokens are the roles of the share links: a viewer and an editor of the Place's world. Reading a world is open on every
         // install and makes the server write the world file, so the tokens come from there.
-        const read = await server.send('GET', '/worlds/default')
-        assertEquals(read.status, 200, `GET /worlds/default should create the world: ${read.text}`)
-        const world = await server.worldFile('default')
+        const read = await server.send('GET', '/worlds/project-proj-guarded')
+        assertEquals(read.status, 200, `GET /worlds/project-proj-guarded should create the world: ${read.text}`)
+        const world = await server.worldFile('project-proj-guarded')
         const tokens = Object.fromEntries(world.members.map((member) => [member.role, member.token]))
         const expiry = Math.floor(Date.now() / 1000) + 3600
 
@@ -400,8 +406,8 @@ for (const mode of GUARD_MODES) {
           const expected = mode.status(who)
           assertEquals(sibling.status, expected, why(`${who}: the whole-record PUT`))
           assertEquals(route.status, sibling.status, why(`${who}: the georeference route answers as the whole-record PUT does`))
-          assertEquals(seed.status, sibling.status, why(`${who}: and so does the seed route`))
-          if (expected === 401) {
+          assertEquals(seed.status, (mode.seed ?? mode.status)(who), why(`${who}: the seed route`))
+          if (expected !== 200) {
             const after = await place()
             assertEquals(after.georeference, G0, why(`${who}: the refused call changed the record`))
             assertEquals(after.georefVersion, 1, why(`${who}: or its version`))

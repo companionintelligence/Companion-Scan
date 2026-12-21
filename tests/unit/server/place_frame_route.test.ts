@@ -615,8 +615,13 @@ interface GuardMode {
   env: Record<string, string>
   /** The status a credential gets from a route behind the Companion session guard. */
   status: (who: string) => number
+  /** The whole-record PUT's, where it is not `status`: it also asks for an editor of the Place's world (server/main.ts worldEditorDenial). */
+  place?: (who: string) => number
   sessions: boolean
 }
+
+/** Who may write the whole record on an install open by design: an editor of the Place's world. A request with no token is one. */
+const OPEN_WRITERS = new Set(['anonymous', 'an editor token', 'an owner token in a header'])
 
 const GUARD_MODES: GuardMode[] = [
   {
@@ -636,6 +641,7 @@ const GUARD_MODES: GuardMode[] = [
     env: {},
     sessions: false,
     status: () => 200,
+    place: (who) => (OPEN_WRITERS.has(who) ? 200 : 403),
   },
 ]
 
@@ -645,9 +651,9 @@ for (const mode of GUARD_MODES) {
     try {
       // The world tokens are the roles of the share links: a viewer and an editor of the Place's world. Reading a
       // world is open on every install and makes the server write the world file, so the tokens come from there.
-      const read = await server.send('GET', '/worlds/default')
-      assertEquals(read.status, 200, `GET /worlds/default should create the world: ${read.text}`)
-      const world = JSON.parse(await fs.readFile(`${server.worldsDir}/default.json`, 'utf8')) as { members: Array<{ role: string; token: string }> }
+      const read = await server.send('GET', '/worlds/project-proj-guarded')
+      assertEquals(read.status, 200, `GET /worlds/project-proj-guarded should create the world: ${read.text}`)
+      const world = JSON.parse(await fs.readFile(`${server.worldsDir}/project-proj-guarded.json`, 'utf8')) as { members: Array<{ role: string; token: string }> }
       const tokens = Object.fromEntries(world.members.map((member) => [member.role, member.token]))
       const expiry = Math.floor(Date.now() / 1000) + 3600
 
@@ -682,8 +688,11 @@ for (const mode of GUARD_MODES) {
         }, credential)
 
         const expected = mode.status(who)
-        assertEquals(sibling.status, expected, why(`${who}: the whole-record PUT`))
-        assertEquals(route.status, sibling.status, why(`${who}: the frame route answers as the whole-record PUT does`))
+        const placeExpected = (mode.place ?? mode.status)(who)
+        assertEquals(sibling.status, placeExpected, why(`${who}: the whole-record PUT`))
+        assertEquals(route.status, expected, why(`${who}: the frame route`))
+        if (!mode.place) assertEquals(route.status, sibling.status, why(`${who}: the frame route answers as the whole-record PUT does`))
+        if (placeExpected !== 200) assertEquals((await place()).name, before.name, why(`${who}: the refused whole-record PUT changed the Place`))
         if (expected === 401) {
           const after = await place()
           assertEquals(after.spatialFrame, F0, why(`${who}: the refused call changed the frame`))

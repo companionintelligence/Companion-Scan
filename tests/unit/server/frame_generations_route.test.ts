@@ -1519,7 +1519,10 @@ for (const mode of GUARD_MODES) {
         const merge = await server.send('POST', '/projects/proj-b/merge', { sourceProjectId: 'proj-a' }, bearer)
         assertEquals(merge.status, allowed ? 409 : 401, why(`${who}: a merge reaches its own refusal only past the guard`))
         const move = await server.send('PATCH', `/projects/proj-b/scans/${scanIdOf(KITCHEN)}`, {}, bearer)
-        assertEquals(move.status, allowed ? 409 : 401, why(`${who}: and so does a moved scan`))
+        // A move also asks for an editor of both worlds (server/main.ts worldEditorDenial): a bearer that is no account's and
+        // no member token is refused there, as a world route refuses it, before the move's own refusal.
+        const moveStatus = !allowed ? 401 : who === 'a bearer that is not any account\'s' ? 403 : 409
+        assertEquals(move.status, moveStatus, why(`${who}: and so does a moved scan`))
         if (!allowed) assertEquals(await marked(), before, why(`${who}: a refused call changed nothing`))
         else await fs.rm(`${server.dirs.media}/proj-b/frames/gen-b/ref-heading.jpg`)
       }

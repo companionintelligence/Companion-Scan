@@ -17,11 +17,12 @@
  *
  * Every request is the georeference client's (src/world/georef-client.ts): the Place read, the compass estimate, the save
  * (`PUT /projects/:id/georeference`, a compare-and-swap on the version read), and through ./place-georef-history.ts the clear and
- * the history. All of them are `/projects` routes, behind the server's session guard. A save the server took is handed to the
+ * the history. All of them are `/projects` routes, behind the server's session guard. The save and the clear ask for an editor
+ * of the Place's world too, which the editor's access token is (`env`). A save the server took is handed to the
  * editor (`changed`) even when the dialog was closed while it was on its way, so the 3D view reads the world again.
  */
 import type { BasemapHandle } from '../geo/basemap-layer.ts'
-import { adoptGeoreferenceOutcome, fetchGeoreferenceSeed, fetchPlaceRecord, saveGeoreference, savedVersionOf } from '../world/georef-client.ts'
+import { adoptGeoreferenceOutcome, fetchGeoreferenceSeed, fetchPlaceRecord, type GeoreferenceClientEnv, saveGeoreference, savedVersionOf } from '../world/georef-client.ts'
 import type { FootprintShape } from '../world/scan-geo.ts'
 import type { Project } from '../world/types.ts'
 import { compassRoseSvg } from './geo-placement-map.ts'
@@ -60,6 +61,8 @@ export interface PlaceGeorefMapHost {
   footprintOf: (scanId: string) => FootprintShape[]
   /** A save, a clear or a revert reached the server: read the Place and its world again. */
   changed: () => void
+  /** The editor's server address with its access token, for every request here, as the location panel's. The browser's when absent. */
+  env?: GeoreferenceClientEnv
 }
 
 export interface PlaceGeorefMap {
@@ -195,6 +198,7 @@ export function createPlaceGeorefMap(host: PlaceGeorefMapHost, doc: Document = d
         void reread()
       },
       say: (text, tone) => say(text, tone === 'error' ? 'error' : 'ok'),
+      env: host.env,
     }, {
       clear: part<HTMLButtonElement>('clear')!,
       history: part<HTMLDetailsElement>('history')!,
@@ -449,7 +453,7 @@ export function createPlaceGeorefMap(host: PlaceGeorefMapHost, doc: Document = d
     const projectId = host.projectId()
     if (!projectId || !root || root.hidden) return
     const mine = ++generation
-    const [record, estimate] = await Promise.all([fetchPlaceRecord(projectId), fetchGeoreferenceSeed(projectId)])
+    const [record, estimate] = await Promise.all([fetchPlaceRecord(projectId, host.env), fetchGeoreferenceSeed(projectId, host.env)])
     if (mine !== generation || !record) return
     place = record
     if (editor) {
@@ -474,7 +478,7 @@ export function createPlaceGeorefMap(host: PlaceGeorefMapHost, doc: Document = d
     const copy = place
     let closing = false
     try {
-      const outcome = await saveGeoreference(projectId, built.georeference, savedVersionOf(copy))
+      const outcome = await saveGeoreference(projectId, built.georeference, savedVersionOf(copy), host.env)
       adoptGeoreferenceOutcome(copy, outcome)
       // The world is read again after every answer that changed what the server holds, even when the dialog closed meanwhile.
       if (outcome.status === 'saved' || outcome.status === 'conflict') host.changed()
@@ -507,7 +511,7 @@ export function createPlaceGeorefMap(host: PlaceGeorefMapHost, doc: Document = d
       return
     }
     say('Reading the Place…')
-    const [record, estimate, ready] = await Promise.all([fetchPlaceRecord(projectId), fetchGeoreferenceSeed(projectId), ensureMap()])
+    const [record, estimate, ready] = await Promise.all([fetchPlaceRecord(projectId, host.env), fetchGeoreferenceSeed(projectId, host.env), ensureMap()])
     if (mine !== generation) return
     if (!ready) {
       say('The map could not be loaded.', 'error')

@@ -2399,7 +2399,8 @@ function sessionDeletionJobs(
 
 // DELETE /scans/:filename answers 200, 202 (a job was still working on the scan: it was asked to stop, and the deletion
 // finishes as soon as it has ended), 404 (nothing of it is here), 500 or 503 (the scan is not found, and the scans folder
-// cannot tell that it is gone). Never 409 for a running job (C-01).
+// cannot tell that it is gone). Never 409 for a running job (C-01). Before any of them, 401 or 403 for a caller that is not
+// an editor of the scan's world (scanWorldsDenial).
 // A scan an upload replaced in the last few minutes (server/world/scan_replace.ts) gets its earlier copy back instead: the
 // Quest app takes back a resave whose finalize failed by deleting "the new copy". The scan is not gone then, so the answer
 // is 409 with `restored`: the withdrawal contract's `reply.restored`, neither gone (`status`: 200, 404) nor taken on
@@ -2410,6 +2411,9 @@ app.delete('/scans/:filename', async (c) => {
   if (!filename || !filename.endsWith('.glb') || isDerivedScanFile(filename)) {
     return c.json({ error: 'Invalid filename' }, 400)
   }
+  // An editor of the scan's own world: its Place's, else `default`. Never a world the request names.
+  const denied = await scanWorldsDenial(c, [filename])
+  if (denied) return denied
   // A 404, and a 200 that removed nothing of the scan itself, tell the app that it is deleted. So with neither its GLB nor
   // its sidecar here, the folder has to be able to tell (openScansDir). Asked before anything, a world's row too, is touched.
   const held = await Promise.all([filename, filename.replace(/\.glb$/, '.json')]
@@ -5580,7 +5584,7 @@ type WorldRequest = {
  */
 async function worldAccess(
   c: WorldRequest,
-  world: WorldProject,
+  world: Pick<WorldProject, 'members'>,
   minimumRole: MemberRole,
   opts: { allowAnonymous?: boolean; requireToken?: boolean } = {},
 ): Promise<{ caller: WorldCaller; denied: Response | null }> {
@@ -5768,6 +5772,49 @@ async function worldOfStoredScan(filename: string): Promise<{ slug: string; proj
     return { slug: projectWorldSlug(projectId), projectId }
   }
   return { slug: 'default', projectId: null }
+}
+
+/**
+ * The members of world `slug` as its file holds them: none when there is no file, or none that can be read. Read as the file
+ * is, as GET /scan-locations reads it (a world file is replaced whole, by a rename): no world is built, refreshed or written,
+ * and the Places registry is not read, so a gate that asks this changes nothing and still answers while the registry cannot
+ * be read. A world built later holds new tokens, which no caller has yet.
+ */
+async function storedWorldMembers(slug: string): Promise<WorldProject['members']> {
+  try {
+    const stored: unknown = JSON.parse(await fs.readFile(worldPath(slug), 'utf8'))
+    const members = stored && typeof stored === 'object' ? (stored as { members?: unknown }).members : undefined
+    return Array.isArray(members) ? members as WorldProject['members'] : []
+  } catch {
+    return []
+  }
+}
+
+/**
+ * The refusal, or null, for a route that changes what world `slug` holds from outside `/worlds/<slug>`: a Place's own
+ * routes (`project-<id>`) and the deletion or filing of a scan (its world, `worldOfStoredScan`). It asks for an editor as
+ * `POST /worlds/<slug>/patches` does (`worldAccess`): a member token of that world, a signed-in account, or, on an install
+ * without strict world auth, a request with no token. A viewer, commenter or scanner token is a 403. So is another world's
+ * token, which is no member's. A world whose members cannot be read (no file, or one that is not a world) lets in no member
+ * token: only an account, or the open install's request with no token, whose roles do not come from the world.
+ */
+async function worldEditorDenial(c: WorldRequest, slug: string | null): Promise<Response | null> {
+  const members = slug === null ? [] : await storedWorldMembers(slug)
+  return (await worldAccess(c, { members }, 'editor')).denied
+}
+
+/**
+ * `worldEditorDenial` for every world the stored scans `filenames` are filed in, each asked once. While the Places registry
+ * cannot be read, the world of a scan filed under a Place cannot be told. It is asked about as a world with no members.
+ */
+async function scanWorldsDenial(c: WorldRequest, filenames: readonly string[]): Promise<Response | null> {
+  const slugs = new Set<string | null>()
+  for (const filename of filenames) slugs.add(await worldOfStoredScan(filename).then((world) => world.slug, () => null))
+  for (const slug of slugs) {
+    const denied = await worldEditorDenial(c, slug)
+    if (denied) return denied
+  }
+  return null
 }
 
 /**
@@ -10595,9 +10642,14 @@ async function fileUnassignedWalk(scanId: string, project: ProjectRecord, destin
   })
 }
 
+// A move changes two worlds, so it asks for an editor of both: the Place it files the scan in (`project-<id>`), first, and
+// the world each scan it moves is filed in now (scanWorldsDenial), once the plan has named them. An editor of one Place
+// cannot take a scan out of another.
 app.patch('/projects/:id/scans/:scanId', async (c) => {
   const projectId = c.req.param('id')
   const scanId = c.req.param('scanId')
+  const destinationDenied = await worldEditorDenial(c, projectWorldSlug(projectId))
+  if (destinationDenied) return destinationDenied
   const body = await jsonBody(c) as {
     floorId?: string | null
     roomId?: string | null
@@ -10621,6 +10673,10 @@ app.patch('/projects/:id/scans/:scanId', async (c) => {
   const plan = await placeMoves.planScanMove(scanId, projectId, body.acceptFrameMismatch === true)
   if (plan.kind === 'refused') return c.json(plan.body, 409)
   const destination = { projectId, floorId: body.floorId ?? null, roomId: body.roomId ?? null, areaId: body.areaId ?? null }
+  // A walk that is no stored scan yet (fileUnassignedWalk) is `<id>.glb` for `scan-<id>`. Its sidecar names its world.
+  const walk = plan.kind === 'none' && scanId.startsWith('scan-') ? safeScanName(`${scanId.slice('scan-'.length)}.glb`) : null
+  const sourceDenied = await scanWorldsDenial(c, plan.kind === 'go' ? plan.filenames : walk ? [walk] : [])
+  if (sourceDenied) return sourceDenied
   if (plan.kind === 'none') {
     const moved = await fileUnassignedWalk(scanId, project, destination, await requestOwner(c))
     if (moved.status !== 200) return c.json({ error: moved.error }, moved.status)
@@ -10637,6 +10693,9 @@ app.put('/projects/:id', async (c) => {
     return c.json({ error: 'Return to the original scan account.' }, 403)
   }
   const id = c.req.param('id')
+  // An editor of the Place's own world, before the body is read (worldEditorDenial).
+  const denied = await worldEditorDenial(c, projectWorldSlug(id))
+  if (denied) return denied
   const raw = await readTextCapped(c.req.raw, PLACE_JSON_MAX_BYTES)
   if (raw === null) return c.json({ error: 'Place is too large' }, 413)
   let parsed: unknown = null
@@ -10696,12 +10755,14 @@ app.put('/projects/:id/spatial-frame', async (c) => {
   return c.json(reply.body, reply.status)
 })
 
-// The Place georeference routes (ADR 0015): behind the `/projects` guard above, like the frame route.
+// The Place georeference routes (ADR 0015): behind the `/projects` guard above, like the frame route. The PUT and the DELETE
+// ask for an editor of the Place's own world, as PUT /projects/:id does.
 registerGeoreferenceRoutes(app, {
   readTextCapped,
   maxBodyBytes: PLACE_JSON_MAX_BYTES,
   mutateProjects,
   loadProjects,
+  editorDenial: (c, projectId) => worldEditorDenial(c, projectWorldSlug(projectId)),
   scansOfPlace: async (projectId) => (await listStoredScans()).filter(scan => scanProjectId(scan.meta) === projectId),
   seedHost: { geoPoseFor: geoPoseFromMeta, matrixFor: matrixFromMeta },
 })
@@ -10865,8 +10926,13 @@ registerPlaceFrameRoutes(app, { loadProjects, countScansByFrame, mediaDir: PROJE
 // A Place's visual maps (ADR 0018) go with it: their records with its entry, their files with its folder, and first, before its
 // world goes, their queued jobs and their copies on the VPS worker (`releaseVpsMapsOfPlace`). It is refused (409, naming the
 // jobs) while a job works on one of its maps.
+//
+// Only an editor of the Place's own world may ask, before anything is counted or removed (worldEditorDenial). A Place that is
+// gone and left no `project-<id>` world is asked about as a world with no members. So is one whose world cannot be read.
 app.delete('/projects/:id', async (c) => {
   const id = c.req.param('id')
+  const denied = await worldEditorDenial(c, projectWorldSlug(id))
+  if (denied) return denied
   const scanCount = await countScansForProject(id) + (await uploadScansOfPlace(SCANS_DIR, id)).length
   if (scanCount > 0) return c.json({ error: 'project has scans', scanCount }, 409)
   try {
