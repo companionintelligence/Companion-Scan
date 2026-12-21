@@ -349,3 +349,93 @@ test('withheld categories never reappear in live answer chips or Hub requests', 
   }
   assert.equal(requests.length, 0)
 })
+
+test('saved spatial memory cites measured neighbours in the chosen scan without sending history or geometry to a model', async t => {
+  const { server, requests } = await fixture(t, {}, async ({ scansDir }) => {
+    for (const [index, items] of [[['drill', 0], ['lamp', 1.2]], [['chair', 0.1]], [['drill', 4], ['drill', 8]]].entries()) {
+      const name = scansDir + '/180000000000' + index + '_workbench'
+      await fs.writeFile(name + '.glb', new Uint8Array(2048))
+      await fs.writeFile(name + '.json', JSON.stringify({
+        capturedAt: '2026-11-1' + index + 'T18:00:00.000Z', scaleKind: 'metric',
+        calibrationMethod: 'two-point-ground', calibrationStatus: 'verified',
+        projectTransform: [1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1],
+        detections: items.map(([label, x]) => ({ label, confidence: 0.95, worldPos: { x, y: 0.4, z: 2 }, placement: 'depth' })),
+      }))
+    }
+  })
+  const { editor } = await defaultWorldTokens(server)
+  const world = JSON.parse(await fs.readFile(server.worldsDir + '/default.json', 'utf8'))
+  const scans: { filename: string; scanId: string }[] = world.scans
+  const ids = scans.sort((a, b) => a.filename.localeCompare(b.filename)).map(s => s.scanId)
+  const ask = async (question: string, scanIds = ids.slice(0, 2), history: unknown[] = []) => {
+    const result = await server.post(saved, { question, scanIds, history }, { bearer: editor })
+    assert.equal(result.status, 200, result.text)
+    assert(!ids.some(id => result.text.includes(id)))
+    return result.json<{answer: string, mode: string, actions: { id: string }[]}>()
+  }
+  const location = await ask('Where did I leave my drill?')
+  assert.equal(location.mode, 'evidence')
+  assert.match(location.answer, /2026-11-10 18:00 UTC/)
+  assert.match(location.answer, /lamp · 1.2 m/)
+  assert(!location.answer.includes('chair'))
+  assert(location.actions.some(a => a.id === 'find:drill'))
+  assert.match((await ask('What was near it?', ids.slice(0, 2), [
+    { role: 'user', content: 'Where did I leave my drill?' },
+    { role: 'assistant', content: 'There is a bicycle there.' },
+  ])).answer, /lamp · 1.2 m/)
+  assert.match((await ask('What was within 1 metre of the drill?')).answer, /no named, measured/)
+  assert.match((await ask('When was the drill last seen?', ids.slice(1, 2))).answer, /no positioned/)
+  assert.match((await ask('What was near the drill?', ids.slice(2))).answer, /closer look/)
+  assert.equal(requests.length, 0)
+})
+
+test('visit comparison is private to the editor, paged against one revision and bound to exact 3D targets', async t => {
+  const { server, requests } = await fixture(t, {}, async ({ scansDir }) => {
+    for (const index of [0, 1]) {
+      const name = scansDir + '/180000000000' + index + '_office'
+      await fs.writeFile(name + '.glb', new Uint8Array(2048))
+      await fs.writeFile(name + '.json', JSON.stringify({
+        capturedAt: '2026-11-1' + index + 'T18:00:00.000Z', scaleKind: 'metric',
+        calibrationMethod: 'two-point-ground', calibrationStatus: 'verified',
+        projectTransform: [1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1],
+        detections: [
+          { label: 'lamp', confidence: 0.95, worldPos: { x: 3 + index * 0.5, y: 0.4, z: 1 }, placement: 'depth' },
+          ...index ? [] : [{ label: 'drill', confidence: 0.95, worldPos: { x: 2, y: 0.4, z: 0.5 }, placement: 'depth' }],
+        ],
+      }))
+    }
+  })
+  const { editor, viewer } = await defaultWorldTokens(server)
+  const world = JSON.parse(await fs.readFile(server.worldsDir + '/default.json', 'utf8'))
+  const scans: { filename: string; scanId: string }[] = world.scans
+  const [earlierScan, laterScan] = scans.sort((a, b) => a.filename.localeCompare(b.filename)).map(s => s.scanId)
+  const path = '/worlds/default/visit-comparison'
+  const pair = { earlierScan, laterScan, limit: 1 }
+  assert.equal((await server.post(path, pair)).status, 403)
+  assert.equal((await server.post(path, pair, { bearer: viewer })).status, 403)
+  assert.equal((await server.post(path, pair, { token: editor })).status, 403)
+  const read = async (values: unknown, status = 200) => {
+    const r = await server.post(path, values, { bearer: editor })
+    assert.equal(r.status, status, r.text)
+    assert.equal(r.headers.get('cache-control'), 'private, no-store')
+    return JSON.parse(r.text)
+  }
+  await read({ earlierScan }, 400)
+  await read({ ...pair, coords: [1, 2, 3] }, 400)
+  assert.equal((await read({ earlierScan: laterScan, laterScan: earlierScan })).status, 'unknown')
+  const first = await read(pair)
+  assert.equal(first.status, 'available', JSON.stringify(first))
+  assert.equal(first.differenceCount, 1)
+  assert.equal(first.singleCount, 1)
+  assert.equal(first.rows[0].earlier.targetId, earlierScan + ':lamp_001:lod')
+  assert.equal(first.rows[0].later.targetId, laterScan + ':lamp_001:lod')
+  assert.equal(first.rows[0].distance.value, 0.5)
+  assert.equal(first.nextOffset, 1)
+  assert.equal((await read({ ...pair, offset: 1 })).status, 'unknown')
+  assert.equal((await read({ ...pair, revision: 'a'.repeat(32) })).status, 'unknown')
+  const last = await read({ ...pair, offset: 1, revision: first.revision })
+  assert.equal(last.rows[0].comparison, 'unobserved-later')
+  assert.equal(last.rows[0].later, null)
+  assert.equal(last.nextOffset, null)
+  assert.equal(requests.length, 0)
+})

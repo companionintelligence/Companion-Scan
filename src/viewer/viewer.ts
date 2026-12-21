@@ -242,6 +242,7 @@ import { apiBase, apiCredentials, apiUrl, captureSession, isNativeShell, shellSe
 import { mountSceneCompanion } from '../agents/scene-companion.ts'
 import { askScene } from '../agents/scene-client.ts'
 import { companionEdits } from './companion-edits.ts'
+import { mountVisitMemory } from './visit-memory.ts'
 import './companion-edits.css'
 import './editor-chrome.css'
 import { beginShellSignIn } from '../shared/shell-sign-in.ts'
@@ -795,10 +796,12 @@ let worldGen = 0
 let companionLoaded = -1
 let companionSession: ReturnType<typeof captureSession> | undefined
 let editorCompanion: ReturnType<typeof mountSceneCompanion> | undefined
+let visitMemory: ReturnType<typeof mountVisitMemory> | undefined
 function refreshCompanion() {
   const host = document.getElementById('editor-companion')
   if (host) host.hidden = !canEdit() || companionLoaded !== worldGen
   editorCompanion?.refresh()
+  visitMemory?.refresh()
 }
 let selectedTransformTarget: THREE.Object3D | null = null
 /** What somebody picked, for the right panel. A thing picked on a photo closes back to the photo. */
@@ -2674,6 +2677,7 @@ function refreshPanel(): void {
     if (scan && !item.hidden) drawScanRow(item, scan, edits ??= resolvedEdits())
   }
   homePanel?.refresh()
+  visitMemory?.refresh()
   findBox?.refresh()
   drawJobsLine()
   drawOverFloors()
@@ -12726,6 +12730,29 @@ if (solvedSplatId) {
     }
   }
   const busy = () => !!doing || undoWaits() || editSaves.refusedCount > 0
+  if (DESK_ON) visitMemory = mountVisitMemory(document.getElementById('tab-scans')!, {
+    scene() {
+      if (panelTab !== 'scans' || !homePicked || !world || scansRefused) return null
+      const scene = target()
+      if (!scene) return null
+      const scans = shownScans().filter(s => !scene.scanIds || scene.scanIds.includes(s.scanId))
+      const key = JSON.stringify([scene.key, editBases.revision, scans.map(s => [s.scanId, s.capturedAt, s.name])])
+      return { slug: scene.slug, key, token: accessToken, scans }
+    },
+    highlight(scanId, targetId) {
+      const scan = loadedScans.get(scanId)
+      if (busy() || !scan?.loaded || !scanRendered(scan)) return false
+      const node = findObjectByTargetId(scan.root, targetId)
+      if (!node || node === scan.root || stableObjectId(node) !== targetId || hiddenByPatch(node)) return false
+      selectEditableObject(node, false)
+      const box = new THREE.Box3().setFromObject(node)
+      if (!box.isEmpty()) {
+        box.expandByScalar(0.25)
+        lookAt({ min: box.min.toArray(), max: box.max.toArray() })
+      }
+      return selectedTransformTarget === node
+    },
+  })
   const edits = companionEdits({
     version() {
       const scene = target()

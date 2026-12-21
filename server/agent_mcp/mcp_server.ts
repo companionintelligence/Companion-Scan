@@ -297,7 +297,7 @@ export function buildAgentMcpServer(options: AgentMcpOptions): McpServer {
     + ' For 2D photo evidence call search_sightings. Its counts are observations, never distinct objects or proof of absence.'
     + ' Keep unlinked photo detections separate from inventory IDs. Never infer a photo-to-object link from the label, box, matching order or time. Copy the supplied viewer path exactly. Describe left and right only relative to a stated viewpoint.'
     + (factsOnly ? ' This key cannot read exact positions, images, monetary values or models.'
-      : ' Call get_spatial_map first for geometry. Positions compare only within one frame. Route and fit estimates are for planning only.')
+      : ' Call get_spatial_map first for geometry. Positions compare only within one frame. For historical proximity use object_history with near, taking the reference objectId and scan from the same sighting. Verify any change with compare_visits. Route and fit estimates are for planning only.')
   const server = new McpServer({ name: 'companion-scan', title: 'Companion Scan', version: options.version }, { instructions })
 
   const sharePosition = <T extends { position: unknown }>(entry: T) => {

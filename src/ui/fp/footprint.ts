@@ -46,6 +46,8 @@ export interface FootprintThing {
 
 /** One room to draw: its grid, its name and what stands in it. Walls (in tiles) are drawn only when asked. */
 export interface FootprintRoom extends FootprintGrid {
+  /** Transient map cue, in the displayed grid. Never a saved object or measurement. */
+  guidePoint?: PlanXY
   id?: string
   name: string
   things?: ReadonlyArray<FootprintThing>
@@ -543,6 +545,13 @@ function drawRoom(
 
   const tiles = svgEl(doc, 'g', { class: 'fp-tiles', opacity: o.tileOpacity < 1 ? o.tileOpacity : null }, svg)
   drawTiles(doc, tiles, room, ox, oy, t)
+  if (room.guidePoint && o.state !== 'paused' && tileAt(...room.guidePoint)) {
+    const [x, y] = room.guidePoint
+    svgEl(doc, 'circle', {
+      class: 'fp-guide-tile', cx: r2(ox+x*t), cy: r2(oy+y*t), r: r2(Math.max(4, t*.47)),
+      fill: 'none', stroke: '#ffcf74', 'stroke-width': 2.5,
+    }, svg)
+  }
 
   const you = room.you
   const showYou = o.you && !!you && o.state !== 'paused' && o.state !== 'finished'

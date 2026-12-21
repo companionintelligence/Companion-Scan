@@ -722,7 +722,8 @@ test('photo guidance receives the acknowledged image pose and its original lens,
   p.getPose = () => live
   const s = streamerFor(p)
   const accepted: Pose[] = []
-  s.onAcceptedView = view => { accepted.push(view.pose) }
+  const requests: Array<number | undefined> = []
+  s.onAcceptedView = view => { accepted.push(view.pose); requests.push(view.requested) }
   t.after(() => { releaseHeldUploads(); return s.stop() })
   t.mock.method(FakeOffscreenCanvas.prototype, 'convertToBlob', async () => {
     live.position.x = 1
@@ -737,11 +738,14 @@ test('photo guidance receives the acknowledged image pose and its original lens,
   assert.equal(heldUploads.length, 1)
   assert.equal(accepted.length, 0)
   const intrinsics = uploadedMeta[0]!.intrinsics as { fovYDeg: number, aspect: number }
+  assert.equal(s.requestsStarted, 1)
+  assert.ok(!('requested' in uploadedMeta[0]!))
   assert.equal(intrinsics.fovYDeg, 60)
   assert.equal(intrinsics.aspect, 1)
   releaseHeldUploads()
   await settle()
   assert.deepEqual(accepted, [uploadedMeta[0]!.pose])
+  assert.deepEqual(requests, [1])
   assert.equal(accepted[0]!.position.x, 0)
   assert.equal(accepted[0]!.rotation.x, 0)
   await tick(s)

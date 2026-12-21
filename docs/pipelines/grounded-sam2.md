@@ -15,6 +15,21 @@ camera poses fall back to an even sample at the requested limit.
 See the [sampler tests](../../tests/unit/server/grounded_sam2.test.ts) and
 [editor queue tests](../../tests/mock-editor-inventory.spec.ts).
 
+To follow up on a saved scan, select **Run a focused pass** and choose one
+or two names. With the same prompt and threshold as the previous broad pass,
+Scan can process new angles and uncertain results first. A repeat can wait only
+when both consecutive photos have strong matches for every focus name, registered
+depth and similar camera poses in the same tracking frame. Some repeats stay
+in the first group for comparison. See the [scheduling tests](../../tests/unit/python/test_focus_schedule.py).
+
+The [saved job](../../server/grounded_sam2.ts) retains every selected photo.
+Its previous result stays available until all photos finish and the server
+validates the replacement. The JSON field `focusSchedule.order` lists processing
+indices and `drained` lists the repeats processed last. The `frames` array
+and 3D grouping stay in capture order. To compare with ordinary processing,
+set `SCAN_MASK_FOCUS_PRIORITY=0` on the server. This changes neither the
+photo budget nor the automatic room cross-check on save.
+
 The [worker](../../scripts/grounded_sam2_worker.py) implements the image path of
 [Grounded SAM 2](https://github.com/IDEA-Research/Grounded-SAM-2). It uses
 [Scan's detector](../../scripts/grounding_dino_server.py) in-process, then
