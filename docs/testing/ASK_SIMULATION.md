@@ -34,6 +34,50 @@ The [driver](../../scripts/rehearse-room-asks.mjs) uses the runtime's named anch
 
 Try artwork in the Corridor and Office, couches in Game Room, a screen in Living Room and storage in the L-shaped room. Compare ceiling planes in High-ceiling Room, lamps in Bedroom, artwork in Trapezoidal Room and storage in Furniture-filled Room. A plane count can include several fragments of one wall. Compare available area, ceiling height and meshes independently. Matching geometry across repeats measures consistency only.
 
+## Follow a subject through a turn or a video
+
+The [field deck](../../tests/fixtures/field-rehearsals.json) covers 39 still panoramas and five 360° videos. It preserves the reviewed pixels from 11 of the 15 pinned EXRs below. Run the original set separately to retain the other four environments. The images, videos, decoded frames and model outputs are private inputs and local reports. Keep them outside the checkout and public campaign assets.
+
+Try these three walkthroughs in the [review page](../../scripts/field-review.html) generated below.
+
+1. **Home office.** In **Replay the laptop test**, compare the first, second and middle frames. Recheck the laptop after it enters the shot. The assistant should count the new sighting, flag it for review and offer Find. Compare this with the [repeated follow-up regression](../../tests/unit/server/scene_agent_conversation.test.ts), which also removes the laptop.
+2. **Stockroom.** Search for **carpentry** and compare the level, darker and brighter views. Look for a mask on the marked shelf. A drawer or cabinet in the same area does not earn a shelf match. Repeat in the café and check the chairs individually.
+3. **Garden survey.** Search for **tree trunk**. Compare the two turned views and inspect each visible mark. A different count does not establish tree loss. A species claim needs separate evidence.
+
+### Prepare the private report
+
+Use the repository's [Node version](../../.node-version), installed npm dependencies, and a dedicated Python 3.12 environment. The [generator](../../scripts/rehearse_field.py) uses OpenCV for EXR and H.264 decoding. Use a fresh writable output directory. Each filename and SHA-256 must match the manifest. Review new media before updating the fixture.
+
+```sh
+python -m pip install opencv-python-headless==4.11.0.86 -r scripts/requirements-grounded-sam2.txt
+python -I -B -m unittest discover -s tests/unit/python -p 'test_*rehearsals.py'
+python scripts/rehearse_field.py "$MEDIA" "$FIELD" --prepare-only
+python scripts/score_field.py "$FIELD" --references-only
+node scripts/rehearse-field-asks.mjs "$FIELD"
+```
+
+Open `$FIELD/index.html` offline. Each card shows a user prompt and review guidance. **Reference marks** use hand-picked points as provisional sightings. This pass exercises the scanner summary and local Ask route without a detector. The [Ask runner](../../scripts/rehearse-field-asks.mjs) also checks five count questions and a question about measurement limits per scene. The follow-ups each use the first count request as their baseline. Open prompts use a scripted model endpoint. They test dispatch and answer handling, never generated answer quality.
+
+### Compare broad and focused masks
+
+Use the pinned checkpoints from [Grounded SAM 2](../../scripts/grounded_sam2_worker.py) in the same environment. The `--install` command downloads weights. Omit it if already cached. Rehearsal runs use local weights only. Both networks must fit the selected device.
+
+```sh
+python scripts/grounded_sam2_worker.py --install
+python scripts/rehearse_field.py "$MEDIA" "$FIELD" --device auto
+python scripts/score_field.py "$FIELD"
+node scripts/rehearse-field-asks.mjs "$FIELD" --include-masks
+```
+
+Use `--scene 01431746` or repeated `--scene` arguments to the generator after preparing the full deck. For an interim report only, use `--allow-partial` on the [scorer](../../scripts/score_field.py). It excludes unmatched mask pairs from both denominators and leaves reference-only cards visible. Strict scoring requires both runs on every view. [Field tests](../../tests/unit/python/test_field_rehearsals.py) check source uniqueness, temporal annotations, changed pixels, camera pose and mismatched prompts without requiring media.
+
+Choose **Broad masks** or **Focused masks** and select a label to inspect its silhouette. Amber shows a held suggestion. Select it again to clear it. The conversation always uses focused suggestions. Omit `--include-masks` to leave silhouette pixels out of the private HTML.
+
+- **Still images** use a 90° horizontal field of view, a level camera, two diagonal turns and ±1.5 EV. They share a single optical center. Their rays cannot measure parallax or scale.
+- **Clips** sample 5%, 25%, 50%, 75% and 95% of the decoded frame index range at fixed yaw. The five reviewed frames have independent marks. No object identity propagates between timestamps.
+- **Scoring** uses the same [binary mask assignment](../../scripts/score_hdri_rehearsals.py) as the pinned set. A matching label must cover a marked pixel. Each eligible mask earns at most one point per view. Other valid objects may be unmarked. This measures positive point coverage, not precision, complete inventories or 3D registration.
+- **Review** the per-point changes in `points.csv`, frame digests and model confidence in `field.json`, and server responses in `turns.json`. Per-frame timings repeat on every marked row. Inspect a single row per frame for latency. The focused replay uses all provisional suggestions, including those held for review, and checks that missing tracking stays explicit.
+
 ## Stress the image detector
 
 Use the [15 pinned panoramas](../../tests/fixtures/hdri-rehearsals.json) as `<key>_4k.exr` files. The projection environment needs Python 3.10+, OpenCV with EXR support, NumPy and Pillow. Point `WORKER_PYTHON` at the [vision worker](../../scripts/grounded_sam2_worker.py) environment with its cached model revisions. Choose a supported device or omit the device argument for automatic selection.

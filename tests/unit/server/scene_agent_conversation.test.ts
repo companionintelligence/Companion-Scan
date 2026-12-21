@@ -190,6 +190,26 @@ test('counts take their subject from the user, never the last model answer or an
   assert.equal(fx.requests.length, 0)
 })
 
+test('a device can enter and leave a view after an implicit inventory count', async t => {
+  const fx = await startSceneFixture()
+  t.after(fx.stop)
+  const initial = 'How many laptop sightings did you see?'
+  const empty = walk([row('sofa')])
+  const start = await ask(fx, initial, empty)
+  assert.match(start.answer, /no “laptop” match/)
+  const history = [user(initial), assistant(start.answer)]
+  const now = 'How many of those are there now?'
+  const seen = await ask(fx, now, walk([row('laptop', 1, 1)]), history)
+  assert.match(seen.answer, /1 match.*laptop.*1 needs review/)
+  assert.ok(seen.actions.some(action => action.id === 'find:laptop'))
+  const gone = await ask(fx, now, empty, [...history, user(now), assistant(seen.answer)])
+  assert.match(gone.answer, /no “laptop” match/)
+  assert(!gone.actions.some(action => action.id === 'find:laptop'))
+  const ambiguous = await ask(fx, now, empty, [user('Count laptops and monitors.')])
+  assert.match(ambiguous.answer, /which (?:label|kind)/i)
+  assert.equal(fx.requests.length, 0)
+})
+
 test('a total cannot answer a filtered count, compound question or recipe quantity', async t => {
   const fx = await startSceneFixture()
   t.after(fx.stop)

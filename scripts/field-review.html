@@ -1,0 +1,207 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' file: data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>Field review · Companion Scan</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f5f5ef;color:#132f2e;font:16px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+header{background:#102d2c;color:#f3f9f0;padding:24px 0 35px}main,header>div{width:min(1320px,94%);margin:auto}
+nav,.row,.filter,.stats{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+nav,.row{justify-content:space-between}nav{border-bottom:1px solid #386060;padding-bottom:20px}
+nav strong:before{content:"";display:inline-block;width:11px;height:11px;border:3px solid #86edbe;border-radius:50%;margin-right:8px;vertical-align:-2px}
+small,.kicker{font-size:12px;font-weight:650;letter-spacing:.06em;text-transform:uppercase}
+h1,h2,h3,p{margin:0}h1,h2{letter-spacing:-.043em;line-height:1.08}h1{font-size:clamp(39px,5vw,68px);margin:24px 0 14px}
+h2{font-size:clamp(22px,3vw,36px)}h3{font-size:20px;letter-spacing:-.025em;line-height:1.18}
+header p{color:#d3e4de;max-width:68ch}header small,.stats strong{color:#a3f0cf}
+.stats{gap:16px 42px;margin-top:24px;font-size:14px}.stats strong{display:block;font-size:26px;line-height:1.1;letter-spacing:-.03em}
+button,input{font:inherit;color:inherit}button{background:none;cursor:pointer;border:none;padding:0}
+.filter{margin:26px 0 15px;gap:8px}.filter button,.pill,input{border:1px solid #b5c6bb;border-radius:24px;padding:9px 16px;background:white;font-weight:550}
+input{margin-left:auto;max-width:100%;font-weight:400}.filter button[aria-pressed=true],.pill{background:#153c38;color:white;border-color:transparent}
+:focus-visible{outline:3px solid #138475;outline-offset:2px}
+#grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(286px,100%),1fr));gap:22px 16px;margin:22px 0 46px}
+article{background:white;border-radius:13px;overflow:hidden;border:1px solid #d1dcd5}article button{display:flex;flex-direction:column;text-align:left;width:100%;height:100%}
+article:hover{border-color:#0f765b;box-shadow:0 4px 16px #10322810}
+article img{width:100%;aspect-ratio:16/10;object-fit:cover;display:block;background:#def0e9}
+.info{padding:16px 16px 6px;flex:auto}.info h3{margin:8px 0}.foot{border-top:1px solid #e6eae6;margin:12px 16px 0;padding:12px 0;width:calc(100% - 32px);font-weight:550;font-size:14px}
+.kicker{color:#176452}.dim,.info p{color:#506762;font-size:14px}.arrow{font-size:22px;line-height:1;color:#176452}
+footer{padding:24px 0 40px;border-top:1px solid #bcc9c1}a{color:#0c6056;text-underline-offset:3px}
+dialog{width:min(1130px,96%);max-width:96%;max-height:94dvh;border:0;padding:24px;border-radius:18px;color:inherit}
+dialog::backdrop{background:#011d1cdc}body:has(dialog[open]){overflow:hidden}
+.layout{display:grid;grid-template-columns:1.4fr 1fr;gap:22px;margin-top:18px}section,aside{min-width:0}
+#stage{position:relative;background:#081d18;aspect-ratio:4/3;border-radius:10px;overflow:hidden}
+#stage canvas{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+#masks{margin:6px 0}#masks button{font-size:14px;border:1px solid #bad0c6;border-radius:7px;padding:6px 11px;margin:4px 4px 0 0}
+#masks button[aria-pressed=true]{background:#145744;color:white}
+#stage img{width:100%;height:auto;display:block}#strip{display:grid;grid-template-columns:repeat(5,1fr);gap:7px;margin:11px 0 16px}
+#strip button{font-size:13px;min-width:0}#strip img{border-radius:5px;width:100%;display:block;margin-bottom:6px;opacity:.77}
+#strip button[aria-pressed=true] img{outline:3px solid #187965;opacity:1}
+.dot{border:2px solid white;border-radius:50%;position:absolute;transform:translate(-50%,-50%);display:grid;place-items:center;width:23px;height:23px;background:#163333;color:white;font-size:12px;font-weight:bold;box-shadow:0 1px 7px #021d22ad}
+.hit{background:#006648}.miss{background:#a14314}
+#keys{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px}
+.tag{padding:4px 9px;border-radius:6px;color:white;font-size:13px}.tag:not(.hit,.miss){background:#163333}
+aside{display:flex;gap:14px;flex-direction:column}
+.panel{padding:16px;border-radius:10px;background:#eff6f1}.panel p{margin-top:6px}.panel b{display:block;margin:6px 0 4px}
+#source{overflow-wrap:anywhere}#answer{font-size:15px}#rationale{border-left:3px solid #bf8139;padding-left:12px}
+#source,#measure{margin:8px 0}#summary{max-width:88ch}
+@media(max-width:820px){.layout{grid-template-columns:1fr}dialog{padding:16px}.stats{gap:18px 30px}.filter input{margin-left:0;flex:1 1 233px}.filter button{font-size:14px;padding:8px 13px}}
+</style>
+<header><div>
+<nav><strong>Companion Scan</strong><small>Private review · Field tests</small></nav>
+<h1>One scene, five views</h1>
+<p>Try a real question in each setting. Follow reference marks across a turn, a change in light or a moment in a video. Check where the detector agrees and when a new view changes the answer.</p>
+<div class="stats" id="stats"></div>
+</div></header>
+<main>
+<div class="filter" id="filter"><input id="query" type="search" aria-label="Search by scene or tag" placeholder="Scene or tag"></div>
+<div class="row"><span id="count" class="dim" aria-live="polite"></span><button class="pill" id="first">Replay the laptop test →</button></div>
+<div id="grid"></div>
+<footer class="dim"><p id="summary"></p><p>Each photo starts from a single optical center. Video samples use five timestamps. Human-marked points test selected targets only. They cannot establish full scene accuracy, scale, 3D motion or real device performance.</p>
+<p><a href="points.csv">Point checklist</a> · <a href="field.json">Frame evidence</a> · <a href="turns.json">Ask transcripts</a></p></footer>
+</main>
+<dialog id="dialog" aria-labelledby="title"><div class="row"><div class="kicker" id="category"></div><button class="pill" id="close">Close ×</button></div>
+<h2 id="title"></h2>
+<div class="layout">
+<section><div id="stage"></div><div id="strip"></div><div id="keys"></div><div id="masks"></div>
+<p class="dim" id="measure"></p><p class="dim" id="source"></p></section>
+<aside><div class="panel"><div class="kicker">Roleplay prompt</div><p id="prompt"></p></div>
+<div id="rationale"></div>
+<div class="panel"><div class="kicker" id="evidence"></div><b id="question"></b><p id="answer"></p><p class="dim" id="action"></p></div>
+<details id="predictions"><summary>Inspect detections</summary><p class="dim" id="confidence"></p></details>
+<div><div class="kicker">Evidence limit</div><b id="limq"></b><p id="limit"></p></div>
+</aside></div>
+</dialog>
+<script>
+const {scenes,totals,checks} = /* RESULTS */;
+const $ = id => document.getElementById(id)
+const make = (tag, text, cls='') => {const el=document.createElement(tag); el.textContent=text; el.className=cls; return el}
+const entries = Object.entries(scenes)
+const passes = checks.filter(t=>t.ok).length
+const hitCount = (v,mode) => Object.keys(v[mode].hits).length
+function comparison(scene){
+ const total=scene.views.reduce((n,v)=>n+v.points.length,0)
+ const hits=mode=>scene.views.reduce((n,v)=>n+hitCount(v,mode),0)
+ return 'Points · '+hits('wide')+' → '+hits('focus')+' of '+total
+}
+const photo = (id,v,alt) => {const img=document.createElement('img');img.src=encodeURIComponent(id)+'/'+encodeURIComponent(v.file);img.alt=alt;return img}
+for(const [n,text] of [[totals.scenes,'scenarios'],[totals.views,'camera views'],[passes+' / '+checks.length,'Ask checks passed'],[totals.paired,'views with both detector runs']]){
+ const b=make('div',text);b.prepend(make('strong',n));$('stats').append(b)
+}
+$('summary').textContent='Ask used the local Scan server and a scripted model for open prompts. Count, Find and evidence limits use real response checks. '+
+ (totals.paired?'Grounding DINO and SAM 2 covered '+totals.wide+' marked points in the broad pass and '+totals.focus+' in the focused pass, out of '+totals.pairedPoints+' point checks on paired views. The focused pass gained '+totals.gained+' points and lost '+totals.lost+'.':'Detector runs are pending.')
+let filter='All'
+for(const f of ['All','Home','Work','Garden','Field','Video','Model tested','Missed points']){
+ const b=make('button',f); b.setAttribute('aria-pressed',String(f===filter))
+ b.onclick=()=>{filter=f;for(const x of $('filter').querySelectorAll('button'))x.setAttribute('aria-pressed',String(b===x));render()}
+ $('filter').insertBefore(b,$('query'))
+}
+$('query').oninput=render
+function render(){
+ const query=$('query').value.toLowerCase().trim()
+ const subset=entries.filter(([id,s])=>(filter==='All'||filter===s.group||filter==='Video'&&s.timepoints||filter==='Model tested'&&s.views[0].focus||
+    filter==='Missed points'&&s.views.some(v=>v.focus&&hitCount(v,'focus')<v.points.length))
+ &&[id,s.prompt,s.title,s.question,s.file].join(' ').toLowerCase().includes(query))
+ $('count').textContent=subset.length+' of '+entries.length+' scenes'
+ $('grid').replaceChildren()
+ for(const [id,s] of subset){
+  const art=make('article',''), b=make('button',''), info=make('div','','info'), foot=make('div','','foot row')
+  const img=photo(id,s.views[0],s.title);img.loading='lazy'
+  const paired=s.views[0].focus
+  info.append(make('div',s.group+' · '+(s.timepoints?'360° video':'HDRI'),'kicker'),make('h3',s.title),make('p',s.question))
+  foot.append(make('span', paired ? comparison(s) : 'Reference marks'),make('span','↗','arrow'))
+  b.append(img,info,foot); b.onclick=()=>openScene(id);art.append(b);$('grid').append(art)
+ }
+}
+async function silhouette(canvas, item){
+ const img=new Image()
+ img.src='data:image/png;base64,'+item.maskPng
+ await img.decode()
+ if(!canvas.isConnected) return
+ canvas.width=img.naturalWidth
+ canvas.height=img.naturalHeight
+ const ctx=canvas.getContext('2d')
+ ctx.drawImage(img,0,0)
+ const pixels=ctx.getImageData(0,0,canvas.width,canvas.height), data=pixels.data
+ for(let i=0;i<data.length;i+=4){
+  data[i+3]=data[i]?110:0
+  data[i]=item.review.length?255:32
+  data[i+1]=item.review.length?166:246
+  data[i+2]=item.review.length?32:178
+ }
+ ctx.putImageData(pixels,0,0)
+ canvas.dataset.ready='true'
+}
+function openScene(id){
+ const s=scenes[id], paired=s.views[0].focus
+ const turns=checks.filter(t=>t.id===id&&t.source===(paired?'focus':'points'))
+ const source=s.timepoints?'360° video':'HDRI'
+ $('title').textContent=s.title
+ $('category').textContent=s.group+' · '+source
+ $('prompt').textContent=s.question
+ $('rationale').textContent=s.review
+ $('source').textContent=s.file
+ $('evidence').textContent=paired?'Ask · focused suggestions':'Ask · marked references'
+ $('predictions').hidden=!paired
+ $('predictions').open=false
+ $('limq').textContent=turns.at(-1).question
+ $('limit').textContent=turns.at(-1).answer
+ $('strip').replaceChildren()
+ s.views.forEach((v,i)=>{
+  const b=make('button','')
+  b.append(photo(id,v,''),make('span',s.timepoints?v.seconds.toFixed(1)+'s':['Level','Up','Down','Darker','Brighter'][i]))
+  b.onclick=()=>step(i);$('strip').append(b)
+ })
+ let mode='focus'
+ function step(i){
+  const v=s.views[i], turn=turns[i+1], selected=v[mode]
+  $('stage').replaceChildren(photo(id,v,s.title+' · '+v.case))
+  $('masks').replaceChildren()
+  if(paired){
+   for(const key of ['wide','focus']){
+    const b=make('button',key==='wide'?'Broad masks':'Focused masks')
+    b.setAttribute('aria-pressed',String(key===mode))
+    b.onclick=()=>{mode=key;step(i)}
+    $('masks').append(b)
+   }
+   if(selected.instances.some(item=>item.maskPng)){
+    $('masks').append(make('p','Select a silhouette. Amber marks a suggestion held for review.','dim'))
+    const controls=make('div','')
+    selected.instances.forEach((item,n)=>{
+     const b=make('button',(n+1)+' '+item.label+(item.review.length?' ?':''))
+     b.setAttribute('aria-pressed','false')
+     b.onclick=()=>{
+      const show=b.getAttribute('aria-pressed')!=='true'
+      $('stage').querySelector('canvas')?.remove()
+      for(const c of controls.children)c.setAttribute('aria-pressed',String(show&&c===b))
+      if(!show)return
+      const canvas=make('canvas','')
+      $('stage').querySelector('img').after(canvas)
+      silhouette(canvas,item).catch(()=>{if(canvas.isConnected)$('measure').textContent='Could not decode this mask.'})
+     }
+     controls.append(b)
+    })
+    $('masks').append(controls)
+   }
+  }
+  $('keys').replaceChildren()
+  Array.from($('strip').children).forEach((b,j)=>b.setAttribute('aria-pressed',String(i===j)))
+  v.points.forEach((point,j)=>{
+   const hit=paired&&(point.id in selected.hits), cls=paired?(hit?'hit':'miss'):''
+   const dot=make('span',j+1,'dot '+cls); dot.style.left=point.xy[0]/9.6+'%';dot.style.top=point.xy[1]/7.2+'%'
+   const label=(j+1)+' · '+point.label+(paired?(hit?' ✓':' ×'):'')
+   dot.title=label; $('stage').append(dot);$('keys').append(make('span',label,'tag '+cls))
+  })
+  $('measure').textContent=[v.yaw+'° yaw',v.pitch+'° pitch',v.ev+' EV'].join(' · ')+(paired?
+    '. Broad '+hitCount(v,'wide')+'/'+v.points.length+' · Focused '+hitCount(v,'focus')+'/'+v.points.length+'. Marks show whether a matching '+(mode==='wide'?'broad':'focused')+' mask covers each point.':
+    '. These are reviewed reference points. Detector coverage is pending.')
+  $('question').textContent=turn.question
+  $('answer').textContent=turn.answer
+  $('action').textContent=(turn.ok?'Passed':'Check this answer')+' · '+(turn.finds.length?'Find '+turn.finds.join(', '):'No Find action')
+  if(paired) $('confidence').textContent=selected.instances.map(item=>item.label+' '+item.detectorScore.toFixed(2)+(item.review.length?' (held for review)':'')).join(' · ')||'No predicted masks.'
+ }
+ const miss=filter==='Missed points'?s.views.findIndex(v=>v.focus&&hitCount(v,'focus')<v.points.length):-1
+ step(Math.max(0,miss));$('dialog').showModal();$('dialog').scrollTop=0
+}
+$('close').onclick=()=>$('dialog').close()
+$('first').onclick=()=>openScene('01431746')
+render()
+</script>
+</html>

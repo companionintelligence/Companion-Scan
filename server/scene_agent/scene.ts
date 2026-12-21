@@ -36,6 +36,9 @@ export const savedQuestion = question.extend({
 }).refine(q => !(q.scanId && q.scanIds))
 export type Live = z.infer<typeof liveQuestion>['live']
 
+export const refersToPriorKind = (text: string) =>
+  /\b(it|them|those|these|that one|they|ones|how many now)\b/i.test(text)
+
 /** Optional explicit task takes priority. A short follow-up keeps its last topic. */
 export function taskFor(turn: z.infer<typeof question>): SceneTask {
   if (workshopQuestion(turn.question)) return 'workshop'
@@ -49,7 +52,16 @@ export function taskFor(turn: z.infer<typeof question>): SceneTask {
     if (/\b(party|guests?|rearrange|furniture)\b/i.test(q)) return 'party'
     if (/\b(inventory|office|equipment|assets?)\b/i.test(q)) return 'inventory'
   }
-  return /\b(monitors?|keyboards?|laptops?|printers?)\b/i.test(turn.question) ? 'inventory' : 'overview'
+  // A bare device noun also selects inventory. Preserve that implicit topic
+  // for a follow-up without overriding any explicit task or safety check.
+  const device = /\b(monitors?|keyboards?|laptops?|printers?)\b/i
+  let current = turn.question
+  for (const message of turn.history.slice().reverse()) {
+    if (message.role !== 'user') continue
+    if (device.test(current) || !refersToPriorKind(current)) break
+    current = message.content
+  }
+  return device.test(current) ? 'inventory' : 'overview'
 }
 
 function workshopQuestion(q: string) {
