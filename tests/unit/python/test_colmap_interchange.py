@@ -111,3 +111,36 @@ class Interchange(unittest.TestCase):
         (self.sparse/'cameras.txt').write_text('7 OPENCV 64 48 53 54 32 24 0 0 0 0\n')
         with self.assertRaisesRegex(ValueError, 'PINHOLE'):
             ci.exchange('import', self.source, self.root/'bad')
+
+    def test_registered_poses_and_untracked_seeds_survive_colmap_converter(self):
+        """Exercise a real COLMAP binary when installed, with no database or solver."""
+        from shutil import copytree, which
+        from subprocess import run
+
+        converter = which('colmap')
+        if converter is None:
+            self.skipTest('COLMAP is unavailable')
+        ci.exchange('import', self.source, self.output)
+        export = self.root/'undistorted'
+        ci.exchange('export', self.output, export)
+        binary = self.root/'binary'
+        converted = self.root/'converted'
+        text = converted/'sparse'/'0'
+        binary.mkdir()
+        text.mkdir(parents=True)
+        for src, dest, fmt in [(export/'sparse'/'0', binary, 'BIN'), (binary, text, 'TXT')]:
+            run([converter, 'model_converter', '--input_path', str(src), '--output_path', str(dest),
+                 '--output_type', fmt], cwd=self.root, check=True, capture_output=True, timeout=30)
+        copytree(export/'images', converted/'images')
+        target = self.root/'reader'
+        meta = ci.exchange('import', converted, target)
+        self.assertEqual(meta['seeds'], 1)
+        self.assertEqual((target/'colmap.point-cloud.ply').read_bytes(),
+                         (self.output/'colmap.point-cloud.ply').read_bytes())
+        cameras = {name: (cam, pose) for name, cam, pose in ci.source_frames(self.output)}
+        imported = {r['file']: r['source'] for r in meta['images']}
+        self.assertCountEqual(imported.values(), cameras.keys())
+        for name, cam, pose in ci.source_frames(target):
+            expected, transform = cameras[imported[name]]
+            self.assertEqual(cam, expected)
+            np.testing.assert_allclose(pose, transform, atol=1e-12)
