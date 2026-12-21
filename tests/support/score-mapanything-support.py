@@ -108,6 +108,114 @@ def evaluate(fixture, predictions, directory):
     return report
 
 
+def recovered_slices(initial, candidate, groups, rows, predictions, arm):
+    """Preserve the entire prior arm and only append rays from previously rejected views."""
+    xyz, prior, _ = initial
+    points, info, _ = candidate
+    n = len(xyz)
+    old = prior['sweeps']
+    require(info['sweeps'][:len(old)] == old and len(points) >= n, 'Changed baseline sweep ledger')
+    original = headings(prior, groups, repaired=arm == 'stereo')
+    if arm == 'dense':
+        same_rays(initial, (points[:n], dict(info, sweeps=old), None), rows, predictions)
+    else:
+        require(np.array_equal(xyz, points[:n]), 'Changed original stereo points')
+        voxels = np.floor(points.astype(float)/.01).astype('int32')
+        require(len(np.unique(np.ascontiguousarray(voxels).view('V12'))) == len(points), 'Duplicate voxel')
+    extra = info['sweeps'][len(old):]
+    missing = [item['indices'] for item in prior['rejected']]
+    require(sorted([s['indices'] for s in extra + info['rejected']]) == sorted(missing),
+            'Missing, repeated or unexpected recovery')
+    require(all(isinstance(s.get('reason'), str) and s['reason'].strip() for s in info['rejected']),
+            'Missing reason for unsupported recovery')
+    evidence = []
+    for part in extra:
+        i = part['indices'][1]
+        proof = part['recovery']
+        require(part['count'] > 0 and proof['support'] >= 256, 'Unsupported recovery')
+        if proof['kind'] == 'shared-plane':
+            require(proof['witness'] in original['accepted'] and proof['support'] >= 512
+                    and 0 <= proof['angleDeg'] <= 8 and 0 <= proof['rmsM'] <= .012,
+                    'Invalid plane support')
+        else:
+            require(proof['kind'] == 'secondary-surface', 'Unknown depth support')
+        evidence.append(dict(index=i, count=part['count'], **proof))
+        k, pos, basis = support.st.camera(rows[i])
+        start = part['offset']
+        q = (points[start:start+part['count']] - pos) @ basis
+        require(np.isfinite(q).all() and (q[:, 2] > 0).all(), 'Invalid recovery rays')
+        uv = (q @ k.T)[:, :2] / q[:, 2:3]
+        x, y = np.rint(uv).astype(int).T
+        h, w = predictions[i].shape
+        require(((x >= 0) & (x < w) & (y >= 0) & (y < h)).all()
+                and (np.abs(uv - np.rint(uv)) < .01).all()
+                and (np.diff(y*w+x) > 0).all(), 'Invalid or repeated recovery rays')
+        if arm == 'dense':
+            require(((x % 4 == 0) & (y % 4 == 0) & (predictions[i][y, x] > 0)).all(),
+                    'Recovered masked model ray')
+    recovered = [p['index'] for p in evidence]
+    ledger = dict(accepted=sorted(original['accepted'] + recovered),
+                  rejected=[dict(index=s['indices'][1], reason=s['reason']) for s in info['rejected']],
+                  recovered=recovered, evidence=evidence)
+    return ledger, [dict(s, offset=s['offset']-n) for s in extra]
+
+
+def evaluate_recovery(fixture, predictions, directory, previous):
+    """Use exact historical after GLBs as baselines. Keep mixed-support metrics separate."""
+    groups, predicted, _, digest = support.load_inputs(fixture / 'session', predictions)
+    rows = support.st.records(fixture / 'session')
+    require([g[1] for g in groups] == [72, 216, 360, 504], 'Expected the four replay headings')
+    prior = json.loads(support.st.read(previous/'score.json'))
+    require(prior['predictionsSha256'] == digest, 'Prediction manifest changed')
+    clouds = {}
+    for arm in ARMS:
+        name = 'mapanything-recovered-' + ('local' if arm == 'dense' else 'stereo')
+        initial = read_cloud(directory/f'{arm}-before.glb', ARMS[arm]['after'], digest)
+        candidate = read_cloud(directory/f'{arm}-after.glb', name, digest)
+        require(initial[2] == prior[arm]['after']['cloudSha256']
+                == support.model.sha(support.st.read(previous/f'{arm}-after.glb', 64 << 20)),
+                'Not the frozen previous candidate')
+        ledger, extra = recovered_slices(initial, candidate, groups, rows, predicted, arm)
+        clouds[arm] = initial, candidate, ledger, extra
+    require(set(clouds['dense'][2]['accepted']) <= set(clouds['stereo'][2]['accepted']),
+            'Dense estimate on a rejected stereo sweep')
+    stereo_proofs = {item['index']: item for item in clouds['stereo'][2]['evidence']}
+    for item in clouds['dense'][2]['evidence']:
+        require(item == dict(stereo_proofs.get(item['index'], {}), count=item['count']),
+                'Recovered model rays without a matching stereo witness')
+    refs = {i: sweeps.read_reference(fixture, rows[i], i == 72) for _, i, _ in groups}
+    total = len(np.unique(np.concatenate([sweeps.cells(t[np.isfinite(t[..., 0])]) for t in refs.values()])))
+    require(total == prior['reference'], 'Reference denominator changed')
+    report = dict(reference=total, predictionsSha256=digest)
+    for arm, (initial, candidate, ledger, extra) in clouds.items():
+        n = len(initial[0])
+        def score(points, info):
+            return sweeps.score(points, info, refs, rows, total)
+        before = dict(score(*initial[:2]), cloudSha256=initial[2])
+        require(before == prior[arm]['after'], 'Previous evaluation changed')
+        after = dict(score(*candidate[:2]), cloudSha256=candidate[2])
+        common = score(candidate[0][:n], initial[1])
+        new = score(candidate[0][n:], dict(sweeps=extra)) if extra else dict(
+            points=0, scored=0, covered=0, coverage=0., under25mm=0, over10cm=0, medianEuclideanMm=None)
+        require(common['scored'] == before['scored'] and all(
+            after[k] == common[k]+new[k] for k in ('scored', 'under25mm', 'over10cm')),
+            'Inconsistent matched and newly scored rays')
+        report[arm] = dict(before=before, after=after, matched=common['scored'], matchedAfter=common,
+                           newRays=new, newCells=after['covered']-common['covered'], **ledger)
+    return report
+
+
+def verify_suite(rooms, prior):
+    """A missing hard room must not raise aggregate coverage."""
+    require(set(rooms) == set(prior), 'Changed replay rooms')
+    for name, report in rooms.items():
+        previous = prior[name]
+        require(report['predictionsSha256'] == previous['predictionsSha256']
+                and report['reference'] == previous['reference']
+                and all(report[arm]['before'] == previous[arm]['after'] for arm in ARMS),
+                'Changed baseline in previous suite')
+
+
 def summarize(rooms):
     total = sum(r['reference'] for r in rooms.values())
     totals = dict(reference=total)
@@ -115,7 +223,12 @@ def summarize(rooms):
         totals[arm] = dict(matched=sum(r[arm]['matched'] for r in rooms.values()),
                            acceptedSweeps=sum(len(r[arm]['accepted']) for r in rooms.values()),
                            rejectedSweeps=sum(len(r[arm]['rejected']) for r in rooms.values()))
-        for stage in ARMS[arm]:
+        stages = list(ARMS[arm])
+        if 'matchedAfter' in next(iter(rooms.values()))[arm]:
+            stages.extend(['matchedAfter', 'newRays'])
+            totals[arm]['recoveredSweeps'] = sum(len(r[arm]['recovered']) for r in rooms.values())
+            totals[arm]['newCells'] = sum(r[arm]['newCells'] for r in rooms.values())
+        for stage in stages:
             entries = [r[arm][stage] for r in rooms.values()]
             scores = {k: sum(e[k] for e in entries) for k in ('points', 'scored', 'under25mm', 'over10cm', 'covered')}
             totals[arm][stage] = dict(scores, coverage=scores['covered']/total,
@@ -127,12 +240,17 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ('fixtures', 'predictions', 'clouds'):
         parser.add_argument(name, type=Path)
+    parser.add_argument('--previous', type=Path, help='Score --recover against a frozen support run')
     args = parser.parse_args()
     rooms = {}
     for folder in sorted(args.fixtures.iterdir()):
         if folder.is_dir():
-            rooms[folder.name] = evaluate(folder, args.predictions / folder.name, args.clouds / folder.name)
+            paths = folder, args.predictions / folder.name, args.clouds / folder.name
+            rooms[folder.name] = (evaluate_recovery(*paths, args.previous / folder.name)
+                                  if args.previous else evaluate(*paths))
     require(bool(rooms), 'Missing fixtures')
+    if args.previous:
+        verify_suite(rooms, json.loads(support.st.read(args.previous/'summary.json', 16 << 20))['rooms'])
     result = summarize(rooms)
     for room, report in rooms.items():
         with (args.clouds/room/'score.json').open('x') as f:
