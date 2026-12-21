@@ -170,11 +170,12 @@ const PROXIED_ROUTES = [
 // X-Forwarded-For is kept as the client sent it. The API walks it back from the entry Vite appends and reads on past an
 // entry only when that entry is a proxy it trusts. So a tunnel on this machine in front of Vite (Tailscale Funnel, ngrok,
 // Caddy) names its client to the API and the gate refuses an internet one. A caller that reaches Vite from any other
-// address is that address, whatever it wrote before it. Vite would pass on an X-Forwarded-Host the client sent in place
-// of its own and add its X-Forwarded-Proto after the client's, so the client's other forwarding headers are dropped
-// first: `bypass` runs before the proxy, for requests and WebSocket upgrades alike, and returning nothing lets the
-// request through. `vite preview` takes this proxy too. tests/unit/server/sign_in_vite_server.test.ts runs both in front
-// of the real API server.
+// address is that address, and the gate reads what it wrote before it only to refuse, as it reads a proxy in front of
+// the API that is not listed. X-Real-IP passes through as it was sent, for the gate. Vite would pass on an
+// X-Forwarded-Host the client sent in place of its own and add its X-Forwarded-Proto after the client's, so the client's
+// other forwarding headers are dropped first: `bypass` runs before the proxy, for requests and WebSocket upgrades alike,
+// and returning nothing lets the request through. `vite preview` takes this proxy too.
+// tests/unit/server/sign_in_vite_server.test.ts runs both in front of the real API server.
 const CLIENT_FORWARDING_HEADERS = ['x-forwarded-host', 'x-forwarded-proto', 'x-forwarded-port', 'forwarded']
 function dropClientForwarding(req: { headers: Record<string, unknown> }): undefined {
   for (const name of CLIENT_FORWARDING_HEADERS) delete req.headers[name]

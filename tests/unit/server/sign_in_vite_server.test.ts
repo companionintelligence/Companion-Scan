@@ -14,8 +14,8 @@
  *
  * With sign-in off and SCAN_REQUIRE_AUTH=public, the same proxy is how a tunnel on this machine (Tailscale Funnel, ngrok,
  * Caddy) reaches Vite: the gate refuses the internet client it names and a request Funnel marks. A machine on the LAN is
- * stood in for by this machine's own non-loopback IPv4 address, as forwarded_server.test.ts does: what such a caller
- * writes in X-Forwarded-For before the address Vite saw is not read.
+ * stood in for by this machine's own non-loopback IPv4 address, as forwarded_server.test.ts does: such a caller is the
+ * address Vite saw, and what it writes in X-Forwarded-For or X-Real-IP is read only to refuse.
  *
  *   node --test tests/unit/server/sign_in_vite_server.test.ts
  */
@@ -416,6 +416,8 @@ for (const kind of ['vite', 'vite preview'] as const) {
       assertEquals(await status({ 'X-Forwarded-For': '203.0.113.7' }), 403, 'a tunnel, for an internet client')
       assertEquals(await status({ 'X-Forwarded-For': '2001:db8::7' }), 403, 'the same, for an IPv6 client')
       assertEquals(await status({ 'X-Forwarded-For': '127.0.0.1, 203.0.113.7' }), 403, 'an internet client that wrote 127.0.0.1, through a tunnel that appends')
+      assertEquals(await status({ 'X-Real-IP': '203.0.113.7' }), 403, 'nginx here, naming its client in X-Real-IP alone')
+      assertEquals(await status({ 'X-Real-IP': '192.168.1.50' }), 200, 'the same, for a LAN visitor')
       assertEquals(await status({ 'Tailscale-Funnel-Request': '?1', 'X-Forwarded-For': '100.101.102.103' }), 403, 'a request Funnel marks')
       assertEquals(await status({ 'Tailscale-Funnel-Request': '?1' }), 403, 'the mark alone')
       assertEquals(await status({ 'Cf-Connecting-Ip': '203.0.113.7' }), 403, 'cloudflared on this machine')
@@ -430,7 +432,7 @@ for (const kind of ['vite', 'vite preview'] as const) {
   })
 }
 
-test('SCAN_REQUIRE_AUTH=public behind `vite preview`: a caller on another address is that address, whatever it writes in X-Forwarded-For', async (t) => {
+test('SCAN_REQUIRE_AUTH=public behind `vite preview`: a caller on another address is that address, and what it writes is read to refuse', async (t) => {
   const address = otherAddress()
   if (address === null) {
     t.skip('this machine has no address but loopback: no caller from another address to try')
@@ -444,10 +446,18 @@ test('SCAN_REQUIRE_AUTH=public behind `vite preview`: a caller on another addres
     const vite = await startVite('vite preview', address, 'gate-other-address')
     close = vite.close
     // Vite appends the address it saw after whatever the caller wrote. The API stops at that address: a private one
-    // passes and an internet one is refused, whether the caller wrote 127.0.0.1 or 203.0.113.7 before it.
-    const expected = isPrivateAddress(address) ? 200 : 403
-    const claims: Record<string, string>[] = [{}, { 'X-Forwarded-For': '127.0.0.1' }, { 'X-Forwarded-For': '203.0.113.7' }, { 'X-Forwarded-For': '10.0.0.1, ::1' }]
-    for (const headers of claims) {
+    // passes and an internet one is refused, even when the caller wrote 127.0.0.1 before it. What the caller wrote is
+    // read only to refuse, as from a proxy in front of the server that is not listed. Such a caller stands in for a
+    // proxy on the LAN, or for Caddy or ngrok on this machine opening Vite by its LAN or tailnet name.
+    const own = isPrivateAddress(address) ? 200 : 403
+    const claims: [Record<string, string>, number][] = [
+      [{}, own],
+      [{ 'X-Forwarded-For': '127.0.0.1' }, own],
+      [{ 'X-Forwarded-For': '10.0.0.1, ::1' }, own],
+      [{ 'X-Forwarded-For': '203.0.113.7' }, 403],
+      [{ 'X-Real-IP': '203.0.113.7' }, 403],
+    ]
+    for (const [headers, expected] of claims) {
       const answer = await phone(vite.port, 'GET', '/scans', headers, undefined, address)
       assertEquals(answer.status, expected, `from ${address} with ${JSON.stringify(headers)}: ${answer.body.slice(0, 200)}`)
     }

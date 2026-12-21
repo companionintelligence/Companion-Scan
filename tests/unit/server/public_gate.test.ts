@@ -108,11 +108,26 @@ test('isFromInternet: through Vite, which keeps the X-Forwarded-For it was sent 
   assertEquals(refuses('127.0.0.1', { 'x-forwarded-for': '2001:db8::7,::1' }), true, 'the same, for an IPv6 client')
   assertEquals(refuses('127.0.0.1', { 'x-forwarded-for': '192.168.1.50,127.0.0.1' }), false, 'the same tunnel, for a LAN visitor')
   assertEquals(refuses('127.0.0.1', { 'x-forwarded-for': '192.168.1.5' }), false, 'a phone on the LAN, straight to Vite')
-  assertEquals(refuses('127.0.0.1', { 'x-forwarded-for': '203.0.113.7,192.168.1.5' }), false, 'what that phone wrote itself is not read')
+  assertEquals(refuses('127.0.0.1', { 'x-forwarded-for': '203.0.113.7,192.168.1.5' }), true, 'what a caller on the LAN wrote is read to refuse')
   assertEquals(refuses('127.0.0.1', { 'x-forwarded-for': '127.0.0.1,198.51.100.9' }), true, 'an internet caller that wrote 127.0.0.1')
   assertEquals(refuses('127.0.0.1', { 'x-forwarded-for': '127.0.0.1, 10.0.0.1,198.51.100.9' }), true, 'or a private chain')
   // What Vite wrote for every request through such a tunnel before it kept the tunnel's entry.
   assertEquals(refuses('127.0.0.1', { 'x-forwarded-for': '127.0.0.1' }), false, 'a relay that names no client looks private: the limit the docs state')
+})
+
+test('isFromInternet: through Vite, a proxy that is not listed is read as if it reached the server itself', () => {
+  // Caddy or ngrok on this machine that opens Vite by its tailnet name reaches it from this machine's tailnet address,
+  // which is not loopback. The walk stops there, as it does at a proxy on the LAN, so what it wrote is read to refuse.
+  assertEquals(refuses('127.0.0.1', { 'x-forwarded-for': '203.0.113.7,100.101.102.103' }), true, 'a proxy here at its tailnet address')
+  assertEquals(refuses('127.0.0.1', { 'x-forwarded-for': '203.0.113.7,192.168.1.2' }), true, 'a proxy on the LAN')
+  assertEquals(refuses('127.0.0.1', { 'x-forwarded-for': '192.168.1.50,192.168.1.2' }), false, 'the same proxy, for a LAN visitor')
+  // nginx on this machine that names its client in X-Real-IP alone. Vite passes the header on unchanged.
+  assertEquals(refuses('127.0.0.1', { 'x-forwarded-for': '127.0.0.1', 'x-real-ip': '203.0.113.7' }), true, 'X-Real-IP through Vite')
+  assertEquals(refuses('127.0.0.1', { 'x-forwarded-for': '127.0.0.1', 'x-real-ip': '192.168.1.50' }), false)
+  // A proxy listed in HUB_TRUSTED_PROXY_CIDRS is read as forwarded.ts reads it, in front of Vite as in front of the server.
+  const listed = trustedProxies('192.168.1.2/32')
+  assertEquals(refuses('127.0.0.1', { 'x-forwarded-for': '203.0.113.7,192.168.1.50,192.168.1.2' }, listed), false, 'listed: its entry decides')
+  assertEquals(refuses('127.0.0.1', { 'x-forwarded-for': '192.168.1.50,203.0.113.7,192.168.1.2' }, listed), true, 'listed, for an internet client')
 })
 
 test('isFromInternet: every address forwarded.ts believed counts, so a listed proxy at an internet address is from the internet', () => {

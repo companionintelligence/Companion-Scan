@@ -25,7 +25,8 @@
  *    proxy between the client and this server as well (its `chain`);
  *  - it carries the headers a Cloudflare tunnel's edge adds (`cf-connecting-ip`, `cf-ray`), or the one Tailscale Funnel
  *    adds (`Tailscale-Funnel-Request`, which `tailscale serve` sets on a Funnel request and deletes from any other);
- *  - it came from a peer forwarded.ts does not trust, and an address in its X-Forwarded-For or X-Real-IP is not private.
+ *  - no proxy listed in HUB_TRUSTED_PROXY_CIDRS named its client (it came straight from its client, or through Vite or
+ *    another proxy on this machine alone), and an address in its X-Forwarded-For or X-Real-IP is not private.
  *
  * The last rule is for a proxy that is not listed in HUB_TRUSTED_PROXY_CIDRS. Its forwarded headers are not believed, so
  * the client's address is the proxy's own, which is private: without the rule every request through it passes, from
@@ -37,8 +38,10 @@
  * A source checkout serves the page through Vite on this machine. A tunnel there (Tailscale Funnel, ngrok, Caddy)
  * reaches Vite from loopback. Vite keeps the X-Forwarded-For such a tunnel writes and appends the address it saw
  * (vite.config.ts), so the client is the one the tunnel named and an internet one is refused. A caller that reaches Vite
- * from another address is that address, whatever it wrote before it: one that writes 127.0.0.1 from an internet address
- * is refused. Every believed hop counts, so a proxy listed in HUB_TRUSTED_PROXY_CIDRS at an internet address makes every
+ * from another address is that address, and what it wrote before it is read as from a proxy that is not listed: one
+ * that writes 127.0.0.1 from an internet address is refused, and so is a proxy on the LAN, or one on this machine that
+ * opens Vite by its LAN or tailnet name, that names an internet client in either header. Vite passes X-Real-IP on as it
+ * was sent. Every believed hop counts, so a proxy listed in HUB_TRUSTED_PROXY_CIDRS at an internet address makes every
  * request through it from the internet, even when it passes on a client's own X-Forwarded-For that names this machine.
  *
  * What the gate cannot see is a relay that names no client. One that reaches the server, or Vite, from a private address
@@ -55,6 +58,7 @@
 import type { Context } from 'hono'
 import { BlockList, isIP } from 'node:net'
 import { entryAddress, type ForwardedRequest, type ForwardedRequestLike, TRUSTED_PROXIES_VARIABLE } from './forwarded.ts'
+import { isLoopbackAddress } from './listen_host.ts'
 
 /** The SCAN_REQUIRE_AUTH value that turns the gate on. `1` keeps its meaning: the session gate, for every request. */
 export const PUBLIC_GATE_VALUE = 'public'
@@ -123,8 +127,16 @@ export function isPrivateAddress(address: string): boolean {
   }
 }
 
-/** What the gate needs of forwarded.ts's reading of a request: every address it believed and whether the peer is trusted. */
-export type ClientReading = Pick<ForwardedRequest, 'chain' | 'trusted'>
+/** What the gate needs of forwarded.ts's reading of a request: every address it believed. */
+export type ClientReading = Pick<ForwardedRequest, 'chain'>
+
+/**
+ * Whether forwarded.ts read X-Forwarded-For on past a proxy listed in HUB_TRUSTED_PROXY_CIDRS. Each address in the
+ * chain but the last is a trusted proxy the walk read on past, and a trusted one that is not loopback is a listed one.
+ */
+function throughListedProxy(seen: ClientReading): boolean {
+  return seen.chain.slice(0, -1).some((address) => !isLoopbackAddress(address))
+}
 
 /** Whether X-Forwarded-For or X-Real-IP names an address that is not private. Entries that are not addresses are passed over. */
 export function namesInternetClient(c: ForwardedRequestLike): boolean {
@@ -143,9 +155,10 @@ export function isFromInternet(c: ForwardedRequestLike, seen: ClientReading): bo
   if (EDGE_HEADERS.some((name) => c.req.header(name) !== undefined)) return true
   // The client's address is the last in the chain. The proxies it came through are the others.
   if (seen.chain.length === 0 || !seen.chain.every(isPrivateAddress)) return true
-  // From a peer forwarded.ts does not trust, the client's address is the peer's own. A proxy there that forwarded the
-  // request for an internet address is refused, as a request from that address would be (above).
-  return !seen.trusted && namesInternetClient(c)
+  // Unless a listed proxy named the client, the client may be a proxy that is not listed: one that reached the server
+  // itself, or Vite or another proxy on this machine, which pass on what it wrote. One that forwarded the request for an
+  // internet address is refused, as a request from that address would be (above).
+  return !throughListedProxy(seen) && namesInternetClient(c)
 }
 
 /** Middleware: a request from the internet gets 403 and PUBLIC_REFUSAL; any other goes on. */
