@@ -25,6 +25,25 @@ done
 "$PY" -m unittest discover -s tests/unit/python -p test_mapanything_worker.py -v
 ```
 
+## Enable the optional server download
+
+Leave this off unless the Scan server can run the worker locally. Install the Python dependencies and weights above on that host. Use absolute paths visible to the service account and set these environment variables before starting the server.
+
+```sh
+export SCAN_MAPANYTHING=1
+export SCAN_MAPANYTHING_PYTHON="$WORK/env/bin/python"
+export SCAN_MAPANYTHING_WEIGHTS="$WORK/weights"
+export SCAN_MAPANYTHING_DEVICE=cpu
+```
+
+The default device is `cpu`. Choose `mps` on a supported Mac or `cuda` for a compatible NVIDIA setup. The [server adapter](../../server/room/mapanything.ts) runs the worker offline with a ten-minute deadline. It selects 3–12 overlapping calibrated views from one metric tracking run and epoch. A stationary panorama cannot supply this translation.
+
+1. Open the saved scan in [Explore](../../explore.html) and select **Build room** or **Rebuild room**.
+2. Wait for the room build to complete. If the estimate passes verification, choose **More formats → MapAnything · GLB** to save a separate point cloud. Use the measured room for dimensions.
+3. If the option is missing, check the latest room job for `Optional point estimate unavailable`, verify the paths and try the selected-image command below. A failed optional estimate can still leave a usable measured room.
+
+The [server and download tests](../../tests/unit/server/mapanything.test.ts) cover view selection, scan ownership, source checks and the link from a completed job. The private `GET /scans/:filename/estimate.glb` route uses the calibrated capture access checks. It rechecks the source images and calibration before serving the GLB. The server discards temporary depth and hint arrays. Unset `SCAN_MAPANYTHING` and restart to disable both new estimates and downloads. This leaves already stored estimates in their sessions.
+
 ## Run on selected images
 
 Set `SESSION` to a saved keyframe directory. Supply an explicit list of 2–16 increasing indices from one metric tracking run and epoch. Each lens must be calibrated per frame. In the [simulator sweep fixture](../../tests/support/webxr-stereo-fixture.mjs), four headings yield four triplets. Keep headings with no visual overlap in separate groups. The worker requires at least 25 mm of translation in each group. Withhold check views before choosing inputs.
@@ -57,3 +76,14 @@ For each input, read `kf-NNNNN.hints.bin` as a source-height × source-width × 
 | 3 | Invalid centre depth | Unavailable |
 
 The predictions manifest includes `hintsSha256` and counts per frame. GLB node extras carry the counts and format. Detailed hint files stay in the private worker output directory. The [normal and edge tests](../../tests/unit/python/test_mapanything_worker.py) exercise an oblique plane, missing pixels, a discontinuity and an invalid lens.
+
+## Compare two models on identical simulator rays
+
+Use one subdirectory per room, named identically in each input root. The fixture root contains the four-sweep [simulator output](../../tests/support/webxr-stereo-fixture.mjs) for each room. The other roots contain the [baseline predictions](../../scripts/feedforward_depth.py) and MapAnything predictions made from those same twelve photos. Reserve the simulator reference depths for scoring. The comparison refuses RGB-D predictions.
+
+```sh
+"$PY" tests/support/paired-feedforward-rays.py \
+  "$WORK/sweeps" "$WORK/baseline" "$WORK/mapped" "$WORK/paired.json"
+```
+
+The [paired evaluator](../../tests/support/paired-feedforward-rays.py) uses the [depth evaluator](../../tests/support/score-feedforward-depth.py) to validate the saved inputs and fit scale from odd stereo rows. It scores the four centre views on a separate four-pixel grid, once at raw scale and again after stereo scaling. A view without a usable scale contributes only to the raw result. Read `totals`, `rooms` and each room’s `frames` in the new JSON file. For each mode, divide `under25mm` or `over10cm` by `matched` to compare Euclidean error on the same valid rays. A zero denominator means there is no comparison. Also report each model's `eligible` count before intersection so missing predictions stay visible. These fractions measure ray accuracy. Use the separate depth evaluator for coverage of unique surface cells. The [pairing tests](../../tests/unit/python/test_paired_feedforward_rays.py) cover missing and reordered pixels, unsupported views and strict threshold boundaries.
