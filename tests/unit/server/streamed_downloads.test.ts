@@ -2,7 +2,8 @@
  * A scan's GLB and a Place's export are sent as they are read from disk, and a download holds no copy of the file.
  *
  * GET /scans/<scan>.glb, GET /worlds/:slug/scans/<scan>.glb and GET /worlds/:slug/export.glb each read the whole file into
- * memory before they sent a byte, and the export was hashed whole on every request as well. Thirty slow downloads of one
+ * memory before they sent a byte, and the export was hashed whole on every request as well. So did a scan's room model,
+ * an interactive asset's GLB and a 4D sequence's frames. Thirty slow downloads of one
  * 201 MB scan by a view link held about 6.5 GB. Each case here runs the real server, holds several downloads open after
  * their first bytes, and reads from /proc what the server has read from disk and holds in memory. /proc is Linux's, so
  * the cases run on Linux only.
@@ -143,6 +144,48 @@ test('a scan\'s GLB: slow downloads hold no copy of it each, and the answer is t
     await settle()
     assertEquals(await openOn(server.pid, `${server.scansDir}/${BIG}`), 0, 'HEAD of the scan left it open')
     assertEquals(await openOn(server.pid, `${server.scansDir}/${SPLAT}`), 0, 'HEAD of the splat left it open')
+  } finally {
+    await server.stop()
+  }
+})
+
+test('a scan\'s room model, an asset\'s GLB and a sequence frame: slow downloads hold no copy each', { skip: LINUX_ONLY }, async () => {
+  const bytes = bigBytes(3)
+  // The files beside a scan that run large: the room model (to 96 MiB), an interactive asset's GLB (to the scan upload
+  // cap) and a frame of a person's 4D sequence, which a Place's view link reaches too.
+  const base = BIG.slice(0, -'.glb'.length)
+  const files = {
+    room: `${base}.room-model.bin`,
+    asset: `${base}.interactive/job-1700000000201-0123abcd.glb`,
+    frame: `${base}.4d/frame-00001.ply`,
+  }
+  const server = await startServer({}, async (dirs) => {
+    await fs.writeFile(`${dirs.scansDir}/${BIG}`, bytes.subarray(0, MIB))
+    for (const file of Object.values(files)) {
+      await fs.mkdir(`${dirs.scansDir}/${file}`.replace(/\/[^/]+$/, ''), { recursive: true })
+      await fs.writeFile(`${dirs.scansDir}/${file}`, bytes)
+    }
+  })
+  try {
+    assertEquals((await server.get('/worlds/default')).status, 200)
+    const served: Array<[string[], string, string, string]> = [
+      [[`/scans/${BIG}/room.glb`], files.room, 'model/gltf-binary', 'a 64 MiB room model'],
+      [[`/scans/${files.asset}`], files.asset, 'model/gltf-binary', 'a 64 MiB asset'],
+      [[`/scans/${files.frame}`, `/worlds/default/scans/${files.frame}`], files.frame, 'application/octet-stream', 'a 64 MiB frame'],
+    ]
+    for (const [paths, file, type, what] of served) {
+      for (const path of paths) {
+        const whole = await download(server, path)
+        assertEquals(whole.status, 200, path)
+        assertEquals([whole.length, whole.sha256], [SIZE, sha256(bytes)], `${path}: every byte, in order`)
+        assertEquals(whole.headers.get('content-length'), String(SIZE), path)
+        assertEquals(whole.headers.get('content-type'), type, path)
+        const head = await fetch(`http://127.0.0.1:${server.port}${path}`, { method: 'HEAD' })
+        assertEquals([head.status, head.headers.get('content-length')], [200, String(SIZE)], `HEAD ${path}`)
+        await head.arrayBuffer()
+      }
+      await checkHeld(server, paths, `${server.scansDir}/${file}`, what)
+    }
   } finally {
     await server.stop()
   }

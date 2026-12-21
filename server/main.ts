@@ -1891,10 +1891,12 @@ async function servedScanLayers(c: Context, rawName: string): Promise<Response> 
 app.get('/scans/:filename/room.glb', async (c) => {
   const filename = safeScanName(c.req.param('filename'))
   if (!filename || !filename.endsWith('.glb') || isDerivedScanFile(filename)) return c.json({ error: 'Invalid filename' }, 400)
-  const data = await readBytes(`${SCANS_DIR}/${roomFile(filename)}`).catch(() => null)
-  if (!data || scanIsBeingDeleted(filename)) return c.json({ error: 'Room model not found' }, 404)
-  return new Response(data, { headers: {
+  // Sent as it is read, as the scan's own GLB is: a room model runs to 96 MiB (server/room/reconstruct.ts).
+  const file = await fileBody(`${SCANS_DIR}/${roomFile(filename)}`)
+  if (!file || scanIsBeingDeleted(filename)) return c.json({ error: 'Room model not found' }, 404)
+  return new Response(file.stream(), { headers: {
     'Content-Type': 'model/gltf-binary',
+    'Content-Length': String(file.stat.size),
     'Content-Disposition': 'attachment; filename="room.glb"',
     'Cache-Control': 'private, no-store',
     ...originResponseHeaders(c.req.header('origin'), ORIGIN_ALLOWLIST),
@@ -2858,20 +2860,19 @@ async function servedScanFolderFile(c: Context, base: string, frame: string): Pr
   if (crop && !isCropFileName(frame)) return c.json({ error: 'Invalid crop path' }, 400)
   if (!contentType) return c.json({ error: 'Invalid asset path' }, 400)
 
-  try {
-    const bytes = await readBytes(`${SCANS_DIR}/${base}/${frame}`)
-    return new Response(bytes, {
-      headers: {
-        'Content-Type': contentType,
-        // A sequence frame is immutable once written — a rebuild lands under a
-        // new job rather than editing in place. An asset's files are named by
-        // their job, and a job lands them once.
-        'Cache-Control': 'private, max-age=3600',
-      },
-    })
-  } catch {
-    return c.json({ error: 'Not found' }, 404)
-  }
+  // Sent as it is read: an asset's GLB runs to the scan upload cap, and a Place's view link reaches a sequence's frames.
+  const file = await fileBody(`${SCANS_DIR}/${base}/${frame}`)
+  if (!file) return c.json({ error: 'Not found' }, 404)
+  return new Response(file.stream(), {
+    headers: {
+      'Content-Type': contentType,
+      'Content-Length': String(file.stat.size),
+      // A sequence frame is immutable once written: a rebuild lands under a
+      // new job rather than editing in place. An asset's files are named by
+      // their job, and a job lands them once.
+      'Cache-Control': 'private, max-age=3600',
+    },
+  })
 }
 
 app.get('/sessions/:id/pose-track.json', async (c) => {
