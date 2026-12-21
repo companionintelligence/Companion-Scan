@@ -22,8 +22,9 @@
  * nothing but look. The session is read from the cookie of a browser or the Bearer of an app, and never from a URL
  * (A-03). It is one more credential, so a caller holds the higher of its member token's role and its account's, and a
  * stale link beside a valid account is not a refusal. It does not make a member token of the owner's routes of a Place's
- * visual maps: those ask for the token itself (`requireToken`, ADR 0018). An account could already delete the scans and the
- * Places of any world through the Place and scan routes; this gives it the world's own routes too.
+ * visual maps: those ask for the token itself (`requireToken`, ADR 0018). An account could already delete the Places of any
+ * world through the Place routes. Through the scan routes it deletes any scan no other account made (main.ts
+ * madeByAnotherAccount). This gives it the world's own routes too.
  *
  * ## Roles
  *

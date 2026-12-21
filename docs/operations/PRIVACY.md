@@ -469,6 +469,14 @@ which is why the delete asks it to stop and runs only once it has ended (a 202 w
 above), and why the pump does not start a job for a scan being deleted. All the routes sit behind the
 same Companion session guard as the scan routes: once sign-in is on, or `SCAN_REQUIRE_AUTH=1`, none answers without a session.
 
+**With sign-in on, a scan or a walk that records the account that made it is that account's to delete.** `DELETE /scans/:filename`
+and `DELETE /sessions/:id` answer any other account 403, the server's owner too, as adding frames to the walk or finalizing it
+does. With `?withScans=1` the walk's owner deletes the walk and their own scans made from it. A scan another account made that
+names the walk stays, listed in the answer with a 403. A scan or a walk that records no account (made before accounts were
+recorded, or with sign-in off) is every allowlisted account's. `DELETE /scans?confirm=delete-all` takes every account's scans,
+so only the server's owner may send it: the first account on `PORTAL_OIDC_ALLOWED_EMAILS`. With sign-in off no account is asked
+for. These deletions then work as before (`tests/unit/server/walk_owner_deletes.test.ts`).
+
 **The policy for a Place:** deleting a Place never removes keyframes by itself, and never leaves them behind. It is refused while
 the Place holds a scan; each scan takes its own frames with it when it is deleted; the reference photos and the Place's world belong
 to the Place and go with it, before its registry entry. A merge is a deletion of the merged-away Place, and its world goes with it
