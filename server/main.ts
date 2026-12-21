@@ -150,7 +150,7 @@ import { ingestUploadFailure, type StreamedForm, streamFormToDisk } from './mult
 import { createIngestSlots, INGEST_MAX_CONCURRENT_ENV, ingestSlotGuard, ingestSlotLimit } from './ingest_slots.ts'
 import { API_SERVER_OPTIONS } from './http_server_options.ts'
 import { jsonWithoutServerPaths, redactedRequestLogger, withoutServerPaths } from './wp-a-log.ts'
-import { rewriteEditorPath, staticCacheControl } from './wp-a-static.ts'
+import { rewriteEditorPath, staticCacheControl, staticFrameHeaders } from './wp-a-static.ts'
 import {
   appendClientLog,
   CLIENT_LOG_DEFAULT_MAX_ENTRIES,
@@ -11546,6 +11546,8 @@ if (staticAvailable) {
         headers: {
           'Content-Type': STATIC_MIME[ext] ?? 'application/octet-stream',
           'Cache-Control': staticCacheControl(p),
+          // A page answers only a frame of this server's own (index.html, viewer.html behind /editor, every other page).
+          ...staticFrameHeaders(p),
         },
       })
     } catch {

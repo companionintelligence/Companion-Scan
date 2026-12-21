@@ -28,3 +28,16 @@ export function staticCacheControl(pathname: string): string {
   if (pathname.startsWith('/atlas/')) return 'private, no-cache'
   return pathname.endsWith('.html') || pathname === '/styles/app.css' ? 'no-cache' : 'public, max-age=86400'
 }
+
+/**
+ * Who may show a page the static handler serves inside a frame: this server's own pages and no other site. Another app
+ * under the same Hub domain is same-site, so a hidden frame of the Home page or the editor would carry the owner's
+ * session. Clicks steered onto it could copy an editor link or delete a scan. Nothing frames these pages today (the
+ * Hub, CI-OS and the desktop and phone shells open them as the whole window). The sign-in pages the server builds itself
+ * refuse every frame (device_sign_in.ts `page`, the pairing page in qr_sign_in.ts, which sets its own policy over this
+ * one). `X-Frame-Options` is for a browser that predates `frame-ancestors`, which a newer one reads in its place.
+ */
+export function staticFrameHeaders(pathname: string): Record<string, string> {
+  if (!pathname.endsWith('.html')) return {}
+  return { 'Content-Security-Policy': "frame-ancestors 'self'", 'X-Frame-Options': 'SAMEORIGIN' }
+}
