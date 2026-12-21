@@ -478,15 +478,43 @@ export function trimWorldJobHistory(jobs: WorldJob[]): WorldJob[] {
 
 // ── Boot-time recovery (ADR 0003 "Crash recovery") ─────────────────────────────
 
+/** Mark a job failed in place: the status, error, result, progress and updatedAt every runner writes. */
+export function markJobFailed(job: WorldJob, reason: string, now: string = new Date().toISOString()): WorldJob {
+  job.status = 'failed'
+  job.error = reason
+  job.result = reason
+  job.progress = 1
+  job.updatedAt = now
+  return job
+}
+
 /**
- * Pure decision step of boot-time recovery: requeue-always, not
- * type-dependent (ADR 0003 — the single-process-server assumption means any
- * `processing`/`queued` job found at boot has no live worker; no active
- * `_run*Job` has a non-idempotent side effect requeue-always would corrupt).
- * Mutates matching jobs in place (`status` → `'queued'`, `result` → the
- * recovery note, bumps `updatedAt`) and returns the ones it touched, so the
- * caller can decide whether to persist/broadcast/seed the pump. No I/O here
- * — kept pure so it's unit-testable without a filesystem.
+ * How many server starts may find one job still `processing` (`WorldJob.interruptedRuns`) before it is failed instead of
+ * run again. A job that kills the server, as an upload that runs it out of memory does, would otherwise be requeued at
+ * every start and kill it again, for as long as the server is restarted. Three, not two: a restart for an update or a
+ * reboot during a multi-hour splat-train or LingBot-Map run is ordinary. Two of those in one run should not lose
+ * it. A job that was running at three deaths is the likeliest cause of them. Every job running at the time counts, so
+ * with a worker pool (SCAN_COMPUTE_SLOTS) a job running beside the cause counts too.
+ */
+export const MAX_INTERRUPTED_RUNS = 3
+
+/** What a job failed by recoverStuckWorldJobs says. */
+export const INTERRUPTED_JOB_NOTE =
+  `The server stopped ${MAX_INTERRUPTED_RUNS} times while this job was running, so it was not run again.`
+
+/**
+ * Pure decision step of boot-time recovery, not type-dependent (ADR 0003:
+ * the single-process-server assumption means any `processing`/`queued` job
+ * found at boot has no live worker; no active `_run*Job` has a
+ * non-idempotent side effect a requeue would corrupt). A `queued` job is
+ * requeued. A `processing` job was running when the process stopped: its
+ * `interruptedRuns` goes up by one and it is requeued until that reaches
+ * MAX_INTERRUPTED_RUNS, when it is failed instead (markJobFailed) and so is
+ * never picked up at a later boot. Requeued means `status` becomes
+ * `'queued'` and `result` the recovery note, with `updatedAt` bumped.
+ * Returns every job it touched, requeued or failed, so the caller can
+ * persist and broadcast them and seed the pump with the queued ones. No I/O
+ * here: it is kept pure so it's unit-testable without a filesystem.
  */
 export function recoverStuckWorldJobs(
   jobs: WorldJob[],
@@ -494,12 +522,20 @@ export function recoverStuckWorldJobs(
 ): WorldJob[] {
   const recovered: WorldJob[] = []
   for (const job of jobs) {
-    if (job.status === 'processing' || job.status === 'queued') {
-      job.status = 'queued'
-      job.result = 'requeued after restart'
-      job.updatedAt = now()
-      recovered.push(job)
+    if (job.status !== 'processing' && job.status !== 'queued') continue
+    if (job.status === 'processing') {
+      // A value a person edited into the file that is not a count counts as none.
+      const before = Number.isInteger(job.interruptedRuns) && job.interruptedRuns! > 0 ? job.interruptedRuns! : 0
+      job.interruptedRuns = before + 1
+      if (job.interruptedRuns >= MAX_INTERRUPTED_RUNS) {
+        recovered.push(markJobFailed(job, INTERRUPTED_JOB_NOTE, now()))
+        continue
+      }
     }
+    job.status = 'queued'
+    job.result = 'requeued after restart'
+    job.updatedAt = now()
+    recovered.push(job)
   }
   return recovered
 }

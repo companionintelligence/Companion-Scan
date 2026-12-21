@@ -121,6 +121,7 @@ import { optimizeScan } from './pipeline.ts'
 import {
   isLostWorldJob,
   lostWorldJobs,
+  markJobFailed,
   recoverStuckWorldJobs,
   trimWorldJobHistory,
   worldJobTarget,
@@ -6217,7 +6218,10 @@ async function _dispatchWorldJob(slug: string, jobId: string, signal?: AbortSign
  * directory-scan implementation — ADR 0001, and this ticket's own Open
  * Questions answer. Called once, at boot, right before `serve(...)`
  * (see the call site's comment for why not earlier — TDZ on later
- * module-level consts the seeded pump dispatch can reach).
+ * module-level consts the seeded pump dispatch can reach). A job found
+ * `'processing'` at its MAX_INTERRUPTED_RUNS-th boot is failed instead of
+ * requeued, so one that kills the server is not run at every start
+ * (recoverStuckWorldJobs).
  */
 async function recoverWorldJobsOnBoot(): Promise<void> {
   // Broadcasting/enqueueing happens after the mutateWorldFiles() pass below
@@ -6234,7 +6238,9 @@ async function recoverWorldJobsOnBoot(): Promise<void> {
   })
   // A deletion kept for later (C-01) goes before every other job, and the marks it held go up again before any job is handed
   // to the pump: nothing starts on what it deletes, and none of it is served, from boot until it has run.
-  const deletions = recoveredByWorld.flatMap(({ shareSlug, jobs }) => jobs.filter((job) => isDeletionJob(job)).map((job) => ({ shareSlug, job })))
+  // One that recovery failed instead (MAX_INTERRUPTED_RUNS) will not run: its marks stay down, as a deletion that fails as it
+  // runs leaves them.
+  const deletions = recoveredByWorld.flatMap(({ shareSlug, jobs }) => jobs.filter((job) => job.status === 'queued' && isDeletionJob(job)).map((job) => ({ shareSlug, job })))
   for (const { job } of deletions) {
     const filename = asString(job.payload?.['filename'])
     const sessionId = asString(job.payload?.['sessionId'])
@@ -6251,6 +6257,11 @@ async function recoverWorldJobsOnBoot(): Promise<void> {
       // 0004. Nothing is listening this early at boot, but keeping the two
       // events paired means the rule holds wherever recovery is called from.
       broadcastLegacyJobUpdate(job)
+      // Failed, not requeued: the server stopped too many times while it ran (MAX_INTERRUPTED_RUNS). It is not run again.
+      if (job.status !== 'queued') {
+        console.warn(`[world-jobs] ${job.jobId} (${job.type}) in world '${shareSlug}' was not requeued: ${job.error}`)
+        continue
+      }
       // Recovery doesn't get its own execution path — it just seeds the
       // normal pump (ADR 0003 "Crash recovery", step 4). A deletion is in it already, first.
       if (!isDeletionJob(job)) worldJobPump.enqueue(shareSlug, job.jobId)
@@ -8421,16 +8432,6 @@ async function _runOptimizeScanJob(slug: string, jobId: string, signal?: AbortSi
     console.error('[optimize-scan] job failed:', err)
     await failWorldJob(slug, jobId, errorMessage(err))
   }
-}
-
-/** Mark a job failed in place — the status/error/result/progress/updatedAt set every runner writes. */
-function markJobFailed(job: WorldJob, reason: string): WorldJob {
-  job.status = 'failed'
-  job.error = reason
-  job.result = reason
-  job.progress = 1
-  job.updatedAt = new Date().toISOString()
-  return job
 }
 
 /**

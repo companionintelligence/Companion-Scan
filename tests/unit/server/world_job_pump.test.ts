@@ -13,6 +13,8 @@ import { assertEquals } from './assert.ts'
 
 import {
   findDuplicateWorldJob,
+  INTERRUPTED_JOB_NOTE,
+  MAX_INTERRUPTED_RUNS,
   MAX_WORLD_JOB_HISTORY,
   recoverStuckWorldJobs,
   trimWorldJobHistory,
@@ -247,6 +249,57 @@ test('recoverStuckWorldJobs: also requeues a job still "queued" (no poller ever 
   assertEquals(recovered.length, 1)
   assertEquals(neverStarted.status, 'queued')
   assertEquals(neverStarted.result, 'requeued after restart')
+})
+
+/** One boot: recovery, then the pump starts every job recovery queued, as `_dispatchWorldJob` marks it before running it. */
+function bootAndStart(jobs: WorldJob[], at: string): WorldJob[] {
+  const recovered = recoverStuckWorldJobs(jobs, () => at)
+  for (const job of recovered) if (job.status === 'queued') job.status = 'processing'
+  return recovered
+}
+
+test(`recoverStuckWorldJobs: a job the server stopped in ${MAX_INTERRUPTED_RUNS} times is failed instead of requeued and no later boot runs it`, () => {
+  // An upload that runs the server out of memory as it is optimized: every start finds its job processing again.
+  const killer = makeJob({ jobId: 'job-killer', type: 'optimize-scan', status: 'processing', payload: { filename: 'scan.glb' } })
+  for (let boot = 1; boot < MAX_INTERRUPTED_RUNS; boot++) {
+    assertEquals(bootAndStart([killer], `2026-12-21T10:0${boot}:00.000Z`).map((job) => job.jobId), ['job-killer'])
+    assertEquals(killer.interruptedRuns, boot)
+    assertEquals(killer.result, 'requeued after restart', `boot ${boot} still runs it`)
+  }
+
+  const [failed] = bootAndStart([killer], '2026-12-21T10:09:00.000Z')
+  assertEquals(failed, killer)
+  assertEquals(killer.status, 'failed')
+  assertEquals(killer.interruptedRuns, MAX_INTERRUPTED_RUNS)
+  assertEquals(killer.error, INTERRUPTED_JOB_NOTE)
+  assertEquals(killer.result, INTERRUPTED_JOB_NOTE)
+  assertEquals(killer.progress, 1)
+  assertEquals(killer.updatedAt, '2026-12-21T10:09:00.000Z')
+  assertEquals(INTERRUPTED_JOB_NOTE, `The server stopped ${MAX_INTERRUPTED_RUNS} times while this job was running, so it was not run again.`)
+
+  // The next boot finds nothing to do: the job stays failed, untouched.
+  assertEquals(recoverStuckWorldJobs([killer], () => '2026-12-21T10:10:00.000Z'), [])
+  assertEquals(killer.status, 'failed')
+  assertEquals(killer.updatedAt, '2026-12-21T10:09:00.000Z')
+})
+
+test('recoverStuckWorldJobs: the limit holds for every job type and only a processing job counts', () => {
+  for (const type of ['optimize-scan', 'splat-train', 'memory-push', 'export-world', 'scan-delete'] as const) {
+    const job = makeJob({ jobId: `job-${type}`, type, status: 'processing', interruptedRuns: MAX_INTERRUPTED_RUNS - 1 })
+    recoverStuckWorldJobs([job])
+    assertEquals(job.status, 'failed', type)
+  }
+  // A job still queued never started, so it cannot be what stopped the server: requeued, with its count as it was.
+  const waiting = makeJob({ jobId: 'job-waiting', status: 'queued', interruptedRuns: MAX_INTERRUPTED_RUNS - 1 })
+  const fresh = makeJob({ jobId: 'job-fresh', status: 'queued' })
+  assertEquals(recoverStuckWorldJobs([waiting, fresh]).map((job) => job.status), ['queued', 'queued'])
+  assertEquals(waiting.interruptedRuns, MAX_INTERRUPTED_RUNS - 1)
+  assertEquals(fresh.interruptedRuns, undefined)
+  // A count a person edited into the file that is not one starts again from none.
+  const edited = makeJob({ jobId: 'job-edited', status: 'processing', interruptedRuns: 'many' as unknown as number })
+  recoverStuckWorldJobs([edited])
+  assertEquals(edited.status, 'queued')
+  assertEquals(edited.interruptedRuns, 1)
 })
 
 test('recoverStuckWorldJobs: a failed job is left alone (not stuck, not re-run)', () => {

@@ -1731,6 +1731,12 @@ export interface WorldJob {
   artifacts?: Array<{ type: string; url?: string; label: string; metadata?: Record<string, unknown> }>
   progress?: number
   error?: string
+  /**
+   * How many times the server started and found this job `processing`: the process had stopped while it ran (a crash,
+   * an out-of-memory kill or a restart). Counted at boot by recoverStuckWorldJobs (server/world/world_job_pump.ts),
+   * which fails the job instead of running it again once this reaches MAX_INTERRUPTED_RUNS. Absent until the first time.
+   */
+  interruptedRuns?: number
   createdAt: string
   updatedAt: string
 }
