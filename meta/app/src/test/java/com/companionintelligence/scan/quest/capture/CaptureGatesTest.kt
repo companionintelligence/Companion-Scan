@@ -7,6 +7,14 @@ import org.junit.Test
 
 /** CaptureController.FramePlan: what one camera frame is wanted for (FN-173, FN-176). */
 class CaptureGatesTest {
+    @Test
+    fun aStopReviewAcceptsNoNewFramesAndConsumesNoRateGates() {
+        val p = CaptureController.FramePlan.of(true, true, { error("keyframe") }, true,
+            { error("dataset") }, 0, true, { error("vision") }, reviewPaused = true)
+        assertFalse(p.any)
+        assertFalse(p.datasetDropped)
+    }
+
     private fun plan(
         capturing: Boolean = true,
         uploading: Boolean = true,

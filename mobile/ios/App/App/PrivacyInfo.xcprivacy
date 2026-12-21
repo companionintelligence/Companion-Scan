@@ -9,7 +9,9 @@
         tests/unit/node/mobile_shell_config.test.ts.
 
         Location includes approximate fixes, and an address saved with a Place may be a home address.
-        Other diagnostic data covers the optional remote log sent to a configured Scan server.
+        Other diagnostic data covers both the optional remote log sent to a configured Scan server
+        and opt-in failure categories sent to Sentry. The linked flag remains true for the remote log.
+        The native diagnostic bridge sends fixed codes only (ScanDiagnosticTests.swift).
         Verify the Xcode privacy report and every embedded SDK against each distribution archive.
 
         The reasons below are for the on-device splat solve (mobile/ios/SplatKit) and the MLX it links

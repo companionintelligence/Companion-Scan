@@ -1,5 +1,7 @@
 # Companion Scan desktop shell
 
+[Prepare the Editor](../docs/release/README.md) · [Inspect a saved room](../docs/product/SCAN_A_ROOM.md) · [Test desktop server selection](../tests/unit/node/desktop_phone_server.test.ts)
+
 [Scan a room](../docs/product/SCAN_A_ROOM.md#browser) shows the desktop **browser** controls. For the installed editor, start with a saved walk and [compare its floor plan](../docs/product/SCAN_A_ROOM.md#compare-walks). Run the [desktop keyboard checks](../tests/mock-footprint-desktop.spec.ts) in a browser and test the [phone server](../tests/unit/node/desktop_phone_server.test.ts) separately.
 
 Tauri 2 wraps the bundled Scan web app for Windows, macOS and Linux. The app, **Companion
@@ -36,6 +38,8 @@ This [browser fixture](../tests/mock-scene-companion.spec.ts) exercises the shar
 1. Open a Place and choose a room. Check its name under **Ask Companion**. Changing rooms starts a fresh conversation. To ask about the entire Place, go back to the Place, choose **Show → Scans → All scans** and check for **Whole Place**. [Opening a Place](../tests/mock-editor-opening.spec.ts) · [Selection checks](../tests/mock-scene-companion.spec.ts)
 2. Send “Highlight desk” and choose the matching desk. With it selected, send “Rename this to Workbench”. Choose **Review rename**, check which observations will change and choose **Save rename**. To reverse the change, send “Undo rename” and select **Undo rename**. [Edit and undo tests](../tests/mock-companion-edit.spec.ts)
 3. From the whole Place, choose **Show → Scans → The ones you tick**. Leave exactly two walks with different capture times checked. Open **Ask Companion**, choose **Compare these scans** and press **Send**. The answer compares counts of positioned labels from earlier to later. Check the floor marks and photos before concluding that an object moved. [Scan filters](../tests/mock-editor-tools.spec.ts) · [Comparison tests](../tests/unit/server/scene_agent_routes.test.ts) · [Paired walk review](../tests/mock-editor-paired-walks.spec.ts)
+
+To rehearse a handoff, choose one saved walk and verify the positioned count first. A [facts client with access to that Place](../docs/operations/AGENT_MCP.md#rehearse-an-inventory-handoff) can ask for a count and a decision against a hypothetical target. The exercise runs through the Scan server’s MCP endpoint. It has no editor grading control. [Practice tests](../tests/unit/server/agent_mcp_server.test.ts)
 
 Under **Advanced**, start with **Understand** to link Things, **Reconstruct** to request a model, or **Publish** to send the selected content. Review the destination first. Use **Send summary** when only counts are needed. Developer builds can expose unfinished queue entries with `VITE_ENABLE_PLACEHOLDER_JOBS=true`. [Processing checks](../tests/unit/node/honest_placeholders.test.ts) · [Summary scope](../tests/mock-editor-scan-pick.spec.ts)
 
@@ -282,7 +286,7 @@ must be in Applications, or opened once, before the system knows its scheme.
   (`signingIdentity "-"`), so on Apple silicon macOS offers **Open** from the right-click
   menu, or **Open Anyway** in Privacy & Security, instead of calling the download damaged.
   Windows SmartScreen warns on first run.
-- The app's version is 0.2.2, written in `tauri.conf.json`, `src-tauri/Cargo.toml`
+- The [candidate version](../tests/unit/node/native_release.test.ts) is 0.2.4, written in `tauri.conf.json`, `src-tauri/Cargo.toml`
   (and `Cargo.lock`) and `package.json`, in step with the Android and iOS apps.
   `node scripts/native/check-versions.mjs` checks all of them.
 
@@ -300,7 +304,8 @@ A platform whose secrets are missing stays unsigned, and its job says which are 
   (`scripts/native/sign-macos-app.sh`). `APPLE_SIGNING_IDENTITY` picks one identity from a
   `.p12` that holds several. The job prints who issued the certificate and warns unless it is
   Apple's Developer ID G2 authority: certificates from the old authority stop signing on
-  2027-02-01. No signed or notarized build has been made yet; the script has run ad hoc only.
+  2027-02-01. Check the signing and notarization receipts for the installer you plan to ship.
+  Review the [packaging tests](../tests/unit/node/native_release.test.ts) alongside those receipts.
 - **Windows**: Azure Artifact Signing over GitHub OIDC, as Companion-Hub signs:
   `AZURE_TENANT_ID`, `AZURE_CLIENT_ID`, `AZURE_SUBSCRIPTION_ID`, `AZURE_SIGNING_ENDPOINT`,
   `AZURE_SIGNING_ACCOUNT` and `AZURE_CERTIFICATE_PROFILE`. The Entra app needs a federated

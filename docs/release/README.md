@@ -1,0 +1,62 @@
+# Companion Scan release guide
+
+## 0.2.4 build 34
+
+**Candidate under test.** The build number identifies the phone and headset packages. The Editor uses 0.2.4. The [server health endpoint](../../tests/unit/server/health_version.test.ts) reports 0.2.4. Build the browser and tools from the same reviewed commit. Keep the last submission intact until its review outcome and the new candidate are checked separately.
+
+[Store drafts](store-copy.md) · [Target capabilities](../targets/README.md) · [Hardware checklist](device-load.md) · [Location review](location-behavior.md) · [Diagnostics](optional-error-reports.md) · [Campaign](marketing.md)
+
+### What changes for someone scanning
+
+A walk can use a location fix to place a room on the map. When enabled, the first pose starts a one-minute window for position fixes. Starting a review or leaving the app stops the feed. Returning to the same walk does not grant another minute. Verify both an allowed and a denied walk. Check that a room still saves without a location. [Lifecycle tests](../../tests/unit/node/wp-walk-location.test.ts) · [Seed selection](../../src/world/georef.ts)
+
+For an upgrade, pair once on the prior build, save a room, install in place and reopen the same Place. Keep its tags, floor marks, upload status, account and optional reporting preference. Also test a clean install with reporting off. Revoke microphone, location and camera separately. Confirm the scanner explains how to recover. [Account](../../tests/mock-pair-entry.spec.ts) · [Diagnostics](../../tests/unit/node/scan-diagnostics.test.ts) · [Control checks](../testing/SCAN_CONTROLS.md)
+
+### Rehearse before signing
+
+The full fixture run requires macOS with Xcode, Bash and jq for the Apple packaging tests. The inventory check and browser tests also run on Linux. Use the Node version in [.node-version](../../.node-version) and a clean checkout. Write a fresh receipt outside the checkout for each run.
+
+```sh
+npm ci
+npm ci --prefix mobile --ignore-scripts
+node scripts/native/check-versions.mjs --tag v0.2.4
+node scripts/release/rehearse.mjs --check
+node scripts/release/rehearse.mjs --run ../scan-34-fixtures.json
+npx playwright install chromium webkit
+npm run test:companion:sim
+npm run test:webxr:sim
+npm run build
+node scripts/release/check-web.mjs dist
+node scripts/release/check-pwa.mjs dist
+```
+
+The [manual workflow](../../.github/workflows/release-rehearsal.yml) uses Node 24 for the browser download. It runs the browser jobs separately, uses local test accounts and saves only an aggregate fixture receipt. A missing group, skipped case, timeout, malformed summary or failed test blocks the fixture run. A dirty checkout is recorded. Reproduce on a clean commit before handing off. The browser jobs report separately in Actions. Quest SDK notice checks run after the Gradle build has resolved the actual AARs in [Quest release](../../.github/workflows/quest-release.yml). A receipt covers just the [listed fixtures](../../scripts/release/rehearse.mjs).
+
+The [offline browser check](../../scripts/release/check-pwa.mjs) installs the built service worker in a clean Chromium profile, warms the scanner, stops the server and reloads offline. It covers shell availability only. Separately test queued image uploads, account expiry and conflict recovery before promising offline saves.
+
+Run the [full simulation](../SIMULATION.md), the [load sweep](device-load.md) and [server CI](../../.github/workflows/server-ci.yml) too. For any model claims, retain input identifiers, model and worker versions, false positives, misses and a held-out view. A mock answer or a generated room demonstrates the interface only.
+
+### Route each build
+
+| Audience | Build and delivery | Evidence required before promotion |
+| --- | --- | --- |
+| iPhone | [iOS release](../../.github/workflows/ios-release.yml) → signed archive → TestFlight → App Store | Verify version, entitlement, clean launch, location denial, background, recovery and privacy answers. Build upload and review submission are separate. |
+| iPad and Apple Vision | Check [Apple family and runtime support](../targets/ios.md) | This package targets iPhone. Keep native tablet and visionOS listings out of the campaign. |
+| Android phone | [Android release](../../.github/workflows/android-release.yml) → signed phone AAB → Play internal → production | Test ARCore, 16 KB alignment, release certificate, saved-room upgrade, permission disclosures and Play delivery. Check the production regions and 13+ audience. |
+| PICO 4 Ultra | Same workflow, signed **headset APK** → PICO Global | Check the .webxr package and open a practice room. On hardware enter and leave immersive preview and verify floor plan navigation. Keep camera capture claims out of the listing. |
+| Quest | [Native Quest](../../.github/workflows/quest-release.yml) → private QA | **Store hold for 18+**. Resolve the audience setting first. Check sharing, rating, private review access, device screenshots and binary. Test wrist controls, pinch, controller, floor marks and room receipt on a headset. |
+| Android XR and XREAL Aura | [.webxr package and browser](../targets/xreal-aura.md) → compatibility lab | Verify input, camera permission, depth availability and safe fallback. Keep the native probe internal. No dedicated store claim. |
+| 8th Wall | [Separate Android test variant](../targets/android-8thwall.md) and [web runtime](../targets/web-8thwall.md) | Check engine notices and runtime selection. Keep the .eighthwall build away from the Play track. |
+| macOS | [Editor](../../desktop/README.md) → universal DMG | Verify both slices, Developer ID, notarization and clean-machine launch. Local solver requires Apple silicon. |
+| Windows | [Desktop build](../../.github/workflows/desktop-build.yml) → x64 setup and MSI | Check signatures, WebView launch, update and uninstall. Microsoft Store requires its own approved listing and packaging test. |
+| Linux | [Native release](../../.github/workflows/native-release.yml) → amd64 deb and rpm | Install on both distribution families, test WebKit, server selection and reopening a room. Publish checksums alongside eligible downloads. |
+| Browser and self-hosted server | [WebXR](../targets/web-webxr.md) and [Docker](../../.github/workflows/docker-publish.yml) → staging → release | Exercise TLS, phone pairing, old-client compatibility, offline reload, access isolation, save, worker retry and editor readback. Choose rehearse_arm64 with publish off to test both container architectures without a registry push. |
+| Unity and Scan Mapper | [Separate headset projects](../../README.md#headsets) | Each has independent versioning, QA and signing. No binary from these jobs covers either project. |
+
+### Handoff and rollback
+
+1. Freeze one reviewed commit. Record its SHA, workflow run IDs and candidate version. Run release workflows with signing, upload and publication off first. Choose skip for Android signing when a fully unsigned native rehearsal is needed.
+2. Bind every signed artifact to the commit, target, build, SHA-256, signer, operator and device result. Recheck the installed binary against the recorded package. Keep credentials, QR codes, personal rooms, raw logs and private reviewer notes out of artifacts.
+3. Verify the [privacy notice](https://ci.computer/privacy/companion-scan) against the packaged permissions, reporting default and actual server configuration. Review each console independently. Retain an approval or hold per channel. Make a compatible server available before clients depend on it.
+4. After approval, verify download from the public link on a clean account and run a short save and reopen. Only then enable the matching campaign CTA. Track submitted, approved, downloadable and verified as separate states.
+5. Pause expansion and posts for a failed save, lost permissions, cross-account exposure or repeated startup failure. Preserve the affected walk. Restore the previous compatible server image and web assets after checking migration compatibility. Halt staged rollout where available. For installed clients prepare a corrected higher build, retain user data and repeat the failed route.

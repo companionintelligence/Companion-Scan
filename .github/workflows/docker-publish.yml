@@ -1,8 +1,8 @@
 name: Publish container
 
 # Builds the single-container image (the Node API server + built viewer bundle), boots it,
-# and gates on /health and the static UI. With publish off, the default, that is all: nothing
-# is pushed, and the run summary says so. With publish on, two more jobs run. `arm64` builds the
+# and gates on /health and the static UI. With publish off, rehearse_arm64 optionally runs the
+# same checks on ARM without uploading an image or pushing. Publishing always runs both. `arm64` builds the
 # arm64 image on a native arm runner, boots it and puts it through the same two gates, and keeps
 # it as a file: it has no token and writes nothing. `publish` builds the amd64 image again,
 # passes it through the same gates, loads the arm64 image that passed, and only then signs in to
@@ -38,6 +38,11 @@ on:
     inputs:
       publish:
         description: Push the multi-arch image to GHCR (off builds and smoke-tests it, and pushes nothing)
+        required: false
+        default: false
+        type: boolean
+      rehearse_arm64:
+        description: Also smoke-test on a native ARM runner with publishing disabled
         required: false
         default: false
         type: boolean
@@ -91,6 +96,8 @@ jobs:
           node-version-file: .node-version
       - name: Run release simulations
         run: npm run test:simulation
+      - name: Check release sources and test inventory
+        run: node scripts/release/rehearse.mjs --check
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
@@ -133,9 +140,9 @@ jobs:
 
       - name: "Gate: /health reports ok"
         run: |
-          for i in $(seq 1 60); do
-            body="$(curl -s http://localhost:8080/health || true)"
-            if echo "$body" | grep -q '"status":"ok"'; then echo "healthy: $body"; exit 0; fi
+          for _ in $(seq 1 60); do
+            if body="$(curl -fs --max-time 5 http://localhost:8080/health)" &&
+              jq -e '.status == "ok"' <<< "$body" >/dev/null; then echo "healthy"; exit 0; fi
             sleep 2
           done
           echo "container never became healthy"; docker logs app; exit 1
@@ -143,7 +150,7 @@ jobs:
       - name: "Gate: static UI served (scanner + editor)"
         run: |
           set -euo pipefail
-          for path in / /viewer.html /icon-192.png; do
+          for path in / /scanner.html /viewer.html /pair.html /agents.html /icon-192.png; do
             code="$(curl -s -o /dev/null -w '%{http_code}' "http://localhost:8080${path}")"
             [ "$code" = "200" ] || { echo "GET ${path} → ${code}"; docker logs app; exit 1; }
             echo "GET ${path} → 200"
@@ -172,7 +179,7 @@ jobs:
   arm64:
     name: Build and smoke-test arm64
     needs: build
-    if: inputs.publish
+    if: inputs.publish || inputs.rehearse_arm64
     runs-on: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@v4
@@ -190,6 +197,8 @@ jobs:
           context: .
           load: true
           platforms: linux/arm64
+          provenance: false
+          sbom: false
           tags: ci-web-xr-scan:gate-arm64
           cache-from: type=gha,scope=arm64
           cache-to: type=gha,mode=max,scope=arm64
@@ -201,9 +210,9 @@ jobs:
 
       - name: "Gate: /health reports ok"
         run: |
-          for i in $(seq 1 60); do
-            body="$(curl -s http://localhost:8080/health || true)"
-            if echo "$body" | grep -q '"status":"ok"'; then echo "healthy: $body"; exit 0; fi
+          for _ in $(seq 1 60); do
+            if body="$(curl -fs --max-time 5 http://localhost:8080/health)" &&
+              jq -e '.status == "ok"' <<< "$body" >/dev/null; then echo "healthy"; exit 0; fi
             sleep 2
           done
           echo "container never became healthy"; docker logs app; exit 1
@@ -211,7 +220,7 @@ jobs:
       - name: "Gate: static UI served (scanner + editor)"
         run: |
           set -euo pipefail
-          for path in / /viewer.html /icon-192.png; do
+          for path in / /scanner.html /viewer.html /pair.html /agents.html /icon-192.png; do
             code="$(curl -s -o /dev/null -w '%{http_code}' "http://localhost:8080${path}")"
             [ "$code" = "200" ] || { echo "GET ${path} → ${code}"; docker logs app; exit 1; }
             echo "GET ${path} → 200"
@@ -227,9 +236,11 @@ jobs:
 
       # The image that passed, as a file. The publish job loads it and pushes exactly this.
       - name: Save the gated image
+        if: inputs.publish
         run: docker save ci-web-xr-scan:gate-arm64 -o arm64-image.tar
 
       - name: Keep the gated image for the publish job
+        if: inputs.publish
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: arm64-image
@@ -254,17 +265,17 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 
-      # This is another runner, and the type=gha cache that links it to the build job is best
-      # effort: on a miss, what is built here is an image the gates never saw (the base tags float,
-      # and ffmpeg comes from apt). So the amd64 image is built, booted and gated here too, on the
-      # builder that pushes, before signing in. The multi-arch build below then takes its amd64
-      # layers from this builder's own cache. The tag stays on this runner: nothing pushes it.
+      # Cache reuse is best effort. Build once on this runner, smoke-test the loaded image
+      # and promote that same local image after login. A later rebuild could change the base
+      # image or apt packages even with identical inputs.
       - name: Build image (load for testing)
         uses: docker/build-push-action@v6
         with:
           context: .
           load: true
           platforms: linux/amd64
+          provenance: false
+          sbom: false
           tags: ci-web-xr-scan:gate
           cache-from: type=gha
 
@@ -275,9 +286,9 @@ jobs:
 
       - name: "Gate: /health reports ok"
         run: |
-          for i in $(seq 1 60); do
-            body="$(curl -s http://localhost:8080/health || true)"
-            if echo "$body" | grep -q '"status":"ok"'; then echo "healthy: $body"; exit 0; fi
+          for _ in $(seq 1 60); do
+            if body="$(curl -fs --max-time 5 http://localhost:8080/health)" &&
+              jq -e '.status == "ok"' <<< "$body" >/dev/null; then echo "healthy"; exit 0; fi
             sleep 2
           done
           echo "container never became healthy"; docker logs app; exit 1
@@ -285,7 +296,7 @@ jobs:
       - name: "Gate: static UI served (scanner + editor)"
         run: |
           set -euo pipefail
-          for path in / /viewer.html /icon-192.png; do
+          for path in / /scanner.html /viewer.html /pair.html /agents.html /icon-192.png; do
             code="$(curl -s -o /dev/null -w '%{http_code}' "http://localhost:8080${path}")"
             [ "$code" = "200" ] || { echo "GET ${path} → ${code}"; docker logs app; exit 1; }
             echo "GET ${path} → 200"
@@ -310,16 +321,13 @@ jobs:
           OWNER: ${{ github.repository_owner }}
         run: printf '%s' "$GITHUB_TOKEN" | docker login ghcr.io -u "$OWNER" --password-stdin
 
-      - name: Build and push the amd64 image
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          push: true
-          platforms: linux/amd64
-          provenance: false
-          sbom: false
-          tags: ${{ env.IMAGE_NAME }}:sha-${{ needs.build.outputs.short }}-amd64
-          cache-from: type=gha
+      - name: Push the amd64 image
+        env:
+          AMD64_TAG: ${{ env.IMAGE_NAME }}:sha-${{ needs.build.outputs.short }}-amd64
+        run: |
+          set -euo pipefail
+          docker tag ci-web-xr-scan:gate "$AMD64_TAG"
+          docker push "$AMD64_TAG"
 
       - name: Push the arm64 image
         env:

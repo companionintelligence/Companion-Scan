@@ -1,12 +1,14 @@
 {
   "name": "ci-spatial-web",
-  "version": "0.1.0",
+  "version": "0.2.4",
   "license": "PolyForm-Noncommercial-1.0.0",
   "type": "module",
   "engines": {
     "node": ">=26.13.0"
   },
   "scripts": {
+    "release:check": "node scripts/release/rehearse.mjs --check",
+    "test:release": "node scripts/release/rehearse.mjs --run",
     "test:simulation": "node scripts/check-simulation.mjs && python3 -B scripts/check-simulation-poses.py && node scripts/test-simulation.mjs --server",
     "test:simulation:client": "node scripts/check-simulation.mjs && node scripts/test-simulation.mjs",
     "prebuild:public-site": "npm run test:simulation",

@@ -16,8 +16,7 @@ Sister checklists: [FIRST_RUN_XREAL_AURA.md](FIRST_RUN_XREAL_AURA.md), [FIRST_RU
 - **Each install needs the owner's yes.**
 - **Keyframes show a room.** They go only to the Scan server you set. Keep logs and screenshots out of the
   repository.
-- The other Quest scanners (companion-scan-unity's "Companion Scan" and Companion-Scan-Meta's "Scan Quest") wait on
-  an owner decision, and are not part of this run.
+- Use **Scan for Quest** for the [native test](../../meta/README.md) and Quest Browser for the web test. Keep [Scan Unity and Scan Mapper](../../README.md#builds) in separate records. Preserve the installed app and unsent walks if the signing identity differs.
 
 ## What you need
 
@@ -55,27 +54,44 @@ adb logcat -c
 ```
 
 1. Start **Scan for Quest** from the app library (Unknown Sources). On your computer, open **Sign in another device**
-   on the Scan server and keep the QR page open. On the headset, follow [Sign in and scan](../targets/meta-quest.md#sign-in-and-scan).
-2. While idle, open [**Scene → Load room**](../targets/meta-quest.md#use-scene-on-quest). Check that
-   declining room access still allows camera capture. On a run with room access, complete **Space Setup**
-   if needed. Compare the loaded outlines with the visible floor, walls and ceiling.
-3. Select **Enable camera** if needed and wait for the camera. Tap the left square **Start scan**.
-   Repeat after sleeping and waking the headset using **X** on the left controller. Check that holding
-   X does not confirm a sharing choice. For a non-sensitive mapped room, check the server
-   and surface count. Choose **Start + room**, then **Sync point**. Pinch two repeatable floor marks at least
-   60 cm apart. Confirm **Sync point set**. Walk slowly for a minute. Pause at floor and ceiling edges and
-   look at a chair from two positions.
+   on the Scan server and keep the QR page open. On the headset follow [Sign in and scan](../targets/meta-quest.md#sign-in-and-scan).
+   With camera access unset, check **Scan QR** requests it. Try **Enter code** or **Use phone** without camera
+   access. Confirm these sign-in paths leave permission requests to **Enable camera**.
+2. Choose **Enable camera** if needed. Verify granting access leaves recording off. With the camera ready, try
+   **Allow room**. Decline and confirm **Photos only** still works. On a separate run, grant spatial access.
+   With tracking, verify the idle scanner [automatically reads the saved Quest map](../../meta/app/src/test/java/com/companionintelligence/scan/quest/RoomSetupTest.kt).
+   Try a missing map and choose [**Space Setup**](../targets/meta-quest.md#use-scene-on-quest) explicitly.
+   Compare the loaded outline with the floor, walls and ceiling. Check **Hide room** survives a relaunch.
+   Choose **Load room** to show it again.
+   Open **Settings → Controls**. On the **Practice** panel, try a double thumb tap and double swipes
+   in both directions. Verify that feedback appears without opening Ask or changing capture. Go back to Main.
+3. Tap the left square **Start scan**. Repeat after sleeping and waking the headset using **X** on the left
+   controller. Check that holding X cannot confirm sharing. Review the server and surface count. Choose
+   **Start + room**, then **Sync point**. Look down, point with the free hand and wait for **Ready**.
+   [Pinch thumb to index finger](../../meta/app/src/test/java/com/companionintelligence/scan/quest/HandPinchTest.kt)
+   and release fully. Repeat at least 60 cm away on the same floor. Confirm **Sync point set**. Try A and
+   the trigger on separate passes. Walk slowly for a minute. Pause at floor and ceiling edges and look at
+   a chair from two positions. Rest your wrist. Check the panel stays parked nearby as you look around,
+   then returns smoothly when you raise your wrist. Check both wrists and the
+   [loose fist shortcuts](SCAN_CONTROLS.md#capture-pass) where supported.
 4. Look at an object box and press **A**. Tilt your head and step sideways. The vertical
    edges should stay upright and the base parallel to the floor. Check the same object without a map. Repeat with a mapped plane. Check that the selected outline turns yellow
    and compare its alignment as you turn. Repeat with **Scene → Objects** and **Planes** using hand tracking.
    Choose **Freeze** and browse with **Previous** and **Next**. Check that capture continues, then **Go live**.
-5. Check the **Tags** row, then choose **Stop & save** in the same left square. Verify there is no further prompt. Confirm the saved
-   plane count and **Sync point saved**. Repeat with a pause in place of Stop, then open the floor-plan
+5. Check the **Tags** row, then choose **Stop & save** in the same left square. Verify a completed pair saves without a further prompt. Confirm the saved
+   plane count and **Sync point saved**. On another walk, place one mark and press B. Check **Photos paused**
+   blocks [new photos](../../meta/app/src/test/java/com/companionintelligence/scan/quest/capture/CaptureGatesTest.kt)
+   and a held B cannot confirm. Choose **Resume to mark 2** and verify mark 1 remains. Complete the pair.
+   Repeat with zero marks. Try **Resume to mark floor**, **Resume scan** and **Save without sync** on
+   separate attempts. Verify a fresh B press after the options activate can also save without sync.
+   Test pausing the app separately from Stop, then open the floor-plan
    job in that scan. Compare the outline, ceiling height and door position with tape measurements. Check an
    asymmetric feature to catch a mirrored plan. Record the measurements and plan separately. Repeat with
    **Photos only** and confirm the new scan omits the boundaries. A tracking reset should also omit them.
    See the [upload test](../../tests/unit/server/keyframe_routes.test.ts) and
-   [coordinate checks](../../tests/unit/server/quest_room.test.ts). Reopen **Scene** to check up to 20 recent samples.
+   [coordinate checks](../../tests/unit/server/quest_room.test.ts). Once the server confirms a tagged walk, choose **Review**.
+   Select an object to check its details. Confirm a new walk clears those local samples.
+   On a walk without tagged frames, check the button stays **Scene**.
    Wait for the uploads. In the editor, select the scan, open **Items → Photo tags** and choose
    **Show photo**. Compare the suggested labels and boxes with the
    matching photo. Use **Next** to check another tagged frame if present.

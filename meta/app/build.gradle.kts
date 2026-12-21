@@ -7,6 +7,7 @@ plugins {
 
 android {
     namespace = "com.companionintelligence.scan.quest"
+    buildFeatures { buildConfig = true }
     compileSdk = 36
     // The MX Ink OpenXR layer (src/main/cpp) is built with this NDK and the CMake version below.
     ndkVersion = "27.3.13750724"
@@ -15,8 +16,14 @@ android {
         applicationId = "com.companionintelligence.scan.quest"
         minSdk = 34
         targetSdk = 34
-        versionCode = 2
-        versionName = "0.1.0"
+        versionCode = 34
+        versionName = "0.2.4"
+        // Only public Sentry ingest DSNs may enter the binary. Never accept an auth token or secret DSN.
+        val dsn = providers.environmentVariable("SENTRY_DSN").orNull?.trim().orEmpty()
+        require(dsn.isEmpty() || Regex("https://[a-fA-F0-9]{32}@o[0-9]+[.]ingest(?:[.][a-z0-9-]+)?[.]sentry[.]io/[1-9][0-9]*").matches(dsn)) {
+            "SENTRY_DSN must be an HTTPS Sentry Cloud public project DSN or empty"
+        }
+        buildConfigField("String", "SENTRY_DSN", "\"$dsn\"")
 
         // Quest 3 and 3S run arm64 only. Without this filter ONNX Runtime would add its armeabi-v7a, x86 and
         // x86_64 libraries to the APK as well. Filtering needs no NDK.

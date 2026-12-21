@@ -19,7 +19,7 @@ name: Quest Release
 #
 # Only the sign job sees the secrets. Create the environment (Settings, Environments) with a required reviewer and main
 # as its only deployment branch before adding them: GitHub creates a missing environment on first use, with no
-# protection. No server address, key or secret is built into the app.
+# protection. Only the optional public Sentry ingestion DSN is bundled. Signing credentials stay in the sign job.
 on:
   workflow_dispatch:
     inputs:
@@ -83,6 +83,8 @@ jobs:
           node-version-file: .node-version
       - name: Run release simulations
         run: npm run test:simulation
+      - name: Check release sources and test inventory
+        run: node scripts/release/rehearse.mjs --check
       - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4.9.1
         with:
           distribution: temurin
@@ -92,10 +94,18 @@ jobs:
       # The release build uses the versions in app/gradle.lockfile and fails on a library it does not list.
       - name: Unit tests and the release APK
         working-directory: meta
+        env:
+          SENTRY_DSN: ${{ vars.SENTRY_DSN }}
         run: ./gradlew :app:testDebugUnitTest :app:assembleRelease --no-daemon
       # Rebuild the references independently of Gradle's packaged assets, before comparing their bytes.
       - name: Regenerate third-party notices from the locked dependencies
         run: node scripts/native/third-party-notices.mjs --shell quest
+      - name: Exercise the Quest notices against the downloaded SDK
+        run: |
+          set -euo pipefail
+          node --test --test-reporter=tap tests/unit/node/quest_notices.test.ts | tee "$RUNNER_TEMP/quest-notices.tap"
+          grep -Eq '^# pass [1-9][0-9]*$' "$RUNNER_TEMP/quest-notices.tap"
+          grep -qx '# skipped 0' "$RUNNER_TEMP/quest-notices.tap"
       - name: Check the release manifest and packaged licence and notices
         run: node scripts/native/check-quest-apk.mjs meta/app/build/outputs/apk/release/app-release-unsigned.apk
       - name: Gather the unsigned release, with a throwaway-signed copy for a sideload test

@@ -1,0 +1,161 @@
+{
+  "timezone": "America/Los_Angeles",
+  "status": "draft",
+  "destination": "https://ci.computer/scan",
+  "films": {
+    "desk-list": {
+      "title": "Moving the studio",
+      "alt": "In a sample studio, the scanner marks a chair and monitor as uncertain. Selecting Find outlines the monitor in yellow."
+    },
+    "one-room": {
+      "title": "One room for one week",
+      "alt": "The sharing panel selects the studio Place, leaves Storage room unselected and shows a seven-day grant and example MCP clients."
+    },
+    "window-seat": {
+      "title": "A night for stargazing",
+      "alt": "The user chooses Telescope from a list of tags. A highlight appears next to the window in a sample room."
+    }
+  },
+  "posts": [
+    {
+      "day": 0,
+      "network": "Instagram",
+      "time": "10:00",
+      "film": "window-seat",
+      "orientation": "portrait",
+      "copy": "Tonight’s clear. Where did the telescope go? Tap Find a tag in a saved scan and look by the window. Which thing do you always misplace? Sample room. Explore Companion Scan from the link in our bio.",
+      "kpi": "Saves per 1,000 views",
+      "placement": "Bio link"
+    },
+    {
+      "day": 0,
+      "network": "YouTube",
+      "time": "16:00",
+      "film": "desk-list",
+      "orientation": "portrait",
+      "copy": "What did I tag at my desk? Before a studio move, check two uncertain matches in Companion Scan. Watch the monitor light up when you tap Find. Scripted example with a sample room. Ask requires a compatible server.",
+      "kpi": "Completed views",
+      "placement": "Channel link"
+    },
+    {
+      "day": 1,
+      "network": "Facebook",
+      "time": "10:00",
+      "film": "desk-list",
+      "orientation": "landscape",
+      "copy": "Before packing up a shared studio, walk the desks and check what needs to move. In this sample, Ask Companion finds a possible monitor and chair. Open the tag and decide for yourself. See how to get started with a compatible Scan server.",
+      "kpi": "Landing visits",
+      "placement": "Post link"
+    },
+    {
+      "day": 1,
+      "network": "X",
+      "time": "11:00",
+      "film": "window-seat",
+      "orientation": "landscape",
+      "copy": "Clear sky. Missing telescope. In a sample room, Find a tag points back to the window. Try it with something you recorded on your last walk.",
+      "kpi": "Landing visits",
+      "placement": "Post link"
+    },
+    {
+      "day": 2,
+      "network": "TikTok",
+      "time": "18:00",
+      "film": "window-seat",
+      "orientation": "portrait",
+      "copy": "I have 15 seconds to find the telescope. Which corner would you check? Here’s how Find a tag works in a sample room. What should we look for next? #CompanionScan",
+      "kpi": "Completion rate",
+      "placement": "Profile link if available"
+    },
+    {
+      "day": 3,
+      "network": "Threads",
+      "time": "10:00",
+      "film": "desk-list",
+      "orientation": "portrait",
+      "copy": "When a scan says “maybe”, what would help you decide? We made the monitor tag something you can go back and check. Scripted studio example from Ask Companion on a compatible server.",
+      "kpi": "Qualified replies",
+      "placement": "Reply link"
+    },
+    {
+      "day": 4,
+      "network": "YouTube",
+      "time": "16:00",
+      "film": "one-room",
+      "orientation": "landscape",
+      "copy": "Give an assistant a studio to read for one week. In this sample, the studio is its own Place. Leave storage out, choose seven days and connect a supported MCP client. Private access requires server setup. Review which scans the Place contains first.",
+      "kpi": "Setup guide visits",
+      "placement": "Description link"
+    },
+    {
+      "day": 5,
+      "network": "Instagram",
+      "time": "11:00",
+      "film": "desk-list",
+      "orientation": "portrait",
+      "copy": "Packing a desk? Check the monitor before you add it to the moving list. Ask Companion flags two uncertain matches in this scripted studio example. A compatible Scan server powers Ask. See the walkthrough in our bio.",
+      "kpi": "Saves per 1,000 views",
+      "placement": "Bio link"
+    },
+    {
+      "day": 6,
+      "network": "X",
+      "time": "14:00",
+      "film": "one-room",
+      "orientation": "landscape",
+      "copy": "One studio Place. Seven days of read access. In this sample, the storage room stays out. Set up private MCP access for Claude, OpenClaw or Hermes on a compatible Scan server.",
+      "kpi": "Setup guide visits",
+      "placement": "Post link"
+    },
+    {
+      "day": 7,
+      "network": "TikTok",
+      "time": "10:00",
+      "film": "desk-list",
+      "orientation": "portrait",
+      "copy": "Would you count this as a monitor? Check the tag before you pack the desk. Scripted Ask Companion example in a sample room. Requires a compatible server. #StudioMove #CompanionScan",
+      "kpi": "Completion rate",
+      "placement": "Profile link if available"
+    },
+    {
+      "day": 8,
+      "network": "Facebook",
+      "time": "12:00",
+      "film": "window-seat",
+      "orientation": "landscape",
+      "copy": "The telescope is by the window in this sample scan. If you share a studio or a classroom, what would you tag first so the next person could find it? Explore the walkthrough.",
+      "kpi": "Qualified replies",
+      "placement": "Post link"
+    },
+    {
+      "day": 9,
+      "network": "Threads",
+      "time": "13:00",
+      "film": "one-room",
+      "orientation": "portrait",
+      "copy": "A workshop and a storeroom can be separate Places. This sample gives an MCP client read access to the workshop for a week. New scans in that Place count too. What would you keep separate?",
+      "kpi": "Qualified replies",
+      "placement": "Reply link"
+    },
+    {
+      "day": 10,
+      "network": "LinkedIn",
+      "time": "09:00",
+      "film": "desk-list",
+      "orientation": "landscape",
+      "copy": "An office move starts with a list someone can check. Watch a scripted Ask Companion example flag a possible monitor and chair, then follow the tag back to its source. A compatible server is required. Try a room walkthrough before your next handoff.",
+      "kpi": "Walkthrough visits",
+      "placement": "Manual after page verification"
+    },
+    {
+      "day": 12,
+      "network": "YouTube",
+      "time": "15:00",
+      "film": "window-seat",
+      "orientation": "portrait",
+      "copy": "Find a tagged object in a saved room. Tap Find a tag, pick the telescope and follow the highlight. This sample shows the recorded position. The object may have moved since the scan.",
+      "kpi": "Completed views",
+      "placement": "Channel link"
+    }
+  ]
+}

@@ -472,6 +472,7 @@ export interface ScanARPlugin {
   addListener(event: 'tracking', listener: (e: NativeTrackingEvent) => void): Promise<NativeListenerHandle>
   addListener(event: 'error', listener: (e: NativeErrorEvent) => void): Promise<NativeListenerHandle>
   /** The session failed and has ended (NativeFailedEvent). iOS only. */
+  addListener(event: 'diagnostic', listener: (e: {code: 'tracking_failed' | 'camera_failed' | 'save_failed' | 'upload_failed' | 'room_failed'}) => void): Promise<NativeListenerHandle>
   addListener(event: 'failed', listener: (e: NativeFailedEvent) => void): Promise<NativeListenerHandle>
   /** The session started again in a new coordinate frame (NativeResetEvent). iOS only. */
   addListener(event: 'reset', listener: (e: NativeResetEvent) => void): Promise<NativeListenerHandle>

@@ -10,6 +10,7 @@ import {
   countFigure, estimateFloorArea, estimateSeating, kindOf, placeObjects,
   type PlaceObject, type ScanInput,
 } from './place_facts.ts'
+import { practiceInput, practiceOutput } from './scene_practice.ts'
 import { readiness } from './sightings.ts'
 import { describePlaceOutput } from './tool_schemas.ts'
 
@@ -18,10 +19,12 @@ export { briefKind, SCENE_TASKS, type SceneTask }
 export const sceneBriefInput = z.strictObject({
   place: z.string().trim().min(1).max(256).optional().describe('Exact Place key from list_places. Omit if only one Place is shared.'),
   scan: z.string().trim().min(1).max(256).optional().describe('Limit evidence to one saved walk by id from describe_place.'),
+  practice: practiceInput.optional(),
   task: z.enum(SCENE_TASKS).optional().describe('Choose evidence for a garden poem, pillow fort, workshop review, office inventory, remodel, party layout or recipes. The default is overview.'),
 })
 
 export const sceneBriefOutput = {
+  practice: practiceOutput.optional(),
   notice: z.string(), place: z.string(), scan: z.string().optional(), task: z.enum(SCENE_TASKS),
   readiness: describePlaceOutput.readiness,
   objectCount: figureSchema,

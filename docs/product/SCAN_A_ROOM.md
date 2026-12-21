@@ -8,9 +8,11 @@ The pictures show test scenes and example data from the [display checks](../test
 
 ## Before you start
 
-1. **Sign in.** On a computer signed in to your Scan server, open **Sign in another device** (`/pair.html`). Keep that tab open. **Enlarge QR code** keeps the invitation. Scan it with the phone camera and open the app link, or choose **Scan QR** on Quest. On a returning Quest, look under **Settings** when signed out.
+1. **Sign in if required.** On a computer signed in to your Scan server, open **Sign in another device** (`/pair.html`). Keep that tab open. **Enlarge QR code** keeps the invitation. Scan it with the phone camera and open the app link, or choose **Scan QR** on Quest. On a returning Quest, look under **Settings** when signed out.
 2. **Check the request.** For **Quick approval**, match the six digits before approving on the computer. For **Scan server** or **CI-Portal**, follow the link and compare the letters. If the camera cannot read the QR, use the eight letters below it. Generate a fresh invitation for each device. See [pairing checks](../../tests/mock-qr-sign-in.spec.ts) and [Quest sign-in](../targets/meta-quest.md#sign-in-and-scan).
-3. **Pick the destination.** For a phone and Quest together, use the same server and account. On the phone choose **Start or join a room → Start room**, select the Place and choose **Get room code**. On Quest open **Settings → Join room** and check the destination before continuing. These eight **digits** select a room for one walk. You still need both floor marks for alignment. See [room codes](../paired-room.md) and [join tests](../../tests/unit/node/shared_room.test.ts).
+3. **Optional shared room.** For a phone and Quest together, use the same server and account. On the phone choose **Start or join a room → Start room**, select the Place and choose **Get room code**. On Quest open **Settings → Join room** and check the destination before continuing. These eight **digits** select a room for one walk. You still need both floor marks for alignment. See [room codes](../paired-room.md) and [join tests](../../tests/unit/node/shared_room.test.ts).
+
+**Scanning alone?** Check the server and select the Place on Home. Choose **Scan a room**. A room code is for joining a shared walk. If sign-in is disabled, skip pairing. [Home tests](../../tests/mock-footprint-home.spec.ts) · [Server settings](../../tests/mock-footprint-settings.spec.ts)
 
 ## Phone
 
@@ -30,16 +32,24 @@ The pictures show test scenes and example data from the [display checks](../test
 
 **Ask during a walk.** Tap the green orb. Try **Find a tag** or say which tag you want in the question, for example “Highlight the desk.” Look for rings around the matching sightings. Use **Guide rescan** for coverage help. [See a simulated example](../images/screens/current/README.md#ask-find-and-verify) · [Walk rehearsals](../../tests/mock-companion-rehearsal.spec.ts)
 
+**Check a count.** Keep Ask open after a connected inventory answer. Take a second angle and [compare the views](../operations/SCENE_COMPANION.md#compare-live-counts). Check flagged tags and possible duplicates yourself. If tracking drops, first ask a new question. [Comparison and tracking tests](../../tests/mock-rescan-guide.spec.ts)
+
 [Camera and floor guide tests](../../tests/mock-native-ar.spec.ts) · [Shutter and guidance](../../tests/mock-footprint-camera.spec.ts) · [Walk options](../../tests/mock-footprint-walk.spec.ts)
 
 ## Quest
 
 <img src="../images/screens/scan-controls/quest.png" width="510" alt="Quest wrist panel with 39 frames sent, 3 queued, a measured room preview and the red Stop and save square at left">
 
-1. Open **Settings** and choose **Left wrist** or **Right wrist**. Raise that wrist and point with the other hand. While idle choose **Load room**. If necessary complete **Space Setup** and check that the outline fits the room.
-2. Press the square **Start scan** at far left or press **X**. When a map is available, review the server and choose **Start + room** to include measured planes when saving. Mesh sharing has its own choice. **Photos only** leaves out the map, mesh and sync point.
-3. With the room included, choose **Sync point**. Pinch the same two floor spots in order. Open **Room map** to compare your location with the walls. Where space allows, the [small grid dots](../../meta/app/src/main/java/com/companionintelligence/scan/quest/RoomMapView.kt) are half a metre apart. If the outline cuts through the room, finish this walk and redo Space Setup before the next one.
-4. Walk around an object and pause at a second angle. Aim at its label and pinch or pull the trigger. Use **Scene** to inspect objects and planes, or **Edit box** to adjust a selection. Treat the box as an estimate. Use measured outlines for room dimensions.
+1. **Find the menu.** Raise your left wrist and use your right hand to tap or point and pinch. Choose **Settings → Right wrist** to swap. If you rest your wrist during a walk, the [panel parks nearby](../../meta/app/src/test/java/com/companionintelligence/scan/quest/HandPanelTest.kt). Raise your wrist to bring it back. **Settings → Controls** shows [controller labels and loose fist shortcuts](../../meta/README.md#hands-and-controllers).
+2. **Check the floor.** Choose **Enable camera** if prompted. For floor marks, choose **Allow room** if asked for spatial access. Once tracking and the camera are ready, the [idle scanner loads the saved Quest map automatically](../../meta/app/src/test/java/com/companionintelligence/scan/quest/RoomSetupTest.kt). If there’s no map, choose **Space Setup**. Check that the outline fits the room.
+3. **Start the walk.** Press **Start scan** at far left or press **X**. Review the server. Choose **Start + room** to share measured outlines at save. Mesh sharing has its own choice. **Photos only** leaves out the map, mesh and sync point.
+4. **Match two spots.** With the room included, choose **Sync point**. Point your free hand at the first floor spot. When the ring says **Ready**, pinch thumb to index finger and release fully, or press **A** or the trigger. Repeat at least 60 cm away on the same floor, in the same order as on your phone. Check **Sync point set** and the line between 1 and 2.
+5. **Check your position.** Open **Room map** to compare your location with the walls. Where space allows, the [small grid dots](../../meta/app/src/main/java/com/companionintelligence/scan/quest/RoomMapView.kt) are half a metre apart. If the outline cuts through the room, finish this walk and redo Space Setup before the next one.
+6. **Check an object.** Walk around it and pause at a second angle. Aim at its label and pinch or pull the trigger. Use **Scene** to inspect objects and planes, or **Edit box** to adjust a selection. Treat the box as an estimate. Use measured outlines for room dimensions.
+7. **Finish.** Choose **Stop & save** or press **B**. If either mark is missing on a mapped walk, [new photos pause](../../meta/app/src/test/java/com/companionintelligence/scan/quest/capture/CaptureGatesTest.kt). Choose **Resume to mark floor** or **Resume to mark 2** to finish the pair. Choose **Resume scan** to keep walking, or **Save without sync** to keep the walk separate. For a paired walk, wait for confirmation that the room and point were saved.
+8. **Review.** After the save, choose **Review** if you have tagged frames. Select an object to read its details. Open the saved walk in the web editor for the photos and floor plan.
+
+For local inspection use **Ask → Count tag** and **Find**. For a connected answer, review an **Ideas** draft before **Send**. Dictation and playback depend on installed speech services. [Wrist walkthrough and tests](../../meta/README.md#ask-companion-on-your-wrist)
 
 [Wrist and box controls](../targets/meta-quest.md#wrist-controls-and-object-boxes) · [Panel checks](../../meta/app/src/test/java/com/companionintelligence/scan/quest/ControlPanelScreensTest.kt) · [Room capture checks](../../meta/app/src/test/java/com/companionintelligence/scan/quest/scene/RoomCaptureTest.kt)
 
@@ -49,6 +59,8 @@ The pictures show test scenes and example data from the [display checks](../test
 |---|---|
 | ![Desktop test scene with coverage at lower left and actions grouped at lower right](../images/screens/scan-controls/browser.png) | ![WebXR panel showing guidance, Things, Sync point and Finish and exit](../images/screens/scan-controls/webxr.png) |
 | Use the map at lower left. Open **Things** at lower right or **More** at the top. Press Escape to return to the control that opened the panel. The [installed desktop app](../../desktop/README.md) is for editing and viewing. | In a supported headset browser, point and pinch or use the trigger. **Finish & exit** returns you to the browser to review and save. Available actions depend on the session. |
+
+If the headset reports **Preview only**, check for missing camera images before expecting photo tags. Record a simulated room, a tracking preview and an actual capture separately. [PICO preview tests](../../tests/mock-pico-webxr.spec.ts) · [WebXR setup](../targets/web-webxr.md)
 
 [Desktop keyboard checks](../../tests/mock-footprint-desktop.spec.ts) · [WebXR panel checks](../../tests/mock-webxr-session-panel.spec.ts) · [Headset browser sign-in](../../tests/mock-xr-browser-sign-in.spec.ts)
 

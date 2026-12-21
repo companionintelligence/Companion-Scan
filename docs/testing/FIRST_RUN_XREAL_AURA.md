@@ -14,9 +14,7 @@ Sister checklists: [FIRST_RUN_QUEST_3.md](FIRST_RUN_QUEST_3.md), [FIRST_RUN_PICO
 - **The probe never grants itself a permission.** Either the person wearing the glasses answers the prompts, or the
   owner says yes, in words, to `adb shell pm grant` (step 4).
 - **A recording shows a room.** Keep recordings, screenshots and logs out of the repository, and delete them once read.
-- The scanner's Android builds share one app id (`com.companionintelligence.scan`). The puck gets the WebXR-only build.
-  A build signed with another key fails with `INSTALL_FAILED_UPDATE_INCOMPATIBLE`. Uninstalling it deletes that
-  app's data, so that is the owner's call too.
+- Verify **Scan WebXR** and `com.companionintelligence.scan.webxr` against the [current build](../targets/android-webxr.md#build). Earlier installs used the phone package ID. Preserve existing pairings and local scans. Stop an incompatible update and record the signature conflict. [Variant tests](../../mobile/tests/native-config.test.mjs)
 
 ## What you need
 
@@ -77,7 +75,7 @@ now send you to `/webxr.html` (ticket 0006, not yet seen on a device).
 adb install -r scan-android-webxr-pico-xreal-debug.apk
 ```
 
-Open **Scan** from the launcher and set the Scan server on the first-run screen's Server row.
+Open **Scan WebXR** and [connect the server](../../mobile/README.md#server-address). Run [Chrome](../targets/web-webxr.md) and the probe as separate checks.
 
 **Record** (first-run checks 2 to 5, 7):
 

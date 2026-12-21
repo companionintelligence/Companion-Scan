@@ -392,3 +392,6 @@ export const EDITOR_PANELS_KEY = 'companion-scan-editor-panels'
 
 /** Session only. Where to return after sign-in, with a short expiry. Never a room code or an account. */
 export const CAPTURE_RETURN_KEY = 'companion-scan-capture-return'
+
+/** Device-local opt-in for fixed Sentry error categories. Separate from the debug relay. */
+export const DIAGNOSTICS_KEY = 'scan.diagnostics.v1'

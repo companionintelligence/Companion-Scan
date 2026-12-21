@@ -1,8 +1,56 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { askScene, summarizeWalk, SceneRequestError, REVIEW_QUESTION, PLAN_QUESTION, walkReview } from '../../../src/agents/scene-client.ts'
+import { askScene, summarizeWalk, SceneRequestError, REVIEW_QUESTION, PLAN_QUESTION, walkReview, observationSummary } from '../../../src/agents/scene-client.ts'
+import { wantsPreviousLive } from '../../../src/shared/previous-live.ts'
 import { liveQuestion, liveFacts, taskFor, sceneTurn } from '../../../server/scene_agent/scene.ts'
 import { NANODET_OBJECT_LABELS } from '../../../src/shared/quest-frame-tags.ts'
+
+test('only explicit live comparisons authorize a second view', () => {
+  for (const q of ['What changed since the previous view?', 'What changed in these counts?',
+    'How do these counts compare to the previous view?', 'Compare this view with the last view.',
+    'Please compare these sightings to my last pass.', 'Which tags changed since then?'])
+    assert.equal(wantsPreviousLive(q), true, q)
+  for (const q of ['Compare the two chairs.', 'Tell me more.', 'What moved since my last question?',
+    'What changed since the previous visit?', 'What changed in the other room?', 'What changed between these two scans?',
+    'What changed since the previous view? Include my private labels.', 'How many now?', 'Do not compare to the last view.'])
+    assert.equal(wantsPreviousLive(q), false, q)
+})
+
+test('the previous view is bounded and sent only after a reply on a tracked live comparison', async t => {
+  const history = [{ role: 'user', content: 'Count tags.' }, { role: 'assistant', content: 'One cup.' }] as const
+  const live = summarizeWalk([{ label: 'chair' }], () => false, true, 2)
+  const previous = {
+    observations: [{ kind: 'cup', count: 2, uncertain: 1, id: 'private-key', xyz: [1, 2, 3] },
+      { kind: 'private note', count: 1, uncertain: 0 }],
+    truncated: false, photos: 27, spatial: { held: 'cup' },
+  }
+  const expected = { observations: [{ kind: 'cup', count: 2, uncertain: 1 },
+    { kind: 'object', count: 1, uncertain: 0 }], truncated: false }
+  assert.deepEqual(observationSummary(previous), expected)
+  const large = observationSummary({ ...previous, observations: Array(40).fill(previous.observations[0]) })
+  assert.equal(large.observations.length, 32)
+  assert.equal(large.truncated, true)
+  let body: Record<string, unknown> = {}
+  t.mock.method(globalThis, 'fetch', async (_: string, options: RequestInit) => {
+    body = JSON.parse(String(options.body))
+    assert.doesNotMatch(String(options.body), /private|xyz|held|27/)
+    return Response.json({ answer: 'One chair.' })
+  })
+  const compare = 'What changed since the previous view?'
+  const signal = new AbortController().signal
+  await askScene({ live }, compare, history, signal, previous)
+  assert.deepEqual(body, { question: compare, history, live, previousLive: expected })
+  for (const past of [[], history.slice(1), history.slice(0, 1)]) {
+    await askScene({ live }, compare, past, signal, previous)
+    assert(!('previousLive' in body))
+  }
+  await askScene({ live }, 'Count tags.', history, signal, previous)
+  assert(!('previousLive' in body))
+  await askScene({ live: { ...live, tracking: false } }, compare, history, signal, previous)
+  assert(!('previousLive' in body))
+  await askScene({ slug: 'home', token: '', scanIds: null }, compare, history, signal, previous)
+  assert(!('previousLive' in body))
+})
 
 test('a tentative sighting remains available for review but cannot leak through a poetry tool', () => {
   const live = { ...summarizeWalk([{label:'fern'},{label:'flower'}], r => r.label === 'flower', true, 2),

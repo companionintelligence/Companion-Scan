@@ -198,15 +198,8 @@ Capabilities, and run on the phone. `cap sync ios` takes the Swift Package Manag
 
 ## Run
 
-1. Give the app its Scan server on the first-run Server row (Add server, then
-   `https://<host>:5173` for a dev box), unless the build named one. An address saved on the phone
-   beats the build's.
-2. Tap Walk the room: the location prompt comes as the Place picker opens, not at launch (in the
-   app WebKit names the page "localhost" in it). Pick or create a Place, and confirm. The camera
-   prompt should follow. No motion prompt comes: Capacitor's web view grants the page device
-   orientation and motion without asking (`WebViewDelegationHandler.swift` in `@capacitor/ios`
-   8.6.0), and no native code uses Core Motion, so the motion string in `Info.plist` is never
-   shown (`tests/unit/node/mobile_shell_config.test.ts`). Not yet seen on a device.
+1. Use **Sign in with Companion Account** or **Type the address** and **Connect** with your Scan server’s HTTPS origin. On a paired phone check **Settings → Your server** and **Account**. [First run](../../tests/mock-footprint-first-run.spec.ts) · [Existing pairing](../../tests/mock-pair-entry.spec.ts)
+2. On Home select a test Place, choose **Scan a room** and allow the camera. Check native tracking in Web Inspector. Record permission prompts and any fallback. Finish and [reopen the room](../testing/SCAN_CONTROLS.md#verify-the-saved-room). [Home tests](../../tests/mock-footprint-home.spec.ts) · [Shell configuration](../../tests/unit/node/mobile_shell_config.test.ts)
 3. To drive the plugin, turn on Web Inspector on the phone (Settings, Safari, Advanced) and use
    the console from Safari's Develop menu on the Mac.
 

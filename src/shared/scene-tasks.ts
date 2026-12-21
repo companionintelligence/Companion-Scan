@@ -31,6 +31,17 @@ const kinds = new Set([
   'chessboard', 'chess piece', 'game board', 'die', 'puppet', 'string', 'wooden cross',
   'award', 'trophy', 'medal', 'plaque', 'sticker', 'sign', 'nameplate', 'receipt',
   'bridge', 'river', 'canal', 'curb', 'pier', 'trail marker', 'footpath', 'footbridge',
+  // Equipment and materials people count for classes, packing and stocktakes.
+  // Keep the exact label. For example, a glove need not be protective gear.
+  'marker', 'pencil', 'pen', 'eraser', 'crayon', 'ruler', 'notebook', 'clipboard', 'stapler', 'tape dispenser',
+  'paintbrush', 'ribbon', 'bead', 'button', 'shell', 'pine cone', 'magnifying glass', 'flashcard',
+  'microphone', 'tripod', 'projector', 'headphones', 'adapter', 'usb cable', 'memory card', 'camera', 'webcam', 'camera lens',
+  'crate', 'carton', 'parcel', 'pallet', 'shipping label', 'key', 'lanyard', 'badge', 'glove', 'sock', 'apron',
+  'pear', 'peach', 'plum', 'grape', 'strawberry', 'pitcher', 'saucer', 'napkin', 'towel', 'apron hook', 'tablecloth', 'dish rack', 'tin can', 'can',
+  // Personal effects, table settings and teaching materials used in mixed stocktakes.
+  'coat', 'jacket', 'hat', 'scarf', 'shoe', 'boot', 'comb', 'brush', 'hairbrush', 'umbrella', 'belt',
+  'teapot', 'kettle', 'basket', 'lunch box', 'serving tray', 'mixing bowl', 'candle', 'candlestick', 'bell', 'ball', 'puzzle', 'kite',
+  'paper', 'sketchbook', 'charcoal', 'feather', 'twig', 'seed pod', 'fern', 'rubber band', 'binder clip',
   'helmet', 'life jacket', 'safety glasses', 'goggles', 'protective gloves',
 ].map(name => name.toLowerCase()))
 
@@ -43,6 +54,7 @@ export function briefKind(label: string): string {
 // These are phrases a person can ask for. Never infer a category from a
 // free-form tag or send its contents through the network summary.
 const requested = new Map([
+  ['scarves', 'scarf'],
   ['artwork', 'wall art'], ['artworks', 'wall art'],
   ['storage unit', 'storage'], ['storage units', 'storage'],
   ['art on the wall', 'wall art'], ['shelves', 'shelf'],

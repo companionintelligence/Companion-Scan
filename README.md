@@ -25,13 +25,18 @@ Open a **Place**, scan a room and check the things the scanner found. Ask Compan
 | --- | --- |
 | Try it without a headset | [Local setup](#quick-setup) · [Simulation](docs/SIMULATION.md) · [Current screen tour](docs/images/screens/current/README.md) |
 | Choose a client | [Builds](#builds) · [Target capabilities](docs/targets/README.md) · [Sign in another device](#companion-account-sign-in) |
+| Check a count | [Compare live sightings](docs/operations/SCENE_COMPANION.md#compare-live-counts) · [Plan a kit](docs/operations/SCENE_COMPANION.md#plan-a-kit-from-sightings) · [Practice on a saved walk](docs/operations/AGENT_MCP.md#rehearse-an-inventory-handoff) |
 | Connect an assistant | [Ask Companion](docs/operations/SCENE_COMPANION.md) · [Scoped MCP access](docs/operations/AGENT_MCP.md) |
+| Test a device | [Capture and recovery checklist](docs/testing/SCAN_CONTROLS.md) · [Ask and camera evidence](docs/testing/ASK_SPATIAL_REHEARSAL.md) · [Record a result](docs/change-evidence.md) |
+| Test the next release | [0.2.4 build 34](docs/release/README.md) · [Location during a walk](docs/release/location-behavior.md) · [Load tests](docs/release/device-load.md) · [Campaign and short films](docs/release/marketing.md) |
 | Plan a change | [Product model](docs/product/PLACE_SCAN_DESIGN.md) · [Architecture](docs/architecture.md) · [Release gates](docs/roadmap.md#release-gates) |
 
 
 ---
 
 ## Builds
+
+**Candidate 0.2.4** uses build 34 for iPhone, Android, WebXR and Quest. The [release guide](docs/release/README.md) separates store packages from compatibility builds and lists the checks needed for each. For a quick checkout check, run `node scripts/release/rehearse.mjs --check` using [.node-version](.node-version). [Version tests](tests/unit/node/native_release.test.ts) · [Release checks](tests/unit/node/release_rehearsal.test.ts)
 
 The iPhone app and the Android ARCore app are named **Companion Scan**, as the app's own help says. Every other
 build is named **Scan** plus what sets it apart from the other builds on the same device, and the desktop app is
@@ -81,7 +86,7 @@ counts as verified only when someone ran it on the hardware and read the output 
 |---|---|---|
 | **Web, 8th Wall**: iPhone and iPad Safari | Use the Safari browser path and test camera access on the intended device. A Playwright profile covers layout only. | [web-8thwall.md](docs/targets/web-8thwall.md) |
 | **Web, WebXR**: Android Chrome with ARCore, Meta Quest Browser | Check for an immersive session and available tracking before starting. Test camera access separately. | [web-webxr.md](docs/targets/web-webxr.md) |
-| **Android app, ARCore**: the Capacitor shell with `ScanAR`, native first, then 8th Wall, then WebXR | Signed phone QA build from [the XR update](https://github.com/companionintelligence/Companion-Scan/pull/536). 49 JVM tests passed. Confirm ARCore tracking, finish and reopen on a real phone. | [android-arcore.md](docs/targets/android-arcore.md) |
+| **Android app, ARCore**: the Capacitor shell with `ScanAR`, native first, then 8th Wall, then WebXR | The [Galaxy Z Fold7 run](docs/targets/android-arcore.md#status) covered scanning, alignment and saving on 2026-12-15 and 16. Repeat tracking, finish and reopen on the exact build being released. | [android-arcore.md](docs/targets/android-arcore.md) |
 | **Android app, 8th Wall**: the same shell built with `VITE_AR_RUNTIME=8thwall` | Optional variant built with `npm run build:8thwall` in `mobile/`. Earlier Android emulator evidence is in the target guide. Repeat camera and tracking checks on hardware. | [android-8thwall.md](docs/targets/android-8thwall.md) |
 | **Android app, WebXR only**: the same shell built with `VITE_AR_RUNTIME=webxr`, for XREAL Aura and PICO | Signed WebXR QA build with 49 JVM tests passed. Confirm the runtime exposes WebXR. On the previously tested XREAL Aura the WebView did not. Check the headset browser and manual path separately. | [android-webxr.md](docs/targets/android-webxr.md) |
 | **Meta Quest app** on the Meta Spatial SDK (`meta/`) | A Quest 3 paired and uploaded a walk on 2026-12-14. Verify the new wrist panel, live tags, room planes and saved sync points in passthrough. | [meta-quest.md](docs/targets/meta-quest.md) |
@@ -91,8 +96,7 @@ counts as verified only when someone ran it on the hardware and read the output 
 What simulators, emulators and test harnesses showed on 2026-12-07/08, for these and for the Unity, Mapper and
 Probe builds, is in [DEVICE_TESTING.md](docs/testing/DEVICE_TESTING.md#simulator-and-emulator-run-2026-12-07-and-2026-12-08).
 
-The desktop and Android apps are published only as GitHub pre-releases, and no app is in an app
-store. How they are built and released: [docs/targets/README.md](docs/targets/README.md#releases).
+Check the [build and distribution paths](docs/targets/README.md#releases) and [candidate scope](docs/roadmap.md#release-gates) before installing. Verify the package, signature and version against the intended channel. Record the upload, availability to testers, review and public release separately. [Release evidence](docs/change-evidence.md)
 
 ### Names on each surface
 
@@ -147,7 +151,7 @@ cd Companion-Scan
 export ONNXRUNTIME_NODE_INSTALL_CUDA=skip   # onnxruntime-node's CUDA download answers 404
 npm ci             # not `npm install` — an in-place install has corrupted this tree before;
                    # the symptom is a phantom Playwright "two different versions" error
-npm start          # API server (:8000) + Vite dev server (:5173, self-signed HTTPS), together
+ALLOW_DEV_ORIGINS=1 npm start   # localhost development, API :8000 and HTTPS :5173
 ```
 
 It needs Node 26 (see [Requirements](#requirements)). `npm start` uses `concurrently` to run the
@@ -743,21 +747,19 @@ server: [docs/targets/server.md](docs/targets/server.md).
 
 ### First-run setup status and settings
 
-The second step of the first-run overlay lists three things about this install. Each row comes from an endpoint on the scanner's own origin (in the apps, on the Scan server set on the device; see below). The status rows contact no third-party host and show no address or key. The one exception is the apps' Server row, which names the host the person typed.
+On a new phone choose **Sign in with Companion Account** or **Type the address**. In a configured app, open **Settings** and check **Your server**, **Naming things** and **Companion Memory**. Open **Details** under the server for a closer look. **Account** appears when sign-in is enabled. [First run](tests/mock-footprint-first-run.spec.ts) · [Settings](tests/mock-footprint-settings.spec.ts) · [Account](tests/mock-pair-entry.spec.ts)
 
-| Row | Read from | What it says |
+| Check | Read from | What to verify |
 |---|---|---|
-| Companion Memory | `GET /memory/status` | Connected, set up but not reachable, or not connected. Not connected points to Companion Hub. |
-| Model | `GET /health` (`model`, `engineLoadState`) | The server model and its load state. Server inference needs a loaded model. [Quest photo tags](docs/targets/meta-quest.md#review-photo-tags) run on the headset independently. |
-| Sign-in | `GET /authenticate/status`, then `GET /authenticate/whoami` while sign-in is on | "Sign in with Companion Account" when sign-in is on, or "Off on this install." "Signed in." and a Sign out button once the server takes the page's session: a browser's cookie, or the token a phone or desktop app holds. Sign out ends a browser's session with `POST /authenticate/logout`; an app sends that route each token it holds for the server, revokes its Companion Portal sign-in at the Portal, and forgets its tokens (`tests/unit/node/ftue_status.test.ts`, `tests/unit/node/portal_device_sign_in.test.ts`; [mobile/README.md](mobile/README.md#companion-account-sign-in)). |
-
-A row reads "Status unavailable." when its endpoint does not answer. When none of the three answers, as on the static public site, one Server row replaces them: "None answered. Sign-in, saved projects and object labels need one." Reading the Companion Memory row makes the server probe the configured Companion Memory once: an empty-batch POST with a five-second timeout.
+| Companion Memory | `GET /memory/status` | Check the connection independently of the Scan server. See [Hub setup](docs/operations/COMPANION_HUB.md). |
+| Model | `GET /health` (`model`, `engineLoadState`) | Check the server model and load state. [Quest photo tags](docs/targets/meta-quest.md#review-photo-tags) run on the headset independently. |
+| Sign-in | `GET /authenticate/status`, then `GET /authenticate/whoami` while sign-in is on | Confirm the current account before sending a scan. See the [sign-in tests](tests/unit/node/portal_device_sign_in.test.ts) and [mobile guide](mobile/README.md#companion-account-sign-in). |
 
 `engineLoadState: ready` means Ollama answered and a model was resolved. It does not mean a capture has run. The engine loads when the server starts. With `ollama` or `grounding-dino`, a load that failed is tried again when a capture comes, at least 10 s after it failed, so Ollama may start after the server does.
 
 #### The Scan server in the Android, iOS and desktop apps
 
-The apps have no server of their own. They talk to the person's own Scan server, such as the one on their Companion Hub, and its address is set on the device. In the Android and iOS apps a Server row comes first on the second step: "None set" with an Add server control, the server's host with a Change control, or the host followed by "did not answer". The control opens a form that tests the address (`GET /health`) and saves it. The editor has the same form in its Account menu (Set a Scan server, or Change the Scan server once one is set) and asks for an address when none is set. The phone apps also end the list with Legal notices (and the editor's Account menu has it too), which shows Companion Scan's licence, the Niantic Spatial XR Engine notice in the apps that bundle the engine, Google's ARCore notice in the Android app, and the licences of the other third-party software in the app (`src/ui/legal-notices.ts`). The desktop app opens the editor and never shows the first-run screen, so its Account menu holds all of this: the Scan server, Legal notices and the account control that signs in. Either way the address is kept in the app's storage (`companion-scan-server`, `src/shared/api-base.ts`), and saving a different server drops the session token, which belongs to the old one. A build can name a default server with `VITE_API_BASE`; an address saved on the device wins over it. The hosted web app never reads the saved address, so the public site behaves as it always has.
+The apps have no server of their own. They talk to the person's own Scan server, such as the one on their Companion Hub, and its address is set on the device. On a phone, **Type the address** checks the server with `GET /health` when you choose **Connect**. On a paired phone use **Settings → Account** to review sign-in without signing out. The installed desktop editor asks for an address when none is set. Its Account menu includes server settings, sign-in and legal notices. See [phone setup](mobile/README.md#server-address), [editor setup](desktop/README.md) and [notices](tests/unit/node/third_party_notices.test.ts). Either way the address is kept in the app's storage (`companion-scan-server`, `src/shared/api-base.ts`), and saving a different server drops the session token, which belongs to the old one. A build can name a default server with `VITE_API_BASE`; an address saved on the device wins over it. The hosted web app never reads the saved address, so the public site behaves as it always has.
 
 Only `https://` addresses are accepted, and an address is an origin: no path, query or user name. Plain `http` is refused rather than allowed, because no documented setup needs it. A Companion Hub serves its apps over HTTPS, a self-hosted server on a tailnet uses a `tailscale cert` certificate ([docs/operations/DEPLOY.md](docs/operations/DEPLOY.md)), and the phone browser already needs HTTPS for the camera. The Android app refuses cleartext and mixed content (`mobile/capacitor.config.ts`), the desktop app's content security policy allows only `https:` and `wss:` to remote hosts, and the session token must not cross a network in clear text. A server that only answers plain `http` on a LAN needs TLS in front of it before the apps can use it. The one exception is a Scan server on the desktop app's own computer: when the person signs in at the Companion Portal and the Portal lists their Scan server as reached on that machine alone, at `http://localhost:<port>` (a self-hosted server added there as on this computer), the desktop app uses it, since no network is crossed and its content security policy admits `http://localhost:*`. That policy does not admit `http://127.0.0.1` or `http://[::1]`, so add such a server on the Portal as `http://localhost:<port>`, or with https. An address typed in is https in every app, and the phone apps never use a server listed on the computer it runs on (`tests/unit/node/portal_device_sign_in.test.ts`, `tests/unit/node/api_base.test.ts`).
 

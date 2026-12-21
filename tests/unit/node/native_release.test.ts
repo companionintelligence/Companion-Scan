@@ -7,31 +7,109 @@
  * Run: npm run test:native-release
  */
 import test from 'node:test'
+import { spawnSync } from 'node:child_process'
 import assert from 'node:assert/strict'
 import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { androidVersionCode, appVersions, iosBuildNumber, versionProblems } from '../../../scripts/native/check-versions.mjs'
+import { androidVersionCode, apkVersionProblems, appVersions, iosBuildNumber, questVersionCode, versionProblems } from '../../../scripts/native/check-versions.mjs'
 import { runStep, stepScript } from './support/workflow-steps.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
 const read = (path: string) => readFileSync(join(ROOT, path), 'utf8')
 
-test('the desktop, Android and iOS apps are all 0.2.2, written the same in all seven places', () => {
+const releaseVersion = '0.2.4'
+const releaseBuild = 34
+const releaseTag = 'v' + releaseVersion
+const badging = (suffix = '') => `package: name='com.companionintelligence.scan${suffix}' versionCode='${releaseBuild}' versionName='${releaseVersion}' compileSdkVersion='36'`
+
+test('server, desktop, Android, Quest, iOS and diagnostics agree on the release version and build', () => {
   const versions = appVersions()
-  assert.equal(Object.keys(versions).length, 7)
-  for (const [file, version] of Object.entries(versions)) assert.equal(version, '0.2.2', file)
-  assert.equal(androidVersionCode(), 15, 'headset sign-in and Finish are build 15 of 0.2.2')
-  assert.equal(iosBuildNumber(), 15, 'the iOS build number is the Android versionCode, so one bump raises both')
+  for (const [file, version] of Object.entries(versions)) assert.equal(version, releaseVersion, file)
+  assert.equal(androidVersionCode(), releaseBuild)
+  assert.equal(questVersionCode(), androidVersionCode())
+  assert.equal(iosBuildNumber(), androidVersionCode())
   assert.deepEqual(versionProblems(), [])
 })
 
 test('a release tag must be v and the apps\' version, with no suffix the MSI installer would refuse', () => {
-  assert.deepEqual(versionProblems('v0.2.2'), [])
-  assert.match(versionProblems('v0.2.3').join(), /does not match the apps' version 0\.2\.2/)
+  assert.deepEqual(versionProblems(releaseTag), [])
+  assert.match(versionProblems('v0.0.0').join(), /does not match the apps' version/)
   assert.match(versionProblems('0.2.0').join(), /is not v and a plain x\.y\.z version/)
   assert.match(versionProblems('v0.2.0-alpha.1').join(), /is not v and a plain x\.y\.z version/)
+})
+
+test('the preflight rejects a stale artifact source even if every other file agrees', () => {
+  const ios = 'mobile/ios/App/App.xcodeproj/project.pbxproj'
+  const quest = 'meta/app/build.gradle.kts'
+  const drift = (file: string, pattern: RegExp, change: string) =>
+    versionProblems(undefined, (path: string) => path === file ? read(path).replace(pattern, change) : read(path)).join()
+  assert.match(drift(quest, /versionName = "[^"]+"/, 'versionName = "0.1.1"'), /meta\/app\/build.gradle.kts/)
+  assert.match(drift(quest, /versionCode = \d+/, 'versionCode = 1'), /Quest versionCode/)
+  assert.match(drift(ios, /MARKETING_VERSION = [^;]+;/, ''), /MARKETING_VERSION/)
+  assert.match(drift(ios, /CURRENT_PROJECT_VERSION = \d+;/, ''), /CURRENT_PROJECT_VERSION/)
+  assert.match(drift(ios, /CURRENT_PROJECT_VERSION = \d+;/, 'CURRENT_PROJECT_VERSION = 1;'), /CURRENT_PROJECT_VERSION/)
+  assert.match(drift('src/shared/diagnostics.ts', /VITE_SCAN_RELEASE [^)]*/, "VITE_SCAN_RELEASE ?? '0.0.0'"), /diagnostics.ts/)
+  assert.match(drift('package.json', /"version": "[^"]+"/, '"version": "0.0.0"'), /package.json/)
+  for (const app of ['', 'desktop', 'mobile']) {
+    const lock = app ? app + '/package-lock.json' : 'package-lock.json'
+    assert.match(drift(lock, /"version": "[^"]+"/, '"version": "0.0.0"'), /package-lock.json/)
+    assert.match(drift(lock, /(""\s*:\s*\{[^}]+?"version": )"[^"]+"/, '$1"0.0.0"'), /root package/)
+  }
+})
+
+test('the preflight CLI never silently skips a requested tag check', () => {
+  const script = join(ROOT, 'scripts/native/check-versions.mjs')
+  for (const args of [['v0.0.0'], ['--tag'], ['--tag', 'v0.0.0'], ['--tag', releaseTag, 'extra']]) {
+    const result = spawnSync(process.execPath, [script, ...args], { encoding: 'utf8' })
+    assert.equal(result.status, 1, args.join(' '))
+    assert.match(result.stderr, /Usage:|does not match/)
+  }
+})
+
+test('APK verification covers each Android ID, rejects stale and debug packages and only needs that Gradle project', () => {
+  for (const [variant, suffix] of [['phone', ''], ['headset', '.webxr'], ['8thwall', '.eighthwall'], ['quest', '.quest']] as const) {
+    const source = (path: string) => {
+      assert.equal(path, variant === 'quest' ? 'meta/app/build.gradle.kts' : 'mobile/android/app/build.gradle')
+      return read(path)
+    }
+    const badge = badging(suffix)
+    const check = (text: string) => apkVersionProblems(variant, text, source).join()
+    assert.equal(check(badge), '')
+    assert.match(check(badge.replace('scan', 'scan.other')), /package/)
+    assert.match(check(badge.replace(`versionCode='${releaseBuild}'`, "versionCode='1'")), /versionCode/)
+    assert.match(check(badge.replace(releaseVersion, '0.0.0')), /versionName/)
+    assert.match(check(badge + '\napplication-debuggable'), /debuggable/)
+    assert.match(check(badge + '\n' + badge), /one package line/)
+    assert.match(check(''), /one package line/)
+  }
+  assert.match(apkVersionProblems('unknown', '').join(), /unknown Android variant/)
+})
+
+test('the badging CLI checks the built artifact and fails a phone packaged for the headset channel', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'scan-badging-'))
+  try {
+    const file = join(dir, 'badging.txt')
+    writeFileSync(file, badging())
+    const run = (variant: string) => spawnSync(process.execPath,
+      [join(ROOT, 'scripts/native/check-versions.mjs'), '--badging', variant, file], { encoding: 'utf8' })
+    assert.equal(run('phone').status, 0)
+    const wrong = run('headset')
+    assert.equal(wrong.status, 1)
+    assert.match(wrong.stderr, /expected package .*\.webxr/)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('release jobs compare aapt2 output against the version and target before staging an APK', () => {
+  const check = 'node scripts/native/check-versions.mjs --badging '
+  for (const [file, variant] of [['android-release', '"$VARIANT"'], ['native-release', 'phone']]) {
+    const workflow = read(`.github/workflows/${file}.yml`)
+    const dump = workflow.indexOf('dump badging "$apk" > badging.txt')
+    assert.ok(dump >= 0 && workflow.indexOf(check + variant + ' badging.txt') > dump, file)
+  }
 })
 
 test('the Android release build signs only from the environment or keystore.properties, all or nothing', () => {
@@ -74,14 +152,14 @@ test('the notes say everything the release policy asks, whatever signed the APK'
     const notes: string = releaseNotes({ version: '0.2.0', signing, cert: 'ab'.repeat(32), commit: 'deadbeef' })
     assert.doesNotMatch(notes, /\{\{/, `${signing}: every placeholder filled`)
     const policy: Array<[RegExp, string]> = [
-      [/pre-release, not a store build/, 'a pre-release, not a store build'],
+      [/GitHub pre-release[\s\S]*Check availability in each store separately/, 'separate the download from a store release'],
       [/SmartScreen[\s\S]*More info\*\*, then \*\*Run anyway/, 'SmartScreen'],
       [/right-click \(or Control-click\)[\s\S]*\*\*Open\*\*[\s\S]*Open Anyway/, 'macOS Open and Open Anyway'],
       [/sudo apt install \.\/companion-scan_0\.2\.0_linux-amd64\.deb/, 'deb'],
       [/sudo dnf install \.\/companion-scan_0\.2\.0_linux-x86_64\.rpm/, 'rpm'],
       [/allow installs from the browser or file manager/, 'Android sideloading'],
       [/signed with a different key, uninstall this one first/, 'a differently signed build needs an uninstall'],
-      [/need your own Scan server[\s\S]*docs\/operations\/COMPANION_HUB\.md/, 'the user\'s own Scan server, with the Hub docs'],
+      [/need a compatible Scan server[\s\S]*docs\/operations\/COMPANION_HUB\.md/, 'the user\'s own Scan server, with the Hub docs'],
       [/AR capture in the Android app has been tried on one phone/, 'AR tried on one phone only'],
       [/desktop app is the editor and viewer only/, 'desktop is the editor and viewer'],
     ]
@@ -99,7 +177,9 @@ test('the release workflow: manual only, every build first, gh and no release ac
   const uses = [...wf.matchAll(/uses: (\S+)/g)].map((m) => m[1]!)
   assert.ok(uses.length > 0)
   for (const action of uses) assert.match(action, /^actions\/[\w-]+@[0-9a-f]{40}$/, `${action}: GitHub's own actions only, pinned to a commit`)
-  assert.doesNotMatch(wf, /VITE_API_BASE|VITE_[A-Z_]+:/, 'no server address or other VITE_ value is built in')
+  const publicDsn = '  VITE_SENTRY_DSN: ${{ vars.SENTRY_DSN }}'
+  assert.ok(wf.split('\n').includes(publicDsn), 'the optional public ingest DSN comes from the repository variable')
+  assert.doesNotMatch(wf.replace(publicDsn, ''), /VITE_API_BASE|VITE_[A-Z0-9_]+\s*[:=]/, 'no server address or other VITE_ value is built in')
   const secretLines = wf.split('\n').filter((line) => line.includes('secrets.'))
   assert.equal(secretLines.length, 8, 'the four release-key secrets, whether each is set and its value, and nothing else')
   assert.ok(secretLines.every((line) => /\$\{\{ [^}]*\bsecrets\.ANDROID_KEY(STORE_BASE64|STORE_PASSWORD|_ALIAS|_PASSWORD)\b/.test(line)))
@@ -196,7 +276,7 @@ test('the release key reaches the step that runs Gradle only in a run that signs
         chmodSync(join(dir, name), 0o755)
       }
       const env = stepEnv(android, 'Build the release APK', { inputs: { android_signing: signing, publish }, secrets })
-      const result = runStep(script, { cwd: dir, env: { ...env, TAG: 'v0.2.2', PATH: `${dir}:${process.env.PATH}` } })
+      const result = runStep(script, { cwd: dir, env: { ...env, TAG: releaseTag, PATH: `${dir}:${process.env.PATH}` } })
       const seen = (file: string) => (existsSync(join(dir, file)) ? readFileSync(join(dir, file), 'utf8') : '')
       return { ...result, env, gradle: seen('seen-env'), keystore: seen('seen-keystore'), mode: result.outputs.match(/^mode=(\w+)$/m)?.[1] }
     } finally {

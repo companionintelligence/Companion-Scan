@@ -526,7 +526,7 @@ dependencies = [
 
 [[package]]
 name = "companion-scan-desktop"
-version = "0.2.2"
+version = "0.2.4"
 dependencies = [
  "gethostname",
  "http-body-util",

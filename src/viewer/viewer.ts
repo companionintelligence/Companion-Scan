@@ -1,3 +1,4 @@
+import { installDiagnostics } from '../shared/diagnostics.ts'
 /**
  * The editor (served at /editor): the multi-scan world editor.
  *
@@ -5,6 +6,7 @@
  * scene, exposes per-layer visibility, and persists scan/object edits as
  * sidecar EditPatch records on the server coordinator.
  */
+installDiagnostics('editor')
 import * as THREE from 'three'
 import { matchesObjectFilter, parseObjectFilter } from './object-filter'
 import { displayLabel, findTerms, rankThings, labelOptions, type CatalogueItem } from './catalogue-filter'

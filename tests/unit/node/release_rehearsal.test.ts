@@ -1,0 +1,79 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { checkInputs, summarize, suites } from '../../../scripts/release/rehearse.mjs'
+
+const stdout = ['tests 2', 'pass 2', 'fail 0', 'cancelled 0', 'skipped 0', 'todo 0'].map(s => '# ' + s).join('\n')
+test('the release receipt requires an unambiguous complete run', () => {
+  assert.equal(summarize({ status: 0, stdout: stdout.replaceAll('\n', '\r\n') }).ok, true)
+  for (const invalid of ['', stdout + '\n# pass 2', stdout.replace('pass 2', 'pass 1'),
+    stdout.replaceAll(' 2', ' 0'), stdout.replace('fail 0', 'fail 1'), stdout.replace('todo 0','todo 1'),
+    stdout.replace('skipped 0', 'skipped 1'), stdout.replace('cancelled 0', 'cancelled 1')]) {
+    assert.equal(summarize({ status: 0, stdout: invalid }).ok, false)
+  }
+  for (const status of [1, null]) assert.equal(summarize({ status, stdout }).ok, false)
+  assert.equal(summarize({ status: 0, stdout, error: Error('timeout') }).ok, false)
+})
+
+test('each fixture belongs to exactly one group and all inputs exist', () => {
+  assert.deepEqual(checkInputs(), [])
+  const files = Object.values(suites).flat()
+  assert.equal(new Set(files).size, files.length)
+  assert.deepEqual(Object.keys(suites).sort(), ['access', 'evidence', 'immersive', 'packaging', 'privacy', 'review', 'solve', 'walk'])
+})
+
+test('release rehearsal uses read-only access, no signing or upload credentials and isolated browser fixtures', () => {
+  const workflow = (name: string) => readFileSync('.github/workflows/' + name + '.yml', 'utf8').replaceAll('\r', '')
+  const plan = workflow('release-rehearsal')
+  assert.match(plan, /on:\n  workflow_dispatch:\n\npermissions:\n  contents: read\n/)
+  assert.doesNotMatch(plan, /secrets\.|write-all|: write\b|persist-credentials: true/)
+  assert.match(plan, /fixtures:\n[\s\S]*runs-on: macos-latest[\s\S]*npm ci --prefix mobile/)
+  const quest = workflow('quest-release')
+  assert.match(quest, /:app:assembleRelease[\s\S]*quest_notices\.test\.ts[\s\S]*# skipped 0/)
+  assert.match(plan, /suite: \[companion, webxr\]/)
+  assert.match(plan, /--run "\$RUNNER_TEMP\/fixture-receipt.json"/)
+  for (const name of ['ios-release', 'android-release', 'quest-release', 'desktop-build', 'native-release', 'docker-publish']) {
+    assert.match(workflow(name), /node scripts\/release\/rehearse.mjs --check/, name)
+  }
+})
+
+test('the actual Play module must match the release, permission boundary and package', async () => {
+  const { spawnSync } = await import('node:child_process')
+  const base = '<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.companionintelligence.scan" android:versionName="0.2.4" android:versionCode="34">' +
+    '<uses-sdk android:targetSdkVersion="36"/><uses-permission android:name="android.permission.CAMERA"/>' +
+    '<uses-permission android:name="android.permission.INTERNET"/><uses-permission android:name="android.permission.RECORD_AUDIO"/>' +
+    '<uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/><uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>' +
+    '<uses-permission android:name="com.companionintelligence.scan.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"/><application/></manifest>'
+  const run = (input: string) => spawnSync('python3', ['scripts/release/play-manifest.py', '-', '0.2.4', '34'], { input, encoding: 'utf8' })
+  const valid = run(base)
+  assert.equal(valid.status, 0, valid.stderr)
+  for (const invalid of [
+    base.replace('scan"', 'scan.webxr"'), base.replace('0.2.4', '0.2.3'), base.replace('34', '33'),
+    base.replace('36', '35'), base.replace('CAMERA', 'RECORD_AUDIO'),
+    base.replace('<application', '<uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION"/><application'),
+    base.replace('ACCESS_COARSE_LOCATION', 'FOREGROUND_SERVICE_LOCATION'),
+    base.replace('ACCESS_FINE_LOCATION', 'ACCESS_COARSE_LOCATION'),
+    base.replace('<application/>', '<application><service android:foregroundServiceType="dataSync|location"/></application>'),
+    base.replace('<application', '<application android:debuggable="true"'),
+    base.replace('<application', '<application android:testOnly="true"'),
+  ]) assert.equal(run(invalid).status, 1)
+})
+
+test('draft campaign copy maps each edit to its captions and rejects unsafe or duplicate rows', async () => {
+  const { campaign, rows, csv } = await import('../../../scripts/release/campaign.mjs')
+  const all = rows()
+  assert.equal(all.length, 14)
+  assert.equal(new Set(all.map((p: Record<string, string>) => p.link)).size, all.length)
+  for (const p of all) {
+    assert.equal(p.status, 'draft')
+    assert.ok(p.video.startsWith(p.captions.replace('.srt', '-')))
+  }
+  assert.equal(csv().trim().split('\r\n').length, all.length + 1)
+  for (const bad of [{ copy: '  =1+1' }, { orientation: 'square' }, { time: '25:00' }, { day: -1 }, { film: 'other' }]) {
+    const altered = structuredClone(campaign)
+    Object.assign(altered.posts[0], bad)
+    assert.throws(() => rows(altered))
+  }
+  assert.throws(() => rows({ ...campaign, posts: campaign.posts.concat(campaign.posts[0]) }))
+  assert.throws(() => rows({ ...campaign, status: 'scheduled' }))
+})

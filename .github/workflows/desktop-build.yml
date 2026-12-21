@@ -43,6 +43,8 @@ permissions:
 # (v1.21.0, onnxruntime-linux-x64-gpu-1.21.0.tgz) now answers 404, which fails every `npm ci` on a Linux runner. No job here runs a
 # model, so none needs the CUDA execution provider: skipping it is what the installer's own switch is for.
 env:
+  # Public ingest address only. The client still requires local opt-in.
+  VITE_SENTRY_DSN: ${{ vars.SENTRY_DSN }}
   ONNXRUNTIME_NODE_INSTALL_CUDA: skip
 
 # A newer run cancels an older one, but never a signing run, which may be waiting for its
@@ -83,6 +85,8 @@ jobs:
           node-version-file: .node-version
       - name: Run release simulations
         run: npm run test:simulation
+      - name: Check release sources and test inventory
+        run: node scripts/release/rehearse.mjs --check
 
   build:
     needs: simulation

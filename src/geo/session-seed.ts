@@ -40,7 +40,7 @@ import {
   type SeedFix,
 } from '../world/georef.ts'
 import type { Quat, Vec3 } from '../world/types.ts'
-import type { CompassReading, CompassSource, PairedCompass } from './compass-heading.ts'
+import { bearingReferenceOf, type CompassReading, type CompassSource, type PairedCompass } from './compass-heading.ts'
 import type { GeoFix } from './geo-tracker.ts'
 
 /**
@@ -203,6 +203,7 @@ export class GeoSessionSampler {
         accuracy: best.accuracyM,
         altitudeM: best.altitudeM,
         bearing: snapshot?.bearing ?? null,
+        bearingReference: bearingReferenceOf(snapshot),
         fixedAt: new Date(this.startedAtMs + best.tS * 1000).toISOString(),
         address: sameCell ? snapshot!.address : null,
         displayAddress: sameCell ? snapshot!.displayAddress : null,

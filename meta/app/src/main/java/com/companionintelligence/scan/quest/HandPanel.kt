@@ -3,6 +3,7 @@ package com.companionintelligence.scan.quest
 import com.companionintelligence.scan.quest.pose.Quat
 import com.companionintelligence.scan.quest.pose.RigidPose
 import com.companionintelligence.scan.quest.pose.Vec3
+import com.companionintelligence.scan.quest.pose.angleBetween
 import com.companionintelligence.scan.quest.pose.lerpPose
 import kotlin.math.abs
 import kotlin.math.asin
@@ -57,9 +58,9 @@ object HandPanelPlacement {
     }
 }
 
-/** The wrist holds the panel. The opposite hand operates it. A briefly occluded wrist
- * keeps its last location. A sustained loss, resting controller or turn away moves the
- * controls into reach, on the chosen side for capture and box editing.
+/** The opposite hand operates the wrist menu. During a scan, a resting or missing
+ * wrist leaves the menu parked within reach. Only moving away from it or turning
+ * past it brings the menu back to the chosen side.
  */
 class HandPanelFollower(private val panelHeight: Double) {
     private var pose: RigidPose? = null
@@ -72,6 +73,7 @@ class HandPanelFollower(private val panelHeight: Double) {
     private var dock: Dock? = null
     private var gliding = false
     private var changingWrist = false
+    private var lastHeading: Vec3? = null
 
     private enum class Dock { WRIST, QR, RECORDING, REVIEW, START, PAIR, FRONT }
 
@@ -81,6 +83,7 @@ class HandPanelFollower(private val panelHeight: Double) {
 
     fun reset() {
         pose = null
+        lastHeading = null
         changeWrist()
     }
 
@@ -109,6 +112,12 @@ class HandPanelFollower(private val panelHeight: Double) {
         val right = rotation.rotate(Vec3.X)
         val up = rotation.rotate(Vec3.Y)
         val side = wrist.of(-1.0, 1.0)
+        // Pitch must not turn a resting controller into a raised hand. Near a
+        // vertical gaze, even a tiny pitch change can reverse projected yaw.
+        val flat = Vec3(forward.x, 0.0, forward.z)
+        val heading = if (flat.length() > .2) (flat * (1.0 / flat.length())).also { lastHeading = it }
+            else lastHeading ?: Vec3.Z
+        val lateral = Vec3.Y.cross(heading)
         val modal = when {
             readingQr -> Dock.QR
             pairing -> Dock.PAIR
@@ -116,28 +125,38 @@ class HandPanelFollower(private val panelHeight: Double) {
             else -> null
         }
 
-        fun inReach(centre: Vec3): Boolean {
+        // Keep a wider range once mounted, so noisy height and range at the edge
+        // cannot repeatedly switch the menu between wrist and standby.
+        fun inReach(centre: Vec3, mounted: Boolean): Boolean {
             val v = centre - head.position
             val distance = v.length()
-            return distance in 0.20..0.90 && v.dot(forward) > 0.61 * distance
+            return if (mounted) distance in .17..1.00 && v.y >= -.54 && v.dot(heading) > .33 * distance
+            else distance in .20..0.90 && v.y >= -.47 && v.dot(heading) > .40 * distance
         }
 
-        // A wider exit cone prevents toggling between wrist and standby at the
-        // edge of the view. Never animate from behind or through the wearer.
+        // Detached recording controls stay world-fixed until the wearer leaves
+        // comfortable reach. Looking down at a floor mark is not a turn away.
+        fun parked(centre: Vec3): Boolean {
+            val v = centre - head.position
+            return v.length() in .26..0.60 && v.y in -.40..0.17 && v.dot(heading) > .46 * v.length()
+        }
+
         fun safe(centre: Vec3): Boolean {
             val v = centre - head.position
             val distance = v.length()
             return distance in .17..1.05 && v.dot(forward) > .46 * distance
         }
 
-        fun blocksEdit(centre: Vec3): Boolean {
-            if (!editing) return false
-            val delta = centre - head.position
-            return abs(delta.dot(right)) < .179 && abs(delta.dot(up)) < .179
-        }
+        // Leave the centre clear at every pitch during sync and box editing.
+        // Measuring against eye up used to move the menu in and out of the ray
+        // when the wearer looked from the floor to the menu without moving a hand.
+        fun sideOffset(centre: Vec3) = (centre - head.position).dot(lateral) * side
+        fun blocksEdit(centre: Vec3) = editing && sideOffset(centre) < .16
 
-        val wristPose = if (modal == null && panelHand != null && (panelHand - head.position).length() in 0.23..0.85) {
-            HandPanelPlacement.aboveHand(panelHand, head.position, panelHeight).takeIf { inReach(it.position) }
+        val mounted = dock == Dock.WRIST
+        val wristRange = if (mounted) .20..0.92 else .23..0.85
+        val wristPose = if (modal == null && panelHand != null && (panelHand - head.position).length() in wristRange) {
+            HandPanelPlacement.aboveHand(panelHand, head.position, panelHeight).takeIf { inReach(it.position, mounted) }
         } else null
         // One isolated hand sample after a long loss must not pull a steady menu
         // back to the wrist. First placement and brief occlusions need no delay.
@@ -147,7 +166,9 @@ class HandPanelFollower(private val panelHeight: Double) {
             if (acquiringMs == null || nowMs - lastCandidateMs !in 0L..120L) acquiringMs = nowMs
             lastCandidateMs = nowMs
         }
-        val keep = current != null && safe(current.position) && !blocksEdit(current.position)
+        val keep = current != null && !blocksEdit(current.position) &&
+            (safe(current.position) || (mounted && inReach(current.position, true)) ||
+                (dock == Dock.RECORDING && parked(current.position)))
         val detached = modal ?: when {
             recording || editing -> Dock.RECORDING
             startScreen -> Dock.START
@@ -158,12 +179,15 @@ class HandPanelFollower(private val panelHeight: Double) {
         // hands clear it. Lowering a hand below the panel deliberately redocks it.
         if (keep && dock == detached && detached != Dock.QR) {
             val panelUp = current.rotation.rotate(Vec3.Y)
-            fun near(hand: Vec3?): Boolean {
+            fun near(hand: Vec3?, margin: Double): Boolean {
                 val delta = (hand ?: return false) - current.position
                 return delta.length() < REACH_M &&
-                    (detached == Dock.REVIEW || delta.dot(panelUp) >= -panelHeight / 2 - .055)
+                    (detached == Dock.REVIEW || delta.dot(panelUp) >= -panelHeight / 2 - margin)
             }
-            if (near(panelHand) || near(pressingHand)) detachedReachMs = nowMs
+            // The natural position of the panel wrist is just below the
+            // bottom edge. Do not mistake that pose for an endless reach.
+            val returning = wristPose != null && (wristPose.position - current.position).length() < .05
+            if ((!gliding && !returning && near(panelHand, .005)) || near(pressingHand, .055)) detachedReachMs = nowMs
             if (detachedReachMs?.let { nowMs - it in 0L..120L } == true) {
                 acquiringMs = null
                 return null
@@ -171,18 +195,29 @@ class HandPanelFollower(private val panelHeight: Double) {
         }
         detachedReachMs = null
         val attached = wristPose != null && (acquiringMs?.let { nowMs - it >= ACQUIRE_MS } ?: true)
-        if (changingWrist && acquire && !attached && keep) return null
+        // Hold the old pose while reacquiring instead of making a 90 ms detour
+        // via the head-relative standby point when a review closes.
+        if (acquire && !attached && keep) return null
         if (!attached && modal == null && dock == Dock.WRIST && keep &&
             nowMs - lastTrackedMs in 0L until LOST_GRACE_MS
         ) return null
         val mode = if (attached) Dock.WRIST else detached
+        if (mode == Dock.RECORDING && current != null && (mounted || dock == mode && !gliding) &&
+            parked(current.position) && !blocksEdit(current.position)) {
+            // End self-poke suppression after the tracking grace period. The
+            // now detached surface can be touched by either hand, in place.
+            dock = mode
+            gliding = false
+            holdFrom = null
+            return null
+        }
         val target = when (mode) {
             Dock.WRIST -> {
                 val tracked = requireNotNull(wristPose)
                 lastTrackedMs = nowMs
-                val goal = if (blocksEdit(tracked.position)) {
-                    val x = (tracked.position - head.position).dot(right)
-                    val centre = tracked.position + right * (side * .18 - x)
+                val offset = sideOffset(tracked.position)
+                val goal = if (editing && offset < .18) {
+                    val centre = tracked.position + lateral * (side * (.18 - offset))
                     RigidPose(centre, HandPanelPlacement.facing(centre, head.position))
                 } else tracked
                 // After a hand swap the operating hand is still under the old
@@ -201,13 +236,13 @@ class HandPanelFollower(private val panelHeight: Double) {
                 }
                 goal
             }
-            Dock.PAIR, Dock.FRONT -> HandPanelPlacement.inFront(head.position, forward)
+            Dock.PAIR, Dock.FRONT -> HandPanelPlacement.inFront(head.position, heading)
             else -> {
                 val offset = when (mode) {
                     Dock.QR -> forward * 0.67 - up * 0.23
-                    Dock.RECORDING -> forward * .51 + right * (side * .24) - up * .105
+                    Dock.RECORDING -> heading * .51 + lateral * (side * .24) - Vec3.Y * .105
                     Dock.REVIEW -> forward * HandPanelPlacement.FRONT_DISTANCE - up * .06
-                    else -> forward * HandPanelPlacement.FRONT_DISTANCE - up * .08
+                    else -> forward * HandPanelPlacement.FRONT_DISTANCE + right * (side * .14) - up * .08
                 }
                 val centre = head.position + offset
                 RigidPose(centre, HandPanelPlacement.facing(centre, head.position))
@@ -215,41 +250,34 @@ class HandPanelFollower(private val panelHeight: Double) {
         }
         holdFrom = null
         val changed = mode != dock
-        val next = if (current == null || !keep || modal != null) {
-            // QR must clear the optical centre immediately. Leave modal buttons
-            // fixed while the person reads or confirms a sharing decision.
-            val tolerance = when (mode) {
-                Dock.QR -> .065
-                Dock.PAIR -> .38
-                else -> .22
-            }
-            if (!changed && modal != null && current != null && (current.position - target.position).length() < tolerance) {
-                // Small head movements stay quiet. If the wearer steps back, bring
-                // the review within touching distance again once both hands clear.
-                if (mode == Dock.QR || (current.position - head.position).length() <= .60) return null
-            }
+        // The transparent QR reader alone must clear the camera's centre in
+        // the first frame. Leaving it follows the same path as other pages.
+        val next = if (current == null || mode == Dock.QR) {
+            if (!changed && current != null && (current.position - target.position).length() < .065) return null
             gliding = false
             target
         } else {
             if (!dtS.isFinite() || dtS <= 0.0) return null
             val distance = (current.position - target.position).length()
+            if (!changed && !gliding && modal != null && keep && (current.position - head.position).length() <= .60 &&
+                distance < (if (mode == Dock.PAIR) .38 else .22)) return null
             val quiet = when {
-                mode == Dock.WRIST && editing -> .03
+                mode == Dock.WRIST && editing && !gliding -> .03
+                mode == Dock.WRIST && !gliding -> .012
                 mode == Dock.WRIST -> .004
                 gliding -> .006
                 else -> .055
             }
             // Ignore small hand tremors. Once standby starts moving, let it
             // settle close to its destination instead of stopping at the edge.
-            val coarse = editing || (mode != Dock.WRIST && !gliding)
+            val coarse = editing || !gliding
             val aligned = abs(current.rotation.dot(target.rotation)) >= if (coarse) .999 else .99995
             if (!changed && distance < quiet && aligned) {
                 gliding = false
                 return null
             }
-            gliding = true
-            val smooth = lerpPose(current, target, follow(dtS))
-            if (safe(smooth.position) && !blocksEdit(smooth.position)) smooth else target
+            gliding = distance > .001 || !aligned
+            approach(current, target, head.position, dtS)
         }
         dock = mode
         pose = next
@@ -257,6 +285,26 @@ class HandPanelFollower(private val panelHeight: Double) {
     }
 
     private fun follow(dtS: Double) = 1.0 - exp(-dtS.coerceAtMost(.04) / FOLLOW_S)
+
+    /** Limit even the first frame after an occlusion or page change. For a big
+     * turn, rotate around the wearer before closing the remaining distance.
+     * A straight chord between opposite docks could cross the user's face. */
+    private fun approach(from: RigidPose, to: RigidPose, head: Vec3, dtS: Double): RigidPose {
+        val dt = dtS.coerceAtMost(.03)
+        val v = from.position - head
+        val goal = to.position - head
+        val dot = v.x * goal.x + v.z * goal.z
+        if (dot < 0) {
+            val yaw = atan2(v.z * goal.x - v.x * goal.z, dot)
+            val step = (yaw * follow(dtS)).coerceIn(-7 * dt, 7 * dt)
+            val turn = Quat.fromAxisAngle(Vec3.Y, step)
+            return RigidPose(head + turn.rotate(v), (turn * from.rotation).normalized())
+        }
+        val distance = (from.position - to.position).length()
+        val angle = angleBetween(from.rotation, to.rotation)
+        val fraction = minOf(follow(dtS), 4 * dt / distance.coerceAtLeast(.001), 9 * dt / angle.coerceAtLeast(.001))
+        return lerpPose(from, to, fraction)
+    }
 
     companion object {
         /** Unity's `followTime`: how quickly the panel catches up with the hand, in seconds. */

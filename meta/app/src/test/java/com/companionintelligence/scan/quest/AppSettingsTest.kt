@@ -45,6 +45,14 @@ class AppSettingsTest {
 
     private fun settings(key: SecretKey = KEY) = AppSettings(context, AesGcmBox({ key }))
 
+    @Test fun hideRoomSurvivesReopeningAndCanBeReversed() {
+        assertFalse(settings().roomHidden)
+        settings().roomHidden = true
+        assertTrue(settings().roomHidden)
+        settings().roomHidden = false
+        assertFalse(settings().roomHidden)
+    }
+
     @Test fun firstLaunchOffersQrUntilSkippedOrCompleted() {
         assertTrue(settings().offerPairingAtLaunch())
         assertTrue(settings().offerPairingAtLaunch())

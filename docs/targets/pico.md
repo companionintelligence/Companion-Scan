@@ -175,7 +175,7 @@ To use the actual apartment export, set `resources` to the PICO emulator’s `em
    asks. A device that `adb devices` lists as `unauthorized` is waiting for that answer.
 3. `adb install -r mobile/android/app/build/outputs/apk/debug/app-debug.apk`, built as on
    [android-webxr.md](android-webxr.md#build).
-4. Open Scan on the headset, and set the Scan server on the first-run screen's Server row.
+4. Open **Scan WebXR**. [Connect your server](../../mobile/README.md#server-address) and check the account before capture. Record the [tracking preview and browser attempt](../../tests/mock-pico-webxr.spec.ts) separately.
 
 ## First run on a PICO headset: what to record
 

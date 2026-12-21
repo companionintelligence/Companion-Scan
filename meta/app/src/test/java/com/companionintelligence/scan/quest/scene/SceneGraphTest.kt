@@ -192,6 +192,154 @@ class SceneGraphTest {
     }
 
     @Test
+    fun aBriefMapGapRechecksFixedTagsOnlyInTheOriginalRoom() {
+        val floor = RoomPlane(-1, "Floor", listOf(
+            Vec3(-3.0, -1.0, -1.0), Vec3(-3.0, -1.0, 4.0),
+            Vec3(3.0, -1.0, 4.0), Vec3(3.0, -1.0, -1.0),
+        ))
+        val room = listOf(floor)
+        scene.room(0, room, null)
+        frame(1, listOf(box(.5f, "book")))
+        val old = frame(300_000_000L, listOf(box(.425f, "book")),
+            head = RigidPose(Vec3.X * .30, Quat.IDENTITY))!!.anchors.single()
+        assertTrue(old.estimated)
+        scene.room(0, emptyList(), null)
+        assertNull(scene.snapshot(300_000_001L))
+        assertTrue(frame(600_000_000L, emptyList())!!.anchors.isEmpty())
+        scene.room(0, listOf(floor.copy(id = -2)), null)
+        assertTrue(frame(900_000_000L, emptyList())!!.anchors.isEmpty())
+        scene.room(0, emptyList(), null)
+        scene.room(0, room, null)
+        assertNull(scene.snapshot(1_000_000_000L))
+        val back = frame(1_300_000_000L, emptyList())!!
+        assertEquals(old.id, back.anchors.single().id)
+        assertTrue(back.liveLabels(null).isEmpty())
+        assertEquals(1, scene.fitCounts().restored)
+        scene.room(0, emptyList(), null)
+        scene.room(0, room, null)
+        assertTrue(frame(9_000_000_000L, emptyList())!!.anchors.isEmpty())
+    }
+
+    @Test
+    fun noParkedTagsSurviveATrackingChangeOrAnUpdatedOccluder() {
+        val wall = RoomPlane(-1, "Wall", listOf(
+            Vec3(-3.0, -1.0, 3.0), Vec3(3.0, -1.0, 3.0),
+            Vec3(3.0, 1.0, 3.0), Vec3(-3.0, 1.0, 3.0),
+        ))
+        repeat(2) { epoch ->
+            scene.begin(1)
+            scene.room(0, listOf(wall), null)
+            frame(1)
+            assertTrue(frame(2, listOf(box(.425f)), head = RigidPose(Vec3.X * .30, Quat.IDENTITY))!!
+                .anchors.single().estimated)
+            scene.room(0, emptyList(), null)
+            val updated = if (epoch != 0) wall else wall.copy(corners = wall.corners.map { it - Vec3.Z * 2.0 })
+            scene.room(epoch, listOf(updated), null)
+            assertTrue(frame(3, emptyList(), epoch)!!.anchors.isEmpty())
+            assertEquals(0, scene.fitCounts().restored)
+        }
+    }
+
+    private val doorway = listOf(
+        RoomPlane(-1, "Floor", listOf(
+            Vec3(-3.0, -1.6, -1.0), Vec3(-3.0, -1.6, 4.0),
+            Vec3(3.0, -1.6, 4.0), Vec3(3.0, -1.6, -1.0),
+        )),
+        RoomPlane(-2, "Door frame", listOf(
+            Vec3(-.5, -1.6, -1.0), Vec3(.5, -1.6, -1.0),
+            Vec3(.5, .5, -1.0), Vec3(-.5, .5, -1.0),
+        )),
+    )
+
+    private fun facingDoorway(mesh: RoomMesh? = null): SceneAnchor {
+        scene.begin(1)
+        scene.room(0, doorway, mesh)
+        frame(1, listOf(box(.5f, "book")))
+        return frame(300_000_000L, listOf(box(.425f, "book")),
+            head = RigidPose(Vec3.X * .30, Quat.IDENTITY))!!.anchors.single().also { assertTrue(it.estimated) }
+    }
+
+    @Test
+    fun sixSecondThresholdCrossingHoldsEstimatesWithoutReplayingPhotosOrChangingIds() {
+        val held = facingDoorway()
+        // Also create a bearing guide. Only the triangulated box should cross the gap.
+        repeat(2) { frame(500_000_000L + it, listOf(box(.8f, "plant"))) }
+        assertEquals(2, scene.snapshot(600_000_000L)!!.anchors.size)
+        val history = scene.history()
+        for ((i, distance) in listOf(.119, .140, .038).withIndex()) {
+            val eye = Vec3(.1, .0, -1.0 - distance)
+            scene.room(0, emptyList(), null, eye)
+            val t = 700_000_000L + 3_000_000_000L * i
+            val preview = frame(t, emptyList(), head = RigidPose(eye, Quat.IDENTITY))!!
+            assertEquals(held, preview.anchors.single())
+            assertTrue(preview.nodes.isEmpty() && preview.liveLabels(null).isEmpty())
+            assertTrue(preview.doorwayPreview)
+            assertEquals(held.wireframe(), overlayMarks(preview, null, emptyList(), eye).single().path)
+        }
+        assertEquals(history, scene.history())
+        scene.room(0, doorway, null)
+        assertEquals(held, scene.snapshot(7_000_000_000L)!!.anchors.single())
+        val back = frame(7_100_000_000L, emptyList())!!
+        assertTrue(!back.doorwayPreview)
+        assertEquals(held.id, back.anchors.single().id)
+        assertEquals(1, scene.fitCounts().restored)
+    }
+
+    @Test
+    fun doorwayCannotBridgeAChangedMapTrackingLossDistanceOrIndefiniteAbsence() {
+        val near = Vec3(0.0, 0.0, -1.14)
+        for (exit in listOf(null, Vec3(.7, .0, -1.0), Vec3(.0, .0, -1.6), Vec3(.0, .9, -1.1))) {
+            facingDoorway()
+            scene.room(0, emptyList(), null, near)
+            scene.room(0, emptyList(), null, exit)
+            assertNull(scene.snapshot(600_000_000L))
+            scene.room(0, doorway, null)
+            assertTrue(frame(900_000_000L, emptyList())!!.anchors.isEmpty())
+        }
+        facingDoorway()
+        scene.room(0, emptyList(), null, near)
+        scene.room(0, doorway.map { it.copy(id = it.id - 10) }, null)
+        assertNull(scene.snapshot(600_000_000L))
+        assertTrue(frame(900_000_000L, emptyList())!!.anchors.isEmpty())
+        facingDoorway()
+        scene.room(0, emptyList(), null, near)
+        scene.room(1, emptyList(), null, near)
+        assertNull(scene.snapshot(600_000_000L))
+        facingDoorway()
+        scene.room(0, emptyList(), null, near)
+        assertNull(scene.snapshot(10_000_000_000L))
+        scene.room(0, doorway, null)
+        assertTrue(frame(10_100_000_000L, emptyList())!!.anchors.isEmpty())
+    }
+
+    @Test
+    fun aFullRoomStillShowsANewGuideAndReusesTheEarlierFixedMarkers() {
+        val moved = RigidPose(Vec3.X * .30, Quat.IDENTITY)
+        repeat(2) { n ->
+            val labels = (0..5).map { "fixed-${6 * n + it}" }
+            frame(1L + n * 2, labels.map { box(.5f, it) })
+            frame(2L + n * 2, labels.map { box(.425f, it) }, head = moved)
+        }
+        val fixed = scene.snapshot(4)!!.anchors
+        assertEquals(SceneGraph.MAX_ANCHORS, fixed.size)
+        assertTrue(fixed.all { it.estimated })
+        val turn = RigidPose(Vec3.ZERO, Quat.fromAxisAngle(Vec3.Y, Math.PI))
+        val tag = listOf(box(.5f, "book"))
+        val first = frame(100_000_000L, tag, head = turn)!!
+        assertEquals(fixed, first.anchors) // A single hit still cannot displace a marker.
+        val next = frame(450_000_000L, tag, head = turn)!!
+        assertEquals(listOf("book"), next.liveLabels(null))
+        assertEquals(SceneGraph.MAX_ANCHORS, next.anchors.size)
+        val guide = next.anchors.single { !it.estimated }
+        assertEquals(first.nodes.single().id, guide.id)
+        assertTrue(frame(800_000_000L, emptyList(), head = turn)!!.anchors.contains(guide))
+        // The camera turns back. An older estimate that temporarily lost its slot keeps its handle.
+        val back = frame(6_000_000_000L, listOf(box(.5f, fixed.first().label)))!!
+        assertEquals(fixed.map { it.id }, back.anchors.map { it.id })
+        assertEquals(fixed.first().id, back.nodes.single().id)
+    }
+
+    @Test
     fun noisyRoomIsBoundedAndASecondTrackDoesNotStealTheFirstSelection() {
         repeat(60) { i ->
             val tags = (1..8).map { box(.5f, "candidate ${i / 2}-$it") }

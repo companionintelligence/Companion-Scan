@@ -1,0 +1,32 @@
+[
+  {
+    "id": "desk-list", "title": "Moving the studio", "score": "core",
+    "shots": [
+      ["move", "studio-camera", "Moving the studio?\nCheck the desk.", 84],
+      ["ask", "studio-ask", "What did I tag\nat my desk?", 75],
+      ["evidence", "studio-evidence", "A chair and a monitor.\nBoth uncertain.", 102],
+      ["confirm", "studio-find", "Tap Find and check\nthe monitor yourself.", 99],
+      ["end", "brand-mark", "Explore Companion Scan.", 90]
+    ]
+  },
+  {
+    "id": "window-seat", "title": "A night for stargazing", "score": "memory",
+    "shots": [
+      ["stars", "window-camera", "Clear skies tonight.\nWhere’s the telescope?", 90],
+      ["search", "window-open", "In your scan,\ntap Find a tag.", 84],
+      ["choose", "window-picker", "Pick the telescope\nfrom your list.", 84],
+      ["match", "window-find", "There it is,\nright by the window.", 102],
+      ["end", "brand-mark", "Explore Companion Scan.", 90]
+    ]
+  },
+  {
+    "id": "one-room", "title": "One room for one week", "score": "core",
+    "shots": [
+      ["scope", "studio-camera", "Give your AI agent\njust one room.", 84],
+      ["place", "access", "Choose the studio,\nleave storage out.", 84],
+      ["expiry", "clients", "Set access\nto seven days.", 72],
+      ["agents", "clients", "Use MCP with Claude,\nOpenClaw or Hermes.", 120, "Use M C P with Claude, Open Claw or Hermes."],
+      ["end", "brand-mark", "Explore Companion Scan.", 90]
+    ]
+  }
+]

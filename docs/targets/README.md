@@ -1,10 +1,10 @@
 # Device targets
 
+[Release by channel](../release/README.md) · [Walk location](../release/location-behavior.md) · [Test reports and rollout checks](../release/device-load.md)
+
 [Scan a room](../product/SCAN_A_ROOM.md) · [Check the controls](../testing/SCAN_CONTROLS.md) · [Compare two walks](../paired-room.md) · [Store copy](../release/store-copy.md)
 
-Companion Scan captures a Place on a phone or a headset and sends it to one Scan server. A
-target is one way to run the capture side: a browser runtime, or an app built from this
-repository. The desktop app is the one target that does not capture: it is the editor and viewer.
+Companion Scan captures a Place on a phone or a headset and sends it to one Scan server. The browser, mobile apps and native Quest client have separate capture paths. The desktop app is the editor and viewer.
 On a Mac it can also train a splat of a captured scan ([desktop/README.md](../../desktop/README.md#solve-on-this-mac)).
 
 Each page says what the target is, what has run on a device and what has not, its entry points
@@ -37,10 +37,10 @@ For [the scanner revision in PR #536](https://github.com/companionintelligence/C
 | Target | Devices | AR runtime | Entry point | Status | Page |
 |---|---|---|---|---|---|
 | Web, 8th Wall | iPhone and iPad, Safari | the 8th Wall XR Engine (`public/xr.js`) | `/?project=default` | In code. The web bundle built at `9872ccb` on 2026-11-25 ([below](#builds-of-9872ccb-2026-11-25)), and the iPhone 15 and desktop Safari Playwright profiles pass on `npm run test:box`'s own servers. No run on an iPhone or iPad is recorded. | [web-8thwall.md](web-8thwall.md) |
-| Web, WebXR | Android Chrome with ARCore, Meta Quest Browser | WebXR `immersive-ar`; on a Quest in scene mode, with the headset's planes and meshes (Space Setup) | `/`, with 8th Wall behind it; `/webxr.html`; `/quest.html` on a Quest (scene mode) | In code, in the same bundle. On Android one session start was seen, and tracking was not reached. Quest support is documented, not verified; scene mode runs on the iwer emulator only. | [web-webxr.md](web-webxr.md) |
+| Web, WebXR | Android Chrome with ARCore, Meta Quest Browser | WebXR `immersive-ar`; on a Quest in scene mode, with the headset's planes and meshes (Space Setup) | `/`, with 8th Wall behind it; `/webxr.html`; `/quest.html` on a Quest (scene mode) | In code, in the same bundle. A [Galaxy Tab S8 Ultra test](../testing/DEVICE_TESTING.md#browser-ar-on-an-android-tablet-2026-12-08) saved camera frames and surface points with simulated labels. Quest support is documented, not verified; scene mode runs on the iwer emulator only. | [web-webxr.md](web-webxr.md) |
 | Android app, ARCore | Android phones and tablets | ARCore through `ScanAR` (its planes are the scan's room structure), then 8th Wall, then WebXR | the app (`mobile/`) | Built at `9872ccb` on 2026-11-25, with its 19 JVM unit tests ([below](#builds-of-9872ccb-2026-11-25)); Mobile Build ran on `main` at `bd80f58` (run 45330560945). It installs and starts on an Android 16 emulator, which has no ARCore. The [ARCore report](android-arcore.md#status) records a Galaxy Z Fold7 walk on 2026-12-15 and 2026-12-16. Repeat [Checklist E](../testing/DEVICE_TESTING.md#checklist-e--native-arcore-scan-android-app). | [android-arcore.md](android-arcore.md) |
 | Android app, 8th Wall | Android phones and tablets | 8th Wall only | the app, built with `VITE_AR_RUNTIME=8thwall` | Built at `9872ccb` on 2026-11-25; Mobile Build's 8th Wall job last ran on `main` at `bd80f58` (run 45330560945); `npm run build:8thwall` in `mobile/` makes it. It installs and starts on an Android 16 emulator. Not run on a device: Checklist E row 12. | [android-8thwall.md](android-8thwall.md) |
-| Android app, WebXR only | XREAL Aura (Android XR on its Compute Puck); PICO headsets (PICO OS 5 and 6) | WebXR only: no ARCore session, and no 8th Wall engine in the bundle. Whether the WebView has WebXR is per device: documented on PICO OS 6, not stated for Android XR or PICO OS 5 | the app, built with `VITE_AR_RUNTIME=webxr` | Built at `9872ccb` on 2026-11-25 (`npm run build:webxr` in `mobile/`, then Gradle), a debug APK of about 26 MB with no engine files. Mobile Build's job for it passed on 2026-11-24 at `da82b88` on `feat/xreal-aura-target`, merged as #308 (run 45480257543); it has not run on `main`. Installed on one XREAL Aura, whose WebView has no WebXR, so it cannot capture there. Where the WebView has no WebXR, the device's browser at `/webxr.html` is the capture path to try first. | [android-webxr.md](android-webxr.md); devices: [xreal-aura.md](xreal-aura.md), [pico.md](pico.md) |
+| Android app, WebXR only | XREAL Aura (Android XR on its Compute Puck); PICO headsets (PICO OS 5 and 6) | WebXR only: no ARCore session, and no 8th Wall engine in the bundle. Whether the WebView has WebXR is per device: documented on PICO OS 6, not stated for Android XR or PICO OS 5 | the app, built with `VITE_AR_RUNTIME=webxr` | Built at `9872ccb` on 2026-11-25 (`npm run build:webxr` in `mobile/`, then Gradle), a debug APK of about 26 MB with no engine files. Mobile Build's job for it passed on 2026-11-24 at `da82b88` on `feat/xreal-aura-target`, merged as #308 (run 45480257543). An earlier installation on [XREAL Aura](xreal-aura.md#status) lacked WebXR in its WebView. Where the WebView has no WebXR, the device's browser at `/webxr.html` is the capture path to try first. | [android-webxr.md](android-webxr.md); devices: [xreal-aura.md](xreal-aura.md), [pico.md](pico.md) |
 | Meta Quest app | Meta Quest 3 and 3S | Native Meta Spatial SDK, Camera2 passthrough | The app (`meta/`) | A Quest 3 paired and uploaded a walk on 2026-12-14. Check [live boxes and mapped planes](meta-quest.md#use-scene-on-quest) on the headset. | [meta-quest.md](meta-quest.md) |
 | iOS app | iPhone | ARKit through `ScanAR`, drawn in RealityKit's `ARView`, then 8th Wall | the app (`mobile/`) | Built for a device (development-signed) and for the Simulator at `9872ccb` on 2026-11-25 ([below](#builds-of-9872ccb-2026-11-25)); Mobile Build's Simulator job ran on `main` at `bd80f58` (run 45330560945). Repeat [Checklist D](../testing/DEVICE_TESTING.md#checklist-d--native-arkit-scan-ios-shell) on the candidate device build. | [ios.md](ios.md) |
 | Desktop app | Windows, macOS, Linux | none: no capture | the app (`desktop/`) | In code. The macOS app's *Solve on this Mac* has run on a synthetic capture on one Mac, not on a real one. Built by workflows run by hand: Desktop Build passed on `main` after wave 14 for Linux, Windows and macOS (runs 45327841063 and 45330563893). The universal macOS app built at `9872ccb` on 2026-11-25; a test copy with the one web client ran on a Mac on 2026-12-07/08. Sign-in has not run against a real Portal. | [desktop/README.md](../../desktop/README.md) |
@@ -49,7 +49,7 @@ For [the scanner revision in PR #536](https://github.com/companionintelligence/C
 On 2026-12-07/08 the targets, PICO apart, ran in simulators, emulators and test harnesses, none on a phone or headset:
 [DEVICE_TESTING.md](../testing/DEVICE_TESTING.md#simulator-and-emulator-run-2026-12-07-and-2026-12-08).
 
-Every capture target uses one contract, `ARProvider` (`src/ar/provider.ts`), so the scanner above
+The browser and Capacitor clients use one contract, `ARProvider` (`src/ar/provider.ts`), so the scanner above
 it does not change with the runtime. There are three providers: 8th Wall (`src/ar/eighthwall.ts`),
 WebXR (`src/ar/webxr.ts`) and native (`src/ar/native.ts`, ADR 0009). `src/main.ts` picks one when
 the page loads: in a browser, WebXR where it has an immersive AR session, with 8th Wall behind it, and
@@ -149,6 +149,8 @@ Server CI since wave 18) passed again; the server workflow had failed at `8deb26
 
 ## Releases
 
+Before installing, check the actual package and signature. The [Android variants](../../mobile/tests/native-config.test.mjs) now have distinct IDs. An [earlier headset prerelease](android-webxr.md#build) used the phone package ID. Keep the installed app, its unsent scans and its pairing intact if the package or signature differs. Use [the device checklist](../testing/SCAN_CONTROLS.md) and keep a separate [record per build](../change-evidence.md).
+
 The [GitHub pre-release workflow](../../.github/workflows/native-release.yml) packages desktop and Android builds.
 For signing and upload options see [Store builds](#store-builds) and [workflow checks](../../tests/unit/node/store_builds.test.ts).
 Verify distribution in the relevant console for the exact package and build number.
@@ -176,10 +178,9 @@ the notices. The Android release build signs from four environment variables or 
 
 ### Publishing a pre-release
 
-1. Set the next version in all seven places (the six of the desktop and Android apps, and the iOS
-   target's `MARKETING_VERSION`), and raise the Android `versionCode` and the iOS build number
-   (`CURRENT_PROJECT_VERSION`) by one, together.
-   `node scripts/native/check-versions.mjs` says whether they agree.
+1. Update the [native version sources](../../scripts/native/check-versions.mjs), including package locks, Quest,
+   both iOS configurations and the diagnostics fallback. Increment both Android codes and the iOS build together.
+   Run `node scripts/native/check-versions.mjs --tag v0.2.4` with the proposed tag and [rehearse the release](../release/README.md).
 2. Dispatch **Native Release** with the tag `v<version>` (for example `v0.2.0`; `v0.1.0` is the
    container pre-release), `publish` on, and `android_signing`: `auto` signs with the release key when the four
    repository secrets `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`
@@ -222,8 +223,7 @@ debuggable, and loads on 16 KB memory pages, which Google Play requires of updat
 
 Before each release, check the following against the candidate build.
 
-- Confirm the identifiers `computer.ci.scan.desktop` and `com.companionintelligence.scan`.
-  Keep the package and signing identity of any installed release.
+- Match the identifier to the artifact. The [desktop editor](../../desktop/src-tauri/tauri.conf.json) uses `computer.ci.scan.desktop`. The iPhone and default Android apps use `com.companionintelligence.scan`. Check [Android suffixes](../../mobile/tests/native-config.test.mjs) for 8W and WebXR. The [Quest release check](../../tests/unit/node/store_builds.test.ts) expects `com.companionintelligence.scan.quest` and a separate build number.
 - Run the [device checks](../testing/SCAN_CONTROLS.md) for each build. Record camera and sign-in results independently.
 - Verify desktop signatures and macOS notarization on the actual installers.
 - Check each upload, track and review state against the matching store record

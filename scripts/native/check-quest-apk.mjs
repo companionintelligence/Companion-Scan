@@ -15,6 +15,7 @@
 import { spawnSync } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
+import { apkVersionProblems } from './check-versions.mjs'
 import { zipNames } from './check-page-size.mjs'
 import { META_SDK_NOTICES_FILE, QUEST_NOTICES_DIR, ROOT, zipEntry } from './third-party-notices.mjs'
 
@@ -164,6 +165,7 @@ if (import.meta.main) {
   const xmltree = aapt2(tool, ['dump', 'xmltree', '--file', 'AndroidManifest.xml', apk])
   const size = statSync(apk).size
   const problems = questApkProblems({ badging, xmltree, size })
+  problems.push(...apkVersionProblems('quest', badging))
   if (size < MAX_APK_BYTES) problems.push(...questNoticeProblems(readFileSync(apk)))
   if (problems.length) {
     for (const problem of problems) console.error(`::error::${apk}: ${problem}`)

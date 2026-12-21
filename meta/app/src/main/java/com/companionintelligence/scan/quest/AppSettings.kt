@@ -66,6 +66,7 @@ class AppSettings(
     private val clockMs: () -> Long = { System.nanoTime() / 1_000_000L },
 ) : SignInStore, PortalStore, WithdrawalStore, ScanConsent.Store {
     private val prefs = context.getSharedPreferences("companion-scan-quest", Context.MODE_PRIVATE)
+    internal val diagnostics = QuestDiagnostics.create(prefs, BuildConfig.SENTRY_DSN)
 
     // The sealed values opened once and kept here, so the panel's four reads a second do not each go to the Keystore. Only
     // held for a moment (a map read or a swap): the panel reads them on the main thread while another thread seals.
@@ -100,6 +101,11 @@ class AppSettings(
     internal fun finishWelcome() {
         if (!prefs.getBoolean(KEY_WELCOME_DONE, false)) prefs.edit().putBoolean(KEY_WELCOME_DONE, true).apply()
     }
+
+    /** Honor an explicit Hide room even when Quest has already granted spatial access. */
+    var roomHidden: Boolean
+        get() = prefs.getBoolean(KEY_ROOM_HIDDEN, false)
+        set(value) = prefs.edit().putBoolean(KEY_ROOM_HIDDEN, value).apply()
 
     var serverAddress: String
         get() = prefs.getString(KEY_SERVER, "") ?: ""
@@ -439,6 +445,7 @@ class AppSettings(
 
     private companion object {
         const val TAG = "AppSettings"
+        const val KEY_ROOM_HIDDEN = "roomHidden"
         const val KEY_WELCOME_DONE = "welcomeCompleted"
         const val KEY_SERVER = "serverAddress"
         const val KEY_DATASET = "recordLocalDataset"

@@ -46,6 +46,8 @@ permissions:
 # onnxruntime-node's install script downloads a CUDA build that answers 404 on Linux x64 (see mobile-build.yml); no job
 # here runs a model.
 env:
+  # Public ingest address only. The client still requires local opt-in.
+  VITE_SENTRY_DSN: ${{ vars.SENTRY_DSN }}
   ONNXRUNTIME_NODE_INSTALL_CUDA: skip
 
 # A newer run cancels an older one, but never a signing run, which may be waiting for its environment's approval.
@@ -85,6 +87,8 @@ jobs:
           node-version-file: .node-version
       - name: Run release simulations
         run: npm run test:simulation
+      - name: Check release sources and test inventory
+        run: node scripts/release/rehearse.mjs --check
 
   build:
     needs: simulation
@@ -179,6 +183,7 @@ jobs:
           tools="$ANDROID_HOME/build-tools/35.0.0"
           apk=mobile/android/app/build/outputs/apk/release/app-release-unsigned.apk
           "$tools/aapt2" dump badging "$apk" > badging.txt
+          node scripts/native/check-versions.mjs --badging "$VARIANT" badging.txt
           EXPECTED_PKG="com.companionintelligence.scan"
           if [ "$VARIANT" = "headset" ]; then EXPECTED_PKG="com.companionintelligence.scan.webxr"; fi
           grep -q "^package: name='$EXPECTED_PKG' versionCode='$CODE' versionName='$VERSION'" badging.txt
@@ -188,6 +193,9 @@ jobs:
           node scripts/native/check-page-size.mjs --expect-libs "$apk"
       - name: Check the app bundle as Google Play will
         if: matrix.variant == 'phone'
+        env:
+          VERSION: ${{ steps.versions.outputs.version }}
+          CODE: ${{ steps.versions.outputs.code }}
         run: |
           set -euo pipefail
           aab=mobile/android/app/build/outputs/bundle/release/app-release.aab
@@ -195,6 +203,9 @@ jobs:
           jar="$RUNNER_TEMP/bundletool.jar"
           curl -fsSL -o "$jar" https://github.com/google/bundletool/releases/download/1.18.3/bundletool-all-1.18.3.jar
           echo "a099cfa1543f55593bc2ed16a70a7c67fe54b1747bb7301f37fdfd6d91028e29  $jar" | sha256sum -c -
+          java -jar "$jar" validate --bundle="$aab"
+          java -jar "$jar" dump manifest --bundle="$aab" > bundle-manifest.xml
+          python3 scripts/release/play-manifest.py bundle-manifest.xml "$VERSION" "$CODE"
           java -jar "$jar" dump config --bundle="$aab" > bundle-config.json
           grep -q PAGE_ALIGNMENT_16K bundle-config.json || { cat bundle-config.json; echo "::error::the app bundle does not ask Google Play for 16 KB page alignment"; exit 1; }
       - name: Gather the unsigned builds, with a throwaway-signed APK for a test install

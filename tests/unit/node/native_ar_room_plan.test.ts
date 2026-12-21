@@ -142,8 +142,8 @@ test('Save room takes the room before the save, only with Room on and a provider
     'nothing runs unless this walk allows an outline, Room is on and the native provider can')
   assert.match(capture, /roomForUpload = room\.room/)
   // Once the room capture has ended the session, the Person button says that AR stopped, as after a failure.
-  assert.match(capture, /if \(room\.outcome !== 'unavailable'\) \{\n\s*arStopped = true\n\s*autoCapture\.paused = true\n(\s*\/\/.*\n)*\s*if \(!clipRecorder\) setPersonCaptureUI\(false, ''\)\n\s*\}/,
-    'the Person button is told')
+  assert.match(capture, /if \(room\.outcome !== 'unavailable'\) \{\n\s*arStopped = true\n\s*locationWatch\.end\(\)\n\s*autoCapture\.paused = true\n(\s*\/\/.*\n)*\s*if \(!clipRecorder\) setPersonCaptureUI\(false, ''\)\n\s*\}/,
+    'ending AR closes the location window, pauses capture and updates the Person control')
   // The room rides on the End-scan save only: every other export of the page is what it was.
   const exports = [...main.matchAll(/exportToGLB\(\s*\{([^}]*)/g)].map((m) => m[1] ?? '')
   assert.ok(exports.length >= 3, `the page's exports were read (${exports.length})`)

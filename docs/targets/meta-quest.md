@@ -15,8 +15,11 @@ Plan: [wave 13](../factory/13-device-targets/README.md), tickets 0005 and 0006.
   - It turns passthrough on and uses the STAGE reference space.
   - It switches locomotion off, so the viewer pose is a physical head pose.
   - Its hand panel holds sign-in, capture controls, [Scene](#use-scene-on-quest) and the splat viewer.
-- **Frames** come from the left passthrough camera through Camera2, after the runtime permission
-  `horizonos.permission.HEADSET_CAMERA` (and `android.permission.CAMERA`) is granted.
+- **Frames** come from the left passthrough camera through Camera2. **Scan QR** and **Enable camera**
+  request missing camera permissions. The app checks `horizonos.permission.HEADSET_CAMERA` before
+  opening the camera and requests `android.permission.CAMERA` alongside it. See
+  [the permission flow](../../meta/app/src/main/java/com/companionintelligence/scan/quest/ImmersiveActivity.kt)
+  and [panel tests](../../meta/app/src/test/java/com/companionintelligence/scan/quest/ControlPanelScreensTest.kt).
   - The stream is YUV_420_888. The app asks for 1280×960; when the camera does not offer that
     size, it takes the offered size closest to it in area and says so on the panel
     (`chooseSize` in `capture/PassthroughCamera.kt`, the warning in `capture/CaptureController.kt`).
@@ -182,19 +185,24 @@ and [the notice generator tests](../../tests/unit/node/quest_notices.test.ts).
    Sign in there, select the approval method and keep the tab open. Leaving the page, switching methods
    or generating another QR cancels the pending invitation. **Enlarge QR code** keeps the same
    invitation. Use a fresh QR for each device.
-3. On first launch select **Scan QR**. After setup open **Settings**. If switching accounts, sign out
-   under **Account** first, then choose **Scan QR**. The guidance and six-digit comparison sit below
-   your line of sight. You can also choose **Enter code**, enter the HTTPS server address and the eight
-   letters below the QR, then select **Use code**. Check the server before selecting **Connect**.
+3. Choose **Scan QR** and grant camera access when prompted. The panel sits below your line of sight
+   so you can see the QR. To sign in without camera access, choose **Enter code**, enter the HTTPS server
+   address and eight letters below the QR, then choose **Use code**. Check the server before selecting
+   **Connect**. Without a computer, choose **Use phone** and approve a Companion Account code on your phone.
+   After setup, find **Scan QR** under **Settings** when signed out. To switch accounts, sign out under
+   **Account** first.
    See [panel tests](../../meta/app/src/test/java/com/companionintelligence/scan/quest/ControlPanelScreensTest.kt)
    and [placement checks](../../meta/app/src/test/java/com/companionintelligence/scan/quest/HandPanelTest.kt).
 4. With **Quick approval**, compare the six digits on both screens and approve on the computer.
    With **Scan server** or **CI-Portal**, compare the new letters and follow the approval link.
    Leave the original tab open until the device signs in.
-5. If you want mapped room outlines, [load the room](#use-scene-on-quest) before capture.
-   Select **Enable camera** if prompted. When the first camera frame arrives, use the square
-   **Start scan** button on the far left or press **X** on the left controller. If the camera
-   fails, choose **Retry camera**. Review the server and choose **Start + room** or **Photos only**.
+5. Select **Enable camera** if prompted. The app reuses granted camera access on return. After a denial,
+   allow the camera under Quest **Settings → Apps**. If opening fails, choose **Retry camera**.
+   For floor marks, choose **Allow room** if prompted. With spatial access and tracking, the idle scanner
+   [loads your saved Quest room](#use-scene-on-quest) automatically. Check the outline before starting.
+   Neither permission starts a walk.
+6. When the camera is ready, choose the square **Start scan** on the far left or press **X** on the left
+   controller. Review the server and choose **Start + room** or **Photos only**.
    The [room review](../../meta/app/src/test/java/com/companionintelligence/scan/quest/ControlPanelScreensTest.kt)
    comes forward. Wait for **REVIEW**, then tap the wide **Start + room** button with either
    hand. If you use the right controller, release **A**, then hold it until recording starts.
@@ -207,8 +215,9 @@ and [the notice generator tests](../../tests/unit/node/quest_notices.test.ts).
    and [wrist and reach tests](../../meta/app/src/test/java/com/companionintelligence/scan/quest/HandPanelTest.kt).
    Walk slowly around the room with overlapping views. Pause where the floor meets a wall and
    again where the ceiling meets a wall. Move between viewpoints to give the solver parallax.
-6. Choose **Stop & save** in the same square or press **B** on the right controller. Check the upload count and wait for
-   the saved confirmation. B never approves sharing room geometry. See the
+7. Choose **Stop & save** in the same square or press **B** on the right controller. For an incomplete
+   pair of floor marks, [finish the pair or save separately](#use-scene-on-quest). Check the upload count
+   and wait for the saved confirmation. B cannot approve sharing room geometry. See the
    [controller checks](../../meta/app/src/test/java/com/companionintelligence/scan/quest/StopShortcutTest.kt).
    A registered walk with at least eight keyframes queues the COLMAP camera solve. Check the
    job result and the GLB, since a missing [COLMAP runtime](../operations/COLMAP_SETUP.md)
@@ -216,9 +225,20 @@ and [the notice generator tests](../../tests/unit/node/quest_notices.test.ts).
 
 ### Wrist controls and object boxes
 
-Choose **Settings → Left wrist** or **Right wrist**. Raise that hand and point with the other.
-The [panel uses the tracked hand or controller](../../meta/app/src/test/java/com/companionintelligence/scan/quest/HandPanelTest.kt).
+Raise your left wrist by default. Choose **Settings → Left wrist** or **Right wrist** to switch.
+Use the other hand to point. **Settings → Controls** shows the [gesture guide](../../meta/README.md#hands-and-controllers)
+and labels beside raised controllers. X starts, Y opens Ask, B requests a stop and A places a mark during sync.
+The [panel follows your raised wrist](../../meta/app/src/test/java/com/companionintelligence/scan/quest/HandPanelTest.kt).
+During capture you can look down to aim at the floor. Resting your wrist or briefly losing tracking leaves
+the controls parked nearby. Tap detached controls with either hand. Raise your wrist to bring them back.
 A detected MX Ink stylus temporarily puts the controls on the opposite wrist.
+
+To select a button, point and [pinch thumb to index finger](../../meta/app/src/test/java/com/companionintelligence/scan/quest/HandPinchTest.kt),
+then release fully. For [shortcuts](../../meta/app/src/test/java/com/companionintelligence/scan/quest/HandShortcutsTest.kt)
+on supported hands, stay on the main panel and make a loose fist with the free hand away from the menu.
+Make two gestures within 0.9 seconds. Swipe your thumb along the curled index finger twice forward to
+start or twice back to request Stop. Tap twice to open Ask without sending. These shortcuts pause during
+marking and review.
 
 During a walk, aim at a box or its label and pinch, pull the trigger, or press the pen button.
 The [selection tint and hit target](../../meta/app/src/test/java/com/companionintelligence/scan/quest/scene/SceneRayTest.kt)
@@ -240,9 +260,10 @@ share one upright box. Open **Edit box**, or choose **Boxes** with nothing selec
    Place and optional Area you want to scan.
 2. On Quest open **Settings → Join room**. Enter all eight digits and choose **Join**. Check the server,
    Place, Area and walk label. Choose **Done**. If you picked the wrong room, choose **Leave room**.
-3. **Load room** and check that the measured floor covers the room. At **Start scan**, review the
-   destination and choose **Start + room**. The code sets the destination for one walk. **Photos only**
-   still files the walk there but omits its map, mesh and sync point.
+3. Choose **Allow room** if prompted. Wait for the Quest map and check that the measured floor covers
+   the room. At **Start scan**, review the destination and choose **Start + room**. The code sets the
+   destination for one walk. **Photos only** still files the walk there but omits its map, mesh and
+   sync point.
 4. For alignment, use **Sync point** on the same two floor marks in the same order as on the phone,
    at least 60 cm apart. If you see **Outside mapped floor**, return inside the outline. If it cuts
    through the room, finish the current walk, redo Quest Space Setup and reload the room before retrying.
@@ -256,17 +277,21 @@ and [map and retry checks](../../meta/app/src/test/java/com/companionintelligenc
 
 ### Use Scene on Quest
 
-1. **Optional room outlines.** While idle, open **Load room** or **Scene → Load room** on the hand panel.
-   Allow spatial data access when Quest asks. If no map is available, choose **Space Setup**
-   and follow the headset prompts. You can skip room access and still scan and see object boxes.
-   Choose **Hide room** while idle to remove the mapped outlines.
+1. **Optional room outlines.** Choose **Allow room** to grant spatial access. Once the camera and tracking
+   are ready, the [idle main panel](../../meta/app/src/test/java/com/companionintelligence/scan/quest/RoomSetupTest.kt)
+   reads the saved Quest room automatically. This keeps the map on the headset until you approve sharing.
+   If there’s no map, choose **Space Setup** and follow the headset prompts. For a failed read, choose
+   **Retry room**. **Check room** returns to the map while it loads. Press **Start scan** again to
+   review it. **Hide room** keeps outlines hidden until you choose **Load room** again. You can skip
+   room access and still capture photos and see object boxes.
 2. **Inspect a detection.** Hold an object in view for several frames and move sideways to give it a
    second viewpoint. Look at its wireframe box or a mapped plane and press **A** on the right controller. The selected
    outline turns yellow. With hands, open **Scene** and tap a box or select an entry under
    **Objects** or **Planes**. Choose **Clear** to remove the selection.
 3. **Review recent samples.** Choose **Freeze**, then **Previous** or **Next** to inspect
    recent detections. Capture and uploads continue. Choose **Go live** to return.
-   After **Stop & save**, you can review up to 20 samples taken at most once per second.
+   Once the server confirms the save, choose **Review** to inspect up to 20 recent tagged samples
+   taken at most once per second. Without local tags, the button stays **Scene**.
    These show numbered outlines. To see the underlying photos, [open the editor](#review-photo-tags).
 4. **Ask about a selection.** Choose **Ask**, then **What is it?**, **Where is it?** or **How many?**.
    Answers use the selected sample or mapped room on this headset. A camera answer reports the
@@ -284,7 +309,7 @@ and [map and retry checks](../../meta/app/src/test/java/com/companionintelligenc
    **Count tag** fill a draft. You can also dictate on a supported headset. Check the draft before **Send**.
    [Ask Companion](../operations/SCENE_COMPANION.md#guide-a-walk) can send the question and a summary of
    the walk to Scan and the Hub. **Find** opens a matching box in Scene. **Guide rescan** shows what
-   to try next. **Back** returns to the main panel. **Stop & save** ends the walk.
+   to try next. **Back** returns to the main panel. Use **Stop & save** to finish.
 
 6. **Check the next view.** After floor and ceiling views the app tracks eight headings near level.
    Turning in place can cover the headings while missing depth cues. If there is space to move, keep
@@ -292,13 +317,23 @@ and [map and retry checks](../../meta/app/src/test/java/com/companionintelligenc
    the current guidance. These prompts track camera poses and cannot verify a complete wall or surface.
    With the detector active, repeated very dark, bright or low-detail previews can also suggest a
    change of view. Flat surfaces may trigger the same tip as blur. A tip never discards a photo.
-7. **Include a floor plan.** Load the room before starting a connected walk. Check the server name,
-   surface count and floor preview. Choose **Start + room** for this walk. If the floor is missing, check
-   Space Setup and reload the room. **Photos only** starts without a map. **Back** cancels.
-   To align two scans, choose **Sync point**. Pinch a repeatable spot on the mapped floor, then a second
-   spot at least 60 cm away on the same floor to set the heading. Use the same two spots in the same order
-   on the other device. **Clear sync** removes the mark. Stay in the same room.
-   **Stop & save**, B or pausing the app sends the approved layout and any complete sync point automatically.
+7. **Include a floor plan.** Before a connected walk, check the server name, surface count and floor
+   preview. Choose **Start + room** to share outlines, edited boxes and any complete floor marks when
+   you finish. **Start + room + 3D mesh** also shares the mesh when available. **Photos only** skips
+   geometry and marks. **Back** cancels. If the floor is missing, check Space Setup and reload the room.
+   To align two scans, choose **Sync point**. Point at a repeatable spot on the measured floor. When
+   the ring says **Ready**, pinch thumb to index finger and release fully. A or the pointing trigger
+   selects the same ring. Repeat at least 60 cm away on the same floor. Use the same order on the other
+   device. **Edit sync → Remove sync** removes the pair. Stay in the same room.
+
+   If you stop a mapped walk without a complete pair, **Photos paused** means
+   [new photos stop](../../meta/app/src/test/java/com/companionintelligence/scan/quest/capture/CaptureGatesTest.kt)
+   while queued uploads can finish. Choose **Resume to mark floor** to begin, or **Resume to mark 2**
+   to keep the first mark and finish. Placement waits for floor tracking. **Resume scan** continues the
+   walk. To leave the walk separate, choose **Save without sync** or release B and press it again once
+   the [options are active](../../meta/app/src/test/java/com/companionintelligence/scan/quest/ControlPanelScreensTest.kt).
+
+   Pausing the app still stops immediately and sends the approved layout and any complete point.
    Wait for **room planes saved** and, if placed, **Sync point saved**. An unconfirmed mark needs checking
    in the editor. If tracking resets, the app skips the room. Reload the room and repeat the walk.
 8. **Optional room file.** With planes loaded and capture and upload finished, **Scene → Ask → Save map**

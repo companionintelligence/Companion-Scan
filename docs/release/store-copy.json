@@ -1,34 +1,34 @@
 {
   "apple_app_store": {
     "appName": "Companion Scan",
-    "description": "Walk through a room and revisit it later. See where you put a tool, check a furniture layout or leave a visual record for the next person working in the space.\n\n- Follow the prompts to include the floor, walls and ceiling. Check the coverage map for places you missed.\n- Review the objects Scan suggests. Correct a name or remove a mistaken tag.\n- Save the room and open it on a larger screen. Compare the floor plan with the 3D view.\n\nYou need a compatible camera. Connect to a Companion Scan server. Check the destination before scanning. Your selected server can be Companion-hosted or self-hosted. Processing depends on the services enabled there. Get permission before capturing a space. Verify measurements on site.",
+    "description": "Walk through a room and revisit it later. See where you put a tool, check a furniture layout or leave a visual record for the next person working in the space.\n\n- Follow the prompts to include the floor, walls and ceiling. Check the coverage map for places you missed.\n- Review the objects Scan suggests. Correct a name or remove a mistaken tag.\n- Ask Companion about a tag or get a suggestion for the next view on a compatible server. Check suggestions against the room.\n- Save the room and open it on a larger screen. Compare the floor plan with the 3D view.\n\nLocation is optional. If available, a saved scan can include coordinates. You need a compatible camera. Connect to a Companion Scan server. Check the destination before scanning. Your selected server can be Companion-hosted or self-hosted. Processing depends on the services enabled there. Get permission before capturing a space. Verify measurements on site.",
     "subtitle": "Map rooms and find objects",
-    "promotionalText": "Walk a room, check what you missed on the coverage map and revisit saved objects in 3D on a larger screen.",
+    "promotionalText": "What did you tag by the window? Open a saved room, find the tag and check its position against the scene. Ask Companion requires a compatible server.",
     "keywords": "floor plan,spatial,inventory,home,office,ar,walkthrough,furniture,layout",
-    "releaseNotes": "The camera has more room. Guidance sits next to the coverage map and the scan controls are grouped together."
+    "releaseNotes": "You can still scan without location. If you allow it, Scan now looks for a location fix only during the first minute of a walk. Opening review or leaving the app stops those requests. Saved scans also keep the distinction between true and magnetic north."
   },
   "google_play": {
     "appName": "Companion Scan",
-    "description": "Walk through a room and revisit it later. See where you put a tool, check a furniture layout or leave a visual record for the next person working in the space.\n\n- Follow the prompts to include the floor, walls and ceiling. Check the coverage map for places you missed.\n- Review the objects Scan suggests. Correct a name or remove a mistaken tag.\n- Save the room and open it on a larger screen. Compare the floor plan with the 3D view.\n\nYou need a compatible camera. Connect to a Companion Scan server. Check the destination before scanning. Your selected server can be Companion-hosted or self-hosted. Processing depends on the services enabled there. Get permission before capturing a space. Verify measurements on site.",
-    "shortDescription": "Walk a room, review object tags and explore your floor plan in 3D.",
-    "releaseNotes": "The camera has more room. Guidance sits next to the coverage map and the scan controls are grouped together."
+    "description": "Walk through a room and revisit it later. See where you put a tool, check a furniture layout or leave a visual record for the next person working in the space.\n\n- Follow the prompts to include the floor, walls and ceiling. Check the coverage map for places you missed.\n- Review the objects Scan suggests. Correct a name or remove a mistaken tag.\n- Ask Companion about a tag or get a suggestion for the next view on a compatible server. Check suggestions against the room.\n- Save the room and open it on a larger screen. Compare the floor plan with the 3D view.\n\nLocation is optional. If available, a saved scan can include coordinates. You need a compatible camera. Connect to a Companion Scan server. Check the destination before scanning. Your selected server can be Companion-hosted or self-hosted. Processing depends on the services enabled there. Get permission before capturing a space. Verify measurements on site.",
+    "shortDescription": "Map your room, find tagged objects and check what you missed.",
+    "releaseNotes": "You can still scan without location. If you allow it, Scan now looks for a location fix only during the first minute of a walk. Opening review or leaving the app stops those requests. Saved scans also keep the distinction between true and magnetic north."
   },
   "pico": {
     "appName": "Companion Scan",
-    "description": "Connect to your Scan server, allow the requested permissions and enter the room view. Follow the prompts, check coverage and review the objects you mark. Finish and exit to review the walk in the browser, then save it. Camera access and immersive features depend on your headset and runtime. If a camera is unavailable, use the manual controls offered on your device.\n\nYou need access to a Companion Scan server. Check the destination before scanning. Your selected server can be Companion-hosted or self-hosted. Processing depends on the services enabled there. Get permission before capturing a space. Verify measurements on site.",
-    "shortDescription": "Walk a room in a compatible headset and review it in your browser.",
-    "releaseNotes": "The room panel groups coverage, tags and sync controls. Finish and exit returns you to review the walk."
+    "description": "Explore a practice room on PICO 4 Ultra. Check the floor and ceiling, inspect the floor plan and try immersive preview in a compatible browser. Return to the window to review the room.\n\nIf camera access is unavailable, enter the sign-in code. A browser may track movement without providing images. In that case use preview and manual controls. Photo reconstruction requires captured images.\n\nYou need access to a Companion Scan server. Check the destination before scanning. Your selected server can be Companion-hosted or self-hosted. Processing depends on the services enabled there. Get permission before capturing a space. Verify measurements on site.",
+    "shortDescription": "Explore a practice room and inspect its floor plan on PICO 4 Ultra.",
+    "releaseNotes": "Explore a sample room and check its floor plan. When the runtime offers location and you allow it, the scanner limits requests to the first minute of a walk. Camera access depends on the runtime."
   },
   "meta_horizon": {
     "appName": "Scan for Quest",
     "description": "Choose a wrist for the controls. Start a walk, check how many images have reached your server and inspect the room map. Point at a tag to review its label or adjust the box. Set a sync point to help line up another walk. Choose Stop & save and check the result on your server.\n\nRoom geometry requires supported hardware, room setup and permission. Object suggestions can be wrong. Check the result before using it.\n\nYou need access to a Companion Scan server. Check the destination before scanning. Your selected server can be Companion-hosted or self-hosted. Processing depends on the services enabled there. Get permission before capturing a space. Verify measurements on site.",
     "shortDescription": "Tag objects and check your room map from your wrist.",
-    "releaseNotes": "Wrist controls show upload progress and room coverage. Use the room map to check your position and edit object boxes."
+    "releaseNotes": "Review tags and check the room map from your wrist. Optional error reports include the app version so support can identify the affected build. Reporting starts off."
   },
   "microsoft_store_and_desktop": {
     "appName": "Companion Scan Editor",
     "description": "Open a saved space, find an object on its floor plan and inspect it in 3D. Correct a label or position, then save your edits. Available layers depend on what you captured and what the server processed. Use a compatible phone or headset to capture a walk.\n\nYou need access to a Companion Scan server. Check the destination before scanning. Your selected server can be Companion-hosted or self-hosted. Processing depends on the services enabled there. Get permission before capturing a space. Verify measurements on site.",
     "shortDescription": "Review room scans, edit tags and compare views on a larger screen.",
-    "releaseNotes": "Review the room from the floor plan and inspect a selected object in the 3D view."
+    "releaseNotes": "Open a saved room, inspect tags and compare the plan with the available 3D layers. Optional error reports identify the Editor version and start off."
   }
 }

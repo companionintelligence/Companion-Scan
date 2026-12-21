@@ -9,6 +9,17 @@ import RealityKit
 import UIKit
 import simd
 
+/// The entire payload of the optional diagnostic event. No error strings, frame data, paths or identifiers.
+/// The bundled web app owns consent, rate limiting and delivery. Native code has no reporting endpoint.
+enum ScanDiagnostic: String, CaseIterable, Sendable {
+    case trackingFailed = "tracking_failed"
+    case cameraFailed = "camera_failed"
+    case saveFailed = "save_failed"
+    case roomFailed = "room_failed"
+
+    var payload: [String: String] { ["code": rawValue] }
+}
+
 /// The ScanAR plugin: ARKit for the Scan iOS shell, the native half of the web app's NativeARProvider
 /// (src/ar/native.ts). The web side is the contract; keep the event and method names in step with
 /// src/ar/native-bridge.ts.
@@ -80,6 +91,25 @@ import simd
 public class ScanARPlugin: CAPPlugin, CAPBridgedPlugin, ARSessionDelegate {
     public let identifier = "ScanARPlugin"
     public let jsName = "ScanAR"
+
+    public override func load() {
+        super.load()
+        // The web view may be suspended before its visibility listener can release either manager.
+        NotificationCenter.default.addObserver(self, selector: #selector(suspendLocation),
+                                               name: UIApplication.willResignActiveNotification, object: nil)
+    }
+
+    @objc private func suspendLocation() {
+        stopLocationFeed()
+        headingStream?.stop()
+    }
+
+    /// Main queue only. Never queue failures for a future listener or a later opt-in.
+    func reportDiagnostic(_ event: ScanDiagnostic, when failed: Bool = true) {
+        guard failed, hasListeners("diagnostic") else { return }
+        notifyListeners("diagnostic", data: event.payload, retainUntilConsumed: false)
+    }
+
     public let pluginMethods: [CAPPluginMethod] = [
         CAPPluginMethod(name: "capabilities", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "start", returnType: CAPPluginReturnPromise),
@@ -645,6 +675,7 @@ public class ScanARPlugin: CAPPlugin, CAPBridgedPlugin, ARSessionDelegate {
     /// session only resets the state, so ending twice is harmless. It also cancels a start() still reading its map. Call
     /// on the main queue; the completion runs on it.
     private func endSession(then completion: @escaping () -> Void) {
+        suspendLocation()
         sendsSessionEvents = false
         sessionEnds += 1
         // A start() still waiting to say what became of its map is answered now: the page that asked has stopped the session
@@ -828,6 +859,7 @@ public class ScanARPlugin: CAPPlugin, CAPBridgedPlugin, ARSessionDelegate {
                         return
                     }
                     guard let jpeg = jpeg else {
+                        self.reportDiagnostic(.cameraFailed)
                         call.reject("Could not encode the camera frame.")
                         return
                     }
@@ -957,6 +989,7 @@ public class ScanARPlugin: CAPPlugin, CAPBridgedPlugin, ARSessionDelegate {
                     DispatchQueue.main.async {
                         ScanARPlugin.logHandover(after: seconds, written: written)
                         finish(written.error, written.bytes)
+                        self.reportDiagnostic(.saveFailed, when: written.error != nil)
                     }
                 }
             }
@@ -978,6 +1011,7 @@ public class ScanARPlugin: CAPPlugin, CAPBridgedPlugin, ARSessionDelegate {
             let written = ScanARPlugin.writeWorldMap(map, named: name)
             DispatchQueue.main.async {
                 ScanARPlugin.logHandover(after: seconds, written: written, late: true)
+                self.reportDiagnostic(.saveFailed, when: written.error != nil)
                 backgroundTime.end()
             }
         }
@@ -1183,6 +1217,12 @@ public class ScanARPlugin: CAPPlugin, CAPBridgedPlugin, ARSessionDelegate {
         guard sendsSessionEvents else { return }
         notifyListeners("tracking", data: ["state": "notAvailable"])
         notifyListeners("failed", data: ["code": error.code, "domain": error.domain, "message": error.localizedDescription])
+        // Permission choices, interruptions and successful recovery from a stale map aren't faults.
+        switch (error as? ARError)?.code {
+        case .sensorFailed, .highResolutionFrameCaptureFailed: reportDiagnostic(.cameraFailed)
+        case .worldTrackingFailed, .invalidWorldMap: reportDiagnostic(.trackingFailed)
+        default: break
+        }
     }
 
     /// Both invalidWorldMap and initial relocalization timeout start a fresh frame. Only the timeout needs
@@ -1837,7 +1877,7 @@ extension ScanARPlugin {
     @objc func heading(_ call: CAPPluginCall) {
         let stop = call.getBool("stop") ?? false
         DispatchQueue.main.async {
-            if stop {
+            if stop || UIApplication.shared.applicationState != .active {
                 self.headingStream?.stop()
                 call.resolve(["available": false])
                 return

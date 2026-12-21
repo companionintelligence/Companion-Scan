@@ -23,6 +23,7 @@
  * module reads no file and writes nothing: every tool is annotated read-only, and none can queue a job.
  */
 import { registerCompareVisits } from './compare_visits.ts'
+import { practiceForBrief } from './scene_practice.ts'
 import { sceneBrief, sceneBriefInput, sceneBriefOutput } from './scene_brief.ts'
 import { registerSpatialTools } from './spatial_tools.ts'
 import { photoSummary, readiness, searchSightings, searchSightingsInput } from './sightings.ts'
@@ -373,11 +374,12 @@ export function buildAgentMcpServer(options: AgentMcpOptions): McpServer {
 
   server.registerTool('scene_brief', {
     title: 'Gather scene evidence for a task',
-    description: 'A compact briefing for one walk or the whole Place. Prioritizes relevant object kinds, sizes and colors, separates photo clues from counts and flags what to verify. Use for a garden poem, pillow fort, workshop check, inventory, remodel, party or recipe ideas. Gives evidence and follow-up tools, never a safety verdict.',
+    description: 'A compact briefing for one walk or the whole Place. Prioritizes relevant object kinds, sizes and colors, separates photo clues from counts and flags what to verify. Use for a garden poem, pillow fort, workshop check, inventory, remodel, party or recipe ideas. With a scan id, optional practice rehearses a handoff with hints and retries. No scores or proof of physical readiness.',
     inputSchema: sceneBriefInput,
     outputSchema: sceneBriefOutput,
     annotations: { title: 'Gather scene evidence for a task', ...READ_ONLY },
-  }, async ({ place, scan, task }) => {
+  }, async ({ place, scan, task, practice }) => {
+    if (practice && !scan) return refusal('Choose one saved walk for practice using its scan id from describe_place.')
     const world = await resolvePlace(source, place)
     if (place && (typeof world === 'string' || world.shareSlug !== place)) return refusal('Choose the exact Place key from list_places.')
     if (typeof world === 'string') return refusal(world)
@@ -385,9 +387,11 @@ export function buildAgentMcpServer(options: AgentMcpOptions): McpServer {
     const selected = scan ? inputs.filter(input => input.scan.scanId === scan) : inputs
     if (scan && selected.length !== 1) return refusal('Choose a scan id from describe_place for this Place.')
     const brief = sceneBrief(world, selected, task, !factsOnly)
+    const exercise = scan && practice ? practiceForBrief(world.shareSlug, scan, brief, practice) : undefined
+    if (exercise === null) return refusal('Choose a named category from kinds for this exercise.')
     if (scan) brief.notes.push('Check the scope of follow-up tools. Some cover the entire Place.')
     return observedAnswer(world, selected, {
-      place: world.shareSlug, ...(scan ? { scan } : {}), ...brief,
+      place: world.shareSlug, ...(scan ? { scan } : {}), ...brief, ...(exercise ? { practice: exercise } : {}),
     })
   })
 

@@ -286,6 +286,94 @@ test('long answers and untrusted tools cannot hide or auto-start the camera cont
   await expect(chat.getByRole('button', { name: 'Guide rescan' })).toBeInViewport()
 })
 
+test('a live count comparison sends just the last answered view and forgets it on stop, local action or close', async ({ page }) => {
+  await startArScan(page)
+  const requests: Array<{ previousLive?: unknown; live: { observations: unknown[]; truncated: boolean } }> = []
+  let pause = false
+  await page.route(/\/capture\/ask$/, route => {
+    requests.push(route.request().postDataJSON())
+    if (!pause) return route.fulfill({ json: { answer: 'Reply ' + requests.length } })
+  })
+  await observe(page, ['fern', 'private planter'])
+  const open = page.locator('.walk-companion').getByRole('button', { name: 'Ask Companion' })
+  const chat = page.getByRole('dialog', { name: 'Ask Companion' })
+  await open.tap()
+  const compare = 'What changed since the previous view?'
+  async function send(question: string) {
+    const next = requests.length + 1
+    await chat.getByRole('textbox', { name: 'Question' }).fill(question)
+    await chat.getByRole('button', { name: 'Send question' }).tap()
+    if (pause) await expect.poll(() => requests.length).toBe(next)
+    else await expect(chat).toContainText('Reply ' + next)
+  }
+  await send('Which tags are here?')
+  await observe(page, ['fern', 'desk', 'chair'])
+  await send(compare)
+  const { observations, truncated } = requests[0].live
+  expect(requests[1].previousLive).toEqual({ observations, truncated })
+  expect(requests[1].live.observations).not.toEqual(observations)
+  await send('What else?')
+  expect(JSON.stringify(requests[2])).not.toContain('Reply 2')
+  pause = true
+  await send('Count them again.')
+  await chat.getByRole('button', { name: 'Stop response' }).tap()
+  pause = false
+  await send(compare)
+  await chat.getByRole('textbox', { name: 'Question' }).fill('Check my tags')
+  await chat.getByRole('button', { name: 'Send question' }).tap()
+  await expect(chat).toContainText('On this device')
+  await send(compare)
+  await chat.getByRole('button', { name: 'Close companion' }).tap()
+  await open.tap()
+  await send(compare)
+  expect(requests.map(body => 'previousLive' in body)).toEqual([false, true, false, false, false, false, false])
+  expect(JSON.stringify(requests)).not.toContain('private planter')
+})
+
+test('a tracking gap invalidates the previous counts even if tracking recovers before the next question', async ({ page }) => {
+  await page.goto('/?onboarding=0')
+  const posted: boolean[] = []
+  await page.route(/\/capture\/ask$/, route => {
+    posted.push('previousLive' in route.request().postDataJSON())
+    return route.fulfill({ json: { answer: 'Answer ' + posted.length } })
+  })
+  await page.evaluate(async () => {
+    const path = '/src/agents/scene-companion.ts'
+    const { mountSceneCompanion } = await import(/* @vite-ignore */ path) as typeof import('../src/agents/scene-companion')
+    const scope = { key: 'walk/1', walkKey: 'walk', label: 'Walk', limitedMs: 0 }
+    let tracking = true
+    const companion = mountSceneCompanion({
+      host: document.body, surface: 'scanner', scope: () => scope,
+      walkTarget: () => ({ live: { observations: [], truncated: false, tracking, photos: 0, planes: null } }),
+    })
+    try {
+      companion.open()
+      const input = document.querySelector<HTMLTextAreaElement>('.scene-companion:not([hidden]) textarea')!
+      const ask = async () => {
+        input.value = 'What changed since the previous view?'
+        input.form!.requestSubmit()
+        while (input.readOnly) await new Promise(resolve => setTimeout(resolve, 10))
+      }
+      await ask()
+      await ask()
+      scope.limitedMs++
+      await ask()
+      companion.trackingLost()
+      await ask()
+      tracking = false
+      await ask()
+      tracking = true
+      await ask()
+      scope.key = 'walk/2'
+      companion.refresh()
+      await ask()
+      companion.reset()
+      await ask()
+    } finally { companion.destroy() }
+  })
+  expect(posted).toEqual([false, true, false, false, false, false, false, false])
+})
+
 test('the live walk prioritizes matching ideas and compares later tags without sharing them', async ({ page }) => {
   await startArScan(page)
   let sends = 0

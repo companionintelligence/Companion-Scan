@@ -1,12 +1,8 @@
 # AR device support
 
-Which phones can actually run the live scanner, and how we know. Same rule as
-`PLATFORM_SUPPORT.md`: a row is **VERIFIED** only if someone started a session on the hardware
-and read the log back. Everything else says so.
+Use this page for recorded browser and WebView observations. Check the [target guides](../targets/README.md) for native sessions. A verified result needs an actual device run and readback. Keep camera access, tracking, detection and saved output separate.
 
-The evidence for every claim here is `scans/client-logs.jsonl` — the remote console the phone
-mirrors to the server when the scanner is opened with `?debug=remote,verbose`. Timestamps in
-this document are that file's, and can be re-read.
+The early browser observations came from the remote console (`scans/client-logs.jsonl`, `?debug=remote,verbose`). Later entries link to the relevant run or device inspection. Keep raw logs private.
 
 Which runtimes can pin a point to the room (runtime anchors) is a separate question, answered
 from documents and not from a device: see [Runtime anchors](#runtime-anchors-where-they-exist-and-what-the-app-does-with-them).
@@ -14,17 +10,19 @@ from documents and not from a device: see [Runtime anchors](#runtime-anchors-whe
 | Device | WebXR path | 8th Wall path |
 | --- | --- | --- |
 | XREAL Beam Pro (Android 14, Chrome 151) | **VERIFIED dead** — no ARCore | **VERIFIED working, intermittently** — ~2 starts in 8 |
-| Galaxy Tab S8 Ultra | Session start seen once (2026-08-23): an `immersive-ar` session with the HUD over it, on a tablet that never moved ([DEVICE_TESTING.md § Results — B2](../testing/DEVICE_TESTING.md#results--b2)). Tracking, capture and the calibration decal UNVERIFIED | Camera permission prompt never raised (one report; the camera status lines come from `src/ar/eighthwall.ts`) |
+| Galaxy Tab S8 Ultra | [2026-12-08 tablet walk](../testing/DEVICE_TESTING.md#browser-ar-on-an-android-tablet-2026-12-08) saved six landscape frames and surface points with a stand-in detector. Check portrait, real inference and [the calibration decal](../testing/DEVICE_TESTING.md#results--b2) separately | Camera permission prompt never raised (one report; the camera status lines come from `src/ar/eighthwall.ts`) |
 | iPhone / Safari | UNVERIFIED | UNVERIFIED — the platform 8th Wall exists for, never measured here |
 | XREAL Aura (Android XR Puck, Android 14, WebView 157) | **VERIFIED absent in the app's WebView** (2026-11-24): `navigator.xr` is undefined. Chrome's `/webxr.html` not tried | Not in the build that ran: the WebXR-only APK leaves the engine out |
 | Steam Frame (Valve, SteamOS) | **UNVERIFIED.** Valve documents SteamVR, OpenXR and Android APKs; it does not document WebXR AR. Nothing has run on one. | **UNVERIFIED.** Not checked against 8th Wall's device list. Nothing has run on one. |
 | Arcturus Vision Camera (stereo colour camera module for Steam Frame) | Not a scan path: no scanner code reads its camera. | Not a scan path. |
 
-The apps have not run a session on any device: the native `ScanAR` runtime in the iOS and Android
-apps, and the native Quest app. Their pages say what has been built and tested without one
-([targets/](../targets/README.md)).
-- The Aura row comes from the WebXR-only Android app ([android-webxr.md](../targets/android-webxr.md)).
-- It opened on the device, but its WebView has no WebXR to start a session with.
+## Native app evidence
+
+| Target | Recorded scope | Repeat on a candidate |
+| --- | --- | --- |
+| [Android phone](../targets/android-arcore.md#status) | A Galaxy Z Fold7 captured, aligned and saved rooms on December 15–16, 2026. | [Checklist E](../testing/DEVICE_TESTING.md#checklist-e--native-arcore-scan-android-app) covers ARCore, lifecycle and fallback. |
+| [iPhone](../targets/ios.md#status) | An [iPhone splat solve](../testing/DEVICE_TESTING.md#the-splat-solve-on-an-iphone-2026-12-08) exercises a separate workflow. | [Checklist D](../testing/DEVICE_TESTING.md#checklist-d--native-arkit-scan-ios-shell) covers the ARKit room walk. |
+| [Native Quest](../targets/meta-quest.md#status) | A Quest 3 uploaded 11 photos with poses on December 14, 2026. Recognition ran later on the server. | [Test the wrist and on-device detector](../testing/FIRST_RUN_QUEST_3.md) independently of Quest Browser. |
 
 ## XREAL Aura
 

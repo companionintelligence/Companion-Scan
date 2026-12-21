@@ -1,0 +1,72 @@
+name: Release rehearsal
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rehearsal-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  fixtures:
+    # Archive, signing-script and notarization fixtures use macOS tools with stand-in credentials.
+    runs-on: macos-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version-file: .node-version
+      - run: node scripts/release/rehearse.mjs --check
+      - run: npm ci --include=dev --ignore-scripts
+      - run: npm ci --prefix mobile --include=dev --ignore-scripts
+      - run: node scripts/copy-draco.mjs && node scripts/copy-ort-wasm.mjs
+      - run: node scripts/release/rehearse.mjs --run "$RUNNER_TEMP/fixture-receipt.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: scan-release-fixtures
+          path: ${{ runner.temp }}/fixture-receipt.json
+          retention-days: 7
+          if-no-files-found: error
+      - run: node --test video/campaign/plan.test.mjs
+      - run: node scripts/bench-capture-save.mjs 4 12
+      - run: npm run build
+      - run: node scripts/release/check-web.mjs dist
+
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [companion, webxr]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version-file: .node-version
+      - run: npm ci --include=dev --ignore-scripts
+      - run: node scripts/copy-draco.mjs && node scripts/copy-ort-wasm.mjs
+      # Use the same browser installer runtime as the native build jobs.
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '24'
+      - run: npx playwright install --with-deps chromium webkit
+        timeout-minutes: 10
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version-file: .node-version
+      - run: npm run test:${{ matrix.suite }}:sim
+      - name: Reload the built scanner with the local server stopped
+        if: matrix.suite == 'webxr'
+        run: |
+          npm run build
+          node scripts/release/check-pwa.mjs dist

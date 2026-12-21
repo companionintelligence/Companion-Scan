@@ -1,6 +1,16 @@
 # Companion Scan — product video
 
-Generates a **16:9 desktop cut** and a **9:16 mobile cut** of Companion Scan's product video, about
+## Release campaign
+
+Start with [three 15-second films](campaign/README.md) for **Ask Companion**, **Find a tag** and **MCP access**. Each has a landscape and a vertical composition with voice, music, captions, a sample-scene label and an end card. Build the local review player and six MP4s with the campaign pipeline. Rights review and device verification remain separate.
+
+Run `node --test video/campaign/plan.test.mjs` from the Scan root to check copy, evidence and timing without any private inputs.
+
+The earlier [Studio move and Telescope](promos/README.md) previews have separate source, timing and compilation checks. Keep the two export folders separate.
+
+## Original product film
+
+The original storyboard targets a **16:9 desktop cut** and a **9:16 mobile cut** of Companion Scan's product video, about
 51 seconds, from this repo's own UI. Both are produced from [`storyboard.json`](storyboard.json).
 
 **This storyboard's shots and voice are not recorded yet**: see [The film](#the-film).
@@ -17,9 +27,9 @@ cut without booting the stage, and a moved UI shows up as a reviewable image dif
 2. Compare each shot ID in [the storyboard](storyboard.json) with the files in `assets/shots/`. The existing assets cover an older cut. Check both aspect ratios and review the current [Account](../tests/mock-pair-entry.spec.ts), [camera guide](../tests/mock-rescan-guide.spec.ts) and [editor controls](../tests/mock-editor-panel-reach.spec.ts) before reshooting.
 3. Use synthetic Places and labels for rehearsals. Keep sign-in codes, personal accounts and private scans out of shared footage. Label simulated scenes in the production notes. Confirm any device-specific claims with the [device checklist](../docs/testing/SCAN_CONTROLS.md).
 
-## Make the video
+## Build the original storyboard
 
-One command, from a CI-Engineering checkout in the same workspace:
+Once the matching shots and audio have been recorded, run this from a CI-Engineering checkout in the same workspace.
 
 ```bash
 node tools/make-videos.mjs companion-scan
@@ -157,10 +167,7 @@ It opens on a result, "This room is a file.", and then says how you make one.
 | `where-it-is-kept` | none (words) | Captured on your phone, kept on your server, installed from Companion Hub |
 | `download-hub` | none (end card) | Download Companion Hub. UnCloud your life. |
 
-**Every picture is a fixture**: generated rooms, a mock detector, the xr8 mock for the scanner and a
-made-up server reply. `_honestyNote` in the storyboard says which. A caption is a claim: say nothing
-about size or distance or about rooms lining up, and name no phone or headset app, since none is in
-an app store.
+Every picture uses fixtures. The storyboard’s `_honestyNote` lists the generated rooms, mock detector, XR8 simulator and scripted server reply. Avoid claims about size, distance or alignment. Verify each store listing before naming a phone or headset app as available.
 
 **Not recorded yet.** The files under `assets/shots/` and `assets/audio/` belong to the film this one
 replaces. Delete them in the commit that adds the new ones. A render before then shows the kit's

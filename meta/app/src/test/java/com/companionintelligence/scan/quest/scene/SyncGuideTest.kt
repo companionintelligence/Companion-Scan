@@ -30,6 +30,65 @@ class SyncGuideTest {
         assertNotNull(tool.point)
     }
 
+    @Test fun pinchingWithASlightAngleChangeCommitsOnlyTheShownTarget() {
+        toggle()
+        val shown = aim(.2)
+        val pinch = shown.copy(rotation = Quat.fromAxisAngle(Vec3.X, Math.PI / 2 - .08))
+        tool.cursor(shown, room, 10)
+        assertEquals(SyncTool.Press.MOVED, tool.selectShown(pinch, epoch, room, 50))
+        tool.cursor(shown, room, 80)
+        assertEquals(SyncTool.Press.EXPIRED, tool.selectShown(pinch, epoch, room, 261, handPress = true))
+        tool.cursor(shown, room, 300)
+        assertEquals(SyncTool.Press.MOVED, tool.selectShown(aim(.31), epoch, room, 330, handPress = true))
+        tool.cursor(shown, room, 380)
+        val away = shown.copy(rotation = Quat.fromAxisAngle(Vec3.X, Math.PI / 2 - .18))
+        assertEquals(SyncTool.Press.MOVED, tool.selectShown(away, epoch, room, 420, handPress = true))
+        tool.cursor(shown, room, 450)
+        assertEquals(SyncTool.Press.PLACED, tool.selectShown(pinch, epoch, room, 590, handPress = true))
+        assertEquals(.2, tool.marks!!.first.z, 1e-8)
+    }
+
+    @Test fun twoPinchesCommitTheDisplayedRingsDespiteSmallHandMotion() {
+        toggle()
+        val first = tool.cursor(aim(.1), room, 100, drawRay = true)!!
+        assertEquals(1.245, first.path.last().y, 1e-8)
+        assertTrue(first.path.zipWithNext().all { (a, b) -> (a - b).length() > .0001 })
+        assertEquals(SyncTool.Press.PLACED, tool.selectShown(aim(.155), epoch, room, 125))
+        assertEquals(.1, tool.marks!!.first.z, 1e-8)
+        tool.cursor(aim(.66), room, 150, drawRay = true)
+        tool.selectShown(aim(.72), epoch, room, 160) // displayed span too short
+        assertNull(tool.point)
+        tool.cursor(aim(.7), room, 200, drawRay = true)
+        tool.selectShown(aim(.675), epoch, room, 216)
+        assertEquals(.7, tool.point!!.end!!.z, 1e-8)
+        assertNotNull(save(room).room!!.sync)
+    }
+
+    @Test fun noMarkFromStaleBlockedReplayedOrUnseenAims() {
+        toggle()
+        assertEquals(SyncTool.Press.NO_RING, tool.selectShown(aim(.1), epoch, room, 1))
+        assertNull(tool.marks)
+        tool.cursor(aim(.1), room, 20)
+        assertEquals(SyncTool.Press.EXPIRED, tool.selectShown(aim(.1), epoch, room, 200))
+        assertNull(tool.marks)
+        tool.cursor(aim(.1), room, 210)
+        assertEquals(SyncTool.Press.MOVED, tool.selectShown(aim(.25), epoch, room, 220))
+        assertEquals(SyncTool.Press.NO_RING, tool.selectShown(aim(.1), epoch, room, 230))
+        assertNull(tool.marks)
+        tool.cursor(aim(.1), room, 250)
+        tool.forgetAim()
+        tool.selectShown(aim(.1), epoch, room, 270)
+        assertNull(tool.marks)
+        val obstacle = floor.copy(id = -2L, label = "Table", corners = floor.corners.map { it + Vec3.Y * .8 })
+        tool.cursor(aim(.1), room, 280)
+        assertEquals(SyncTool.Press.BLOCKED, tool.selectShown(aim(.1), epoch, room + obstacle, 300))
+        assertNull(tool.marks)
+        tool.cursor(aim(.1), room, 310)
+        assertEquals(SyncTool.Press.TRACKING_CHANGED, tool.selectShown(aim(.1), epoch + 1, room, 320))
+        assertNull(tool.marks)
+        assertFalse(tool.active)
+    }
+
     @Test fun twoNumberedRingsAgreeWithInputAtTheDistanceBoundary() {
         assertNull(tool.cursor(aim(.2), room))
         toggle()

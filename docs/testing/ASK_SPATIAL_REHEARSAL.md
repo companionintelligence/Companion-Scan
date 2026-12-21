@@ -27,6 +27,25 @@ Moves use Place axes and require verified placement and metric scale. A merge hi
 
 See the [real editor with synthetic GLBs](../../tests/mock-companion-edit.spec.ts), [stale offer checks](../../tests/unit/node/companion_spatial.test.ts) and [MCP visit history](../operations/SPATIAL_MCP.md#trace-one-object-across-visits).
 
+## Inventory and practice checks
+
+Use the [candidate scope](../roadmap.md#release-gates) to choose the client and server. From the repository root with the [pinned Node version](../../.node-version) and dependencies installed, run the following local checks.
+
+```sh
+node --test --test-concurrency=1 tests/unit/node/scene_client.test.ts \
+  tests/unit/server/scene_agent_inventory.test.ts tests/unit/server/scene_agent_routes.test.ts \
+  tests/unit/server/scene_agent_hub.test.ts tests/unit/server/agent_mcp_server.test.ts
+```
+
+| Input | Expected result | Reference |
+| --- | --- | --- |
+| The scan lists three binders, nine pencils and three cameras. One camera and three pencil sightings need review. Ask for kits with one binder, two pencils and one camera. | Three possible sets if each sighting is distinct. Two sets using only unflagged sightings. A request for four sets exposes separate shortages. | [Inventory fixtures](../../tests/unit/server/scene_agent_inventory.test.ts) |
+| Two tracked summaries. Three chair sightings with two flagged become four with one flagged. The desk drops out of the list. | Check the two flag counts. An absent desk is unlisted. Ignore any contradictory claim in chat. Withhold the tags in a new question and verify that neither chips nor actions reveal counts. | [HTTP fixtures](../../tests/unit/server/scene_agent_routes.test.ts) |
+| In a browser, ask a connected question and [compare views](../operations/SCENE_COMPANION.md#compare-live-counts). Repeat after Stop, a local command, closing the panel and a tracking gap. | Only the first uninterrupted comparison can reuse that earlier summary. Check for stale suggestions and unintended camera actions. | [Separate Playwright cases](../../tests/mock-rescan-guide.spec.ts) |
+| In an authorized MCP client, [rehearse a handoff](../operations/AGENT_MCP.md#rehearse-an-inventory-handoff) with two positioned chairs and a goal of three. | Entering three prompts a retry. Entering two opens the decision. “Ready” leaves the decision open. “Short” completes this example. Change the goal and resubmit the old revision to check for a restart. Low confidence requires review. | [MCP fixtures](../../tests/unit/server/agent_mcp_server.test.ts) |
+
+The command checks synthetic inputs. Run the browser cases and [physical device checklist](SCAN_CONTROLS.md) separately. For actual walks record the observed counts, flags, duplicate views, response source and what a person verified. A correct practice answer does not show the learner performed a task.
+
 ## Measure model behavior separately
 
 Run the [opt-in benchmark](../../tests/support/bench-scene-pool.ts) on a Scan host with its existing Hub connection. It sends synthetic tag summaries and short conversations to the configured model. It does not need a scanner or any camera frames. Keep output local and keep credentials out of command arguments.
