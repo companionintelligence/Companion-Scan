@@ -71,6 +71,24 @@ Keep the coordinator’s local model environments available for fallback. Start 
 
 A 16-photo indoor job with sufficient registered depth first tries eight views, then selects further views from unresolved masks and uncovered surfaces. The selector uses up to 128 candidate photos. It falls back to even sampling if geometry is unavailable. The coordinator combines both passes before assigning 3D tags. See [selection tests](../../tests/unit/python/test_indoor_sampling.py) and [multi-view tests](../../tests/unit/python/test_mask_geometry.py).
 
+### Reuse a fixed model on a trusted peer
+
+For consecutive batches, install `scripts/warm_mask_worker.py` alongside the matching
+`scan_tag_models.py`, rebuild the runner, and set `SCAN_WORKER_MASK_WARM=1` on that
+worker. Leave this unset for a separate Python process per job. Worker eligibility,
+photo selection and coordinator validation are unchanged.
+
+The first batch verifies and loads the weights. Subsequent batches with the same engine
+reuse the model, applying the requested threshold to fresh photos. The worker deletes each
+job directory as usual. This mode shares a Python process across jobs, so use it only where
+that is acceptable. Restart the worker after changing weights or scripts.
+
+The model exits after 60 seconds idle or 16 batches, on a different engine or geometry
+job, or on cancellation. An unsupported first launch falls back to a single-use process
+within the same deadline. To verify reuse, time two consecutive jobs with matching
+settings and compare the decoded masks, hashes and model revisions, excluding elapsed
+times. Check [worker lifecycle tests](../../tests/unit/server/warm_mask.test.ts).
+
 ### Run masks on save
 
 After testing the pool with a manual job, set `SCAN_MASK_AUTO=1` on the coordinator and restart it. Enable this only for a server whose users have approved sending their selected photos, including embedded metadata, to the enrolled workers. Removing the setting stops new automatic jobs. The manual queue still works.
