@@ -493,9 +493,12 @@ export function withSessionRecordLock<T>(sessionId: string, work: () => Promise<
   return withWorldLock(`session-record:${sessionId}`, work)
 }
 
-/** The reply to `DELETE /sessions/:id`: a status and a body, so the route is a few lines. */
+/**
+ * The reply to `DELETE /sessions/:id`: a status and a body, so the route is a few lines. 401 and 403 only with `?withScans=1`,
+ * for a caller that may not delete a scan made from the frames (`SessionWithScansDeps.refuse`).
+ */
 export interface SessionDeleteReply {
-  status: 200 | 202 | 400 | 404 | 409 | 500 | 503
+  status: 200 | 202 | 400 | 401 | 403 | 404 | 409 | 500 | 503
   body: Record<string, unknown>
 }
 
@@ -751,6 +754,12 @@ export interface SessionWithScansDeps {
   sessionsDir: string
   deleteSession(): Promise<SessionDeleteReply>
   deleteScan(filename: string): Promise<ScanDeletionOutcome>
+  /**
+   * The refusal, or null, for a caller that may not delete every one of the scans `filenames`, as `DELETE /scans/:filename`
+   * would refuse it (main.ts asks for an editor of each scan's world). Asked once, with every scan this deletion deletes,
+   * before anything is deleted, so a refusal leaves the frames and the scans as they were. Not asked when it deletes no scan.
+   */
+  refuse(filenames: readonly string[]): Promise<SessionDeleteReply | null>
 }
 
 /**
@@ -760,6 +769,7 @@ export interface SessionWithScansDeps {
  * the frames is waited for once. The answer is the worst of them: 500 when one could not be done, 202 while one waits for a
  * job or a scan made from the frames is still being stored (asked again, it is deleted then), 200 when something was
  * deleted, and 404 when nothing was there. An invalid id is a 400, and the session of an upload a 409, as without it.
+ * A caller `refuse` turns away for one of the scans gets that refusal (401 or 403) and nothing is deleted.
  * A capture registered as a scan, which is a 409 without it, goes with that scan, and its frames wait while the scan does.
  * With the session's record gone, `<sessionId>.glb` is deleted by name too, after the rest, and listed when anything of it was
  * there. With the record there and unreadable, what would be a 200 or a 404 is a 503, as what was made from the frames is
@@ -783,6 +793,16 @@ export async function deleteSessionWithScans(id: string, deps: SessionWithScansD
   const dir = sessionDirPath(deps.sessionsDir, id)
   const recordGone = dir !== null && await fs.lstat(`${dir}/session.json`).then(() => false, isNotFound)
   const byName = recordGone && !found.filenames.includes(`${id}.glb`) ? `${id}.glb` : null
+  // Every scan deleted below is asked about first, `byName` too when its GLB or sidecar is here. With neither, no scan of that
+  // name is left to keep: a session that is gone stays the 404 it was, not a refusal.
+  const asked = [...found.filenames]
+  if (byName !== null) {
+    const held = await Promise.all([byName, byName.replace(/\.glb$/, '.json')]
+      .map((name) => fs.lstat(`${deps.scansDir}/${name}`).then(() => true, () => false)))
+    if (held.includes(true)) asked.push(byName)
+  }
+  const refused = asked.length > 0 ? await deps.refuse(asked) : null
+  if (refused) return refused
   // The scans one after another (each changes the worlds and the exports), and beside the session's own deletion.
   const scanReplies = (async (): Promise<ScanDeletionOutcome[]> => {
     const out: ScanDeletionOutcome[] = []

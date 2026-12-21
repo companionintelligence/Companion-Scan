@@ -10,6 +10,8 @@
  *     DELETE /projects/:id                       the Place's world
  *
  * Before, each answered 200 to a viewer's share link and, with WORLD_STRICT_AUTH=1, to a request with no credential at all.
+ * A withdrawal that takes the scans made from a session's frames (`DELETE /sessions/:id?withScans=1`) asks what
+ * `DELETE /scans/:filename` asks of each of them, so it is no way around it.
  *
  *  - Sign-in off, no strict switch: a viewer, commenter or scanner token of the world is a 403 and changes nothing; an editor
  *    token is let in. A request with no token is still the open install's editor (server/world/world_access.ts).
@@ -71,10 +73,11 @@ async function makePlace(server: RunningServer, name: string, scans: string[], w
   return { projectId: place.projectId, record: place, slug, areaId: place.areas[0]!.areaId, tokens: await worldTokens(server, slug) }
 }
 
-/** A stored scan, filed under `projectId`, or under no Place. */
-async function putScan(server: RunningServer, filename: string, projectId: string | null): Promise<void> {
+/** A stored scan filed under `projectId` (or under no Place) and made from the capture session `sessionId` when given. */
+async function putScan(server: RunningServer, filename: string, projectId: string | null, sessionId?: string): Promise<void> {
   await fs.writeFile(`${server.scansDir}/${filename}`, 'glb')
-  await fs.writeFile(`${server.scansDir}/${filename.replace(/\.glb$/, '.json')}`, JSON.stringify(projectId ? { projectId } : {}))
+  const meta = { ...(projectId ? { projectId } : {}), ...(sessionId ? { sessionId } : {}) }
+  await fs.writeFile(`${server.scansDir}/${filename.replace(/\.glb$/, '.json')}`, JSON.stringify(meta))
 }
 
 /** What a write can change: the Places registry, the scan files and every sidecar. World files are left out: a read writes them. */
@@ -209,6 +212,40 @@ test('WORLD_STRICT_AUTH=1, sign-in off: a request with no token is a 401 on each
     ], { token: place.tokens.editor })
   } finally {
     await server.stop()
+  }
+})
+
+test('DELETE /sessions/:id?withScans=1 asks what DELETE /scans/:filename asks of each scan it would delete, before it deletes anything', async () => {
+  for (const strict of [true, false]) {
+    const server = await startServer(strict ? { WORLD_STRICT_AUTH: '1' } : {})
+    try {
+      const place = await makePlace(server, 'Porch', [])
+      const other = await makePlace(server, 'Shed', [])
+      const opened = await server.post('/sessions', {})
+      assertEquals(opened.status, 201, `${opened.text}\n${server.log()}`)
+      const sessionId = opened.json<{ sessionId: string }>().sessionId
+      await putScan(server, 'porch-1.glb', place.projectId, sessionId)
+      const withdraw = (who: RequestOptions) => server.request('DELETE', `/sessions/${sessionId}?withScans=1`, who)
+      const refused: Array<[label: string, who: RequestOptions, status: number]> = [
+        ...(strict ? [['no token', {}, 401] as [string, RequestOptions, number]] : []),
+        ['a viewer token', { token: place.tokens.viewer }, 403],
+        ['a scanner token as Bearer', { bearer: place.tokens.scanner }, 403],
+        ['an editor token of another Place', { token: other.tokens.editor }, 403],
+      ]
+      for (const [label, who, status] of refused) {
+        const before = await stored(server)
+        const reply = await withdraw(who)
+        assertEquals(reply.status, status, `${strict ? 'strict' : 'open'}, ${label}: ${reply.text}\n${server.log()}`)
+        assertEquals(await stored(server), before, `${label}: the scan is kept`)
+        assert((await filesUnder(server.sessionsDir)).some((name) => name.startsWith(`${sessionId}/`)), `${label}: the frames are kept`)
+      }
+      const reply = await withdraw(strict ? { token: place.tokens.editor } : {})
+      assertEquals(reply.status, 200, `${strict ? 'strict, the editor' : 'open, no token'}: ${reply.text}\n${server.log()}`)
+      assertEquals(reply.json<{ scans: unknown }>().scans, [{ filename: 'porch-1.glb', status: 200 }])
+      assertFalse((await filesUnder(server.scansDir)).includes('porch-1.glb'), 'the scan is gone')
+    } finally {
+      await server.stop()
+    }
   }
 })
 
