@@ -47,6 +47,9 @@ const API_PREFIXES = [
   '/api/scan',
   '/capture',
   '/api/mcp', // whether agents are let in (Ask an AI, /agents.html): a cached answer would outlive the setting
+  // CI-Portal's return after pairing (server/portal_pairing.ts): a page the server makes for one state, which says whether
+  // that pairing landed. A copy kept would tell a later return that never reached the server it had.
+  '/api/portal-registration',
   '/infer',
   '/upload-scan',
   '/upload-summary',
@@ -232,9 +235,7 @@ self.addEventListener('fetch', (event) => {
     }
     return
   }
-  if (API_PREFIXES.some((prefix) => url.pathname === prefix || url.pathname.startsWith(`${prefix}/`))) {
-    return
-  }
+  if (isServerPath(url)) return
 
   if (request.mode === 'navigate') {
     const fallback = url.pathname.endsWith('/viewer.html') ? '/viewer.html'
@@ -294,6 +295,11 @@ async function networkFirst(request, fallbackPath) {
   }
 }
 
+/** True for a path under API_PREFIXES, which the worker leaves to the network and keeps nothing of. */
+function isServerPath(url) {
+  return API_PREFIXES.some((prefix) => url.pathname === prefix || url.pathname.startsWith(`${prefix}/`))
+}
+
 /** True when the URL's query has one of CREDENTIAL_PARAMETERS. */
 function carriesCredential(url) {
   return [...url.searchParams.keys()].some((name) => CREDENTIAL_PARAMETERS.includes(name.toLowerCase()))
@@ -325,8 +331,9 @@ function withoutAddress(response) {
 /**
  * Deletes the entries an earlier worker kept under an address with a credential or a fragment in it. Those workers kept a
  * page under its whole address, so every share link opened in this browser left its token in the cache (and the sign-in QR
- * page its one-time invite). A page among them is put back under pageCacheKey, without its address, unless a copy is kept
- * there already, so it still opens offline. Anything else is only deleted.
+ * page its one-time invite). A page among them that this worker answers is put back under pageCacheKey, without its
+ * address, unless a copy is kept there already, so it still opens offline. Anything else is only deleted: a file that is
+ * not a page, and a page under a server path, which an earlier worker kept before the path was added to API_PREFIXES.
  */
 async function forgetCredentialEntries() {
   const cache = await caches.open(CACHE_VERSION)
@@ -335,7 +342,7 @@ async function forgetCredentialEntries() {
     if (key === request.url) continue
     const response = await cache.match(request)
     await cache.delete(request)
-    const page = response?.headers.get('Content-Type')?.startsWith('text/html')
+    const page = response?.headers.get('Content-Type')?.startsWith('text/html') && !isServerPath(new URL(key))
     if (page && !(await cache.match(key))) await cache.put(key, withoutAddress(response))
   }
 }

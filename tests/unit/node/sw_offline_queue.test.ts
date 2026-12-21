@@ -302,14 +302,13 @@ test('a new worker takes out every entry an earlier one kept under a credential 
   await worker.activate()
 
   assert.deepEqual(worker.keys(), [
-    'https://scan.test/api/portal-registration/callback?device_id=sh-4f2a',
     'https://scan.test/assets/index-3f9a1c.js',
     'https://scan.test/editor?world=home',
     'https://scan.test/pair.html',
     'https://scan.test/scanner.html',
     'https://scan.test/scanner.html?world=home',
     'https://scan.test/viewer.html?world=home',
-  ], 'no key names a credential or a fragment; a file that is not a page is only deleted')
+  ], 'no key names a credential or a fragment; a file that is not a page, and a page under a server path, is only deleted')
   assert.equal(worker.claimed(), true, 'and the worker still takes over the open pages')
   assert.equal(worker.kept('/editor?world=home')?.url, '')
   // The pages still open offline, from the copies moved; a copy already under the clean address is the one kept.
@@ -326,6 +325,13 @@ test('a new worker whose clean-up fails still takes over the open pages, and kee
   await worker.activate()
   assert.equal(worker.claimed(), true)
   assert.deepEqual(worker.keys(), [], 'the entry is deleted before its page is put back, so a refused write loses the copy, never the token')
+})
+
+test('CI-Portal\'s return after pairing is left to the server and never kept: each one answers for its own state', async () => {
+  const worker = loadFetchHandler()
+  worker.setNetwork(page('Paired'))
+  assert.equal(await worker.answer('/api/portal-registration/callback?state=8c1d&device_id=sh-4f2a', { navigate: true }), null)
+  assert.deepEqual(worker.keys(), [])
 })
 
 test('a file asked for with a credential in its address is left to the network and never kept', async () => {
