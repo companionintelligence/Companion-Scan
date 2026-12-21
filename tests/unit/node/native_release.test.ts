@@ -376,15 +376,21 @@ test('the build workflows pin their actions, use no third-party action outside t
 
 /**
  * A workflow with a job that can write (to the repository, to packages or an OIDC token), that names an environment
- * or that reads a secret runs every action from a commit, never from a tag its owner can move. The tag stays in a
- * comment beside it. Its read-only jobs too: the container workflow's build job fills the build cache its publish job
- * builds from.
+ * or that reads a secret runs every action from a commit, never from a tag its owner can move. The release that commit
+ * is stays in a comment beside it, as the full version: a major tag such as v3 moves, so the comment would stop being
+ * true. Its read-only jobs too: the container workflow's build job fills the build cache its publish job builds from.
  */
 test('a workflow that can write or read a secret runs every action from a commit, its tag beside it', () => {
   const workflows = readdirSync(join(ROOT, '.github/workflows')).filter((name) => /\.ya?ml$/.test(name)).sort()
     .map((name) => [name, read(`.github/workflows/${name}`).replace(/\r\n/g, '\n')] as const)
-  const privileged = workflows.filter(([, wf]) => /^ +[\w-]+: write$|^ *permissions: write-all$|^ {4}environment:|\bsecrets\./m.test(wf))
-  for (const name of ['docker-publish.yml', 'native-release.yml']) assert.ok(privileged.some(([file]) => file === name), `${name} is one`)
+  // A write permission however it is spelled: quoted, in a flow mapping or with a comment after it.
+  const writes = /^[^#\n]*\b[\w-]+: ['"]?write['"]?\s*(?:[,}#]|$)|^[^#\n]*\bwrite-all\b/m
+  for (const line of ['      packages: write', "      contents: 'write'", '    permissions: { contents: read, packages: write }', '      id-token: write # Azure', 'permissions: write-all']) {
+    assert.match(line, writes, line)
+  }
+  for (const line of ['      contents: read', '      # contents: write', '        description: Push and write nothing']) assert.doesNotMatch(line, writes, line)
+  const privileged = workflows.filter(([, wf]) => writes.test(wf) || /^ {4}environment:|\bsecrets\./m.test(wf))
+  for (const name of ['desktop-build.yml', 'docker-publish.yml', 'native-release.yml']) assert.ok(privileged.some(([file]) => file === name), `${name} is one`)
   for (const [name, wf] of privileged) {
     for (const [, action, rest] of wf.matchAll(/^[ -]*uses: (\S+)(.*)$/gm)) {
       if (action!.startsWith('./')) continue
@@ -393,7 +399,7 @@ test('a workflow that can write or read a secret runs every action from a commit
         continue
       }
       assert.match(action!, /^[\w.-]+\/[\w./-]+@[0-9a-f]{40}$/, `${name}: ${action} runs from a commit`)
-      assert.match(rest!, /^ # v\d/, `${name}: ${action} says which tag that commit is`)
+      assert.match(rest!, /^ # v\d+\.\d+\.\d+(?:\s|$)/, `${name}: ${action} says which release that commit is`)
     }
   }
 })
