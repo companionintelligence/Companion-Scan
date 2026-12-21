@@ -61,6 +61,26 @@ try {
   }
 } finally { await fx.stop() }
 writeFileSync(join(root, 'turns.json'), JSON.stringify(checks, null, 2))
+if (process.argv.includes('--include-masks')) {
+  // Only the private, local HTML receives image data. Neither the Ask server
+  // nor the JSON and CSV summaries receive even a binary silhouette.
+  for (const [id, scene] of Object.entries(scenes)) {
+    if (!scene.views[0].focus) continue
+    assert.match(id, /^[a-z0-9_]+$/)
+    for (const mode of ['wide', 'focus']) {
+      const { frames } = JSON.parse(readFileSync(join(root, id, mode + '.json')))
+      for (const [i, v] of scene.views.entries()) {
+        assert.equal(frames[i].sha256, v.sha256)
+        assert.equal(frames[i].instances.length, v[mode].instances.length)
+        v[mode].instances.forEach((item, n) => {
+          const { label, detectorScore, bboxPx, review, maskPng } = frames[i].instances[n]
+          assert.deepEqual(item, { label, detectorScore, bboxPx, review })
+          item.maskPng = maskPng
+        })
+      }
+    }
+  }
+}
 const template = readFileSync(new URL('./field-review.html', import.meta.url), 'utf8')
 const data = JSON.stringify({ scenes, totals, checks }).replaceAll('<', '\\u003c')
 writeFileSync(join(root, 'index.html'), template.replace('/* RESULTS */', () => data))

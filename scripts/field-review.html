@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' file:; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' file: data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
 <title>Field review · Companion Scan</title>
 <style>
 *{box-sizing:border-box}body{margin:0;background:#f5f5ef;color:#132f2e;font:16px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
@@ -28,6 +28,9 @@ dialog{width:min(1130px,96%);max-width:96%;max-height:94dvh;border:0;padding:24p
 dialog::backdrop{background:#011d1cdc}body:has(dialog[open]){overflow:hidden}
 .layout{display:grid;grid-template-columns:1.4fr 1fr;gap:22px;margin-top:18px}section,aside{min-width:0}
 #stage{position:relative;background:#081d18;aspect-ratio:4/3;border-radius:10px;overflow:hidden}
+#stage canvas{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+#masks{margin:6px 0}#masks button{font-size:14px;border:1px solid #bad0c6;border-radius:7px;padding:6px 11px;margin:4px 4px 0 0}
+#masks button[aria-pressed=true]{background:#145744;color:white}
 #stage img{width:100%;height:auto;display:block}#strip{display:grid;grid-template-columns:repeat(5,1fr);gap:7px;margin:11px 0 16px}
 #strip button{font-size:13px;min-width:0}#strip img{border-radius:5px;width:100%;display:block;margin-bottom:6px;opacity:.77}
 #strip button[aria-pressed=true] img{outline:3px solid #187965;opacity:1}
@@ -57,12 +60,12 @@ aside{display:flex;gap:14px;flex-direction:column}
 <dialog id="dialog" aria-labelledby="title"><div class="row"><div class="kicker" id="category"></div><button class="pill" id="close">Close ×</button></div>
 <h2 id="title"></h2>
 <div class="layout">
-<section><div id="stage"></div><div id="strip"></div><div id="keys"></div>
+<section><div id="stage"></div><div id="strip"></div><div id="keys"></div><div id="masks"></div>
 <p class="dim" id="measure"></p><p class="dim" id="source"></p></section>
 <aside><div class="panel"><div class="kicker">Roleplay prompt</div><p id="prompt"></p></div>
 <div id="rationale"></div>
 <div class="panel"><div class="kicker" id="evidence"></div><b id="question"></b><p id="answer"></p><p class="dim" id="action"></p></div>
-<details id="predictions"><summary>Inspect focused detections</summary><p class="dim" id="confidence"></p></details>
+<details id="predictions"><summary>Inspect detections</summary><p class="dim" id="confidence"></p></details>
 <div><div class="kicker">Evidence limit</div><b id="limq"></b><p id="limit"></p></div>
 </aside></div>
 </dialog>
@@ -107,6 +110,25 @@ function render(){
   b.append(img,info,foot); b.onclick=()=>openScene(id);art.append(b);$('grid').append(art)
  }
 }
+async function silhouette(canvas, item){
+ const img=new Image()
+ img.src='data:image/png;base64,'+item.maskPng
+ await img.decode()
+ if(!canvas.isConnected) return
+ canvas.width=img.naturalWidth
+ canvas.height=img.naturalHeight
+ const ctx=canvas.getContext('2d')
+ ctx.drawImage(img,0,0)
+ const pixels=ctx.getImageData(0,0,canvas.width,canvas.height), data=pixels.data
+ for(let i=0;i<data.length;i+=4){
+  data[i+3]=data[i]?110:0
+  data[i]=item.review.length?255:32
+  data[i+1]=item.review.length?166:246
+  data[i+2]=item.review.length?32:178
+ }
+ ctx.putImageData(pixels,0,0)
+ canvas.dataset.ready='true'
+}
 function openScene(id){
  const s=scenes[id], paired=s.views[0].focus
  const turns=checks.filter(t=>t.id===id&&t.source===(paired?'focus':'points'))
@@ -116,7 +138,7 @@ function openScene(id){
  $('prompt').textContent=s.question
  $('rationale').textContent=s.review
  $('source').textContent=s.file
- $('evidence').textContent=paired?'Ask · provisional mask labels':'Ask · marked references'
+ $('evidence').textContent=paired?'Ask · focused suggestions':'Ask · marked references'
  $('predictions').hidden=!paired
  $('predictions').open=false
  $('limq').textContent=turns.at(-1).question
@@ -127,24 +149,53 @@ function openScene(id){
   b.append(photo(id,v,''),make('span',s.timepoints?v.seconds.toFixed(1)+'s':['Level','Up','Down','Darker','Brighter'][i]))
   b.onclick=()=>step(i);$('strip').append(b)
  })
+ let mode='focus'
  function step(i){
-  const v=s.views[i], turn=turns[i+1]
+  const v=s.views[i], turn=turns[i+1], selected=v[mode]
   $('stage').replaceChildren(photo(id,v,s.title+' · '+v.case))
+  $('masks').replaceChildren()
+  if(paired){
+   for(const key of ['wide','focus']){
+    const b=make('button',key==='wide'?'Broad masks':'Focused masks')
+    b.setAttribute('aria-pressed',String(key===mode))
+    b.onclick=()=>{mode=key;step(i)}
+    $('masks').append(b)
+   }
+   if(selected.instances.some(item=>item.maskPng)){
+    $('masks').append(make('p','Select a silhouette. Amber marks a suggestion held for review.','dim'))
+    const controls=make('div','')
+    selected.instances.forEach((item,n)=>{
+     const b=make('button',(n+1)+' '+item.label+(item.review.length?' ?':''))
+     b.setAttribute('aria-pressed','false')
+     b.onclick=()=>{
+      const show=b.getAttribute('aria-pressed')!=='true'
+      $('stage').querySelector('canvas')?.remove()
+      for(const c of controls.children)c.setAttribute('aria-pressed',String(show&&c===b))
+      if(!show)return
+      const canvas=make('canvas','')
+      $('stage').querySelector('img').after(canvas)
+      silhouette(canvas,item).catch(()=>{if(canvas.isConnected)$('measure').textContent='Could not decode this mask.'})
+     }
+     controls.append(b)
+    })
+    $('masks').append(controls)
+   }
+  }
   $('keys').replaceChildren()
   Array.from($('strip').children).forEach((b,j)=>b.setAttribute('aria-pressed',String(i===j)))
   v.points.forEach((point,j)=>{
-   const hit=paired&&(point.id in v.focus.hits), cls=paired?(hit?'hit':'miss'):''
+   const hit=paired&&(point.id in selected.hits), cls=paired?(hit?'hit':'miss'):''
    const dot=make('span',j+1,'dot '+cls); dot.style.left=point.xy[0]/9.6+'%';dot.style.top=point.xy[1]/7.2+'%'
    const label=(j+1)+' · '+point.label+(paired?(hit?' ✓':' ×'):'')
    dot.title=label; $('stage').append(dot);$('keys').append(make('span',label,'tag '+cls))
   })
   $('measure').textContent=[v.yaw+'° yaw',v.pitch+'° pitch',v.ev+' EV'].join(' · ')+(paired?
-    '. Broad '+hitCount(v,'wide')+'/'+v.points.length+' · Focused '+hitCount(v,'focus')+'/'+v.points.length+'. Marks show whether a matching focused mask covers each point.':
+    '. Broad '+hitCount(v,'wide')+'/'+v.points.length+' · Focused '+hitCount(v,'focus')+'/'+v.points.length+'. Marks show whether a matching '+(mode==='wide'?'broad':'focused')+' mask covers each point.':
     '. These are reviewed reference points. Detector coverage is pending.')
   $('question').textContent=turn.question
   $('answer').textContent=turn.answer
   $('action').textContent=(turn.ok?'Passed':'Check this answer')+' · '+(turn.finds.length?'Find '+turn.finds.join(', '):'No Find action')
-  if(paired) $('confidence').textContent=v.focus.instances.map(item=>item.label+' '+item.detectorScore.toFixed(2)+(item.review.length?' (held for review)':'')).join(' · ')||'No predicted masks.'
+  if(paired) $('confidence').textContent=selected.instances.map(item=>item.label+' '+item.detectorScore.toFixed(2)+(item.review.length?' (held for review)':'')).join(' · ')||'No predicted masks.'
  }
  const miss=filter==='Missed points'?s.views.findIndex(v=>v.focus&&hitCount(v,'focus')<v.points.length):-1
  step(Math.max(0,miss));$('dialog').showModal();$('dialog').scrollTop=0

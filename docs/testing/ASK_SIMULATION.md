@@ -66,10 +66,12 @@ Use the pinned checkpoints from [Grounded SAM 2](../../scripts/grounded_sam2_wor
 python scripts/grounded_sam2_worker.py --install
 python scripts/rehearse_field.py "$MEDIA" "$FIELD" --device auto
 python scripts/score_field.py "$FIELD"
-node scripts/rehearse-field-asks.mjs "$FIELD"
+node scripts/rehearse-field-asks.mjs "$FIELD" --include-masks
 ```
 
 Use `--scene 01431746` or repeated `--scene` arguments to the generator after preparing the full deck. For an interim report only, use `--allow-partial` on the [scorer](../../scripts/score_field.py). It excludes unmatched mask pairs from both denominators and leaves reference-only cards visible. Strict scoring requires both runs on every view. [Field tests](../../tests/unit/python/test_field_rehearsals.py) check source uniqueness, temporal annotations, changed pixels, camera pose and mismatched prompts without requiring media.
+
+Choose **Broad masks** or **Focused masks** and select a label to inspect its silhouette. Amber shows a held suggestion. Select it again to clear it. The conversation always uses focused suggestions. Omit `--include-masks` to leave silhouette pixels out of the private HTML.
 
 - **Still images** use a 90° horizontal field of view, a level camera, two diagonal turns and ±1.5 EV. They share a single optical center. Their rays cannot measure parallax or scale.
 - **Clips** sample 5%, 25%, 50%, 75% and 95% of the decoded frame index range at fixed yaw. The five reviewed frames have independent marks. No object identity propagates between timestamps.
