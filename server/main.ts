@@ -1793,9 +1793,9 @@ app.get('/scans/:filename/point-cloud.las', async (c) => {
   return buildTagDownload(c, async () => {
     try {
       const sidecar = await readScanSidecar(filename)
+      const glbStored = () => fs.stat(`${SCANS_DIR}/${filename}`).then(() => true, () => false)
       // A video or photo ingest scan has a sidecar and, until a solve writes one, no GLB.
-      const stored = sidecar !== null || await fs.stat(`${SCANS_DIR}/${filename}`).then(() => true, () => false)
-      if (!stored) return c.json({ error: 'Scan not found' }, 404)
+      if (sidecar === null && !(await glbStored())) return c.json({ error: 'Scan not found' }, 404)
       const result = await scanPointCloudLas({
         filename,
         source,
@@ -1805,6 +1805,10 @@ app.get('/scans/:filename/point-cloud.las', async (c) => {
         sidecar,
       })
       if (!result.ok) return c.json(result.body, result.status)
+      // A deletion answered while the file was being made took the scan: what was read before it is not sent (C-01).
+      if (scanIsBeingDeleted(filename) || (await readScanSidecar(filename) === null && !(await glbStored()))) {
+        return c.json({ error: 'Scan not found' }, 404)
+      }
       return new Response(result.bytes, {
         headers: {
           'Content-Type': POINT_CLOUD_LAS_MIME,

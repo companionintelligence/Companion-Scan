@@ -302,7 +302,9 @@ covers the scan itself, and the answer is not cached
 (`tests/unit/server/point_cloud_las_server.test.ts`). At most two such files
 and the server's other built downloads (the floor plan's IFC and review, the
 tagged GLB and GeoJSON) are made at once. One more is answered `503` with
-`Retry-After: 5`, and can be asked for again then (same test). In the editor,
+`Retry-After: 5` and can be asked for again then (same test). A file still being
+made when its scan is deleted is not sent: that request is answered `404`
+(same test). In the editor,
 the **LingBot-Map** section (the scan's page, **Advanced**) offers **Download LAS** once a reconstruction has loaded
 and **Download live-scan LAS** for a scan whose upload recorded points
 (`tests/unit/server/point_cloud_las_links.test.ts`,

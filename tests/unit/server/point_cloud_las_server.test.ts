@@ -165,3 +165,27 @@ test('two LAS downloads being built hold the cap the model downloads share: a th
     await server.stop()
   }
 })
+
+test('a LAS file still being made when its scan is deleted is not served: the deletion answered first', {
+  skip: process.platform === 'win32' && 'needs a FIFO',
+}, async () => {
+  const server = await startServer({}, seed)
+  let writer: fs.FileHandle | undefined
+  try {
+    const held = await heldScan(server, 'sess-las-deleted')
+    writer = await held.writer()
+    // The build has read the sidecar and the session index and waits at the cloud while the scan and its session go.
+    const deleted = await server.request('DELETE', '/scans/sess-las-deleted.glb')
+    assertEquals(deleted.status, 200, deleted.text)
+    await writer.write(lingbotPly([[0, 0, 0], [1, 2, 3]], [[1, 2, 3], [4, 5, 6]]))
+    await writer.close()
+    writer = undefined
+    const reply = await held.reply
+    assertEquals(reply.status, 404, 'the cloud read before the deletion stays unsent')
+    assertEquals(reply.json(), { error: 'Scan not found' })
+    assertEquals((await server.get(path('sess-las-deleted'))).status, 404, 'and the scan is gone for a new request too')
+  } finally {
+    await writer?.close().catch(() => {})
+    await server.stop()
+  }
+})
