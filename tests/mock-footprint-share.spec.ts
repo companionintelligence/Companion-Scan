@@ -13,6 +13,7 @@ import {
   accessOff, askIntro, ASK_COPY, askTitle, chatGptReach, endsWhen, helperTitle, keyMade, keysFull, keyWorks, letAnotherPhone, linkReach, memoryLine,
   noAnswer, ownerOnly, roleLine, scanInto, scanIntoBody, SHARE_COPY, shareTitle, turnedOff, turnOffLinkTitle,
 } from '../src/ui/fp/share-copy'
+import { MEMORY_SENDS_AT_ONCE } from '../src/project/share-model'
 
 test.use({
   viewport: { width: 411, height: 960 },
@@ -47,6 +48,10 @@ interface ServerState {
   mcp: 'works' | 'refused' | 'gone'
   keysFull: boolean
   queued: { type: string, scanId?: string, token: string | null }[]
+  /** How many job requests are refused as a full queue before one is taken. */
+  full: number
+  /** The most jobs that waited at once. */
+  mostWaiting: number
   made: { label: string, days: number, scope?: 'facts' | 'spatial' }[]
   revoked: string[]
 }
@@ -65,7 +70,7 @@ async function scanServer(page: Page): Promise<ServerState> {
     agents: 'on',
     mcp: 'works',
     keysFull: false,
-    queued: [], made: [], revoked: [],
+    queued: [], made: [], revoked: [], full: 0, mostWaiting: 0,
   }
   const home = {
     projectId: 'home', name: 'Home', floors: [], createdAt: 1, updatedAt: 1, revision: 1,
@@ -88,10 +93,15 @@ async function scanServer(page: Page): Promise<ServerState> {
       state.world.jobs = state.world.jobs.map((job) => ({ ...job, status: 'completed' }))
       return route.fulfill({ json: state.world.jobs })
     }
+    if (state.full > 0) {
+      state.full -= 1
+      return route.fulfill({ status: 503, headers: { 'Retry-After': '1' }, json: { error: '200 jobs are already waiting in this world. Try again when some have finished.', code: 'queue-full' } })
+    }
     const body = route.request().postDataJSON() as { type: string, scanId?: string }
     state.queued.push({ ...body, token: new URL(route.request().url()).searchParams.get('token') })
     const job = { jobId: `j${state.queued.length}`, worldId: 'w', type: body.type, scanId: body.scanId ?? null, status: 'queued', capabilities: [], createdAt: '', updatedAt: '' }
     state.world.jobs = [...state.world.jobs, job]
+    state.mostWaiting = Math.max(state.mostWaiting, state.world.jobs.filter((item) => item['status'] === 'queued').length)
     return route.fulfill({ status: 202, json: job })
   })
   await page.route('**/worlds/project-home/members', (route: Route) => {
@@ -287,6 +297,20 @@ test.describe('Share Home', () => {
     await expect(page.locator('.fp-toast').getByRole('button', { name: SHARE_COPY.openInMemory })).toBeVisible()
     await shot(page, 'memory')
     expect(state.queued).toEqual(['s-living', 's-living-old', 's-kitchen'].map((scanId) => ({ type: 'memory-push', scanId, token: 'tok-editor' })))
+  })
+
+  test('A29: Memory sends a big place a few scans at a time and waits for room when the queue is full', async ({ page }) => {
+    const state = await scanServer(page)
+    const scanIds = Array.from({ length: 20 }, (_, i) => `s-room-${i}`)
+    state.world.scans = scanIds.map((scanId) => scan(scanId, 'living', 1))
+    // The world's queue is full for the first request. The server says to ask again in a second.
+    state.full = 1
+    await openShare(page)
+    await page.locator('#share-memory').click()
+    await expect(toastText(page)).toHaveText(SHARE_COPY.memorySent, { timeout: 30_000 })
+    expect(state.full).toBe(0)
+    expect(state.queued.map((item) => item.scanId).sort()).toEqual([...scanIds].sort())
+    expect(state.mostWaiting).toBeLessThanOrEqual(MEMORY_SENDS_AT_ONCE)
   })
 
   test('A29: Memory not set up says where to set it up', async ({ page }) => {

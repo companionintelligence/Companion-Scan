@@ -8,7 +8,10 @@
  * and jobs to editors. Ticket: docs/factory/29-footprint-redesign/0015-share-and-ask-an-ai.md.
  */
 import { addressReach } from '../../agents/agent-setup.ts'
-import { downloadFiles, helperLink, linkMember, linkToken, placeWorld, roleLink, type DownloadFile, type PlaceShare } from '../../project/share-model.ts'
+import {
+  downloadFiles, eachAtMost, helperLink, linkMember, linkToken, MEMORY_SENDS_AT_ONCE, placeWorld, queueFullWaitMs, roleLink, type DownloadFile,
+  type PlaceShare,
+} from '../../project/share-model.ts'
 import { downloadFile } from '../../shared/download-file.ts'
 import type { WorldJob, WorldJobType, WorldProject } from '../../world/types.ts'
 import { openAskPage } from './ask-ai.ts'
@@ -213,7 +216,8 @@ export function openShare(doc: Document, host: ShareHost, stack: BackStack = bac
     sending = true
     draw()
     const token = linkToken(reads.share, 'editor')
-    const sent = await Promise.all(scans.map((scan) => runJob(host, 'memory-push', scan.scanId, token)))
+    // A few at a time: queued all at once, the scans of a big place would fill the world's queue (MEMORY_SENDS_AT_ONCE).
+    const sent = await eachAtMost(scans, MEMORY_SENDS_AT_ONCE, (scan) => runJob(host, 'memory-push', scan.scanId, token))
     sending = false
     const address = reads.memory?.address ?? null
     const reach = address ? reachOf(address) : null
@@ -344,12 +348,30 @@ function reachOf(address: string): ReturnType<typeof addressReach> | null {
   }
 }
 
+/** The wait a refusal for a full queue asks for (queueFullWaitMs), or null for any other answer. */
+async function roomWait(response: Response | null): Promise<number | null> {
+  if (response?.status !== 503) return null
+  return queueFullWaitMs(response.status, await response.clone().json().catch(() => null), response.headers.get('Retry-After'))
+}
+
 /** Queues a job and waits for it. False when it wasn't taken, failed, was skipped, or `stopped` said to leave it. */
 async function runJob(host: ShareHost, type: WorldJobType, scanId: string | null, token: string, stopped: () => boolean = () => false): Promise<boolean> {
   const path = `/worlds/${encodeURIComponent(worldOf(host))}/jobs`
   // The editor link's key: an install with no sign-in asks for one before it sends a scan anywhere.
   const query = token ? `?token=${encodeURIComponent(token)}` : ''
-  const queued = await readJson<WorldJob>(await host.request('POST', `${path}${query}`, { type, ...(scanId ? { scanId } : {}) }))
+  const post = (): Promise<Response | null> => host.request('POST', `${path}${query}`, { type, ...(scanId ? { scanId } : {}) })
+  let response = await post()
+  // A world with as many jobs waiting as it takes refuses another for now. The job would have waited in that queue, so
+  // this waits for room and asks again, until `stopped` says to leave it.
+  let wait = await roomWait(response)
+  while (wait !== null) {
+    const ms = wait
+    await new Promise((resolve) => setTimeout(resolve, ms))
+    if (stopped()) return false
+    response = await post()
+    wait = await roomWait(response)
+  }
+  const queued = await readJson<WorldJob>(response)
   if (!queued?.jobId) return false
   let job: WorldJob | undefined = queued
   let misses = 0

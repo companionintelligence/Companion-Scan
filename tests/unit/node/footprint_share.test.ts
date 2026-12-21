@@ -10,7 +10,10 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { AGENT_CLIENTS, AGENT_KEY_PLACEHOLDER, agentSetup, maskKey, setupToCopy, setupToSend } from '../../../src/agents/agent-setup.ts'
-import { downloadFiles, helperLink, keysInForce, linkMember, linkToken, placeWorld, roleLink, serverBase, type PlaceShare } from '../../../src/project/share-model.ts'
+import {
+  downloadFiles, eachAtMost, helperLink, keysInForce, linkMember, linkToken, MEMORY_SENDS_AT_ONCE, placeWorld, queueFullWaitMs, roleLink, serverBase,
+  type PlaceShare,
+} from '../../../src/project/share-model.ts'
 import { downloadFile } from '../../../src/shared/download-file.ts'
 import { helperPlace, placeSearch } from '../../../src/shared/place-link.ts'
 import { shareText, type ShareEnv } from '../../../src/shared/share-text.ts'
@@ -146,6 +149,81 @@ test('a role\'s link in use is the member that never ends, never a key', () => {
   assert.equal(linkMember(MEMBERS, 'viewer'), 'm-view')
   assert.equal(linkMember(MEMBERS, 'editor'), 'm-edit')
   assert.equal(linkMember(MEMBERS, 'commenter'), null)
+})
+
+// ── Memory ───────────────────────────────────────────────────────────────────
+
+/**
+ * The jobs a world may hold waiting before the server refuses a new one: JOB_REQUEST_MAX_WAITING in
+ * server/world/job_request.ts, written out here because this file is type-checked with the page's code, not the server's.
+ */
+const JOB_REQUEST_MAX_WAITING = 200
+
+/**
+ * A world's queue as the server keeps it: a new job is refused once JOB_REQUEST_MAX_WAITING wait. One job runs at a time.
+ * `runJob` stands for share.ts's: it queues a scan's job and answers whether it ran.
+ */
+function oneAtATime() {
+  let tail: Promise<void> = Promise.resolve()
+  let waiting = 0
+  const seen = { most: 0, refused: 0, ran: [] as string[] }
+  const runJob = (scanId: string): Promise<boolean> => {
+    if (waiting >= JOB_REQUEST_MAX_WAITING) {
+      seen.refused += 1
+      return Promise.resolve(false)
+    }
+    waiting += 1
+    seen.most = Math.max(seen.most, waiting)
+    tail = tail.then(async () => {
+      waiting -= 1
+      await new Promise((resolve) => setImmediate(resolve))
+      seen.ran.push(scanId)
+    })
+    return tail.then(() => true)
+  }
+  return { runJob, seen }
+}
+
+test('Memory sends a place of more scans than a world\'s queue takes a few at a time so every one is taken', async () => {
+  const scans = Array.from({ length: JOB_REQUEST_MAX_WAITING + 100 }, (_, i) => `scan-${i}`)
+  const server = oneAtATime()
+  const sent = await eachAtMost(scans, MEMORY_SENDS_AT_ONCE, server.runJob)
+  assert.equal(sent.length, scans.length)
+  assert.ok(sent.every(Boolean), 'every scan was sent')
+  assert.equal(server.seen.refused, 0)
+  assert.ok(server.seen.most <= MEMORY_SENDS_AT_ONCE, `at most ${MEMORY_SENDS_AT_ONCE} waited at once, not ${server.seen.most}`)
+  assert.deepEqual(server.seen.ran, scans, 'in the place\'s order')
+  // Queued all at once, as they were, the scans past the bound are refused.
+  const allAtOnce = oneAtATime()
+  const before = await eachAtMost(scans, scans.length, allAtOnce.runJob)
+  assert.equal(allAtOnce.seen.refused, 100)
+  assert.equal(before.filter(Boolean).length, JOB_REQUEST_MAX_WAITING)
+})
+
+test('a few at a time keeps the answers in order and runs each item once', async () => {
+  const started: number[] = []
+  const answers = await eachAtMost([30, 10, 20, 0, 5], 2, async (ms) => {
+    started.push(ms)
+    await new Promise((resolve) => setTimeout(resolve, ms))
+    return ms * 2
+  })
+  assert.deepEqual(answers, [60, 20, 40, 0, 10])
+  assert.deepEqual([...started].sort((a, b) => a - b), [0, 5, 10, 20, 30])
+  assert.deepEqual(await eachAtMost([], 8, async () => 1), [])
+  assert.deepEqual(await eachAtMost([1, 2], 0, async (n) => n), [1, 2], 'a limit under one still runs them, one at a time')
+})
+
+test('a full queue is asked again after the wait it names; any other refusal is not', () => {
+  const full = { error: '200 jobs are already waiting in this world. Try again when some have finished.', code: 'queue-full' }
+  assert.equal(queueFullWaitMs(503, full, '60'), 60_000)
+  assert.equal(queueFullWaitMs(503, full, '1'), 1_000)
+  assert.equal(queueFullWaitMs(503, full, '3600'), 60_000, 'a minute at most')
+  assert.equal(queueFullWaitMs(503, full, null), 60_000)
+  assert.equal(queueFullWaitMs(503, full, 'Wed, 21 Oct 2026 07:28:00 GMT'), 60_000)
+  // A proxy's 503 while the server is down is a failure, as it was.
+  assert.equal(queueFullWaitMs(503, { error: 'Service Unavailable' }, '5'), null)
+  assert.equal(queueFullWaitMs(503, null, '5'), null)
+  assert.equal(queueFullWaitMs(401, { ...full }, '5'), null)
 })
 
 // ── Download ─────────────────────────────────────────────────────────────────

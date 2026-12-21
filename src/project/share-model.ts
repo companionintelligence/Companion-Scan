@@ -123,3 +123,37 @@ export function downloadFiles(world: Pick<WorldProject, 'scans' | 'jobs'>, proje
   }
   return files
 }
+
+// ── Sending to Memory ────────────────────────────────────────────────────────
+
+/**
+ * How many of a place's scans Send to Memory has queued on the server at once. The server runs one job at a time and
+ * refuses a new one once 200 wait in a world (server/world/job_request.ts), so a place of more scans than that, queued
+ * all together, would have the rest refused. A few at a time keep the server busy and leave room in the world's queue.
+ */
+export const MEMORY_SENDS_AT_ONCE = 8
+
+/** `run` for each of `items`, at most `atOnce` at a time, with the answers in the items' order. */
+export async function eachAtMost<T, R>(items: readonly T[], atOnce: number, run: (item: T) => Promise<R>): Promise<R[]> {
+  const answers: R[] = []
+  let next = 0
+  const worker = async (): Promise<void> => {
+    while (next < items.length) {
+      const index = next++
+      answers[index] = await run(items[index]!)
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(Math.max(1, atOnce), items.length) }, worker))
+  return answers
+}
+
+/**
+ * How long to wait before asking again when the server answered that a world has as many jobs waiting as it takes (503
+ * with code `queue-full` and a Retry-After in seconds, server/main.ts), or null for any other answer. A minute at most,
+ * and a minute when the server named no wait that reads as one.
+ */
+export function queueFullWaitMs(status: number, body: unknown, retryAfter: string | null): number | null {
+  if (status !== 503 || !body || typeof body !== 'object' || (body as { code?: unknown }).code !== 'queue-full') return null
+  const seconds = Number(retryAfter)
+  return Number.isFinite(seconds) && seconds > 0 ? Math.min(seconds, 60) * 1000 : 60_000
+}
