@@ -223,7 +223,7 @@ for (const [agent, guidance] of [
   ['Android PICO Browser', 'Open Scan WebXR and choose Enter code or scan QR. Use the server address and the eight letters on your computer.'],
   ['Android XR', 'Open Scan WebXR and choose Enter code or scan QR. Use the server address and the eight letters on your computer.'],
   ['Android XREAL', 'Open Scan WebXR and choose Enter code or scan QR. Use the server address and the eight letters on your computer.'],
-  ['Android', 'Open Companion Scan or Scan WebXR and choose Scan sign-in QR to read the code on your computer.'],
+  ['Android', 'Open Companion Scan and choose Scan sign-in QR to read the code on your computer. In Scan WebXR choose Enter code or scan QR.'],
   ['iPhone', 'Open Companion Scan and choose Scan sign-in QR to read the code on your computer.'],
 ] as const) {
   test('QR page names the app that reads the code on ' + agent + ' and links to no app', async ({ browser, baseURL }) => {

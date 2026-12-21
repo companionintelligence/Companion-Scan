@@ -77,7 +77,7 @@ const agents = [
   ['Android PICO Browser', 'Open Scan WebXR and choose Enter code or scan QR. Use the server address and the eight letters on your computer.'],
   ['Android XR', 'Open Scan WebXR and choose Enter code or scan QR. Use the server address and the eight letters on your computer.'],
   ['Android XREAL', 'Open Scan WebXR and choose Enter code or scan QR. Use the server address and the eight letters on your computer.'],
-  ['Mozilla/5.0 (Linux; Android 15; Pixel 9)', 'Open Companion Scan or Scan WebXR and choose Scan sign-in QR to read the code on your computer.'],
+  ['Mozilla/5.0 (Linux; Android 15; Pixel 9)', 'Open Companion Scan and choose Scan sign-in QR to read the code on your computer. In Scan WebXR choose Enter code or scan QR.'],
   ['Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)', 'Open Companion Scan and choose Scan sign-in QR to read the code on your computer.'],
 ] as const
 

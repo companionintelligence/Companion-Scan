@@ -307,7 +307,8 @@ else if (invite) {
     // on the computer with its own camera instead.
     const app = quest ? 'Open Scan for Quest and choose Scan QR to read the code on your computer.'
       : webXrHeadset ? 'Open Scan WebXR and choose Enter code or scan QR. Use the server address and the eight letters on your computer.'
-      : /Android/i.test(navigator.userAgent) ? 'Open Companion Scan or Scan WebXR and choose Scan sign-in QR to read the code on your computer.'
+      // Scan WebXR always draws the headset button (headsetGuidance), never Scan sign-in QR.
+      : /Android/i.test(navigator.userAgent) ? 'Open Companion Scan and choose Scan sign-in QR to read the code on your computer. In Scan WebXR choose Enter code or scan QR.'
       : 'Open Companion Scan and choose Scan sign-in QR to read the code on your computer.'
     show('Sign in on this device', app + ' Or continue in this browser.')
     action('Use this browser', () => { void join(invite).catch(failure) })
