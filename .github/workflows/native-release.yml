@@ -20,8 +20,10 @@ name: Native Release
 # android-release.yml signs from too. Only the android job names that environment, in every run, a dry
 # run too: the job waits for the environment's reviewer and runs only from a branch the environment
 # allows. Their values reach the step that builds the APK, and so Gradle, only in a run that signs with
-# them: keystore, or auto with publish on. Nothing else is secret, and no API key, server address or
-# secret is built into any app: the apps ask for the person's own Scan server.
+# them: keystore, or auto with publish on. The release key signs only a build of main, as in
+# android-release.yml: a run from another branch that would sign with it stops before Gradle starts.
+# Nothing else is secret. No API key, server address or secret is built into any app: the apps ask
+# for the person's own Scan server.
 #
 # The installers are unsigned, apart from the macOS app's ad-hoc signature (desktop-build.yml can sign
 # and notarize them). The publish job runs only after every build job has succeeded, and uses the gh
@@ -340,6 +342,8 @@ jobs:
           case "$mode" in
             keystore)
               [ "${#missing[@]}" -eq 0 ] || { echo "::error::android_signing is keystore, but these release-key secrets are not set: ${missing[*]}."; exit 1; }
+              # The environment's reviewer is not the only gate: Gradle runs this branch's build code with the key.
+              [ "$GITHUB_REF" = refs/heads/main ] || { echo "::error::the release key signs only builds of main. This run is on $GITHUB_REF: run it from main, or with android_signing throwaway."; exit 1; }
               printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$keystore"
               export ANDROID_SIGNING_STORE_FILE="$keystore" ANDROID_SIGNING_STORE_PASSWORD="$KEYSTORE_PASSWORD"
               export ANDROID_SIGNING_KEY_ALIAS="$KEY_ALIAS" ANDROID_SIGNING_KEY_PASSWORD="$KEY_PASSWORD" ;;

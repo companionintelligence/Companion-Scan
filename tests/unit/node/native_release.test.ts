@@ -263,7 +263,7 @@ test('the release key reaches the step that runs Gradle only in a run that signs
     ANDROID_KEY_ALIAS: 'alias-of-the-release',
     ANDROID_KEY_PASSWORD: 'key-password-of-the-release',
   }
-  const run = (signing: string, publish: boolean, secrets: Record<string, string>) => {
+  const run = (signing: string, publish: boolean, secrets: Record<string, string>, ref = 'refs/heads/main') => {
     const dir = mkdtempSync(join(tmpdir(), 'apk-step-'))
     try {
       // Stand-ins: keytool makes an empty keystore, and Gradle notes its environment and the keystore it was given.
@@ -276,7 +276,7 @@ test('the release key reaches the step that runs Gradle only in a run that signs
         chmodSync(join(dir, name), 0o755)
       }
       const env = stepEnv(android, 'Build the release APK', { inputs: { android_signing: signing, publish }, secrets })
-      const result = runStep(script, { cwd: dir, env: { ...env, TAG: releaseTag, PATH: `${dir}:${process.env.PATH}` } })
+      const result = runStep(script, { cwd: dir, env: { ...env, TAG: releaseTag, GITHUB_REF: ref, PATH: `${dir}:${process.env.PATH}` } })
       const seen = (file: string) => (existsSync(join(dir, file)) ? readFileSync(join(dir, file), 'utf8') : '')
       return { ...result, env, gradle: seen('seen-env'), keystore: seen('seen-keystore'), mode: result.outputs.match(/^mode=(\w+)$/m)?.[1] }
     } finally {
@@ -309,6 +309,16 @@ test('the release key reaches the step that runs Gradle only in a run that signs
     assert.match(partly.log, /::error::android_signing is auto, but only 3 of the four release-key secrets are set \(missing: ANDROID_KEY_ALIAS\)/)
     assert.equal(partly.gradle, '')
   }
+  // The release key signs only builds of main, as in android-release.yml: the environment's reviewer is one click away
+  // from handing it to another branch's Gradle build.
+  for (const [signing, publish] of [['auto', true], ['keystore', false], ['keystore', true]] as const) {
+    const what = `${signing}, publish ${publish}, from a branch`
+    const branch = run(signing, publish, key, 'refs/heads/feature')
+    assert.equal(branch.status, 1, `${what}: ${branch.log}`)
+    assert.match(branch.log, /::error::the release key signs only builds of main\. This run is on refs\/heads\/feature:/, what)
+    assert.equal(branch.gradle + branch.keystore, '', `${what}: Gradle never runs`)
+  }
+  for (const [signing, publish, mode] of dry) assert.equal(run(signing, publish, key, 'refs/heads/feature').mode, mode, `${signing}, publish ${publish}, from a branch`)
 })
 
 test('the release APK is checked for 16 KB memory pages', () => {

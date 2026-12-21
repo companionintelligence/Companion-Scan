@@ -197,7 +197,9 @@ them as artifacts for 7 days and publishes nothing, and `auto` signs with a thro
 the release key is set.
 
 The Android job runs in the environment `android-signing` in every run, a dry run too. It waits for
-that environment's reviewer. A run from a branch the environment does not allow stops there.
+that environment's reviewer. A run from a branch the environment does not allow stops there. The
+release key signs only a build of `main`: from any other branch, `keystore`, or `auto` with `publish`
+on, stops before the APK is built.
 
 The APK it publishes is the default build, native first. Native Release does not build the 8th Wall
 APK or the WebXR-only APK; the Mobile Build workflow builds a debug one of each
