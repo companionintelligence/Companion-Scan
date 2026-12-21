@@ -17,9 +17,11 @@
  * for an editor of the world of every stored scan.
  *
  *  - Sign-in off, no strict switch: a viewer, commenter or scanner token of the world is a 403 and changes nothing; an editor
- *    token is let in. A request with no token is still the open install's editor (server/world/world_access.ts).
- *  - A token of another world is no member's: an editor of one Place cannot rename another, delete its scans or take them.
- *  - WORLD_STRICT_AUTH=1: a request with no token is a 401 as well.
+ *    token is let in. A request with no token is still the open install's editor (server/world/world_access.ts). So is one
+ *    with a token that is none of the world's members (another Place's link, a token the server cannot check): the editor
+ *    sends its page's link with every request. The same request without it would be let in.
+ *  - WORLD_STRICT_AUTH=1: a request with no token is a 401 as well. A token of another world is no member's there: an editor
+ *    of one Place cannot rename another, delete its scans or take them.
  *  - Sign-in on: the session guard answers 401 to a request with no session. A signed-in account is let in with or without
  *    a link's token.
  */
@@ -149,7 +151,8 @@ test('sign-in off: a viewer, commenter or scanner token of the Place is refused 
       ['a viewer token', { token: viewer }, 403],
       ['a commenter token', { token: commenter }, 403],
       ['a scanner token as Bearer', { bearer: scanner }, 403],
-      ['a token of no world', { token: 'not-a-token-of-any-world' }, 403],
+      // A member's token keeps its role beside one that is no member's.
+      ['a viewer token beside a token of no world', { token: viewer, bearer: 'not-a-token-of-any-world' }, 403],
     ], { token: editor })
     assertFalse((await fs.readFile(server.projectsFile, 'utf8')).includes(place.projectId), 'the editor deleted the Place')
   } finally {
@@ -167,8 +170,48 @@ test('sign-in off: a request with no token is still the open install\'s editor o
   }
 })
 
-test('sign-in off: a token of one Place opens nothing of another and a scan is moved only by an editor of both worlds', async () => {
+test('sign-in off: a token that is none of the world\'s members counts as no token on each of the six writes', async () => {
   const server = await startServer()
+  try {
+    const stair = await makePlace(server, 'Stair', ['stair-1.glb'])
+    const landing = await makePlace(server, 'Landing', ['landing-1.glb'])
+    const viewerOf = (place: PlaceFixture): Array<[string, RequestOptions, number]> => [['a viewer token', { token: place.tokens.viewer }, 403]]
+    // The page's link of another Place, as PlacesPanel sends it on every request.
+    await eachWrite(server, sixWrites(server, stair, 'stair-1.glb'), viewerOf(stair), { token: landing.tokens.editor })
+    // A token the server cannot check, as a Hub shell sends its Companion session where sign-in is off.
+    await eachWrite(server, sixWrites(server, landing, 'landing-1.glb'), viewerOf(landing), { bearer: 'not-a-token-of-any-world' })
+  } finally {
+    await server.stop()
+  }
+})
+
+test('sign-in off: a link of one Place is no token on another; a member\'s link keeps its role in a move', async () => {
+  const server = await startServer()
+  try {
+    const a = await makePlace(server, 'Place A', ['a-1.glb'])
+    const b = await makePlace(server, 'Place B', [])
+    const why = (what: string, reply: Reply) => `${what}: ${reply.text}\n${server.log()}`
+    const before = await stored(server)
+    // A's scan into B by a viewer of B: B's world counts B's link, so the move is refused.
+    const viewerTakes = await server.request('PATCH', `/projects/${b.projectId}/scans/${scanIdFor('a-1.glb')}`, { token: b.tokens.viewer, json: {} })
+    assertEquals(viewerTakes.status, 403, why('B\'s viewer takes A\'s scan into B', viewerTakes))
+    assertEquals(await stored(server), before, 'the refused move changed nothing')
+    // A's scan into B by an editor of B: A's world sees no member's token, which the open install lets in.
+    const take = await server.request('PATCH', `/projects/${b.projectId}/scans/${scanIdFor('a-1.glb')}`, { token: b.tokens.editor, json: {} })
+    assertEquals(take.status, 200, why('B\'s editor takes A\'s scan into B', take))
+    assertEquals(JSON.parse(await fs.readFile(`${server.scansDir}/a-1.json`, 'utf8')).projectId, b.projectId, 'the scan is filed under B')
+    const rename = await server.request('PUT', `/projects/${a.projectId}`, { token: b.tokens.editor, json: { ...a.record, name: 'Renamed by B' } })
+    assertEquals(rename.status, 200, why('B\'s editor renames A', rename))
+    // A's own world routes still refuse B's token, which is none of A's members.
+    const readA = await server.get(`/worlds/${a.slug}`, { token: b.tokens.editor })
+    assertEquals(readA.status, 403, why('B\'s editor reads A\'s world', readA))
+  } finally {
+    await server.stop()
+  }
+})
+
+test('WORLD_STRICT_AUTH=1: a token of one Place opens nothing of another and a scan is moved only by an editor of both worlds', async () => {
+  const server = await startServer({ WORLD_STRICT_AUTH: '1' })
   try {
     const a = await makePlace(server, 'Place A', ['a-1.glb'])
     const b = await makePlace(server, 'Place B', [])
@@ -194,9 +237,13 @@ test('sign-in off: a token of one Place opens nothing of another and a scan is m
     assertEquals(removeB.status, 403, why('A\'s editor deletes B', removeB))
     assertEquals(await stored(server), before, 'none of the refused writes changed anything')
 
-    // The same moves by a caller that is an editor of both worlds: the open install's, with no token.
-    const moved = await server.request('PATCH', `/projects/${b.projectId}/scans/${scanIdFor('a-1.glb')}`, { json: {} })
-    assertEquals(moved.status, 200, why('no token moves A\'s scan into B', moved))
+    // The same moves by a caller that is an editor of both worlds: A's token in the query, B's as Bearer.
+    const moved = await server.request('PATCH', `/projects/${b.projectId}/scans/${scanIdFor('a-1.glb')}`, {
+      token: a.tokens.editor,
+      bearer: b.tokens.editor,
+      json: {},
+    })
+    assertEquals(moved.status, 200, why('an editor of A and of B moves A\'s scan into B', moved))
     assertEquals(JSON.parse(await fs.readFile(`${server.scansDir}/a-1.json`, 'utf8')).projectId, b.projectId, 'the scan is filed under B')
     const dropped = await server.request('DELETE', '/scans/unfiled.glb', { token: defaults.editor })
     assertEquals(dropped.status, 200, why('the default world\'s editor deletes its scan', dropped))
@@ -209,9 +256,12 @@ test('WORLD_STRICT_AUTH=1, sign-in off: a request with no token is a 401 on each
   const server = await startServer({ WORLD_STRICT_AUTH: '1' })
   try {
     const place = await makePlace(server, 'Office', ['office-1.glb'])
+    const other = await makePlace(server, 'Annex', [])
     await eachWrite(server, sixWrites(server, place, 'office-1.glb'), [
       ['no token', {}, 401],
       ['a viewer token', { token: place.tokens.viewer }, 403],
+      ['an editor token of another Place', { token: other.tokens.editor }, 403],
+      ['a token of no world as Bearer', { bearer: 'not-a-token-of-any-world' }, 403],
     ], { token: place.tokens.editor })
   } finally {
     await server.stop()
@@ -243,9 +293,13 @@ test('DELETE /sessions/:id?withScans=1 deletes the frames, then keeps and lists 
       // The phone and the headset send no world token. Where sign-in is off, a Hub shell's Companion session is a Bearer the
       // server cannot check.
       const refused: Array<[label: string, who: RequestOptions, status: number]> = [
-        ...(strict ? [['no token', {}, 401] as [string, RequestOptions, number]] : []),
-        ['an editor token of another Place', { token: other.tokens.editor }, 403],
-        ['a token the server cannot check, as Bearer', { bearer: 'a-portal-session' }, 403],
+        ...(strict
+          ? [
+            ['no token', {}, 401],
+            ['an editor token of another Place', { token: other.tokens.editor }, 403],
+            ['a token the server cannot check, as Bearer', { bearer: 'a-portal-session' }, 403],
+          ] as Array<[string, RequestOptions, number]>
+          : []),
         ['a viewer token', { token: place.tokens.viewer }, 403],
         ['a scanner token as Bearer', { bearer: place.tokens.scanner }, 403],
       ]
@@ -269,7 +323,11 @@ test('DELETE /sessions/:id?withScans=1 deletes the frames, then keeps and lists 
 
       const allowed: Array<[label: string, who: RequestOptions]> = strict
         ? [['the Place\'s editor', { token: place.tokens.editor }]]
-        : [['no token', {}]]
+        : [
+          ['no token', {}],
+          ['an editor token of another Place', { token: other.tokens.editor }],
+          ['a token the server cannot check, as Bearer', { bearer: 'a-portal-session' }],
+        ]
       for (const [label, who] of allowed) {
         const { sessionId, filename } = await capture()
         const reply = await withdraw(sessionId, who)
@@ -287,27 +345,53 @@ test('DELETE /sessions/:id?withScans=1 deletes the frames, then keeps and lists 
 test('POST /projects/:id/merge asks for an editor of both Places, as a move and a Place\'s deletion do, before anything moves', async () => {
   for (const strict of [true, false]) {
     const server = await startServer(strict ? { WORLD_STRICT_AUTH: '1' } : {})
+    const mode = strict ? 'strict' : 'open'
     try {
-      const from = await makePlace(server, 'Attic', ['attic-1.glb'])
-      const into = await makePlace(server, 'Loft', [])
-      const merge = (who: RequestOptions) => server.request('POST', `/projects/${into.projectId}/merge`, { ...who, json: { sourceProjectId: from.projectId } })
+      let pairs = 0
+      // A source Place holding one scan and the target it is merged into.
+      const pair = async () => {
+        const n = ++pairs
+        const from = await makePlace(server, `Attic ${n}`, [`attic-${n}.glb`])
+        const into = await makePlace(server, `Loft ${n}`, [])
+        const merge = (who: RequestOptions) => server.request('POST', `/projects/${into.projectId}/merge`, { ...who, json: { sourceProjectId: from.projectId } })
+        return { from, into, merge, scan: `attic-${n}` }
+      }
+      const { from, into, merge } = await pair()
       const refused: Array<[label: string, who: RequestOptions, status: number]> = [
-        ...(strict ? [['no token', {}, 401] as [string, RequestOptions, number]] : []),
-        ['an editor of the target alone', { token: into.tokens.editor }, 403],
-        ['an editor of the source alone', { token: from.tokens.editor }, 403],
+        ...(strict
+          ? [
+            ['no token', {}, 401],
+            ['an editor of the target alone', { token: into.tokens.editor }, 403],
+            ['an editor of the source alone', { token: from.tokens.editor }, 403],
+          ] as Array<[string, RequestOptions, number]>
+          : []),
         ['a viewer of the source beside an editor of the target', { token: from.tokens.viewer, bearer: into.tokens.editor }, 403],
       ]
       for (const [label, who, status] of refused) {
         const before = await stored(server)
         const reply = await merge(who)
-        assertEquals(reply.status, status, `${strict ? 'strict' : 'open'}, ${label}: ${reply.text}\n${server.log()}`)
+        assertEquals(reply.status, status, `${mode}, ${label}: ${reply.text}\n${server.log()}`)
         assertEquals(await stored(server), before, `${label}: nothing moved and both Places are kept`)
       }
-      // An editor of each: the source's token in the query, the target's as Bearer.
-      const reply = await merge({ token: from.tokens.editor, bearer: into.tokens.editor })
-      assertEquals(reply.status, 200, `${strict ? 'strict' : 'open'}, an editor of both: ${reply.text}\n${server.log()}`)
-      assertEquals(JSON.parse(await fs.readFile(`${server.scansDir}/attic-1.json`, 'utf8')).projectId, into.projectId, 'the scan is filed under the target')
-      assertFalse((await fs.readFile(server.projectsFile, 'utf8')).includes(from.projectId), 'the source is gone')
+      // An editor of each: the source's token in the query, the target's as Bearer. On an open install, the link the editor
+      // page holds of either Place alone, which is no member's token in the other Place's world.
+      const allowed: Array<[label: string, who: (place: Awaited<ReturnType<typeof pair>>) => RequestOptions]> = [
+        ['an editor of both', (p) => ({ token: p.from.tokens.editor, bearer: p.into.tokens.editor })],
+        ...(strict
+          ? []
+          : [
+            ['an editor\'s link of the target alone', (p) => ({ token: p.into.tokens.editor })],
+            ['an editor\'s link of the source alone', (p) => ({ token: p.from.tokens.editor })],
+          ] as Array<[string, (place: Awaited<ReturnType<typeof pair>>) => RequestOptions]>),
+      ]
+      for (const [label, who] of allowed) {
+        const places = label === 'an editor of both' ? { from, into, merge, scan: 'attic-1' } : await pair()
+        const reply = await places.merge(who(places))
+        assertEquals(reply.status, 200, `${mode}, ${label}: ${reply.text}\n${server.log()}`)
+        const sidecar = JSON.parse(await fs.readFile(`${server.scansDir}/${places.scan}.json`, 'utf8'))
+        assertEquals(sidecar.projectId, places.into.projectId, `${mode}, ${label}: the scan is filed under the target`)
+        assertFalse((await fs.readFile(server.projectsFile, 'utf8')).includes(places.from.projectId), `${mode}, ${label}: the source is gone`)
+      }
     } finally {
       await server.stop()
     }
@@ -322,9 +406,13 @@ test('DELETE /scans?confirm=delete-all asks what DELETE /scans/:filename asks of
       const other = await makePlace(server, 'Garage', ['garage-1.glb'])
       const clear = (who: RequestOptions) => server.request('DELETE', '/scans?confirm=delete-all', who)
       const refused: Array<[label: string, who: RequestOptions, status: number]> = [
-        ...(strict ? [['no token', {}, 401] as [string, RequestOptions, number]] : []),
+        ...(strict
+          ? [
+            ['no token', {}, 401],
+            ['an editor of one of the two Places', { token: place.tokens.editor }, 403],
+          ] as Array<[string, RequestOptions, number]>
+          : []),
         ['a viewer token', { token: place.tokens.viewer }, 403],
-        ['an editor of one of the two Places', { token: place.tokens.editor }, 403],
       ]
       for (const [label, who, status] of refused) {
         const before = await stored(server)
@@ -332,9 +420,11 @@ test('DELETE /scans?confirm=delete-all asks what DELETE /scans/:filename asks of
         assertEquals(reply.status, status, `${strict ? 'strict' : 'open'}, ${label}: ${reply.text}\n${server.log()}`)
         assertEquals(await stored(server), before, `${label}: every scan is kept`)
       }
-      // An editor of each Place a scan is filed in: one token in the query, the other as Bearer.
-      const reply = await clear({ token: place.tokens.editor, bearer: other.tokens.editor })
-      assertEquals(reply.status, 200, `${strict ? 'strict' : 'open'}, an editor of both: ${reply.text}\n${server.log()}`)
+      // With strict auth, an editor of each Place a scan is filed in: one token in the query, the other as Bearer. On an open
+      // install, an editor's link of one Place, which is no member's token in the other's world.
+      const allowed = strict ? { token: place.tokens.editor, bearer: other.tokens.editor } : { token: place.tokens.editor }
+      const reply = await clear(allowed)
+      assertEquals(reply.status, 200, `${strict ? 'strict, an editor of both' : 'open, an editor of one'}: ${reply.text}\n${server.log()}`)
       const left = await filesUnder(server.scansDir)
       assertFalse(left.includes('cellar-1.glb') || left.includes('garage-1.glb'), `both scans are gone: ${left.join(', ')}`)
     } finally {
@@ -343,7 +433,7 @@ test('DELETE /scans?confirm=delete-all asks what DELETE /scans/:filename asks of
   }
 })
 
-test('DELETE /scans?confirm=delete-all with no stored scan still deletes camera frames, so no world\'s token gets past it', async () => {
+test('DELETE /scans?confirm=delete-all with no stored scan still deletes camera frames, so with strict auth no world\'s token gets past it', async () => {
   for (const strict of [true, false]) {
     const server = await startServer(strict ? { WORLD_STRICT_AUTH: '1' } : {})
     try {
@@ -353,19 +443,21 @@ test('DELETE /scans?confirm=delete-all with no stored scan still deletes camera 
       const sessionId = opened.json<{ sessionId: string }>().sessionId
       const framesKept = async () => (await filesUnder(server.sessionsDir)).some((name) => name.startsWith(`${sessionId}/`))
       const clear = (who: RequestOptions) => server.request('DELETE', '/scans?confirm=delete-all', who)
-      const refused: Array<[label: string, who: RequestOptions, status: number]> = [
-        ...(strict ? [['no token', {}, 401] as [string, RequestOptions, number]] : []),
-        ['an editor token of a Place', { token: place.tokens.editor }, 403],
-      ]
-      for (const [label, who, status] of refused) {
-        const reply = await clear(who)
-        assertEquals(reply.status, status, `${strict ? 'strict' : 'open'}, ${label}: ${reply.text}\n${server.log()}`)
-        assert(await framesKept(), `${label}: the frames are kept`)
-      }
-      if (!strict) {
-        const reply = await clear({})
-        assertEquals(reply.status, 200, `open, no token: ${reply.text}\n${server.log()}`)
-        assertFalse(await framesKept(), 'the open install\'s request with no token deletes the frames')
+      if (strict) {
+        const refused: Array<[label: string, who: RequestOptions, status: number]> = [
+          ['no token', {}, 401],
+          ['an editor token of a Place', { token: place.tokens.editor }, 403],
+        ]
+        for (const [label, who, status] of refused) {
+          const reply = await clear(who)
+          assertEquals(reply.status, status, `strict, ${label}: ${reply.text}\n${server.log()}`)
+          assert(await framesKept(), `${label}: the frames are kept`)
+        }
+      } else {
+        // The open install lets in a request with no token, so also one whose token is no member's of a world with no members.
+        const reply = await clear({ token: place.tokens.editor })
+        assertEquals(reply.status, 200, `open, an editor token of a Place: ${reply.text}\n${server.log()}`)
+        assertFalse(await framesKept(), 'the open install\'s editor deletes the frames')
       }
     } finally {
       await server.stop()
@@ -374,28 +466,38 @@ test('DELETE /scans?confirm=delete-all with no stored scan still deletes camera 
 })
 
 test('DELETE /scans/:filename of a scan whose files are gone asks about the worlds that still list it, and about none once none does', async () => {
-  const server = await startServer()
-  try {
-    const place = await makePlace(server, 'Larder', ['larder-1.glb', 'larder-2.glb'])
-    const defaults = await defaultWorldTokens(server)
-    // Its GLB and sidecar are gone, and the Place's world still lists it: the default world's editor may not take it out.
-    const worldFile = `${server.worldsDir}/${place.slug}.json`
-    const world = JSON.parse(await fs.readFile(worldFile, 'utf8')) as { scans: Array<Record<string, unknown>> }
-    world.scans.push({ scanId: scanIdFor('larder-1.glb'), filename: 'larder-1.glb', projectId: place.projectId })
-    await fs.writeFile(worldFile, JSON.stringify(world))
-    await fs.rm(`${server.scansDir}/larder-1.glb`)
-    await fs.rm(`${server.scansDir}/larder-1.json`)
-    const byDefault = await server.request('DELETE', '/scans/larder-1.glb', { token: defaults.editor })
-    assertEquals(byDefault.status, 403, `the default world's editor: ${byDefault.text}\n${server.log()}`)
-    const byPlace = await server.request('DELETE', '/scans/larder-1.glb', { token: place.tokens.editor })
-    assertEquals(byPlace.status, 200, `the Place's editor: ${byPlace.text}\n${server.log()}`)
-    // Asked again by the editor that deleted it, a deletion is the 404 that tells the app it is gone, not a refusal.
-    const first = await server.request('DELETE', '/scans/larder-2.glb', { token: place.tokens.editor })
-    assertEquals(first.status, 200, `${first.text}\n${server.log()}`)
-    const again = await server.request('DELETE', '/scans/larder-2.glb', { token: place.tokens.editor })
-    assertEquals(again.status, 404, `asked again: ${again.text}\n${server.log()}`)
-  } finally {
-    await server.stop()
+  for (const strict of [true, false]) {
+    const server = await startServer(strict ? { WORLD_STRICT_AUTH: '1' } : {})
+    const mode = strict ? 'strict' : 'open'
+    try {
+      const place = await makePlace(server, 'Larder', ['larder-1.glb', 'larder-2.glb'])
+      const defaults = await defaultWorldTokens(server)
+      // Its GLB and sidecar are gone and the Place's world still lists it: that world is asked, not the default world.
+      const worldFile = `${server.worldsDir}/${place.slug}.json`
+      const world = JSON.parse(await fs.readFile(worldFile, 'utf8')) as { scans: Array<Record<string, unknown>> }
+      world.scans.push({ scanId: scanIdFor('larder-1.glb'), filename: 'larder-1.glb', projectId: place.projectId })
+      await fs.writeFile(worldFile, JSON.stringify(world))
+      await fs.rm(`${server.scansDir}/larder-1.glb`)
+      await fs.rm(`${server.scansDir}/larder-1.json`)
+      const refused: Array<[label: string, who: RequestOptions]> = [
+        ['the Place\'s viewer', { token: place.tokens.viewer }],
+        // On an open install the default world's token is no member's of the Place's world, so it is no token there.
+        ...(strict ? [['the default world\'s editor', { token: defaults.editor }] as [string, RequestOptions]] : []),
+      ]
+      for (const [label, who] of refused) {
+        const reply = await server.request('DELETE', '/scans/larder-1.glb', who)
+        assertEquals(reply.status, 403, `${mode}, ${label}: ${reply.text}\n${server.log()}`)
+      }
+      const byPlace = await server.request('DELETE', '/scans/larder-1.glb', { token: place.tokens.editor })
+      assertEquals(byPlace.status, 200, `${mode}, the Place's editor: ${byPlace.text}\n${server.log()}`)
+      // Asked again by the editor that deleted it, a deletion is the 404 that tells the app it is gone, not a refusal.
+      const first = await server.request('DELETE', '/scans/larder-2.glb', { token: place.tokens.editor })
+      assertEquals(first.status, 200, `${mode}: ${first.text}\n${server.log()}`)
+      const again = await server.request('DELETE', '/scans/larder-2.glb', { token: place.tokens.editor })
+      assertEquals(again.status, 404, `${mode}, asked again: ${again.text}\n${server.log()}`)
+    } finally {
+      await server.stop()
+    }
   }
 })
 

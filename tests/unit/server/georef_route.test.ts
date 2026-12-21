@@ -352,8 +352,11 @@ interface GuardMode {
   sessions: boolean
 }
 
-/** Who may write to a Place on an install open by design: an editor of its world. A request with no token is one. */
-const OPEN_WRITERS = new Set(['anonymous', 'an editor token', 'an owner token in a header'])
+/**
+ * Who may write to a Place on an install open by design: an editor of its world. A request with no token is one. So is one
+ * whose token is none of the world's members, which counts as no token there.
+ */
+const OPEN_WRITERS = new Set(['anonymous', 'an editor token', 'an owner token in a header', 'a token that is not any world\'s'])
 
 const GUARD_MODES: GuardMode[] = [
   { name: 'sign-in on', env: SIGN_IN_ON, sessions: true, status: (who) => (who === 'an allowlisted session' ? 200 : 401) },

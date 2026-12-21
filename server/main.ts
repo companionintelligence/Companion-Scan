@@ -2457,7 +2457,8 @@ app.delete('/scans/:filename', async (c) => {
 // DELETE /scans?confirm=delete-all deletes every scan, each as DELETE /scans/:filename would: it asks first what that route
 // asks of each stored scan, an editor of the scan's world (scanWorldsDenial), so it is no way around it. With no stored scan
 // it still deletes every session's camera frames and every world export, which no world's token vouches for: it then asks
-// about a world with no members, which only a signed-in account, or the open install's request with no token, gets past.
+// about a world with no members. Only a signed-in account gets past that with strict world auth on. On an open install any
+// request does, since a token that is no member's counts as none there (worldEditorDenial).
 app.delete('/scans', async (c) => {
   const confirm = c.req.query('confirm')
   if (confirm !== 'delete-all') {
@@ -5816,13 +5817,20 @@ async function storedWorldMembers(slug: string): Promise<WorldProject['members']
  * The refusal, or null, for a route that changes what world `slug` holds from outside `/worlds/<slug>`: a Place's own
  * routes (`project-<id>`) and the deletion or filing of a scan (its world, `worldOfStoredScan`). It asks for an editor as
  * `POST /worlds/<slug>/patches` does (`worldAccess`): a member token of that world, a signed-in account, or, on an install
- * without strict world auth, a request with no token. A viewer, commenter or scanner token is a 403. So is another world's
- * token, which is no member's. A world whose members cannot be read (no file, or one that is not a world) lets in no member
- * token: only an account, or the open install's request with no token, whose roles do not come from the world.
+ * without strict world auth, a request with no token. A viewer, commenter or scanner token of the world is a 403.
+ *
+ * A token that is no member's of this world (another world's, a Portal token a server with sign-in off cannot check, a stale
+ * link) is a 403 with strict world auth on, which sign-in turns on. On an install without it, it counts as no token here, as
+ * the request without it would be let in: the editor sends its page's link with every request, so an editor that opened one
+ * Place's link and acts on another, a merge or a move between Places, is not refused for the link it holds. The `/worlds/<slug>`
+ * routes still refuse such a token (`worldAccess`). A world whose members cannot be read (no file, or one that is not a world)
+ * lets in no member token: only an account, or the open install's request, whose roles do not come from the world.
  */
 async function worldEditorDenial(c: WorldRequest, slug: string | null): Promise<Response | null> {
   const members = slug === null ? [] : await storedWorldMembers(slug)
-  return (await worldAccess(c, { members }, 'editor')).denied
+  const { caller, denied } = await worldAccess(c, { members }, 'editor')
+  // `invalid` is a caller that presented something and was none of this world's members nor an account (world_access.ts).
+  return denied && !WORLD_STRICT_AUTH && caller.invalid ? null : denied
 }
 
 /** `worldEditorDenial` for each of `slugs`, each asked once: the first refusal, or null when every one lets the caller in. */
