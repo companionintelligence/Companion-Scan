@@ -22,7 +22,7 @@ import { calibrationScaleFromMeta } from '../calibration_fields.ts'
 import { floorPlanScaleKind, isUncalibratedScan, scaleKindOfScan, scenePlanSource, summarizePlan } from '../floor_plan.ts'
 import { readScanTags } from '../scan_tags.ts'
 import { readKeyframes } from '../splat/splat_train_dataset.ts'
-import { withDerivedAreas } from '../wp-a-projects.ts'
+import { withDerivedAreas, withTextNames } from '../wp-a-projects.ts'
 import { scanTakesPartInThingMatching } from '../thing_match.ts'
 import { belongsToWorldProject, scanProjectId } from '../world/world_membership.ts'
 import { photoSessionMatches } from '../photo_session.ts'
@@ -382,7 +382,8 @@ export function createFilePlaceSource(deps: FilePlaceSourceDeps): PlaceSource {
         return []
       }
       const project = registered.find((place) => place?.projectId === world.projectId)
-      return project ? withDerivedAreas(project).areas ?? [] : []
+      // The registry as it lies, so its names are read as text here, as loadProjects (server/main.ts) serves them.
+      return project ? withDerivedAreas(withTextNames(project)).areas ?? [] : []
     },
 
     scans(world) {
