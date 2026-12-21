@@ -12,7 +12,7 @@ import { afterEach, test } from 'node:test'
 import { agentKeyFor } from '../../../server/agent_mcp/mcp_server.ts'
 import { findGrant, issueGrant } from '../../../server/world/agent_grants.ts'
 import { activeMemberForToken, creatorFor, redactWorldForCaller, type WorldCaller, worldCallerFor } from '../../../server/world/world_access.ts'
-import { creatorLeft, isActiveMember, mintAgentKey, useCreatorCheck } from '../../../server/world/world_members.ts'
+import { creatorLeft, isActiveMember, linkTokensByRole, mintAgentKey, revokeMember, useCreatorCheck } from '../../../server/world/world_members.ts'
 import type { MemberRole, WorldMember, WorldProject } from '../../../src/world/types.ts'
 
 const NOW = Date.parse('2026-12-01T12:00:00.000Z')
@@ -82,6 +82,22 @@ test('a token whose account left the allowlist opens nothing, by every resolver;
 
   allowlist(OWNER.email, LEFT.email)
   assertEquals(activeMemberForToken(left, tokenOf(left, 'owner'), NOW)?.role, 'owner', 'back on the list, its tokens work again')
+})
+
+test('a share link whose account left is never handed out; revoking it makes one that works', () => {
+  const left = worldOf('left-world', LEFT)
+  const place = worldOf('project-proj-1')
+  allowlist(OWNER.email)
+  assertEquals(linkTokensByRole(left).size, 0, 'GET /worlds/:slug/share hands out no link that would be refused')
+  assertEquals(linkTokensByRole(place).get('viewer'), tokenOf(place, 'viewer'), 'the server\'s own links are still handed out')
+
+  const editor = left.members.find((member) => member.role === 'editor')!
+  const result = revokeMember(left, editor.memberId, NOW, uuid)
+  assert(result.status === 'revoked' && result.replacement, 'revoking the refused link makes a new one of its role')
+  assertEquals(linkTokensByRole(left).get('editor'), result.replacement.token)
+
+  allowlist(OWNER.email, LEFT.email)
+  assertEquals(linkTokensByRole(left).get('viewer'), tokenOf(left, 'viewer'), 'back on the list, its links are handed out again')
 })
 
 test('with no allowlist question (sign-in off), every token works, whoever made it', () => {

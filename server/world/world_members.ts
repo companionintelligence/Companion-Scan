@@ -15,8 +15,8 @@
  * - **What can be revoked.** Any member but an owner, whose token is the only way to revoke the others. Revoking a share
  *   link's member replaces it with a new member of the same role in the same write, so the Place keeps one link per role
  *   and the old link stops working.
- * - **Share links** are each role's first member that never expires and is not revoked (`linkTokensByRole`): an agent key
- *   is never handed out as a share link.
+ * - **Share links** are each role's first member that never expires and is not revoked, nor made by an account that has
+ *   left (`linkTokensByRole`): an agent key is never handed out as a share link.
  * - **Whose.** A token made by a request with a Companion account behind it records that account (`createdBy`). With
  *   sign-in on, main.ts asks the allowlist about it (`useCreatorCheck`). A token whose account has left the allowlist is
  *   refused as a revoked one is, wherever it is presented (`creatorLeft`). Putting the account back on the list lets
@@ -65,11 +65,15 @@ export function isActiveMember(member: WorldMember, now = Date.now()): boolean {
   return !member.expiresAt || Date.parse(member.expiresAt) > now
 }
 
-/** The token of each role's share link: the first member of that role that never expires and is not revoked. */
+/**
+ * The token of each role's share link: the first member of that role that never expires, is not revoked and was not made
+ * by an account that has left (`creatorLeft`). A link that would be refused is never handed out. Revoking it makes a new
+ * one (`revokeMember`).
+ */
 export function linkTokensByRole(world: Pick<WorldProject, 'members'>): Map<MemberRole, string> {
   const byRole = new Map<MemberRole, string>()
   for (const member of world.members) {
-    if (member.revokedAt || !isLinkMember(member) || byRole.has(member.role)) continue
+    if (member.revokedAt || creatorLeft(member) || !isLinkMember(member) || byRole.has(member.role)) continue
     byRole.set(member.role, member.token)
   }
   return byRole
