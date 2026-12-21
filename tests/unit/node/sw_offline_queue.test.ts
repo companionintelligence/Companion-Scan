@@ -145,6 +145,7 @@ function loadFetchHandler(origin = 'https://scan.test') {
     throw new TypeError('Failed to fetch')
   }
   let claimed = false
+  let writesFail = false
   const listeners = new Map<string, (event: unknown) => void>()
   const cache = {
     match: async (request: Request | string) => {
@@ -152,6 +153,7 @@ function loadFetchHandler(origin = 'https://scan.test') {
       return key === undefined ? undefined : cached.get(key)!.clone()
     },
     put: async (request: Request | string, response: Response) => {
+      if (writesFail) throw new DOMException('The quota has been exceeded.', 'QuotaExceededError')
       const key = entryFor(request)
       if (key !== undefined) cached.delete(key)
       cached.set(keyOf(request), response)
@@ -207,6 +209,10 @@ function loadFetchHandler(origin = 'https://scan.test') {
       await done
     },
     claimed: () => claimed,
+    /** From now on every write to the cache is refused, as a full disk refuses it. */
+    failWrites: () => {
+      writesFail = true
+    },
   }
 }
 
@@ -311,6 +317,15 @@ test('a new worker takes out every entry an earlier one kept under a credential 
   assert.equal(await worker.answer('/viewer.html?world=home&token=viewer-2b9d', { navigate: true }), 'viewer page')
   assert.equal(await worker.answer('/pair.html', { navigate: true }), 'sign-in QR page')
   assert.equal(await worker.answer('/scanner.html', { navigate: true }), 'scanner shell')
+})
+
+test('a new worker whose clean-up fails still takes over the open pages, and keeps no token', async () => {
+  const worker = loadFetchHandler()
+  worker.keep(SHARE_LINK, 'editor page', HTML)
+  worker.failWrites()
+  await worker.activate()
+  assert.equal(worker.claimed(), true)
+  assert.deepEqual(worker.keys(), [], 'the entry is deleted before its page is put back, so a refused write loses the copy, never the token')
 })
 
 test('a file asked for with a credential in its address is left to the network and never kept', async () => {

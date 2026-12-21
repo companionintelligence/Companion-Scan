@@ -214,7 +214,8 @@ self.addEventListener('activate', (event) => {
       .then((keys) => Promise.all(keys
         .filter((key) => key !== CACHE_VERSION)
         .map((key) => caches.delete(key))))
-      .then(() => forgetCredentialEntries())
+      // A clean-up that fails must not keep this worker from taking over the open pages.
+      .then(() => forgetCredentialEntries().catch(() => {}))
       .then(() => self.clients.claim()),
   )
 })
