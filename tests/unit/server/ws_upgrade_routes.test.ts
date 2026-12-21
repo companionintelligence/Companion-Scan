@@ -9,11 +9,13 @@
  *     header (the Unity app), or with a URL token minted for that socket's path (a phone or desktop app, whose
  *     WebSocket cannot send a header). A session in the URL opens nothing, nor does a token for a plain GET or for
  *     another path.
+ *   - A client that sends pings and never reads the pongs is cut off. ws before 8.23.0 queued a pong for every ping
+ *     it could not send, so one socket on /events could grow the server's memory until it died (GHSA-37g9-w4hg-h9qr).
  *
  * A raw HTTP upgrade request, so the test sets the Origin header itself, against the spawned server
  * (server_core_harness.ts).
  */
-import { assertEquals } from './assert.ts'
+import { assert, assertEquals } from './assert.ts'
 import { companionSession, SIGN_IN_ON, startServer } from './server_core_harness.ts'
 import { request } from 'node:http'
 import { test } from 'node:test'
@@ -48,6 +50,52 @@ function upgradeStatus(port: number, path: string, origin?: string, extra: Recor
   })
 }
 
+/**
+ * Upgrades `path`, stops reading the socket and sends pings as fast as it takes them, for at most `limitMs`.
+ * Resolves with the milliseconds until the server cut the connection, or null if it was still open at the end.
+ */
+function pingFloodCutAfter(port: number, path: string, limitMs: number): Promise<number | null> {
+  return new Promise((resolve, reject) => {
+    const key = Buffer.from(crypto.getRandomValues(new Uint8Array(16))).toString('base64')
+    const req = request({
+      host: '127.0.0.1',
+      port,
+      path,
+      headers: { Connection: 'Upgrade', Upgrade: 'websocket', 'Sec-WebSocket-Version': '13', 'Sec-WebSocket-Key': key },
+    })
+    req.on('response', (res) => {
+      res.resume()
+      reject(new Error(`${path} answered ${res.statusCode} instead of upgrading`))
+    })
+    req.on('error', reject)
+    req.on('upgrade', (_res, socket) => {
+      // A client's frames are masked. A ping of 125 zero bytes, the most a control frame carries, masked with 1 2 3 4.
+      const mask = [1, 2, 3, 4]
+      const frame = Buffer.from([0x89, 0x80 | 125, ...mask, ...Array.from({ length: 125 }, (_, i) => mask[i % 4])])
+      const started = Date.now()
+      let done = false
+      const finish = (cutAfterMs: number | null): void => {
+        if (done) return
+        done = true
+        clearTimeout(timer)
+        socket.destroy()
+        resolve(cutAfterMs)
+      }
+      const timer = setTimeout(() => finish(null), limitMs)
+      // Nothing is read from here on, so the server's pongs back up on its side of the connection.
+      socket.pause()
+      socket.on('error', () => finish(Date.now() - started))
+      socket.on('close', () => finish(Date.now() - started))
+      const send = (): void => {
+        while (!done && socket.write(frame)) { /* until the socket asks to wait */ }
+        if (!done) socket.once('drain', send)
+      }
+      send()
+    })
+    req.end()
+  })
+}
+
 test('the WebSocket routes refuse a foreign origin with 403, gate the preview roles, and upgrade the rest', async () => {
   const server = await startServer()
   try {
@@ -60,6 +108,16 @@ test('the WebSocket routes refuse a foreign origin with 403, gate the preview ro
     assertEquals(await upgradeStatus(server.port, '/rtc-signal?role=viewer&room=r1'), 404, 'the preview pair is off')
     assertEquals(await upgradeStatus(server.port, '/rtc-signal?role=phone&room=r1'), 404, 'the preview pair is off')
     assertEquals(await upgradeStatus(server.port, '/rtc-signal?role=capture&room=r1&clientId=c1', admitted), 101, 'capture is not gated')
+  } finally {
+    await server.stop()
+  }
+})
+
+test('a client on /events that sends pings and never reads the pongs is cut off instead of growing the server', async () => {
+  const server = await startServer()
+  try {
+    const cutAfterMs = await pingFloodCutAfter(server.port, '/events', 10_000)
+    assert(cutAfterMs !== null, `the socket was still open after 10 s of pings\n${server.log()}`)
   } finally {
     await server.stop()
   }
