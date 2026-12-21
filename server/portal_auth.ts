@@ -892,12 +892,18 @@ const OWN_FETCH_SITES = new Set(['same-origin', 'none'])
  * credential (an app's session, a world token, an MCP key, the 4D token): a browser adds none by itself. A page on another
  * origin can send one only past a CORS preflight this server answers. A world token in `?token=` is no such proof,
  * because the cookie would still give the request its account's role on the world (main.ts accountOf).
+ *
+ * A Bearer header does not let through a write the browser marks `same-site`, though. The session lookup reads the cookie
+ * before the header (headerSessionFor), so the header would not be the credential used. An origin the CORS layer admits,
+ * such as another port of the tailnet host, passes that preflight and could send any Bearer value at all. An app's page
+ * is another site (capacitor://localhost, https://localhost, tauri://localhost), where a SameSite=Lax cookie never rides.
  */
 function isCrossOriginCookieWrite(c: Context, ownOrigin: (origin: string, c: Context) => boolean): boolean {
   if (READ_METHODS.has(c.req.method.toUpperCase())) return false
   if (!cookie(c, SESSION_COOKIE)) return false
-  if (/^Bearer\s+\S/i.test(c.req.header('authorization') ?? '')) return false
   const site = c.req.header('sec-fetch-site')?.trim().toLowerCase()
+  if (site === 'same-site') return true
+  if (/^Bearer\s+\S/i.test(c.req.header('authorization') ?? '')) return false
   if (site) return !OWN_FETCH_SITES.has(site)
   const origin = c.req.header('origin')?.trim()
   if (!origin) return false

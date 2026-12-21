@@ -129,6 +129,22 @@ test('an Authorization a browser can add by itself (Basic) and a world token in 
   assert.equal(query.status, 403, '?token=')
 })
 
+test('a same-site write with the cookie is refused whatever Bearer comes with it: the session lookup reads the cookie first', async () => {
+  // An origin the CORS layer admits (another port of the tailnet host) passes the preflight for Authorization, so it
+  // could send any value there. The guard would then read the cookie, not the header, as the person.
+  const cookie = await cookieHeader()
+  const bearer = await signSession({ sub: 'user-1', email: EMAIL, exp: Math.floor(Date.now() / 1000) + 3600 }, SECRET)
+  for (const authorization of ['Bearer junk', `Bearer ${bearer}`]) {
+    const res = await app().request('/upload-scan', {
+      method: 'POST',
+      headers: { cookie, authorization, 'sec-fetch-site': 'same-site', origin: 'https://scan.hub.example:8443' },
+      body: scanForm(),
+    })
+    assert.equal(res.status, 403, authorization)
+    assert.equal((await res.json() as { code?: string }).code, 'cross-origin-write', authorization)
+  }
+})
+
 test('with no Sec-Fetch-Site (a plain http page), a write with the cookie and another origin\'s Origin is refused', async () => {
   const cookie = await cookieHeader()
   for (const origin of [SIBLING_HTTP, SIBLING, 'http://scan.hub.test:18574', 'not an origin']) {
@@ -250,6 +266,9 @@ test('server/main.ts: the reproduced cross-origin upload stores nothing while th
     const res = await upload({ 'Sec-Fetch-Site': 'same-site', Origin: SIBLING })
     assert.equal(res.status, 403, res.text)
     assert.equal(res.json<{ code?: string }>().code, 'cross-origin-write')
+    // A Bearer value of its own does not get it in: the session guard would read the cookie first.
+    const junk = await upload({ 'Sec-Fetch-Site': 'same-site', Origin: SIBLING }, 'not-a-session')
+    assert.equal(junk.status, 403, junk.text)
     assert.deepEqual(await storedScans(server.scansDir), [])
   })
 
