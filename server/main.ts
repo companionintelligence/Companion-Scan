@@ -2929,8 +2929,8 @@ app.get('/sessions/:id/:artifact{(?:(?:grounded|megadetector)-sam2\\.json|lingbo
     } catch { /* no manifest, so there is no verdict to act on */ }
     const refusal = degenerateCloudRefusal(manifest)
     if (refusal) return c.json(refusal, 409)
-    // Sent as it is read, as the clip is. A cloud holds up to a point for each pixel of each frame the model saw, and a
-    // copy held per request let a few requests fill the memory.
+    // Sent as it is read, as the clip is. A cloud holds up to a point for each pixel of each frame the model saw. A copy
+    // held per request let a few requests fill the memory.
     const cloud = await fileBody(`${dir}/${artifact}`)
     if (!cloud) return c.json({ error: 'Artifact not found' }, 404)
     return new Response(cloud.stream(), {

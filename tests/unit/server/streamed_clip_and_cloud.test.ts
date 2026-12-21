@@ -1,14 +1,14 @@
 /**
- * A person clip asked for whole, and a LingBot point cloud, are sent as they are read from disk, and a request holds no
- * copy of the file.
+ * A person clip asked for whole and a LingBot point cloud are sent as they are read from disk. A request holds no copy
+ * of the file.
  *
  * GET /sessions/:id/clip/:file answered a request with no Range, or with one it ignores, by reading the whole clip into
  * memory first. GET /sessions/:id/lingbot-map.point-cloud.ply did the same on every request. Each case here runs the
- * real server, holds several downloads open after their first bytes, and reads from /proc what the server has read from
+ * real server, holds several downloads open after their first bytes and reads from /proc what the server has read from
  * disk and holds in memory. /proc is Linux's, so those cases run on Linux only.
  *
- * The clip's ranged answers stay as they were: http_range.test.ts and wp-a-range_cap.test.ts cover them in detail, and
- * the last case here checks them through the route.
+ * The clip's ranged answers stay as they were: http_range.test.ts and wp-a-range_cap.test.ts cover them in detail.
+ * The last case here checks them through the route.
  */
 import { test } from 'node:test'
 import { createHash } from 'node:crypto'
@@ -34,7 +34,7 @@ function bigBytes(seed: number): Buffer {
 
 const sha256 = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex')
 
-/** What the server process has read from files and sockets so far, and the memory it holds now. */
+/** What the server process has read from files and sockets so far and the memory it holds now. */
 async function held(pid: number): Promise<{ read: number; rss: number }> {
   const io = await fs.readFile(`/proc/${pid}/io`, 'utf8')
   const status = await fs.readFile(`/proc/${pid}/status`, 'utf8')
@@ -69,7 +69,7 @@ async function download(server: RunningServer, path: string, headers: Record<str
 }
 
 /**
- * Starts DOWNLOADS GETs of `path`, each with the next of `ranges` as its Range header (none for ''), and reads only the
+ * Starts DOWNLOADS GETs of `path`, each with the next of `ranges` as its Range header (none for '') and reads only the
  * first chunk of each, as a slow client does. Checks what the server read and holds for them, then lets them go and
  * checks that the server closed the file for each.
  */
@@ -155,7 +155,7 @@ test('a person clip asked for with no Range, or one that is ignored, is sent as 
   }
 })
 
-test('a LingBot point cloud is sent as it is read, with the headers it had, and holds no copy', { skip: LINUX_ONLY }, async () => {
+test('a LingBot point cloud is sent as it is read with the headers it had and holds no copy', { skip: LINUX_ONLY }, async () => {
   const bytes = bigBytes(2)
   const server = await startWithFiles(new Uint8Array(16), bytes)
   const file = `${await fs.realpath(server.sessionsDir)}/${SESSION}/lingbot-map.point-cloud.ply`
@@ -192,7 +192,7 @@ test('the clip and the cloud: a Range on the clip, a missing file and a degenera
     assertEquals(part.headers.get('content-type'), 'video/mp4')
     assertEquals(part.headers.get('cache-control'), 'private, max-age=300')
 
-    // An open-ended range gets the 8 MiB cap, and says so.
+    // An open-ended range gets the 8 MiB cap and says so.
     const capped = await server.get(CLIP, { headers: { range: 'bytes=0-' } })
     assertEquals(capped.status, 206)
     assertEquals(capped.headers.get('content-range'), `bytes 0-${8 * MIB - 1}/${clip.byteLength}`)
