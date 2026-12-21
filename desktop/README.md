@@ -329,3 +329,19 @@ A platform whose secrets are missing stays unsigned, and its job says which are 
 - Signing on Windows and notarization on macOS (which need the owner's certificates,
   above), product artwork and privacy declarations come before any store submission, which
   is the owner's to do.
+
+### Test downloaded installers
+
+Run **Installed desktop checks** with the run ID of a Desktop Build on main. Leave
+**signed** enabled for a distribution check. The workflow uses the named build's
+artifacts, never a newer build or a local recompilation. For an unsigned rehearsal,
+clear the checkbox. This also selects the ad hoc Mac image. No signing secrets are
+available to these jobs.
+
+On disposable runners it installs each Windows installer separately, checks for a
+responsive window and removes it. Ubuntu installs the DEB and Fedora the RPM, then
+each checks for a visible window under Xvfb and removes the package. macOS mounts
+the DMG, copies the app, verifies its signature and architectures, and checks that
+the process stays up. Signed runs also require a stapled image and Gatekeeper
+acceptance. These startup checks leave editing, graphics and upgrades to the
+[device test pass](../docs/release/device-load.md).
