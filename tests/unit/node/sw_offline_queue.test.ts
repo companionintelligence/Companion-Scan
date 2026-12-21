@@ -146,10 +146,12 @@ function loadFetchHandler(origin = 'https://scan.test') {
   }
   let claimed = false
   let writesFail = false
+  const unreadable = new Set<string>()
   const listeners = new Map<string, (event: unknown) => void>()
   const cache = {
     match: async (request: Request | string) => {
       const key = entryFor(request)
+      if (key !== undefined && unreadable.has(key)) throw new DOMException('Unexpected internal error.', 'UnknownError')
       return key === undefined ? undefined : cached.get(key)!.clone()
     },
     put: async (request: Request | string, response: Response) => {
@@ -212,6 +214,10 @@ function loadFetchHandler(origin = 'https://scan.test') {
     /** From now on every write to the cache is refused, as a full disk refuses it. */
     failWrites: () => {
       writesFail = true
+    },
+    /** From now on the cache refuses to read the entry kept under `path`, as a broken store does. */
+    failReadsOf: (path: string) => {
+      unreadable.add(keyOf(path))
     },
   }
 }
@@ -326,6 +332,16 @@ test('a new worker whose cache refuses writes still takes every token out and ta
   await worker.activate()
   assert.equal(worker.claimed(), true)
   assert.deepEqual(worker.keys(), [], 'each entry is deleted before its page is put back: a refused write loses the copy, never the token')
+})
+
+test('an entry the cache will not read keeps its token alone: the clean-up goes on to the entries after it', async () => {
+  const worker = loadFetchHandler()
+  worker.keep(SHARE_LINK, 'editor page', HTML)
+  worker.keep('/scanner.html?world=home&token=scanner-5a7c', 'scanner page', HTML)
+  worker.failReadsOf(SHARE_LINK)
+  await worker.activate()
+  assert.equal(worker.claimed(), true)
+  assert.deepEqual(worker.keys(), [`https://scan.test${SHARE_LINK}`, 'https://scan.test/scanner.html?world=home'])
 })
 
 test('CI-Portal\'s return after pairing is left to the server and never kept: each one answers for its own state', async () => {

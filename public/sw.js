@@ -340,11 +340,16 @@ async function forgetCredentialEntries() {
   for (const request of await cache.keys()) {
     const key = pageCacheKey(request.url)
     if (key === request.url) continue
-    const response = await cache.match(request)
-    await cache.delete(request)
-    const page = response?.headers.get('Content-Type')?.startsWith('text/html') && !isServerPath(new URL(key))
-    // A refused write (a full disk) loses this page's offline copy and goes on: the entries after it still lose their tokens.
-    if (page && !(await cache.match(key))) await cache.put(key, withoutAddress(response)).catch(() => {})
+    // A read, delete or write the cache refuses (a full disk, a broken store) ends only this entry. A refused write loses this
+    // page's offline copy. Either way the entries after it still lose their tokens.
+    try {
+      const response = await cache.match(request)
+      await cache.delete(request)
+      const page = response?.headers.get('Content-Type')?.startsWith('text/html') && !isServerPath(new URL(key))
+      if (page && !(await cache.match(key))) await cache.put(key, withoutAddress(response))
+    } catch {
+      // On to the next entry.
+    }
   }
 }
 
