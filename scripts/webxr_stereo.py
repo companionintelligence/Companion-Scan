@@ -235,6 +235,10 @@ def precision_consensus(seeds, left, right, disparity_scale):
 
 
 def fuse(rows, images, *, precision=False):
+    return fuse_with_disagreement(rows, images, precision=precision)[:4]
+
+
+def fuse_with_disagreement(rows, images, *, precision=False):
     k, pos, rot = camera(rows[1])
     offsets = [(camera(row)[1] - pos) @ rot[:, 0] for row in (rows[0], rows[2])]
     require(offsets[0]*offsets[1] < 0, 'Need a view on either side of the centre')
@@ -267,7 +271,14 @@ def fuse(rows, images, *, precision=False):
     pixels = np.column_stack([x, y, np.ones_like(x)])
     rays = pixels @ np.linalg.inv(k).T
     points = (rays * z[:, None]) @ rot.T + pos
-    return points, images[1][y, x], depth, a
+    disagreement = None
+    if precision:
+        # Compare both side estimates as disparities on the same (shorter)
+        # baseline. Missing estimates cannot contribute to local support.
+        scale = k[0, 0]*min(map(abs, offsets))
+        disagreement = np.zeros_like(depth, dtype='float32')
+        disagreement[y, x] = scale*np.abs(1/ca[y, x] - 1/cb[y, x])
+    return points, images[1][y, x], depth, a, disagreement
 
 
 def in_free_space(points, row, depth):
@@ -408,7 +419,7 @@ def lateral_support(valid, *, distance=2):
     return valid & (count[:, :-2*distance] >= 5) & (count[:, 2*distance:] >= 5)
 
 
-def silhouette_support(valid, surface=None):
+def silhouette_support(valid, surface=None, disagreement=None):
     """Keep bilateral matches on both axes, including near horizontal edges."""
     # All strips use the same verified mask. Cascading the filters would
     # erode whole surfaces, including pixels that have direct support.
@@ -420,7 +431,22 @@ def silhouette_support(valid, surface=None):
     # Only shorten the outer checks when the entire 7x7 reprojection patch
     # has geometrically supported stereo depths. The centre and both pairs
     # of nearby strips must still pass the photometric checks.
-    return near & (outer | (complete_patch(surface) & lateral_support(valid.T).T))
+    complete = complete_patch(surface)
+    keep = near & (outer | (complete & lateral_support(valid.T).T))
+    if disagreement is None:
+        return keep
+    # A subpixel fit can lock onto the wrong side of an occlusion. Require
+    # disagreement of at least half a pixel both here and in the RMS over
+    # the supported patch. Only act on weakly supported silhouette rays.
+    def count(values):
+        return cv2.boxFilter(values.astype('float32'), -1, (7, 7),
+                             normalize=False, borderType=cv2.BORDER_CONSTANT)
+
+    conflict = ((disagreement >= .5)
+                & (count(np.where(surface, disagreement**2, 0.)) >= .5**2*count(surface)))
+    island = ~outer & (count(keep) < 5)
+    outside = lateral_support(valid, distance=6) & lateral_support(valid.T, distance=6).T
+    return keep & ~(conflict & (island | (~complete & ~outside)))
 
 
 class Sweep(NamedTuple):
@@ -498,12 +524,12 @@ def solve_sweeps(folder, groups, *, precision=False):
         require(frame is None or frame == current, 'Sweeps must share a tracking frame')
         frame = current
         try:
-            xyz, rgb, depth, _ = fuse(rows, images, precision=precision)
+            xyz, rgb, depth, _, disagreement = fuse_with_disagreement(rows, images, precision=precision)
             surface = supported_patch(depth)
             signal = distinguishable(rows, images[1], depth, surface=surface if precision else None)
             supported = signal & surface
             verified = supported & reprojection_support(rows, images, depth)
-            keep = silhouette_support(verified, surface) if precision else verified
+            keep = silhouette_support(verified, surface, disagreement) if precision else verified
             samples = keep[depth > 0]
             count = int(samples.sum())
             if count < max(256, .005*depth.size):

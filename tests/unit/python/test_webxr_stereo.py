@@ -327,6 +327,35 @@ class WebXRStereo(unittest.TestCase):
         self.assertFalse(stereo.silhouette_support(valid, surface)[2, 8])
         self.assertFalse(stereo.silhouette_support(valid, surface)[8, 2])
 
+    def test_precision_island_needs_consistent_baselines(self):
+        # Both baselines agree on this small patch. A few retained centre
+        # points can bridge its missing outer strips if the geometry agrees.
+        surface = np.ones((19, 19), bool)
+        valid = np.zeros_like(surface)
+        valid[6:13, 8:11] = True
+        disparity = np.zeros_like(surface, dtype=float)
+        self.assertTrue(stereo.silhouette_support(valid, surface, disparity)[9, 9])
+        disparity[9, 9] = .60
+        self.assertTrue(stereo.silhouette_support(valid, surface, disparity)[9, 9])
+        disparity[:] = .60
+        self.assertFalse(stereo.silhouette_support(valid, surface, disparity)[9, 9])
+        self.assertTrue(stereo.silhouette_support(surface, surface, disparity)[9, 9])
+
+    def test_disagreement_only_removes_one_sided_support_on_a_broken_surface(self):
+        valid = np.ones((25, 25), bool)
+        valid[:, 17:] = False
+        surface = np.ones_like(valid)
+        disparity = np.full(valid.shape, .7)
+        self.assertTrue(stereo.silhouette_support(valid, surface, disparity)[12, 12])
+        surface[14, 15] = False
+        valid[14, 15] = False
+        self.assertTrue(stereo.silhouette_support(valid, surface)[12, 12])
+        self.assertFalse(stereo.silhouette_support(valid, surface, disparity)[12, 12])
+        self.assertFalse(stereo.silhouette_support(valid.T, surface.T, disparity.T)[12, 12])
+        disparity[12, 12] = .49
+        self.assertTrue(stereo.silhouette_support(valid, surface, disparity)[12, 12])
+        self.assertFalse(stereo.silhouette_support(valid, surface, disparity)[14, 15])
+
     def test_side_views_must_prefer_the_given_depth(self):
         rows, images = self.load()
         y, x = np.indices((240, 320))
