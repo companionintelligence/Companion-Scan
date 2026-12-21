@@ -1,0 +1,164 @@
+"""Stereo support cannot turn a masked model ray or unsupported hole into a measurement."""
+import importlib.util
+import json
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(ROOT/'scripts'))
+available = all(importlib.util.find_spec(name) for name in ('cv2', 'numpy', 'scipy', 'PIL'))
+if available:
+    import numpy as np
+    from PIL import Image
+    import mapanything_support as support
+    spec = importlib.util.spec_from_file_location('compare', ROOT/'tests/support/score-mapanything-support.py')
+    compare = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(compare)
+
+
+@unittest.skipUnless(available, 'Requires OpenCV, SciPy, NumPy and Pillow')
+class Support(unittest.TestCase):
+    def setUp(self):
+        support.cv2.setNumThreads(1)
+
+    def test_local_scale_corrects_two_surfaces_without_using_even_rows(self):
+        anchors = np.full((128, 128), 2.)
+        anchors[:, 64:] = 4.
+        predicted = np.full_like(anchors, 2.4)
+        predicted[:, 64:] = 3.2
+        predicted[60, 13] = 0
+        before, after, factor = support.dense_pair(anchors, predicted)
+        self.assertGreater(abs(before[60, 24] - 2), .1)
+        self.assertAlmostEqual(after[60, 24], 2)
+        self.assertAlmostEqual(after[60, 96], 4)
+        np.testing.assert_array_equal(before > 0, after > 0)
+        self.assertEqual(after[60, 13], 0)
+        anchors[::2] = 9.0
+        other = support.dense_pair(anchors, predicted)
+        np.testing.assert_array_equal(other[0], before)
+        np.testing.assert_array_equal(other[1], after)
+        self.assertEqual(other[2], factor)
+        self.assertIsNone(support.dense_pair(anchors[:1], predicted[:1]))
+
+    def test_plane_requires_surrounding_support_and_rejects_model_steps(self):
+        anchors = np.full((120, 120), 2.)
+        predicted = anchors.copy()
+        anchors[55:65, 55:65] = 0
+        filled = support.supported_planes(anchors, predicted, fill=True)
+        self.assertAlmostEqual(filled[60, 60], 2.)
+        self.assertFalse(filled[anchors > 0].any())
+        predicted[60, 60] = 1.
+        self.assertEqual(support.supported_planes(anchors, predicted, fill=True)[60, 60], 0)
+        anchors[:, 60:] = 0
+        self.assertFalse(support.supported_planes(anchors, predicted, fill=True)[:, 60:].any())
+        with self.assertRaisesRegex(ValueError, 'Mismatched'):
+            support.supported_planes(anchors, predicted[:60], fill=False)
+
+    def test_no_evidence_in_the_photos_means_no_new_stereo_rays(self):
+        anchors = np.full((192, 192), 2.)
+        predicted = anchors.copy()
+        anchors[90:102, 90:102] = 0
+        rows = [dict(pose=dict(position=dict(x=step*.1, y=0, z=0), rotation=dict(x=0, y=0, z=0, w=1)),
+                     intrinsics=dict(width=192, height=192, fx=180, fy=180, cx=96, cy=96, perFrame=True))
+                for step in (-1, 0, 1)]
+        flat = np.full((192, 192, 3), 127, dtype='uint8')
+        self.assertFalse(support.repair(rows, [flat]*3, anchors, predicted).any())
+        sharp = np.random.default_rng(17).integers(10, 220, flat.shape, dtype='uint8')
+        images = [np.roll(sharp, offset, axis=1) for offset in (9, 0, -9)]
+        filled = support.repair(rows, images, anchors, predicted)
+        self.assertAlmostEqual(filled[96, 96], 2.)
+        # Even a perfect reprojection cannot use centre-axis anchors as
+        # evidence on both sides of an unsupported image half.
+        for axis in np.indices(anchors.shape):
+            for unsupported in (axis > 96, axis < 96):
+                boundary = predicted.copy()
+                boundary[unsupported] = 0
+                boundary[96, 96] = 0
+                self.assertEqual(support.supported_planes(boundary, predicted, fill=True)[96, 96], 0)
+                self.assertEqual(support.repair(rows, images, boundary, predicted)[96, 96], 0)
+
+    def test_append_never_replaces_stereo_or_duplicates_a_voxel(self):
+        points = np.array([[1., 1, 1], [2., 2, 2]])
+        colors = np.zeros((2, 3), 'uint8')
+        original = points, colors, dict(sweeps=[dict(offset=0, count=2)])
+        extras = np.array([[1.001, 1, 1], [3., 3, 3], [3., 3., 3.001]])
+        after, rgb, meta = support.append_unique(original, [(extras, np.full((3, 3), 3, 'uint8'), [1, 2, 3])])
+        np.testing.assert_array_equal(after[:2], points)
+        np.testing.assert_array_equal(rgb[:2], colors)
+        self.assertEqual(len(after), 3)
+        self.assertEqual(meta['sweeps'][1], dict(indices=[1, 2, 3], offset=2, count=1, estimatedFill=True))
+
+    def test_scorer_refuses_missing_or_repeated_headings_even_when_both_clouds_match(self):
+        groups = [[1, 2, 3], [4, 5, 6], [7, 8, 9]]
+        a, b, c = (dict(indices=g) for g in groups)
+        refusal = dict(c, reason='No texture')
+        meta = dict(sweeps=[a, b], rejected=[refusal])
+        self.assertEqual(compare.headings(meta, groups),
+                         dict(accepted=[2, 5], rejected=[dict(index=8, reason='No texture')]))
+        for sweeps in ([a], [b, b], [a, c], [b, a]):
+            with self.assertRaisesRegex(ValueError, 'sweep'):
+                compare.headings(dict(meta, sweeps=sweeps), groups)
+        for invalid in ([], [c], [refusal, refusal]):
+            with self.assertRaisesRegex(ValueError, 'sweep'):
+                compare.headings(dict(meta, rejected=invalid), groups)
+        fill = dict(a, estimatedFill=True)
+        for extra in ([], [fill], [fill, fill]):
+            with self.assertRaisesRegex(ValueError, 'repair'):
+                compare.headings(dict(meta, sweeps=[a, b, *extra]), groups, repaired=True)
+
+    def test_two_synthetic_sweeps_run_without_references_and_refuse_stale_depth(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            session = Path(tmp)
+            rows = []
+            texture = np.random.default_rng(32).integers(15, 220, (240, 320, 3), dtype='uint8')
+            for i in range(6):
+                step = i % 3 - 1
+                pixels = np.vstack([np.roll(texture[:120], -12*step, axis=1),
+                                    np.roll(texture[120:], -6*step, axis=1)])
+                file = f'kf-{i:05d}.jpg'
+                Image.fromarray(pixels).save(session/file, quality=95)
+                rows.append(dict(index=i, file=file, epoch=1, arRunId='walk', scaleMode='webxr-metric',
+                                 intrinsics=dict(width=320, height=240, fx=240, fy=240, cx=160, cy=120, perFrame=True),
+                                 pose=dict(position=dict(x=.08*step, y=0, z=0), rotation=dict(x=0, y=0, z=0, w=1))))
+            (session/'keyframes.jsonl').write_text('\n'.join(map(json.dumps, rows)))
+            def fake(views, mode):
+                z = np.full((240, 320), 1.7)
+                z[120:] = 3.
+                return [(z, np.ones_like(z), z > 0, v['intrinsics']) for v in views]
+            folder, out = session/'model', session/'output'
+            support.model.infer(session, folder, list(range(6)), fake, group_size=3)
+            clouds = support.export(session, folder, out)
+            self.assertEqual(set(clouds), {'stereo', 'dense'})
+            self.assertEqual(len(list(out.glob('*.glb'))), 4)
+            loaded = {}
+            for arm, pair in clouds.items():
+                for stage, (xyz, _, info) in pair.items():
+                    self.assertFalse(info['measured'])
+                    stored = compare.read_cloud(out/f'{arm}-{stage}.glb', info['method'], info['predictionsSha256'])
+                    loaded[arm, stage] = stored
+                    np.testing.assert_array_equal(stored[0], xyz.astype('<f4'))
+            cameras = {r['index']: r for r in rows}
+            first = loaded['dense', 'before']
+            second = loaded['dense', 'after']
+            _, predicted, _, _ = support.load_inputs(session, folder)
+            compare.same_rays(first, second, cameras, predicted)
+            with self.assertRaisesRegex(ValueError, 'rays changed'):
+                compare.same_rays(first, (second[0][::-1], *second[1:]), cameras, predicted)
+            # Even forging both clouds with matching duplicated pixels fails against the source mask.
+            fake = first[0].copy()
+            fake[0] = fake[1]
+            forged = fake, *first[1:]
+            with self.assertRaisesRegex(ValueError, 'rays changed'):
+                compare.same_rays(forged, forged, cameras, predicted)
+            with self.assertRaisesRegex(ValueError, 'exists'):
+                support.export(session, folder, out)
+            (folder/'kf-00001.f32').write_bytes(b'stale')
+            with self.assertRaisesRegex(ValueError, 'Stale predicted'):
+                support.load_inputs(session, folder)
+            manifest = json.loads((folder/'predictions.json').read_text())
+            manifest['mode'] = 'rgbd'
+            (folder/'predictions.json').write_text(json.dumps(manifest))
+            with self.assertRaisesRegex(ValueError, 'pinned posed'):
+                support.load_inputs(session, folder)

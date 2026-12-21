@@ -90,3 +90,34 @@ Use one subdirectory per room, named identically in each input root. The fixture
 For 640 × 480 references, the optional `--error-maps` file preserves each scored ray's location. Look up the room name, frame position, mode and model in that order. Decode the base64 string into a 160 × 120 row-major array of unsigned bytes. Each cell at `(x, y)` corresponds to the source pixel at `(4x, 4y)`. A zero means the reference or either estimate was unavailable. Codes 1, 2 and 3 mean below 25 mm, 25–100 mm inclusive and above 100 mm respectively. Omit the flag for other resolutions.
 
 The [paired evaluator](../../tests/support/paired-feedforward-rays.py) uses the [depth evaluator](../../tests/support/score-feedforward-depth.py) to validate the saved inputs and fit scale from odd stereo rows. It scores the four centre views on a separate four-pixel grid, once at raw scale and again after stereo scaling. A view without a usable scale contributes only to the raw result. Read `totals`, `rooms` and each room’s `frames` in the new JSON file. For each mode, divide `under25mm` or `over10cm` by `matched` to compare Euclidean error on the same valid rays. A zero denominator means there is no comparison. Also report each model's `eligible` count before intersection so missing predictions stay visible. These fractions measure ray accuracy. Use the separate depth evaluator for coverage of unique surface cells. The [pairing tests](../../tests/unit/python/test_paired_feedforward_rays.py) cover missing and reordered pixels, unsupported views and strict threshold boundaries.
+
+## Repair local scale and inspect stereo gaps offline
+
+The [support solver](../../scripts/mapanything_support.py) takes the saved session and the separate `posed` predictions from the selected-image command. It runs locally on CPU without another model call. It writes comparison files in a new directory. These estimates stay separate from the saved scan, server job, floor plan and sensor depth.
+
+Use **two to four translated WebXR triplets** in a single metric run and tracking epoch, with `--group-size 3` on the prediction step. Each centre image needs a view on either side with matching dimensions. The [stereo tests](../../tests/unit/python/test_webxr_stereo.py) cover the sideways baseline, flat pans and rejected views. At least two sweeps must pass. The solver rejects either image dimension above **960 pixels** so that the stereo and prediction pixels correspond exactly. It also refuses RGB-D, unposed and mixed-session inputs. Keep the larger originals for review if you need to prepare a second calibrated set at lower resolution.
+
+```sh
+"$PY" scripts/mapanything_support.py "$SESSION" "$WORK/candidate" "$WORK/support"
+"$PY" -m unittest discover -s tests/unit/python -p test_mapanything_support.py -v
+```
+
+- Open `dense-before.glb` and `dense-after.glb` together to inspect local scale. Both clouds sample the same valid centre rays every four pixels by default. The first scales each model view by its median stereo ratio. The second tries progressively wider local inverse-depth planes, requiring low disagreement with the locally scaled prediction and support in at least three quadrants. Both fits use odd stereo rows. Unsupported corrections fall back to the first estimate. A view needs at least 128 scale correspondences and a sampled prediction. Without any such views, only the stereo files are produced.
+- Open `stereo-before.glb` and `stereo-after.glb` to inspect conservative gap filling. The second file retains all original points and appends estimates in unoccupied 1 cm cells. A fill needs surrounding support in four quadrants, a consistent local prediction, agreement between both side photos that beats alternate depths and no free-space conflict with other sweeps. No inferred fill seeds another fit. The [support tests](../../tests/unit/python/test_mapanything_support.py) check that flat imagery, masked predictions, model steps and stale source files cannot supply false support.
+
+For replay, generate both pairs for every fixture **before** opening the independent simulator references. Keep the default sampling stride for this comparison. Use the same room directory names under `sweeps`, `mapped` and `coverage`.
+
+```sh
+mkdir "$WORK/coverage"
+for fixture in "$WORK"/sweeps/*
+do
+  name=$(basename "$fixture")
+  "$PY" scripts/mapanything_support.py "$fixture/session" \
+    "$WORK/mapped/$name" "$WORK/coverage/$name" || exit 1
+done
+"$PY" tests/support/score-mapanything-support.py "$WORK/sweeps" "$WORK/mapped" "$WORK/coverage"
+```
+
+The [comparison](../../tests/support/score-mapanything-support.py) reopens the four frozen GLBs per room. It checks both dense projections against the original prediction mask in raster order and verifies that the repaired stereo cloud retains every baseline point. The [tests](../../tests/unit/python/test_mapanything_support.py) reject reordered and duplicated rays. Read `summary.json` for aggregate scores and each room's `score.json` for its counts. Each reference cell is 2 cm wide and counts once when a sample lands within 25 mm of its reference. `meanRoomCoverage` gives rooms equal weight. `coverage` weights them by reference cell count. Compare errors within each pair because the stereo and dense outputs sample different rays.
+
+For each room and comparison, inspect `accepted` for the centre indices used and `rejected` for each missing view and its reason. The [ledger regression](../../tests/unit/python/test_mapanything_support.py) requires every requested triplet to appear once as accepted or rejected. A repaired file must also identify its added slice for every accepted triplet. The coverage denominator includes all four reference views, even when one cannot support a stereo scale. Comparisons on these development fixtures do not establish performance in unseen rooms.
