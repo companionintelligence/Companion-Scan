@@ -3,7 +3,13 @@ import { test } from 'node:test'
 import { mkdtemp, writeFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { triangulate, reviewSchema, reviewedPoint } from '../../../server/agent_mcp/evidence_geometry.ts'
+import {
+  triangulate,
+  reviewSchema,
+  reviewedPoint,
+  referenceSurfaces,
+  floorProjection,
+} from '../../../server/agent_mcp/evidence_geometry.ts'
 import { projectScan, applyReviews, loadEvidence } from '../../../server/agent_mcp/scan_evidence.ts'
 
 function track(epoch = 1, x = 0) {
@@ -151,4 +157,147 @@ test('metric sidecars tolerate legacy null history but reject mismatched world c
   assert.equal(projectScan('A', source, plan, ids, []).objects.length, 2)
   source.detections[0]!.worldPos.z = 3
   assert.throws(() => projectScan('A', source, plan, ids, []), /coordinates differ/)
+})
+
+const backWall = {
+  kind: 'wall',
+  epoch: 1,
+  polygon: [
+    [-1, -1, -2.2],
+    [1, -1, -2.2],
+    [1, 1, -2.2],
+    [-1, 1, -2.2],
+  ],
+}
+const top = {
+  kind: 'counter',
+  epoch: 1,
+  polygon: [
+    [-1, 0.02, -1.96],
+    [1, 0.02, -1.96],
+    [1, 0.02, 0],
+    [-1, 0.02, 0],
+  ],
+}
+const overhead = {
+  kind: 'ceiling',
+  epoch: 1,
+  polygon: [
+    [-1, 2, -3],
+    [1, 2, -3],
+    [1, 2, 0],
+    [-1, 2, 0],
+  ],
+}
+const fixedReview = {
+  reference: 'B',
+  referenceEpoch: 1,
+  transforms: {},
+  surfaces: [backWall, top, overhead],
+  groups: [{ ...group, landmark: 'faucet base', tracks: [track()] }],
+}
+
+test('finite reference patches distinguish elevated features from floor coverage without extending the floor', () => {
+  const locate = referenceSurfaces(reviewSchema.parse(fixedReview))
+  assert.deepEqual(locate({ u: 0, up: 0, v: 2 }), {
+    wallOffsetM: 0.2,
+    onCameraSideOfWall: true,
+    belowCeilingPatch: true,
+    counterHeightDeltaM: -0.02,
+    counterEdgeGapM: 0.04,
+  })
+  assert.equal(locate({ u: 5, up: 0, v: 2 }), undefined)
+  assert.equal(locate({ u: 0, up: 0, v: 2.35 })?.onCameraSideOfWall, false)
+  assert.equal(locate({ u: 0, up: 2.1, v: 2 }), undefined)
+  assert.equal(locate({ u: 0, up: 0, v: 2.15 })?.counterEdgeGapM, undefined)
+  const reverse = referenceSurfaces(
+    reviewSchema.parse({ ...fixedReview, surfaces: [{ ...backWall, polygon: [...backWall.polygon].reverse() }] }),
+  )
+  assert.equal(reverse({ u: 0, up: 0, v: 2 })?.onCameraSideOfWall, true)
+  const floor: [number, number][][] = [
+    [
+      [-1, 0],
+      [1, 0],
+      [1, 1.95],
+      [-1, 1.95],
+    ],
+  ]
+  assert.deepEqual(floorProjection(0, 2, floor), { inside: false, edgeOffsetM: -0.05 })
+  assert.deepEqual(floorProjection(0, 1.9, floor), { inside: true, edgeOffsetM: 0.05 })
+  assert.equal(floorProjection(0, 2, []), null)
+})
+
+test('reject cross-epoch, degenerate and misclassified planes and surfaces from a moving walk', () => {
+  for (const bad of [
+    { ...backWall, epoch: 3 },
+    { ...backWall, kind: 'ceiling' },
+    {
+      ...backWall,
+      polygon: [
+        [0, 0, 0],
+        [0, 1, 0],
+        [0, 2, 0],
+      ],
+    },
+  ]) {
+    assert.throws(() => referenceSurfaces(reviewSchema.parse({ ...fixedReview, surfaces: [bad] })))
+  }
+  const b = makeWalk('B', false)
+  assert.throws(
+    () => applyReviews([{ ...makeWalk('A', true), review: { ...input, surfaces: [backWall] } }, b]),
+    /Only the reference/,
+  )
+})
+
+test('each walk reports an unknown physical count despite repeated tags and opposing floor flags', async (t) => {
+  const b = makeWalk('B', false)
+  const floor: [number, number][] = [
+    [-1, 0],
+    [1, 0],
+    [1, 2.04],
+    [-1, 2.04],
+  ]
+  b.walk.outlines = [floor]
+  const reviews = applyReviews([
+    {
+      ...makeWalk('A', true),
+      review: {
+        ...input,
+        groups: [{ ...group, landmark: 'faucet base' }],
+        transforms: { '2': { ...transform, translation: [0, 0, -0.08] } },
+      },
+    },
+    { ...b, review: fixedReview },
+  ])
+  assert.deepEqual(reviews[0]!.outlines, [floor])
+  assert.doesNotMatch(JSON.stringify(reviews), /intrinsics|polygon|rotation|objectIds|pose/)
+  const dir = await mkdtemp(join(tmpdir(), 'scan-counter-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const file = join(dir, 'evidence.json')
+  await writeFile(file, JSON.stringify({ expires: new Date(Date.now() + 60000).toISOString(), scans: reviews }), {
+    mode: 0o600,
+  })
+  const { tools } = await loadEvidence(file)
+  for (const scan of ['A', 'B']) {
+    const read = async (tool: string, args: object = {}) => {
+      const result = await tools.find((t) => t[0] === tool)![2]({ scan, ...args })
+      return JSON.parse((result.content[0] as { text: string }).text)
+    }
+    const l = await read('object_locations', { label: 'sink' })
+    assert.equal(l.physicalCount, null)
+    assert.equal(l.physicalCountStatus, 'unknown')
+    assert.equal(l.verifiedPhysicalCountAvailable, false)
+    assert.equal(l.objects.length, 1)
+    assert.equal(l.objects[0].insideMappedFloor, scan === 'B')
+    assert.equal(l.objects[0].floorProjection, 'near observed edge')
+    assert.equal(l.objects[0].nearbySurfaces.onCameraSideOfWall, true)
+    assert.equal(l.objects[0].groupedTags, 2)
+    assert.match(l.countNote, /No sink count/)
+    const other = await read('object_locations', { label: 'chair' })
+    assert.doesNotMatch(other.countNote, /sink/)
+    assert.equal(other.physicalCountStatus, 'unknown')
+    const plan = await read('floor_plan')
+    assert.equal(plan.floorSource, 'B')
+    assert.equal(plan.coverageVerified, false)
+  }
 })

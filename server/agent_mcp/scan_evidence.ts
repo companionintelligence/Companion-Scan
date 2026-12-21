@@ -1,9 +1,15 @@
 /** Owner-approved, expiring offline export. No resolver for caller-supplied paths or URLs. */
 import { createHash } from 'node:crypto'
 import { constants, open } from 'node:fs/promises'
-import { pointInPolygon } from '../../src/ar/scene-geometry.ts'
 import { z } from 'zod'
-import { landmarkName, reviewedPoint, reviewSchema } from './evidence_geometry.ts'
+import {
+  landmarkName,
+  reviewedPoint,
+  reviewSchema,
+  referenceSurfaces,
+  surfaceEvidence,
+  floorProjection,
+} from './evidence_geometry.ts'
 
 export const evidenceScope = 'scan.evidence'
 const alias = z.string().regex(/^[A-Z][A-Z0-9_-]{0,15}$/)
@@ -74,6 +80,7 @@ const object = z.strictObject({
   up: coord.optional(),
   aboveFloorM: z.number().optional(),
   landmark: landmarkName.optional(),
+  nearbySurfaces: surfaceEvidence.optional(),
   groupedTags: z.number().int().positive().optional(),
   observations: z.number().int().positive().optional(),
   maxHoldoutFraction: z.number().min(0).max(0.015).optional(),
@@ -182,8 +189,9 @@ export function applyReviews(exports: WalkExport[]): Walk[] {
     const spec = reviewSchema.parse(review)
     const target = exports.find((v) => v.walk.scan === spec.reference)
     if (!target || target.walk.unaligned || !target.walk.outlines.length) throw Error('Missing coherent reference plan')
-    if (target.review !== undefined && reviewSchema.parse(target.review).reference !== target.walk.scan)
-      throw Error('Floor reference must remain in its own frame')
+    const fixed = target.review === undefined ? undefined : reviewSchema.parse(target.review)
+    if (spec.surfaces?.length && target.walk.scan !== walk.scan) throw Error('Only the reference may supply surfaces')
+    if (fixed && fixed.reference !== target.walk.scan) throw Error('Floor reference must remain in its own frame')
     const targetPlan = plan.parse(target.plan),
       targetMeta = meta.parse(target.metadata)
     const epochs = targetMeta.sceneGraph?.planes?.map((p) => p.epoch) ?? []
@@ -193,6 +201,7 @@ export function applyReviews(exports: WalkExport[]): Walk[] {
     const assigned = spec.groups.flatMap((g) => g.objectIds)
     if (!unique(assigned) || assigned.length !== ids.length || !assigned.every((id) => ids.includes(id)))
       throw Error('Review must partition the selected tags')
+    const support = fixed ? referenceSurfaces(fixed) : undefined
     const objects = spec.groups.map((group) => {
       const tags = group.objectIds.map((id) => walk.objects[ids.indexOf(id)]!)
       const first = tags[0]!
@@ -202,6 +211,7 @@ export function applyReviews(exports: WalkExport[]): Walk[] {
         id: first.id,
         label: first.label,
         groupedTags: tags.length,
+        nearbySurfaces: support?.(p),
         ...p,
         u: Math.round(p.u * 1e6) / 1e6,
         v: Math.round(p.v * 1e6) / 1e6,
@@ -294,6 +304,34 @@ export async function loadEvidence(file: string) {
     'One walk, local (u,v,up) in metres. Provisional estimates. Coverage may extend beyond a room. Do not align separate walks, infer clearances, or use for fitting.'
   const match = (s: Walk, q: string) =>
     s.objects.filter((o) => o.id === q.trim().toUpperCase() || o.label === q.trim().toLowerCase())
+  // Geometry is immutable for this grant. Do not rescan every floor edge on each request.
+  const locations = new Map(
+    scans.map((s) => {
+      const locate = (o: Walk['objects'][number]) => {
+        const patch = s.unaligned ? null : floorProjection(o.u, o.v, s.outlines)
+        // A point's projection into a patch cannot validate the physical object.
+        const edge = patch && Math.abs(patch.edgeOffsetM) <= 0.1
+        return {
+          ...(s.unaligned ? { id: o.id, label: o.label, confidence: o.confidence } : o),
+          insideMappedFloor: patch?.inside ?? null,
+          ...(patch
+            ? {
+                floorPatchOffsetM: patch.edgeOffsetM,
+                floorProjection: edge
+                  ? 'near observed edge'
+                  : patch.inside
+                    ? 'over observed floor'
+                    : 'beyond observed patch',
+              }
+            : {}),
+        }
+      }
+      const positions = new Map(s.objects.map((o) => [o.id, locate(o)]))
+      const outside = [...positions.values()].filter((o) => o.floorProjection === 'beyond observed patch').length
+
+      return [s, { positions, outside }] as const
+    }),
+  )
   function run(name: string, input: unknown) {
     if (name === 'inventory') {
       list.parse(input)
@@ -311,12 +349,7 @@ export async function loadEvidence(file: string) {
     const { scan } = z.object({ scan: alias }).parse(input)
     const s = scans.find((s) => s.scan === scan)
     if (!s) return { error: 'Unknown scan. Use inventory to see shared aliases.' }
-    const locate = (o: Walk['objects'][number]) => ({
-      ...(s.unaligned ? { id: o.id, label: o.label, confidence: o.confidence } : o),
-      insideMappedFloor:
-        !s.unaligned && s.outlines.length ? s.outlines.some((poly) => pointInPolygon(o.u, o.v, poly)) : null,
-    })
-    const outside = s.objects.filter((o) => locate(o).insideMappedFloor === false).length
+    const { positions, outside } = locations.get(s)!
     const base = {
       scan,
       note: caution,
@@ -328,10 +361,11 @@ export async function loadEvidence(file: string) {
         : {}),
       ...(s.reference
         ? {
+            coverageVerified: false,
             floorSource: s.reference,
             alignment:
               s.scan === s.reference
-                ? 'Reference walk. Use this outline for approximate layout.'
+                ? 'Reference walk for approximate layout. The outline is observed floor coverage. Complete room coverage is unverified.'
                 : 'Landmarks registered onto the reference floor. This is the same outline, not independent floor coverage.',
           }
         : {}),
@@ -340,20 +374,27 @@ export async function loadEvidence(file: string) {
       ...(outside
         ? {
             coverageWarning:
-              String(outside) + ' selected tags outside mapped floor polygons. Wall placement is unverified.',
+              String(outside) + ' selected tags outside observed floor coverage. Room membership is unknown.',
           }
         : {}),
     }
     switch (name) {
       case 'object_locations': {
         const { label } = find.parse(input)
+        const observations = (label === undefined ? s.objects : match(s, label)).map((o) => positions.get(o.id)!)
+        const hasFaucet = observations.some((o) => 'landmark' in o && o.landmark === 'faucet base')
         return {
           value: {
             ...base,
-            objects: (label === undefined ? s.objects : match(s, label)).map(locate),
             physicalCount: null,
-            countNote:
-              'Each reviewed landmark represents a distinct observed point. Floor membership never verifies a physical count. Distinct fixtures elsewhere remain unknown.',
+            physicalCountStatus: 'unknown',
+            verifiedPhysicalCountAvailable: false,
+            countNote: hasFaucet
+              ? 'No sink count has been verified in these observations. A faucet location cannot establish the number of sinks. The total is unknown even if the point projects inside the floor.'
+              : 'The total is unknown. Tags, group sizes and projected floor positions cannot establish how many physical objects exist.',
+            objects: observations,
+            projectionNote:
+              'Signed floor patch offset in metres, positive inward. Floor patches may end at furniture. Nearby surfaces describe position only.',
             source: s.reference
               ? 'Manually matched multi-view landmarks. Grouped tags are observations of one feature. Near-boundary placement is uncertain.'
               : 'Projected detection tags. Multiple tags can describe one object. Confidence refers to identification only.',
@@ -378,8 +419,8 @@ export async function loadEvidence(file: string) {
         return {
           value: {
             ...base,
-            from: locate(first),
-            to: locate(second),
+            from: positions.get(first.id)!,
+            to: positions.get(second.id)!,
             planarDistanceM: round(Math.hypot(first.u - second.u, first.v - second.v)),
             ...(s.reference
               ? { landmarkDistanceM: Number(Math.hypot(first.u - second.u, first.v - second.v).toFixed(6)) }
@@ -464,7 +505,7 @@ export async function loadEvidence(file: string) {
     ),
     tool(
       'object_locations',
-      'Read projected object tags (u,v) with up and height above floor when known in local metres. Filter by label or tag ID.',
+      'Read selected observations by label or tag ID in local metres. For counts use physicalCountStatus. Unknown means no verified total, including across scans. Never count markers or floor hits.',
       find,
     ),
     tool(
@@ -474,7 +515,7 @@ export async function loadEvidence(file: string) {
     ),
     tool(
       'floor_plan',
-      'Read floor outline polygons in local (u,v) metres and measured walk summary. Optional wall and opening segments.',
+      'Read observed floor patches in local (u,v) metres and walk summary. Coverage is provisional. Use object_locations for object evidence. Optional walls and openings.',
       floor,
     ),
     ...(photos

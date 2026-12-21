@@ -1,4 +1,5 @@
 /** Offline review only. Never export raw pixels, poses or the registration observations to MCP. */
+import { pointInPolygon } from '../../src/ar/scene-geometry.ts'
 import { z } from 'zod'
 import { rotateVectorByQuat } from '../../src/shared/pose-math.ts'
 
@@ -38,9 +39,19 @@ const registration = z
       r.p90ErrorPx / r.frameLongSidePx <= 0.02,
   )
 export const landmarkName = z.enum(['reviewed point', 'control midpoint', 'handle top', 'faucet base'])
+const coordinate = z.number().min(-10000).max(10000)
+const measuredSurface = z.strictObject({
+  epoch: natural,
+  kind: z.enum(['wall', 'counter', 'ceiling']),
+  polygon: z
+    .array(z.tuple([coordinate, coordinate, coordinate]))
+    .min(3)
+    .max(512),
+})
 export const reviewSchema = z.strictObject({
   reference: z.string().min(1),
   referenceEpoch: natural,
+  surfaces: z.array(measuredSurface).max(128).optional(),
   transforms: z.record(z.string().regex(/^\d+$/), registration),
   groups: z
     .array(
@@ -179,5 +190,106 @@ export function reviewedPoint(group: Review['groups'][number], review: Review, s
     landmark: group.landmark,
     observations: parts.reduce((n, p) => n + p.views, 0),
     maxHoldoutFraction: Math.max(...parts.map((p) => p.heldOut)),
+  }
+}
+
+/** The observed floor can stop at furniture. Test elevated points against actual
+ * bounded surfaces in the reference frame, without changing the floor or point. */
+export const surfaceEvidence = z.strictObject({
+  wallOffsetM: z.number().nonnegative().optional(),
+  onCameraSideOfWall: z.boolean().optional(),
+  belowCeilingPatch: z.literal(true).optional(),
+  counterHeightDeltaM: z.number().optional(),
+  counterEdgeGapM: z.number().nonnegative().optional(),
+})
+
+type UV = [number, number]
+function edgeDistance(point: UV, poly: UV[]) {
+  return Math.min(
+    ...poly.map(([x, y], i) => {
+      const [x1, y1] = poly[(i + 1) % poly.length]!
+      const a = x1 - x,
+        b = y1 - y,
+        u = point[0] - x,
+        v = point[1] - y
+      const t = Math.max(0, Math.min(1, (u * a + v * b) / (a * a + b * b || 1)))
+      return Math.hypot(u - t * a, v - t * b)
+    }),
+  )
+}
+export function floorProjection(u: number, v: number, outlines: UV[][]) {
+  if (!outlines.length) return null
+  // Signed offset to a measured patch, never a claim about a closed room.
+  const offsets = outlines.map((poly) => edgeDistance([u, v], poly) * (pointInPolygon(u, v, poly) ? 1 : -1))
+  const signed = Math.max(...offsets)
+  return { inside: signed >= 0, edgeOffsetM: Math.round(signed * 1000) / 1000 }
+}
+export function referenceSurfaces(spec: Review) {
+  const origins = spec.groups
+    .flatMap((g) => g.tracks.flat())
+    .filter((s) => s.epoch === spec.referenceEpoch)
+    .map((s) => {
+      const { x, y, z } = s.pose.position
+      return [x, y, z] as V
+    })
+  const planes = (spec.surfaces ?? []).map(({ kind, polygon, epoch }) => {
+    if (epoch !== spec.referenceEpoch) throw Error('Surface must be in the reference epoch')
+    const o = polygon[0]!
+    const sub = (p: V) => add(p, scale(o, -1))
+    const area = polygon.reduce<V>(
+      (sum, p, i) => add(sum, cross(sub(p), sub(polygon[(i + 1) % polygon.length]!))),
+      [0, 0, 0],
+    )
+    const length = Math.hypot(...area)
+    if (length < 0.02) throw Error('Degenerate reference polygon')
+    const n = scale(area, 1 / length)
+    const distance = (p: V) => dot(n, sub(p))
+    if (
+      polygon.some((p) => Math.abs(distance(p)) > 0.01) ||
+      (kind === 'wall' ? Math.abs(n[1]) > 0.1 : Math.abs(n[1]) < 0.995)
+    )
+      throw Error('Inconsistent reference surface')
+    const axis = cross(n, kind === 'wall' ? [0, 1, 0] : [1, 0, 0])
+    const e = scale(axis, 1 / Math.hypot(...axis)),
+      f = cross(n, e)
+    const project = (p: V): UV => [dot(e, sub(p)), dot(f, sub(p))]
+    const outline = polygon.map(project)
+    const side =
+      origins.length >= 3 && origins.every((p) => distance(p) > 0.05)
+        ? 1
+        : origins.length >= 3 && origins.every((p) => distance(p) < -0.05)
+          ? -1
+          : 0
+    return { kind, distance, project, outline, side, n }
+  })
+  return (p: { u: number; v: number; up: number }) => {
+    const q: V = [p.u, p.up, -p.v]
+    const result: z.infer<typeof surfaceEvidence> = {}
+    const mm = (x: number) => Math.round(x * 1000) / 1000
+    let nearestWall = Infinity,
+      nearestCounter = Infinity
+    for (const { kind, project, outline, distance, n, side } of planes) {
+      const d = distance(q)
+      const uv = project(kind === 'wall' ? q : add(q, [0, -d / n[1], 0]))
+      const inside = pointInPolygon(...uv, outline)
+      if (kind === 'wall' && inside && Math.abs(d) < nearestWall && Math.abs(d) <= 0.6) {
+        nearestWall = Math.abs(d)
+        result.wallOffsetM = mm(nearestWall)
+        delete result.onCameraSideOfWall
+        if (side && nearestWall > 0.01) result.onCameraSideOfWall = side * d > 0
+      }
+      if (kind === 'ceiling' && inside && d / n[1] < 0) result.belowCeilingPatch = true
+      if (kind === 'counter') {
+        const gap = inside ? 0 : edgeDistance(uv, outline)
+        const delta = d / n[1],
+          dist = Math.hypot(gap, delta)
+        if (gap <= 0.08 && Math.abs(delta) <= 0.05 && dist < nearestCounter) {
+          nearestCounter = dist
+          result.counterHeightDeltaM = mm(delta)
+          result.counterEdgeGapM = mm(gap)
+        }
+      }
+    }
+    return Object.keys(result).length ? result : undefined
   }
 }
