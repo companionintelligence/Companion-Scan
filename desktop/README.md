@@ -338,6 +338,10 @@ artifacts, never a newer build or a local recompilation. For an unsigned rehears
 clear the checkbox. This also selects the ad hoc Mac image. No signing secrets are
 available to these jobs.
 
+Leave **platform** set to **all** for the full check. To verify a signed Windows
+build while macOS is pending, select **windows**. This checks both Windows
+installers and says nothing about packages on the other platforms.
+
 On disposable runners it installs each Windows installer separately, checks for a
 responsive window and removes it. Ubuntu installs the DEB and Fedora the RPM, then
 each checks for a visible window under Xvfb and removes the package. macOS mounts
@@ -345,3 +349,22 @@ the DMG, copies the app, verifies its signature and architectures, and checks th
 the process stays up. Signed runs also require a stapled image and Gatekeeper
 acceptance. These startup checks leave editing, graphics and upgrades to the
 [device test pass](../docs/release/device-load.md).
+
+### Recover a Mac notarization locally
+
+When a protected signing job cannot authenticate, use a trusted main run's
+`scan-desktop-macOS-app` artifact. Check its digest and commit before extracting
+the tarball in an empty staging directory. On a Mac with a Developer ID Application
+identity and an existing notarytool profile for the same team, run from the repo root
+
+```sh
+bash scripts/native/sign-macos-app.sh \
+  --app "$STAGE/Companion Scan Editor.app" --dmg "$STAGE/Scan.dmg" \
+  --identity "$CERTIFICATE_FINGERPRINT" --notarize --keychain-profile "$NOTARY_PROFILE"
+```
+
+The script checks access before replacing any signatures. It signs the nested
+solver, signs the app, notarizes and staples the app, then repeats the checks
+for the disk image. Mount the image, copy the app to an isolated folder and
+check Gatekeeper and launch there. Record the local image digest separately.
+The local profile leaves the protected workflow's credentials unchanged.

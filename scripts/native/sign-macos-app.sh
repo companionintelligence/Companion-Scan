@@ -2,11 +2,11 @@
 # Signs the macOS desktop app, puts it in a signed disk image and, with --notarize, has Apple notarize and staple both.
 #
 #   scripts/native/sign-macos-app.sh --app <App.app> --dmg <out.dmg> --identity <name | -> \
-#     [--keychain <path>] [--notarize]
+#     [--keychain <path>] [--notarize [--keychain-profile <notary profile>]]
 #
 # --identity is a "Developer ID Application: ..." identity in the keychain, or - to sign ad hoc (no publisher and no
 # timestamp), which tries the script without a certificate. --notarize needs APPLE_ID, APPLE_PASSWORD (an
-# app-specific password) and APPLE_TEAM_ID in the environment.
+# app-specific password) and APPLE_TEAM_ID unless a local notarytool profile is selected.
 #
 # Every Mach-O file inside the app is signed before the app itself, the innermost first, with the hardened runtime:
 # Apple's notary service refuses a bundle holding a binary that lacks it, such as the splat solver beside the app's own.
@@ -14,13 +14,14 @@ set -euo pipefail
 
 fail() { echo "::error::$1" >&2; exit 1; }
 
-app="" dmg="" identity="" keychain="" notarize=false
+app="" dmg="" identity="" keychain="" profile="" notarize=false
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --app) app="$2"; shift 2 ;;
     --dmg) dmg="$2"; shift 2 ;;
     --identity) identity="$2"; shift 2 ;;
     --keychain) keychain="$2"; shift 2 ;;
+    --keychain-profile) profile="${2:?missing notarytool profile}"; shift 2 ;;
     --notarize) notarize=true; shift ;;
     *) fail "unknown argument $1" ;;
   esac
@@ -28,11 +29,19 @@ done
 [ -d "$app/Contents" ] || fail "--app must name an app bundle, not '$app'"
 case "$dmg" in *.dmg) ;; *) fail "--dmg must name a .dmg file, not '$dmg'" ;; esac
 [ -n "$identity" ] || fail "--identity is required (- signs ad hoc)"
+[ -z "$profile" ] || [ "$notarize" = true ] || fail "--keychain-profile needs --notarize"
 if [ "$notarize" = true ]; then
   [ "$identity" != - ] || fail "an ad-hoc signed app cannot be notarized"
-  for name in APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID; do
-    [ -n "${!name:-}" ] || fail "--notarize needs $name"
-  done
+  if [ -n "$profile" ]; then
+    credentials=(--keychain-profile "$profile")
+  else
+    for name in APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID; do
+      [ -n "${!name:-}" ] || fail "--notarize needs $name"
+    done
+    credentials=(--apple-id "$APPLE_ID" --password "$APPLE_PASSWORD" --team-id "$APPLE_TEAM_ID")
+  fi
+  xcrun notarytool history "${credentials[@]}" --output-format json >/dev/null ||
+    fail "Apple notary service preflight failed. Check connectivity and credentials before signing."
 fi
 
 sign=(codesign --force --sign "$identity")
@@ -61,7 +70,6 @@ trap 'rm -rf "${work:?}"' EXIT
 
 # Notarizes a zip or a disk image, and stops unless Apple accepts it: notarytool's exit status alone does not say.
 submit() {
-  local credentials=(--apple-id "$APPLE_ID" --password "$APPLE_PASSWORD" --team-id "$APPLE_TEAM_ID")
   local result status id
   result="$(xcrun notarytool submit "$1" "${credentials[@]}" --wait --timeout 30m --output-format json || true)"
   echo "$result"
@@ -78,6 +86,8 @@ if [ "$notarize" = true ]; then
   ditto -c -k --keepParent "$app" "$work/app.zip"
   submit "$work/app.zip"
   xcrun stapler staple "$app"
+  xcrun stapler validate "$app"
+  spctl --assess --type execute "$app"
 fi
 
 mkdir "$work/image"

@@ -444,6 +444,42 @@ test('the desktop build signs only when asked, on main, in jobs that build nothi
   assert.doesNotMatch(script, /altool/)
 })
 
+test('installed checks allow an independent platform without substituting another installer', () => {
+  const script = stepScript(read('.github/workflows/desktop-installed.yml'), 'Select installer jobs')
+  const packages = { windows: ['msi', 'nsis'], linux: ['deb', 'rpm'], macos: ['dmg'] }
+  for (const [PLATFORM, kinds] of Object.entries({ ...packages, all: Object.values(packages).flat() })) {
+    const result = runStep(script, { env: { PLATFORM } })
+    assert.equal(result.status, 0, result.log)
+    const { include } = JSON.parse(result.outputs.replace(/^matrix=/, ''))
+    assert.deepEqual(include.map((p: { kind: string }) => p.kind), kinds)
+  }
+  for (const PLATFORM of ['unknown', 'constructor', '']) {
+    assert.notEqual(runStep(script, { env: { PLATFORM } }).status, 0)
+  }
+})
+
+test('notarization checks the selected account before touching the staged app', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'scan-notary-'))
+  try {
+    const xcrun = join(dir, 'xcrun')
+    writeFileSync(xcrun, '#!/bin/bash\nprintf "%s\\n" "$@" > preflight\nexit 1\n', { mode: 0o755 })
+    const script = 'mkdir -p app/Contents\nbash "' + join(ROOT, 'scripts/native/sign-macos-app.sh') +
+      '" --app app --dmg out.dmg --identity test --notarize'
+    const env = { PATH: dir + ':' + process.env.PATH, APPLE_ID: 'user', APPLE_PASSWORD: 'test', APPLE_TEAM_ID: 'team' }
+    for (const profile of [true, false]) {
+      const result = runStep(script + (profile ? ' --keychain-profile "Test Profile"' : ''), { cwd: dir, env })
+      assert.notEqual(result.status, 0)
+      assert.match(result.log, /preflight failed/)
+      const auth = profile ? ['--keychain-profile', 'Test Profile'] : ['--apple-id', 'user', '--password', 'test', '--team-id', 'team']
+      assert.deepEqual(readFileSync(join(dir, 'preflight'), 'utf8').trim().split('\n'), ['notarytool', 'history', ...auth, '--output-format', 'json'])
+    }
+    const result = runStep(script.replace(' --notarize', '') + ' --keychain-profile Test', { cwd: dir, env })
+    assert.match(result.log, /needs --notarize/)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 /** A workflow step, from its `- name:` line up to the next step, the comment above the next step, or the next job. */
 function stepNamed(workflow: string, name: string): string {
   const start = workflow.indexOf(`\n      - name: ${name}\n`)
