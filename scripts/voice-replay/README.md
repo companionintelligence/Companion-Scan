@@ -11,7 +11,7 @@ bash scripts/voice-replay/run.sh emulator-5788 ScanXR581
 
 Substitute the emulator serial and AVD name. The script checks both and the
 QEMU property. It installs a temporary test package, never replaces Scan and
-removes its own package on exit. A pass requires the exact sequence
+removes its own package on exit. The normal replay requires the exact sequence
 `first-start → stop → first-pcm → second-start → second-pcm → complete` after
 the offline recognizer availability check. An interrupted completion, startup
 failure, missing callback or silent synthesis fails the replay. The PCM rows
@@ -43,6 +43,19 @@ checks that an interrupted or finished reply can leave the binding ready for
 another explicit tap. Every tap checks the current voice again before sharing
 text. `idleExpirySessionCloseAndFailedStopAllDisposeTheEngine` covers cleanup
 after 30 seconds idle, leaving Ask and failed cancellation.
+
+For an installed, local English default, expect a single `check worker`
+and `checked` per turn. Android may fetch the full voice list inside that
+one lookup. Look for an explicit `enumerate worker` and `select` only when
+the configured voice cannot be used. The selected replacement needs another
+check before any text leaves the app. Retaining a binding never skips that
+validation.
+
+Interrupting a lookup cannot cancel a service call already in progress.
+After each return the worker checks cancellation and the original startup
+deadline before requesting a fallback list, selecting a voice or verifying
+the selection. The JVM tests stop a turn at each boundary and cover a
+replacement engine that reports a network voice after a successful selection.
 
 ### Repeat under CPU contention
 
@@ -88,6 +101,34 @@ and `run-as` on the temporary, debuggable test APK. It only writes the
 synthetic phrase “Check both ends of the wall.” The APK has no microphone
 or network permissions. No sound card or physical headset is required.
 
+### Stop during startup
+
+```sh
+VOICE_REPLAY_STOP_QUEUED=true VOICE_REPLAY_LOAD=true VOICE_REPLAY_LEAD_MS=5000 \
+  bash scripts/voice-replay/run.sh emulator-5788 ScanXR581
+```
+
+Run this in addition to the two-turn replay. The fixture schedules Stop
+at the front of the main queue after Android accepts the first utterance,
+before the panel receives its first start event. The engine may already
+have produced samples. The expected app events after the recognition
+guard are `first-queued → stop → second-start → second-pcm → complete`.
+A silent or interrupted second turn fails. The first turn has no minimum
+audio requirement in this mode. The replacement must reuse the binding
+and repeat the offline voice check before handing any new text to Android.
+
+Three checks in `SceneReadbackTest` cover this path and its failure cases.
+
+- `stoppingAQueuedReplyBeforeOnStartDoesNotColdBindItsReplacement` rejects
+  stale callbacks and checks that only the replacement reaches the panel.
+- `aQueuedReplyCannotBypassOfflineSelectionOrReuseAnUnstoppableEngine` checks
+  the new voice after cancellation and drops the service if Stop fails.
+- `aBlockedMainLooperCannotReviveQueuedSpeechAfterTheDeadline` advances
+  the clock with an outstanding start callback and checks that playback
+  fails closed when the main queue resumes.
+
+### Prepare an emulator
+
 For the API 34 Android XR preview, the stock image used during testing lacked
 an installed English voice. Our fixture used [eSpeak NG 1.52.0](https://github.com/espeak-ng/espeak-ng/releases/tag/1.52.0)
 in the disposable guest only. After installing the official Android APK, run
@@ -96,6 +137,12 @@ The action is `android.speech.tts.engine.INSTALL_TTS_DATA` for package
 `com.reecedunn.espeak`. Let extraction finish. Launching the engine's settings
 activity during initialization crashed that activity on this image. The test
 does not download, bundle or configure an engine.
+
+An activity launch does not establish that voice extraction finished.
+If the trace shows `offline-english 0` and the emulator's eSpeak log
+reports a missing base resource, rerun that setup action, wait for
+extraction to finish and confirm that a replay works before restarting
+the TTS process for timing. Record setup failures separately.
 
 Run `:app:testDebugUnitTest --tests '*SceneReadbackTest*'` from `meta` for
 voice selection, service interruptions and retries. The worker tests hold

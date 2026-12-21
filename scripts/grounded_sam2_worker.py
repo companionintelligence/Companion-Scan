@@ -659,6 +659,59 @@ def _branch_mask(mask, score, alternative, quality):
     return mask, score
 
 
+def _stem_gap(image, item, mask):
+    """Find a persistent backlit gap with mask support on both sides."""
+    import numpy as np
+    if item['label'] != 'tree trunk' or item.get('recovered') or 'region' in item:
+        return None
+    x, y, w, h = map(round, item['bbox'])
+    if min(x, y) < 0:
+        return None
+    w, h = min(w, image.width-x), min(h, image.height-y)
+    if w < 32 or h < max(w*4, .55*image.height):
+        return None
+    gray = np.asarray(image.crop((x, y, x+w, y+h)).convert('L'), dtype=np.int16)
+    support = mask[y:y+h, x:x+w]
+    r = int(.15*w)
+    lo, hi = w//2-r, w//2+r
+    sides = np.maximum(gray[:, lo-r:hi-r], gray[:, lo+r:hi+r])
+    gap = (gray[:, lo:hi]-sides > 35) & support[:, lo-r:hi-r] & support[:, lo+r:hi+r]
+    # Use sustained evidence over a fifth of the trunk, not a bright speck.
+    n = h//5
+    votes = gap[:4*n].reshape(4, n, -1).sum(axis=1)
+    band, col = np.unravel_index(votes.argmax(), votes.shape)
+    if votes[band, col] < .75*n:
+        return None
+    return x, y, w, h, lo+int(col), gap, lo
+
+
+def _separate_stems(mask, proposals, scores, seam):
+    """Preserve two visible stems only when both prompts independently support each base."""
+    import numpy as np
+    if not all(.6 <= q <= 1 for q in scores):
+        return None
+    x, y, w, h, cut, gap, lo = seam
+    a, b = proposals
+    roi = np.s_[y:y+h, x:x+w]
+    src, l, r = mask[roi], a[roi], b[roi]
+    if np.count_nonzero(src & (l | r)) < .9 * np.count_nonzero(src):
+        return None
+    # A fork, a duplicate or a sliver of one trunk is not another stem.
+    for left, right, side in ((l, r, slice(0, cut)), (r, l, slice(cut, w))):
+        unique = (src & left & ~right)[:, side]
+        strong = unique.sum(axis=1) >= .1*w
+        if strong.sum() < .55*h or strong[-h//4:].sum() < .12*h:
+            return None
+    output = []
+    for candidate, side in ((l, slice(0, cut)), (r, slice(cut, w))):
+        part = np.zeros_like(mask)
+        crop = part[roi]
+        crop[:, side] = (candidate & src)[:, side]
+        crop[:, lo:lo+gap.shape[1]][gap] = False
+        output.append(part)
+    return output
+
+
 def segment_boxes(raw, boxes, processor, model, device, *, record_proposal=False):
     import numpy as np
     import torch
@@ -693,6 +746,7 @@ def segment_boxes(raw, boxes, processor, model, device, *, record_proposal=False
                                input_boxes=queries,
                                multimask_output=True)
                 detail_scores = detail.iou_scores[0].tolist()
+            split_attempted = False
             for i, item in enumerate(selected):
                 mask = processor.post_process_masks(masks[:, i:i+1], sizes)[0][0, 0]
                 bitmap = mask.numpy()
@@ -723,6 +777,37 @@ def segment_boxes(raw, boxes, processor, model, device, *, record_proposal=False
                         bitmap = visible_shelf(bitmap, kept)
                 if item.get("recovered") and not .6 <= scores[i] <= 1:
                     continue
+                # At most one extra pair of prompts per frame. Preserve all
+                # earlier detections and never exceed the instance limit.
+                if (not split_attempted and len(selected) < MAX_INSTANCES and scores[i] >= .75
+                        and item['label'] == 'tree trunk'):
+                    gap = _stem_gap(image, item, bitmap)
+                    if gap is not None and not any(
+                            j != i and other['label'] == item['label'] and _box_iou(other, item) > .25
+                            for j, other in enumerate(selected)):
+                        split_attempted = True
+                        boxes = inputs.input_boxes[:, [i, i]]
+                        width_sam = boxes[0, 0, 2] - boxes[0, 0, 0]
+                        boxes[0, 0, 2] -= .52 * width_sam
+                        boxes[0, 1, 0] += .52 * width_sam
+                        pair = model(image_embeddings=output.image_embeddings, input_boxes=boxes,
+                                     multimask_output=False)
+                        quality = pair.iou_scores[0, :, 0].tolist()
+                        masks2 = processor.post_process_masks(pair.pred_masks.cpu(), sizes)[0][:, 0].numpy()
+                        parts = _separate_stems(bitmap, masks2, quality, gap)
+                        if parts is not None:
+                            encoded = [(encode_instance(item, part, q), np.packbits(part))
+                                       for part, q in zip(parts, quality)]
+                            if all(obj and not obj['review'] and not repeats_mask(obj, bits, kept)
+                                   for obj, bits in encoded):
+                                for obj, bits in encoded:
+                                    if 'focusLabel' in item:
+                                        obj['focusLabel'] = item['focusLabel']
+                                    if record_proposal:
+                                        obj['detectorBoxPxXYWH'] = item['bbox']
+                                    instances.append(obj)
+                                    kept.append((obj, bits))
+                                continue
                 instance = encode_instance(item, bitmap, scores[i])
                 if instance:
                     if len(selected) > 1:

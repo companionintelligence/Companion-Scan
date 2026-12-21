@@ -52,7 +52,9 @@ class SceneReadbackTest {
         var startImmediately = true
         var selectionThread: Thread? = null
         var speakThread: Thread? = null
+        var checkVoice = {}
         var enumerate = {}
+        var afterSet = {}
         var configured: Voice? = null
         var installed = mutableSetOf(local)
         var checks = 0
@@ -66,10 +68,12 @@ class SceneReadbackTest {
         }
         override fun setVoice(voice: Voice): Int {
             configured = voice
+            afterSet()
             return SUCCESS
         }
         override fun getVoice(): Voice? {
             checks++
+            checkVoice()
             return configured
         }
         override fun setOnUtteranceProgressListener(value: UtteranceProgressListener): Int {
@@ -269,6 +273,7 @@ class SceneReadbackTest {
         main.idle()
         assertEquals(1, engines.size)
         assertEquals(2, first.checks)
+        assertNull(first.selectionThread) // No redundant fallback list on restart.
         assertEquals("Second", first.spoken)
         old.onDone(id)
         first.listener.onStop(id, true)
@@ -288,6 +293,98 @@ class SceneReadbackTest {
         assertEquals("Second", first.spoken)
         assertEquals(listOf(true, false), completed)
         assertTrue(first.released)
+    }
+
+    @Test
+    fun stoppingAQueuedReplyBeforeOnStartDoesNotColdBindItsReplacement() {
+        val main = shadowOf(Looper.getMainLooper())
+        val engines = mutableListOf<Speaker>()
+        val reader = SceneReadback(fixture(), { context, ready -> Speaker(context, ready).also { engines.add(it) } },
+            Executor { it.run() })
+        val results = mutableListOf<Boolean>()
+        var starts = 0
+        reader.read("Still queued", { error("Late first start") }) { error("Canceled first turn") }
+        val service = engines.single()
+        service.startImmediately = false
+        service.configured = service.local
+        service.ready.onInit(TextToSpeech.SUCCESS)
+        main.idle()
+        assertEquals("Still queued", service.spoken)
+        val oldListener = service.listener
+        val oldId = service.utterance
+        main.idleFor(10, TimeUnit.SECONDS)
+        reader.interrupt()
+        assertEquals(1, service.stops)
+        assertFalse(service.released)
+        reader.read("Replacement", { starts++ }) { results.add(it) }
+        main.idle()
+        assertEquals(1, engines.size)
+        assertEquals(2, service.checks)
+        assertEquals("Replacement", service.spoken)
+        oldListener.onStart(oldId)
+        service.listener.onDone(oldId)
+        service.listener.onStop(oldId, true)
+        main.idle()
+        assertEquals(0, starts)
+        assertTrue(results.isEmpty())
+        service.listener.onStart(service.utterance)
+        service.listener.onDone(service.utterance)
+        main.idle()
+        assertEquals(1, starts)
+        assertEquals(listOf(true), results)
+        reader.stop()
+        assertTrue(service.released)
+    }
+
+    @Test
+    fun aQueuedReplyCannotBypassOfflineSelectionOrReuseAnUnstoppableEngine() {
+        val main = shadowOf(Looper.getMainLooper())
+        val engines = mutableListOf<Speaker>()
+        val reader = SceneReadback(fixture(), { context, ready -> Speaker(context, ready).also { engines.add(it) } },
+            Executor { it.run() })
+        fun queued(): Speaker {
+            reader.read("Queued") { error("Canceled") }
+            val service = engines.last()
+            service.startImmediately = false
+            service.configured = service.local
+            service.ready.onInit(TextToSpeech.SUCCESS)
+            main.idle()
+            return service
+        }
+        val failed = queued()
+        failed.stopResult = TextToSpeech.ERROR
+        reader.interrupt()
+        assertTrue(failed.released)
+        val changed = queued()
+        reader.interrupt()
+        changed.configured = Voice("stream", Locale.US, 300, 300, true, emptySet())
+        changed.installed.clear()
+        val results = mutableListOf<Boolean>()
+        reader.read("Never send") { results.add(it) }
+        main.idle()
+        assertEquals(listOf(false), results)
+        assertEquals("Queued", changed.spoken)
+        assertTrue(changed.released)
+    }
+
+    @Test
+    fun aBlockedMainLooperCannotReviveQueuedSpeechAfterTheDeadline() {
+        val main = shadowOf(Looper.getMainLooper())
+        lateinit var expired: Speaker
+        val reader = SceneReadback(fixture(), { context, ready -> Speaker(context, ready).also { expired = it } },
+            Executor { it.run() })
+        val results = mutableListOf<Boolean>()
+        reader.read("Queued", { error("Stale start") }) { results.add(it) }
+        expired.startImmediately = false
+        expired.ready.onInit(TextToSpeech.SUCCESS)
+        main.idle()
+        expired.listener.onStart(expired.utterance)
+        // Simulate a blocked main looper. A previously queued start can be
+        // dequeued before its timeout even when the deadline has passed.
+        org.robolectric.shadows.ShadowSystemClock.advanceBy(46, TimeUnit.SECONDS)
+        main.idle()
+        assertEquals(listOf(false), results)
+        assertTrue(expired.released)
     }
 
     @Test
@@ -485,6 +582,51 @@ class SceneReadbackTest {
     }
 
     @Test
+    fun noFallbackEnumerationWhenCanceledOrExpiredInsideTheVoiceCheck() {
+        val main = shadowOf(Looper.getMainLooper())
+        lateinit var service: Speaker
+        val reader = SceneReadback(fixture(), { app, ready -> Speaker(app, ready).also { service = it } },
+            Executor { it.run() })
+        val results = mutableListOf<Boolean>()
+        for (cancel in listOf(true, false)) {
+            reader.read("Do not share") { results.add(it) }
+            service.checkVoice = {
+                if (cancel) reader.interrupt()
+                else org.robolectric.shadows.ShadowSystemClock.advanceBy(46, TimeUnit.SECONDS)
+            }
+            service.ready.onInit(TextToSpeech.SUCCESS)
+            main.idle()
+            assertNull(service.selectionThread)
+            assertNull(service.configured)
+            assertNull(service.spoken)
+            assertTrue(service.released)
+        }
+        assertEquals(listOf(false), results)
+    }
+
+    @Test
+    fun onlyCurrentSelectionsRecheckTheInstalledFallbackAndRejectSubstitutions() {
+        val main = shadowOf(Looper.getMainLooper())
+        lateinit var service: Speaker
+        val reader = SceneReadback(fixture(), { app, ready -> Speaker(app, ready).also { service = it } },
+            Executor { it.run() })
+        val results = mutableListOf<Boolean>()
+        for (cancel in listOf(true, false)) {
+            reader.read("Do not share") { results.add(it) }
+            service.afterSet = {
+                if (cancel) reader.stop()
+                else service.configured = Voice("remote", Locale.US, 300, 300, true, emptySet())
+            }
+            service.ready.onInit(TextToSpeech.SUCCESS)
+            main.idle()
+            assertEquals(if (cancel) 1 else 2, service.checks)
+            assertNull(service.spoken)
+            assertTrue(service.released)
+        }
+        assertEquals(listOf(false), results)
+    }
+
+    @Test
     fun canceledTimedOutAndLateWorkerResultsNeverStartOrStopTheNewAnswer() {
         val main = shadowOf(Looper.getMainLooper())
         val jobs = mutableListOf<Runnable>()
@@ -525,6 +667,8 @@ class SceneReadbackTest {
             assertTrue(stale.released)
             assertNull(stale.spoken)
         }
+        assertEquals(0, canceled.checks)
+        assertEquals(0, late.checks)
         assertEquals(worker, latest.selectionThread)
         assertEquals(Thread.currentThread(), latest.speakThread)
         assertEquals("Current answer", latest.spoken)
@@ -576,6 +720,8 @@ class SceneReadbackTest {
         }
         awaitMain { blocked.released }
         assertNull(blocked.spoken)
+        assertNull(blocked.configured)
+        assertEquals(1, blocked.checks)
         assertFalse(engine.released)
         assertTrue(completed.isEmpty())
         reader.stop()

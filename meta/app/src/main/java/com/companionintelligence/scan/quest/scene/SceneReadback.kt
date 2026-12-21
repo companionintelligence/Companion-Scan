@@ -36,10 +36,15 @@ internal class SceneReadback @JvmOverloads constructor(
         var onBound: ((TextToSpeech?) -> Unit)? = null
     }
     private var binding: Binding? = null
+    // The engine can accept a turn long before the UI sees onStart.
+    // Only a successful queue may leave a reusable service after Stop.
+    private var queued = false
     private var playing = false
     private var timer: Runnable? = null
     private var selectionDone: ((Boolean) -> Unit)? = null
-    private var ticket = 0L
+    // Only the main thread advances this value. The worker reads it between
+    // blocking service calls, including while a replacement is starting.
+    @Volatile private var ticket = 0L
     val available by lazy {
         runCatching {
             app.packageManager.queryIntentServices(Intent(TextToSpeech.Engine.INTENT_ACTION_TTS_SERVICE), 0).isNotEmpty()
@@ -109,7 +114,8 @@ internal class SceneReadback @JvmOverloads constructor(
         // A read may join a text-free preparation. A canceled read must instead
         // discard its binding so no callback can inherit the previous answer.
         if (binding?.onBound != null) cancelBinding()
-        val canReuse = playing && allowReuse
+        val canReuse = queued && allowReuse
+        queued = false
         playing = false
         val engine = current ?: return
         current = null
@@ -133,16 +139,22 @@ internal class SceneReadback @JvmOverloads constructor(
     // Android voice enumeration and setVoice can block on the service. The worker
     // owns this engine until handoff. Stop must not contend for that engine's lock
     // or remove the handoff message that will release it. No answer goes to the worker.
-    private fun select(engine: TextToSpeech, turn: Long) {
+    private fun select(engine: TextToSpeech, turn: Long, deadline: Long) {
         current = null
         try {
             voiceWorker.execute {
+                // A binder call already in progress can finish. Avoid starting
+                // another one for an abandoned turn on the same TTS service.
+                fun active() = turn == ticket && SystemClock.uptimeMillis() < deadline
                 val selected = runCatching {
+                    if (!active()) return@runCatching false
                     // getVoice itself enumerates voices on Android. If the configured
                     // voice is already local English we can skip the full list + reset.
                     if (engine.voice?.let(::usable) == true) return@runCatching true
+                    if (!active()) return@runCatching false
                     val local = offlineVoice(engine.voices.orEmpty()) ?: return@runCatching false
-                    engine.setVoice(local) == TextToSpeech.SUCCESS && engine.voice == local
+                    if (!active() || engine.setVoice(local) != TextToSpeech.SUCCESS) return@runCatching false
+                    active() && engine.voice == local
                 }.getOrDefault(false)
                 main.post { selectionFinished(engine, turn, selected) }
             }
@@ -183,8 +195,11 @@ internal class SceneReadback @JvmOverloads constructor(
                 if (!selected || SystemClock.uptimeMillis() >= deadline) return@ready finish(false)
                 // Keep the final ticket check and speak on the same main
                 // turn. A canceled answer can never start on the worker.
-                val queued = speak(engine, answer, turn, ::finish) {
+                queued = speak(engine, answer, turn, ::finish) {
                     if (!playing) {
+                        // The main thread can be stalled with both Start and
+                        // the timeout queued. Do not let a stale Start win.
+                        if (SystemClock.uptimeMillis() >= deadline) return@speak finish(false)
                         playing = true
                         main.removeCallbacks(timeout)
                         main.postDelayed(timeout, 240_000L)
@@ -193,7 +208,7 @@ internal class SceneReadback @JvmOverloads constructor(
                 }
                 if (!queued) finish(false)
             }
-            select(engine, turn)
+            select(engine, turn, deadline)
         }
         if (bound != null) return prepare(bound)
         fun bind(retry: Boolean) {

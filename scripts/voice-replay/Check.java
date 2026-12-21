@@ -26,6 +26,7 @@ public final class Check extends Activity {
     private SceneReadback reader;
     private long run;
     private boolean secondStarted;
+    private boolean stopQueued;
     private Probe probe;
     private int bindings;
     private Thread guestLoad;
@@ -72,12 +73,14 @@ public final class Check extends Activity {
 
     private static final class Probe extends TextToSpeech {
         private volatile Turn turn;
-        Probe(Context context, OnInitListener ready, Turn first) {
+        private final Runnable onQueue;
+        Probe(Context context, OnInitListener ready, Turn first, Runnable onQueue) {
             super(context, status -> {
                 first.mark("init " + status);
                 ready.onInit(status);
             });
             this.turn = first;
+            this.onQueue = onQueue;
         }
 
         private void mark(String detail) { turn.mark(detail); }
@@ -110,6 +113,7 @@ public final class Check extends Activity {
             mark("queue");
             int result = super.speak(text, mode, options, id);
             mark("queued " + result);
+            if (onQueue != null && turn.number == 1 && result == SUCCESS) onQueue.run();
             return result;
         }
         @Override public int stop() {
@@ -146,8 +150,20 @@ public final class Check extends Activity {
                     target.onStart(id);
                 }
                 @Override public void onDone(String id) { target.onDone(id); }
-                @Override public void onError(String id) { mark("error"); target.onError(id); }
-                @Override public void onError(String id, int code) { mark("error " + code); target.onError(id, code); }
+                // Stop can produce an error after the replacement's clock
+                // has started. Keep its original listener's timeline and
+                // still pass the ID to the production filter.
+                private void markError(String id, String suffix) {
+                    capture.mark((capture.matches(id) ? "error" : "stale-error") + suffix);
+                }
+                @Override public void onError(String id) {
+                    markError(id, "");
+                    target.onError(id);
+                }
+                @Override public void onError(String id, int code) {
+                    markError(id, " " + code);
+                    target.onError(id, code);
+                }
                 @Override public void onStop(String id, boolean interrupted) { target.onStop(id, interrupted); }
             });
         }
@@ -215,6 +231,7 @@ public final class Check extends Activity {
         }
         event("offline-recognizer " + speech.getAvailable() + " " + expected);
         int lead = Math.max(0, Math.min(15000, getIntent().getIntExtra("lead_ms", 0)));
+        stopQueued = getIntent().getBooleanExtra("stop_queued", false);
         Turn firstTurn = new Turn(run, 1);
         if (getIntent().getBooleanExtra("load", false)) {
             startLoad();
@@ -231,7 +248,10 @@ public final class Check extends Activity {
             } else {
                 throw new IllegalStateException("Unexpected binding after selection");
             }
-            return probe = new Probe(app, ready, first);
+            // The first speak call has returned successfully, but Read has
+            // not received onStart. Android may already be synthesizing.
+            Runnable onQueue = stopQueued ? () -> main.postAtFrontOfQueue(this::stopBeforeStart) : null;
+            return probe = new Probe(app, ready, first, onQueue);
         });
         if (lead > 0) {
             reader.prepareForRead();
@@ -264,10 +284,15 @@ public final class Check extends Activity {
         } else main.postDelayed(() -> awaitSignal(deadline), 50);
     }
 
+    private void stopBeforeStart() {
+        event("first-queued");
+        interrupt();
+    }
+
     private void interrupt() {
         reader.interrupt();
         event("stop");
-        if (!checkAudio("first")) { finish(); return; }
+        if (!stopQueued && !checkAudio("first")) { finish(); return; }
         probe.turn = new Turn(run, 2);
         reader.read("Check both ends of the wall.", () -> {
             secondStarted = true;
