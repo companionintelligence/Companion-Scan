@@ -222,7 +222,8 @@ failed instead of requeueing it, with the note "The server stopped 3 times while
 job was running, so it was not run again." (`server/world/world_job_pump.ts`
 `recoverStuckWorldJobs`). A job that kills the server it runs in would otherwise be
 requeued and kill the next server too, at every boot. Three lets a long job survive
-two ordinary restarts. A job found `queued` is not counted: it never ran.
+two ordinary restarts. A job found `queued` is not counted: it was not running when the
+server stopped.
 
 ### A job nothing runs
 

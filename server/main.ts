@@ -11574,8 +11574,10 @@ async function _runKeyframePurgeJob(slug: string, jobId: string, signal?: AbortS
 // DELETE /scans/:filename and DELETE /sessions/:id ask the jobs working on what they delete to stop, and when one has not
 // ended within a short wait they queue one of these to finish the deletion as soon as it has (server/scan_deletion.ts,
 // server/session_deletion.ts). The pump runs it before any job waiting, and a restart runs it first (recoverWorldJobsOnBoot),
-// so a deletion a person asked for is never dropped. Until it has run, what it deletes stays marked: no job starts on it, and
-// none of it is listed or served.
+// so a deletion a person asked for is not dropped by a restart. The one exception is a deletion the server stopped in
+// MAX_INTERRUPTED_RUNS times. The boot fails it as it does any job and leaves what it would delete unmarked, as a
+// deletion that fails as it runs does. Until it has run, what it deletes stays marked: no job starts on it, and none of
+// it is listed or served.
 
 /** Puts a deletion job back at the front of the queue, to run again once the jobs `after` have ended. */
 async function requeueDeletionJob(slug: string, jobId: string, after: readonly string[]): Promise<void> {
