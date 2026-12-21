@@ -195,8 +195,9 @@ const NO_QUEUE_HEADER = 'X-Companion-No-Queue'
 // The query parameters that carry a credential: a world's share token (`?token=`) above all, then the one-time values of a
 // sign-in or a pairing. The cache keeps none of them. A page is kept under its address without them (pageCacheKey). Any
 // other file asked for with one is left to the network. The cache outlives a sign-out and a cleared history, so a token
-// kept there could be read by anyone using the same browser profile. These are the names redactTokens in server/wp-a-log.ts
-// blanks in logged text, compared without case as it does; tests/unit/node/sw_offline_queue.test.ts holds the two equal.
+// kept there could be read by anyone using the same browser profile. These are TOKEN_PARAMETERS in server/wp-a-log.ts, the
+// names redactTokens blanks in logged text, compared without case as it does; tests/unit/node/sw_offline_queue.test.ts holds
+// the two equal.
 const CREDENTIAL_PARAMETERS = ['access_token', 'token', 'code', 'state', 'session']
 
 self.addEventListener('install', (event) => {

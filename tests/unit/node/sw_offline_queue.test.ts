@@ -21,7 +21,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import vm from 'node:vm'
 import { NO_QUEUE_HEADER, QUEUED_OFFLINE_HEADER } from '../../../src/shared/offline-queue.ts'
-import { redactTokens } from '../../../server/wp-a-log.ts'
+import { redactTokens, TOKEN_PARAMETERS } from '../../../server/wp-a-log.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
 
@@ -326,6 +326,7 @@ test('the worker\'s credential parameters are the ones the server blanks in logg
   const carriesCredential = read<(url: URL) => boolean>('carriesCredential')
   const names = [...read<string[]>('CREDENTIAL_PARAMETERS')]
   assert.ok(names.includes('token'), 'a share token above all')
+  assert.deepEqual([...names].sort(), [...TOKEN_PARAMETERS].sort(), 'a name added on one side is added on the other')
   const others = ['world', 'project', 'room', 'scene', 'name', 'device_id', 'user_code', 'tokens', 'mytoken', 'key']
   for (const name of [...names, ...names.map((n) => n.toUpperCase()), ...others]) {
     const text = `https://scan.test/editor?${name}=v`
