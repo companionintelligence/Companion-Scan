@@ -301,6 +301,7 @@ import { runSplatAlign } from './splat/splat_align.ts'
 import { readObjectTracks } from './agent_mcp/object_tracks.ts'
 import { captureArchive, CaptureExportError, hasCaptureMetadata } from './room/capture-export.ts'
 import { canExportCapture, readRoomModel, roomArtifacts, roomExportIdentity, ROOM_EXPORTS, type RoomExport } from './room/exports.ts'
+import { mapEnabled, stageMapEstimate, readMapEstimate } from './room/mapanything.ts'
 import { reconstructRoom, roomFile, ROOM_SUFFIX } from './room/reconstruct.ts'
 import { currentReconstructionSource, reconstructionGrants, verifyReconstructionInput } from './world/reconstruction_grants.ts'
 import { createHash } from 'node:crypto'
@@ -1919,7 +1920,8 @@ for (const file of Object.keys(ROOM_EXPORTS) as RoomExport[]) {
       const original = await identity()
       if (!original || scanIsBeingDeleted(filename)) return gone()
       let bytes: Uint8Array
-      if (format === 'capture') {
+      if (format === 'capture' || format === 'estimate') {
+        if (format === 'estimate' && !mapEnabled()) return gone()
         const caller = await requestOwner(c)
         const authorized = async () => {
           const index = await loadSessionIndex(SESSIONS_DIR)
@@ -1935,7 +1937,11 @@ for (const file of Object.keys(ROOM_EXPORTS) as RoomExport[]) {
         const dir = await authorized()
         if (!dir) return gone()
         try {
-          bytes = await captureArchive(dir)
+          if (format === 'estimate') {
+            const estimate = await readMapEstimate(dir).catch(() => null)
+            if (!estimate) return gone()
+            bytes = estimate
+          } else bytes = await captureArchive(dir)
         } catch (err) {
           if (err instanceof CaptureExportError) return c.json({ error: errorMessage(err) }, err.status)
           throw err
@@ -7729,9 +7735,17 @@ async function _runRoomReconstructJob(slug: string, jobId: string, signal?: Abor
     if (!filename || !filename.endsWith('.glb') || isDerivedScanFile(filename)) throw Error('Invalid scan filename.')
     const sessionDir = scan.sessionId ? await resolveSessionDirFor(scan.sessionId) : null
     const metadata = await readScanMeta(filename, await loadSessionIndex(SESSIONS_DIR))
+    // Optional local-only estimate. Complete it before taking the irrevocable publication claim.
+    // It never participates in measured geometry, tracking, dimensions, tags or acceptance.
+    const tryMap = !!sessionDir && mapEnabled()
+    const publishEstimate = tryMap && sessionDir
+      ? await stageMapEstimate(sessionDir, signal).catch(() => { signal?.throwIfAborted(); return null })
+      : null
+    if (tryMap) await verifyQuotedJob(slug, scan, start.payload)
     const result = await reconstructRoom({ scansDir: SCANS_DIR, filename, sessionDir: sessionDir ?? undefined, metadata, signal,
       beforePublish: publicationClaim(slug, jobId, start.payload, scan) })
     const capture = !!sessionDir && result.cameras > 0 && await hasCaptureMetadata(sessionDir)
+    const estimate = capture && publishEstimate ? await publishEstimate().catch(() => null) : null
     await commitWorldJob(slug, jobId, (job) => {
       if (job.status !== 'processing' || signal?.aborted) return
       job.status = 'completed'
@@ -7742,6 +7756,11 @@ async function _runRoomReconstructJob(slug: string, jobId: string, signal?: Abor
         type: 'room-model', label: '3D room', url: `/scans/${encodeURIComponent(filename)}/room.glb`,
         metadata: { ...result },
       }, ...roomArtifacts(filename, result.triangles > 0, capture, !!process.env.ROOM_BLENDER)]
+      if (estimate && capture) {
+        job.artifacts.push({ type: 'room-estimate', label: 'MapAnything · experimental points',
+          url: '/scans/' + encodeURIComponent(filename) + '/estimate.glb', metadata: estimate })
+        job.result += ' Separate experimental point cloud available. Use the room model for measurements.'
+      } else if (tryMap) job.result += ' Optional point estimate unavailable.'
     })
   } catch (error) {
     await failWorldJob(slug, jobId, errorMessage(error))

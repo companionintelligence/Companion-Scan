@@ -84,6 +84,7 @@ export function roomDownloads(primary: string, scanId: string, jobs: RoomJob[]):
     if (job?.artifacts?.some((file) => file.type === type && file.url === url))
       downloads.push({ type, url, label, description })
   }
+  offer(room, 'room-estimate', primary + '/estimate.glb', 'MapAnything · GLB', 'Experimental points from photos. Use the measured room for dimensions.')
   offer(room, 'room-obj', primary + '/room.obj.zip', 'OBJ · ZIP', 'Mesh and materials for 3D tools')
   offer(room, 'room-fbx', primary + '/room.fbx', 'FBX', 'Mesh for animation and game engines')
   offer(room, 'room-usdz', primary + '/room.usdz', 'USDZ', 'Preview the room on Apple devices')
