@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Companion Scan · Campaign review</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:dark;font:16px/1.52 system-ui,sans-serif;color:#f2fafa;background:#04161e}
+body{margin:auto;max-width:1500px;padding:0 clamp(16px,4vw,64px)}
+header,nav,footer,.toolbar{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+header{border-bottom:1px solid #25505b;padding:20px 0;font-weight:700}
+header span,.eyebrow{color:#6ae8c8;font-size:.8rem;letter-spacing:.12em;text-transform:uppercase}
+h1{font-size:clamp(1.9rem,4vw,3.3rem);letter-spacing:-.05em;line-height:1.05;margin:.25em 0 .6em}
+nav{margin:20px 0;justify-content:flex-start}
+a{color:#85f6d5;text-underline-offset:4px}
+button{cursor:pointer;color:inherit;background:#0b303b;border:1px solid transparent;border-radius:10px;padding:.72em .95em;font:inherit}
+button:hover{border-color:#42d6ae}
+[aria-pressed=true]{background:#c5e8dc;color:#09252d}
+main{display:grid;grid-template-columns:minmax(0,2fr) minmax(315px,1fr);gap:clamp(18px,3vw,52px);align-items:start}
+figure{margin:0}
+video{display:block;height:auto;width:100%;max-height:65vh;background:#011015;border-radius:12px;aspect-ratio:16/9}
+video.tall{aspect-ratio:9/16;max-height:70vh}
+.toolbar{margin-top:14px}
+.details{margin:4px 0 22px;color:#bcd4d9}
+#lines{display:grid;gap:8px;margin-bottom:16px}
+#lines button{text-align:left;display:grid;grid-template-columns:3.6em 1fr;padding:12px;background:transparent;border-top:1px solid #25505b;border-radius:0}
+time{font-variant-numeric:tabular-nums;color:#71e0c6}
+#lines .active{background:#0b303b}
+footer{border-top:1px solid #25505b;margin:28px 0;padding:20px 0;color:#bcd4d9}
+footer p{margin:0;max-width:78ch}
+@media(max-width:820px){main{display:block}aside{margin-top:25px}nav button{flex:1 1 7rem;padding:.5em;font-size:.91rem}video.tall{max-height:58vh}}
+</style></head>
+<body>
+<header>Companion Scan <span>Private campaign review</span></header>
+<nav aria-label="Films"></nav>
+<main>
+<figure>
+<video controls playsinline preload="metadata" aria-label="Narrated preview with captions"></video>
+<div class="toolbar"><div><button id="landscape">16:9</button> <button id="portrait">9:16</button></div>
+<a id="download" download>MP4</a> <a id="vtt" download>VTT</a> <a id="srt" download>SRT</a> <a id="proof">Frames</a></div>
+</figure>
+<aside>
+<div class="eyebrow" id="stats"></div>
+<h1></h1>
+<p class="details" id="detail"></p>
+<div id="lines" aria-label="Jump to a line"></div>
+</aside>
+</main>
+<footer>
+<p>Sample rooms and tags. The Ask reply is scripted. These films use captured browser controls and synthetic narration. No physical walk, live model or agent connection is demonstrated.</p>
+<a href="qa/manifest.json">Checks and rights review</a>
+</footer>
+<script>
+const films = /*__FILMS__*/[]
+const $ = s => document.querySelector(s)
+const player = $('video')
+const details = {
+  'desk-list':'Check both uncertain tags before deciding what to pack.',
+  'window-seat':'Find a tag in the current walk and check its camera highlight.',
+  'one-room':'Choose one Place for seven days. Access covers all current and future scans there while the grant is valid. No key was issued.'
+}
+let film, format
+const nav = $('nav')
+films.forEach((item,i)=>{
+  const button=document.createElement('button')
+  button.textContent=item.title
+  button.onclick=()=>select(i,format)
+  nav.append(button)
+})
+function select(i,shape){
+  const item=films[i]
+  if(film===i && format===shape) return
+  const time=film===i ? player.currentTime : 0
+  const resume=!player.paused
+  player.pause()
+  film=i
+  format=shape
+  const stem=item.id+'-'+shape
+  const version=item.versions[shape]
+  player.className=shape==='portrait'?'tall':''
+  player.poster=stem+'.jpg'
+  player.src=version.file
+  player.currentTime=time
+  $('h1').textContent=item.title
+  $('#stats').textContent='0'+(i+1)+' / 03   ·   '+item.seconds+'s   ·   '+version.size.join(' × ')
+  $('#detail').textContent=details[item.id]
+  $('#download').href=version.file
+  $('#srt').href=item.id+'.srt'
+  $('#vtt').href=item.id+'.vtt'
+  $('#proof').href='qa/'+stem+'.png'
+  for (const shape of ['landscape','portrait']) $('#'+shape).setAttribute('aria-pressed',shape===format)
+  Array.from(nav.children).forEach((button,n)=>button.setAttribute('aria-pressed',i===n))
+  $('#lines').replaceChildren(...item.cues.map(cue=>{
+    const btn=document.createElement('button')
+    const t=document.createElement('time')
+    t.textContent='0:'+String(Math.floor(cue.start)).padStart(2,'0')
+    btn.append(t,cue.text.replace('\n',' '))
+    btn.onclick=()=>{player.currentTime=cue.start;player.play().catch(()=>{})}
+    return btn
+  }))
+  if(resume) player.play().catch(()=>{})
+}
+player.ontimeupdate=()=>Array.from($('#lines').children).forEach((button,i)=>{
+  const cue=films[film].cues[i]
+  button.classList.toggle('active',player.currentTime>=cue.start && player.currentTime<=cue.end)
+})
+$('#landscape').onclick=()=>select(film,'landscape')
+$('#portrait').onclick=()=>select(film,'portrait')
+select(0,matchMedia('(max-width:600px)').matches?'portrait':'landscape')
+</script>
+</body></html>
