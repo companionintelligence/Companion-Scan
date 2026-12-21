@@ -85,6 +85,8 @@ jobs:
           node-version-file: .node-version
       - name: Run release simulations
         run: npm run test:simulation
+      - name: Check release sources and test inventory
+        run: node scripts/release/rehearse.mjs --check
 
   build:
     needs: simulation

@@ -1,5 +1,7 @@
 # Companion Scan documentation
 
+[0.2.4 release guide](release/README.md) · [Location and consent](release/location-behavior.md) · [Review listing fields](release/store-copy.md) · [Video campaign](release/marketing.md)
+
 [Project setup](../README.md) · [Current screenshots](images/screens/current/README.md) · [Architecture](architecture.md) · [Release gates](roadmap.md#release-gates)
 
 ## Choose a starting point

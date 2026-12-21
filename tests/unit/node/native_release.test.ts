@@ -151,14 +151,14 @@ test('the notes say everything the release policy asks, whatever signed the APK'
     const notes: string = releaseNotes({ version: '0.2.0', signing, cert: 'ab'.repeat(32), commit: 'deadbeef' })
     assert.doesNotMatch(notes, /\{\{/, `${signing}: every placeholder filled`)
     const policy: Array<[RegExp, string]> = [
-      [/pre-release, not a store build/, 'a pre-release, not a store build'],
+      [/GitHub pre-release[\s\S]*Check availability in each store separately/, 'separate the download from a store release'],
       [/SmartScreen[\s\S]*More info\*\*, then \*\*Run anyway/, 'SmartScreen'],
       [/right-click \(or Control-click\)[\s\S]*\*\*Open\*\*[\s\S]*Open Anyway/, 'macOS Open and Open Anyway'],
       [/sudo apt install \.\/companion-scan_0\.2\.0_linux-amd64\.deb/, 'deb'],
       [/sudo dnf install \.\/companion-scan_0\.2\.0_linux-x86_64\.rpm/, 'rpm'],
       [/allow installs from the browser or file manager/, 'Android sideloading'],
       [/signed with a different key, uninstall this one first/, 'a differently signed build needs an uninstall'],
-      [/need your own Scan server[\s\S]*docs\/operations\/COMPANION_HUB\.md/, 'the user\'s own Scan server, with the Hub docs'],
+      [/need a compatible Scan server[\s\S]*docs\/operations\/COMPANION_HUB\.md/, 'the user\'s own Scan server, with the Hub docs'],
       [/AR capture in the Android app has been tried on one phone/, 'AR tried on one phone only'],
       [/desktop app is the editor and viewer only/, 'desktop is the editor and viewer'],
     ]

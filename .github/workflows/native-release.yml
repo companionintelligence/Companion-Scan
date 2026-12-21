@@ -5,7 +5,7 @@ name: Native Release
 # as artifacts for 7 days, and nothing is published.
 #
 #   tag              The release tag: v and the apps' version, for example v0.2.0
-#                    (scripts/native/check-versions.mjs holds the seven places it is written).
+#                    (scripts/native/check-versions.mjs checks each native version and build number).
 #                    v0.1.0 is the container pre-release. No release and no git tag may have the
 #                    name yet: the release makes the tag, on the commit it built.
 #   android_signing  auto (default): with publish on, the release key in the repository secrets when
@@ -145,6 +145,8 @@ jobs:
           node-version-file: .node-version
       - name: Run release simulations
         run: npm run test:simulation
+      - name: Check release sources and test inventory
+        run: node scripts/release/rehearse.mjs --check
 
   desktop:
     name: Desktop (${{ matrix.name }})
@@ -358,6 +360,7 @@ jobs:
           dir=mobile/android/app/build/outputs/apk/release
           if [ "$MODE" = skip ]; then apk="$dir/app-release-unsigned.apk"; else apk="$dir/app-release.apk"; fi
           "$tools/aapt2" dump badging "$apk" > badging.txt
+          node scripts/native/check-versions.mjs --badging phone badging.txt
           grep -q "package: name='com.companionintelligence.scan'" badging.txt
           grep -q "versionName='$VERSION'" badging.txt
           if grep -q "application-debuggable" badging.txt; then echo "::error::the release APK is debuggable"; exit 1; fi

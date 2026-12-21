@@ -1,5 +1,7 @@
 # Companion Scan desktop shell
 
+[Prepare the Editor](../docs/release/README.md) · [Inspect a saved room](../docs/product/SCAN_A_ROOM.md) · [Test desktop server selection](../tests/unit/node/desktop_phone_server.test.ts)
+
 [Scan a room](../docs/product/SCAN_A_ROOM.md#browser) shows the desktop **browser** controls. For the installed editor, start with a saved walk and [compare its floor plan](../docs/product/SCAN_A_ROOM.md#compare-walks). Run the [desktop keyboard checks](../tests/mock-footprint-desktop.spec.ts) in a browser and test the [phone server](../tests/unit/node/desktop_phone_server.test.ts) separately.
 
 Tauri 2 wraps the bundled Scan web app for Windows, macOS and Linux. The app, **Companion
@@ -284,7 +286,7 @@ must be in Applications, or opened once, before the system knows its scheme.
   (`signingIdentity "-"`), so on Apple silicon macOS offers **Open** from the right-click
   menu, or **Open Anyway** in Privacy & Security, instead of calling the download damaged.
   Windows SmartScreen warns on first run.
-- The [candidate version](../tests/unit/node/native_release.test.ts) is 0.2.3, written in `tauri.conf.json`, `src-tauri/Cargo.toml`
+- The [candidate version](../tests/unit/node/native_release.test.ts) is 0.2.4, written in `tauri.conf.json`, `src-tauri/Cargo.toml`
   (and `Cargo.lock`) and `package.json`, in step with the Android and iOS apps.
   `node scripts/native/check-versions.mjs` checks all of them.
 

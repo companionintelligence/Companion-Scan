@@ -1,6 +1,6 @@
 # Companion Scan store copy
 
-English release candidates · 20 December 2026
+English release candidates · 0.2.4 build 34 · [Review checklist](README.md)
 
 Use the product text below only with a matching, tested build. The machine-readable [listing fields](store-copy.json) are the source for individual consoles. Keep existing app identifiers and approved names. Review the [walkthrough](../product/SCAN_A_ROOM.md) and [device checks](../testing/SCAN_CONTROLS.md) before replacing images. These drafts make no change to a submission.
 
@@ -38,6 +38,30 @@ Room geometry requires supported hardware, room setup and permission. Object sug
 **Companion Scan Editor** · Review room scans, edit tags and compare views on a larger screen.
 
 Open a saved space, find an object on its floor plan and inspect it in 3D. Correct a label or position, then save your edits. Available layers depend on what you captured and what the server processed. Use a compatible phone or headset to capture a walk.
+
+## What’s new by channel
+
+**Apple**
+
+You can still scan without location. If you allow it, Scan now looks for a location fix only during the first minute of a walk. Opening review or leaving the app stops those requests. Saved scans also keep the distinction between true and magnetic north.
+
+**Google Play**
+
+You can still scan without location. If you allow it, Scan now looks for a location fix only during the first minute of a walk. Opening review or leaving the app stops those requests. Saved scans also keep the distinction between true and magnetic north.
+
+**PICO Global**
+
+Explore a sample room and check its floor plan. When the runtime offers location and you allow it, the scanner limits requests to the first minute of a walk. Camera access depends on the runtime.
+
+**Quest · held**
+
+Review tags and check the room map from your wrist. Optional error reports include the app version so support can identify the affected build. Reporting starts off.
+
+**Desktop**
+
+Open a saved room, inspect tags and compare the plan with the available 3D layers. Optional error reports identify the Editor version and start off.
+
+[Location review note](location-behavior.md) · [Optional error reporting](optional-error-reports.md). Capture fresh, uncropped screenshots on each target. Keep the sample campaign films separate from store evidence.
 
 ## Before showing Ask in a listing
 

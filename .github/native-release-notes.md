@@ -1,8 +1,8 @@
-Companion Scan {{VERSION}} for desktop and Android. **This is a pre-release, not a store build.** Nothing here is in an app store, and the apps are early.
+Companion Scan {{VERSION}} for desktop and Android. **GitHub pre-release.** These downloads follow the [desktop and Android test route](https://github.com/companionintelligence/Companion-Scan/blob/main/docs/release/README.md). Check availability in each store separately.
 
 ## Before you install
 
-- **The apps need your own Scan server.** They have no server of their own. Run Companion Scan on your Companion Hub, or on a machine you run, and enter its https address in the app the first time you open it. See [Companion Hub: how Scan finds its services](https://github.com/companionintelligence/Companion-Scan/blob/main/docs/operations/COMPANION_HUB.md). The apps accept https addresses only.
+- **The apps need a compatible Scan server.** You can connect to a Companion-hosted or self-hosted server. Enter its HTTPS address when you open the app. See [Companion Hub: how Scan finds its services](https://github.com/companionintelligence/Companion-Scan/blob/main/docs/operations/COMPANION_HUB.md). Check the destination before saving a room.
 - **The desktop app is the editor and viewer only.** It is **Companion Scan Editor**: it opens the Place Scan Editor and cannot capture. Scan with a phone, then review, edit and export on the desktop.
 - **AR capture in the Android app has been tried on one phone, a Galaxy Z Fold7.** Scanning rooms, lining them up and saving them to a server worked there in December 2026, on the phone's own ARCore session. No other phone has been tried. The 8th Wall engine, which takes over in the app when that session can't start, hasn't been tried in it on any phone. Expect problems there.
 

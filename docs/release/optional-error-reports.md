@@ -1,4 +1,4 @@
-# Optional error reports in Scan 0.2.3
+# Optional error reports in Scan 0.2.4
 
 Error reports start off. For a configured phone or browser, open Settings and turn on **Share error reports**. The choice belongs to this app installation or browser origin. To stop new reports, turn the switch off there. A different browser, website or installation needs its own choice.
 

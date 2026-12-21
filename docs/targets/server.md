@@ -1,5 +1,7 @@
 # Scan server
 
+[Rehearse a release](../release/README.md) · [Load and save checks](../release/device-load.md) · [Review permissions and geotags](../release/location-behavior.md)
+
 The one server every target talks to: a Node 26 API that stores scans and Places, runs the
 background jobs, and runs object detection. The phone apps and the desktop app have no server of
 their own; each is pointed at a Scan server by its https address.
