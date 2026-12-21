@@ -47,6 +47,14 @@ node scripts/replay-camera-path.mjs "$ROOMS" "$WORK/tracked" "$WORK/paths"
 
 Open paths/index.html locally. The camera view is the recorded left-eye photo. The path and floor plan come from the simulator. A projected gap is a suggestion for another view. Incomplete geometry may hide an occluder. Do not count a projection as a photographed patch. Keep the folder private as it contains every source image.
 
+## Send the first triplet through a disposable server
+
+Set the absolute worker paths and device as described in [MapAnything setup](mapanything.md#enable-the-optional-server-download). The [integration check](../../tests/support/replay-mapanything-job.mjs) opens a fresh loopback server, uploads the first three translated Game Room photos using the Quest request format and saves the simulator planes and mesh. It requests a room job, checks that the measured and experimental downloads are distinct, then withdraws just that disposable session and requires both downloads to return 404. It needs no deployed server or device.
+
+~~~sh
+node tests/support/replay-mapanything-job.mjs "$WORK/sweeps/GameRoom/session" "$ROOMS/GameRoom/room.json"
+~~~
+
 ## December 21 replay
 
 This run used 712 archived Meta XR Simulator photos and 108 rendered WebXR inputs. It reused no previous model scores. The simulated reference surfaces share geometry with the renderer. Physical accuracy, unseen rooms and live sensor timing still require separate tests.
