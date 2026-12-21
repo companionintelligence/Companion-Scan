@@ -301,7 +301,7 @@ In a capable web browser the user can select on-device WebGPU. The app builds us
 | `/worlds/:slug/ask` | POST | Question, recent history, optional scan selection | Answer with source, evidence and actions | Editor or owner. A stale selection returns 409. |
 | `/api/mcp` | POST | MCP request with bearer key | JSON-RPC reply | [Optional agent listener](operations/AGENT_MCP.md). |
 | `/infer` | POST | Multipart Form `{ image: File }` | `RawDetection[]` | Routes to the engine selected by `INFERENCE_MODE`. |
-| `/process-scan` | POST | JSON `{ filename, action, sessionId }` | `{"action":"...","result":"..."}` | **Synchronous** scan-analysis actions: `object-count`, `scene-description`, `floor-plan`. Distinct from the async world job queue. |
+| `/process-scan` | POST | JSON `{ filename, action, sessionId }` | `{"action":"...","result":"..."}` | **Synchronous** scan-analysis actions: `object-count`, `scene-description`, `floor-plan`, `mesh-cleanup`, `room-segment`. Distinct from the async world job queue. Another action is 400 and a scan this server does not store is 404, both before anything is kept ([route test](../tests/unit/server/job_request_bounds.test.ts)). |
 | `/upload-scan` | POST | Multipart file, optional metadata and `Idempotency-Key` header | Filename, size, job and applicable receipts | The replay window keeps up to 256 completed keys for 15 minutes. A matching retry can survive a server restart when the replay index is writable. Storage failure leaves memory-only replay. [Retry checks](../tests/unit/server/scan_upload_restart.test.ts) · [Wire contract](../tests/unit/server/scan_contract.test.ts) |
 
 | `/scans` | GET | None | `[{ filename, size, uploadedAt }]` | Lists uploaded files, newest first. |
@@ -494,7 +494,7 @@ A Place's visual maps (ADR 0018 decision 3, wave 22) are immutable `VpsMapRevisi
 
 ### World Job Types & Processing (`/worlds/:slug/jobs`)
 
-The [job types](../src/world/types.ts) include operations triggered internally. The [request validator](../server/world/job_request.ts) accepts a subset for `POST /worlds/:slug/jobs`. `GET /jobs` exposes the older optimization view. The synchronous `/process-scan` action named `floor-plan` lists object types. Choose the asynchronous `floor-plan` job to draw a plan. [Request checks](../tests/unit/server/server_core_requests.test.ts)
+The [job types](../src/world/types.ts) include operations triggered internally. The [request validator](../server/world/job_request.ts) accepts a subset for `POST /worlds/:slug/jobs`. A job on one scan must name a scan of the world, or it is 404. Once 200 jobs wait in a world a new request is 503 with `Retry-After`, while one that a waiting job already does is answered with that job. Jobs the server queues itself are not refused ([route test](../tests/unit/server/job_request_bounds.test.ts)). `GET /jobs` exposes the older optimization view. The synchronous `/process-scan` action named `floor-plan` lists object types. Choose the asynchronous `floor-plan` job to draw a plan. [Request checks](../tests/unit/server/server_core_requests.test.ts)
 
 ```mermaid
 flowchart TD
