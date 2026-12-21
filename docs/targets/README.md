@@ -183,8 +183,8 @@ the notices. The Android release build signs from four environment variables or 
    Run `node scripts/native/check-versions.mjs --tag v0.2.4` with the proposed tag and [rehearse the release](../release/README.md).
 2. Dispatch **Native Release** with the tag `v<version>` (for example `v0.2.0`; `v0.1.0` is the
    container pre-release), `publish` on, and `android_signing`: `auto` signs with the release key when the four
-   repository secrets `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`
-   and `ANDROID_KEY_PASSWORD` are set, with a throwaway key made in the job and never stored when
+   secrets `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`
+   and `ANDROID_KEY_PASSWORD` of the environment `android-signing` are set, with a throwaway key made in the job and never stored when
    none of them is, and stops when only some are. The tag must not exist yet, as a release or as
    a git tag: the release makes it on the commit it built, and the workflow stops if it finds
    one, before building and again just before publishing.
@@ -195,6 +195,9 @@ the notices. The Android release build signs from four environment variables or 
 With `publish` off, the default, the run is a dry run: it builds the same installers and APK, keeps
 them as artifacts for 7 days and publishes nothing, and `auto` signs with a throwaway key even when
 the release key is set.
+
+The Android job runs in the environment `android-signing` in every run, a dry run too. It waits for
+that environment's reviewer. A run from a branch the environment does not allow stops there.
 
 The APK it publishes is the default build, native first. Native Release does not build the 8th Wall
 APK or the WebXR-only APK; the Mobile Build workflow builds a debug one of each

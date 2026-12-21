@@ -398,6 +398,16 @@ test('a workflow that can write or read a secret runs every action from a commit
   }
 })
 
+test('native-release.yml reads the release key only in the Android job, through the environment android-signing', () => {
+  const jobs = workflowJobs(read('.github/workflows/native-release.yml').replace(/\r\n/g, '\n'))
+  assert.match(jobs.android ?? '', /^ {4}environment: android-signing\n/m, 'the release key is a secret of the environment, so its rules decide which runs read it')
+  for (const [id, job] of Object.entries(jobs)) {
+    if (id === 'android') continue
+    assert.doesNotMatch(job, /^ {4}environment:/m, `${id}: names no environment`)
+    assert.doesNotMatch(job, /\bsecrets\./, `${id}: reads no secret`)
+  }
+})
+
 test('every native and subsystem test suite has a workflow job, and every such workflow runs only when started by hand (F-36, FN-166, FN-193)', () => {
   const read2 = (file: string) => read(file).replace(/\r\n/g, '\n')
   const mobile = read2('.github/workflows/mobile-build.yml')

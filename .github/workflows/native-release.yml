@@ -8,18 +8,20 @@ name: Native Release
 #                    (scripts/native/check-versions.mjs checks each native version and build number).
 #                    v0.1.0 is the container pre-release. No release and no git tag may have the
 #                    name yet: the release makes the tag, on the commit it built.
-#   android_signing  auto (default): with publish on, the release key in the repository secrets when
-#                    all four are set, a throwaway key when none is, and a failed run when only some
-#                    are. With publish off, auto signs with a throwaway key even when the secrets are
-#                    set. keystore: the release key, or fail. throwaway: a key generated in the job
-#                    with keytool, used once and never stored. skip: an unsigned APK, named so.
+#   android_signing  auto (default): with publish on, the release key in the environment
+#                    android-signing when all four are set, a throwaway key when none is, and a failed
+#                    run when only some are. With publish off, auto signs with a throwaway key even when
+#                    the secrets are set. keystore: the release key, or fail. throwaway: a key generated
+#                    in the job with keytool, used once and never stored. skip: an unsigned APK, named so.
 #   publish          Make the GitHub pre-release. Off by default.
 #
 # Release key secrets: ANDROID_KEYSTORE_BASE64 (the keystore file, base64), ANDROID_KEYSTORE_PASSWORD,
-# ANDROID_KEY_ALIAS and ANDROID_KEY_PASSWORD. Their values reach the step that builds the APK, and so
-# Gradle, only in a run that signs with them: keystore, or auto with publish on. Nothing else is secret,
-# and no API key, server address or secret is built into any app: the apps ask for the person's own
-# Scan server.
+# ANDROID_KEY_ALIAS and ANDROID_KEY_PASSWORD, secrets of the environment android-signing, which
+# android-release.yml signs from too. Only the android job names that environment, in every run, a dry
+# run too: the job waits for the environment's reviewer and runs only from a branch the environment
+# allows. Their values reach the step that builds the APK, and so Gradle, only in a run that signs with
+# them: keystore, or auto with publish on. Nothing else is secret, and no API key, server address or
+# secret is built into any app: the apps ask for the person's own Scan server.
 #
 # The installers are unsigned, apart from the macOS app's ad-hoc signature (desktop-build.yml can sign
 # and notarize them). The publish job runs only after every build job has succeeded, and uses the gh
@@ -258,6 +260,9 @@ jobs:
     needs: prepare
     runs-on: ubuntu-24.04
     timeout-minutes: 40
+    # The release key is a secret of this environment, not of the repository, so the environment's
+    # reviewer and deployment branch decide which runs may read it.
+    environment: android-signing
     env:
       VERSION: ${{ needs.prepare.outputs.version }}
     steps:
