@@ -9307,13 +9307,21 @@ app.post('/worlds', async (c) => {
   }
   // The new world's tokens answer to the account behind the request (WorldMember.createdBy).
   const creator = placeCaller ? creatorFor(placeCaller) : (await accountOf(c))?.owner ?? null
-  const { world } = await updateWorld(slug, (world) => {
-    // synthesizeWorld already wrote the file; renaming it is a second cycle,
-    // so it goes through the lock like every other world mutation.
-    if (body.name?.trim()) world.name = body.name.trim()
-    if (body.projectId !== undefined) world.projectId = body.projectId
-    if (creator) for (const member of world.members) member.createdBy = creator
+  // Asked again under the world's lock, where the world is made. Two requests for one name both pass the check above, and
+  // the second would otherwise be handed the first one's world, its owner token included, and could rebind it or rename it.
+  const world = await withWorldLock(slug, async () => {
+    if (await fs.stat(existingPath).then(() => true, (err) => {
+      if (isNotFound(err)) return false
+      throw err
+    })) return null
+    const made = await synthesizeWorld(slug)
+    if (body.name?.trim()) made.name = body.name.trim()
+    if (body.projectId !== undefined) made.projectId = body.projectId
+    if (creator) for (const member of made.members) member.createdBy = creator
+    await writeWorldUnlocked(made)
+    return made
   })
+  if (!world) return c.json({ error: 'World already exists', shareSlug: slug }, 409)
   // Its maker holds its owner token, so it is answered as its owner reads it: with every token and no member's account.
   const owner = world.members.find((member) => member.role === 'owner') ?? null
   return c.json(redactWorldForCaller(world, { member: owner, session: false, invalid: false }), 201)

@@ -119,6 +119,41 @@ test('WORLD_STRICT_AUTH=1, sign-in off: a world made for a Place needs an editor
   }
 })
 
+test('requests for one new name at once make one world: the others get a 409 and none of its tokens', async () => {
+  const server = await startServer({ WORLD_STRICT_AUTH: '1' })
+  const why = (what: string) => `${what}\n${server.log()}`
+  try {
+    const projectId = (await server.post('/projects', { name: 'A Place' })).json<{ projectId: string }>().projectId
+    const placeSlug = `project-${projectId}`
+    assertEquals((await server.get(`/worlds/${placeSlug}`)).status, 200, why('the Place\'s world'))
+    const place = await worldTokens(server, placeSlug)
+
+    // Six holders of the Place's editor token ask for the same name at once. One world is made and one of them owns it.
+    const same = await Promise.all(Array.from({ length: 6 }, (_, i) =>
+      server.post('/worlds', { shareSlug: 'race', projectId, name: `Try ${i}` }, { token: place['editor'] })))
+    assertEquals(same.map((reply) => reply.status).sort(), [201, 409, 409, 409, 409, 409], why('the same name at once'))
+    const won = same.find((reply) => reply.status === 201)!.json<WorldFile & { name: string }>()
+    const file = await worldFile(server, 'race')
+    assertEquals(file.members.find((m) => m.role === 'owner')!.token, won.members.find((m) => m.role === 'owner')!.token,
+      'the owner token handed out is the one on disk')
+    assertEquals((JSON.parse(await fs.readFile(`${server.worldsDir}/race.json`, 'utf8')) as { name: string }).name, won.name,
+      'no later request renamed it')
+    for (const reply of same.filter((r) => r.status === 409)) assertFalse(reply.text.includes(file.members[0]!.token), 'a 409 carries no token')
+
+    // A caller with no token may make a world for no Place. Racing a holder of the Place's editor token for one name, it
+    // must never come away holding the owner token of a world bound to the Place.
+    const [bound, unbound] = await Promise.all([
+      server.post('/worlds', { shareSlug: 'contested', projectId }, { token: place['editor'] }),
+      server.post('/worlds', { shareSlug: 'contested' }),
+    ])
+    assertEquals([bound.status, unbound.status].sort(), [201, 409], why('one of the two'))
+    const contested = await worldFile(server, 'contested')
+    assertEquals(contested.projectId, bound.status === 201 ? projectId : null, 'the world is the one its maker asked for')
+  } finally {
+    await server.stop()
+  }
+})
+
 test('sign-in on: the tokens an account made stop working once it is off the allowlist; the owner\'s, the server\'s and a guest\'s links keep working', async (t) => {
   const appDir = await fs.mkdtemp(join(tmpdir(), 'scan-world-claims-'))
   const both = { ...SIGN_IN_ON, PORTAL_OIDC_ALLOWED_EMAILS: `${TEST_EMAIL},${LEFT_EMAIL}` }
