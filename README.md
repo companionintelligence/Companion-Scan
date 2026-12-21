@@ -615,6 +615,10 @@ People capture and unfinished processing actions are hidden in ordinary builds. 
 
 ---
 
+### Revisit a scan
+
+Choose **Scans → Compare visits** in the web editor to inspect the exact earlier and later sightings of an object. Ask Companion where an item was last seen and what was nearby. See [spatial history and MCP permissions](docs/operations/SPATIAL_MCP.md#find-what-was-nearby) and [the simulator replay, LOCI comparison and per-room results](docs/pipelines/spatial-replay.md).
+
 ## Capture geometry: walk the camera, don't spin it
 
 This is the single biggest difference between a scan that reconstructs and one that does not, and it is not a tuning problem.
@@ -780,6 +784,7 @@ The server reads these settings. Defaults are the code's own, and the Hub column
 | `OLLAMA_NO_THINK` | `auto` | How a thinking model is kept from reasoning. `auto` asks a Qwen3 or Qwen4 model once at start-up and uses `think: false` if it honours it, else answers it with its reasoning closed; `think-false` or `prefill` skips that check. `/health`'s `noThink` says which is in use. | Not set by the Hub. |
 | `CI_SERVER_URL` | unset (memory push inert) | Companion Memory API base, for example `http://host:8642/api`. | Written after the user connects Companion Memory in the Hub. |
 | `CI_SERVER_TOKEN` | unset (memory push inert) | Companion Memory API key, sent as `x-api-key`. No route or screen shows it. | Written after the user connects Companion Memory in the Hub. |
+| `SCAN_MAPANYTHING` | off | Set to `1` to offer an [experimental estimated cloud](docs/pipelines/mapanything.md) with a successful room build. Requires absolute `SCAN_MAPANYTHING_PYTHON` and `SCAN_MAPANYTHING_WEIGHTS` paths. Choose `cpu` (default), `mps` or `cuda` with `SCAN_MAPANYTHING_DEVICE`. | Local worker only. |
 | `VPS_WORKER_URL` | unset (the visual map jobs skip, with a hint) | The private OpenVPS worker, [`subsystems/vps-worker/`](subsystems/vps-worker/README.md): an http(s) URL, and one with a user name or password is refused. The worker takes no token, so it must answer this server alone; on this PC both run in containers, on a private Docker network where it is `http://vps-worker:9050`. The capability report's `vps-worker` row shows its origin only. | Not set by the Hub. |
 | `VPS_LOCALIZE` | off | Set to `1` for [camera queries](docs/pipelines/visual-positioning.md) against active, fitted Place maps using scanner credentials. | Not set by the Hub. |
 | `VPS_RGBD_PYTHON` | unset | Python for the [owner-only RGB-D solver](docs/pipelines/visual-positioning.md). Works without a GPU or map build. | Not set by the Hub. |
@@ -1102,6 +1107,8 @@ The full, canonical route table lives in [docs/architecture.md](docs/architectur
 | `POST` | `/upload-scan` | Multipart `file` (.glb) + optional `metadata` (JSON) → saves to `scans/`. An optional `Idempotency-Key` header (at most 200 printable characters) names the upload: a repeat with the same key, file and metadata within 15 minutes gets the first reply with `Idempotent-Replayed: true`, and nothing is stored or queued again. The keys are kept in memory, at most 256, so a restart forgets them (`server/scan_upload_replay.ts`; `tests/unit/server/scan_upload_replay.test.ts`, `tests/unit/server/scan_contract.test.ts`) |
 | `GET` | `/scans` | Returns JSON array of `{ filename, size, uploadedAt }` |
 | `GET`/`DELETE` | `/scans/:filename` | Serve or delete one stored `.glb` (+ sidecars, world refs). A job working on the scan is asked to stop; when it has not ended within a few seconds the delete answers 202, hides the scan at once and finishes when the job ends, and asking again answers 404 once it is gone ([PRIVACY.md](docs/operations/PRIVACY.md#5-deletion)) |
+| `GET` | `/scans/:filename/estimate.glb` | Download the [experimental MapAnything cloud](docs/pipelines/mapanything.md#enable-the-optional-server-download) under the calibrated capture access checks. Stale estimates and disabled workers return 404. |
+| `POST` | `/worlds/:slug/visit-comparison` | Read the [dated comparison](docs/operations/SPATIAL_MCP.md) for two visible scans with editor access. |
 | `GET` | `/scans/:filename/unsplat.zip` | Download the trained PLY and an [Unsplat workspace for Blender](docs/pipelines/unsplat.md). Uses the scan session guard when enabled ([test](tests/unit/server/unsplat.test.ts)). |
 | `GET` | `/scans/:filename/capture-review` | Read-only review of what is recorded about one scan: findings `{code, severity, evidence, suggestion}`, with missing evidence reported as unavailable. Behind the Companion session guard, when it is on, like the rest of `/scans`. See [docs/architecture.md](docs/architecture.md#capture-review) |
 | `GET` | `/worlds/:slug/assist`, `/worlds/:slug/assist/scans/:scanId` | Only with `SCAN_ASSIST=1` (off by default): one Place, read-only, to its viewer token, for the [scan assist MCP server](subsystems/scan-assist/README.md). What it returns may reach a hosted model. |
