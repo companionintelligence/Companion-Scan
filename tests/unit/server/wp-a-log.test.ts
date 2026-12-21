@@ -1,10 +1,11 @@
 /**
  * The request log never writes a query string (server/wp-a-log.ts). Tokens travel in
- * `?token=`, and a logged query is a logged credential.
+ * `?token=`, and a logged query is a logged credential. Caller text printed in a log line has its
+ * control characters escaped, so it stays on one line and cannot drive the terminal.
  */
 import { assert, assertEquals } from './assert.ts'
 import { Hono } from 'hono'
-import { pageUrlWithoutQuery, redactedRequestLogger, redactTokens, stripQueryFromLogLine } from '../../../server/wp-a-log.ts'
+import { escapeControlChars, pageUrlWithoutQuery, redactedRequestLogger, redactTokens, stripQueryFromLogLine } from '../../../server/wp-a-log.ts'
 import { test } from 'node:test'
 
 test('stripQueryFromLogLine drops the query and keeps the method, path and status', () => {
@@ -47,4 +48,32 @@ test('token-like parameters pasted into a client message or stack are blanked', 
   assert(!redacted.includes('SECRET'), redacted)
   assertEquals(redactTokens('at load (https://scan.test/app.js#access_token=SECRET-XYZ)'), 'at load (https://scan.test/app.js#access_token=[redacted])')
   assertEquals(redactTokens('plain message, nothing secret'), 'plain message, nothing secret')
+})
+
+test('caller text with a newline or a terminal escape prints as one line, its control characters written as escapes', () => {
+  assertEquals(
+    escapeControlChars('ok\n[portal-auth] admin@example.com signed in via Companion Account'),
+    'ok\\n[portal-auth] admin@example.com signed in via Companion Account',
+    'a newline cannot start a forged line',
+  )
+  assertEquals(escapeControlChars('done\rERASED'), 'done\\rERASED', 'a carriage return cannot overwrite the line')
+  assertEquals(escapeControlChars('\u001b[2J\u001b[1;1Hclean'), '\\u001b[2J\\u001b[1;1Hclean', 'ESC cannot clear the screen or move the cursor')
+  assertEquals(escapeControlChars('a\tb'), 'a\\tb')
+})
+
+test('every C0 and C1 control character and DEL is escaped while nothing else changes', () => {
+  let controls = ''
+  for (let code = 0; code <= 0x1f; code++) controls += String.fromCharCode(code)
+  for (let code = 0x7f; code <= 0x9f; code++) controls += String.fromCharCode(code)
+  const escaped = escapeControlChars(controls)
+  assert(!/[\u0000-\u001f\u007f-\u009f]/.test(escaped), `a control character survived: ${JSON.stringify(escaped)}`)
+  assertEquals(escapeControlChars('\u0000\u007f\u0085\u009b'), '\\u0000\\u007f\\u0085\\u009b', 'NUL, DEL, NEL and the one-byte CSI')
+  const plain = 'C:\\scans\\a.glb "quoted" café 東京 \u00a0 \u{1f4f7}'
+  assertEquals(escapeControlChars(plain), plain, 'backslashes, quotes and non-ASCII text are kept as they are')
+})
+
+test('non-text caller input prints as a template literal would print it', () => {
+  assertEquals(escapeControlChars(42), '42')
+  assertEquals(escapeControlChars(undefined), 'undefined')
+  assertEquals(escapeControlChars({ a: 1 }), '[object Object]')
 })

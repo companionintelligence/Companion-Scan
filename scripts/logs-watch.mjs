@@ -11,10 +11,14 @@
  *   VITE_URL=https://host:5173 node scripts/logs-watch.mjs
  *
  * If the WebSocket fails, falls back to tailing scans/client-logs.jsonl.
+ *
+ * The level and message are the phone's own text, so their control characters are printed as escapes. One entry is
+ * one line that cannot move the cursor or recolour this terminal.
  */
 
 import fs from 'node:fs'
 import { WebSocket } from 'ws'
+import { escapeControlChars } from '../server/wp-a-log.ts'
 
 const VITE_PORT = process.env.VITE_PORT ?? 5173
 const raw = process.argv[2] ?? process.env.VITE_URL ?? `wss://localhost:${VITE_PORT}/events`
@@ -25,7 +29,8 @@ const COLORS = { warn: '\x1b[33m', error: '\x1b[31m', reset: '\x1b[0m' }
 function printEntry(e) {
   const time = new Date(e.ts ?? e.at ?? Date.now()).toISOString().slice(11, 19)
   const color = COLORS[e.level] ?? ''
-  process.stdout.write(`${color}[${time}] ${e.ip ?? '?'} ${e.level ?? 'log'} ${e.msg ?? ''}${COLORS.reset}\n`)
+  const text = [e.ip ?? '?', e.level ?? 'log', e.msg ?? ''].map(escapeControlChars).join(' ')
+  process.stdout.write(`${color}[${time}] ${text}${COLORS.reset}\n`)
 }
 
 let fellBack = false

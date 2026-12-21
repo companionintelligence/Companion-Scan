@@ -149,7 +149,7 @@ import { HUB_APP_HOST_VARIABLES, hostAllowlist, hostGuard, hubAllowedHosts } fro
 import { ingestUploadFailure, type StreamedForm, streamFormToDisk } from './multipart_stream.ts'
 import { createIngestSlots, INGEST_MAX_CONCURRENT_ENV, ingestSlotGuard, ingestSlotLimit } from './ingest_slots.ts'
 import { API_SERVER_OPTIONS } from './http_server_options.ts'
-import { jsonWithoutServerPaths, redactedRequestLogger, withoutServerPaths } from './wp-a-log.ts'
+import { escapeControlChars, jsonWithoutServerPaths, redactedRequestLogger, withoutServerPaths } from './wp-a-log.ts'
 import { rewriteEditorPath, staticCacheControl } from './wp-a-static.ts'
 import {
   appendClientLog,
@@ -1385,7 +1385,8 @@ function isDecodeError(err: unknown): boolean {
 const clientLogLimiter = new HitLimiter(60, 60_000)
 // Most entries one POST may carry (the phone relay buffers 50 per flush), and the size at which
 // client-logs.jsonl rotates to client-logs.jsonl.1. Both take an env override. The fixed limits (a 16 KiB
-// body, a 1000-character msg, a 2000-character stack, a 256-character user agent) are in wp-a-client-logs.ts.
+// body, a 16-character level, a 1000-character msg, a 2000-character stack, a 256-character user agent) are in
+// wp-a-client-logs.ts.
 const CLIENT_LOG_MAX_ENTRIES = Number(process.env.CLIENT_LOG_MAX_ENTRIES ?? '') || CLIENT_LOG_DEFAULT_MAX_ENTRIES
 const CLIENT_LOGS_MAX_BYTES = Number(process.env.CLIENT_LOGS_MAX_BYTES ?? '') || CLIENT_LOGS_DEFAULT_MAX_BYTES
 
@@ -1393,7 +1394,8 @@ const CLIENT_LOGS_MAX_BYTES = Number(process.env.CLIENT_LOGS_MAX_BYTES ?? '') ||
  * POST /client-logs, rate limited per connection. A body over 16 KiB is refused with 413, and so is a
  * batch of more than CLIENT_LOG_MAX_ENTRIES entries. Each entry becomes one line of client-logs.jsonl
  * and one event on /events. The page URL is kept without its query, and token-like text in msg and
- * stack is blanked, because those records are written to disk and broadcast.
+ * stack is blanked, because those records are written to disk and broadcast. The console line escapes
+ * control characters in level and msg, so an entry prints as one line and cannot drive the terminal.
  */
 app.post('/client-logs', async (c) => {
   const now = Date.now()
@@ -1421,7 +1423,7 @@ app.post('/client-logs', async (c) => {
 
   const ipTag = ip.includes('.') ? ip.split('.').pop()! : ip
   const records = body.entries.map((entry) => clientLogRecord(entry, { now, ua: body.ua, ip: ipTag }))
-  for (const record of records) console.log(`[client ${ipTag}] ${record.level} ${record.msg}`)
+  for (const record of records) console.log(`[client ${ipTag}] ${escapeControlChars(record.level)} ${escapeControlChars(record.msg)}`)
   if (records.length > 0) {
     try {
       await appendClientLog(
@@ -10275,14 +10277,14 @@ app.post('/process-scan', async (c) => {
     const found = await findFilenameBySessionId(sessionId)
     if (found) {
       targetFilename = found
-      console.log(`[process] Found target file by sessionId="${sessionId}": ${targetFilename}`)
+      console.log(`[process] Found target file by sessionId="${escapeControlChars(sessionId)}": ${escapeControlChars(targetFilename)}`)
     }
   }
 
   // No fallback to the newest scan on the server: that was anyone's scan, from any Place (F-30). A request that names
   // no scan, or a session no scan was made from, is refused.
   if (!targetFilename) {
-    console.warn(`[process] Rejecting process-scan: no scan named for action="${action}"`)
+    console.warn(`[process] Rejecting process-scan: no scan named for action="${escapeControlChars(action)}"`)
     return c.json({ error: 'Name the scan: send its filename, or the sessionId it was captured in. Export a scan first if there is none.' }, 400)
   }
 
@@ -10353,7 +10355,7 @@ app.post('/process-scan', async (c) => {
       result = `Unknown action: "${action}". Supported actions: object-count, scene-description, floor-plan, mesh-cleanup, room-segment.`
   }
 
-  console.log(`[process] action=${action} file=${filename}`)
+  console.log(`[process] action=${escapeControlChars(action)} file=${escapeControlChars(filename)}`)
   const jobId = await enqueueLegacyProcessJob(action, targetFilename).catch((err) => {
     console.error('[process] queue bridge failed:', err)
     return null
@@ -11393,7 +11395,7 @@ app.get('/rtc-signal', (c, next) => {
         console.log(`[rtc] superseded ${role} socket closed in room "${roomId}" — live peer kept`)
         return
       }
-      console.log(`[rtc] ${role} (${peer.peerId}) left room "${roomId}"`)
+      console.log(`[rtc] ${role} (${escapeControlChars(peer.peerId)}) left room "${roomId}"`)
       if (room.members.size === 0) {
         rtcRooms.delete(roomId)
         return
@@ -11419,10 +11421,10 @@ app.get('/rtc-signal', (c, next) => {
     // closed here rather than silently dropped — otherwise its later close event
     // would delete the peer that replaced it and wedge the room for both sides.
     if (superseded) {
-      console.log(`[rtc] ${peer.peerId} reconnected to room "${roomId}" — closing the superseded socket`)
+      console.log(`[rtc] ${escapeControlChars(peer.peerId)} reconnected to room "${roomId}" — closing the superseded socket`)
       try { superseded.ws.close() } catch { /* already gone */ }
     }
-    console.log(`[rtc] ${role} (${peer.peerId}) joined room "${roomId}"`)
+    console.log(`[rtc] ${role} (${escapeControlChars(peer.peerId)}) joined room "${roomId}"`)
 
     const announce = () => {
       // The preview handshake is FIRST and is sent only to the preview pair,

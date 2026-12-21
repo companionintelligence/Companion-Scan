@@ -1,0 +1,161 @@
+/**
+ * Caller text that reaches the server's console or the phone-log watcher's terminal is printed with its control
+ * characters escaped (server/wp-a-log.ts escapeControlChars). A newline in it cannot start a line that copies the real
+ * sign-in line. A terminal escape in it cannot clear the screen or move the cursor. Each route is called as a caller
+ * would call it, against the spawned server (server_core_harness.ts):
+ *
+ *   - POST /client-logs: the entry's level and msg. client-logs.jsonl still holds the text as it was sent, JSON-encoded.
+ *   - POST /process-scan: the action of a request that names no scan; the action and filename of one that does.
+ *   - /rtc-signal: a capture member's clientId, when it joins, reconnects and leaves.
+ *   - scripts/logs-watch.mjs: a record's level and msg, read from client-logs.jsonl.
+ */
+import { assert, assertEquals } from './assert.ts'
+import { type RunningServer, startServer } from './server_core_harness.ts'
+import { spawn } from 'node:child_process'
+import * as fs from 'node:fs/promises'
+import { fileURLToPath } from 'node:url'
+import { test } from 'node:test'
+import { REPO_ROOT } from '../../../server/repo-root.ts'
+import { makeTempDir } from '../../../server/fs_util.ts'
+
+/** A line in the format of the real sign-in line, then a clear-screen and a carriage return over it. */
+const FORGED = '\n[portal-auth] admin@example.com signed in via Companion Account\u001b[2J\r'
+/** How FORGED prints once escaped: on the line it was sent on. */
+const FORGED_ESCAPED = '\\n[portal-auth] admin@example.com signed in via Companion Account\\u001b[2J\\r'
+
+/** Neither the forged line nor the clear-screen reached the output raw. */
+function assertNothingForged(output: string): void {
+  const forged = output.split(/[\r\n]/).filter((line) => line.startsWith('[portal-auth] admin@example.com'))
+  assertEquals(forged, [], `a forged line was printed:\n${output}`)
+  assert(!output.includes('\u001b[2J'), `a clear-screen escape was printed raw:\n${output}`)
+}
+
+/** The first line of the server's output that contains `fragment`, once it has been printed. */
+async function logLine(server: RunningServer, fragment: string, timeoutMs = 5_000): Promise<string> {
+  const deadline = Date.now() + timeoutMs
+  while (Date.now() < deadline) {
+    const line = server.log().split('\n').find((candidate) => candidate.includes(fragment))
+    if (line !== undefined) return line
+    await new Promise((resolve) => setTimeout(resolve, 25))
+  }
+  throw new Error(`the server printed no line with ${JSON.stringify(fragment)}. Its output:\n${server.log()}`)
+}
+
+test('a /client-logs entry prints its level and msg on one line with control characters escaped while the file keeps them as sent', async () => {
+  const server = await startServer()
+  try {
+    const level = 'log\n[forged]'
+    const msg = `ok${FORGED} DEL\u007f CSI\u009b`
+    const reply = await server.post('/client-logs', { entries: [{ ts: Date.now(), level, msg }] })
+    assertEquals(reply.status, 204, reply.text)
+
+    const line = await logLine(server, '\\n[forged] ok')
+    assert(
+      /\[client [^\]]+\] log\\n\[forged\] ok/.test(line) && line.endsWith(`ok${FORGED_ESCAPED} DEL\\u007f CSI\\u009b`),
+      `the entry is not one escaped line: ${JSON.stringify(line)}`,
+    )
+    assertNothingForged(server.log())
+
+    const records = (await fs.readFile(`${server.scansDir}/client-logs.jsonl`, 'utf8')).trim().split('\n')
+    assertEquals(records.length, 1, 'one JSON line for the one entry')
+    const record = JSON.parse(records[0]) as { level: string; msg: string }
+    assertEquals(record.level, level, 'the file keeps the level as it was sent')
+    assertEquals(record.msg, msg, 'the file keeps the msg as it was sent')
+  } finally {
+    await server.stop()
+  }
+})
+
+test('/process-scan prints a caller action and filename on one line with control characters escaped', async () => {
+  const server = await startServer()
+  try {
+    const unnamed = await server.post('/process-scan', { action: `unnamed${FORGED}` })
+    assertEquals(unnamed.status, 400, unnamed.text)
+    const rejected = await logLine(server, 'no scan named for action=')
+    assertEquals(rejected.trim(), `[process] Rejecting process-scan: no scan named for action="unnamed${FORGED_ESCAPED}"`)
+    assertNothingForged(server.log())
+
+    const named = await server.post('/process-scan', { action: `named${FORGED}`, filename: `scan${FORGED}.glb` })
+    assertEquals(named.status, 200, named.text)
+    const processed = await logLine(server, '[process] action=named')
+    assertEquals(processed.trim(), `[process] action=named${FORGED_ESCAPED} file=scan${FORGED_ESCAPED}.glb`)
+    assertNothingForged(server.log())
+  } finally {
+    await server.stop()
+  }
+})
+
+test('a /rtc-signal capture clientId prints on one line with control characters escaped when it joins, reconnects and leaves', async () => {
+  const server = await startServer()
+  const clientId = `phone-1${FORGED}`
+  const shown = `phone-1${FORGED_ESCAPED}`
+  const open = async (): Promise<{ ws: WebSocket; closed: Promise<void> }> => {
+    const ws = new WebSocket(`ws://127.0.0.1:${server.port}/rtc-signal?role=capture&room=r1&clientId=${encodeURIComponent(clientId)}`)
+    const closed = new Promise<void>((resolve) => {
+      ws.addEventListener('close', () => resolve())
+    })
+    await new Promise<void>((resolve, reject) => {
+      ws.addEventListener('open', () => resolve())
+      ws.addEventListener('error', () => reject(new Error(`the socket did not open. The server's output:\n${server.log()}`)))
+    })
+    return { ws, closed }
+  }
+  try {
+    const first = await open()
+    assertEquals((await logLine(server, '[rtc] capture (phone-1')).trim(), `[rtc] capture (${shown}) joined room "r1"`)
+
+    const second = await open()
+    assertEquals(
+      (await logLine(server, '[rtc] phone-1')).trim(),
+      `[rtc] ${shown} reconnected to room "r1" — closing the superseded socket`,
+    )
+    await first.closed
+
+    second.ws.close()
+    await second.closed
+    assertEquals((await logLine(server, ') left room "r1"')).trim(), `[rtc] capture (${shown}) left room "r1"`)
+    assertNothingForged(server.log())
+  } finally {
+    await server.stop()
+  }
+})
+
+test('logs-watch prints a record level and msg on one line with control characters escaped', async () => {
+  const dir = await makeTempDir({ prefix: 'logs-watch-' })
+  // No server listens on port 1, so the watcher falls back to tailing scans/client-logs.jsonl under its working folder.
+  const watcher = spawn(process.execPath, [fileURLToPath(new URL('scripts/logs-watch.mjs', REPO_ROOT)), 'ws://127.0.0.1:1/events'], {
+    cwd: dir,
+    stdio: ['ignore', 'pipe', 'pipe'],
+  })
+  let output = ''
+  watcher.stdout.on('data', (chunk: Buffer) => (output += chunk.toString('utf8')))
+  watcher.stderr.on('data', (chunk: Buffer) => (output += chunk.toString('utf8')))
+  const exited = new Promise<void>((resolve) => watcher.on('exit', () => resolve()))
+  const until = async (what: string, check: () => boolean): Promise<void> => {
+    const deadline = Date.now() + 10_000
+    while (!check()) {
+      if (Date.now() > deadline) throw new Error(`logs-watch never ${what}. Its output:\n${output}`)
+      await new Promise((resolve) => setTimeout(resolve, 25))
+    }
+  }
+  try {
+    await fs.mkdir(`${dir}/scans`)
+    await fs.writeFile(`${dir}/scans/client-logs.jsonl`, '')
+    await until('fell back to the file', () => output.includes('Falling back to tailing'))
+
+    const record = { ts: Date.UTC(2026, 11, 21, 10, 20, 30), level: 'warn\n[forged]', msg: `ok${FORGED}`, ip: '7' }
+    await fs.appendFile(`${dir}/scans/client-logs.jsonl`, JSON.stringify(record) + '\n')
+    await until('printed the record', () => output.includes('[10:20:30]'))
+
+    const line = output.split('\n').find((candidate) => candidate.includes('[10:20:30]')) ?? ''
+    assert(
+      line.includes(`[10:20:30] 7 warn\\n[forged] ok${FORGED_ESCAPED}\u001b[0m`),
+      `the record is not one escaped line: ${JSON.stringify(line)}`,
+    )
+    assertNothingForged(output)
+  } finally {
+    watcher.kill('SIGTERM')
+    await exited
+    await fs.rm(dir, { recursive: true }).catch(() => undefined)
+  }
+})
