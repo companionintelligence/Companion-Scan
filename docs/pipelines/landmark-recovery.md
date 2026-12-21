@@ -17,16 +17,68 @@ crop, registration, mask and capacity guards.
   file. A mask from a registered prompt stays photo-only. It cannot add an
   independent 3D vote for its source. See the
   [geometry tests](../../tests/unit/python/test_mask_geometry.py).
+- A requested branch or trimmed hedge can receive one extra crop if the
+  original mask shows a large tree or broad shrub. The worker intersects
+  a visible ridge or hedge front with the original mask and a second SAM
+  mask. It needs a separate detector result and a free mask slot.
+  `detail:branch` and `detail:hedge` stay photo-only. The `detail` field
+  records both model estimates, the parent box, detector box and prompt.
+  The reported quality is the lower of the two SAM estimates. The
+  accuracy of the intersection remains unmeasured.
 - For clipped vegetation or weak rock detections, the worker can inspect one
   smaller region and segment the original photo. A trunk repair combines
   only pixels supported by SAM. Its quality field keeps the lower component
   estimate. A competing stone requires a second registered observation.
 - OpenCV with SIFT enables neighboring views. If descriptors fail on similar
   frames, the worker checks optical flow forward and backward. Mask overlap,
-  texture and geometry must still agree. The optional SAM feature cache
-  belongs to one job, with a 96 MiB limit on retained tensor storage.
+  texture and geometry must still agree. Small shrubs need local tracks
+  and close agreement between projected and independently segmented masks.
+  A rock or stump in front of a bush keeps its own pixels. For a fallen
+  log the detector skips broad proposals that cover the foreground again.
+  The optional SAM feature cache belongs to one job, with a 96 MiB limit
+  on retained tensor storage.
 
-## What the evaluation measured
+## Vegetation replay
+
+From `81863b23` to `075c9caa`, matched landmark checks rose from 557 to
+570 of 600 across 44 simulator scenes. The [point scorer](../../scripts/score_hdri_rehearsals.py)
+counts distinct mask assignments within each photo. Repeated views of one
+physical object can each count. These are positive checks and cannot establish
+false-positive rates or mask accuracy.
+
+| Scene | Before | After | New matches |
+| --- | ---: | ---: | --- |
+| Autumn Forest 02 | 19/20 | 20/20 | One fallen log |
+| Pathway Morning | 16/22 | 22/22 | Four branch views and two bush views |
+| Roof Garden | 11/13 | 13/13 | Two shrub views |
+| Snowy Forest Path 01 | 22/23 | 23/23 | One slender trunk |
+| Symmetrical Garden 02 | 9/12 | 12/12 | Three hedge views |
+
+The replay kept all 1,870 prior masks including 64 held for review.
+Of 15 new masks, 13 covered previously missed points. Two lacked an assigned
+point. Among 30 remaining misses, 19 masks missed the marked pixel, ten
+labels were absent and one mask covered two marks. Moss, tree stumps and
+crates each account for four. Check the reference object and capture another
+angle before changing labels or lowering confidence gates.
+
+Both runs started from the same saved initial detections and masks. All
+220 JPEG hashes, model revisions, prompts, detector thresholds and the
+12-mask limit stayed fixed. Fresh follow-up inference on Apple MPS reproduced
+the corresponding cached masks, scores and review flags exactly.
+
+| Recovery work | Before | After |
+| --- | ---: | ---: |
+| Context detector calls | 21 | 21 |
+| Crop detector calls | 24 | 31 |
+| SAM batches | 60 | 77 |
+| Replay time | 48.1 s | 54.6 s |
+
+Times include local file I/O and replay bookkeeping after loading the
+models. Each version ran once under shared load. Initial detection, network
+transfer and Hub queue time are excluded. The extra crops cost compute.
+Measure whole jobs on the intended pool before enabling this for every scan.
+
+## Earlier recovery baseline
 
 The 44-scene replay used 220 photos and 600 positive landmark checks.
 The previous pass matched 549. The additional checks matched 557, covering
