@@ -2681,7 +2681,8 @@ app.post('/sessions/:id/keyframes', async (c) => {
 // With ?withScans=1 every scan made from the frames goes too, each as DELETE /scans/:filename deletes it: the phone's
 // upload whose reply was lost was stored under a name the phone never learnt, and a headset's capture is registered as
 // a scan when it is finalized (deleteSessionWithScans). Each of those scans asks what DELETE /scans/:filename asks, an editor
-// of its world (scanWorldsDenial), before anything of the session or its scans is deleted.
+// of its world (scanWorldsDenial), before anything is deleted. One the caller may not delete is kept and listed in a 422,
+// while the frames go as they go without ?withScans.
 app.delete('/sessions/:id', async (c) => {
   const id = c.req.param('id')
   const deleteSession = () => deleteStreamedSession(SESSIONS_DIR, id, {
@@ -2698,14 +2699,18 @@ app.delete('/sessions/:id', async (c) => {
       if (scan.status === 200) broadcast({ type: EVENT.SCAN_DELETED, filename })
       return scan
     },
-    refuse: async (filenames) => {
-      const denied = await scanWorldsDenial(c, filenames)
-      return denied && { status: denied.status === 401 ? 401 : 403, body: await denied.json() as Record<string, unknown> }
+    refusal: async (filename) => {
+      const denied = await scanWorldsDenial(c, [filename])
+      if (!denied) return null
+      const error = (await denied.json() as Record<string, unknown>)['error']
+      return { status: denied.status === 401 ? 401 : 403, error: typeof error === 'string' ? error : 'editor capability required' }
     },
   }))
   // When no frames were found, a 404, and the 200 ?withScans=1 gives for the scans alone (one that counts no bytes of
-  // frames), would still tell the app that they are deleted: said only where "Session not found" may be.
-  const noFramesFound = reply.status === 404 || (reply.status === 200 && !('bytes' in reply.body))
+  // frames), would still tell the app that they are deleted: said only where "Session not found" may be. So is the 422
+  // that says they are gone.
+  const noFramesFound = reply.status === 404 || (reply.status === 200 && !('bytes' in reply.body)) ||
+    (reply.status === 422 && reply.body['frames'] === 'gone')
   return noFramesFound ? sessionUnread(c, id, undefined, reply) : c.json(reply.body, reply.status)
 })
 

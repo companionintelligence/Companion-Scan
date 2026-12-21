@@ -11,9 +11,10 @@
  *
  * Before, each answered 200 to a viewer's share link and, with WORLD_STRICT_AUTH=1, to a request with no credential at all.
  * A withdrawal that takes the scans made from a session's frames (`DELETE /sessions/:id?withScans=1`) asks what
- * `DELETE /scans/:filename` asks of each of them, so it is no way around it. Nor is a merge (`POST /projects/:id/merge`),
- * which moves a Place's scans and removes it: it asks for an editor of both Places. Nor is the bulk delete
- * (`DELETE /scans?confirm=delete-all`): it asks for an editor of the world of every stored scan.
+ * `DELETE /scans/:filename` asks of each of them, so it is no way around it: it deletes the frames, then keeps and lists in
+ * a 422 each scan the caller may not delete. Nor is a merge (`POST /projects/:id/merge`), which moves a Place's scans and
+ * removes it: it asks for an editor of both Places. Nor is the bulk delete (`DELETE /scans?confirm=delete-all`): it asks
+ * for an editor of the world of every stored scan.
  *
  *  - Sign-in off, no strict switch: a viewer, commenter or scanner token of the world is a 403 and changes nothing; an editor
  *    token is let in. A request with no token is still the open install's editor (server/world/world_access.ts).
@@ -217,34 +218,66 @@ test('WORLD_STRICT_AUTH=1, sign-in off: a request with no token is a 401 on each
   }
 })
 
-test('DELETE /sessions/:id?withScans=1 asks what DELETE /scans/:filename asks of each scan it would delete, before it deletes anything', async () => {
+test('DELETE /sessions/:id?withScans=1 deletes the frames, then keeps and lists in a 422 each scan DELETE /scans/:filename would refuse', async () => {
   for (const strict of [true, false]) {
     const server = await startServer(strict ? { WORLD_STRICT_AUTH: '1' } : {})
+    const mode = strict ? 'strict' : 'open'
     try {
       const place = await makePlace(server, 'Porch', [])
       const other = await makePlace(server, 'Shed', [])
-      const opened = await server.post('/sessions', {})
-      assertEquals(opened.status, 201, `${opened.text}\n${server.log()}`)
-      const sessionId = opened.json<{ sessionId: string }>().sessionId
-      await putScan(server, 'porch-1.glb', place.projectId, sessionId)
-      const withdraw = (who: RequestOptions) => server.request('DELETE', `/sessions/${sessionId}?withScans=1`, who)
+      let captures = 0
+      // A capture session with its frames plus a scan made from them, filed under the Place.
+      const capture = async (): Promise<{ sessionId: string; filename: string }> => {
+        const opened = await server.post('/sessions', {})
+        assertEquals(opened.status, 201, `${opened.text}\n${server.log()}`)
+        const sessionId = opened.json<{ sessionId: string }>().sessionId
+        const filename = `porch-${++captures}.glb`
+        await putScan(server, filename, place.projectId, sessionId)
+        assert(await framesHeld(sessionId), 'the session holds its frames')
+        return { sessionId, filename }
+      }
+      const framesHeld = async (sessionId: string) => (await filesUnder(server.sessionsDir)).some((name) => name.startsWith(`${sessionId}/`))
+      const scanHeld = async (filename: string) => (await filesUnder(server.scansDir)).includes(filename)
+      const withdraw = (sessionId: string, who: RequestOptions) => server.request('DELETE', `/sessions/${sessionId}?withScans=1`, who)
+
+      // The phone and the headset send no world token. Where sign-in is off, a Hub shell's Companion session is a Bearer the
+      // server cannot check.
       const refused: Array<[label: string, who: RequestOptions, status: number]> = [
         ...(strict ? [['no token', {}, 401] as [string, RequestOptions, number]] : []),
+        ['an editor token of another Place', { token: other.tokens.editor }, 403],
+        ['a token the server cannot check, as Bearer', { bearer: 'a-portal-session' }, 403],
         ['a viewer token', { token: place.tokens.viewer }, 403],
         ['a scanner token as Bearer', { bearer: place.tokens.scanner }, 403],
-        ['an editor token of another Place', { token: other.tokens.editor }, 403],
       ]
       for (const [label, who, status] of refused) {
-        const before = await stored(server)
-        const reply = await withdraw(who)
-        assertEquals(reply.status, status, `${strict ? 'strict' : 'open'}, ${label}: ${reply.text}\n${server.log()}`)
-        assertEquals(await stored(server), before, `${label}: the scan is kept`)
-        assert((await filesUnder(server.sessionsDir)).some((name) => name.startsWith(`${sessionId}/`)), `${label}: the frames are kept`)
+        const { sessionId, filename } = await capture()
+        const reply = await withdraw(sessionId, who)
+        const why = `${mode}, ${label}: ${reply.text}\n${server.log()}`
+        assertEquals(reply.status, 422, why)
+        const body = reply.json<{ frames: string; scans: unknown; kept: Array<{ filename: string; status: number }>; error: string }>()
+        assertEquals(body.frames, 'deleted', why)
+        assertEquals(body.scans, [], why)
+        assertEquals(body.kept.map((scan) => [scan.filename, scan.status]), [[filename, status]], why)
+        assert(body.error.startsWith('The camera frames are deleted, but 1 scan made from them is kept'), why)
+        assertFalse(await framesHeld(sessionId), `${mode}, ${label}: the frames are deleted`)
+        assert(await scanHeld(filename), `${mode}, ${label}: the scan is kept`)
+        // Asked again, the frames are gone and the scan is still refused: the app is told so, not that it may try again.
+        const again = await withdraw(sessionId, who)
+        assertEquals(again.status, 422, `${mode}, ${label}, asked again: ${again.text}\n${server.log()}`)
+        assertEquals(again.json<{ frames: string }>().frames, 'gone')
       }
-      const reply = await withdraw(strict ? { token: place.tokens.editor } : {})
-      assertEquals(reply.status, 200, `${strict ? 'strict, the editor' : 'open, no token'}: ${reply.text}\n${server.log()}`)
-      assertEquals(reply.json<{ scans: unknown }>().scans, [{ filename: 'porch-1.glb', status: 200 }])
-      assertFalse((await filesUnder(server.scansDir)).includes('porch-1.glb'), 'the scan is gone')
+
+      const allowed: Array<[label: string, who: RequestOptions]> = strict
+        ? [['the Place\'s editor', { token: place.tokens.editor }]]
+        : [['no token', {}]]
+      for (const [label, who] of allowed) {
+        const { sessionId, filename } = await capture()
+        const reply = await withdraw(sessionId, who)
+        assertEquals(reply.status, 200, `${mode}, ${label}: ${reply.text}\n${server.log()}`)
+        assertEquals(reply.json<{ scans: unknown }>().scans, [{ filename, status: 200 }])
+        assertFalse(await framesHeld(sessionId), `${mode}, ${label}: the frames are deleted`)
+        assertFalse(await scanHeld(filename), `${mode}, ${label}: the scan is deleted`)
+      }
     } finally {
       await server.stop()
     }

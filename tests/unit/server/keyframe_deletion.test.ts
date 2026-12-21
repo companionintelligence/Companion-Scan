@@ -783,7 +783,7 @@ test('a capture finalize registered as a scan goes with its scans on a withdrawa
     const withdraw = () => deleteSessionWithScans(S1, {
       scansDir: scans,
       sessionsDir: sessions,
-      refuse: async () => null,
+      refusal: async () => null,
       deleteSession: () => deleteStreamedSession(sessions, S1),
       deleteScan: (filename) => deleteScan(filename, {
         ...scanDeletion(scans, sessions),
@@ -826,7 +826,7 @@ test('a registered capture whose deletion fails after its frames is finished whe
     const withdraw = () => deleteSessionWithScans(S1, {
       scansDir: scans,
       sessionsDir: sessions,
-      refuse: async () => null,
+      refusal: async () => null,
       deleteSession: () => deleteStreamedSession(sessions, S1),
       deleteScan: (filename) => deleteScan(filename, {
         ...scanDeletion(scans, sessions),
@@ -903,7 +903,7 @@ test('a withdrawal with its scans takes the frames and a scan whose upload reply
     const withScans = () => deleteSessionWithScans(S1, {
       scansDir: scans,
       sessionsDir: sessions,
-      refuse: async () => null,
+      refusal: async () => null,
       deleteSession: () => deleteStreamedSession(sessions, S1),
       deleteScan: (filename) => deleteScan(filename, scanDeletion(scans, sessions)),
     })
@@ -918,41 +918,84 @@ test('a withdrawal with its scans takes the frames and a scan whose upload reply
   })
 })
 
-test('a withdrawal with its scans asks about every scan it would delete first and a refusal deletes nothing', async () => {
+test('a withdrawal with its scans deletes the frames and the scans it may, then keeps and lists a scan the caller may not delete', async () => {
   await withTree(async ({ scans, sessions }) => {
     await makeSession(sessions, S1)
     await makeScan(scans, 'a.glb', { sessionId: S1 })
     await makeScan(scans, 'b.glb', { sessionId: S1 })
-    const asked: string[][] = []
-    const withScans = (refusal: SessionDeleteReply | null, id = S1) => deleteSessionWithScans(id, {
+    const asked: string[] = []
+    let refused = new Set(['a.glb', 'b.glb'])
+    const withScans = (id = S1) => deleteSessionWithScans(id, {
       scansDir: scans,
       sessionsDir: sessions,
-      refuse: async (filenames) => {
-        asked.push([...filenames])
-        return refusal
+      refusal: async (filename) => {
+        asked.push(filename)
+        return refused.has(filename) ? { status: 401, error: 'A editor token is required' } : null
       },
       deleteSession: () => deleteStreamedSession(sessions, id),
       deleteScan: (filename) => deleteScan(filename, scanDeletion(scans, sessions)),
     })
-    const refusal: SessionDeleteReply = { status: 403, body: { error: 'editor capability required', role: 'viewer' } }
-    assertEquals(await withScans(refusal), refusal)
-    assertEquals(asked, [['a.glb', 'b.glb']], 'asked once, with both scans')
-    for (const kept of [`${sessions}/${S1}`, `${scans}/a.glb`, `${scans}/a.json`, `${scans}/b.glb`]) {
-      assert(await exists(kept), `${kept.slice(scans.length)} is kept`)
-    }
+    // Neither scan may be deleted. The frames go all the same, as DELETE /sessions/:id takes them. The answer says so.
+    const first = await withScans()
+    assertEquals(first.status, 422)
+    assertEquals(asked, ['a.glb', 'b.glb'], 'each scan is asked about once')
+    assertEquals(first.body['frames'], 'deleted')
+    assertEquals(first.body['scans'], [])
+    assertEquals(first.body['kept'], [
+      { filename: 'a.glb', status: 401, error: 'A editor token is required' },
+      { filename: 'b.glb', status: 401, error: 'A editor token is required' },
+    ])
+    assertFalse('ok' in first.body, 'not an answer that says it is done')
+    assertEquals(first.body['error'], 'The camera frames are deleted, but 2 scans made from them are kept: deleting a scan needs an editor of its Place.')
+    assertFalse(await exists(`${sessions}/${S1}`), 'the frames are gone')
+    for (const kept of ['a.glb', 'a.json', 'b.glb', 'b.json']) assert(await exists(`${scans}/${kept}`), `${kept} is kept`)
 
-    // With the record gone, the scan named after the session is asked about while anything of it is here and not after.
-    await fs.rm(`${sessions}/${S1}/session.json`)
-    await makeScan(scans, `${S1}.glb`, { sessionId: S2 })
+    // Asked again with the frames gone: still 422, with the frames said to be gone, not deleted now.
+    refused = new Set(['b.glb'])
+    const again = await withScans()
+    assertEquals(again.status, 422)
+    assertEquals(again.body['frames'], 'gone')
+    assertEquals(again.body['scans'], [{ filename: 'a.glb', status: 200 }], 'the scan the caller may delete goes')
+    assertEquals((again.body['kept'] as Array<{ filename: string }>).map((scan) => scan.filename), ['b.glb'])
+    assertFalse(await exists(`${scans}/a.glb`))
+    assert(await exists(`${scans}/b.glb`))
+
+    refused = new Set()
+    assertEquals((await withScans()).status, 200, 'an editor takes the last one')
     asked.length = 0
-    assertEquals((await withScans(refusal)).status, 403)
-    assertEquals(asked, [['a.glb', 'b.glb', `${S1}.glb`]])
-    assert(await exists(`${scans}/${S1}.glb`), 'the scan named after the session is kept')
-    assertEquals((await withScans(null)).status, 200)
-    for (const gone of ['a.glb', 'b.glb', `${S1}.glb`]) assertFalse(await exists(`${scans}/${gone}`), `${gone} is gone`)
-    asked.length = 0
-    assertEquals((await withScans(refusal)).status, 404, 'nothing is left to refuse: the session is gone')
-    assertEquals(asked, [], 'not asked when no scan is deleted')
+    assertEquals((await withScans()).status, 404, 'nothing is left: the session is gone')
+    assertEquals(asked, [], 'not asked when no scan is left')
+  })
+})
+
+test('a withdrawal keeps a registered capture and its frames when the caller may not delete its scan; the scan named after a gone session is asked about too', async () => {
+  await withTree(async ({ scans, sessions }) => {
+    await makeSession(sessions, S1, { source: 'quest-passthrough', glbFilename: `${S1}.glb` })
+    await fs.writeFile(`${scans}/${S1}.json`, JSON.stringify({ sessionId: S1, source: 'quest-passthrough' }))
+    const withScans = (refused: boolean) => deleteSessionWithScans(S1, {
+      scansDir: scans,
+      sessionsDir: sessions,
+      refusal: async () => (refused ? { status: 403, error: 'editor capability required' } : null),
+      deleteSession: () => deleteStreamedSession(sessions, S1),
+      deleteScan: (filename) => deleteScan(filename, scanDeletion(scans, sessions)),
+    })
+    // Its frames are the scan's data, which DELETE /sessions/:id does not delete either (409).
+    const refusedCapture = await withScans(true)
+    assertEquals(refusedCapture.status, 422)
+    assertEquals(refusedCapture.body['frames'], 'kept')
+    assertEquals(refusedCapture.body['error'], 'The camera frames are kept with the scan made from them: deleting a scan needs an editor of its Place.')
+    assert(await exists(`${sessions}/${S1}/session.json`), 'the capture\'s frames stay with it')
+    assert(await exists(`${scans}/${S1}.json`))
+
+    // With the record gone, the scan named after the session is asked about while its sidecar is here.
+    await fs.rm(`${sessions}/${S1}`, { recursive: true })
+    await fs.writeFile(`${scans}/${S1}.json`, JSON.stringify({ sessionId: S2 }))
+    const byName = await withScans(true)
+    assertEquals(byName.status, 422)
+    assertEquals((byName.body['kept'] as Array<{ filename: string }>).map((scan) => scan.filename), [`${S1}.glb`])
+    assert(await exists(`${scans}/${S1}.json`), 'kept')
+    assertEquals((await withScans(false)).status, 200)
+    assertFalse(await exists(`${scans}/${S1}.json`))
   })
 })
 
@@ -985,7 +1028,7 @@ test('a withdrawal with its scans answers for the worst of its parts, and runs t
       const result = await deleteSessionWithScans(S1, {
         scansDir: scans,
         sessionsDir: sessions,
-        refuse: async () => null,
+        refusal: async () => null,
         deleteSession: async () => {
           sessionStarted()
           await together(scanStarts)
@@ -1028,7 +1071,7 @@ test('a withdrawal with its scans asks again while a scan made from the session 
     const deps = (id: string) => ({
       scansDir: scans,
       sessionsDir: sessions,
-      refuse: async () => null,
+      refusal: async () => null,
       deleteSession: () => deleteStreamedSession(sessions, id),
       deleteScan: (filename: string) => deleteScan(filename, scanDeletion(scans, sessions)),
     })
