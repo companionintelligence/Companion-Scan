@@ -3,7 +3,7 @@ import { sceneForTask } from '../agent_mcp/scene_brief.ts'
 import type { WorldProject } from '../../src/world/types.ts'
 import type { ScanInput } from '../agent_mcp/place_facts.ts'
 import type { SceneFacts } from './scene.ts'
-import { taskFor } from './scene.ts'
+import { refersToPriorKind, taskFor } from './scene.ts'
 import { recallReport, repeatsReport, reportTask, unsupportedInstruction, userStatements } from './reports.ts'
 import { claimsCompletion, demonstrationCheck, requiresDemonstration } from './practice_evidence.ts'
 import { inventoryPlan, inventoryRecovery } from './inventory_plan.ts'
@@ -350,7 +350,7 @@ export function mentionedKinds(text: string) {
 /** History may identify a subject, never supply its count or assert it exists.
  * Stop at a topic switch or ambiguous reference. Ignore assistant claims. */
 export function followUpKind(task: SceneTask, question: string, history: Message[]) {
-  if (!/\b(it|them|those|these|that one|they|ones|how many now)\b/i.test(question) || mentionedKinds(question).size) return
+  if (!refersToPriorKind(question) || mentionedKinds(question).size) return
   for (const message of history.slice().reverse()) {
     if (message.role !== 'user') continue
     const topic = taskFor({ question: message.content, history: [] })
