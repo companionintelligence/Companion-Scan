@@ -1587,7 +1587,8 @@ app.post('/upload-scan', async (c) => {
         const replacement = mergeReplacementSidecar(replacing.previous, parseJsonObject(storedSidecar) ?? {}, new Date().toISOString())
         if (replayKey) recordReplacementProof(replacement, id)
         replacementCount = Number(replacement['replacements'])
-        const merged = JSON.stringify(replacement, null, 2)
+        // No indent, as writeJsonAtomic writes a sidecar.
+        const merged = JSON.stringify(replacement)
         storedSidecar = withOwner(merged, ownerFromRecord(replacing.previous) ?? owner) ?? merged
         return storedSidecar
       }
@@ -4738,7 +4739,8 @@ function createWorldMembers(): WorldMember[] {
 async function writeJsonAtomic(path: string, value: unknown): Promise<void> {
   const tmp = `${path}.${crypto.randomUUID()}.tmp`
   try {
-    await fs.writeFile(tmp, JSON.stringify(value, null, 2))
+    // No indent: a sidecar holds what a phone sent, and an indent grows with its nesting (sanitiseUploadMetadata's `printed`).
+    await fs.writeFile(tmp, JSON.stringify(value))
     await fs.rename(tmp, path)
   } catch (err) {
     await fs.rm(tmp).catch(() => {})

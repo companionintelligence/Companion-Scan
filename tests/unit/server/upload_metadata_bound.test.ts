@@ -90,6 +90,30 @@ test('upload metadata one character over the bound is never parsed, by the uploa
   }
 })
 
+test('a sidecar of nested lists stays about the length it was sent at when its scan is moved to a Place', async () => {
+  const server = await startServer()
+  try {
+    // About 200,000 characters. Printed with an indent, every number sits on a line of its own behind 200 spaces.
+    const metadata = `{"nested":${'['.repeat(100)}[${'0,'.repeat(99_999)}0]${']'.repeat(100)}}`
+    const reply = await upload(server, await scanGlb(), 'nested', metadata)
+    assertEquals(reply.status, 200, reply.text)
+    const { filename } = reply.json<{ filename: string }>()
+    const sidecarPath = `${server.scansDir}/${filename.replace(/\.glb$/, '.json')}`
+    assertEquals(await fs.readFile(sidecarPath, 'utf8'), metadata, 'stored as sent')
+
+    const { projectId } = (await server.post('/projects', { name: 'Flat' })).json<{ projectId: string }>()
+    const row = (await server.get('/worlds/default')).json<WorldProject>().scans.find((scan) => scan.filename === filename)
+    assert(row, 'the scan is listed')
+    const moved = await server.request('PATCH', `/projects/${projectId}/scans/${row.scanId}`, { json: { acceptFrameMismatch: true } })
+    assertEquals(moved.status, 200, moved.text)
+    const sidecar = await fs.readFile(sidecarPath, 'utf8')
+    assertEquals((JSON.parse(sidecar) as { projectId?: string }).projectId, projectId, 'the move is written')
+    assert(sidecar.length < metadata.length + 1000, `${sidecar.length} characters on disk for ${metadata.length} sent`)
+  } finally {
+    await server.stop()
+  }
+})
+
 test('upload metadata at the bound is read as before: stored as sent, filed in its Place, and the second calibrated scan there gets its proposal', async () => {
   const server = await startRecording()
   try {
