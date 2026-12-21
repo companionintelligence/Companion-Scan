@@ -10,6 +10,7 @@
 import { assert, assertEquals } from './assert.ts'
 import {
   contentRangeHeader,
+  fileBody,
   notModified,
   parseRange,
   rangedResponse,
@@ -17,6 +18,8 @@ import {
   unsatisfiedRangeHeader,
 } from '../../../server/http_range.ts'
 import { test } from 'node:test'
+import * as fs from 'node:fs/promises'
+import { makeTempDir } from '../../../server/fs_util.ts'
 
 const SIZE = 1000
 
@@ -164,4 +167,89 @@ test('If-None-Match matches the current ETag weakly, a list, or *, and nothing e
   assertEquals(notModified('W/"other"', 'W/"abc"'), false)
   assertEquals(notModified(null, 'W/"abc"'), false)
   assertEquals(notModified('', 'W/"abc"'), false)
+})
+
+/** How many descriptors this process has open on `path`, from /proc: Linux only. */
+async function openHere(path: string): Promise<number> {
+  let count = 0
+  for (const fd of await fs.readdir('/proc/self/fd')) {
+    if ((await fs.readlink(`/proc/self/fd/${fd}`).catch(() => '')) === path) count++
+  }
+  return count
+}
+
+test('fileBody: the file comes in pieces as it is read, never as one piece, and whole', async () => {
+  const dir = await makeTempDir({ prefix: 'file-body-' })
+  try {
+    const bytes = new Uint8Array(1024 * 1024).map((_, i) => (i * 7) & 0xff)
+    await fs.writeFile(`${dir}/scan.glb`, bytes)
+    const body = await fileBody(`${dir}/scan.glb`)
+    assert(body, 'a file is there')
+    assertEquals(body.stat.size, bytes.byteLength)
+    const chunks: Uint8Array[] = []
+    for await (const chunk of body.stream()) chunks.push(chunk)
+    assert(chunks.length > 1 && chunks.every((chunk) => chunk.byteLength < bytes.byteLength), `${chunks.length} pieces`)
+    assertEquals(Buffer.concat(chunks).equals(bytes), true, 'every byte, in order')
+    // A second stream reads it again from the start: the export route hashes one and sends the other.
+    let again = 0
+    for await (const chunk of body.stream()) again += chunk.byteLength
+    assertEquals(again, bytes.byteLength)
+  } finally {
+    await fs.rm(dir, { recursive: true })
+  }
+})
+
+test('fileBody: no file, or a folder, is null', async () => {
+  const dir = await makeTempDir({ prefix: 'file-body-' })
+  try {
+    await fs.mkdir(`${dir}/folder.glb`)
+    assertEquals(await fileBody(`${dir}/missing.glb`), null)
+    assertEquals(await fileBody(`${dir}/folder.glb`), null)
+  } finally {
+    await fs.rm(dir, { recursive: true })
+  }
+})
+
+test('fileBody: a file replaced before the first read fails the read instead of being sent', async () => {
+  const dir = await makeTempDir({ prefix: 'file-body-' })
+  try {
+    await fs.writeFile(`${dir}/scan.glb`, new Uint8Array(4096).fill(1))
+    const body = await fileBody(`${dir}/scan.glb`)
+    assert(body)
+    // As a writer replaces a file: beside it, then renamed over it. Same size, other bytes.
+    await fs.writeFile(`${dir}/scan.glb.tmp`, new Uint8Array(4096).fill(2))
+    await fs.rename(`${dir}/scan.glb.tmp`, `${dir}/scan.glb`)
+    let failed = false
+    try {
+      for await (const chunk of body.stream()) assert(chunk.every((byte) => byte === 1), 'none of the new bytes is sent')
+    } catch {
+      failed = true
+    }
+    assert(failed, 'the read fails')
+  } finally {
+    await fs.rm(dir, { recursive: true })
+  }
+})
+
+test('fileBody: the file is opened at the first read, and a cancelled body closes it', { skip: process.platform === 'linux' ? false : 'reads /proc' }, async () => {
+  const dir = await makeTempDir({ prefix: 'file-body-' })
+  try {
+    const path = `${await fs.realpath(dir)}/scan.glb`
+    await fs.writeFile(path, new Uint8Array(4 * 1024 * 1024))
+    const body = await fileBody(path)
+    assert(body)
+    // A body nothing reads, as Hono leaves the one it made for a HEAD.
+    const unread = body.stream()
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    assertEquals(await openHere(path), 0, 'a body that is not read holds no file open')
+    const reader = body.stream().getReader()
+    await reader.read()
+    assertEquals(await openHere(path), 1, 'reading opens it')
+    await reader.cancel()
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    assertEquals(await openHere(path), 0, 'cancelling closes it')
+    assert(unread instanceof ReadableStream)
+  } finally {
+    await fs.rm(dir, { recursive: true })
+  }
 })

@@ -20,7 +20,9 @@
  *
  * See docs/factory/10-4d-person-capture/0004-durable-clip-storage.md.
  */
+import type { Stats } from 'node:fs'
 import * as fs from 'node:fs/promises'
+import { Readable } from 'node:stream'
 
 export interface ParsedRange {
   /** First byte, inclusive. */
@@ -187,6 +189,61 @@ export function notModified(ifNoneMatch: string | null | undefined, etag: string
   if (ifNoneMatch.trim() === '*') return true
   const weak = (tag: string) => tag.trim().replace(/^W\//, '')
   return ifNoneMatch.split(',').some(tag => weak(tag) === weak(etag))
+}
+
+/** A file to send whole: see fileBody. */
+export interface FileBody {
+  /** The file as fileBody found it. Its size is the body's Content-Length. */
+  readonly stat: Stats
+  /** The file's bytes, read from disk as they are sent. Each call reads it again from the start. */
+  stream(): ReadableStream<Uint8Array>
+}
+
+/**
+ * The file at `path` as a response body that is read from disk as it is sent, so a slow download holds a few chunks
+ * of it and never the whole file. Null when there is no file there.
+ *
+ * The file is opened at the first read, not before. The GET that Hono runs to answer a HEAD makes a body that nothing
+ * reads or cancels, and a stream opened at once kept its file open for good, one descriptor per HEAD. A body cancelled
+ * by a client that went away closes its file at once. A file that has changed since this call by the time the body is
+ * first read (replaced, or written to) fails the read rather than sending bytes its headers do not describe.
+ *
+ * Not fs.openAsBlob, which also opens late: its stream keeps the file open after a cancel until garbage collection.
+ */
+export async function fileBody(path: string): Promise<FileBody | null> {
+  const stat = await fs.stat(path).catch(() => null)
+  if (!stat?.isFile()) return null
+  return { stat, stream: () => openedAtFirstRead(path, stat) }
+}
+
+function openedAtFirstRead(path: string, expected: Stats): ReadableStream<Uint8Array> {
+  let reader: ReadableStreamDefaultReader<Uint8Array> | undefined
+  let cancelled = false
+  return new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      if (!reader) {
+        const file = await fs.open(path, 'r')
+        const found = await file.stat().catch(() => null)
+        if (cancelled || !found || found.dev !== expected.dev || found.ino !== expected.ino ||
+          found.size !== expected.size || found.mtimeMs !== expected.mtimeMs) {
+          await file.close()
+          if (!cancelled) controller.error(new Error('The file changed after its headers were made.'))
+          return
+        }
+        // The stream closes the file when it ends or is cancelled.
+        reader = (Readable.toWeb(file.createReadStream()) as ReadableStream<Uint8Array>).getReader()
+      }
+      const { done, value } = await reader.read()
+      if (cancelled) return
+      if (done) controller.close()
+      else controller.enqueue(value)
+    },
+    async cancel(reason) {
+      cancelled = true
+      await reader?.cancel(reason)
+    },
+    // Nothing is pulled, so nothing is opened, until a read asks.
+  }, { highWaterMark: 0 })
 }
 
 /**
