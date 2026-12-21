@@ -208,10 +208,17 @@ for (const route of ['/rtc-signal', '/events']) {
  * Whether the API the proxy forwards to has sign-in on, as it answers GET /authenticate/status (the route the app asks
  * too), or null when it gives no such answer. Asked of the API rather than read from this process's environment: under
  * npm start the API reads .env and Vite does not. API_TARGET can also name a server with settings of its own. An API that
- * cannot be reached yet is asked again every 2 s until `stopped()`, since npm start runs both at once.
+ * cannot be reached yet is asked again every 2 s until `stopped()`, since npm start runs both at once. An API_TARGET that
+ * is no URL (127.0.0.1:8000, with no scheme) gives null at once: the proxy cannot reach that API either, and a throw here
+ * would stop Vite, which runs on with such a target.
  */
 async function apiSignInOn(stopped: () => boolean): Promise<boolean | null> {
-  const url = new URL('/authenticate/status', API_TARGET)
+  let url: URL
+  try {
+    url = new URL('/authenticate/status', API_TARGET)
+  } catch {
+    return null
+  }
   while (!stopped()) {
     let answer: Response
     try {

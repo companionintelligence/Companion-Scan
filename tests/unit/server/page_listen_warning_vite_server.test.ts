@@ -39,12 +39,15 @@ function standIn(): { root: string; outDir: string } {
   return { root, outDir }
 }
 
-/** The repo's vite.config.ts, evaluated with `cwd` as the working folder and API_TARGET pointing at `apiPort`. */
-async function repoConfigIn(cwd: string, apiPort: number): Promise<InlineConfig> {
+/**
+ * The repo's vite.config.ts, evaluated with `cwd` as the working folder and API_TARGET pointing at `api`: the API on that
+ * port of 127.0.0.1, or a string, which is API_TARGET as it is.
+ */
+async function repoConfigIn(cwd: string, api: number | string): Promise<InlineConfig> {
   const before = process.cwd()
   const target = process.env.API_TARGET
   process.env.TAILSCALE_HOSTNAME = 'scan.test'
-  process.env.API_TARGET = `http://127.0.0.1:${apiPort}`
+  process.env.API_TARGET = typeof api === 'string' ? api : `http://127.0.0.1:${api}`
   process.chdir(cwd)
   try {
     const loaded = await loadConfigFromFile({ command: 'serve', mode: 'development' }, join(ROOT, 'vite.config.ts'), ROOT, 'silent')
@@ -86,10 +89,10 @@ async function freePort(host = '127.0.0.1'): Promise<number> {
 
 interface Page { port: number; warnings: string[]; close: () => Promise<void> }
 
-/** `vite` (as npm start runs it) on `host`, in front of the API on `apiPort`. */
-async function devServer(host: string, apiPort: number): Promise<Page> {
+/** `vite` (as npm start runs it) on `host`, in front of the API on `api` (repoConfigIn). */
+async function devServer(host: string, api: number | string): Promise<Page> {
   const { root } = standIn()
-  const config = await repoConfigIn(root, apiPort)
+  const config = await repoConfigIn(root, api)
   const { logger, warnings } = recordingLogger()
   const server = await createServer({
     ...config,
@@ -191,5 +194,42 @@ test('under npm start the API can come up after Vite: the warning comes once it 
   } finally {
     await page.close()
     await api?.stop()
+  }
+})
+
+test('an API_TARGET that is no URL (127.0.0.1:8000, with no scheme) leaves Vite serving: the warning is never worth a crash', async () => {
+  // The proxy fails each request to such a target and Vite runs on. Asking it whether sign-in is on must not stop Vite.
+  const page = await devServer('0.0.0.0', `127.0.0.1:${await freePort()}`)
+  try {
+    assertEquals(await warningsAfter(page, 1_000), [], 'nothing is known, so nothing is said')
+  } finally {
+    await page.close()
+  }
+})
+
+test('an API that drops every request is asked again, with no warning, until Vite closes, and then no more', async () => {
+  let asked = 0
+  const api = createNetServer((socket) => {
+    asked++
+    socket.destroy()
+  })
+  await new Promise<void>((done) => api.listen(0, '127.0.0.1', () => done()))
+  const page = await devServer('0.0.0.0', (api.address() as AddressInfo).port)
+  try {
+    const until = Date.now() + 10_000
+    while (asked < 2 && Date.now() < until) await new Promise((done) => setTimeout(done, 50))
+    assert(asked >= 2, `asked again after a failed answer: ${asked}`)
+    assertEquals(page.warnings.filter((line) => line.startsWith(WARNING)), [])
+  } finally {
+    await page.close()
+  }
+  try {
+    // A request sent just before the close may still arrive. After that, nothing does.
+    await new Promise((done) => setTimeout(done, 500))
+    const atClose = asked
+    await new Promise((done) => setTimeout(done, 3_000))
+    assertEquals(asked, atClose, 'no request once Vite has closed')
+  } finally {
+    await new Promise<void>((done) => api.close(() => done()))
   }
 })
