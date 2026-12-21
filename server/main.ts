@@ -384,6 +384,7 @@ import { readCaptureGuidanceCodes } from '../src/shared/capture-guidance.ts'
 import {
   PlacementRefused,
   cleanTransform,
+  MAX_CHECKED_METADATA_CHARS,
   parseJsonObject,
   parseRevertRequest,
   patchFieldsProblem,
@@ -5824,10 +5825,13 @@ async function enqueueOptimizeScanJob(filename: string): Promise<WorldJob> {
  * A scan has just been uploaded into a Place: when the Place already has another calibrated scan, queue a place-register
  * job for it (server/register/place_register.ts). The upload route has already answered by the time this settles, and a
  * failure here is logged and nothing more: the proposal is a convenience, and the editor can queue the same job by hand.
+ * Metadata too long to read (MAX_CHECKED_METADATA_CHARS) is not read here either: the parse would hold the server's one
+ * thread, and sanitiseUploadMetadata stored the scan with a sidecar that names no Place.
  */
 async function queuePlaceRegisterOnJoin(filename: string, metaRaw: string | null): Promise<void> {
+  if (metaRaw === null || metaRaw.length > MAX_CHECKED_METADATA_CHARS) return
   try {
-    const projectId = metaRaw ? scanProjectId(JSON.parse(metaRaw) as Record<string, unknown>) : null
+    const projectId = scanProjectIdOfText(metaRaw)
     // A Place the registry knows. An upload names any projectId it likes, and this must not create a world for one that does not exist.
     if (!projectId || !(await loadProjects()).some((project) => project.projectId === projectId)) return
     // The refresh inside loadProjectWorld is what adds the new scan to the Place's world.

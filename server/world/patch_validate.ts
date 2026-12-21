@@ -310,6 +310,7 @@ const MAX_KEPT_ORIGINAL_CHARS = 20_000
  * Most characters of upload metadata that are read at all. Real sidecars are a few tens of kilobytes. Parsing is
  * synchronous, and the server has one thread: a parse of metadata as large as an upload may be (the scan itself
  * is capped at 300 MB) would hold every other request until it finished. Adopted, not measured (ADR 0005 rule 5).
+ * The same bound, in bytes, keeps server/scan_crops.ts from parsing an uploaded GLB's JSON chunk that is longer.
  */
 export const MAX_CHECKED_METADATA_CHARS = 8_000_000
 
