@@ -17,6 +17,30 @@ Ask “Where did I last see the desk lamp, and did both the Quest and phone see 
 
 Run Understand to preserve identities. Results marked temporary may change on the next match. Two sightings with the same label can refer to different things. Use `compare_visits` for displacement within a verified frame. A gap in the history gives no evidence of removal. See the [MCP protocol tests](../../tests/unit/server/agent_mcp_server.test.ts) for two-device selection, date boundaries, share restrictions and pagination.
 
+## Find what was nearby
+
+In the saved editor, try “Where did I leave my drill?” then “What was within 1 metre of it?” Ask Companion uses the latest unambiguous sighting in your selection. It looks for measured points in the **same scan**, within two metres by default, and returns up to three named neighbours with distances. This lookup runs on the Scan server without sending coordinates or history to a model. A dated sighting does not establish the object's current location.
+
+For a spatial MCP grant, get the Thing ID from `list_objects` and the reference scan ID from `object_history`. To search around that precise sighting, call `object_history` again. Substitute the IDs you received for these example values.
+
+```json
+{
+  "place": "home",
+  "near": { "objectId": "drill-id", "scan": "first-workshop-walk", "radiusM": 1.5 },
+  "since": "2026-11-01", "until": "2026-12-01", "limit": 10
+}
+```
+
+The server excludes the reference Thing. An optional top-level `objectId` restricts results to one *other* Thing. Time, Area and device filters apply to results. The radius includes its boundary. Distances are straight lines between measured points in 3D and can cross walls. Cross-visit results require the same filed Area, a shared calibration frame ID and independent walks. Without those frame details the lookup stays within the reference scan. Hidden, ambiguous, superseded, manually repositioned or unverified sightings cannot supply distances. An empty result only describes the available evidence.
+
+## Compare visits in 3D
+
+1. Open a room in the web editor and choose **Scans → Compare visits**. Use a link with editor access and show at least two dated walks. If a view filter hides one, switch **Show** to all scans.
+2. Choose the earlier and later visits and select **Compare**. Verify both walks use the same measured coordinate system. Check alignment manually if a scan predates recorded frame IDs. Run **Understand** if the new walk still needs object matching.
+3. Choose **Earlier** or **Later** under an object to select and frame that exact sighting. Position differences of at least 15 cm appear first. Distance is measured between observed positions and includes alignment error. A one-sided sighting may reflect camera coverage. **Check match** calls for manual review.
+
+The editor calls `POST /worlds/:slug/visit-comparison` with `earlierScan` and `laterScan` and optional pagination fields. This read uses the same comparison as MCP and checks editor access and the current revision again before highlighting. It neither writes changes nor sends imagery to a model. A revoked link, changed comparison or missing target stops selection.
+
 ## Tool inputs and evidence
 
 Each tool accepts `place`. Supply `frameId` when the map lists several coordinate frames. A named room must resolve uniquely. Prefer the returned IDs for objects, rooms, walls, windows and doors. IDs for room outlines and boundaries refer to one version of one scan. Refresh the map after rebuilding a plan.
@@ -53,7 +77,11 @@ From the repository root with the project's Node version and dependencies instal
 
 ```sh
 node --test tests/unit/server/agent_mcp_spatial*.test.ts
+node --test tests/unit/server/spatial_memory.test.ts tests/unit/server/agent_mcp_server.test.ts tests/unit/server/scene_agent_routes.test.ts
 node_modules/.bin/tsc -p tsconfig.server.json
 ```
 
 The first suite exercises the real MCP client and server over an in-process transport using a furnished room and a synthetic camera walk. It checks dimensions, fit, blocked routes, selection ambiguity, granted scope, image retention, triangulation and approval. Its registered JPEG fixture uses generated poses and a simulated solver manifest. It does not run COLMAP or verify headset tracking, passthrough alignment or real-world measurement accuracy.
+
+
+With a local Vite server running, set `VITE_URL` to its address and run `node_modules/.bin/playwright test --project=chromium-mock tests/mock-editor-visit-memory.spec.ts`. The browser test renders two generated kitchen GLBs in the editor. A mocked HTTP route provides the comparison. The separate server tests exercise real role checks, page revisions and evidence calculations with synthetic walk metadata.

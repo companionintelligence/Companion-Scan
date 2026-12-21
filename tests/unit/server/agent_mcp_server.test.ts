@@ -1395,7 +1395,7 @@ test('object_history.near binds the reference visit, then ranks measured sightin
   const original = inputs[1]!.scan
   for (const patch of [
     { areaId: 'other' }, { areaId: undefined }, { calibrationFrameId: 'frame-2' }, { calibrationFrameId: undefined },
-    { calibrationStatus: 'provisional' as const }, { projectTransformRejected: true as const },
+    { calibrationStatus: 'provisional' as const }, { projectTransformRejected: 'missing reference frame' },
     { scaleKind: 'arbitrary' as const }, { sessionId: inputs[0]!.scan.sessionId },
   ]) {
     inputs[1]!.scan = { ...original, ...patch }

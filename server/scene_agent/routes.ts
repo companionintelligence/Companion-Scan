@@ -2,6 +2,7 @@ import type { Context, Hono } from 'hono'
 import type { WorldProject } from '../../src/world/types.ts'
 import { wantsPreviousLive } from '../../src/shared/previous-live.ts'
 import { compareLiveReports, withholdLiveInventory } from './live_comparison.ts'
+import { compareVisits, editorComparison } from '../agent_mcp/compare_visits.ts'
 import { cutNames } from '../agent_mcp/answer_contract.ts'
 import { sceneForTask } from '../agent_mcp/scene_brief.ts'
 import type { PlaceSource } from '../agent_mcp/mcp_server.ts'
@@ -122,6 +123,35 @@ export function registerSceneAgent(app: Hono, deps: Dependencies) {
       return c.json({ error: 'Could not read this scene. Refresh and try again.', code: 'scene-unavailable' }, 503)
     }
   }
+  // An editor-only read of the same comparison as MCP, with the exact GLB
+  // endpoints for highlighting. No Hub, submitted coordinates or writes.
+  app.post('/worlds/:slug/visit-comparison', async c => {
+    c.header('Cache-Control', 'private, no-store')
+    if (c.req.query('token') !== undefined) return c.json({ error: 'Use a session or Authorization header.' }, 403)
+    const world = await deps.findWorld(c.req.param('slug'))
+    if (!world) return c.json({ error: 'Place unavailable.' }, 404)
+    const canRead = async (w: WorldProject) => w.worldId === world.worldId && w.shareSlug === world.shareSlug &&
+      await deps.canEdit(c, w)
+    if (!await canRead(world)) return c.json({ error: 'Open the Place with editor access.' }, 403)
+    if (!isJsonContentType(c.req.raw.headers.get('content-type'))) return c.json(invalid, 415)
+    const body = await readTextCapped(c.req.raw, 4096).catch(() => '')
+    if (body === null) return c.json(invalid, 413)
+    let input: unknown
+    try { input = JSON.parse(body) } catch { return c.json(invalid, 400) }
+    const parsed = editorComparison.safeParse(input)
+    if (!parsed.success) return c.json({ error: 'Choose two dated scans.' }, 400)
+    try {
+      const source = deps.source(c, canRead)
+      const scans = await source.scans(world)
+      const result = compareVisits(world, scans, parsed.data, true)
+      const safe = cutNames(await source.redact(result, [world]))
+      if (!await source.observationsCurrent?.(world, scans)) return c.json(stale, 409)
+      return c.json(safe)
+    } catch {
+      return c.json({ error: 'Could not compare visits. Reopen the Place.' }, 503)
+    }
+  })
+
   app.post('/capture/ask', handle(true))
   app.post('/worlds/:slug/ask', handle(false))
 }

@@ -21,6 +21,8 @@ const query = z.strictObject({
   revision: z.string().regex(/^[a-f0-9]{32}$/).optional().describe('Previous compare_visits revision, required for another page.'),
 })
 type Query = z.infer<typeof query>
+// The editor must name both visits explicitly. Never auto-select a visit outside its current view.
+export const editorComparison = query.omit({ place: true, area: true }).required({ earlierScan: true, laterScan: true })
 const visit = z.object({ scan: z.string(), name: z.string(), capturedAt: z.string(), area: z.string().nullable() })
 const sighting = z.object({ scan: z.string(), observation: z.string(), observedAt: z.string().nullable() })
 const result = z.object({
@@ -43,7 +45,10 @@ const evidence = (observation: ThingObservation) => ({
   scan: observation.scanId, observation: observation.observationId, observedAt: observation.observedAt,
 })
 
-function compare(world: WorldProject, inputs: ScanInput[], args: Query) {
+export function compareVisits(world: WorldProject, inputs: ScanInput[], args: Query, editor = false) {
+  const endpoint = (observation: ThingObservation) => ({
+    ...evidence(observation), ...(editor ? { targetId: observation.targetId } : {}),
+  })
   const unavailable = (reason: string) => ({ status: 'unknown', total: 0, rows: [], nextOffset: null, notes: [reason] })
   const ends = walkEnds(inputs)
   const dated = inputs.filter(input => !ends.has(input.scan.scanId) && Number.isFinite(time(input)) &&
@@ -89,16 +94,26 @@ function compare(world: WorldProject, inputs: ScanInput[], args: Query) {
       }
     }
     rows.push({ id: object.id, label: object.label, comparison, distance, lastObserved: evidence(last),
-      earlier: first ? evidence(first) : null, later: second ? evidence(second) : null })
+      earlier: first ? endpoint(first) : null, later: second ? endpoint(second) : null })
   }
-  if (!rows.length) return unavailable('Neither visit has comparable positioned sightings. Check the original scans or search_sightings for unreviewed photo labels.')
-  rows.sort((x, y) => x.id < y.id ? -1 : x.id === y.id ? 0 : 1)
+  if (!rows.length) return unavailable(editor ? 'Neither visit has comparable 3D sightings. Review the original photos for unmatched objects.'
+    : 'Neither visit has comparable positioned sightings. Check the original scans or search_sightings for unreviewed photo labels.')
+  // Bring review work to the front on a small screen. Keep the existing MCP page order stable.
+  const priority = (comparison: string) => comparison === 'position-differs' ? 0 : comparison === 'observed-in-both' ? 2 : 1
+  rows.sort((x, y) => (editor ? priority(x.comparison) - priority(y.comparison) : 0) ||
+    (x.id < y.id ? -1 : x.id === y.id ? 0 : 1))
   const revision = createHash('sha256').update(JSON.stringify([world.shareSlug, ref(a), ref(b), rows])).digest('hex').slice(0, 32)
   const offset = args.offset ?? 0
   if ((offset > 0 || args.revision) && args.revision !== revision) return unavailable('Comparison changed or the page lacks its revision. Restart at offset 0 without revision.')
   const page = pageOf(rows, offset, args.limit ?? 25)
   return {
-    status: 'available', earlier: ref(a), later: ref(b), revision, total: rows.length, rows: page,
+    status: 'available', earlier: ref(a), later: ref(b), revision, total: rows.length,
+    ...(editor ? {
+      differenceCount: rows.filter(r => r.comparison === 'position-differs').length,
+      singleCount: rows.filter(r => !r.earlier || !r.later).length,
+      reviewCount: rows.filter(r => r.comparison === 'needs-review').length,
+      legacyFrame: !a.scan.calibrationFrameId || !b.scan.calibrationFrameId,
+    } : {}), rows: page,
     nextOffset: offset + page.length < rows.length ? offset + page.length : null,
     notes: [
       'Last observed means within these two visits. A missed observation cannot establish removal, arrival or absence.',
@@ -227,7 +242,7 @@ export function registerCompareVisits(server: McpServer, source: PlaceSource, he
     const world = await helpers.resolvePlace(source, args.place)
     if (typeof world === 'string') return helpers.refusal(world)
     const inputs = await source.scans(world)
-    const value = compare(world, inputs, args)
+    const value = compareVisits(world, inputs, args)
     const response = await helpers.answer(source, [world], { place: world.shareSlug, ...value })
     if (source.observationsCurrent && !await source.observationsCurrent(world, inputs)) {
       return helpers.refusal('The shared scans changed during comparison. Start a new query.')

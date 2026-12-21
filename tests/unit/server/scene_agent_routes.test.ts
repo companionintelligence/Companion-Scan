@@ -388,3 +388,54 @@ test('saved spatial memory cites measured neighbours in the chosen scan without 
   assert.match((await ask('What was near the drill?', ids.slice(2))).answer, /closer look/)
   assert.equal(requests.length, 0)
 })
+
+test('visit comparison is private to the editor, paged against one revision and bound to exact 3D targets', async t => {
+  const { server, requests } = await fixture(t, {}, async ({ scansDir }) => {
+    for (const index of [0, 1]) {
+      const name = scansDir + '/180000000000' + index + '_office'
+      await fs.writeFile(name + '.glb', new Uint8Array(2048))
+      await fs.writeFile(name + '.json', JSON.stringify({
+        capturedAt: '2026-11-1' + index + 'T18:00:00.000Z', scaleKind: 'metric',
+        calibrationMethod: 'two-point-ground', calibrationStatus: 'verified',
+        projectTransform: [1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1],
+        detections: [
+          { label: 'lamp', confidence: 0.95, worldPos: { x: 3 + index * 0.5, y: 0.4, z: 1 }, placement: 'depth' },
+          ...index ? [] : [{ label: 'drill', confidence: 0.95, worldPos: { x: 2, y: 0.4, z: 0.5 }, placement: 'depth' }],
+        ],
+      }))
+    }
+  })
+  const { editor, viewer } = await defaultWorldTokens(server)
+  const world = JSON.parse(await fs.readFile(server.worldsDir + '/default.json', 'utf8'))
+  const scans: { filename: string; scanId: string }[] = world.scans
+  const [earlierScan, laterScan] = scans.sort((a, b) => a.filename.localeCompare(b.filename)).map(s => s.scanId)
+  const path = '/worlds/default/visit-comparison'
+  const pair = { earlierScan, laterScan, limit: 1 }
+  assert.equal((await server.post(path, pair)).status, 403)
+  assert.equal((await server.post(path, pair, { bearer: viewer })).status, 403)
+  assert.equal((await server.post(path, pair, { token: editor })).status, 403)
+  const read = async (values: unknown, status = 200) => {
+    const r = await server.post(path, values, { bearer: editor })
+    assert.equal(r.status, status, r.text)
+    assert.equal(r.headers.get('cache-control'), 'private, no-store')
+    return JSON.parse(r.text)
+  }
+  await read({ earlierScan }, 400)
+  await read({ ...pair, coords: [1, 2, 3] }, 400)
+  assert.equal((await read({ earlierScan: laterScan, laterScan: earlierScan })).status, 'unknown')
+  const first = await read(pair)
+  assert.equal(first.status, 'available', JSON.stringify(first))
+  assert.equal(first.differenceCount, 1)
+  assert.equal(first.singleCount, 1)
+  assert.equal(first.rows[0].earlier.targetId, earlierScan + ':lamp_001:lod')
+  assert.equal(first.rows[0].later.targetId, laterScan + ':lamp_001:lod')
+  assert.equal(first.rows[0].distance.value, 0.5)
+  assert.equal(first.nextOffset, 1)
+  assert.equal((await read({ ...pair, offset: 1 })).status, 'unknown')
+  assert.equal((await read({ ...pair, revision: 'a'.repeat(32) })).status, 'unknown')
+  const last = await read({ ...pair, offset: 1, revision: first.revision })
+  assert.equal(last.rows[0].comparison, 'unobserved-later')
+  assert.equal(last.rows[0].later, null)
+  assert.equal(last.nextOffset, null)
+  assert.equal(requests.length, 0)
+})
