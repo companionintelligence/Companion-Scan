@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { summarizeWalk } from '../src/agents/scene-client.ts'
+import { summarizeMaskFrame } from '../src/agents/scene-client.ts'
 import { startSceneFixture } from '../tests/unit/server/scene_agent_fixture.ts'
 
 const [root, scoreFile] = process.argv.slice(2)
@@ -22,9 +22,9 @@ try {
       assert.deepEqual(frames.map(f => f.sha256), views.map(v => v.sha256))
       let history = []
       for (const [i, { instances }] of frames.entries()) {
-        const live = summarizeWalk(instances, () => true, false, 1)
+        const live = summarizeMaskFrame(instances)
         assert.ok(!live.observations.some(item => item.kind === 'object'), 'Review new detector categories in ' + name)
-        const count = instances.filter(x => x.label === subject).length
+        const count = instances.filter(x => x.label === subject && Array.isArray(x.review) && !x.review.length).length
         const plural = subject + (subject.endsWith('ch') ? 'es' : 's')
         const question = i ? 'How many of those are there now?' : 'How many ' + plural + ' are there?'
         const response = await fx.server.post('/capture/ask', { live, history, question }, { bearer: fx.bearer })

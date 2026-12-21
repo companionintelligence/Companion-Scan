@@ -28,6 +28,15 @@ export function summarizeWalk<T extends { label: string }>(
     planes: tracking && planes ? { floors: bounded(planes.floors), walls: bounded(planes.walls), ceilings: bounded(planes.ceilings) } : null }
 }
 
+/** A raw mask packet is a single untracked photo. Only an explicit empty
+ * review list releases a proposal to Ask. A released label remains tentative. */
+export function summarizeMaskFrame(instances: readonly unknown[]) {
+  const eligible = instances.filter((row): row is { label: string } =>
+    !!row && typeof row === 'object' && 'label' in row && typeof row.label === 'string' && !!row.label.trim() &&
+    'review' in row && Array.isArray(row.review) && row.review.length === 0)
+  return summarizeWalk(eligible, () => true, false, 1)
+}
+
 export class SceneRequestError extends Error {}
 export const GUIDE_QUESTION = 'What should I scan next? What detail is missing from my walk?'
 export const PLAN_QUESTION = 'How should I plan a room scan before I start taking photos?'

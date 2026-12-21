@@ -1,9 +1,49 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { askScene, summarizeWalk, SceneRequestError, REVIEW_QUESTION, PLAN_QUESTION, walkReview, observationSummary } from '../../../src/agents/scene-client.ts'
+import { askScene, summarizeMaskFrame, summarizeWalk, SceneRequestError, REVIEW_QUESTION, PLAN_QUESTION, walkReview, observationSummary } from '../../../src/agents/scene-client.ts'
+import { briefKind, requestedKind } from '../../../src/shared/scene-tasks.ts'
 import { wantsPreviousLive } from '../../../src/shared/previous-live.ts'
 import { liveQuestion, liveFacts, taskFor, sceneTurn } from '../../../server/scene_agent/scene.ts'
 import { NANODET_OBJECT_LABELS } from '../../../src/shared/quest-frame-tags.ts'
+
+test('the café and lounge labels are whole categories, never arbitrary notes or identifying text', () => {
+  for (const label of ['coat rack', 'coffee table']) {
+    assert.equal(briefKind('  ' + label.toUpperCase() + ' '), label)
+    assert.equal(requestedKind(label + 's'), label)
+    assert.equal(briefKind(label + ' belonging to Ana'), 'object')
+    assert.equal(briefKind('private ' + label), 'object')
+  }
+})
+
+test('a held mask cannot inflate a count or create an Ask target, even with a stronger score', async () => {
+  const instances = [
+    { label: 'coat rack', detectorScore: .582, review: ['needs-another-view'] },
+    { label: 'coat rack', detectorScore: .5282, review: [] },
+    { label: 'lamp', review: [] },
+    { label: 'coffee table', review: ['needs-another-view'] },
+    { label: 'private note', review: 'not a list' },
+    { label: 'shirt' },
+  ]
+  const live = summarizeMaskFrame(instances)
+  assert.deepEqual(live.observations, [
+    { kind: 'coat rack', count: 1, uncertain: 1 },
+    { kind: 'lamp', count: 1, uncertain: 1 },
+  ])
+  assert.equal(live.tracking, false)
+  assert.equal(live.planes, null)
+  assert.equal(live.photos, 1)
+  assert(liveQuestion.safeParse({ question: 'Count the coat racks.', live }).success)
+  assert(!liveQuestion.safeParse({ question: 'Count.', live: { ...live,
+    observations: [{ kind: 'private coat rack', count: 1, uncertain: 1 }] } }).success)
+  assert.deepEqual(summarizeMaskFrame([instances[0]!]).observations, [])
+  assert.deepEqual(summarizeMaskFrame([null, 0, {}, { label: 1, review: [] }, { label: ' ', review: [] },
+    { label: 'lamp', review: null }, { label: 'coffee table', review: { length: 0 } }]).observations, [])
+  assert.deepEqual(summarizeMaskFrame([{ label: 'Ana’s coat rack', review: [] }]).observations,
+    [{ kind: 'object', count: 1, uncertain: 1 }])
+  assert.deepEqual(instances[0]!.review, ['needs-another-view'])
+  const reply = await askScene({ live }, 'Find coffee table', [], new AbortController().signal)
+  assert(!reply.actions?.some(a => a.id.startsWith('find:')))
+})
 
 test('only explicit live comparisons authorize a second view', () => {
   for (const q of ['What changed since the previous view?', 'What changed in these counts?',
