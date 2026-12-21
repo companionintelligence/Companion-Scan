@@ -5648,7 +5648,7 @@ html:has(body.page-viewer), body.page-viewer { width: 100%; height: 100%; backgr
 .page-viewer .mask-review [hidden] { display: none !important; }
 .page-viewer .mask-review select { min-width: 0; }
 .page-viewer .mask-checks, .page-viewer .mask-compare, .page-viewer .mask-compare label {
-  display: flex; gap: 10px; align-items: center; justify-content: space-between; font-size: .875rem;
+  display: flex; gap: 10px; align-items: center; justify-content: space-between; font: var(--ed-body);
 }
 .page-viewer .mask-compare { flex-wrap: wrap; }
 .page-viewer .mask-compare label { flex: 1 1 205px; min-width: 0; }
