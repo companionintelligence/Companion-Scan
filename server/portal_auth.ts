@@ -888,23 +888,23 @@ const OWN_FETCH_SITES = new Set(['same-origin', 'none'])
  * Hub's LAN port) bring Origin alone, so then Origin decides: a write whose Origin is not one `ownOrigin` accepts is
  * refused. So is `Origin: null`. Comparing Origin with Host is sound in that case only: the tunnel that rewrites Host
  * on a Hub is https, so a browser behind it brings Fetch Metadata. A request with neither header is let through: it is
- * not a browser's (the apps' native HTTP, a script, the 4D service). So is one with a Bearer header, which carries its own
- * credential (an app's session, a world token, an MCP key, the 4D token): a browser adds none by itself. A page on another
- * origin can send one only past a CORS preflight this server answers. A world token in `?token=` is no such proof,
+ * not a browser's (the apps' native HTTP, a script, the 4D service). A world token in `?token=` does not change that,
  * because the cookie would still give the request its account's role on the world (main.ts accountOf).
  *
- * A Bearer header does not let through a write the browser marks `same-site`, though. The session lookup reads the cookie
- * before the header (headerSessionFor), so the header would not be the credential used. An origin the CORS layer admits,
- * such as another port of the tailnet host, passes that preflight and could send any Bearer value at all. An app's page
- * is another site (capacitor://localhost, https://localhost, tauri://localhost), where a SameSite=Lax cookie never rides.
+ * A Bearer header lets a write through only when the browser marks it `cross-site`: an app's page (capacitor://localhost,
+ * https://localhost, tauri://localhost) is another site, where a SameSite=Lax cookie never rides in any case. Anywhere
+ * else the header proves nothing. The session lookup reads the cookie before the header (headerSessionFor), so the header
+ * would not be the credential used. And an origin the CORS layer admits passes the preflight for it and could send any
+ * value at all: another port of the tailnet host, or with ALLOW_DEV_ORIGINS=1 any private-network address on any port.
  */
 function isCrossOriginCookieWrite(c: Context, ownOrigin: (origin: string, c: Context) => boolean): boolean {
   if (READ_METHODS.has(c.req.method.toUpperCase())) return false
   if (!cookie(c, SESSION_COOKIE)) return false
   const site = c.req.header('sec-fetch-site')?.trim().toLowerCase()
-  if (site === 'same-site') return true
-  if (/^Bearer\s+\S/i.test(c.req.header('authorization') ?? '')) return false
-  if (site) return !OWN_FETCH_SITES.has(site)
+  if (site) {
+    if (OWN_FETCH_SITES.has(site)) return false
+    return !(site === 'cross-site' && /^Bearer\s+\S/i.test(c.req.header('authorization') ?? ''))
+  }
   const origin = c.req.header('origin')?.trim()
   if (!origin) return false
   return origin === 'null' || !ownOrigin(origin, c)
@@ -913,8 +913,8 @@ function isCrossOriginCookieWrite(c: Context, ownOrigin: (origin: string, c: Con
 /**
  * Middleware for every route: refuses {@link isCrossOriginCookieWrite} with a 403, `code: 'cross-origin-write'`, before any
  * guard or handler reads the cookie. `ownOrigin` says whether an Origin header names this Scan's own page; main.ts answers
- * it with the origin the request reached and the origins its CORS layer admits. The page that sent a refused write cannot
- * read the answer; the code is for the logs and the tests.
+ * it with the origin the request reached, APP_BASE_URL and ALLOWED_ORIGIN_PREFIX, each matched whole. The page that sent a
+ * refused write cannot read the answer; the code is for the logs and the tests.
  */
 export function refuseCrossOriginCookieWrites(ownOrigin: (origin: string, c: Context) => boolean) {
   return async (c: Context, next: () => Promise<void>): Promise<Response | void> => {

@@ -33,6 +33,10 @@ const OWN_HTTP = 'http://scan.hub.test:18573'
 const SIBLING_HTTP = 'http://evil.hub.test:18999'
 /** The Scan's public address (APP_BASE_URL), which its CORS layer admits. */
 const PUBLIC = 'https://scan.hub.example'
+/** ALLOWED_ORIGIN_PREFIX for the spawned server, over plain http and with no port: the CORS layer admits every port of it. */
+const HTTP_PREFIX = 'http://scan.test'
+/** Another app on the LAN, on its own port: with ALLOW_DEV_ORIGINS=1 the CORS layer admits it. */
+const LAN_SIBLING = 'http://192.168.1.50:18999'
 
 function config(): PortalAuthConfig {
   return {
@@ -131,17 +135,20 @@ test('an Authorization a browser can add by itself (Basic) and a world token in 
 
 test('a same-site write with the cookie is refused whatever Bearer comes with it: the session lookup reads the cookie first', async () => {
   // An origin the CORS layer admits (another port of the tailnet host) passes the preflight for Authorization, so it
-  // could send any value there. The guard would then read the cookie, not the header, as the person.
+  // could send any value there. The guard would then read the cookie, not the header, as the person. Only `cross-site`,
+  // an app's page, where the Lax cookie never rides, lets a Bearer through.
   const cookie = await cookieHeader()
   const bearer = await signSession({ sub: 'user-1', email: EMAIL, exp: Math.floor(Date.now() / 1000) + 3600 }, SECRET)
-  for (const authorization of ['Bearer junk', `Bearer ${bearer}`]) {
-    const res = await app().request('/upload-scan', {
-      method: 'POST',
-      headers: { cookie, authorization, 'sec-fetch-site': 'same-site', origin: 'https://scan.hub.example:8443' },
-      body: scanForm(),
-    })
-    assert.equal(res.status, 403, authorization)
-    assert.equal((await res.json() as { code?: string }).code, 'cross-origin-write', authorization)
+  for (const site of ['same-site', 'something-new']) {
+    for (const authorization of ['Bearer junk', `Bearer ${bearer}`]) {
+      const res = await app().request('/upload-scan', {
+        method: 'POST',
+        headers: { cookie, authorization, 'sec-fetch-site': site, origin: 'https://scan.hub.example:8443' },
+        body: scanForm(),
+      })
+      assert.equal(res.status, 403, `${site}, ${authorization}`)
+      assert.equal((await res.json() as { code?: string }).code, 'cross-origin-write', `${site}, ${authorization}`)
+    }
   }
 })
 
@@ -177,10 +184,17 @@ test('Sec-Fetch-Site decides when it is there: a same-origin write passes whatev
   assert.equal((await app().request('/upload-scan', { method: 'POST', headers, body: scanForm() })).status, 200)
 })
 
-test('a Bearer request from a plain http page with another Origin is not refused', async () => {
+test('with no Sec-Fetch-Site, a Bearer does not get a cookie write from another origin in, while the Scan\'s own page needs none', async () => {
+  // A plain http page the CORS layer admits (with ALLOW_DEV_ORIGINS=1, any private-network address) passes the preflight
+  // for Authorization and could send any value there, while the guard reads the cookie first.
+  const cookie = await cookieHeader()
   const bearer = await signSession({ sub: 'user-1', email: EMAIL, exp: Math.floor(Date.now() / 1000) + 3600 }, SECRET)
-  const headers = { cookie: await cookieHeader(), authorization: `Bearer ${bearer}`, origin: SIBLING_HTTP }
-  assert.equal((await app().request('/upload-scan', { method: 'POST', headers, body: scanForm() })).status, 200)
+  for (const authorization of ['Bearer junk', `Bearer ${bearer}`]) {
+    const sibling = await app().request('/upload-scan', { method: 'POST', headers: { cookie, authorization, origin: SIBLING_HTTP }, body: scanForm() })
+    assert.equal(sibling.status, 403, `another origin, ${authorization}`)
+    const own = await app().request('/upload-scan', { method: 'POST', headers: { cookie, authorization, origin: OWN_HTTP }, body: scanForm() })
+    assert.equal(own.status, 200, `the Scan's own origin, ${authorization}`)
+  }
 })
 
 test('a cross-origin write with no session cookie is left to the guards: a phone pairing with credentials omitted', async () => {
@@ -253,7 +267,9 @@ async function postWithHost(port: number, path: string, headers: Record<string, 
 }
 
 test('server/main.ts: the reproduced cross-origin upload stores nothing while the Scan\'s own writes still work', async (t) => {
-  const server = await startServer({ ...SIGN_IN_ON, APP_BASE_URL: PUBLIC })
+  // ALLOW_DEV_ORIGINS=1 as the README's quick setup has it, with an http prefix: the CORS layer then admits other apps
+  // on the LAN, which must still not count as this Scan's page.
+  const server = await startServer({ ...SIGN_IN_ON, APP_BASE_URL: PUBLIC, ALLOW_DEV_ORIGINS: '1', ALLOWED_ORIGIN_PREFIX: HTTP_PREFIX })
   t.after(() => server.stop())
   const session = await companionSession()
   const cookie = `${SESSION_COOKIE}=${session}`
@@ -281,6 +297,18 @@ test('server/main.ts: the reproduced cross-origin upload stores nothing while th
     assert.deepEqual(await storedScans(server.scansDir), [])
   })
 
+  await t.test('another app on the LAN that the CORS layer admits is refused on plain http, with a junk Bearer too', async () => {
+    // Every private-network address on any port (ALLOW_DEV_ORIGINS=1) plus every port of the prefix's host.
+    for (const origin of [LAN_SIBLING, `http://127.0.0.1:${server.port + 1}`, `${HTTP_PREFIX}:18999`]) {
+      for (const bearer of [undefined, 'not-a-session']) {
+        const res = await upload({ Origin: origin }, bearer)
+        assert.equal(res.status, 403, `Origin: ${origin}, Bearer: ${bearer ?? 'none'}: ${res.text}`)
+        assert.equal(res.json<{ code?: string }>().code, 'cross-origin-write')
+      }
+    }
+    assert.deepEqual(await storedScans(server.scansDir), [])
+  })
+
   const assertStored = async (res: Reply, what: string) => {
     assert.equal(res.status, 200, `${what}: ${res.text}`)
     const { filename } = res.json<{ filename: string }>()
@@ -302,7 +330,8 @@ test('server/main.ts: the reproduced cross-origin upload stores nothing while th
   await t.test('a plain http page whose Origin is the address it reached (Host) uploads with the cookie', async () => {
     await assertStored(await upload({ Origin: `http://127.0.0.1:${server.port}` }), 'Origin = Host')
     // A host name, then the default port: Origin leaves it out and a Host header may name it.
-    for (const [host, origin] of [['scan.test', 'http://scan.test'], ['scan.test:80', 'http://scan.test'], ['scan.test', 'http://scan.test:80']]) {
+    const lan = `192.168.1.50:${server.port}`
+    for (const [host, origin] of [['scan.test', 'http://scan.test'], ['scan.test:80', 'http://scan.test'], ['scan.test', 'http://scan.test:80'], [lan, `http://${lan}`]]) {
       await assertStored(await postWithHost(server.port, '/upload-scan', { Host: host, Origin: origin, Cookie: cookie }, scanForm()), `Host ${host}, Origin ${origin}`)
     }
     const other = await postWithHost(server.port, '/upload-scan', { Host: 'scan.test', Origin: 'http://scan.test:8080', Cookie: cookie }, scanForm())
@@ -311,6 +340,10 @@ test('server/main.ts: the reproduced cross-origin upload stores nothing while th
 
   await t.test('an older browser over the tunnel, with no Fetch Metadata: the public origin (APP_BASE_URL) uploads', async () => {
     await assertStored(await upload({ Origin: PUBLIC }), 'Origin = APP_BASE_URL')
+  })
+
+  await t.test('a page at ALLOWED_ORIGIN_PREFIX itself, through a proxy that names another Host, uploads', async () => {
+    await assertStored(await upload({ Origin: HTTP_PREFIX }), 'Origin = ALLOWED_ORIGIN_PREFIX')
   })
 
   await t.test('a GET with the cookie from a sibling origin still reads', async () => {
