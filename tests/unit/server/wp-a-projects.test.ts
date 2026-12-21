@@ -14,6 +14,7 @@ import {
   readRegistry,
   RegistryUnparsableError,
   saveRegistry,
+  withTextNames,
 } from '../../../server/wp-a-projects.ts'
 import type { Project, ProjectSpatialFrame } from '../../../src/world/types.ts'
 import * as fs from 'node:fs/promises'
@@ -319,6 +320,28 @@ test('a floor, room or Area name, a hierarchy name or a pin address that is not 
   assertEquals(placeBodyError(floors({ name: 'Level 5', rooms: [{ roomId: 'room-1' }] }), 'replace'), null)
   assertEquals(placeBodyError(floors({ name: undefined }), 'replace'), null)
   assertEquals(placeBodyError({ ...CLIENT_PLACE, areas: [{ areaId: 'area-1', kind: 'site' }] }, 'replace'), null)
+})
+
+// Every client PUTs back the whole Place it read, so a Place stored before the check above would be refused on every save.
+test('a Place stored with a name or address that is not text is served as text, so its whole-record PUT is taken', () => {
+  const stored = {
+    ...CLIENT_PLACE,
+    buildingName: 12,
+    notes: { text: 'kept by hand' },
+    geoPose: { ...CLIENT_PLACE.geoPose, address: 5 },
+    areas: [{ ...CLIENT_PLACE.areas[0], name: 2 }, { areaId: 'area-2', name: ['Kitchen'], kind: 'room', parentAreaId: 'area-1' }],
+    floors: [{ ...CLIENT_PLACE.floors[0], name: 5, rooms: [{ roomId: 'room-1', name: null }, { roomId: 'room-2', name: 'Hall' }] }],
+  } as unknown as Project
+  assertEquals(placeBodyError(stored, 'replace'), 'notes must be text', 'as stored, it is refused')
+  const served = withTextNames(stored) as unknown as Record<string, any>
+  assertEquals(placeBodyError(served, 'replace'), null)
+  assertEquals([served.buildingName, served.notes, served.geoPose.address], ['12', null, '5'])
+  assertEquals(served.floors[0].name, '5')
+  assertEquals(served.floors[0].rooms, [{ roomId: 'room-1' }, { roomId: 'room-2', name: 'Hall' }])
+  assertEquals(served.areas.map((area: { name?: string }) => area.name), ['2', undefined])
+  // A Place that holds only text is served as it is stored.
+  assertEquals(withTextNames(CLIENT_PLACE as unknown as Project), CLIENT_PLACE as unknown as Project)
+  assertEquals((stored as unknown as { floors: Array<{ name: unknown }> }).floors[0].name, 5, 'the stored record is not changed in place')
 })
 
 // ── The frame in a whole-record body, and the one route that replaces it ──────────────────────────

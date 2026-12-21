@@ -126,6 +126,47 @@ export function withDerivedAreas(project: Project): Project {
   return { ...project, areas }
 }
 
+/**
+ * A Place with its names and addresses as text, as `placeBodyError` takes them. A Place saved before that check, or written
+ * by hand, can name a floor 5 or hold a pin address of 5. Every client PUTs back the whole Place it read, so served as
+ * stored such a Place would be refused on every save from then on. A number or a boolean becomes its text. A floor, room
+ * or Area name that is anything else is left out, as a name never given is. An address, notes or hierarchy name that is
+ * anything else reads as null. main.ts applies it to every Place it loads, before `withDerivedAreas`.
+ */
+export function withTextNames(project: Project): Project {
+  const place = { ...project } as unknown as Record<string, unknown>
+  for (const field of ['address', 'notes', 'buildingName', 'floorName', 'roomName'] as const) {
+    if (!isTextOrNone(place[field])) place[field] = asText(place[field])
+  }
+  if (isRecord(place.geoPose) && !isTextOrNone(place.geoPose.address)) {
+    place.geoPose = { ...place.geoPose, address: asText(place.geoPose.address) }
+  }
+  if (Array.isArray(place.floors)) {
+    place.floors = place.floors.map((floor: unknown) => {
+      if (!isRecord(floor)) return floor
+      const named = withTextName(floor)
+      return Array.isArray(named.rooms)
+        ? { ...named, rooms: named.rooms.map((room: unknown) => (isRecord(room) ? withTextName(room) : room)) }
+        : named
+    })
+  }
+  if (Array.isArray(place.areas)) place.areas = place.areas.map((area: unknown) => (isRecord(area) ? withTextName(area) : area))
+  return place as unknown as Project
+}
+
+/** A stored value that is not text, as text: a number or a boolean as what it says, anything else as null. */
+function asText(value: unknown): string | null {
+  return typeof value === 'number' || typeof value === 'boolean' ? String(value) : null
+}
+
+/** `item` with its `name` as text, or with no name where it holds one that cannot be read as text. */
+function withTextName(item: Record<string, unknown>): Record<string, unknown> {
+  if (isTextOrAbsent(item.name)) return item
+  const { name, ...rest } = item
+  const text = asText(name)
+  return text === null ? rest : { ...rest, name: text }
+}
+
 export async function readRegistry(path: string): Promise<Project[] | null> {
   let text: string
   try {
