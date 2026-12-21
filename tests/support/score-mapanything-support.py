@@ -108,7 +108,7 @@ def evaluate(fixture, predictions, directory):
     return report
 
 
-def recovered_slices(initial, candidate, groups, rows, predictions, arm):
+def recovered_slices(initial, candidate, groups, rows, predictions, arm, *, stereo_baseline=None):
     """Preserve the entire prior arm and only append rays from previously rejected views."""
     xyz, prior, _ = initial
     points, info, _ = candidate
@@ -116,6 +116,13 @@ def recovered_slices(initial, candidate, groups, rows, predictions, arm):
     old = prior['sweeps']
     require(info['sweeps'][:len(old)] == old and len(points) >= n, 'Changed baseline sweep ledger')
     original = headings(prior, groups, repaired=arm == 'stereo')
+    # Plane witnesses come from the original stereo solve. A witness need
+    # not have had enough anchors for its own dense prediction. Never use
+    # recovered headings as witnesses or count a skipped dense sweep.
+    witnesses = original['accepted']
+    if arm == 'dense' and stereo_baseline is not None:
+        witnesses = headings(stereo_baseline, groups, repaired=True)['accepted']
+        require(set(original['accepted']) <= set(witnesses), 'Dense baseline on a rejected stereo sweep')
     if arm == 'dense':
         same_rays(initial, (points[:n], dict(info, sweeps=old), None), rows, predictions)
     else:
@@ -134,7 +141,7 @@ def recovered_slices(initial, candidate, groups, rows, predictions, arm):
         proof = part['recovery']
         require(part['count'] > 0 and proof['support'] >= 256, 'Unsupported recovery')
         if proof['kind'] == 'shared-plane':
-            require(proof['witness'] in original['accepted'] and proof['support'] >= 512
+            require(proof['witness'] in witnesses and proof['support'] >= 512
                     and 0 <= proof['angleDeg'] <= 8 and 0 <= proof['rmsM'] <= .012,
                     'Invalid plane support')
         else:
@@ -168,14 +175,15 @@ def evaluate_recovery(fixture, predictions, directory, previous):
     prior = json.loads(support.st.read(previous/'score.json'))
     require(prior['predictionsSha256'] == digest, 'Prediction manifest changed')
     clouds = {}
-    for arm in ARMS:
+    for arm in ('stereo', 'dense'):
         name = 'mapanything-recovered-' + ('local' if arm == 'dense' else 'stereo')
         initial = read_cloud(directory/f'{arm}-before.glb', ARMS[arm]['after'], digest)
         candidate = read_cloud(directory/f'{arm}-after.glb', name, digest)
         require(initial[2] == prior[arm]['after']['cloudSha256']
                 == support.model.sha(support.st.read(previous/f'{arm}-after.glb', 64 << 20)),
                 'Not the frozen previous candidate')
-        ledger, extra = recovered_slices(initial, candidate, groups, rows, predicted, arm)
+        ledger, extra = recovered_slices(initial, candidate, groups, rows, predicted, arm,
+                                         stereo_baseline=clouds['stereo'][0][1] if arm == 'dense' else None)
         clouds[arm] = initial, candidate, ledger, extra
     require(set(clouds['dense'][2]['accepted']) <= set(clouds['stereo'][2]['accepted']),
             'Dense estimate on a rejected stereo sweep')

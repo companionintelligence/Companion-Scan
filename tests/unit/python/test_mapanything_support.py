@@ -150,6 +150,19 @@ class Support(unittest.TestCase):
         ledger, added = validate()
         self.assertEqual(ledger['recovered'], [8])
         self.assertEqual(added[0]['offset'], 0)
+        # A valid stereo plane can be absent from the original dense arm when
+        # that camera did not supply enough scale anchors for the model.
+        stereo = dict(prior, sweeps=old + [dict(s, estimatedFill=True) for s in old])
+        no_scale = dict(indices=groups[1], reason='Insufficient scale anchors')
+        sparse = points, dict(prior, sweeps=old[:1], rejected=[no_scale, *prior['rejected']]), None
+        dense = dict(stride=4, sweeps=[old[0], dict(part, offset=2)], rejected=[no_scale])
+        candidate = np.vstack([points, points]), dense, None
+        with self.assertRaisesRegex(ValueError, 'plane support'):
+            compare.recovered_slices(sparse, candidate, groups, rows, predictions, 'dense')
+        checked, _ = compare.recovered_slices(sparse, candidate, groups, rows, predictions, 'dense',
+                                              stereo_baseline=stereo)
+        self.assertEqual(checked['accepted'], [2, 8])
+        self.assertEqual(checked['rejected'], [dict(index=5, reason=no_scale['reason'])])
         for records in ([], [part, part], [dict(part, indices=groups[1])]):
             with self.assertRaisesRegex(ValueError, 'unexpected recovery'):
                 validate(records=records)
