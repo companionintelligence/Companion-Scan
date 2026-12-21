@@ -1,6 +1,6 @@
 # Exchange cameras and inspect predicted depth
 
-Use a local working copy with Python 3.11+, NumPy, SciPy and Pillow. The [exchange command](../../scripts/colmap_interchange.py) creates a new sibling directory for each operation. It leaves the source intact. The [interchange tests](../../tests/unit/python/test_colmap_interchange.py) cover camera rotation, equal-size lenses, seed colors, path rejection and malformed files.
+Use a trusted, static local working copy with Python 3.11+, NumPy, SciPy and Pillow. The [exchange command](../../scripts/colmap_interchange.py) creates a new sibling directory for each operation. It leaves the source intact. The [interchange tests](../../tests/unit/python/test_colmap_interchange.py) cover camera rotation, equal-size lenses, seed colors, path rejection and malformed files.
 
 ## Move a calibrated capture into a reconstruction tool
 
@@ -12,6 +12,8 @@ The result has an `images` directory and a [COLMAP text model](https://colmap.gi
 
 * A solved Scan session with `colmap.poses.json` and the matching `kf-00000.jpg` style photos. The solved lens takes precedence. Multiple cameras require an explicit valid camera index on every frame, even when image dimensions match.
 * A single WebXR tracking run and epoch with calibrated per-frame lenses, metric poses, a `keyframes.jsonl` manifest and JPEGs. Export converts right/up/back poses to world-to-camera right/down/forward matrices. Lens centres stay in pixel-edge coordinates.
+
+Check the original camera model first. A solved sidecar can omit distortion parameters even for a SIMPLE_RADIAL solve. For those images, use COLMAP image undistortion and the corresponding corrected intrinsics before export. JPEGs can carry original EXIF metadata, including location. Keep the exchange local or review the metadata before sharing it.
 
 The exchange contains registered poses, optional RGB seeds carried over from an import and **no feature tracks**. It does not manufacture observations, use an unrelated point cloud as seeds or infer undistortion. The text model is unsuitable for restarting bundle adjustment that expects original keypoints and tracks.
 
