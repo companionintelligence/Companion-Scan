@@ -4,6 +4,7 @@
  */
 import { createServer } from 'node:http'
 import { constants, open } from 'node:fs/promises'
+import { loadEvidence } from '../server/agent_mcp/scan_evidence.ts'
 import { serviceFiles } from '../server/agent_mcp/bridge_service.ts'
 import { createInterface } from 'node:readline'
 import { createChatBridge, readInventory } from '../server/agent_mcp/chatgpt_bridge.ts'
@@ -45,12 +46,15 @@ async function grant() {
 const origin = setting('SCAN_BRIDGE_ORIGIN')
 const port = Number(process.env['SCAN_BRIDGE_PORT'] ?? 18876)
 if (!Number.isInteger(port) || port < 1024 || port > 65535) throw new Error('Invalid loopback port')
+const file = process.env['SCAN_BRIDGE_EVIDENCE_FILE']
+if (file && ['SCAN_VIEWER_FILE', 'SCAN_PLACE', 'SCAN_MCP_URL'].some((k) => process.env[k]))
+  throw Error('Use an isolated evidence bridge without upstream settings.')
 const config = {
   origin,
   sessions: service?.sessions,
-  upstream: setting('SCAN_MCP_URL'),
-  place: setting('SCAN_PLACE'),
-  viewer: await grant(),
+  ...(file
+    ? { evidence: await loadEvidence(file) }
+    : { upstream: setting('SCAN_MCP_URL'), place: setting('SCAN_PLACE'), viewer: await grant() }),
   onApproval(match: string) {
     if (!service) console.log('New ChatGPT request. Only if your browser shows the same ID, type approve ' + match)
   },
@@ -60,7 +64,7 @@ const config = {
 }
 const bridge = createChatBridge(config)
 try {
-  await readInventory(config)
+  if (!('evidence' in config)) await readInventory(config)
 } catch {
   throw new Error('Cannot read the configured place. Check Scan, MCP and the facts grant.')
 }
@@ -170,7 +174,14 @@ process.once('SIGINT', stop)
 process.once('SIGTERM', stop)
 server.listen(port, '127.0.0.1', () => {
   control = service?.listen(command)
-  console.log('ChatGPT inventory bridge:', origin + '/mcp', 'for', config.place, 'on loopback port', port)
+  console.log(
+    file ? 'ChatGPT evidence bridge:' : 'ChatGPT inventory bridge:',
+    origin + '/mcp',
+    'for',
+    'place' in config ? config.place : 'private export',
+    'on loopback port',
+    port,
+  )
   console.log(
     service
       ? 'Use the private control socket to approve or clear sessions.'

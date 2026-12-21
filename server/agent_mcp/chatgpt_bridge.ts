@@ -1,18 +1,18 @@
 /**
- * A single owner's ChatGPT connection. Each process binds ONE expiring facts grant.
- * The Scan token never crosses the MCP boundary. Even a valid OAuth token can only
- * ask for object types. No generic proxy, token passthrough or caller-selected URL.
+ * Each process binds one expiring facts grant or a separately approved evidence export.
+ * The Scan token never crosses the MCP boundary. No generic proxy, token passthrough or caller-selected URL.
  */
 import { createHash, randomBytes } from 'node:crypto'
 import { McpServer as LegacyServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js'
 import { createMcpHandler, isLegacyRequest, McpServer } from '@modelcontextprotocol/server'
 import { z } from 'zod'
+import { evidenceScope, type Evidence } from './scan_evidence.ts'
 import { mcpCall } from '../../src/agents/mcp-call.ts'
 
 export const CHATGPT_CLIENT = 'https://chatgpt.com/oauth/client.json'
 export const CHATGPT_CALLBACK = 'https://chatgpt.com/connector_platform_oauth_redirect'
-const scope = 'scan.inventory'
+const inventoryScope = 'scan.inventory'
 const random = () => randomBytes(32).toString('base64url')
 const digest = (s: string) => createHash('sha256').update(s).digest('base64url')
 const valid = (s: string) => /^[A-Za-z0-9._~-]{43,128}$/.test(s)
@@ -40,11 +40,18 @@ export interface ChatBridgeConfig {
   onInventory?: (types: string[]) => void
 }
 
-function validate(config: ChatBridgeConfig) {
+export type BridgeConfig =
+  ChatBridgeConfig | (Pick<ChatBridgeConfig, 'origin' | 'sessions' | 'onApproval' | 'now'> & { evidence: Evidence })
+function validate(config: BridgeConfig) {
   const publicUrl = new URL(config.origin)
-  const target = new URL(config.upstream)
   if (publicUrl.protocol !== 'https:' || config.origin !== publicUrl.origin)
     throw Error('Set a dedicated HTTPS origin with no path.')
+  if ('evidence' in config) {
+    if (!config.evidence || 'viewer' in config || 'upstream' in config || 'place' in config)
+      throw Error('Use a separate evidence connection.')
+    return
+  }
+  const target = new URL(config.upstream)
   const local = ['127.0.0.1', '[::1]', 'localhost'].includes(target.hostname)
   if (
     !(target.protocol === 'https:' || (local && target.protocol === 'http:')) ||
@@ -169,7 +176,7 @@ export async function readInventory(config: ChatBridgeConfig) {
 const serverInfo = { name: 'companion-scan', version: '1.0.0' }
 const requestLimits = { maxRequestBodySize: 65_536 }
 
-// Both protocol generations use the same tool, access boundary and filtered result.
+// Both protocol generations enforce the same scope and result filtering.
 function inventoryTool(config: ChatBridgeConfig) {
   const spec = {
     title: 'List scanned object types',
@@ -178,7 +185,7 @@ function inventoryTool(config: ChatBridgeConfig) {
     inputSchema: z.strictObject({}),
     outputSchema: output,
     annotations: { readOnlyHint: true, openWorldHint: false, destructiveHint: false, idempotentHint: true },
-    _meta: { securitySchemes: [{ type: 'oauth2', scopes: [scope] }] },
+    _meta: { securitySchemes: [{ type: 'oauth2', scopes: [inventoryScope] }] },
   }
   const read = async () => {
     try {
@@ -196,9 +203,11 @@ function inventoryTool(config: ChatBridgeConfig) {
 }
 
 // Preserve the legacy JSON transport and its tool error contract for clients that initialize.
-async function legacyTools(req: Request, config: ChatBridgeConfig) {
+async function legacyTools(req: Request, config: BridgeConfig) {
   const server = new LegacyServer(serverInfo)
-  server.registerTool(...inventoryTool(config))
+  if ('evidence' in config) {
+    for (const [name, spec, call] of config.evidence.tools) server.registerTool(name, spec, call)
+  } else server.registerTool(...inventoryTool(config))
   const transport = new WebStandardStreamableHTTPServerTransport({
     sessionIdGenerator: undefined,
     enableJsonResponse: true,
@@ -211,11 +220,13 @@ async function legacyTools(req: Request, config: ChatBridgeConfig) {
   }
 }
 
-async function modernTools(req: Request, config: ChatBridgeConfig) {
+async function modernTools(req: Request, config: BridgeConfig) {
   const handler = createMcpHandler(
     () => {
       const server = new McpServer(serverInfo, { logger: {} })
-      server.registerTool(...inventoryTool(config))
+      if ('evidence' in config) {
+        for (const [name, spec, call] of config.evidence.tools) server.registerTool(name, spec, call)
+      } else server.registerTool(...inventoryTool(config))
       return server
     },
     { ...requestLimits, legacy: 'reject', responseMode: 'json', maxSubscriptions: 0, logger: {} },
@@ -227,7 +238,7 @@ async function modernTools(req: Request, config: ChatBridgeConfig) {
   }
 }
 
-async function handleTools(req: Request, config: ChatBridgeConfig) {
+async function handleTools(req: Request, config: BridgeConfig) {
   // 2026-07-28 clients can call tools directly. Let the SDK check their envelope and
   // routing headers. A malformed modern request must never fall back to the 2025 path.
   const legacy = await isLegacyRequest(req, undefined, requestLimits)
@@ -251,8 +262,11 @@ interface Grant {
 }
 
 /** Pin the published ChatGPT public client. Do not fetch arbitrary metadata URLs. */
-export function createChatBridge(config: ChatBridgeConfig) {
+export function createChatBridge(config: BridgeConfig) {
+  config = { ...config }
   validate(config)
+  const evidence = 'evidence' in config ? config.evidence : undefined
+  const scope = evidence ? evidenceScope : inventoryScope
   const now = config.now ?? Date.now
   const issuer = config.origin
   const resource = issuer + '/mcp'
@@ -260,7 +274,13 @@ export function createChatBridge(config: ChatBridgeConfig) {
   const tickets = new Map<string, Ticket>()
   const codes = new Map<string, Ticket>()
   const grants = new Map<string, Grant>()
-  const binding = digest(JSON.stringify([issuer, CHATGPT_CLIENT, scope, config.upstream, config.place, config.viewer]))
+  const binding = digest(
+    JSON.stringify(
+      'evidence' in config
+        ? [issuer, CHATGPT_CLIENT, scope, config.evidence.binding]
+        : [issuer, CHATGPT_CLIENT, scope, config.upstream, config.place, config.viewer],
+    ),
+  )
   const stored = config.sessions?.load()
   if (stored !== undefined) {
     const key = z.string().regex(/^[a-zA-Z0-9_-]{43}$/)
@@ -323,13 +343,16 @@ export function createChatBridge(config: ChatBridgeConfig) {
     persist()
   }
   function issue(family = random()) {
+    const remaining = evidence ? Math.floor((Date.parse(evidence.expires) - now()) / 1000) : 86400
+    if (remaining <= 0) return error('invalid_grant')
+    const ttl = Math.min(900, remaining)
     if (grants.size > 2046) return error('temporarily_unavailable', 503)
     const access = random(),
       refresh = random()
-    grants.set(digest(access), { expires: now() + 900_000, refresh: false, family })
-    grants.set(digest(refresh), { expires: now() + 86_400_000, refresh: true, family })
+    grants.set(digest(access), { expires: now() + ttl * 1000, refresh: false, family })
+    grants.set(digest(refresh), { expires: now() + Math.min(86400, remaining) * 1000, refresh: true, family })
     persist()
-    return json({ access_token: access, token_type: 'Bearer', expires_in: 900, scope, refresh_token: refresh })
+    return json({ access_token: access, token_type: 'Bearer', expires_in: ttl, scope, refresh_token: refresh })
   }
 
   function authorize(q: URLSearchParams) {
@@ -357,7 +380,19 @@ export function createChatBridge(config: ChatBridgeConfig) {
       '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">' +
       '<title>Connect Companion Scan</title><style>body{background:#071a1a;color:#edf9f6;font:18px/1.55 system-ui;margin:10vh auto;width:min(90%,490px)}' +
       'h1{line-height:1.15;letter-spacing:-.04em}b,code{color:#97f5d2}code{font-size:1.45rem;letter-spacing:.08em}button{background:#9ef1cf;color:#071a1a;font:bold 16px system-ui;border:0;border-radius:14px;padding:14px 20px;margin:8px;cursor:pointer}button+button{background:#27403e;color:white}</style>' +
-      '<b>Companion Scan</b><h1>Let ChatGPT read object types?</h1><p>Share the labels in one connected place. Photos, measurements, locations and editing stay private.</p>' +
+      (evidence
+        ? '<b>Companion Scan</b><h1>Share private scan evidence with ChatGPT?</h1><p>Share selected object locations, measurements and floor plans from ' +
+          evidence.count +
+          ' saved walk' +
+          (evidence.count === 1 ? '' : 's') +
+          ', plus ' +
+          evidence.photos +
+          ' selected photo' +
+          (evidence.photos === 1 ? '' : 's') +
+          '. Read only. Access expires ' +
+          evidence.expires +
+          '. ChatGPT may retain returned information.</p>'
+        : '<b>Companion Scan</b><h1>Let ChatGPT read object types?</h1><p>Share the labels in one connected place. Photos, measurements, locations and editing stay private.</p>') +
       '<p>Match this request in the bridge terminal within three minutes. Approve it there only if you started it.</p><code>' +
       match +
       '</code>' +
@@ -441,11 +476,26 @@ export function createChatBridge(config: ChatBridgeConfig) {
     for (const [id, other] of grants) if (other.family === grant.family && !other.refresh) grants.delete(id)
     return issue(grant.family)
   }
+  function clearSessions() {
+    tickets.clear()
+    codes.clear()
+    grants.clear()
+    persist()
+  }
   async function handle(req: Request): Promise<Response> {
     expire()
     const url = new URL(req.url),
       path = url.pathname
     if (url.origin !== issuer || (path !== '/authorize' && url.search)) return error('invalid_request')
+    if (
+      evidence &&
+      ((req.method === 'GET' && path === '/authorize') ||
+        (req.method === 'POST' && (path === '/token' || path === '/decision'))) &&
+      !(await evidence.available())
+    ) {
+      if (grants.size || tickets.size || codes.size) clearSessions()
+      return error('access_denied', 403)
+    }
     if (req.method === 'GET') {
       if (path === '/.well-known/oauth-authorization-server') return json(metadata)
       if (['/.well-known/oauth-protected-resource', '/.well-known/oauth-protected-resource/mcp'].includes(path))
@@ -469,6 +519,10 @@ export function createChatBridge(config: ChatBridgeConfig) {
           auth,
         )
       if (req.method !== 'POST') return error('method_not_allowed', 405)
+      if (evidence && !(await evidence.available())) {
+        clearSessions()
+        return error('invalid_token', 401)
+      }
       return handleTools(req, config)
     }
     if (req.method !== 'POST' || !['/decision', '/token', '/revoke'].includes(path)) return error('not_found', 404)
@@ -491,11 +545,6 @@ export function createChatBridge(config: ChatBridgeConfig) {
       expire()
       return [...tickets.values()].filter((t) => !t.approved).map((t) => t.match)
     },
-    clear: () => {
-      tickets.clear()
-      codes.clear()
-      grants.clear()
-      persist()
-    },
+    clear: clearSessions,
   }
 }
