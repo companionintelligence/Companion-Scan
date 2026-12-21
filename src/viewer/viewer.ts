@@ -7398,6 +7398,14 @@ async function queueGuidedWorkflow(name: string, button: HTMLButtonElement): Pro
   setTimeout(() => { void refreshJobs() }, 1000)
 }
 
+/** Why the server refused the job the Advanced queue asked for, in its words, where the select's hint goes. */
+function showJobRefusal(message: string): void {
+  const hint = document.getElementById('job-type-hint')
+  if (!hint) return
+  hint.textContent = message
+  hint.dataset['tone'] = 'warn'
+}
+
 /** The line under the guided steps: what the last step could not queue and why, or nothing. */
 function setGuidedStatus(line: string | null): void {
   const status = document.getElementById('processing-flow-status')
@@ -8356,8 +8364,13 @@ document.getElementById('btn-memory-summary')?.addEventListener('click', async (
     setGuidedStatus('Summary queued. Check the job list for delivery status.')
     setTimeout(() => { void refreshJobs() }, 1000)
   } catch (error) {
-    const refused = error instanceof JobRequestRefused && (error.status === 401 || error.status === 403)
-    setGuidedStatus(refused ? 'Sign in or open an editor link to share a summary.' : 'Summary could not be queued. Check that your Scan server supports summaries.')
+    const status = error instanceof JobRequestRefused ? error.status : null
+    setGuidedStatus(status === 401 || status === 403
+      ? 'Sign in or open an editor link to share a summary.'
+      // A scan gone since it was selected, or a world with as many jobs waiting as it takes: the server says which.
+      : (status === 404 || status === 503) && error instanceof Error
+      ? error.message
+      : 'Summary could not be queued. Check that your Scan server supports summaries.')
   } finally {
     button.disabled = false
   }
@@ -8367,6 +8380,8 @@ document.getElementById('btn-queue-job')?.addEventListener('click', () => {
   void queueSelectedJob().catch(error => {
     console.error('[viewer] queue job failed:', error)
     flashButton('btn-queue-job', 'Failed')
+    // The server's sentence says why, such as a scan gone since it was selected or a full queue, under the job select.
+    if (error instanceof JobRequestRefused) showJobRefusal(error.message)
   })
 })
 
@@ -8380,6 +8395,7 @@ document.querySelectorAll<HTMLButtonElement>('[data-workflow]').forEach((button)
   button.addEventListener('click', () => {
     void queueGuidedWorkflow(button.dataset['workflow'] ?? '', button).catch((error) => {
       console.error('[viewer] guided workflow queue failed:', error)
+      if (error instanceof JobRequestRefused) setGuidedStatus(error.message)
       button.textContent = 'Failed'
       setTimeout(() => { button.textContent = button.dataset['workflow'] ?? 'Retry' }, 1500)
     })

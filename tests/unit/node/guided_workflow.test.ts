@@ -81,3 +81,15 @@ test('source shape: the editor queues guided steps through queueGuidedJobs, and 
   // Publish still pushes before it exports: the order is the step's copy ("Sync ..., then prepare an export").
   assert.match(viewer, /publish: \['memory-push', 'export-world'\]/)
 })
+
+test('source shape: a refused job request shows the server\'s sentence, not only "Failed"', () => {
+  const viewer = read('src/viewer/viewer.ts')
+  // A scan gone since it was selected is 404 and a world with as many jobs waiting as it takes is 503. The reason is the
+  // server's. The console alone is no place for it.
+  const handler = (id: string) => viewer.slice(viewer.indexOf(id), viewer.indexOf('})', viewer.indexOf(id)))
+  assert.match(handler("getElementById('btn-queue-job')"), /if \(error instanceof JobRequestRefused\) showJobRefusal\(error\.message\)/)
+  assert.match(handler("querySelectorAll<HTMLButtonElement>('[data-workflow]')"), /if \(error instanceof JobRequestRefused\) setGuidedStatus\(error\.message\)/)
+  const summary = viewer.slice(viewer.indexOf("getElementById('btn-memory-summary')"), viewer.indexOf("getElementById('btn-queue-job')"))
+  assert.match(summary, /\(status === 404 \|\| status === 503\) && error instanceof Error\s+\? error\.message/)
+  assert.match(read('viewer.html'), /id="job-type-hint" role="status" aria-live="polite"/)
+})
