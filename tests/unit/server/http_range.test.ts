@@ -169,6 +169,21 @@ test('If-None-Match matches the current ETag weakly, a list, or *, and nothing e
   assertEquals(notModified('', 'W/"abc"'), false)
 })
 
+/** A temp folder for one case, removed after it. */
+async function inTempDir(run: (dir: string) => Promise<void>): Promise<void> {
+  const dir = await fs.realpath(await makeTempDir({ prefix: 'file-body-' }))
+  try {
+    await run(dir)
+  } finally {
+    await fs.rm(dir, { recursive: true })
+  }
+}
+
+/** Bytes that differ along their length, so a piece sent twice or out of order does not compare equal. */
+function patterned(length: number): Uint8Array {
+  return new Uint8Array(length).map((_, i) => (i * 7 + (i >> 8)) & 0xff)
+}
+
 /** How many descriptors this process has open on `path`, from /proc: Linux only. */
 async function openHere(path: string): Promise<number> {
   let count = 0
@@ -178,47 +193,51 @@ async function openHere(path: string): Promise<number> {
   return count
 }
 
+const settle = () => new Promise((resolve) => setTimeout(resolve, 50))
+
 test('fileBody: the file comes in pieces as it is read, never as one piece, and whole', async () => {
-  const dir = await makeTempDir({ prefix: 'file-body-' })
-  try {
-    const bytes = new Uint8Array(1024 * 1024).map((_, i) => (i * 7) & 0xff)
-    await fs.writeFile(`${dir}/scan.glb`, bytes)
-    const body = await fileBody(`${dir}/scan.glb`)
+  await inTempDir(async (dir) => {
+    const bytes = patterned(1024 * 1024)
+    await fs.writeFile(`${dir}/clip.mp4`, bytes)
+    const body = await fileBody(`${dir}/clip.mp4`)
     assert(body, 'a file is there')
     assertEquals(body.stat.size, bytes.byteLength)
     const chunks: Uint8Array[] = []
     for await (const chunk of body.stream()) chunks.push(chunk)
     assert(chunks.length > 1 && chunks.every((chunk) => chunk.byteLength < bytes.byteLength), `${chunks.length} pieces`)
     assertEquals(Buffer.concat(chunks).equals(bytes), true, 'every byte, in order')
-    // A second stream reads it again from the start: the export route hashes one and sends the other.
+    // A second stream reads it again from the start.
     let again = 0
     for await (const chunk of body.stream()) again += chunk.byteLength
     assertEquals(again, bytes.byteLength)
-  } finally {
-    await fs.rm(dir, { recursive: true })
-  }
+  })
+})
+
+test('fileBody: an empty file is an empty body', async () => {
+  await inTempDir(async (dir) => {
+    await fs.writeFile(`${dir}/clip.mp4`, '')
+    const body = await fileBody(`${dir}/clip.mp4`)
+    assert(body)
+    assertEquals(new Uint8Array(await new Response(body.stream()).arrayBuffer()).byteLength, 0)
+  })
 })
 
 test('fileBody: no file, or a folder, is null', async () => {
-  const dir = await makeTempDir({ prefix: 'file-body-' })
-  try {
-    await fs.mkdir(`${dir}/folder.glb`)
-    assertEquals(await fileBody(`${dir}/missing.glb`), null)
-    assertEquals(await fileBody(`${dir}/folder.glb`), null)
-  } finally {
-    await fs.rm(dir, { recursive: true })
-  }
+  await inTempDir(async (dir) => {
+    await fs.mkdir(`${dir}/folder.mp4`)
+    assertEquals(await fileBody(`${dir}/missing.mp4`), null)
+    assertEquals(await fileBody(`${dir}/folder.mp4`), null)
+  })
 })
 
 test('fileBody: a file replaced before the first read fails the read instead of being sent', async () => {
-  const dir = await makeTempDir({ prefix: 'file-body-' })
-  try {
-    await fs.writeFile(`${dir}/scan.glb`, new Uint8Array(4096).fill(1))
-    const body = await fileBody(`${dir}/scan.glb`)
+  await inTempDir(async (dir) => {
+    await fs.writeFile(`${dir}/cloud.ply`, new Uint8Array(4096).fill(1))
+    const body = await fileBody(`${dir}/cloud.ply`)
     assert(body)
     // As a writer replaces a file: beside it, then renamed over it. Same size, other bytes.
-    await fs.writeFile(`${dir}/scan.glb.tmp`, new Uint8Array(4096).fill(2))
-    await fs.rename(`${dir}/scan.glb.tmp`, `${dir}/scan.glb`)
+    await fs.writeFile(`${dir}/cloud.ply.tmp`, new Uint8Array(4096).fill(2))
+    await fs.rename(`${dir}/cloud.ply.tmp`, `${dir}/cloud.ply`)
     let failed = false
     try {
       for await (const chunk of body.stream()) assert(chunk.every((byte) => byte === 1), 'none of the new bytes is sent')
@@ -226,30 +245,65 @@ test('fileBody: a file replaced before the first read fails the read instead of 
       failed = true
     }
     assert(failed, 'the read fails')
-  } finally {
-    await fs.rm(dir, { recursive: true })
-  }
+  })
+})
+
+test('fileBody: a file that grows while it is read sends the size its headers state and no more', async () => {
+  await inTempDir(async (dir) => {
+    const bytes = patterned(4 * 1024 * 1024)
+    await fs.writeFile(`${dir}/cloud.ply`, bytes)
+    const body = await fileBody(`${dir}/cloud.ply`)
+    assert(body)
+    const reader = body.stream().getReader()
+    const chunks: Uint8Array[] = []
+    const first = await reader.read()
+    assert(!first.done)
+    chunks.push(first.value)
+    // Written to in place, as the point-cloud worker writes its file.
+    await fs.appendFile(`${dir}/cloud.ply`, new Uint8Array(1024 * 1024).fill(9))
+    for (let next = await reader.read(); !next.done; next = await reader.read()) chunks.push(next.value)
+    assertEquals(Buffer.concat(chunks).equals(bytes), true, 'exactly the bytes the size covered')
+  })
+})
+
+test('fileBody: a file cut short while it is read fails the read rather than ending early', async () => {
+  await inTempDir(async (dir) => {
+    await fs.writeFile(`${dir}/cloud.ply`, patterned(4 * 1024 * 1024))
+    const body = await fileBody(`${dir}/cloud.ply`)
+    assert(body)
+    const reader = body.stream().getReader()
+    assert(!(await reader.read()).done)
+    await fs.truncate(`${dir}/cloud.ply`, 128 * 1024)
+    let failed = false
+    try {
+      while (!(await reader.read()).done) { /* drain what was read before the cut */ }
+    } catch {
+      failed = true
+    }
+    assert(failed, 'a body shorter than its Content-Length fails, so the client sees a broken transfer')
+  })
 })
 
 test('fileBody: the file is opened at the first read, and a cancelled body closes it', { skip: process.platform === 'linux' ? false : 'reads /proc' }, async () => {
-  const dir = await makeTempDir({ prefix: 'file-body-' })
-  try {
-    const path = `${await fs.realpath(dir)}/scan.glb`
+  await inTempDir(async (dir) => {
+    const path = `${dir}/clip.mp4`
     await fs.writeFile(path, new Uint8Array(4 * 1024 * 1024))
     const body = await fileBody(path)
     assert(body)
     // A body nothing reads, as Hono leaves the one it made for a HEAD.
     const unread = body.stream()
-    await new Promise((resolve) => setTimeout(resolve, 50))
+    await settle()
     assertEquals(await openHere(path), 0, 'a body that is not read holds no file open')
     const reader = body.stream().getReader()
     await reader.read()
     assertEquals(await openHere(path), 1, 'reading opens it')
     await reader.cancel()
-    await new Promise((resolve) => setTimeout(resolve, 50))
+    await settle()
     assertEquals(await openHere(path), 0, 'cancelling closes it')
+    // A body read to its end closes its file too.
+    for await (const _ of body.stream()) { /* read it all */ }
+    await settle()
+    assertEquals(await openHere(path), 0, 'a finished body holds no file open')
     assert(unread instanceof ReadableStream)
-  } finally {
-    await fs.rm(dir, { recursive: true })
-  }
+  })
 })

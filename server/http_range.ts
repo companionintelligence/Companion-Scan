@@ -203,12 +203,11 @@ export interface FileBody {
  * The file at `path` as a response body that is read from disk as it is sent, so a slow download holds a few chunks
  * of it and never the whole file. Null when there is no file there.
  *
- * The file is opened at the first read, not before. The GET that Hono runs to answer a HEAD makes a body that nothing
- * reads or cancels, and a stream opened at once kept its file open for good, one descriptor per HEAD. A body cancelled
- * by a client that went away closes its file at once. A file that has changed since this call by the time the body is
- * first read (replaced, or written to) fails the read rather than sending bytes its headers do not describe.
- *
- * Not fs.openAsBlob, which also opens late: its stream keeps the file open after a cancel until garbage collection.
+ * The file is opened at the first read, not before. Hono answers a HEAD by running the GET and dropping its body unread,
+ * and a body that opened its file at once would keep it open, one descriptor per HEAD. A body cancelled by a client
+ * that went away closes its file. The body is the size `stat` gives and no more: a file that is no longer the one this
+ * call found when it is opened (replaced, or written to), or that runs short while it is read, fails the read rather
+ * than sending bytes its Content-Length does not describe.
  */
 export async function fileBody(path: string): Promise<FileBody | null> {
   const stat = await fs.stat(path).catch(() => null)
@@ -219,8 +218,10 @@ export async function fileBody(path: string): Promise<FileBody | null> {
 function openedAtFirstRead(path: string, expected: Stats): ReadableStream<Uint8Array> {
   let reader: ReadableStreamDefaultReader<Uint8Array> | undefined
   let cancelled = false
+  let sent = 0
   return new ReadableStream<Uint8Array>({
     async pull(controller) {
+      if (expected.size === 0) return controller.close()
       if (!reader) {
         const file = await fs.open(path, 'r')
         const found = await file.stat().catch(() => null)
@@ -230,13 +231,20 @@ function openedAtFirstRead(path: string, expected: Stats): ReadableStream<Uint8A
           if (!cancelled) controller.error(new Error('The file changed after its headers were made.'))
           return
         }
-        // The stream closes the file when it ends or is cancelled.
-        reader = (Readable.toWeb(file.createReadStream()) as ReadableStream<Uint8Array>).getReader()
+        // Ends at the size the headers state, even if the file grows. The stream closes the file when it ends or is
+        // cancelled.
+        reader = (Readable.toWeb(file.createReadStream({ start: 0, end: expected.size - 1 })) as ReadableStream<Uint8Array>).getReader()
       }
       const { done, value } = await reader.read()
       if (cancelled) return
-      if (done) controller.close()
-      else controller.enqueue(value)
+      if (!done) {
+        sent += value.byteLength
+        controller.enqueue(value)
+      } else if (sent < expected.size) {
+        controller.error(new Error('The file ended before the length its headers state.'))
+      } else {
+        controller.close()
+      }
     },
     async cancel(reason) {
       cancelled = true
