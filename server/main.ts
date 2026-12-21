@@ -6374,14 +6374,18 @@ function exportFileGeneration(stat: import('node:fs').BigIntStats): string {
 /**
  * The sha256 of the world export at `path`, which GET /worlds/:slug/export.glb compares with its build record. It is kept
  * against the file's generation (exportFileGeneration), so the file is read for it once, not on every download, until
- * another export replaces it. `file` is the body the route made of `path`, and the digest is read through it, so a file
- * replaced since fileBody found it fails that read. Null when the file is no longer that one.
+ * another export replaces it. `file` is the body the route made of `path`, and the digest is read through it. Null when
+ * the file at `path` is no longer the one fileBody found, or that read fails.
  */
 const exportDigests = new Map<string, { generation: string; sha256: Promise<string> }>()
 async function exportDigest(path: string, file: FileBody): Promise<string | null> {
-  // After fileBody's look at the file: one replaced in between has another generation here, and fails the reads below.
+  // After fileBody's look at the file. One replaced in between is refused here: a digest another request kept for the
+  // new file would otherwise vouch for it, and the body, still bound to the old one, would fail after the headers.
   const stat = await exportFileStat(path).catch(() => null)
-  if (!stat || Number(stat.size) !== file.stat.size) return null
+  const found = file.stat
+  if (!stat || Number(stat.dev) !== found.dev || Number(stat.ino) !== found.ino || Number(stat.size) !== found.size) {
+    return null
+  }
   const generation = exportFileGeneration(stat)
   let known = exportDigests.get(path)
   if (known?.generation !== generation) {
