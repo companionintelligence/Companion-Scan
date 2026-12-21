@@ -9,6 +9,7 @@ import hashlib
 import io
 from itertools import zip_longest
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -1122,6 +1123,100 @@ def read_frame(path):
     return path.read_bytes()
 
 
+def strong_broad(instances, focus):
+    """Only detections from the broad pass can provide the repeated-label signal."""
+    return bool(focus) and set(focus) <= {
+        item["label"] for item in instances if item.get("review") == [] and
+        "focusLabel" not in item and .5 <= item["detectorScore"] <= 1
+    }
+
+
+def _repeat_camera(first, second):
+    # A position close by after a reset or looking in a new direction is a new view.
+    if first is None or any(first[k] != second[k] for k in ("epoch", "arRunId", "intrinsics", "scaleMode")):
+        return False
+    a, b = first["pose"], second["pose"]
+    if not math.dist([a["position"][k] for k in "xyz"], [b["position"][k] for k in "xyz"]) <= .20:
+        return False
+    q = [[p["rotation"][k] for k in "xyzw"] for p in (a, b)]
+    norms = [math.hypot(*v) for v in q]
+    return (all(.99 <= n <= 1.01 for n in norms) and
+            abs(sum(x*y for x, y in zip(*q))) >= math.prod(norms) * math.cos(math.radians(12)/2))
+
+
+def _supported_broad(folder, name, focus, old, rows):
+    row, record_hash = rows[name]
+    frame = old[name]
+    items = frame["instances"]
+    if not strong_broad(items, focus):
+        return
+    # Protect unresolved regions even if every requested class has one strong hit.
+    if any(m.get("review") != [] or not 24 <= m.get("depthSamples", 0) <= 320000 or
+           not .5 <= m.get("depthCoverage", 0) <= 1 for m in items):
+        return
+    if (frame.get("recordSha256") != record_hash or frame["sha256"] != row["imageSha256"] or
+            frame["depthSha256"] != row["depthSha256"] or not row["arRunId"] or row.get("poseUnavailable") or
+            not isinstance(row["epoch"], int) or row["epoch"] < 0 or
+            row["scaleMode"] not in ("webxr-metric", "native-metric") or not row["intrinsics"]):
+        return
+    # Paths come from this job, never from an old mask result or the log.
+    depth = row["depth"]["file"]
+    if depth not in (name.removesuffix(".jpg")+".depth", name.removesuffix(".jpg")+".sensor-depth.png"):
+        return
+    if (hashlib.sha256(read_frame(folder / name)).hexdigest() != frame["sha256"] or
+            hashlib.sha256(read_frame(folder / depth)).hexdigest() != frame["depthSha256"]):
+        return
+    return row
+
+
+def focus_queue(args, labels):
+    """Stable partition within a single saved job. Every frame remains pending.
+
+    Use only a compatible broad result from this session. A faulty or missing
+    hint must never block inference, skip a frame or supply any output masks.
+    """
+    from mask_geometry import records
+    folder = args.session_dir
+    fallback = (list(range(len(args.frame))), [])
+    invalid = (OSError, ValueError, TypeError, AttributeError, KeyError, OverflowError, RecursionError)
+    try:
+        prior = json.loads(read_frame(folder / "grounded-sam2.json"))
+        if (not args.scan_id or prior["scanId"] != args.scan_id or prior["sessionId"] != folder.name or
+                prior["schemaVersion"] != 1 or prior["engine"] != "grounded-sam2" or prior.get("focusLabels") or
+                prior["threshold"] != args.threshold or prior["labels"] != labels or
+                any(prior["models"].get(repo) != version for repo, version in REVISIONS.items()) or
+                len(prior["frames"]) > 16):
+            return fallback
+        old = {frame["file"]: frame for frame in prior["frames"]}
+        if len(old) != len(prior["frames"]):
+            return fallback
+        rows = records(folder)
+    except invalid:
+        return fallback
+    priority, later = [], []
+    previous = None
+    for index, name in enumerate(args.frame):
+        try:
+            row = _supported_broad(folder, name, args.focus, old, rows)
+            if row and _repeat_camera(previous, row):
+                # The saved job owns these entries until publication. Its retries
+                # reproduce the same keys and retain a stable 1/8 audit sample.
+                key = hashlib.sha256(json.dumps([
+                    "full-frame-v1", args.scan_id, folder.name, name, row["imageSha256"], rows[name][1],
+                    REVISIONS, labels, args.focus, args.threshold, extra.REVISIONS[extra.BIO] if args.bioclip else None,
+                    args.species,
+                ], sort_keys=True, allow_nan=False).encode()).hexdigest()
+                if int(key[:2], 16) % 8:
+                    later.append({"index": index, "key": key})
+                    previous = row
+                    continue
+        except invalid:
+            row = None
+        priority.append(index)
+        previous = row
+    return priority + [entry["index"] for entry in later], later
+
+
 def detect_batch(paths, detector, labels, threshold, focus=()):
     """Keep only bounded, native Python proposals between GPU stages."""
     results = []
@@ -1175,6 +1270,7 @@ def main():
     parser.add_argument("--bioclip", action="store_true")
     parser.add_argument("--species", action="store_true")
     parser.add_argument("--focus", action="append", default=[])
+    parser.add_argument("--prioritize-focus", action="store_true")
     parser.add_argument("--scan-id")
     parser.add_argument("--evidence-only", action="store_true")
     parser.add_argument("--raw-masks", action="store_true", help="Return only 2D evidence for local fusion")
@@ -1188,6 +1284,8 @@ def main():
     if args.focus and (args.engine != "grounded-sam2" or len(labels) < 2 or len(args.focus) > 2 or
                        len(set(args.focus)) != len(args.focus) or any(name not in labels for name in args.focus)):
         parser.error("Choose one or two distinct focus labels from a multi-label Grounded SAM 2 prompt")
+    if args.prioritize_focus and (not args.focus or not args.scan_id or args.raw_masks or args.evidence_only):
+        parser.error("Focus priority requires a saved, focused mask job")
     cross = args.engine == "room-crosscheck"
     if cross != bool(args.rf_evidence) or (args.evidence_only and (args.engine != "rf-detr-seg-small" or labels or args.bioclip)):
         parser.error("Expected a paired RF-DETR Small and Grounded SAM 2 job")
@@ -1233,6 +1331,7 @@ def with_memory_retry(torch, chosen, engine, infer_batch):
 
 def infer(args, labels, chosen, torch):
     from mask_geometry import lift
+    order, later = focus_queue(args, labels) if args.prioritize_focus else (list(range(len(args.frame))), [])
     cross = args.engine == "room-crosscheck"
     wildlife = args.engine == "megadetector-sam2"
     if cross:
@@ -1275,7 +1374,7 @@ def infer(args, labels, chosen, torch):
             if chosen.is_cuda:
                 # A shared GPU may only have room for one model. Detect every frame first
                 # and release DINO before loading SAM. Never cache the full JPEG batch.
-                prepared = detect_batch((args.session_dir / f for f in args.frame),
+                prepared = detect_batch((args.session_dir / args.frame[i] for i in order),
                                         detector, labels, args.threshold, args.focus)
                 del detector
                 gc.collect()
@@ -1307,19 +1406,23 @@ def infer(args, labels, chosen, torch):
         revisions[extra.BIO] = extra.REVISIONS[extra.BIO]
     data = {"schemaVersion": 1, "models": revisions, "device": device_label, "engine": args.engine,
             "scanId": args.scan_id, "sessionId": args.session_dir.name,
-            "labels": labels, "threshold": args.threshold, "maxInstancesPerFrame": MAX_INSTANCES, "frames": []}
+            "labels": labels, "threshold": args.threshold, "maxInstancesPerFrame": MAX_INSTANCES,
+            "frames": [None] * len(args.frame)}
     if args.focus:
         data["focusLabels"] = args.focus
     size = 0
-    for index, file in enumerate(args.frame):
+    for slot, index in enumerate(order):
+        file = args.frame[index]
         combine = (lambda frame: room.combine(frame, evidence["frames"][index], MAX_INSTANCES)) if cross else None
         frame = segment(args.session_dir / file, run, suggest, combine,
-                        None if prepared is None else prepared[index])
+                        None if prepared is None else prepared[slot])
         size += len(json.dumps(frame, allow_nan=False))
         if size > MAX_OUTPUT - 4096:
             raise ValueError("Mask output exceeds 32 MiB. Request fewer frames or labels.")
-        data["frames"].append(frame)
+        data["frames"][index] = frame
         print(f"{file}: {len(frame['instances'])} instances ({frame['elapsedMs']} ms)", file=sys.stderr, flush=True)
+    if args.prioritize_focus:
+        data["focusSchedule"] = {"order": order, "drained": later}
     if not (args.evidence_only or args.raw_masks):
         data["objects"] = lift(args.session_dir, data["frames"], single_frame=wildlife,
                                review_groups=room.review_groups if cross else None)

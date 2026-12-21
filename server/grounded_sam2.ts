@@ -136,6 +136,9 @@ export async function runGroundedSam2(sessionDir: string, payload: Record<string
   if (!frames.length) return { status: 'skipped', remediation: 'Capture with Camera frames enabled and run again.' }
   const engine = String(payload.engine ?? 'grounded-sam2')
   const focus = typeof payload.focusLabels === 'string' ? payload.focusLabels.split(',').map(normalizedLabel) : []
+  // The durable world job still owns every selected frame. The worker only
+  // alters execution order and restores capture order before the single lift.
+  const prioritize = !!scanId && !!focus.length && process.env.SCAN_MASK_FOCUS_PRIORITY !== '0'
   const coco = isCocoEngine(engine)
   const onnx = isOnnxEngine(engine)
   const cross = engine === 'room-crosscheck'
@@ -182,6 +185,7 @@ export async function runGroundedSam2(sessionDir: string, payload: Record<string
           WORKER, '--session-dir', sessionDir, '--out', first ? evidence : temp,
           ...(scanId ? ['--scan-id=' + scanId] : []), ...(payload.bioclip && !first ? ['--bioclip'] : []),
           ...(payload.species && !first ? ['--species'] : []), ...focus.map(name => '--focus=' + name),
+          ...(prioritize ? ['--prioritize-focus'] : []),
           ...(first ? ['--evidence-only'] : cross ? ['--rf-evidence', evidence] : []),
           '--engine', first ? 'rf-detr-seg-small' : engine,
           '--prompt=' + (first ? '' : String(payload.prompt ?? (wildlife ? 'animal' : coco || onnx ? '' : DEFAULT_PROMPT))),
