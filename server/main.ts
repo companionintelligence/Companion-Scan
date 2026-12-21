@@ -267,7 +267,8 @@ import {
   worldRequestTokens,
   worldRoleDenial,
 } from './world/world_access.ts'
-import { linkTokensByRole, memberRecord, mintAgentKey, parseAgentKeyRequest, revokeMember } from './world/world_members.ts'
+import { isLinkMember, linkTokensByRole, memberRecord, mintAgentKey, parseAgentKeyRequest, revokeMember } from './world/world_members.ts'
+import { createWorldTokenIndex } from './world/world_token_index.ts'
 import {
   credentialRequiredMessage,
   dedupeKeyFor,
@@ -447,7 +448,7 @@ import {
   type ScanDetectionInput,
 } from './thing_match.ts'
 import { readSidecarDetections } from './world/sidecar_detections.ts'
-import { buildInventory, INVENTORY_SCHEMA_VERSION, inventoryCsv, type InventoryRow } from './inventory.ts'
+import { buildInventory, INVENTORY_SCHEMA_VERSION, inventoryCsv, type InventoryRow, inventoryWithout } from './inventory.ts'
 import { tallyScansByFrame } from './place_frames.ts'
 import { createPlaceMoves } from './place_moves.ts'
 import { registerPlaceFrameRoutes } from './place_frame_routes.ts'
@@ -2689,28 +2690,41 @@ app.delete('/sessions/:id', async (c) => {
 })
 
 
-/** Every world on disk, for a check that has to find which of them a token opens. */
-async function worldsOnDisk(): Promise<WorldProject[]> {
-  const worlds: WorldProject[] = []
-  try {
-    for (const entry of await fs.readdir(WORLDS_DIR, { withFileTypes: true })) {
-      if (!entry.isFile() || !entry.name.endsWith('.json')) continue
-      try {
-        const world = JSON.parse(await fs.readFile(`${WORLDS_DIR}/${entry.name}`, 'utf8')) as WorldProject
-        if (Array.isArray(world.scans)) worlds.push(world)
-      } catch { /* one broken world */ }
-    }
-  } catch { /* no worlds directory yet */ }
-  return worlds
+/**
+ * The worlds whose file holds a token, for a check that has to find which of them a token opens (keyframeDenial). Each
+ * file's tokens are kept with the file's stat and read again only once it changed, so a token no world holds is refused
+ * without reading a world file (server/world/world_token_index.ts).
+ */
+const worldTokenIndex = createWorldTokenIndex({ worldsDir: WORLDS_DIR })
+
+/**
+ * Whether the scan `filename` is filed under the Place of `world` (for a world that is no Place's, under none), by its own
+ * sidecar. A world's file can still list a scan since filed under another Place: the default world keeps every scan it
+ * lists (`belongsToWorldProject` given the listing). A Place's world keeps one until its next read hands it over. The
+ * rule the agent's reads keep (server/agent_mcp/place_source.ts), so such a row opens none of the scan's files or photos.
+ */
+async function scanFiledUnderWorldPlace(world: WorldProject, filename: string): Promise<boolean> {
+  return belongsToWorldProject(world.projectId ?? null, scanProjectId(await readScanSidecar(filename) ?? {}))
+}
+
+/**
+ * What a world route keeps from a caller whose credential is a legacy agent key (a viewer member made for an agent, which
+ * expires and has no scope: server/world/world_members.ts): what the agent MCP server's own switches keep from that key.
+ * It keeps camera frames back unless AGENT_MCP_PHOTOS=1 and objects' values unless AGENT_MCP_VALUES=1 (`agentOptions`). A share
+ * link, a signed-in account and a scoped key, which opens no world route at all, keep everything they had.
+ */
+function agentKeyWithholds(caller: WorldCaller): { photos: boolean; values: boolean } {
+  const agentKey = !caller.account && !!caller.member && !caller.member.agentScope && !isLinkMember(caller.member)
+  return { photos: agentKey && !AGENT_MCP_PHOTOS, values: agentKey && !AGENT_MCP_VALUES }
 }
 
 /**
  * Who may see a session's keyframes (wave 25, ticket 0009). On an open install, anyone, as every world read there.
  * Otherwise a Companion session (the session guard's rule for every /sessions route), or a viewer token, or better, of a
- * Place that lists a scan of this session: the photos `GET /worlds/:slug/frames` and `/inventory` name are readable
- * with the token those routes took. A token of another Place is a 403. A token no Place knows is no credential, so it is
- * the guard's 401. The guard lets the request through to here (isKeyframeFetch) so that this check, not the guard's,
- * decides.
+ * Place that lists a scan of this session filed under that Place: the photos `GET /worlds/:slug/frames` and `/inventory`
+ * name are readable with the token those routes took. A token of another Place is a 403. So is a legacy agent key while
+ * AGENT_MCP_PHOTOS is off. A token no Place knows is no credential, so it is the guard's 401, given without reading a
+ * world file. The guard lets the request through to here (isKeyframeFetch) so that this check, not the guard's, decides.
  */
 async function keyframeDenial(c: Context, sessionId: string): Promise<Response | null> {
   // Keyframes are behind a credential where the session guard is (SESSION_GUARD_ON). With WORLD_STRICT_AUTH=1 alone the
@@ -2720,15 +2734,22 @@ async function keyframeDenial(c: Context, sessionId: string): Promise<Response |
   if (await scanSessionFor(c, scanAuthCfg)) return null
   const tokens = worldRequestTokens(c.req.query('token'), c.req.header('authorization'))
   let known = false
-  if (tokens.length > 0) {
-    for (const world of await worldsOnDisk()) {
-      // Member tokens only: a session was checked above.
-      const caller = await worldCallerFor(world, tokens, async () => false)
-      if (!caller.member) continue
-      known = true
-      if (world.scans.some((scan) => scan?.sessionId === sessionId) && !worldRoleDenial(caller, 'viewer', { strict: true })) return null
+  let agentKey = false
+  for (const world of await worldTokenIndex.worldsHolding(tokens)) {
+    // Member tokens only: a session was checked above.
+    const caller = await worldCallerFor(world, tokens, async () => false)
+    if (!caller.member) continue
+    known = true
+    if (worldRoleDenial(caller, 'viewer', { strict: true })) continue
+    if (agentKeyWithholds(caller).photos) {
+      agentKey = true
+      continue
+    }
+    for (const scan of world.scans) {
+      if (scan?.sessionId === sessionId && typeof scan.filename === 'string' && await scanFiledUnderWorldPlace(world, scan.filename)) return null
     }
   }
+  if (agentKey) return c.json({ error: 'This server does not share camera photos with an agent key (AGENT_MCP_PHOTOS is off).' }, 403)
   return known
     ? c.json({ error: 'This key does not open a Place this photo belongs to.' }, 403)
     : c.json({ error: 'Sign in with your Companion Account, or open this photo from its Place with the Place\'s link.' }, 401)
@@ -9799,8 +9820,13 @@ app.get('/worlds/:slug/frames/:scanId', async (c) => {
   const world = await findWorld(c.req.param('slug'))
   if (!world) return c.json(WORLD_NOT_FOUND, 404)
   // A scan's frames are its data, so a frame needs the world's token. Anonymous viewing covers the world itself.
-  const { denied } = await worldAccess(c, world, 'viewer')
+  const { caller, denied } = await worldAccess(c, world, 'viewer')
   if (denied) return denied
+  // They are the scan's camera frames and where the camera stood for each, which an agent's key is not given unless the
+  // server shares photos with agents (agentKeyWithholds).
+  if (agentKeyWithholds(caller).photos) {
+    return c.json({ error: 'This server does not share camera photos with an agent key (AGENT_MCP_PHOTOS is off).' }, 403)
+  }
   const scan = world.scans.find(s => s.scanId === c.req.param('scanId'))
   // A scan whose deletion has been asked for, or whose frames are being deleted, has none to show (server/scan_deletion.ts).
   if (!scan || scanIsBeingDeleted(scan.filename) || (scan.sessionId && sessionIsBeingDeleted(scan.sessionId))) {
@@ -9841,9 +9867,10 @@ app.get('/worlds/:slug/inventory', async (c) => {
   const slug = c.req.param('slug')
   const world = await findWorld(slug)
   if (!world) return c.json(WORLD_NOT_FOUND, 404)
-  const { denied } = await worldAccess(c, world, 'viewer')
+  const { caller, denied } = await worldAccess(c, world, 'viewer')
   if (denied) return denied
-  const rows = await inventoryRows(world)
+  // An agent's key gets the rows the agent MCP server's switches let it have: no photos and no values unless they say so.
+  const rows = inventoryWithout(await inventoryRows(world), agentKeyWithholds(caller))
   const headers = { 'Cache-Control': 'private, no-store' }
   if (c.req.query('format') === 'csv') {
     // A spreadsheet opens a photo by its whole address: the one a browser reaches this server at (clientBaseUrl).
@@ -10198,11 +10225,7 @@ registerPlaceScanFileRoutes(app, {
   worldNotFound: WORLD_NOT_FOUND,
   viewerDenial: async (c, world) => (await worldAccess(c, world, 'viewer')).denied,
   safeName: safeScanName,
-  filedUnderPlace: async (world, filename) => {
-    const sidecar = await fs.readFile(scanMetaPath(filename), 'utf8').then((text): unknown => JSON.parse(text)).catch(() => null)
-    const meta = sidecar && typeof sidecar === 'object' && !Array.isArray(sidecar) ? sidecar as Record<string, unknown> : {}
-    return belongsToWorldProject(world.projectId ?? null, scanProjectId(meta))
-  },
+  filedUnderPlace: scanFiledUnderWorldPlace,
   scanIsBeingDeleted,
   glb: scanGlbResponse,
   artifact: servedScanArtifact,

@@ -374,7 +374,12 @@ test('main.ts hands the routes the gate, the deletion state and the handlers the
   assertEquals(main.split('registerPlaceScanFileRoutes(app,').length - 1, 1)
   assertMatch(wiring, /viewerDenial: async \(c, world\) => \(await worldAccess\(c, world, 'viewer'\)\)\.denied,/, 'a viewer, as the GLB\'s route asked')
   assertMatch(wiring, /safeName: safeScanName,/)
-  assertMatch(wiring, /belongsToWorldProject\(world\.projectId \?\? null, scanProjectId\(meta\)\)/, 'filed under the Place')
+  // The rule lives in one function, which the keyframe check (keyframeDenial) asks too.
+  assertMatch(wiring, /filedUnderPlace: scanFiledUnderWorldPlace,/, 'filed under the Place')
+  const filedStart = main.indexOf('async function scanFiledUnderWorldPlace(')
+  const filed = main.slice(filedStart, main.indexOf('\n}', filedStart))
+  assert(filedStart > 0, 'one function says whether a scan is filed under a world\'s Place')
+  assertMatch(filed, /belongsToWorldProject\(world\.projectId \?\? null, scanProjectId\(await readScanSidecar\(filename\) \?\? \{\}\)\)/, 'by the scan\'s own sidecar')
   assertMatch(wiring, /scanIsBeingDeleted,\n/)
   for (const [dep, handler] of [['glb', 'scanGlbResponse'], ['artifact', 'servedScanArtifact'], ['optimizationManifest', 'servedOptimizationManifest'], ['layers', 'servedScanLayers'], ['sequenceFrame', 'servedScanFolderFile']]) {
     assertMatch(wiring, new RegExp(`${dep}: ${handler},`), `${dep} is what /scans serves`)

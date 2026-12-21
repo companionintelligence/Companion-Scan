@@ -3,7 +3,7 @@
  * the patch log replayed as the editor replays it, Memory's category spelling, and the photos that see each thing.
  */
 import { assert, assertEquals } from './assert.ts'
-import { buildInventory, inventoryCsv, type InventoryRow, type InventoryScan } from '../../../server/inventory.ts'
+import { buildInventory, inventoryCsv, type InventoryRow, type InventoryScan, inventoryWithout } from '../../../server/inventory.ts'
 import type { SidecarDetection } from '../../../server/world/sidecar_detections.ts'
 import type { EditPatch, FrameObservation, Thing, ThingObservation } from '../../../src/world/types.ts'
 import { test } from 'node:test'
@@ -424,4 +424,32 @@ test('a moved object stands where a person put it, whichever editor moved it and
   }, WALKS)
   assertEquals([byId(before, on(WALK_A, 'chair')).position, byId(before, on(WALK_A, 'chair')).moved], [{ x: 12, y: 0.5, z: -3 }, true])
   assertEquals([byId(before, added).position, byId(before, added).moved], [{ x: 4, y: 0.5, z: 3 }, true])
+})
+
+// What a legacy agent key reads of the inventory under the agent MCP server's switches (server/main.ts agentKeyWithholds):
+// the rows without their photos unless AGENT_MCP_PHOTOS=1 and without values unless AGENT_MCP_VALUES=1.
+test('inventoryWithout takes the photos or the values with their currency and leaves the rest of each row', () => {
+  const valued = scan(SCAN, [
+    detection('chair', 'chair_001', 0, -1.5, {
+      facts: { brand: 'Herman Miller', estimatedValue: 900, currency: 'USD' },
+      factSources: { brand: 'vision', estimatedValue: 'user', currency: 'user' },
+    }),
+  ], [frame(SCAN, 0, { x: 0, z: 0 })])
+  const rows = buildInventory({}, [valued])
+  assertEquals(byId(rows, CHAIR).photos.length, 1, 'a photo sees it')
+  assertEquals(byId(rows, CHAIR).facts?.estimatedValue, 900)
+  assertEquals(inventoryWithout(rows, { photos: false, values: false }), rows, 'nothing withheld: the rows as they are')
+
+  const noPhotos = byId(inventoryWithout(rows, { photos: true, values: false }), CHAIR)
+  assertEquals(noPhotos.photos, [])
+  assertEquals(noPhotos.facts?.estimatedValue, 900)
+
+  const noValues = byId(inventoryWithout(rows, { photos: false, values: true }), CHAIR)
+  assertEquals(noValues.facts, { brand: 'Herman Miller' })
+  assertEquals(noValues.factSources, { brand: 'vision' })
+  assertEquals(noValues.photos.length, 1)
+  assertEquals(byId(rows, CHAIR).facts?.estimatedValue, 900, 'the rows given are not changed')
+  // The spreadsheet has no value column; its photo column is empty once the photos are withheld.
+  const csv = inventoryCsv(inventoryWithout(rows, { photos: true, values: true })).slice(1).split('\r\n')[1]!
+  assert(!csv.includes('/keyframes/'), csv)
 })

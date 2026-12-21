@@ -1,0 +1,104 @@
+/**
+ * The token index the keyframe check finds its worlds with (server/world/world_token_index.ts). Before it, every
+ * `GET /sessions/:id/keyframes/:file?token=<anything>` read and parsed every world file before its 401; a token no world
+ * holds now costs a stat of each file and no read. A file is read again only once it changed.
+ */
+import { assertEquals } from './assert.ts'
+import { test } from 'node:test'
+import * as fs from 'node:fs/promises'
+import { makeTempDir } from '../../../server/fs_util.ts'
+import { createWorldTokenIndex } from '../../../server/world/world_token_index.ts'
+
+/** A world file holding one member per token. */
+function worldWith(slug: string, tokens: string[]): string {
+  return JSON.stringify({
+    worldId: `world-${slug}`,
+    shareSlug: slug,
+    scans: [],
+    members: tokens.map((token, i) => ({ memberId: `m-${i}`, role: 'viewer', token, createdAt: '2026-12-01T00:00:00.000Z' })),
+  })
+}
+
+async function counted(worldsDir: string) {
+  const reads: string[] = []
+  const index = createWorldTokenIndex({
+    worldsDir,
+    read: async (path) => {
+      reads.push(path.slice(worldsDir.length + 1))
+      return await fs.readFile(path, 'utf8')
+    },
+  })
+  return { index, reads }
+}
+
+test('a token no world holds is answered without reading a world file, once each file has been read', async () => {
+  const dir = await makeTempDir({ prefix: 'world-token-index-' })
+  try {
+    await fs.writeFile(`${dir}/a.json`, worldWith('a', ['viewer-a']))
+    await fs.writeFile(`${dir}/b.json`, worldWith('b', ['viewer-b']))
+    const { index, reads } = await counted(dir)
+    assertEquals(await index.worldsHolding(['not-a-token']), [], 'the first request learns each file')
+    assertEquals(reads.sort(), ['a.json', 'b.json'])
+    reads.length = 0
+    for (let i = 0; i < 50; i++) assertEquals(await index.worldsHolding([`made-up-${i}`]), [])
+    assertEquals(reads, [], 'fifty made-up tokens read no world file')
+    assertEquals(await index.worldsHolding([]), [], 'no token, no world')
+    assertEquals(reads, [])
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('a token a world holds gives that world alone, read as its file is now', async () => {
+  const dir = await makeTempDir({ prefix: 'world-token-index-' })
+  try {
+    await fs.writeFile(`${dir}/a.json`, worldWith('a', ['viewer-a']))
+    await fs.writeFile(`${dir}/b.json`, worldWith('b', ['viewer-b']))
+    const { index, reads } = await counted(dir)
+    await index.worldsHolding(['warm-up'])
+    reads.length = 0
+    const found = await index.worldsHolding(['not-a-token', 'viewer-b'])
+    assertEquals(found.map((world) => world.shareSlug), ['b'])
+    assertEquals(reads, ['b.json'], 'only the world that holds the token is read')
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('a file that changed is read again: a new key is found, a world whose file went is forgotten', async () => {
+  const dir = await makeTempDir({ prefix: 'world-token-index-' })
+  try {
+    await fs.writeFile(`${dir}/a.json`, worldWith('a', ['viewer-a']))
+    const { index, reads } = await counted(dir)
+    assertEquals(await index.worldsHolding(['viewer-new']), [])
+    // An agent key made since: the file is replaced by a rename, as writeWorldUnlocked does.
+    await fs.writeFile(`${dir}/a.json.tmp`, worldWith('a', ['viewer-a', 'viewer-new']))
+    await fs.rename(`${dir}/a.json.tmp`, `${dir}/a.json`)
+    reads.length = 0
+    assertEquals((await index.worldsHolding(['viewer-new'])).map((world) => world.shareSlug), ['a'], 'the new key opens its world')
+    assertEquals(reads, ['a.json'], 'read once, to learn its tokens and to give the caller')
+    // And written in place, as a person editing the file by hand would.
+    await fs.writeFile(`${dir}/a.json`, worldWith('a', ['viewer-a']))
+    assertEquals(await index.worldsHolding(['viewer-new']), [], 'a key taken out of the file opens nothing')
+    await fs.rm(`${dir}/a.json`)
+    reads.length = 0
+    assertEquals(await index.worldsHolding(['viewer-a']), [], 'a deleted world opens nothing')
+    assertEquals(reads, [])
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('a broken world file and a missing folder are no world and do not stop the others', async () => {
+  const dir = await makeTempDir({ prefix: 'world-token-index-' })
+  try {
+    await fs.writeFile(`${dir}/broken.json`, '{ not json')
+    await fs.writeFile(`${dir}/no-members.json`, JSON.stringify({ shareSlug: 'x', scans: [] }))
+    await fs.writeFile(`${dir}/a.json`, worldWith('a', ['viewer-a']))
+    const { index } = await counted(dir)
+    assertEquals((await index.worldsHolding(['viewer-a'])).map((world) => world.shareSlug), ['a'])
+    assertEquals(await (await counted(`${dir}/missing`)).index.worldsHolding(['viewer-a']), [])
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true })
+  }
+})
