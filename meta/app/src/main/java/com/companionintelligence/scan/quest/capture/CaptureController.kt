@@ -25,6 +25,7 @@ import com.companionintelligence.scan.quest.vision.VisionStatus
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
+import java.util.UUID
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.Executors
 import java.util.concurrent.FutureTask
@@ -328,6 +329,8 @@ class CaptureController(
 
     @Volatile private var lastDataset: Mq3dreconDatasetWriter? = null
     @Volatile private var datasetError: String? = null
+    // A generation is local to this controller. The nonce prevents joins across restarts.
+    private val runPrefix = UUID.randomUUID().toString()
     @Volatile private var captureGeneration = 0
 
     // Touched on the dataset thread only.
@@ -463,6 +466,8 @@ class CaptureController(
                 sourceWidth = cal.streamWidth,
                 sourceHeight = cal.streamHeight,
                 distortion = cal.distortion,
+                arRunId = "$runPrefix-$generation",
+                fixedLensPose = cal.fixedFocus && cal.hasLensPose,
             ).toJson(tags)
         }
         if (!queued && generation == captureGeneration) selector.retryAfterEncodingFailure(frame.realtimeNs)

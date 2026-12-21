@@ -1,19 +1,38 @@
 /** A short-lived view over the caller's visible, reviewed Thing observations.
  * No cache survives an edit, frame replacement, selection change or grant revocation. */
 import { isFiniteVec3 } from '../../src/ar/scene-geometry.ts'
+import { replayedScanPlacement, sameMatrix } from '../../src/world/scan-hand-placement.ts'
+import { checkPlacementMatrix, liveScanPlacementPatches, PLACEMENT_TOLERANCE } from '../../src/world/scan-placement.ts'
+import type { WorldProject } from '../../src/world/types.ts'
 import { scanTakesPartInThingMatching } from '../thing_match.ts'
 import { exactSpatialSearch, type SpatialRecord } from '../spatial_memory.ts'
 import { lowestConfidence, round, type Confidence } from './answer_contract.ts'
 import { lengthFigure, scanUnits, type PlaceObjects, type ScanInput } from './place_facts.ts'
 
-export function comparable(input: ScanInput) {
+/** Rigid translations and yaw preserve distances inside a scan, even if its Place registration
+ * is out of date. A skew, resize or estimated scale must not become a measured distance. */
+function locallyMetric(input: ScanInput) {
   const scan = input.scan
   const m = scan.localToWorld
+  const matrix = checkPlacementMatrix(m)
   return scanTakesPartInThingMatching(scan) && scan.calibrationStatus === 'verified' && !scan.projectTransformRejected &&
-    Array.isArray(m) && m.length === 16 && m.every(Number.isFinite) && m[15] === 1 &&
-    [1, 3, 4, 6, 7, 9, 11].every(i => Math.abs(m[i]!) < 0.001) &&
-    Math.abs(m[5]! - 1) < 0.001 && Math.abs(m[0]! - m[10]!) < 0.001 &&
-    Math.abs(m[2]! + m[8]!) < 0.001 && Math.abs(Math.hypot(m[0]!, m[2]!) - 1) < 0.001
+    scanUnits(input) === 'm' && matrix.ok && Math.abs(matrix.scale - 1) <= PLACEMENT_TOLERANCE &&
+    [1, 4, 6, 9].every(i => Math.abs(m[i]!) < 0.001) && Math.abs(m[5]! - 1) < 0.001
+}
+
+/** A valid rigid transform is insufficient across visits. It must still be the calibrated
+ * placement in the active Place frame, including after move, undo and reset. */
+export function comparable(input: ScanInput, world: Pick<WorldProject, 'editPatches' | 'georeference'>) {
+  const { scan } = input
+  if (!locallyMetric(input) || input.registrationStale || scan.placementStale || scan.geoOutlier ||
+      scan.placementSource === 'grid' || scan.placementSource === 'gps-compass') return false
+  const reference = world.georeference?.anchorRef
+  if (reference && reference !== scan.calibrationFrameId) return false
+  const patches = world.editPatches ?? []
+  // A moved legacy scan without its initial placement cannot establish a return to calibration.
+  if (!scan.calibratedLocalToWorld) return !liveScanPlacementPatches(patches, scan).length
+  return sameMatrix(scan.localToWorld, scan.calibratedLocalToWorld) &&
+    sameMatrix(replayedScanPlacement(patches, scan), scan.calibratedLocalToWorld)
 }
 
 interface MemoryPoint extends SpatialRecord {
@@ -26,7 +45,7 @@ interface MemoryPoint extends SpatialRecord {
 /** Only accept inventory rows produced from these same authorized inputs. Never use the
  * current object's representative position for a sighting from an earlier visit. */
 export function measuredMemory(worldId: string, inventory: PlaceObjects, inputs: readonly ScanInput[],
-  superseded: ReadonlyMap<string, string>) {
+  superseded: ReadonlyMap<string, string>, shared?: ReadonlySet<string>) {
   const scans = new Map(inputs.map(input => [input.scan.scanId, input]))
   const points: MemoryPoint[] = []
   if (scans.size !== inputs.length) return points
@@ -41,7 +60,7 @@ export function measuredMemory(worldId: string, inventory: PlaceObjects, inputs:
       if (count.get(s.scanId) !== 1 || concealed.has(s.observationId) ||
           superseded.has(s.scanId) || unmatched.has(s.scanId) || !isFiniteVec3(s.worldPos)) continue
       const input = scans.get(s.scanId)
-      if (!input || !comparable(input) || scanUnits(input) !== 'm') continue
+      if (!input || !locallyMetric(input)) continue
       const placement = inventory.placementOf(s)
       if (placement.basis !== 'measured') continue
       const { areaId, calibrationFrameId, capturedAt, sessionId } = input.scan
@@ -49,7 +68,7 @@ export function measuredMemory(worldId: string, inventory: PlaceObjects, inputs:
       if (!Number.isSafeInteger(timeMs)) continue
       // A Place can contain two unrelated rooms at identical coordinates. Older captures
       // missing a generation or a filed area can only be compared inside the same scan.
-      const scope = JSON.stringify(areaId && calibrationFrameId
+      const scope = JSON.stringify(shared?.has(s.scanId) && areaId && calibrationFrameId
         ? [worldId, 'area', areaId, calibrationFrameId] : [worldId, 'scan', s.scanId])
       if (ids.has(s.observationId)) return [] // ambiguous evidence cannot be a distance endpoint
       ids.add(s.observationId)
