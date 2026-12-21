@@ -7,10 +7,10 @@
  *   - POST /client-logs: the entry's level and msg. client-logs.jsonl still holds the text as it was sent, JSON-encoded.
  *   - POST /process-scan: the action of a request that names no scan; the action and filename of one that does.
  *   - /rtc-signal: a capture member's clientId, when it joins, reconnects and leaves.
- *   - POST /upload-scan: the field name of a crop part it leaves out, and the sessionId of the sidecar it keeps, which
+ *   - POST /upload-scan: the field name of a crop part it leaves out. Also the sessionId of the sidecar it keeps, which
  *     GET /worlds/:slug/frames/:scanId prints when that session has no folder.
  *   - The Origin header of a request the server refuses. A header cannot carry a line break or ESC (Node answers 400),
- *     but it can carry the C1 controls, bytes 0x80 to 0x9f, and U+009B is a one-character CSI.
+ *     but it can carry the C1 controls (bytes 0x80 to 0x9f). U+009B is a one-character CSI.
  *   - scripts/logs-watch.mjs: a record's level and msg, read from client-logs.jsonl. And on /events, an entry whose ts
  *     no Date can hold, which used to end the watcher.
  */
@@ -133,7 +133,7 @@ test('an uploaded crop field name and sidecar sessionId print on one line with c
     const form = new FormData()
     form.append('file', new Blob([emptyGlb()], { type: 'model/gltf-binary' }), 'forged.glb')
     form.append('metadata', JSON.stringify({ sessionId: `sess${FORGED}` }))
-    // The form sends each line break in a field name as CRLF, encoded as %0D%0A, and the server's form parser decodes it.
+    // The form sends each line break in a field name as CRLF, encoded as %0D%0A. The server's form parser decodes it.
     form.append(`crop:x${FORGED}`, new Blob([new Uint8Array([0xff, 0xd8, 0xff])], { type: 'image/jpeg' }), 'crop.jpg')
     const upload = await server.request('POST', '/upload-scan', { body: form })
     assertEquals(upload.status, 200, upload.text)
@@ -226,7 +226,7 @@ test('logs-watch prints a record level and msg on one line with control characte
   }
 })
 
-test('logs-watch prints an entry whose ts no Date can hold under the time it arrived, and keeps running', async () => {
+test('logs-watch prints an entry whose ts no Date can hold under the time it arrived and keeps running', async () => {
   const server = await startServer({ CLIENT_LOGS_BROADCAST: '1' })
   const dir = await makeTempDir({ prefix: 'logs-watch-' })
   const watcher = spawn(

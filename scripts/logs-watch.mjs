@@ -27,8 +27,8 @@ const JSONL_PATH = 'scans/client-logs.jsonl'
 const COLORS = { warn: '\x1b[33m', error: '\x1b[31m', reset: '\x1b[0m' }
 
 /**
- * The time of day an entry is printed under. A phone may send any finite number as its `ts`, and one past what a Date
- * holds (1e20) makes toISOString throw, which would end this script. Such an entry gets the time it arrived.
+ * The time of day an entry is printed under. A phone may send any finite number as its `ts`. One past what a Date holds
+ * (1e20) makes toISOString throw, which would end this script, so such an entry gets the time it arrived.
  */
 function timeOf(e) {
   const sent = new Date(e.ts ?? e.at ?? Date.now())
