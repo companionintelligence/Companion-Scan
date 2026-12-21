@@ -1426,9 +1426,12 @@ app.post('/client-logs', async (c) => {
   for (const record of records) console.log(`[client ${ipTag}] ${escapeControlChars(record.level)} ${escapeControlChars(record.msg)}`)
   if (records.length > 0) {
     try {
+      // JSON.stringify escapes C0 controls but writes DEL, the C1 controls and the Unicode line separators as they are.
+      // A file that is tailed in a terminal would pass them on. Escaped after it, each is a `\uXXXX` inside a JSON
+      // string, so the line still parses to the text as it was sent.
       await appendClientLog(
         `${SCANS_DIR}/client-logs.jsonl`,
-        records.map((record) => JSON.stringify(record) + '\n').join(''),
+        records.map((record) => escapeControlChars(JSON.stringify(record)) + '\n').join(''),
         CLIENT_LOGS_MAX_BYTES,
       )
     } catch (e) {

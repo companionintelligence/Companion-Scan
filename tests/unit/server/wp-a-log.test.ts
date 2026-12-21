@@ -72,6 +72,21 @@ test('every C0 and C1 control character and DEL is escaped while nothing else ch
   assertEquals(escapeControlChars(plain), plain, 'backslashes, quotes and non-ASCII text are kept as they are')
 })
 
+test('the Unicode line separators and the bidi controls are escaped, so a log viewer neither breaks nor reorders the line', () => {
+  assertEquals(
+    escapeControlChars('ok\u2028[portal-auth] admin@example.com signed in via Companion Account\u2029'),
+    'ok\\u2028[portal-auth] admin@example.com signed in via Companion Account\\u2029',
+    'U+2028 and U+2029 cannot start a forged line in an editor or a web log viewer',
+  )
+  let bidi = '\u061c\u200e\u200f'
+  for (let code = 0x202a; code <= 0x202e; code++) bidi += String.fromCharCode(code)
+  for (let code = 0x2066; code <= 0x2069; code++) bidi += String.fromCharCode(code)
+  const escaped = escapeControlChars(`file=${bidi}gpj.exe`)
+  assertEquals(escaped.startsWith('file=\\u061c\\u200e\\u200f\\u202a'), true, escaped)
+  assert(!/[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/.test(escaped), `a bidi control survived: ${JSON.stringify(escaped)}`)
+  assertEquals(escapeControlChars('\u200b\u200d\u00ad'), '\u200b\u200d\u00ad', 'other format characters are kept as they are')
+})
+
 test('non-text caller input prints as a template literal would print it', () => {
   assertEquals(escapeControlChars(42), '42')
   assertEquals(escapeControlChars(undefined), 'undefined')

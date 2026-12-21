@@ -11,6 +11,8 @@
  *     GET /worlds/:slug/frames/:scanId prints when that session has no folder.
  *   - The Origin header of a request the server refuses. A header cannot carry a line break or ESC (Node answers 400),
  *     but it can carry the C1 controls (bytes 0x80 to 0x9f). U+009B is a one-character CSI.
+ *   - The Host header of a request the server refuses. It reaches the guard as sent when the request target is an
+ *     absolute URL, which @hono/node-server takes the URL from without checking Host.
  *   - scripts/logs-watch.mjs: a record's level and msg, read from client-logs.jsonl. And on /events, an entry whose ts
  *     no Date can hold, which used to end the watcher.
  */
@@ -65,6 +67,10 @@ test('a /client-logs entry prints its level and msg on one line with control cha
 
     const records = (await fs.readFile(`${server.scansDir}/client-logs.jsonl`, 'utf8')).trim().split('\n')
     assertEquals(records.length, 1, 'one JSON line for the one entry')
+    assert(
+      !/[\u007f-\u009f\u2028\u2029]/.test(records[0]) && records[0].includes('DEL\\u007f CSI\\u009b'),
+      `the file line holds DEL or a C1 control raw: ${JSON.stringify(records[0])}`,
+    )
     const record = JSON.parse(records[0]) as { level: string; msg: string }
     assertEquals(record.level, level, 'the file keeps the level as it was sent')
     assertEquals(record.msg, msg, 'the file keeps the msg as it was sent')
@@ -179,6 +185,23 @@ test('the C1 controls of a refused Origin header are escaped in the lines that r
     assertEquals(
       (await logLine(server, 'WebSocket upgrade rejected')).trim(),
       '[server] WebSocket upgrade rejected for origin: http://evil.example\\u009b2J',
+    )
+    assert(!server.log().includes('\u009b'), `a C1 control was printed raw:\n${server.log()}`)
+  } finally {
+    await server.stop()
+  }
+})
+
+test('the C1 controls of a refused Host header are escaped in the line that refuses it when the target is an absolute URL', async () => {
+  const server = await startServer()
+  try {
+    // With a path as the target, @hono/node-server answers 400 to this Host before any route runs. With an absolute URL
+    // as the target it builds the request URL from that and passes the Host on unchecked.
+    assertEquals(await statusOf(server.port, '/', { Host: 'evil\u009b2J.example' }), 400)
+    assertEquals(await statusOf(server.port, `http://127.0.0.1:${server.port}/`, { Host: 'evil\u009b2J.example' }), 421)
+    assertEquals(
+      (await logLine(server, 'Refused a request with 421')).trim(),
+      '[server] Refused a request with 421: its Host header, "evil\\u009b2J.example", is not a host name.',
     )
     assert(!server.log().includes('\u009b'), `a C1 control was printed raw:\n${server.log()}`)
   } finally {
