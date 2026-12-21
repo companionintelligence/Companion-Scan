@@ -145,7 +145,95 @@ def append_unique(base, additions):
                                           originalPoints=len(points))
 
 
-def reconstruct(session, predictions, *, stride=4):
+def narrow_correction(rows, images, depth, prediction):
+    """Fit thin or edge-adjacent patches only when both side photos agree.
+
+    Scale comes from nearby odd-row anchors. A wider 13 px neighbourhood
+    must independently support an inverse-depth plane. A valid model
+    prediction is necessary but never enough on its own.
+    """
+    anchors = np.zeros_like(depth)
+    anchors[1::2] = depth[1::2]
+    ratio = np.divide(anchors, prediction, out=np.zeros_like(anchors, dtype=float),
+                      where=(prediction > 0) & (anchors > 0))
+
+    def total(values):
+        return cv2.boxFilter(values, -1, (5, 5), normalize=False, borderType=cv2.BORDER_CONSTANT)
+
+    count = total((ratio > 0).astype('float32'))
+    scale = total(ratio) / np.maximum(count, 1)
+    proposal = prediction*scale
+    plane = st.local_consensus(anchors, proposal, window=13)
+    keep = (count >= 3) & (scale > .33) & (scale < 3) & (np.abs(plane-proposal) < .02)
+    candidate = np.where(keep, plane, 0.)
+    return np.where(st.reprojection_support(rows, images, candidate), candidate, 0.)
+
+
+def _recover(clouds, session, predicted, stride, accepted, rejected, revised):
+    """Append independently certified views. Existing stereo points always win a voxel."""
+    before = clouds['stereo']['after']
+    checked = before
+    refusals = []
+    dense = clouds.get('dense', {}).get('after')
+    if dense:
+        sections = list(dense[2]['sweeps'])
+        offset = len(dense[0])
+        colors = [dense[1]]
+        skipped = [r for r in dense[2]['rejected'] if r not in rejected]
+    for failure in rejected:
+        group = failure['indices']
+        rows, images = st.load(session, group)
+        try:
+            sweep, proof = st.recover_sweep(rows, images, accepted)
+        except st.NoSupport as error:
+            refusals.append(dict(indices=group, reason=str(error)))
+            continue
+
+        def consistent(xyz, rgb):
+            for other in accepted:
+                if len(xyz):
+                    keep = ~st.in_free_space(xyz, other.rows[1], other.depth)
+                    xyz, rgb = xyz[keep], rgb[keep]
+            return xyz, rgb
+
+        pts, rgb = consistent(sweep.points, sweep.rgb)
+        if len(pts) < max(256, .005*sweep.depth.size):
+            refusals.append(dict(indices=group, reason='Insufficient conflict-free stereo support'))
+            continue
+        updated = append_unique(checked, [(pts, rgb, group)])
+        section = updated[2]['sweeps'][-1]
+        if not section['count']:
+            refusals.append(dict(indices=group, reason='No unoccupied stereo cells'))
+            continue
+        del section['estimatedFill']
+        section['recovery'] = proof
+        checked = updated
+        if dense:
+            # Never fall back to global scaling on a recovered view.
+            # Require a supported local plane and a photometric check.
+            anchors = np.zeros_like(sweep.depth)
+            anchors[1::2] = sweep.depth[1::2]
+            local = supported_planes(anchors, predicted[group[1]], fill=False)
+            keep = st.reprojection_support(rows, images, local)
+            pts, rgb = consistent(*lift(rows[1], np.where(keep, local, 0.), images[1], stride))
+            if len(pts) < 128:
+                skipped.append(dict(indices=group, reason='Insufficient verified local model support'))
+                continue
+            revised.append(pts)
+            colors.append(rgb)
+            sections.append(dict(indices=group, offset=offset, count=len(pts), recovery=proof))
+            offset += len(pts)
+    xyz, rgb, meta = checked
+    info = dict(meta, originalPoints=len(before[0]), method='mapanything-recovered-stereo', rejected=refusals)
+    result = dict(stereo=dict(before=before, after=(xyz, rgb, info)))
+    if dense:
+        info = dict(dense[2], method='mapanything-recovered-local', sweeps=sections,
+                    rejected=skipped+refusals)
+        result['dense'] = dict(before=dense, after=(np.concatenate(revised), np.concatenate(colors), info))
+    return result
+
+
+def reconstruct(session, predictions, *, stride=4, recover=False):
     require(type(stride) is int and 1 <= stride <= 16, 'Invalid sampling stride')
     groups, predicted, verified, digest = load_inputs(session, predictions)
     sweeps, rejected = st.solve_sweeps(session, groups, precision=True)
@@ -154,7 +242,7 @@ def reconstruct(session, predictions, *, stride=4):
                       scaleMode=meta['scaleMode'], model=model.MODEL, revision=model.REVISION,
                       predictionsSha256=digest)
     base = xyz, colors, dict(meta, **provenance)
-    additions, dense, slices = [], [], []
+    additions, dense, slices, revised = [], [], [], []
     skipped = list(rejected)
     offset = 0
     for sweep in sweeps:
@@ -174,6 +262,10 @@ def reconstruct(session, predictions, *, stride=4):
             corrected = int((before[::stride, ::stride] != after[::stride, ::stride]).sum())
             slices.append(dict(indices=indices, offset=offset, count=len(rgb), stereoScale=factor, corrected=corrected))
             offset += len(rgb)
+            if recover:
+                local = narrow_correction(rows, images, sweep.depth, prediction)
+                z = np.where((after == before) & (local > 0), local, after)
+                revised.append(lift(row, z, images[1], stride)[0])
         fill = repair(rows, images, sweep.depth, prediction)
         extra, rgb = lift(row, fill, images[1], 1)
         for other in sweeps:
@@ -187,13 +279,15 @@ def reconstruct(session, predictions, *, stride=4):
         info = dict(provenance, sweeps=slices, rejected=skipped, stride=stride)
         clouds['dense'] = dict(before=(original, rgb, dict(info, method='mapanything-stereo-scaled')),
                                after=(refined, rgb, dict(info, method='mapanything-stereo-local')))
+    if recover:
+        clouds = _recover(clouds, session, predicted, stride, sweeps, rejected, revised)
     model.confirm_source(session, verified)
     return clouds
 
 
-def export(session, predictions, output, *, stride=4):
+def export(session, predictions, output, *, stride=4, recover=False):
     require(not output.exists() and not output.is_symlink(), 'Output already exists')
-    clouds = reconstruct(session, predictions, stride=stride)
+    clouds = reconstruct(session, predictions, stride=stride, recover=recover)
     with tempfile.TemporaryDirectory(prefix='.support-', dir=output.parent) as temp:
         root = Path(temp)
         for kind, pair in clouds.items():
@@ -211,6 +305,7 @@ if __name__ == '__main__':
     for name in ('session', 'predictions', 'output'):
         parser.add_argument(name, type=Path)
     parser.add_argument('--stride', default=4, type=int, help='Dense cloud sampling interval in source pixels')
+    parser.add_argument('--recover', action='store_true', help='Compare the existing local fits with verified recovery')
     args = parser.parse_args()
-    result = export(args.session, args.predictions, args.output, stride=args.stride)
+    result = export(args.session, args.predictions, args.output, stride=args.stride, recover=args.recover)
     print(json.dumps({key: {k: len(v[0]) for k, v in pair.items()} for key, pair in result.items()}))

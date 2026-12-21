@@ -9,6 +9,7 @@ export interface RoomSource {
   jobs: string
   latest?: RoomJob
   built: boolean
+  priorities?: string
   downloads: RoomDownload[]
 }
 
@@ -38,8 +39,33 @@ export function roomSource(
     jobs: '/worlds/' + encodeURIComponent(slug) + '/jobs',
     latest,
     built,
+    priorities: maskPriorities(scanId, jobs),
     downloads: roomDownloads(primary, scanId, jobs),
   }
+}
+function maskPriorities(scanId: string, jobs: RoomJob[]) {
+  const job = jobs
+    .filter((j) => j.type === 'grounded-sam2' && j.scanId === scanId)
+    .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))[0]
+  if (job?.status !== 'completed' || job.outcome === 'skipped') return
+  const meta = job.artifacts?.find((a) => a.type === 'grounded-sam2-output')?.metadata
+  const attention = meta?.attention as Record<string, unknown> | undefined
+  const frames = meta?.frames
+  if (!attention || typeof frames !== 'number' || !Number.isInteger(frames) || frames < 1 || frames > 16)
+    return
+  const { rare, weak, directions } = attention
+  const remote = meta?.remoteFrames
+  if (
+    ![rare, weak, directions, remote].every(
+      (n) => typeof n === 'number' && Number.isInteger(n) && n >= 0 && n <= frames,
+    )
+  )
+    return
+  return [
+    remote ? 'Pool processed ' + remote + ' of ' + frames + ' frames.' : 'Processed locally.',
+    'Priority views included ' + rare + ' with uncommon labels and ' + weak + ' with uncertain detections.',
+    directions + (directions === 1 ? ' additional camera direction sampled.' : ' additional camera directions sampled.') + ' Counts may overlap.',
+  ].join(' ')
 }
 export function roomArtifact(job: RoomJob, model: string) {
   if (job.status === 'completed' && job.outcome !== 'skipped')
@@ -59,6 +85,8 @@ export function roomStatus(job: RoomJob | undefined, model: string) {
   const file = roomArtifact(job, model)
   if (!file) return 'Could not verify the room file. Check processing in the editor.'
   const note = file.metadata?.fieldNote
+  if (file.metadata?.mapAnything === 'unavailable')
+    return 'Room saved. No photo estimate. Check the worker and capture three overlapping, calibrated views.'
   return typeof note === 'string' ? note : ''
 }
 
@@ -84,7 +112,13 @@ export function roomDownloads(primary: string, scanId: string, jobs: RoomJob[]):
     if (job?.artifacts?.some((file) => file.type === type && file.url === url))
       downloads.push({ type, url, label, description })
   }
-  offer(room, 'room-estimate', primary + '/estimate.glb', 'MapAnything · GLB', 'Experimental points from photos. Use the measured room for dimensions.')
+  offer(
+    room,
+    'room-estimate',
+    primary + '/estimate.glb',
+    'MapAnything · GLB',
+    'Experimental points from photos. Use the measured room for dimensions.',
+  )
   offer(room, 'room-obj', primary + '/room.obj.zip', 'OBJ · ZIP', 'Mesh and materials for 3D tools')
   offer(room, 'room-fbx', primary + '/room.fbx', 'FBX', 'Mesh for animation and game engines')
   offer(room, 'room-usdz', primary + '/room.usdz', 'USDZ', 'Preview the room on Apple devices')

@@ -1,5 +1,7 @@
 # Spatial memory and reconstruction replay
 
+For the editor, see [Ask and compare visits](ask-visit-memory.md). For saved photo checks, see [landmark recovery](landmark-recovery.md).
+
 Open **Scans → Compare visits** in an editable Place to inspect the two observations of a Thing. For a supported sighting, the saved assistant can answer “What was near it?” The [MCP contract](../operations/SPATIAL_MCP.md#find-what-was-nearby) describes how to look around a dated observation. A missing object, a manual placement or two photos from different tracking frames do not prove movement.
 
 ## How evidence moves through Scan
@@ -46,6 +48,56 @@ node scripts/replay-camera-path.mjs "$ROOMS" "$WORK/tracked" "$WORK/paths"
 ~~~
 
 Open paths/index.html locally. The camera view is the recorded left-eye photo. The path and floor plan come from the simulator. A projected gap is a suggestion for another view. Incomplete geometry may hide an occluder. Do not count a projection as a photographed patch. Keep the folder private as it contains every source image.
+
+## Recover a wall from a saved WebXR walk
+
+Use the [local support command](../../scripts/mapanything_support.py) when several headings contain mostly flat surfaces. It works with the original calibrated JPEGs and keyframes in `SESSION` and [posed MapAnything predictions](mapanything.md#run-on-selected-images) in `WORK/candidate`. The web download alone lacks the per-frame predictions. Recovery stays offline and writes to a fresh directory. It does not replace a saved room, a measured floor plan or the server's GLB.
+
+Choose two to four disjoint triplets in increasing capture order with one metric WebXR run and tracking epoch. Each triplet needs a centre photograph and a mostly sideways step of 4–50 cm on each side, with similar orientation and sufficient shared texture. Supply matching per-frame calibration and images no larger than 960 pixels on either axis. Use `--mode posed --group-size 3` when making predictions. Reserve at least two textured sweeps with real depth variation. The solver cannot use a stationary panorama or a walk with only ambiguous planes.
+
+~~~sh
+umask 077
+"$PY" scripts/mapanything_support.py "$SESSION" "$WORK/candidate" "$WORK/recovered" --recover
+~~~
+
+Inspect the coloured point clouds in a GLB viewer. Each `*-before.glb` reproduces the corresponding [existing local solver](mapanything.md#repair-local-scale-and-inspect-stereo-gaps-offline) result. Each `*-after.glb` is an experimental estimate.
+
+- **Stereo** retains every existing point. It can add a rejected heading only after the original depth, image and silhouette checks. A second coherent depth patch or an independently accepted view of the same extended plane must resolve the ambiguity. A recovered heading cannot vouch for another one. Conflicts with observed free space and previously occupied centimetre cells are excluded.
+- **Dense** additionally checks narrow patches on existing rays against nearby stereo anchors and both side photos. On a recovered heading it keeps only locally supported, photo-verified model rays. The solver can omit the dense pair when no original view supports model scaling.
+
+The GLB node extras record each recovered sweep under `sweeps[].recovery` and any remaining refusal under `rejected`. If a heading still fails, include a textured corner and a nearby object on the next sideways pass. The [CLI regression](../../tests/unit/python/test_mapanything_support.py) runs a separate process against a saved synthetic walk with arbitrary indices, a stubbed neural predictor and no reference images. It checks both GLB pairs and rejects a changed source photo. The [geometry tests](../../tests/unit/python/test_webxr_stereo.py) also cover uniform pans, clutter, line-like witnesses and repeated or mixed tracking frames.
+
+~~~sh
+"$PY" -B -m unittest discover -s tests/unit/python -p test_mapanything_support.py -v
+"$PY" -B -m unittest discover -s tests/unit/python -p test_webxr_stereo.py -v
+~~~
+
+### Score the same rays and recovered views separately
+
+For a simulator replay, first [generate and score the original local comparison](mapanything.md#repair-local-scale-and-inspect-stereo-gaps-offline) under `WORK/coverage`. Keep the original poses, filenames, predictions and default four-pixel stride. Freeze all new GLBs before scoring.
+
+~~~sh
+mkdir "$WORK/recovery"
+for fixture in "$WORK"/sweeps/*
+do
+  name=$(basename "$fixture")
+  "$PY" scripts/mapanything_support.py "$fixture/session" "$WORK/mapped/$name" \
+    "$WORK/recovery/$name" --recover || exit 1
+done
+"$PY" tests/support/score-mapanything-support.py "$WORK/sweeps" "$WORK/mapped" \
+  "$WORK/recovery" --previous "$WORK/coverage"
+~~~
+
+The [scorer](../../tests/support/score-mapanything-support.py) checks the previous GLB digests, original camera rays, contributing headings and reference cell counts. Read `matchedAfter` for estimates on original rays, `newRays` for the extra headings and `newCells` for their additional unique coverage. Avoid adding coverage percentages from overlapping views.
+
+In the nine-room development replay, all 36 headings contributed after recovery, up from 30. The inputs were the same 108 rendered views and frozen predictions. Each 2 cm reference cell counts once when a sample falls within 25 mm of its reference. Results below weight rooms by reference cell count.
+
+| Estimate | Before | Same rays after correction | With recovered views | Errors over 10 cm on original rays | New rays with errors over 10 cm |
+|---|---:|---:|---:|---:|---:|
+| Stereo | 23.38% | 23.38% | 26.67% | 0 → 0 of 494,007 | 0 of 67,931 |
+| Dense | 23.93% | 24.71% | 27.71% | 153,075 → 149,062 of 512,091 | 0 of 44,358 |
+
+Corridor recovered both missing views. Stereo coverage rose from 7.21% to 18.74% and dense coverage from 5.50% to 15.85%. Large gaps remain. These fixtures informed development and share geometry with the renderer. The replay cannot establish precision on unfamiliar rooms, moving objects or real hardware.
 
 ## Send the first triplet through a disposable server
 

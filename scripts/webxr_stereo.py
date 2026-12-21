@@ -239,6 +239,10 @@ def fuse(rows, images, *, precision=False):
 
 
 def fuse_with_disagreement(rows, images, *, precision=False):
+    return _match(rows, images, precision=precision)[:5]
+
+
+def _match(rows, images, *, precision, defer_plane=False):
     k, pos, rot = camera(rows[1])
     offsets = [(camera(row)[1] - pos) @ rot[:, 0] for row in (rows[0], rows[2])]
     require(offsets[0]*offsets[1] < 0, 'Need a view on either side of the centre')
@@ -258,7 +262,8 @@ def fuse_with_disagreement(rows, images, *, precision=False):
         plane = np.linalg.lstsq(pixels[keep], 1/z[keep], rcond=None)[0]
         error = np.abs(z*(pixels @ plane) - 1)
         keep = error <= np.percentile(error, 90)
-    if np.percentile(error, 90) <= .02:
+    dominant = plane if np.percentile(error, 90) <= .02 else None
+    if dominant is not None and not defer_plane:
         raise NoSupport('Cannot distinguish a flat pan from depth')
     if precision:
         depth = precision_consensus(seeds, ca, cb, k[0, 0]*min(map(abs, offsets)))
@@ -278,7 +283,7 @@ def fuse_with_disagreement(rows, images, *, precision=False):
         scale = k[0, 0]*min(map(abs, offsets))
         disagreement = np.zeros_like(depth, dtype='float32')
         disagreement[y, x] = scale*np.abs(1/ca[y, x] - 1/cb[y, x])
-    return points, images[1][y, x], depth, a, disagreement
+    return points, images[1][y, x], depth, a, disagreement, dominant
 
 
 def in_free_space(points, row, depth):
@@ -509,6 +514,122 @@ def combine(sweeps, rejected):
     return xyz[kept], colours[kept], provenance
 
 
+def _checked_sweep(rows, images, *, precision, defer_plane=False):
+    xyz, rgb, depth, _, disagreement, dominant = _match(
+        rows, images, precision=precision, defer_plane=defer_plane)
+    surface = supported_patch(depth)
+    signal = distinguishable(rows, images[1], depth, surface=surface if precision else None)
+    supported = signal & surface
+    verified = supported & reprojection_support(rows, images, depth)
+    keep = silhouette_support(verified, surface, disagreement) if precision else verified
+    samples = keep[depth > 0]
+    count = int(samples.sum())
+    if count < max(256, .005*depth.size):
+        raise NoSupport('Insufficient multi-view surface support')
+    strong, solid = int(signal.sum()), int(supported.sum())
+    clear = int(verified.sum()) if precision else count
+    # Rank before filtering, so the support cannot improve merely by
+    # removing inconsistent neighbours from a candidate's patch.
+    error = patch_error(depth, surface)[keep] if precision else None
+    return Sweep(rows, xyz[samples], rgb[samples], np.where(keep, depth, 0),
+                 len(xyz)-strong, strong-solid, solid-clear,
+                 clear-count if precision else None, error), dominant
+
+
+def _plane_stats(points):
+    """Normal and three RMS spreads in metres, thinnest first."""
+    eig, vectors = np.linalg.eigh(np.cov(points.T))
+    return points.mean(axis=0), vectors[:, 0], np.sqrt(np.maximum(0., eig))
+
+
+def _confirmed_patch(points, patch):
+    """Check the same extended plane in a second, independently accepted sweep.
+
+    The two sets of rays need not see the exact same pixels. Fit the donor
+    patch separately before fitting the union, so a large target cannot
+    outvote an incompatible, line-like or thick donor patch.
+    """
+    origin, n, rms = _plane_stats(points)
+    # Prefer a tight inlier band to exclude clutter. A small normal error
+    # can move an entire distant patch outside it. In that case the broader
+    # search must still pass the same angular, thickness and joint checks.
+    gap = np.abs((patch-origin) @ n)
+    overlap = patch[gap < .02]
+    if len(overlap) < 512:
+        overlap = patch[gap < .05]
+    if len(overlap) < 512 or rms[0] > .012 or rms[1] < .05:
+        return None
+    _, m, other = _plane_stats(overlap)
+    cosine = abs(float(n @ m))
+    # Uniform clutter sliced at +/-20 mm already has an RMS of 11.55 mm
+    # along this axis. Require a thinner surface before testing the union.
+    if cosine < np.cos(np.radians(8)) or other[0] > .009 or other[1] < .05:
+        return None
+    # Equal numbers from both views, sampled deterministically across each raster.
+    count = min(2048, len(points), len(overlap))
+    sample = np.concatenate([a[np.linspace(0, len(a)-1, count, dtype=int)] for a in (points, overlap)])
+    _, _, joint = _plane_stats(sample)
+    if joint[0] <= .012:
+        return dict(kind='shared-plane', support=len(overlap), rmsM=float(joint[0]),
+                    angleDeg=float(np.degrees(np.arccos(min(1., cosine)))))
+
+
+def recover_sweep(rows, images, accepted):
+    """Reconsider a dominant-plane rejection, never relaxing per-ray precision filters.
+
+    A camera pan can imitate a planar homography. Require independently
+    established tracking geometry plus either a separate, coherent relief
+    feature or an extended plane seen in another original heading. Never
+    pass a newly recovered view into this function as a witness.
+    """
+    require(len(rows) == 3, 'Need three frames per sweep')
+    require(len(accepted) >= 2, 'Need two independent original sweeps')
+    centre = rows[1]
+    indices = set()
+    for triplet in [rows] + [other.rows for other in accepted]:
+        require(len(triplet) == 3, 'Need three frames per sweep')
+        for record in triplet:
+            require(record['index'] not in indices and record['arRunId'] == centre['arRunId']
+                    and record['epoch'] == centre['epoch'], 'Need distinct views in one tracking frame')
+            indices.add(record['index'])
+    sweep, plane = _checked_sweep(rows, images, precision=True, defer_plane=True)
+    if plane is None:
+        raise NoSupport('Not a dominant-plane rejection')
+    k, pos, rot = camera(centre)
+    scale = k[0, 0]*min(abs((camera(rows[i])[1]-pos) @ rot[:, 0]) for i in (0, 2))
+    # Convert the original inverse-depth fit into a world plane.
+    normal = rot @ k.T @ plane
+    distance = ((sweep.points-pos) @ normal - 1) / np.linalg.norm(normal)
+    planar = sweep.points[np.abs(distance) < .025]
+    if len(planar) < max(512, .7*len(distance)):
+        raise NoSupport('Unstable dominant plane')
+    y, x = np.nonzero(sweep.depth)
+    disparity = scale / sweep.depth[y, x]
+    residual = disparity - scale*(plane[0]*x + plane[1]*y + plane[2])
+    for sign in (-1, 1):
+        # A thin border strip or scattered mismatches cannot serve as a
+        # second surface. Require distinct depth on actual stereo rays.
+        mask = np.zeros(sweep.depth.shape, 'uint8')
+        mask[y, x] = (sign*distance > .05) & (sign*residual < -1.5)
+        core = cv2.erode(mask, np.ones((5, 5), 'uint8'), borderType=cv2.BORDER_CONSTANT, borderValue=0)
+        stats = cv2.connectedComponentsWithStats(core)[2][1:]
+        area = int(np.max(stats[:, -1], initial=0))
+        if area >= max(256, .001*mask.size):
+            return sweep, dict(kind='secondary-surface', support=area)
+    # A uniform image shift alone is insufficient, even next to a wall.
+    lo, hi = np.percentile(disparity, [10, 90])
+    if hi-lo >= 2.:
+        for other in accepted:
+            row = other.rows[1]
+            _, origin, basis = camera(row)
+            if np.linalg.norm(pos-origin) < .20 or rot[:, 2] @ basis[:, 2] > np.cos(np.radians(15)):
+                continue
+            proof = _confirmed_patch(planar, other.points)
+            if proof is not None:
+                return sweep, dict(proof, witness=row['index'])
+    raise NoSupport('No independent support for dominant plane')
+
+
 def solve_sweeps(folder, groups, *, precision=False):
     """Only disjoint triplets of a single saved session, AR run and tracking epoch."""
     require(2 <= len(groups) <= 4, 'Choose two to four sweeps')
@@ -524,27 +645,11 @@ def solve_sweeps(folder, groups, *, precision=False):
         require(frame is None or frame == current, 'Sweeps must share a tracking frame')
         frame = current
         try:
-            xyz, rgb, depth, _, disagreement = fuse_with_disagreement(rows, images, precision=precision)
-            surface = supported_patch(depth)
-            signal = distinguishable(rows, images[1], depth, surface=surface if precision else None)
-            supported = signal & surface
-            verified = supported & reprojection_support(rows, images, depth)
-            keep = silhouette_support(verified, surface, disagreement) if precision else verified
-            samples = keep[depth > 0]
-            count = int(samples.sum())
-            if count < max(256, .005*depth.size):
-                raise NoSupport('Insufficient multi-view surface support')
+            sweep, _ = _checked_sweep(rows, images, precision=precision)
         except NoSupport as error:
             rejected.append(dict(indices=group, reason=str(error)))
             continue
-        strong, solid = int(signal.sum()), int(supported.sum())
-        clear = int(verified.sum()) if precision else count
-        # Rank before filtering, so the support cannot improve merely by
-        # removing inconsistent neighbours from a candidate's patch.
-        error = patch_error(depth, surface)[keep] if precision else None
-        sweeps.append(Sweep(rows, xyz[samples], rgb[samples], np.where(keep, depth, 0),
-                            len(xyz)-strong, strong-solid, solid-clear,
-                            clear-count if precision else None, error))
+        sweeps.append(sweep)
     if len(sweeps) < 2:
         raise NoSupport('Need two supported sweeps')
     return sweeps, rejected

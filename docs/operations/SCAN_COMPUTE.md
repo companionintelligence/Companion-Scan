@@ -89,3 +89,11 @@ node --test tests/unit/server/{compute_pool,quest_auto_train,quest_enrichment,wo
 ```
 
 The [packet and scheduling tests](../../tests/unit/server/compute_pool.test.ts) cover bounded transfers, file paths, cancellation, fallback and roster validation. The [Quest enrichment tests](../../tests/unit/server/quest_enrichment.test.ts) cover owner checks, deletion, restart recovery and preserving native observations.
+
+### Review priority views
+
+A pooled indoor cross-check or fixed-vocabulary mask job reserves at least half its selection budget for coverage. It favors sharp frames with uncommon labels, low scores or directions missing from the sampled walk. Uncommon means infrequent in this capture. A new camera direction alone cannot establish missing geometry. Where registered depth is available, overlapping pairs and measured surface gaps govern the indoor pass. The priority score can prefer one supported partner. It cannot add an unsupported pair.
+
+Open a saved scan in Explore and expand **How views were selected** after processing. The counts may overlap. The pool figure counts frames whose returned evidence the coordinator accepted. A local retry never counts as remote work. Camera poses, local labels and priorities remain with the coordinator. No new inference service or pool permission is enabled.
+
+See [sampling cases](../../tests/unit/node/indoor_sampling.test.ts), [packet checks](../../tests/unit/server/compute_pool.test.ts), [depth selection](../../tests/unit/python/test_indoor_sampling.py) and [Explore tests](../../tests/mock-explore-room-model.spec.ts).

@@ -69,6 +69,50 @@ class WebXRStereo(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'support|flat pan'):
                 stereo.fuse(rows, pictures)
 
+    def test_plane_witness_must_be_a_surface_not_a_line_or_intersection(self):
+        y, x = np.indices((40, 42))
+        front = np.column_stack((x.ravel()*.01, y.ravel()*.01, np.full(x.size, 2.)))
+        proof = stereo._confirmed_patch(front, front + [1., 0., .005])
+        self.assertEqual(proof['kind'], 'shared-plane')
+        self.assertLess(proof['rmsM'], .005)
+        self.assertIsNone(stereo._confirmed_patch(front, front[:500]))
+        self.assertIsNone(stereo._confirmed_patch(front, front + [0., 0., .08]))
+        line = front.copy()
+        line[:, 1] = 0.
+        self.assertIsNone(stereo._confirmed_patch(front, line))
+        crossing = front.copy()
+        crossing[:, 2] += .2*(front[:, 1]-.2)
+        self.assertIsNone(stereo._confirmed_patch(front, crossing))
+        clutter = front.copy()
+        clutter[:, 2] += np.random.default_rng(12).uniform(-.019, .019, len(front))
+        self.assertIsNone(stereo._confirmed_patch(front, clutter))
+
+    def test_recovery_requires_independent_sweeps_and_real_relief_for_a_frontal_plane(self):
+        groups = self.add_second_sweep(4.)
+        witnesses, rejected = stereo.solve_sweeps(self.root, groups, precision=True)
+        self.assertFalse(rejected)
+        rows = [dict(r, index=r['index']+6) for r in self.rows[:3]]
+        pan = [np.roll(self.rgb, -12*step, axis=1) for step in (-1, 0, 1)]
+        with self.assertRaisesRegex(stereo.NoSupport, 'independent support'):
+            stereo.recover_sweep(rows, pan, witnesses)
+        with self.assertRaisesRegex(ValueError, 'two independent'):
+            stereo.recover_sweep(rows, pan, witnesses[:1])
+        with self.assertRaisesRegex(ValueError, 'distinct views'):
+            stereo.recover_sweep(rows, pan, witnesses[:1]*2)
+        with self.assertRaisesRegex(ValueError, 'tracking frame'):
+            stereo.recover_sweep([dict(r, epoch=3) for r in rows], pan, witnesses)
+        # A small, separately translated patch below the default 10% trim.
+        region = np.s_[88:152, 128:192]
+        for step, im in zip((-1, 0, 1), pan):
+            im[region] = np.roll(self.rgb, -6*step, axis=1)[region]
+        with self.assertRaisesRegex(stereo.NoSupport, 'flat pan'):
+            stereo.fuse(rows, pan, precision=True)
+        sweep, proof = stereo.recover_sweep(rows, pan, witnesses)
+        self.assertEqual(proof['kind'], 'secondary-surface')
+        self.assertGreater(proof['support'], 256)
+        z = sweep.depth[region]
+        self.assertAlmostEqual(np.median(z[z > 0]), 3.2, places=2)
+
     def test_low_contrast_depth_between_features_requires_real_matches(self):
         rows, _ = self.load()
         # Faint detail on two planes, with small distinct patches every
