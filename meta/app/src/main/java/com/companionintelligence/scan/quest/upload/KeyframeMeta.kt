@@ -38,6 +38,9 @@ data class KeyframeMeta(
     val sourceHeight: Int,
     /** Camera2 LENS_DISTORTION coefficients when reported by the device. */
     val distortion: FloatArray? = null,
+    val arRunId: String? = null,
+    /** Camera2 fixed-focus calibration mapped to this JPEG and a measured camera-to-head pose. */
+    val fixedLensPose: Boolean = false,
 ) {
     fun toJson(tags: List<FrameTag> = emptyList()): String {
         require(index in 0..MAX_INDEX) { "index must be 0…$MAX_INDEX (server/main.ts MAX_KEYFRAMES_PER_SESSION)" }
@@ -64,6 +67,10 @@ data class KeyframeMeta(
                 }
             }
             put("epoch", epoch)
+            if (arRunId != null) {
+                require(arRunId.isNotBlank() && arRunId.length <= 256)
+                put("arRunId", arRunId)
+            }
             put("scaleMode", "native-metric")
             if (tags.isNotEmpty()) putJsonArray("frameTags") {
                 tags.take(8).forEach { tag ->
@@ -85,6 +92,10 @@ data class KeyframeMeta(
                 put("fy", intrinsics.fy)
                 put("cx", intrinsics.cx)
                 put("cy", intrinsics.cy)
+                if (fixedLensPose && arRunId != null) {
+                    put("perFrame", true)
+                    put("calibrationSource", "camera2-fixed-focus")
+                }
                 if (validDistortion != null) {
                     putJsonArray("distortion") {
                         validDistortion.forEach { coeff -> add(coeff.toDouble()) }
@@ -105,6 +116,8 @@ data class KeyframeMeta(
             intrinsics == other.intrinsics &&
             sourceWidth == other.sourceWidth &&
             sourceHeight == other.sourceHeight &&
+            arRunId == other.arRunId &&
+            fixedLensPose == other.fixedLensPose &&
             (distortion contentEquals other.distortion)
     }
 
@@ -118,6 +131,8 @@ data class KeyframeMeta(
         result = 31 * result + sourceWidth
         result = 31 * result + sourceHeight
         result = 31 * result + (distortion?.contentHashCode() ?: 0)
+        result = 31 * result + (arRunId?.hashCode() ?: 0)
+        result = 31 * result + fixedLensPose.hashCode()
         return result
     }
 

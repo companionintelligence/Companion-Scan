@@ -35,6 +35,25 @@ class TestMapAnything(unittest.TestCase):
                 pose=dict(position=dict(x=i*.25, y=1, z=0), rotation=dict(x=0, y=0, z=0, w=1))))
         self.write()
 
+    def test_quest_fixed_focus_contract(self):
+        fixture = root / "meta/app/src/test/resources/quest-keyframe.json"
+        for i in range(3):
+            row = json.loads(fixture.read_text())
+            row["index"] = i
+            row["file"] = self.rows[i]["file"]
+            row["pose"]["position"]["x"] += i * .1
+            Image.new("RGB", (1280, 960)).save(self.session / row["file"])
+            self.rows[i] = row
+        self.write()
+        views, _, frame = worker.read_views(self.session, [0, 1, 2], "posed")
+        self.assertEqual(frame["arRunId"], "quest-test-1")
+        self.assertAlmostEqual(frame["baselineM"], .2)
+        self.assertEqual(views[0]["intrinsics"][0, 0], 870)
+        del self.rows[1]["intrinsics"]["perFrame"]
+        self.write()
+        with self.assertRaisesRegex(ValueError, "per-frame lens"):
+            worker.read_views(self.session, [0, 1, 2], "posed")
+
     def write(self):
         (self.session / "keyframes.jsonl").write_text("".join(json.dumps(r)+"\n" for r in self.rows))
 
