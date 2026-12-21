@@ -1,4 +1,6 @@
 import { RescanGuide, type GuideSample, type GuideTarget } from '../../capture/rescan-guide.ts'
+import type { RescanPatch } from '../../capture/rescan-patches.ts'
+import type { GuideTile } from '../../capture/footprint-tiles.ts'
 import { h } from './dom.ts'
 
 // Keep local keys out of DOM attributes. A new HUD never inherits a previous walk's guide.
@@ -11,6 +13,7 @@ export function mountRescanGuide(
   read: () => GuideSample | null,
   focus: (keys: string[]) => void,
   list: (keys: string[]) => void,
+  mark?: (patch?: RescanPatch, tile?: GuideTile) => void,
 ) {
   const doc = hud.ownerDocument
   const title = h(doc, 'strong', 'fp-guide-title')
@@ -35,6 +38,7 @@ export function mountRescanGuide(
     card.classList.toggle('has-matches', matches.length > 0)
   }
   function close() {
+    mark?.()
     targets.delete(card)
     guide = undefined
     next = false
@@ -46,6 +50,7 @@ export function mountRescanGuide(
     if (!guide) return
     const view = sample && guide.update(sample)
     if (!view) return close()
+    mark?.(view.patch, view.tile)
     if (view.target) targets.set(card, view.target)
     else targets.delete(card)
     setMatches(view.keys)

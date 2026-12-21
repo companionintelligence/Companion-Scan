@@ -1,0 +1,149 @@
+import type { ScenePlane, Vec3 } from '../world/types.ts'
+import type { Pose } from '../ar/provider.ts'
+import { cross, dot, isUsablePose, length, normalize, pointInPolygon, poseApply, poseInverseApply, sub } from '../ar/scene-geometry.ts'
+import { projectToFrame, type ProjectableFrame } from '../shared/frame-projection.ts'
+import { blockedByDepth, type CoverageDepth } from './coverage-depth.ts'
+
+export type PhotoLens = ProjectableFrame & { grid?: CoverageDepth, requested?: number }
+
+export interface RescanPatch {
+  key: string
+  label: string
+  point: Vec3
+  planeId: string
+  epoch: number
+  run: string
+  /** Last request begun before guidance, including photos awaiting upload. */
+  since: number
+  /** A previous clear view for parallax, or an obstructed view to look around. */
+  origin?: Vec3
+  need: 'frame' | 'angle' | 'obstructed'
+}
+
+export interface PatchSource {
+  choose(skip: ReadonlySet<string>): RescanPatch | undefined
+  check(patch: RescanPatch): { title: string, detail: string, done?: boolean, changed?: boolean }
+}
+
+// A photo projection alone says nothing about depth. Never use an invalid
+// registered sample to explain away a known obstruction or claim depth.
+function sighting(lens: PhotoLens, target: Vec3) {
+  const hit = projectToFrame(lens, target, { farM: 16 })
+  if (!hit) return
+  const x = hit.u / lens.intrinsics.width, y = hit.v / lens.intrinsics.height
+  if (Math.min(x, y, 1-x, 1-y) <= .06) return
+  const grid = lens.grid
+  if (!grid) return 'image'
+  if (blockedByDepth(grid, x, y, hit.depthM)) return 'blocked'
+  const mm = grid.farthest[Math.floor(y * grid.height) * grid.width + Math.floor(x * grid.width)]
+  if (!mm || Math.abs(mm / 1000 - hit.depthM) > Math.max(.15, .06 * hit.depthM)) return 'uncertain'
+  return 'supported'
+}
+
+// A real change of viewpoint around this point. A forward step, turn in
+// place or long hop between rooms is insufficient even if both cameras see it.
+function sideView(point: Vec3, origin: Vec3, other: Vec3) {
+  const shift = sub(other, origin)
+  const a = normalize(sub(point, origin)), b = normalize(sub(point, other))
+  return !!a && !!b && length(shift) <= 1 && length(cross(a, shift)) >= .30 &&
+    dot(a, b) > 0 && length(cross(a, b)) >= Math.sin(3 * Math.PI / 180)
+}
+
+const labels = new Set(['wall', 'floor', 'ceiling', 'table', 'desk', 'counter', 'shelf'])
+function usable(p: ScenePlane, epoch: number) {
+  return !!p.id && (p.epoch ?? 0) === epoch && !!p.semanticLabel && labels.has(p.semanticLabel) &&
+    isUsablePose(p.pose) && Number.isFinite(p.areaM2) && p.areaM2 > .25 && p.polygon?.length >= 3
+}
+
+function contains(plane: ScenePlane, point: Vec3) {
+  const local = poseInverseApply(plane.pose, point)
+  return Math.abs(local.y) <= .05 && pointInPolygon(local.x, local.z, plane.polygon)
+}
+
+// The same four inset samples as RoomPhotoViews. For an L-shaped room
+// interpolation may fall outside the polygon. Never ask for that spot.
+function* candidates(plane: ScenePlane) {
+  let cx = 0, cz = 0
+  const n = plane.polygon.length
+  for (const [x,z] of plane.polygon) { cx += x/n; cz += z/n }
+  for (let i = 0; i < Math.min(n, 4); i++) {
+    const [u,v] = plane.polygon[Math.floor(i*n/Math.min(n, 4))]
+    const x = .4*cx + .6*u, z = .4*cz + .6*v
+    if (pointInPolygon(x, z, plane.polygon))
+      yield { key: JSON.stringify([plane.id, plane.semanticLabel, i]), point: poseApply(plane.pose, { x, y: 0, z }) }
+  }
+}
+
+// Derive the live cue in camera coordinates. Only acknowledged camera
+// images below can advance the goal. Aiming at the patch is never enough.
+function cue(pose: Pose | null, patch: RescanPatch) {
+  if (!pose || !isUsablePose(pose)) return 'Hold still to find the spot.'
+  const { x, y, z } = poseInverseApply(pose, patch.point)
+  if (z >= 0 && Math.abs(y) < .85 * Math.hypot(x, y, z))
+    return Math.abs(x) < .12 * Math.hypot(x, y, z) ? 'Turn around slowly.' : x < 0 ? 'Turn left slowly.' : 'Turn right slowly.'
+  if (Math.max(Math.abs(x), Math.abs(y)) > -.18*z)
+    return Math.abs(x) > Math.abs(y) ? x < 0 ? 'Turn left slowly.' : 'Turn right slowly.'
+      : y < 0 ? 'Tilt down slowly.' : 'Tilt up slowly.'
+  if (patch.origin && !sideView(patch.point, patch.origin, pose.position)) return 'If clear, step to the side.'
+  return 'Hold steady on this spot.'
+}
+
+/** The caller supplies only sharp, acknowledged metric lenses in this tracking frame. */
+export function rescanPatches(
+  planes: readonly ScenePlane[], lenses: readonly PhotoLens[], epoch: number, run: string,
+  requested: number, pose: Pose | null,
+): PatchSource {
+  return {
+    choose(skip) {
+      let angle: RescanPatch | undefined
+      for (const plane of planes.slice(0, 64)) {
+        if (!usable(plane, epoch)) continue
+        for (const { key, point } of candidates(plane)) {
+          if (skip.has(key)) continue
+          let first: Vec3 | undefined, blocked: Vec3 | undefined, enough = false
+          for (const lens of lenses) {
+            const seen = sighting(lens, point)
+            if (!seen) continue
+            if (seen === 'blocked') { blocked = lens.pose.position; continue }
+            if (seen === 'uncertain') continue
+            if (seen === 'supported' || (first && sideView(point, first, lens.pose.position))) {
+              enough = true
+              break
+            }
+            first ??= lens.pose.position
+          }
+          if (enough) continue
+          const base = { key, point, epoch, run, label: plane.semanticLabel!, planeId: plane.id, since: requested }
+          if (!first) return { ...base, need: blocked ? 'obstructed' : 'frame', origin: blocked }
+          angle ??= { ...base, need: 'angle', origin: first }
+        }
+      }
+      return angle
+    },
+    check(target) {
+      const plane = planes.find(p => p.id === target.planeId)
+      if (target.run !== run || target.epoch !== epoch || !plane || !usable(plane, epoch) ||
+          plane.semanticLabel !== target.label || !contains(plane, target.point)) {
+        return { title: 'Room map changed', detail: 'Skip to pick a new spot.', changed: true }
+      }
+      let blocked = target.need === 'obstructed' ? target.origin : undefined
+      let unsure = false
+      for (const lens of lenses) {
+        if (lens.requested === undefined || lens.requested <= target.since) continue
+        const seen = sighting(lens, target.point)
+        if (!seen) continue
+        if (seen === 'blocked') { blocked ??= lens.pose.position; continue }
+        if (seen === 'uncertain' || (blocked && seen !== 'supported')) { unsure = true; continue }
+        if (blocked && !sideView(target.point, blocked, lens.pose.position)) continue
+        if (target.origin && !sideView(target.point, target.origin, lens.pose.position)) continue
+        return {
+          title: target.need === 'angle' ? 'Second angle saved' : 'Photo saved',
+          detail: target.label + (seen === 'supported' ? ' · Photo and depth agree' : ' · In frame, depth unverified'),
+          done: true,
+        }
+      }
+      const reason = unsure ? 'Depth unclear' : blocked ? 'View blocked' : target.need === 'angle' ? 'Need side view' : 'Need photo'
+      return { title: cue(pose, blocked ? { ...target, origin: blocked } : target), detail: target.label + ' · ' + reason }
+    },
+  }
+}

@@ -1,0 +1,156 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { RoomPhotoViews, type AcceptedView } from '../../../src/capture/room-photo-views.ts'
+import { RescanGuide, type GuideSample } from '../../../src/capture/rescan-guide.ts'
+import { coverageDepth } from '../../../src/capture/coverage-depth.ts'
+import { planeOutline } from '../../../src/ar/scene-geometry.ts'
+import type { ScenePlane } from '../../../src/world/types.ts'
+
+const lens = { width: 640, height: 480, fx: 480, fy: 480, cx: 320, cy: 240, fovYDeg: 53 }
+const pose = (x = 0, z = 0) => ({ position: { x, y: 0, z }, rotation: { x: 0, y: 0, z: 0, w: 1 } })
+const depth = (metres: number) => coverageDepth({
+  meters: new Float32Array(128*96).fill(metres), width:128, height:96, registration:'color-frame', intrinsics: lens,
+}, lens)
+
+function wall(id: string, x = 0, z = -4): ScenePlane {
+  const polygon: Array<[number, number]> = [[-1,-1],[1,-1],[1,1],[-1,1]]
+  const orientation = { position: { x, y:0, z }, rotation: {x:Math.SQRT1_2, y:0, z:0, w:Math.SQRT1_2} }
+  return { id, epoch: 2, pose: orientation, semanticLabel:'wall', orientation:'vertical', areaM2:4, polygon,
+    rawSemanticLabel: 'wall', source: 'webxr', outline:planeOutline(orientation,polygon) }
+}
+
+const room = [wall('wall-a')]
+function setup(scaleMode: AcceptedView['scaleMode'] = 'native-metric') {
+  const views = new RoomPhotoViews()
+  let requested = 0
+  const take = (opts: Partial<AcceptedView> = {}) => views.accept({
+    requested: ++requested, epoch:2, arRunId:'run', pose:pose(), intrinsics:lens, scaleMode, ...opts,
+  },2,'run')
+  const read = (planes = room, position = pose()): GuideSample => ({
+    scope:'walk', walkKey:'session', tracking:true, tags:[], captureIndex:2, seen:4, gap:'left',
+    planes:{floors:1, walls:1, ceilings:1}, patches:views.patches(planes,2,'run',requested,position),
+  })
+  const guide = new RescanGuide('walk',undefined,'session')
+  return { take, read, guide, views }
+}
+
+for (const mode of ['webxr-metric','native-metric'] as const) {
+  test(mode + ' guide holds the original patch across unrelated moves, delayed and unusable frames', () => {
+    const { take, read, guide } = setup(mode)
+    take({pose:pose(6)})
+    const want = guide.update(read())!
+    assert.equal(want.patch?.need,'frame')
+    assert.equal(want.patch?.planeId,'wall-a')
+    assert.equal(want.canSkip,true)
+    const check = () => guide.update({ ...read(), seen:11, gap:'right', captureIndex:15 })!
+    for (const photo of [
+      {pose:pose(5)}, {requested:1}, {epoch:1}, {arRunId:'other'}, {motionBlurPx:12},
+      {intrinsics:{...lens,fx:0}}, {coverageDepth:depth(1)}, {coverageDepth:depth(0)}, {coverageDepth:depth(4)},
+    ]) {
+      take(photo)
+      assert.equal(check().done,false)
+      assert.equal(check().patch?.key,want.patch?.key)
+    }
+    take({pose:pose(.45), coverageDepth:depth(4)})
+    const done = check()
+    assert.equal(done.done,true)
+    assert.equal(done.patch,undefined)
+    assert.match(done.detail,/Photo and depth agree/)
+    assert.equal(done.canSkip,false)
+  })
+}
+
+test('a single projected photo needs a second angle at the same patch, never claims depth', () => {
+  const { take, read, guide } = setup('webxr-metric')
+  take()
+  const want = guide.update(read())!
+  assert.equal(want.patch?.need,'angle')
+  assert.match(want.title,/step to the side/)
+  for (const p of [pose(),pose(.08),pose(0,-.4),pose(1.5)]) {
+    take({pose:p})
+    assert.equal(guide.update(read())!.done,false)
+  }
+  take({pose:pose(.4)})
+  const done = guide.update(read())!
+  assert.equal(done.done,true)
+  assert.match(done.title,/Second angle/)
+  assert.match(done.detail,/depth unverified/)
+})
+
+test('an obstructed patch needs side motion and independent support, even after a depth dropout', () => {
+  const { take, read, guide } = setup()
+  take({ coverageDepth:depth(1) })
+  assert.equal(guide.update(read())!.patch?.need,'obstructed')
+  take({pose:pose(.5)})
+  assert.equal(guide.update(read())!.done,false)
+  take({coverageDepth:depth(4)})
+  assert.equal(guide.update(read())!.done,false)
+  take({pose:pose(.4), coverageDepth:depth(4)})
+  assert.equal(guide.update(read())!.done,true)
+})
+
+test('revisions never shift a target onto a different wall or an unsupported epoch', () => {
+  const { take, read, guide, views } = setup()
+  take()
+  const want = guide.update(read())!.patch!
+  assert.equal(guide.update({...read(), tracking:false})!.patch,undefined)
+  assert.equal(guide.update({...read(), patches:undefined})!.patch,undefined)
+  for (const other of [wall('other'),wall('wall-a', 0, -4.3),wall('wall-a', 2)]) {
+    const changed = guide.update(read([other]))!
+    assert.equal(changed.done,false)
+    assert.equal(changed.patch,undefined)
+    assert.match(changed.title,/changed/)
+  }
+  assert.equal(guide.update(read([wall('wall-a',0,-4.01)]))!.patch,want)
+  assert.equal(views.patches(room,3,'run',5,pose()),undefined)
+  assert.equal(views.patches(room,2,'different',5,pose()),undefined)
+  const reset = guide.update({...read(), scope:'new', patches:undefined})!
+  assert.match(reset.title,/Tracking changed/)
+  assert.equal(reset.patch,undefined)
+})
+
+test('skip selects another patch, and Find or practice never give a patch task', () => {
+  const { take, read, guide } = setup()
+  take()
+  const first = guide.update(read())!.patch!
+  guide.next(true)
+  const second = guide.update(read())!.patch!
+  assert.notEqual(first.key,second.key)
+  assert.deepEqual(guide.update({ ...read(),trackingOnly:true })!.patch,undefined)
+  assert.equal(new RescanGuide('walk','lamp').update(read())!.patch,undefined)
+})
+
+test('a previously empty guide can discover a new gap when the first usable photo arrives', () => {
+  const { take, read, guide } = setup()
+  assert.equal(guide.update(read())!.patch,undefined)
+  take({pose:pose(6)})
+  assert.equal(guide.update(read())!.patch?.planeId,'wall-a')
+  take({pose:pose(.4)})
+  assert.equal(guide.update(read())!.done,true)
+  const another = setup()
+  another.take({ coverageDepth:depth(4) })
+  assert.equal(another.guide.update(another.read())!.patch,undefined)
+})
+
+test('a tile request survives a changing grid origin, ignores other tiles and stops on a map reset', () => {
+  const { guide, read } = setup()
+  const grid = {
+    col0:0, row0:0, cols:2, rows:2, you:{x:1.5,y:1.5,heading:[0,-1] as const},
+    tiles:['unseen','unseen','little','seen'] as const,
+  }
+  const sample = { ...read(), footprint:grid }
+  const first = guide.update(sample)!
+  assert.deepEqual(first.tile, { col:1, row:0 })
+  const grown = { ...grid, col0:-1, cols:3, tiles:['unseen','seen','unseen','unseen','little','seen'] as const }
+  const other = { ...sample, footprint:grown, seen:sample.seen + 1 }
+  assert.equal(guide.update(other)!.done,false)
+  assert.equal(guide.update({ ...other, footprint:{...grown,col0:2} })!.tile,undefined)
+  assert.equal(guide.update({ ...other, footprint:{...grown,tiles:['unseen','seen','seen','unseen','little','seen']} })!.done,true)
+  const restart = new RescanGuide(sample.scope)
+  assert.deepEqual(restart.update(sample)!.tile,first.tile)
+  restart.next(true)
+  assert.deepEqual(restart.update(sample)!.tile,{col:0,row:0})
+  const reset = guide.update({ ...other, scope:'walk-2' })!
+  assert.equal(reset.done,false)
+  assert.equal(reset.tile,undefined)
+})

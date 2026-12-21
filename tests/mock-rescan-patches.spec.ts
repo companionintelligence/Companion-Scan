@@ -1,0 +1,88 @@
+/** Real HUD and camera projection with synthetic plane metadata and photo acknowledgements. */
+import { test, expect } from '@playwright/test'
+
+test.use({ serviceWorkers: 'block', viewport: { width: 393, height: 852 }, isMobile: true, hasTouch: true })
+
+test('camera and XR card agree on which patch needs another view and when it was photographed', async ({page}, info) => {
+  await page.route('**/rescan-fixture', route => route.fulfill({contentType:'text/html', body:
+    '<meta name="viewport" content="width=device-width"><link rel="stylesheet" href="/styles/app.css">' +
+    '<body class="page-scan"><canvas id="camerafeed" style="height:524px;width:393px;top:0;left:0;margin:0"></canvas><main></main></body>'}))
+  await page.goto('/rescan-fixture')
+  await page.evaluate(async () => {
+    const mod = (name: string) => import(/* @vite-ignore */ '/src/' + name)
+    await mod('ui/fp/rescan-guide.css')
+    const { mountCamera } = await mod('ui/fp/camera.ts') as typeof import('../src/ui/fp/camera')
+    const { verdictLine } = await mod('capture/coach.ts') as typeof import('../src/capture/coach')
+    const { mountRescanGuide } = await mod('ui/fp/rescan-guide.ts') as typeof import('../src/ui/fp/rescan-guide')
+    const { AROverlay } = await mod('ui/overlay.ts') as typeof import('../src/ui/overlay')
+    const { readWalk } = await mod('ar/xr-walk-hud.ts') as typeof import('../src/ar/xr-walk-hud')
+    const { RoomPhotoViews } = await mod('capture/room-photo-views.ts') as typeof import('../src/capture/room-photo-views')
+    const idle = () => {}
+    const cam = mountCamera(document, document.querySelector('main')!, {
+      sending:idle, things:idle, more:idle, thing:idle, bubble:idle, cancelAdding:idle,
+    })
+    cam.show()
+    cam.update({loading:false, walkMs:12500, sending:'sending', coach:verdictLine('needs-rescan'), hint:null,
+      context:'Test room', things:0, verdict:'needs-rescan', points:200, shutter:false})
+    let epoch = 2
+    const pose = (x = 0) => ({ position:{ x,y:0,z:0 }, rotation:{ x:0,y:0,z:0,w:1 } })
+    const provider = { isTracking:()=>true, trackingStatus:()=> 'NORMAL', getPose: pose, getCameraFovY:()=>60,
+      getFrameEpoch:()=>epoch, getCameraAspect:()=>393/524 }
+    const overlay = new AROverlay({ arRunId:'run', currentRunDetections:()=>new Map() } as unknown as import('../src/scene/store').DetectionStore,
+      false, provider as unknown as import('../src/ar/provider').ARProvider)
+    const wall = {id:'a', semanticLabel:'wall', areaM2:4, epoch,
+      pose:{position:{x:0,y:0,z:-4}, rotation:{x:Math.SQRT1_2,y:0,z:0,w:Math.SQRT1_2}},
+      polygon:[[-1,-1],[1,-1],[1,1],[-1,1]]} as import('../src/world/types').ScenePlane
+    const views = new RoomPhotoViews()
+    cam.drawFootprint({
+      name:'Test', cols:5, rows:4, tiles:[
+        'unseen','unseen','unseen','unseen','unseen',
+        'unseen','little','little','little','unseen',
+        'unseen','seen','seen','little','unseen',
+        'unseen','unseen','unseen','unseen','unseen',
+      ], you:{x:2.5,y:2.5,heading:[0,-1]},
+    }, { state:'live' }, performance.now())
+    let requested = 0
+    const photo = (x: number) => views.accept({pose:pose(x), scaleMode:'webxr-metric', requested:++requested, epoch,
+      arRunId:'run',intrinsics:{width:1280,height:960,fovYDeg:60}},epoch,'run')
+    photo(0)
+    const guide = mountRescanGuide(cam.element, () => ({
+      scope:'run-'+epoch, walkKey:'walk', tracking:true, tags:[], gap:null, captureIndex:0, seen:requested,
+      patches:views.patches([wall],epoch,'run',requested,pose()),
+    }),idle,idle,patch => { overlay.patch=patch })
+    guide.start()
+    overlay.frame()
+    Object.assign(window,{ fixtureStep:(action: string) => {
+      if (action==='wrong') photo(6)
+      if (action==='side') photo(.45)
+      if (action==='reset') epoch++
+      guide.update()
+      overlay.frame()
+      return readWalk(cam.element,'walk',[],0)
+    } })
+  })
+  const step = (action: string) => page.evaluate(name =>
+    (window as unknown as {fixtureStep: (action:string)=>import('../src/ar/xr-panel-layout').PanelWalk}).fixtureStep(name), action)
+  const reticle = page.locator('.fp-patch-reticle')
+  const guide = page.getByRole('region', {name:'Companion guide'})
+  await expect(page.locator('#camera-hud')).toHaveAttribute('data-layout','bottom')
+  await expect(reticle).toBeVisible()
+  await expect(page.locator('#scan-more-btn')).toBeVisible()
+  const guideRect = await guide.boundingBox()
+  const controlsRect = await page.locator('#scan-more-btn').boundingBox()
+  expect(guideRect!.y + guideRect!.height).toBeLessThan(controlsRect!.y)
+  await expect(guide).toContainText('Need side view')
+  await expect(guide.getByRole('button',{name:'Skip'})).toBeVisible()
+  expect((await step('wrong')).guide).toBe('skippable')
+  await expect(reticle).toBeVisible()
+  await page.screenshot({path:info.outputPath('target.png')})
+  const result = await step('side')
+  expect(result.guide).toBe('done')
+  expect(result.coach).toBe('Second angle saved')
+  expect(result.context).toContain('depth unverified')
+  await expect(reticle).toBeHidden()
+  await page.screenshot({path:info.outputPath('verified.png')})
+  await guide.getByRole('button',{name:'Next'}).tap()
+  expect((await step('reset')).coach).toBe('Tracking changed')
+  await expect(reticle).toBeHidden()
+})

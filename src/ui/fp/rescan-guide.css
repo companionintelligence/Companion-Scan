@@ -44,6 +44,13 @@
 }
 .page-scan .fp-guide .fp-guide-stop { background: transparent; font-size: 24px; }
 .page-scan .fp-guide.has-matches { border-color: #ffcf74; }
+/* A requested surface sample. Open center and dashed edge distinguish it from a saved tag. */
+.page-scan .fp-patch-reticle {
+  position: absolute; inset: 0 auto auto 0; pointer-events: none;
+  box-sizing: border-box; width: 30px; height: 30px;
+  border: 3px dashed #ffcf74; border-radius: 50%;
+  box-shadow: 0 0 0 2px #041620dc, inset 0 0 0 2px #041620dc;
+}
 /* A two-sided dark keyline keeps the ring legible on both pale and dark surfaces.
    Shadows follow the round marks without changing the hit or layout bounds. */
 .page-scan .fp-ar.is-companion-match :is(.fp-ar-dot, .fp-ar-count) {

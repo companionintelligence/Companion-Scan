@@ -182,6 +182,8 @@ export const MOTION_BLUR_WAIT_MS = 1500
 
 /** One captured frame, encoded and ready to queue once the blur gate lets it through. Its index is given when it is queued. */
 interface TakenKeyframe {
+  /** Local request order, recorded before calling the camera. Never uploaded. */
+  requested: number
   blob: Blob
   meta: Record<string, unknown> & AcceptedView
   depth?: EncodedKeyframeDepth
@@ -209,6 +211,7 @@ interface Picture {
 }
 
 interface QueuedKeyframe {
+  requested: number
   blob: Blob
   meta: Record<string, unknown> & AcceptedView
   /** The depth map of the same frame, when there is one to send. */
@@ -323,6 +326,10 @@ export class KeyframeStreamer {
   private _transition: Promise<void> | null = null
   private _sessionId: string | null = null
   private _index = 0
+  // Separate from upload index. A late reply to a pre-guide camera request
+  // cannot complete that guide. Keep monotonic across stop and resume.
+  private _requests = 0
+  get requestsStarted(): number { return this._requests }
   private _sent = 0
   private _skipped = 0
   private _failed = 0
@@ -829,7 +836,7 @@ export class KeyframeStreamer {
       // The least blurred exposure can precede the last poll by an entire step.
       // Measure the next move from the picture we actually queued.
       this._lastExposure = { pose: copyPose(meta.pose), epoch: meta.epoch, retryBlur: this._isBlurred(send) }
-      const queued: QueuedKeyframe = { blob, meta: { index: this._index++, ...meta }, sessionId, server: this._sessionServer, ...(depth ? { depth } : {}) }
+      const queued: QueuedKeyframe = { blob, requested: send.requested, meta: { index: this._index++, ...meta }, sessionId, server: this._sessionServer, ...(depth ? { depth } : {}) }
       this._queue.push(queued)
       this._readBytes(queued)
       this._emit()
@@ -914,6 +921,7 @@ export class KeyframeStreamer {
   // ── Capture + encode ────────────────────────────────────────────────────────
 
   private async _captureKeyframe(sessionId: string): Promise<TakenKeyframe> {
+    const requested = ++this._requests
     const encoder = this.provider.captureKeyframe
     const frame: RawFrame | EncodedKeyframe = encoder
       ? await encoder.call(this.provider, {
@@ -1013,6 +1021,7 @@ export class KeyframeStreamer {
       ...(motionBlurPx !== undefined ? { motionBlurPx } : {}),
     }
     return {
+      requested,
       blob: picture.blob,
       meta,
       sessionId,
@@ -1050,7 +1059,9 @@ export class KeyframeStreamer {
           if (ok) {
             this._sent++
             const grid = kf.depth && this.coverageGrids.get(kf.depth)
-            this._callListener('onAcceptedView', () => this.onAcceptedView?.(grid ? { ...kf.meta, coverageDepth: grid } : kf.meta))
+            this._callListener('onAcceptedView', () => this.onAcceptedView?.({
+              ...kf.meta, requested: kf.requested, ...(grid ? { coverageDepth: grid } : {}),
+            }))
             if (this._signInNeeded || this._kept) this._takenAgain()
           } else {
             this._failed++

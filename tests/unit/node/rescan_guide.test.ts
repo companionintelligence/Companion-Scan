@@ -183,12 +183,15 @@ test('preview resumes the same practice tip if the entire plane map goes away', 
   }
 })
 
-test('coverage waits for new measured tile coverage, not a change of heading', () => {
+test('an unlocated gap stays open through a heading change or an unrelated count increase', () => {
   const guide = new RescanGuide(sample.scope)
   const empty = { ...sample, tags: [] }
   assert.match(guide.update(empty)!.title, /on the left/)
   assert.equal(guide.update({ ...empty, gap: 'right' })!.done, false)
-  assert.equal(guide.update({ ...empty, seen: 5 })!.done, true)
+  assert.equal(guide.update({ ...empty, seen: 5 })!.done, false)
+  const general = new RescanGuide(sample.scope)
+  assert.equal(general.update({ ...empty, gap: null })!.done, false)
+  assert.equal(general.update({ ...empty, gap: null, seen: 5 })!.done, true)
 })
 
 test('Next advances past a tag with inconclusive new evidence', () => {

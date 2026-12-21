@@ -1,5 +1,6 @@
 import type { RoomCoverage } from './room-coverage.ts'
-import type { GapDirection } from './footprint-tiles.ts'
+import { guideTileState, nextGuideTile, type FootprintSnapshot, type GapDirection, type GuideTile } from './footprint-tiles.ts'
+import type { PatchSource, RescanPatch } from './rescan-patches.ts'
 
 export type GuideTag = {
   key: string
@@ -21,6 +22,8 @@ export type GuideSample = {
   webMapPoints?: number
   captureIndex: number
   planes?: RoomCoverage['counts']
+  patches?: PatchSource
+  footprint?: FootprintSnapshot
   tags: GuideTag[]
   /** Focused tag IDs in the last drawn dots or groups, after HUD clipping. */
   visibleFocus?: ReadonlySet<string>
@@ -34,9 +37,11 @@ type Goal =
   | { type: 'find'; kind: string; count: number }
   | { type: 'check'; tag: GuideTag; since: number }
   | { type: 'surface'; surface: Surface }
+  | { type: 'patch'; patch: RescanPatch }
+  | { type: 'tile'; tile: GuideTile }
   | { type: 'practice' }
   | { type: 'parallax' }
-  | { type: 'coverage'; seen: number }
+  | { type: 'coverage'; seen: number; checkedPatches: boolean; checkedMap: boolean; directionOnly: boolean }
 
 /** A live focus can outlast a switch between the browser window and immersive UI.
  * Each surface supplies its own instructions for reviewing the same sightings. */
@@ -51,7 +56,7 @@ const surfaces = {
 const capital = (word: string) => word.charAt(0).toUpperCase() + word.slice(1)
 const result = (title: string, detail: string, keys: string[] = [], done = false, canSkip = false) =>
   ({ title, detail, keys, done, canSkip, nextTip: false })
-type GuideView = ReturnType<typeof result> & { target?: GuideTarget }
+type GuideView = ReturnType<typeof result> & { target?: GuideTarget, patch?: RescanPatch, tile?: GuideTile }
 
 // Rehearsal steps are advanced by the wearer. No pose counts as a photo or a measured surface.
 const practice = [
@@ -76,6 +81,8 @@ export class RescanGuide {
   private tip = 0
   private skipMap = false
   private readonly checked = new Set<string>()
+  private readonly visitedPatches = new Set<string>()
+  private readonly skippedTiles = new Set<string>()
   // A high ceiling or occluded surface can be out of reach. Defer only this
   // guide's prompt. Nothing is added to the walk, map, or Finish verdict.
   private readonly deferred = new Set<Surface>()
@@ -105,7 +112,12 @@ export class RescanGuide {
     if (sample.trackingOnly) return { type: 'practice' }
     const tag = sample.tags.find(t => (t.unsure || t.unplaced) && !this.checked.has(t.key))
     if (tag) return { type: 'check', tag, since: Math.max(sample.captureIndex, tag.observedIndex) }
-    return { type: 'coverage', seen: sample.seen }
+    const patch = sample.patches?.choose(this.visitedPatches)
+    if (patch) return { type: 'patch', patch }
+    const tile = sample.footprint && nextGuideTile(sample.footprint, this.skippedTiles)
+    if (tile) return { type: 'tile', tile }
+    return { type: 'coverage', seen: sample.seen, checkedPatches: !!sample.patches, checkedMap: !!sample.footprint,
+      directionOnly: sample.gap !== null }
   }
 
   /** Move to another target even when the fresh view was still inconclusive. */
@@ -114,6 +126,8 @@ export class RescanGuide {
     if (skipSurface && this.goal?.type === 'parallax') this.skipMap = true
     if (skipSurface && this.goal?.type === 'surface') this.deferred.add(this.goal.surface)
     if (this.goal?.type === 'check') this.checked.add(this.goal.tag.key)
+    if (this.goal?.type === 'patch') this.visitedPatches.add(this.goal.patch.key)
+    if (skipSurface && this.goal?.type === 'tile') this.skippedTiles.add(this.goal.tile.col + ',' + this.goal.tile.row)
     this.goal = undefined
   }
 
@@ -127,6 +141,8 @@ export class RescanGuide {
       this.tip = 0
       this.skipMap = false
       this.checked.clear()
+      this.visitedPatches.clear()
+      this.skippedTiles.clear()
       this.deferred.clear()
       return result('Tracking changed', 'Checking the new view.')
     }
@@ -136,7 +152,9 @@ export class RescanGuide {
       return result('Camera timed out', 'Save this walk, then restart to try the camera again.')
     }
     if (this.goal?.type === 'parallax' && (sample.trackingOnly || sample.webMapPoints === undefined)) this.goal = undefined
-    if (sample.trackingOnly && (this.goal?.type === 'check' || this.goal?.type === 'coverage')) this.goal = undefined
+    if (sample.trackingOnly && this.goal && ['check', 'coverage', 'patch', 'tile'].includes(this.goal.type)) this.goal = undefined
+    if (this.goal?.type === 'coverage' && ((!this.goal.checkedPatches && sample.patches) ||
+        (!this.goal.checkedMap && sample.footprint))) this.goal = undefined
     if (sample.trackingOnly && this.goal?.type === 'surface' && !measured(sample)) this.goal = undefined
     if (this.goal?.type === 'practice' && (!sample.trackingOnly || this.missingSurface(sample))) this.goal = undefined
     const goal = this.goal ??= this.choose(sample)
@@ -192,11 +210,26 @@ export class RescanGuide {
           'Unsure → ' + (fresh ? tag.unsure ? 'still unsure' : 'clearer' : 'waiting for a new view'),
           [tag.key], fresh && !tag.unsure, fresh && tag.unsure)
       }
+      case 'patch': {
+        const view = sample.patches?.check(goal.patch)
+        if (!view) return result('Guide paused', 'Waiting for room photos.', [], false, true)
+        const status = result(view.title, view.detail, [], !!view.done, !view.done)
+        return view.done || view.changed ? status : { ...status, patch: goal.patch }
+      }
+      case 'tile': {
+        const state = sample.footprint && guideTileState(sample.footprint, goal.tile)
+        if (!state) return result('Map changed', 'Skip to pick a new tile.', [], false, true)
+        if (state === 'seen') return result('Tile seen', 'Map coverage only.', [], true)
+        return { ...result('Aim at the circled tile.', state === 'little'
+          ? 'Hold steady for more points.' : 'Check the gold circle on the map.', [], false, true), tile: goal.tile }
+      }
       case 'coverage': {
-        const gained = sample.seen > goal.seen
+        // Without an identified tile a count can show general progress,
+        // but it cannot confirm the directional gap was covered.
+        const gained = !goal.directionOnly && sample.seen > goal.seen
         const side = sample.gap === 'left' || sample.gap === 'right' ? ' on the ' + sample.gap : ''
         return result(gained ? 'More area in view' : 'Scan an outlined tile' + side + '.',
-          'Tiles seen · ' + goal.seen + ' → ' + sample.seen, [], gained)
+          'Tiles seen · ' + goal.seen + ' → ' + sample.seen, [], gained, goal.directionOnly)
       }
     }
   }
