@@ -341,6 +341,39 @@ test('redaction cuts the stored address, the presented key and every member toke
   assert(!cut.note.includes('viewer-'), cut.note)
 })
 
+test('a replaced registry frame invalidates cross-visit placement even without a world or georeference write', async () => {
+  const place = { projectId: 'p1', spatialFrameRevision: 1, spatialFrame: { frameId: 'frame-A' }, georefVersion: 0 }
+  let registry: unknown[] | null = [place]
+  const read = async () => {
+    const src = source(['project-p1'], async () => registry)
+    const [world] = await src.places()
+    const inputs = await src.scans(world!)
+    return { stale: inputs[0]!.registrationStale, current: () => src.observationsCurrent!(world!, inputs) }
+  }
+  const file = path.join(worldsDir, 'project-p1.json')
+  const original = await fs.readFile(file, 'utf8')
+  try {
+    const world = JSON.parse(original) as WorldProject
+    world.scans[0]!.calibrationFrameId = 'frame-A'
+    await fs.writeFile(file, JSON.stringify(world))
+    const a = await read()
+    assertEquals(a.stale, undefined)
+    assert(await a.current())
+    place.spatialFrame.frameId = 'frame-B'
+    assertEquals(await a.current(), false)
+    assertEquals((await read()).stale, true)
+    place.spatialFrame.frameId = 'frame-A'
+    place.spatialFrameRevision++
+    assertEquals(await a.current(), false)
+    place.georefVersion++
+    assertEquals((await read()).stale, true)
+    registry = null
+    assertEquals((await read()).stale, true)
+  } finally {
+    await fs.writeFile(file, original)
+  }
+})
+
 test("a Place's Areas come from the registry; floors and rooms of an older record are surfaced as Areas", async () => {
   const [place] = await source(['project-p1'], async () => [{
     projectId: 'p1', name: 'Home', address: '12 Example Lane',
@@ -460,6 +493,10 @@ test('fresh evidence rejects conflicting photo ownership, changed retention, hid
   assert(!await initial.check())
   await fs.writeFile(file,JSON.stringify({...world,sceneGraph:{revision:1}}))
   assert(!await initial.check(), 'a reviewed identity changed during the read')
+  await fs.writeFile(file,JSON.stringify({...world,georeference:{anchorRef:'other-frame'}}))
+  assert(!await initial.check(), 'the active frame changed during the read')
+  await fs.writeFile(file,JSON.stringify({...world,georefVersion:2}))
+  assert(!await initial.check(), 'the Place registration changed during the read')
   await fs.writeFile(file,JSON.stringify({...world,scans:[]}))
   assert(!await initial.check())
   await fs.writeFile(file,JSON.stringify(world))
