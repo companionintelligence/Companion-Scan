@@ -143,9 +143,12 @@ test('a retry of a frame keeps its line, which follows the last depth sent, in e
 test('a measured depth map that does not fit is dropped and its frame kept, and it counts against later frames', async () => {
   const dir = await makeTempDir({ prefix: 'sensor-depth-budget-' })
   try {
-    // Room for two frames and one depth map, plus one byte short of a second depth map.
-    const budget = 2 * FRAME_BYTES + 2 * PNG.byteLength - 1
-    assertEquals((await write(dir, 0, sensorUpload(), budget)).outcome, { depth: 'kf-00000.sensor-depth.png' })
+    assertEquals((await write(dir, 0, sensorUpload())).outcome, { depth: 'kf-00000.sensor-depth.png' })
+    // Room for what frame 0 left on disk (its frame, its map and its line) and a second frame with its meta, plus one byte
+    // short of a second depth map. The `depth` of a meta is the server's to write, so only `index` counts.
+    let held = 0
+    for (const name of await fs.readdir(dir)) held += (await fs.stat(`${dir}/${name}`)).size
+    const budget = held + FRAME_BYTES + Buffer.byteLength(JSON.stringify({ index: 1 })) + PNG.byteLength - 1
     const second = await write(dir, 1, sensorUpload(), budget)
     assertEquals(second, { result: 'written', outcome: { depthDropped: 'over-session-budget' } })
     assertEquals(await files(dir), ['kf-00000.jpg', 'kf-00000.sensor-depth.png', 'kf-00001.jpg'])

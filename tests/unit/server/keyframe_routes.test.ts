@@ -35,6 +35,7 @@ import { fileURLToPath } from 'node:url'
 import { makeTempDir } from '../../../server/fs_util.ts'
 import { type SpawnedCommand, spawnCommand } from '../../../server/subprocess.ts'
 import { depthDescriptor, png16 } from './png16.ts'
+import { KEYFRAME_FILE_RE, KEYFRAME_META_MAX_BYTES, writeKeyframe } from '../../../server/wp-a-keyframes.ts'
 import { test } from 'node:test'
 
 /** Root can write anywhere, so a test that makes its failure with permissions is ignored there, not passed. */
@@ -423,11 +424,39 @@ async function sendFrame(
 ): Promise<Reply> {
   const form = new FormData()
   form.append('image', new Blob([new Uint8Array(frameBytes)], { type: 'image/jpeg' }), `kf-${index}.jpg`)
-  const meta: Record<string, unknown> = { index, pose: { position: { x: 0, y: 1.6, z: 0 }, rotation: { x: 0, y: 0, z: 0, w: 1 } } }
-  if (depth?.descriptor) meta['depth'] = depth.descriptor
-  form.append('meta', JSON.stringify(meta))
+  form.append('meta', JSON.stringify(frameMeta(index, depth?.descriptor)))
   if (depth) form.append('depth', new Blob([depth.png], { type: 'image/png' }), 'depth.png')
   return server.form(`/sessions/${sessionId}/keyframes`, form)
+}
+
+/** The meta sendFrame sends for frame `index`, with the measured depth map's `descriptor` when it brings one. */
+function frameMeta(index: number, descriptor?: Record<string, unknown>): Record<string, unknown> {
+  const meta: Record<string, unknown> = { index, pose: { position: { x: 0, y: 1.6, z: 0 }, rotation: { x: 0, y: 0, z: 0, w: 1 } } }
+  if (descriptor) meta['depth'] = descriptor
+  return meta
+}
+
+/**
+ * The bytes, newline included, of the keyframes.jsonl line the route writes for frame `index` when sendFrame sends it
+ * with `png` and its descriptor. Written by the route's own writer (writeKeyframe) into a scratch folder, so a budget
+ * can be set from it before a server starts.
+ */
+async function sentLineBytes(index: number, png: Uint8Array<ArrayBuffer>): Promise<number> {
+  const dir = await makeTempDir({ prefix: 'keyframe-line-' })
+  try {
+    const descriptor = depthDescriptor()
+    await writeKeyframe(dir, {
+      name: `kf-${String(index).padStart(5, '0')}.jpg`,
+      bytes: new Uint8Array(600),
+      meta: frameMeta(index, descriptor),
+      maxBytes: Number.MAX_SAFE_INTEGER,
+      fileName: KEYFRAME_FILE_RE,
+      depth: { part: new Blob([png]), meta: null, descriptor },
+    })
+    return (await fs.stat(`${dir}/keyframes.jsonl`)).size
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true })
+  }
 }
 
 async function openSession(server: RunningServer): Promise<string> {
@@ -786,8 +815,10 @@ test('a depth map that fails its check is dropped and its frame kept, with the r
 
 test("the session's byte budget counts the depth maps, and a map that does not fit is dropped, not its frame", async () => {
   const png = png16(4, 3, () => 2000)
-  // Three 600-byte frames fit and so do two depth maps; the third depth map takes the session one byte over.
-  const budget = 3 * 600 + 3 * png.length - 1
+  // Three 600-byte frames fit and so do two depth maps, with the lines of the first two and the third's meta; the third
+  // depth map takes the session one byte over.
+  const lines = await sentLineBytes(0, png) + await sentLineBytes(1, png)
+  const budget = 3 * 600 + 3 * png.length - 1 + lines + Buffer.byteLength(JSON.stringify(frameMeta(2)))
   const server = await startServer({ env: { KEYFRAME_SESSION_MAX_BYTES: String(budget) } })
   try {
     const sessionId = await openSession(server)
@@ -806,6 +837,39 @@ test("the session's byte budget counts the depth maps, and a map that does not f
     // A retry of a frame replaces its depth map, so it is not counted twice.
     const retry = await sendFrame(server, sessionId, 1, { png, descriptor: depthDescriptor() })
     assertEquals(retry.json(), { ok: true, index: 1, depth: 'kf-00001.sensor-depth.png' })
+  } finally {
+    await server.stop()
+  }
+})
+
+test('a keyframe whose meta is over 16 KiB is refused with 413 and nothing of it is kept; one at the cap is kept', async () => {
+  // frameMeta(index) with a `note` that brings its JSON to exactly `bytes` bytes.
+  const metaOf = (index: number, bytes: number): Record<string, unknown> => {
+    const meta = { ...frameMeta(index), note: '' }
+    meta.note = 'x'.repeat(bytes - Buffer.byteLength(JSON.stringify(meta)))
+    return meta
+  }
+  const send = (server: RunningServer, sessionId: string, meta: Record<string, unknown>) => {
+    const form = new FormData()
+    form.append('image', new Blob([new Uint8Array(600)], { type: 'image/jpeg' }), 'kf.jpg')
+    form.append('meta', JSON.stringify(meta))
+    return server.form(`/sessions/${sessionId}/keyframes`, form)
+  }
+  const server = await startServer()
+  try {
+    const sessionId = await openSession(server)
+    const dir = `${server.dirs.sessions}/${sessionId}`
+    const over = await send(server, sessionId, metaOf(0, KEYFRAME_META_MAX_BYTES + 1))
+    assertEquals(over.status, 413, over.text)
+    assertEquals(over.json(), { error: `keyframe meta exceeds ${KEYFRAME_META_MAX_BYTES} bytes`, maxBytes: KEYFRAME_META_MAX_BYTES })
+    assertFalse(await exists(`${dir}/kf-00000.jpg`), 'the refused frame is not written')
+    assertFalse(await exists(`${dir}/keyframes.jsonl`), 'and adds no line')
+
+    const atCap = await send(server, sessionId, metaOf(1, KEYFRAME_META_MAX_BYTES))
+    assertEquals(atCap.status, 200, atCap.text)
+    const lines = await keyframeLines(server, sessionId)
+    assertEquals(lines.length, 1)
+    assertEquals([lines[0]!['index'], lines[0]!['file'], String(lines[0]!['note']).length > 0], [1, 'kf-00001.jpg', true])
   } finally {
     await server.stop()
   }

@@ -161,7 +161,7 @@ import {
   remoteAddressOf,
 } from './wp-a-client-logs.ts'
 import { degenerateCloudRefusal, lingBotManifestForViewer } from './wp-a-cloud-verdict.ts'
-import { countKeyframeLines, KEYFRAME_FILE_RE, KEYFRAME_SESSION_DEFAULT_MAX_BYTES, type KeyframeDepthOutcome, storedKeyframeIndices, writeKeyframe } from './wp-a-keyframes.ts'
+import { countKeyframeLines, KEYFRAME_FILE_RE, KEYFRAME_META_MAX_BYTES, KEYFRAME_SESSION_DEFAULT_MAX_BYTES, type KeyframeDepthOutcome, storedKeyframeIndices, writeKeyframe } from './wp-a-keyframes.ts'
 import { questBoxUpdate, questRoom, questRoomMesh, type RoomStatus } from './quest_room.ts'
 import { QuestEnrichment, questDigest } from './quest_enrichment.ts'
 import { frameDetections, questFrameSnapshot, sessionFrameTags, savedFrameTags, type QuestFrameTags } from './quest_frame_tags.ts'
@@ -608,8 +608,9 @@ const SUMMARIES_DIR = process.env.SUMMARIES_DIR ?? './summaries'
 const SESSIONS_DIR = process.env.SESSIONS_DIR ?? `${SCANS_DIR}/sessions`
 const WORLDS_DIR = process.env.WORLDS_DIR ?? './worlds'
 const MAX_KEYFRAMES_PER_SESSION = 2000
-// Byte budget for one session's keyframe files (2 GiB by default). Checked before each write, from the
-// frame files already on disk, so a session cannot grow past it however large each frame is.
+// Byte budget for one session's keyframe files (2 GiB by default). Checked before each write against the
+// frames, depth maps and keyframes.jsonl already on disk, plus the frame and meta being sent
+// (server/wp-a-keyframes.ts says what counts).
 const KEYFRAME_SESSION_MAX_BYTES = Number(process.env.KEYFRAME_SESSION_MAX_BYTES ?? '') || KEYFRAME_SESSION_DEFAULT_MAX_BYTES
 // Strict world auth is on once sign-in is on, or when WORLD_STRICT_AUTH=1 or SCAN_REQUIRE_AUTH=1 asks
 // for it: a world write needs that world's token.
@@ -2646,6 +2647,9 @@ app.post('/sessions/:id/keyframes', async (c) => {
     })
     if (outcome === 'wrong-owner') return c.json({ error: 'Only the owner of this walk can upload frames.' }, 403)
     if (outcome === 'room-finalized') return c.json({ error: 'The camera track for this room is finalized.' }, 409)
+    if (outcome === 'meta-too-large') {
+      return c.json({ error: `keyframe meta exceeds ${KEYFRAME_META_MAX_BYTES} bytes`, maxBytes: KEYFRAME_META_MAX_BYTES }, 413)
+    }
     if (outcome === 'over-budget') {
       return c.json({
         error: `session keyframes would exceed ${KEYFRAME_SESSION_MAX_BYTES} bytes`,
