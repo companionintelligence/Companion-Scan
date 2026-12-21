@@ -169,6 +169,8 @@ for (const label of ['wall','ceiling','floor'] as const) {
     assert.equal(check().done,false)
     take()
     assert.equal(check().evidence,'image')
+    assert.match(guide.update(read([plane],pose(5)))!.title,/Turn/)
+    assert.match(guide.update(read([plane],pose(0,-1.2)))!.title,/Return|Turn|Tilt/)
     assert.equal(check().done,false)
     take({pose:pose(.05)})
     assert.equal(check().done,false)

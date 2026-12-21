@@ -24,7 +24,7 @@ export interface PatchSource {
   /** Pin an inset on the named surface as soon as the runtime maps it. */
   locate?(label: string, since: number): RescanPatch | undefined
   choose(skip: ReadonlySet<string>): RescanPatch | undefined
-  check(patch: RescanPatch): { title: string, detail: string, done?: boolean, changed?: boolean, evidence?: 'image' | 'angles' | 'depth', origin?: Vec3 }
+  check(patch: RescanPatch): { title: string, detail: string, done?: boolean, changed?: boolean, evidence?: 'image' | 'angles' | 'depth', direction?: string }
 }
 
 // A photo projection alone says nothing about depth. Never use an invalid
@@ -86,6 +86,7 @@ function cue(pose: Pose | null, patch: RescanPatch) {
   if (Math.max(Math.abs(x), Math.abs(y)) > -.18*z)
     return Math.abs(x) > Math.abs(y) ? x < 0 ? 'Turn left slowly.' : 'Turn right slowly.'
       : y < 0 ? 'Tilt down slowly.' : 'Tilt up slowly.'
+  if (patch.origin && length(sub(patch.origin, pose.position)) > 1) return 'Return near the first view if clear.'
   if (patch.origin && !sideView(patch.point, patch.origin, pose.position)) return 'If clear, step to the side.'
   return 'Hold steady on this spot.'
 }
@@ -97,12 +98,25 @@ export function rescanPatches(
 ): PatchSource {
   return {
     locate(label, since) {
+      // Pin once. Prefer a recently photographed inset, then the one
+      // nearest the camera axis. Camera motion must never move the goal.
+      let best: RescanPatch | undefined
+      let score = -Infinity
+      const recent = lenses.slice(-4).filter(lens => (lens.requested ?? 0) > since)
       for (const plane of planes.slice(0, 64)) {
         if (!usable(plane, epoch) || plane.semanticLabel !== label) continue
-        for (const { key, point } of candidates(plane))
-          return { key, point, epoch, run, label, planeId: plane.id, since, need: 'frame' }
+        for (const { key, point } of candidates(plane)) {
+          const local = pose && isUsablePose(pose) ? poseInverseApply(pose, point) : null
+          const facing = local ? -local.z / Math.max(length(local), .001) : 0
+          const views = recent.map(lens => sighting(lens, point))
+          const rank = facing + (views.includes('supported') ? 6 : views.includes('blocked') ? -3 :
+            views.includes('image') ? 3 : 0)
+          if (rank <= score) continue
+          best = { key, point, epoch, run, label, planeId: plane.id, since, need: 'frame' }
+          score = rank
+        }
       }
-      return undefined
+      return best
     },
     choose(skip) {
       let angle: RescanPatch | undefined
@@ -160,7 +174,7 @@ export function rescanPatches(
       if (first && !blocked) return {
         title: angles ? 'Second angle saved' : 'Photo saved',
         detail: target.label + ' · In frame, depth unverified',
-        done: true, evidence: angles ? 'angles' : 'image', origin: first,
+        done: true, evidence: angles ? 'angles' : 'image', direction: cue(pose, { ...target, origin: first }),
       }
       const reason = unsure ? 'Depth unclear' : blocked ? 'View blocked' : target.need === 'angle' ? 'Need side view' : 'Need photo'
       return { title: cue(pose, blocked ? { ...target, origin: blocked } : target), detail: target.label + ' · ' + reason }

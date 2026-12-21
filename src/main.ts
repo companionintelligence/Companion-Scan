@@ -3819,7 +3819,8 @@ async function main() {
           : d.observations.reduce((index, view) => view.sessionId === store.sessionId &&
               view.label.trim().toLowerCase() === d.label.trim().toLowerCase() &&
               (thingIsUnsure(d, LOW_CONFIDENCE) || view.confidence >= LOW_CONFIDENCE)
-            ? Math.max(index, view.captureIndex ?? 0) : index, 0),
+            // Current-run detector records may predate the observation list.
+            ? Math.max(index, view.captureIndex ?? 0) : index, d.observations.length ? 0 : d.captureIndex ?? 0),
       }))
       return {
         scope: scope.key, walkKey: scope.walkKey, ...liveCoverage(true), tags, captureIndex: captureCount, seen: footprintSeen,

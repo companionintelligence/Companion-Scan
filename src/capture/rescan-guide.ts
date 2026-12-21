@@ -224,7 +224,7 @@ export class RescanGuide {
         if (!view) return result('Guide paused', 'Waiting for room photos.', [], false, true)
         goal.single = view.evidence === 'image'
         if (goal.confirm && goal.single) {
-          return { ...result('If clear, step to the side.', goal.patch.label + ' · 1 photo, need another angle', [], false, true),
+          return { ...result(view.direction ?? 'Hold still to find the spot.', goal.patch.label + ' · 1 photo, need another angle', [], false, true),
             evidence: 'image', patch: goal.patch }
         }
         const status = { ...result(view.title, view.detail, [], !!view.done, !view.done), evidence: view.evidence }
