@@ -40,8 +40,11 @@ test('editor route: main.ts asks the rule, and vite.config.ts keeps the same bod
   const [main, vite, rule] = await Promise.all([read('server/main.ts'), read('vite.config.ts'), read('server/wp-a-static.ts')])
   assert(main.includes('rewriteEditorPath(p)'), 'the server static handler')
   assert(vite.includes('rewriteEditorPath(req.url'), 'the Vite middleware')
-  // vite.config.ts cannot import server/ (the Docker stage that builds the bundle has none), so it keeps a copy.
-  assert(!/from '\.\/server\//.test(vite), 'vite.config.ts imports nothing from server/')
+  // Of server/, the Docker stage that builds the bundle holds listen_host.ts alone, for the open page-port warning
+  // (wp-docker-server-imports.test.ts holds that stage to vite.config.ts's imports). It has no wp-a-static.ts, so
+  // vite.config.ts keeps a copy of this rule.
+  const fromServer = [...vite.matchAll(/from '\.\/server\/([^']+)'/g)].map((m) => m[1])
+  assertEquals(fromServer, ['listen_host.ts'], 'vite.config.ts imports from server/ only listen_host.ts')
   const body = (text: string) => {
     const start = text.indexOf('function rewriteEditorPath(pathWithQuery: string): string | null {')
     assert(start !== -1, 'the function is there')
