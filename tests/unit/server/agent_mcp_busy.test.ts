@@ -14,9 +14,24 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 
 import { handleAgentModelRequest } from '../../../server/agent_mcp/model_export.ts'
 import type { PlaceSource } from '../../../server/agent_mcp/mcp_server.ts'
+import { makeTempDir } from '../../../server/fs_util.ts'
 import type { ScanManifest, WorldProject } from '../../../src/world/types.ts'
 import { scanGlb } from './agent_mcp_glb_fixture.ts'
 import { type RunningServer, startServer, worldTokens } from './server_core_harness.ts'
+
+/** Whether this machine makes a FIFO, which the scene-graph test holds a load on. Linux and macOS have mkfifo; Windows has not. */
+async function canMakeAFifo(): Promise<boolean> {
+  const root = await makeTempDir({ prefix: 'fifo-probe-' })
+  try {
+    execFileSync('mkfifo', [`${root}/probe`], { stdio: 'ignore' })
+    return true
+  } catch {
+    return false
+  } finally {
+    await fs.rm(root, { recursive: true, force: true })
+  }
+}
+const CAN_MAKE_A_FIFO = await canMakeAFifo()
 
 const SCAN = {
   scanId: 'scan-home', sessionId: 'session-home', filename: 'scan-home.glb', name: 'Home walk', capturedAt: '2026-11-10T18:00:00.000Z',
@@ -105,7 +120,7 @@ async function within<T>(promise: Promise<T>, ms: number): Promise<T | null> {
   }
 }
 
-test("an agent looping query_scene_graph is answered busy and never takes the editor's scene-graph slots", async () => {
+test("an agent looping query_scene_graph is answered busy and never takes the editor's scene-graph slots", { skip: !CAN_MAKE_A_FIFO && 'needs mkfifo' }, async () => {
   const place = (projectId: string, name: string) => ({ projectId, name, createdAt: 1, updatedAt: 1, floors: [] })
   const glb = await scanGlb()
   const server = await startServer({ AGENT_MCP: '1' }, async ({ scansDir, projectsFile }) => {
