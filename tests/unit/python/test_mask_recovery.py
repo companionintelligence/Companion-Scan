@@ -1,15 +1,18 @@
 """No checkpoint downloads. Registration needs the optional OpenCV runtime."""
 import hashlib
+import io
 from pathlib import Path
 import sys
 import unittest
 from unittest.mock import Mock
 
 import numpy as np
+from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts"))
-from grounded_sam2_worker import encode_instance
-from mask_recovery import apply, retry_queries, revisit, select
+from grounded_sam2_worker import PhotoEmbeddings, encode_instance
+from mask_recovery import (_local_tracks, _packed, _refine, apply, bitmap, inspect_crop, retry_queries,
+                           revisit, select, terrain_crop)
 
 
 def item(label, x, y, width, height, score=.4):
@@ -24,6 +27,110 @@ def frame(name, raw, *items):
 
 
 class MaskRecoveryTests(unittest.TestCase):
+    def test_same_photo_features_stay_inside_job_storage_budget(self):
+        features = [Mock(), Mock()]
+        for tensor in features:
+            tensor.untyped_storage.return_value.nbytes.return_value = 5
+        cache = PhotoEmbeddings(budget=12)
+        cache.remember(b"a", features)
+        cache.remember(b"a", features)
+        cache.remember(b"b", features)
+        self.assertIs(cache.get(b"a"), features)
+        self.assertIsNone(cache.get(b"b"))
+        self.assertEqual(cache.remaining, 2)
+        self.assertIsNone(PhotoEmbeddings().get(b"a"))
+
+    def test_registration_packing_preserves_every_overlapping_mask(self):
+        items = [item("tree", 4*i, 0, 85, 128) for i in range(12)]
+        packed = _packed(items)
+        for index, obj in enumerate(items):
+            np.testing.assert_array_equal((packed & (1 << index)) != 0, bitmap(obj))
+        self.assertRaises(ValueError, _packed, items * 2)
+
+    def test_detail_crop_is_bounded_and_translated_to_original_photo(self):
+        clipped = item("rock", 0, 80, 42, 40, score=.31)
+        visible = item("rock", 200, 80, 50, 50, score=.37)
+        labels = ["rock", "tree trunk"]
+        self.assertIsNone(terrain_crop(["chair"], [clipped], 320, 200))
+        crop = terrain_crop(labels, [clipped, visible], 320, 200)
+        self.assertEqual(crop[0], (160, 50, 320, 160))
+        buf = io.BytesIO()
+        Image.new("RGB", (320, 200)).save(buf, format="PNG")
+        detector = Mock()
+        detector.compact_boxes.return_value = [
+            dict(label="tree stump", confidence=.9, bbox=[9, 10, 60, 60]),
+            dict(label="rock", confidence=.28, bbox=[9, 10, 60, 60]),
+            dict(label="rock", confidence=.75, bbox=[0, 10, 60, 60]),
+            dict(label="rock", confidence=.4, bbox=[9, 10, 60, 60])]
+        found = inspect_crop(buf.getvalue(), crop, detector, .3)
+        self.assertEqual(found, [dict(label="rock", confirmation="crop:rock",
+                                      confidence=.4, bbox=[169, 60, 60, 60])])
+
+    def test_sharp_log_requires_hold_and_elongated_confirming_support(self):
+        original = dict(item("fallen log", 0, 135, 320, 65), recoveredAtScale=448,
+                        review=["needs-another-view"])
+        photo = frame("one", b"x", original)
+        proposal = dict(confidence=.4, confirmation="crop:fallen log")
+        for candidate in [item("fallen log", 30, 140, 35, 35), item("fallen log", 80, 10, 160, 10)]:
+            _refine(photo, candidate, proposal, encode_instance, None, [], None, 12)
+        self.assertEqual(photo["instances"], [original])
+        _refine(photo, item("fallen log", 70, 155, 155, 12), proposal, encode_instance, None, [], None, 12)
+        self.assertEqual(len(photo["instances"]), 2)
+        self.assertEqual(original["review"], ["needs-another-view"])
+
+    def test_low_foreground_is_metered_only_for_the_retry(self):
+        labels = ["tree trunk", "fallen log", "rock"]
+        spill = dict(item("fallen log", 0, 135, 320, 65), recoveredAtScale=448,
+                     review=["needs-another-view"])
+        self.assertIsNone(terrain_crop(labels, [spill], 1, 1))
+        box = terrain_crop(labels, [spill], 320, 200)
+        self.assertEqual(box[0], (0, 112, 320, 200))
+        buf = io.BytesIO()
+        Image.new("RGB", (320, 200), color=(40, 40, 40)).save(buf, format="PNG")
+        detector = Mock()
+        detector.compact_boxes.return_value = [
+            dict(label="fallen log", confidence=.52, bbox=[8, 9, 190, 15])]
+        found = inspect_crop(buf.getvalue(), box, detector, .3)
+        self.assertEqual(found[0]["bbox"], [8, 121, 190, 15])
+        with Image.open(io.BytesIO(detector.compact_boxes.call_args.args[0])) as detail:
+            self.assertGreater(detail.getpixel((1, 1))[0], 40)
+        with Image.open(buf) as original:
+            self.assertEqual(original.getpixel((1, 1))[0], 40)
+
+    def test_crop_can_only_repair_a_supported_trunk_outline(self):
+        mask = np.zeros((200, 320), bool)
+        mask[20:170, 100:170] = True
+        mask[90:120, 125:145] = False
+        trunk = encode_instance(dict(label="tree trunk", confidence=.34), mask, .81)
+        photo = frame("one", b"x", trunk)
+        proposal = dict(confidence=.45, confirmation="crop:tree trunk")
+        outside = item("tree trunk", 165, 85, 22, 40, score=.45)
+        _refine(photo, outside, proposal, encode_instance, None, [], None, 12)
+        self.assertEqual(photo["instances"], [trunk])
+        repair = item("tree trunk", 125, 85, 20, 40, score=.45)
+        _refine(photo, repair, proposal, encode_instance, None, [], None, 12)
+        self.assertEqual(len(photo["instances"]), 1)
+        np.testing.assert_array_equal(bitmap(photo["instances"][0]), mask | bitmap(repair))
+
+    def test_a_single_competing_detection_cannot_displace_a_stump(self):
+        old = item("tree stump", 230, 65, 60, 60, score=.32)
+        photo = frame("one", b"x", old)
+        rock = item("rock", 230, 65, 60, 60, score=.47)
+        _refine(photo, rock, dict(confidence=.47, confirmation="crop:rock"),
+                encode_instance, None, [], None, 12)
+        self.assertEqual(photo["instances"], [old])
+
+    def test_local_tracks_require_distributed_texture(self):
+        try:
+            import cv2
+        except ImportError:
+            self.skipTest("Registration requires OpenCV")
+        image = np.random.default_rng(9).integers(0, 255, (150, 180), dtype=np.uint8)
+        area = np.zeros_like(image, dtype=bool)
+        area[20:80, 30:100] = True
+        self.assertTrue(_local_tracks(image, image, area, cv2))
+        self.assertFalse(_local_tracks(image * 0, image, area, cv2))
+
     def test_contrast_uses_only_request_and_retains_detector_score(self):
         src = frame("a", b"one", item("chair", 20, 95, 30, 50))
         labels = ["counter", "chair"]
