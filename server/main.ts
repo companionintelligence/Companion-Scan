@@ -9822,7 +9822,8 @@ app.post('/worlds/:slug/jobs', async (c) => {
   const { value: queued } = await updateWorld(slug, (world) => {
     // Counted under the world's lock, so requests sent together cannot all pass. A request that a waiting job already
     // does is answered with that job; a new one past the bound is thrown, before updateWorld writes (job_request.ts).
-    const full = jobQueueIsFull(world.jobs)
+    // A job nothing will run is not counted, as findOrCreateWorldJob does not hand one back.
+    const full = jobQueueIsFull(world.jobs, (job) => isLostWorldJob(job, worldJobPump))
     const queued = findOrCreateWorldJob(world, type, scanId, payload)
     if (queued.created && full) throw new JobQueueFullError()
     return queued

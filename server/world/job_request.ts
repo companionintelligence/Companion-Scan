@@ -426,10 +426,17 @@ export function parseJobRequest(body: unknown): ParsedJobRequest {
  */
 export const JOB_REQUEST_MAX_WAITING = MAX_WORLD_JOB_HISTORY
 
-/** Whether `jobs` already holds as many waiting jobs as a request may add to (`JOB_REQUEST_MAX_WAITING`). */
-export function jobQueueIsFull(jobs: readonly Pick<WorldJob, 'status'>[]): boolean {
+/**
+ * Whether `jobs` already holds as many waiting jobs as a request may add to (`JOB_REQUEST_MAX_WAITING`). A queued job
+ * that `isLost` says nothing will run (isLostWorldJob) waits for nothing and is not counted: it is failed only after the
+ * next job of its world has run, so counting it could leave a world refusing every request until a restart.
+ */
+export function jobQueueIsFull<J extends Pick<WorldJob, 'status'>>(
+  jobs: readonly J[],
+  isLost: (job: J) => boolean = () => false,
+): boolean {
   let waiting = 0
-  for (const job of jobs) if (job.status === 'queued') waiting += 1
+  for (const job of jobs) if (job.status === 'queued' && !isLost(job)) waiting += 1
   return waiting >= JOB_REQUEST_MAX_WAITING
 }
 

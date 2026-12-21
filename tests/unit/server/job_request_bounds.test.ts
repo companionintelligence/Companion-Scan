@@ -6,13 +6,14 @@
  *     refused before a world is read or written, so its text is never kept in a job.
  *   - POST /worlds/:slug/jobs refuses a scan job whose scanId names no scan of the world. It refuses a new job once
  *     JOB_REQUEST_MAX_WAITING jobs are waiting there. A request a waiting job already does is still answered with it.
+ *     A queued job that nothing will run is not waiting, so a world full of them still takes a job.
  *   - The jobs both routes queued before keep queueing.
  */
 import { assert, assertEquals, assertFalse, assertMatch } from './assert.ts'
 import { JOB_REQUEST_MAX_WAITING, jobQueueIsFull, scanIdIsTarget } from '../../../server/world/job_request.ts'
-import { MAX_WORLD_JOB_HISTORY } from '../../../server/world/world_job_pump.ts'
+import { isLostWorldJob, MAX_WORLD_JOB_HISTORY, QUEUED_JOB_GRACE_MS } from '../../../server/world/world_job_pump.ts'
 import type { WorldJob } from '../../../src/world/types.ts'
-import { defaultWorldTokens, type JobRecord, type RunningServer, startServer, waitForJob } from './server_core_harness.ts'
+import { defaultWorldTokens, type JobRecord, type RunningServer, startServer, waitForJob, writeWorldLike } from './server_core_harness.ts'
 import { writeScan } from './georef_server_support.ts'
 import * as fs from 'node:fs/promises'
 import { test } from 'node:test'
@@ -31,6 +32,18 @@ test('the waiting bound counts queued jobs only and is the history\'s own', () =
     ...jobs('completed', 500),
     ...jobs('failed', 500),
   ]))
+})
+
+test('a queued job that nothing will run is not counted as waiting', () => {
+  const now = Date.now()
+  const old = new Date(now - QUEUED_JOB_GRACE_MS - 1000).toISOString()
+  const jobs = Array.from({ length: JOB_REQUEST_MAX_WAITING }, (_, i) => ({ jobId: `job-${i}`, status: 'queued' as const, updatedAt: old }))
+  // The pump holds every one: they will run, so they wait.
+  assert(jobQueueIsFull(jobs, (job) => isLostWorldJob(job, { holds: () => true }, now)))
+  // The pump holds none of them: a claim that could not be written used each entry up. They wait for nothing.
+  assertFalse(jobQueueIsFull(jobs, (job) => isLostWorldJob(job, { holds: () => false }, now)))
+  // One the pump lost among ones it holds leaves the world one short of the bound.
+  assertFalse(jobQueueIsFull(jobs, (job) => isLostWorldJob(job, { holds: (id) => id !== 'job-0' }, now)))
 })
 
 test('a scan job\'s scanId is its target; a whole-world job\'s is only the editor\'s selection', () => {
@@ -175,6 +188,41 @@ test(`POST /worlds/:slug/jobs refuses a new job once ${JOB_REQUEST_MAX_WAITING} 
     assertEquals(same.status, 202, why('a request the waiting export already does'))
     const answered = same.json<JobRecord & { deduped?: boolean }>()
     assertEquals([answered.jobId, answered.deduped], ['job-export-waiting', true])
+  } finally {
+    await server.stop()
+  }
+})
+
+test('POST /worlds/:slug/jobs does not count queued jobs nothing will run and fails them after its next job', async () => {
+  const server = await startServer()
+  const why = (what: string) => `${what}\n${server.log()}`
+  try {
+    // A world whose queued jobs the pump does not hold, as a claim that could not be written leaves them, past the
+    // grace a job just created gets. Written while the server runs, so boot recovery never queued them again.
+    await writeWorldLike(server, 'stale')
+    const file = `${server.worldsDir}/stale.json`
+    const world = JSON.parse(await fs.readFile(file, 'utf8')) as { worldId: string; jobs: unknown[] }
+    const old = new Date(Date.now() - 5 * 60_000).toISOString()
+    world.jobs = Array.from({ length: JOB_REQUEST_MAX_WAITING }, (_, i) => ({
+      jobId: `job-lost-${i}`, worldId: world.worldId, type: 'ingest', status: 'queued', capabilities: [], progress: 0,
+      createdAt: old, updatedAt: old,
+    }))
+    await fs.writeFile(file, JSON.stringify(world, null, 2))
+
+    const reply = await server.post('/worlds/stale/jobs', { type: 'ingest' })
+    assertEquals(reply.status, 202, why('a world whose waiting jobs nothing will run still takes a new one'))
+    const ran = await waitForJob(server, 'stale', reply.json<JobRecord>().jobId)
+    assertEquals(ran.status, 'completed', why(JSON.stringify(ran)))
+    // The jobs nothing held are failed once a job of their world has run (failLostWorldJobs), so the world is not full.
+    const deadline = Date.now() + 10_000
+    let waiting = Infinity
+    while (Date.now() < deadline) {
+      const jobs = (await server.get('/worlds/stale/jobs')).json<JobRecord[]>()
+      waiting = jobs.filter((job) => job.status === 'queued').length
+      if (waiting === 0) break
+      await new Promise((resolve) => setTimeout(resolve, 100))
+    }
+    assertEquals(waiting, 0, why('the lost jobs were failed'))
   } finally {
     await server.stop()
   }
