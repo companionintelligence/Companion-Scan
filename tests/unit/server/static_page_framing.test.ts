@@ -7,17 +7,26 @@
  * rule only. Another app under the same Hub domain is same-site, so it could show either in a hidden frame with the
  * owner's session riding along and steer the owner's clicks onto Share, Copy link or Delete scan.
  *
- * The real server/main.ts runs over a stand-in bundle: one small file for each page of the repo, under the name the build
- * gives it.
+ * The systemd and launchd installs serve the same pages through `vite preview` (deploy/systemd/cscan-web.service), which
+ * sent neither header either. Its copy of the rule is in vite.config.ts (pageFrameHeaders). The last suite holds it to
+ * the server's.
+ *
+ * The real server/main.ts and the real `vite preview`, from the repo's own vite.config.ts, run over a stand-in bundle: one
+ * small file for each page of the repo, under the name the build gives it.
  *
  *   node --test tests/unit/server/static_page_framing.test.ts
  */
 import { assert, assertEquals, assertStringIncludes } from './assert.ts'
-import { SIGN_IN_ON, startServer, type Reply, type RunningServer } from './server_core_harness.ts'
+import { companionSession, SIGN_IN_ON, startServer, type Reply, type RunningServer } from './server_core_harness.ts'
 import { makeTempDir } from '../../../server/fs_util.ts'
 import { REPO_ROOT } from '../../../server/repo-root.ts'
+import { staticFrameHeaders } from '../../../server/wp-a-static.ts'
 import * as fs from 'node:fs/promises'
+import { request } from 'node:https'
+import type { AddressInfo } from 'node:net'
+import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { loadConfigFromFile, preview, type InlineConfig, type PreviewServer } from 'vite'
 import { after, before, describe, test } from 'node:test'
 
 const FRAME_ANCESTORS = "frame-ancestors 'self'"
@@ -115,5 +124,120 @@ describe('static page framing, sign-in on', () => {
     const policy = reply.headers.get('content-security-policy') ?? ''
     assertStringIncludes(policy, "frame-ancestors 'none'")
     assert(!policy.includes(FRAME_ANCESTORS), `not loosened to 'self': ${policy}`)
+  })
+})
+
+// ── `vite preview`, what the systemd and launchd installs serve every page with ─────────────────────────────────────
+
+/**
+ * The repo's vite.config.ts, evaluated with `cwd` as the working folder, with `api` as the proxy's target. A host name is
+ * given, so no tailscale CLI is asked and no machine's own certificate is found (Vite serves a self-signed one).
+ */
+async function repoConfigIn(cwd: string, api: RunningServer): Promise<InlineConfig> {
+  process.env.TAILSCALE_HOSTNAME = '127.0.0.1'
+  process.env.API_TARGET = `http://127.0.0.1:${api.port}`
+  const before = process.cwd()
+  process.chdir(cwd)
+  try {
+    const root = fileURLToPath(REPO_ROOT)
+    const loaded = await loadConfigFromFile({ command: 'serve', mode: 'development' }, join(root, 'vite.config.ts'), root, 'silent')
+    assert(loaded, 'vite.config.ts loads')
+    return loaded.config
+  } finally {
+    process.chdir(before)
+  }
+}
+
+interface ViteAnswer { status: number; headers: Record<string, string | string[] | undefined> }
+
+/** `method` `path` on `vite preview` at 127.0.0.1:`port`, over HTTPS with its self-signed certificate. */
+function askVite(port: number, method: string, path: string, headers: Record<string, string> = {}): Promise<ViteAnswer> {
+  return new Promise((done, fail) => {
+    const req = request({ host: '127.0.0.1', port, method, path, headers, rejectUnauthorized: false }, (res) => {
+      res.resume()
+      res.on('end', () => done({ status: res.statusCode ?? 0, headers: res.headers }))
+    })
+    req.on('error', fail)
+    req.end()
+  })
+}
+
+/** The static handler's own two headers, so the copy in vite.config.ts cannot drift from server/wp-a-static.ts. */
+const SERVER_RULE = staticFrameHeaders('/index.html')
+
+function assertViteFramedBySelfOnly(answer: ViteAnswer, path: string): void {
+  assertEquals(answer.status, 200, path)
+  assertStringIncludes(String(answer.headers['content-type'] ?? ''), 'text/html', path)
+  assertEquals(answer.headers['content-security-policy'], SERVER_RULE['Content-Security-Policy'], `${path}: Content-Security-Policy`)
+  assertEquals(answer.headers['x-frame-options'], SERVER_RULE['X-Frame-Options'], `${path}: X-Frame-Options`)
+}
+
+describe('static page framing, `vite preview` (deploy/systemd/cscan-web.service and its launchd twin)', () => {
+  let api: RunningServer
+  let vite: PreviewServer | undefined
+  let root = ''
+  let port = 0
+  const env = { TAILSCALE_HOSTNAME: process.env.TAILSCALE_HOSTNAME, API_TARGET: process.env.API_TARGET }
+  before(async () => {
+    // Sign-in on, so the proxy has a page of the API's own to pass through: the code sign-in's, which refuses every frame.
+    api = await startServer(SIGN_IN_ON)
+    root = await makeTempDir({ prefix: 'static-framing-vite-' })
+    const config = await repoConfigIn(root, api)
+    vite = await preview({
+      ...config,
+      configFile: false,
+      root,
+      logLevel: 'silent',
+      build: { ...config.build, outDir: bundle },
+      preview: { ...config.preview, host: '127.0.0.1', port: 0, strictPort: false },
+    })
+    port = (vite.httpServer.address() as AddressInfo).port
+  })
+  after(async () => {
+    await vite?.close()
+    await api?.stop()
+    if (root) await fs.rm(root, { recursive: true, force: true })
+    for (const [name, value] of Object.entries(env)) {
+      if (value === undefined) delete process.env[name]
+      else process.env[name] = value
+    }
+  })
+
+  test('the server rule is the two headers the static handler suite expects', () => {
+    assertEquals(SERVER_RULE, { 'Content-Security-Policy': FRAME_ANCESTORS, 'X-Frame-Options': X_FRAME_OPTIONS })
+  })
+
+  test('the Home page, the editor and an address no file answers (the page fallback) answer a frame of this server only', async () => {
+    for (const path of ['/', '/index.html', '/editor', '/editor/', '/editor?world=default', '/editor/?world=default&token=t', '/viewer.html', '/places/no-such-page']) {
+      assertViteFramedBySelfOnly(await askVite(port, 'GET', path), path)
+    }
+  })
+
+  test('so does every other page of the build', async () => {
+    for (const page of pages) assertViteFramedBySelfOnly(await askVite(port, 'GET', `/${page}`), `/${page}`)
+  })
+
+  test('a HEAD of the editor carries the same headers', async () => {
+    const answer = await askVite(port, 'HEAD', '/editor')
+    assertEquals(answer.status, 200)
+    assertEquals(answer.headers['content-security-policy'], FRAME_ANCESTORS)
+    assertEquals(answer.headers['x-frame-options'], X_FRAME_OPTIONS)
+  })
+
+  test('a script, a picture or an API answer through the proxy is not a page and carries neither', async () => {
+    for (const path of ['/assets/index-3f9a1c.js', '/brand-mark.svg', '/health']) {
+      const answer = await askVite(port, 'GET', path)
+      assertEquals(answer.status, 200, path)
+      assertEquals(answer.headers['content-security-policy'], undefined, path)
+      assertEquals(answer.headers['x-frame-options'], undefined, path)
+    }
+  })
+
+  test("a page the API answers through the proxy keeps its own policy: the code sign-in's refuses every frame", async () => {
+    const answer = await askVite(port, 'GET', '/authenticate/device', { Cookie: `cs_session=${encodeURIComponent(await companionSession())}` })
+    assertEquals(answer.status, 200)
+    assertStringIncludes(String(answer.headers['content-type'] ?? ''), 'text/html')
+    assertStringIncludes(String(answer.headers['content-security-policy'] ?? ''), "frame-ancestors 'none'")
+    assertEquals(answer.headers['x-frame-options'], 'DENY')
   })
 })

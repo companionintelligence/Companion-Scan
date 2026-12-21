@@ -324,6 +324,50 @@ function rewriteEditorRoute() {
   }
 }
 
+// main.ts's static handler sends every page with two headers that let only this server's own pages show it in a frame
+// (staticFrameHeaders in server/wp-a-static.ts). Another app under the same Hub domain is same-site, so a hidden frame of
+// Home or the editor would carry the owner's session. Clicks steered onto it could copy an editor link or delete a
+// scan. `vite preview` serves every page under the systemd and launchd installs, so it sends the same two on each answer
+// that is a page: a file of the bundle, /editor and the page fallback alike. A script, a picture or a stylesheet carries
+// neither, as on the static handler. A page the API answers through the proxy that has a framing rule of its own keeps
+// it (the code sign-in's pages refuse every frame). The dev server sends none: 8th Wall Desktop embeds it. A copy of the
+// server's two values, as rewriteEditorPath is above. tests/unit/server/static_page_framing.test.ts holds them equal.
+const PAGE_FRAME_HEADERS: Readonly<Record<string, string>> = {
+  'Content-Security-Policy': "frame-ancestors 'self'",
+  'X-Frame-Options': 'SAMEORIGIN',
+}
+
+function pageFrameHeaders() {
+  type Reply = {
+    getHeader(name: string): unknown
+    setHeader(name: string, value: string): void
+    writeHead(...args: unknown[]): unknown
+  }
+  type Middleware = (req: unknown, res: Reply, next: () => void) => void
+  const frameRule: Middleware = (_req, res, next) => {
+    const writeHead = res.writeHead
+    // Every answer's head goes out through writeHead: sirv's with its headers in the call, the others' set before it
+    // (an answer that only calls end() reaches it too). Whether it is a page is known only then.
+    res.writeHead = function (this: Reply, ...args: unknown[]) {
+      const given = args.slice(1).find((arg) => typeof arg === 'object' && arg !== null && !Array.isArray(arg)) as
+        Record<string, unknown> | undefined
+      const header = (name: string) => res.getHeader(name)
+        ?? Object.entries(given ?? {}).find(([key]) => key.toLowerCase() === name.toLowerCase())?.[1]
+      const page = /^text\/html\b/i.test(String(header('Content-Type') ?? ''))
+      if (page && Object.keys(PAGE_FRAME_HEADERS).every((name) => header(name) === undefined)) {
+        for (const [name, value] of Object.entries(PAGE_FRAME_HEADERS)) res.setHeader(name, value)
+      }
+      return writeHead.apply(this, args)
+    }
+    next()
+  }
+  // Ahead of the proxy and Vite's own static files, page fallback and index.html, so it sees every answer they send.
+  return {
+    name: 'page-frame-headers',
+    configurePreviewServer(server: { middlewares: { use: (fn: Middleware) => void } }) { server.middlewares.use(frameRule) },
+  }
+}
+
 // The native shell (mobile/) is built with VITE_DISABLE_PWA set. A WKWebView custom
 // scheme cannot register a service worker, so that build leaves out the worker, the
 // manifest and the link to the manifest. The hosted web build never sets the variable.
@@ -400,7 +444,7 @@ export default defineConfig({
     },
     ...(!desktopPreview ? [tailscaleCertificate()] : []),
     ...(!desktopPreview && !tsCert ? [basicSsl()] : []),
-    rewriteEditorRoute(), pwaSwitch(),
+    rewriteEditorRoute(), pageFrameHeaders(), pwaSwitch(),
     forcedRuntimeMeta(),
     ...(BUNDLE_REPORT ? [bundleReport(BUNDLE_REPORT)] : []),
   ],
