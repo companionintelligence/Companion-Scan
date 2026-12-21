@@ -180,6 +180,28 @@ test('a GET from a sibling origin with the cookie is not refused: a Lax cookie r
   assert.equal(res.status, 200)
 })
 
+/**
+ * The routes main.ts registers before the refusal, by the text of its source up to that line: the route methods and
+ * `app.route()` on `app`, and the `register...(app, ...)` helpers that add routes of their own.
+ */
+function routesBeforeRefusal(main: string): string[] | null {
+  const installed = main.indexOf('app.use(refuseCrossOriginCookieWrites(')
+  if (installed < 0) return null
+  const before = main.slice(0, installed)
+  return [...before.matchAll(/^[ \t]*(?:app\.(?:get|post|put|patch|delete|all|on|route|mount)\(|register\w+\(\s*app\b).*$/gm)]
+    .map((match) => match[0].trim())
+}
+
+test('server/main.ts installs the refusal before it registers any route, so it runs ahead of every handler', async () => {
+  // Hono runs handlers and middleware in the order they are added. A route registered above the refusal would answer
+  // first, and a cookie write to it from another origin would get through.
+  const main = await fs.readFile(new URL('../../../server/main.ts', import.meta.url), 'utf8')
+  assert.deepEqual(routesBeforeRefusal(main), [])
+  // The check reads what it is meant to: a route moved above the line is found.
+  const moved = main.replace('app.use(refuseCrossOriginCookieWrites(', "app.post('/upload-scan', handler)\napp.use(refuseCrossOriginCookieWrites(")
+  assert.deepEqual(routesBeforeRefusal(moved), ["app.post('/upload-scan', handler)"])
+})
+
 // ── The real server ──────────────────────────────────────────────────────────
 
 async function storedScans(scansDir: string): Promise<string[]> {
