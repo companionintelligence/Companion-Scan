@@ -17,6 +17,7 @@ from scipy.spatial.transform import Rotation
 
 AXES = np.diag([1., -1., -1.])
 MAX_IMAGES = 2048
+MAX_PHOTO_BYTES = 16 << 20
 MAX_POINTS = 1_000_000
 FIELDS = ('width', 'height', 'fx', 'fy', 'cx', 'cy')
 
@@ -47,7 +48,7 @@ def lens(values):
 
 
 def photograph(source, destination, camera):
-    raw = read(source)
+    raw = read(source, MAX_PHOTO_BYTES)
     with Image.open(io.BytesIO(raw)) as image:
         require(image.size == (camera['width'], camera['height']) and image.getexif().get(274, 1) == 1
                 and image.format in ('JPEG', 'PNG') and getattr(image, 'n_frames', 1) == 1,
@@ -58,6 +59,7 @@ def photograph(source, destination, camera):
                 f.write(raw)
             else:
                 image.convert('RGB').save(f, format='JPEG', quality=95, subsampling=0)
+            require(f.tell() <= MAX_PHOTO_BYTES, 'Converted photo exceeds the keyframe size limit')
         return image.format
 
 

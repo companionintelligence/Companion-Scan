@@ -6,6 +6,7 @@ import struct
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]/'scripts'))
 available = all(importlib.util.find_spec(n) for n in ('numpy', 'scipy', 'PIL'))
@@ -53,6 +54,14 @@ class Interchange(unittest.TestCase):
         m = rows[1][2]
         np.testing.assert_allclose(-m[:, :3].T @ m[:, 3], [1, 2, 3])
         self.assertFalse((self.output/'keyframes.jsonl').exists())
+
+    def test_reject_expanded_jpeg_before_committing_import(self):
+        self.frames.write_text(self.b+'\n')
+        limit = (self.images/'b.png').stat().st_size
+        with mock.patch.object(ci, 'MAX_PHOTO_BYTES', limit, create=True):
+            with self.assertRaisesRegex(ValueError, 'Converted photo'):
+                ci.exchange('import', self.source, self.output)
+        self.assertFalse(self.output.exists())
 
     def test_native_ar_camera_and_mixed_epochs(self):
         fn = self.root/'walk'
