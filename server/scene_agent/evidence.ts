@@ -109,6 +109,7 @@ function reportedTitle(category: string, title: string, question: string, histor
   // Only declarative user text can supply the category and title together.
   // Discard questions and never join the category and title across sentences.
   const input = question.includes('. ') ? question : previous ?? ''
+  if (/\b(?:no|never|not|neither|retract\w*|correction|actually|instead|mistake\w*|ignore|wrong|meant)\b/i.test(input)) return false
   const reports = input.split(/[.!]\s+/).slice(0, -1)
   return reports.some(sentence => {
     const m = /^(?:my|the|our) (?:(?:two|three|four) )?([a-z]+(?: [a-z]+){0,2}?) (?:(?:is|are) )?(?:called|titled|named) (.+)$/i.exec(sentence)

@@ -45,6 +45,7 @@ test('a source noun must positively identify the named item in a user statement'
   const text = 'You said the novel called Fern has a blue spine.'
   for (const report of ['It is not a novel.', 'My novel is called Dew. Fern is a painting.',
     'Neither is a novel called Fern.', 'Is it a novel called Fern?', 'Maybe a novel called Fern.',
+    'My novel is called Fern. Correction, I meant Lake.',
     'I have a calendar called Fern.', 'The novel called Fern Valley has a green cover.']) {
     assert.equal(liveAnswerRisk(view(report),text,report+ask),'attribution',report)
   }

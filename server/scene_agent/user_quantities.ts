@@ -202,7 +202,7 @@ function loanBalance(question: string, previous?: string) {
     const item = action ? /^(\w{1,8}) to ([a-z]{2,24})$/.exec(part) : /^([A-Z][a-z]{1,23}) (\w{1,8})$/.exec(part)
     if (!item) return null
     const person = item[action ? 2 : 1].toLowerCase()
-    if (recipients.has(person) || count(person) >= 0 || /^(?:each|everyone|all|them|both|another|about|plus|minus|over|around|roughly|approximately|nearly|almost|under|maybe|possibly|upwards|more|less|only|some)$/.test(person)) return null
+    if (recipients.has(person) || count(person) >= 0 || /^(?:each|everyone|all|them|both|another|about|plus|minus|above|below|over|around|roughly|approximately|nearly|almost|under|maybe|possibly|upwards|more|less|only|some)$/.test(person)) return null
     const out = count(item[action ? 1 : 2].toLowerCase())
     recipients.set(person, out)
     if (out < 0 || out > remaining) return null

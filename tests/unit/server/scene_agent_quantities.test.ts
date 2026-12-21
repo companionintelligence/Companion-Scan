@@ -397,7 +397,7 @@ test('upright comparisons require the matching width and height on both sides', 
 })
 
 test('approximate withdrawals cannot be mistaken for named recipients', () => {
-  for (const word of ['over','around','roughly','approximately','nearly','almost','under','maybe','possibly','about','upwards','more','only','some','another','Over']) {
+  for (const word of ['over','around','roughly','approximately','nearly','almost','under','maybe','possibly','about','upwards','more','only','some','another','Over','Above','Below']) {
     const q = 'We packed 25 badges in the case. We lent ' + word + ' 6 from that case. How many badges should remain in our case?'
     assert.equal(reportedCalculation(q,[]),null,word)
   }
