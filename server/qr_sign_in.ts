@@ -46,7 +46,10 @@ const browserLifetime = 300_000
 const maxInvites = 64
 /**
  * Browser sign-ins one address may start over a sign-in's lifetime: a quarter of the pool. `browser` needs no session, so
- * without this one caller could fill the pool and turn every phone and headset away until it expired.
+ * without this one caller could fill the pool and turn every phone and headset away until it expired. Where this server
+ * issues the code (`mode: 'server'`), the address's device-code budget (CODE_REQUESTS_PER_WINDOW in device_sign_in.ts)
+ * is smaller and refuses it first. This one binds where CI-Portal issues the codes (`mode: 'portal'`), which that budget
+ * never sees.
  */
 const browserStartsPerAddress = maxInvites / 4
 const opaque = /^[A-Za-z0-9_-]{43}$/
@@ -129,8 +132,13 @@ export function registerQrSignIn(app: Hono, deps: Dependencies) {
       const deviceCode = generateDeviceCode()
       const entry: Invitation = { mode, issuer, userCode: '', expires: time + browserLifetime, state: 'claimed',
         client: 'browser', deviceHash: digest(deviceCode) }
-      invites.set(digest(generateDeviceCode()), entry)
-      return browserGrant(entry, deviceCode)
+      const key = digest(generateDeviceCode())
+      invites.set(key, entry)
+      const reply = await browserGrant(entry, deviceCode)
+      // A sign-in whose code was refused (its address's budget, a full pool of codes, an issuer that did not answer) is
+      // over, so it gives its place back now. Kept until it expired, refused requests filled the pool from four addresses.
+      if (entry.state === 'cancelled') invites.delete(key)
+      return reply
     }
     if (web) {
       if (!session?.sid || session.exp * 1000 <= time || isSessionRevoked(session.sid)) return c.json({ error: 'sign_in' }, 401)

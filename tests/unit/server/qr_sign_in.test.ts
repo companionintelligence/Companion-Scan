@@ -3,6 +3,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { registerPortalAuth, SESSION_COOKIE, signSession, verifySession } from '../../../server/portal_auth.ts'
 import { revokeSession } from '../../../server/session_revocations.ts'
+import { generateDeviceCode, generateUserCode } from '../../../server/device_sign_in.ts'
 
 const base = 'https://scan.example'
 const secret = 'isolated-qr-test'
@@ -212,4 +213,47 @@ test('one address cannot fill the pool with browser sign-ins: past a quarter it 
   }
   assert.ok(statuses.slice(16).every(status => status === 429), 'the address is refused once it holds its share: ' + statuses.join(','))
   assert.equal((await from('10.4.4.4')).status, 200, 'another address still starts a sign-in')
+})
+
+const browserFrom = (app: Hono, address: string, mode: 'server' | 'portal' = 'server') => app.request(base + '/authenticate/pair/browser', {
+  method: 'POST', body: JSON.stringify({ mode }),
+  headers: { 'Content-Type': 'application/json', Origin: base, 'X-Scan-Pair': '1' },
+}, { incoming: { socket: { remoteAddress: address } } })
+
+// A browser sign-in whose code is refused gives its place in the pool back at once. Before, it stayed until it expired:
+// each address past its device-code budget (8) left 8 more refused entries, up to its 16. Four addresses filled the pool
+// of 64, so no signed-in browser could show a phone or headset its QR.
+test('a refused browser sign-in holds no place in the pool, so a signed-in browser still shows a QR', async () => {
+  const { app, start } = await harness()
+  for (let a = 0; a < 4; a++) {
+    const statuses: number[] = []
+    for (let i = 0; i < 20; i++) statuses.push((await browserFrom(app, '10.5.5.' + a)).status)
+    assert.deepEqual(statuses, [...Array(8).fill(200), ...Array(12).fill(429)], 'the device-code budget refuses past 8')
+  }
+  await start()
+})
+
+// Where CI-Portal issues the codes, this server's device-code budget never sees them. The browser limiter is what keeps
+// one address to a quarter of the pool there.
+test('a Portal browser sign-in: one address gets a quarter of the pool, then 429, while another address still gets in', async () => {
+  const app = new Hono()
+  let now = Date.now()
+  const portal = 'https://portal.example'
+  registerPortalAuth(app, {
+    enabled: true, issuerUrl: portal, clientId: 'ci-web-xr-scan', publicBaseUrl: base, applianceAudience: 'urn:ci:device:qr-test',
+    allowedEmails: [email], jwksUri: '', audience: ['ci-web-xr-scan'], sessionSecret: secret, sessionTtlSec: 604800,
+  }, {
+    now: () => now,
+    fetch: async (input) => String(input) === portal + '/api/auth/device/code'
+      ? Response.json({ user_code: generateUserCode(), device_code: generateDeviceCode(), expires_in: 300, interval: 5 })
+      : new Response(null, { status: 404 }),
+  })
+  const statuses: number[] = []
+  for (let i = 0; i < 64; i++) {
+    // Past the per-minute budget, which alone let one address fill the pool.
+    if (i > 0 && i % 20 === 0) now += 61_000
+    statuses.push((await browserFrom(app, '10.6.6.6', 'portal')).status)
+  }
+  assert.deepEqual(statuses, [...Array(16).fill(200), ...Array(48).fill(429)])
+  assert.equal((await browserFrom(app, '10.6.6.7', 'portal')).status, 200, 'another address')
 })
