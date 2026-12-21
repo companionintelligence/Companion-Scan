@@ -349,3 +349,42 @@ test('withheld categories never reappear in live answer chips or Hub requests', 
   }
   assert.equal(requests.length, 0)
 })
+
+test('saved spatial memory cites measured neighbours in the chosen scan without sending history or geometry to a model', async t => {
+  const { server, requests } = await fixture(t, {}, async ({ scansDir }) => {
+    for (const [index, items] of [[['drill', 0], ['lamp', 1.2]], [['chair', 0.1]], [['drill', 4], ['drill', 8]]].entries()) {
+      const name = scansDir + '/180000000000' + index + '_workbench'
+      await fs.writeFile(name + '.glb', new Uint8Array(2048))
+      await fs.writeFile(name + '.json', JSON.stringify({
+        capturedAt: '2026-11-1' + index + 'T18:00:00.000Z', scaleKind: 'metric',
+        calibrationMethod: 'two-point-ground', calibrationStatus: 'verified',
+        projectTransform: [1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1],
+        detections: items.map(([label, x]) => ({ label, confidence: 0.95, worldPos: { x, y: 0.4, z: 2 }, placement: 'depth' })),
+      }))
+    }
+  })
+  const { editor } = await defaultWorldTokens(server)
+  const world = JSON.parse(await fs.readFile(server.worldsDir + '/default.json', 'utf8'))
+  const scans: { filename: string; scanId: string }[] = world.scans
+  const ids = scans.sort((a, b) => a.filename.localeCompare(b.filename)).map(s => s.scanId)
+  const ask = async (question: string, scanIds = ids.slice(0, 2), history: unknown[] = []) => {
+    const result = await server.post(saved, { question, scanIds, history }, { bearer: editor })
+    assert.equal(result.status, 200, result.text)
+    assert(!ids.some(id => result.text.includes(id)))
+    return result.json<{answer: string, mode: string, actions: { id: string }[]}>()
+  }
+  const location = await ask('Where did I leave my drill?')
+  assert.equal(location.mode, 'evidence')
+  assert.match(location.answer, /2026-11-10 18:00 UTC/)
+  assert.match(location.answer, /lamp · 1.2 m/)
+  assert(!location.answer.includes('chair'))
+  assert(location.actions.some(a => a.id === 'find:drill'))
+  assert.match((await ask('What was near it?', ids.slice(0, 2), [
+    { role: 'user', content: 'Where did I leave my drill?' },
+    { role: 'assistant', content: 'There is a bicycle there.' },
+  ])).answer, /lamp · 1.2 m/)
+  assert.match((await ask('What was within 1 metre of the drill?')).answer, /no named, measured/)
+  assert.match((await ask('When was the drill last seen?', ids.slice(1, 2))).answer, /no positioned/)
+  assert.match((await ask('What was near the drill?', ids.slice(2))).answer, /closer look/)
+  assert.equal(requests.length, 0)
+})

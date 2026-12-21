@@ -4,7 +4,8 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
 import type { ThingObservation, WorldProject } from '../../src/world/types.ts'
 import { isFiniteVec3 } from '../../src/ar/scene-geometry.ts'
-import { scanTakesPartInThingMatching, THING_MOVED_MIN_M } from '../thing_match.ts'
+import { comparable, measuredMemory, nearbySightings } from './nearby_memory.ts'
+import { THING_MOVED_MIN_M } from '../thing_match.ts'
 import { figureSchema, lowestConfidence, pageOf, round, weakestBasis } from './answer_contract.ts'
 import type { PlaceSource, SpatialToolHelpers } from './mcp_server.ts'
 import { frameUnits, lengthFigure, placeObjects, scanLabel, walkEnds, type ScanInput } from './place_facts.ts'
@@ -41,16 +42,6 @@ const ref = (input: ScanInput) => ({
 const evidence = (observation: ThingObservation) => ({
   scan: observation.scanId, observation: observation.observationId, observedAt: observation.observedAt,
 })
-
-function comparable(input: ScanInput) {
-  const scan = input.scan
-  const m = scan.localToWorld
-  return scanTakesPartInThingMatching(scan) && scan.calibrationStatus === 'verified' && !scan.projectTransformRejected &&
-    Array.isArray(m) && m.length === 16 && m.every(Number.isFinite) && m[15] === 1 &&
-    [1, 3, 4, 6, 7, 9, 11].every(i => Math.abs(m[i]!) < 0.001) &&
-    Math.abs(m[5]! - 1) < 0.001 && Math.abs(m[0]! - m[10]!) < 0.001 &&
-    Math.abs(m[2]! + m[8]!) < 0.001 && Math.abs(Math.hypot(m[0]!, m[2]!) - 1) < 0.001
-}
 
 function compare(world: WorldProject, inputs: ScanInput[], args: Query) {
   const unavailable = (reason: string) => ({ status: 'unknown', total: 0, rows: [], nextOffset: null, notes: [reason] })
@@ -134,9 +125,14 @@ function deviceFamily(input: ScanInput) {
 export function registerCompareVisits(server: McpServer, source: PlaceSource, helpers: SpatialToolHelpers) {
   server.registerTool('object_history', {
     title: 'Trace a saved object',
-    description: 'Trace observations across visits and Areas in this Place by objectId from list_objects. With an ID, timeline summarizes all matching scans across pages. Newest scan first. Filter by ISO capture time, since inclusive and until exclusive. Use compare_visits for measured displacement.',
+    description: 'Trace observations across visits and Areas in this Place by objectId from list_objects. With an ID, timeline summarizes all matching scans across pages. Newest scan first. For measured sightings around another Thing, specify near with that exact Thing ID, scan and radius in metres. Results then sort by 3D distance. Only returned sightings are filtered by device and ISO capture time (since inclusive, until exclusive). Use compare_visits for measured displacement.',
     inputSchema: z.strictObject({
       place: selector, area: selector, objectId: selector, since: z.iso.date().or(z.iso.datetime({ offset: true })).optional(),
+      near: z.strictObject({
+        scan: selector.unwrap().describe('Reference scan ID from object_history.'),
+        objectId: selector.unwrap().describe('Reference Thing ID in that scan. This Thing is excluded from the results.'),
+        radiusM: z.number().positive().max(100).describe('Inclusive 3D radius around the recorded sighting, in metres.'),
+      }).optional(),
       deviceFamily:z.enum(['Quest','PICO','Android','Android XR','XREAL','iPhone','iPad']).optional(),
       until: z.iso.date().or(z.iso.datetime({ offset: true })).optional(),
       limit: query.shape.limit, offset: query.shape.offset, revision: z.string().regex(/^[a-f0-9]{32}$/).optional(),
@@ -149,7 +145,7 @@ export function registerCompareVisits(server: McpServer, source: PlaceSource, he
       }).optional(),
       revision:z.string().optional(), total:z.number(), nextOffset:z.number().nullable(),
       rows:z.array(visit.extend({
-        id:z.string(), label:z.string(), observation:z.string(), observedAt:z.string().nullable(),
+        distance:figureSchema.optional(), id:z.string(), label:z.string(), observation:z.string(), observedAt:z.string().nullable(),
         source:z.string().nullable(), deviceFamily:z.string().nullable(), confidence:z.number().nullable(), needsReview:z.boolean(),
       })),
     }),
@@ -166,6 +162,11 @@ export function registerCompareVisits(server: McpServer, source: PlaceSource, he
       (!args.area || areaOf(s) === args.area) && (!args.deviceFamily || deviceFamily(s) === args.deviceFamily))
       .map(s => [s.scan.scanId, s]))
     const inventory = placeObjects(world, inputs)
+    const near = args.near
+    const points = near ? measuredMemory(world.worldId, inventory, inputs, ends) : []
+    const anchor = near && points.find(p => p.scan === near.scan && p.objectId === near.objectId)
+    const neighbours = near && anchor ? nearbySightings(points, anchor, near.radiusM, start, end) : []
+    const ranked = new Map(neighbours.map(({ point, distance }, rank) => [point.id, { rank, distance, point }]))
     // A label is never an identity. Restrict the history to visible sightings in the authorized scan set.
     const rows = inventory.things.flatMap(({ object, sightings, hidden }) => {
       if (args.objectId && object.id !== args.objectId) return []
@@ -173,13 +174,18 @@ export function registerCompareVisits(server: McpServer, source: PlaceSource, he
       return sightings.flatMap(s => {
         const input = byId.get(s.scanId)
         if (!input || concealed.has(s.observationId)) return []
+        const hit = ranked.get(s.observationId)
+        if (near && (!hit || hit.point.scan !== s.scanId || hit.point.objectId !== object.id)) return []
         const source = input.scan.source
-        return [{ ...ref(input), id:object.id, label:object.label, ...evidence(s),
+        return [{ ...ref(input), ...(hit ? { distance:hit.distance } : {}), id:object.id, label:object.label, ...evidence(s),
           source: source && ['video-ingest','photo-ingest','station-dome','session-stream','quest-passthrough'].includes(source) ? source : null,
           deviceFamily: deviceFamily(input), confidence: s.confidence ?? null, needsReview: !!object.needsReview || !comparable(input) }]
       })
     }).sort((a,b) => b.capturedAt.localeCompare(a.capturedAt) || a.observation.localeCompare(b.observation))
-    const revision = createHash('sha256').update(JSON.stringify([world.shareSlug, args.objectId, args.area, args.deviceFamily,
+    const earliest = rows.at(-1)?.capturedAt
+    const latest = rows[0]?.capturedAt
+    if (near) rows.sort((a,b) => ranked.get(a.observation)!.rank - ranked.get(b.observation)!.rank)
+    const revision = createHash('sha256').update(JSON.stringify([world.shareSlug, near, anchor, args.objectId, args.area, args.deviceFamily,
       args.since, args.until, rows])).digest('hex').slice(0, 32)
     const offset = args.offset ?? 0
     const stale = (offset > 0 || !!args.revision) && args.revision !== revision
@@ -191,7 +197,7 @@ export function registerCompareVisits(server: McpServer, source: PlaceSource, he
       areas:new Set(rows.flatMap(row => row.area ? [row.area] : [])).size,
       deviceFamilies:[...new Set(rows.flatMap(row => row.deviceFamily ? [row.deviceFamily] : []))].sort((a,b) => a.localeCompare(b, 'en')),
       unknownDeviceScans:new Set(rows.filter(row => !row.deviceFamily).map(row => row.scan)).size,
-      earliest:rows[rows.length-1]!.capturedAt, latest:rows[0]!.capturedAt,
+      earliest, latest,
     } : undefined
     const response = await helpers.answer(source, [world], { place: world.shareSlug, revision,
       ...(timeline ? { timeline } : {}),
@@ -199,6 +205,11 @@ export function registerCompareVisits(server: McpServer, source: PlaceSource, he
       nextOffset: !stale && offset + page.length < rows.length ? offset + page.length : null,
       notes: stale ? ['Restart at offset zero without revision.'] : [
         'These are dated scan observations. Missing observations cannot establish absence. Source describes capture mode only. Equal labels do not indicate the same object.',
+        ...(near ? [
+          'Distances are between measured points. They do not establish clearance, access or simultaneous presence.',
+          'Only verified metric sightings in this scan or the same filed Area and frame generation qualify. Positions needing review are excluded.',
+          ...(!anchor ? ['Select one measured reference object and scan from object_history. Check alignment and review ambiguous matches.'] : []),
+        ] : []),
         'Check uncertain matches in Things. Use compare_visits for measured changes between aligned scans.',
         ...(!world.things.length ? ['Temporary matches only. Run Understand to save identities.'] : []),
         ...(inventory.scansNotMatched.length ? ['Some visits have not been matched.'] : []),

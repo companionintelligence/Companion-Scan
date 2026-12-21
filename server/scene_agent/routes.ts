@@ -8,6 +8,7 @@ import type { PlaceSource } from '../agent_mcp/mcp_server.ts'
 import { isJsonContentType, readTextCapped } from '../wp-a-body.ts'
 import { askSceneHub, sceneHubConfigured, SceneHubError } from './hub.ts'
 import { asksForChanges, checkLiveAnswer, compareScans, evidenceAnswer, followUpKind, mentionedKinds } from './evidence.ts'
+import { savedMemoryAnswer } from './saved_memory.ts'
 import { liveFacts, liveQuestion, savedFacts, savedQuestion, sceneTurn, taskFor } from './scene.ts'
 
 interface Dependencies {
@@ -48,6 +49,7 @@ export function registerSceneAgent(app: Hono, deps: Dependencies) {
     try {
       const task = taskFor(turn)
       let compare: (() => ReturnType<typeof compareScans>) | undefined
+      let recall: ((question: string, focus?: string) => ReturnType<typeof savedMemoryAnswer>) | undefined
       let facts: ReturnType<typeof liveFacts | typeof savedFacts>
       let check: () => Promise<boolean>
       if ('live' in turn) {
@@ -69,6 +71,7 @@ export function registerSceneAgent(app: Hono, deps: Dependencies) {
         const { brief, index } = cutNames(await source.redact(sceneForTask(world, inputs, task), worlds))
         facts = savedFacts(brief, inputs.length, index)
         compare = () => compareScans(world, inputs)
+        if (task !== 'workshop') recall = (question, focus) => savedMemoryAnswer(world, inputs, question, focus)
       }
       const safe = await source.redact({ question: turn.question, history: turn.history }, worlds)
       if ('live' in turn && withholdLiveInventory(safe.question)) {
@@ -87,7 +90,7 @@ export function registerSceneAgent(app: Hono, deps: Dependencies) {
       const { tools, call, actions } = sceneTurn(facts, current)
       const previous = 'live' in turn && turn.previousLive && task !== 'workshop' && wantsPreviousLive(safe.question)
         ? compareLiveReports(turn.previousLive, turn.live) : null
-      const direct: ReturnType<typeof evidenceAnswer> = previous ?? (compare && task !== 'workshop' && asksForChanges(safe.question)
+      const direct: ReturnType<typeof evidenceAnswer> = previous ?? recall?.(safe.question, focus) ?? (compare && task !== 'workshop' && asksForChanges(safe.question)
         ? compare() : evidenceAnswer(facts, safe.question, focus, safe.history))
       const subject = focus && facts.index.find(row => row.kind === focus)
       if (direct?.kind) await call('find_kind', { kind: direct.kind }, c.req.raw.signal)
