@@ -12,7 +12,7 @@ export function processingPanel(onReady: (room: Space) => void) {
   const option = document.getElementById('estimate-option')!
   const enable = document.getElementById('estimate-enable') as HTMLInputElement
   const preview = estimatePreview()
-  const choices = new WeakMap<Space,boolean>()
+  const choices = new WeakMap<Space, boolean>()
   let available: Promise<boolean> | undefined
   const submitting = new WeakSet<Space>()
   let timer = 0,
@@ -25,13 +25,25 @@ export function processingPanel(onReady: (room: Space) => void) {
     preview(s)
     if (!s?.source) return
     const source = s.source
-    // Don't probe local imports or public demo rooms. Old servers keep the original request shape.
-    available ??= fetch(apiUrl('/capabilities'), { signal: AbortSignal.timeout(5000), credentials: apiCredentials(), redirect: 'error', cache: 'no-store' })
-      .then(async response => response.ok && (await response.json()).mapAnything === true).catch(() => false)
-    void available.then(enabled => {
+    const priorities = document.getElementById('mask-priorities')!
+    priorities.hidden = !source.priorities
+    priorities.querySelector('p')!.textContent = source.priorities ?? ''
+    // Only probe server-backed scans. Never let a slow probe implicitly enable a worker.
+    available ??= fetch(apiUrl('/capabilities'), {
+      signal: AbortSignal.timeout(5000),
+      credentials: apiCredentials(),
+      redirect: 'error',
+      cache: 'no-store',
+    })
+      .then(async (response) => {
+        if (!response.ok) throw Error()
+        return (await response.json()).mapAnything === true
+      })
+      .catch(() => { available = undefined; return false })
+    void available.then((enabled) => {
       if (current !== revision || !enabled) return
       enable.checked = choices.get(s) ?? false
-      enable.onchange = () => choices.set(s,enable.checked)
+      enable.onchange = () => choices.set(s, enable.checked)
       enable.disabled = build.disabled
       option.hidden = false
     })
@@ -92,8 +104,11 @@ export function processingPanel(onReady: (room: Space) => void) {
       try {
         const response = await fetch(apiUrl(source.jobs), {
           method: 'POST',
-          body: JSON.stringify({ type: 'room-reconstruct', scanId: s.scanId,
-            ...(await available ? { payload: { mapAnything: choices.get(s) ?? false } } : {}) }),
+          body: JSON.stringify({
+            type: 'room-reconstruct',
+            scanId: s.scanId,
+            payload: { mapAnything: !option.hidden && choices.get(s) === true },
+          }),
           headers: { 'Content-Type': 'application/json', ...noQueueHeaders() },
           credentials: apiCredentials(),
           redirect: 'error',

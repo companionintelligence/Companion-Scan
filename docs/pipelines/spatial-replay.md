@@ -1,5 +1,7 @@
 # Spatial memory and reconstruction replay
 
+For the editor, see [Ask and compare visits](ask-visit-memory.md). For saved photo checks, see [landmark recovery](landmark-recovery.md).
+
 Open **Scans → Compare visits** in an editable Place to inspect the two observations of a Thing. For a supported sighting, the saved assistant can answer “What was near it?” The [MCP contract](../operations/SPATIAL_MCP.md#find-what-was-nearby) describes how to look around a dated observation. A missing object, a manual placement or two photos from different tracking frames do not prove movement.
 
 ## How evidence moves through Scan

@@ -32,15 +32,17 @@ test('local GLB works without a server and offers only available layers', async 
 })
 
 test('a missing room link offers the library without opening an unrelated scan', async ({ page }) => {
-  await page.route('**/worlds', r => r.fulfill({ json: [{ shareSlug: 'home', name: 'House', scanCount: 1 }] }))
-  await page.route('**/worlds/home', r =>
+  await page.route('**/worlds', (r) =>
+    r.fulfill({ json: [{ shareSlug: 'home', name: 'House', scanCount: 1 }] }),
+  )
+  await page.route('**/worlds/home', (r) =>
     r.fulfill({ json: { scans: [{ filename: 'other.glb', scanId: 'other' }] } }),
   )
-  await page.route('**/scans/other.floor-plan.json', r =>
+  await page.route('**/scans/other.floor-plan.json', (r) =>
     r.fulfill({ json: { rooms: [], walls: [], floorZ: 0 } }),
   )
   let opened = false
-  await page.route('**/scans/other.glb', r => {
+  await page.route('**/scans/other.glb', (r) => {
     opened = true
     return r.fulfill({ body: cloud })
   })
@@ -65,6 +67,7 @@ test('reconstruction waits for the right job, opens its saved file and keeps it 
     createdAt: '2026-12-16',
     status: 'queued',
   }
+  await page.route('**/capabilities', (r) => r.fulfill({ status: 503 }))
   let posted = 0,
     built = false,
     opened = 0
@@ -96,7 +99,7 @@ test('reconstruction waits for the right job, opens its saved file and keeps it 
   })
   await page.route('**/worlds/home/jobs', (r) => {
     if (r.request().method() === 'POST') {
-      expect(r.request().postDataJSON()).toEqual({ type: job.type, scanId: 'scan' })
+      expect(r.request().postDataJSON()).toEqual({ type: job.type, scanId: 'scan', payload: { mapAnything: false } })
       posted++
       return r.fulfill({
         json: posted === 1 ? job : { ...job, jobId: 'b', status: 'failed', error: 'Insufficient data.' },
@@ -171,10 +174,16 @@ function trackedRoom(status = 'completed') {
   gltf.nodes.push(
     { mesh: 1 },
     { extras: anchor },
-    { extras: {
-      ...anchor, id: 'c', tag: 'CEILING', nodeName: 'Ceiling', center: [0, 3, 0],
-      corners: anchor.corners.map(([x, , z]) => [x, 3, z]),
-    } },
+    {
+      extras: {
+        ...anchor,
+        id: 'c',
+        tag: 'CEILING',
+        nodeName: 'Ceiling',
+        center: [0, 3, 0],
+        corners: anchor.corners.map(([x, , z]) => [x, 3, z]),
+      },
+    },
   )
   gltf.scenes.push({ nodes: [1] }, { nodes: [2, 3] })
   gltf.scene = 1
@@ -213,7 +222,9 @@ function trackedRoom(status = 'completed') {
   buffer.writeUInt32LE(padded.length, 12)
   return { ...file, buffer }
 }
-test('ceiling selection reveals the roof, follows layer switches and restores cutaway on clear', async ({ page }) => {
+test('ceiling selection reveals the roof, follows layer switches and restores cutaway on clear', async ({
+  page,
+}) => {
   await page.goto('/explore.html?local=1')
   await page.locator('#file').setInputFiles(trackedRoom())
   const controls = page.locator('#controls')
@@ -268,46 +279,98 @@ test('walk and motion survive synchronized layer switches on a phone viewport', 
   await expect(timeline.locator('button:visible')).toHaveCount(0)
 })
 
-test('opt-in photo estimate opens separately from the measured model and fails closed after withdrawal', async ({page},info) => {
+test('opt-in photo estimate opens separately from the measured model and fails closed after withdrawal', async ({
+  page,
+}, info) => {
   if (process.env.SIM_ESTIMATE_GLB) test.slow()
-  const job = { jobId:'build', type:'room-reconstruct', scanId:'scan', createdAt:'2026-12-16', status:'completed',
-    artifacts:[{type:'room-model',url:'/scans/sample.glb/room.glb'},{type:'room-estimate',url:'/scans/sample.glb/estimate.glb'}] }
-  await page.route('**/capabilities',r=>r.fulfill({json:{mapAnything:true}}))
-  await page.route('**/worlds',r=>r.fulfill({json:[{shareSlug:'home',name:'Studio',scanCount:1}]}))
-  await page.route('**/worlds/home',r=>r.fulfill({json:{scans:[{filename:'sample.glb',scanId:'scan'}],jobs:[]}}))
-  await page.route('**/scans/sample.floor-plan.json',r=>r.fulfill({json:{rooms:[],walls:[],floorZ:0}}))
-  await page.route('**/scans/sample.glb',r=>r.fulfill({body:cloud}))
-  await page.route('**/scans/sample.glb/room.glb',r=>r.fulfill({body:cloud}))
+  const job = {
+    jobId: 'build',
+    type: 'room-reconstruct',
+    scanId: 'scan',
+    createdAt: '2026-12-16',
+    status: 'completed',
+    artifacts: [
+      { type: 'room-model', url: '/scans/sample.glb/room.glb' },
+      { type: 'room-estimate', url: '/scans/sample.glb/estimate.glb' },
+    ],
+  }
+  await page.route('**/capabilities', (r) => r.fulfill({ json: { mapAnything: true } }))
+  await page.route('**/worlds', (r) =>
+    r.fulfill({ json: [{ shareSlug: 'home', name: 'Studio', scanCount: 1 }] }),
+  )
+  await page.route('**/worlds/home', (r) =>
+    r.fulfill({
+      json: {
+        scans: [{ filename: 'sample.glb', scanId: 'scan' }],
+        jobs: [
+          {
+            jobId: 'masks',
+            type: 'grounded-sam2',
+            scanId: 'scan',
+            status: 'completed',
+            createdAt: '2026-12-16',
+            artifacts: [
+              {
+                type: 'grounded-sam2-output',
+                metadata: { frames: 12, remoteFrames: 6, attention: { rare: 2, weak: 3, directions: 1 } },
+              },
+            ],
+          },
+        ],
+      },
+    }),
+  )
+  await page.route('**/scans/sample.floor-plan.json', (r) =>
+    r.fulfill({ json: { rooms: [], walls: [], floorZ: 0 } }),
+  )
+  await page.route('**/scans/sample.glb', (r) => r.fulfill({ body: cloud }))
+  await page.route('**/scans/sample.glb/room.glb', (r) => r.fulfill({ body: cloud }))
   let allowed = true
-  await page.route('**/scans/sample.glb/estimate.glb',r=>allowed ? r.fulfill({
-    ...(process.env.SIM_ESTIMATE_GLB ? {path:process.env.SIM_ESTIMATE_GLB} : {body:cloud}),
-  }) : r.fulfill({status:404}))
-  const picks:boolean[]=[]
-  await page.route('**/worlds/home/jobs',r=>{
+  await page.route('**/scans/sample.glb/estimate.glb', (r) =>
+    allowed
+      ? r.fulfill({
+          ...(process.env.SIM_ESTIMATE_GLB ? { path: process.env.SIM_ESTIMATE_GLB } : { body: cloud }),
+        })
+      : r.fulfill({ status: 404 }),
+  )
+  const picks: boolean[] = []
+  await page.route('**/worlds/home/jobs', (r) => {
     const value = r.request().postDataJSON().payload.mapAnything
     picks.push(value)
-    return r.fulfill({json:value ? job : {...job,artifacts:job.artifacts.slice(0,1)}})
+    return r.fulfill({ json: value ? job : { ...job, artifacts: job.artifacts.slice(0, 1) } })
   })
   await page.goto('/explore.html?room=scan')
   await expect(page.locator('#hint')).toContainText('3 points')
-  const option=page.getByRole('checkbox',{name:'Add MapAnything estimate'})
+  const priorities = page.locator('#mask-priorities')
+  await priorities.locator('summary').click()
+  await expect(priorities).toContainText('Pool processed 6 of 12 frames')
+  await expect(priorities).toContainText('3 with uncertain detections')
+  await expect(page.locator('#estimate-option')).toBeVisible()
+  await page.locator('#processing').screenshot({path:info.outputPath('selection.png')})
+  await page.setViewportSize({ width:390, height:844 })
+  expect(await page.locator('#processing').evaluate(row=>row.scrollWidth <= row.clientWidth + 1)).toBe(true)
+  await page.setViewportSize({ width:1280, height:720 })
+  await priorities.locator('summary').click()
+  const option = page.getByRole('checkbox', { name: 'Add MapAnything estimate' })
   await expect(option).not.toBeChecked()
   await page.locator('#build').click()
   await expect(page.locator('#build')).toHaveText('Rebuild room')
-  const open=page.getByRole('button',{name:'View estimate'})
+  const open = page.getByRole('button', { name: 'View estimate' })
   await expect(open).toBeHidden()
   await option.check()
   await page.locator('#build').click()
   await open.click()
-  await expect(page.locator('#estimate-stage canvas')).toBeVisible({timeout: process.env.SIM_ESTIMATE_GLB ? 30000 : 5000})
+  await expect(page.locator('#estimate-stage canvas')).toBeVisible({
+    timeout: process.env.SIM_ESTIMATE_GLB ? 30000 : 5000,
+  })
   await expect(page.locator('#estimate-status')).toContainText('estimated points')
-  await page.screenshot({path:info.outputPath('estimate.png')})
+  await page.screenshot({ path: info.outputPath('estimate.png') })
   await page.keyboard.press('Escape')
   await expect(page.locator('#estimate-stage canvas')).toHaveCount(0)
-  allowed=false
+  allowed = false
   await open.click()
   await expect(page.locator('#estimate-status')).toContainText('unavailable')
   await page.keyboard.press('Escape')
   await expect(page.locator('#hint')).toContainText('3 points')
-  expect(picks).toEqual([false,true])
+  expect(picks).toEqual([false, true])
 })
