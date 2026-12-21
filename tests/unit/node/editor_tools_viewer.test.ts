@@ -279,8 +279,7 @@ test('the README sends people to the menus the editor has', () => {
   const readme = readFileSync(new URL('../../../README.md', import.meta.url), 'utf8')
   assert.doesNotMatch(readme, /Navigate menu|under Navigate|Connect an AI agent/)
   // The Scan server and Legal notices are in the Account menu of a desktop or phone app (./shell-menu.ts).
-  assert.match(readme, /The editor has the same form in its Account menu \(Set a Scan server, or Change the Scan server once one is set\)/)
-  assert.match(readme, /so its Account menu holds all of this: the Scan server, Legal notices and the account control that signs in\./)
+  assert.match(readme, /The installed desktop editor asks for an address when none is set\. Its Account menu includes server settings, sign-in and legal notices\./)
   const shell = readFileSync(new URL('../../../src/viewer/shell-menu.ts', import.meta.url), 'utf8')
   for (const words of ['#account-menu .ed-menu', '\'Change the Scan server\'', '\'Set a Scan server\'', '\'Legal notices\'']) assert.ok(shell.includes(words), words)
   // Share's row is "Ask an AI about Home" (src/ui/fp/share-copy.ts).

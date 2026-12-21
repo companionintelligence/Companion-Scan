@@ -112,7 +112,7 @@ test('the scanner arms the teardown once, stops the AR provider last, and reload
   assert.notEqual(from, -1, 'armed on the window')
   const call = main.slice(from, main.indexOf('\n  })\n', from))
   const steps = [...call.matchAll(/^ {4}\['(\w+)', /gm)].map((match) => match[1])
-  assert.deepEqual(steps, ['rtc', 'autoCapture', 'keyframes', 'AR'], 'the AR session is the last step, as End scan stops it last')
+  assert.deepEqual(steps, ['location', 'rtc', 'autoCapture', 'keyframes', 'AR'], 'the AR session is the last step, as End scan stops it last')
   assert.match(call, /\['AR', \(\) => provider\.stop\(\)\]/)
   assert.match(call, /\], \(\) => \{[\s\S]*endingScan = true\n\s*window\.location\.reload\(\)/, 'the leave guard is told the scan has ended before the reload')
   // Finish keeps its own stop, before its reload: closeWalk stops AR after the stream, and goHome waits for it (wave 29, 0009).
@@ -134,7 +134,7 @@ test('when ARKit stops the session under a scan, the scanner says why, and its a
   assert.match(main.slice(0, from), /if \(provider instanceof NativeARProvider\) \{\s*$/, 'on the native provider, the one that has it')
   const handler = code(main.slice(from, main.indexOf('\n    })\n', from)))
   // Before the first pose the verdict has said why (applyPreflightVerdict). After it, AR has stopped whatever else is going on.
-  assert.match(handler, /\{\n\s*if \(failure\.beforeFirstPose\) return\n\s*arStopped = true\n\s*autoCapture\.paused = true\n/)
+  assert.match(handler, /\{\n\s*if \(failure\.beforeFirstPose\) return\n\s*arStopped = true\n\s*locationWatch\.end\(\)\n\s*autoCapture\.paused = true\n/)
   assert.match(handler, /title: 'AR stopped',\s*lines: \[`The phone stopped tracking the room: \$\{failure\.message\}`/, 'the person is told why')
   assert.match(handler, /\}\)\.then\(\(end\) => \{\s*if \(end\) void stopScan\(\)\s*\}\)/, '"Save and end" ends the scan as Stop does')
   // A scan already ending keeps its sheet and opens no other. With the Finish sheet up, the status says AR stopped, and no
@@ -161,12 +161,12 @@ test('when ARKit stops the session under a scan, the scanner says why, and its a
   const stopButton = main.indexOf("endScanBtn.addEventListener('click', () => {")
   assert.notEqual(stopButton, -1)
   const onStop = code(main.slice(stopButton, main.indexOf('\n  })', stopButton)))
-  assert.match(onStop, /if \(pressedByXrPanel\(endScanBtn\)\) \{\s*xrEnded = true\s*arStopped = true\s*autoCapture\.paused = true\s*disableCaptureControls\([^\n]+\)\s*\}\s*void stopScan\(\)\s*$/,
+  assert.match(onStop, /if \(pressedByXrPanel\(endScanBtn\)\) \{\s*xrEnded = true\s*arStopped = true\s*locationWatch\.end\(\)\s*autoCapture\.paused = true\s*disableCaptureControls\([^\n]+\)\s*\}\s*void stopScan\(\)\s*$/,
     'only the XR panel marks tracking ended, then every Stop opens the same review as the failure sheet')
   // Keep scanning after AR stopped under Finish goes back paused, and Keep the scan open after AR stopped while the scan was
   // saving says so then, since the handler said nothing.
   const stopScan = code(main.slice(main.indexOf('async function stopScan(): Promise<void> {'), stopButton))
-  assert.match(stopScan, /closed: \(\) => \{\n\s*if \(finishSheet === sheet\) finishSheet = null\n\s*if \(!endingScan\) autoCapture\.paused = arStopped\n/)
+  assert.match(stopScan, /closed: \(\) => \{\n\s*if \(finishSheet === sheet\) finishSheet = null\n\s*if \(!endingScan && !arStopped\) locationWatch\.review\(false\)\n\s*if \(!endingScan\) autoCapture\.paused = arStopped\n/)
   const reopen = code(main.slice(main.indexOf('function reopenWalk(): void {'), main.indexOf('\n  }\n', main.indexOf('function reopenWalk(): void {'))))
   for (const part of [stopScan, reopen]) assert.doesNotMatch(part, /autoCapture\.paused = false/, 'nothing in the ending unpauses auto-capture under a stopped AR')
   assert.match(reopen, /autoCapture\.paused = arStopped\n\s*if \(arStopped\) overlay\.setStatus\(AR_STOPPED_TEXT, 'sticky'\)/)
@@ -199,7 +199,7 @@ test('the plugin ends its session when the bridge lets the page go, through the 
   assert.doesNotMatch(stop, /tearDown\(\)|saveCurrentWorldMap/, 'and has no teardown of its own')
 
   const end = body(swift, 'private func endSession(then completion: @escaping () -> Void) {')
-  assert.match(end, /\{\n\s*sendsSessionEvents = false\n/, 'events stop first, before the map is saved')
+  assert.match(end, /\{\n\s*suspendLocation\(\)\n\s*sendsSessionEvents = false\n/, 'location and then events stop first, before the map is saved')
   assert.match(end, /guard !isEndingSession else \{ return \}/, 'a second end joins the first')
   assert.match(end, /saveCurrentWorldMap\(named: name\)/, "a named Place's map is saved before the session is paused")
   assert.match(body(swift, 'private func finishEndingSession() {'), /tearDown\(\)\n\s*isEndingSession = false/)
