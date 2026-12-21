@@ -48,10 +48,10 @@
  */
 import { Accessor, Document, NodeIO, Primitive, type GLTF } from '@gltf-transform/core'
 import { KHRDracoMeshCompression, KHRMeshQuantization } from '@gltf-transform/extensions'
-import { parseGlb } from '../src/shared/glb-read.ts'
 import {
   SCAN_GLTF_EXTENSIONS,
   UncarriedSplatExtensionError,
+  compressedSplatAccessors,
   isSplatPrimitive,
   uncarriedSplatExtensions,
   withSplatsSetAside,
@@ -128,7 +128,8 @@ const DEFAULT_LOD_VOXELS_M = [0.3, 0.12]
 const DEFAULT_LOD_MIN_POINTS = 5000
 
 /**
- * The most bytes a GLB's accessors may decode to for each byte of the file, the ones Draco fills aside.
+ * The most bytes a GLB's accessors may decode to for each byte of the file, the ones Draco fills and the ones a
+ * compressed splat leaves empty aside.
  *
  * glTF-Transform gives an accessor with no buffer view `count` zeros. It sizes an interleaved accessor or the base of a
  * sparse one from `count` too. So a 268-byte GLB that declares 400,000,000 points reads as 4.8 GB, which the optimizer
@@ -140,21 +141,19 @@ const DEFAULT_LOD_MIN_POINTS = 5000
  * Draco is the one compression that legitimately decodes to many times its size: this pipeline's own .opt.glb
  * meshes measured 11 to 44 times. Its accessors are left out of the sum, because the Draco decoder sizes them from
  * the compressed stream, not from `count`. EXT_meshopt_compression is never decoded here: no decoder is registered.
+ *
+ * A splat compressed as KHR_gaussian_splatting_compression_spz_2 declares 4 to 10 times its file too, at 14 to 40 bytes
+ * a gaussian in the stream. Its accessors hold no data of their own and this server has no SPZ decoder, so ScanGlbIO
+ * reads them as empty (compressedSplatAccessors): they ask for no memory and count for nothing here. Such a splat is
+ * skipped or refused by name further on, as before (gaussianSplatting, UncarriedSplatExtensionError).
  */
 export const GLB_MAX_DECODED_BYTES_PER_BYTE = 4
 
 /**
- * Throws when `glb` declares more accessor data than it can hold (GLB_MAX_DECODED_BYTES_PER_BYTE), reading only its
- * header and JSON chunk, so nothing is decoded first. A file that is not a readable GLB is let through: the reader
- * refuses it with its own reason.
+ * Throws when a GLB's JSON chunk, `json`, declares more accessor data than a file of `fileBytes` can hold
+ * (GLB_MAX_DECODED_BYTES_PER_BYTE). It reads the JSON only, so nothing is decoded first.
  */
-function refuseInflatedGlb(glb: Uint8Array): void {
-  let json: GLTF.IGLTF
-  try {
-    json = parseGlb(glb).json
-  } catch {
-    return
-  }
+function refuseInflatedGlb(json: GLTF.IGLTF, fileBytes: number): void {
   // Filled by the Draco decoder from its stream, but only when the extension is declared: otherwise the reader zero-fills.
   const dracoFilled = new Set<number>()
   if (json.extensionsUsed?.includes(KHRDracoMeshCompression.EXTENSION_NAME)) {
@@ -180,10 +179,10 @@ function refuseInflatedGlb(glb: Uint8Array): void {
     }
   }
   // `!(a <= b)` refuses a count that is not a number too.
-  if (!(declared <= GLB_MAX_DECODED_BYTES_PER_BYTE * glb.byteLength)) {
+  if (!(declared <= GLB_MAX_DECODED_BYTES_PER_BYTE * fileBytes)) {
     throw new Error(
       `The GLB was not opened: its accessors declare ${declared.toLocaleString('en-US')} bytes of data ` +
-        `but the whole file is ${glb.byteLength.toLocaleString('en-US')} bytes.`,
+        `but the whole file is ${fileBytes.toLocaleString('en-US')} bytes.`,
     )
   }
 }
@@ -195,8 +194,12 @@ function refuseInflatedGlb(glb: Uint8Array): void {
  */
 class ScanGlbIO extends NodeIO {
   async readBinary(glb: Uint8Array): Promise<Document> {
-    refuseInflatedGlb(glb)
-    return super.readBinary(glb)
+    // What PlatformIO.readBinary does, with the JSON looked at in between. binaryToJSON refuses a file that is not a GLB.
+    const jsonDoc = await this.binaryToJSON(glb)
+    // A count of none, so the reader gives each an empty array, not `count` zeros.
+    for (const index of compressedSplatAccessors(jsonDoc.json)) jsonDoc.json.accessors![index]!.count = 0
+    refuseInflatedGlb(jsonDoc.json, glb.byteLength)
+    return this.readJSON(jsonDoc)
   }
 }
 

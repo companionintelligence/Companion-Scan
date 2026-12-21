@@ -15,6 +15,7 @@ import { Accessor, Document, Primitive, type GLTF } from '@gltf-transform/core'
 import * as fs from 'node:fs/promises'
 import { test } from 'node:test'
 
+import { UncarriedSplatExtensionError } from '../../../server/layers/khr_gaussian_splatting.ts'
 import { GLB_MAX_DECODED_BYTES_PER_BYTE, getGltfReadIO, optimizeScan } from '../../../server/pipeline.ts'
 import { parseGlb } from '../../../src/shared/glb-read.ts'
 import type { WorldJob } from '../../../src/world/types.ts'
@@ -120,6 +121,90 @@ test(`a GLB is read up to ${GLB_MAX_DECODED_BYTES_PER_BYTE} times its own size a
   const read = await io.readBinary(glbOf(limit))
   assertEquals(read.getRoot().listAccessors()[0]!.getCount(), limit)
   await assertRejects(() => io.readBinary(glbOf(limit + 1)), Error, `declare ${(limit + 1).toLocaleString('en-US')} bytes`)
+})
+
+const SPZ_2 = 'KHR_gaussian_splatting_compression_spz_2'
+
+/**
+ * A GLB holding a splat compressed as KHR_gaussian_splatting_compression_spz_2 has it: every splat attribute is an
+ * accessor with a `count` and no buffer view. The gaussians are in the SPZ stream the nested extension names
+ * (khr-spec spz-2 README "Accessors"). The stream here is `bytesPerGaussian` bytes a gaussian of nothing in particular:
+ * this server never decodes it. With `points`, the file also holds a plain point cloud, as a scan with a splat in it does.
+ */
+function spzSplatGlb(gaussians: number, bytesPerGaussian: number, shDegree: number, points = 0): Uint8Array<ArrayBuffer> {
+  const pointBytes = points * 12
+  const stream = gaussians * bytesPerGaussian
+  const accessors: Array<Record<string, unknown>> = []
+  const attributes: Record<string, number> = {}
+  const add = (semantic: string, type: string, componentType = FLOAT, extra: Record<string, unknown> = {}) => {
+    attributes[semantic] = accessors.length
+    accessors.push({ componentType, type, count: gaussians, ...extra })
+  }
+  add('POSITION', 'VEC3', FLOAT, { min: [0, 0, 0], max: [1, 1, 1] })
+  add('COLOR_0', 'VEC4', UNSIGNED_BYTE, { normalized: true })
+  add('KHR_gaussian_splatting:ROTATION', 'VEC4')
+  add('KHR_gaussian_splatting:SCALE', 'VEC3')
+  add('KHR_gaussian_splatting:OPACITY', 'SCALAR')
+  add('KHR_gaussian_splatting:SH_DEGREE_0_COEF_0', 'VEC3')
+  for (let degree = 1; degree <= shDegree; degree++) {
+    for (let k = 0; k < 2 * degree + 1; k++) add(`KHR_gaussian_splatting:SH_DEGREE_${degree}_COEF_${k}`, 'VEC3')
+  }
+  const meshes: unknown[] = [{
+    primitives: [{
+      mode: 0,
+      attributes,
+      extensions: { KHR_gaussian_splatting: { kernel: 'ellipse', colorSpace: 'srgb_rec709_display', extensions: { [SPZ_2]: { bufferView: 0 } } } },
+    }],
+  }]
+  const bufferViews: unknown[] = [{ buffer: 0, byteOffset: 0, byteLength: stream }]
+  const nodes: unknown[] = [{ name: 'splat', mesh: 0 }]
+  if (points > 0) {
+    accessors.push({ bufferView: 1, componentType: FLOAT, type: 'VEC3', count: points, min: [0, 0, 0], max: [1, 1, 1] })
+    bufferViews.push({ buffer: 0, byteOffset: stream, byteLength: pointBytes })
+    meshes.push({ primitives: [{ mode: 0, attributes: { POSITION: accessors.length - 1 } }] })
+    nodes.push({ name: 'Points', mesh: 1 })
+  }
+  return container({
+    asset: { version: '2.0' },
+    extensionsUsed: ['KHR_gaussian_splatting', SPZ_2],
+    buffers: [{ byteLength: stream + pointBytes }],
+    bufferViews,
+    accessors,
+    meshes,
+    nodes,
+    scenes: [{ nodes: nodes.map((_, i) => i) }],
+    scene: 0,
+  }, new Uint8Array(stream + pointBytes))
+}
+
+test('a splat compressed as SPZ is skipped as a splat whatever it declares while the reported GLB is still refused', async () => {
+  // 50,000 gaussians at 14, 25 and 40 bytes each in the stream. Their accessors declare 60 bytes a gaussian at SH degree 0
+  // and 240 at degree 3, about 4 to 10 times the file. That is no inflation: the accessors are not read from the file.
+  for (const [bytesPerGaussian, shDegree] of [[14, 0], [25, 3], [40, 3]] as const) {
+    const glb = spzSplatGlb(50_000, bytesPerGaussian, shDegree)
+    const result = await optimizeScan(glb)
+    assertStringIncludes(result.skipped ?? '', 'Gaussian splat', `${bytesPerGaussian} bytes a gaussian`)
+    assertEquals(result.optimized.bytes, glb, 'left as it was uploaded')
+  }
+  // The reader leaves a compressed splat's accessors empty rather than `count` zeros, so its count cannot ask for memory.
+  const claimed = spzSplatGlb(REPORTED_COUNT, 0, 3)
+  assert(claimed.byteLength < 4096, `${claimed.byteLength} bytes`)
+  const before = process.memoryUsage().arrayBuffers
+  const doc = await (await getGltfReadIO()).readBinary(claimed)
+  assert(process.memoryUsage().arrayBuffers - before < 16 * 1024 * 1024, 'nothing was allocated for the declared gaussians')
+  assertEquals(doc.getRoot().listAccessors().map((accessor) => accessor.getCount()), doc.getRoot().listAccessors().map(() => 0))
+  assertStringIncludes((await optimizeScan(claimed)).skipped ?? '', 'Gaussian splat')
+  // The guard is still there for everything else.
+  await assertRejects(() => optimizeScan(reportedGlb()), Error, 'The GLB was not opened')
+})
+
+test('a scan with an SPZ splat in it is refused by the optimizer for the splat as before while its points still read', async () => {
+  const glb = spzSplatGlb(50_000, 25, 3, 2_000)
+  const error = await assertRejects(() => optimizeScan(glb), UncarriedSplatExtensionError, SPZ_2)
+  assertStringIncludes((error as Error).message, 'served as it was uploaded')
+  const doc = await (await getGltfReadIO()).readBinary(glb)
+  const points = doc.getRoot().listNodes().find((node) => node.getName() === 'Points')!.getMesh()!.listPrimitives()[0]!
+  assertEquals(points.getAttribute('POSITION')!.getCount(), 2_000)
 })
 
 test('a small scan GLB as the phone writes it still optimizes', async () => {
