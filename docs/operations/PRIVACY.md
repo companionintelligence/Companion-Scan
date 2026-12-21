@@ -515,7 +515,7 @@ once what is in it has been handed over.
   scan's id in it; one about a Thing no other scan sees goes with the scan (`server/world/scan_removal_patches.ts`).
 - **A merged-away Place's world** is removed by the merge, with its export, once nothing in it is waiting (the `POST /projects/:id/merge`
   row above). Until then it stays, with what it holds: the Place's name, location, Things and comments, which `GET /worlds/<slug>` answers to a
-  request that carries no token, and its share tokens, which the file holds and that route holds back from such a request. A merge does not hand those over (it hands over a scan's notes, comments and finished jobs): they go with
+  request that carries no token while sign-in is off (with sign-in on, only to a session or one of the world's tokens), and its share tokens, which the file holds and that route holds back from such a request. A merge does not hand those over (it hands over a scan's notes, comments and finished jobs): they go with
   the world, as do the notes on the whole Place and the placements a scan had against that world's origin. A world an earlier build's merge left
   (the registry has no such Place) is removed the same way, by `DELETE /projects/<id>` or by asking for the merge again. A world that says it is
   another Place's, which an earlier build's merge re-labelled into it, goes with that Place's deletion.

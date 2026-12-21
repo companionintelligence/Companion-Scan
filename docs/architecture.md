@@ -433,7 +433,7 @@ nothing, who may ask) in `tests/unit/server/capture_review_route.test.ts`.
 
 With `SCAN_ASSIST=1` (off by default) the server answers the two reads of the Scan assist MCP server
 ([`subsystems/scan-assist/`](../subsystems/scan-assist/README.md); `server/assist/assist_routes.ts`). They exist
-because no other read can serve an assistant: `GET /worlds/:slug` answers with no token and builds a missing project
+because no other read can serve an assistant: `GET /worlds/:slug` answers with no token while sign-in is off and builds a missing project
 world, and the capture review route needs a session, which is not tied to a Place, once sign-in is on.
 
 - They take the **viewer** member token of a Place's own `project-<id>` world, as a Bearer header, on every install.

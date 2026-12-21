@@ -34,6 +34,7 @@
  */
 import { createHash } from 'node:crypto'
 import type { MemberRole, WorldMember, WorldProject } from '../../src/world/types.ts'
+import { NEEDS_SESSION } from '../portal_auth.ts'
 
 export const ROLE_RANK: Record<MemberRole, number> = {
   scanner: 0,
@@ -86,9 +87,9 @@ export interface WorldCaller {
 }
 
 /**
- * Who an account is in the patches and comments it writes: a short digest of its subject. A world's patches and comments
- * read without a token, so this is not its email or its name; it tells one account's edits from another's and from the
- * links'.
+ * Who an account is in the patches and comments it writes: a short digest of its subject. Whoever holds one of a world's
+ * links reads its patches and comments, so this is not its email or its name; it tells one account's edits from
+ * another's and from the links'.
  */
 export function accountId(subject: string): string {
   return `account-${createHash('sha256').update(subject).digest('hex').slice(0, 12)}`
@@ -136,17 +137,21 @@ export interface WorldDenial {
 }
 
 /**
- * Whether `caller` may use a route that accepts `minimumRole` and up. `allowAnonymous` is the open read some routes
- * offer on every install; `strict` is whether world writes need the world's token (server/wp-a-auth.ts).
+ * Whether `caller` may use a route that accepts `minimumRole` and up. `strict` is whether world writes need the world's
+ * token (server/wp-a-auth.ts). `allowAnonymous` is the open read some routes offer a caller with no credential.
+ * `signIn` is whether sign-in is on, which closes it: such a caller then gets the session guard's 401 (`NEEDS_SESSION`),
+ * because a Place's location, notes and comments are what sign-in is there to keep in. A token of the world or a
+ * signed-in account reads as before.
  */
 export function worldRoleDenial(
   caller: WorldCaller,
   minimumRole: MemberRole,
-  opts: { allowAnonymous?: boolean; strict: boolean },
+  opts: { allowAnonymous?: boolean; strict: boolean; signIn?: boolean },
 ): WorldDenial | null {
   if (caller.invalid) return { status: 403, body: { error: 'Invalid or expired world token' } }
   const role = heldRole(caller)
   if (!role) {
+    if (opts.allowAnonymous && opts.signIn) return { status: 401, body: { ...NEEDS_SESSION } }
     if (opts.allowAnonymous || !opts.strict) return null
     return { status: 401, body: { error: `A ${minimumRole} token is required` } }
   }

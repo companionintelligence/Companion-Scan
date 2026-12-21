@@ -360,13 +360,14 @@ for (const mode of GUARD_MODES) {
   test(`the georeference routes are behind the guard the whole-record PUT is behind, ${mode.name}`, async () => {
       const server = await startServer(mode.env, { seed: [olderPlace('proj-guarded', { georeference: G0, georefVersion: 1 })] })
       try {
-        // The world tokens are the roles of the share links: a viewer and an editor of the Place's world. Reading a world is open on every
-        // install and makes the server write the world file, so the tokens come from there.
-        const read = await server.send('GET', '/worlds/default')
+        // The world tokens are the roles of the share links: a viewer and an editor of the Place's world. Reading a world makes the
+        // server write the world file, so the tokens come from there. With sign-in on that read needs a session.
+        const expiry = Math.floor(Date.now() / 1000) + 3600
+        const reader = mode.sessions ? { bearer: await signSession({ sub: 'user-1', email: OWNER_EMAIL, exp: expiry }, SESSION_SECRET) } : undefined
+        const read = await server.send('GET', '/worlds/default', undefined, reader)
         assertEquals(read.status, 200, `GET /worlds/default should create the world: ${read.text}`)
         const world = await server.worldFile('default')
         const tokens = Object.fromEntries(world.members.map((member) => [member.role, member.token]))
-        const expiry = Math.floor(Date.now() / 1000) + 3600
 
         const credentials: Array<[string, Credential]> = [
           ['anonymous', {}],

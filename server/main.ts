@@ -1075,8 +1075,8 @@ if (SESSION_GUARD_ON) {
     app.use(path, sessionGuard)
     app.use(`${path}/*`, sessionGuard)
   }
-  // The world list and creation need a session. A single world's reads stay as designed, and its
-  // writes need that world's token.
+  // The world list and creation need a session. A single world's routes are not behind this guard:
+  // each asks worldAccess, which wants that world's token or a session, for its reads too once sign-in is on.
   app.use('/worlds', sessionGuard)
 }
 // SCAN_REQUIRE_AUTH=public, with sign-in off: the same routes, and every /worlds/<slug> route, answer this machine and
@@ -5591,7 +5591,9 @@ async function worldAccess(
   const account = opts.requireToken ? null : await accountOf(c)
   const caller: WorldCaller = account ? { ...seen, invalid: false, account: account.role, accountId: account.id } : seen
   const strict = opts.requireToken === true || WORLD_STRICT_AUTH
-  const denial = worldRoleDenial(caller, minimumRole, { allowAnonymous: opts.allowAnonymous, strict })
+  // With sign-in on, a route's open read needs the world's token or an account too: `account` above is how this request's
+  // session was read, so one with neither holds no role here.
+  const denial = worldRoleDenial(caller, minimumRole, { allowAnonymous: opts.allowAnonymous, strict, signIn: signInEnabled(scanAuthCfg) })
   return { caller, denied: denial ? c.json(denial.body, denial.status) : null }
 }
 
@@ -9798,7 +9800,8 @@ app.post('/worlds/:slug/jobs', async (c) => {
 app.get('/worlds/:slug/frames/:scanId', async (c) => {
   const world = await findWorld(c.req.param('slug'))
   if (!world) return c.json(WORLD_NOT_FOUND, 404)
-  // A scan's frames are its data, so a frame needs the world's token. Anonymous viewing covers the world itself.
+  // A scan's frames are its data, so a frame needs the world's token. Anonymous viewing, with sign-in off, covers the
+  // world itself.
   const { denied } = await worldAccess(c, world, 'viewer')
   if (denied) return denied
   const scan = world.scans.find(s => s.scanId === c.req.param('scanId'))
@@ -9888,8 +9891,8 @@ app.get('/worlds/:slug/summary.md', async (c) => {
 // The file the export-world job built: every scan's decoded geometry, each detection's photo crop and
 // every Thing's position. That is scan data, not the world record, so it follows the rule the frames
 // route follows: a viewer's token wherever strict world auth is on (sign-in on, WORLD_STRICT_AUTH=1 or
-// SCAN_REQUIRE_AUTH=1), and no token only on an install that is open by design. Anonymous viewing covers
-// GET /worlds/:slug, not this. Do not add `allowAnonymous` here: once sign-in is on (or SCAN_REQUIRE_AUTH=1),
+// SCAN_REQUIRE_AUTH=1), and no token only on an install that is open by design. Anonymous viewing, with sign-in off,
+// covers GET /worlds/:slug, not this. Do not add `allowAnonymous` here: once sign-in is on (or SCAN_REQUIRE_AUTH=1),
 // /scans/*.glb needs a Companion session, and the session guard on /worlds covers only the exact path, not
 // /worlds/:slug/..., so an anonymous export would be the one way round it (tests/unit/server/export_route_guard.test.ts).
 app.get('/worlds/:slug/export.glb', async (c) => {

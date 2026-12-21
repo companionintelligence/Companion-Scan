@@ -14,7 +14,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 
 import { FIXTURE_SECRETS, glbJson, scanGlb } from './agent_mcp_glb_fixture.ts'
-import { defaultWorldTokens, type RunningServer, SIGN_IN_ON, startServer, worldTokens } from './server_core_harness.ts'
+import { companionSession, defaultWorldTokens, type RunningServer, SIGN_IN_ON, startServer, worldTokens } from './server_core_harness.ts'
 
 type Structured = Record<string, unknown>
 
@@ -114,9 +114,10 @@ test('with sign-in on, every file get_3d_model lists downloads with the agent\'s
   })
   const why = (what: string) => `${what}\n${server.log()}`
   try {
-    // A single world's read stays open with sign-in on; it builds the Place's world, whose view-only link is an agent key.
-    assertEquals((await server.get('/worlds/project-p1')).status, 200, why('build the home\'s world'))
-    assertEquals((await server.get('/worlds/project-p2')).status, 200, why('build the office\'s world'))
+    // A Place's world is built on its first read, which with sign-in on needs a session. Its view-only link is an agent key.
+    const session = { bearer: await companionSession() }
+    assertEquals((await server.get('/worlds/project-p1', session)).status, 200, why('build the home\'s world'))
+    assertEquals((await server.get('/worlds/project-p2', session)).status, 200, why('build the office\'s world'))
     const key = (await worldTokens(server, 'project-p1'))['viewer']!
     const otherKey = (await worldTokens(server, 'project-p2'))['viewer']!
 
