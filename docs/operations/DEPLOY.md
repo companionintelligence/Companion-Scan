@@ -93,6 +93,14 @@ docker run -p 8000:8000 -p 8443:8443 -e TLS_HOSTS=192.168.1.20 \
   -v cscan-scans:/app/scans -v cscan-worlds:/app/worlds -v cscan-tls:/app/.runtime/tls <image>
 ```
 
+The server runs as the image's `node` user (uid 1000), not root. At each start the image's entrypoint
+(`scripts/docker-entrypoint.sh`) first gives `node` every file in the data folders it does not own yet,
+such as those the server wrote as root under earlier images. Every start walks those folders. Only
+the first one after the update changes anything: some seconds for a scans folder of hundreds of
+thousands of files. A volume that refuses `chown` (read-only, or NFS with `root_squash`) leaves the
+server running as root, as before, with a line in the log that says so. Started with `--user`, the image
+runs as that user and changes nothing.
+
 A container keeps only what is on a volume. The Places (names, addresses, map positions, areas and floors) are
 `places/projects.json` in the worlds folder, so the worlds volume above holds them. `PROJECTS_FILE` names another file;
 its folder must exist and be on a volume, and a mount of the file alone does not work, since a save replaces the file.
@@ -154,8 +162,11 @@ can still read, change and delete every scan and Place, `DELETE /scans?confirm=d
 without one (`tests/unit/server/listen_host_server.test.ts`). Or firewall `:5173` so only the
 tailnet reaches it. With `LISTEN_HOST` off the loopback address and sign-in off, the server prints
 `WARNING: LISTEN_HOST is …` at start and serves anyway: refusing to start would break the boxes that
-open the port on purpose. In Docker the published port is the only way in, so publishing it on
-`127.0.0.1` or a private network (`docker run -p 127.0.0.1:8000:8000`) keeps other machines out.
+open the port on purpose. Vite does the same for `:5173`: once it listens off the loopback address,
+it asks the API whether sign-in is on. If it is not, `cscan-web` (or `npm start`) prints
+`[vite] WARNING: Vite listens on every interface …` once, whatever `LISTEN_HOST` is. In Docker the
+published port is the only way in, so publishing it on `127.0.0.1` or a private network
+(`docker run -p 127.0.0.1:8000:8000`) keeps other machines out.
 
 **Signed-in phones stay signed in.** A session lasts seven days, and every restart used to end it: with
 `SESSION_SECRET` unset, each start signed sessions with a key of its own (S-05 of the 2026-12-02 iOS review). Now,

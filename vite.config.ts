@@ -5,6 +5,7 @@ import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import { describePair, refusal, renewCommandFor, selectCertificate, watchCertificate } from './scripts/lib/tailscale-cert.mjs'
+import { isLoopbackAddress, openListenWarning } from './server/listen_host.ts'
 
 // The name used when nothing says what this machine is called: reachable from this machine only. A neutral name,
 // never a real machine's (the repository is public). server/origin.ts FALLBACK_HOSTNAME is the same value.
@@ -203,6 +204,65 @@ for (const route of ['/rtc-signal', '/events']) {
   }
 }
 
+/**
+ * Whether the API the proxy forwards to has sign-in on, as it answers GET /authenticate/status (the route the app asks
+ * too), or null when it gives no such answer. Asked of the API rather than read from this process's environment: under
+ * npm start the API reads .env and Vite does not. API_TARGET can also name a server with settings of its own. An API that
+ * cannot be reached yet is asked again every 2 s until `stopped()`, since npm start runs both at once.
+ */
+async function apiSignInOn(stopped: () => boolean): Promise<boolean | null> {
+  const url = new URL('/authenticate/status', API_TARGET)
+  while (!stopped()) {
+    let answer: Response
+    try {
+      answer = await fetch(url, { signal: AbortSignal.timeout(5_000) })
+    } catch {
+      await new Promise((resolve) => setTimeout(resolve, 2_000).unref())
+      continue
+    }
+    const body = answer.ok ? await answer.json().catch(() => null) as { enabled?: unknown } | null : null
+    return typeof body?.enabled === 'boolean' ? body.enabled : null
+  }
+  return null
+}
+
+/**
+ * The start-up warning the API server gives for its own port (server/listen_host.ts openListenWarning), given by Vite for
+ * the page port. `vite --host` (npm start) and `vite preview --host` (cscan-web) listen on every interface and forward
+ * the scan and Place routes, so with sign-in off anyone who reaches this port can read and delete every scan, while the
+ * API on 127.0.0.1 sees nothing to warn about at its own port. Off the loopback address, Vite asks the API whether sign-in
+ * is on and warns once if it is not. tests/unit/server/page_listen_warning_vite_server.test.ts runs both servers.
+ */
+function openPageWarning() {
+  type Logger = { warn: (message: string) => void }
+  type HttpServer = {
+    address: () => { address: string; port: number } | string | null
+    once: (event: 'listening' | 'close', listener: () => void) => unknown
+  }
+  const watch = (httpServer: HttpServer | null, logger: Logger) => {
+    if (!httpServer) return
+    let closed = false
+    httpServer.once('close', () => { closed = true })
+    httpServer.once('listening', () => {
+      const address = httpServer.address()
+      if (address === null || typeof address === 'string' || isLoopbackAddress(address.address)) return
+      void apiSignInOn(() => closed).then((signInOn) => {
+        const warning = signInOn === false ? openListenWarning(address.address, address.port, false, 'page') : null
+        if (warning && !closed) logger.warn(`[vite] ${warning}`)
+      })
+    })
+  }
+  return {
+    name: 'open-page-warning',
+    configureServer(server: { httpServer: HttpServer | null; config: { logger: Logger } }) {
+      watch(server.httpServer, server.config.logger)
+    },
+    configurePreviewServer(server: { httpServer: HttpServer; config: { logger: Logger } }) {
+      watch(server.httpServer, server.config.logger)
+    },
+  }
+}
+
 // What Vite's file server refuses (403). The API server keeps its data in the folder Vite serves: scans/, worlds/,
 // summaries/ and projects.json in the repo root are the defaults of SCANS_DIR, WORLDS_DIR, SUMMARIES_DIR and
 // PROJECTS_FILE (server/main.ts). The proxy above sends /scans and /worlds to the API server, which asks for a member
@@ -296,7 +356,8 @@ const FILE_SERVER_DENY = [
 /**
  * `/editor`, `/editor/`, either with a query: viewer.html with that query; null for any other path. The same rule as
  * rewriteEditorPath in server/wp-a-static.ts, which main.ts's static handler uses. This is a copy, not an import, because
- * the Docker image builds the bundle in a stage that has no server/ (Dockerfile, stage `web`), as with resolveHostname.
+ * the Docker image builds the bundle in a stage that has none of server/ but listen_host.ts (Dockerfile, stage `web`), as
+ * with resolveHostname.
  * tests/unit/server/server_core_editor_route.test.ts holds the two bodies equal.
  */
 function rewriteEditorPath(pathWithQuery: string): string | null {
@@ -400,7 +461,7 @@ export default defineConfig({
     },
     ...(!desktopPreview ? [tailscaleCertificate()] : []),
     ...(!desktopPreview && !tsCert ? [basicSsl()] : []),
-    rewriteEditorRoute(), pwaSwitch(),
+    rewriteEditorRoute(), pwaSwitch(), openPageWarning(),
     forcedRuntimeMeta(),
     ...(BUNDLE_REPORT ? [bundleReport(BUNDLE_REPORT)] : []),
   ],

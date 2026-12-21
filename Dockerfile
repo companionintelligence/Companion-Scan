@@ -30,6 +30,8 @@ COPY scripts/copy-ort-wasm.mjs ./scripts/copy-ort-wasm.mjs
 # not load. tests/unit/node/wp-docker-server-imports.test.ts holds this stage to vite.config.ts's imports.
 COPY scripts/lib/check-runtime-assets.mjs ./scripts/lib/check-runtime-assets.mjs
 COPY scripts/lib/tailscale-cert.mjs ./scripts/lib/tailscale-cert.mjs
+# And the start-up warning for an open page port, which Vite shares with the API server. It imports only node:net.
+COPY server/listen_host.ts ./server/listen_host.ts
 RUN node scripts/copy-draco.mjs && node scripts/copy-ort-wasm.mjs && npx vite build
 
 # Stage 2 — the API server, on Node 26 (the version .node-version names; see ADR 0016)
@@ -156,6 +158,14 @@ EXPOSE 8000
 # of yours; keep it across restarts with -v cscan-tls:/app/.runtime/tls, and put the machine's address in TLS_HOSTS.
 ENV HTTPS_PORT=8443
 EXPOSE 8443
+
+# The server runs as the image's node user (uid 1000), not root. The entrypoint starts as root only to give node the
+# data folders, which images before this one left to root on every install that keeps them in bind mounts. Then it
+# drops to node with setpriv. Where it cannot give them (a mount that refuses chown), the server runs as root as before
+# and the log says why. No USER line: the entrypoint needs root for that first step. scripts/docker-entrypoint.sh says
+# more.
+COPY scripts/docker-entrypoint.sh ./scripts/docker-entrypoint.sh
+ENTRYPOINT ["/bin/sh", "/app/scripts/docker-entrypoint.sh"]
 
 # Node runs the TypeScript as it is, stripping its types: there is no build step.
 CMD ["node", "server/main.ts"]
