@@ -6,7 +6,7 @@ import { promises as fs } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { isOwnedBy, OWNER_KEY, ownerFromRecord, ownerOf, recordSessionOwner, wantsOwnOnly, withOwner } from '../../../server/scan_owner.ts'
+import { isAnotherAccounts, isOwnedBy, OWNER_KEY, ownerFromRecord, ownerOf, recordSessionOwner, wantsOwnOnly, withOwner } from '../../../server/scan_owner.ts'
 import { sanitiseUploadMetadata } from '../../../server/world/patch_validate.ts'
 import { assertEquals } from './assert.ts'
 
@@ -90,4 +90,15 @@ test('mine: only ?mine=1 or true asks for it; a record is the caller\'s by Porta
   assertEquals(isOwnedBy(OWNER, { sub: 'portal-user-2', email: 'owner@example.com' }), false, 'another person with the same email')
   assertEquals(isOwnedBy(null, OWNER), false, 'a record from before owners, or from an open install')
   assertEquals(isOwnedBy(OWNER, null), false, 'a caller with no session owns nothing')
+})
+
+test('isAnotherAccounts: a record that names an owner is that account\'s alone; one that names none is no other account\'s', () => {
+  const other = { sub: 'portal-user-2', email: 'other@example.com' }
+  assertEquals(isAnotherAccounts({ owner: OWNER }, other), true)
+  assertEquals(isAnotherAccounts({ owner: OWNER }, null), true, 'a caller with no session')
+  assertEquals(isAnotherAccounts({ owner: OWNER }, { ...OWNER, email: 'changed@example.com' }), false, 'the same person')
+  assertEquals(isAnotherAccounts({ owner: { sub: '' } }, OWNER), true, 'an owner that is not well formed is nobody\'s to use')
+  for (const record of [{}, { sessionId: 'sess-1' }, null, undefined]) {
+    assertEquals(isAnotherAccounts(record, other), false, JSON.stringify(record))
+  }
 })

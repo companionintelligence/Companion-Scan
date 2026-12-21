@@ -58,6 +58,7 @@
 import { within } from './run_with_deadline.ts'
 import { isDerivedScanFile } from '../src/shared/scan-layers.ts'
 import { loadSessionIndex, type SessionIndex } from './scan_index.ts'
+import { isAnotherAccounts, ownerFromRecord } from './scan_owner.ts'
 import {
   holdDeletion,
   markSessionsBeingDeleted,
@@ -118,6 +119,11 @@ function isSessionId(value: unknown): value is string {
  * The sessions a scan names: the one its sidecar says, every session finalized against it, every session that
  * follows it (the frames taken after its export), and, for a scan made from an upload, its own synthetic id.
  * Ids only; says nothing about whether a directory exists.
+ *
+ * Not a session another account made than the one the scan's sidecar records (scan_owner.ts isAnotherAccounts): a
+ * scan an account uploaded naming another account's walk, or a walk finalized against another account's scan, does
+ * not make the walk that scan's, so deleting the scan leaves it. A scan whose sidecar records no account (a walk's
+ * model, an upload made with no session) names every session it did.
  */
 export function sessionIdsLinkedToScan(
   index: SessionIndex,
@@ -132,7 +138,8 @@ export function sessionIdsLinkedToScan(
   }
   const synthetic = filename.endsWith('.glb') ? filename.slice(0, -'.glb'.length) : ''
   if (isSessionId(synthetic)) ids.add(synthetic)
-  return [...ids]
+  const owner = ownerFromRecord(meta)
+  return [...ids].filter((id) => owner === null || !isAnotherAccounts(index.bySessionId.get(id), owner))
 }
 
 /** Runs `work` over `items`, at most `READ_CONCURRENCY` at a time, and returns the results in order. */

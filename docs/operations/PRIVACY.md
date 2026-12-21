@@ -477,6 +477,15 @@ recorded, or with sign-in off) is every allowlisted account's. `DELETE /scans?co
 so only the server's owner may send it: the first account on `PORTAL_OIDC_ALLOWED_EMAILS`. With sign-in off no account is asked
 for. These deletions then work as before (`tests/unit/server/walk_owner_deletes.test.ts`).
 
+**A scan names only a walk of its own account.** With sign-in on, `POST /upload-scan` whose metadata names another account's
+walk (`sessionId`) is refused with 403. Nothing is stored. A finalize that names another account's scan as the walk's
+(`glbFilename`, `followsGlbFilename`) finalizes the walk without that name. It is not refused, because the phone keeps a finalize
+refused with 403 and sends it again after every sign-in, so the walk would never be finalized. Such a link would make the walk the
+scan's: its frames would go when the scan is deleted. A Place the scan is filed in would also open the walk's photos to the
+Place's links. A link stored before this check does not take the walk with the scan: deleting a scan leaves every walk another
+account made (`sessionIdsLinkedToScan`, `tests/unit/server/walk_owner_deletes.test.ts`,
+`tests/unit/server/keyframe_deletion.test.ts`).
+
 **The policy for a Place:** deleting a Place never removes keyframes by itself, and never leaves them behind. It is refused while
 the Place holds a scan; each scan takes its own frames with it when it is deleted; the reference photos and the Place's world belong
 to the Place and go with it, before its registry entry. A merge is a deletion of the merged-away Place, and its world goes with it

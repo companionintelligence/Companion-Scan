@@ -95,6 +95,8 @@ interface SessionSpec {
   followsGlbFilename?: string
   /** Extra files, by path under the session, as a job would leave them. */
   extra?: Record<string, string>
+  /** The account that made it, as a signed-in POST /sessions records it (server/scan_owner.ts). */
+  owner?: { sub: string; email: string }
 }
 
 /** A session directory as the server writes one: a record, a frame log and the frames. */
@@ -117,6 +119,7 @@ async function makeSession(sessions: string, id: string, spec: SessionSpec = {})
   if (spec.source) record['source'] = spec.source
   if (spec.captureKind) record['captureKind'] = spec.captureKind
   if (spec.followsGlbFilename) record['followsGlbFilename'] = spec.followsGlbFilename
+  if (spec.owner) record['owner'] = spec.owner
   await fs.writeFile(`${dir}/session.json`, JSON.stringify(record, null, 2))
   for (const [path, text] of Object.entries(spec.extra ?? {})) {
     await fs.mkdir(`${dir}/${path.split('/').slice(0, -1).join('/')}`.replace(/\/$/, ''), { recursive: true })
@@ -154,6 +157,24 @@ test('a scan owns the session its sidecar names and every session finalized agai
     assertEquals([...owned].sort(), [S1, S2, S4].sort(), 'the sidecar link and both glbFilename links, not the other scan\'s')
     assertEquals(sessionIdsLinkedToScan(index, '100_room.glb', {}).sort(), [S1, S2], 'a sidecar that is gone still leaves the finalize links')
     assertEquals(sessionIdsLinkedToScan(index, '300_none.glb', {}), [])
+  })
+})
+
+test('a scan that records its account links no session another account made', async () => {
+  await withTree(async ({ sessions }) => {
+    const a = { sub: 'portal-a', email: 'a@example.com' }
+    const b = { sub: 'portal-b', email: 'b@example.com' }
+    await makeSession(sessions, S1, { owner: a })
+    await makeSession(sessions, S2, { owner: a, glbFilename: '100_room.glb' })
+    await makeSession(sessions, S3, { owner: b, followsGlbFilename: '100_room.glb' })
+    await makeSession(sessions, S4)
+    const index = await loadSessionIndex(sessions)
+    // B's upload naming A's walk, a walk of A's finalized against it, a walk of B's that follows it, a walk with no owner.
+    assertEquals(sessionIdsLinkedToScan(index, '100_room.glb', { sessionId: S1, owner: b }).sort(), [S3], 'only B\'s own walk')
+    assertEquals(sessionIdsLinkedToScan(index, '100_room.glb', { sessionId: S4, owner: b }).sort(), [S3, S4].sort(), 'and one no account made')
+    assertEquals(sessionIdsLinkedToScan(index, '100_room.glb', { sessionId: S1, owner: a }).sort(), [S1, S2].sort(), 'A\'s scan, A\'s walks')
+    // A scan that records no account (a walk's model, an upload made with no session) links every session it names.
+    assertEquals(sessionIdsLinkedToScan(index, '100_room.glb', { sessionId: S1 }).sort(), [S1, S2, S3].sort())
   })
 })
 

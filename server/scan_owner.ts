@@ -103,3 +103,13 @@ export function wantsOwnOnly(mine: string | undefined): boolean {
 export function isOwnedBy(owner: ScanOwner | null, caller: ScanOwner | null): boolean {
   return owner !== null && caller !== null && owner.sub === caller.sub
 }
+
+/**
+ * Whether a session record or a scan's metadata is another account's than `account`: it names an owner (`owner`, well
+ * formed or not) and that owner is not `account`. A record that names none is not another account's: it is every
+ * allowlisted account's. The rule POST /sessions/:id/keyframes and finalize hold a walk to, which main.ts
+ * madeByAnotherAccount asks of the caller and session_deletion.ts sessionIdsLinkedToScan of a scan's own owner.
+ */
+export function isAnotherAccounts(record: Record<string, unknown> | null | undefined, account: ScanOwner | null): boolean {
+  return record?.[OWNER_KEY] !== undefined && !isOwnedBy(ownerFromRecord(record), account)
+}

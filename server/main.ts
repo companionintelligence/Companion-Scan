@@ -349,7 +349,7 @@ import {
   signInEnabled,
 } from './portal_auth.ts'
 import { PUBLIC_GATE_LINE, publicGateOn, refuseInternetRequests } from './public_gate.ts'
-import { isOwnedBy, OWNER_KEY, ownerFromRecord, ownerOf, recordSessionOwner, type ScanOwner, wantsOwnOnly, withOwner } from './scan_owner.ts'
+import { isAnotherAccounts, isOwnedBy, ownerFromRecord, ownerOf, recordSessionOwner, type ScanOwner, wantsOwnOnly, withOwner } from './scan_owner.ts'
 import { sessionSecretAtBoot } from './session_secret.ts'
 import { keepSessionRevocationsIn } from './session_revocations.ts'
 import { keepPortalPairingIn } from './portal_pairing.ts'
@@ -1109,8 +1109,7 @@ async function requestOwner(c: Context): Promise<ScanOwner | null> {
  */
 async function madeByAnotherAccount(c: Context, record: () => Promise<Record<string, unknown> | null>): Promise<boolean> {
   if (!SESSION_GUARD_ON) return false
-  const held = await record()
-  return held?.[OWNER_KEY] !== undefined && !isOwnedBy(ownerFromRecord(held), await requestOwner(c))
+  return isAnotherAccounts(await record(), await requestOwner(c))
 }
 
 /** A session's `session.json` as an object, or null when there is none that can be read. For madeByAnotherAccount. */
@@ -1508,6 +1507,14 @@ app.post('/upload-scan', async (c) => {
   if (!file || !(file instanceof File)) {
     console.warn('[server] /upload-scan: Missing file field')
     return c.json({ error: 'Missing file field (expected .glb)' }, 400)
+  }
+  // The walk a scan names (`sessionId`) becomes the scan's. Deleting the scan takes its frames. A Place the scan is filed
+  // in opens its photos to the Place's links. So only the walk's owner names it, as only they add frames to it.
+  // A phone keeps a scan it got a 403 for and sends it again once its own account is back (src/page-upload-queue.ts).
+  const metaField = form.get('metadata')
+  const namedWalk = typeof metaField === 'string' ? parseJsonObject(metaField)?.['sessionId'] : undefined
+  if (typeof namedWalk === 'string' && await madeByAnotherAccount(c, () => sessionRecordOf(namedWalk))) {
+    return c.json({ error: 'Only the owner of this walk can add a scan to it.' }, 403)
   }
 
   // Sanitise filename: strip path components, allow only safe chars, remove double dots.
@@ -3128,8 +3135,21 @@ app.post('/sessions/:id/finalize', async (c) => {
     let glbFilename = body.glbFilename ? safeScanName(body.glbFilename) : null
     // Not `glbFilename`: that names the scan made from this session and resolves a scan through `byGlb`. This only lets deleting
     // the scan take the trailing frames of its walk with it (server/session_deletion.ts).
-    const followsGlbFilename = typeof body.followsGlbFilename === 'string' ? safeScanName(body.followsGlbFilename) : null
-    const wantsSessionScan = body.registerScan === true && !glbFilename && !followsGlbFilename && keyframeCount > 0
+    let followsGlbFilename = typeof body.followsGlbFilename === 'string' ? safeScanName(body.followsGlbFilename) : null
+    const namesScan = Boolean(glbFilename || followsGlbFilename)
+    // Either name makes this walk one of the scan's. The scan's deletion takes its frames. Its frames make the scan's
+    // layers. Only the account that made the scan names it, as only the walk's owner names the walk in an upload. A name
+    // of another account's scan is left out and the walk is finalized all the same. A refusal would not do: the phone
+    // keeps a finalize refused with 403 and sends it again after every sign-in, so the walk would never be finalized.
+    const anotherAccounts = (named: string | null) => named !== null &&
+      madeByAnotherAccount(c, async () => readScanMeta(named, await loadSessionIndex(SESSIONS_DIR)))
+    const named = [glbFilename, followsGlbFilename]
+    if (await anotherAccounts(glbFilename)) glbFilename = null
+    if (await anotherAccounts(followsGlbFilename)) followsGlbFilename = null
+    if (named[0] !== glbFilename || named[1] !== followsGlbFilename) {
+      console.warn(`[session] ${id} named a scan another account made: finalized without that name`)
+    }
+    const wantsSessionScan = body.registerScan === true && !namesScan && keyframeCount > 0
     const scanName = typeof body.scanName === 'string' && body.scanName.trim().length > 0 ? body.scanName.trim().slice(0, 120) : undefined
     let projectId = typeof body.projectId === 'string' && body.projectId.trim().length > 0 ? body.projectId.trim() : null
     let areaId = typeof body.areaId === 'string' && body.areaId.trim().length > 0 ? body.areaId.trim() : null

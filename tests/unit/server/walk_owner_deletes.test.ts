@@ -9,6 +9,10 @@
  *     first allowlisted account) is no exception. A record that names no owner is every allowlisted account's.
  *   - ?withScans=1 by the walk's owner leaves a scan another account made that names the walk.
  *   - DELETE /scans?confirm=delete-all, which clears every account's scans, is the server's owner's alone.
+ *   - A scan names only its own account's walk: POST /upload-scan refuses `sessionId` of another account's walk.
+ *     Finalize takes the walk without a `glbFilename` or `followsGlbFilename` of another account's scan. Deleting a
+ *     scan whose link was stored before these checks leaves the other account's walk (session_deletion.ts
+ *     sessionIdsLinkedToScan).
  *   - Sign-in off: nothing changes, also for a record that names an owner from a time sign-in was on.
  *
  * Run: node --test tests/unit/server/walk_owner_deletes.test.ts
@@ -54,6 +58,16 @@ const record = async (server: RunningServer, id: string) =>
   JSON.parse(await fs.readFile(`${server.sessionsDir}/${id}/session.json`, 'utf8')) as Record<string, unknown>
 
 const MEASURED = { knownDistances: [{ from: 'station-0', to: 'station-1', metres: 2.5 }] }
+
+/** POST /upload-scan of a small model with `metadata` as its sidecar, as `bearer` (or with no session). */
+function uploadScan(server: RunningServer, metadata: Record<string, unknown>, bearer?: string): Promise<Reply> {
+  const form = new FormData()
+  form.append('file', new Blob([new Uint8Array(600)], { type: 'model/gltf-binary' }), 'room.glb')
+  form.append('metadata', JSON.stringify(metadata))
+  return server.request('POST', '/upload-scan', { body: form, ...(bearer ? { bearer } : {}) })
+}
+
+const glbsIn = async (server: RunningServer) => (await fs.readdir(server.scansDir)).filter((name) => name.endsWith('.glb')).sort()
 
 test('sign-in on: another account cannot delete, finish or measure a walk but its owner can', async () => {
   const server = await startServer(SIGN_IN_TWO_ACCOUNTS)
@@ -189,6 +203,69 @@ test('sign-in on: delete-all is the server\'s owner\'s alone', async () => {
   }
 })
 
+test('sign-in on: an upload cannot name another account\'s walk; deleting a scan that does leaves the walk', async () => {
+  const server = await startServer(SIGN_IN_TWO_ACCOUNTS)
+  const why = (reply: Reply) => `${reply.status} ${reply.text}\n${server.log()}`
+  try {
+    const a = await companionSession()
+    const b = await companionSession(OTHER)
+    const walk = await openWalk(server, a)
+    const before = await glbsIn(server)
+    const refused = await uploadScan(server, { sessionId: walk, name: 'Not mine' }, b)
+    assertEquals([refused.status, refused.json<{ error: string }>().error], [403, 'Only the owner of this walk can add a scan to it.'], why(refused))
+    assertEquals(await glbsIn(server), before, 'nothing is stored')
+    const own = await uploadScan(server, { sessionId: walk, name: 'Mine' }, a)
+    assertEquals(own.status, 200, why(own))
+
+    // A scan stored before uploads were checked, naming another walk of A's that no scan of A's names. B deletes it.
+    // A's frames stay.
+    const named = await openWalk(server, a)
+    await writeScan(server, 'theirs', { sessionId: named, owner: ownerB })
+    const deleted = await server.request('DELETE', '/scans/theirs.glb', { bearer: b })
+    assertEquals(deleted.status, 200, why(deleted))
+    assertEquals(deleted.json<{ keyframes: { sessions: number } }>().keyframes.sessions, 0, 'no walk went with it')
+    assert(await exists(`${server.sessionsDir}/${named}/kf-00000.jpg`), 'A\'s frames stay')
+    assertEquals((await server.get(`/sessions/${named}`, { bearer: a })).status, 200)
+  } finally {
+    await server.stop()
+  }
+})
+
+test('sign-in on: finalize leaves out a name of another account\'s scan; a walk finalized against one stays when it goes', async () => {
+  const server = await startServer(SIGN_IN_TWO_ACCOUNTS)
+  const why = (reply: Reply) => `${reply.status} ${reply.text}\n${server.log()}`
+  try {
+    const a = await companionSession()
+    const b = await companionSession(OTHER)
+    await writeScan(server, 'scan-a', { name: 'A\'s upload', owner: ownerA })
+    // Finalized all the same: the phone sends a finalize refused with 403 again after every sign-in.
+    for (const field of ['glbFilename', 'followsGlbFilename']) {
+      const walk = await openWalk(server, b)
+      const finalized = await server.post(`/sessions/${walk}/finalize`, { [field]: 'scan-a.glb' }, { bearer: b })
+      assertEquals(finalized.status, 200, `${field}: ${why(finalized)}`)
+      const stored = await record(server, walk)
+      assert(typeof stored['finalizedAt'] === 'string', `${field}: the walk is finalized`)
+      assertEquals([stored['glbFilename'] ?? null, stored['followsGlbFilename'] ?? null], [null, null], `${field}: without A's scan`)
+    }
+    const walkB = await openWalk(server, b)
+
+    // A walk finalized against A's scan before finalize was checked: A deletes the scan. B's frames stay.
+    await fs.writeFile(`${server.sessionsDir}/${walkB}/session.json`, JSON.stringify({ ...await record(server, walkB), glbFilename: 'scan-a.glb' }))
+    const deleted = await server.request('DELETE', '/scans/scan-a.glb', { bearer: a })
+    assertEquals(deleted.status, 200, why(deleted))
+    assert(await exists(`${server.sessionsDir}/${walkB}/kf-00000.jpg`), 'B\'s frames stay')
+
+    // The scan's own account links its walk to it, as the phone does after its upload.
+    await writeScan(server, 'scan-a2', { name: 'A\'s next upload', owner: ownerA })
+    const walkA = await openWalk(server, a)
+    const linked = await server.post(`/sessions/${walkA}/finalize`, { glbFilename: 'scan-a2.glb' }, { bearer: a })
+    assertEquals(linked.status, 200, why(linked))
+    assertEquals((await record(server, walkA))['glbFilename'], 'scan-a2.glb')
+  } finally {
+    await server.stop()
+  }
+})
+
 test('sign-in off: deletes and walk changes are as they were, also for a record that names an owner', async () => {
   const server = await startServer()
   const why = (reply: Reply) => `${reply.status} ${reply.text}\n${server.log()}`
@@ -210,6 +287,18 @@ test('sign-in off: deletes and walk changes are as they were, also for a record 
     const cleared = await server.request('DELETE', '/scans?confirm=delete-all')
     assertEquals(cleared.status, 200, why(cleared))
     assertEquals(await exists(`${server.scansDir}/left.glb`), false)
+
+    // After the delete-all, which a scan still being optimized would hold up: an upload names a walk that records an
+    // owner. A finalize names a scan that does and keeps the name.
+    const other = await openWalk(server)
+    await fs.writeFile(`${server.sessionsDir}/${other}/session.json`, JSON.stringify({ ...await record(server, other), owner: ownerB }))
+    const named = await uploadScan(server, { sessionId: other })
+    assertEquals(named.status, 200, why(named))
+    await writeScan(server, 'scan-b', { owner: ownerB })
+    const mine = await openWalk(server)
+    const finalized = await server.post(`/sessions/${mine}/finalize`, { glbFilename: 'scan-b.glb' })
+    assertEquals(finalized.status, 200, why(finalized))
+    assertEquals((await record(server, mine))['glbFilename'], 'scan-b.glb')
   } finally {
     await server.stop()
   }
