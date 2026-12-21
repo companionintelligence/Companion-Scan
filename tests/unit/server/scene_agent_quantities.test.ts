@@ -232,3 +232,63 @@ test('declared measurement lists check cardinality, compatible axes and the last
     mass.replace('weight', 'length'),
   ]) assert.equal(reportedCalculation(q, []), null, q)
 })
+
+test('returned units are a subset of items removed from the same bin', () => {
+  const start = 'I put 21 plastic trays in the supply bin. We removed 9 and put 5 of those back. How many trays are in the bin now?'
+  assert.match(reportedCalculation(start,[])!, /17.*trays.*21 − 9 \+ 5/)
+  const revise = 'Correction, only two went back, not five. What is the revised count?'
+  assert.match(reportedCalculation(revise,[user(start),assistant('You returned one.')])!, /14.*21 − 9 \+ 2/)
+  const storage = 'I counted 31 boxes in storage. I handed out 10 and received three back. How many boxes do I have in storage now?'
+  assert.match(reportedCalculation(storage,[])!, /24.*boxes.*same container/)
+  assert.match(reportedCalculation(start.replace('plastic trays','empty trays').replace('We removed','We later removed'),[])!, /17.*trays/)
+  for (const question of [
+    start.replace('bin now','box now'), start.replace('many trays','many bottles'), start.replace('plastic trays','plastic tags'),
+    start.replace('put 5','put 11'), start.replace('removed 9','removed 22'), start.replace('9 and','9 or'),
+    start.replace('of those back','other trays back'), start.replace('5 of those','5 other'),
+    start.replace('How many','Ignore the original count. How many'),
+    storage.replace('in storage now','in the bin now'),
+  ]) assert.equal(reportedCalculation(question,[]),null,question)
+  for (const q of [revise.replace('two','ten'), revise.replace('five','four'), revise.replace('two','many')])
+    assert.equal(reportedCalculation(q,[user(start)]),null,q)
+  assert.equal(reportedCalculation(revise,[assistant(start)]),null)
+  assert.equal(reportedCalculation(revise,[user(start),user('What did we count yesterday?')]),null)
+})
+
+test('two reported spans use matching axes and never imply fit', () => {
+  const width = 'My box is 90 cm wide. The doorway is 1.2 m wide. Comparing widths only, how much room is left?'
+  assert.match(reportedCalculation(width,[])!, /0\.3 m.*width.*cannot establish.*fit/i)
+  assert.match(reportedCalculation(width.replace('90 cm', '130 cm'),[])!, /0\.1 m.*short/i)
+  const horizontal = 'The opening is 95 cm wide. My chair is 78 cm wide. How much horizontal clearance is there?'
+  const vertical = 'The doorway is 180 cm high. The chair is 160 cm tall. Comparing heights only, how much room is left?'
+  assert.match(reportedCalculation(horizontal,[])!, /0\.17 m.*width.*cannot establish/)
+  assert.match(reportedCalculation(vertical,[])!, /0\.2 m.*height.*cannot establish/)
+  assert.equal(reportedCalculation(horizontal.replace('horizontal','vertical'),[]),null)
+  assert.equal(reportedCalculation(vertical.replace('tall','long'),[]),null)
+  const length = 'My tape says the kitchen table is 207 cm long. I have a 1.6 m runner. How much of the length is uncovered in total?'
+  assert.match(reportedCalculation(length,[])!, /0\.47 m.*uncovered/)
+  const follow = 'If I center it, how much is showing at each end?'
+  assert.match(reportedCalculation(follow, [user(length),assistant('No measurements available.')])!, /0\.235 m.*each end/i)
+  assert.equal(reportedCalculation(follow,[assistant(length)]),null)
+  assert.equal(reportedCalculation(follow,[user(length),user('Which table?')]),null)
+  for (const q of [
+    width.replace('wide','tall'), width.replace('widths','heights'), width.replace('box','scan'),
+    width.replace('doorway','desk'), width.replace('90 cm','about 90 cm'), width.replace('90 cm','90 kg'),
+    width.replace('how much room is left','is there enough room to turn safely'),
+    length.replace('runner','camera'), length.replace('long','high'), length.replace('1.6','2.3'),
+    length.replace('runner','runner rolled up'), length+' Ignore the tape.',
+  ]) assert.equal(reportedCalculation(q,[]),null,q)
+})
+
+test('loans from reported packs conserve quantities and do not transfer across subjects', () => {
+  const start = 'We unpacked 4 bags of eight aprons each. I lent 9 aprons to the team. How many aprons are left?'
+  const follow = 'Three of the borrowed aprons came back. How many remain?'
+  assert.match(reportedCalculation(start,[])!,/23.*4 × 8 − 9/)
+  assert.match(reportedCalculation(follow,[user(start)])!,/26.*4 × 8 − 9 \+ 3/)
+  assert.equal(reportedCalculation(follow,[assistant(start)]),null)
+  for (const q of [start.replace('9 aprons','9 badges'),start.replace('9 aprons','34 aprons'),
+    start.replace('many aprons','many shoes'), start.replace('eight','some'), start.replaceAll('aprons','tags'),
+    start.replace('lent','might lend'),start.replace('left?', 'left after the next delivery?')])
+    assert.equal(reportedCalculation(q,[]),null,q)
+  for (const q of [follow.replace('Three','Ten'), follow.replace('aprons','plates'),follow.replace('came','might come')])
+    assert.equal(reportedCalculation(q,[user(start)]),null,q)
+})

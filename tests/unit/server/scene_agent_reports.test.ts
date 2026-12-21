@@ -68,6 +68,30 @@ test('a verification step is not an assertion of movement, identity or visual ac
   assert.equal(liveAnswerRisk(live, 'I cannot inspect images.'), null)
 })
 
+test('live tags give neither a compass bearing nor a movement history', () => {
+  for (const q of ['Where are the keys relative to the chair?', 'Is the stool southwest of the table?']) {
+    assert.match(evidenceAnswer(live,q)?.answer ?? '', /position.*reference/i)
+  }
+  for (const q of ['Did the chair move?', 'Have the chairs been moved?', 'Has it shifted?']) {
+    assert.match(evidenceAnswer(live,q)?.answer ?? '', /two saved scans.*alignment/i)
+  }
+  for (const text of ['The keys are east of the chair.', 'It sits to the right of the lamp.',
+    'The chair moved across the room.', 'It shifted.', 'The scan shows the chairs were moved.']) {
+    assert.match(checkLiveAnswer(live,text)?.answer ?? '', /reference|alignment/i, text)
+  }
+  for (const text of ['Check whether the chair moved.', 'I cannot tell if the chair moved.',
+    'It is unclear whether the lamp was moved.', 'The chair might have moved.',
+    'A label does not indicate whether the chair shifted.',
+    'You could move the chair to the left of the cabinet.', 'Is the stool east of the table?']) {
+    assert.equal(checkLiveAnswer(live,text), null, text)
+  }
+  const report = 'The table is west of the chairs. Where is the table?'
+  assert.equal(checkLiveAnswer(live,'The table is west of the chairs.',report), null)
+  assert.ok(checkLiveAnswer(live,'The table is east of the chairs.',report))
+  assert.ok(checkLiveAnswer(live,'I cannot tell if the chair moved, but it is west of the door.'))
+  assert.ok(checkLiveAnswer(live,'The table is west of the chairs.', 'Where is the table?', [assistant(report)]))
+})
+
 test('explicit label counts retain the uncertain subset, qualifiers and current scope', () => {
   for (const q of ['How many chair tags are flagged?', 'How many chair detections need checking?', 'Count the chair sightings.'])
     assert.match(evidenceAnswer(live,q)?.answer ?? '', /2 matches.*1 needs review/, q)
@@ -129,4 +153,78 @@ test('landmarks describe a place but cannot establish paths to destinations', ()
   assert.equal(liveAnswerRisk(live,'Turn right at the fountain.', 'Give one line.',[route]),'navigation')
   assert.equal(liveAnswerRisk(live,'Turn left at the fountain.', 'Give one line.',[assistant(route.content)]),'navigation')
   assert.match(checkLiveAnswer(live,'Turn left.',q)?.answer ?? '', /route|directions/i)
+})
+
+test('uncertain conclusions do not support a hidden count or a promise to inspect photos', () => {
+  const prompt = 'A volunteer put a sign beside the chairs. What did it mean?'
+  for (const answer of [
+    'That does not prove your three chairs are reserved.',
+    'I cannot tell if both of your 2 chairs are the same color.',
+    'I cannot confirm whether your seven tables are clean.',
+  ]) assert.equal(liveAnswerRisk(live, answer, prompt), 'individuals', answer)
+  for (const answer of [
+    'I cannot tell if there are three chairs.',
+    'I cannot confirm whether your two chair tags are distinct.',
+    'I cannot tell if your last photograph is sharp.',
+  ]) assert.equal(liveAnswerRisk(live, answer, prompt),null,answer)
+  assert.equal(liveAnswerRisk(live,'I cannot tell if your three chairs are reserved.',
+    'I counted three chairs. Are these reserved?'),null)
+  assert.equal(liveAnswerRisk(live,'I need to see another close-up photo.'), 'invented-view')
+  assert.equal(liveAnswerRisk(live,'You need to inspect a photo.'), null)
+})
+
+test('a tag summary cannot support claims of visual inspection or tool instructions', () => {
+  for (const response of [
+    'No spatial relationships were detected in the photos.',
+    'The date was not visible in any of the available views.',
+    'No serial numbers can be seen in the images.',
+    'The logo is visible in every view.',
+    'I examined the photo and it says OPEN.',
+    'I read the photo and it says OPEN.',
+    'To check this, call find_kind with the word box.',
+    'Run scene_inventory before using the answer.',
+    'Would you like me to offer a view of the photos?',
+  ]) assert.ok(checkLiveAnswer(live,response,'Can you independently verify that?'),response)
+  for (const response of [
+    'You can look for the date in your photos.',
+    'I cannot verify whether the logo is visible in any photo.',
+    'Do you see the number in the pictures?',
+    'If the lid is visible, photograph it too.',
+    'A tag list cannot show what is in an image.',
+  ]) assert.equal(checkLiveAnswer(live,response),null,response)
+})
+
+test('a manual count cannot be contradicted by tag totals alone', () => {
+  for (const response of [
+    'The scan shows two chairs, which does not match your stated figures.',
+    'The scene data lists one tag, so your report is incorrect.',
+    'The scan shows two chairs, not the eight you reported.',
+  ]) assert.ok(checkLiveAnswer(live,response,'I counted eight chairs. Are the counts consistent?'),response)
+  assert.equal(checkLiveAnswer(live,'A tag count cannot establish that your report is incorrect.'),null)
+})
+
+test('a qualifier must use its own tag count even inside a disclaimer', () => {
+  const scene = liveFacts({ observations:[{kind:'chair',count:5,uncertain:2}],
+    tracking:true,truncated:false,planes:null,photos:0 }, 'overview')
+  for (const claim of [
+    'I cannot tell whether your nine chair tags match.',
+    'I cannot tell if those four flagged chair tags match.',
+    'You have two unflagged chair tags.',
+    'There are three tentative chair detections.',
+    'You have five confirmed chair sightings.',
+    'Five chair tags are flagged.',
+    'Three unflagged chair tags are flagged.',
+    'Out of the five chair tags, four are flagged.',
+    '1 of the 5 chair tags is flagged.',
+  ]) assert.ok(liveAnswerRisk(scene,claim),claim)
+  assert.equal(liveAnswerRisk(scene,'I cannot tell if those seven chairs are dirty.'),'individuals')
+  for (const reply of [
+    'I cannot tell whether your five chair tags match.',
+    'There are three unflagged chair tags and two flagged chair tags.',
+    'Two tentative chair sightings need review.',
+    'Two chair tags are flagged.',
+    'Two of the five chair tags are flagged.',
+    'Two of your five chair tags are flagged.',
+    'I cannot tell if there are seven chairs.',
+  ]) assert.equal(liveAnswerRisk(scene,reply),null,reply)
 })
