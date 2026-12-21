@@ -26,7 +26,7 @@ Open a **Place**, scan a room and check the things the scanner found. Ask Compan
 | Try it without a headset | [Local setup](#quick-setup) · [Simulation](docs/SIMULATION.md) · [Current screen tour](docs/images/screens/current/README.md) |
 | Choose a client | [Builds](#builds) · [Target capabilities](docs/targets/README.md) · [Sign in another device](#companion-account-sign-in) |
 | Check a count | [Compare live sightings](docs/operations/SCENE_COMPANION.md#compare-live-counts) · [Plan a kit](docs/operations/SCENE_COMPANION.md#plan-a-kit-from-sightings) · [Practice on a saved walk](docs/operations/AGENT_MCP.md#rehearse-an-inventory-handoff) |
-| Connect an assistant | [Ask Companion](docs/operations/SCENE_COMPANION.md) · [Scoped MCP access](docs/operations/AGENT_MCP.md) |
+| Connect an assistant | [Ask Companion](docs/operations/SCENE_COMPANION.md) · [Scoped MCP access](docs/operations/AGENT_MCP.md) · [Connect ChatGPT to a room inventory](docs/operations/CHATGPT_BRIDGE.md) |
 | Test a device | [Capture and recovery checklist](docs/testing/SCAN_CONTROLS.md) · [Ask and camera evidence](docs/testing/ASK_SPATIAL_REHEARSAL.md) · [Record a result](docs/change-evidence.md) |
 | Test the next release | [0.2.4 build 34](docs/release/README.md) · [Location during a walk](docs/release/location-behavior.md) · [Load tests](docs/release/device-load.md) · [Campaign and short films](docs/release/marketing.md) |
 | Plan a change | [Product model](docs/product/PLACE_SCAN_DESIGN.md) · [Architecture](docs/architecture.md) · [Release gates](docs/roadmap.md#release-gates) |

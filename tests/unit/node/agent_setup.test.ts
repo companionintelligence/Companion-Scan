@@ -11,7 +11,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { addressReach, AGENT_CLIENTS, agentEndpoint, agentSetup, maskKey, MCP_REMOTE_PACKAGE, urlWithKey } from '../../../src/agents/agent-setup.ts'
+import { addressReach, AGENT_CLIENTS, agentEndpoint, agentSetup, maskKey, MCP_REMOTE_PACKAGE } from '../../../src/agents/agent-setup.ts'
 import { agentsPageHref } from '../../../src/viewer/agents-link.ts'
 import { FakeWindow, type FakeElement } from './support/fake-event-dom.ts'
 
@@ -77,14 +77,22 @@ test('a key can be hidden in the steps that carry it outside the snippet', () =>
   assert.equal(maskKey('no key here', ''), 'no key here')
 })
 
-test('ChatGPT: the key rides in the URL, and the page says it needs the public internet', () => {
-  const setup = agentSetup('chatgpt', input)
-  const url = new URL(setup.snippet)
-  assert.equal(url.origin + url.pathname, URL_)
-  assert.equal(url.searchParams.get('token'), KEY)
-  assert.equal(setup.worksOnTailnet, false)
-  assert.ok(setup.notes.some((n) => n.includes('public internet')))
-  assert.equal(urlWithKey(`${URL_}?a=1`, 'k'), `${URL_}?a=1&token=k`)
+test('ChatGPT uses a separate HTTPS bridge and keeps Scan keys out of the setup and URLs', () => {
+  const setup = agentSetup('chatgpt', { ...input, url: URL_ + '?token=legacy#secret', place: 'project-game-room' })
+  assert.match(setup.snippet, /SCAN_VIEWER_FILE="\$HOME\/.companion-scan\/chatgpt.viewer"/)
+  assert.ok(setup.snippet.includes(`SCAN_MCP_URL="${URL_}"`))
+  assert.match(setup.snippet, /SCAN_PLACE="project-game-room"/)
+  assert.match(setup.snippet, /SCAN_BRIDGE_ORIGIN="https:\/\/bridge.example.com"/)
+  assert.match(setup.snippet, /node scripts\/scan-chatgpt.ts$/)
+  assert.ok(!JSON.stringify(setup).includes(KEY))
+  assert.doesNotMatch(JSON.stringify(setup), /legacy|secret|\?token=|No authentication/)
+  assert.match(setup.steps.join(' '), /OAuth/)
+  assert.equal(setup.worksOnTailnet, true)
+  const bad = agentSetup('chatgpt', { ...input, url: 'http://user:pass@scan.local/api/mcp', place: '$(whoami)' })
+  assert.doesNotMatch(bad.snippet, /user:pass|scan.local|whoami/)
+  assert.doesNotMatch(agentSetup('chatgpt', { ...input, url: 'https://scan.test/$(whoami)/api/mcp' }).snippet, /whoami/)
+  assert.match(bad.snippet, /<place-slug>/)
+  assert.match(agentSetup('chatgpt', { ...input, url: 'http://127.0.0.1:8000/scan/api/mcp' }).snippet, /127.0.0.1:8000\/scan\/api\/mcp/)
 })
 
 test('Hermes: an mcp_servers block like the one CI-Hermes writes for the Hub', () => {
@@ -153,14 +161,14 @@ test('source shape: the page reads the Scan server through apiUrl() signed in as
   const fetches = [...page.matchAll(/\bfetch\(([^,)]+)/g)].map((m) => m[1])
   assert.deepEqual(fetches, ['apiUrl(withToken(path', 'apiUrl(withToken(path', 'apiUrl(path'])
   for (const call of page.matchAll(/\b(?:probeAgentAccess|mcpCall)\(([^,)]*)/g)) assert.equal(call[1], 'endpoint')
-  const check = readFileSync(join(ROOT, 'src/agents/agent-check.ts'), 'utf8')
+  const check = ['agent-check.ts', 'mcp-call.ts'].map(file => readFileSync(join(ROOT, 'src/agents', file), 'utf8')).join('\n')
   assert.deepEqual([...check.matchAll(/\bfetchFn\(([^,)]+)/g)].map((m) => m[1]), ['endpoint', 'endpoint'])
 })
 
 test('the server lets the page send MCP-Protocol-Version from another origin, as its test does after initialize', () => {
   const server = readFileSync(join(ROOT, 'server/main.ts'), 'utf8')
   assert.match(server, /allowHeaders: \['Content-Type', 'Authorization', 'MCP-Protocol-Version', 'Idempotency-Key', 'X-Scan-Owner'\]/)
-  assert.match(readFileSync(join(ROOT, 'src/agents/agent-check.ts'), 'utf8'), /'MCP-Protocol-Version': protocol/)
+  assert.match(readFileSync(join(ROOT, 'src/agents/mcp-call.ts'), 'utf8'), /'MCP-Protocol-Version': protocol/)
 })
 
 test('source shape: the page is built, served beside the editor, and linked from its Share', () => {
@@ -198,7 +206,7 @@ async function agentsPage(t: TestContext, copy: string) {
     return element
   }
   for (const id of ['places', 'client-tabs', 'client-where', 'client-steps', 'client-notes', 'test-result', 'server-status', 'endpoint', 'questions']) add(id)
-  for (const name of ['grant-result','grant-list','place-preview','scan-preview']) add(name)
+  for (const name of ['grant-result','grant-list','place-preview','scan-preview','grant-hint','test-hint']) add(name)
   add('grant-days','select').value = '7'
   add('grant-scope','select').value = 'facts'
   add('grant-create','button').disabled = true
