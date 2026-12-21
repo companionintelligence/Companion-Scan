@@ -267,3 +267,47 @@ test('walk and motion survive synchronized layer switches on a phone viewport', 
   await expect(timeline).toContainText('Movement has not been verified')
   await expect(timeline.locator('button:visible')).toHaveCount(0)
 })
+
+test('opt-in photo estimate opens separately from the measured model and fails closed after withdrawal', async ({page},info) => {
+  if (process.env.SIM_ESTIMATE_GLB) test.slow()
+  const job = { jobId:'build', type:'room-reconstruct', scanId:'scan', createdAt:'2026-12-16', status:'completed',
+    artifacts:[{type:'room-model',url:'/scans/sample.glb/room.glb'},{type:'room-estimate',url:'/scans/sample.glb/estimate.glb'}] }
+  await page.route('**/capabilities',r=>r.fulfill({json:{mapAnything:true}}))
+  await page.route('**/worlds',r=>r.fulfill({json:[{shareSlug:'home',name:'Studio',scanCount:1}]}))
+  await page.route('**/worlds/home',r=>r.fulfill({json:{scans:[{filename:'sample.glb',scanId:'scan'}],jobs:[]}}))
+  await page.route('**/scans/sample.floor-plan.json',r=>r.fulfill({json:{rooms:[],walls:[],floorZ:0}}))
+  await page.route('**/scans/sample.glb',r=>r.fulfill({body:cloud}))
+  await page.route('**/scans/sample.glb/room.glb',r=>r.fulfill({body:cloud}))
+  let allowed = true
+  await page.route('**/scans/sample.glb/estimate.glb',r=>allowed ? r.fulfill({
+    ...(process.env.SIM_ESTIMATE_GLB ? {path:process.env.SIM_ESTIMATE_GLB} : {body:cloud}),
+  }) : r.fulfill({status:404}))
+  const picks:boolean[]=[]
+  await page.route('**/worlds/home/jobs',r=>{
+    const value = r.request().postDataJSON().payload.mapAnything
+    picks.push(value)
+    return r.fulfill({json:value ? job : {...job,artifacts:job.artifacts.slice(0,1)}})
+  })
+  await page.goto('/explore.html?room=scan')
+  await expect(page.locator('#hint')).toContainText('3 points')
+  const option=page.getByRole('checkbox',{name:'Add MapAnything estimate'})
+  await expect(option).not.toBeChecked()
+  await page.locator('#build').click()
+  await expect(page.locator('#build')).toHaveText('Rebuild room')
+  const open=page.getByRole('button',{name:'View estimate'})
+  await expect(open).toBeHidden()
+  await option.check()
+  await page.locator('#build').click()
+  await open.click()
+  await expect(page.locator('#estimate-stage canvas')).toBeVisible({timeout: process.env.SIM_ESTIMATE_GLB ? 30000 : 5000})
+  await expect(page.locator('#estimate-status')).toContainText('estimated points')
+  await page.screenshot({path:info.outputPath('estimate.png')})
+  await page.keyboard.press('Escape')
+  await expect(page.locator('#estimate-stage canvas')).toHaveCount(0)
+  allowed=false
+  await open.click()
+  await expect(page.locator('#estimate-status')).toContainText('unavailable')
+  await page.keyboard.press('Escape')
+  await expect(page.locator('#hint')).toContainText('3 points')
+  expect(picks).toEqual([false,true])
+})

@@ -59,6 +59,8 @@ export function roomStatus(job: RoomJob | undefined, model: string) {
   const file = roomArtifact(job, model)
   if (!file) return 'Could not verify the room file. Check processing in the editor.'
   const note = file.metadata?.fieldNote
+  if (file.metadata?.mapAnything === 'unavailable')
+    return 'Room saved. No photo estimate. Check the worker and capture three overlapping, calibrated views.'
   return typeof note === 'string' ? note : ''
 }
 

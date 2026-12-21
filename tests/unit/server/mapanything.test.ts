@@ -174,3 +174,12 @@ test('experimental points require an owner, current source bytes, reviewed model
   )
   assert.equal((await s.get(url, auth)).status, 404)
 })
+
+test('room jobs distinguish opt-in, measured only and legacy requests and refuse string flags', async () => {
+  const { dedupeKeyFor, parseJobRequest } = await import('../../../server/world/job_request.ts')
+  const base = { type:'room-reconstruct' as const, scanId:'sim' }
+  const jobs = [base, ...[false,true].map(mapAnything => ({ ...base, payload:{ mapAnything } }))]
+  assert.equal(new Set(jobs.map(dedupeKeyFor)).size,3)
+  for (const request of jobs) assert.ok(parseJobRequest(request).ok)
+  assert.equal(parseJobRequest({ ...base, payload:{ mapAnything:'false' } }).ok,false)
+})

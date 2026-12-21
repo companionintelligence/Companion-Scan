@@ -1251,7 +1251,7 @@ app.get('/capabilities', async (c) => {
   // The text rendering is the same one the CLI prints, so a curl from a phone
   // and a shell on the box read identically.
   if (c.req.query('format') === 'text') return c.text(formatCapabilityReport(report))
-  return c.json({ ...report, basemap: BASEMAP, ...recognition.capabilities() })
+  return c.json({ ...report, basemap: BASEMAP, ...recognition.capabilities(), mapAnything: mapEnabled() })
 })
 
 app.post('/infer', async (c) => {
@@ -7737,7 +7737,8 @@ async function _runRoomReconstructJob(slug: string, jobId: string, signal?: Abor
     const metadata = await readScanMeta(filename, await loadSessionIndex(SESSIONS_DIR))
     // Optional local-only estimate. Complete it before taking the irrevocable publication claim.
     // It never participates in measured geometry, tracking, dimensions, tags or acceptance.
-    const tryMap = !!sessionDir && mapEnabled()
+    const requestedMap = start.payload?.mapAnything ?? mapEnabled()
+    const tryMap = !!sessionDir && requestedMap === true && mapEnabled()
     const publishEstimate = tryMap && sessionDir
       ? await stageMapEstimate(sessionDir, signal).catch(() => { signal?.throwIfAborted(); return null })
       : null
@@ -7754,13 +7755,13 @@ async function _runRoomReconstructJob(slug: string, jobId: string, signal?: Abor
       job.result = `Room built from ${result.cameras} camera views. ${result.triangles} triangles, ${result.points} points. ${result.fieldNote}`
       job.artifacts = [{
         type: 'room-model', label: '3D room', url: `/scans/${encodeURIComponent(filename)}/room.glb`,
-        metadata: { ...result },
+        metadata: { ...result, ...(requestedMap ? { mapAnything: estimate ? 'ready' : 'unavailable' } : {}) },
       }, ...roomArtifacts(filename, result.triangles > 0, capture, !!process.env.ROOM_BLENDER)]
       if (estimate && capture) {
         job.artifacts.push({ type: 'room-estimate', label: 'MapAnything · experimental points',
           url: '/scans/' + encodeURIComponent(filename) + '/estimate.glb', metadata: estimate })
         job.result += ' Separate experimental point cloud available. Use the room model for measurements.'
-      } else if (tryMap) job.result += ' Optional point estimate unavailable.'
+      } else if (requestedMap) job.result += ' Optional point estimate unavailable.'
     })
   } catch (error) {
     await failWorldJob(slug, jobId, errorMessage(error))
