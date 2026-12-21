@@ -49,6 +49,21 @@ def load_inputs(session, predictions):
     return groups, centers, verified, model.sha(raw)
 
 
+def quadrant_count(common, n, minimum):
+    """How many n by n quadrants have enough support, excluding both centre axes?"""
+    padded = np.pad(common.astype('float32'), 1)
+    height, width = common.shape
+    quadrants = np.zeros_like(common, dtype='uint8')
+    # Take a box starting one pixel beyond both centre axes. A sample
+    # on the centre column cannot establish support on the right or left.
+    for ox, oy in ((0, 0), (0, n-1), (n-1, 0), (n-1, n-1)):
+        area = cv2.boxFilter(padded, -1, (n, n), anchor=(ox, oy),
+                             normalize=False, borderType=cv2.BORDER_CONSTANT)
+        x, y = (0 if ox else 2), (0 if oy else 2)
+        quadrants += area[y:y+height, x:x+width] >= minimum
+    return quadrants
+
+
 def supported_planes(anchors, prediction, *, fill):
     """Estimate one local inverse-depth plane, never seeding a second fit with its output.
 
@@ -60,8 +75,6 @@ def supported_planes(anchors, prediction, *, fill):
     require(anchors.shape == prediction.shape and anchors.ndim == 2, 'Mismatched depth grids')
     common = (anchors > 0) & (prediction > 0)
     ratio = np.divide(anchors, prediction, out=np.zeros_like(anchors, dtype=float), where=common)
-    padded = np.pad(common.astype('float32'), 1)
-    height, width = common.shape
     fitted = np.zeros_like(ratio)
     # Extending the precision cloud requires surrounding support. A dense
     # correction can tolerate one unavailable quadrant on an existing ray.
@@ -82,15 +95,7 @@ def supported_planes(anchors, prediction, *, fill):
         else:
             valid = (count >= max(20, w*w*.02)) & (scale > .35) & (scale < 3)
         valid &= (plane > 0) & (deviation*prediction <= tolerance) & (np.abs(proposal-plane) < tolerance)
-        n = w // 2
-        quadrants = np.zeros_like(common, dtype='uint8')
-        # Take a box starting one pixel beyond both centre axes. A sample
-        # on the centre column cannot establish support on the right or left.
-        for ox, oy in ((0, 0), (0, n-1), (n-1, 0), (n-1, n-1)):
-            area = cv2.boxFilter(padded, -1, (n, n), anchor=(ox, oy),
-                                 normalize=False, borderType=cv2.BORDER_CONSTANT)
-            x, y = (0 if ox else 2), (0 if oy else 2)
-            quadrants += area[y:y+height, x:x+width] >= (5 if fill else 3)
+        quadrants = quadrant_count(common, w // 2, 5 if fill else 3)
         keep = valid & (quadrants >= (4 if fill else 3)) & (fitted == 0)
         fitted[keep] = plane[keep]
     return fitted
@@ -125,13 +130,17 @@ def lift(row, z, image, stride):
     return (rays * z[y, x, None]) @ rot.T + pos, image[y, x]
 
 
+def voxel_keys(xyz):
+    voxels = np.floor(xyz.astype('<f4').astype(float)/.01).astype('int32')
+    return np.ascontiguousarray(voxels).view('V12').ravel()
+
+
 def append_unique(base, additions):
     """Keep all existing stereo samples, then one new point per unoccupied centimetre cell."""
     points, rgb, meta = base
     xyz = np.concatenate([points] + [part[0] for part in additions])
     colors = np.concatenate([rgb] + [part[1] for part in additions])
-    voxels = np.floor(xyz.astype('<f4').astype(float)/.01).astype('int32')
-    keys = np.ascontiguousarray(voxels).view('V12').ravel()
+    keys = voxel_keys(xyz)
     keep = np.sort(np.unique(keys, return_index=True)[1])
     require(np.array_equal(keep[:len(points)], np.arange(len(points))), 'Stereo cloud lost samples')
     slices = list(meta['sweeps'])
@@ -169,7 +178,7 @@ def narrow_correction(rows, images, depth, prediction):
     return np.where(st.reprojection_support(rows, images, candidate), candidate, 0.)
 
 
-def _recover(clouds, session, predicted, stride, accepted, rejected, revised):
+def _recover(clouds, session, predicted, stride, accepted, rejected, revised, supported=None):
     """Append independently certified views. Existing stereo points always win a voxel."""
     before = clouds['stereo']['after']
     checked = before
@@ -184,7 +193,7 @@ def _recover(clouds, session, predicted, stride, accepted, rejected, revised):
         group = failure['indices']
         rows, images = st.load(session, group)
         try:
-            sweep, proof = st.recover_sweep(rows, images, accepted)
+            sweep, proof = st.recover_sweep(rows, images, accepted, keep_candidates=supported is not None)
         except st.NoSupport as error:
             refusals.append(dict(indices=group, reason=str(error)))
             continue
@@ -208,6 +217,8 @@ def _recover(clouds, session, predicted, stride, accepted, rejected, revised):
         del section['estimatedFill']
         section['recovery'] = proof
         checked = updated
+        if supported is not None:
+            supported.append(sweep)
         if dense:
             # Never fall back to global scaling on a recovered view.
             # Require a supported local plane and a photometric check.
@@ -233,10 +244,130 @@ def _recover(clouds, session, predicted, stride, accepted, rejected, revised):
     return result
 
 
-def reconstruct(session, predictions, *, stride=4, recover=False):
+def bridge_depth(sweep, images):
+    """Certify holes on a surface without propagating repairs into new seeds.
+
+    Both signed baselines must have a direct reciprocal match at the hole.
+    The independent fit may only use the original, fully verified neighbours.
+    Bound the correction by the stereo voxel size, check both hypotheses in
+    the side images and require support on all sides of the target pixel.
+    """
+    depth, raw = sweep.depth, sweep.reciprocal
+    require(raw is not None and raw.shape == depth.shape, 'Need reciprocal stereo candidates')
+    fit = st.local_consensus(depth, raw, window=25)
+    holes = (depth == 0) & (fit > 0) & (np.abs(fit - raw) < .01) & st.supported_patch(raw)
+    holes &= quadrant_count(depth > 0, 12, 5) == 4
+    if not holes.any():
+        return np.zeros_like(depth)
+    checked = holes & st.reprojection_support(sweep.rows, images, raw)
+    fitted = np.where(checked, fit, raw)
+    checked &= st.reprojection_support(sweep.rows, images, fitted)
+    return np.where(checked, fit, 0.)
+
+
+def pixel_ids(points, row):
+    """Project samples onto their original centre camera, in native pixel order."""
+    k, pos, basis = st.camera(row)
+    camera = (points - pos) @ basis
+    require(np.isfinite(camera).all() and (camera[:, 2] > 0).all(), 'Invalid camera points')
+    uv = (camera @ k.T)[:, :2] / camera[:, 2, None]
+    x, y = np.rint(uv).astype(int).T
+    width, height = (row['intrinsics'][key] for key in ('width', 'height'))
+    require((np.abs(uv - np.rint(uv)) < .01).all() and
+            ((x >= 0) & (x < width) & (y >= 0) & (y < height)).all(), 'Invalid camera rays')
+    return width*y + x
+
+
+def hybrid_dense(dense, stereo, sweeps, depths):
+    """Correct model rays in place and append only explicitly identified stereo samples."""
+    points, colors, meta = dense
+    xyz = points.copy()
+    original = {s['indices'][1]: s for s in meta['sweeps']}
+    hits, changed = {}, 0
+    for i, part in original.items():
+        row = sweeps[i].rows[1]
+        start = part['offset']
+        sample = xyz[start:start+part['count']]
+        ids = pixel_ids(sample, row)
+        hits[i] = ids
+        # Work on the native camera grid, before the stereo voxel filter
+        # trades a verified point for its neighbour in the same cell.
+        k, pos, basis = st.camera(row)
+        z = depths[i].ravel()[ids]
+        keep = (z > 0) & (np.abs(z - (sample-pos) @ basis[:, 2]) >= .01)
+        y, x = np.divmod(ids[keep], row['intrinsics']['width'])
+        ray = np.column_stack([x, y, np.ones_like(x)]) @ np.linalg.inv(k).T
+        sample[keep] = (ray * z[keep, None]) @ basis.T + pos
+        changed += int(keep.sum())
+
+    sections = list(meta['sweeps'])
+    offset = len(points)
+    pts, rgb = [xyz], [colors]
+    stereo_xyz, stereo_rgb, evidence = stereo
+    unused = ~np.isin(voxel_keys(stereo_xyz), voxel_keys(xyz))
+    for section in evidence['sweeps']:
+        i = section['indices'][1]
+        # Do not turn a refused dense heading into an accepted model view.
+        # A prior model-guided fill is not independent stereo evidence.
+        if i not in hits or section.get('estimatedFill') or not section['count']:
+            continue
+        start = section['offset']
+        sl = slice(start, start + section['count'])
+        ids = pixel_ids(stereo_xyz[sl], sweeps[i].rows[1])
+        include = unused[sl] & ~np.isin(ids, hits[i])
+        count = int(include.sum())
+        if count:
+            pts.append(stereo_xyz[sl][include])
+            rgb.append(stereo_rgb[sl][include])
+            sections.append(dict(indices=section['indices'], offset=offset, count=count, stereoOnly=True))
+            offset += count
+    return (np.concatenate(pts), np.concatenate(rgb),
+            dict(meta, method='mapanything-hybrid', sweeps=sections, stereoCorrections=changed,
+                 stereoOnlyPoints=offset-len(points)))
+
+
+def _hybrid(clouds, session, verified):
+    """Preserve both prior estimates. Never use an added point as independent support."""
+    before = clouds['stereo']['after']
+    additions, depths = [], {}
+    sweeps = {s.rows[1]['index']: s for s in verified}
+    for i, sweep in sweeps.items():
+        ids = [r['index'] for r in sweep.rows]
+        rows, images = st.load(session, ids)
+        extra = bridge_depth(sweep, images)
+        # Previously filled model-guided stereo pixels remain untouched.
+        for section in before[2]['sweeps']:
+            if section.get('estimatedFill') and section['indices'][1] == i:
+                start = section['offset']
+                pixels = pixel_ids(before[0][start:start+section['count']], rows[1])
+                extra.flat[pixels] = 0
+        supported = sweep.depth + extra
+        pts, _ = lift(rows[1], supported, images[1], 1)
+        bad = np.zeros(len(pts), dtype=bool)
+        for j, other in sweeps.items():
+            if i != j:
+                bad |= st.in_free_space(pts, other.rows[1], other.depth)
+        supported[supported > 0] *= ~bad
+        depths[i] = supported
+        append = np.where(sweep.depth == 0, supported, 0.)
+        additions.append((*lift(rows[1], append, images[1], 1), ids))
+    xyz, colors, meta = append_unique(before, additions)
+    for section in meta['sweeps'][len(before[2]['sweeps']):]:
+        del section['estimatedFill']
+        section['reciprocalFill'] = True
+    after = xyz, colors, dict(meta, method='webxr-stereo-bridge')
+    result = dict(stereo=dict(before=before, after=after))
+    if 'dense' in clouds:
+        dense = clouds['dense']['after']
+        result['dense'] = dict(before=dense, after=hybrid_dense(dense, after, sweeps, depths))
+    return result
+
+
+def reconstruct(session, predictions, *, stride=4, recover=False, hybrid=False):
+    recover = recover or hybrid
     require(type(stride) is int and 1 <= stride <= 16, 'Invalid sampling stride')
     groups, predicted, verified, digest = load_inputs(session, predictions)
-    sweeps, rejected = st.solve_sweeps(session, groups, precision=True)
+    sweeps, rejected = st.solve_sweeps(session, groups, precision=True, keep_candidates=hybrid)
     xyz, colors, meta = st.combine(sweeps, rejected)
     provenance = dict(measured=False, experimental=True, arRunId=meta['arRunId'], epoch=meta['epoch'],
                       scaleMode=meta['scaleMode'], model=model.MODEL, revision=model.REVISION,
@@ -280,14 +411,17 @@ def reconstruct(session, predictions, *, stride=4, recover=False):
         clouds['dense'] = dict(before=(original, rgb, dict(info, method='mapanything-stereo-scaled')),
                                after=(refined, rgb, dict(info, method='mapanything-stereo-local')))
     if recover:
-        clouds = _recover(clouds, session, predicted, stride, sweeps, rejected, revised)
+        supported = list(sweeps) if hybrid else None
+        clouds = _recover(clouds, session, predicted, stride, sweeps, rejected, revised, supported)
+        if hybrid:
+            clouds = _hybrid(clouds, session, supported)
     model.confirm_source(session, verified)
     return clouds
 
 
-def export(session, predictions, output, *, stride=4, recover=False):
+def export(session, predictions, output, *, stride=4, recover=False, hybrid=False):
     require(not output.exists() and not output.is_symlink(), 'Output already exists')
-    clouds = reconstruct(session, predictions, stride=stride, recover=recover)
+    clouds = reconstruct(session, predictions, stride=stride, recover=recover, hybrid=hybrid)
     with tempfile.TemporaryDirectory(prefix='.support-', dir=output.parent) as temp:
         root = Path(temp)
         for kind, pair in clouds.items():
@@ -305,7 +439,9 @@ if __name__ == '__main__':
     for name in ('session', 'predictions', 'output'):
         parser.add_argument(name, type=Path)
     parser.add_argument('--stride', default=4, type=int, help='Dense cloud sampling interval in source pixels')
-    parser.add_argument('--recover', action='store_true', help='Compare the existing local fits with verified recovery')
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument('--recover', action='store_true', help='Compare the existing local fits with verified recovery')
+    modes.add_argument('--hybrid', action='store_true', help='Compare verified recovery with stereo-guided model repair')
     args = parser.parse_args()
-    result = export(args.session, args.predictions, args.output, stride=args.stride, recover=args.recover)
+    result = export(args.session, args.predictions, args.output, stride=args.stride, recover=args.recover, hybrid=args.hybrid)
     print(json.dumps({key: {k: len(v[0]) for k, v in pair.items()} for key, pair in result.items()}))

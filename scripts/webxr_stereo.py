@@ -464,6 +464,8 @@ class Sweep(NamedTuple):
     ambiguous: int
     one_sided: Optional[int]
     error: Optional[np.ndarray]
+    # Keep only for opt-in repair, never as an accepted depth map.
+    reciprocal: Optional[np.ndarray] = None
 
 
 def combine(sweeps, rejected):
@@ -514,7 +516,7 @@ def combine(sweeps, rejected):
     return xyz[kept], colours[kept], provenance
 
 
-def _checked_sweep(rows, images, *, precision, defer_plane=False):
+def _checked_sweep(rows, images, *, precision, defer_plane=False, keep_candidates=False):
     xyz, rgb, depth, _, disagreement, dominant = _match(
         rows, images, precision=precision, defer_plane=defer_plane)
     surface = supported_patch(depth)
@@ -533,7 +535,7 @@ def _checked_sweep(rows, images, *, precision, defer_plane=False):
     error = patch_error(depth, surface)[keep] if precision else None
     return Sweep(rows, xyz[samples], rgb[samples], np.where(keep, depth, 0),
                  len(xyz)-strong, strong-solid, solid-clear,
-                 clear-count if precision else None, error), dominant
+                 clear-count if precision else None, error, depth if keep_candidates else None), dominant
 
 
 def _plane_stats(points):
@@ -574,7 +576,7 @@ def _confirmed_patch(points, patch):
                     angleDeg=float(np.degrees(np.arccos(min(1., cosine)))))
 
 
-def recover_sweep(rows, images, accepted):
+def recover_sweep(rows, images, accepted, *, keep_candidates=False):
     """Reconsider a dominant-plane rejection, never relaxing per-ray precision filters.
 
     A camera pan can imitate a planar homography. Require independently
@@ -592,7 +594,8 @@ def recover_sweep(rows, images, accepted):
             require(record['index'] not in indices and record['arRunId'] == centre['arRunId']
                     and record['epoch'] == centre['epoch'], 'Need distinct views in one tracking frame')
             indices.add(record['index'])
-    sweep, plane = _checked_sweep(rows, images, precision=True, defer_plane=True)
+    sweep, plane = _checked_sweep(rows, images, precision=True, defer_plane=True,
+                                  keep_candidates=keep_candidates)
     if plane is None:
         raise NoSupport('Not a dominant-plane rejection')
     k, pos, rot = camera(centre)
@@ -630,7 +633,7 @@ def recover_sweep(rows, images, accepted):
     raise NoSupport('No independent support for dominant plane')
 
 
-def solve_sweeps(folder, groups, *, precision=False):
+def solve_sweeps(folder, groups, *, precision=False, keep_candidates=False):
     """Only disjoint triplets of a single saved session, AR run and tracking epoch."""
     require(2 <= len(groups) <= 4, 'Choose two to four sweeps')
     indices = [i for group in groups for i in group]
@@ -645,7 +648,7 @@ def solve_sweeps(folder, groups, *, precision=False):
         require(frame is None or frame == current, 'Sweeps must share a tracking frame')
         frame = current
         try:
-            sweep, _ = _checked_sweep(rows, images, precision=precision)
+            sweep, _ = _checked_sweep(rows, images, precision=precision, keep_candidates=keep_candidates)
         except NoSupport as error:
             rejected.append(dict(indices=group, reason=str(error)))
             continue

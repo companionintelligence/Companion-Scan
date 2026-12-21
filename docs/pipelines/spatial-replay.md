@@ -99,6 +99,36 @@ In the nine-room development replay, all 36 headings contributed after recovery,
 
 Corridor recovered both missing views. Stereo coverage rose from 7.21% to 18.74% and dense coverage from 5.50% to 15.85%. Large gaps remain. These fixtures informed development and share geometry with the renderer. The replay cannot establish precision on unfamiliar rooms, moving objects or real hardware.
 
+### Compare recovery with a stereo and model hybrid
+
+Run the [offline comparison](../../scripts/mapanything_support.py) again with `--hybrid`. This mode produces a new pair of estimates from the same JPEGs, poses and model predictions. Its before files reproduce the previous `--recover` outputs byte for byte. Keep reference depth outside the reconstruction inputs.
+
+~~~sh
+mkdir "$WORK/hybrid"
+for fixture in "$WORK"/sweeps/*; do
+  name=$(basename "$fixture")
+  "$PY" scripts/mapanything_support.py "$fixture/session" "$WORK/mapped/$name" \
+    "$WORK/hybrid/$name" --hybrid || exit 1
+done
+"$PY" tests/support/score-mapanything-support.py "$WORK/sweeps" "$WORK/mapped" \
+  "$WORK/hybrid" --previous "$WORK/recovery" --hybrid
+~~~
+
+The [regressions](../../tests/unit/python/test_mapanything_support.py) exercise three separate changes.
+
+1. Stereo preserves its original points. To close a hole, both lateral matches must agree with a local plane supported in all four quadrants. Both side photos must support the candidate and fitted depths. The added slices carry `reciprocalFill`.
+2. Dense keeps each original camera pixel. A verified stereo depth on that pixel can correct a discrepancy of at least 1 cm. Read `stereoCorrections` and `matchedAfter` to isolate this effect.
+3. The combined cloud adds observations from the precision stereo cloud on previously unused pixels and unoccupied centimetre cells. The [scorer](../../tests/support/score-mapanything-support.py) checks that every `stereoOnly` point comes from the same heading and excludes model-guided gap fills. Treat `newRays` as extra stereo samples. Their coverage gain cannot be attributed to the neural model.
+
+This nine-room development replay uses the same 36 centre views and frozen predictions as recovery. Coverage is weighted by reference cell count to match the preceding table.
+
+| Estimate | Previous | Same rays | With extra stereo | Errors over 10 cm on original rays | New rays with errors over 10 cm |
+|---|---:|---:|---:|---:|---:|
+| Stereo | 26.67% | 26.67% | 27.11% | 0 → 0 of 561,938 | 0 of 10,770 |
+| Dense | 27.71% | 27.95% | 35.88% | 149,062 → 147,628 of 556,449 | 0 of 384,747 |
+
+In Corridor, 599 corrections raised dense coverage from 15.85% to 16.01%. Another 43,103 stereo samples added 6,229 unique reference cells, bringing combined coverage to 23.59%. At the 25 mm threshold the corrected rays gained 441 matches and lost 17. Most of the corridor remains unobserved or outside that tolerance. This opt-in experiment leaves production reconstruction and measured surfaces unchanged.
+
 ## Send the first triplet through a disposable server
 
 Set the absolute worker paths and device as described in [MapAnything setup](mapanything.md#enable-the-optional-server-download). The [integration check](../../tests/support/replay-mapanything-job.mjs) opens a fresh loopback server, uploads the first three translated Game Room photos using the Quest request format and saves the simulator planes and mesh. It requests a room job, checks that the measured and experimental downloads are distinct, then withdraws just that disposable session and requires both downloads to return 404. It needs no deployed server or device.
