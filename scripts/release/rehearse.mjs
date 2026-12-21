@@ -21,7 +21,7 @@ export const suites = {
     'webxr_scene_mode', 'wp-c-webxr-teardown'),
   review: node('desktop_phone_server', 'desktop_engine_state', 'splat_object_review', 'scene_client',
     'companion_focus', 'companion_spatial', 'store_tag_edits'),
-  evidence: server('scene_agent_conversation', 'scene_agent_checks', 'agent_mcp_keys',
+  evidence: server('health_version', 'scene_agent_conversation', 'scene_agent_checks', 'agent_mcp_keys',
     'agent_mcp_place_facts', 'agent_mcp_spatial', 'scan_owner'),
   solve: server('scan_upload_replay', 'quest_room', 'room_coverage', 'room_plan', 'combine_tracked_rooms',
     'splat_finish', 'splat_holdout', 'splat_align'),

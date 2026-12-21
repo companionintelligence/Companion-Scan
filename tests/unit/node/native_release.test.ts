@@ -24,7 +24,7 @@ const releaseBuild = 34
 const releaseTag = 'v' + releaseVersion
 const badging = (suffix = '') => `package: name='com.companionintelligence.scan${suffix}' versionCode='${releaseBuild}' versionName='${releaseVersion}' compileSdkVersion='36'`
 
-test('desktop, Android, Quest, iOS and diagnostics agree on the release version and build', () => {
+test('server, desktop, Android, Quest, iOS and diagnostics agree on the release version and build', () => {
   const versions = appVersions()
   for (const [file, version] of Object.entries(versions)) assert.equal(version, releaseVersion, file)
   assert.equal(androidVersionCode(), releaseBuild)
@@ -51,8 +51,9 @@ test('the preflight rejects a stale artifact source even if every other file agr
   assert.match(drift(ios, /CURRENT_PROJECT_VERSION = \d+;/, ''), /CURRENT_PROJECT_VERSION/)
   assert.match(drift(ios, /CURRENT_PROJECT_VERSION = \d+;/, 'CURRENT_PROJECT_VERSION = 1;'), /CURRENT_PROJECT_VERSION/)
   assert.match(drift('src/shared/diagnostics.ts', /VITE_SCAN_RELEASE [^)]*/, "VITE_SCAN_RELEASE ?? '0.0.0'"), /diagnostics.ts/)
-  for (const app of ['desktop', 'mobile']) {
-    const lock = app + '/package-lock.json'
+  assert.match(drift('package.json', /"version": "[^"]+"/, '"version": "0.0.0"'), /package.json/)
+  for (const app of ['', 'desktop', 'mobile']) {
+    const lock = app ? app + '/package-lock.json' : 'package-lock.json'
     assert.match(drift(lock, /"version": "[^"]+"/, '"version": "0.0.0"'), /package-lock.json/)
     assert.match(drift(lock, /(""\s*:\s*\{[^}]+?"version": )"[^"]+"/, '$1"0.0.0"'), /root package/)
   }

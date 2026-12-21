@@ -2,7 +2,7 @@
 
 ## 0.2.4 build 34
 
-**Candidate under test.** The build number identifies the phone and headset packages. The Editor uses 0.2.4. The server, browser and tools ship from a reviewed commit. Keep the last submission intact until its review outcome and the new candidate are checked separately.
+**Candidate under test.** The build number identifies the phone and headset packages. The Editor uses 0.2.4. The [server health endpoint](../../tests/unit/server/health_version.test.ts) reports 0.2.4. Build the browser and tools from the same reviewed commit. Keep the last submission intact until its review outcome and the new candidate are checked separately.
 
 [Store drafts](store-copy.md) · [Target capabilities](../targets/README.md) · [Hardware checklist](device-load.md) · [Location review](location-behavior.md) · [Diagnostics](optional-error-reports.md) · [Campaign](marketing.md)
 
@@ -26,6 +26,7 @@ npx playwright install chromium webkit
 npm run test:companion:sim
 npm run test:webxr:sim
 npm run build
+node scripts/release/check-web.mjs dist
 ```
 
 The [manual workflow](../../.github/workflows/release-rehearsal.yml) uses Node 24 for the browser download. It runs the browser jobs separately, uses local test accounts and saves only an aggregate fixture receipt. A missing group, skipped case, timeout, malformed summary or failed test blocks the fixture run. A dirty checkout is recorded. Reproduce on a clean commit before handing off. The browser jobs report separately in Actions. Quest SDK notice checks run after the Gradle build has resolved the actual AARs in [Quest release](../../.github/workflows/quest-release.yml). A receipt covers just the [listed fixtures](../../scripts/release/rehearse.mjs).

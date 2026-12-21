@@ -37,6 +37,7 @@ jobs:
       - run: node --test video/campaign/plan.test.mjs
       - run: node scripts/bench-capture-save.mjs 4 12
       - run: npm run build
+      - run: node scripts/release/check-web.mjs dist
 
   browser:
     runs-on: ubuntu-latest

@@ -2,7 +2,7 @@
 /**
  * Run `node scripts/native/check-versions.mjs [--tag v0.2.4]` before packaging.
  * Use `--badging <phone|headset|quest|8thwall> badging.txt` on the output of aapt2 dump badging.
- * Desktop, Android (phone and WebXR), Quest, iOS and diagnostics share a version.
+ * Server, desktop, Android (phone and WebXR), Quest, iOS and diagnostics share a version.
  * Both Android packages and both iOS configurations also share a positive build number.
  */
 import { readFileSync } from 'node:fs'
@@ -17,8 +17,9 @@ const questGradle = 'meta/app/build.gradle.kts'
 const mobileGradle = 'mobile/android/app/build.gradle'
 
 function npmVersions(app, source) {
-  const manifest = `${app}/package.json`
-  const lockfile = `${app}/package-lock.json`
+  const prefix = app ? app + "/" : ""
+  const manifest = prefix + "package.json"
+  const lockfile = prefix + "package-lock.json"
   const lock = JSON.parse(source(lockfile))
   return {
     [manifest]: JSON.parse(source(manifest)).version,
@@ -37,6 +38,7 @@ export function appVersions(source = read) {
   const cargoLock = source('desktop/src-tauri/Cargo.lock')
   return {
     ...npmVersions('desktop', source),
+    ...npmVersions('', source),
     'desktop/src-tauri/tauri.conf.json': JSON.parse(source('desktop/src-tauri/tauri.conf.json')).version,
     'desktop/src-tauri/Cargo.toml': cargoToml.match(/^\[package\][\s\S]*?^version = "([^"]+)"/m)?.[1],
     'desktop/src-tauri/Cargo.lock': cargoLock.match(/name = "companion-scan-desktop"\r?\nversion = "([^"]+)"/)?.[1],
