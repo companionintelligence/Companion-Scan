@@ -18,7 +18,7 @@ const kinds = new Set([
   // Preserve the specificity of OpenXR anchors. A screen need not be a TV.
   'screen', 'wall art', 'storage', 'light', 'water', 'ramp', 'pipe', 'stone wall',
   'arch', 'column', 'railing', 'building', 'tile',
-  'beagle', 'side table', 'media console', 'entryway table', 'television', 'area rug', 'doormat',
+  'beagle', 'side table', 'coffee table', 'coat rack', 'media console', 'entryway table', 'television', 'area rug', 'doormat',
   'heater', 'smoke alarm', 'fireplace', 'battery', 'charger', 'cord', 'saw', 'paint', 'paint can', 'workbench',
   'flower bed', 'flower pot', 'path', 'pond', 'lawn', 'vine', 'blossom', 'herb', 'butterfly', 'bee', 'squirrel',
   'potato', 'pepper', 'lemon', 'lime', 'avocado', 'cheese', 'pasta', 'rice', 'milk', 'bread', 'garlic', 'salad',

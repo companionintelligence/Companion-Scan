@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { summarizeWalk } from '../src/agents/scene-client.ts'
+import { summarizeMaskFrame, summarizeWalk } from '../src/agents/scene-client.ts'
 import { briefKind } from '../src/shared/scene-tasks.ts'
 import { startSceneFixture } from '../tests/unit/server/scene_agent_fixture.ts'
 
@@ -39,15 +39,20 @@ try {
     for (const source of scene.views[0].focus ? ['points', 'focus'] : ['points']) {
       // Marked rays and raw predictions are both provisional. Neither grants
       // metric coverage, stable instance IDs, or knowledge about past visits.
-      const walks = scene.views.map(v => summarizeWalk(source === 'points' ? v.points : v.focus.instances,
-        () => true, false, 1))
+      const walks = scene.views.map(v => source === 'points'
+        ? summarizeWalk(v.points, () => true, false, 1)
+        : summarizeMaskFrame(v.focus.instances))
       const first = await ask(id, source, 0, walks[0], scene.question)
       review(first, ['evidence', 'tools'].includes(first.mode))
       const history = []
       for (const [index, live] of walks.entries()) {
         const question = index ? 'How many of those are there now?' : 'How many ' + kind + ' sightings did you see?'
         const turn = await ask(id, source, index, live, question, history)
-        const n = live.observations.find(r => r.kind === kind)?.count ?? 0
+        // Use the raw fixture as the oracle, independent of what Ask received.
+        const view = scene.views[index]
+        const n = source === 'points' ? view.points.filter(p => p.label === kind).length :
+          view.focus.instances.filter(m => m.label === kind && Array.isArray(m.review) && !m.review.length).length
+        assert.equal(live.observations.find(r => r.kind === kind)?.count ?? 0, n, id)
         const expected = n ? 'I found ' + n + ' match' : 'no “' + kind + '” match'
         review(turn, turn.mode === 'evidence' && turn.answer.includes(expected) &&
           (!n || turn.answer.includes(n + (n === 1 ? ' needs review' : ' need review'))) &&

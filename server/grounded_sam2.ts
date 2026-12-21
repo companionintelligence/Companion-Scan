@@ -26,7 +26,7 @@ export function medianMaskFrameMs(frames: ReadonlyArray<{ elapsedMs?: unknown }>
 const WORKER = fileURLToPath(new URL('scripts/grounded_sam2_worker.py', REPO_ROOT))
 // NanoDet's live COCO vocabulary omits storage and lighting. Include them on
 // the offline mask pass without lowering the confidence floor of the live detector.
-export const DEFAULT_PROMPT = 'chair, table, sofa, monitor, laptop, keyboard, bottle, cup, potted plant, lamp, cabinet, shelf, bed, dresser, painting'
+export const DEFAULT_PROMPT = 'chair, table, sofa, monitor, laptop, keyboard, bottle, cup, potted plant, lamp, cabinet, shelf, bed, dresser, painting, coat rack'
 const SETUP = 'Run npm run setup:grounded-sam2 on the Scan server to install the worker dependencies and both checkpoints.'
 
 function normalizedLabel(value: string): string {

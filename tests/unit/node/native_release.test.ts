@@ -458,6 +458,36 @@ test('installed checks allow an independent platform without substituting anothe
   }
 })
 
+test('the manual notary check reads only Apple history behind main approval and prints fixed codes', () => {
+  const wf = read('.github/workflows/notary-check.yml').replace(/\r\n/g, '\n')
+  assert.match(wf, /^on:\n  workflow_dispatch:\n\npermissions: \{\}\n/m)
+  assert.deepEqual(Object.keys(workflowJobs(wf)), ['check'])
+  assert.match(wf, /^    if: github\.ref == 'refs\/heads\/main'$/m)
+  assert.match(wf, /^    environment: desktop-signing$/m)
+  assert.doesNotMatch(wf, /uses:|submit|checkout|: write/)
+  assert.deepEqual(wf.match(/secrets\.\w+/g), ['secrets.APPLE_ID', 'secrets.APPLE_PASSWORD', 'secrets.APPLE_TEAM_ID'])
+  const script = stepScript(wf, 'Verify Apple notary access')
+  // Simulate both streams. Neither account information nor Apple diagnostics may escape.
+  const mock = `xcrun() {
+    [[ "$*" == "notarytool history --apple-id test-user --password test-pass --team-id test-team --output-format json" ]] || return 8
+    echo '{"history":[{"name":"private-file"}]}'
+    echo "test-user test-pass test-team HTTP status code: $STATUS" >&2
+    [[ "$STATUS" == 200 ]]
+  }
+  `
+  const env = { APPLE_ID: 'test-user', APPLE_PASSWORD: 'test-pass', APPLE_TEAM_ID: 'test-team' }
+  for (const [STATUS, code] of [['200', 'OK'], ['401', 'UNAUTHORIZED'], ['403', 'FORBIDDEN'], ['503', 'CHECK_FAILED']] as const) {
+    const result = runStep(mock + script, { env: { ...env, STATUS } })
+    assert.equal(result.status, STATUS === '200' ? 0 : 1)
+    assert.equal(result.log.trim(), (STATUS === '200' ? '' : '::error::') + 'NOTARY_' + code)
+  }
+  for (const key of Object.keys(env)) {
+    const result = runStep(mock + script, { env: { ...env, [key]: '', STATUS: '200' } })
+    assert.equal(result.status, 1)
+    assert.equal(result.log.trim(), '::error::NOTARY_MISSING_CREDENTIALS')
+  }
+})
+
 test('notarization checks the selected account before touching the staged app', () => {
   const dir = mkdtempSync(join(tmpdir(), 'scan-notary-'))
   try {

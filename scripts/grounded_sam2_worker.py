@@ -174,6 +174,46 @@ def _shelf_window(gray, ratio, detections):
     return x, y, side
 
 
+def _stacked_storage(image, detections):
+    """Look for open, loaded bays inside tall uncertain storage detections."""
+    import numpy as np
+
+    candidates = []
+    for d in detections:
+        if d["label"] not in (SHELVING, "cabinet") or d["confidence"] >= .5:
+            continue
+        x, y, w, h = map(round, d["bbox"])
+        if w < 32 or h < max(.4 * image.height, 1.3 * w):
+            continue
+        # Work on a thumbnail. Doors and empty blinds have long horizontal
+        # edges too, but lack the scattered vertical edges of stored items.
+        ratio = min(1., 240 / w, 640 / h)
+        rw, rh = round(w*ratio), round(h*ratio)
+        if rw < 24:
+            continue
+        patch = image.crop((x, y, x+w, y+h)).convert("L").resize((rw, rh))
+        gray = np.asarray(patch, dtype=np.float32)
+        border = round(.07 * rw)
+        dy, dx = np.abs(np.gradient(gray[:, border:-border]))
+        texture = np.mean(dx > 12)
+        if texture < .1:
+            continue
+        edges = (dy > 12) & (dy > 1.4*dx)
+        bands = np.maximum.reduce([edges[j:rh-6+j] for j in range(7)]).mean(axis=1)
+        peaks = []
+        for j in np.argsort(-bands):
+            if bands[j] < .63:
+                break
+            if all(abs(k-j) >= .1*rh for k in peaks):
+                peaks.append(j)
+        if len(peaks) < 2 or max(peaks)-min(peaks) < .15*rh:
+            continue
+        pad = round(.35*w)
+        region = max(0, x-pad), max(0, y-pad), min(image.width, x+w+pad), min(image.height, y+h+pad)
+        candidates.append((texture, region, d))
+    return max(candidates, key=lambda a: a[0], default=None)
+
+
 class KeyframeDetector(GroundingDinoDetector):
     """Private to this serial worker. Never install a cache on the HTTP detector."""
 
@@ -237,7 +277,8 @@ class KeyframeDetector(GroundingDinoDetector):
         from PIL import Image
 
         with Image.open(io.BytesIO(raw)) as image:
-            region = shelf_region(image, detections)
+            stack = _stacked_storage(image, detections)
+            region = stack[1] if stack else shelf_region(image, detections)
             if region is None:
                 return []
             crop = image.crop(region).convert("RGB")
@@ -254,8 +295,13 @@ class KeyframeDetector(GroundingDinoDetector):
         for item in detections:
             x, y, width, height = item["bbox"]
             if item["label"] == SHELVING and width * height >= .25 * crop.width * crop.height:
-                return [dict(item, bbox=[x + region[0], y + region[1], width, height],
-                             focusLabel=SHELVING, region=region)]
+                found = dict(item, bbox=[x + region[0], y + region[1], width, height],
+                             focusLabel=SHELVING, region=region)
+                if stack:
+                    if _box_iou(stack[2], found) < .55:
+                        continue
+                    found["storageMatch"] = stack[2]
+                return [found]
         return []
 
     def compact_boxes(self, raw, labels, threshold):
@@ -317,6 +363,144 @@ def detect_boxes(raw, labels, threshold, detector, focus=()):
     return _detect_boxes(raw, labels, threshold, detector, focus, reuse=True)
 
 
+def _stand_shape(item, height):
+    w, h = item["bbox"][2:]
+    return h >= .4 * height and 0 < w <= .67 * h
+
+
+def _rack_hint(selected, height):
+    return any(d["label"] == "coat rack" or
+               (d["label"] == "lamp" and d["confidence"] < .5 and _stand_shape(d, height))
+               for d in selected)
+
+
+def _check_coat_rack(raw, detector, selected, threshold, focus, height):
+    """Distinguish a coat stand from nearby lighting and small tabletop objects."""
+    def upright(d):
+        return _stand_shape(d, height)
+
+    if not _rack_hint(selected, height):
+        return selected
+    # Keep an ambiguous fragment out of the inventory even if the check
+    # fails or the rest of the frame is already at the mask budget.
+    selected = [dict(d, needsAnotherView=True)
+                if d["label"] == "coat rack" and not upright(d) and d["confidence"] < .6
+                else d for d in selected]
+    # A clean upright detection without a competing light needs no second pass.
+    stands = [d for d in selected if d["label"] == "coat rack" and upright(d)]
+    if len(stands) == 1 and not any(
+            d["label"] == "lamp" and _box_iou(d, stands[0]) > .5 for d in selected):
+        rack, checks = stands[0], []
+    elif any(d["confidence"] < .5 and
+             (d["label"] == "coat rack" or (d["label"] == "lamp" and upright(d))) for d in selected):
+        # Contrast labels never add unrequested classes to the output.
+        checks = detector.compact_boxes(raw, ["freestanding coat rack", "wall light", "tray"], threshold)
+        rack = next((d for d in checks if d["label"] == "freestanding coat rack"
+                     and d["confidence"] >= max(.45, threshold) and upright(d)), None)
+    else:
+        rack = None
+    if rack is None:
+        return selected
+    # Only replace a lamp with independent support for a *different* light.
+    def separate_light():
+        return any(light["label"] == "wall light" and light["confidence"] >= max(.45, threshold)
+                   and _box_iou(light, rack) < .25 and any(
+                       d["label"] == "lamp" and _box_iou(d, light) >= .65 for d in selected)
+                   for light in checks)
+
+    result = []
+    for d in selected:
+        overlap = _box_iou(d, rack)
+        if d["label"] == "lamp" and overlap >= .65:
+            if d["confidence"] >= rack["confidence"] or not separate_light():
+                return selected
+            continue
+        if d["label"] == "coat rack":
+            # Discard a duplicate of the entire stand or just its hooks.
+            x, y, w, h = d["bbox"]
+            a, b, c, e = rack["bbox"]
+            if overlap >= .65 or (a <= x+w/2 <= a+c and b <= y+h/2 <= b+e and h < .5*e):
+                continue
+        result.append(d)
+    if len(result) >= MAX_INSTANCES:
+        return selected
+    candidate = dict(rack, label="coat rack")
+    if "coat rack" in focus:
+        candidate["focusLabel"] = "coat rack"
+    return [*result, candidate]
+
+
+def _context_queries(labels, selected):
+    """Use competing visual descriptions for ambiguous or absent categories."""
+    wanted = set(labels)
+    present = {d["label"] for d in selected}
+    missing = wanted - present
+    if "counter" in wanted and "stool" in wanted and "shelf" in present:
+        return {"checkout counter": "counter", "bar chair": "stool", "display case": None}
+    if "coffee table" in missing and present.intersection(("sofa", "armchair", "cushion")):
+        return {"low table": "coffee table", "coffee table": "coffee table"}
+    if "dining table" in missing and sum(d["label"] == "chair" for d in selected) >= 2:
+        return {"table": "dining table"}
+    if "window" in wanted and "arch" in present:
+        return {"window opening": "window", "arched window": "window"}
+    if "shrub" in wanted and "tree" in present:
+        return {"bush": "shrub", "hedge": "hedge" if "hedge" in wanted else "shrub"}
+    return {}
+
+
+def _add_context(raw, detector, labels, threshold, selected, focus, width, height):
+    """A single short query, at most two supported objects, within the original mask budget."""
+    queries = _context_queries(labels, selected)
+    if not queries:
+        return selected
+    checks = detector.compact_boxes(raw, list(queries), threshold)
+    added = set()
+    for d in checks:
+        label = queries.get(d["label"])
+        if not label or label in added or label not in labels:
+            continue
+        x, y, w, h = d["bbox"]
+        if d["confidence"] < threshold or w*h < .005 * width * height:
+            continue
+        if label.endswith("table"):
+            if w < h or y+h/2 < height/2 or d["confidence"] < .36:
+                continue
+            if label == "dining table":
+                nearby = sum(_box_iou(p, d) > .05 for p in selected if p["label"] == "chair")
+                if nearby < 2 or d["confidence"] < .7:
+                    continue
+        elif d["confidence"] < .34:
+            continue
+        conflicts = [p for p in selected if _box_iou(p, d) >= .65]
+        if conflicts:
+            if len(conflicts) != 1:
+                continue
+            old = conflicts[0]
+            # Preserve all unrelated detections and strong competing labels.
+            if (label, old["label"]) == ("dining table", "kitchen counter"):
+                if d["confidence"] < old["confidence"] + .15:
+                    continue
+            elif (label, old["label"]) in (("window", "arch"), ("stool", "chair")):
+                if old["confidence"] >= .5 or d["confidence"] <= old["confidence"]:
+                    continue
+            else:
+                continue
+        elif len(selected) >= MAX_INSTANCES:
+            old = _replaceable_repeat(selected, focus, threshold)
+            if old is None or d["confidence"] < old["confidence"] + .1:
+                continue
+        else:
+            old = None
+        item = dict(d, label=label)
+        if label in focus:
+            item["focusLabel"] = label
+        selected = [p for p in selected if p is not old] + [item]
+        added.add(label)
+        if len(added) >= 2:
+            break
+    return selected
+
+
 def _detect_boxes(raw, labels, threshold, detector, focus, *, reuse=False):
     # A crop must never read the full image's cached features. Also give all
     # ordinary prompts their slots first, even in the uncached benchmark.
@@ -328,6 +512,11 @@ def _detect_boxes(raw, labels, threshold, detector, focus, *, reuse=False):
         width, height, selected, weak = _prompt_boxes(raw, labels, threshold, detector, regular)
         if weak:
             selected = _recover_scale(raw, detector, set(labels)-set(regular), threshold, weak, selected, width, height)
+    if isinstance(detector, KeyframeDetector):
+        if "coat rack" in labels and _rack_hint(selected, height):
+            selected = _check_coat_rack(raw, detector, selected, threshold, focus, height)
+        elif focus:
+            selected = _add_context(raw, detector, labels, threshold, selected, focus, width, height)
     if shelf:
         selected = _shelf_proposals(raw, selected, detector, threshold)
     return width, height, selected
@@ -368,6 +557,14 @@ def _shelf_proposals(raw, selected, detector, threshold):
     if full and weak is None:
         return selected
     focused = detector.shelf_boxes(raw, threshold, selected)
+    if focused and "storageMatch" in focused[0]:
+        # The same tall object was proposed at two scales. Separate the
+        # corroborated open unit from any other, still ambiguous, cabinet.
+        rack = focused[0]
+        matched = rack["storageMatch"]
+        kept = [dict(d, needsAnotherView=True) if d is weak else d for d in selected
+                if d is not matched and not (d["label"] == SHELVING and _box_iou(d, rack) > .65)]
+        return [*kept, rack]
     if weak:
         confirmed = False
         if focused:
@@ -474,7 +671,12 @@ def _replaceable_repeat(selected, focus, threshold):
 def _prompt_boxes(raw, labels, threshold, detector, focus):
     recover = focus and isinstance(detector, KeyframeDetector) and .1 < threshold <= .5
     cutoff = max(.1, .8 * threshold) if recover else threshold
-    width, height, scores, boxes, names = detector.detect(raw, labels, cutoff, 0.25)
+    query = labels
+    if isinstance(detector, KeyframeDetector) and "coat rack" in labels and "freestanding coat rack" not in labels:
+        query = ["freestanding coat rack" if label == "coat rack" else label for label in labels]
+    width, height, scores, boxes, names = detector.detect(raw, query, cutoff, 0.25)
+    if query is not labels:
+        names = ["coat rack" if name == "freestanding coat rack" else name for name in names]
     strong, weak = [], []
     for score, box, name in zip(scores, boxes, names):
         (strong if score > threshold else weak).append((score, box, name))
@@ -488,6 +690,15 @@ def _prompt_boxes(raw, labels, threshold, detector, focus):
         return width, height, selected, []
     groups = []
     for label in focus:
+        if recover:
+            # A stable primary box with no other weak candidates needs no
+            # repeated full-resolution query. Keep the recall pass for groups.
+            if label == "coat rack":
+                continue  # a separate compact check also contrasts nearby lamps
+            if (label not in ("tree trunk", "rock", "railing")
+                    and any(d["label"] == label and d["confidence"] >= .5 for d in selected)
+                    and not any(name == label for _, _, name in weak)):
+                continue
         w, h, detections, _ = _prompt_boxes(raw, [label], threshold, detector, ())
         if (w, h) != (width, height):
             raise ValueError("Focused detection dimensions changed")
@@ -585,6 +796,22 @@ def repeats_mask(item, pixels, kept, *, focused=True):
         if intersect >= limit * (a + b - intersect):
             return True
     return False
+
+
+def _review_stool_fragments(kept):
+    """Two proposals can cover one stool and just its legs or seat."""
+    import numpy as np
+    stools = [(i, p) for i, p in kept if i["label"] == "stool" and not i["review"]
+              and i["predictedIoU"] is not None and .6 <= i["predictedIoU"] <= 1]
+    stools.sort(key=lambda pair: -pair[0]["areaPx"])
+    for j, (item, pixels) in enumerate(stools):
+        area = item["areaPx"]
+        for whole, mask in stools[:j]:
+            if whole["review"] or not .4 * whole["areaPx"] <= area <= .7 * whole["areaPx"]:
+                continue
+            if np.count_nonzero(np.unpackbits(mask & pixels)) >= .85 * area:
+                item["review"] = ["needs-another-view"]
+                break
 
 
 def review_broad_overlaps(kept):
@@ -823,6 +1050,7 @@ def segment_boxes(raw, boxes, processor, model, device, *, record_proposal=False
                         instance["detectorBoxPxXYWH"] = item["bbox"]
                     instances.append(instance)
         review_broad_overlaps(kept)
+        _review_stool_fragments(kept)
     return width, height, instances
 
 

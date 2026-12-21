@@ -306,6 +306,12 @@ A platform whose secrets are missing stays unsigned, and its job says which are 
   Apple's Developer ID G2 authority: certificates from the old authority stop signing on
   2027-02-01. Check the signing and notarization receipts for the installer you plan to ship.
   Review the [packaging tests](../tests/unit/node/native_release.test.ts) alongside those receipts.
+  After changing the three notary secrets, run
+  `gh workflow run notary-check.yml --ref main` and review the `desktop-signing` approval.
+  The [manual check](../.github/workflows/notary-check.yml) prints `NOTARY_OK` if Apple
+  accepts the read-only history request. It leaves the certificate and installers untouched.
+  For `NOTARY_UNAUTHORIZED`, check the Apple ID and app-specific password. For
+  `NOTARY_FORBIDDEN`, check the team and account access.
 - **Windows**: Azure Artifact Signing over GitHub OIDC, as Companion-Hub signs:
   `AZURE_TENANT_ID`, `AZURE_CLIENT_ID`, `AZURE_SUBSCRIPTION_ID`, `AZURE_SIGNING_ENDPOINT`,
   `AZURE_SIGNING_ACCOUNT` and `AZURE_CERTIFICATE_PROFILE`. The Entra app needs a federated
