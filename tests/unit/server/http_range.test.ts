@@ -248,7 +248,7 @@ test('fileBody: a file replaced before the first read fails the read instead of 
   })
 })
 
-test('fileBody: a file that grows while it is read sends the size its headers state and no more', async () => {
+test('fileBody: a file that grows while it is read sends no byte past the size its headers state', async () => {
   await inTempDir(async (dir) => {
     const bytes = patterned(4 * 1024 * 1024)
     await fs.writeFile(`${dir}/cloud.ply`, bytes)
@@ -259,10 +259,18 @@ test('fileBody: a file that grows while it is read sends the size its headers st
     const first = await reader.read()
     assert(!first.done)
     chunks.push(first.value)
-    // Written to in place, as the point-cloud worker writes its file.
+    // Written to while it is sent. A file that changed under a body fails it (see the rewrite case below).
     await fs.appendFile(`${dir}/cloud.ply`, new Uint8Array(1024 * 1024).fill(9))
-    for (let next = await reader.read(); !next.done; next = await reader.read()) chunks.push(next.value)
-    assertEquals(Buffer.concat(chunks).equals(bytes), true, 'exactly the bytes the size covered')
+    let failed = false
+    try {
+      for (let next = await reader.read(); !next.done; next = await reader.read()) chunks.push(next.value)
+    } catch {
+      failed = true
+    }
+    const sent = Buffer.concat(chunks)
+    assert(sent.byteLength < bytes.byteLength, `${sent.byteLength} bytes sent, short of the ${bytes.byteLength} stated`)
+    assertEquals(sent.equals(bytes.subarray(0, sent.byteLength)), true, 'only bytes the size covered')
+    assert(failed, 'the read fails')
   })
 })
 
@@ -281,6 +289,29 @@ test('fileBody: a file cut short while it is read fails the read rather than end
       failed = true
     }
     assert(failed, 'a body shorter than its Content-Length fails, so the client sees a broken transfer')
+  })
+})
+
+test('fileBody: a file rewritten in place while a slow reader waits fails the read before its last bytes', async () => {
+  await inTempDir(async (dir) => {
+    const size = 4 * 1024 * 1024
+    await fs.writeFile(`${dir}/cloud.ply`, new Uint8Array(size).fill(1))
+    const body = await fileBody(`${dir}/cloud.ply`)
+    assert(body)
+    const reader = body.stream().getReader()
+    let received = (await reader.read()).value?.byteLength ?? 0
+    // A slow client: the read stream fills what it buffers ahead and waits.
+    await new Promise((resolve) => setTimeout(resolve, 300))
+    // The LingBot worker's rerun: the same file truncated and written again, here to the same size with other bytes.
+    await fs.writeFile(`${dir}/cloud.ply`, new Uint8Array(size).fill(2))
+    let failed = false
+    try {
+      for (let next = await reader.read(); !next.done; next = await reader.read()) received += next.value.byteLength
+    } catch {
+      failed = true
+    }
+    assert(failed, 'a body made of two versions of the file fails')
+    assert(received < size, `the last bytes are held back, so the transfer is short of its Content-Length (${received} of ${size})`)
   })
 })
 
