@@ -692,7 +692,7 @@ def _shore_candidates(selected, labels, width, height):
     return targets if any(name == "ramp" for _, name in targets.values()) else {}
 
 
-def _contrast_shore(selected, targets, detections):
+def _contrast_shore(selected, targets, detections, focus):
     """Keep the original geometry. Only change a label with independent, local support."""
     revised = list(selected)
     for i, (phrase, label) in targets.items():
@@ -705,6 +705,10 @@ def _contrast_shore(selected, targets, detections):
                 or any(d["label"] == label and _box_iou(item, d) > .65 for d in revised)):
             continue
         revised[i] = dict(item, label=label, confidence=best["confidence"])
+        # The score came from a second query. Only a requested focus can
+        # count as a focused hit; a nearby bush may be incidental evidence.
+        if label in focus:
+            revised[i]["focusLabel"] = label
         # The original label's weaker duplicate would otherwise bypass
         # same-class mask review after its primary gets a more specific name.
         for j, other in enumerate(revised):
@@ -757,7 +761,7 @@ def _prompt_boxes(raw, labels, threshold, detector, focus):
         if (w, h) != (width, height):
             raise ValueError("Focused detection dimensions changed")
         if targets:
-            selected = _contrast_shore(selected, targets, detections)
+            selected = _contrast_shore(selected, targets, detections, focus)
             repeat = _replaceable_repeat(selected, focus, threshold)
             continue
         # A near-identical box under another label usually gets suppressed

@@ -57,7 +57,7 @@ class GroundedBatch(unittest.TestCase):
             found = _prompt_boxes(b'f', labels, .3, detector, ['ramp'])[2]
             self.assertEqual(detector.detect.call_count, 2)
             self.assertEqual(detector.detect.call_args.args[1], ['paved ramp', 'sloped path', 'low bush'])
-        self.assertEqual(found[1], self.candidate('ramp', [5, 45, 50, 55], .52))
+        self.assertEqual(found[1], dict(self.candidate('ramp', [5, 45, 50, 55], .52), focusLabel='ramp'))
         self.assertEqual(found[2], self.candidate('bush', [14, 18, 25, 15], .49))
         self.assertTrue(found[3]['needsAnotherView'])
         self.assertEqual(len(found), 4)
@@ -78,9 +78,13 @@ class GroundedBatch(unittest.TestCase):
         paved = d('paved ramp', path['bbox'])
         for contrast in ([], [dict(paved, confidence=.34)], [paved, d('sloped path', path['bbox'], .76)],
                          [d('paved ramp', [55, 50, 40, 50])]):
-            self.assertEqual(_contrast_shore(broad, targets, contrast), broad)
+            self.assertEqual(_contrast_shore(broad, targets, contrast, ['ramp']), broad)
         existing = broad + [d('ramp', path['bbox'])]
-        self.assertEqual(_contrast_shore(existing, targets, [paved]), existing)
+        self.assertEqual(_contrast_shore(existing, targets, [paved], ['ramp']), existing)
+        targets = _shore_candidates(broad, [*labels, 'bush'], 100, 100)
+        contrast = [paved, d('low bush', tree['bbox'])]
+        found = _contrast_shore(broad, targets, contrast, ['ramp', 'bush'])
+        self.assertEqual([item.get('focusLabel') for item in found], [None, 'ramp', 'bush'])
 
     def test_cafe_distinguishes_the_stand_from_a_light_and_holds_the_tray(self):
         from grounded_sam2_worker import _check_coat_rack
