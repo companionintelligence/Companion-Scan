@@ -1049,7 +1049,12 @@ app.use(
 // A write that another origin made in a signed-in browser, carried by the session cookie alone, is refused on every
 // route (portal_auth.ts isCrossOriginCookieWrite): the guard below and the world routes would take that cookie as the
 // person's. Every Hub app is a subdomain of one parent domain, so the cookie's SameSite=Lax does not keep it off.
-app.use(refuseCrossOriginCookieWrites())
+// Where the browser sends no Fetch Metadata (plain http), the page's Origin must be the origin the request reached,
+// as FORWARDED reads it (through Vite, the page Vite forwards), or one the CORS layer above admits.
+app.use(refuseCrossOriginCookieWrites((origin, c) => {
+  const page = originOf(origin)
+  return page !== null && (page === FORWARDED.read(c).origin || isAllowedOrigin(page) || isOwnHttpsPage(page, c.req.url))
+}))
 
 // Once sign-in is on, every data, write and compute route needs a Companion session, because the
 // Scan can be reached from the public web. /health, /authenticate/* and the app bundle stay open.

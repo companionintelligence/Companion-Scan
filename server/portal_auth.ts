@@ -879,32 +879,40 @@ const OWN_FETCH_SITES = new Set(['same-origin', 'none'])
 /**
  * Whether a request is a write that another origin made in a signed-in browser, with the session cookie as its only
  * credential. The cookie is SameSite=Lax, which keeps it off a post from another site but not from another origin of the
- * same site. Every app on a Companion Hub is a subdomain of one parent domain that is not a public suffix, so any other
- * app there could make this browser upload, ingest or queue work as its person, with a multipart or empty body that needs
- * no CORS preflight.
+ * same site. Every app on a Companion Hub is a subdomain of one parent domain that is not a public suffix. Every app
+ * opened on the Hub's LAN address is on the same host. So any other app there could make this browser upload, ingest or
+ * queue work as its person, with a multipart or empty body that needs no CORS preflight.
  *
- * The browser says where a request came from in `Sec-Fetch-Site` (Fetch Metadata). Not Origin against Host: on a Hub the
- * tunnel rewrites Host, so the app's own requests would not match. A request with no `Sec-Fetch-Site` is let through: it is
- * not a current browser's (the apps' native HTTP, a script, the 4D service). So is one with a Bearer header, which carries
- * its own credential (an app's session, a world token, an MCP key, the 4D token): a browser adds none by itself. A page
- * on another origin can send one only past a CORS preflight this server answers. A world token in `?token=` is no such
- * proof, because the cookie would still give the request its account's role on the world (main.ts accountOf).
+ * The browser says where a request came from in `Sec-Fetch-Site` (Fetch Metadata). When that header is there, it decides.
+ * A browser sends it only to an https or localhost address, though. A page and a Scan on plain http (an app opened on a
+ * Hub's LAN port) bring Origin alone, so then Origin decides: a write whose Origin is not one `ownOrigin` accepts is
+ * refused. So is `Origin: null`. Comparing Origin with Host is sound in that case only: the tunnel that rewrites Host
+ * on a Hub is https, so a browser behind it brings Fetch Metadata. A request with neither header is let through: it is
+ * not a browser's (the apps' native HTTP, a script, the 4D service). So is one with a Bearer header, which carries its own
+ * credential (an app's session, a world token, an MCP key, the 4D token): a browser adds none by itself. A page on another
+ * origin can send one only past a CORS preflight this server answers. A world token in `?token=` is no such proof,
+ * because the cookie would still give the request its account's role on the world (main.ts accountOf).
  */
-function isCrossOriginCookieWrite(c: HeaderReader & { req: { method: string } }): boolean {
+function isCrossOriginCookieWrite(c: Context, ownOrigin: (origin: string, c: Context) => boolean): boolean {
   if (READ_METHODS.has(c.req.method.toUpperCase())) return false
-  const site = c.req.header('sec-fetch-site')?.trim().toLowerCase()
-  if (!site || OWN_FETCH_SITES.has(site)) return false
   if (!cookie(c, SESSION_COOKIE)) return false
-  return !/^Bearer\s+\S/i.test(c.req.header('authorization') ?? '')
+  if (/^Bearer\s+\S/i.test(c.req.header('authorization') ?? '')) return false
+  const site = c.req.header('sec-fetch-site')?.trim().toLowerCase()
+  if (site) return !OWN_FETCH_SITES.has(site)
+  const origin = c.req.header('origin')?.trim()
+  if (!origin) return false
+  return origin === 'null' || !ownOrigin(origin, c)
 }
 
 /**
  * Middleware for every route: refuses {@link isCrossOriginCookieWrite} with a 403, `code: 'cross-origin-write'`, before any
- * guard or handler reads the cookie. The page that sent it cannot read the answer; the code is for the logs and the tests.
+ * guard or handler reads the cookie. `ownOrigin` says whether an Origin header names this Scan's own page; main.ts answers
+ * it with the origin the request reached and the origins its CORS layer admits. The page that sent a refused write cannot
+ * read the answer; the code is for the logs and the tests.
  */
-export function refuseCrossOriginCookieWrites() {
+export function refuseCrossOriginCookieWrites(ownOrigin: (origin: string, c: Context) => boolean) {
   return async (c: Context, next: () => Promise<void>): Promise<Response | void> => {
-    if (isCrossOriginCookieWrite(c)) {
+    if (isCrossOriginCookieWrite(c, ownOrigin)) {
       return c.json({ error: 'A page on another site cannot change this Scan with your sign-in. Open the Scan itself and try again.', code: 'cross-origin-write' }, 403)
     }
     await next()
