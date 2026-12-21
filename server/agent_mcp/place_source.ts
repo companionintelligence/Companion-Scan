@@ -165,7 +165,10 @@ function cameraPathOf(text: string | null): Pick<ScanInput, 'cameraPath' | 'mini
 export function createFilePlaceSource(deps: FilePlaceSourceDeps): PlaceSource {
   let placesCache: Promise<WorldProject[]> | null = null
   const worldFiles = new WeakMap<WorldProject, string>()
-  const registrations = new WeakMap<WorldProject, string>()
+  // Ask narrows a copy of the world for loading, then checks the original. Bind
+  // both to the same request-local identity without ever broadening the scan list.
+  const registrations = new Map<string, string>()
+  const placeKey = (world: WorldProject) => JSON.stringify([world.worldId, world.shareSlug, world.projectId])
   const retainedFiles = new WeakMap<ScanInput, { files: string[]; floor: string | null; poses: string | null }>()
   const scansCache = new Map<string, Promise<ScanInput[]>>()
   const readFloor = (base: string) => snapshot(path.join(deps.scansDir, `${base}.floor-plan.json`))
@@ -226,7 +229,7 @@ export function createFilePlaceSource(deps: FilePlaceSourceDeps): PlaceSource {
   async function scanInputs(world: WorldProject): Promise<ScanInput[]> {
     const inputs: ScanInput[] = []
     const current = world.projectId ? registration(world.projectId, await places()) : null
-    registrations.set(world, JSON.stringify(current))
+    registrations.set(placeKey(world), JSON.stringify(current))
     for (const scan of world.scans) {
       if (typeof scan?.filename !== 'string' || /[\\/]/.test(scan.filename) || scan.filename.startsWith('.')) continue
       const deleting = deps.beingDeleted?.(scan) ?? null
@@ -267,10 +270,10 @@ export function createFilePlaceSource(deps: FilePlaceSourceDeps): PlaceSource {
   }
 
   function scanInputsCached(world: WorldProject): Promise<ScanInput[]> {
-    let cached = scansCache.get(world.shareSlug)
+    let cached = scansCache.get(placeKey(world))
     if (!cached) {
       cached = scanInputs(world)
-      scansCache.set(world.shareSlug, cached)
+      scansCache.set(placeKey(world), cached)
     }
     return cached
   }
@@ -327,7 +330,7 @@ export function createFilePlaceSource(deps: FilePlaceSourceDeps): PlaceSource {
     }
     if (world.projectId) {
       const registry = await deps.readPlaces().catch(() => undefined)
-      if (registry === undefined || registrations.get(world) !== JSON.stringify(registration(world.projectId, registry ?? []))) return false
+      if (registry === undefined || registrations.get(placeKey(world)) !== JSON.stringify(registration(world.projectId, registry ?? []))) return false
     }
     const file = worldFiles.get(world)
     const fresh = file ? await readJson(file) as WorldProject | null : await deps.findWorld(world.shareSlug)

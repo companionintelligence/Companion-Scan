@@ -341,6 +341,18 @@ test('redaction cuts the stored address, the presented key and every member toke
   assert(!cut.note.includes('viewer-'), cut.note)
 })
 
+test('a saved Ask selector retains the original Place registration when it narrows the scan list', async () => {
+  const place = { projectId: 'p1', spatialFrameRevision: 1 }
+  const src = source(['project-p1'], async () => [place])
+  const [world] = await src.places()
+  const selected = { ...world!, scans: world!.scans.slice(0, 1) }
+  const inputs = await src.scans(selected)
+  assertEquals(inputs.length, 1)
+  assert(await src.observationsCurrent!(world!, inputs), 'captured the registration for the selected copy')
+  place.spatialFrameRevision++
+  assert(!await src.observationsCurrent!(world!, inputs), 'a subsequent registration still invalidates the selection')
+})
+
 test('a replaced registry frame invalidates cross-visit placement even without a world or georeference write', async () => {
   const place = { projectId: 'p1', spatialFrameRevision: 1, spatialFrame: { frameId: 'frame-A' }, georefVersion: 0 }
   let registry: unknown[] | null = [place]
