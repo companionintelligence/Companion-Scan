@@ -2698,13 +2698,41 @@ app.delete('/sessions/:id', async (c) => {
 const worldTokenIndex = createWorldTokenIndex({ worldsDir: WORLDS_DIR })
 
 /**
- * Whether the scan `filename` is filed under the Place of `world` (for a world that is no Place's, under none), by its own
- * sidecar. A world's file can still list a scan since filed under another Place: the default world keeps every scan it
+ * Whether the scan whose sidecar is `sidecar` is filed under the Place of `world` (for a world that is no Place's, under
+ * none). A world's file can still list a scan since filed under another Place: the default world keeps every scan it
  * lists (`belongsToWorldProject` given the listing). A Place's world keeps one until its next read hands it over. The
  * rule the agent's reads keep (server/agent_mcp/place_source.ts), so such a row opens none of the scan's files or photos.
  */
+function filedUnderWorldPlace(world: WorldProject, sidecar: Record<string, unknown> | null): boolean {
+  return belongsToWorldProject(world.projectId ?? null, scanProjectId(sidecar ?? {}))
+}
+
+/** filedUnderWorldPlace for the scan `filename` (a plain file name), by its own sidecar. */
 async function scanFiledUnderWorldPlace(world: WorldProject, filename: string): Promise<boolean> {
-  return belongsToWorldProject(world.projectId ?? null, scanProjectId(await readScanSidecar(filename) ?? {}))
+  return filedUnderWorldPlace(world, await readScanSidecar(filename))
+}
+
+/** scanFiledUnderWorldPlace for one of the world's rows. A row whose file name holds a path is filed nowhere. */
+async function rowFiledUnderWorldPlace(world: WorldProject, row: ScanManifest): Promise<boolean> {
+  const name = typeof row?.filename === 'string' ? safeScanName(row.filename) : null
+  return name !== null && await scanFiledUnderWorldPlace(world, name)
+}
+
+/**
+ * Whether a request reads a scan's photos with a world's token rather than a session: the session guard is on and the
+ * request holds no Companion session, which keyframeDenial asks first. Such a caller opens a scan's photos only through
+ * the world the scan is filed under, so the world routes that name them (the frames, the inventory and the summary) answer
+ * it for those scans alone. The default world keeps listing a scan since filed into a Place: that Place's link opens it.
+ */
+async function readsPhotosByWorldToken(c: Context): Promise<boolean> {
+  return SESSION_GUARD_ON && !(await scanSessionFor(c, scanAuthCfg))
+}
+
+/** `world` with only the rows a caller that reads photos by a world's token may read the scan data of (readsPhotosByWorldToken). */
+async function worldForPhotoReader(c: Context, world: WorldProject): Promise<WorldProject> {
+  if (!(await readsPhotosByWorldToken(c))) return world
+  const filed = await Promise.all(world.scans.map((row) => rowFiledUnderWorldPlace(world, row)))
+  return { ...world, scans: world.scans.filter((_, index) => filed[index]) }
 }
 
 /**
@@ -2746,7 +2774,7 @@ async function keyframeDenial(c: Context, sessionId: string): Promise<Response |
       continue
     }
     for (const scan of world.scans) {
-      if (scan?.sessionId === sessionId && typeof scan.filename === 'string' && await scanFiledUnderWorldPlace(world, scan.filename)) return null
+      if (scan?.sessionId === sessionId && await rowFiledUnderWorldPlace(world, scan)) return null
     }
   }
   if (agentKey) return c.json({ error: 'This server does not share camera photos with an agent key (AGENT_MCP_PHOTOS is off).' }, 403)
@@ -9829,7 +9857,10 @@ app.get('/worlds/:slug/frames/:scanId', async (c) => {
   }
   const scan = world.scans.find(s => s.scanId === c.req.param('scanId'))
   // A scan whose deletion has been asked for, or whose frames are being deleted, has none to show (server/scan_deletion.ts).
-  if (!scan || scanIsBeingDeleted(scan.filename) || (scan.sessionId && sessionIsBeingDeleted(scan.sessionId))) {
+  // Nor has a scan filed under another Place, for a caller that reads its photos by this world's token, which opens none
+  // of them (readsPhotosByWorldToken).
+  if (!scan || scanIsBeingDeleted(scan.filename) || (scan.sessionId && sessionIsBeingDeleted(scan.sessionId))
+    || (await readsPhotosByWorldToken(c) && !(await rowFiledUnderWorldPlace(world, scan)))) {
     return c.json({ error: 'Scan not found' }, 404)
   }
   // A limit that is not a number is no limit at all, not every keyframe line: it gets the default (FN-123).
@@ -9870,7 +9901,8 @@ app.get('/worlds/:slug/inventory', async (c) => {
   const { caller, denied } = await worldAccess(c, world, 'viewer')
   if (denied) return denied
   // An agent's key gets the rows the agent MCP server's switches let it have: no photos and no values unless they say so.
-  const rows = inventoryWithout(await inventoryRows(world), agentKeyWithholds(caller))
+  // A link's token reads the scans filed under its own Place (readsPhotosByWorldToken).
+  const rows = inventoryWithout(await inventoryRows(await worldForPhotoReader(c, world)), agentKeyWithholds(caller))
   const headers = { 'Cache-Control': 'private, no-store' }
   if (c.req.query('format') === 'csv') {
     // A spreadsheet opens a photo by its whole address: the one a browser reaches this server at (clientBaseUrl).
@@ -9895,11 +9927,13 @@ app.get('/worlds/:slug/summary.md', async (c) => {
   if (denied) return denied
   const place = world.projectId ? (await loadProjects()).find((project) => project.projectId === world.projectId) : undefined
   const scanId = c.req.query('scan') || null
+  // A link's token reads the scans filed under its own Place (readsPhotosByWorldToken).
+  const read = await worldForPhotoReader(c, world)
   const summary = placeSummary({
     placeName: place?.name ?? world.name,
     areas: place?.areas ?? [],
-    scans: world.scans,
-    things: await inventoryRows(world),
+    scans: read.scans,
+    things: await inventoryRows(read),
     scanId,
   })
   if (summary === null) return c.json({ error: 'Scan not found' }, 404)

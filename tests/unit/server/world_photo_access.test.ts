@@ -101,7 +101,7 @@ test('with AGENT_MCP_PHOTOS=1 and AGENT_MCP_VALUES=1 a legacy agent key opens th
   }
 })
 
-test('a scan filed into a Place opens its photos to that Place, not to the default world that still lists it', async () => {
+test('a scan filed into a Place opens its photos, frames and things to that Place, not to the default world that still lists it', async () => {
   const server = await startServer(SIGN_IN_ON)
   const why = (what: string) => `${what}\n${server.log()}`
   try {
@@ -122,10 +122,20 @@ test('a scan filed into a Place opens its photos to that Place, not to the defau
     const refused = await server.get(KEYFRAME, { token: defaultLink })
     assertEquals(refused.status, 403, why('after filing, the default world\'s link'))
 
+    // Nor does it give that link the scan's frames, its things or its room in the summary: their photos would not open.
+    assertEquals((await server.get(`/worlds/default/frames/${scanId}`, { token: defaultLink })).status, 404, why('the default world\'s frames'))
+    assertEquals(await inventory(server, defaultLink), [], 'the default world\'s inventory')
+    assertEquals((await server.get(`/worlds/default/summary.md?scan=${scanId}`, { token: defaultLink })).status, 404, why('its summary'))
+    // A session reads every row of the default world, as before.
+    assertEquals((await server.get(`/worlds/default/frames/${scanId}`, { bearer: session })).status, 200, why('the frames, a session'))
+    assertEquals((await server.get('/worlds/default/inventory', { bearer: session })).json<{ rows: Row[] }>().rows.length, 1, 'the inventory, a session')
+
     const slug = `project-${projectId}`
-    assertEquals((await server.get(`/worlds/${slug}`, { bearer: session })).status, 200, why('the Place\'s world'))
+    const place = (await server.get(`/worlds/${slug}`, { bearer: session })).json<{ scans: Array<{ scanId: string }> }>()
     const placeLink = (await worldTokens(server, slug))['viewer']!
     assertEquals((await server.get(KEYFRAME, { token: placeLink })).status, 200, why('the Place\'s link'))
+    assertEquals((await server.get(`/worlds/${slug}/frames/${place.scans[0]!.scanId}`, { token: placeLink })).status, 200, why('the Place\'s frames'))
+    assertEquals((await server.get(`/worlds/${slug}/inventory`, { token: placeLink })).json<{ rows: Row[] }>().rows.length, 1, 'the Place\'s inventory')
     assertEquals((await server.get(KEYFRAME, { bearer: session })).status, 200, why('a session, as before'))
   } finally {
     await server.stop()
