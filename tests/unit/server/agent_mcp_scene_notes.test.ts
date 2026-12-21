@@ -3,6 +3,8 @@
  * goes to the agent's model, which may be hosted, and docs/operations/AGENT_MCP.md promises that notes never go with
  * it: an overlay passes as its kind only, and a state value only when it is true, false or a number. The test drives the
  * real scene edits and the SDK's own client over the real transport, so the answer checked is the one an agent gets.
+ * The 3D model file get_3d_model names is written from a Place export that does carry the overlay text and the state
+ * (server/agent_mcp/model_export.ts), so it is checked too.
  */
 import { assert, assertEquals } from './assert.ts'
 import { after, test } from 'node:test'
@@ -12,8 +14,12 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 
 import { redactForAssist } from '../../../server/assist/assist_redaction.ts'
 import { handleAgentMcpRequest, type PlaceSource } from '../../../server/agent_mcp/mcp_server.ts'
+import { agentModel } from '../../../server/agent_mcp/model_export.ts'
 import { sceneGraphForAgent } from '../../../server/agent_mcp/scene_read.ts'
 import { buildSceneGraph, editSceneGraph, type SceneTag } from '../../../server/scene_graph/graph.ts'
+import { collectSceneTags } from '../../../server/scene_graph/integration.ts'
+import { composeWorldDocument, readScanGlb } from '../../../server/world_export.ts'
+import { glbJson, scanGlb } from './agent_mcp_glb_fixture.ts'
 import { identityMatrix } from '../../../src/world/geo.ts'
 import type { SceneGraph } from '../../../src/world/scene-graph.ts'
 import type { ScanManifest, WorldProject } from '../../../src/world/types.ts'
@@ -186,4 +192,36 @@ test('sceneGraphForAgent applies the same rule without the transport', () => {
   const text = JSON.stringify(answer)
   for (const typed of TYPED) assert(!text.includes(typed), `"${typed}" is in the answer`)
   assertEquals(answer.nodes[0]!.overlays.map((o) => Object.keys(o)), [['kind'], ['kind'], ['kind']])
+})
+
+test('the 3D model file an agent fetches holds no overlay text and no state value either', async () => {
+  const glb = await scanGlb()
+  const stored = async () => new Map([[SCAN.scanId, await readScanGlb(glb)]])
+  // No tag evidence, only the scan's own objects: the export then gives each object a scene tag, as the server's reads do.
+  const evidence = { capture: [], candidates: [], summary: {}, warnings: [] }
+  const tagged = { tags: new Map([[SCAN.scanId, evidence]]) }
+  let world: WorldProject = { ...HOME }
+  const tags = collectSceneTags((await composeWorldDocument(world, await stored(), { ...tagged, graphInputOnly: true })).doc, world)
+  let graph = buildSceneGraph(world, tags)
+  const edit = (patch: Record<string, unknown>) => {
+    world = { ...world, sceneGraph: editSceneGraph(graph, world.sceneGraph, { ...patch, expectedRevision: graph.revision,
+      expectedVersion: graph.version }, '2026-12-02T09:00:00.000Z') }
+    graph = buildSceneGraph(world, tags)
+  }
+  const chair = () => graph.nodes.find((n) => n.label === 'chair')!.id
+  edit({ op: 'confirm', id: chair() })
+  edit({ op: 'state', id: chair(), key: 'status', value: PROSE_STATE, evidence: STATE_EVIDENCE })
+  edit({ op: 'annotate', id: chair(), kind: 'note', title: NOTE, offset: { x: 0, y: 0.4, z: 0 } })
+  edit({ op: 'annotate', id: chair(), kind: 'dashboard', title: DASHBOARD, offset: { x: 0, y: -0.4, z: 0 } })
+  // The Place export the agent file is written from carries all of it, so the file below is cut from a source that has it.
+  const full = (await composeWorldDocument(world, await stored(), tagged)).doc
+  const source = JSON.stringify([full.getRoot().getDefaultScene()!.getExtras(), full.getRoot().listNodes().map((n) => n.getExtras())])
+  for (const text of [NOTE, DASHBOARD, PROSE_STATE]) assert(source.includes(text), `the Place export lost ${text}`)
+
+  const file = await agentModel(world, [{ scan: SCAN, placed: true, glb, tags: evidence }], {
+    photos: false, values: false, redact: async (value) => redactForAssist(value, [], []),
+  })
+  const sent = JSON.stringify(glbJson(file.glb))
+  for (const text of [...TYPED, 'sceneState', 'sceneGraph']) assert(!sent.includes(text), `"${text}" is in the agent's file`)
+  assert(sent.includes('"label":"chair"'), 'the chair is still in the file by name')
 })
