@@ -102,6 +102,33 @@ unseen, including moss, a tree stump and a crate. These group IDs track
 the test annotations. They cannot identify the same physical object across
 different panoramas.
 
+## Repeat on a second GPU
+
+A separate RTX 3070 check ran all 220 photos through Grounding DINO and
+SAM 2 afresh, with the two models using GPU memory in turn. Both recovery
+versions saw the same initial masks for each batch. Scoring ran locally
+after inference using the original 600 points. The detector received the
+photos and prompts without annotations.
+
+| Backend | All points before → after | Vegetation before → after | Lost hits |
+| --- | --- | --- | --- |
+| Apple MPS | 557 → 570 | 155 → 168 | 0 |
+| NVIDIA CUDA | 530 → 536 | 147 → 153 | 0 |
+
+The 178 vegetation checks cover trees, trunks, branches, fallen logs,
+stumps, bushes, shrubs, hedges, flowers, lawn, moss and palms. Four
+branch and two shrub improvements repeated on both runs. Across all
+categories, 532 checks passed on both after recovery, 38 on Apple only,
+four on NVIDIA only and 26 on neither. Never combine these as a single
+recall score. Repeating the runs with matched precision, proposal order
+and held-out lighting is the next test.
+
+The shared NVIDIA host could not keep both models on the GPU within
+the test budget. The staged run peaked at 2,160 MiB of allocated torch
+memory. Disk contention, a resumed run and shared proposals make the
+timing unsuitable for a speed comparison. The independent pooled
+RF-DETR test measures a different model and workload.
+
 ## Earlier recovery baseline
 
 The 44-scene replay used 220 photos and 600 positive landmark checks.
