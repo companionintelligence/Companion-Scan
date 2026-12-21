@@ -62,6 +62,125 @@ def terrain_crop(labels, items, width, height):
              "tree branch": None, "bush": None, "forest path": None})
 
 
+def _foliage_parent(labels, items, width, height):
+    """One requested component of a large, directly observed plant."""
+    missing = set(labels).difference(it["label"] for it in items)
+    if min(width, height) < 128 or not missing.intersection({"branch", "hedge"}):
+        return None
+    possible = []
+    for it in items:
+        if it.get("review") or it.get("confirmation"):
+            continue
+        if "bbox" in it:
+            x, y, w, h = it["bbox"]
+        else:
+            x, y, a, b = it["bboxPx"]
+            w, h = a - x + 1, b - y + 1
+            if not .70 <= it["predictedIoU"] <= 1:
+                continue
+        if (it["label"] == "tree trunk" and "branch" in missing and
+                width / 2 <= w < .95 * width and h >= height / 2):
+            possible.append((w * h, it, "branch", ((0, 0, width, round(.75 * height)),
+                                                   {"tree branch": "branch"})))
+        if (it["label"] == "shrub" and "hedge" in missing and w >= width / 4 and
+                w > 2 * h and h >= 32 and y + h < .97 * height):
+            left = 0 if x + w / 2 < width / 2 else width // 2
+            possible.append((w * h, it, "hedge", ((left, round(.25 * height), left + width // 2, height),
+                                                  {"hedge": "hedge"})))
+    return max(possible, key=lambda p: p[0])[1:] if possible else None
+
+
+def foliage_crop(labels, items, width, height):
+    subject = _foliage_parent(labels, items, width, height)
+    return subject[-1] if subject else None
+
+
+def _component(parent, label, gray, cv2):
+    """Locate a limb against sky or the shaded front of a clipped hedge.
+
+    Never label from shape alone. The component must also be found by a
+    separate detector query and agree with fresh SAM evidence.
+    """
+    x, y, a, b = parent["bboxPx"]
+    h = b - y + 1
+    source = bitmap(parent)
+    region = np.zeros_like(source)
+    if label == "branch":
+        top = y + int(.65 * h)
+        img = cv2.GaussianBlur(gray[y:top, x:a+1], (5, 5), 1)
+        k = int(min(img.shape) * .09) | 1
+        kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k))
+        ridges = cv2.morphologyEx(img, cv2.MORPH_BLACKHAT, kernel)
+        contrast, dark = cv2.threshold(ridges, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+        if contrast < 8:
+            return None
+        dark &= source[y:top, x:a+1].astype(np.uint8)
+        count, ids, stats, _ = cv2.connectedComponentsWithStats(dark)
+        if count < 2:
+            return None
+        idx = int(np.argmax(stats[1:, -1])) + 1
+        if stats[idx, cv2.CC_STAT_WIDTH] < (a - x) / 3:
+            return None
+        region[y:top, x:a+1] = ids == idx
+    else:
+        local = source[y:b+1, x:a+1]
+        bottom = h - 1 - np.argmax(local[::-1], axis=0)
+        end = int(np.median(bottom))
+        if end < h / 2 or np.median(np.abs(bottom - end)) > .03 * h:
+            return None
+        # The sunlit top and shadowed front meet in a horizontal seam.
+        # Compare bands, not adjacent pixels, so exposure shifts or a leaf
+        # casting a thin shadow don't move the boundary arbitrarily.
+        rows = np.median(gray[y:b+1, x:a+1], axis=1)
+        width = end // 8
+        means = np.convolve(rows, np.ones(width) / width, mode="valid")
+        drop = means[:-width] - means[width:]
+        start = end // 2 - width
+        seam = int(np.argmax(drop[start:end-2*width+1])) + start
+        if drop[seam] < 8:
+            return None
+        region[y+seam:b+1] = source[y+seam:b+1]
+    return region
+
+
+def _foliage(frame, raw, gray, labels, threshold, cv2, detail, segment, encode):
+    shape = frame["width"], frame["height"]
+    subject = _foliage_parent(labels, frame["instances"], *shape)
+    if not subject:
+        return
+    parent, label, crop = subject
+    component = _component(parent, label, gray, cv2)
+    if component is None or np.count_nonzero(component) < .009 * gray.size:
+        return
+    rows, cols = np.nonzero(component)
+    x, y = int(cols.min()), int(rows.min())
+    box = [x, y, int(np.ptp(cols) + 1), int(np.ptp(rows) + 1)]
+    for proposal in detail(raw, frame["file"], crop):
+        if proposal["label"] != label or not max(threshold, .35) <= proposal["confidence"] <= 1:
+            continue
+        l, t, w, h = proposal["bbox"]
+        if _fraction((x, y, x + box[2], y + box[3]), (l, t, l + w, t + h)) < .80:
+            continue
+        refined = dict(proposal, bbox=box)
+        for mask in segment(raw, (*shape, [refined]))[2]:
+            if (mask["label"] != label or mask["review"] or
+                    mask["detectorScore"] != proposal["confidence"] or not .60 <= mask["predictedIoU"] <= 1):
+                continue
+            supported = component & bitmap(mask)
+            area = np.count_nonzero(supported)
+            if area < max(.009 * gray.size, .5 * np.count_nonzero(component)):
+                continue
+            item = encode(refined, supported, min(mask["predictedIoU"], parent["predictedIoU"]))
+            if item and not item["review"]:
+                item["confirmation"] = "detail:" + label
+                item["detail"] = dict(parent=parent["label"], parentBox=parent["bboxPx"],
+                                      detectorBox=proposal["bbox"], prompt=box,
+                                      parentIoU=parent["predictedIoU"], componentIoU=mask["predictedIoU"])
+                frame["instances"].append(item)
+            return
+        return
+
+
 def inspect_crop(raw, region, detector, threshold):
     """Return camera-pixel proposals. Never run SAM on the magnified view."""
     box, phrases = region
@@ -87,9 +206,14 @@ def inspect_crop(raw, region, detector, threshold):
         x, y, w, h = candidate["bbox"]
         if min(w, h) < 10 or w * h < .01 * (right - left) * (bottom - top):
             continue
-        if label == "fallen log" and (w < 3 * h or w < .20 * (right - left)):
+        # A new box spanning the same foreground swath cannot isolate
+        # the log. Keep looking for a distinct, narrower proposal.
+        if label == "fallen log" and (w < 3 * h or w < .20 * (right - left) or
+                                      (w > .9 * (right - left) and h > .5 * (bottom - top))):
             continue
         if label == "tree trunk" and (h < 1.6 * w or h < .25 * (bottom - top)):
+            continue
+        if label == "hedge" and y + h >= bottom - top - 2:
             continue
         if label == "rock" and (x < 2 or y < 2 or x + w > right - left - 2 or y + h > bottom - top - 2):
             continue
@@ -302,32 +426,58 @@ def _refine(frame, candidate, proposal, encode, target, sources, cv2, limit):
                                 alternative=dict(label=old["label"], detectorScore=old["detectorScore"]))
 
 
-def apply(frame, detected, proposals, focus, limit=12):
+def _plant_context(label, area, other):
+    """A little foreground occlusion or a shrub within a planting bed.
+
+    Only for registered plant prompts. Never excuse another plant of
+    the same kind or two competing masks of similar size.
+    """
+    return (label in {"shrub", "bush"} and
+            ((other["label"] in {"rock", "tree stump"} and other["areaPx"] <= area / 10) or
+             (other["label"] == "flower bed" and area <= other["areaPx"] / 4)))
+
+
+def apply(frame, detected, proposals, focus, limit=12, *, encode=None):
     """Require SAM support and reject duplicates and strongly competing masks."""
     items = frame["instances"]
-    by_label = {d["label"]: d for d in proposals}
+    by_score = {(d["label"], d["confidence"]): d for d in proposals}
     for candidate in detected:
         label = candidate["label"]
-        proposal = by_label.pop(label, None)
-        if (not proposal or candidate["review"] or
-                candidate["detectorScore"] != proposal["confidence"] or
-                not .60 <= candidate["predictedIoU"] <= 1):
+        proposal = by_score.pop((label, candidate["detectorScore"]), None)
+        if not proposal or candidate["review"] or not .60 <= candidate["predictedIoU"] <= 1:
             continue
         pixels = bitmap(candidate)
         area = candidate["areaPx"]
         if "projection" in proposal:
+            if encode and label in {"shrub", "bush"}:
+                # Do not let a large plant claim a small foreground object.
+                for old in items:
+                    if old["label"] != "flower bed" and _plant_context(label, area, old):
+                        pixels = pixels & ~bitmap(old)
+                if np.count_nonzero(pixels) < area:
+                    candidate = encode(proposal, pixels, candidate["predictedIoU"])
+                    if not candidate or candidate["review"]:
+                        continue
+                    area = candidate["areaPx"]
             expected = proposal["projection"]
             overlap = np.count_nonzero(expected & pixels)
-            if overlap < .65 * np.count_nonzero(expected | pixels):
+            union = np.count_nonzero(expected | pixels)
+            if overlap < .65 * union:
                 continue
             # Tiny fragments and compact repeats have the highest ambiguity.
             # Keep prominent subjects, plus long narrow features like trunks.
             x, y, a, b = candidate["bboxPx"]
             short, long = sorted((a - x + 1, b - y + 1))
-            if area < .08 * pixels.size and (long < 5 * short or area < .009 * pixels.size):
+            # A compact shrub needs local feature tracks and tight agreement
+            # between two independently segmented silhouettes.
+            compact = (proposal.get("trackedPlant") and candidate["predictedIoU"] >= .75 and
+                       overlap >= .80 * union)
+            if area < .08 * pixels.size and ((long < 5 * short and not compact) or area < .009 * pixels.size):
                 continue
         for old in items:
             if not _fraction(candidate["bboxPx"], old["bboxPx"]):
+                continue
+            if "projection" in proposal and old["label"] == "flower bed" and _plant_context(label, area, old):
                 continue
             same = old["label"] == label
             common = np.count_nonzero(pixels & bitmap(old))
@@ -437,23 +587,31 @@ def project(target, frame, neighbours, cv2, *, pack=None):
     existing = [bitmap(it) for it in frame["instances"]] if candidates else []
     for _, old, source, (h, seeds), other, bit in sorted(candidates, key=lambda v: -v[0]):
         label = old["label"]
-        if any(p["label"] == label for p in prompts):
+        # Two neighbouring trunks may have the same class. Permit a
+        # second non-overlapping prompt when its score is unambiguous.
+        if any(p["label"] == label and (label != "tree trunk" or p["confidence"] == old["detectorScore"])
+               for p in prompts):
             continue
         name = other["file"]
         if name not in regions:
             packed = pack(name) if pack else _packed(other["instances"])
             regions[name] = cv2.warpPerspective(packed, h, (width, height), flags=cv2.INTER_NEAREST)
         transformed = regions[name]
-        if np.count_nonzero(transformed[seeds[:, 1], seeds[:, 0]] & (1 << bit)) < 4:
+        sparse = np.count_nonzero(transformed[seeds[:, 1], seeds[:, 0]] & (1 << bit)) < 4
+        plant = label in {"shrub", "bush", "tree trunk"} and old["predictedIoU"] >= .75
+        if sparse and not plant:
             continue
         region = (transformed & (1 << bit)) != 0
         area = np.count_nonzero(region)
-        if not .002 * gray.size < area < .5 * gray.size:
+        # Failed projection/area combinations would never survive apply().
+        if not .65 * .009 * gray.size <= area < .5 * gray.size:
             continue
         if any(np.count_nonzero(region & p["projection"]) >
-               .80 * min(area, np.count_nonzero(p["projection"])) for p in prompts):
+               (.40 if p["label"] == label else .80) * min(area, np.count_nonzero(p["projection"]))
+               for p in prompts):
             continue
-        if any(np.count_nonzero(region & mask) > min(area, it["areaPx"]) *
+        if any(not _plant_context(label, area, it) and
+               np.count_nonzero(region & mask) > min(area, it["areaPx"]) *
                (.40 if it["label"] == label else .80) for it, mask in zip(frame["instances"], existing)):
             continue
         if name not in views:
@@ -462,10 +620,15 @@ def project(target, frame, neighbours, cv2, *, pack=None):
         y = views[name][region][::5].astype(np.float32)
         if min(np.std(x), np.std(y)) < 6 or not np.corrcoef(x, y)[0, 1] > .92:
             continue
+        compact = plant and label != "tree trunk" and .009 * gray.size <= area < .08 * gray.size
+        if (sparse or compact) and not _local_tracks(gray, views[name], region, cv2):
+            continue
         rows, cols = np.nonzero(region)
         box = [int(cols.min()), int(rows.min()), int(np.ptp(cols) + 1), int(np.ptp(rows) + 1)]
         prompts.append(dict(label=label, confidence=old["detectorScore"], bbox=box,
                             projection=region, confirmation="registered:" + name))
+        if compact:
+            prompts[-1]["trackedPlant"] = True
         if len(prompts) == 2:
             break
     return prompts
@@ -521,7 +684,7 @@ def revisit(frames, load, detect, segment, labels, focus, threshold, limit, *, c
             prompts = project(target, originals[index], sources, cv2, pack=pack) if slot_available else []
             if _can_segment(frame, prompts, focus, limit):
                 masks = segment(raw, (*shape, prompts))[2]
-                apply(frame, masks, prompts, focus, limit)
+                apply(frame, masks, prompts, focus, limit, encode=encode)
         if terrain:
             options = detail(raw, frame["file"], terrain)
             if any(_can_refine(frame["instances"], option, sources, limit, encode) for option in options):
@@ -532,4 +695,6 @@ def revisit(frames, load, detect, segment, labels, focus, threshold, limit, *, c
                     proposal = proposals.pop(mask["label"], None)
                     if proposal:
                         _refine(frame, mask, proposal, encode, target, witnesses, cv2, limit)
+        if detail and encode and target is not None and len(frame["instances"]) < limit:
+            _foliage(frame, raw, target[0], labels, threshold, cv2, detail, segment, encode)
         frame["elapsedMs"] += round((time.monotonic() - start) * 1000)
