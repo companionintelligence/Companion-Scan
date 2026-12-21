@@ -342,7 +342,9 @@ jobs:
           case "$mode" in
             keystore)
               [ "${#missing[@]}" -eq 0 ] || { echo "::error::android_signing is keystore, but these release-key secrets are not set: ${missing[*]}."; exit 1; }
-              # The environment's reviewer is not the only gate: Gradle runs this branch's build code with the key.
+              # Stops a run from another branch started by mistake, before Gradle runs that branch's build code with
+              # the key. A dispatch runs the branch's own copy of this file, which may not carry this check: GitHub
+              # enforces only the environment's deployment branch rule.
               [ "$GITHUB_REF" = refs/heads/main ] || { echo "::error::the release key signs only builds of main. This run is on $GITHUB_REF: run it from main, or with android_signing throwaway."; exit 1; }
               printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$keystore"
               export ANDROID_SIGNING_STORE_FILE="$keystore" ANDROID_SIGNING_STORE_PASSWORD="$KEYSTORE_PASSWORD"
