@@ -12,15 +12,17 @@
  *   - A scan names only its own account's walk: POST /upload-scan refuses `sessionId` of another account's walk.
  *     Finalize takes the walk without a `glbFilename` or `followsGlbFilename` of another account's scan. Deleting a
  *     scan whose link was stored before these checks leaves the other account's walk (session_deletion.ts
- *     sessionIdsLinkedToScan).
- *   - Sign-in off: nothing changes, also for a record that names an owner from a time sign-in was on.
+ *     sessionIdsLinkedToScan). No Place, job or photo method reads a frame of the walk through it either (main.ts
+ *     readScanMeta, keyframeDenial).
+ *   - Sign-in off, with WORLD_STRICT_AUTH=1 or without: nothing changes, also for a record that names an owner from a time
+ *     sign-in was on.
  *
  * Run: node --test tests/unit/server/walk_owner_deletes.test.ts
  */
 import { test } from 'node:test'
 import * as fs from 'node:fs/promises'
 import { assert, assertEquals } from './assert.ts'
-import { companionSession, type Reply, type RunningServer, SIGN_IN_ON, startServer, TEST_EMAIL } from './server_core_harness.ts'
+import { companionSession, type Reply, type RunningServer, SIGN_IN_ON, startServer, TEST_EMAIL, waitForJob, worldTokens } from './server_core_harness.ts'
 
 /** The second allowlisted account: an editor, not the server's owner. */
 const OTHER = 'other@example.com'
@@ -231,6 +233,61 @@ test('sign-in on: an upload cannot name another account\'s walk; deleting a scan
   }
 })
 
+test('sign-in on: a scan stored naming another account\'s walk opens none of its frames to a Place or a job', async () => {
+  const server = await startServer(SIGN_IN_TWO_ACCOUNTS)
+  const why = (reply: Reply) => `${reply.status} ${reply.text}\n${server.log()}`
+  try {
+    const a = await companionSession()
+    const b = await companionSession(OTHER)
+    const walk = await openWalk(server, a)
+    const photo = `/sessions/${walk}/keyframes/kf-00000.jpg`
+    // B's upload, stored before uploads were checked, naming A's walk. Big enough to be a scan of the default world.
+    await fs.writeFile(`${server.scansDir}/theirs.glb`, new Uint8Array(600))
+    await fs.writeFile(`${server.scansDir}/theirs.json`, JSON.stringify({ sessionId: walk, owner: ownerB }))
+
+    type Row = { scanId: string; filename: string; sessionId: string | null; frameSetUrl?: string }
+    const rowOf = async (filename: string): Promise<Row> => {
+      const read = await server.get('/worlds/default', { bearer: b })
+      assertEquals(read.status, 200, why(read))
+      const row = read.json<{ scans: Row[] }>().scans.find((scan) => scan.filename === filename)
+      assert(row, `${filename} is a scan of the default world: ${read.text}`)
+      return row
+    }
+    const row = await rowOf('theirs.glb')
+    assertEquals([row.sessionId, row.frameSetUrl], [null, undefined], 'the Place does not tie the scan to the walk')
+    const tokens = await worldTokens(server, 'default')
+    const frames = await server.get(`/worlds/default/frames/${row.scanId}`, { token: tokens['viewer'] })
+    assertEquals([frames.status, frames.json<{ total: number }>().total], [200, 0], why(frames))
+
+    // A world file written before the check and not read since still names the walk. The Place's link opens no photo of it.
+    const file = `${server.worldsDir}/default.json`
+    const stored = JSON.parse(await fs.readFile(file, 'utf8')) as { scans: Row[] }
+    stored.scans = stored.scans.map((scan) => scan.filename === 'theirs.glb'
+      ? { ...scan, sessionId: walk, frameSetUrl: `/worlds/default/frames/${scan.scanId}` }
+      : scan)
+    await fs.writeFile(file, JSON.stringify(stored))
+    const refused = await server.get(photo, { token: tokens['viewer'] })
+    assertEquals(refused.status, 403, why(refused))
+
+    // A job on the scan finds no frames of its own, as for a scan made with none.
+    const queued = await server.post('/worlds/default/jobs', { type: 'depth-reconstruct', scanId: row.scanId }, { bearer: b })
+    assertEquals(queued.status, 202, why(queued))
+    const job = await waitForJob(server, 'default', queued.json<{ jobId: string }>().jobId, { bearer: b })
+    assertEquals(job.status, 'failed', JSON.stringify(job))
+    assert(job.error?.includes('the server has none for this scan'), JSON.stringify(job))
+    assertEquals((await rowOf('theirs.glb')).sessionId, null, 'nor once the world is read again')
+
+    // A scan of the walk's own account opens them.
+    await fs.writeFile(`${server.scansDir}/mine.glb`, new Uint8Array(600))
+    await fs.writeFile(`${server.scansDir}/mine.json`, JSON.stringify({ sessionId: walk, owner: ownerA }))
+    assertEquals((await rowOf('mine.glb')).sessionId, walk)
+    const opened = await server.get(photo, { token: tokens['viewer'] })
+    assertEquals(opened.status, 200, why(opened))
+  } finally {
+    await server.stop()
+  }
+})
+
 test('sign-in on: finalize leaves out a name of another account\'s scan; a walk finalized against one stays when it goes', async () => {
   const server = await startServer(SIGN_IN_TWO_ACCOUNTS)
   const why = (reply: Reply) => `${reply.status} ${reply.text}\n${server.log()}`
@@ -266,40 +323,44 @@ test('sign-in on: finalize leaves out a name of another account\'s scan; a walk 
   }
 })
 
-test('sign-in off: deletes and walk changes are as they were, also for a record that names an owner', async () => {
-  const server = await startServer()
-  const why = (reply: Reply) => `${reply.status} ${reply.text}\n${server.log()}`
-  try {
-    // Owners recorded while sign-in was on, before it was switched off.
-    const id = await openWalk(server)
-    await fs.writeFile(`${server.sessionsDir}/${id}/session.json`, JSON.stringify({ ...await record(server, id), owner: ownerA }))
-    await writeScan(server, 'uploaded-a', { owner: ownerA })
-    await writeScan(server, 'withdrawn-a', { sessionId: id, owner: ownerB })
+// WORLD_STRICT_AUTH=1 alone asks for a world token on the world routes and leaves the scan and session routes open, as with
+// sign-in off (README.md, "Strict world authorisation"): no request there names an account either.
+for (const [mode, env] of [['sign-in off', {}], ['WORLD_STRICT_AUTH=1 alone', { WORLD_STRICT_AUTH: '1' }]] as const) {
+  test(`${mode}: deletes and walk changes are as they were, also for a record that names an owner`, async () => {
+    const server = await startServer(env)
+    const why = (reply: Reply) => `${reply.status} ${reply.text}\n${server.log()}`
+    try {
+      // Owners recorded while sign-in was on, before it was switched off.
+      const id = await openWalk(server)
+      await fs.writeFile(`${server.sessionsDir}/${id}/session.json`, JSON.stringify({ ...await record(server, id), owner: ownerA }))
+      await writeScan(server, 'uploaded-a', { owner: ownerA })
+      await writeScan(server, 'withdrawn-a', { sessionId: id, owner: ownerB })
 
-    assertEquals((await server.post(`/sessions/${id}/known-distances`, MEASURED)).status, 200)
-    assertEquals((await server.post(`/sessions/${id}/station-capture`, {})).status, 422)
-    const scan = await server.request('DELETE', '/scans/uploaded-a.glb')
-    assertEquals(scan.status, 200, why(scan))
-    const walk = await server.request('DELETE', `/sessions/${id}?withScans=1`)
-    assertEquals(walk.status, 200, why(walk))
-    assertEquals(walk.json<{ scans: unknown }>().scans, [{ filename: 'withdrawn-a.glb', status: 200 }])
-    await writeScan(server, 'left', { owner: ownerB })
-    const cleared = await server.request('DELETE', '/scans?confirm=delete-all')
-    assertEquals(cleared.status, 200, why(cleared))
-    assertEquals(await exists(`${server.scansDir}/left.glb`), false)
+      assertEquals((await server.post(`/sessions/${id}/known-distances`, MEASURED)).status, 200)
+      assertEquals((await server.post(`/sessions/${id}/station-capture`, {})).status, 422)
+      const scan = await server.request('DELETE', '/scans/uploaded-a.glb')
+      assertEquals(scan.status, 200, why(scan))
+      const walk = await server.request('DELETE', `/sessions/${id}?withScans=1`)
+      assertEquals(walk.status, 200, why(walk))
+      assertEquals(walk.json<{ scans: unknown }>().scans, [{ filename: 'withdrawn-a.glb', status: 200 }])
+      await writeScan(server, 'left', { owner: ownerB })
+      const cleared = await server.request('DELETE', '/scans?confirm=delete-all')
+      assertEquals(cleared.status, 200, why(cleared))
+      assertEquals(await exists(`${server.scansDir}/left.glb`), false)
 
-    // After the delete-all, which a scan still being optimized would hold up: an upload names a walk that records an
-    // owner. A finalize names a scan that does and keeps the name.
-    const other = await openWalk(server)
-    await fs.writeFile(`${server.sessionsDir}/${other}/session.json`, JSON.stringify({ ...await record(server, other), owner: ownerB }))
-    const named = await uploadScan(server, { sessionId: other })
-    assertEquals(named.status, 200, why(named))
-    await writeScan(server, 'scan-b', { owner: ownerB })
-    const mine = await openWalk(server)
-    const finalized = await server.post(`/sessions/${mine}/finalize`, { glbFilename: 'scan-b.glb' })
-    assertEquals(finalized.status, 200, why(finalized))
-    assertEquals((await record(server, mine))['glbFilename'], 'scan-b.glb')
-  } finally {
-    await server.stop()
-  }
-})
+      // After the delete-all, which a scan still being optimized would hold up: an upload names a walk that records an
+      // owner. A finalize names a scan that does and keeps the name.
+      const other = await openWalk(server)
+      await fs.writeFile(`${server.sessionsDir}/${other}/session.json`, JSON.stringify({ ...await record(server, other), owner: ownerB }))
+      const named = await uploadScan(server, { sessionId: other })
+      assertEquals(named.status, 200, why(named))
+      await writeScan(server, 'scan-b', { owner: ownerB })
+      const mine = await openWalk(server)
+      const finalized = await server.post(`/sessions/${mine}/finalize`, { glbFilename: 'scan-b.glb' })
+      assertEquals(finalized.status, 200, why(finalized))
+      assertEquals((await record(server, mine))['glbFilename'], 'scan-b.glb')
+    } finally {
+      await server.stop()
+    }
+  })
+}

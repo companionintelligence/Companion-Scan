@@ -484,7 +484,9 @@ refused with 403 and sends it again after every sign-in, so the walk would never
 scan's: its frames would go when the scan is deleted. A Place the scan is filed in would also open the walk's photos to the
 Place's links. A link stored before this check does not take the walk with the scan: deleting a scan leaves every walk another
 account made (`sessionIdsLinkedToScan`, `tests/unit/server/walk_owner_deletes.test.ts`,
-`tests/unit/server/keyframe_deletion.test.ts`).
+`tests/unit/server/keyframe_deletion.test.ts`). Nor does it open the walk's frames: such a scan names no walk to its Place, to a
+job on it or to the photo method. A Place's link opens no photo of the walk through it either, even from a world file written
+before this check (`readScanMeta`, `keyframeDenial`, `tests/unit/server/walk_owner_deletes.test.ts`).
 
 **The policy for a Place:** deleting a Place never removes keyframes by itself, and never leaves them behind. It is refused while
 the Place holds a scan; each scan takes its own frames with it when it is deleted; the reference photos and the Place's world belong

@@ -349,7 +349,7 @@ import {
   signInEnabled,
 } from './portal_auth.ts'
 import { PUBLIC_GATE_LINE, publicGateOn, refuseInternetRequests } from './public_gate.ts'
-import { isAnotherAccounts, isOwnedBy, ownerFromRecord, ownerOf, recordSessionOwner, type ScanOwner, wantsOwnOnly, withOwner } from './scan_owner.ts'
+import { isAnotherAccounts, isAnotherAccountsWalk, isOwnedBy, ownerFromRecord, ownerOf, recordSessionOwner, type ScanOwner, wantsOwnOnly, withOwner } from './scan_owner.ts'
 import { sessionSecretAtBoot } from './session_secret.ts'
 import { keepSessionRevocationsIn } from './session_revocations.ts'
 import { keepPortalPairingIn } from './portal_pairing.ts'
@@ -2782,12 +2782,29 @@ async function keyframeDenial(c: Context, sessionId: string): Promise<Response |
       const caller = await worldCallerFor(world, tokens, async () => false)
       if (!caller.member) continue
       known = true
-      if (world.scans.some((scan) => scan?.sessionId === sessionId) && !worldRoleDenial(caller, 'viewer', { strict: true })) return null
+      if (await listsScanOfWalk(world, sessionId) && !worldRoleDenial(caller, 'viewer', { strict: true })) return null
     }
   }
   return known
     ? c.json({ error: 'This key does not open a Place this photo belongs to.' }, 403)
     : c.json({ error: 'Sign in with your Companion Account, or open this photo from its Place with the Place\'s link.' }, 401)
+}
+
+/**
+ * Whether `world`, as its file holds it, lists a scan of walk `sessionId`: a row that names the walk, of a scan whose own
+ * sidecar does not record another account than the walk's (scan_owner.ts isAnotherAccountsWalk). Read from the file,
+ * which a world's next read brings up to date (refreshWorldScans, readScanMeta): until then a row written before uploads
+ * and finalize were checked may still name another account's walk for a scan.
+ */
+async function listsScanOfWalk(world: WorldProject, sessionId: string): Promise<boolean> {
+  const rows = world.scans.filter((scan) => scan?.sessionId === sessionId)
+  if (rows.length === 0) return false
+  const walk = await sessionRecordOf(sessionId)
+  for (const row of rows) {
+    const name = typeof row.filename === 'string' ? safeScanName(row.filename) : null
+    if (!isAnotherAccountsWalk(name ? await readScanSidecar(name) : null, walk)) return true
+  }
+  return false
 }
 
 app.get('/sessions/:id/keyframes/:file', async (c) => {
@@ -4487,6 +4504,14 @@ async function readScanMeta(
   }
   const session = await sessionForScan(index, SESSIONS_DIR, filename, meta)
   if (!session) return meta
+  // A walk another account made is not this scan's (scan_owner.ts isAnotherAccountsWalk), though a link stored before
+  // POST /upload-scan and finalize refused one names it. The scan takes nothing of the walk's record and names no walk, so
+  // no Place, job or photo method reads the walk's frames through it: they all read the walk off this (listStoredScans).
+  if (isAnotherAccountsWalk(meta, session)) {
+    const own = { ...meta }
+    delete own['sessionId']
+    return own
+  }
   return {
     ...session,
     ...meta,
@@ -5390,6 +5415,7 @@ async function refreshWorldScans(world: WorldProject): Promise<void> {
       || scan.geoDistanceM !== next.geoDistanceM
       || !!scan.geoOutlier !== !!next.geoOutlier
       || scan.frameSetUrl !== next.frameSetUrl
+      || (scan.sessionId ?? null) !== next.sessionId
       || scanSourceChanged(scan, next)
       || JSON.stringify(scan.qualitySummary ?? null) !== JSON.stringify(next.qualitySummary ?? null)
       || JSON.stringify(scan.layerIndex) !== JSON.stringify(next.layerIndex)

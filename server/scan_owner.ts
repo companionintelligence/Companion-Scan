@@ -113,3 +113,19 @@ export function isOwnedBy(owner: ScanOwner | null, caller: ScanOwner | null): bo
 export function isAnotherAccounts(record: Record<string, unknown> | null | undefined, account: ScanOwner | null): boolean {
   return record?.[OWNER_KEY] !== undefined && !isOwnedBy(ownerFromRecord(record), account)
 }
+
+/**
+ * Whether the walk whose record is `walk` is another account's than the one a scan's own sidecar (`scan`) records, so
+ * that the walk is not the scan's, whatever the sidecar or the walk's record says. Such a link was stored before
+ * POST /upload-scan and finalize refused it. A sidecar that records no account (a walk's model, an upload made with no
+ * session) can be any walk's. Asked of the sidecar as it is stored: main.ts readScanMeta merges in the walk's record,
+ * which would lend the scan the walk's owner. Deleting a scan (session_deletion.ts sessionIdsLinkedToScan), readScanMeta
+ * and the photos a Place's link opens (main.ts keyframeDenial) keep to it.
+ */
+export function isAnotherAccountsWalk(
+  scan: Record<string, unknown> | null | undefined,
+  walk: Record<string, unknown> | null | undefined,
+): boolean {
+  const owner = ownerFromRecord(scan)
+  return owner !== null && isAnotherAccounts(walk, owner)
+}
