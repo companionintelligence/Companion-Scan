@@ -578,6 +578,7 @@ test.describe('editor inventory fixes with a loaded world', () => {
         { ...plant, biologySkipped: 'ambiguous' },
         { ...plant, biologySkipped: 'small-crop' },
         { label: 'bed', review: ['conflicting-label', 'no-depth'], detectorScore: 0.84, maskPng: png },
+        { label: 'desk', review: ['no-depth', 'overlapping-same-frame'], detectorScore: 0.59, maskPng: png },
       ],
     }
     const valid = { schemaVersion: 1, engine: 'eomt-small-coco', sessionId: 'sess-a', scanId: 'scan-a',
@@ -627,7 +628,18 @@ test.describe('editor inventory fixes with a loaded world', () => {
       await dialog.getByRole('button', { name: 'Close local mask' }).click()
       await expect(preview).toHaveCount(0)
     }
-    const green = () => canvas.evaluate(c => (c as HTMLCanvasElement).getContext('2d')!.getImageData(22, 52, 1, 1).data[1])
+    const green = (x = 22) => canvas.evaluate((c, x) => (c as HTMLCanvasElement).getContext('2d')!.getImageData(x, 52, 1, 1).data[1], x)
+    expect(await green()).toBeGreaterThan(100)
+    const compare = dialog.getByRole('slider', { name: 'Mask reveal' })
+    await compare.press('Home')
+    expect(await green()).toBe(0)
+    await compare.press('ArrowRight')
+    await expect(canvas).toHaveAccessibleName(/mask revealed on left 1%/)
+    expect(await green()).toBe(0)
+    await compare.fill('50')
+    expect(await green()).toBeGreaterThan(100)
+    expect(await green(58)).toBe(0)
+    await compare.press('End')
     expect(await green()).toBeGreaterThan(100)
     await dialog.getByText('Hide mask').click()
     expect(await green()).toBe(0)
@@ -655,7 +667,25 @@ test.describe('editor inventory fixes with a loaded world', () => {
     await select.selectOption({ index: 2 })
     await expect(note).toBeVisible()
     expect(requests).toEqual(['/sessions/sess-a/grounded-sam2.json', '/sessions/sess-a/keyframes/kf-00001.jpg'])
-    await dialog.getByLabel('Source photo').selectOption({ index: 1 })
+    const next = dialog.getByRole('button', { name: 'Next flagged mask' })
+    await expect(dialog).toContainText('4 flagged')
+    await next.click()
+    await expect(dialog).toContainText('Flag 1 of 4')
+    await expect(canvas).toHaveAccessibleName(/Photo 1 · bed/)
+    await expect(compare).toHaveValue('100')
+    await next.click()
+    await expect(dialog).toContainText('Flag 2 of 4')
+    await expect(dialog).toContainText('Possible duplicate in this photo')
+    await next.click()
+    await expect(dialog).toContainText('Flag 3 of 4')
+    await expect(dialog).toContainText('could not be verified')
+    await expect(compare).toBeHidden()
+    await dialog.getByRole('button', { name: 'Previous flagged mask' }).click()
+    await expect(canvas).toHaveAccessibleName(/Photo 1 · desk/)
+    await dialog.getByRole('button', { name: 'Previous flagged mask' }).click()
+    await expect(canvas).toHaveAccessibleName(/Photo 1 · bed/)
+    await expect(canvas).toBeVisible()
+    await dialog.getByRole('button', { name: 'Previous flagged mask' }).click()
     await expect(dialog).toContainText('could not be verified')
     await expect(canvas).toBeHidden()
     await expect(note).toBeHidden()
@@ -672,7 +702,17 @@ test.describe('editor inventory fixes with a loaded world', () => {
       await page.keyboard.press('Escape')
       await expect(dialog).toHaveCount(0)
     }
-    expect(requests.filter(p => p.includes('/keyframes/'))).toHaveLength(2)
+    // Returning to the cached photo is local. Revisiting an unverified photo retries it.
+    expect(requests.filter(p => p.includes('/keyframes/'))).toEqual([
+      '/sessions/sess-a/keyframes/kf-00001.jpg',
+      '/sessions/sess-a/keyframes/kf-00002.jpg',
+      '/sessions/sess-a/keyframes/kf-00002.jpg',
+    ])
+    sidecar = { ...valid, frames: [{ ...frame, instances: frame.instances.slice(0, 2) }] }
+    await review.click()
+    await expect(canvas).toBeVisible()
+    await expect(dialog.getByRole('navigation', { name: 'Flagged masks' })).toBeHidden()
+    await page.keyboard.press('Escape')
   })
 
   test('MegaDetector omits room prompts and offers a separate wildlife download', async ({ page }) => {
