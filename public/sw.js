@@ -32,6 +32,8 @@ const APP_SHELL = [
   '/smoke.html',
   '/xr.js',
   '/xr-slam.js',
+  // index.html loads it before the engine, so a scanner opened offline still keeps other origins out of the engine.
+  '/engine-message-guard.js',
 ]
 
 // Every server path a page reads with GET. A path missing here falls through to
