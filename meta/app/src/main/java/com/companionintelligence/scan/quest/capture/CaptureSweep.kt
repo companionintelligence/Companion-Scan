@@ -30,6 +30,7 @@ data class CaptureSweep(
     val arc: ViewArc? = null,
     private val recent: List<RigidPose> = emptyList(),
     private val sideView: Boolean = false,
+    private val latestMs: Double? = null,
 ) {
     val directions: Int get() = mask.countOneBits()
     val angles: CaptureAngles get() = CaptureAngles(floorOrigin != null, ceilingOrigin != null, epoch)
@@ -42,13 +43,14 @@ data class CaptureSweep(
     ): CaptureSweep {
         if (frameEpoch < epoch) return this
         val base = if (frameEpoch == epoch) this else CaptureSweep(epoch = frameEpoch)
+        if (timeMs != null && (!timeMs.isFinite() || timeMs < 0 || (base.latestMs != null && timeMs <= base.latestMs))) return base
         if (!camera.isFinite() || camera.rotation.norm() !in 0.5..1.5) return base.copy(arc = base.arc?.interrupted())
         val ray = camera.rotation.normalized().rotate(Vec3.Z)
         val at = camera.position
         val arc = if (timeMs != null && lens != null) {
             (base.arc ?: ViewArc()).including(camera, ray, timeMs, lens)
         } else base.arc?.interrupted()
-        val prior = base.copy(arc = arc)
+        val prior = base.copy(arc = arc, latestMs = timeMs ?: base.latestMs)
         fun moved(from: Vec3?) = from != null && hypot(at.x - from.x, at.z - from.z) >= .30
         // Revisiting a seam from the same spot or just turning in place is insufficient.
         if (ray.y <= -CaptureAngles.TILT) return prior.copy(
