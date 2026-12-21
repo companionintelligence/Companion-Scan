@@ -10,6 +10,11 @@ on:
         description: Verify signed and notarized packages (Linux stays unsigned)
         default: true
         type: boolean
+      platform:
+        description: Check one platform independently or all five packages
+        default: all
+        type: choice
+        options: [all, windows, macos, linux]
 permissions:
   actions: read
   contents: read
@@ -17,6 +22,8 @@ permissions:
 jobs:
   source:
     runs-on: ubuntu-24.04
+    outputs:
+      packages: ${{ steps.packages.outputs.matrix }}
     steps:
       - name: Accept only this repository's main desktop builds
         env:
@@ -31,18 +38,29 @@ jobs:
             .event == "workflow_dispatch" and .path == ".github/workflows/desktop-build.yml"
           ' <<< "$run"
           jq -r '"Desktop Build " + .html_url + " · " + .head_sha' <<< "$run" >> "$GITHUB_STEP_SUMMARY"
+      - name: Select installer jobs
+        id: packages
+        env:
+          PLATFORM: ${{ inputs.platform }}
+        run: |
+          set -euo pipefail
+          node <<'JS' >> "$GITHUB_OUTPUT"
+          const packages = {
+            windows: ['msi', 'nsis'].map(kind => ({kind, os: 'windows-latest'})),
+            linux: ['deb', 'rpm'].map(kind => ({kind, os: 'ubuntu-24.04'})),
+            macos: [{kind: 'dmg', os: 'macos-latest'}]
+          }
+          const target = process.env.PLATFORM
+          if (target !== 'all' && !Object.hasOwn(packages, target)) throw Error('Unknown installer platform')
+          const include = target === 'all' ? Object.values(packages).flat() : packages[target]
+          console.log('matrix=' + JSON.stringify({include}))
+          JS
   install:
     needs: source
     name: Install and launch (${{ matrix.kind }})
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - { kind: msi, os: windows-latest }
-          - { kind: nsis, os: windows-latest }
-          - { kind: deb, os: ubuntu-24.04 }
-          - { kind: rpm, os: ubuntu-24.04 }
-          - { kind: dmg, os: macos-latest }
+      matrix: ${{ fromJSON(needs.source.outputs.packages) }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     env:
