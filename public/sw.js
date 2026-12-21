@@ -192,6 +192,13 @@ const DURABLE_QUEUE_KINDS = ['place']
 // src/shared/offline-queue.ts, and tests/unit/node/sw_offline_queue.test.ts asserts the two agree.
 const NO_QUEUE_HEADER = 'X-Companion-No-Queue'
 
+// The query parameters that carry a credential: a world's share token (`?token=`) above all, then the one-time values of a
+// sign-in or a pairing. The cache keeps none of them. A page is kept under its address without them (pageCacheKey). Any
+// other file asked for with one is left to the network. The cache outlives a sign-out and a cleared history, so a token
+// kept there could be read by anyone using the same browser profile. These are the names redactTokens in server/wp-a-log.ts
+// blanks in logged text, compared without case as it does; tests/unit/node/sw_offline_queue.test.ts holds the two equal.
+const CREDENTIAL_PARAMETERS = ['access_token', 'token', 'code', 'state', 'session']
+
 self.addEventListener('install', (event) => {
   event.waitUntil(
     caches.open(CACHE_VERSION)
@@ -206,6 +213,7 @@ self.addEventListener('activate', (event) => {
       .then((keys) => Promise.all(keys
         .filter((key) => key !== CACHE_VERSION)
         .map((key) => caches.delete(key))))
+      .then(() => forgetCredentialEntries())
       .then(() => self.clients.claim()),
   )
 })
@@ -241,6 +249,10 @@ self.addEventListener('fetch', (event) => {
     return
   }
 
+  // Kept, the file would keep its credential in the cache with it. Today every file the app asks for with a token is on a
+  // server path above, so this passes nothing new to the network.
+  if (carriesCredential(url)) return
+
   event.respondWith(staleWhileRevalidate(request))
 })
 
@@ -268,14 +280,61 @@ self.addEventListener('message', (event) => {
 
 async function networkFirst(request, fallbackPath) {
   const cache = await caches.open(CACHE_VERSION)
+  const key = pageCacheKey(request.url)
   try {
     const response = await fetch(request)
-    if (response.ok) cache.put(request, response.clone())
+    if (response.ok) cache.put(key, withoutAddress(response.clone()))
     return response
   } catch {
-    return (await cache.match(request))
+    return (await cache.match(key))
       ?? (await cache.match(fallbackPath))
       ?? Response.error()
+  }
+}
+
+/** True when the URL's query has one of CREDENTIAL_PARAMETERS. */
+function carriesCredential(url) {
+  return [...url.searchParams.keys()].some((name) => CREDENTIAL_PARAMETERS.includes(name.toLowerCase()))
+}
+
+/**
+ * The address a page is kept and found under: its own, without its CREDENTIAL_PARAMETERS and without a fragment (the
+ * sign-in QR page carries its one-time invite in one, /pair.html#<invite>). The page still loads with its whole address and
+ * reads its token from that. A page is the same file whatever its token, so an offline load of a share link finds the copy
+ * kept by any earlier load of that page. A query with nothing to take out is left exactly as written.
+ */
+function pageCacheKey(href) {
+  const url = new URL(href)
+  url.hash = ''
+  for (const name of [...url.searchParams.keys()]) {
+    if (CREDENTIAL_PARAMETERS.includes(name.toLowerCase())) url.searchParams.delete(name)
+  }
+  return url.href
+}
+
+/**
+ * A copy of a response that has no address of its own. The cache keeps the address a response came from beside it (it is
+ * the `url` of the copy read back), so a page kept under pageCacheKey would otherwise still hold the token in its URL.
+ */
+function withoutAddress(response) {
+  return new Response(response.body, { status: response.status, statusText: response.statusText, headers: response.headers })
+}
+
+/**
+ * Deletes the entries an earlier worker kept under an address with a credential or a fragment in it. Those workers kept a
+ * page under its whole address, so every share link opened in this browser left its token in the cache (and the sign-in QR
+ * page its one-time invite). A page among them is put back under pageCacheKey, without its address, unless a copy is kept
+ * there already, so it still opens offline. Anything else is only deleted.
+ */
+async function forgetCredentialEntries() {
+  const cache = await caches.open(CACHE_VERSION)
+  for (const request of await cache.keys()) {
+    const key = pageCacheKey(request.url)
+    if (key === request.url) continue
+    const response = await cache.match(request)
+    await cache.delete(request)
+    const page = response?.headers.get('Content-Type')?.startsWith('text/html')
+    if (page && !(await cache.match(key))) await cache.put(key, withoutAddress(response))
   }
 }
 

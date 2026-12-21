@@ -2,7 +2,8 @@
  * The service worker's offline queue policy (public/sw.js): which writes are
  * queued, how many are kept and for how long, which replay failures keep a body,
  * which writes are kept longest, what a dropped write is called, and what the
- * installed app can show without a network.
+ * installed app can show without a network (from a cache that keeps no
+ * credential).
  *
  * The rules are read straight from the script. The queue itself is driven too, in the
  * second half of the file, against a small in-memory stand-in for the worker's
@@ -14,10 +15,13 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { existsSync, readFileSync } from 'node:fs'
+import { createServer } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import vm from 'node:vm'
 import { NO_QUEUE_HEADER, QUEUED_OFFLINE_HEADER } from '../../../src/shared/offline-queue.ts'
+import { redactTokens } from '../../../server/wp-a-log.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
 
@@ -129,25 +133,45 @@ test('the app\'s typeface is precached with the stylesheet, so offline text is s
 
 /**
  * The worker's fetch handler, answering one request at a time from a Cache Storage stand-in and a network the test controls.
- * `keep` puts a copy in the cache as an earlier load would have left it.
+ * `keep` puts a copy in the cache as an earlier load would have left it. The stand-in keeps an entry under the whole address
+ * it was put under (fragment included) and matches without the fragment, as Chrome's Cache Storage does.
  */
-function loadFetchHandler() {
-  const origin = 'https://scan.test'
+function loadFetchHandler(origin = 'https://scan.test') {
   const cached = new Map<string, Response>()
   const keyOf = (request: Request | string) => new URL(typeof request === 'string' ? request : request.url, origin).href
+  const sameEntry = (a: string, b: string) => a.split('#')[0] === b.split('#')[0]
+  const entryFor = (request: Request | string) => [...cached.keys()].find((key) => sameEntry(key, keyOf(request)))
   let network: (request: Request) => Promise<Response> = async () => {
     throw new TypeError('Failed to fetch')
   }
+  let claimed = false
   const listeners = new Map<string, (event: unknown) => void>()
+  const cache = {
+    match: async (request: Request | string) => {
+      const key = entryFor(request)
+      return key === undefined ? undefined : cached.get(key)!.clone()
+    },
+    put: async (request: Request | string, response: Response) => {
+      const key = entryFor(request)
+      if (key !== undefined) cached.delete(key)
+      cached.set(keyOf(request), response)
+    },
+    keys: async () => [...cached.keys()].map((key) => new Request(key)),
+    delete: async (request: Request | string) => {
+      const key = entryFor(request)
+      return key !== undefined && cached.delete(key)
+    },
+  }
   const context = vm.createContext({
-    self: { addEventListener: (type: string, listener: (event: unknown) => void) => listeners.set(type, listener), location: { origin } },
+    self: {
+      addEventListener: (type: string, listener: (event: unknown) => void) => listeners.set(type, listener),
+      location: { origin },
+      clients: { claim: async () => { claimed = true } },
+    },
     caches: {
-      open: async () => ({
-        match: async (request: Request | string) => cached.get(keyOf(request))?.clone(),
-        put: async (request: Request | string, response: Response) => {
-          cached.set(keyOf(request), response)
-        },
-      }),
+      open: async () => cache,
+      keys: async () => ['companion-scan-v3'],
+      delete: async () => true,
     },
     fetch: (request: Request) => network(request),
     Request,
@@ -157,18 +181,32 @@ function loadFetchHandler() {
   })
   vm.runInContext(readFileSync(join(ROOT, 'public/sw.js'), 'utf8'), context, { filename: 'public/sw.js' })
   return {
-    keep: (path: string, body: string) => {
-      cached.set(keyOf(path), new Response(body))
+    keep: (path: string, body: string, contentType?: string) => {
+      cached.set(keyOf(path), new Response(body, contentType ? { headers: { 'Content-Type': contentType } } : {}))
     },
     setNetwork: (fn: (request: Request) => Promise<Response>) => {
       network = fn
     },
-    /** What the page is given for a GET of `path`, as text. */
-    answer: async (path: string): Promise<string | null> => {
+    /** What the page is given for a GET of `path`, as text. `navigate` makes it a page load, as opening an address is. */
+    answer: async (path: string, options: { navigate?: boolean } = {}): Promise<string | null> => {
+      const request = new Request(keyOf(path))
+      // The constructor refuses mode 'navigate', which only a browser makes: an own property stands in for it.
+      if (options.navigate) Object.defineProperty(request, 'mode', { value: 'navigate' })
       let answered: Promise<Response> | undefined
-      listeners.get('fetch')!({ request: new Request(keyOf(path)), respondWith: (response: Promise<Response>) => { answered = response } })
+      listeners.get('fetch')!({ request, respondWith: (response: Promise<Response>) => { answered = response } })
       return answered ? await (await answered).text() : null
     },
+    /** The addresses the cache holds entries under, in order. */
+    keys: () => [...cached.keys()].sort(),
+    /** The response kept under `path`, as the cache would read it back. */
+    kept: (path: string) => cached.get(keyOf(path)),
+    /** Runs the worker's activate handler to its end, as a new worker taking over does. */
+    activate: async () => {
+      let done: Promise<unknown> = Promise.resolve()
+      listeners.get('activate')!({ waitUntil: (promise: Promise<unknown>) => { done = promise } })
+      await done
+    },
+    claimed: () => claimed,
   }
 }
 
@@ -188,6 +226,111 @@ test('a hashed file of the bundle is still answered from the cache first: its ad
   worker.keep('/assets/index-3f9a1c.js', 'kept')
   worker.setNetwork(async () => new Response('from the network'))
   assert.equal(await worker.answer('/assets/index-3f9a1c.js'), 'kept')
+})
+
+// ── No credential in the cache ───────────────────────────────────────────────────────────────────
+// The cache outlives a sign-out and a cleared history. Any page of the origin reads it with caches.keys().
+
+/** An editor share link as GET /worlds/:slug/share cuts it (shareLinks in server/main.ts). */
+const SHARE_LINK = '/editor?world=home&token=editor-0f6c1a2e-6d1b-4c55-9b0e-3f1d2a4c5b6e'
+const HTML = 'text/html; charset=utf-8'
+const page = (body: string) => async () => new Response(body, { headers: { 'Content-Type': HTML } })
+const unreachable = async (): Promise<Response> => {
+  throw new TypeError('Failed to fetch')
+}
+
+test('a page opened from a share link is kept under its address without the token, in a copy that keeps no address either', async (t) => {
+  // A real server, so the network's response has the address it came from, as a browser's does: the cache keeps it.
+  const server = createServer((_req, res) => {
+    res.setHeader('Content-Type', HTML)
+    res.end('editor page')
+  })
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+  t.after(() => server.close())
+  const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+  const worker = loadFetchHandler(origin)
+  worker.setNetwork((request) => fetch(request.url))
+
+  assert.equal(await worker.answer(SHARE_LINK, { navigate: true }), 'editor page')
+  assert.deepEqual(worker.keys(), [`${origin}/editor?world=home`])
+  assert.equal(worker.kept('/editor?world=home')?.url, '', 'the kept copy names no address, so its URL holds no token')
+
+  // The sign-in QR page carries its one-time invite in the fragment.
+  await worker.answer('/pair.html#c3f1e2d4a5b6', { navigate: true })
+  assert.deepEqual(worker.keys(), [`${origin}/editor?world=home`, `${origin}/pair.html`])
+})
+
+test('offline, a share link opens the page an earlier load kept whatever token it carries, as does the address without one', async () => {
+  const worker = loadFetchHandler()
+  worker.keep('/index.html', 'scanner home', HTML)
+  worker.setNetwork(page('editor page'))
+  assert.equal(await worker.answer(SHARE_LINK, { navigate: true }), 'editor page')
+  worker.setNetwork(unreachable)
+  assert.equal(await worker.answer(SHARE_LINK, { navigate: true }), 'editor page', 'the same link')
+  assert.equal(await worker.answer('/editor?world=home&token=editor-8d2e4b1c', { navigate: true }), 'editor page', 'another token')
+  assert.equal(await worker.answer('/editor?world=home', { navigate: true }), 'editor page', 'no token')
+  assert.equal(await worker.answer('/editor?world=garden&token=editor-8d2e4b1c', { navigate: true }), 'scanner home',
+    'another world is another page, never loaded: the fallback, as before')
+})
+
+test('a page whose query carries no credential is kept under its address exactly as written', async () => {
+  const worker = loadFetchHandler()
+  worker.setNetwork(page('viewer page'))
+  await worker.answer('/viewer.html?world=a%20b&flag', { navigate: true })
+  assert.deepEqual(worker.keys(), ['https://scan.test/viewer.html?world=a%20b&flag'])
+})
+
+test('a new worker takes out every entry an earlier one kept under a credential or a fragment and keeps the pages under the clean address', async () => {
+  const worker = loadFetchHandler()
+  // What a worker from before kept: whole addresses.
+  worker.keep(SHARE_LINK, 'editor page', HTML)
+  worker.keep('/scanner.html?world=home&token=scanner-5a7c', 'scanner page', HTML)
+  worker.keep('/viewer.html?world=home&TOKEN=viewer-2b9d', 'viewer page, token', HTML)
+  worker.keep('/viewer.html?world=home', 'viewer page', HTML)
+  worker.keep('/api/portal-registration/callback?state=8c1d&device_id=sh-4f2a', 'paired', HTML)
+  worker.keep('/pair.html#c3f1e2d4a5b6', 'sign-in QR page', HTML)
+  worker.keep('/scans/room.jpg?token=viewer-2b9d', 'a photo', 'image/jpeg')
+  worker.keep('/scanner.html', 'scanner shell', HTML)
+  worker.keep('/assets/index-3f9a1c.js', 'bundle', 'text/javascript')
+
+  await worker.activate()
+
+  assert.deepEqual(worker.keys(), [
+    'https://scan.test/api/portal-registration/callback?device_id=sh-4f2a',
+    'https://scan.test/assets/index-3f9a1c.js',
+    'https://scan.test/editor?world=home',
+    'https://scan.test/pair.html',
+    'https://scan.test/scanner.html',
+    'https://scan.test/scanner.html?world=home',
+    'https://scan.test/viewer.html?world=home',
+  ], 'no key names a credential or a fragment; a file that is not a page is only deleted')
+  assert.equal(worker.claimed(), true, 'and the worker still takes over the open pages')
+  assert.equal(worker.kept('/editor?world=home')?.url, '')
+  // The pages still open offline, from the copies moved; a copy already under the clean address is the one kept.
+  assert.equal(await worker.answer('/editor?world=home&token=editor-8d2e4b1c', { navigate: true }), 'editor page')
+  assert.equal(await worker.answer('/viewer.html?world=home&token=viewer-2b9d', { navigate: true }), 'viewer page')
+  assert.equal(await worker.answer('/pair.html', { navigate: true }), 'sign-in QR page')
+  assert.equal(await worker.answer('/scanner.html', { navigate: true }), 'scanner shell')
+})
+
+test('a file asked for with a credential in its address is left to the network and never kept', async () => {
+  const worker = loadFetchHandler()
+  worker.setNetwork(async () => new Response('a photo'))
+  assert.equal(await worker.answer('/media/room.jpg?token=viewer-2b9d'), null, 'the worker does not answer it')
+  assert.equal(await worker.answer('/media/room.jpg?Session=s-1'), null, 'whatever the case of the name')
+  await worker.answer('/media/room.jpg?size=small')
+  assert.deepEqual(worker.keys(), ['https://scan.test/media/room.jpg?size=small'])
+})
+
+test('the worker\'s credential parameters are the ones the server blanks in logged text (redactTokens)', () => {
+  const carriesCredential = read<(url: URL) => boolean>('carriesCredential')
+  const names = [...read<string[]>('CREDENTIAL_PARAMETERS')]
+  assert.ok(names.includes('token'), 'a share token above all')
+  const others = ['world', 'project', 'room', 'scene', 'name', 'device_id', 'user_code', 'tokens', 'mytoken', 'key']
+  for (const name of [...names, ...names.map((n) => n.toUpperCase()), ...others]) {
+    const text = `https://scan.test/editor?${name}=v`
+    assert.equal(carriesCredential(new URL(text)), redactTokens(text) !== text, name)
+  }
 })
 
 // ── The queue, driven ────────────────────────────────────────────────────────────────────────────
