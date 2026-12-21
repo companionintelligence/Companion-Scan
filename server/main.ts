@@ -1026,13 +1026,13 @@ app.use(
   cors({
     origin: (origin, c) => {
       if (process.env.DEBUG_CORS === '1') {
-        console.log(`[server] CORS check: origin=${origin}, prefix=${ALLOWED_ORIGIN_PREFIX}`)
+        console.log(`[server] CORS check: origin=${escapeControlChars(origin)}, prefix=${ALLOWED_ORIGIN_PREFIX}`)
       }
       if (!origin) return ALLOWED_ORIGIN_PREFIX
       if (isAllowedOrigin(origin) || isOwnHttpsPage(origin, c.req.url)) {
         return origin
       }
-      console.warn(`[server] CORS rejected origin: ${origin}`)
+      console.warn(`[server] CORS rejected origin: ${escapeControlChars(origin)}`)
       return ''
     },
     allowMethods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
@@ -2418,7 +2418,7 @@ app.delete('/scans/:filename', async (c) => {
     .map((name) => fs.lstat(`${SCANS_DIR}/${name}`).then(() => true, () => false)))
   const why = held.includes(true) ? null : await SCANS.whyCannotTell(filename)
   if (why !== null) {
-    console.error(`[scan delete] ${filename} is answered 503, not as deleted: ${why}`)
+    console.error(`[scan delete] ${escapeControlChars(filename)} is answered 503, not as deleted: ${why}`)
     return c.json({ error: 'The server cannot read this scan at the moment. Try again later.' }, 503)
   }
   if (scanReplacements.isKept(filename)) {
@@ -11257,7 +11257,7 @@ function rejectDisallowedWsOrigin(
 ): Response | null {
   const origin = c.req.header('origin')
   if (!origin || isAllowedOrigin(origin) || isOwnHttpsPage(origin, c.req.url)) return null
-  console.warn(`[server] WebSocket upgrade rejected for origin: ${origin}`)
+  console.warn(`[server] WebSocket upgrade rejected for origin: ${escapeControlChars(origin)}`)
   return new Response('Forbidden origin', { status: 403 })
 }
 

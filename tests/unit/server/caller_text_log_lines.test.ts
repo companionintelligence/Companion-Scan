@@ -9,12 +9,15 @@
  *   - /rtc-signal: a capture member's clientId, when it joins, reconnects and leaves.
  *   - POST /upload-scan: the field name of a crop part it leaves out, and the sessionId of the sidecar it keeps, which
  *     GET /worlds/:slug/frames/:scanId prints when that session has no folder.
+ *   - The Origin header of a request the server refuses. A header cannot carry a line break or ESC (Node answers 400),
+ *     but it can carry the C1 controls, bytes 0x80 to 0x9f, and U+009B is a one-character CSI.
  *   - scripts/logs-watch.mjs: a record's level and msg, read from client-logs.jsonl.
  */
 import { assert, assertEquals } from './assert.ts'
 import { type RunningServer, startServer } from './server_core_harness.ts'
 import { emptyGlb } from './georef_server_support.ts'
 import { spawn } from 'node:child_process'
+import { request as httpRequest } from 'node:http'
 import * as fs from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { test } from 'node:test'
@@ -149,6 +152,34 @@ test('an uploaded crop field name and sidecar sessionId print on one line with c
       `the stored session id is not on one escaped line: ${JSON.stringify(missing)}`,
     )
     assertNothingForged(server.log())
+  } finally {
+    await server.stop()
+  }
+})
+
+/** The status of a GET sent with `headers` as they are. fetch would refuse some of them, node:http sends them as bytes. */
+function statusOf(port: number, path: string, headers: Record<string, string>): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const sent = httpRequest({ host: '127.0.0.1', port, path, headers }, (reply) => {
+      reply.resume()
+      reply.on('end', () => resolve(reply.statusCode ?? 0))
+    })
+    sent.on('error', reject)
+    sent.end()
+  })
+}
+
+test('the C1 controls of a refused Origin header are escaped in the lines that refuse it', async () => {
+  const server = await startServer()
+  try {
+    const origin = 'http://evil.example\u009b2J'
+    assertEquals(await statusOf(server.port, '/rtc-signal?role=capture&room=r1', { Origin: origin }), 403)
+    assertEquals((await logLine(server, 'CORS rejected origin')).trim(), '[server] CORS rejected origin: http://evil.example\\u009b2J')
+    assertEquals(
+      (await logLine(server, 'WebSocket upgrade rejected')).trim(),
+      '[server] WebSocket upgrade rejected for origin: http://evil.example\\u009b2J',
+    )
+    assert(!server.log().includes('\u009b'), `a C1 control was printed raw:\n${server.log()}`)
   } finally {
     await server.stop()
   }
