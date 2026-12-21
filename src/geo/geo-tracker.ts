@@ -203,6 +203,7 @@ export class GeoTracker {
   private _sample: CompassSample | null = null
   /** Positions other than the web's: Core Location in the iOS app. */
   private readonly _positions: PositionSource | undefined
+  private _watchGeneration = 0
   private _stopWatch: (() => void) | null = null
   /** Core Location's last valid heading in the iOS shell, and when it was handed over (on `_now`'s clock). */
   private _native: { reading: CompassReading, atMs: number } | null = null
@@ -351,10 +352,12 @@ export class GeoTracker {
    * its first fix is (see GEO_TIMEOUT).
    * If geolocation is unavailable, resolves immediately with null.
    */
-  async start(): Promise<GeoFix | null> {
-    // Try to restore from previous session
+  async start({ restore = true, until = Infinity } = {}): Promise<GeoFix | null> {
+    this.stopPositions()
+    const run = this._watchGeneration
+    // A scan does not inherit the previous walk's coordinates. Resuming keeps this walk's in-memory fix.
     try {
-      const cached = sessionStorage.getItem(SESSION_KEY)
+      const cached = restore ? sessionStorage.getItem(SESSION_KEY) : null
       // The restored address stays on the fix. The first new fix decides whether it still belongs (see _applyPosition).
       // The restored bearing does not: it is what the compass read in an earlier page load, and only a sample taken
       // in this one says where the phone points now.
@@ -362,7 +365,7 @@ export class GeoTracker {
       if (restored) this._fix = { ...restored, bearing: null, bearingReference: null }
     } catch { /* ignore */ }
 
-    this._startOrientation()
+    this.startOrientation()
 
     return new Promise<GeoFix | null>((resolve) => {
       const positions = this._positions ?? webPositions()
@@ -372,23 +375,27 @@ export class GeoTracker {
         return
       }
 
+      let fallback: ReturnType<typeof setTimeout> | undefined
       let resolved = false
       const answer = (fix: GeoFix | null) => {
         if (!resolved) {
+          clearTimeout(fallback)
           resolved = true
           resolve(fix)
         }
       }
       const held = this._fix
 
-      this._stopWatch = positions.watch(
+      const stop = positions.watch(
         (pos) => {
+          if (run !== this._watchGeneration || Date.now() >= until) return
           const fix = this._applyPosition(pos)
           answer(fix)
           // Non-blocking address lookup
           void this._geocode(fix)
         },
         (err) => {
+          if (run !== this._watchGeneration) return
           if (err.code === GEO_TIMEOUT) {
             console.warn('[geo] Geolocation timed out, still watching:', err.message)
             return
@@ -400,14 +407,25 @@ export class GeoTracker {
 
       // Only a fix held from before can be given while the platform is silent. Without one, "no fix" here would
       // be this page's guess, and the caller draws it once.
-      if (held) setTimeout(() => answer(this._fix), 8_000)
+      if (held && !resolved) fallback = setTimeout(() => answer(this._fix), 8_000)
+      this._stopWatch = () => {
+        answer(null)
+        stop()
+      }
     })
+  }
+
+  /** The fix window can close while the camera still needs magnetic bearings for calibration. */
+  stopPositions(): void {
+    this._watchGeneration++
+    const stop = this._stopWatch
+    this._stopWatch = null
+    stop?.()
   }
 
   /** Stop watching GPS and orientation. A later `start()` listens again. */
   stop(): void {
-    this._stopWatch?.()
-    this._stopWatch = null
+    this.stopPositions()
     // The orientation listeners go too (FN-050): they used to stay on the window after a stop, reading the sensor for
     // nobody, and a second start() could not add them again.
     if (this._orientationHandler) {
@@ -416,6 +434,8 @@ export class GeoTracker {
       this._orientationHandler = null
     }
     this._orientationBound = false
+    this._sample = null
+    this._compass = null
     this._native = null
   }
 
@@ -425,6 +445,7 @@ export class GeoTracker {
    */
   snapshot(): GeoFix | null {
     if (!this._fix) return null
+    if (!this._orientationBound) return { ...this._fix }
     const heading = this.heading
     return { ...this._fix, bearing: heading?.bearingDeg ?? null, bearingReference: heading?.reference ?? null }
   }
@@ -456,7 +477,7 @@ export class GeoTracker {
     return fix
   }
 
-  private _startOrientation(): void {
+  startOrientation(): void {
     if (this._orientationBound) return
     this._orientationBound = true
 
@@ -476,7 +497,7 @@ export class GeoTracker {
 
   /** Puts the bearing of {@link heading} on the current fix, with its north, and says so. */
   private _refreshBearing(): void {
-    if (!this._fix) return
+    if (!this._fix || !this._orientationBound) return
     const heading = this.heading
     this._fix.bearing = heading?.bearingDeg ?? null
     this._fix.bearingReference = heading?.reference ?? null
@@ -521,7 +542,8 @@ export class GeoTracker {
     // asked yet: ask, and look again once there is an answer, when the cache or another fix may already have this cell.
     const allowed = this._knownGeocodeAnswer()
     if (allowed === null) {
-      if (await this._askGeocode()) return this._geocode(fix)
+      const run = this._watchGeneration
+      if (await this._askGeocode() && run === this._watchGeneration) return this._geocode(fix)
       return
     }
     if (!allowed) return

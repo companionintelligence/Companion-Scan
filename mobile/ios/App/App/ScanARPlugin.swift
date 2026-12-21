@@ -92,6 +92,18 @@ public class ScanARPlugin: CAPPlugin, CAPBridgedPlugin, ARSessionDelegate {
     public let identifier = "ScanARPlugin"
     public let jsName = "ScanAR"
 
+    public override func load() {
+        super.load()
+        // The web view may be suspended before its visibility listener can release either manager.
+        NotificationCenter.default.addObserver(self, selector: #selector(suspendLocation),
+                                               name: UIApplication.willResignActiveNotification, object: nil)
+    }
+
+    @objc private func suspendLocation() {
+        stopLocationFeed()
+        headingStream?.stop()
+    }
+
     /// Main queue only. Never queue failures for a future listener or a later opt-in.
     func reportDiagnostic(_ event: ScanDiagnostic, when failed: Bool = true) {
         guard failed, hasListeners("diagnostic") else { return }
@@ -663,6 +675,7 @@ public class ScanARPlugin: CAPPlugin, CAPBridgedPlugin, ARSessionDelegate {
     /// session only resets the state, so ending twice is harmless. It also cancels a start() still reading its map. Call
     /// on the main queue; the completion runs on it.
     private func endSession(then completion: @escaping () -> Void) {
+        suspendLocation()
         sendsSessionEvents = false
         sessionEnds += 1
         // A start() still waiting to say what became of its map is answered now: the page that asked has stopped the session
@@ -1864,7 +1877,7 @@ extension ScanARPlugin {
     @objc func heading(_ call: CAPPluginCall) {
         let stop = call.getBool("stop") ?? false
         DispatchQueue.main.async {
-            if stop {
+            if stop || UIApplication.shared.applicationState != .active {
                 self.headingStream?.stop()
                 call.resolve(["available": false])
                 return

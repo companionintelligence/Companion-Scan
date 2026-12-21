@@ -10,8 +10,8 @@
  *
  * Since Home (docs/factory/29-footprint-redesign/0004) the tap starts the walk in
  * the place Home shows, with no sheet first: the motion permission is asked inside
- * the tap, and AR starts as soon as the boot reaches it. Location, which needs the
- * stores, is started once they are open.
+ * the tap, and AR starts as soon as the boot reaches it. The first pose opens the
+ * optional location window.
  *
  * Timing cannot reproduce that window reliably, so this holds it open instead: an
  * init script keeps every IndexedDB open() from completing until the test releases
@@ -21,6 +21,8 @@
  * Run: npx playwright test --project=chromium-mock mock-start-tap-race
  */
 import { test, expect, type Page } from '@playwright/test'
+import { keepScanning, openFinish } from './support/finish'
+import { withoutSavedPlaces } from './support/start-scan'
 
 // Same mobile viewport as mock-ftue.spec.ts, the other spec about this screen.
 test.use({
@@ -123,4 +125,38 @@ test.describe('a Scan a room tap before the place list is ready', () => {
     await page.waitForTimeout(1_000)
     expect(starts(), 'the two early taps start one walk').toBe(1)
   })
+})
+
+test.describe('foreground location during a room walk', () => {
+  test.beforeEach(withoutSavedPlaces)
+  for (const granted of [true, false]) {
+    test(granted ? 'early start waits for AR, Finish releases GPS and Keep scanning starts one watch' : 'a room can start and finish without location', async ({ context, page }) => {
+      if (granted) await context.grantPermissions(['camera', 'geolocation'])
+      await holdStores(page)
+      await page.addInitScript(() => {
+        const events: string[] = []
+        let id = 0
+        // Leave permission checks to Chromium. Never ask the machine for an actual position.
+        Object.defineProperties(navigator.geolocation, {
+          calls: { value: events },
+          watchPosition: { value: () => { events.push('start'); return ++id } },
+          clearWatch: { value: (watchId: number) => events.push('stop-' + watchId) },
+        })
+      })
+      const calls = () => page.evaluate(() => (navigator.geolocation as Geolocation & { calls: string[] }).calls)
+      await page.goto('/?mock=xr8')
+      await page.locator('#start-ar-btn').click()
+      await expect(page.locator('#status-text')).toContainText(/Starting AR/)
+      expect(await calls()).toEqual([])
+      await releaseStores(page)
+      await expect(page.locator('#camera-hud')).toHaveAttribute('data-points', /^[1-9]\d*$/, { timeout: 30_000 })
+      await expect.poll(calls).toEqual(granted ? ['start'] : [])
+      await openFinish(page)
+      expect(await calls()).toEqual(granted ? ['start', 'stop-1'] : [])
+      await keepScanning(page)
+      await expect.poll(calls).toEqual(granted ? ['start', 'stop-1', 'start'] : [])
+      await openFinish(page)
+      expect(await calls()).toEqual(granted ? ['start', 'stop-1', 'start', 'stop-2'] : [])
+    })
+  }
 })

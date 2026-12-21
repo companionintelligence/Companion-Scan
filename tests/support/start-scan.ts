@@ -64,8 +64,8 @@ export async function startArScan(page: Page, options: StartArScanOptions = {}):
   //
   // Enablement happens at the top of the boot, before the place list is back,
   // so this click can land first. Scan a room starts the walk at once either
-  // way, and location is started once the list is read (locationOwed in
-  // src/main.ts). mock-start-tap-race.spec.ts holds that window open on
+  // way. The first pose opens the optional location window.
+  // mock-start-tap-race.spec.ts holds the start window open on
   // purpose, and is where it is tested.
   await expect(page.locator('#start-ar-btn')).toBeEnabled({ timeout: 30_000 })
   await page.click('#start-ar-btn')

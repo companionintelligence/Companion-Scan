@@ -187,6 +187,7 @@ import { acquireScannerRole } from './shared/scanner-lock.ts'
 import { captureCountFor, highestCaptureIndex, isSameCapture, isSameRecord } from './shared/capture-index.ts'
 import { exportSessionSummary } from './export/summary'
 import { GeoTracker, inFixNorth, type GeoFix } from './geo/geo-tracker'
+import { walkLocation, type LocationAppState } from './geo/walk-location.ts'
 import { GeoSessionSampler } from './geo/session-seed.ts'
 import { compassRuleFromSearch } from './geo/compass-heading'
 import { bearingReferenceOf, bearingWithNorth, type NorthReference } from './geo/compass-heading.ts'
@@ -538,9 +539,6 @@ async function main() {
   let startPressed = false
   let selectedProject: Project | null = null
   let selectedAreaId: string | null = null
-  let projectSelectionReady = false
-  // A walk started before section 1 built the location tracker: location is started there, if it is already allowed.
-  let locationOwed = false
   /** The phone's fix for a new place; none until section 1 builds the location tracker. */
   let newPlaceFix: () => GeoFix | null = () => null
   let resolveStartAr: () => void = () => {}
@@ -629,8 +627,6 @@ async function main() {
         showStartScreenNotice(READ_ONLY_NOTICE)
         return
       }
-      if (projectSelectionReady) void startGeoIfAllowed()
-      else locationOwed = true
       void beginArSession(tapped)
     }
     // Scan a room names no room: a name left by a Room page's Scan again whose walk never started goes with this tap.
@@ -762,7 +758,6 @@ async function main() {
   }
   await projectStore.open()
   selectedProject = await resolveInitialProject(projectStore)
-  projectSelectionReady = true
   let sessionScanEntry: ScanEntry | null = null
   let sessionCalibration: ScanCalibration | undefined
   // Home's places, and the switcher that changes the place Home shows and the walk scans into (decision 2).
@@ -952,26 +947,13 @@ async function main() {
   // What this walk records of where it is and which way it faces (src/geo/session-seed.ts): the best fix of its first minute and the
   // session's true bearing from steady compass samples, written beside the scan in place of the one snapshot an export took.
   const geoSession = new GeoSessionSampler({ pairedCompass: (rotation) => geoTracker.pairedCompass(rotation), compassReading: () => geoTracker.compassReading })
-  // Location is never asked for when the page opens, and since the Place sheet went (wave 29, 0004) a walk starts it
-  // only where it is already allowed (startGeoIfAllowed, below). The iOS app takes positions from Core Location
-  // (src/geo/native-position.ts): the web view's would ask a second time, naming "localhost". GPS starts once, and
-  // every caller shares its first answer.
-  let geoStart: Promise<GeoFix | null> | null = null
-  const startGeoTracking = (): Promise<GeoFix | null> => {
-    // In the iOS shell, Core Location's heading (from true north once it has a location) stands in for the page's magnetic one (G31).
-    if (geoStart === null) startNativeHeadingPoll({ plugin: scanARPlugin(), note: (sample) => geoTracker.noteNativeHeading(sample) })
-    geoStart ??= geoTracker.start().then((fix) => {
-      if (fix) updateGeoIndicator(fix)
-      if (fix?.address) overlay.setStatus(fix.address)
-      return fix
-    })
-    return geoStart
-  }
-  // Location is used only where it is already allowed: no prompt comes with a walk (the design's Settings > Location
-  // has the setting, 0005).
-  const startGeoIfAllowed = async (): Promise<void> => {
-    if (await locationAllowed()) void startGeoTracking()
-  }
+  const locationWatch = walkLocation({
+    tracker: geoTracker,
+    startHeading: () => startNativeHeadingPoll({ plugin: scanARPlugin(), note: (sample) => geoTracker.noteNativeHeading(sample) }),
+    allowed: locationAllowed,
+    doc: document,
+    app: (globalThis as { Capacitor?: { Plugins?: { App?: LocationAppState } } }).Capacitor?.Plugins?.App,
+  })
   // Home's place, again once a server is set or changed.
   globalThis.addEventListener(SCAN_SERVER_CHANGE_EVENT, () => {
     captureProfile = 'home'
@@ -1147,13 +1129,9 @@ async function main() {
   // stream clears it again.
   let keyframeCountClosed = false
 
-  // The geo indicator chip and the walk's geo record follow every fix. GPS itself starts with a walk, where location is
-  // already allowed (startGeoIfAllowed, above).
+  // The geo indicator and the walk record follow fixes from this walk only.
   geoTracker.onUpdate = (fix) => updateGeoIndicator(fix)
   geoTracker.onPosition = (fix, takenAtMs) => geoSession.noteFix(fix, takenAtMs)
-
-  // End of section 1: the tracker exists, so a walk that started before it gets location now, if it is allowed.
-  if (locationOwed) void startGeoIfAllowed()
 
   // ── 2. Inference router & early UI mounting (prevents test timeouts) ───────
   const router = new InferenceRouter()
@@ -2761,6 +2739,7 @@ async function main() {
     const room = await provider.captureRoom()
     if (room.outcome !== 'unavailable') {
       arStopped = true
+      locationWatch.end()
       autoCapture.paused = true
       // The Person button's title, and the line a tap on it writes, now say that AR stopped, as after a failure.
       if (!clipRecorder) setPersonCaptureUI(false, '')
@@ -2820,6 +2799,7 @@ async function main() {
    */
   async function stopScan(): Promise<void> {
     if (endingScan || finishSheet?.open) return
+    locationWatch.review(true)
     rescanGuide?.close()
     autoCapture.paused = true
     const detections = walkDetections()
@@ -2889,6 +2869,7 @@ async function main() {
       closed: () => {
         if (finishSheet === sheet) finishSheet = null
         // Keep scanning: the walk goes on. With AR stopped there is nothing to capture, so auto-capture stays paused.
+        if (!endingScan && !arStopped) locationWatch.review(false)
         if (!endingScan) autoCapture.paused = arStopped
       },
     })
@@ -2900,6 +2881,7 @@ async function main() {
       // for review and never resume a camera or a photo stream on this stopped session.
       xrEnded = true
       arStopped = true
+      locationWatch.end()
       autoCapture.paused = true
       disableCaptureControls('AR ended. Choose Finish to review this scan.')
     }
@@ -3151,6 +3133,7 @@ async function main() {
 
   /** The walk ends once its scan is kept: the stream is finalized, AR stops and the next scan starts empty. Once. */
   function closeWalk(end: WalkEnd | null): Promise<void> {
+    locationWatch.end()
     if (end?.closing) return end.closing
     const closing = (async () => {
       try { if (rtc?.isRunning) rtc.stop() } catch (e) { console.warn('[end scan] rtc', e) }
@@ -3325,6 +3308,7 @@ async function main() {
   // Each step is isolated: a teardown is best-effort, so one failing resource
   // must not skip the ones after it (finalizing the session matters most).
   armScanTeardown(window, [
+    ['location', () => locationWatch.end()],
     ['rtc', () => { if (rtc?.isRunning) rtc.stop() }],
     ['autoCapture', () => { if (autoCapture.enabled) autoCapture.disable() }],
     ['keyframes', () => {
@@ -3550,6 +3534,7 @@ async function main() {
   async function discardScan(): Promise<void> {
     if (endingScan) return
     endingScan = true
+    locationWatch.review(true)
     startingPair.cancel()
     addThing.disarm()
     phoneSync.disarm()
@@ -3570,6 +3555,7 @@ async function main() {
       // A reload could still send the stored scan. Leave the walk open for a retry.
       console.warn('[discard] could not remove the pending scan:', error)
       endingScan = false
+      if (!finishSheet?.open && !arStopped) locationWatch.review(false)
       endScanBtn.disabled = false
       walkToast("Couldn't delete the saved copy. Try Discard scan again.", 'circle-alert')
       return
@@ -3586,6 +3572,7 @@ async function main() {
     if (entry && !entry.scanFilename) {
       await projectStore.deleteScan(entry.scanId).catch((error: unknown) => console.warn('[discard] the Place entry stays:', error))
     }
+    locationWatch.end()
     resetScanner(count)
     try { provider.stop() } catch (e) { console.warn('[discard] AR', e) }
     if (!readOnlyScanner) markScanEnded()
@@ -3687,6 +3674,7 @@ async function main() {
     provider.onSessionFailed((failure) => {
       if (failure.beforeFirstPose) return
       arStopped = true
+      locationWatch.end()
       autoCapture.paused = true
       // The Person button's title, and the line a tap on it writes, now say that AR stopped (src/capture/clip-camera.ts).
       if (!clipRecorder) setPersonCaptureUI(false, '')
@@ -3942,7 +3930,9 @@ async function main() {
     if (trackingUsable && provider.isTracking() && poseIsFinite(frame.pose) && !held) {
       poseHistory.push({ ...frame.pose, epoch: frame.epoch })
     }
+    const firstPose = geoSession.startedAt === null
     geoSession.onFrame(frame.pose, trackingUsable && !held)
+    if (firstPose && geoSession.startedAt !== null && !readOnlyScanner && !endingScan && !arStopped) locationWatch.begin(geoSession.startedAt)
 
     // Live geometry is available only when the experimental flag is enabled.
     rtc?.sendPoints(inserted)

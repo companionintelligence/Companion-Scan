@@ -1,5 +1,6 @@
 import Capacitor
 import CoreLocation
+import UIKit
 
 /// The scanner's location in the iOS app (src/geo/native-position.ts): Core Location, in place of the web view's
 /// geolocation, which asks a second time, naming "localhost", after the app's own question. Positions reach the page as
@@ -7,6 +8,10 @@ import CoreLocation
 extension ScanARPlugin {
     @objc func startLocation(_ call: CAPPluginCall) {
         DispatchQueue.main.async {
+            guard UIApplication.shared.applicationState == .active else {
+                call.reject("The scanner is not active.")
+                return
+            }
             let feed = self.locationFeed ?? ScanLocationFeed(plugin: self)
             self.locationFeed = feed
             feed.start()
@@ -57,12 +62,11 @@ final class ScanLocationFeed: NSObject, CLLocationManagerDelegate {
     private func startIfAllowed() {
         guard running else { return }
         switch manager.authorizationStatus {
-        case .notDetermined:
-            manager.requestWhenInUseAuthorization()
         case .authorizedWhenInUse, .authorizedAlways:
             manager.startUpdatingLocation()
             expectPosition()
         default:
+            stop()
             fail(1, "Location is off for this app.")
         }
     }

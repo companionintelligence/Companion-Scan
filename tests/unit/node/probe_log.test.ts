@@ -737,7 +737,7 @@ test('the compass bearing is the sensor and does not wait for a GPS fix, which t
   Object.defineProperty(globalThis, 'window', { value: fakeWindow, configurable: true, writable: true })
   t.after(() => { delete (globalThis as Record<string, unknown>)['window'] })
   const geo = new GeoTracker()
-  ;(geo as unknown as { _startOrientation(): void })._startOrientation()
+  geo.startOrientation()
   assert.equal(geo.compassBearing, null, 'no reading yet')
 
   // iOS: webkitCompassHeading is already a bearing, from magnetic north.
@@ -763,7 +763,7 @@ test('the compass bearing is the live sensor only: a bearing restored with an ea
   Object.defineProperty(globalThis, 'window', { value: fakeWindow, configurable: true, writable: true })
   t.after(() => { delete (globalThis as Record<string, unknown>)['window'] })
   const geo = new GeoTracker()
-  ;(geo as unknown as { _startOrientation(): void })._startOrientation()
+  geo.startOrientation()
   ;(geo as unknown as { _fix: unknown })._fix = {
     lat: 0, lng: 0, accuracy: 5, altitudeM: null, bearing: 77, fixedAt: '2026-11-01T10:00:00.000Z',
     address: null, displayAddress: null, addressComponents: null,
