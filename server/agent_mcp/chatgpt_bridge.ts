@@ -520,7 +520,7 @@ export function createChatBridge(config: BridgeConfig) {
         )
       if (req.method !== 'POST') return error('method_not_allowed', 405)
       if (evidence && !(await evidence.available())) {
-        revoke(access.family)
+        clearSessions()
         return error('invalid_token', 401)
       }
       return handleTools(req, config)

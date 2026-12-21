@@ -2,7 +2,13 @@
 import { readFile, writeFile } from 'node:fs/promises'
 import { dirname, resolve } from 'node:path'
 import sharp from 'sharp'
-import { selection, projectScan, maxEvidenceBytes, evidenceSchema } from '../server/agent_mcp/scan_evidence.ts'
+import {
+  applyReviews,
+  selection,
+  projectScan,
+  maxEvidenceBytes,
+  evidenceSchema,
+} from '../server/agent_mcp/scan_evidence.ts'
 
 async function main() {
   const [input, out] = process.argv.slice(2)
@@ -25,18 +31,24 @@ async function main() {
         .toBuffer()
       photos.push({ frame, jpeg: jpeg.toString('base64') })
     }
-    selected.push(
-      projectScan(s.scan, await json(base + '.json'), await json(base + '.floor-plan.json'), s.objectIds, photos),
-    )
+    const metadata = await json(base + '.json'),
+      plan = await json(base + '.floor-plan.json')
+    selected.push({
+      walk: projectScan(s.scan, metadata, plan, s.objectIds, photos),
+      plan,
+      metadata,
+      ids: s.objectIds,
+      review: s.reviewFile ? await json(resolve(dirname(input), s.reviewFile)) : undefined,
+    })
   }
-  const data = JSON.stringify(evidenceSchema.parse({ expires, scans: selected }))
+  const data = JSON.stringify(evidenceSchema.parse({ expires, scans: applyReviews(selected) }))
   if (Buffer.byteLength(data) > maxEvidenceBytes) throw Error()
   await writeFile(out, data, { mode: 0o600, flag: 'wx' })
   console.log(
     'Exported',
     selected.length,
     'walks with',
-    selected.reduce((n, s) => n + s.photos.length, 0),
+    selected.reduce((n, s) => n + s.walk.photos.length, 0),
     'reviewed photos. Expires',
     expires,
   )

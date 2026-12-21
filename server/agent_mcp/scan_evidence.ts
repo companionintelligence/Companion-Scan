@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto'
 import { constants, open } from 'node:fs/promises'
 import { pointInPolygon } from '../../src/ar/scene-geometry.ts'
 import { z } from 'zod'
+import { landmarkName, reviewedPoint, reviewSchema } from './evidence_geometry.ts'
 
 export const evidenceScope = 'scan.evidence'
 const alias = z.string().regex(/^[A-Z][A-Z0-9_-]{0,15}$/)
@@ -12,6 +13,7 @@ const point = z.tuple([coord, coord])
 const plan = z.object({
   units: z.literal('m'),
   frame: z.literal('scan'),
+  measuredEpoch: z.number().int().nonnegative().optional(),
   floorZ: coord.nullish(),
   missingCoverage: z
     .array(z.enum(['floor', 'ceiling', 'walls']))
@@ -32,11 +34,18 @@ const plan = z.object({
 })
 const meta = z.object({
   scaleKind: z.literal('metric'),
+  frameEpochs: z
+    .object({ mixedEpochs: z.boolean().optional(), floorEpoch: z.number().int().nonnegative().nullish() })
+    .nullish(),
+  sceneGraph: z
+    .object({ planes: z.array(z.object({ epoch: z.number().int().nonnegative().optional() })).optional() })
+    .nullish(),
   detections: z
     .array(
       z.object({
         objectId: z.string().optional(),
         label: z.string(),
+        worldPos: z.object({ x: coord, y: coord, z: coord }).nullish(),
         confidence: z.number().min(0).max(1).optional(),
       }),
     )
@@ -49,6 +58,7 @@ export const selection = z.strictObject({
       z.strictObject({
         scan: alias,
         base: z.string().min(1),
+        reviewFile: z.string().min(1).optional(),
         objectIds: z.array(z.string().min(1)).max(100),
         photos: z.array(z.strictObject({ frame: z.number().int().nonnegative(), file: z.string().min(1) })).max(8),
       }),
@@ -63,6 +73,10 @@ const object = z.strictObject({
   v: coord,
   up: coord.optional(),
   aboveFloorM: z.number().optional(),
+  landmark: landmarkName.optional(),
+  groupedTags: z.number().int().positive().optional(),
+  observations: z.number().int().positive().optional(),
+  maxHoldoutFraction: z.number().min(0).max(0.015).optional(),
   confidence: z.number().min(0).max(1).optional(),
 })
 const segments = z.array(z.tuple([coord, coord, coord, coord])).max(1000)
@@ -75,6 +89,8 @@ export const evidenceSchema = z.strictObject({
         scan: alias,
         missingCoverage: plan.shape.missingCoverage,
         possibleMultipleLevels: plan.shape.possibleMultipleLevels,
+        reference: alias.optional(),
+        unaligned: z.boolean().optional(),
         ceilingHeightM: plan.shape.ceilingHeightM,
         areaM2: plan.shape.areaM2,
         outlines: z.array(z.array(point).min(3).max(512)).max(64),
@@ -107,6 +123,10 @@ export function projectScan(
 ) {
   const f = plan.parse(floorPlan),
     m = meta.parse(metadata)
+  const segments = new Set(m.sceneGraph?.planes?.map((p) => p.epoch).filter((e) => e !== undefined))
+  if (f.measuredEpoch != null) segments.add(f.measuredEpoch)
+  if (m.frameEpochs?.floorEpoch != null) segments.add(m.frameEpochs.floorEpoch)
+  const unaligned = Boolean(m.frameEpochs?.mixedEpochs) || segments.size > 1
   if (!unique(ids)) throw Error('Duplicate object selection')
   const objects = ids.map((id, i) => {
     const hits = f.objects.filter((p) => p.objectId === id)
@@ -115,19 +135,26 @@ export function projectScan(
       d = detections[0]
     if (hits.length !== 1 || detections.length !== 1 || !p || !d || p.label !== d.label)
       throw Error('Ambiguous or missing scan tag')
+    const pos = d.worldPos
+    if (
+      pos &&
+      (Math.abs(pos.x - p.u) > 0.001 || Math.abs(pos.z + p.v) > 0.001 || (p.z != null && Math.abs(pos.y - p.z) > 0.001))
+    )
+      throw Error('Tag and plan coordinates differ')
     return {
       id: 'T' + (i + 1),
       label: label.parse(p.label.toLowerCase()),
       u: round(p.u),
       v: round(p.v),
       up: p.z,
-      aboveFloorM: p.z != null && f.floorZ != null ? round(p.z - f.floorZ) : undefined,
+      aboveFloorM: !unaligned && p.z != null && f.floorZ != null ? round(p.z - f.floorZ) : undefined,
       confidence: d.confidence,
     }
   })
   const lines = (rows: typeof f.walls) => rows.map((s) => [s.x1, s.y1, s.x2, s.y2] as [number, number, number, number])
   return {
     scan,
+    ...(unaligned ? { unaligned: true } : {}),
     missingCoverage: f.missingCoverage,
     possibleMultipleLevels: f.possibleMultipleLevels,
     ceilingHeightM: f.ceilingHeightM,
@@ -138,6 +165,52 @@ export function projectScan(
     objects,
     photos,
   }
+}
+
+// Review inputs stay on the exporting machine. Only project landmarks explicitly
+// selected by the operator, into another selected walk with a verified plan epoch.
+export interface WalkExport {
+  walk: Walk
+  ids: string[]
+  review?: unknown
+  plan: unknown
+  metadata: unknown
+}
+export function applyReviews(exports: WalkExport[]): Walk[] {
+  return exports.map(({ walk, ids, review }) => {
+    if (review === undefined) return walk
+    const spec = reviewSchema.parse(review)
+    const target = exports.find((v) => v.walk.scan === spec.reference)
+    if (!target || target.walk.unaligned || !target.walk.outlines.length) throw Error('Missing coherent reference plan')
+    if (target.review !== undefined && reviewSchema.parse(target.review).reference !== target.walk.scan)
+      throw Error('Floor reference must remain in its own frame')
+    const targetPlan = plan.parse(target.plan),
+      targetMeta = meta.parse(target.metadata)
+    const epochs = targetMeta.sceneGraph?.planes?.map((p) => p.epoch) ?? []
+    if (targetPlan.measuredEpoch !== undefined) epochs.push(targetPlan.measuredEpoch)
+    if (!epochs.length || epochs.some((epoch) => epoch !== spec.referenceEpoch))
+      throw Error('Unknown or inconsistent reference epoch')
+    const assigned = spec.groups.flatMap((g) => g.objectIds)
+    if (!unique(assigned) || assigned.length !== ids.length || !assigned.every((id) => ids.includes(id)))
+      throw Error('Review must partition the selected tags')
+    const objects = spec.groups.map((group) => {
+      const tags = group.objectIds.map((id) => walk.objects[ids.indexOf(id)]!)
+      const first = tags[0]!
+      if (tags.some((t) => t.label !== first.label)) throw Error('Different object types')
+      const p = reviewedPoint(group, spec, target.walk.scan === walk.scan)
+      return {
+        id: first.id,
+        label: first.label,
+        groupedTags: tags.length,
+        ...p,
+        u: Math.round(p.u * 1e6) / 1e6,
+        v: Math.round(p.v * 1e6) / 1e6,
+        up: Math.round(p.up * 1e6) / 1e6,
+        aboveFloorM: targetPlan.floorZ == null ? undefined : round(p.up - targetPlan.floorZ),
+      }
+    })
+    return { ...target.walk, scan: walk.scan, reference: target.walk.scan, objects, photos: walk.photos }
+  })
 }
 
 export const maxEvidenceBytes = 8 * 1024 * 1024
@@ -239,13 +312,29 @@ export async function loadEvidence(file: string) {
     const s = scans.find((s) => s.scan === scan)
     if (!s) return { error: 'Unknown scan. Use inventory to see shared aliases.' }
     const locate = (o: Walk['objects'][number]) => ({
-      ...o,
-      insideMappedFloor: s.outlines.length ? s.outlines.some((poly) => pointInPolygon(o.u, o.v, poly)) : null,
+      ...(s.unaligned ? { id: o.id, label: o.label, confidence: o.confidence } : o),
+      insideMappedFloor:
+        !s.unaligned && s.outlines.length ? s.outlines.some((poly) => pointInPolygon(o.u, o.v, poly)) : null,
     })
     const outside = s.objects.filter((o) => locate(o).insideMappedFloor === false).length
     const base = {
       scan,
       note: caution,
+      ...(s.unaligned
+        ? {
+            trackingWarning:
+              'Tracking changed. Local tags cannot be compared with this floor or with each other. Select a coherent walk.',
+          }
+        : {}),
+      ...(s.reference
+        ? {
+            floorSource: s.reference,
+            alignment:
+              s.scan === s.reference
+                ? 'Reference walk. Use this outline for approximate layout.'
+                : 'Landmarks registered onto the reference floor. This is the same outline, not independent floor coverage.',
+          }
+        : {}),
       ...(s.missingCoverage?.length ? { missingCoverage: s.missingCoverage } : {}),
       ...(s.possibleMultipleLevels ? { possibleMultipleLevels: true } : {}),
       ...(outside
@@ -262,8 +351,12 @@ export async function loadEvidence(file: string) {
           value: {
             ...base,
             objects: (label === undefined ? s.objects : match(s, label)).map(locate),
-            source:
-              'Projected detection tags. Multiple tags can describe one object. Confidence refers to identification only.',
+            physicalCount: null,
+            countNote:
+              'Each reviewed landmark represents a distinct observed point. Floor membership never verifies a physical count. Distinct fixtures elsewhere remain unknown.',
+            source: s.reference
+              ? 'Manually matched multi-view landmarks. Grouped tags are observations of one feature. Near-boundary placement is uncertain.'
+              : 'Projected detection tags. Multiple tags can describe one object. Confidence refers to identification only.',
           },
         }
       }
@@ -271,6 +364,7 @@ export async function loadEvidence(file: string) {
         const { from, to } = distance.parse(input)
         if (from === undefined && to === undefined)
           return { value: { ...base, ceilingHeightM: s.ceilingHeightM ?? null, walkAreaM2: s.areaM2 ?? null } }
+        if (s.unaligned) return { error: 'Cannot measure tags across unregistered tracking segments.' }
         if (!from || !to) return { error: 'Specify both from and to, or neither.' }
         const a = match(s, from),
           b = match(s, to)
@@ -287,11 +381,15 @@ export async function loadEvidence(file: string) {
             from: locate(first),
             to: locate(second),
             planarDistanceM: round(Math.hypot(first.u - second.u, first.v - second.v)),
+            ...(s.reference
+              ? { landmarkDistanceM: Number(Math.hypot(first.u - second.u, first.v - second.v).toFixed(6)) }
+              : {}),
             ...(first.up != null && second.up != null
               ? { spatialDistanceM: round(Math.hypot(first.u - second.u, first.v - second.v, first.up - second.up)) }
               : {}),
-            basis:
-              'Between selected tag points. Planar distance excludes height. Spatial distance includes it. Object edges and walking paths are unknown.',
+            basis: s.reference
+              ? 'Reviewed landmarks only. No appliance edge, aisle clearance or fit can be inferred.'
+              : 'Between selected tag points. Planar distance excludes height. Spatial distance includes it. Object edges and walking paths are unknown.',
           },
         }
       }
