@@ -11,7 +11,8 @@
  *     GET /worlds/:slug/frames/:scanId prints when that session has no folder.
  *   - The Origin header of a request the server refuses. A header cannot carry a line break or ESC (Node answers 400),
  *     but it can carry the C1 controls, bytes 0x80 to 0x9f, and U+009B is a one-character CSI.
- *   - scripts/logs-watch.mjs: a record's level and msg, read from client-logs.jsonl.
+ *   - scripts/logs-watch.mjs: a record's level and msg, read from client-logs.jsonl. And on /events, an entry whose ts
+ *     no Date can hold, which used to end the watcher.
  */
 import { assert, assertEquals } from './assert.ts'
 import { type RunningServer, startServer } from './server_core_harness.ts'
@@ -221,6 +222,47 @@ test('logs-watch prints a record level and msg on one line with control characte
   } finally {
     watcher.kill('SIGTERM')
     await exited
+    await fs.rm(dir, { recursive: true }).catch(() => undefined)
+  }
+})
+
+test('logs-watch prints an entry whose ts no Date can hold under the time it arrived, and keeps running', async () => {
+  const server = await startServer({ CLIENT_LOGS_BROADCAST: '1' })
+  const dir = await makeTempDir({ prefix: 'logs-watch-' })
+  const watcher = spawn(
+    process.execPath,
+    [fileURLToPath(new URL('scripts/logs-watch.mjs', REPO_ROOT)), `ws://127.0.0.1:${server.port}/events`],
+    { cwd: dir, stdio: ['ignore', 'pipe', 'pipe'] },
+  )
+  let output = ''
+  watcher.stdout.on('data', (chunk: Buffer) => (output += chunk.toString('utf8')))
+  watcher.stderr.on('data', (chunk: Buffer) => (output += chunk.toString('utf8')))
+  const exited = new Promise<void>((resolve) => watcher.on('exit', () => resolve()))
+  const until = async (what: string, check: () => boolean): Promise<void> => {
+    const deadline = Date.now() + 10_000
+    while (!check()) {
+      if (Date.now() > deadline || watcher.exitCode !== null) throw new Error(`logs-watch never ${what}. Its output:\n${output}`)
+      await new Promise((resolve) => setTimeout(resolve, 25))
+    }
+  }
+  try {
+    await until('connected', () => output.includes('Connected'))
+    const reply = await server.post('/client-logs', {
+      entries: [
+        { ts: 1e20, level: 'constructor', msg: 'far-future' },
+        { ts: Date.UTC(2026, 11, 21, 10, 20, 30), level: 'log', msg: 'next-entry' },
+      ],
+    })
+    assertEquals(reply.status, 204, reply.text)
+    await until('printed the entry after it', () => output.includes('next-entry'))
+
+    const line = output.split('\n').find((candidate) => candidate.includes('far-future')) ?? ''
+    assert(/^\[\d\d:\d\d:\d\d\] \S+ constructor far-future\u001b\[0m$/.test(line), `not printed under a time: ${JSON.stringify(line)}`)
+    assertEquals(watcher.exitCode, null, `logs-watch exited:\n${output}`)
+  } finally {
+    watcher.kill('SIGTERM')
+    await exited
+    await server.stop()
     await fs.rm(dir, { recursive: true }).catch(() => undefined)
   }
 })

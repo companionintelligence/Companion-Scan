@@ -26,9 +26,19 @@ const WS_URL = raw.replace(/^http/, 'ws').replace(/\/$/, '') + (raw.includes('/e
 const JSONL_PATH = 'scans/client-logs.jsonl'
 const COLORS = { warn: '\x1b[33m', error: '\x1b[31m', reset: '\x1b[0m' }
 
+/**
+ * The time of day an entry is printed under. A phone may send any finite number as its `ts`, and one past what a Date
+ * holds (1e20) makes toISOString throw, which would end this script. Such an entry gets the time it arrived.
+ */
+function timeOf(e) {
+  const sent = new Date(e.ts ?? e.at ?? Date.now())
+  return (Number.isNaN(sent.getTime()) ? new Date() : sent).toISOString().slice(11, 19)
+}
+
 function printEntry(e) {
-  const time = new Date(e.ts ?? e.at ?? Date.now()).toISOString().slice(11, 19)
-  const color = COLORS[e.level] ?? ''
+  const time = timeOf(e)
+  // Own keys only: a level such as `constructor` is the phone's text, not a colour.
+  const color = Object.hasOwn(COLORS, e.level) ? COLORS[e.level] : ''
   const text = [e.ip ?? '?', e.level ?? 'log', e.msg ?? ''].map(escapeControlChars).join(' ')
   process.stdout.write(`${color}[${time}] ${text}${COLORS.reset}\n`)
 }
