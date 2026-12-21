@@ -389,9 +389,11 @@ export async function loadEvidence(file: string) {
             physicalCount: null,
             physicalCountStatus: 'unknown',
             verifiedPhysicalCountAvailable: false,
+            verifiedCountStatus: 'unknown',
+            numericCountSupported: false,
             countNote: hasFaucet
-              ? 'No sink count has been verified in these observations. A faucet location cannot establish the number of sinks. The total is unknown even if the point projects inside the floor.'
-              : 'The total is unknown. Tags, group sizes and projected floor positions cannot establish how many physical objects exist.',
+              ? 'Verified sink count and physical total are both unknown. Every numeric count, including zero, is unsupported. The reviewed feature is a faucet location.'
+              : 'Verified count and physical total are both unknown. Every numeric count, including zero, is unsupported. Tags and floor positions only describe observations.',
             objects: observations,
             projectionNote:
               'Signed floor patch offset in metres, positive inward. Floor patches may end at furniture. Nearby surfaces describe position only.',
@@ -505,7 +507,7 @@ export async function loadEvidence(file: string) {
     ),
     tool(
       'object_locations',
-      'Read selected observations by label or tag ID in local metres. For counts use physicalCountStatus. Unknown means no verified total, including across scans. Never count markers or floor hits.',
+      'Read selected observations by label or tag ID in local metres. For quantity questions, report verifiedCountStatus exactly. If unknown, never give a number, including zero. Never count markers or floor hits.',
       find,
     ),
     tool(
