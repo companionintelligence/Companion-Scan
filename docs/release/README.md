@@ -27,9 +27,12 @@ npm run test:companion:sim
 npm run test:webxr:sim
 npm run build
 node scripts/release/check-web.mjs dist
+node scripts/release/check-pwa.mjs dist
 ```
 
 The [manual workflow](../../.github/workflows/release-rehearsal.yml) uses Node 24 for the browser download. It runs the browser jobs separately, uses local test accounts and saves only an aggregate fixture receipt. A missing group, skipped case, timeout, malformed summary or failed test blocks the fixture run. A dirty checkout is recorded. Reproduce on a clean commit before handing off. The browser jobs report separately in Actions. Quest SDK notice checks run after the Gradle build has resolved the actual AARs in [Quest release](../../.github/workflows/quest-release.yml). A receipt covers just the [listed fixtures](../../scripts/release/rehearse.mjs).
+
+The [offline browser check](../../scripts/release/check-pwa.mjs) installs the built service worker in a clean Chromium profile, warms the scanner, stops the server and reloads offline. It covers shell availability only. Separately test queued image uploads, account expiry and conflict recovery before promising offline saves.
 
 Run the [full simulation](../SIMULATION.md), the [load sweep](device-load.md) and [server CI](../../.github/workflows/server-ci.yml) too. For any model claims, retain input identifiers, model and worker versions, false positives, misses and a held-out view. A mock answer or a generated room demonstrates the interface only.
 

@@ -65,3 +65,8 @@ jobs:
         with:
           node-version-file: .node-version
       - run: npm run test:${{ matrix.suite }}:sim
+      - name: Reload the built scanner with the local server stopped
+        if: matrix.suite == 'webxr'
+        run: |
+          npm run build
+          node scripts/release/check-pwa.mjs dist
