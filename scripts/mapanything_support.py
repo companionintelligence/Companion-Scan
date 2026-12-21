@@ -60,6 +60,8 @@ def supported_planes(anchors, prediction, *, fill):
     require(anchors.shape == prediction.shape and anchors.ndim == 2, 'Mismatched depth grids')
     common = (anchors > 0) & (prediction > 0)
     ratio = np.divide(anchors, prediction, out=np.zeros_like(anchors, dtype=float), where=common)
+    padded = np.pad(common.astype('float32'), 1)
+    height, width = common.shape
     fitted = np.zeros_like(ratio)
     # Extending the precision cloud requires surrounding support. A dense
     # correction can tolerate one unavailable quadrant on an existing ray.
@@ -82,10 +84,13 @@ def supported_planes(anchors, prediction, *, fill):
         valid &= (plane > 0) & (deviation*prediction <= tolerance) & (np.abs(proposal-plane) < tolerance)
         n = w // 2
         quadrants = np.zeros_like(common, dtype='uint8')
-        for anchor in ((0, 0), (0, n-1), (n-1, 0), (n-1, n-1)):
-            area = cv2.boxFilter(common.astype('float32'), -1, (n, n), anchor=anchor,
+        # Take a box starting one pixel beyond both centre axes. A sample
+        # on the centre column cannot establish support on the right or left.
+        for ox, oy in ((0, 0), (0, n-1), (n-1, 0), (n-1, n-1)):
+            area = cv2.boxFilter(padded, -1, (n, n), anchor=(ox, oy),
                                  normalize=False, borderType=cv2.BORDER_CONSTANT)
-            quadrants += area >= (5 if fill else 3)
+            x, y = (0 if ox else 2), (0 if oy else 2)
+            quadrants += area[y:y+height, x:x+width] >= (5 if fill else 3)
         keep = valid & (quadrants >= (4 if fill else 3)) & (fitted == 0)
         fitted[keep] = plane[keep]
     return fitted

@@ -69,6 +69,15 @@ class Support(unittest.TestCase):
         images = [np.roll(sharp, offset, axis=1) for offset in (9, 0, -9)]
         filled = support.repair(rows, images, anchors, predicted)
         self.assertAlmostEqual(filled[96, 96], 2.)
+        # Even a perfect reprojection cannot use centre-axis anchors as
+        # evidence on both sides of an unsupported image half.
+        for axis in np.indices(anchors.shape):
+            for unsupported in (axis > 96, axis < 96):
+                boundary = predicted.copy()
+                boundary[unsupported] = 0
+                boundary[96, 96] = 0
+                self.assertEqual(support.supported_planes(boundary, predicted, fill=True)[96, 96], 0)
+                self.assertEqual(support.repair(rows, images, boundary, predicted)[96, 96], 0)
 
     def test_append_never_replaces_stereo_or_duplicates_a_voxel(self):
         points = np.array([[1., 1, 1], [2., 2, 2]])
@@ -80,6 +89,24 @@ class Support(unittest.TestCase):
         np.testing.assert_array_equal(rgb[:2], colors)
         self.assertEqual(len(after), 3)
         self.assertEqual(meta['sweeps'][1], dict(indices=[1, 2, 3], offset=2, count=1, estimatedFill=True))
+
+    def test_scorer_refuses_missing_or_repeated_headings_even_when_both_clouds_match(self):
+        groups = [[1, 2, 3], [4, 5, 6], [7, 8, 9]]
+        a, b, c = (dict(indices=g) for g in groups)
+        refusal = dict(c, reason='No texture')
+        meta = dict(sweeps=[a, b], rejected=[refusal])
+        self.assertEqual(compare.headings(meta, groups),
+                         dict(accepted=[2, 5], rejected=[dict(index=8, reason='No texture')]))
+        for sweeps in ([a], [b, b], [a, c], [b, a]):
+            with self.assertRaisesRegex(ValueError, 'sweep'):
+                compare.headings(dict(meta, sweeps=sweeps), groups)
+        for invalid in ([], [c], [refusal, refusal]):
+            with self.assertRaisesRegex(ValueError, 'sweep'):
+                compare.headings(dict(meta, rejected=invalid), groups)
+        fill = dict(a, estimatedFill=True)
+        for extra in ([], [fill], [fill, fill]):
+            with self.assertRaisesRegex(ValueError, 'repair'):
+                compare.headings(dict(meta, sweeps=[a, b, *extra]), groups, repaired=True)
 
     def test_two_synthetic_sweeps_run_without_references_and_refuse_stale_depth(self):
         with tempfile.TemporaryDirectory() as tmp:
