@@ -5,9 +5,10 @@
  *
  * tests/unit/server/keyframe_routes.test.ts holds what POST /sessions/:id/keyframes answers for a meta over the cap.
  */
-import { assert, assertEquals, assertFalse } from './assert.ts'
+import { assert, assertEquals, assertFalse, assertStringIncludes } from './assert.ts'
 import { KEYFRAME_FILE_RE, KEYFRAME_META_MAX_BYTES, writeKeyframe } from '../../../server/wp-a-keyframes.ts'
 import { makeTempDir } from '../../../server/fs_util.ts'
+import { depthDescriptor, png16 } from './png16.ts'
 import * as fs from 'node:fs/promises'
 import { test } from 'node:test'
 
@@ -127,6 +128,26 @@ test('the cap measures what the line keeps: the depth fields of a meta are the s
     const [line] = await lines(dir)
     assertEquals(line!['depthDropped'], 'meta.depth came without a depth file')
     assertFalse('depth' in line!)
+  })
+})
+
+test('a measured depth map refused for its record puts none of the record on the line', async () => {
+  await withSessionDir(async (dir) => {
+    // `depth` does not count against the cap, so a long string in it must not reach the line through `depthDropped`.
+    const long = 'x'.repeat(4 * KEYFRAME_META_MAX_BYTES)
+    const meta = { index: 0, depth: depthDescriptor({ width: long }) }
+    const outcome = await writeKeyframe(dir, {
+      name: 'kf-00000.jpg',
+      bytes: new Uint8Array(FRAME_BYTES),
+      meta,
+      maxBytes: 1 << 30,
+      fileName: KEYFRAME_FILE_RE,
+      depth: { part: new Blob([png16(4, 3, () => 1000)]), meta: null, descriptor: meta.depth },
+    })
+    assertEquals(outcome, 'written')
+    const text = await fs.readFile(`${dir}/keyframes.jsonl`, 'utf8')
+    assert(Buffer.byteLength(text) < 1024, `a short line, not ${Buffer.byteLength(text)} bytes`)
+    assertStringIncludes(String((await lines(dir))[0]!['depthDropped']), 'the PNG is 4 by 3')
   })
 })
 
