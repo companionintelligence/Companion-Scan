@@ -155,5 +155,5 @@ test('More\'s Record a person here is unavailable, with A14b1\'s line, while the
   assert.ok(started > 0 && redraw > started && redraw < main.indexOf('  store.startArRun()\n'))
   // And again once AR has stopped under the scan.
   const failed = main.slice(main.indexOf('    provider.onSessionFailed((failure) => {'), started)
-  assert.match(failed, /arStopped = true\n\s+autoCapture\.paused = true\n(\s+\/\/.*\n)*\s+if \(!clipRecorder\) setPersonCaptureUI\(false, ''\)\n/)
+  assert.match(failed, /arStopped = true\n\s+locationWatch\.end\(\)\n\s+autoCapture\.paused = true\n(\s+\/\/.*\n)*\s+if \(!clipRecorder\) setPersonCaptureUI\(false, ''\)\n/)
 })
