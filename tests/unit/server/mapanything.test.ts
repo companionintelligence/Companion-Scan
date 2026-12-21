@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { mkdir, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { mapSequence, stageMapEstimate } from '../../../server/room/mapanything.ts'
 import { roomDownloads, type RoomJob } from '../../../src/explore/room-job.ts'
@@ -42,6 +42,19 @@ test('candidate requires overlapping translation in one calibrated epoch, never 
     stageMapEstimate('.', AbortSignal.abort(), { python: '/no-process', weights: '/opt', device: 'cpu' }),
     { name: 'AbortError' },
   )
+})
+
+test('calibrated Quest JPEGs enter a single posed run, with a hard boundary on restart', async () => {
+  const path = new URL('../../../meta/app/src/test/resources/quest-keyframe.json', import.meta.url)
+  const frame = JSON.parse(await readFile(path, 'utf8'))
+  const rows = [7, 8, 9].map((index) => ({
+    ...frame,
+    index,
+    file: row(index).file,
+    pose: { ...frame.pose, position: { ...frame.pose.position, x: frame.pose.position.x + (index - 7) / 10 } },
+  }))
+  assert.deepEqual(mapSequence(rows), rows)
+  assert.deepEqual(mapSequence([...rows.slice(0, 2), { ...rows[2], arRunId: 'quest-test-2' }]), [])
 })
 
 const name = '1234_LivingRoom.glb'

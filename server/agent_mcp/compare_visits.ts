@@ -8,7 +8,7 @@ import { comparable, measuredMemory, nearbySightings } from './nearby_memory.ts'
 import { THING_MOVED_MIN_M } from '../thing_match.ts'
 import { figureSchema, lowestConfidence, pageOf, round, weakestBasis } from './answer_contract.ts'
 import type { PlaceSource, SpatialToolHelpers } from './mcp_server.ts'
-import { frameUnits, lengthFigure, placeObjects, scanLabel, walkEnds, type ScanInput } from './place_facts.ts'
+import { lengthFigure, placeObjects, scanLabel, walkEnds, type ScanInput } from './place_facts.ts'
 
 const selector = z.string().trim().min(1).max(256).optional()
 const query = z.strictObject({
@@ -60,8 +60,7 @@ export function compareVisits(world: WorldProject, inputs: ScanInput[], args: Qu
   if (!a || !b || time(a) >= time(b) || areaOf(a) !== areaOf(b) || (a.scan.sessionId && a.scan.sessionId === b.scan.sessionId)) {
     return unavailable('Choose two distinct, dated walks in the same filed Area, earlier first. Autosaves of the same walk do not count.')
   }
-  if (!comparable(a) || !comparable(b) || frameUnits([a, b]) !== 'm' ||
-    (a.scan.calibrationFrameId && b.scan.calibrationFrameId && a.scan.calibrationFrameId !== b.scan.calibrationFrameId)) {
+  if (!comparable(a, world) || !comparable(b, world) || a.scan.calibrationFrameId !== b.scan.calibrationFrameId) {
     return unavailable('Both visits need verified metric placement in the same Place frame. Check alignment and calibration in the editor.')
   }
 
@@ -102,7 +101,8 @@ export function compareVisits(world: WorldProject, inputs: ScanInput[], args: Qu
   const priority = (comparison: string) => comparison === 'position-differs' ? 0 : comparison === 'observed-in-both' ? 2 : 1
   rows.sort((x, y) => (editor ? priority(x.comparison) - priority(y.comparison) : 0) ||
     (x.id < y.id ? -1 : x.id === y.id ? 0 : 1))
-  const revision = createHash('sha256').update(JSON.stringify([world.shareSlug, ref(a), ref(b), rows])).digest('hex').slice(0, 32)
+  const revision = createHash('sha256').update(JSON.stringify([world.shareSlug, world.georefVersion,
+    world.georeference?.anchorRef, a.scan.calibrationFrameId, ref(a), ref(b), rows])).digest('hex').slice(0, 32)
   const offset = args.offset ?? 0
   if ((offset > 0 || args.revision) && args.revision !== revision) return unavailable('Comparison changed or the page lacks its revision. Restart at offset 0 without revision.')
   const page = pageOf(rows, offset, args.limit ?? 25)
@@ -178,7 +178,9 @@ export function registerCompareVisits(server: McpServer, source: PlaceSource, he
       .map(s => [s.scan.scanId, s]))
     const inventory = placeObjects(world, inputs)
     const near = args.near
-    const points = near ? measuredMemory(world.worldId, inventory, inputs, ends) : []
+    // Never let either endpoint cross scans on the strength of an obsolete calibration alone.
+    const shared = new Set(inputs.filter(input => comparable(input, world)).map(input => input.scan.scanId))
+    const points = near ? measuredMemory(world.worldId, inventory, inputs, ends, shared) : []
     const anchor = near && points.find(p => p.scan === near.scan && p.objectId === near.objectId)
     const neighbours = near && anchor ? nearbySightings(points, anchor, near.radiusM, start, end) : []
     const ranked = new Map(neighbours.map(({ point, distance }, rank) => [point.id, { rank, distance, point }]))
@@ -194,13 +196,14 @@ export function registerCompareVisits(server: McpServer, source: PlaceSource, he
         const source = input.scan.source
         return [{ ...ref(input), ...(hit ? { distance:hit.distance } : {}), id:object.id, label:object.label, ...evidence(s),
           source: source && ['video-ingest','photo-ingest','station-dome','session-stream','quest-passthrough'].includes(source) ? source : null,
-          deviceFamily: deviceFamily(input), confidence: s.confidence ?? null, needsReview: !!object.needsReview || !comparable(input) }]
+          deviceFamily: deviceFamily(input), confidence: s.confidence ?? null, needsReview: !!object.needsReview || !shared.has(s.scanId) }]
       })
     }).sort((a,b) => b.capturedAt.localeCompare(a.capturedAt) || a.observation.localeCompare(b.observation))
     const earliest = rows.at(-1)?.capturedAt
     const latest = rows[0]?.capturedAt
     if (near) rows.sort((a,b) => ranked.get(a.observation)!.rank - ranked.get(b.observation)!.rank)
-    const revision = createHash('sha256').update(JSON.stringify([world.shareSlug, near, anchor, args.objectId, args.area, args.deviceFamily,
+    const revision = createHash('sha256').update(JSON.stringify([world.shareSlug, world.georefVersion, world.georeference?.anchorRef,
+      near, anchor, args.objectId, args.area, args.deviceFamily,
       args.since, args.until, rows])).digest('hex').slice(0, 32)
     const offset = args.offset ?? 0
     const stale = (offset > 0 || !!args.revision) && args.revision !== revision
@@ -222,7 +225,8 @@ export function registerCompareVisits(server: McpServer, source: PlaceSource, he
         'These are dated scan observations. Missing observations cannot establish absence. Source describes capture mode only. Equal labels do not indicate the same object.',
         ...(near ? [
           'Distances are between measured points. They do not establish clearance, access or simultaneous presence.',
-          'Only verified metric sightings in this scan or the same filed Area and frame generation qualify. Positions needing review are excluded.',
+          'Only verified metric sightings qualify. Cross-visit distances need current calibrated placements in the same filed Area and frame generation.',
+          ...(anchor && !shared.has(anchor.scan) ? ['Showing this scan only. Review its Place alignment before comparing visits.'] : []),
           ...(!anchor ? ['Select one measured reference object and scan from object_history. Check alignment and review ambiguous matches.'] : []),
         ] : []),
         'Check uncertain matches in Things. Use compare_visits for measured changes between aligned scans.',

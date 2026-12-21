@@ -14,6 +14,7 @@ import { sessionFrameTags } from '../quest_frame_tags.ts'
 import { KEYFRAME_FILE_RE } from '../wp-a-keyframes.ts'
 import { retainedFrameTags } from '../../src/shared/quest-frame-tags.ts'
 import sharp from 'sharp'
+import { frameIdOf } from '../../src/world/frame-generations.ts'
 import type { ScaleKind } from '../../src/world/scale-mode.ts'
 import type { FloorPlanFile, FloorPlanUnits, PlaceArea, Project, ScanManifest, WorldProject } from '../../src/world/types.ts'
 import { redactForAssist } from '../assist/assist_redaction.ts'
@@ -164,6 +165,7 @@ function cameraPathOf(text: string | null): Pick<ScanInput, 'cameraPath' | 'mini
 export function createFilePlaceSource(deps: FilePlaceSourceDeps): PlaceSource {
   let placesCache: Promise<WorldProject[]> | null = null
   const worldFiles = new WeakMap<WorldProject, string>()
+  const registrations = new WeakMap<WorldProject, string>()
   const retainedFiles = new WeakMap<ScanInput, { files: string[]; floor: string | null; poses: string | null }>()
   const scansCache = new Map<string, Promise<ScanInput[]>>()
   const readFloor = (base: string) => snapshot(path.join(deps.scansDir, `${base}.floor-plan.json`))
@@ -211,8 +213,20 @@ export function createFilePlaceSource(deps: FilePlaceSourceDeps): PlaceSource {
     return dir
   }
 
+  // A world file can lag the Place registry, even for a Place never registered onto a map.
+  // Capture just the generation and version numbers. Never copy a Place's reference photos.
+  function registration(projectId: string, projects: readonly Project[]) {
+    const matches = projects.filter(project => project?.projectId === projectId)
+    if (matches.length !== 1) return null
+    const place = matches[0]!
+    return { frame: frameIdOf(place.spatialFrame), revision: place.spatialFrameRevision ?? 0,
+      anchor: place.georeference?.anchorRef, version: place.georefVersion ?? 0 }
+  }
+
   async function scanInputs(world: WorldProject): Promise<ScanInput[]> {
     const inputs: ScanInput[] = []
+    const current = world.projectId ? registration(world.projectId, await places()) : null
+    registrations.set(world, JSON.stringify(current))
     for (const scan of world.scans) {
       if (typeof scan?.filename !== 'string' || /[\\/]/.test(scan.filename) || scan.filename.startsWith('.')) continue
       const deleting = deps.beingDeleted?.(scan) ?? null
@@ -235,6 +249,9 @@ export function createFilePlaceSource(deps: FilePlaceSourceDeps): PlaceSource {
       const photoTags = await retainedTags(session, fields, scan, files)
       const input: ScanInput = {
         scan,
+        ...(world.projectId && (!current || current.version !== (world.georefVersion ?? 0) ||
+          current.anchor !== world.georeference?.anchorRef || (current.frame && current.frame !== scan.calibrationFrameId))
+          ? { registrationStale: true } : {}),
         meta: fields,
         floorPlan: floorPlanOf(floor.text),
         ...cameraPathOf(poses.text),
@@ -308,9 +325,14 @@ export function createFilePlaceSource(deps: FilePlaceSourceDeps): PlaceSource {
       if (JSON.stringify(files) !== JSON.stringify(original.files)) return false
       if (JSON.stringify(await retainedTags(dir, meta ?? {}, scan, files)) !== JSON.stringify(input.photoTags ?? [])) return false
     }
+    if (world.projectId) {
+      const registry = await deps.readPlaces().catch(() => undefined)
+      if (registry === undefined || registrations.get(world) !== JSON.stringify(registration(world.projectId, registry ?? []))) return false
+    }
     const file = worldFiles.get(world)
     const fresh = file ? await readJson(file) as WorldProject | null : await deps.findWorld(world.shareSlug)
     if (!fresh || fresh.worldId !== world.worldId || fresh.shareSlug !== world.shareSlug || fresh.projectId !== world.projectId ||
+      fresh.georefVersion !== world.georefVersion || fresh.georeference?.anchorRef !== world.georeference?.anchorRef ||
       !Array.isArray(fresh.scans) || JSON.stringify(fresh.editPatches) !== JSON.stringify(world.editPatches) ||
       JSON.stringify(fresh.sceneGraph) !== JSON.stringify(world.sceneGraph) ||
       JSON.stringify(fresh.things) !== JSON.stringify(world.things) ||

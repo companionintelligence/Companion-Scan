@@ -22,6 +22,8 @@ import {
   type PlaceSource,
 } from '../../../server/agent_mcp/mcp_server.ts'
 import type { ScanInput } from '../../../server/agent_mcp/place_facts.ts'
+import { compareVisits } from '../../../server/agent_mcp/compare_visits.ts'
+import { placementTransform } from '../../../src/world/scan-placement.ts'
 import { sceneBrief, SCENE_TASKS, briefKind } from '../../../server/agent_mcp/scene_brief.ts'
 import { CONCLUSIONS, evaluatePractice } from '../../../src/shared/scene-practice.ts'
 import { buildSceneGraph } from '../../../server/scene_graph/graph.ts'
@@ -1406,4 +1408,79 @@ test('object_history.near binds the reference visit, then ranks measured sightin
   current = false
   const stale = await ask({ near })
   assert(stale.isError && !stale.structuredContent)
+})
+
+test('stale, moved and mixed-generation visits retain only same-scan evidence and cannot be used for displacement', async t => {
+  const world = structuredClone(FLAT)
+  const inputs = structuredClone(INPUTS['flat']!)
+  for (const { scan } of inputs) {
+    scan.calibrationFrameId = 'frame-1'
+    scan.calibratedLocalToWorld = [...scan.localToWorld]
+  }
+  const client = await connect({ source: { ...fakeSource([world]), scans: async () => inputs } })
+  t.after(() => client.close())
+  const history = async (args: Structured = {}) => structured(await client.callTool({ name: 'object_history', arguments: args }))
+  const compare = async () => structured(await client.callTool({ name: 'compare_visits', arguments: {} }))
+  const drill = ((await history())['rows'] as Structured[]).find(row => row['label'] === 'drill')!
+  const near = { scan: drill['scan'], objectId: drill['id'], radiusM: 2 }
+  const normal = await history({ near, limit: 1 })
+  assertEquals(normal['total'], 2)
+  const pair = { earlierScan: 'flat-1', laterScan: 'flat-2' }
+  const editor = () => compareVisits(world, inputs, pair, true)
+  assertEquals(editor().status, 'available')
+  const signedFrame = (anchorRef: string) => ({ anchorRef }) as WorldProject['georeference']
+  const assertIsolated = async (which: string) => {
+    const result = await history({ near })
+    const rows = result['rows'] as Structured[]
+    assertEquals(rows.map(row => row['scan']), ['flat-1'], which)
+    assertEquals((rows[0]!['distance'] as Structured)['value'], 1.118, which)
+    assertEquals((await history({ near, revision: normal['revision'], offset: 1 }))['status'], 'unknown', which)
+    assertEquals((await compare())['status'], 'unknown', which)
+    assertEquals(editor().rows, [], which)
+  }
+  for (const input of inputs) {
+    const old = input.scan
+    input.registrationStale = true
+    await assertIsolated('the Place registry advanced before this world file')
+    delete input.registrationStale
+    const moved = [...old.localToWorld]
+    moved[12] = 0.1
+    for (const patch of [
+      { placementStale: true }, { geoOutlier: true }, { placementSource: 'grid' as const },
+      { placementSource: 'gps-compass' as const }, { calibrationFrameId: undefined },
+      { localToWorld: moved },
+    ]) {
+      input.scan = { ...old, ...patch }
+      await assertIsolated(old.scanId + ' / ' + JSON.stringify(patch))
+      const dated = (await history())['rows'] as Structured[]
+      if (!('calibrationFrameId' in patch))
+        assert(dated.filter(row => row['scan'] === old.scanId).every(row => row['needsReview']))
+    }
+    input.scan = old
+    const move = { patchId: 'move', scope: 'scan' as const, worldId: world.worldId, targetId: old.filename,
+      scanId: old.scanId, createdAt: '2026-12-02T12:00:00Z', transform: placementTransform(moved) }
+    world.editPatches = [move]
+    await assertIsolated('a live edit that has not been folded into the scan')
+    input.scan = { ...old, calibratedLocalToWorld: undefined }
+    await assertIsolated('a live edit with no stored calibrated placement')
+    input.scan = old
+    world.editPatches.push({ ...move, patchId: 'undo', revertsPatchId: 'move', transform: placementTransform(old.localToWorld) })
+    assertEquals(editor().status, 'available')
+    assertEquals((await history({ near }))['total'], 2)
+    world.editPatches = []
+  }
+  world.georeference = signedFrame('fresh-frame')
+  await assertIsolated('both visits use the old frame')
+  world.georeference = signedFrame('frame-1')
+  assertEquals(editor().status, 'available')
+  assertEquals((await history({ near }))['total'], 2)
+  const page = editor()
+  assert('revision' in page)
+  const ref = page.revision
+  world.georefVersion = 2
+  assertEquals(compareVisits(world, inputs, { ...pair, revision: ref }, true).status, 'unknown')
+  const scaled = [...inputs[0]!.scan.localToWorld]
+  scaled[0] = scaled[5] = scaled[10] = 1.0005
+  inputs[0]!.scan.localToWorld = scaled
+  assertEquals((await history({ near }))['rows'], [], 'a scaled scan cannot even prove a local distance')
 })
