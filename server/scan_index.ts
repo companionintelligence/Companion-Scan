@@ -24,6 +24,7 @@
 
 /** Mirrors `main.ts`'s `asString` — inlined so this module imports nothing from it. */
 import * as fs from 'node:fs/promises'
+import { isNotFound } from './fs_util.ts'
 
 function asString(value: unknown): string | null {
   return typeof value === 'string' && value.length > 0 ? value : null
@@ -67,9 +68,10 @@ export interface SessionIndex {
  *
  * Matches the behaviour the two previous sweeps shared: skip non-directories, swallow an
  * unreadable or unparseable `session.json` as "incomplete session dir", and swallow a
- * missing sessions directory entirely.
+ * missing sessions directory entirely. For ownership checks, a failed read could conceal the only record
+ * linking a scan to its owner. Only a genuinely absent record can be skipped in that mode.
  */
-export async function loadSessionIndex(sessionsDir: string): Promise<SessionIndex> {
+export async function loadSessionIndex(sessionsDir: string, options: { forOwnership?: boolean } = {}): Promise<SessionIndex> {
   const bySessionId = new Map<string, Record<string, unknown>>()
   const byGlb = new Map<string, Record<string, unknown>>()
   const byTakeId = new Map<string, string[]>()
@@ -84,6 +86,9 @@ export async function loadSessionIndex(sessionsDir: string): Promise<SessionInde
         const record = JSON.parse(
           await fs.readFile(`${sessionsDir}/${entry.name}/session.json`, 'utf8'),
         ) as Record<string, unknown>
+        if (options.forOwnership && (!record || typeof record !== 'object' || Array.isArray(record))) {
+          throw new Error('Invalid ownership record')
+        }
         bySessionId.set(entry.name, record)
         // Gated on the field already being present, not just on finalizedAt
         // being absent — a record with no keyframeCount at all was never
@@ -104,9 +109,13 @@ export async function loadSessionIndex(sessionsDir: string): Promise<SessionInde
           if (members) members.push(entry.name)
           else byTakeId.set(takeId, [entry.name])
         }
-      } catch { /* incomplete session dir */ }
+      } catch (error) {
+        if (options.forOwnership && !isNotFound(error)) throw error
+      }
     }
-  } catch { /* sessions dir missing */ }
+  } catch (error) {
+    if (options.forOwnership) throw error
+  }
 
   // `session.json`'s `keyframeCount` is written twice: 0 at creation
   // (POST /sessions), and the real count only by POST /sessions/:id/finalize.

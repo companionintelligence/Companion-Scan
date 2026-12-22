@@ -25,6 +25,7 @@ import com.companionintelligence.scan.quest.vision.VisionStatus
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
+import java.util.UUID
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.Executors
 import java.util.concurrent.FutureTask
@@ -113,6 +114,7 @@ class CaptureController(
         sceneGraph.snapshot(nowNs)?.takeIf { capturing && calibration != null && it.epoch == epochs.current() }
 
     @Volatile private var sweep = CaptureSweep()
+    private val sweepLock = Any()
     private val selector = KeyframeSelector()
     private val datasetGate = RateGate(DATASET_PERIOD_NS)
     private val visionGate = RateGate(VISION_PERIOD_NS)
@@ -239,7 +241,7 @@ class CaptureController(
         val generation = ++captureGeneration
         sceneGraph.begin(generation)
         trail.begin(generation)
-        sweep = CaptureSweep()
+        synchronized(sweepLock) { sweep = CaptureSweep() }
         visionGate.reset()
         preview = null
         taggedFrames.set(0)
@@ -327,6 +329,8 @@ class CaptureController(
 
     @Volatile private var lastDataset: Mq3dreconDatasetWriter? = null
     @Volatile private var datasetError: String? = null
+    // A generation is local to this controller. The nonce prevents joins across restarts.
+    private val runPrefix = UUID.randomUUID().toString()
     @Volatile private var captureGeneration = 0
 
     // Touched on the dataset thread only.
@@ -447,10 +451,14 @@ class CaptureController(
             selector.retryAfterEncodingFailure(frame.realtimeNs)
             return
         }
-        val queued = uploader.offer(jpeg) { index ->
+        // Keep the exposure metadata only. Do not retain a YUV frame while waiting for HTTP.
+        val timeMs = frame.realtimeNs / 1e6
+        val queued = uploader.offer(jpeg, onAcknowledged = {
+            creditView(generation, cal, cameraInScene, epoch, timeMs, intrinsics)
+        }) { index ->
             KeyframeMeta(
                 index = index,
-                timestampMs = frame.realtimeNs / 1e6,
+                timestampMs = timeMs,
                 capturedAtUnixMs = capturedAt,
                 pose = pose,
                 epoch = epoch,
@@ -458,13 +466,14 @@ class CaptureController(
                 sourceWidth = cal.streamWidth,
                 sourceHeight = cal.streamHeight,
                 distortion = cal.distortion,
+                arRunId = "$runPrefix-$generation",
+                fixedLensPose = cal.fixedFocus && cal.hasLensPose,
             ).toJson(tags)
         }
         if (!queued && generation == captureGeneration) selector.retryAfterEncodingFailure(frame.realtimeNs)
         if (queued && generation == captureGeneration) {
             if (tags.isNotEmpty()) taggedFrames.incrementAndGet()
             keyframesTaken.incrementAndGet()
-            sweep = sweep.including(cameraInScene, epoch, frame.realtimeNs / 1e6, intrinsics)
             trail.accept(generation, frame.realtimeNs, epoch, cameraInScene, intrinsics, tags, cal.hasLensPose)
         }
     }
@@ -484,6 +493,16 @@ class CaptureController(
         }
     }
 
+    // A late reply must never advance a new walk, a reopened camera or a new tracking frame.
+    private fun creditView(
+        generation: Int, cal: CameraCalibration, pose: RigidPose, epoch: Int, timeMs: Double, lens: PinholeIntrinsics?,
+    ) {
+        synchronized(sweepLock) {
+            if (generation != captureGeneration || calibration !== cal || epoch != epochs.current()) return
+            sweep = sweep.including(pose, epoch, timeMs, lens)
+        }
+    }
+
     private fun writeDatasetFrame(writer: Mq3dreconDatasetWriter, frame: YuvFrame) {
         try {
             // During an upload, only accepted keyframes advance the hint. For a local recording, use
@@ -495,7 +514,7 @@ class CaptureController(
                 val epoch = stableEpoch(frame.realtimeNs) ?: return
                 val camera = CoordinateConversions.cameraPoseInScene(head, current.lens.headFromCamera)
                 val intrinsics = current.lens.intrinsicsAt(frame)
-                sweep = sweep.including(camera, epoch, frame.realtimeNs / 1e6, intrinsics)
+                creditView(current.generation, current.lens, camera, epoch, frame.realtimeNs / 1e6, intrinsics)
                 trail.accept(current.generation, frame.realtimeNs, epoch, camera, intrinsics, emptyList(), current.lens.hasLensPose)
             }
         } catch (e: IOException) {

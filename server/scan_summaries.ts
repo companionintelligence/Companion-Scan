@@ -10,7 +10,8 @@
  * ## The index is the folder
  *
  * A summary is kept under the capture session it describes: `SUMMARIES_DIR/<sessionId>/<time>_<name>.md`. The upload
- * names the session (`sessionId`, a server session id: `SESSION_ID_RE`). A plain export made with no keyframe session
+ * names the session (`sessionId`, a server session id: `SESSION_ID_RE`). With sign-in on, a session another account made
+ * is refused, as for a scan's upload (main.ts madeByAnotherAccount). A plain export made with no keyframe session
  * names none (the scanner sends no client-local id), and is kept apart, in `SUMMARIES_DIR/unlinked/`, as it was always
  * accepted: nothing ties it to a scan, so only clear-all removes it. Refusing such an upload instead is the owner's
  * call (wave 14 ticket 0001, owner decision 4). Deleting a session's summaries is removing one folder, so they go wherever the

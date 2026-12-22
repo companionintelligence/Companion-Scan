@@ -80,8 +80,9 @@ test('no automatic transfer for a tail, a take, an empty or pre-enrollment walk,
   await writeFile(path, JSON.stringify(record))
   assert.equal((await legacy.finish({ registerScan: true, maskAutoEligible: true })).status, 200)
   assert.equal((await (await capture(server, auth)).finish({ glbFilename: filename })).status, 200)
+  // A tail of this account's own scan: finalize leaves out a name of another account's scan, so that would be no tail.
   const tail = await capture(server, auth)
-  assert.equal((await tail.finish({ followsGlbFilename: filename })).status, 200)
+  assert.equal((await tail.finish({ followsGlbFilename: await upload(server, auth) })).status, 200)
   assert.equal((await tail.finish({ registerScan: true })).status, 200)
   assert.equal((await (await capture(server, auth, 0)).finish({ registerScan: true })).status, 200)
   assert.equal((await (await capture(server, auth, 2, true)).finish({ registerScan: true })).status, 200)

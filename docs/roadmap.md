@@ -4,6 +4,12 @@ The first release goal is a walk someone can **save, reopen and question**. A se
 
 [System architecture](architecture.md) · [Screen gallery](images/screens/current/README.md) · [Simulator rehearsals](product/SCANNER_REHEARSALS.md) · [Hardware evidence](targets/README.md) · [Exploratory pilots](#later--exploratory)
 
+## Spatial research priorities
+
+[Review the December 21 decisions and acceptance exercise](pipelines/spatial-research-decisions.md). P0 pairs a targeted second look with dated, scoped retrieval and an independent training check. Track equal-ray correction separately from added stereo samples. P1 tests streaming pose, masked splat training, editable scene export and mesh inspection on copies. Keep generated views separate from observations.
+
+The [ViPE, MoGe and ROSA review](pipelines/pose-depth-and-ask.md) adds a Corridor exercise. First have Ask explain which doorway still needs a photo. Guide the next view using available depth edges. Test pose recovery separately on continuous video with withheld tracking intervals.
+
 ## Release gates
 
 **Scope of the December 20 review.** The baseline at `48065872` includes [camera exchange and voice changes](https://github.com/companionintelligence/Companion-Scan/pull/591) and [Ask claim checks](https://github.com/companionintelligence/Companion-Scan/pull/592). The local candidate through `b994b45b` adds [kit calculations](../tests/unit/server/scene_agent_inventory.test.ts), [one-turn live comparison](../tests/mock-rescan-guide.spec.ts) and [saved-walk practice](../tests/unit/server/agent_mcp_server.test.ts). Check the installed client and server revisions before using these examples. [Instructor approval, assignments and transfer testing](product/SCENE_COACH.md) remain proposals.
@@ -305,6 +311,10 @@ explain its next action without exposing a token. Extend the
 ## Later / Exploratory
 
 Promote a pilot only when its exit check passes. Keep the existing manual path available on every refusal. “Implemented” below means a change with a regression test in this branch. Physical trials, hosted services and third-party integrations require separate evidence.
+
+### Design and rehearsal
+
+Use the [design and rehearsal gates](pipelines/spatial-research-decisions.md#what-to-build-and-how-to-test-it) before trying parametric design proposals or simulated viewpoints. Start with typed dimensions, an isolated copy, a preview and undo. Retain the original evidence for review.
 
 ### Field and workspace experiments
 

@@ -1,0 +1,35 @@
+{
+  "index": 7,
+  "timestamp": 123456.789,
+  "capturedAt": 1763900000123,
+  "pose": {
+    "position": {
+      "x": 0.1,
+      "y": 1.6,
+      "z": -0.3
+    },
+    "rotation": {
+      "x": 0.0,
+      "y": 0.3826834,
+      "z": 0.0,
+      "w": 0.9238795
+    }
+  },
+  "epoch": 0,
+  "arRunId": "quest-test-1",
+  "scaleMode": "native-metric",
+  "intrinsics": {
+    "fovYDeg": 57.88478318343501,
+    "aspect": 1.3333333333333333,
+    "width": 1280,
+    "height": 960,
+    "sourceWidth": 1280,
+    "sourceHeight": 960,
+    "fx": 870.0,
+    "fy": 868.0,
+    "cx": 641.0,
+    "cy": 479.0,
+    "perFrame": true,
+    "calibrationSource": "camera2-fixed-focus"
+  }
+}

@@ -59,6 +59,18 @@ class GeometryTests(unittest.TestCase):
                                   maskPng=base64.b64encode(buf.getvalue()).decode()))
         self.frames.append(dict(file=row["file"], width=40, height=40, sha256=image_sha, instances=instances))
 
+    def test_registered_mask_does_not_vote_for_its_own_source(self):
+        self.add_frame()
+        self.add_frame(x=1.03, image_sha="b"*64)
+        for item, source in zip(self.frames[1]["instances"], ("registered:kf-00000.jpg", "detail:branch")):
+            item["confirmation"] = source
+        tags = lift(self.folder, self.frames)
+        self.assertEqual(len(tags), 2)
+        for tag in tags:
+            self.assertEqual(list(tag["views"]), ["kf-00000.jpg"])
+            self.assertTrue(all(cell[-1] == 1 for cell in tag["cells5cm"]))
+        self.assertEqual(len(self.frames[1]["instances"]), 2)
+
     def test_crosscheck_agreement_needs_two_independent_photos(self):
         from room_crosscheck import combine, review_groups
         import copy

@@ -9,6 +9,7 @@ import hashlib
 import io
 from itertools import zip_longest
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -674,6 +675,50 @@ def _replaceable_repeat(selected, focus, threshold):
     return min(repeats, key=lambda d: d["confidence"], default=None)
 
 
+def _shore_candidates(selected, labels, width, height):
+    """Find ambiguous foreground paths meeting the waterline, and low vegetation."""
+    water = [d["bbox"] for d in selected if d["label"] == "water" and d["confidence"] >= .45]
+    targets = {}
+    for i, item in enumerate(selected):
+        if item["confidence"] >= .5 or item.get("needsAnotherView"):
+            continue
+        x, y, w, h = item["bbox"]
+        if (item["label"] == "path" and y+h >= .9*height and w >= .3*width and h >= .25*height
+                and any(a <= x+w+.1*width and x <= a+c+.1*width and b <= y <= b+d+.1*height
+                        for a, b, c, d in water)):
+            targets[i] = ("paved ramp", "ramp")
+        elif (item["label"] == "tree" and "bush" in labels and w >= 1.2*h and h <= .3*height
+              and min(x, y, width-x-w, height-y-h) > .02*min(width, height)):
+            targets[i] = ("low bush", "bush")
+    return targets if any(name == "ramp" for _, name in targets.values()) else {}
+
+
+def _contrast_shore(selected, targets, detections, focus):
+    """Keep the original geometry. Only change a label with independent, local support."""
+    revised = list(selected)
+    for i, (phrase, label) in targets.items():
+        if revised[i].get("needsAnotherView"):
+            continue
+        item = selected[i]
+        matched = [d for d in detections if _box_iou(item, d) >= .8]
+        best = max(matched, key=lambda d: d["confidence"], default=None)
+        if (not best or best["label"] != phrase or best["confidence"] < max(.4, .9*item["confidence"])
+                or any(d["label"] == label and _box_iou(item, d) > .65 for d in revised)):
+            continue
+        revised[i] = dict(item, label=label, confidence=best["confidence"])
+        # The score came from a second query. Only a requested focus can
+        # count as a focused hit; a nearby bush may be incidental evidence.
+        if label in focus:
+            revised[i]["focusLabel"] = label
+        # The original label's weaker duplicate would otherwise bypass
+        # same-class mask review after its primary gets a more specific name.
+        for j, other in enumerate(revised):
+            if (other["label"] == item["label"] and other["confidence"] < item["confidence"]
+                    and _box_iou(item, other) >= .6):
+                revised[j] = dict(other, needsAnotherView=True)
+    return revised
+
+
 def _prompt_boxes(raw, labels, threshold, detector, focus):
     recover = focus and isinstance(detector, KeyframeDetector) and .1 < threshold <= .5
     cutoff = max(.1, .8 * threshold) if recover else threshold
@@ -705,9 +750,21 @@ def _prompt_boxes(raw, labels, threshold, detector, focus):
                     and any(d["label"] == label and d["confidence"] >= .5 for d in selected)
                     and not any(name == label for _, _, name in weak)):
                 continue
-        w, h, detections, _ = _prompt_boxes(raw, [label], threshold, detector, ())
+        targets = _shore_candidates(selected, labels, width, height) if recover and label == "ramp" else {}
+        query = [label]
+        if targets:
+            # Contrast a launch slope with an ordinary path using the existing
+            # focus pass. A generic "ramp" alone can also select the beach.
+            query = ["paved ramp", "sloped path"]
+            if any(name == "bush" for _, name in targets.values()):
+                query.append("low bush")
+        w, h, detections, _ = _prompt_boxes(raw, query, threshold, detector, ())
         if (w, h) != (width, height):
             raise ValueError("Focused detection dimensions changed")
+        if targets:
+            selected = _contrast_shore(selected, targets, detections, focus)
+            repeat = _replaceable_repeat(selected, focus, threshold)
+            continue
         # A near-identical box under another label usually gets suppressed
         # downstream. Let a distinct subject take the limited decoder slot.
         groups.append([dict(d, focusLabel=label) for d in detections
@@ -834,9 +891,11 @@ def review_broad_overlaps(kept):
             active.append((item, pixels))
 
 
-def grounded(raw, labels, threshold, detector, processor, model, device, *, record_proposal=False, focus=()):
+def grounded(raw, labels, threshold, detector, processor, model, device, *, record_proposal=False, focus=(),
+             embeddings=None):
     boxes = detect_boxes(raw, labels, threshold, detector, focus)
-    return segment_boxes(raw, boxes, processor, model, device, record_proposal=record_proposal)
+    return segment_boxes(raw, boxes, processor, model, device, record_proposal=record_proposal,
+                         embeddings=embeddings)
 
 
 def _slender_mask(mask, score, alternative, quality):
@@ -945,7 +1004,25 @@ def _separate_stems(mask, proposals, scores, seam):
     return output
 
 
-def segment_boxes(raw, boxes, processor, model, device, *, record_proposal=False):
+class PhotoEmbeddings:
+    """Short-lived feature reuse within one focused job, model and device."""
+    def __init__(self, budget=96 * 1024**2):
+        self.remaining = budget
+        self._features = {}
+
+    def get(self, digest):
+        return self._features.get(digest)
+
+    def remember(self, digest, features):
+        # Bound the backing storage, including views into a larger tensor.
+        if digest not in self._features and features:
+            size = sum(t.untyped_storage().nbytes() for t in features)
+            if 0 < size <= self.remaining:
+                self._features[digest] = features
+                self.remaining -= size
+
+
+def segment_boxes(raw, boxes, processor, model, device, *, record_proposal=False, embeddings=None):
     import numpy as np
     import torch
     from PIL import Image
@@ -956,9 +1033,20 @@ def segment_boxes(raw, boxes, processor, model, device, *, record_proposal=False
         kept = []
         prompts = [[x, y, x+w, y+h] for x, y, w, h in (item["bbox"] for item in selected)]
         with Image.open(io.BytesIO(raw)) as image, torch.inference_mode():
-            inputs = processor(images=image.convert("RGB"), input_boxes=[prompts], return_tensors="pt")
+            digest = hashlib.sha256(raw).digest() if embeddings is not None else None
+            saved = embeddings.get(digest) if embeddings is not None else None
+            if saved is None:
+                inputs = processor(images=image.convert("RGB"), input_boxes=[prompts], return_tensors="pt")
+            else:
+                inputs = processor(original_sizes=[[image.height, image.width]], input_boxes=[prompts],
+                                   return_tensors="pt")
             sizes = inputs.pop("original_sizes")
-            output = model(**inputs.to(device), multimask_output=False)
+            model_inputs = inputs.to(device)
+            if saved is not None:
+                model_inputs["image_embeddings"] = saved
+            output = model(**model_inputs, multimask_output=False)
+            if saved is None and embeddings is not None:
+                embeddings.remember(digest, output.image_embeddings)
             # One embedding for all boxes. Copy the bounded low-resolution
             # predictions once and expand one mask at a time at full resolution.
             masks = output.pred_masks.cpu()
@@ -1066,15 +1154,131 @@ def read_frame(path):
     return path.read_bytes()
 
 
-def detect_batch(paths, detector, labels, threshold, focus=()):
+def strong_broad(instances, focus):
+    """Only detections from the broad pass can provide the repeated-label signal."""
+    return bool(focus) and set(focus) <= {
+        item["label"] for item in instances if item.get("review") == [] and
+        "focusLabel" not in item and .5 <= item["detectorScore"] <= 1
+    }
+
+
+def _repeat_camera(first, second):
+    # A position close by after a reset or looking in a new direction is a new view.
+    if first is None or any(first[k] != second[k] for k in ("epoch", "arRunId", "intrinsics", "scaleMode")):
+        return False
+    a, b = first["pose"], second["pose"]
+    if not math.dist([a["position"][k] for k in "xyz"], [b["position"][k] for k in "xyz"]) <= .20:
+        return False
+    q = [[p["rotation"][k] for k in "xyzw"] for p in (a, b)]
+    norms = [math.hypot(*v) for v in q]
+    return (all(.99 <= n <= 1.01 for n in norms) and
+            abs(sum(x*y for x, y in zip(*q))) >= math.prod(norms) * math.cos(math.radians(12)/2))
+
+
+def _supported_broad(folder, name, focus, old, rows):
+    row, record_hash = rows[name]
+    frame = old[name]
+    items = frame["instances"]
+    if not strong_broad(items, focus):
+        return
+    # Protect unresolved regions even if every requested class has one strong hit.
+    if any(m.get("review") != [] or not 24 <= m.get("depthSamples", 0) <= 320000 or
+           not .5 <= m.get("depthCoverage", 0) <= 1 for m in items):
+        return
+    if (frame.get("recordSha256") != record_hash or frame["sha256"] != row["imageSha256"] or
+            frame["depthSha256"] != row["depthSha256"] or not row["arRunId"] or row.get("poseUnavailable") or
+            not isinstance(row["epoch"], int) or row["epoch"] < 0 or
+            row["scaleMode"] not in ("webxr-metric", "native-metric") or not row["intrinsics"]):
+        return
+    # Paths come from this job, never from an old mask result or the log.
+    depth = row["depth"]["file"]
+    if depth not in (name.removesuffix(".jpg")+".depth", name.removesuffix(".jpg")+".sensor-depth.png"):
+        return
+    if (hashlib.sha256(read_frame(folder / name)).hexdigest() != frame["sha256"] or
+            hashlib.sha256(read_frame(folder / depth)).hexdigest() != frame["depthSha256"]):
+        return
+    return row
+
+
+def focus_queue(args, labels):
+    """Stable partition within a single saved job. Every frame remains pending.
+
+    Use only a compatible broad result from this session. A faulty or missing
+    hint must never block inference, skip a frame or supply any output masks.
+    """
+    from mask_geometry import records
+    folder = args.session_dir
+    fallback = (list(range(len(args.frame))), [])
+    invalid = (OSError, ValueError, TypeError, AttributeError, KeyError, OverflowError, RecursionError)
+    try:
+        prior = json.loads(read_frame(folder / "grounded-sam2.json"))
+        if (not args.scan_id or prior["scanId"] != args.scan_id or prior["sessionId"] != folder.name or
+                prior["schemaVersion"] != 1 or prior["engine"] != "grounded-sam2" or prior.get("focusLabels") or
+                prior["threshold"] != args.threshold or prior["labels"] != labels or
+                any(prior["models"].get(repo) != version for repo, version in REVISIONS.items()) or
+                len(prior["frames"]) > 16):
+            return fallback
+        old = {frame["file"]: frame for frame in prior["frames"]}
+        if len(old) != len(prior["frames"]):
+            return fallback
+        rows = records(folder)
+    except invalid:
+        return fallback
+    priority, later = [], []
+    previous = None
+    for index, name in enumerate(args.frame):
+        try:
+            row = _supported_broad(folder, name, args.focus, old, rows)
+            if row and _repeat_camera(previous, row):
+                # The saved job owns these entries until publication. Its retries
+                # reproduce the same keys and retain a stable 1/8 audit sample.
+                key = hashlib.sha256(json.dumps([
+                    "full-frame-v1", args.scan_id, folder.name, name, row["imageSha256"], rows[name][1],
+                    REVISIONS, labels, args.focus, args.threshold, extra.REVISIONS[extra.BIO] if args.bioclip else None,
+                    args.species,
+                ], sort_keys=True, allow_nan=False).encode()).hexdigest()
+                if int(key[:2], 16) % 8:
+                    later.append({"index": index, "key": key})
+                    previous = row
+                    continue
+        except invalid:
+            row = None
+        priority.append(index)
+        previous = row
+    return priority + [entry["index"] for entry in later], later
+
+
+def detect_batch(paths, detector, labels, threshold, focus=(), *, recovery=None):
     """Keep only bounded, native Python proposals between GPU stages."""
     results = []
     for path in paths:
         started = time.monotonic()
         raw = read_frame(path)
         boxes = detect_boxes(raw, labels, threshold, detector, focus)
+        if recovery is not None:
+            # CUDA frees DINO before loading SAM. Mask review may change
+            # the context, so only reuse an exact query match later.
+            from mask_recovery import detail_crops, inspect_crop, retry_queries, staged_foliage_crops, terrain_crop
+            query = retry_queries(labels, boxes[2])
+            if query:
+                recovery[path.name] = (query, detector.compact_boxes(raw, list(query), threshold))
+            terrain = terrain_crop(labels, boxes[2], *boxes[:2])
+            crops = staged_foliage_crops(labels, boxes[2], *boxes[:2])
+            crops.extend(detail_crops(labels, boxes[2], *boxes[:2], staged=True))
+            if terrain:
+                crops.insert(0, terrain)
+            recovery[("detail", path.name)] = [
+                (crop, inspect_crop(raw, crop, detector, threshold)) for crop in crops]
         results.append((hashlib.sha256(raw).hexdigest(), boxes, time.monotonic() - started))
     return results
+
+
+def staged_detail(recovery, file, region):
+    """Never reuse a different crop, even if it requested the same category."""
+    for original, checks in recovery.get(("detail", file), ()):
+        if original == region:
+            return checks
+    return []
 
 
 def segment(path, run, suggest, combine=None, prepared=None):
@@ -1119,6 +1323,8 @@ def main():
     parser.add_argument("--bioclip", action="store_true")
     parser.add_argument("--species", action="store_true")
     parser.add_argument("--focus", action="append", default=[])
+    parser.add_argument("--prioritize-focus", action="store_true")
+    parser.add_argument("--recover-focus", action="store_true")
     parser.add_argument("--scan-id")
     parser.add_argument("--evidence-only", action="store_true")
     parser.add_argument("--raw-masks", action="store_true", help="Return only 2D evidence for local fusion")
@@ -1132,6 +1338,10 @@ def main():
     if args.focus and (args.engine != "grounded-sam2" or len(labels) < 2 or len(args.focus) > 2 or
                        len(set(args.focus)) != len(args.focus) or any(name not in labels for name in args.focus)):
         parser.error("Choose one or two distinct focus labels from a multi-label Grounded SAM 2 prompt")
+    if args.prioritize_focus and (not args.focus or not args.scan_id or args.raw_masks or args.evidence_only):
+        parser.error("Focus priority requires a saved, focused mask job")
+    if args.recover_focus and (not args.focus or args.bioclip):
+        parser.error("Focus recovery requires a Grounded SAM 2 focus job without BioCLIP")
     cross = args.engine == "room-crosscheck"
     if cross != bool(args.rf_evidence) or (args.evidence_only and (args.engine != "rf-detr-seg-small" or labels or args.bioclip)):
         parser.error("Expected a paired RF-DETR Small and Grounded SAM 2 job")
@@ -1175,14 +1385,25 @@ def with_memory_retry(torch, chosen, engine, infer_batch):
     return infer_batch(resolve_mask_device(torch, "cpu"))
 
 
+def _configure_registration(cv2, count):
+    """Reserve parallelism for independent views in this worker subprocess."""
+    # Zero disables OpenCV parallel regions. Apple's GCD backend can still
+    # report the full core count after setNumThreads(1).
+    if count > 1 and "OPENCV_FOR_THREADS_NUM" not in os.environ:
+        cv2.setNumThreads(0)
+
+
 def infer(args, labels, chosen, torch):
     from mask_geometry import lift
+    order, later = focus_queue(args, labels) if args.prioritize_focus else (list(range(len(args.frame))), [])
     cross = args.engine == "room-crosscheck"
     wildlife = args.engine == "megadetector-sam2"
     if cross:
         import room_crosscheck as room
         evidence = room.read_evidence(args.rf_evidence, args, MAX_OUTPUT)
     prepared = None
+    recovery = {} if getattr(args, "recover_focus", False) else None
+    embeddings = PhotoEmbeddings() if recovery is not None else None
     if args.engine in yolo_masks.ENGINES:
         run, provider, revisions = yolo_masks.load(args.engine, args.device, labels, args.threshold, encode_instance, MAX_INSTANCES)
         device_label = f"ONNX Runtime ({provider}, fp32)"
@@ -1219,8 +1440,8 @@ def infer(args, labels, chosen, torch):
             if chosen.is_cuda:
                 # A shared GPU may only have room for one model. Detect every frame first
                 # and release DINO before loading SAM. Never cache the full JPEG batch.
-                prepared = detect_batch((args.session_dir / f for f in args.frame),
-                                        detector, labels, args.threshold, args.focus)
+                prepared = detect_batch((args.session_dir / args.frame[i] for i in order),
+                                        detector, labels, args.threshold, args.focus, recovery=recovery)
                 del detector
                 gc.collect()
                 torch.cuda.empty_cache()
@@ -1233,11 +1454,11 @@ def infer(args, labels, chosen, torch):
         model.to(device).eval()
         if prepared is not None:
             def run(raw, boxes):
-                return segment_boxes(raw, boxes, processor, model, device)
+                return segment_boxes(raw, boxes, processor, model, device, embeddings=embeddings)
         else:
             def run(raw):
                 return grounded(raw, labels, args.threshold, detector, processor, model, device,
-                                record_proposal=wildlife, focus=args.focus)
+                                record_proposal=wildlife, focus=args.focus, embeddings=embeddings)
 
     if cross:
         revisions.update(evidence["models"])
@@ -1251,19 +1472,51 @@ def infer(args, labels, chosen, torch):
         revisions[extra.BIO] = extra.REVISIONS[extra.BIO]
     data = {"schemaVersion": 1, "models": revisions, "device": device_label, "engine": args.engine,
             "scanId": args.scan_id, "sessionId": args.session_dir.name,
-            "labels": labels, "threshold": args.threshold, "maxInstancesPerFrame": MAX_INSTANCES, "frames": []}
+            "labels": labels, "threshold": args.threshold, "maxInstancesPerFrame": MAX_INSTANCES,
+            "frames": [None] * len(args.frame)}
     if args.focus:
         data["focusLabels"] = args.focus
     size = 0
-    for index, file in enumerate(args.frame):
+    for slot, index in enumerate(order):
+        file = args.frame[index]
         combine = (lambda frame: room.combine(frame, evidence["frames"][index], MAX_INSTANCES)) if cross else None
         frame = segment(args.session_dir / file, run, suggest, combine,
-                        None if prepared is None else prepared[index])
+                        None if prepared is None else prepared[slot])
         size += len(json.dumps(frame, allow_nan=False))
         if size > MAX_OUTPUT - 4096:
             raise ValueError("Mask output exceeds 32 MiB. Request fewer frames or labels.")
-        data["frames"].append(frame)
+        data["frames"][index] = frame
         print(f"{file}: {len(frame['instances'])} instances ({frame['elapsedMs']} ms)", file=sys.stderr, flush=True)
+    if args.prioritize_focus:
+        data["focusSchedule"] = {"order": order, "drained": later}
+    if recovery is not None:
+        import mask_recovery
+        try:
+            import cv2
+            _configure_registration(cv2, len(data["frames"]))
+        except ImportError:
+            cv2 = None
+        data["focusRecovery"] = {"registeredPrompts": cv2 is not None}
+
+        def contrast(raw, file, queries):
+            if prepared is not None:
+                original, checks = recovery.get(file, (None, []))
+                return checks if original == queries else []
+            return detector.compact_boxes(raw, list(queries), args.threshold)
+
+        def refine(raw, boxes):
+            return segment_boxes(raw, boxes, processor, model, device, embeddings=embeddings)
+
+        def detail(raw, file, region):
+            if prepared is not None:
+                return staged_detail(recovery, file, region)
+            return mask_recovery.inspect_crop(raw, region, detector, args.threshold)
+
+        mask_recovery.revisit(data["frames"], lambda name: read_frame(args.session_dir / name), contrast, refine,
+                              labels, args.focus, args.threshold, MAX_INSTANCES, cv2=cv2,
+                              detail=detail, encode=encode_instance)
+        if len(json.dumps(data, allow_nan=False)) > MAX_OUTPUT - 4096:
+            raise ValueError("Mask output exceeds 32 MiB. Request fewer frames or labels.")
     if not (args.evidence_only or args.raw_masks):
         data["objects"] = lift(args.session_dir, data["frames"], single_frame=wildlife,
                                review_groups=room.review_groups if cross else None)

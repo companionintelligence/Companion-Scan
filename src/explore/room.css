@@ -166,3 +166,20 @@
     margin-right: 0;
   }
 }
+.page-explore #processing { flex-wrap:wrap; gap:6px 12px; }
+.page-explore #progress { flex:1 1 160px; }
+.page-explore #estimate-option:not([hidden]) {display:flex; align-items:center; gap:6px; min-height:36px; cursor:pointer;}
+.page-explore #estimate-enable { accent-color:var(--mint); width:17px; height:17px; margin:0; }
+.page-explore #estimate-dialog {
+  background:#0a2027; color:#f1faf8; border:1px solid #305654; border-radius:18px;
+  margin:auto; width:min(92vw,960px); box-sizing:border-box; padding:clamp(14px,3vw,26px);
+}
+.page-explore #estimate-dialog::backdrop {background:#041218d9}
+.page-explore #estimate-dialog button {float:right; margin-left:10px;}
+.page-explore #estimate-title {font-size:clamp(18px,2.5vw,24px); margin:0;}
+.page-explore #estimate-dialog p {margin:8px 0 16px;}
+.page-explore #estimate-stage {height:min(58dvh,650px); background:#05171d; border-radius:12px; overflow:hidden;}
+.page-explore #estimate-status {padding-top:12px; color:var(--mint);}
+.page-explore #mask-priorities summary { cursor:pointer; color:var(--mint); padding:8px 0; }
+.page-explore #mask-priorities[open] {flex-basis:100%;}
+.page-explore #mask-priorities p {line-height:1.5; margin:0 0 5px;}

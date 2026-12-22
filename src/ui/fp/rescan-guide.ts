@@ -1,4 +1,6 @@
 import { RescanGuide, type GuideSample, type GuideTarget } from '../../capture/rescan-guide.ts'
+import type { RescanPatch } from '../../capture/rescan-patches.ts'
+import type { GuideTile } from '../../capture/footprint-tiles.ts'
 import { h } from './dom.ts'
 
 // Keep local keys out of DOM attributes. A new HUD never inherits a previous walk's guide.
@@ -11,15 +13,17 @@ export function mountRescanGuide(
   read: () => GuideSample | null,
   focus: (keys: string[]) => void,
   list: (keys: string[]) => void,
+  mark?: (patch?: RescanPatch, tile?: GuideTile) => void,
 ) {
   const doc = hud.ownerDocument
   const title = h(doc, 'strong', 'fp-guide-title')
   const detail = h(doc, 'span', 'fp-guide-detail')
+  const proof = h(doc, 'span', 'fp-guide-proof')
   const pause = h(doc, 'span', 'fp-guide-pause', {}, ['Guide paused. Follow the camera prompt.'])
   const step = h(doc, 'button', 'fp-guide-step', { type: 'button' })
   const dismiss = h(doc, 'button', 'fp-guide-stop', { type: 'button', 'aria-label': 'Dismiss guide' }, ['×'])
   const card = h(doc, 'section', 'fp-guide', { 'aria-label': 'Companion guide' }, [
-    h(doc, 'div', '', { role: 'status', 'aria-atomic': 'true' }, [title, detail, pause]), step, dismiss,
+    h(doc, 'div', '', { role: 'status', 'aria-atomic': 'true' }, [proof, title, detail, pause]), step, dismiss,
   ])
   card.hidden = true
   hud.append(card)
@@ -35,6 +39,7 @@ export function mountRescanGuide(
     card.classList.toggle('has-matches', matches.length > 0)
   }
   function close() {
+    mark?.()
     targets.delete(card)
     guide = undefined
     next = false
@@ -46,9 +51,18 @@ export function mountRescanGuide(
     if (!guide) return
     const view = sample && guide.update(sample)
     if (!view) return close()
+    mark?.(view.patch, view.tile)
     if (view.target) targets.set(card, view.target)
     else targets.delete(card)
     setMatches(view.keys)
+    const evidence = view.evidence ?? ''
+    if (card.dataset.evidence !== evidence) {
+      card.dataset.evidence = evidence
+      proof.hidden = !evidence
+      proof.textContent = view.evidence ? ({
+        depth: 'Depth verified', angles: 'Two views', image: 'Photo only', object: 'Tag confirmed', map: 'Map only',
+      })[view.evidence] : ''
+    }
     if (title.textContent !== view.title) title.textContent = view.title
     if (detail.textContent !== view.detail) detail.textContent = view.detail
     next = view.done || view.nextTip
@@ -61,6 +75,7 @@ export function mountRescanGuide(
     const hideStep = !next && !skip && !matches.length
     if (step.hidden !== hideStep) step.hidden = hideStep
     if (card.hidden) card.hidden = false
+    return view.progress
   }
   function start(kind?: string) {
     const sample = read()

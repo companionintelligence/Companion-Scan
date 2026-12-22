@@ -17,7 +17,7 @@ import { sayFramesFromBeforeLaunch } from '../ui/queue-notice.ts'
 import '../shared/shell-sign-in.ts'
 import { clearCopyFallback, copyText } from '../ui/copy-text.ts'
 import { mcpCall, probeAgentAccess, readsPlace } from './agent-check.ts'
-import { addressReach, type AgentAccess, AGENT_CLIENTS, type AgentClient, agentEndpoint, agentSetup, EXAMPLE_QUESTIONS, maskKey, REACH_TEXT } from './agent-setup.ts'
+import { addressReach, type AgentAccess, AGENT_CLIENTS, type AgentClient, agentEndpoint, agentSetup, CHATGPT_GRANT, CHATGPT_QUESTION, EXAMPLE_QUESTIONS, maskKey, REACH_TEXT } from './agent-setup.ts'
 
 // A page of the app: it holds the run open, and deletes the camera frames an earlier run kept (../capture/held-frames.ts).
 void forgetFramesFromBeforeLaunch().then(sayFramesFromBeforeLaunch)
@@ -101,12 +101,17 @@ const createButton = document.getElementById('grant-create') as HTMLButtonElemen
 const scopeField = document.getElementById('grant-scope') as HTMLSelectElement
 const daysField = document.getElementById('grant-days') as HTMLSelectElement
 const grantMessage = document.getElementById('grant-result')!
+const grantHint = document.getElementById('grant-hint')!
+const testHint = document.getElementById('test-hint')!
+const defaultGrantHint = grantHint.textContent
+const defaultTestHint = testHint.textContent
 const grantList = document.getElementById('grant-list')!
 const preview = document.getElementById('place-preview')!
 let grantState: GrantList | undefined
 let issued: { token: string; member: GrantRecord } | null = null
 let busy = false
 let generation = 0
+let regularOptions = { scope: scopeField.value, days: daysField.value }
 
 function selectedPlace() { return places.find(p => chosen.has(p.slug)) }
 function memberPath(place: PlaceRow) { return '/worlds/' + encodeURIComponent(place.slug) + '/members' }
@@ -256,14 +261,15 @@ createButton.addEventListener('click', async () => {
   if (!place || busy || !grantState?.assigned || !grantState.enabled) return
   const version = generation
   const setup = agentSetup(client, { url: endpoint, key: 'x' })
+  const { scope, days } = client === 'chatgpt' ? CHATGPT_GRANT : { scope: scopeField.value, days: Number(daysField.value) }
   busy = true
   render()
   try {
     const grant = await postGrant<{ token: string; member: GrantRecord }>(memberPath(place), {
-      label: setup.title, days: Number(daysField.value), scope: scopeField.value,
+      label: setup.title, days, scope,
     })
     if (version === generation) {
-      if (grant.member?.agentScope !== scopeField.value || !grant.token.startsWith('viewer-' + scopeField.value + '-')) throw new Error('Unexpected scope')
+      if (grant.member?.agentScope !== scope || !grant.token.startsWith('viewer-' + scope + '-') || !(Date.parse(grant.member.expiresAt) > Date.now())) throw new Error('Unexpected grant')
       issued = grant
       grantMessage.textContent = setup.title + ' key ready. Copy it now. Expires ' + new Date(grant.member.expiresAt).toLocaleDateString() + '.'
     }
@@ -330,7 +336,6 @@ function currentKey(): string {
 function renderTabs(): void {
   tabsEl.replaceChildren()
   for (const id of AGENT_CLIENTS) {
-    if (id === 'chatgpt') continue // Scoped tokens may never go in a URL.
     const setup = agentSetup(id, { url: endpoint, key: 'x' })
     const button = document.createElement('button')
     button.type = 'button'
@@ -346,8 +351,17 @@ function renderTabs(): void {
     }
     button.addEventListener('click', () => {
       if (id !== client) resetGrant()
+      if (id === 'chatgpt' && client !== 'chatgpt') {
+        regularOptions = { scope: scopeField.value, days: daysField.value }
+        scopeField.value = CHATGPT_GRANT.scope
+        daysField.value = String(CHATGPT_GRANT.days)
+      } else if (client === 'chatgpt' && id !== 'chatgpt') {
+        scopeField.value = regularOptions.scope
+        daysField.value = regularOptions.days
+      }
       client = id
       renderTabs()
+      renderQuestions()
       render()
     })
     tabsEl.append(button)
@@ -358,22 +372,32 @@ function render(): void {
   // A snippet held out for a copy by hand is not this one once the agent, the Places or the key's visibility change.
   clearCopyFallback()
   const key = currentKey()
-  const setup = agentSetup(client, { url: endpoint, key: key || '<choose a Place above>' })
+  const bridge = client === 'chatgpt'
+  const setup = agentSetup(client, { url: endpoint, key: key || '<choose a Place above>', place: selectedPlace()?.slug })
+  scopeField.disabled = daysField.disabled = busy || bridge
+  grantHint.textContent = bridge ? 'A one-day facts key lets your bridge read this Place. ChatGPT gets object types only. Photos, positions and edits stay private.' : defaultGrantHint
+  testHint.textContent = bridge ? 'In a new ChatGPT conversation, select Companion Scan and ask the question below. Check the inventory against this Place.' : defaultTestHint
   whereEl.replaceChildren()
   const strong = document.createElement('strong')
   strong.textContent = 'Where: '
   whereEl.append(strong, document.createTextNode(setup.where))
   stepsEl.replaceChildren(...setup.steps.map((text) => Object.assign(document.createElement('li'), { textContent: revealed ? text : maskKey(text, key) })))
   snippetEl.textContent = revealed ? setup.snippet : maskKey(setup.snippet, key)
+  snippetEl.classList.toggle('masked', !bridge && !revealed)
+  // A bridge command contains several long environment names. Wrap them on narrow screens without changing copy.
+  snippetEl.style.whiteSpace = bridge ? 'pre-wrap' : ''
+  snippetEl.style.overflowWrap = bridge ? 'anywhere' : ''
   notesEl.replaceChildren(...setup.notes.map((text) => Object.assign(document.createElement('li'), { textContent: text })))
   createButton.disabled = busy || !grantState?.enabled || !grantState.assigned || !!issued
   revealButton.disabled = !key
-  const envKey = client === 'openclaw' || client === 'opencode'
+  revealButton.hidden = bridge
+  const envKey = bridge || client === 'openclaw' || client === 'opencode'
   copyKeyButton.hidden = !envKey
   copyKeyButton.disabled = !key || !envKey
   copyButton.textContent = envKey ? 'Copy configuration' : 'Copy'
   copyButton.disabled = !key
-  testButton.disabled = !key
+  testButton.hidden = bridge
+  testButton.disabled = bridge || !key
 }
 
 const ACCESS_TEXT: Readonly<Record<AgentAccess, { tone: 'ok' | 'check' | 'problem'; title: string; detail: string }>> = {
@@ -410,7 +434,7 @@ function line(text: string, tone?: 'ok' | 'bad'): HTMLElement {
 
 async function testConnection(): Promise<void> {
   const key = currentKey()
-  if (!key) return
+  if (!key || client === 'chatgpt') return
   testButton.disabled = true
   testResult.replaceChildren(line('Asking the server…'))
   try {
@@ -453,7 +477,7 @@ async function testConnection(): Promise<void> {
   } catch (error) {
     if (key === currentKey()) testResult.replaceChildren(line(`The server did not answer as an agent would see it: ${error instanceof Error ? error.message : String(error)}`, 'bad'))
   } finally {
-    testButton.disabled = !currentKey()
+    testButton.disabled = Boolean(testButton.hidden) || !currentKey()
   }
 }
 
@@ -468,10 +492,13 @@ copyKeyButton.addEventListener('click', () => {
 })
 
 copyButton.addEventListener('click', () => {
-  // The snippet holds the key: while it is hidden here, a field for a copy by hand is drawn blurred too.
-  void copyText(agentSetup(client, { url: endpoint, key: currentKey() }).snippet, { after: copyButton.parentElement ?? copyButton, secret: !revealed }).then((outcome) => {
+  // Bridge settings are key-free. A fallback field for a secret stays blurred until explicitly revealed.
+  const key = currentKey()
+  if (!key) return
+  void copyText(agentSetup(client, { url: endpoint, key, place: selectedPlace()?.slug }).snippet, { after: copyButton.parentElement ?? copyButton, secret: client !== 'chatgpt' && !revealed }).then((outcome) => {
+    if (key !== currentKey()) return
     copyButton.textContent = outcome === 'copied' ? 'Copied' : 'Copy it below'
-    setTimeout(() => { copyButton.textContent = client === 'openclaw' || client === 'opencode' ? 'Copy configuration' : 'Copy' }, 1500)
+    setTimeout(() => { copyButton.textContent = copyKeyButton.hidden ? 'Copy' : 'Copy configuration' }, 1500)
   })
 })
 
@@ -488,9 +515,12 @@ document.getElementById('endpoint')!.textContent = endpoint
 const back = document.getElementById('back-to-editor') as HTMLAnchorElement
 // Set with no Place too: agents.html's own href is /editor, which the app's bundle answers with the scanner.
 back.href = pageWorld ? withToken(editorPath(`?world=${encodeURIComponent(pageWorld)}`)) : editorPath()
-document.getElementById('questions')!.replaceChildren(...EXAMPLE_QUESTIONS.map(questionItem))
+function renderQuestions() {
+  document.getElementById('questions')!.replaceChildren(...(client === 'chatgpt' ? [CHATGPT_QUESTION] : EXAMPLE_QUESTIONS).map(questionItem))
+}
 
 renderTabs()
+renderQuestions()
 render()
 void loadPlaces()
 void probeAgentAccess(endpoint).then(renderAccess)

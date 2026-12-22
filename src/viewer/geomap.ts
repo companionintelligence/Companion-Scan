@@ -15,7 +15,7 @@
  * placed correctly.
  */
 import type { BasemapHandle } from '../geo/basemap-layer'
-import { escapeHtml as escHtml } from './html'
+import { escapeHtml as escHtml } from './html.ts'
 
 export interface ProjectLocationEntry {
   projectId: string
@@ -285,9 +285,10 @@ function swatchClass(color: string): string {
   return `viewer-geomap-swatch-${Math.max(0, PIN_COLORS.indexOf(color))}`
 }
 
-function buildPinHtml(loc: ProjectLocationEntry, active: boolean): string {
+/** A Place's pin: the first two letters of its name, escaped as the popup's name is (a name like `<!` is text). */
+export function buildPinHtml(loc: ProjectLocationEntry, active: boolean): string {
   const color = pinColor(loc.projectId)
-  const label = loc.name.slice(0, 2).toUpperCase()
+  const label = escHtml(loc.name.slice(0, 2).toUpperCase())
   return `
     <div class="geomap-pin ${active ? 'geomap-pin-active' : ''} ${swatchClass(color)}">
       <span class="viewer-geomap-pin-label">${label}</span>
@@ -295,7 +296,8 @@ function buildPinHtml(loc: ProjectLocationEntry, active: boolean): string {
   `
 }
 
-function buildPopupHtml(loc: ProjectLocationEntry): string {
+/** A Place's popup. Its address is drawn whatever it holds: one that is not text must not stop the pins after it. */
+export function buildPopupHtml(loc: ProjectLocationEntry): string {
   const color = pinColor(loc.projectId)
   const name = loc.name
   const date = loc.capturedAt ? new Date(loc.capturedAt).toLocaleString(undefined, {

@@ -16,8 +16,8 @@ android {
         applicationId = "com.companionintelligence.scan.quest"
         minSdk = 34
         targetSdk = 34
-        versionCode = 34
-        versionName = "0.2.4"
+        versionCode = 35
+        versionName = "0.2.5"
         // Only public Sentry ingest DSNs may enter the binary. Never accept an auth token or secret DSN.
         val dsn = providers.environmentVariable("SENTRY_DSN").orNull?.trim().orEmpty()
         require(dsn.isEmpty() || Regex("https://[a-fA-F0-9]{32}@o[0-9]+[.]ingest(?:[.][a-z0-9-]+)?[.]sentry[.]io/[1-9][0-9]*").matches(dsn)) {

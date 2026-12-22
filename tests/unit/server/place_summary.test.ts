@@ -79,6 +79,16 @@ test('what a person typed stays words: no heading, link or second line of its ow
   assertEquals(written?.split('\n').slice(-2), ['- \\*lamp\\*: one \\# two', ''])
 })
 
+// The route reads the Place through loadProjects (server/main.ts), which serves a name that is not text as text, or leaves
+// out one that cannot be read as text (withTextNames, server/wp-a-projects.ts). An Area with no name used to throw here.
+test('a room with no name is written with an empty heading, with the rest of the place as before', () => {
+  const unnamed = { ...HOME, areas: HOME.areas.map((area) => (area.areaId === 'hall' ? { areaId: 'hall', kind: 'room' } as unknown as typeof area : area)) }
+  const summary = placeSummary(unnamed)!
+  assertEquals(summary.split('\n').filter((line) => line.startsWith('## ')), ['## Living room', '## ', '## No room'])
+  assertEquals(summary.replace('## \n', '## Hall\n'), placeSummary(HOME))
+  assertEquals(placeSummary({ ...unnamed, scanId: 's3' })!.split('\n')[0], '# ')
+})
+
 test('an empty place', () => {
   assertEquals(placeSummary({ placeName: 'Workshop', areas: [], scans: [], things: [] }), '# Workshop\n\n0 rooms. 0 things.\n')
 })

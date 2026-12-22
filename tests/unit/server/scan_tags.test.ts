@@ -84,7 +84,7 @@ async function readWithAgent(server: RunningServer, id: string) {
     await client.listTools()
     const answer = await client.callTool({name:'query_scene_graph',arguments:{place:'default',id}})
     assert(!answer.isError,JSON.stringify(answer.content).slice(0,200))
-    const result = answer.structuredContent as {nodes:{id:string; overlays:{title:string}[]}[]}
+    const result = answer.structuredContent as {nodes:{id:string; overlays:{kind:string}[]}[]}
     assert.equal(result.nodes[0]?.id,id)
     assert(!/earthPosition|sourceView|imageSha256|sessionId|keyframes|bboxPx|maskPng/.test(JSON.stringify(answer)))
     return result
@@ -175,7 +175,8 @@ test('opted-in WGS84 tags match the GeoJSON download and keep unknown height abs
     const exported=await read('')
     assert.equal(exported.thingId,id)
     assert.equal(exported.earthPosition,undefined)
-    assert.equal((await readWithAgent(server,id)).nodes[0]?.overlays[0]?.title,'Chair')
+    // An agent's model gets the overlay's kind, never the text typed on it.
+    assert.deepEqual((await readWithAgent(server,id)).nodes[0]?.overlays,[{kind:'dashboard'}])
     const snapshot=await server.post('/worlds/default/jobs',{type:'export-world'},auth)
     assert.equal(snapshot.status,202)
     assert.equal((await waitForJob(server,'default',snapshot.json<{jobId:string}>().jobId,auth)).status,'completed')
@@ -248,7 +249,7 @@ test('RGB-D localization on held-out TUM query pairs uses owner access and no qu
         const map=await server.get(url+'?projection=compass',{bearer})
         assert.equal(JSON.parse(map.text).features.length,5)
         const agent=await readWithAgent(server,id)
-        assert.equal(agent.nodes[0]?.overlays[0]?.title,'Monitor')
+        assert.deepEqual(agent.nodes[0]?.overlays,[{kind:'dashboard'}])
         const queued=await server.post('/worlds/default/jobs',{type:'export-world',payload:{includeGeoPose:true}},{bearer})
         assert.equal(queued.status,202,queued.text.slice(0,180))
         const settled=await waitForJob(server,'default',queued.json<{jobId:string}>().jobId,{bearer})

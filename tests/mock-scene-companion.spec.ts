@@ -2,7 +2,7 @@
 import { test, expect, type Page } from '@playwright/test'
 import { openSampleHome, sampleHome, sampleHomeDrawn } from './support/sample-home'
 import { closeShow, openShow } from './support/editor-page'
-import { startArScan, withoutSavedPlaces } from './support/start-scan'
+import { expectInitialCapture, startArScan, withoutSavedPlaces } from './support/start-scan'
 
 test.use({ serviceWorkers: 'block' })
 const panel = (page: Page) => page.getByRole('dialog', { name: 'Ask Companion' })
@@ -336,9 +336,12 @@ test.describe('live walk', () => {
     await chat.getByRole('button', { name: 'Send question' }).tap()
     const sent = await request
     expect(sent.method()).toBe('POST')
-    expect(sent.postDataJSON()).toEqual({
+    const body = sent.postDataJSON()
+    const capture = expectInitialCapture(body)
+    expect(body).toEqual({
       question: 'What did I capture?', history: [],
       live: {
+        capture,
         observations: [{ kind: 'chair', count: 1, uncertain: 0 }, { kind: 'object', count: 1, uncertain: 0 }],
         truncated: false, tracking: expect.any(Boolean), photos: expect.any(Number), planes: null,
       },

@@ -18,6 +18,7 @@ import {
   forwardedView,
   ignoredProxiesLine,
   readForwarded,
+  refusedForwardedHostLine,
   signInAddressWarning,
   TRUSTED_PROXIES_VARIABLE,
   trustedProxies,
@@ -162,6 +163,12 @@ test('a forwarded host this server does not answer to is set aside, with one log
   assertStringIncludes(lines[0] ?? '', '"evil.example"')
   assertStringIncludes(lines[0] ?? '', 'ALLOWED_ORIGIN_PREFIX')
   assertEquals(view.read(request('box.tail1234.ts.net:5173')).origin, 'https://box.tail1234.ts.net:5173')
+})
+
+test('the set-aside line escapes the C1 controls a forwarded host can carry, which JSON quoting leaves', () => {
+  const line = refusedForwardedHostLine('evil\u009b2J.example', '127.0.0.1')
+  assertStringIncludes(line, 'Set aside X-Forwarded-Host "evil\\u009b2J.example" from the proxy at 127.0.0.1')
+  assertEquals(line.includes('\u009b'), false, 'no raw CSI')
 })
 
 test('X-Forwarded-For is walked back from the peer past trusted proxies only, so an entry before the client is never read', () => {

@@ -1,9 +1,11 @@
 import { apiCredentials, apiUrl, appHasNoServer } from '../shared/api-base.ts'
 import { noQueueHeaders } from '../project/frame-sync.ts'
-import { briefKind, lookupKind, requestedKind } from '../shared/scene-tasks.ts'
+import { BLOCKED_VIEW_HINT, GUIDE_QUESTION, briefKind, lookupKind, requestedKind } from '../shared/scene-tasks.ts'
+import { MAX_CAPTURE_POSE_AGE_MS } from '../shared/keyframe-epoch.ts'
 import { wantsPreviousLive } from '../shared/previous-live.ts'
 import { squeezeText } from '../shared/tag-limits.ts'
 import type { SceneReply, SceneTurn } from './scene-companion.ts'
+import { sightingCards } from './scene-evidence.ts'
 
 type Planes = { floors: number; walls: number; ceilings: number }
 const bounded = (n: number) => Number.isFinite(n) ? Math.min(100_000, Math.max(0, Math.trunc(n))) : 0
@@ -38,14 +40,37 @@ export function summarizeMaskFrame(instances: readonly unknown[]) {
 }
 
 export class SceneRequestError extends Error {}
-export const GUIDE_QUESTION = 'What should I scan next? What detail is missing from my walk?'
+export { GUIDE_QUESTION }
 export const PLAN_QUESTION = 'How should I plan a room scan before I start taking photos?'
 export const REVIEW_QUESTION = 'Which tags need a closer look?'
 export const FINISH_QUESTION = 'Am I ready to save?'
 const actions = { things: 'Show things', more: 'Scan options', guide: 'Guide rescan', plan: 'Show floor plan', photos: 'Review photos' }
 
+/** Current epoch only. Ages are relative to the question, never device clock times. */
+export type CaptureDiagnostic = {
+  epoch: number
+  poseAgeMs: number | null
+  acceptedPhotos: number
+  lastAcceptedAgeMs: number | null
+  target: 'floor' | 'wall' | 'ceiling' | 'object' | null
+  state: 'pending' | 'angles' | 'support' | 'changed' | 'unknown'
+  repeatedBlock?: true
+}
+
+// Never serialize callbacks, raw targets, private labels or extra telemetry.
+function captureAtSend({ epoch, poseAgeMs, acceptedPhotos, lastAcceptedAgeMs, target, state, repeatedBlock }: CaptureDiagnostic) {
+  const age = (ms: number | null) => ms === null || !Number.isFinite(ms) || ms < 0 || ms > 86_400_000 ? null : Math.round(ms)
+  if (!Number.isSafeInteger(epoch) || epoch < 0 || !Number.isSafeInteger(acceptedPhotos) || acceptedPhotos < 0 ||
+      ![null, 'floor', 'wall', 'ceiling', 'object'].includes(target) ||
+      !['pending', 'angles', 'support', 'changed', 'unknown'].includes(state)) return undefined
+  return { epoch, acceptedPhotos: bounded(acceptedPhotos), poseAgeMs: age(poseAgeMs),
+    ...(repeatedBlock === true && state === 'pending' && target && acceptedPhotos >= 2 ? { repeatedBlock: true } : {}),
+    lastAcceptedAgeMs: acceptedPhotos ? age(lastAcceptedAgeMs) : null, target, state }
+}
+
 export type WalkTarget = {
   live: ReturnType<typeof summarizeWalk>
+  capture?: CaptureDiagnostic
   /** Fresh at the time of the question. Held is a user declaration, never a guess. */
   spatial?: { lookingAt?: string; selected?: string; held?: string }
   walkLabels?: () => string[]
@@ -128,6 +153,14 @@ function walkCommand(target: WalkTarget, question: string): SceneReply | null {
   const request = squeezeText(question).toLowerCase().replace(/^(?:(?:can|could|would) you )?(?:please )?/, '')
   const command = removeRequestEnding(request)
   const result = { local: true, source: 'On this device' }
+  // Don't restart the guide or discard a pinned obstruction on a voice follow-up.
+  if (target.capture?.repeatedBlock && (command === 'what should i scan next' ||
+      command === removeRequestEnding(GUIDE_QUESTION.toLowerCase()))) {
+    const report = captureAtSend(target.capture)
+    if (report?.repeatedBlock) return { ...result,
+      answer: !live.tracking || report.poseAgeMs === null || report.poseAgeMs > MAX_CAPTURE_POSE_AGE_MS
+        ? 'Wait for tracking to recover before you continue.' : BLOCKED_VIEW_HINT }
+  }
   const field = /^(?:what am i (?:looking|pointing) at|what(?:'s| is) in (?:the )?(?:centre|center) of (?:my )?view)$/.test(command) ? 'lookingAt'
     : /^(?:what am i holding|what(?:'s| is) in my hands?)$/.test(command) ? 'held'
     : /^(?:what (?:did|have) i select(?:ed)?|what(?:'s| is) selected)$/.test(command) ? 'selected' : undefined
@@ -238,12 +271,19 @@ async function requestAnswer(target: Target, question: string, history: readonly
     && history.at(-2)?.role === 'user' && history.at(-1)?.role === 'assistant'
   const data = live ? { live: { ...target.live, ...(Object.keys(focus).length ? { spatial: focus } : {}) } } : !target.scanIds ? {}
     : target.scanIds.length === 1 ? { scanId: target.scanIds[0] } : { scanIds: target.scanIds }
-  const response = await fetch(apiUrl(path), {
+  const capture = live && target.capture ? captureAtSend(target.capture) : undefined
+  const send = (fields: object) => fetch(apiUrl(path), {
     method: 'POST', credentials: apiCredentials(), signal, redirect: 'error', cache: 'no-store', referrerPolicy: 'no-referrer',
     headers: { 'Content-Type': 'application/json', ...noQueueHeaders(),
       ...(!live && target.token ? { Authorization: 'Bearer ' + target.token } : {}) },
-    body: JSON.stringify({ question, history, ...data, ...(compare ? { previousLive: observationSummary(previousLive) } : {}) }),
+    body: JSON.stringify({ question, history, ...fields, ...(compare ? { previousLive: observationSummary(previousLive) } : {}) }),
   })
+  let response = await send(capture && data.live ? { live: { ...data.live, capture } } : data)
+  // Older Scan servers reject additive fields before starting a turn.
+  if (capture && response.status === 400 && (await response.json().catch(() => null))?.code === 'invalid') {
+    signal.throwIfAborted()
+    response = await send(data)
+  }
   if (!response.ok) {
     const messages: Record<number, string> = {
       401: 'Sign in to Scan to ask Companion.',
@@ -273,8 +313,10 @@ async function requestAnswer(target: Target, question: string, history: readonly
   }
   // A model may offer actions. Only a direct user request may take over the live camera.
   const guideRequested = live && question.trim() === GUIDE_QUESTION
+  const citations = live ? [] : sightingCards(result.citations)
   return {
     answer: result.answer,
+    ...(citations.length ? { citations, savedEvidence: result.mode === 'evidence' } : {}),
     ...(compare ? { comparedLive: true } : {}),
     ...(!live && Array.isArray(result.references) ? {
       references: result.references.slice(0, 4).filter((kind:unknown) =>
