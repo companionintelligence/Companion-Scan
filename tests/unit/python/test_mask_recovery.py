@@ -11,8 +11,8 @@ from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts"))
 from grounded_sam2_worker import PhotoEmbeddings, encode_instance
-from mask_recovery import (_can_add, _can_refine, _can_segment, _local_tracks, _packed, _refine, apply,
-                           bitmap, inspect_crop, retry_queries, revisit, select, terrain_crop)
+from mask_recovery import (_can_add, _can_refine, _can_segment, _foliage, _local_tracks, _packed, _refine, apply,
+                           bitmap, foliage_crop, inspect_crop, retry_queries, revisit, select, terrain_crop)
 
 
 def item(label, x, y, width, height, score=.4):
@@ -76,6 +76,97 @@ class MaskRecoveryTests(unittest.TestCase):
             np.testing.assert_array_equal((packed & (1 << index)) != 0, bitmap(obj))
         self.assertRaises(ValueError, _packed, items * 2)
 
+    def test_foliage_is_requested_direct_evidence_with_a_free_slot(self):
+        parent = item("tree trunk", 12, 8, 210, 150)
+        crop = ((0, 0, 320, 150), {"tree branch": "branch"})
+        self.assertEqual(foliage_crop(["branch"], [parent], 320, 200), crop)
+        proposal = dict(label="tree trunk", bbox=[12, 8, 210, 150], confidence=.4)
+        self.assertEqual(foliage_crop(["branch"], [proposal], 320, 200), crop)
+        self.assertIsNone(foliage_crop(["tree trunk"], [parent], 320, 200))
+        for old in [dict(parent, confirmation="registered:b"), dict(parent, predictedIoU=.3),
+                    dict(parent, review=["needs-another-view"])]:
+            self.assertIsNone(foliage_crop(["branch"], [old], 320, 200))
+        self.assertIsNone(foliage_crop(["branch"], [parent, item("branch", 0, 0, 20, 10)], 320, 200))
+        fail = Mock(side_effect=AssertionError)
+        revisit([frame("a", b"a", parent)], lambda _: b"a", fail, fail, ["branch"], ["tree trunk"],
+                .3, 1, cv2=fail, detail=fail, encode=encode_instance)
+        fail.assert_not_called()
+
+    def test_components_need_detector_and_new_pixel_support(self):
+        try:
+            import cv2
+        except ImportError:
+            self.skipTest("Components require OpenCV")
+        for label, source, child, dark in [
+                ("branch", item("tree trunk", 12, 8, 210, 180), item("branch", 0, 16, 210, 20), (24, 30)),
+                ("hedge", item("shrub", 180, 70, 130, 50), item("hedge", 170, 105, 150, 24), (110, 120))]:
+            photo = frame("one", b"image", source)
+            gray = np.full((200, 320), 160, np.uint8)
+            gray[slice(*dark)] = 30
+            detail = Mock(return_value=[dict(label=label, bbox=[0, 0, 320, 180], confidence=.4)])
+            sampler = Mock(return_value=(320, 200, [child]))
+
+            def attempt(image):
+                _foliage(photo, b"image", image, [label], .30, cv2, detail, sampler, encode_instance)
+
+            attempt(np.zeros_like(gray))
+            detail.assert_not_called()
+            detail.return_value[0]["confidence"] = .25
+            attempt(gray)
+            sampler.assert_not_called()
+            detail.return_value[0]["confidence"] = .4
+            sampler.return_value = (320, 200, [item(label, 5, 180, 80, 15)])
+            attempt(gray)
+            self.assertEqual(photo["instances"], [source])
+            sampler.return_value = (320, 200, [child])
+            attempt(gray)
+            self.assertEqual(len(photo["instances"]), 2, label)
+            result = photo["instances"][1]
+            self.assertEqual(result["confirmation"], "detail:" + label)
+            self.assertFalse((bitmap(result) & ~(bitmap(source) & bitmap(child))).any())
+            self.assertEqual(result["detail"]["parentBox"], source["bboxPx"])
+            attempt(gray)
+            self.assertEqual(len(photo["instances"]), 2)
+
+    def test_registered_shrub_in_a_bed_needs_tracks_and_strong_target_support(self):
+        crop = item("shrub", 70, 40, 50, 40)
+        proposal = dict(label="shrub", confidence=.4, confirmation="registered:a", projection=bitmap(crop))
+        bed = item("flower bed", 10, 10, 240, 160)
+        photo = frame("b", b"image", bed)
+        apply(photo, [crop], [proposal], [])
+        self.assertEqual(photo["instances"], [bed])
+        tracked = dict(proposal, trackedPlant=True)
+        for rejected in [dict(crop, predictedIoU=.66), item("shrub", 78, 40, 50, 40)]:
+            apply(photo, [rejected], [tracked], [])
+            self.assertEqual(photo["instances"], [bed])
+        apply(photo, [crop], [tracked], [])
+        apply(photo, [crop], [tracked], [])
+        self.assertEqual(len(photo["instances"]), 2)
+        self.assertEqual(photo["instances"][-1]["confirmation"], "registered:a")
+
+    def test_registered_bush_does_not_claim_a_foreground_rock(self):
+        bush = item("bush", 30, 30, 120, 100)
+        rock = item("rock", 50, 70, 20, 18)
+        photo = frame("b", b"image", rock)
+        proposal = dict(label="bush", confidence=.4, confirmation="registered:a", projection=bitmap(bush))
+        apply(photo, [bush], [proposal], [], encode=encode_instance)
+        self.assertEqual(photo["instances"][0], rock)
+        recovered = photo["instances"][1]
+        self.assertEqual(recovered["areaPx"], bush["areaPx"] - rock["areaPx"])
+        self.assertFalse((bitmap(recovered) & bitmap(rock)).any())
+        competing = item("rock", 35, 35, 100, 80)
+        blocked = frame("c", b"image", competing)
+        apply(blocked, [bush], [proposal], [], encode=encode_instance)
+        self.assertEqual(blocked["instances"], [competing])
+
+    def test_registered_trunks_keep_their_own_evidence_in_reordered_batch(self):
+        trunks = [item("tree trunk", x, 0, 16, 180, score=score) for x, score in [(15, .42), (78, .48)]]
+        proposals = [dict(label="tree trunk", confidence=t["detectorScore"],
+                          confirmation="registered:" + str(i), projection=bitmap(t)) for i, t in enumerate(trunks)]
+        photo = frame("b", b"image")
+        apply(photo, list(reversed(trunks)), proposals, [])
+        self.assertEqual([it["confirmation"] for it in photo["instances"]], ["registered:1", "registered:0"])
+
     def test_detail_crop_is_bounded_and_translated_to_original_photo(self):
         clipped = item("rock", 0, 80, 42, 40, score=.31)
         visible = item("rock", 200, 80, 50, 50, score=.37)
@@ -118,6 +209,7 @@ class MaskRecoveryTests(unittest.TestCase):
         Image.new("RGB", (320, 200), color=(40, 40, 40)).save(buf, format="PNG")
         detector = Mock()
         detector.compact_boxes.return_value = [
+            dict(label="fallen log", confidence=.68, bbox=[1, 6, 307, 70]),
             dict(label="fallen log", confidence=.52, bbox=[8, 9, 190, 15])]
         found = inspect_crop(buf.getvalue(), box, detector, .3)
         self.assertEqual(found[0]["bbox"], [8, 121, 190, 15])

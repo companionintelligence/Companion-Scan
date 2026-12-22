@@ -167,7 +167,83 @@ def recovered_slices(initial, candidate, groups, rows, predictions, arm, *, ster
     return ledger, [dict(s, offset=s['offset']-n) for s in extra]
 
 
-def evaluate_recovery(fixture, predictions, directory, previous):
+def hybrid_slices(initial, candidate, groups, rows, arm, stereo):
+    """Check against the frozen pixel grid and the exported precision cloud."""
+    xyz, prior, _ = initial
+    points, info, _ = candidate
+    n = len(xyz)
+    old = prior['sweeps']
+    require(len(points) >= n and old == info['sweeps'][:len(old)]
+            and all(info.get(k) == v for k, v in prior.items() if k not in ('sweeps', 'method', 'originalPoints')),
+            'Changed baseline ledger')
+    occupied = {}
+    triplets = {g[1]: g for g in groups}
+
+    def pixels(data, part):
+        key = part['indices'][1]
+        require(key in triplets and list(triplets[key]) == part['indices'], 'Changed camera group')
+        return support.pixel_ids(data[part['offset']:part['offset']+part['count']], rows[key])
+
+    accepted = []
+    for part in old:
+        key = part['indices'][1]
+        original = pixels(xyz, part)
+        require(np.array_equal(original, pixels(points, part)), 'Changed original camera rays')
+        occupied.setdefault(key, []).append(original)
+        if not part.get('estimatedFill'):
+            accepted.append(key)
+    rejected = [s['indices'][1] for s in prior['rejected']]
+    require(sorted(accepted + rejected) == sorted(triplets), 'Missing or duplicate original heading')
+    extra = info['sweeps'][len(old):]
+    for part in extra:
+        key = part['indices'][1]
+        flag = 'stereoOnly' if arm == 'dense' else 'reciprocalFill'
+        require(part.get(flag) is True and key in accepted, 'Invalid additional source')
+        ids = pixels(points, part)
+        require(not np.isin(ids, np.concatenate(occupied[key])).any()
+                and len(np.unique(ids)) == len(ids), 'Repeated camera ray')
+        occupied[key].append(ids)
+    keys = support.voxel_keys(points)
+    require(len(np.unique(keys[n:])) == len(points)-n and not np.isin(keys[n:], keys[:n]).any(),
+            'Repeated stereo voxel')
+    if arm == 'stereo':
+        require(info['originalPoints'] == n and np.array_equal(xyz, points[:n]), 'Changed original stereo data')
+        require(sorted(part['indices'][1] for part in extra) == sorted(accepted),
+                'Incomplete stereo ledger')
+    else:
+        # A pre-decimation correction must occupy a cell in the precision
+        # cloud. Every added point must be an exact sample from the same
+        # camera, never an interpolated extension or model-guided fill.
+        moved = np.any(points[:n] != xyz, axis=1)
+        require(info['stereoCorrections'] == int(moved.sum()) and info['stereoOnlyPoints'] == len(points)-n
+                and np.isin(keys[:n][moved], support.voxel_keys(stereo[0])).all(),
+                'Invalid stereo correction')
+        def exact(data, part):
+            chunk = data[part['offset']:part['offset']+part['count']]
+            return np.ascontiguousarray(chunk, dtype='<f4').view('V12').ravel()
+        for key in accepted:
+            direct = [exact(stereo[0], s) for s in stereo[1]['sweeps']
+                      if s['indices'][1] == key and not s.get('estimatedFill')]
+            for part in extra:
+                if part['indices'][1] == key:
+                    require(direct and np.isin(exact(points, part), np.concatenate(direct)).all(),
+                            'Added point lacks direct stereo evidence')
+    ledger = dict(accepted=sorted(accepted),
+                  rejected=[dict(index=s['indices'][1], reason=s['reason']) for s in info['rejected']],
+                  recovered=[], evidence=[], stereoCorrections=info.get('stereoCorrections', 0))
+    return ledger, [dict(s, offset=s['offset']-n) for s in extra]
+
+
+def score_additions(score, points, extra):
+    # Empty stereo sections are intentional. Recording every heading makes
+    # a replay with zero supported holes distinct from a dropped heading.
+    require(sum(part['count'] for part in extra) == len(points), 'Missing added samples')
+    if len(points):
+        return score(points, dict(sweeps=extra))
+    return dict(points=0, scored=0, covered=0, coverage=0., under25mm=0, over10cm=0, medianEuclideanMm=None)
+
+
+def evaluate_recovery(fixture, predictions, directory, previous, *, hybrid=False):
     """Use exact historical after GLBs as baselines. Keep mixed-support metrics separate."""
     groups, predicted, _, digest = support.load_inputs(fixture / 'session', predictions)
     rows = support.st.records(fixture / 'session')
@@ -176,14 +252,20 @@ def evaluate_recovery(fixture, predictions, directory, previous):
     require(prior['predictionsSha256'] == digest, 'Prediction manifest changed')
     clouds = {}
     for arm in ('stereo', 'dense'):
-        name = 'mapanything-recovered-' + ('local' if arm == 'dense' else 'stereo')
-        initial = read_cloud(directory/f'{arm}-before.glb', ARMS[arm]['after'], digest)
+        recovered = 'mapanything-recovered-' + ('local' if arm == 'dense' else 'stereo')
+        combined = 'mapanything-hybrid' if arm == 'dense' else 'webxr-stereo-bridge'
+        name = combined if hybrid else recovered
+        initial = read_cloud(directory/f'{arm}-before.glb', recovered if hybrid else ARMS[arm]['after'], digest)
         candidate = read_cloud(directory/f'{arm}-after.glb', name, digest)
         require(initial[2] == prior[arm]['after']['cloudSha256']
                 == support.model.sha(support.st.read(previous/f'{arm}-after.glb', 64 << 20)),
                 'Not the frozen previous candidate')
-        ledger, extra = recovered_slices(initial, candidate, groups, rows, predicted, arm,
-                                         stereo_baseline=clouds['stereo'][0][1] if arm == 'dense' else None)
+        if hybrid:
+            ledger, extra = hybrid_slices(initial, candidate, groups, rows, arm,
+                                          clouds['stereo'][1] if arm == 'dense' else None)
+        else:
+            ledger, extra = recovered_slices(initial, candidate, groups, rows, predicted, arm,
+                                             stereo_baseline=clouds['stereo'][0][1] if arm == 'dense' else None)
         clouds[arm] = initial, candidate, ledger, extra
     require(set(clouds['dense'][2]['accepted']) <= set(clouds['stereo'][2]['accepted']),
             'Dense estimate on a rejected stereo sweep')
@@ -203,8 +285,7 @@ def evaluate_recovery(fixture, predictions, directory, previous):
         require(before == prior[arm]['after'], 'Previous evaluation changed')
         after = dict(score(*candidate[:2]), cloudSha256=candidate[2])
         common = score(candidate[0][:n], initial[1])
-        new = score(candidate[0][n:], dict(sweeps=extra)) if extra else dict(
-            points=0, scored=0, covered=0, coverage=0., under25mm=0, over10cm=0, medianEuclideanMm=None)
+        new = score_additions(score, candidate[0][n:], extra)
         require(common['scored'] == before['scored'] and all(
             after[k] == common[k]+new[k] for k in ('scored', 'under25mm', 'over10cm')),
             'Inconsistent matched and newly scored rays')
@@ -236,6 +317,8 @@ def summarize(rooms):
             stages.extend(['matchedAfter', 'newRays'])
             totals[arm]['recoveredSweeps'] = sum(len(r[arm]['recovered']) for r in rooms.values())
             totals[arm]['newCells'] = sum(r[arm]['newCells'] for r in rooms.values())
+            if 'stereoCorrections' in next(iter(rooms.values()))[arm]:
+                totals[arm]['stereoCorrections'] = sum(r[arm]['stereoCorrections'] for r in rooms.values())
         for stage in stages:
             entries = [r[arm][stage] for r in rooms.values()]
             scores = {k: sum(e[k] for e in entries) for k in ('points', 'scored', 'under25mm', 'over10cm', 'covered')}
@@ -249,12 +332,15 @@ if __name__ == '__main__':
     for name in ('fixtures', 'predictions', 'clouds'):
         parser.add_argument(name, type=Path)
     parser.add_argument('--previous', type=Path, help='Score --recover against a frozen support run')
+    parser.add_argument('--hybrid', action='store_true', help='Compare --hybrid against a frozen --recover run')
     args = parser.parse_args()
+    if args.hybrid and not args.previous:
+        parser.error('--hybrid requires --previous')
     rooms = {}
     for folder in sorted(args.fixtures.iterdir()):
         if folder.is_dir():
             paths = folder, args.predictions / folder.name, args.clouds / folder.name
-            rooms[folder.name] = (evaluate_recovery(*paths, args.previous / folder.name)
+            rooms[folder.name] = (evaluate_recovery(*paths, args.previous / folder.name, hybrid=args.hybrid)
                                   if args.previous else evaluate(*paths))
     require(bool(rooms), 'Missing fixtures')
     if args.previous:

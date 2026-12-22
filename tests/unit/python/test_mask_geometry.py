@@ -62,8 +62,8 @@ class GeometryTests(unittest.TestCase):
     def test_registered_mask_does_not_vote_for_its_own_source(self):
         self.add_frame()
         self.add_frame(x=1.03, image_sha="b"*64)
-        for item in self.frames[1]["instances"]:
-            item["confirmation"] = "registered:kf-00000.jpg"
+        for item, source in zip(self.frames[1]["instances"], ("registered:kf-00000.jpg", "detail:branch")):
+            item["confirmation"] = source
         tags = lift(self.folder, self.frames)
         self.assertEqual(len(tags), 2)
         for tag in tags:

@@ -1258,13 +1258,16 @@ def detect_batch(paths, detector, labels, threshold, focus=(), *, recovery=None)
         if recovery is not None:
             # CUDA frees DINO before loading SAM. Mask review may change
             # the context, so only reuse an exact query match later.
-            from mask_recovery import inspect_crop, retry_queries, terrain_crop
+            from mask_recovery import foliage_crop, inspect_crop, retry_queries, terrain_crop
             query = retry_queries(labels, boxes[2])
             if query:
                 recovery[path.name] = (query, detector.compact_boxes(raw, list(query), threshold))
             terrain = terrain_crop(labels, boxes[2], *boxes[:2])
             if terrain:
                 recovery[("terrain", path.name)] = (terrain, inspect_crop(raw, terrain, detector, threshold))
+            foliage = foliage_crop(labels, boxes[2], *boxes[:2])
+            if foliage and len(boxes[2]) < MAX_INSTANCES:
+                recovery[("foliage", path.name)] = (foliage, inspect_crop(raw, foliage, detector, threshold))
         results.append((hashlib.sha256(raw).hexdigest(), boxes, time.monotonic() - started))
     return results
 
@@ -1488,8 +1491,11 @@ def infer(args, labels, chosen, torch):
 
         def detail(raw, file, region):
             if prepared is not None:
-                original, checks = recovery.get(("terrain", file), (None, []))
-                return checks if original == region else []
+                for key in ("terrain", "foliage"):
+                    original, checks = recovery.get((key, file), (None, []))
+                    if original == region:
+                        return checks
+                return []
             return mask_recovery.inspect_crop(raw, region, detector, args.threshold)
 
         mask_recovery.revisit(data["frames"], lambda name: read_frame(args.session_dir / name), contrast, refine,

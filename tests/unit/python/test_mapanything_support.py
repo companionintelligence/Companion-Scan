@@ -5,7 +5,9 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT/'scripts'))
@@ -88,6 +90,75 @@ class Support(unittest.TestCase):
                 boundary[96, 96] = 0
                 self.assertEqual(support.supported_planes(boundary, predicted, fill=True)[96, 96], 0)
                 self.assertEqual(support.repair(rows, images, boundary, predicted)[96, 96], 0)
+
+    def test_bridge_needs_direct_match_surrounding_depth_and_both_photo_checks(self):
+        raw = np.full((64, 64), 2.)
+        depth = raw.copy()
+        depth[30:35, 30:35] = 0
+        sweep = SimpleNamespace(reciprocal=raw, depth=depth, rows=[])
+        yes = raw > 0
+        no = ~yes
+        with patch.object(support.st, 'reprojection_support', return_value=yes) as check:
+            extra = support.bridge_depth(sweep, None)
+            self.assertAlmostEqual(extra[32, 32], 2.)
+            self.assertFalse(extra[depth > 0].any())
+            self.assertEqual(depth[32, 32], 0)
+            self.assertEqual(check.call_count, 2)
+            for z in (0, 1.95):
+                raw[32, 32] = z
+                self.assertEqual(support.bridge_depth(sweep, None)[32, 32], 0)
+            raw[32, 32] = 2.
+            for verdicts in ((yes, no), (no, yes)):
+                check.side_effect = verdicts
+                self.assertFalse(support.bridge_depth(sweep, None).any())
+            check.side_effect = None
+            depth[:32, :32] = 0
+            self.assertEqual(support.bridge_depth(sweep, None)[32, 32], 0)
+
+    def test_hybrid_separates_direct_stereo_from_model_fill_and_refuses_forged_rays(self):
+        row = dict(intrinsics=dict(width=192, height=192, fx=180, fy=180, cx=96, cy=96, perFrame=True),
+                   pose=dict(position=dict(x=0, y=0, z=0), rotation=dict(x=0, y=0, z=0, w=1)))
+        group = [1, 2, 3]
+        image = np.zeros((192, 192, 3), dtype='uint8')
+        z = np.zeros((192, 192))
+        z[64, 44] = 2.5
+        dense = (*support.lift(row, z, image, 1),
+                 dict(sweeps=[dict(indices=group, offset=0, count=1)], rejected=[]))
+        z[64, [44, 68, 86]] = 2.
+        stereo = (*support.lift(row, z, image, 1),
+                  dict(sweeps=[dict(indices=group, offset=0, count=2),
+                               dict(indices=group, offset=2, count=1, estimatedFill=True)], rejected=[]))
+        z[64, 86] = 0.
+        result = support.hybrid_dense(dense, stereo, {2: SimpleNamespace(rows=[row]*3)}, {2: z})
+        self.assertAlmostEqual(dense[0][0, 2], -2.5)
+        np.testing.assert_allclose(result[0], stereo[0][:2])
+        self.assertEqual(result[2]['stereoCorrections'], 1)
+        self.assertEqual(result[2]['stereoOnlyPoints'], 1)
+        self.assertTrue(result[2]['sweeps'][1]['stereoOnly'])
+
+        def check(xyz):
+            return compare.hybrid_slices((dense[0], dense[2], None), (xyz, result[2], None),
+                                         [group], {2: row}, 'dense', (stereo[0], stereo[2], None))
+        check(result[0])
+        forged = result[0].copy()
+        forged[1] = stereo[0][2]
+        with self.assertRaisesRegex(ValueError, 'lacks direct'):
+            check(forged)
+        forged[1] = forged[0]
+        with self.assertRaisesRegex(ValueError, 'Repeated camera ray'):
+            check(forged)
+        with self.assertRaisesRegex(ValueError, 'Changed original camera rays'):
+            check(result[0][::-1])
+        with self.assertRaisesRegex(ValueError, 'Invalid camera points'):
+            check(-result[0])
+
+    def test_zero_supported_holes_keep_the_ledger_but_need_no_reference_lookup(self):
+        points = np.empty((0, 3))
+        result = compare.score_additions(self.fail, points, [dict(count=0), dict(count=0)])
+        self.assertEqual((result['scored'], result['covered']), (0, 0))
+        self.assertIsNone(result['medianEuclideanMm'])
+        with self.assertRaisesRegex(ValueError, 'Missing added samples'):
+            compare.score_additions(self.fail, points, [dict(count=1)])
 
     def test_append_never_replaces_stereo_or_duplicates_a_voxel(self):
         points = np.array([[1., 1, 1], [2., 2, 2]])
@@ -265,6 +336,19 @@ class Support(unittest.TestCase):
                 ledger, extra = compare.recovered_slices(loaded[arm, 'after'], fresh, groups, cameras, predicted, arm)
                 self.assertEqual(ledger['accepted'], [1, 4])
                 self.assertFalse(ledger['recovered'] or extra)
+            combined = session/'hybrid'
+            hybrid = support.export(session, folder, combined, hybrid=True)
+            for arm in ('stereo', 'dense'):
+                self.assertEqual((recovered/f'{arm}-after.glb').read_bytes(),
+                                 (combined/f'{arm}-before.glb').read_bytes())
+                for stage in ('before', 'after'):
+                    method = hybrid[arm][stage][2]['method']
+                    loaded[arm, stage] = compare.read_cloud(combined/f'{arm}-{stage}.glb', method, digest)
+                ledger, extra = compare.hybrid_slices(loaded[arm, 'before'], loaded[arm, 'after'],
+                                                      groups, cameras, arm, loaded['stereo', 'after'])
+                self.assertEqual(ledger['accepted'], [1, 4])
+                self.assertTrue(all(part['stereoOnly'] if arm == 'dense' else part['reciprocalFill']
+                                    for part in extra))
             with self.assertRaisesRegex(ValueError, 'rays changed'):
                 compare.same_rays(first, (second[0][::-1], *second[1:]), cameras, predicted)
             # Even forging both clouds with matching duplicated pixels fails against the source mask.
