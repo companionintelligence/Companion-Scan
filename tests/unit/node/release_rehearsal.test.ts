@@ -35,6 +35,7 @@ test('release rehearsal uses read-only access, no signing or upload credentials 
   const quest = workflow('quest-release')
   assert.match(quest, /:app:assembleRelease[\s\S]*quest_notices\.test\.ts[\s\S]*# skipped 0/)
   assert.match(plan, /suite: \[companion, webxr\]/)
+  assert.match(plan, /\n  browser:\n    runs-on: ubuntu-24\.04\n/, 'Lock the browser runner to a distribution supported by the pinned Playwright binaries')
   assert.match(plan, /--run "\$RUNNER_TEMP\/fixture-receipt.json"/)
   for (const name of ['ios-release', 'android-release', 'quest-release', 'desktop-build', 'native-release', 'docker-publish']) {
     assert.match(workflow(name), /node scripts\/release\/rehearse.mjs --check/, name)

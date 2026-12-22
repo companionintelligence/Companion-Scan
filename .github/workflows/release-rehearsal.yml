@@ -39,8 +39,9 @@ jobs:
       - run: npm run build
       - run: node scripts/release/check-web.mjs dist
 
+  # Keep this aligned with desktop-build. Playwright 1.59 lacks Ubuntu 26.04 binaries.
   browser:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 35
     strategy:
       fail-fast: false
