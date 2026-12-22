@@ -499,8 +499,7 @@ import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { runCommand, stopLeftoverProcessGroups, stopProcessGroupsOnExit } from './subprocess.ts'
 import { errorKind, isNotFound, readBytes } from './fs_util.ts'
-import { createReadStream, readFileSync, type Stats, statSync } from 'node:fs'
-import { Readable } from 'node:stream'
+import { readFileSync, type Stats, statSync } from 'node:fs'
 import { scopedToken, issueGrant, findGrant } from './world/agent_grants.ts'
 import { agentKeyFor, agentMcpTokens, agentMcpUnauthorized, handleAgentMcpRequest, type PlaceSource } from './agent_mcp/mcp_server.ts'
 import { handleAgentModelRequest } from './agent_mcp/model_export.ts'
@@ -2205,13 +2204,9 @@ const SPLAT_ARTIFACT_MIME: Array<{ suffix: string; mime: string }> = [
  * browser ask again and get a 304 instead of the bytes.  */
 async function servedBinarySidecar(c: Context, path: string, contentType = 'application/octet-stream'): Promise<Response> {
   const missing = contentType === 'video/mp4' ? 'Video not found' : 'Splat artifact not found'
-  let stat: Stats
-  try {
-    stat = await fs.stat(path)
-  } catch {
-    return c.json({ error: missing }, 404)
-  }
-  if (!stat.isFile()) return c.json({ error: missing }, 404)
+  const file = await fileBody(path)
+  if (!file) return c.json({ error: missing }, 404)
+  const { stat } = file
   // no-cache: a browser revalidates on each use. The ETag makes that a 304 while the file is unchanged, and a file that a
   // retrain or a finish has replaced is never answered from the browser's own copy.
   const cacheControl = 'private, no-cache'
@@ -2231,7 +2226,7 @@ async function servedBinarySidecar(c: Context, path: string, contentType = 'appl
     cacheControl,
     extraHeaders: validators,
     readRange: (start, length) => readFileRange(path, start, length),
-    streamAll: () => Readable.toWeb(createReadStream(path)) as ReadableStream<Uint8Array>,
+    streamAll: file.stream,
   })
 }
 
