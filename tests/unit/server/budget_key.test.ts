@@ -10,6 +10,7 @@
  */
 import { Hono } from 'hono'
 import * as fs from 'node:fs/promises'
+import type os from 'node:os'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { DEVICE_CODE_TTL_MS } from '../../../server/device_sign_in.ts'
@@ -52,6 +53,32 @@ test('budgetKey: a NAT64 or Teredo address counts as the IPv4 client it stands f
   // RFC 4380's example: a client at 192.0.2.45 behind the relay 65.54.227.120.
   assertEquals(budgetKey('2001:0:4136:e378:8000:63bf:3fff:fdd2'), '192.0.2.45')
   assertEquals(budgetKey('64:ff9b:1::1'), '64:ff9b:1::/64', 'only the well-known /96 is read as NAT64')
+})
+
+// The interface list of a server on a home network with IPv6: its global address there, a link-local one and loopback.
+const HOME_SERVER = {
+  lo: [
+    { address: '127.0.0.1', family: 'IPv4', internal: true },
+    { address: '::1', family: 'IPv6', internal: true },
+    // An address on loopback is no network other machines are on.
+    { address: '2001:db8:9:9::1', family: 'IPv6', internal: true },
+  ],
+  eth0: [
+    { address: '192.168.1.21', family: 'IPv4', internal: false },
+    { address: '2001:db8:1:2::1', family: 'IPv6', internal: false },
+    { address: 'fe80::1%eth0', family: 'IPv6', internal: false },
+  ],
+  tailscale0: [{ address: 'fd7a:115c:a1e0::4e33:a14', family: 'IPv6', internal: false }],
+} as unknown as ReturnType<typeof os.networkInterfaces>
+
+test('budgetKey: the devices of the /64 this machine has a global address in keep their own key, as on a private network', () => {
+  for (const address of ONE_SLASH_64) assertEquals(budgetKey(address, HOME_SERVER), address, address)
+  assertEquals(budgetKey(NEXT_SLASH_64, HOME_SERVER), '2001:db8:1:3::/64', 'a /64 the machine is not on still counts as one')
+  assertEquals(budgetKey('2001:db8:9:9::a', HOME_SERVER), '2001:db8:9:9::/64', 'an address on loopback names no network')
+  assertEquals(budgetKey('64:ff9b::203.0.113.7', HOME_SERVER), '203.0.113.7', 'a translated client keys as before')
+  const away = { eth0: [{ address: '2001:db8:5:5::1', family: 'IPv6', internal: false }] } as unknown as ReturnType<typeof os.networkInterfaces>
+  assertEquals(budgetKey(ONE_SLASH_64[0]!, away), '2001:db8:1:2::/64', 'on another network the same address counts as its /64')
+  assertEquals(budgetKey(ONE_SLASH_64[0]!, {}), '2001:db8:1:2::/64', 'with no interfaces, as on a machine with no IPv6')
 })
 
 test('budgetKey: loopback and private addresses keep their own key, as before', () => {
