@@ -2135,8 +2135,7 @@ const deviceSplatOwnerGate: DeviceSplatRouteDeps['ownerGate'] = async (c, scanFi
   if (SESSION_GUARD_ON) {
     const caller = await requestOwner(c)
     if (!caller) return c.json({ error: 'Sign in with your Companion Account to send a splat to this scan.', code: 'needs-session' }, 401)
-    const owner = ownerFromRecord(await scanOwnershipRecord(scanFile))
-    if (owner && !isOwnedBy(owner, caller)) {
+    if (isAnotherAccounts(await scanOwnershipRecord(scanFile), caller)) {
       return c.json({ error: 'Only the Companion Account that made this scan may send it a splat.', code: 'not-owner' }, 403)
     }
     return null

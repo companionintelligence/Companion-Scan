@@ -483,6 +483,11 @@ recorded, or with sign-in off) is every allowlisted account's. `DELETE /scans?co
 so only the server's owner may send it: the first account on `PORTAL_OIDC_ALLOWED_EMAILS`. With sign-in off no account is asked
 for. Place editor checks still apply (`tests/unit/server/place_write_roles.test.ts`, `tests/unit/server/walk_owner_deletes.test.ts`).
 
+If the server cannot read the ownership record, deletion and device splat uploads return 503. Try again when
+storage is available. A malformed owner field cannot grant access. A valid legacy record with no owner field still
+uses the server's normal access rules (`tests/unit/server/walk_owner_deletes.test.ts`,
+`tests/unit/server/server_core_device_splat.test.ts`).
+
 **A scan names only a walk of its own account.** With sign-in on, `POST /upload-scan` whose metadata names another account's
 walk (`sessionId`) is refused with 403. Nothing is stored. So is `POST /upload-summary` that names one: a summary goes with the
 walk it names. A finalize that names another account's scan as the walk's

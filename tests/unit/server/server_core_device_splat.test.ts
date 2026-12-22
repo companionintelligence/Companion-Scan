@@ -201,6 +201,18 @@ test('device splat upload, sign-in on: a scan that records its owner takes that 
       const owner = await send(server, 'trained=scan-session', ply, { bearer: mine, scan })
       assertEquals(owner.status, 201, why(owner))
     }
+    // A malformed owner is not a legacy record. Neither preflight nor upload may overwrite this layer.
+    const path = `${server.scansDir}/1700000000003_owned.json`
+    for (const owner of [null, {}, { email: TEST_EMAIL }]) {
+      await fs.writeFile(path, JSON.stringify({ owner }))
+      for (const query of ['trained=scan-session', 'trained=scan-session&check=1']) {
+        const refused = await send(server, query, ply, { bearer: mine, scan: OWNED })
+        assertEquals([refused.status, refused.json<{ code: string }>().code], [403, 'not-owner'], why(refused))
+      }
+    }
+    await fs.writeFile(path, '{"owner":')
+    const unreadable = await send(server, 'trained=scan-session', ply, { bearer: mine, scan: OWNED })
+    assertEquals(unreadable.status, 503, why(unreadable))
     // A scan that records no owner is every allowlisted account's.
     const unowned = await send(server, 'trained=scan-session', ply, { bearer: theirs })
     assertEquals(unowned.status, 201, why(unowned))
