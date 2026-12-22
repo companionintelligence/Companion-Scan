@@ -363,14 +363,18 @@ function servedFiles(dir: string, url: string): string[] {
 }
 
 /**
- * Whether `file` opens `page`: the filesystem says whether the two are one file (device and inode), so a disk that ignores
- * case, a link and any spelling Vite resolves count with no list of spellings kept here.
+ * Whether `file` opens `page`. The page's own path always does. For any other, the filesystem says whether the two are one
+ * file (device and inode), so a disk that ignores case, a link and any spelling Vite resolves count with no list of
+ * spellings kept here.
  */
 function sameFile(file: string, page: string): boolean {
   try {
     const [opened, wanted] = [fs.statSync(file, { bigint: true }), fs.statSync(page, { bigint: true })]
+    if (!opened.isFile()) return false
+    // Opened by its own path, it is the page even on a filesystem with no inode numbers.
+    if (path.resolve(file) === path.resolve(page)) return true
     // A filesystem with no inode numbers reports 0 for every file, which would make any two files one.
-    return opened.isFile() && opened.ino !== 0n && opened.dev === wanted.dev && opened.ino === wanted.ino
+    return opened.ino !== 0n && opened.dev === wanted.dev && opened.ino === wanted.ino
   } catch {
     return false
   }
@@ -387,8 +391,10 @@ function pageFrameHeaders() {
   type Server = { middlewares: { use: (fn: Middleware) => void } }
   let root = ''
   let outDir = ''
-  // `pages` is the folder the server reads pages from: the repo for the dev server, the bundle for `vite preview`.
-  const frameRule = (pages: () => string): Middleware => (req, res, next) => {
+  // `pages` is the folder the server reads pages from: the repo for the dev server, the bundle for `vite preview`. `raw` is
+  // the folder the dev server's /@fs/ route reads from, the filesystem's root. That route has taken /@fs off the address
+  // by the time a head goes out, so /@fs/<repo>/pair.html reaches writeHead as the file's absolute path.
+  const frameRule = (pages: () => string, raw?: () => string): Middleware => (req, res, next) => {
     const writeHead = res.writeHead
     // Every answer's head goes out through writeHead: sirv's with its headers in the call, the others' set before it
     // (an answer that only calls end() reaches it too). Whether it is a page is known only then.
@@ -397,7 +403,7 @@ function pageFrameHeaders() {
         Record<string, unknown> | undefined
       const header = (name: string) => res.getHeader(name)
         ?? Object.entries(given ?? {}).find(([key]) => key.toLowerCase() === name.toLowerCase())?.[1]
-      const files = servedFiles(pages(), req.url ?? '')
+      const files = [pages(), ...(raw ? [raw()] : [])].flatMap((folder) => servedFiles(folder, req.url ?? ''))
       // A 304 names no type. The browser keeps the headers of the copy it holds, so a page's 304 carries the rule too,
       // or a copy from before it stays frameable: Home's ETag is a hash of its content, the same after a rebuild.
       const status = typeof args[0] === 'number' ? args[0] : res.statusCode
@@ -420,7 +426,7 @@ function pageFrameHeaders() {
       outDir = path.resolve(config.root, config.build.outDir)
     },
     configureServer(server: Server) {
-      if (!desktopPreview) server.middlewares.use(frameRule(() => root))
+      if (!desktopPreview) server.middlewares.use(frameRule(() => root, () => path.parse(root).root))
     },
     configurePreviewServer(server: Server) { server.middlewares.use(frameRule(() => outDir)) },
   }

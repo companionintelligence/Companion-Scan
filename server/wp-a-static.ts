@@ -30,9 +30,9 @@ export function staticFilePath(pathname: string): string | null {
 }
 
 /**
- * Whether the static handler answers `pathname` with the file `page` of `staticDir`. It asks the filesystem whether the
- * two are one file (device and inode), so every spelling the handler opens it by counts, a link to it too. No list of
- * spellings is kept here.
+ * Whether the static handler answers `pathname` with the file `page` of `staticDir`. The page's own name always counts.
+ * For any other spelling it asks the filesystem whether the two are one file (device and inode), so every spelling the
+ * handler opens it by counts, a link to it too. No list of spellings is kept here.
  */
 export async function staticHandlerServes(staticDir: string, pathname: string, page: string): Promise<boolean> {
   const path = staticFilePath(pathname)
@@ -42,8 +42,11 @@ export async function staticHandlerServes(staticDir: string, pathname: string, p
       fs.stat(`${staticDir}${path}`, { bigint: true }),
       fs.stat(`${staticDir}${page}`, { bigint: true }),
     ])
+    if (!served.isFile()) return false
+    // Asked by its own name, it is the page even on a filesystem with no inode numbers.
+    if (path === page) return true
     // A filesystem with no inode numbers reports 0 for every file, which would make any two files one.
-    return served.isFile() && served.ino !== 0n && served.dev === wanted.dev && served.ino === wanted.ino
+    return served.ino !== 0n && served.dev === wanted.dev && served.ino === wanted.ino
   } catch {
     return false
   }

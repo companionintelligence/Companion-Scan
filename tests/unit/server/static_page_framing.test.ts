@@ -387,7 +387,9 @@ describe('static page framing, the dev server (`npm start`, `npm run dev`)', () 
   test("the pairing page, at every spelling the dev server serves it by, refuses every frame with the API's own headers", async () => {
     const own = await api.get('/pair.html')
     assertEquals(own.status, 200)
-    for (const path of ['/pair.html', '/pair', '//pair.html', '/pair%2Ehtml', '/%70air.html', '/x/../pair.html', '/pair.html?invite=x']) {
+    // The last opens the file by its absolute path, through the dev server's /@fs/ route.
+    for (const path of ['/pair.html', '/pair', '//pair.html', '/pair%2Ehtml', '/%70air.html', '/x/../pair.html', '/pair.html?invite=x',
+      `/@fs${new URL('pair.html', REPO_ROOT).pathname}`]) {
       const answer = await ask(dev!.port, 'GET', path)
       assertEquals(answer.status, 200, path)
       assertStringIncludes(String(answer.headers['content-type'] ?? ''), 'text/html', path)
