@@ -1584,11 +1584,21 @@ app.post('/upload-scan', async (c) => {
       const sidecar = async (id: string) => {
         const replacing = await scanReplacedByUpload(query)
         if (!replacing || replacing.filename !== target.filename || !storedSidecar) throw new Error('Scan changed during upload')
-        const replacement = mergeReplacementSidecar(replacing.previous, parseJsonObject(storedSidecar) ?? {}, new Date().toISOString())
+        const replacedAt = new Date().toISOString()
+        let replacement = mergeReplacementSidecar(replacing.previous, parseJsonObject(storedSidecar) ?? {}, replacedAt)
         if (replayKey) recordReplacementProof(replacement, id)
-        replacementCount = Number(replacement['replacements'])
         // No indent, as writeJsonAtomic writes a sidecar.
-        const merged = JSON.stringify(replacement)
+        let merged = JSON.stringify(replacement)
+        if (merged.length > MAX_CHECKED_METADATA_CHARS) {
+          // The merge keeps every field of the earlier sidecar that the new copy leaves out, so resends under new names would
+          // grow it without end, and every read of the scan parses it whole. Past the bound the earlier sidecar stays as it
+          // was, its owner and Place with it, and takes only what every resend sets. The scan's bytes are still the new copy's.
+          console.warn(`[scan] Kept the sidecar of ${target.filename} as it was: merged with the copy sent again it would be ${merged.length} characters`)
+          replacement = mergeReplacementSidecar(replacing.previous, {}, replacedAt)
+          if (replayKey) recordReplacementProof(replacement, id)
+          merged = JSON.stringify(replacement)
+        }
+        replacementCount = Number(replacement['replacements'])
         storedSidecar = withOwner(merged, ownerFromRecord(replacing.previous) ?? owner) ?? merged
         return storedSidecar
       }
