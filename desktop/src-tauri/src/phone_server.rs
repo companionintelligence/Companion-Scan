@@ -260,6 +260,10 @@ const CALLER_FORWARDED_FOR: &str = "x-scan-caller-forwarded-for";
 const CALLER_FORWARDING: [&str; 5] =
     ["forwarded", "x-forwarded-for", "x-forwarded-host", "x-forwarded-proto", "x-forwarded-port"];
 
+/// The headers that name the caller's client or mark it as from the internet, passed on as sent (forwarded_headers):
+/// X-Real-IP and the ones a Cloudflare tunnel's edge and Tailscale Funnel add. Kept even when Connection names them.
+const NAMES_THE_CLIENT: [&str; 4] = ["x-real-ip", "cf-connecting-ip", "cf-ray", "tailscale-funnel-request"];
+
 /// The headers the Scan server gets: the phone's, without its page's Origin, with this server's forwarding headers in
 /// place of the caller's.
 ///
@@ -272,12 +276,23 @@ const CALLER_FORWARDING: [&str; 5] =
 /// Cloudflare and Tailscale Funnel mark their requests with go on untouched for the same reason.
 fn forwarded_headers(mut headers: HeaderMap, upstream: &Url, host: &str, peer: IpAddr) -> HeaderMap {
     let websocket = is_websocket(&headers);
-    remove_hop_by_hop(&mut headers);
+    // The client a caller names is read before the headers its Connection names go. A proxy that passes its own
+    // client's Connection on (nginx with `proxy_set_header Connection $http_connection`) would otherwise let that client
+    // name X-Forwarded-For and X-Real-IP there, drop them here and pass for this machine.
     // Every line of the caller's list, in order, joined as one list.
     let sent: Vec<&[u8]> = headers.get_all("x-forwarded-for").iter().map(HeaderValue::as_bytes).collect();
     let caller = HeaderValue::from_bytes(&sent.join(&b", "[..])).ok().filter(|list| {
         list.as_bytes().iter().any(|byte| !byte.is_ascii_whitespace())
     });
+    let named: Vec<(&'static str, Vec<HeaderValue>)> =
+        NAMES_THE_CLIENT.iter().map(|&name| (name, headers.get_all(name).iter().cloned().collect())).collect();
+    remove_hop_by_hop(&mut headers);
+    for (name, values) in named {
+        headers.remove(name);
+        for value in values {
+            headers.append(name, value);
+        }
+    }
     headers.remove(CALLER_FORWARDED_FOR);
     for name in ["origin"].into_iter().chain(CALLER_FORWARDING) {
         headers.remove(name);
@@ -724,6 +739,31 @@ mod tests {
         assert_eq!(all("cf-ray"), ["8f1e2d3c4b5a6978-AMS"]);
         assert_eq!(all("tailscale-funnel-request"), ["?1"]);
         assert!(!out.contains_key("x-forwarded-port"));
+    }
+
+    /// A client of a proxy that passes its Connection on cannot name the headers that name it there to have them dropped.
+    #[test]
+    fn a_tunnels_client_cannot_drop_its_name_through_connection() {
+        let mut headers = HeaderMap::new();
+        for (name, value) in [
+            ("connection", "keep-alive, X-Forwarded-For, X-Real-IP, Cf-Connecting-Ip, Cf-Ray, Tailscale-Funnel-Request"),
+            ("x-forwarded-for", "203.0.113.7"),
+            ("x-real-ip", "203.0.113.7"),
+            ("cf-connecting-ip", "203.0.113.7"),
+            ("cf-ray", "8f00000000000000-AMS"),
+            ("tailscale-funnel-request", "?1"),
+        ] {
+            headers.insert(name, HeaderValue::from_static(value));
+        }
+        let upstream = upstream_origin("http://localhost:8000").unwrap();
+        let out = forwarded_headers(headers, &upstream, "localhost:8443", "127.0.0.1".parse().unwrap());
+        assert_eq!(out["x-forwarded-for"], "127.0.0.1");
+        assert_eq!(out["x-scan-caller-forwarded-for"], "203.0.113.7");
+        assert_eq!(out["x-real-ip"], "203.0.113.7");
+        assert_eq!(out["cf-connecting-ip"], "203.0.113.7");
+        assert_eq!(out["cf-ray"], "8f00000000000000-AMS");
+        assert_eq!(out["tailscale-funnel-request"], "?1");
+        assert!(!out.contains_key("connection"));
     }
 
     /// The moved list is only ever what the caller sent as X-Forwarded-For: a copy it writes itself is dropped.
