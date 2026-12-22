@@ -106,6 +106,9 @@ export interface PinnedWalk {
 export function projectAccountReviews(source: PinnedWalk, peer: PinnedWalk) {
   if (source.alias === peer.alias || source.pin.scan === peer.pin.scan) return
   const pair = [source, peer]
+  // A review is usable only when both sides still resolve within the public
+  // detection limit. Otherwise list_scans and the other walk would disagree.
+  if (pair.some(({ pin, tags }) => pin.ids.some((id) => !tags.has(id)))) return
   const reference = pair.find((candidate) => candidate.pin.scan === source.pin.review.reference)
   if (!reference) return
   const [walk] = applyReviews(

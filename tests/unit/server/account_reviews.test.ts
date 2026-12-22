@@ -206,6 +206,8 @@ test('filter before paging, stable aliases beyond the first hundred, detection b
   const capped = await fixture(t, 4100)
   assert.equal((await capped.source.get(capped.first))!.objects.length, 4096)
   assert.equal((await capped.get({ label: 'sink' })).reviewedLandmarks, undefined)
+  assert.equal((await capped.get({ scan: capped.second })).reviewedLandmarks, undefined)
+  assert.ok((await capped.source.list()).scans.every((s) => s.reviewedTypes === undefined))
 })
 
 test('any single byte change, missing file or ambiguous duplicate removes the pair on the next read', async (t) => {
