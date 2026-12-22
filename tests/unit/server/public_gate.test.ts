@@ -18,9 +18,9 @@ import { assert, assertEquals } from './assert.ts'
 
 const request = (headers: Record<string, string> = {}) => ({ req: { url: 'http://scan.example/scans', header: (name: string) => headers[name] } })
 /** A peer forwarded.ts does not trust: the client's address is the peer's own. */
-const untrusted = (clientAddress: string) => ({ clientAddress, trusted: false })
+const untrusted = (clientAddress: string) => ({ clientAddress, trusted: false, remoteLoopback: false })
 /** A trusted proxy (this machine, or one in HUB_TRUSTED_PROXY_CIDRS): the client's address is the one it forwarded. */
-const viaTrusted = (clientAddress: string) => ({ clientAddress, trusted: true })
+const viaTrusted = (clientAddress: string) => ({ clientAddress, trusted: true, remoteLoopback: false })
 
 test('publicGateOn: only SCAN_REQUIRE_AUTH=public, and only while sign-in is off', () => {
   assertEquals(publicGateOn('public', false), true)
@@ -87,6 +87,24 @@ test('isFromInternet: through a trusted proxy the client is the one forwarded.ts
   // The same proxy, not listed (HUB_TRUSTED_PROXY_CIDRS unset): this passed before the gate read the headers of an untrusted peer.
   assertEquals(read('192.168.1.2', { 'x-forwarded-for': '203.0.113.7' }, trustedProxies(undefined)), true, 'not listed, still refused')
   assertEquals(read('127.0.0.1', { 'x-forwarded-for': '100.101.102.103' }), false, 'Vite or tailscale serve on this machine, for a tailnet visitor')
+})
+
+test('isFromInternet: past a listed proxy on another machine, its loopback entry ends the walk and what is before it is read to refuse', () => {
+  // D, at 100.101.102.103 and listed, runs Caddy for the internet, then nginx on its own loopback, in front of this server.
+  const desktop = trustedProxies('100.101.102.103/32')
+  const hosts = { names: new Set<string>(), suffixes: new Set<string>(), onHub: false }
+  const read = (peer: string, headers: Record<string, string>) => {
+    const seen = readForwarded({ peer, url: 'http://scan.example/scans', header: (name) => headers[name] }, desktop, hosts)
+    return isFromInternet(request(headers), seen)
+  }
+  assertEquals(read('100.101.102.103', { 'x-forwarded-for': '203.0.113.7, 127.0.0.1' }), true, 'an internet client of D\'s two proxies')
+  assertEquals(read('100.101.102.103', { 'x-forwarded-for': '2001:db8::7, ::1' }), true, 'the same over IPv6')
+  assertEquals(read('100.101.102.103', { 'x-forwarded-for': '127.0.0.1', 'x-real-ip': '203.0.113.7' }), true, 'X-Real-IP there')
+  assertEquals(read('100.101.102.103', { 'x-forwarded-for': '192.168.1.50, 127.0.0.1' }), false, 'a LAN client of the same two proxies')
+  assertEquals(read('100.101.102.103', { 'x-forwarded-for': '10.9.9.1, 127.0.0.1' }), false, 'a user on D who names a private address')
+  assertEquals(read('100.101.102.103', { 'x-forwarded-for': '192.168.1.50' }), false, 'a LAN client through D\'s nginx alone')
+  // On this machine the walk still reaches the client, and the entries before it are not read.
+  assertEquals(read('127.0.0.1', { 'x-forwarded-for': '203.0.113.7, 192.168.1.50, 127.0.0.1' }), false, 'Caddy, then nginx, here')
 })
 
 test('namesInternetClient: reads X-Forwarded-For and X-Real-IP back from the last entry, and nothing else', () => {

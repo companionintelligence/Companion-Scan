@@ -20,7 +20,10 @@
  * flags. From a trusted peer:
  *
  *  - the client's address is the nearest address in X-Forwarded-For that is not a trusted proxy itself, walking back
- *    from the peer. An entry that is not an address ends the walk at the proxy before it;
+ *    from the peer. An entry that is not an address ends the walk at the proxy before it. So does a loopback entry
+ *    after a hop that is not loopback: only while every hop after it, the peer included, is loopback can it be this
+ *    machine. Past a listed proxy on another machine it is that machine's own loopback, and whatever its client wrote
+ *    before it would choose the address;
  *  - the connection is HTTPS when the last X-Forwarded-Proto entry, the one the trusted proxy wrote, is `https` (or
  *    `wss`, which Vite writes for a WebSocket);
  *  - the origin is the last X-Forwarded-Host entry, under that scheme, when it names a host this server answers to
@@ -123,6 +126,11 @@ export interface ForwardedRequest {
   trusted: boolean
   /** The client's address: the peer's own, or from a trusted peer the nearest untrusted entry of X-Forwarded-For. */
   clientAddress: string
+  /**
+   * True when the walk stopped at a loopback entry after a hop on another machine (above), so `clientAddress` is that
+   * machine and the entries before it were not read. The public gate reads them to refuse.
+   */
+  remoteLoopback: boolean
   /** Whether the client's connection is HTTPS: the request's own scheme, or a trusted proxy's X-Forwarded-Proto. */
   https: boolean
   /**
@@ -184,14 +192,23 @@ export function readForwarded(
   const own = ownOrigin(url, request.header('host'))
   const peer = request.peer
   if (!proxies.trusts(peer)) {
-    return { peer, trusted: false, clientAddress: peer, https: ownHttps, origin: own, forwardedOrigin: false, refusedHost: null }
+    return { peer, trusted: false, clientAddress: peer, remoteLoopback: false, https: ownHttps, origin: own, forwardedOrigin: false, refusedHost: null }
   }
 
   let clientAddress = peer
+  // Whether every hop so far, the peer first, was loopback: then a loopback entry is this machine (above).
+  let onThisMachine = isLoopbackAddress(peer)
+  let remoteLoopback = false
   const hops = (request.header('x-forwarded-for') ?? '').split(',').map((part) => part.trim()).filter((part) => part !== '')
   for (const hop of hops.reverse().slice(0, MAX_HOPS)) {
     const address = entryAddress(hop)
     if (address === null) break
+    const loopback = isLoopbackAddress(address)
+    if (loopback && !onThisMachine) {
+      remoteLoopback = true
+      break
+    }
+    onThisMachine = loopback
     clientAddress = address
     if (!proxies.trusts(address)) break
   }
@@ -204,18 +221,18 @@ export function readForwarded(
   const forwardedHost = lastEntry(request.header('x-forwarded-host'))
   if (forwardedHost !== null) {
     if (hostOfHeader(forwardedHost) === null || !isAllowedHost(forwardedHost, hosts)) {
-      return { peer, trusted: true, clientAddress, https, origin: own, forwardedOrigin: false, refusedHost: forwardedHost }
+      return { peer, trusted: true, clientAddress, remoteLoopback, https, origin: own, forwardedOrigin: false, refusedHost: forwardedHost }
     }
     try {
-      return { peer, trusted: true, clientAddress, https, origin: new URL(`${scheme}//${forwardedHost}`).origin, forwardedOrigin: true, refusedHost: null }
+      return { peer, trusted: true, clientAddress, remoteLoopback, https, origin: new URL(`${scheme}//${forwardedHost}`).origin, forwardedOrigin: true, refusedHost: null }
     } catch {
-      return { peer, trusted: true, clientAddress, https, origin: own, forwardedOrigin: false, refusedHost: forwardedHost }
+      return { peer, trusted: true, clientAddress, remoteLoopback, https, origin: own, forwardedOrigin: false, refusedHost: forwardedHost }
     }
   }
-  if (forwardedScheme === null) return { peer, trusted: true, clientAddress, https, origin: own, forwardedOrigin: false, refusedHost: null }
+  if (forwardedScheme === null) return { peer, trusted: true, clientAddress, remoteLoopback, https, origin: own, forwardedOrigin: false, refusedHost: null }
   const sameHost = new URL(own)
   sameHost.protocol = scheme
-  return { peer, trusted: true, clientAddress, https, origin: sameHost.origin, forwardedOrigin: true, refusedHost: null }
+  return { peer, trusted: true, clientAddress, remoteLoopback, https, origin: sameHost.origin, forwardedOrigin: true, refusedHost: null }
 }
 
 /** The log line for a trusted proxy's X-Forwarded-Host naming a host this server does not answer to. */
