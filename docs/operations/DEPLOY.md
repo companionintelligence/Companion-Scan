@@ -98,10 +98,12 @@ The server runs as the image's `node` user (uid 1000), not root. At each start t
 such as those the server wrote as root under earlier images. Every start walks those folders. Only
 the first one after the update changes anything: some seconds for a scans folder of hundreds of
 thousands of files. A volume that refuses `chown` (read-only, or NFS with `root_squash`) leaves the
-server running as root, as before, with a line in the log that says so. So does a `TLS_CERT_FILE` or
-`TLS_KEY_FILE` that `node` cannot read, such as a key at mode 600 that root owns: the image reads your
-certificate where it is and never changes its owner. Started with `--user`, the image runs as that user
-and changes nothing.
+server running as root, as before, with a line in the log that says so. So does a folder `node` still
+cannot write after the change, as on an SMB mount that takes `chown` without changing anything. So does
+a `TLS_CERT_FILE`, `TLS_KEY_FILE` or `SCAN_BURST_KEY_FILE` that `node` cannot read, or the `pool.json`
+or `tls/peer.key` of a `SCAN_COMPUTE_DIR`, such as a key at mode 600 that root owns: the image reads
+these files where they are and never changes their owner. Started with `--user`, the image runs as that
+user and changes nothing (`tests/unit/node/docker_entrypoint.test.ts`).
 
 A container keeps only what is on a volume. The Places (names, addresses, map positions, areas and floors) are
 `places/projects.json` in the worlds folder, so the worlds volume above holds them. `PROJECTS_FILE` names another file;
@@ -165,8 +167,10 @@ without one (`tests/unit/server/listen_host_server.test.ts`). Or firewall `:5173
 tailnet reaches it. With `LISTEN_HOST` off the loopback address and sign-in off, the server prints
 `WARNING: LISTEN_HOST is …` at start and serves anyway: refusing to start would break the boxes that
 open the port on purpose. Vite does the same for `:5173`: once it listens off the loopback address,
-it asks the API whether sign-in is on. If it is not, `cscan-web` (or `npm start`) prints
-`[vite] WARNING: Vite listens on every interface …` once, whatever `LISTEN_HOST` is. In Docker the
+it asks the API whether sign-in is on. With sign-in off it asks whether `SCAN_REQUIRE_AUTH=1` keeps
+every caller out. If neither does, `cscan-web` (or `npm start`) prints
+`[vite] WARNING: Vite listens on every interface …` once, whatever `LISTEN_HOST` is
+(`tests/unit/server/page_listen_warning_vite_server.test.ts`). In Docker the
 published port is the only way in, so publishing it on `127.0.0.1` or a private network
 (`docker run -p 127.0.0.1:8000:8000`) keeps other machines out.
 

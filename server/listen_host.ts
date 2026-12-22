@@ -16,8 +16,8 @@
  * Off the loopback address with no session guard the server prints one warning at start, and starts anyway, because
  * refusing would break the deployments that open it on purpose. A value that is not an address stops it at start, as
  * a sign-in setting nobody could sign in through does (portalConfigProblem). Vite gives the same warning for its page
- * port once it listens off the loopback address and the API answers that sign-in is off (vite.config.ts), since that
- * port serves the scans whatever LISTEN_HOST is.
+ * port once it listens off the loopback address and the API answers that sign-in is off with no SCAN_REQUIRE_AUTH=1
+ * closing its routes (vite.config.ts), since that port serves the scans whatever LISTEN_HOST is.
  */
 import { isIP } from 'node:net'
 

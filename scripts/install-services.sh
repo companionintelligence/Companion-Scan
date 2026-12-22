@@ -94,6 +94,9 @@ fi
 [ -O "$ENV_FILE" ] \
   || die "$ENV_FILE belongs to $(stat -c %U "$ENV_FILE"), not $(id -un), who the services run as (sudo chown $(id -un): $ENV_FILE, then re-run)"
 chmod 600 "$ENV_FILE"
+# Its folder too. It also holds env.lingbot and the env.bak-<date> copies DEPLOY.md has you make before switching the
+# vision model, which kept the mode of a world-readable env file and hold the same tokens.
+chmod 700 "$ENV_DIR"
 # Merge LingBot-Map worker config if the setup workstream produced one
 if [ -f "$ENV_DIR/env.lingbot" ] && ! grep -q '^LINGBOT_MAP_PYTHON=' "$ENV_FILE"; then
   { echo ""; echo "# merged from env.lingbot"; cat "$ENV_DIR/env.lingbot"; echo "HIP_VISIBLE_DEVICES=1"; } >> "$ENV_FILE"

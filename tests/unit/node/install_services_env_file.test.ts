@@ -87,6 +87,23 @@ test('a re-run closes an env file an older installer left world-readable and kee
   assert.equal(readFileSync(run.envFile, 'utf8'), kept, 'and its settings are left as they were')
 })
 
+test('a re-run closes the folder too, so a backup DEPLOY.md had you make of a world-readable env file is closed with it', { skip: !ON_LINUX && 'the Linux installer uses GNU stat' }, () => {
+  const run = install({
+    umask: '022',
+    prepare: (home) => {
+      const dir = join(home, '.config', 'cscan')
+      mkdirSync(dir, { recursive: true, mode: 0o755 })
+      chmodSync(dir, 0o755)
+      writeFileSync(join(dir, 'env'), 'CI_SERVER_TOKEN=secret-token\n', { mode: 0o644 })
+      // `cp ~/.config/cscan/env ~/.config/cscan/env.bak-<date>` (DEPLOY.md, switching the vision model) keeps 644.
+      writeFileSync(join(dir, 'env.bak-20261201'), 'CI_SERVER_TOKEN=secret-token\n', { mode: 0o644 })
+    },
+  })
+  assert.equal(run.status, 0, run.out)
+  assert.equal(modeOf(dirname(run.envFile)), 0o700, 'only the owner can reach anything in ~/.config/cscan')
+  assert.equal(readFileSync(join(dirname(run.envFile), 'env.bak-20261201'), 'utf8'), 'CI_SERVER_TOKEN=secret-token\n', 'the backup is kept')
+})
+
 test('the LingBot-Map settings merged into the env file leave it at 600', { skip: !ON_LINUX && 'the Linux installer uses GNU stat' }, () => {
   const run = install({
     umask: '022',

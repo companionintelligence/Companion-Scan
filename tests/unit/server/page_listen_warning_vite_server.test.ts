@@ -3,9 +3,11 @@
  * where it has nothing to warn about at its own port, behind the real Vite from the repo's vite.config.ts on every
  * interface, as `vite` (npm start) and as `vite preview` (the cscan-web unit). That page port forwards the scan and Place
  * routes, so with sign-in off anyone who reaches it can read and delete every scan. Vite asks the API whether sign-in is
- * on (GET /authenticate/status) and says so once, in the API's own words (server/listen_host.ts openListenWarning).
- * With sign-in on, or with Vite on the loopback address, it says nothing. Under npm start the API can come up after
- * Vite: the warning still comes once it answers.
+ * on (GET /authenticate/status) and, with it off, whether the session guard still keeps callers out (SCAN_REQUIRE_AUTH=1).
+ * It says so once, in the API's own words (server/listen_host.ts openListenWarning). With sign-in on, with
+ * SCAN_REQUIRE_AUTH=1, or with Vite on the loopback address, it says nothing. Under npm start the API can come up after
+ * Vite: the warning still comes once it answers. An API_TARGET on https with a self-signed certificate is asked as the
+ * proxy reaches it.
  *
  * Vite listens on 0.0.0.0 here for a moment, as npm start does, on a free port.
  *
@@ -161,13 +163,16 @@ test('`vite` and `vite preview` on every interface, in front of an API on 127.0.
   }
 })
 
-test('with sign-in on, or with Vite on the loopback address, Vite says nothing', async () => {
+test('with sign-in on, with SCAN_REQUIRE_AUTH=1, or with Vite on the loopback address, Vite says nothing', async () => {
   const signedIn = await startServer(SIGN_IN_ON)
+  // Sign-in off, but the session guard keeps every caller out: the API gives no warning at its own port either.
+  const closed = await startServer({ SCAN_REQUIRE_AUTH: '1' })
   const open = await startServer()
   try {
     for (const [what, start] of [
       ['`vite` on every interface, sign-in on', () => devServer('0.0.0.0', signedIn.port)],
       ['`vite preview` on every interface, sign-in on', () => previewServer('0.0.0.0', signedIn.port)],
+      ['`vite` on every interface, sign-in off and SCAN_REQUIRE_AUTH=1', () => devServer('0.0.0.0', closed.port)],
       ['`vite` on 127.0.0.1, sign-in off', () => devServer('127.0.0.1', open.port)],
     ] as const) {
       const page = await start()
@@ -179,7 +184,31 @@ test('with sign-in on, or with Vite on the loopback address, Vite says nothing',
     }
   } finally {
     await signedIn.stop()
+    await closed.stop()
     await open.stop()
+  }
+})
+
+test('an API_TARGET on https with a self-signed certificate, which the proxy takes, is asked too', async () => {
+  const tls = join(SCRATCH, 'api-tls')
+  mkdirSync(tls, { recursive: true })
+  const api = await startServer({ HTTPS_PORT: '0', TLS_DIR: tls })
+  try {
+    let httpsPort = 0
+    const until = Date.now() + 15_000
+    while (!httpsPort && Date.now() < until) {
+      httpsPort = Number(/HTTPS for phones: https:\/\/127\.0\.0\.1:(\d+)\//.exec(api.log())?.[1] ?? 0)
+      if (!httpsPort) await new Promise((done) => setTimeout(done, 50))
+    }
+    assert(httpsPort > 0, api.log())
+    const page = await devServer('0.0.0.0', `https://127.0.0.1:${httpsPort}`)
+    try {
+      namesThePagePort(await warningsAfter(page, 10_000), page.port, '`vite` in front of the API on https')
+    } finally {
+      await page.close()
+    }
+  } finally {
+    await api.stop()
   }
 })
 

@@ -15,9 +15,9 @@
 import test, { after } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
+import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
@@ -53,13 +53,21 @@ function entrypoint({ uid = 0, env = {}, findFails = false }: { uid?: number; en
     env: { PATH: `${bin}:/usr/bin:/bin`, HOME: '/root', USER: 'root', ...env },
   })
   const called = existsSync(calls) ? readFileSync(calls, 'utf8').trimEnd().split('\n') : []
+  // The entrypoint walks each folder where it really is, so find is given the full path.
+  const walkedReal = called.filter((call) => call.startsWith('find ')).map((call) => call.split(' ')[1]!)
+  const asNode = called.filter((call) => call.startsWith('setpriv '))
   return {
     status: run.status,
     out: `${run.stdout}${run.stderr}`,
     cwd,
-    walked: called.filter((call) => call.startsWith('find ')).map((call) => call.split(' ')[1]),
+    walkedReal,
+    /** The folders walked, from the working folder: `.` is the working folder itself. */
+    walked: walkedReal.map((path) => relative(cwd, path) || '.'),
     finds: called.filter((call) => call.startsWith('find ')),
-    setpriv: called.filter((call) => call.startsWith('setpriv ')),
+    /** The checks made as node (`setpriv … -- test …`). */
+    checks: asNode.filter((call) => / -- test /.test(call)),
+    /** The command run as node. */
+    setpriv: asNode.filter((call) => !/ -- test /.test(call)),
   }
 }
 
@@ -68,8 +76,10 @@ test('as root it gives node the default data folders, changing only what node do
   assert.equal(run.status, 0, run.out)
   // .runtime/tls on its own as well: DEPLOY.md keeps the certificate on a volume there, which the walk of .runtime does not
   // enter (-xdev), so a key a root server made would stay root's and HTTPS would not start.
-  assert.deepEqual(run.walked, ['./scans', './worlds', './summaries', './.runtime', './.runtime/tls'])
+  assert.deepEqual(run.walked, ['scans', 'worlds', 'summaries', '.runtime', '.runtime/tls'])
   for (const dir of run.walked) assert.ok(existsSync(join(run.cwd, dir)), `${dir} is made when missing, as the server would`)
+  // Each is checked as node once given: a mount may take chown and change nothing.
+  assert.deepEqual(run.checks, run.walkedReal.map((dir) => `setpriv --reuid=node --regid=node --init-groups -- test -w ${dir}`))
   for (const call of run.finds) {
     assert.match(call, / -xdev \\?\( ! -user node -o ! -group node \\?\) -exec chown -h node:node \{\} \+$/, call)
   }
@@ -87,13 +97,19 @@ test('a data folder a setting moves is the one it gives, as is the folder of PRO
   })
   assert.equal(run.status, 0, run.out)
   assert.deepEqual(run.walked, [
-    'data/scans', 'data/sessions', 'data/media', 'data/worlds', 'data/summaries', './.runtime', 'keys/tls', 'state/groups', 'cache/tiles', 'places',
+    'data/scans', 'data/sessions', 'data/media', 'data/worlds', 'data/summaries', '.runtime', 'keys/tls', 'state/groups', 'cache/tiles', 'places',
   ])
-  for (const projects of ['./projects.json', 'projects.json']) {
+  for (const projects of ['./projects.json', 'projects.json', 'sub/../projects.json']) {
     assert.ok(!entrypoint({ env: { PROJECTS_FILE: projects } }).walked.includes('.'), `${projects}: the working folder is not given`)
   }
-  const rooted = entrypoint({ env: { WORLDS_DIR: '/' } })
-  assert.ok(!rooted.walked.includes('/'), 'WORLDS_DIR=/ does not hand the whole file system to node')
+  assert.ok(!entrypoint({ env: { WORLDS_DIR: './.' } }).walked.includes('.'), 'WORLDS_DIR=./. is the working folder too')
+  const toRoot = join(SCRATCH, 'to-root')
+  symlinkSync('/', toRoot)
+  for (const worlds of ['/', '//', toRoot]) {
+    const rooted = entrypoint({ env: { WORLDS_DIR: worlds } })
+    assert.equal(rooted.status, 0, rooted.out)
+    assert.ok(!rooted.walkedReal.includes('/'), `WORLDS_DIR=${worlds} does not hand the whole file system to node`)
+  }
 })
 
 test('when a folder cannot be given, the server runs as root as before and says why', () => {
@@ -120,11 +136,64 @@ test('a certificate of the operator\'s own that node cannot read keeps the serve
   try {
     const closed = entrypoint({ env: { TLS_CERT_FILE: join(certs, 'cert.pem'), TLS_KEY_FILE: join(certs, 'key.pem') } })
     assert.equal(closed.status, 0, closed.out)
-    assert.match(closed.out, new RegExp(`\\[entrypoint\\] the node user cannot read ${join(certs, 'key.pem')}, named by TLS_CERT_FILE or TLS_KEY_FILE`))
+    assert.match(closed.out, new RegExp(`\\[entrypoint\\] the node user cannot read ${join(certs, 'key.pem')}, named by TLS_KEY_FILE`))
     assert.match(closed.out, /so the server runs as root, as before this image/)
     assert.match(closed.out, /command ran: HOME=\/root USER=root/)
   } finally {
     chmodSync(join(certs, 'key.pem'), 0o600)
+  }
+})
+
+test('the key of a second Hub and the compute pool\'s roster and key that node cannot read keep the server root too', () => {
+  if (process.getuid?.() === 0) return // root reads any file: there is nothing here that it cannot read
+  const secrets = join(SCRATCH, 'secrets')
+  const pool = join(SCRATCH, 'pool')
+  mkdirSync(secrets, { recursive: true })
+  mkdirSync(join(pool, 'tls'), { recursive: true })
+  writeFileSync(join(secrets, 'scan-inference'), 'key\n', { mode: 0o600 })
+  writeFileSync(join(pool, 'pool.json'), '[]\n')
+  writeFileSync(join(pool, 'tls', 'peer.key'), 'key\n', { mode: 0o600 })
+  const env = { SCAN_BURST_KEY_FILE: join(secrets, 'scan-inference'), SCAN_COMPUTE_DIR: pool }
+  const readable = entrypoint({ env })
+  assert.match(readable.out, /command ran: HOME=\/home\/node USER=node/, 'readable by node: the server runs as node')
+  assert.ok(!readable.walkedReal.some((dir) => dir.startsWith(secrets) || dir.startsWith(pool)), 'neither is given')
+  for (const [file, setting] of [[join(secrets, 'scan-inference'), 'SCAN_BURST_KEY_FILE'], [join(pool, 'tls', 'peer.key'), 'SCAN_COMPUTE_DIR']] as const) {
+    chmodSync(file, 0o000)
+    try {
+      const closed = entrypoint({ env })
+      assert.equal(closed.status, 0, closed.out)
+      assert.ok(closed.out.includes(`[entrypoint] the node user cannot read ${file}, named by ${setting}`), closed.out)
+      assert.match(closed.out, /command ran: HOME=\/root USER=root/)
+    } finally {
+      chmodSync(file, 0o600)
+    }
+  }
+})
+
+test('a data folder that is a link is walked where it leads', () => {
+  const target = join(SCRATCH, 'scans-on-a-disk')
+  const link = join(SCRATCH, 'scans-link')
+  mkdirSync(target, { recursive: true })
+  symlinkSync(target, link)
+  const run = entrypoint({ env: { SCANS_DIR: link } })
+  assert.equal(run.status, 0, run.out)
+  assert.ok(run.walkedReal.includes(target), `the walk starts at ${target}, not at the link: ${run.walkedReal.join(', ')}`)
+  assert.match(run.out, /command ran: HOME=\/home\/node USER=node/)
+})
+
+test('a folder node still cannot write once given keeps the server root, as a mount that takes chown and changes nothing would', () => {
+  if (process.getuid?.() === 0) return // root writes any folder
+  const shut = join(SCRATCH, 'scans-shut')
+  mkdirSync(shut, { recursive: true })
+  chmodSync(shut, 0o555)
+  try {
+    const run = entrypoint({ env: { SCANS_DIR: shut } })
+    assert.equal(run.status, 0, run.out)
+    assert.ok(run.out.includes(`[entrypoint] the node user cannot write ${shut}`), run.out)
+    assert.deepEqual(run.setpriv, [], 'no drop to node')
+    assert.match(run.out, /command ran: HOME=\/root USER=root/)
+  } finally {
+    chmodSync(shut, 0o755)
   }
 })
 
