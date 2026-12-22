@@ -15,7 +15,9 @@
 | Ask about a walk or saved Place | [Use the green orb](operations/SCENE_COMPANION.md) | [Inspect evidence and follow-ups](../tests/unit/server/scene_agent_conversation.test.ts) |
 | Compare inventory | [Live counts and planning](operations/SCENE_COMPANION.md#compare-live-counts) | [Test a changed view or a partial count](testing/ASK_SPATIAL_REHEARSAL.md#inventory-and-practice-checks) |
 | Rehearse a handoff | [Practice on one saved walk](operations/AGENT_MCP.md#rehearse-an-inventory-handoff) | [Separate practice from the proposed instructor pilot](product/SCENE_COACH.md) |
-| Connect an external assistant | [Grant limited MCP access](operations/AGENT_MCP.md) | [Review what spatial tools reveal](operations/SPATIAL_MCP.md) |
+| Ask ChatGPT across saved scans | [Connect a Companion account](operations/SCAN_LIBRARY.md) | [Check a photo and a reviewed match across two visits](testing/SCAN_LIBRARY.md) |
+| Limit an external assistant to one Place | [Choose a client and grant](operations/AGENT_MCP.md#choose-a-connection) | [Review what spatial tools reveal](operations/SPATIAL_MCP.md) |
+| Share only selected photos | [Prepare an expiring evidence export](operations/SCAN_EVIDENCE.md) | [Verify the client received the right photo](operations/SCAN_EVIDENCE.md#check-the-answers) |
 | Troubleshoot a walk | [Camera or save issues](product/SCAN_A_ROOM.md#check-the-save) · [Ask issues](operations/SCENE_COMPANION.md#if-ask-cannot-answer) | [Check hardware evidence](operations/AR_DEVICE_SUPPORT.md) and [record a repeatable case](change-evidence.md) |
 | Operate a server | [Deploy Scan](operations/DEPLOY.md) | Check [vision requests](operations/HUB_POOL.md), [private workers](operations/SCAN_COMPUTE.md) and [access boundaries](architecture.md#roles--tokens-world_strict_auth) separately |
 | Decide what to ship | [Review the next release](roadmap.md#release-gates) | [Compare supported targets](targets/README.md) and [record hardware evidence](testing/DEVICE_TEST_KIT.md) |

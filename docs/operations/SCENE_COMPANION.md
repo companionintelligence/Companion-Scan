@@ -16,6 +16,10 @@ The scanner refreshes its suggested tasks from the current tags when you reopen 
 
 Use the [22 scanner rehearsals](../product/SCANNER_REHEARSALS.md) to try follow-ups and off-camera matches. The same suite includes [separate editor checks](../../tests/mock-scene-companion.spec.ts).
 
+## Ask from an external assistant
+
+In the editor, opening a room changes what Ask Companion can use. A separate [MCP connection](AGENT_MCP.md#choose-a-connection) keeps its own scope even if you change rooms. For a question about two saved visits, [check which scans the assistant can read](SCAN_LIBRARY.md#try-a-real-question) before asking for a photo. [Scope tests](../../tests/unit/server/account_tools.test.ts)
+
 ## Compare live counts
 
 The following examples use the scanner client and server with the [inventory and comparison changes](../roadmap.md#release-gates). Check the features on both ends when testing a build.
