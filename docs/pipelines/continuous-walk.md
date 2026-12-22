@@ -93,3 +93,11 @@ On the December 21 paths, none of the nine selected views had a qualifying later
 | Game Room, High-ceiling Room, L-shape Room, Trapezoidal Room | 4 pending | 4 pending |
 
 The coarse grid could confuse an angled wall with a foreground edge. The guide now keeps 25 extra registered samples (50 bytes) locally for the pinned inset. It compares each sample with the expected depth where its own ray meets the mapped plane. All 25 must agree within 2.5 cm or 1% of the expected depth, whichever is greater. A hole, a conflicting sample, a different pin or a missing depth acknowledgement prevents this confirmation. All four pending cases had foreground geometry at all 25 return pixels.
+
+### Opposite side follow-up
+
+The registered replay fixes a second camera position before inspecting the first return. It mirrors the first 45 cm displacement about the original camera and aims at the same wall inset. Only pending requests receive this extra image and its own registered depth. The guide stays open across both attempts. These are simulated poses. The replay does not establish that someone can safely move between them.
+
+In the report, `guidedDone` and `sideInspection` still describe the first attempt. A null `followUp` means the first return already confirmed the patch. Otherwise compare `followUp.done`, `followUp.pinned` and `followUp.inspection` against the first return. Each retry saves `opposite.png` (scanner HUD), `opposite.jpg` (render), `opposite.u16le` (camera-Z in millimetres) and `opposite.json` (pose, lens and image hash).
+
+All four opposite returns stayed pending on December 21. In Game Room and L-shape Room the foreground still obscured all 25 pixels. High-ceiling Room and Trapezoidal Room had 25 pixels within the scoring window, but they failed the stricter plane test. The simulated surface in High-ceiling Room was 7–8 cm closer than predicted. Trapezoidal Room had residuals as large as 3.5 cm. Neither counts as new confirmation.
