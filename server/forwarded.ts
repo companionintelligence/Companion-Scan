@@ -27,10 +27,13 @@
  *    (host_check.ts). One it does not answer to is set aside, with one log line for each such name, and the origin is
  *    the request's own scheme and Host. With no X-Forwarded-Host the origin is the Host under the forwarded scheme.
  *
- * Vite keeps a client's own X-Forwarded-Host and adds to a client's X-Forwarded-Proto, so vite.config.ts drops the
- * client's copies before Vite writes its own. It keeps a client's X-Forwarded-For and appends the address it saw, so a
- * proxy on this machine in front of Vite names its client here, and so does one in HUB_TRUSTED_PROXY_CIDRS. From any
- * other address the walk above stops at that address. On a Hub's Private VPN path, `tailscale serve` reaches the
+ * Vite keeps a client's own X-Forwarded-Host and adds to a client's X-Forwarded-For and -Proto, so vite.config.ts drops
+ * the client's copies of -Host and -Proto before Vite writes its own, and moves the client's X-Forwarded-For into
+ * CALLER_FORWARDED_FOR. Through Vite the walk above sees the address Vite's caller connected from, and reads on into
+ * what that caller wrote only when the caller is a proxy listed in HUB_TRUSTED_PROXY_CIDRS. A caller on this machine,
+ * such as a tunnel, is not read on past: it may be a relay that names no client (a TCP port forward, or Funnel's TCP
+ * mode), whose client would then choose its own budget and the address the approval page names. Every such caller is
+ * its own address, as a request straight to this port is. On a Hub's Private VPN path, `tailscale serve` reaches the
  * container from an address in neither set: there the headers are ignored and every tailnet visitor is the sidecar's
  * address. A narrower answer, never a spoofable one, as CI-Hub puts it. A Hub sets APP_BASE_URL for the app, so the
  * addresses sign-in sends people to do not depend on the headers there.
@@ -49,6 +52,14 @@ export const TRUSTED_PROXIES_VARIABLE = 'HUB_TRUSTED_PROXY_CIDRS'
 
 /** The most X-Forwarded-For entries the walk looks at. A real chain is two or three hops long. */
 const MAX_HOPS = 16
+
+/**
+ * The header Vite puts the X-Forwarded-For its caller sent in, after it deletes any copy the caller sent of this one
+ * (vite.config.ts, which spells the name itself). Vite then writes X-Forwarded-For as the caller's address alone, so a
+ * relay on this machine that names no client cannot pass on a list its own client wrote. The walk reads this header only
+ * past a caller listed in HUB_TRUSTED_PROXY_CIDRS, and public_gate.ts reads it only to refuse.
+ */
+export const CALLER_FORWARDED_FOR = 'x-scan-caller-forwarded-for'
 
 /** The proxies whose X-Forwarded-* headers this server believes. */
 export interface TrustedProxies {
@@ -125,8 +136,9 @@ export interface ForwardedRequest {
   /** The client's address: the peer's own, or from a trusted peer the nearest untrusted entry of X-Forwarded-For. */
   clientAddress: string
   /**
-   * Every address this reading believed, nearest first: the peer, then each X-Forwarded-For entry the walk took, so the
-   * last is `clientAddress`. From an untrusted peer, the peer alone. The public gate wants all of them private.
+   * Every address this reading believed, nearest first: the peer, then each X-Forwarded-For entry the walk took, and
+   * past a listed caller of Vite each CALLER_FORWARDED_FOR entry, so the last is `clientAddress`. From an untrusted peer,
+   * the peer alone. The public gate wants all of them private.
    */
   chain: string[]
   /** Whether the client's connection is HTTPS: the request's own scheme, or a trusted proxy's X-Forwarded-Proto. */
@@ -195,13 +207,23 @@ export function readForwarded(
 
   let clientAddress = peer
   const chain = [peer]
-  const hops = (request.header('x-forwarded-for') ?? '').split(',').map((part) => part.trim()).filter((part) => part !== '')
-  for (const hop of hops.reverse().slice(0, MAX_HOPS)) {
-    const address = entryAddress(hop)
-    if (address === null) break
-    clientAddress = address
-    chain.push(address)
-    if (!proxies.trusts(address)) break
+  let left = MAX_HOPS
+  /** Walks one comma-separated list back from its last entry. True when every entry was a trusted proxy's address. */
+  const walk = (value: string | undefined): boolean => {
+    const hops = (value ?? '').split(',').map((part) => part.trim()).filter((part) => part !== '')
+    for (const hop of hops.reverse()) {
+      const address = left-- > 0 ? entryAddress(hop) : null
+      if (address === null) return false
+      clientAddress = address
+      chain.push(address)
+      if (!proxies.trusts(address)) return false
+    }
+    return true
+  }
+  // Vite on this machine moves the list its caller sent into CALLER_FORWARDED_FOR and writes the caller's address alone
+  // (above). The walk reads on into that list only when the caller is a proxy listed in HUB_TRUSTED_PROXY_CIDRS.
+  if (walk(request.header('x-forwarded-for')) && isLoopbackAddress(peer) && chain.length > 1 && !isLoopbackAddress(clientAddress)) {
+    walk(request.header(CALLER_FORWARDED_FOR))
   }
 
   const proto = lastEntry(request.header('x-forwarded-proto'))?.toLowerCase() ?? null

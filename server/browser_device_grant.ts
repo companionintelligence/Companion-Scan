@@ -3,6 +3,7 @@
  * Use the local Hono handler or the preconfigured Portal only. */
 import type { Context, Hono } from 'hono'
 import { DEVICE_GRANT_TYPE, USER_CODE_ALPHABET } from './device_sign_in.ts'
+import { CALLER_FORWARDED_FOR } from './forwarded.ts'
 
 export const SCAN_DEVICE_CLIENT = 'companion-unity-scan'
 export type DeviceRoute = 'server' | 'portal'
@@ -33,7 +34,7 @@ export function browserGrants(app: Hono, portalFetch: typeof fetch, now: () => n
       ? await portalFetch(issuer.origin + '/api/auth/device/' + endpoint, init)
       : await app.fetch(new Request(new URL('/authenticate/device/' + endpoint, c.req.url), {
         ...init, headers: { ...init.headers, ...Object.fromEntries(
-          ['x-forwarded-for', 'x-forwarded-proto', 'x-forwarded-host'].flatMap(name => {
+          ['x-forwarded-for', CALLER_FORWARDED_FOR, 'x-forwarded-proto', 'x-forwarded-host'].flatMap(name => {
             const value = c.req.header(name)
             return value ? [[name, value]] : []
           }),

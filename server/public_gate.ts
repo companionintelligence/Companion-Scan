@@ -29,7 +29,8 @@
  *    vouches for it: nginx on this machine that names its client in X-Real-IP alone passes on the X-Forwarded-For its
  *    client wrote, which may name an address in HUB_TRUSTED_PROXY_CIDRS;
  *  - no proxy listed in HUB_TRUSTED_PROXY_CIDRS named its client (it came straight from its client, or through Vite or
- *    another proxy on this machine alone) while an address in its X-Forwarded-For is not private.
+ *    another proxy on this machine alone) while an address in its X-Forwarded-For, or in the one Vite's caller sent, is
+ *    not private.
  *
  * The last rule is for a proxy that is not listed in HUB_TRUSTED_PROXY_CIDRS. Its forwarded headers are not believed, so
  * the client's address is the proxy's own, which is private: without the rule every request through it passes, from
@@ -39,19 +40,20 @@
  * this gate, so a proxy in front of the server belongs in that list.
  *
  * A source checkout serves the page through Vite on this machine. A tunnel there (Tailscale Funnel, ngrok, Caddy)
- * reaches Vite from loopback. Vite keeps the X-Forwarded-For such a tunnel writes and appends the address it saw
- * (vite.config.ts), so the client is the one the tunnel named and an internet one is refused. A proxy listed in
- * HUB_TRUSTED_PROXY_CIDRS in front of Vite is read the same way. Any other caller that reaches Vite from another
- * address is that address, and what it wrote before it is read as from a proxy that is not listed: one that writes
- * 127.0.0.1 from an internet address is refused, and so is a proxy on the LAN, or one on this machine that opens Vite
- * by its LAN or tailnet name, that names an internet client in either header. Vite passes X-Real-IP on as it was sent.
- * Every believed hop counts, so a proxy listed in HUB_TRUSTED_PROXY_CIDRS at an internet address makes every request
- * through it from the internet, even when it passes on a client's own X-Forwarded-For that names this machine.
+ * reaches Vite from loopback, and Vite hands the API the address it saw and, apart, the X-Forwarded-For the tunnel
+ * wrote (vite.config.ts, forwarded.ts CALLER_FORWARDED_FOR). Sign-in and the budgets keep reading the tunnel's own
+ * address, since a relay that names no client looks the same and its client could write anything there. This gate reads
+ * what the tunnel wrote only to refuse, so an internet client it names is refused. So is a proxy on the LAN, or one on
+ * this machine that opens Vite by its LAN or tailnet name, that names an internet client, and a caller that writes
+ * 127.0.0.1 from an internet address is that address. A proxy listed in HUB_TRUSTED_PROXY_CIDRS in front of Vite is
+ * read as forwarded.ts reads it. Vite passes X-Real-IP on as it was sent. Every believed hop counts, so a proxy listed
+ * in HUB_TRUSTED_PROXY_CIDRS at an internet address makes every request through it from the internet, even when it
+ * passes on a client's own X-Forwarded-For that names this machine.
  *
- * What the gate cannot see is a relay that names no client. One that reaches the server, or Vite, from a private address
- * and writes neither header (a TCP port forward, or a proxy set up to send neither) looks private, and every request
- * through it passes. In front of Vite, what its client wrote in X-Forwarded-For is then read as the relay's word. This is
- * a backstop, not sign-in.
+ * What the gate cannot see is a relay that names no client. One that reaches the server, or Vite, from a private
+ * address and writes neither header (a TCP port forward, or a proxy set up to send neither) looks private, and every
+ * request through it passes. In front of Vite, what its client wrote in X-Forwarded-For is then read as the relay's
+ * word, only to refuse. This is a backstop, not sign-in.
  *
  * On a Companion Hub the rule changes nothing that works. Traefik is in HUB_TRUSTED_PROXY_CIDRS. Private VPN's
  * `tailscale serve` reaches the app from a bridge address the Hub does not list, and sets X-Forwarded-For to the
@@ -61,7 +63,7 @@
  */
 import type { Context } from 'hono'
 import { BlockList, isIP } from 'node:net'
-import { entryAddress, type ForwardedRequest, type ForwardedRequestLike, TRUSTED_PROXIES_VARIABLE } from './forwarded.ts'
+import { CALLER_FORWARDED_FOR, entryAddress, type ForwardedRequest, type ForwardedRequestLike, TRUSTED_PROXIES_VARIABLE } from './forwarded.ts'
 import { isLoopbackAddress } from './listen_host.ts'
 
 /** The SCAN_REQUIRE_AUTH value that turns the gate on. `1` keeps its meaning: the session gate, for every request. */
@@ -84,8 +86,14 @@ export const PUBLIC_GATE_LINE = 'SCAN_REQUIRE_AUTH=public: with sign-in off, the
 /** The headers an internet edge adds, read only to refuse: a Cloudflare tunnel's and Tailscale Funnel's (above). */
 const EDGE_HEADERS = ['cf-connecting-ip', 'cf-ray', 'tailscale-funnel-request'] as const
 
-/** The headers a proxy names its client in, read only to refuse: X-Forwarded-For's list, or X-Real-IP's one address. */
-const CLIENT_HEADERS = ['x-forwarded-for', 'x-real-ip'] as const
+/**
+ * The lists a proxy names its client in, read only to refuse: X-Forwarded-For, and through Vite the X-Forwarded-For its
+ * caller sent (forwarded.ts CALLER_FORWARDED_FOR).
+ */
+const FORWARDED_LISTS = ['x-forwarded-for', CALLER_FORWARDED_FOR] as const
+
+/** The headers a proxy names its client in, read only to refuse: the lists above, or X-Real-IP's one address. */
+const CLIENT_HEADERS = [...FORWARDED_LISTS, 'x-real-ip'] as const
 
 /** The most entries of one header read, counted back from the last, which the nearest proxy wrote. A real chain has two or three. */
 const MAX_CLIENT_ENTRIES = 32
@@ -154,7 +162,7 @@ function namesInternetAddress(c: ForwardedRequestLike, names: readonly string[])
   return false
 }
 
-/** Whether X-Forwarded-For or X-Real-IP names an address that is not private. Entries that are not addresses are passed over. */
+/** Whether X-Forwarded-For, the list Vite's caller sent or X-Real-IP names an address that is not private (above). */
 export function namesInternetClient(c: ForwardedRequestLike): boolean {
   return namesInternetAddress(c, CLIENT_HEADERS)
 }
@@ -170,7 +178,7 @@ export function isFromInternet(c: ForwardedRequestLike, seen: ClientReading): bo
   // Unless a listed proxy named the client, the client may be a proxy that is not listed: one that reached the server
   // itself, or Vite or another proxy on this machine, which pass on what it wrote. One that forwarded the request for an
   // internet address is refused, as a request from that address would be (above).
-  return !throughListedProxy(seen) && namesInternetAddress(c, ['x-forwarded-for'])
+  return !throughListedProxy(seen) && namesInternetAddress(c, FORWARDED_LISTS)
 }
 
 /** Middleware: a request from the internet gets 403 and PUBLIC_REFUSAL; any other goes on. */

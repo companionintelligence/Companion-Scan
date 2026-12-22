@@ -7,10 +7,10 @@
  * The phone is a request to Vite over HTTPS for the host the API knows as its tailnet name (scan.test, the harness's
  * TAILSCALE_HOSTNAME), on Vite's port, from ::1, so it is told apart from Vite's own connection to the API, which comes
  * from 127.0.0.1. Through Vite, the device sign-in address, the OIDC redirect_uri and the share links are that HTTPS
- * page origin, the cookies are Secure, and the approval page names the phone's address. The X-Forwarded-Host, -Proto
- * and Forwarded headers the phone sends itself change none of it: Vite drops them before it writes its own. Vite keeps
- * its X-Forwarded-For and appends the address it saw. From ::1 that is a proxy on this machine in front of Vite, such as
- * a tunnel, so the client it names is believed.
+ * page origin, the cookies are Secure, and the approval page names the phone's address. X-Forwarded-* headers the phone
+ * sends itself change none of it, nor does a copy of the header Vite moves its X-Forwarded-For into
+ * (CALLER_FORWARDED_FOR): Vite drops them before it writes its own. From ::1 the phone also stands in for a tunnel or a
+ * relay on this machine in front of Vite, whose client chooses neither its budget nor the address the page names.
  *
  * With sign-in off and SCAN_REQUIRE_AUTH=public, the same proxy is how a tunnel on this machine (Tailscale Funnel, ngrok,
  * Caddy) reaches Vite: the gate refuses the internet client it names and a request Funnel marks. A machine on the LAN is
@@ -27,6 +27,7 @@ import { networkInterfaces, tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createServer, loadConfigFromFile, preview, type InlineConfig } from 'vite'
+import { CALLER_FORWARDED_FOR } from '../../../server/forwarded.ts'
 import { isPrivateAddress, PUBLIC_REFUSAL } from '../../../server/public_gate.ts'
 import { assert, assertEquals, assertMatch } from './assert.ts'
 import { serveFetch, type TestServer } from './http_server.ts'
@@ -36,8 +37,14 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
 const SCRATCH = realpathSync(mkdtempSync(join(tmpdir(), 'sign-in-vite-')))
 /** The API's tailnet name in the harness, which the phone opens Vite by. */
 const PAGE_HOST = 'scan.test'
-/** What a phone could send to pass for another host, or plain HTTP. Its X-Forwarded-For is a proxy's word from ::1 (above). */
-const FORGED = { 'X-Forwarded-Host': 'localhost:9', 'X-Forwarded-Proto': 'http', Forwarded: 'for=203.0.113.9;proto=http' }
+/** What a phone could send to pass for another host, another address, or plain HTTP. */
+const FORGED = {
+  'X-Forwarded-Host': 'localhost:9',
+  'X-Forwarded-For': '203.0.113.9',
+  [CALLER_FORWARDED_FOR]: '198.51.100.4',
+  'X-Forwarded-Proto': 'http',
+  Forwarded: 'for=203.0.113.9;proto=http',
+}
 
 let portal: TestServer
 let api: RunningServer
@@ -174,23 +181,12 @@ async function signsInAtThePageOrigin(port: number, what: string): Promise<void>
   assertEquals(grant.verification_uri, `${page}/authenticate/device`, `${what}: the device sign-in address is the page the phone opened`)
   assertEquals(grant.verification_uri_complete, `${page}/authenticate/device?user_code=${grant.user_code}`, what)
 
-  // The approval page names the phone's address: ::1 here, not Vite's 127.0.0.1.
+  // The approval page names the phone's address: ::1 here, not Vite's 127.0.0.1, and not what the phone wrote.
   const approval = await phone(port, 'GET', `/authenticate/device?user_code=${grant.user_code}`, {
     Cookie: `cs_session=${encodeURIComponent(await companionSession())}`, ...FORGED,
   })
   assertEquals(approval.status, 200, `${what}: ${approval.body.slice(0, 300)}`)
   assertMatch(approval.body, /<dt>Asked from<\/dt><dd>::1<br>/, `${what}: the approval page names the phone`)
-
-  // Through a proxy on this machine in front of Vite, such as a tunnel, it names the client that proxy forwarded for.
-  const tunnelled = await phone(port, 'POST', '/authenticate/device/code', { 'Content-Type': 'application/json', 'X-Forwarded-For': '203.0.113.9' },
-    JSON.stringify({ client_id: 'companion-unity-scan', device_name: 'Quest 3' }))
-  assertEquals(tunnelled.status, 200, `${what}: ${tunnelled.body}`)
-  const tunnelledCode = (JSON.parse(tunnelled.body) as { user_code: string }).user_code
-  const tunnelledApproval = await phone(port, 'GET', `/authenticate/device?user_code=${tunnelledCode}`, {
-    Cookie: `cs_session=${encodeURIComponent(await companionSession())}`,
-  })
-  assertEquals(tunnelledApproval.status, 200, `${what}: ${tunnelledApproval.body.slice(0, 300)}`)
-  assertMatch(tunnelledApproval.body, /<dt>Asked from<\/dt><dd>203\.0\.113\.9<br>/, `${what}: the client the proxy named`)
 
   // The web sign-in: Secure handshake cookies, and a redirect_uri on the page origin.
   const start = await phone(port, 'GET', '/authenticate/oidc?redirect=/editor', FORGED)
@@ -421,6 +417,9 @@ for (const kind of ['vite', 'vite preview'] as const) {
       assertEquals(await status({ 'Tailscale-Funnel-Request': '?1', 'X-Forwarded-For': '100.101.102.103' }), 403, 'a request Funnel marks')
       assertEquals(await status({ 'Tailscale-Funnel-Request': '?1' }), 403, 'the mark alone')
       assertEquals(await status({ 'Cf-Connecting-Ip': '203.0.113.7' }), 403, 'cloudflared on this machine')
+      // Vite deletes a copy of the header it moves X-Forwarded-For into, so a caller cannot write that header itself.
+      assertEquals(await status({ [CALLER_FORWARDED_FOR]: '203.0.113.7' }), 200, 'a copy sent with no X-Forwarded-For is dropped')
+      assertEquals(await status({ 'X-Forwarded-For': '192.168.1.50', [CALLER_FORWARDED_FOR]: '203.0.113.7' }), 200, 'and one sent with it is replaced')
       // The event socket, through the proxy's WebSocket route.
       assertEquals(await socketStatus(port, '/events'), 101, 'the event socket, from this machine')
       assertEquals(await socketStatus(port, '/events', { 'X-Forwarded-For': '203.0.113.7' }), 403, 'the event socket, for an internet client')
@@ -445,10 +444,10 @@ test('SCAN_REQUIRE_AUTH=public behind `vite preview`: a caller on another addres
   try {
     const vite = await startVite('vite preview', address, 'gate-other-address')
     close = vite.close
-    // Vite appends the address it saw after whatever the caller wrote. The API stops at that address: a private one
-    // passes and an internet one is refused, even when the caller wrote 127.0.0.1 before it. What the caller wrote is
-    // read only to refuse, as from a proxy in front of the server that is not listed. Such a caller stands in for a
-    // proxy on the LAN, or for Caddy or ngrok on this machine opening Vite by its LAN or tailnet name.
+    // Vite writes the address it saw and moves what the caller wrote aside. A private address passes and an internet
+    // one is refused, even when the caller wrote 127.0.0.1. What the caller wrote is read only to refuse, as from a proxy
+    // in front of the server that is not listed. Such a caller stands in for a proxy on the LAN, or for Caddy or ngrok
+    // on this machine opening Vite by its LAN or tailnet name.
     const own = isPrivateAddress(address) ? 200 : 403
     const claims: [Record<string, string>, number][] = [
       [{}, own],
@@ -456,6 +455,37 @@ test('SCAN_REQUIRE_AUTH=public behind `vite preview`: a caller on another addres
       [{ 'X-Forwarded-For': '10.0.0.1, ::1' }, own],
       [{ 'X-Forwarded-For': '203.0.113.7' }, 403],
       [{ 'X-Real-IP': '203.0.113.7' }, 403],
+    ]
+    for (const [headers, expected] of claims) {
+      const answer = await phone(vite.port, 'GET', '/scans', headers, undefined, address)
+      assertEquals(answer.status, expected, `from ${address} with ${JSON.stringify(headers)}: ${answer.body.slice(0, 200)}`)
+    }
+  } finally {
+    await (close as (() => Promise<void>) | null)?.()
+    process.env.API_TARGET = target
+    await gated.stop()
+  }
+})
+
+test('SCAN_REQUIRE_AUTH=public behind `vite preview`: a proxy listed in HUB_TRUSTED_PROXY_CIDRS in front of Vite is read', async (t) => {
+  const address = otherAddress()
+  if (address === null || !isPrivateAddress(address)) {
+    t.skip('this machine has no private address but loopback: no listed proxy to stand in for')
+    return
+  }
+  const gated = await startServer({ SCAN_REQUIRE_AUTH: 'public', HUB_TRUSTED_PROXY_CIDRS: `${address}/32` })
+  const target = process.env.API_TARGET
+  process.env.API_TARGET = `http://127.0.0.1:${gated.port}`
+  let close: (() => Promise<void>) | null = null
+  try {
+    const vite = await startVite('vite preview', address, 'gate-listed-proxy')
+    close = vite.close
+    // The caller at the listed address is a proxy the operator vouched for, so the API reads on into what it wrote.
+    const claims: [Record<string, string>, number][] = [
+      [{}, 200],
+      [{ 'X-Forwarded-For': '192.168.1.50' }, 200],
+      [{ 'X-Forwarded-For': '203.0.113.7' }, 403],
+      [{ 'X-Forwarded-For': '192.168.1.50, 203.0.113.7' }, 403],
     ]
     for (const [headers, expected] of claims) {
       const answer = await phone(vite.port, 'GET', '/scans', headers, undefined, address)
