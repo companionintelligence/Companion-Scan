@@ -304,7 +304,9 @@ and the server's other built downloads (the floor plan's IFC and review, the
 tagged GLB and GeoJSON) are made at once. One more is answered `503` with
 `Retry-After: 5` and can be asked for again then (same test). A file still being
 made when its scan is deleted is not sent: that request is answered `404`
-(same test). In the editor,
+(same test). Camera frames whose deletion was asked for are not read, before or
+while the file is made: it is made as it will be once they are gone, so the
+LingBot-Map cloud kept with them is answered `404` (same test). In the editor,
 the **LingBot-Map** section (the scan's page, **Advanced**) offers **Download LAS** once a reconstruction has loaded
 and **Download live-scan LAS** for a scan whose upload recorded points
 (`tests/unit/server/point_cloud_las_links.test.ts`,

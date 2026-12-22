@@ -333,7 +333,7 @@ import {
   floorPlanCloud, type FloorPlanManifest, floorPlanFromScenePlanes, isUncalibratedScan, runFloorPlan, scaleKindOfScan,
   scenePlanHasWall, scenePlanSource, sidecarHasRoomPlanes,
 } from './floor_plan.ts'
-import { asPointCloudSource, POINT_CLOUD_LAS_MIME, scanPointCloudLas } from './point_cloud_las.ts'
+import { asPointCloudSource, POINT_CLOUD_LAS_MIME, pointCloudLasSessionId, scanPointCloudLas } from './point_cloud_las.ts'
 import {
   bearerClaimsFor,
   configFromEnv as portalAuthConfig,
@@ -1796,19 +1796,21 @@ app.get('/scans/:filename/point-cloud.las', async (c) => {
       const glbStored = () => fs.stat(`${SCANS_DIR}/${filename}`).then(() => true, () => false)
       // A video or photo ingest scan has a sidecar and, until a solve writes one, no GLB.
       if (sidecar === null && !(await glbStored())) return c.json({ error: 'Scan not found' }, 404)
-      const result = await scanPointCloudLas({
-        filename,
-        source,
-        scansDir: SCANS_DIR,
-        sessionsDir: SESSIONS_DIR,
-        meta: await readScanMeta(filename, await loadSessionIndex(SESSIONS_DIR)),
-        sidecar,
-      })
-      if (!result.ok) return c.json(result.body, result.status)
+      const meta = await readScanMeta(filename, await loadSessionIndex(SESSIONS_DIR))
+      // Frames whose deletion has been asked for are not read (C-01): the file is made as it will be once they are gone.
+      const sessionId = pointCloudLasSessionId(filename, meta)
+      const framesHere = async () => !sessionIsBeingDeleted(sessionId) && await resolveSessionDir(SESSIONS_DIR, sessionId) !== null
+      const hadFrames = await framesHere()
+      const made = (framesGone: (id: string) => boolean) =>
+        scanPointCloudLas({ filename, source, scansDir: SCANS_DIR, sessionsDir: SESSIONS_DIR, meta, sidecar, framesGone })
+      let result = await made(sessionIsBeingDeleted)
+      // Their deletion began while it was made: what was read from them is not sent. It is made again without them.
+      if (hadFrames && !(await framesHere())) result = await made(() => true)
       // A deletion answered while the file was being made took the scan: what was read before it is not sent (C-01).
       if (scanIsBeingDeleted(filename) || (await readScanSidecar(filename) === null && !(await glbStored()))) {
         return c.json({ error: 'Scan not found' }, 404)
       }
+      if (!result.ok) return c.json(result.body, result.status)
       return new Response(result.bytes, {
         headers: {
           'Content-Type': POINT_CLOUD_LAS_MIME,
@@ -1855,15 +1857,26 @@ app.post('/scans/:filename/floor-plan-review', async c => {
   if (!sentAsJson(c.req.raw, text)) return c.json(NOT_JSON_BODY, 415)
   const body = parseJsonObject(text)
   if (!body) return c.json({ error: 'Expected review operations.' }, 400)
-  return buildTagDownload(c, () => floorPlanReview(SCANS_DIR + '/' + filename.slice(0, -4), body))
+  return buildTagDownload(c, async () => unlessScanDeleted(c, filename, await floorPlanReview(SCANS_DIR + '/' + filename.slice(0, -4), body)))
 })
 
 app.get('/scans/:filename/floor-plan.ifc', async (c) => {
   const filename = safeScanName(c.req.param('filename'))
   if (!filename || !filename.endsWith('.glb') || isDerivedScanFile(filename)) return c.json({ error: 'Invalid filename' }, 400)
   if (scanIsBeingDeleted(filename)) return c.json({ error: 'Scan unavailable' }, 404)
-  return buildTagDownload(c, () => floorPlanIfc(SCANS_DIR + '/' + filename.slice(0, -4)))
+  return buildTagDownload(c, async () => unlessScanDeleted(c, filename, await floorPlanIfc(SCANS_DIR + '/' + filename.slice(0, -4))))
 })
+
+/**
+ * What the floor plan's review or IFC build answered, unless the scan's deletion was asked for while it ran (C-01): what it
+ * read before is not sent then. Both builds need the scan's GLB, so a GLB that is gone is a deleted scan.
+ */
+async function unlessScanDeleted(c: Context, filename: string, built: Response): Promise<Response> {
+  const stored = await fs.stat(`${SCANS_DIR}/${filename}`).then(() => true, () => false)
+  if (stored && !scanIsBeingDeleted(filename)) return built
+  await built.body?.cancel()
+  return c.json({ error: 'Scan unavailable' }, 404)
+}
 
 // Session-guarded like the other on-demand downloads. No corresponding Place share route.
 app.get('/scans/:filename/unsplat.zip', async (c) => {

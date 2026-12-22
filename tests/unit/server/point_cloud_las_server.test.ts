@@ -114,18 +114,22 @@ async function heldScan(server: RunningServer, id: string): Promise<{ reply: Pro
   const reply = server.get(path(id))
   // Read when the test gets that far. A failure before then stops the server under it, which is no error of its own.
   reply.catch(() => {})
-  // A writer opened without blocking is refused (ENXIO) until a reader has the FIFO open: then the download holds a slot.
-  const writer = async () => {
-    for (let tries = 0; ; tries++) {
-      try {
-        return await fs.open(`${server.sessionsDir}/${id}/lingbot-map.point-cloud.ply`, constants.O_WRONLY | constants.O_NONBLOCK)
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== 'ENXIO' || tries > 400) throw error
-        await sleep(25)
-      }
+  return { reply, writer: () => fifoWriter(`${server.sessionsDir}/${id}/lingbot-map.point-cloud.ply`) }
+}
+
+/**
+ * The writing end of the FIFO `fifo`. Opened without blocking, it is refused (ENXIO) until a reader has the FIFO open: then
+ * the download reading it holds a slot.
+ */
+async function fifoWriter(fifo: string): Promise<fs.FileHandle> {
+  for (let tries = 0; ; tries++) {
+    try {
+      return await fs.open(fifo, constants.O_WRONLY | constants.O_NONBLOCK)
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENXIO' || tries > 400) throw error
+      await sleep(25)
     }
   }
-  return { reply, writer }
 }
 
 test('two LAS downloads being built hold the cap the model downloads share: a third, or an IFC, is told the server is busy', {
@@ -184,6 +188,42 @@ test('a LAS file still being made when its scan is deleted is not served: the de
     assertEquals(reply.status, 404, 'the cloud read before the deletion stays unsent')
     assertEquals(reply.json(), { error: 'Scan not found' })
     assertEquals((await server.get(path('sess-las-deleted'))).status, 404, 'and the scan is gone for a new request too')
+  } finally {
+    await writer?.close().catch(() => {})
+    await server.stop()
+  }
+})
+
+test('a LAS file read from camera frames deleted while it was made is made again without them', {
+  skip: process.platform === 'win32' && 'needs a FIFO',
+}, async () => {
+  const base = '1700000000001_frames'
+  const id = 'sess-las-frames'
+  const fifo = (sessionsDir: string) => `${sessionsDir}/${id}/lingbot-map.point-cloud.ply`
+  // A scanner's scan: its GLB stays when its frames go. Its LingBot-Map cloud is with them in the session.
+  const server = await startServer({}, async (dirs) => {
+    await seed(dirs)
+    await fs.mkdir(`${dirs.sessionsDir}/${id}`, { recursive: true })
+    await fs.writeFile(`${dirs.sessionsDir}/${id}/session.json`, JSON.stringify({ sessionId: id, glbFilename: `${base}.glb` }))
+    execFileSync('mkfifo', [fifo(dirs.sessionsDir)])
+    await fs.writeFile(`${dirs.scansDir}/${base}.glb`, 'not a glb')
+    await fs.writeFile(`${dirs.scansDir}/${base}.json`, JSON.stringify({ sessionId: id, calibrationMethod: null, calibration: null }))
+  })
+  let writer: fs.FileHandle | undefined
+  try {
+    const pending = server.get(path(base))
+    pending.catch(() => {})
+    writer = await fifoWriter(fifo(server.sessionsDir))
+    // The build waits at the cloud while the phone deletes the frames it sent. The scan stays.
+    const deleted = await server.request('DELETE', `/sessions/${id}`)
+    assertEquals(deleted.status, 200, deleted.text)
+    await writer.write(lingbotPly([[0, 0, 0], [1, 2, 3]], [[1, 2, 3], [4, 5, 6]]))
+    await writer.close()
+    writer = undefined
+    const reply = await pending
+    assertEquals(reply.status, 404, `the cloud read from the deleted frames stays unsent: ${reply.text.slice(0, 200)}`)
+    assertEquals(reply.json<{ error: string }>().error, 'This scan has no LingBot-Map point cloud.')
+    assertEquals((await server.get(`/scans/${base}.glb`)).status, 200, 'the scan itself stays')
   } finally {
     await writer?.close().catch(() => {})
     await server.stop()
