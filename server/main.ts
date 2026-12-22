@@ -121,6 +121,7 @@ import { optimizeScan } from './pipeline.ts'
 import {
   isLostWorldJob,
   lostWorldJobs,
+  markJobFailed,
   recoverStuckWorldJobs,
   trimWorldJobHistory,
   worldJobTarget,
@@ -6223,7 +6224,10 @@ async function _dispatchWorldJob(slug: string, jobId: string, signal?: AbortSign
  * directory-scan implementation — ADR 0001, and this ticket's own Open
  * Questions answer. Called once, at boot, right before `serve(...)`
  * (see the call site's comment for why not earlier — TDZ on later
- * module-level consts the seeded pump dispatch can reach).
+ * module-level consts the seeded pump dispatch can reach). A job found
+ * `'processing'` at its MAX_INTERRUPTED_RUNS-th boot is failed instead of
+ * requeued, so one that kills the server is not run at every start
+ * (recoverStuckWorldJobs). A deletion is the exception: it is always requeued.
  */
 async function recoverWorldJobsOnBoot(): Promise<void> {
   // Broadcasting/enqueueing happens after the mutateWorldFiles() pass below
@@ -6240,6 +6244,7 @@ async function recoverWorldJobsOnBoot(): Promise<void> {
   })
   // A deletion kept for later (C-01) goes before every other job, and the marks it held go up again before any job is handed
   // to the pump: nothing starts on what it deletes, and none of it is served, from boot until it has run.
+  // Recovery always requeues a deletion: MAX_INTERRUPTED_RUNS leaves deletions out.
   const deletions = recoveredByWorld.flatMap(({ shareSlug, jobs }) => jobs.filter((job) => isDeletionJob(job)).map((job) => ({ shareSlug, job })))
   for (const { job } of deletions) {
     const filename = asString(job.payload?.['filename'])
@@ -6257,6 +6262,11 @@ async function recoverWorldJobsOnBoot(): Promise<void> {
       // 0004. Nothing is listening this early at boot, but keeping the two
       // events paired means the rule holds wherever recovery is called from.
       broadcastLegacyJobUpdate(job)
+      // Failed, not requeued: the server stopped too many times while it ran (MAX_INTERRUPTED_RUNS). It is not run again.
+      if (job.status !== 'queued') {
+        console.warn(`[world-jobs] ${job.jobId} (${job.type}) in world '${shareSlug}' was not requeued: ${job.error}`)
+        continue
+      }
       // Recovery doesn't get its own execution path — it just seeds the
       // normal pump (ADR 0003 "Crash recovery", step 4). A deletion is in it already, first.
       if (!isDeletionJob(job)) worldJobPump.enqueue(shareSlug, job.jobId)
@@ -8445,16 +8455,6 @@ async function _runOptimizeScanJob(slug: string, jobId: string, signal?: AbortSi
     console.error('[optimize-scan] job failed:', err)
     await failWorldJob(slug, jobId, errorMessage(err))
   }
-}
-
-/** Mark a job failed in place — the status/error/result/progress/updatedAt set every runner writes. */
-function markJobFailed(job: WorldJob, reason: string): WorldJob {
-  job.status = 'failed'
-  job.error = reason
-  job.result = reason
-  job.progress = 1
-  job.updatedAt = new Date().toISOString()
-  return job
 }
 
 /**
@@ -11597,8 +11597,8 @@ async function _runKeyframePurgeJob(slug: string, jobId: string, signal?: AbortS
 // DELETE /scans/:filename and DELETE /sessions/:id ask the jobs working on what they delete to stop, and when one has not
 // ended within a short wait they queue one of these to finish the deletion as soon as it has (server/scan_deletion.ts,
 // server/session_deletion.ts). The pump runs it before any job waiting, and a restart runs it first (recoverWorldJobsOnBoot),
-// so a deletion a person asked for is never dropped. Until it has run, what it deletes stays marked: no job starts on it, and
-// none of it is listed or served.
+// so a deletion a person asked for is never dropped: the limit on interrupted runs (MAX_INTERRUPTED_RUNS) leaves
+// deletions out. Until it has run, what it deletes stays marked: no job starts on it, and none of it is listed or served.
 
 /** Puts a deletion job back at the front of the queue, to run again once the jobs `after` have ended. */
 async function requeueDeletionJob(slug: string, jobId: string, after: readonly string[]): Promise<void> {

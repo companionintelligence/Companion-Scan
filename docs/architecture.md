@@ -545,7 +545,7 @@ The branches show possible processing paths. Inputs alone do not schedule them a
 | `optimize-scan` | `server/pipeline.ts` (quantize / Draco / point-cloud LODs) | `*.opt.glb` + `*.lodN.glb` + `*.manifest.json` |
 | `place-register` | `server/register/place_register.ts`: compares a scan's walls and obstacles with the Place's other calibrated scans | a proposed move on the job. It moves nothing: a person applies it in the editor as an ordinary scan `EditPatch` |
 | `keyframe-purge` | `server/keyframe_retention.ts`: deletes the camera frames kept longer than `KEYFRAME_RETENTION_DAYS`. Queued in the default world by that setting's timer, or by a request, which is a dry run unless `payload.dryRun` is `false` | a summary of what was, or would be, removed |
-| `scan-delete` | `deleteScan` in `server/scan_deletion.ts`, run by `_runScanDeleteJob`: finishes a `DELETE /scans/:filename` that answered 202 because a job working on the scan had not stopped in time (C-01). Queued in the default world by that route alone; the pump runs it as soon as that job has ended and before any job waiting, and a restart runs it first | the scan, everything made from it and its camera frames removed, and a result that says so, or that the scan was already gone (`tests/unit/server/keyframe_routes.test.ts`) |
+| `scan-delete` | `deleteScan` in `server/scan_deletion.ts`, run by `_runScanDeleteJob`: finishes a `DELETE /scans/:filename` that answered 202 because a job working on the scan had not stopped in time (C-01). Queued in the default world by that route alone; the pump runs it as soon as that job has ended and before any job waiting, and a restart runs it first, however many times the server stopped while it ran: the limit on interrupted runs (`MAX_INTERRUPTED_RUNS`) leaves deletions out (`tests/unit/server/world_job_boot_limit_server.test.ts`) | the scan, everything made from it and its camera frames removed, and a result that says so, or that the scan was already gone (`tests/unit/server/keyframe_routes.test.ts`) |
 | `session-delete` | `deleteStreamedSession` in `server/session_deletion.ts`, run by `_runSessionDeleteJob`: the same for a `DELETE /sessions/:id` that answered 202 because a job reading the session's frames had not stopped in time | the session's frames removed (`tests/unit/server/keyframe_routes.test.ts`) |
 
 Read both `status` and `outcome`. A settled job may have skipped an unavailable tool. Check the reason and the expected artifact before reporting success. [Server outcomes](../tests/unit/server/job_outcome_route.test.ts) · [Editor results](../tests/unit/server/editor_job_results.test.ts)
@@ -596,6 +596,16 @@ extension's rotation, scale and opacity attributes, and it has no other points o
 plain points; importing a splat GLB needs a GLB reader that the locked splat-transform does not have
 (`tests/unit/server/pipeline_splat_glb.test.ts`). A scan with a splat placed in it (a downloaded bundle uploaded again,
 say) is optimized around the splat, which is kept unchanged (`tests/unit/server/khr_gaussian_splatting.test.ts`).
+
+A GLB whose accessors declare more than four times the file's own size (`GLB_MAX_DECODED_BYTES_PER_BYTE`, with the
+accessors the Draco decoder fills left out) is not opened. glTF-Transform fills an accessor that has no data behind it
+with `count` zeros, so a file of a few hundred bytes could otherwise ask for gigabytes. The upload is kept. Its optimize
+job fails with the declared and the real size and nothing is written beside it. Every other stage that reads a stored
+scan with `getGltfReadIO().readBinary` refuses it the same way (`tests/unit/server/pipeline_inflated_glb.test.ts`). The
+LAS export reads the JSON first and keeps its own cap, `LIVE_GLB_MAX_ACCESSOR_VALUES`. A splat compressed as
+`KHR_gaussian_splatting_compression_spz_2` declares several times its file too, but its accessors hold no data of their
+own and the server has no SPZ decoder. They are read as empty and left out of the sum (`compressedSplatAccessors`), so
+such a file is skipped or refused as a splat, as above.
 
 ### Progressive Loading (Companion Scan Editor)
 
