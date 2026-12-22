@@ -4,7 +4,7 @@
  *
  * Run: node --test tests/unit/server/ws_heartbeat.test.ts
  */
-import { assert, assertEquals } from './assert.ts'
+import { assertEquals } from './assert.ts'
 import { test } from 'node:test'
 import { startWsHeartbeat, WS_IDLE_TIMEOUT_MS } from '../../../server/ws_heartbeat.ts'
 
@@ -40,50 +40,63 @@ class FakeServer {
   }
 }
 
-const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
-
 test('ws heartbeat: the interval is the 30 s idleTimeout the server ran with under Deno', () => {
   assertEquals(WS_IDLE_TIMEOUT_MS, 30_000)
 })
 
-test('ws heartbeat: a socket that answers stays open; one that misses a ping is closed at the next tick', async () => {
+test('ws heartbeat: a socket that answers stays open; one that misses a ping is closed at the next tick', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval'] })
   const server = new FakeServer()
   const alive = new FakeSocket(true)
   const asleep = new FakeSocket(false)
+  const stop = startWsHeartbeat(server)
   server.connect(alive)
   server.connect(asleep)
-  const stop = startWsHeartbeat(server, 20)
   try {
-    await sleep(110)
-    assertEquals(alive.terminated, false, 'a socket that answers every ping is kept')
-    assert(alive.pings >= 3, `pinged each tick, ${alive.pings} times`)
-    assertEquals(asleep.terminated, true, 'a socket that did not answer is closed')
+    // A busy host can deliver fewer intervals than a wall-clock sleep suggests.
+    // Advance one interval at a time, giving each queued pong time to arrive.
+    for (let tick = 1; tick <= 5; tick++) {
+      t.mock.timers.tick(WS_IDLE_TIMEOUT_MS)
+      await Promise.resolve()
+      assertEquals(alive.pings, tick)
+      assertEquals(alive.terminated, false, 'a socket that answers every ping is kept')
+      assertEquals(asleep.pings, 1)
+      assertEquals(asleep.terminated, tick >= 2, 'close on the first missed reply, never before')
+      if (asleep.terminated) server.clients.delete(asleep)
+    }
   } finally {
     stop()
   }
 })
 
-test('ws heartbeat: a socket that was open before it started is watched from the first tick, not closed', async () => {
+test('ws heartbeat: a socket that was open before it started is watched from the first tick, not closed', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval'] })
   const server = new FakeServer()
   const stop = startWsHeartbeat(server, 20)
   const late = new FakeSocket(true)
   server.clients.add(late) // no connection event: it was there first
   try {
-    await sleep(110)
+    t.mock.timers.tick(20)
+    assertEquals(late.pings, 1)
+    await Promise.resolve()
+    t.mock.timers.tick(20)
+    assertEquals(late.pings, 2)
     assertEquals(late.terminated, false)
   } finally {
     stop()
   }
 })
 
-test('ws heartbeat: stopping it stops the pings', async () => {
+test('ws heartbeat: stopping it stops the pings', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval'] })
   const server = new FakeServer()
   const socket = new FakeSocket(true)
   server.connect(socket)
   const stop = startWsHeartbeat(server, 10)
-  await sleep(35)
+  t.mock.timers.tick(10)
+  assertEquals(socket.pings, 1)
+  await Promise.resolve()
   stop()
-  const pings = socket.pings
-  await sleep(40)
-  assertEquals(socket.pings, pings, 'no ping after stop')
+  t.mock.timers.tick(40)
+  assertEquals(socket.pings, 1, 'no ping after stop')
 })
