@@ -217,7 +217,12 @@ async function show(page, base, input, output) {
       const panel = xr.readWalk(cam.element, 'walk', [], 0)
       const done = card.classList.contains('is-done')
       if (done !== (panel.guide === 'done')) throw Error('XR and mobile disagree')
-      return { done, evidence: card.dataset.evidence, state: progress?.state, pinned: overlay.patch?.key === key }
+      return {
+        done, evidence: card.dataset.evidence, state: progress?.state, pinned: overlay.patch?.key === key,
+        title: card.querySelector('.fp-guide-title')?.textContent,
+        detail: card.querySelector('.fp-guide-detail')?.textContent,
+        repeatedBlock: progress?.repeatedBlock === true,
+      }
     }
     return {
       done: card.classList.contains('is-done'),

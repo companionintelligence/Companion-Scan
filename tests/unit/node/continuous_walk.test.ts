@@ -183,6 +183,20 @@ test('the pace constraint helps steady turns and stays off for S-bends and chang
   }
 })
 
+test('the opposite camera returns 45 cm past the original pose and looks at the same inset', async () => {
+  const { oppositeView } = await import('../../support/guided-confirmation.mjs')
+  const { Vector3 } = await import('three')
+  const start = new Vector3(4, 1.6, -2)
+  const shifted = start.clone().add(new Vector3(0.27, 0, 0.36))
+  const target = new Vector3(6, 0.8, -3.5)
+  const { position, rotation } = oppositeView(start, shifted, target)
+  assert.ok(Math.abs(position.distanceTo(start) - 0.45) < 1e-10)
+  assert.ok(Math.abs(position.distanceTo(shifted) - 0.9) < 1e-10)
+  const opticalAxis = new Vector3(0, 0, -1).applyQuaternion(rotation)
+  assert.ok(opticalAxis.distanceTo(target.clone().sub(position).normalize()) < 1e-10)
+  assert.deepEqual(start.toArray(), [4, 1.6, -2])
+})
+
 test('registered depth excludes untextured or missing pixels independently of the guide target', async () => {
   const { registeredDepth, inspectTarget } = await import('../../support/guided-confirmation.mjs')
   const depth = new Float32Array(25).fill(4)

@@ -11,6 +11,13 @@ import { captureRow, openRoomRenderer } from './render-continuous-walk.mjs'
 
 const vec = ({ x, y, z }) => ({ x, y, z })
 
+// Fix both virtual camera poses before looking at any return depth or image.
+export function oppositeView(start, shifted, aim) {
+  const position = start.clone().multiplyScalar(2).sub(shifted)
+  const rotation = new Quaternion().setFromRotationMatrix(new Matrix4().lookAt(position, aim, new Vector3(0, 1, 0)))
+  return { position, rotation }
+}
+
 export function inspectTarget(hit, depth, mask, width) {
   const counts = { missing: 0, foreground: 0, behind: 0, noTexture: 0, matched: 0 }
   const u = Math.floor(hit.u),
@@ -67,6 +74,7 @@ export async function confirm(page, folder, room, input, rows, registered) {
   const center = input.segments.reduce((sum, [p]) => sum.add(p), new Vector3()).divideScalar(input.segments.length)
   if (side.dot(center.sub(start)) < 0) side.negate()
   const shifted = start.clone().addScaledVector(side, 0.45)
+  const opposite = oppositeView(start, shifted, aim)
   const sideRotation = new Quaternion().setFromRotationMatrix(new Matrix4().lookAt(shifted, aim, up))
   const away = new Quaternion().setFromAxisAngle(up, Math.PI / 2).multiply(rotation)
   const shaft = new Vector3().subVectors(aim, start)
@@ -93,7 +101,7 @@ export async function confirm(page, folder, room, input, rows, registered) {
     )
     const hit = projectToFrame(row, target, { farM: 16 })
     const counts = hit && inspectTarget(hit, depth, mask, 480)
-    const packed = registered && i === 2 ? registeredDepth(depth, mask) : null
+    const packed = registered && i >= 2 ? registeredDepth(depth, mask) : null
     return { row, hit, counts, bytes, packed }
   }
   const first = await frame(start, rotation, 0)
@@ -104,7 +112,7 @@ export async function confirm(page, folder, room, input, rows, registered) {
   async function present(label, { row, bytes, packed }) {
     assert.equal(createHash('sha256').update(bytes).digest('hex'), row.sha256)
     await writeFile(join(folder, label + '.jpg'), bytes)
-    if (packed) await writeFile(join(folder, 'side.u16le'), packed)
+    if (packed) await writeFile(join(folder, label + '.u16le'), packed)
     const result = await page.evaluate(({ row, image, z }) => window.nextView(row, image, z), {
       z: packed?.toString('base64'),
       row,
@@ -120,6 +128,22 @@ export async function confirm(page, folder, room, input, rows, registered) {
     assert(!guided.pinned)
     assert.equal(guided.evidence, registered ? 'depth' : 'angles')
     assert.equal(guided.state, registered ? 'support' : 'angles')
+  }
+  let followUp = null
+  if (registered && !guided.done) {
+    assert(guided.pinned, 'first sidestep lost the selected patch')
+    const retry = await frame(opposite.position, opposite.rotation, 3)
+    assert(retry.hit && retry.packed)
+    const result = await present('opposite', retry)
+    if (result.done) {
+      assert(!result.pinned && result.evidence === 'depth' && result.state === 'support')
+    } else assert(result.pinned, 'opposite sidestep lost the selected patch')
+    if (result.repeatedBlock) {
+      assert(!result.done && result.state === 'pending' && result.pinned)
+      assert.match(result.title, /another angle or skip/i)
+    }
+    await writeFile(join(folder, 'opposite.json'), JSON.stringify({ ...retry.row, file: 'opposite.jpg' }, null, 2) + '\n')
+    followUp = { ...result, inspection: retry.counts, offsetM: -0.45 }
   }
   await writeFile(join(folder, 'first.jpg'), first.bytes)
   await writeFile(
@@ -150,5 +174,6 @@ export async function confirm(page, folder, room, input, rows, registered) {
     evidence: guided.evidence,
     state: guided.state,
     bothSupported: first.counts.matched >= 20 && next.counts.matched >= 20,
+    ...(registered ? { followUp } : {}),
   }
 }
