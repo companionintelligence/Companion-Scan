@@ -43,7 +43,7 @@ type Goal =
   | { type: 'patch'; patch: RescanPatch }
   | { type: 'tile'; tile: GuideTile }
   | { type: 'practice' }
-  | { type: 'check-map' }
+  | { type: 'check-map'; previous: RescanPatch; nearer: boolean }
   | { type: 'parallax' }
   | { type: 'coverage'; seen: number; checkedPatches: boolean; checkedMap: boolean; directionOnly: boolean }
 
@@ -92,7 +92,7 @@ function missingRing(sample: GuideSample, kind: string, keys: string[]) {
  * No captures, chat turns, writes to the scene, or changes to the Finish verdict. */
 export class RescanGuide {
   private goal?: Goal
-  private retryWall?: RescanPatch
+  private retryWall?: { patch: RescanPatch; afterCheck: boolean }
   private mayRetryWall = false
   private tip = 0
   private skipMap = false
@@ -144,7 +144,12 @@ export class RescanGuide {
     if (this.goal?.type === 'check') this.checked.add(this.goal.tag.key)
     if (this.goal?.type === 'patch') {
       this.visitedPatches.add(this.goal.patch.key)
-      if (skipSurface && this.mayRetryWall) this.retryWall = this.goal.patch
+      if (skipSurface && this.mayRetryWall) this.retryWall = { patch: this.goal.patch, afterCheck: false }
+    }
+    // After a map check, a pan over a clear corner may have exposed a
+    // candidate. Offer it only on Skip and never loop on another warning.
+    if (skipSurface && this.goal?.type === 'check-map') {
+      this.retryWall = { patch: this.goal.previous, afterCheck: true }
     }
     this.mayRetryWall = false
     if (skipSurface && this.goal?.type === 'tile') this.skippedTiles.add(this.goal.tile.col + ',' + this.goal.tile.row)
@@ -181,14 +186,16 @@ export class RescanGuide {
     if (sample.trackingOnly && this.goal?.type === 'surface' && !measured(sample)) this.goal = undefined
     if (this.goal?.type === 'practice' && (!sample.trackingOnly || this.missingSurface(sample))) this.goal = undefined
     if (retry && !sample.trackingOnly && !this.goal) {
-      const nearby = sample.patches?.nearby?.(retry,this.visitedPatches)
-      if (nearby === 'check-map') this.goal = { type: 'check-map' }
-      else if (nearby) this.goal = { type: 'patch', patch: nearby }
+      const nearby = sample.patches?.nearby?.(retry.patch, this.visitedPatches)
+      if (nearby === 'check-map' || nearby === 'nearer-depth') {
+        if (!retry.afterCheck) this.goal = { type: 'check-map', previous: retry.patch, nearer: nearby === 'nearer-depth' }
+      } else if (nearby) this.goal = { type: 'patch', patch: nearby }
     }
     const goal = this.goal ??= this.choose(sample)
     switch (goal.type) {
       case 'check-map':
-        return { ...result('Check the room map.', 'No clear wall spot · Earlier spot skipped', [], false, true),
+        return { ...result('Check the room map at a bare corner.',
+          goal.nearer ? 'Skipped · Depth stops short of the wall' : 'Skipped · No clear wall view', [], false, true),
           progress:{target:'wall',state:'pending'} }
       case 'parallax': {
         const points = sample.webMapPoints ?? 0
