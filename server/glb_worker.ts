@@ -42,6 +42,14 @@ export class GlbWorkerStopped extends Error {
   }
 }
 
+/**
+ * Whether a message from a worker is its reply. Node posts messages of its own on the same port: under `node --watch`
+ * (`npm run server`) it reports each module the worker loads, as `{ 'watch:require': [<file>] }`, before the task runs.
+ */
+function isReply(message: unknown): message is GlbWorkerReply<unknown> {
+  return typeof message === 'object' && message !== null && typeof (message as { ok?: unknown }).ok === 'boolean'
+}
+
 function onWorker<T>(task: GlbWorkerTask, transferList: ArrayBuffer[], signal?: AbortSignal): Promise<T> {
   if (signal?.aborted) return Promise.reject(new GlbWorkerStopped())
   return new Promise<T>((resolve, reject) => {
@@ -56,15 +64,19 @@ function onWorker<T>(task: GlbWorkerTask, transferList: ArrayBuffer[], signal?: 
     }
     const stop = () => settle(() => reject(new GlbWorkerStopped()))
     signal?.addEventListener('abort', stop, { once: true })
-    worker.once('message', (reply: GlbWorkerReply<T>) => settle(() => {
-      if (reply.ok) {
-        resolve(reply.value)
-        return
-      }
-      const error = new Error(reply.message)
-      error.name = reply.name
-      reject(error)
-    }))
+    worker.on('message', (message: unknown) => {
+      if (!isReply(message)) return
+      const reply = message as GlbWorkerReply<T>
+      settle(() => {
+        if (reply.ok) {
+          resolve(reply.value)
+          return
+        }
+        const error = new Error(reply.message)
+        error.name = reply.name
+        reject(error)
+      })
+    })
     worker.once('error', (error) => settle(() => reject(error)))
     worker.once('exit', (code) => settle(() => reject(new Error(`The worker ended (exit code ${code}) before it answered.`))))
   })

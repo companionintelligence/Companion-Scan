@@ -4,7 +4,9 @@
  *
  * Run: node --test tests/unit/server/glb_worker.test.ts
  */
+import { spawn } from 'node:child_process'
 import { test } from 'node:test'
+import { fileURLToPath } from 'node:url'
 import { assert, assertEquals, assertRejects } from './assert.ts'
 import { GlbWorkerStopped, optimizeScanOnWorker, transferable } from '../../../server/glb_worker.ts'
 import { optimizeScan } from '../../../server/pipeline.ts'
@@ -47,6 +49,37 @@ test('the signal ends the worker: the call rejects at once, or before it starts 
   assert(Date.now() - startedAt < 2000, `stopped after ${Date.now() - startedAt} ms`)
   const small = await cloud(10)
   await assertRejects(() => optimizeScanOnWorker(small, {}, controller.signal), GlbWorkerStopped)
+})
+
+test('under node --watch, as npm run server runs the server, each task answers with its result', async () => {
+  // Watch mode reports each module a worker loads as a message on the worker's port, before the task has run. Taken for the
+  // reply, it failed every optimize job with an empty message and left the Memory push without its tag frames.
+  const probe = fileURLToPath(new URL('./glb_worker_watch_probe.ts', import.meta.url))
+  const env = { ...process.env }
+  delete env['NODE_TEST_CONTEXT']
+  const child = spawn(process.execPath, ['--watch', probe], { env, stdio: ['ignore', 'pipe', 'pipe'] })
+  let out = ''
+  try {
+    const answers = await new Promise<unknown>((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error(`no answers within 60 s:\n${out}`)), 60_000)
+      const read = (chunk: Buffer) => {
+        out += chunk.toString()
+        const line = /GLB_WORKER_ANSWERS (.*)\n/.exec(out)
+        if (!line) return
+        clearTimeout(timer)
+        resolve(JSON.parse(line[1]!))
+      }
+      child.stdout.on('data', read)
+      child.stderr.on('data', (chunk: Buffer) => { out += chunk.toString() })
+      child.once('exit', (code) => {
+        clearTimeout(timer)
+        reject(new Error(`node --watch ended (exit code ${code}) before the probe answered:\n${out}`))
+      })
+    })
+    assertEquals(answers, { tagFrames: 'Lamp_003', optimize: 'quantized' }, out)
+  } finally {
+    child.kill()
+  }
 })
 
 test('transferable hands over each buffer a view covers whole just once and copies a view of part of one', () => {

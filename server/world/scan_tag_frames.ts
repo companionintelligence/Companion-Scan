@@ -120,7 +120,9 @@ export function tagFramesOf(json: Record<string, unknown>): Map<string, ScanTagF
 
 /**
  * The tag frames of scan `filename` in `scansDir`, from the GLB the editor loads, read on a worker. Empty when there is no
- * readable GLB: then nobody can say where a move put a tag, and the push sends the place the capture gave it.
+ * readable GLB: then nobody can say where a move put a tag, and the push sends the place the capture gave it. A worker that
+ * fails to answer is not such a GLB. The chunk is then read on this thread, as it was before the worker, so a moved tag is
+ * not sent back to where the capture put it.
  */
 export async function readScanTagFrames(
   scansDir: string,
@@ -135,10 +137,21 @@ export async function readScanTagFrames(
     // A file beside the scan, never a path out of the scans folder.
     if (typeof name === 'string' && name !== '' && !/[\\/]/.test(name) && name !== '.' && name !== '..') target = name
   } catch { /* no manifest: the editor loads the upload */ }
+  let chunk: Uint8Array | null
   try {
-    const chunk = glbJsonChunk(await read.readFile(`${scansDir}/${target}`))
-    return chunk ? await tagFramesOnWorker(chunk) : new Map()
+    chunk = glbJsonChunk(await read.readFile(`${scansDir}/${target}`))
   } catch {
     return new Map()
+  }
+  if (!chunk) return new Map()
+  try {
+    return await tagFramesOnWorker(chunk)
+  } catch (error) {
+    console.warn(`[scan-tag-frames] ${target}: read on this thread, as the worker failed: ${error instanceof Error ? error.message : String(error)}`)
+    try {
+      return tagFramesOfJsonChunk(chunk)
+    } catch {
+      return new Map()
+    }
   }
 }
