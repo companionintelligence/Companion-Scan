@@ -170,19 +170,32 @@ const PROXIED_ROUTES = [
 // add its entries after the caller's own X-Forwarded-For and -Proto, so the caller's copies are dropped first: `bypass`
 // runs before the proxy, for requests and WebSocket upgrades alike, and returning nothing lets the request through. The
 // caller's X-Forwarded-For is not lost: it goes to the API in CALLER_FORWARDED_FOR, the name server/forwarded.ts gives
-// it, after any copy of that header the caller sent is deleted. A caller on this machine may be a tunnel that names its
+// it, in place of any copy of that header the caller sent. A caller on this machine may be a tunnel that names its
 // client (Tailscale Funnel, ngrok, Caddy) or a relay that names none, whose client wrote the list itself. So the API
-// reads on into that list only past a caller listed in HUB_TRUSTED_PROXY_CIDRS. The public gate
-// (SCAN_REQUIRE_AUTH=public, server/public_gate.ts) reads it only to refuse an internet client it names. The preview
-// server (`vite preview`) takes this proxy too. tests/unit/server/sign_in_vite_server.test.ts runs both in front of the
-// real API.
+// reads on into that list only past a caller listed in HUB_TRUSTED_PROXY_CIDRS. A copy the caller sent is not dropped
+// either: it goes on in RELAYED_FORWARDED_FOR (server/forwarded.ts), after whatever the caller sent in that one. The
+// desktop app's phone server in front of Vite moves its own caller's list into CALLER_FORWARDED_FOR, so that is where a
+// tunnel in front of the phone server names its client. The API never reads RELAYED_FORWARDED_FOR for an address. The
+// public gate (SCAN_REQUIRE_AUTH=public, server/public_gate.ts) reads both lists only to refuse an internet client they
+// name. The preview server (`vite preview`) takes this proxy too. tests/unit/server/sign_in_vite_server.test.ts runs
+// both in front of the real API.
 const CALLER_FORWARDED_FOR = 'x-scan-caller-forwarded-for'
+const RELAYED_FORWARDED_FOR = 'x-scan-relayed-forwarded-for'
 const CLIENT_FORWARDING_HEADERS = ['x-forwarded-for', 'x-forwarded-host', 'x-forwarded-proto', 'x-forwarded-port', 'forwarded']
+/** One header as a list: Node joins a repeated header with ", ", and this joins what it left as an array. */
+function listOf(value: unknown): string {
+  return Array.isArray(value) ? value.join(', ') : typeof value === 'string' ? value : ''
+}
 function moveClientForwarding(req: { headers: Record<string, unknown> }): undefined {
-  const sent = req.headers['x-forwarded-for']
-  const list = Array.isArray(sent) ? sent.join(', ') : typeof sent === 'string' ? sent : ''
+  const sent = listOf(req.headers['x-forwarded-for'])
+  const relayed = [req.headers[RELAYED_FORWARDED_FOR], req.headers[CALLER_FORWARDED_FOR]]
+    .map(listOf)
+    .filter((list) => list.trim() !== '')
+    .join(', ')
+  delete req.headers[RELAYED_FORWARDED_FOR]
   delete req.headers[CALLER_FORWARDED_FOR]
-  if (list.trim() !== '') req.headers[CALLER_FORWARDED_FOR] = list
+  if (relayed !== '') req.headers[RELAYED_FORWARDED_FOR] = relayed
+  if (sent.trim() !== '') req.headers[CALLER_FORWARDED_FOR] = sent
   for (const name of CLIENT_FORWARDING_HEADERS) delete req.headers[name]
   return undefined
 }

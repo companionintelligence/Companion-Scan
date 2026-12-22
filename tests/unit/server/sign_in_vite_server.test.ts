@@ -8,14 +8,17 @@
  * TAILSCALE_HOSTNAME), on Vite's port, from ::1, so it is told apart from Vite's own connection to the API, which comes
  * from 127.0.0.1. Through Vite, the device sign-in address, the OIDC redirect_uri and the share links are that HTTPS
  * page origin, the cookies are Secure, and the approval page names the phone's address. X-Forwarded-* headers the phone
- * sends itself change none of it, nor does a copy of the header Vite moves its X-Forwarded-For into
- * (CALLER_FORWARDED_FOR): Vite drops them before it writes its own. From ::1 the phone also stands in for a tunnel or a
- * relay on this machine in front of Vite, whose client chooses neither its budget nor the address the page names.
+ * sends itself change none of it: Vite drops them before it writes its own. Nor does a copy of the header Vite moves its
+ * X-Forwarded-For into (CALLER_FORWARDED_FOR), which Vite keeps apart in one the API never reads for an address. From
+ * ::1 the phone also stands in for a tunnel or a relay on this machine in front of Vite, whose client chooses neither its
+ * budget nor the address the page names.
  *
  * With sign-in off and SCAN_REQUIRE_AUTH=public, the same proxy is how a tunnel on this machine (Tailscale Funnel, ngrok,
  * Caddy) reaches Vite: the gate refuses the internet client it names and a request Funnel marks. A machine on the LAN is
  * stood in for by this machine's own non-loopback IPv4 address, as forwarded_server.test.ts does: such a caller is the
- * address Vite saw. What it writes in X-Forwarded-For or X-Real-IP is read only to refuse.
+ * address Vite saw. What it writes in X-Forwarded-For or X-Real-IP is read only to refuse. So is the list the desktop
+ * app's phone server in front of Vite moves its own caller's X-Forwarded-For into, on this machine or on one listed in
+ * HUB_TRUSTED_PROXY_CIDRS.
  *
  *   node --test tests/unit/server/sign_in_vite_server.test.ts
  */
@@ -37,6 +40,8 @@ import { SESSION_COOKIE } from '../../../server/portal_auth.ts'
 import { companionSession, defaultWorldTokens, type RunningServer, SIGN_IN_ON, startServer, TEST_EMAIL } from './server_core_harness.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
+/** The header Vite keeps a moved list its own caller sent in (forwarded.ts RELAYED_FORWARDED_FOR), spelled out as Vite spells it. */
+const RELAYED = 'x-scan-relayed-forwarded-for'
 const SCRATCH = realpathSync(mkdtempSync(join(tmpdir(), 'sign-in-vite-')))
 /** The API's tailnet name in the harness, which the phone opens Vite by. */
 const PAGE_HOST = 'scan.test'
@@ -45,6 +50,7 @@ const FORGED = {
   'X-Forwarded-Host': 'localhost:9',
   'X-Forwarded-For': '203.0.113.9',
   [CALLER_FORWARDED_FOR]: '198.51.100.4',
+  [RELAYED]: '198.51.100.5',
   'X-Forwarded-Proto': 'http',
   Forwarded: 'for=203.0.113.9;proto=http',
 }
@@ -420,12 +426,19 @@ for (const kind of ['vite', 'vite preview'] as const) {
       assertEquals(await status({ 'Tailscale-Funnel-Request': '?1', 'X-Forwarded-For': '100.101.102.103' }), 403, 'a request Funnel marks')
       assertEquals(await status({ 'Tailscale-Funnel-Request': '?1' }), 403, 'the mark alone')
       assertEquals(await status({ 'Cf-Connecting-Ip': '203.0.113.7' }), 403, 'cloudflared on this machine')
-      // Vite deletes a copy of the header it moves X-Forwarded-For into, so a caller cannot write that header itself.
-      assertEquals(await status({ [CALLER_FORWARDED_FOR]: '203.0.113.7' }), 200, 'a copy sent with no X-Forwarded-For is dropped')
-      assertEquals(await status({ 'X-Forwarded-For': '192.168.1.50', [CALLER_FORWARDED_FOR]: '203.0.113.7' }), 200, 'and one sent with it is replaced')
+      // The desktop app's phone server in front of Vite: a tunnel on this machine reaches it from loopback. It writes
+      // X-Forwarded-For as that address and moves the list the tunnel sent to the header Vite moves X-Forwarded-For into.
+      // Vite keeps that copy apart, where the API reads it only to refuse.
+      assertEquals(await status({ 'X-Forwarded-For': '127.0.0.1', [CALLER_FORWARDED_FOR]: '203.0.113.7' }), 403, 'the phone server, for an internet client')
+      assertEquals(await status({ 'X-Forwarded-For': '127.0.0.1', [CALLER_FORWARDED_FOR]: '127.0.0.1, 203.0.113.7' }), 403, 'one that wrote 127.0.0.1')
+      assertEquals(await status({ 'X-Forwarded-For': '127.0.0.1', [CALLER_FORWARDED_FOR]: '192.168.1.50' }), 200, 'the phone server, for a LAN visitor')
+      assertEquals(await status({ [CALLER_FORWARDED_FOR]: '203.0.113.7' }), 403, 'a copy sent with no X-Forwarded-For')
+      assertEquals(await status({ [RELAYED]: '203.0.113.7' }), 403, 'a copy of the one Vite keeps it in')
+      assertEquals(await status({ [CALLER_FORWARDED_FOR]: '192.168.1.50', [RELAYED]: '10.0.0.4' }), 200, 'copies for a LAN visitor')
       // The event socket, through the proxy's WebSocket route.
       assertEquals(await socketStatus(port, '/events'), 101, 'the event socket, from this machine')
       assertEquals(await socketStatus(port, '/events', { 'X-Forwarded-For': '203.0.113.7' }), 403, 'the event socket, for an internet client')
+      assertEquals(await socketStatus(port, '/events', { 'X-Forwarded-For': '127.0.0.1', [CALLER_FORWARDED_FOR]: '203.0.113.7' }), 403, 'the event socket, through the phone server')
     } finally {
       await (close as (() => Promise<void>) | null)?.()
       process.env.API_TARGET = target
@@ -484,11 +497,17 @@ test('SCAN_REQUIRE_AUTH=public behind `vite preview`: a proxy listed in HUB_TRUS
     const vite = await startVite('vite preview', address, 'gate-listed-proxy')
     close = vite.close
     // The caller at the listed address is a proxy the operator vouched for, so the API reads on into what it wrote.
+    // It may be a desktop running the desktop app's phone server for a tunnel there, which reaches the phone server from
+    // the desktop's loopback: the walk stops at that address, and the tunnel's client is in the list the phone server
+    // moved aside, which is read to refuse.
     const claims: [Record<string, string>, number][] = [
       [{}, 200],
       [{ 'X-Forwarded-For': '192.168.1.50' }, 200],
       [{ 'X-Forwarded-For': '203.0.113.7' }, 403],
       [{ 'X-Forwarded-For': '192.168.1.50, 203.0.113.7' }, 403],
+      [{ 'X-Forwarded-For': '127.0.0.1', [CALLER_FORWARDED_FOR]: '203.0.113.7' }, 403],
+      [{ 'X-Forwarded-For': '127.0.0.1', [CALLER_FORWARDED_FOR]: '2001:db8::7' }, 403],
+      [{ 'X-Forwarded-For': '127.0.0.1', [CALLER_FORWARDED_FOR]: '192.168.1.50' }, 200],
     ]
     for (const [headers, expected] of claims) {
       const answer = await phone(vite.port, 'GET', '/scans', headers, undefined, address)
