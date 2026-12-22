@@ -2,14 +2,14 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { parseManifest, verifyCaptions } from './checks.mjs'
 
 const edits = JSON.parse(readFileSync(new URL('edits.json', import.meta.url)))
 const dir = process.argv[2]
 const read = (name) => readFileSync(join(dir, name))
-const manifest = dir && JSON.parse(read('qa/manifest.json'))
+const manifest = dir === undefined ? undefined : parseManifest(read('qa/manifest.json'), edits)
 const totals = { library: 1066, garden: 931, cafe: 776, orbit: 632 }
 assert.deepEqual(edits.map((film) => film.id), Object.keys(totals))
-if (manifest) assert.equal(manifest.films.length, edits.length)
 
 for (const { id, scene, title, shots } of edits) {
   const stages = shots.map(([stage]) => stage)
@@ -24,17 +24,11 @@ for (const { id, scene, title, shots } of edits) {
     const order = ['connect', 'list', 'optin', 'answer', 'check']
     assert.deepEqual(stages.filter((x) => order.includes(x)), order)
   }
-  if (!manifest) continue
+  if (manifest === undefined) continue
 
   const film = manifest.films.find((f) => f.id === id)
   assert.equal(film.title, title)
-  assert.deepEqual(film.cues.map((c) => c.text), shots.map(([, , text]) => text))
-  for (const ext of ['vtt', 'srt']) {
-    const cues = read(id + '.' + ext).toString().trim().split(/\r?\n\r?\n/)
-    if (ext === 'vtt') assert.equal(cues.shift(), 'WEBVTT')
-    const lines = cues.map((cue) => cue.split(/\r?\n/).slice(2).join('\n'))
-    assert.deepEqual(lines, film.cues.map((c) => c.text))
-  }
+  verifyCaptions(film, shots, read)
   for (const shape of ['landscape', 'portrait']) {
     const v = film.versions[shape]
     assert.equal(v.frames, frames)
@@ -54,4 +48,4 @@ for (const { id, scene, title, shots } of edits) {
   assert.equal(replies.length, id === 'garden' ? 2 : 1)
   for (const reply of replies) assert.equal(reply.sha256, evidence.sha256)
 }
-console.log(dir ? 'Eight exports match the library edit plan.' : 'Four edit plans checked. No exports supplied.')
+console.log(manifest ? 'Eight exports match the library edit plan.' : 'Four edit plans checked. No exports supplied.')

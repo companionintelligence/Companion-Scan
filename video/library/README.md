@@ -24,8 +24,9 @@ Run these commands from the Scan checkout. The second takes an extracted review 
 ```sh
 node video/library/verify.mjs
 node video/library/verify.mjs /path/to/extracted-review
+node --test video/library/verify.test.mjs
 ```
 
-The first check verifies timing and the order of the permission story. The second also compares captions, MP4 hashes and recorded export measurements and checks that the Hub replies reference the same sample bytes. Media decoding and browser playback are separate production checks. Review those results in the package before distribution.
+The first check verifies frame counts and the order of the permission story. The second requires a complete film list. It checks each caption against its shot and matches the VTT and SRT timestamps to the manifest at millisecond precision. It also compares MP4 hashes, recorded export measurements and the sample references in Hub replies. The last command tests the verifier without any media files. Media decoding and browser playback are separate production checks. Review those results in the package before distribution.
 
 Scenes use [Poly Haven Studio](https://polyhaven.com/a/poly_haven_studio), [Symmetrical Garden 02](https://polyhaven.com/a/symmetrical_garden_02), [Comfy Cafe](https://polyhaven.com/a/comfy_cafe) and a [city backdrop](https://polyhaven.com/a/buikslotermeerplein) for the separate desk. The production uses Companion marks, the Scan editor, synthetic narration from the Brand Studio pipeline and CI Common video tooling. Keep private scans, raw chat logs, account details and credentials out of the package. Confirm sample, voice, music and brand clearance before publishing.
