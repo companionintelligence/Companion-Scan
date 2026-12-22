@@ -411,3 +411,57 @@ test('no visible wall across a pan requests a map check without confirming any p
   guide.next(true)
   assert.notEqual(guide.update(read())!.patch?.key,original.key)
 })
+
+test('the map check explains nearer depth only with two complete focused views and lets Skip try a clear spot', () => {
+  const {take,read,guide} = setup()
+  take({pose:pose(6)})
+  const first = guide.update(read())!.patch!
+  for (const x of [-.4,.4]) {
+    const hit = {u:lens.cx+(first.point.x-x)*lens.fx/4, v:lens.cy-first.point.y*lens.fy/4, depthM:4, key:first.key}
+    const grid = coverageDepth({width:128,height:96,meters:new Float32Array(128*96).fill(2),
+      registration:'color-frame',intrinsics:lens}, lens, hit)
+    take({pose:pose(x),coverageDepth:grid})
+  }
+  take({pose:{position:pose().position,rotation:{x:0,y:1,z:0,w:0}},coverageDepth:depth(1)})
+  assert.equal(guide.update(read())!.patch,first)
+  guide.next(true)
+  const check = guide.update(read())!
+  assert.match(check.title,/room map/)
+  assert.match(check.detail,/Skipped.*short of/)
+  assert.equal(check.done,false)
+  assert.equal(check.canSkip,true)
+  assert.equal(check.evidence,undefined)
+  take({coverageDepth:depth(4)})
+  assert.equal(guide.update(read())!.patch,undefined,'a pan alone must not change the goal')
+  guide.next(true)
+  const next = guide.update(read())!
+  assert.equal(next.patch?.nearby,true)
+  assert.notEqual(next.patch!.key,first.key)
+  assert.ok(next.patch!.since>=5)
+  assert.equal(next.done,false)
+  assert.equal(next.evidence,undefined)
+  take({coverageDepth:depth(4)})
+  assert.equal(guide.update(read())!.done,false,'coarse depth cannot confirm the replacement pin')
+})
+
+test('unfocused, missing, repeated or misregistered depth never diagnoses a wall offset', () => {
+  const plane = room[0]!
+  const pin = {key:'pin',label:'wall',planeId:plane.id,epoch:2,run:'run',point:plane.pose.position,since:1,need:'frame' as const}
+  function probe(defect: 'hole'|'coarse'|'wrong-pixel'|'duplicate'|'single-angle'|'stale'|'wrong-key') {
+    const photos = [-.4,defect==='single-angle' ? -.39 : .4].map((x,i) => {
+      const hit = {u:lens.cx-x*lens.fx/4,v:lens.cy,depthM:4,key:'pin'}
+      const meters = new Float32Array(128*96).fill(2)
+      if (i && defect==='hole') meters[48*128+Math.floor(hit.u/5)] = 0
+      if (i && defect==='wrong-pixel') hit.u += 8
+      if (i && defect==='wrong-key') hit.key = 'other'
+      const grid = coverageDepth({width:128,height:96,meters,registration:'color-frame',intrinsics:lens},lens,
+        i && defect==='coarse' ? undefined : hit)
+      const requested = i && defect==='stale' ? 1 : defect==='duplicate' ? 2 : i+2
+      return {requested,pose:pose(x),grid,intrinsics:lens}
+    })
+    const pan = {pose:{position:pose().position,rotation:{x:0,y:1,z:0,w:0}},requested:4,grid:depth(1),intrinsics:lens}
+    return rescanPatches(room,[...photos,pan],2,'run',4,pose()).nearby!(pin,new Set([pin.key]))
+  }
+  for (const defect of ['hole','coarse','wrong-pixel','duplicate','single-angle','stale','wrong-key'] as const)
+    assert.equal(probe(defect),'check-map',defect)
+})

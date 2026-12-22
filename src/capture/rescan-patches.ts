@@ -26,7 +26,7 @@ export interface RescanPatch {
 export interface PatchSource {
   /** Pin an inset on the named surface as soon as the runtime maps it. */
   locate?(label: string, since: number): RescanPatch | undefined
-  nearby?(previous: RescanPatch, skip: ReadonlySet<string>): RescanPatch | 'check-map' | undefined
+  nearby?(previous: RescanPatch, skip: ReadonlySet<string>): RescanPatch | 'check-map' | 'nearer-depth' | undefined
   choose(skip: ReadonlySet<string>): RescanPatch | undefined
   check(patch: RescanPatch): { title: string, detail: string, done?: boolean, changed?: boolean, canRetarget?: boolean, repeatedBlock?: boolean, evidence?: 'image' | 'angles' | 'depth', photo?: number }
 }
@@ -57,15 +57,21 @@ function sighting(lens: PhotoLens, target: Vec3, planes: readonly ScenePlane[], 
   if (!grid) return hidden(lens.pose.position, target, planes) ? 'hidden' : 'image'
   if (blockedByDepth(grid, x, y, hit.depthM)) return 'blocked'
   if (pin && grid.focus) {
-    if (grid.focus.key !== pin.key || Math.floor(x*grid.focus.width) !== grid.focus.x ||
-        Math.floor(y*grid.focus.height) !== grid.focus.y) return 'uncertain'
-    return surfaceSighting(grid.focus,grid.lens,lens.pose,hit,pin.surface)
+    return focusedSighting(grid, lens.pose, hit, x, y, pin)
   }
   const cell = Math.floor(y * grid.height) * grid.width + Math.floor(x * grid.width)
   if (grid.mixed[cell >> 3]! & (1 << (cell & 7))) return 'uncertain'
   const mm = grid.farthest[cell]
   if (!mm || Math.abs(mm / 1000 - hit.depthM) > Math.max(.15, .06 * hit.depthM)) return 'uncertain'
   return 'supported'
+}
+
+function focusedSighting(grid: CoverageDepth, camera: Pose, hit: FramePixel, x: number, y: number,
+  pin: {surface: ScenePlane, key: string}) {
+  const focus = grid.focus
+  if (!focus || focus.key !== pin.key || Math.floor(x*focus.width) !== focus.x ||
+      Math.floor(y*focus.height) !== focus.y) return 'uncertain'
+  return surfaceSighting(focus, grid.lens, camera, hit, pin.surface)
 }
 
 // A sloping wall can span a large depth range in one coarse cell. Require
@@ -131,6 +137,22 @@ export function openingAt(planes: readonly ScenePlane[], epoch: number, wall: Sc
     const local = poseInverseApply(frame.pose, point)
     if (Math.abs(local.y) <= .15 && pointInPolygon(local.x,local.z,frame.polygon)) return frame.semanticLabel
   }
+}
+
+// A closer return could be furniture, a misaligned map or both. Describe
+// only the measurement. Never infer drift or refit the wall from the pin.
+function nearerDepth(wall: ScenePlane, patch: RescanPatch, recent: readonly PhotoLens[]) {
+  const closer = recent.filter(lens => {
+    const grid = lens.grid
+    if (!grid?.focus || !Number.isSafeInteger(lens.requested)) return false
+    const hit = projectToFrame(lens, patch.point, { farM: 16 })
+    if (!hit) return false
+    const x = hit.u / lens.intrinsics.width, y = hit.v / lens.intrinsics.height
+    return Math.min(x, y, 1-x, 1-y) > .06 &&
+      focusedSighting(grid, lens.pose, hit, x, y, {surface:wall, key:patch.key}) === 'blocked'
+  })
+  return closer.some(a => closer.some(b => a.requested !== b.requested &&
+    sideView(patch.point, a.pose.position, b.pose.position)))
 }
 
 // Run only on an explicit skip. Farthest depth per thumbnail cell is a
@@ -246,7 +268,10 @@ export function rescanPatches(
       // replacement. This warrants a map check, never a claim of drift.
       const headings = recent.filter(lens => lens.grid!.farthest.some(mm=>mm>0))
         .map(lens => rotate(lens.pose.rotation,{x:0,y:0,z:-1}))
-      if (headings.some(a => headings.some(b => dot(a,b)<.5))) return 'check-map'
+      if (headings.some(a => headings.some(b => dot(a,b)<.5))) {
+        if (!openingAt(planes, epoch, wall, previous.point) && nearerDepth(wall, previous, recent)) return 'nearer-depth'
+        return 'check-map'
+      }
     },
     locate(label, since) {
       // Pin once. Prefer a recently photographed inset, then the one
@@ -350,7 +375,7 @@ export function rescanPatches(
       if (repeatedBlock || (repeatedFailure && (!second || blocked))) return {
         title: !repeatedBlock && first ? 'If clear, retry the first view or skip.' : 'Try another angle or skip.',
         canRetarget: true,
-        detail: target.label + (repeatedBlock ? ' · View blocked twice · Pan both ways' : ' · Depth unclear'),
+        detail: target.label + (repeatedBlock ? ' · View blocked twice · Pan to a clear edge' : ' · Depth unclear'),
         ...(repeatedBlock ? { repeatedBlock: true } : {}),
       }
       if (second && !blocked) return {
