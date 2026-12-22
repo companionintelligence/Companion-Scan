@@ -9,7 +9,7 @@
  */
 import { addressReach } from '../../agents/agent-setup.ts'
 import {
-  downloadFiles, eachAtMost, helperLink, linkMember, linkToken, MEMORY_SENDS_AT_ONCE, placeWorld, queueFullWaitMs, roleLink, type DownloadFile,
+  downloadFiles, helperLink, jobWatcher, linkMember, linkToken, placeWorld, queueFullWaitMs, roleLink, type DownloadFile, type JobWatch,
   type PlaceShare,
 } from '../../project/share-model.ts'
 import { downloadFile } from '../../shared/download-file.ts'
@@ -216,8 +216,13 @@ export function openShare(doc: Document, host: ShareHost, stack: BackStack = bac
     sending = true
     draw()
     const token = linkToken(reads.share, 'editor')
-    // A few at a time: queued all at once, the scans of a big place would fill the world's queue (MEMORY_SENDS_AT_ONCE).
-    const sent = await eachAtMost(scans, MEMORY_SENDS_AT_ONCE, (scan) => runJob(host, 'memory-push', scan.scanId, token))
+    // Every scan's push is queued at once, so the server holds them all as soon as the tap is answered and sends them
+    // even if this page is then closed or the phone locked. One read of the job list at a time follows them all.
+    const watcher = watchJobs(host)
+    const sent = await Promise.all(scans.map(async (scan) => {
+      const jobId = await queueJob(host, 'memory-push', scan.scanId, token)
+      return jobId !== null && await watcher.watch(jobId)
+    }))
     sending = false
     const address = reads.memory?.address ?? null
     const reach = address ? reachOf(address) : null
@@ -354,8 +359,18 @@ async function roomWait(response: Response | null): Promise<number | null> {
   return queueFullWaitMs(response.status, await response.clone().json().catch(() => null), response.headers.get('Retry-After'))
 }
 
-/** Queues a job and waits for it. False when it wasn't taken, failed, was skipped, or `stopped` said to leave it. */
-async function runJob(host: ShareHost, type: WorldJobType, scanId: string | null, token: string, stopped: () => boolean = () => false): Promise<boolean> {
+/** Follows the jobs this page queued in its world: one read of the job list every JOB_POLL_MS, however many there are. */
+function watchJobs(host: ShareHost, stopped: () => boolean = () => false): JobWatch {
+  const path = `/worlds/${encodeURIComponent(worldOf(host))}/jobs`
+  return jobWatcher(
+    async () => await readJson<WorldJob[]>(await host.request('GET', path)),
+    () => new Promise((resolve) => setTimeout(resolve, JOB_POLL_MS)),
+    stopped,
+  )
+}
+
+/** Queues a job. Its id, or null when it wasn't taken or `stopped` said to leave it. */
+async function queueJob(host: ShareHost, type: WorldJobType, scanId: string | null, token: string, stopped: () => boolean = () => false): Promise<string | null> {
   const path = `/worlds/${encodeURIComponent(worldOf(host))}/jobs`
   // The editor link's key: an install with no sign-in asks for one before it sends a scan anywhere.
   const query = token ? `?token=${encodeURIComponent(token)}` : ''
@@ -367,28 +382,17 @@ async function runJob(host: ShareHost, type: WorldJobType, scanId: string | null
   while (wait !== null) {
     const ms = wait
     await new Promise((resolve) => setTimeout(resolve, ms))
-    if (stopped()) return false
+    if (stopped()) return null
     response = await post()
     wait = await roomWait(response)
   }
-  const queued = await readJson<WorldJob>(response)
-  if (!queued?.jobId) return false
-  let job: WorldJob | undefined = queued
-  let misses = 0
-  while (job && job.status !== 'completed' && job.status !== 'failed') {
-    await new Promise((resolve) => setTimeout(resolve, JOB_POLL_MS))
-    if (stopped()) return false
-    const jobs: WorldJob[] | null = await readJson<WorldJob[]>(await host.request('GET', path))
-    if (!jobs) {
-      // One answer missed is the network; several in a row is the server gone.
-      misses += 1
-      if (misses >= 4) return false
-      continue
-    }
-    misses = 0
-    job = jobs.find((candidate) => candidate.jobId === queued.jobId)
-  }
-  return job?.status === 'completed' && job.outcome !== 'skipped'
+  return (await readJson<WorldJob>(response))?.jobId ?? null
+}
+
+/** Queues a job and waits for it. False when it wasn't taken, failed, was skipped, or `stopped` said to leave it. */
+async function runJob(host: ShareHost, type: WorldJobType, scanId: string | null, token: string, stopped: () => boolean = () => false): Promise<boolean> {
+  const jobId = await queueJob(host, type, scanId, token, stopped)
+  return jobId !== null && await watchJobs(host, stopped).watch(jobId)
 }
 
 interface CodeSheet {

@@ -11,8 +11,8 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { AGENT_CLIENTS, AGENT_KEY_PLACEHOLDER, agentSetup, maskKey, setupToCopy, setupToSend } from '../../../src/agents/agent-setup.ts'
 import {
-  downloadFiles, eachAtMost, helperLink, keysInForce, linkMember, linkToken, MEMORY_SENDS_AT_ONCE, placeWorld, queueFullWaitMs, roleLink, serverBase,
-  type PlaceShare,
+  downloadFiles, helperLink, jobWatcher, keysInForce, linkMember, linkToken, placeWorld, queueFullWaitMs, roleLink, serverBase, WATCH_MISSES,
+  type PlaceShare, type WatchedJob,
 } from '../../../src/project/share-model.ts'
 import { downloadFile } from '../../../src/shared/download-file.ts'
 import { helperPlace, placeSearch } from '../../../src/shared/place-link.ts'
@@ -154,63 +154,79 @@ test('a role\'s link in use is the member that never ends, never a key', () => {
 // ── Memory ───────────────────────────────────────────────────────────────────
 
 /**
- * The jobs a world may hold waiting before the server refuses a new one: JOB_REQUEST_MAX_WAITING in
- * server/world/job_request.ts, written out here because this file is type-checked with the page's code, not the server's.
+ * A job list read by hand: each `tick()` lets the watcher's one wait end, and `lists` are what its reads get, in turn.
+ * `reads` counts them.
  */
-const JOB_REQUEST_MAX_WAITING = 200
-
-/**
- * A world's queue as the server keeps it: a new job is refused once JOB_REQUEST_MAX_WAITING wait. One job runs at a time.
- * `runJob` stands for share.ts's: it queues a scan's job and answers whether it ran.
- */
-function oneAtATime() {
-  let tail: Promise<void> = Promise.resolve()
-  let waiting = 0
-  const seen = { most: 0, refused: 0, ran: [] as string[] }
-  const runJob = (scanId: string): Promise<boolean> => {
-    if (waiting >= JOB_REQUEST_MAX_WAITING) {
-      seen.refused += 1
-      return Promise.resolve(false)
-    }
-    waiting += 1
-    seen.most = Math.max(seen.most, waiting)
-    tail = tail.then(async () => {
-      waiting -= 1
-      await new Promise((resolve) => setImmediate(resolve))
-      seen.ran.push(scanId)
-    })
-    return tail.then(() => true)
+function jobList(lists: Array<readonly WatchedJob[] | null>) {
+  const waits: Array<() => void> = []
+  const state = { reads: 0 }
+  const read = async (): Promise<readonly WatchedJob[] | null> => {
+    state.reads += 1
+    return lists.shift() ?? null
   }
-  return { runJob, seen }
+  const wait = () => new Promise<void>((resolve) => { waits.push(resolve) })
+  const tick = async (): Promise<void> => {
+    while (waits.length === 0) await new Promise((resolve) => setImmediate(resolve))
+    waits.shift()!()
+    await new Promise((resolve) => setImmediate(resolve))
+  }
+  return { read, wait, tick, state }
 }
 
-test('Memory sends a place of more scans than a world\'s queue takes a few at a time so every one is taken', async () => {
-  const scans = Array.from({ length: JOB_REQUEST_MAX_WAITING + 100 }, (_, i) => `scan-${i}`)
-  const server = oneAtATime()
-  const sent = await eachAtMost(scans, MEMORY_SENDS_AT_ONCE, server.runJob)
-  assert.equal(sent.length, scans.length)
-  assert.ok(sent.every(Boolean), 'every scan was sent')
-  assert.equal(server.seen.refused, 0)
-  assert.ok(server.seen.most <= MEMORY_SENDS_AT_ONCE, `at most ${MEMORY_SENDS_AT_ONCE} waited at once, not ${server.seen.most}`)
-  assert.deepEqual(server.seen.ran, scans, 'in the place\'s order')
-  // Queued all at once, as they were, the scans past the bound are refused.
-  const allAtOnce = oneAtATime()
-  const before = await eachAtMost(scans, scans.length, allAtOnce.runJob)
-  assert.equal(allAtOnce.seen.refused, 100)
-  assert.equal(before.filter(Boolean).length, JOB_REQUEST_MAX_WAITING)
+const row = (jobId: string, status: WatchedJob['status'], outcome?: WatchedJob['outcome']): WatchedJob => ({ jobId, status, ...(outcome ? { outcome } : {}) })
+
+test('Memory follows every scan\'s push with one read of the job list at a time, however many there are', async () => {
+  const ids = Array.from({ length: 30 }, (_, i) => `job-${i}`)
+  const list = jobList([ids.map((id) => row(id, 'completed'))])
+  const watcher = jobWatcher(list.read, list.wait)
+  const all = Promise.all(ids.map((id) => watcher.watch(id)))
+  await list.tick()
+  assert.deepEqual(await all, ids.map(() => true))
+  assert.equal(list.state.reads, 1, 'one read for thirty jobs')
 })
 
-test('a few at a time keeps the answers in order and runs each item once', async () => {
-  const started: number[] = []
-  const answers = await eachAtMost([30, 10, 20, 0, 5], 2, async (ms) => {
-    started.push(ms)
-    await new Promise((resolve) => setTimeout(resolve, ms))
-    return ms * 2
-  })
-  assert.deepEqual(answers, [60, 20, 40, 0, 10])
-  assert.deepEqual([...started].sort((a, b) => a - b), [0, 5, 10, 20, 30])
-  assert.deepEqual(await eachAtMost([], 8, async () => 1), [])
-  assert.deepEqual(await eachAtMost([1, 2], 0, async (n) => n), [1, 2], 'a limit under one still runs them, one at a time')
+test('each watched job settles by its own row: completed is sent; failed, skipped or gone is not', async () => {
+  const list = jobList([
+    [row('a', 'processing'), row('b', 'failed'), row('c', 'completed', 'skipped'), row('e', 'queued')],
+    [row('a', 'completed'), row('e', 'queued')],
+    [row('e', 'completed')],
+  ])
+  const watcher = jobWatcher(list.read, list.wait)
+  const [a, b, c, d, e] = ['a', 'b', 'c', 'd', 'e'].map((id) => watcher.watch(id))
+  await list.tick()
+  assert.equal(await b, false)
+  assert.equal(await c, false)
+  assert.equal(await d, false, 'a job no longer listed')
+  await list.tick()
+  assert.equal(await a, true)
+  await list.tick()
+  assert.equal(await e, true)
+  assert.equal(list.state.reads, 3, 'the reads stop once nothing is watched')
+  // A job watched twice, as two taps that the server answered with one job, settles both.
+  const again = jobList([[row('x', 'completed')]])
+  const twice = jobWatcher(again.read, again.wait)
+  const both = Promise.all([twice.watch('x'), twice.watch('x')])
+  await again.tick()
+  assert.deepEqual(await both, [true, true])
+})
+
+test(`a watched job is taken for lost after ${WATCH_MISSES} reads in a row with no answer, or when the page leaves it`, async () => {
+  const list = jobList([null, null, [row('a', 'queued')], ...Array.from({ length: WATCH_MISSES }, () => null)])
+  const watcher = jobWatcher(list.read, list.wait)
+  let settled: boolean | undefined
+  void watcher.watch('a').then((ran) => { settled = ran })
+  for (let i = 0; i < 2 + 1 + WATCH_MISSES - 1; i += 1) await list.tick()
+  assert.equal(settled, undefined, 'a read with an answer starts the count again')
+  await list.tick()
+  assert.equal(settled, false)
+  let stop = false
+  const left = jobList([])
+  const stopping = jobWatcher(left.read, left.wait, () => stop)
+  const pending = stopping.watch('b')
+  stop = true
+  await left.tick()
+  assert.equal(await pending, false)
+  assert.equal(left.state.reads, 0, 'nothing is read once the page has left')
 })
 
 test('a full queue is asked again after the wait it names; any other refusal is not', () => {
