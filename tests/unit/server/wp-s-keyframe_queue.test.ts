@@ -7,12 +7,10 @@
  * queued, and does not hold up other sessions.
  */
 import { assertEquals, assertRejects } from './assert.ts'
-import { queueKeyframeWrite, writeKeyframe } from '../../../server/wp-a-keyframes.ts'
+import { KEYFRAME_FILE_RE, queueKeyframeWrite, writeKeyframe } from '../../../server/wp-a-keyframes.ts'
 import * as fs from 'node:fs/promises'
 import { isNotFound, makeTempDir, readBytes } from '../../../server/fs_util.ts'
 import { test } from 'node:test'
-
-const KEYFRAME_FILE_RE = /^kf-\d{5}\.jpg$/
 
 /** A section the test opens by hand, to hold it while another one is queued behind it. */
 function gate(): { wait: Promise<void>; open: () => void } {
@@ -109,24 +107,29 @@ test('a section that throws reports its own error, and the next section for that
   assertEquals(await queueKeyframeWrite('queue-failure-session', () => Promise.resolve('next ran')), 'next ran')
 })
 
-test('a depth-free Android XR keyframe and its retry keep exactly the probe recording fields', async () => {
+test('a depth-free Android XR keyframe and its retry keep exactly the probe recording fields', async (t) => {
   await withSessionDir(async (dir) => {
-    const file = 'kf-00003.jpg'
-    for (const epoch of [1, 2]) {
-      const meta = {
-        index: 3, timestamp: 123456.789, capturedAt: 1763900000123,
-        pose: { position: { x: 0.1, y: 1.6, z: -0.4 }, rotation: { x: 0, y: 0, z: 0, w: 1 } },
-        epoch, intrinsics: { fx: 1440, fy: 1440, cx: 960, cy: 540, width: 1920, height: 1080 },
-      }
-      const bytes = 100 + epoch
-      const result = await writeKeyframe(dir, { ...frame(file, epoch, bytes, 10000), meta })
+    // RecordingFormatTest compares the probe's actual serialization against this same record.
+    const path = new URL('../../../meta/app/src/test/resources/android-xr-keyframe.json', import.meta.url)
+    const expected = JSON.parse(await fs.readFile(path, 'utf8'))
+    const { file, bytes, receivedAt, ...meta } = expected
+    assertEquals(KEYFRAME_FILE_RE.source, /^kf-\d{5}\.jpg$/.source)
+    assertEquals(KEYFRAME_FILE_RE.test(file), true)
+    assertEquals(KEYFRAME_FILE_RE.test('kf-0001.jpg'), false)
+    t.mock.timers.enable({ apis: ['Date'], now: receivedAt })
+    for (const retry of [false, true]) {
+      // A retry changes both the epoch and JPEG size. A client cannot supply server-owned depth fields.
+      if (retry) t.mock.timers.tick(1000)
+      const input = retry ? { ...meta, epoch: 2, depth: { file: 'invalid' }, depthDropped: 'invalid' } : meta
+      const size = retry ? bytes + 1 : bytes
+      const result = await writeKeyframe(dir, { ...frame(file, input.epoch, size, 1_000_000), meta: input })
       assertEquals(result, 'written')
       const lines = await recordLines(dir)
       assertEquals(lines.length, 1)
       const record = JSON.parse(lines[0]!)
       assertEquals(Number.isSafeInteger(record.receivedAt), true)
-      assertEquals(Object.keys(record), [...Object.keys(meta), 'file', 'bytes', 'receivedAt'])
-      assertEquals(record, { ...meta, file, bytes, receivedAt: record.receivedAt })
+      assertEquals(Object.keys(record), Object.keys(expected))
+      assertEquals(record, { ...expected, epoch: input.epoch, bytes: size, receivedAt: receivedAt + (retry ? 1000 : 0) })
     }
   })
 })
