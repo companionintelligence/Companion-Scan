@@ -151,7 +151,7 @@ import { ingestUploadFailure, type StreamedForm, streamFormToDisk } from './mult
 import { createIngestSlots, INGEST_MAX_CONCURRENT_ENV, ingestSlotGuard, ingestSlotLimit } from './ingest_slots.ts'
 import { API_SERVER_OPTIONS } from './http_server_options.ts'
 import { escapeControlChars, jsonWithoutServerPaths, redactedRequestLogger, withoutServerPaths } from './wp-a-log.ts'
-import { rewriteEditorPath, staticCacheControl, staticFrameHeaders } from './wp-a-static.ts'
+import { staticCacheControl, staticFilePath, staticFrameHeaders, staticHandlerServes } from './wp-a-static.ts'
 import {
   appendClientLog,
   CLIENT_LOG_DEFAULT_MAX_ENTRIES,
@@ -11951,6 +11951,9 @@ app.get('/rtc-signal', (c, next) => {
 registerPortalAuth(app, portalAuthConfig(), {
   // The client's address, scheme and origin behind Vite or a Hub's Traefik (FORWARDED, above).
   forwarded: FORWARDED,
+  // Whether the static handler below answers a path with the pairing page, at any spelling it opens that file by, so the
+  // pairing page's own framing rule (qr_sign_in.ts) reaches each one.
+  servesPairingPage: async (pathname) => staticAvailable && await staticHandlerServes(STATIC_DIR, pathname, '/pair.html'),
 })
 
 // ── Companion Memory (CI-Server) ────────────────────────────────────────────
@@ -12008,10 +12011,8 @@ if (staticAvailable) {
   }
   console.log(`[server] serving static bundle from ${STATIC_DIR}`)
   app.get('*', async (c) => {
-    let p = new URL(c.req.url).pathname
-    if (p === '/') p = '/index.html'
-    p = rewriteEditorPath(p) ?? p
-    if (p.includes('..')) return c.notFound()
+    const p = staticFilePath(new URL(c.req.url).pathname)
+    if (p === null) return c.notFound()
     const file = `${STATIC_DIR}${p}`
     // Scrubbing a pre-rendered NeRF path needs byte ranges, particularly in WebKit.
     if (p.endsWith('.mp4')) return await servedBinarySidecar(c, file, 'video/mp4')

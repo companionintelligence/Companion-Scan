@@ -4,6 +4,7 @@
  * tests/unit/server/server_core_editor_route.test.ts holds the two bodies equal, so `/editor` cannot work on one server and
  * not the other: `/editor/?world=…` used to reach the scanner start screen on `vite dev` (FN-070).
  */
+import * as fs from 'node:fs/promises'
 
 /**
  * `/editor` is the editor's canonical URL (README.md, docs/product/UX_FLOW.md), and the page is viewer.html.
@@ -15,6 +16,37 @@ export function rewriteEditorPath(pathWithQuery: string): string | null {
   const pathname = query === -1 ? pathWithQuery : pathWithQuery.slice(0, query)
   if (pathname !== '/editor' && pathname !== '/editor/') return null
   return `/viewer.html${query === -1 ? '' : pathWithQuery.slice(query)}`
+}
+
+/**
+ * The file the static handler reads for a URL path, under its folder: `/` is index.html and `/editor` is viewer.html
+ * (rewriteEditorPath). Null for a path it refuses, one that holds `..`. Any other path is the file's own name as sent,
+ * so the filesystem decides which spellings open a file: `//pair.html` opens pair.html, as does `/Pair.html` on a disk
+ * that ignores case.
+ */
+export function staticFilePath(pathname: string): string | null {
+  const path = pathname === '/' ? '/index.html' : rewriteEditorPath(pathname) ?? pathname
+  return path.includes('..') ? null : path
+}
+
+/**
+ * Whether the static handler answers `pathname` with the file `page` of `staticDir`. It asks the filesystem whether the
+ * two are one file (device and inode), so every spelling the handler opens it by counts, a link to it too. No list of
+ * spellings is kept here.
+ */
+export async function staticHandlerServes(staticDir: string, pathname: string, page: string): Promise<boolean> {
+  const path = staticFilePath(pathname)
+  if (path === null) return false
+  try {
+    const [served, wanted] = await Promise.all([
+      fs.stat(`${staticDir}${path}`, { bigint: true }),
+      fs.stat(`${staticDir}${page}`, { bigint: true }),
+    ])
+    // A filesystem with no inode numbers reports 0 for every file, which would make any two files one.
+    return served.isFile() && served.ino !== 0n && served.dev === wanted.dev && served.ino === wanted.ino
+  } catch {
+    return false
+  }
 }
 
 /**

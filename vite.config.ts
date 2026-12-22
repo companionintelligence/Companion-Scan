@@ -336,8 +336,8 @@ const PAGE_FRAME_HEADERS: Readonly<Record<string, string>> = {
   'Content-Security-Policy': "frame-ancestors 'self'",
   'X-Frame-Options': 'SAMEORIGIN',
 }
-// The pairing page is a file of the bundle here, so the rule qr_sign_in.ts sets over the static handler's answer for it
-// never reaches it through the proxy. This is a copy of that rule, which refuses every frame: a hidden frame of it could
+// Vite serves the pairing page itself, from the bundle, so the rule qr_sign_in.ts sets over the static
+// handler's answer for it never reaches it through the proxy. This is a copy of that rule, which refuses every frame: a hidden frame of it could
 // steer the owner's click onto Approve. The same test holds it equal to the API's answer for /pair.html.
 const PAIRING_PAGE_HEADERS: Readonly<Record<string, string>> = {
   'Content-Security-Policy': "frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
@@ -346,14 +346,31 @@ const PAIRING_PAGE_HEADERS: Readonly<Record<string, string>> = {
 }
 
 /**
- * The file an address names, as Vite's file server opens it: decoded, with `.` and `..` resolved, without a trailing
- * slash and in lower case (a macOS disk opens /PAIR.HTML as pair.html). /pair%2Ehtml and /pair.html/ are the pairing page.
+ * The files an address can name under `dir`, as Vite opens them. Its file server (sirv) decodes the address with decodeURI,
+ * drops a trailing slash and joins it to the folder; its page handler decodes with decodeURIComponent. So `//pair.html`,
+ * /pair%2Ehtml, /pair.html/ and /x/../pair.html all name pair.html. By the time a head goes out, /editor and the page
+ * fallback have made the address the page's own file.
  */
-function servedPagePath(url: string): string {
+function servedFiles(dir: string, url: string): string[] {
   const raw = url.split('?')[0] ?? ''
-  let decoded = raw
-  try { decoded = decodeURI(raw) } catch { /* sirv serves an address it cannot decode as sent */ }
-  return path.posix.normalize(decoded).replace(/\/+$/, '').toLowerCase()
+  const names = [decodeURI, decodeURIComponent].map((decode) => {
+    try { return decode(raw) } catch { return raw }
+  })
+  return [...new Set(names.map((name) => path.join(dir, name.replace(/\/$/, ''))))]
+}
+
+/**
+ * Whether `file` opens `page`: the filesystem says whether the two are one file (device and inode), so a disk that ignores
+ * case, a link and any spelling Vite resolves count with no list of spellings kept here.
+ */
+function sameFile(file: string, page: string): boolean {
+  try {
+    const [opened, wanted] = [fs.statSync(file, { bigint: true }), fs.statSync(page, { bigint: true })]
+    // A filesystem with no inode numbers reports 0 for every file, which would make any two files one.
+    return opened.isFile() && opened.ino !== 0n && opened.dev === wanted.dev && opened.ino === wanted.ino
+  } catch {
+    return false
+  }
 }
 
 function pageFrameHeaders() {
@@ -364,7 +381,10 @@ function pageFrameHeaders() {
     writeHead(...args: unknown[]): unknown
   }
   type Middleware = (req: { url?: string }, res: Reply, next: () => void) => void
-  const frameRule: Middleware = (req, res, next) => {
+  type Server = { middlewares: { use: (fn: Middleware) => void } }
+  let outDir = ''
+  // `pages` is the folder the server reads pages from, the bundle.
+  const frameRule = (pages: () => string): Middleware => (req, res, next) => {
     const writeHead = res.writeHead
     // Every answer's head goes out through writeHead: sirv's with its headers in the call, the others' set before it
     // (an answer that only calls end() reaches it too). Whether it is a page is known only then.
@@ -373,14 +393,15 @@ function pageFrameHeaders() {
         Record<string, unknown> | undefined
       const header = (name: string) => res.getHeader(name)
         ?? Object.entries(given ?? {}).find(([key]) => key.toLowerCase() === name.toLowerCase())?.[1]
-      // By now /editor and the page fallback have made the address the page's own file.
-      const file = servedPagePath(req.url ?? '')
+      const files = servedFiles(pages(), req.url ?? '')
       // A 304 names no type. The browser keeps the headers of the copy it holds, so a page's 304 carries the rule too,
       // or a copy from before it stays frameable: Home's ETag is a hash of its content, the same after a rebuild.
       const status = typeof args[0] === 'number' ? args[0] : res.statusCode
-      const page = /^text\/html\b/i.test(String(header('Content-Type') ?? '')) || (status === 304 && file.endsWith('.html'))
+      const page = /^text\/html\b/i.test(String(header('Content-Type') ?? ''))
+        || (status === 304 && files.some((file) => file.toLowerCase().endsWith('.html')))
       if (page && Object.keys(PAGE_FRAME_HEADERS).every((name) => header(name) === undefined)) {
-        const rule = file === '/pair.html' ? PAIRING_PAGE_HEADERS : PAGE_FRAME_HEADERS
+        const pairing = path.join(pages(), 'pair.html')
+        const rule = files.some((file) => sameFile(file, pairing)) ? PAIRING_PAGE_HEADERS : PAGE_FRAME_HEADERS
         for (const [name, value] of Object.entries(rule)) res.setHeader(name, value)
       }
       return writeHead.apply(this, args)
@@ -390,7 +411,10 @@ function pageFrameHeaders() {
   // Ahead of the proxy and Vite's own static files, page fallback and index.html, so it sees every answer they send.
   return {
     name: 'page-frame-headers',
-    configurePreviewServer(server: { middlewares: { use: (fn: Middleware) => void } }) { server.middlewares.use(frameRule) },
+    configResolved(config: { root: string; build: { outDir: string } }) {
+      outDir = path.resolve(config.root, config.build.outDir)
+    },
+    configurePreviewServer(server: Server) { server.middlewares.use(frameRule(() => outDir)) },
   }
 }
 
