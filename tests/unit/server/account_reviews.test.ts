@@ -1,0 +1,217 @@
+import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { test, type TestContext } from 'node:test'
+import { parseAccountReviews } from '../../../server/agent_mcp/account_reviews.ts'
+import { createAccountSource } from '../../../server/agent_mcp/account_source.ts'
+import { accountTools } from '../../../server/agent_mcp/account_tools.ts'
+
+const owner = { sub: 'private-test-owner', email: 'private@example.org' }
+const hash = (v: unknown) => createHash('sha256').update(JSON.stringify(v)).digest('hex')
+
+function input(scan: 'A' | 'B', n = 0) {
+  const ref = scan === 'B'
+  const ids = [scan + '-private-feature']
+  const epoch = ref ? 1 : 2
+  const metadata = {
+    owner,
+    sessionId: 'sess-test-' + scan,
+    scaleKind: 'metric',
+    scanName: ref ? 'Bench' : 'Desk',
+    qualitySummary: { frameShifts: 1 },
+    frameEpochs: { floorEpoch: 1, mixedEpochs: !ref },
+    sceneGraph: { planes: [{ epoch: 1 }] },
+    detections: [
+      ...Array.from({ length: n }, (_, i) => ({ objectId: 'd' + i, label: i % 2 ? 'chair' : 'desk', confidence: 0.6 })),
+      { objectId: ids[0]!, label: 'sink', confidence: 0.81 },
+    ],
+  }
+  const plan = {
+    units: 'm',
+    frame: 'scan',
+    measuredEpoch: 1,
+    floorZ: -1,
+    walls: [],
+    rooms: [
+      {
+        polygon: [
+          [-1, 0],
+          [4, 0],
+          [4, 3],
+          [-1, 3],
+        ],
+      },
+    ],
+    objects: [{ objectId: ids[0]!, label: 'sink', u: 0, v: 2, z: 0 }],
+  }
+  const track = [-0.4, 0, 0.4, 0.2].map((eye, index) => ({
+    epoch,
+    index,
+    holdout: index === 3,
+    pose: { position: { x: eye, y: 0, z: 0 }, rotation: { x: 0, y: 0, z: 0, w: 1 } },
+    intrinsics: { fx: 1000, fy: 1000, cx: 500, cy: 500, width: 1000, height: 1000 },
+    uv: [0.5 - eye / 2, 0.5],
+  }))
+  const review = {
+    reference: 'B',
+    referenceEpoch: 1,
+    transforms: ref
+      ? {}
+      : {
+          '2': {
+            translation: [0.25, 0.1, 0],
+            yaw: 0,
+            heldOutViews: 3,
+            matchCount: 120,
+            medianErrorPx: 3,
+            p90ErrorPx: 10,
+            frameLongSidePx: 1000,
+          },
+        },
+    groups: [{ objectIds: ids, landmark: 'faucet base', tracks: [track] }],
+  }
+  return { metadata, plan, pin: { scan, ids, metadataSha256: hash(metadata), planSha256: hash(plan), review } }
+}
+async function fixture(t: TestContext, count = 0) {
+  const scansDir = await mkdtemp(join(tmpdir(), 'review-pair-'))
+  t.after(() => rm(scansDir, { recursive: true, force: true }))
+  const a = input('A', count),
+    b = input('B')
+  const data = { version: 1, scans: [a.pin, b.pin] }
+  const reviews = parseAccountReviews(data)
+  async function store(base: string, scan: typeof a) {
+    await writeFile(join(scansDir, base + '.glb'), 'fixture')
+    await writeFile(join(scansDir, base + '.json'), JSON.stringify(scan.metadata))
+    await writeFile(join(scansDir, base + '.floor-plan.json'), JSON.stringify(scan.plan))
+  }
+  await store('left', a)
+  await store('right', b)
+  const opts = { scansDir, sub: owner.sub, reviews }
+  const source = createAccountSource(opts)
+  const tools = accountTools(source, false)
+  const page = await source.list()
+  const first = page.scans.find((s) => s.name === 'Desk')!.scan
+  const second = page.scans.find((s) => s.name === 'Bench')!.scan
+  async function get(args: object = {}) {
+    const reply = await tools.find((t) => t[0] === 'object_locations')![2]({ scan: first, ...args })
+    assert.ok('structuredContent' in reply)
+    const text = JSON.stringify(reply.structuredContent)
+    assert.doesNotMatch(text, /private|Sha256|tracks|intrinsics|rotation|translation|objectIds|epoch/)
+    return JSON.parse(text)
+  }
+  return { source, opts, first, second, get, a, b, data, store, scansDir }
+}
+
+test('strict pins partition the reviewed tags and require a single fixed reference', () => {
+  const a = input('A').pin,
+    b = input('B').pin
+  const parse = (...scans: unknown[]) => parseAccountReviews({ version: 1, scans })
+  assert.doesNotThrow(() => parse(b, a))
+  for (const bad of [
+    { ...a, file: '../private' },
+    { ...a, scan: 'B' },
+    { ...a, metadataSha256: b.metadataSha256 },
+    { ...a, planSha256: b.planSha256 },
+    { ...a, planSha256: 'x'.repeat(64) },
+    { ...a, ids: ['private-unmatched'] },
+    { ...a, ids: a.ids.concat(a.ids) },
+    { ...a, review: { ...a.review, reference: 'C' } },
+    { ...a, review: { ...a.review, transforms: {} } },
+  ])
+    assert.throws(() => parse(bad, b), /^Error: Invalid account review registry$/)
+  assert.throws(() => parse(a))
+  assert.throws(() => parse(a, b, a))
+})
+
+test('only reviewed points share the fixed alias, raw positions remain hidden after interruptions', async (t) => {
+  const { source, first, second, get, opts } = await fixture(t)
+  const reply = await get()
+  assert.equal(reply.reviewedFrame, second)
+  assert.match(reply.reviewedNote, /estimates/)
+  assert.ok(reply.trackingWarning)
+  assert.equal(reply.coverageVerified, false)
+  assert.equal(reply.physicalCount, null)
+  assert.equal(reply.objects[0].u, undefined)
+  assert.equal(reply.reviewedLandmarks.length, 1)
+  const item = reply.reviewedLandmarks[0]
+  assert.equal(item.landmark, 'faucet base')
+  assert.equal(item.u, 0.25)
+  assert.equal(item.aboveFloorM, 1.1)
+  assert.equal(item.insideMappedFloor, true)
+  assert.deepEqual(item.sourceTags, [{ id: 'T1', confidence: 0.81 }])
+  assert.equal((await get({ scan: second })).reviewedLandmarks[0].u, 0)
+  assert.equal((await source.get(first))!.reviewed, undefined)
+  assert.equal((await createAccountSource({ ...opts, reviews: undefined }).get(first, true))!.reviewed, undefined)
+  assert.equal(await createAccountSource({ ...opts, sub: 'other' }).get(first, true), null)
+})
+
+test('filter before paging, stable aliases beyond the first hundred, detection bound at 4096', async (t) => {
+  const { first, get, source } = await fixture(t, 112)
+  const one = await get()
+  assert.equal(one.objects.length, 50)
+  assert.equal(one.nextOffset, 50)
+  assert.equal(one.reviewedLandmarks[0].sourceTags[0].id, 'T113')
+  const last = await get({ offset: 100 })
+  assert.equal(last.objects.length, 13)
+  assert.equal(last.nextOffset, null)
+  assert.equal(last.objects.at(-1).id, 'T113')
+  const byName = await get({ label: 'sInK' })
+  assert.deepEqual(byName, await get({ label: 'T113' }))
+  assert.equal(byName.objects.length, 1)
+  const chairs = await get({ label: 'chair', offset: 50 })
+  assert.equal(chairs.objects.length, 6)
+  assert.equal(chairs.objects[0].id, 'T102')
+  assert.equal(chairs.reviewedFrame, undefined)
+  assert.equal((await source.get(first))!.objects.length, 113)
+  const capped = await fixture(t, 4100)
+  assert.equal((await capped.source.get(capped.first))!.objects.length, 4096)
+  assert.equal((await capped.get({ label: 'sink' })).reviewedLandmarks, undefined)
+})
+
+test('any single byte change, missing file or ambiguous duplicate removes the pair on the next read', async (t) => {
+  const { get, second, scansDir, a, b, store } = await fixture(t)
+  const absent = async () => {
+    const response = await get()
+    assert.equal(response.objects.length, 1)
+    assert.equal(response.reviewedLandmarks, undefined)
+    assert.equal(response.reviewedFrame, undefined)
+  }
+  await writeFile(join(scansDir, 'right.floor-plan.json'), JSON.stringify(b.plan) + '\n')
+  await absent()
+  assert.equal((await get({ scan: second })).reviewedLandmarks, undefined)
+  await store('right', b)
+  assert.equal((await get()).reviewedFrame, second)
+  await writeFile(join(scansDir, 'left.json'), ' ' + JSON.stringify(a.metadata))
+  await absent()
+  await store('left', a)
+  await store('copy', b)
+  await absent()
+  assert.equal((await get({ scan: second })).reviewedFrame, undefined)
+  await rm(join(scansDir, 'copy.glb'))
+  assert.equal((await get()).reviewedFrame, second)
+  await rm(join(scansDir, 'right.glb'))
+  await absent()
+})
+
+test('the registry cannot authorize an unowned, foreign, retiring or mixed reference', async (t) => {
+  const { first, opts, a, b, store } = await fixture(t)
+  for (const retiring of [
+    { scanIsBeingDeleted: (name: string) => name === 'right.glb' },
+    { sessionIsBeingDeleted: (id: string) => id === b.metadata.sessionId },
+  ])
+    assert.equal((await createAccountSource({ ...opts, ...retiring }).get(first, true))!.reviewed, undefined)
+  for (const metadata of [
+    { ...b.metadata, owner: undefined },
+    { ...b.metadata, owner: { ...owner, sub: 'unrelated' } },
+    { ...b.metadata, frameEpochs: { mixedEpochs: true, floorEpoch: 1 } },
+    { ...b.metadata, frameEpochs: { mixedEpochs: false, floorEpoch: 2 } },
+  ]) {
+    await writeFile(join(opts.scansDir, 'right.json'), JSON.stringify(metadata))
+    const reviews = parseAccountReviews({ version: 1, scans: [a.pin, { ...b.pin, metadataSha256: hash(metadata) }] })
+    assert.equal((await createAccountSource({ ...opts, reviews }).get(first, true))!.reviewed, undefined)
+  }
+  await store('right', b)
+  assert.ok((await createAccountSource(opts).get(first, true))!.reviewed)
+})

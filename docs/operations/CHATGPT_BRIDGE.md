@@ -2,7 +2,7 @@
 
 Use this private, single-owner bridge to ask about the **kinds of objects** in one saved Place. For example, ask “What did Scan spot in the Game Room?” and then “Which of those could I sit on for game night?” An answer about seating is a suggestion. A label cannot establish an object's condition or whether it is available now.
 
-For measurements, object locations, floor plans and photos, use a [separately authorized evidence export](SCAN_EVIDENCE.md). The following procedure sets up live inventory access only.
+For your current and future saved scans on one server, use [Companion Scan Library](SCAN_LIBRARY.md) with a separate Companion account approval. For selected measurements, object locations, floor plans and photos, use a [separately authorized evidence export](SCAN_EVIDENCE.md). The following procedure sets up live inventory access only.
 
 The default bridge serves one read-only tool, **inventory**, with no arguments. Each call requests a fresh inventory from the configured [Scan MCP server](AGENT_MCP.md). The reply contains a sorted list of distinct, approved generic labels and a partial flag. Custom names, unsupported labels and private text stay out of the result. If a label is filtered out or Scan has more inventory pages, partial is true. A missing label does not establish that an object is absent. The vocabulary lives in [chatgpt_bridge.ts](../../server/agent_mcp/chatgpt_bridge.ts). See [data-boundary tests](../../tests/unit/server/chatgpt_bridge.test.ts).
 
