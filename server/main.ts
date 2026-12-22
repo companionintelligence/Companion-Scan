@@ -121,6 +121,7 @@ import { optimizeScan } from './pipeline.ts'
 import {
   isLostWorldJob,
   lostWorldJobs,
+  markJobFailed,
   recoverStuckWorldJobs,
   trimWorldJobHistory,
   worldJobTarget,
@@ -143,13 +144,13 @@ import {
 import { loadSessionIndex, sessionForScan, sessionsForTake, type SessionIndex } from './scan_index.ts'
 import { isClientId, isTakeId } from './take_id.ts'
 import { buildTakeSync, exchangeFailed } from './world/take_sync.ts'
-import { notModified, rangedResponse, readFileRange } from './http_range.ts'
+import { type FileBody, fileBody, notModified, rangedResponse, readFileRange } from './http_range.ts'
 import { isJsonContentType, photoUploadRefusal, readFormDataCapped, readTextCapped } from './wp-a-body.ts'
 import { HUB_APP_HOST_VARIABLES, hostAllowlist, hostGuard, hubAllowedHosts } from './host_check.ts'
 import { ingestUploadFailure, type StreamedForm, streamFormToDisk } from './multipart_stream.ts'
 import { createIngestSlots, INGEST_MAX_CONCURRENT_ENV, ingestSlotGuard, ingestSlotLimit } from './ingest_slots.ts'
 import { API_SERVER_OPTIONS } from './http_server_options.ts'
-import { jsonWithoutServerPaths, redactedRequestLogger, withoutServerPaths } from './wp-a-log.ts'
+import { escapeControlChars, jsonWithoutServerPaths, redactedRequestLogger, withoutServerPaths } from './wp-a-log.ts'
 import { rewriteEditorPath, staticCacheControl } from './wp-a-static.ts'
 import {
   appendClientLog,
@@ -500,8 +501,7 @@ import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { runCommand, stopLeftoverProcessGroups, stopProcessGroupsOnExit } from './subprocess.ts'
 import { errorKind, isNotFound, readBytes } from './fs_util.ts'
-import { createReadStream, readFileSync, type Stats, statSync } from 'node:fs'
-import { Readable } from 'node:stream'
+import { readFileSync, type Stats, statSync } from 'node:fs'
 import { scopedToken, issueGrant, findGrant } from './world/agent_grants.ts'
 import { agentKeyFor, agentMcpTokens, agentMcpUnauthorized, handleAgentMcpRequest, type PlaceSource } from './agent_mcp/mcp_server.ts'
 import { handleAgentModelRequest } from './agent_mcp/model_export.ts'
@@ -1027,13 +1027,13 @@ app.use(
   cors({
     origin: (origin, c) => {
       if (process.env.DEBUG_CORS === '1') {
-        console.log(`[server] CORS check: origin=${origin}, prefix=${ALLOWED_ORIGIN_PREFIX}`)
+        console.log(`[server] CORS check: origin=${escapeControlChars(origin)}, prefix=${ALLOWED_ORIGIN_PREFIX}`)
       }
       if (!origin) return ALLOWED_ORIGIN_PREFIX
       if (isAllowedOrigin(origin) || isOwnHttpsPage(origin, c.req.url)) {
         return origin
       }
-      console.warn(`[server] CORS rejected origin: ${origin}`)
+      console.warn(`[server] CORS rejected origin: ${escapeControlChars(origin)}`)
       return ''
     },
     allowMethods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
@@ -1386,7 +1386,8 @@ function isDecodeError(err: unknown): boolean {
 const clientLogLimiter = new HitLimiter(60, 60_000)
 // Most entries one POST may carry (the phone relay buffers 50 per flush), and the size at which
 // client-logs.jsonl rotates to client-logs.jsonl.1. Both take an env override. The fixed limits (a 16 KiB
-// body, a 1000-character msg, a 2000-character stack, a 256-character user agent) are in wp-a-client-logs.ts.
+// body, a 16-character level, a 1000-character msg, a 2000-character stack, a 256-character user agent) are in
+// wp-a-client-logs.ts.
 const CLIENT_LOG_MAX_ENTRIES = Number(process.env.CLIENT_LOG_MAX_ENTRIES ?? '') || CLIENT_LOG_DEFAULT_MAX_ENTRIES
 const CLIENT_LOGS_MAX_BYTES = Number(process.env.CLIENT_LOGS_MAX_BYTES ?? '') || CLIENT_LOGS_DEFAULT_MAX_BYTES
 
@@ -1394,7 +1395,8 @@ const CLIENT_LOGS_MAX_BYTES = Number(process.env.CLIENT_LOGS_MAX_BYTES ?? '') ||
  * POST /client-logs, rate limited per connection. A body over 16 KiB is refused with 413, and so is a
  * batch of more than CLIENT_LOG_MAX_ENTRIES entries. Each entry becomes one line of client-logs.jsonl
  * and one event on /events. The page URL is kept without its query, and token-like text in msg and
- * stack is blanked, because those records are written to disk and broadcast.
+ * stack is blanked, because those records are written to disk and broadcast. The console line escapes
+ * control characters in level and msg, so an entry prints as one line and cannot drive the terminal.
  */
 app.post('/client-logs', async (c) => {
   const now = Date.now()
@@ -1422,12 +1424,15 @@ app.post('/client-logs', async (c) => {
 
   const ipTag = ip.includes('.') ? ip.split('.').pop()! : ip
   const records = body.entries.map((entry) => clientLogRecord(entry, { now, ua: body.ua, ip: ipTag }))
-  for (const record of records) console.log(`[client ${ipTag}] ${record.level} ${record.msg}`)
+  for (const record of records) console.log(`[client ${ipTag}] ${escapeControlChars(record.level)} ${escapeControlChars(record.msg)}`)
   if (records.length > 0) {
     try {
+      // JSON.stringify escapes C0 controls but writes DEL, the C1 controls and the Unicode line separators as they are.
+      // A file that is tailed in a terminal would pass them on. Escaped after it, each is a `\uXXXX` inside a JSON
+      // string, so the line still parses to the text as it was sent.
       await appendClientLog(
         `${SCANS_DIR}/client-logs.jsonl`,
-        records.map((record) => JSON.stringify(record) + '\n').join(''),
+        records.map((record) => escapeControlChars(JSON.stringify(record)) + '\n').join(''),
         CLIENT_LOGS_MAX_BYTES,
       )
     } catch (e) {
@@ -1557,8 +1562,8 @@ app.post('/upload-scan', async (c) => {
 
     // The detections' photo crops, each its own `crop:<objectId>` part, stored as `<name>.crops/<objectId>.jpg`; the
     // GLB's references to them are written under the name the scan gets (server/scan_crops.ts). A refused crop never
-    // refuses the scan.
-    if (cropsRefused.length > 0) console.warn(`[scan] Left out ${cropsRefused.length} crop(s) of ${safeName}: ${cropsRefused.slice(0, 5).join('; ')}`)
+    // refuses the scan. A refused part is named by its form field name, which is the caller's text.
+    if (cropsRefused.length > 0) console.warn(`[scan] Left out ${cropsRefused.length} crop(s) of ${safeName}: ${escapeControlChars(cropsRefused.slice(0, 5).join('; '))}`)
     const cropIds = new Set(crops.keys())
 
     // A scan sent again for the capture session it was made in (the Quest app's resave after a tag edit) is stored over
@@ -1893,10 +1898,12 @@ async function servedScanLayers(c: Context, rawName: string): Promise<Response> 
 app.get('/scans/:filename/room.glb', async (c) => {
   const filename = safeScanName(c.req.param('filename'))
   if (!filename || !filename.endsWith('.glb') || isDerivedScanFile(filename)) return c.json({ error: 'Invalid filename' }, 400)
-  const data = await readBytes(`${SCANS_DIR}/${roomFile(filename)}`).catch(() => null)
-  if (!data || scanIsBeingDeleted(filename)) return c.json({ error: 'Room model not found' }, 404)
-  return new Response(data, { headers: {
+  // Sent as it is read, as the scan's own GLB is: a room model runs to 96 MiB (server/room/reconstruct.ts).
+  const file = await fileBody(`${SCANS_DIR}/${roomFile(filename)}`)
+  if (!file || scanIsBeingDeleted(filename)) return c.json({ error: 'Room model not found' }, 404)
+  return new Response(file.stream(), { headers: {
     'Content-Type': 'model/gltf-binary',
+    'Content-Length': String(file.stat.size),
     'Content-Disposition': 'attachment; filename="room.glb"',
     'Cache-Control': 'private, no-store',
     ...originResponseHeaders(c.req.header('origin'), ORIGIN_ALLOWLIST),
@@ -2211,13 +2218,9 @@ const SPLAT_ARTIFACT_MIME: Array<{ suffix: string; mime: string }> = [
  * browser ask again and get a 304 instead of the bytes.  */
 async function servedBinarySidecar(c: Context, path: string, contentType = 'application/octet-stream'): Promise<Response> {
   const missing = contentType === 'video/mp4' ? 'Video not found' : 'Splat artifact not found'
-  let stat: Stats
-  try {
-    stat = await fs.stat(path)
-  } catch {
-    return c.json({ error: missing }, 404)
-  }
-  if (!stat.isFile()) return c.json({ error: missing }, 404)
+  const file = await fileBody(path)
+  if (!file) return c.json({ error: missing }, 404)
+  const { stat } = file
   // no-cache: a browser revalidates on each use. The ETag makes that a 304 while the file is unchanged, and a file that a
   // retrain or a finish has replaced is never answered from the browser's own copy.
   const cacheControl = 'private, no-cache'
@@ -2237,7 +2240,7 @@ async function servedBinarySidecar(c: Context, path: string, contentType = 'appl
     cacheControl,
     extraHeaders: validators,
     readRange: (start, length) => readFileRange(path, start, length),
-    streamAll: () => Readable.toWeb(createReadStream(path)) as ReadableStream<Uint8Array>,
+    streamAll: file.stream,
   })
 }
 
@@ -2298,11 +2301,13 @@ app.get('/scans/:filename', async (c) => {
 async function scanGlbResponse(filename: string, origin: string | undefined): Promise<Response | null> {
   // A scan whose deletion has been asked for is served by neither route (server/scan_deletion.ts).
   if (scanIsBeingDeleted(filename)) return null
-  const data = await readBytes(`${SCANS_DIR}/${filename}`).catch(() => null)
-  if (!data) return null
-  return new Response(data, {
+  // Sent as it is read: an upload runs to 300 MB, and a copy held per download let a few slow ones fill the memory.
+  const file = await fileBody(`${SCANS_DIR}/${filename}`)
+  if (!file) return null
+  return new Response(file.stream(), {
     headers: {
       'Content-Type': 'model/gltf-binary',
+      'Content-Length': String(file.stat.size),
       'Content-Disposition': `attachment; filename="${filename}"`,
       ...originResponseHeaders(origin, ORIGIN_ALLOWLIST),
       // Behind a Companion session once sign-in is on, or a world's token, so no shared cache may keep it.
@@ -2422,7 +2427,7 @@ app.delete('/scans/:filename', async (c) => {
     .map((name) => fs.lstat(`${SCANS_DIR}/${name}`).then(() => true, () => false)))
   const why = held.includes(true) ? null : await SCANS.whyCannotTell(filename)
   if (why !== null) {
-    console.error(`[scan delete] ${filename} is answered 503, not as deleted: ${why}`)
+    console.error(`[scan delete] ${escapeControlChars(filename)} is answered 503, not as deleted: ${why}`)
     return c.json({ error: 'The server cannot read this scan at the moment. Try again later.' }, 503)
   }
   if (scanReplacements.isKept(filename)) {
@@ -2867,20 +2872,19 @@ async function servedScanFolderFile(c: Context, base: string, frame: string): Pr
   if (crop && !isCropFileName(frame)) return c.json({ error: 'Invalid crop path' }, 400)
   if (!contentType) return c.json({ error: 'Invalid asset path' }, 400)
 
-  try {
-    const bytes = await readBytes(`${SCANS_DIR}/${base}/${frame}`)
-    return new Response(bytes, {
-      headers: {
-        'Content-Type': contentType,
-        // A sequence frame is immutable once written — a rebuild lands under a
-        // new job rather than editing in place. An asset's files are named by
-        // their job, and a job lands them once.
-        'Cache-Control': 'private, max-age=3600',
-      },
-    })
-  } catch {
-    return c.json({ error: 'Not found' }, 404)
-  }
+  // Sent as it is read: an asset's GLB runs to the scan upload cap, and a Place's view link reaches a sequence's frames.
+  const file = await fileBody(`${SCANS_DIR}/${base}/${frame}`)
+  if (!file) return c.json({ error: 'Not found' }, 404)
+  return new Response(file.stream(), {
+    headers: {
+      'Content-Type': contentType,
+      'Content-Length': String(file.stat.size),
+      // A sequence frame is immutable once written: a rebuild lands under a
+      // new job rather than editing in place. An asset's files are named by
+      // their job, and a job lands them once.
+      'Cache-Control': 'private, max-age=3600',
+    },
+  })
 }
 
 app.get('/sessions/:id/pose-track.json', async (c) => {
@@ -6223,7 +6227,10 @@ async function _dispatchWorldJob(slug: string, jobId: string, signal?: AbortSign
  * directory-scan implementation — ADR 0001, and this ticket's own Open
  * Questions answer. Called once, at boot, right before `serve(...)`
  * (see the call site's comment for why not earlier — TDZ on later
- * module-level consts the seeded pump dispatch can reach).
+ * module-level consts the seeded pump dispatch can reach). A job found
+ * `'processing'` at its MAX_INTERRUPTED_RUNS-th boot is failed instead of
+ * requeued, so one that kills the server is not run at every start
+ * (recoverStuckWorldJobs). A deletion is the exception: it is always requeued.
  */
 async function recoverWorldJobsOnBoot(): Promise<void> {
   // Broadcasting/enqueueing happens after the mutateWorldFiles() pass below
@@ -6240,6 +6247,7 @@ async function recoverWorldJobsOnBoot(): Promise<void> {
   })
   // A deletion kept for later (C-01) goes before every other job, and the marks it held go up again before any job is handed
   // to the pump: nothing starts on what it deletes, and none of it is served, from boot until it has run.
+  // Recovery always requeues a deletion: MAX_INTERRUPTED_RUNS leaves deletions out.
   const deletions = recoveredByWorld.flatMap(({ shareSlug, jobs }) => jobs.filter((job) => isDeletionJob(job)).map((job) => ({ shareSlug, job })))
   for (const { job } of deletions) {
     const filename = asString(job.payload?.['filename'])
@@ -6257,6 +6265,11 @@ async function recoverWorldJobsOnBoot(): Promise<void> {
       // 0004. Nothing is listening this early at boot, but keeping the two
       // events paired means the rule holds wherever recovery is called from.
       broadcastLegacyJobUpdate(job)
+      // Failed, not requeued: the server stopped too many times while it ran (MAX_INTERRUPTED_RUNS). It is not run again.
+      if (job.status !== 'queued') {
+        console.warn(`[world-jobs] ${job.jobId} (${job.type}) in world '${shareSlug}' was not requeued: ${job.error}`)
+        continue
+      }
       // Recovery doesn't get its own execution path — it just seeds the
       // normal pump (ADR 0003 "Crash recovery", step 4). A deletion is in it already, first.
       if (!isDeletionJob(job)) worldJobPump.enqueue(shareSlug, job.jobId)
@@ -6378,6 +6391,39 @@ async function exportFileStat(path: string) {
 
 function exportFileGeneration(stat: import('node:fs').BigIntStats): string {
   return createHash('sha256').update([stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join('/')).digest('hex')
+}
+
+/**
+ * The sha256 of the world export at `path`, which GET /worlds/:slug/export.glb compares with its build record. It is kept
+ * against the file's generation (exportFileGeneration), so the file is read for it once, not on every download, until
+ * another export replaces it. `file` is the body the route made of `path`, and the digest is read through it. Null when
+ * the file at `path` is no longer the one fileBody found, or that read fails.
+ */
+const exportDigests = new Map<string, { generation: string; sha256: Promise<string> }>()
+async function exportDigest(path: string, file: FileBody): Promise<string | null> {
+  // After fileBody's look at the file. One replaced in between is refused here: a digest another request kept for the
+  // new file would otherwise vouch for it, and the body, still bound to the old one, would fail after the headers.
+  const stat = await exportFileStat(path).catch(() => null)
+  const found = file.stat
+  if (!stat || Number(stat.dev) !== found.dev || Number(stat.ino) !== found.ino || Number(stat.size) !== found.size) {
+    return null
+  }
+  const generation = exportFileGeneration(stat)
+  let known = exportDigests.get(path)
+  if (known?.generation !== generation) {
+    const sha256 = (async () => {
+      const hash = createHash('sha256')
+      for await (const chunk of file.stream()) hash.update(chunk)
+      return hash.digest('hex')
+    })()
+    known = { generation, sha256 }
+    // One entry a world, and none for a read that failed.
+    exportDigests.set(path, known)
+    sha256.catch(() => {
+      if (exportDigests.get(path) === known) exportDigests.delete(path)
+    })
+  }
+  return await known.sha256.catch(() => null)
 }
 
 async function exportFileStamp(path: string): Promise<string | null> {
@@ -8447,16 +8493,6 @@ async function _runOptimizeScanJob(slug: string, jobId: string, signal?: AbortSi
   }
 }
 
-/** Mark a job failed in place — the status/error/result/progress/updatedAt set every runner writes. */
-function markJobFailed(job: WorldJob, reason: string): WorldJob {
-  job.status = 'failed'
-  job.error = reason
-  job.result = reason
-  job.progress = 1
-  job.updatedAt = new Date().toISOString()
-  return job
-}
-
 /**
  * The opening move every scan-backed `_run*Job` makes, as one mutation:
  * find the job, and either hand back its scan or mark it failed in place.
@@ -9032,8 +9068,9 @@ async function frameObservationsForScan(scan: ScanManifest, limit: number): Prom
   // are different failures and only one of them is a bug, so say which.
   const dir = await resolveSessionDirFor(scan.sessionId)
   if (!dir) {
+    // The session id comes from the sidecar the upload sent, so it is the caller's text.
     console.warn(
-      `[frames] scan ${scan.scanId} names session '${scan.sessionId}', which has no directory under ` +
+      `[frames] scan ${scan.scanId} names session '${escapeControlChars(scan.sessionId)}', which has no directory under ` +
       `${SESSIONS_DIR}. Its keyframes are unreachable — the id is stale or was never a server session.`,
     )
     return { frames: [], total: 0 }
@@ -9944,18 +9981,20 @@ app.get('/worlds/:slug/export.glb', async (c) => {
     }
     return c.json({ error: 'This export is no longer current. Build the Place again.' }, 409)
   }
-  const data = await readBytes(worldExportPath(slug)).catch(() => null)
-  if (!data) return c.json({ error: 'World export has not been built. Queue an export-world job for this world first.' }, 404)
+  const file = await fileBody(worldExportPath(slug))
+  if (!file) return c.json({ error: 'World export has not been built. Queue an export-world job for this world first.' }, 404)
   const revision = await exportSourceRevision(world, job?.payload?.['includeLayers'] === true).catch(() => null)
   if (!revision || build['sourceRevision'] !== revision) {
     return c.json({ error: 'This export is no longer current. Build the Place again.' }, 409)
   }
-  if (build['sha256'] !== createHash('sha256').update(data).digest('hex')) {
+  if (build['sha256'] !== await exportDigest(worldExportPath(slug), file)) {
     return c.json({ error: 'Another export replaced this file. Build the Place again.' }, 409)
   }
-  return new Response(data, {
+  // Sent as it is read, as a scan's GLB is.
+  return new Response(file.stream(), {
     headers: {
       'Content-Type': 'model/gltf-binary',
+      'Content-Length': String(file.stat.size),
       'Content-Disposition': `attachment; filename="${safeSlug(slug)}.world.glb"`,
       // Behind the world's token, so no shared cache may keep it. The same as GET /scans/:filename.
       'Cache-Control': 'private, no-store',
@@ -10299,14 +10338,14 @@ app.post('/process-scan', async (c) => {
     const found = await findFilenameBySessionId(sessionId)
     if (found) {
       targetFilename = found
-      console.log(`[process] Found target file by sessionId="${sessionId}": ${targetFilename}`)
+      console.log(`[process] Found target file by sessionId="${escapeControlChars(sessionId)}": ${escapeControlChars(targetFilename)}`)
     }
   }
 
   // No fallback to the newest scan on the server: that was anyone's scan, from any Place (F-30). A request that names
   // no scan, or a session no scan was made from, is refused.
   if (!targetFilename) {
-    console.warn(`[process] Rejecting process-scan: no scan named for action="${action}"`)
+    console.warn(`[process] Rejecting process-scan: no scan named for action="${escapeControlChars(action)}"`)
     return c.json({ error: 'Name the scan: send its filename, or the sessionId it was captured in. Export a scan first if there is none.' }, 400)
   }
 
@@ -10377,7 +10416,7 @@ app.post('/process-scan', async (c) => {
       result = `Unknown action: "${action}". Supported actions: object-count, scene-description, floor-plan, mesh-cleanup, room-segment.`
   }
 
-  console.log(`[process] action=${action} file=${filename}`)
+  console.log(`[process] action=${escapeControlChars(action)} file=${escapeControlChars(filename)}`)
   const jobId = await enqueueLegacyProcessJob(action, targetFilename).catch((err) => {
     console.error('[process] queue bridge failed:', err)
     return null
@@ -11278,7 +11317,7 @@ function rejectDisallowedWsOrigin(
 ): Response | null {
   const origin = c.req.header('origin')
   if (!origin || isAllowedOrigin(origin) || isOwnHttpsPage(origin, c.req.url)) return null
-  console.warn(`[server] WebSocket upgrade rejected for origin: ${origin}`)
+  console.warn(`[server] WebSocket upgrade rejected for origin: ${escapeControlChars(origin)}`)
   return new Response('Forbidden origin', { status: 403 })
 }
 
@@ -11417,7 +11456,7 @@ app.get('/rtc-signal', (c, next) => {
         console.log(`[rtc] superseded ${role} socket closed in room "${roomId}" — live peer kept`)
         return
       }
-      console.log(`[rtc] ${role} (${peer.peerId}) left room "${roomId}"`)
+      console.log(`[rtc] ${role} (${escapeControlChars(peer.peerId)}) left room "${roomId}"`)
       if (room.members.size === 0) {
         rtcRooms.delete(roomId)
         return
@@ -11443,10 +11482,10 @@ app.get('/rtc-signal', (c, next) => {
     // closed here rather than silently dropped — otherwise its later close event
     // would delete the peer that replaced it and wedge the room for both sides.
     if (superseded) {
-      console.log(`[rtc] ${peer.peerId} reconnected to room "${roomId}" — closing the superseded socket`)
+      console.log(`[rtc] ${escapeControlChars(peer.peerId)} reconnected to room "${roomId}" — closing the superseded socket`)
       try { superseded.ws.close() } catch { /* already gone */ }
     }
-    console.log(`[rtc] ${role} (${peer.peerId}) joined room "${roomId}"`)
+    console.log(`[rtc] ${role} (${escapeControlChars(peer.peerId)}) joined room "${roomId}"`)
 
     const announce = () => {
       // The preview handshake is FIRST and is sent only to the preview pair,
@@ -11597,8 +11636,8 @@ async function _runKeyframePurgeJob(slug: string, jobId: string, signal?: AbortS
 // DELETE /scans/:filename and DELETE /sessions/:id ask the jobs working on what they delete to stop, and when one has not
 // ended within a short wait they queue one of these to finish the deletion as soon as it has (server/scan_deletion.ts,
 // server/session_deletion.ts). The pump runs it before any job waiting, and a restart runs it first (recoverWorldJobsOnBoot),
-// so a deletion a person asked for is never dropped. Until it has run, what it deletes stays marked: no job starts on it, and
-// none of it is listed or served.
+// so a deletion a person asked for is never dropped: the limit on interrupted runs (MAX_INTERRUPTED_RUNS) leaves
+// deletions out. Until it has run, what it deletes stays marked: no job starts on it, and none of it is listed or served.
 
 /** Puts a deletion job back at the front of the queue, to run again once the jobs `after` have ended. */
 async function requeueDeletionJob(slug: string, jobId: string, after: readonly string[]): Promise<void> {

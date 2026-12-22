@@ -337,7 +337,7 @@ In a capable web browser the user can select on-device WebGPU. The app builds us
 | `/jobs` / `/jobs/:id` | GET | — | legacy `Job[]` / `Job` | Back-compat view of `optimize-scan` WorldJobs, translated to the retired JobQueue's response shape (ADR 0003) — response is byte-identical to the pre-merge API. |
 | `/rtc-signal` | GET | Query `room`, `role` | WebSocket upgrade (101) | WebRTC signaling relay between `phone` and `viewer`. |
 | `/events` | GET | None | WebSocket upgrade (101) | Broadcast stream: `scan-added`, `job-update`, `session-*`. The viewer subscribes to refresh scans and job chips live. |
-| `/client-logs` | POST | JSON `{ entries: [{ ts, level, msg, stack?, url? }], ua? }` | `204` | Remote debug-log sink from phones. More than `CLIENT_LOG_MAX_ENTRIES` entries (default 50) is refused with `413`, and so is a body over 16 KiB. `msg` is kept to 1000 characters, `stack` to 2000 and `ua` to 256. Records go to `scans/client-logs.jsonl`, which rotates to `.1` at `CLIENT_LOGS_MAX_BYTES` (default 10 MiB). |
+| `/client-logs` | POST | JSON `{ entries: [{ ts, level, msg, stack?, url? }], ua? }` | `204` | Remote debug-log sink from phones. More than `CLIENT_LOG_MAX_ENTRIES` entries (default 50) is refused with `413`, and so is a body over 16 KiB. `level` is kept to 16 characters, `msg` to 1000, `stack` to 2000 and `ua` to 256. The server's console line escapes control characters in `level` and `msg`, so an entry prints as one line. Records go to `scans/client-logs.jsonl`, which rotates to `.1` at `CLIENT_LOGS_MAX_BYTES` (default 10 MiB). |
 | `/projects` | GET | None | `Project[]` | Lists projects from `projects.json`. |
 | `/projects` | POST | JSON `{ name, address, notes }` | `Project` (201) | Creates a project with a default ground floor. |
 | `/projects/:id` | GET/PUT/DELETE | ID param / `Project` | `Project` / `{"ok":true}` | Fetch, update, or delete a project. |
@@ -545,7 +545,7 @@ The branches show possible processing paths. Inputs alone do not schedule them a
 | `optimize-scan` | `server/pipeline.ts` (quantize / Draco / point-cloud LODs) | `*.opt.glb` + `*.lodN.glb` + `*.manifest.json` |
 | `place-register` | `server/register/place_register.ts`: compares a scan's walls and obstacles with the Place's other calibrated scans | a proposed move on the job. It moves nothing: a person applies it in the editor as an ordinary scan `EditPatch` |
 | `keyframe-purge` | `server/keyframe_retention.ts`: deletes the camera frames kept longer than `KEYFRAME_RETENTION_DAYS`. Queued in the default world by that setting's timer, or by a request, which is a dry run unless `payload.dryRun` is `false` | a summary of what was, or would be, removed |
-| `scan-delete` | `deleteScan` in `server/scan_deletion.ts`, run by `_runScanDeleteJob`: finishes a `DELETE /scans/:filename` that answered 202 because a job working on the scan had not stopped in time (C-01). Queued in the default world by that route alone; the pump runs it as soon as that job has ended and before any job waiting, and a restart runs it first | the scan, everything made from it and its camera frames removed, and a result that says so, or that the scan was already gone (`tests/unit/server/keyframe_routes.test.ts`) |
+| `scan-delete` | `deleteScan` in `server/scan_deletion.ts`, run by `_runScanDeleteJob`: finishes a `DELETE /scans/:filename` that answered 202 because a job working on the scan had not stopped in time (C-01). Queued in the default world by that route alone; the pump runs it as soon as that job has ended and before any job waiting, and a restart runs it first, however many times the server stopped while it ran: the limit on interrupted runs (`MAX_INTERRUPTED_RUNS`) leaves deletions out (`tests/unit/server/world_job_boot_limit_server.test.ts`) | the scan, everything made from it and its camera frames removed, and a result that says so, or that the scan was already gone (`tests/unit/server/keyframe_routes.test.ts`) |
 | `session-delete` | `deleteStreamedSession` in `server/session_deletion.ts`, run by `_runSessionDeleteJob`: the same for a `DELETE /sessions/:id` that answered 202 because a job reading the session's frames had not stopped in time | the session's frames removed (`tests/unit/server/keyframe_routes.test.ts`) |
 
 Read both `status` and `outcome`. A settled job may have skipped an unavailable tool. Check the reason and the expected artifact before reporting success. [Server outcomes](../tests/unit/server/job_outcome_route.test.ts) · [Editor results](../tests/unit/server/editor_job_results.test.ts)
@@ -596,6 +596,16 @@ extension's rotation, scale and opacity attributes, and it has no other points o
 plain points; importing a splat GLB needs a GLB reader that the locked splat-transform does not have
 (`tests/unit/server/pipeline_splat_glb.test.ts`). A scan with a splat placed in it (a downloaded bundle uploaded again,
 say) is optimized around the splat, which is kept unchanged (`tests/unit/server/khr_gaussian_splatting.test.ts`).
+
+A GLB whose accessors declare more than four times the file's own size (`GLB_MAX_DECODED_BYTES_PER_BYTE`, with the
+accessors the Draco decoder fills left out) is not opened. glTF-Transform fills an accessor that has no data behind it
+with `count` zeros, so a file of a few hundred bytes could otherwise ask for gigabytes. The upload is kept. Its optimize
+job fails with the declared and the real size and nothing is written beside it. Every other stage that reads a stored
+scan with `getGltfReadIO().readBinary` refuses it the same way (`tests/unit/server/pipeline_inflated_glb.test.ts`). The
+LAS export reads the JSON first and keeps its own cap, `LIVE_GLB_MAX_ACCESSOR_VALUES`. A splat compressed as
+`KHR_gaussian_splatting_compression_spz_2` declares several times its file too, but its accessors hold no data of their
+own and the server has no SPZ decoder. They are read as empty and left out of the sum (`compressedSplatAccessors`), so
+such a file is skipped or refused as a splat, as above.
 
 ### Progressive Loading (Companion Scan Editor)
 
