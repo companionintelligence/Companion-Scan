@@ -195,7 +195,7 @@ test('scene MCP lists candidate IDs but never exports earth positions, sightings
 })
 
 test('scene_brief scopes capture receipts to the selected walk and rechecks the grant', async t => {
-  const reader = receiptReader(['kf-00000.jpg', 'kf-00002.jpg'])
+  const reader = receiptReader(['kf-00000.jpg', 'kf-00002.jpg'], {})
   const latest = Date.parse('2025-06-02T12:00:12Z')
   const second = { index: 2, file: 'kf-00002.jpg', epoch: 0, arRunId: 'private-b', receivedAt: latest - 500 }
   const first = { index: 0, file: 'kf-00000.jpg', epoch: 0, arRunId: 'private-a', receivedAt: latest }
@@ -224,6 +224,21 @@ test('scene_brief scopes capture receipts to the selected walk and rechecks the 
   reader.add(second)
   assertEquals(reader.summary().lastReceivedAt, null)
   assertEquals(reader.summary().tracking, 'unknown')
+})
+
+test('a floor epoch cannot identify photos from another run even if the epoch numbers match', () => {
+  const frame = { index: 0, file: 'kf-00000.jpg', epoch: 1, arRunId: 'private-a', receivedAt: 42 }
+  for (const ids of [{ arRunId: 'private-b' }, { walk: { arRunId: 'private-b' } },
+    { arRunId: 'private-a', walk: { arRunId: 'private-b' } }]) {
+    const meta = { ...ids, frameEpochs: { version: 1, floorEpoch: 1 } }
+    const reader = receiptReader([frame.file], meta)
+    reader.add(frame)
+    const receipts = reader.summary()
+    const brief = sceneBrief(HOME, [{ scan: HOME.scans[0]!, frameCount: 1, meta, receipts }])
+    assertEquals(brief.capture?.tracking, 'different-frames')
+    assert(brief.capture?.next.includes('alignment'))
+    assert(!JSON.stringify([receipts, brief]).includes('private-'))
+  }
 })
 
 test('scene_brief prioritizes a task without changing the inventory or upgrading a guess', async t => {

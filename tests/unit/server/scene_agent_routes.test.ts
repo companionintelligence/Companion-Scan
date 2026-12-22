@@ -4,6 +4,7 @@ import * as fs from 'node:fs/promises'
 import { test, type TestContext } from 'node:test'
 import { companionSession, defaultWorldTokens, SIGN_IN_ON, startServer, writeWorldLike } from './server_core_harness.ts'
 import { completion, poolKey, startQueuedSceneFixture } from './scene_agent_fixture.ts'
+import { captureAnswer, liveDiagnostic } from '../../../server/scene_agent/capture.ts'
 
 const live = {
   observations: [{ kind: 'chair', count: 4, uncertain: 1 }], truncated: false,
@@ -12,6 +13,15 @@ const live = {
 const question = 'Which chair detections should I review?'
 const saved = '/worlds/default/ask'
 const capture = '/capture/ask'
+
+test('surface material and construction questions stay outside capture diagnostics', () => {
+  const diagnostic = liveDiagnostic(true)
+  for (const q of ['Is the floor covered by a rug?', 'Is the wall covered with paint in this photo?',
+    'Are the walls covered in mold?', 'Is the ceiling complete?', 'Is the gap filled?'])
+    assert.equal(captureAnswer(q, diagnostic), null)
+  assert.ok(captureAnswer('Is the floor covered by the scan?', diagnostic))
+  assert.ok(captureAnswer('Is the ceiling captured?', diagnostic))
+})
 
 test('live Ask distinguishes measured support from a named wall, stale poses and pending uploads', async t => {
   const { server, requests } = await fixture(t, SIGN_IN_ON)

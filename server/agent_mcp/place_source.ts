@@ -146,9 +146,9 @@ async function retainedTags(dir: string | null, meta: Record<string, unknown>, s
 }
 
 /** Where the camera stood, frame by frame, from the session's keyframe log (`keyframes.jsonl`, each a pose). */
-function cameraPathOf(text: string | null, files: string[]): Pick<ScanInput, 'cameraPath' | 'minimumCameraY' | 'receipts'> {
+function cameraPathOf(text: string | null, files: string[], meta: Record<string, unknown>): Pick<ScanInput, 'cameraPath' | 'minimumCameraY' | 'receipts'> {
   if (!text) return { cameraPath: [] }
-  const receipts = receiptReader(files)
+  const receipts = receiptReader(files, meta)
   let minimumCameraY = Infinity
   const out: Array<{ x: number; z: number }> = []
   for (const line of text.split('\n')) {
@@ -262,7 +262,7 @@ export function createFilePlaceSource(deps: FilePlaceSourceDeps): PlaceSource {
           ? { registrationStale: true } : {}),
         meta: fields,
         floorPlan: floorPlanOf(floor.text),
-        ...cameraPathOf(poses.text, files),
+        ...cameraPathOf(poses.text, files, fields),
         frameCount: files.length,
         ...(photoTags.length ? { photoTags } : {}),
         ...(session && photoTags.length >= 3 ? { loadPhotoCandidates: () => readPhotoCandidates(session, scan, fields) } : {}),

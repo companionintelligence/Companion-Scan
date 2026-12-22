@@ -53,9 +53,13 @@ export function captureAnswer(question: string, diagnostic: ReturnType<typeof li
     /\btracking (?:lost|shift(?:ed)?|reset|changed?|epoch|frame|segment|working)\b|\b(?:did|has|is) (?:my |the )?tracking\b/.test(q) ||
     /\b(?:(?:pose|camera) (?:age|freshness)|how (?:old|fresh) is (?:the |my )?(?:camera )?pose)\b/.test(q) ||
     (/\b(?:photos?|frames?|images?)\b/.test(q) && /\b(?:acknowledged|upload(?:ed)?|received?|arrive[ds]?|accepted)\b/.test(q))
+  // “Is the floor covered by a rug?” is about materials. Require capture
+  // language for passive descriptions, even if a named surface is present.
+  const scanning = /\b(?:(?:re)?scans?|scanning|scanned|camera|photos?|frames?|capture|depth|tracking|upload)\b/.test(q)
   const surface = /\b(?:walls?|floors?|ceiling|doorway|door|target|patch|gap|rescan|surface)\b/.test(q) &&
     (/\b(?:did|have) (?:i|we|you) (?:get|got|scan|scanned|captur(?:e|ed)|cover(?:ed)?|miss(?:ed)?|finish(?:ed)?)\b/.test(q) ||
-      /\b(?:captured|covered|verified|resolved|filled|closed the gap|complete)\b/.test(q))
+      /\bcaptured\b/.test(q) || (scanning && /\b(?:covered|verified|resolved|filled|closed the gap|complete)\b/.test(q) &&
+        !/\bcovered (?:with|by|in) (?!the scan\b|my scan\b)/.test(q)))
   if (!status && !surface) return null
   return { answer: [diagnostic.evidence, ...(surface ? [unknown] : []), diagnostic.next].join(' '),
     toolsUsed: [], mode: 'evidence' as const }

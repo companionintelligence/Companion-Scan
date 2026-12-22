@@ -25,7 +25,7 @@ const epochOf = (v: unknown) => typeof v === 'number' && Number.isSafeInteger(v)
 
 /** Join by the original filename and index, never log order or post-purge ordinal.
  * Keep only the small fields needed for comparing retained frames. */
-export function receiptReader(files: readonly string[]) {
+export function receiptReader(files: readonly string[], meta: Record<string, unknown>) {
   const retained = new Set(files)
   const frames = new Map<string, Frame | null>()
   return {
@@ -38,7 +38,7 @@ export function receiptReader(files: readonly string[]) {
       }
       frames.set(file, {
         epoch: epochOf(epoch),
-        run: typeof arRunId === 'string' && arRunId.length > 0 ? arRunId : null,
+        run: typeof arRunId === 'string' && arRunId.trim() ? arRunId : null,
         at: typeof receivedAt === 'number' && Number.isSafeInteger(receivedAt) && receivedAt > 0 && receivedAt <= Date.now()
           ? receivedAt : null,
       })
@@ -59,6 +59,14 @@ export function receiptReader(files: readonly string[]) {
           newest = frame.at
           lastReceivedEpoch = frame.epoch
         } else if (frame.at === newest && lastReceivedEpoch !== frame.epoch) lastReceivedEpoch = null
+      }
+      // An epoch number is local to a run. Compare both recorded floor/run
+      // references before discarding identifiers. Never export a run ID.
+      const walk = meta.walk as { arRunId?: unknown } | null
+      for (const id of [meta.arRunId, walk?.arRunId]) {
+        if (id == null) continue
+        if (typeof id === 'string' && id.trim()) runs.add(id)
+        else complete = false
       }
       return {
         lastReceivedAt: timed ? new Date(newest).toISOString() : null,
