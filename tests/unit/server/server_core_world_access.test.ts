@@ -19,6 +19,7 @@ import {
   companionSession,
   defaultWorldTokens,
   filesUnder,
+  type RequestOptions,
   type RunningServer,
   SIGN_IN_ON,
   startServer,
@@ -40,11 +41,12 @@ async function worldFiles(server: RunningServer): Promise<string[]> {
 
 /**
  * The id of a scan in the default world, for a job that works on one: such a request naming no scan of the world is
- * refused before its credential matters to the test. Written beside the others. The world's next read takes it in.
+ * refused before its credential matters to the test. Written beside the others. The world's next read takes it in, read
+ * with `opts`: with sign-in on the world's record needs a token or a session.
  */
-async function defaultWorldScanId(server: RunningServer): Promise<string> {
+async function defaultWorldScanId(server: RunningServer, opts: RequestOptions = {}): Promise<string> {
   await writeScan(server.scansDir, '1700000000009_pushed', { name: 'Pushed', pointCount: 10 }, Date.now())
-  const rows = (await server.get('/worlds/default')).json<{ scans: Array<{ scanId: string; filename: string }> }>().scans
+  const rows = (await server.get('/worlds/default', opts)).json<{ scans: Array<{ scanId: string; filename: string }> }>().scans
   const scan = rows.find((row) => row.filename === '1700000000009_pushed.glb')
   assert(scan, `the scan is a row of the default world: ${JSON.stringify(rows)}`)
   return scan.scanId
@@ -295,7 +297,7 @@ test('world access, sign-in on (strict world auth)', async (t) => {
 
     await t.test('F-04: strict mode already asks every job for an editor, which a token or an account is', async () => {
       assertEquals((await server.post('/worlds/default/jobs', { type: 'export-world' })).status, 401)
-      const push = { type: 'memory-push', scanId: await defaultWorldScanId(server) }
+      const push = { type: 'memory-push', scanId: await defaultWorldScanId(server, { token: tokens.viewer }) }
       assertEquals((await server.post('/worlds/default/jobs', push)).status, 401, 'no credential')
       assertEquals((await server.post('/worlds/default/jobs', push, { token: tokens.viewer })).status, 403, 'a viewer')
       assertEquals((await server.post('/worlds/default/jobs', push, { bearer: session })).status, MEMORY_PUSH_QUEUED, 'an account is an editor, which a job that sends data off the box asks for')
