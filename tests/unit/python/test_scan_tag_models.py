@@ -23,8 +23,61 @@ from _torch_device import resolve_mask_device
 from grounded_sam2_worker import (
     GroundingDinoDetector, KeyframeDetector, RequestError, detect_batch, detect_boxes, encode_instance,
     alternate_region_mask, region_mask, repeats_mask, review_broad_overlaps,
-    segment, segment_boxes, shelf_region, with_memory_retry,
+    load_sam2_image, segment, segment_boxes, shelf_region, with_memory_retry,
 )
+
+
+class Sam2ImageLoader(unittest.TestCase):
+    def setUp(self):
+        self.api = Mock()
+        self.parts = dict(vision_config={"backbone_channel_list": [768, 384, 192, 96]},
+                          prompt_encoder_config={"image_size": 1024}, mask_decoder_config={"iou_head_depth": 3})
+        self.config = dict(model_type="sam2_video", architectures=["Sam2VideoModel"], num_maskmem=7,
+                           initializer_range=.02, torch_dtype="float32", **self.parts)
+        self.api.Sam2Config.get_config_dict.return_value = (self.config, {})
+        self.weights = dict(missing_keys=[], mismatched_keys=[], error_msgs=[])
+        self.model = Mock()
+        self.api.Sam2Model.from_pretrained.return_value = (self.model, self.weights)
+        self.model.to.return_value = self.model
+        modules = patch.dict(sys.modules, transformers=self.api)
+        modules.start()
+        self.addCleanup(modules.stop)
+
+    def test_video_checkpoint_loads_only_its_image_components_offline(self):
+        processor, model = load_sam2_image("snapshot", "cpu")
+        self.api.Sam2Config.get_config_dict.assert_called_once_with("snapshot", local_files_only=True)
+        self.api.Sam2Config.from_dict.assert_called_once_with(
+            dict(architectures=["Sam2Model"], initializer_range=.02, torch_dtype="float32", **self.parts))
+        self.api.Sam2Processor.from_pretrained.assert_called_once_with("snapshot", local_files_only=True)
+        self.api.Sam2Model.from_pretrained.assert_called_once_with(
+            "snapshot", config=self.api.Sam2Config.from_dict.return_value, local_files_only=True,
+            use_safetensors=True, output_loading_info=True)
+        self.assertIs(processor, self.api.Sam2Processor.from_pretrained.return_value)
+        self.model.to.assert_called_once_with("cpu")
+        self.model.eval.assert_called_once_with()
+        self.assertIs(model, self.model)
+
+    def test_native_image_config_is_preserved(self):
+        config = dict(model_type="sam2", architectures=["Sam2Model"], **self.parts)
+        self.api.Sam2Config.get_config_dict.return_value = (config, {})
+        load_sam2_image("snapshot", "cpu")
+        self.api.Sam2Config.from_dict.assert_called_once_with(config)
+
+    def test_refuses_unrelated_or_incomplete_configs_before_loading_weights(self):
+        for invalid in [dict(model_type="sam"), dict(architectures=["OtherModel"]),
+                        *({key: None} for key in self.parts)]:
+            self.api.Sam2Config.get_config_dict.return_value = (dict(self.config, **invalid), {})
+            with self.subTest(invalid=invalid), self.assertRaises(RuntimeError):
+                load_sam2_image("snapshot", "cpu")
+        self.api.Sam2Model.from_pretrained.assert_not_called()
+
+    def test_incomplete_weights_remain_fatal(self):
+        for key in self.weights:
+            self.weights[key] = ["bad"]
+            with self.subTest(key=key), self.assertRaisesRegex(RuntimeError, "Incomplete SAM 2 image weights"):
+                load_sam2_image("snapshot", "cpu")
+            self.weights[key] = []
+        self.model.to.assert_not_called()
 
 
 class Tensor:

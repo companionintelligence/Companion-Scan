@@ -132,7 +132,25 @@ The [Hub adapter](../tests/unit/server/scene_agent_hub.test.ts) permits one batc
 
 The [inventory planner](../tests/unit/server/scene_agent_inventory.test.ts) computes supported live kit totals from current sightings. The [practice tool](../tests/unit/server/agent_mcp_server.test.ts) instead rechecks one saved walk through `scene_brief`. A revision binds the answer to the question and displayed evidence. Access still depends on the existing grant. [Practice protocol](operations/AGENT_MCP.md#rehearse-an-inventory-handoff) · [Proposed instructor workflow](product/SCENE_COACH.md)
 
-External assistants connect independently through [Agent MCP](operations/AGENT_MCP.md). The optional endpoint accepts an expiring bearer key scoped to a Place. Facts, [spatial layout](operations/SPATIAL_MCP.md) and model files involve different access. A grant can cover future scans filed in that Place. Review what the downstream agent can send to its provider before granting access. [Keys](../tests/unit/server/agent_mcp_keys.test.ts) · [Tool scope](../tests/unit/server/agent_mcp_server.test.ts) · [Model downloads](../tests/unit/server/agent_mcp_model_export.test.ts)
+### External read access
+
+[Private Place access](operations/AGENT_MCP.md) uses `/api/mcp`. The optional endpoint accepts an expiring bearer key scoped to a Place. Facts, [spatial layout](operations/SPATIAL_MCP.md) and model files involve different access. A grant can cover future scans filed in that Place. Review what the downstream agent can send to its provider before granting access. [Keys](../tests/unit/server/agent_mcp_keys.test.ts) · [Tool scope](../tests/unit/server/agent_mcp_server.test.ts) · [Model downloads](../tests/unit/server/agent_mcp_model_export.test.ts)
+
+[Companion Scan Library](operations/SCAN_LIBRARY.md) has a separate public MCP endpoint and a private consent path. The assistant talks only to the bridge. The browser carries the user through sign-in. The linked session stays server-side during tool calls.
+
+```mermaid
+flowchart LR
+    Chat["ChatGPT"] -->|OAuth and /mcp| Bridge["Public library endpoint"]
+    Browser["Account holder's browser"] -->|Connect or cancel| Consent["Private consent page"]
+    Consent -->|Bind the signed-in account and photo choice| Bridge
+    Bridge -->|Recheck session and visible records| Scan["Private Scan server"]
+    Bridge -->|Read owned records| Source["Scan and session files"]
+    Source -->|Optional matched landmarks| Review["Private review registry"]
+```
+
+A [library read](../tests/unit/server/library_login.test.ts) checks the current account and the visible scans and sessions. The [source](../tests/unit/server/account_source.test.ts) checks ownership and the link to the photo session. A changed, missing or ambiguous source invalidates the [reviewed pair](../tests/unit/server/account_reviews.test.ts). Only explicitly matched landmarks get a cross-visit distance. Raw tags retain their own coordinate frames. The [tool contract](../tests/unit/server/account_tools.test.ts) keeps physical counts unknown even for a reviewed group.
+
+A [reviewed export](operations/SCAN_EVIDENCE.md) contains an explicit selection instead. It can use a local stdio process or its own ChatGPT bridge. The [inventory bridge](operations/CHATGPT_BRIDGE.md) returns generic object types for one Place. Neither grant unlocks account reads. [Bridge tests](../tests/unit/server/chatgpt_bridge.test.ts) · [Evidence tests](../tests/unit/server/scan_evidence.test.ts)
 
 ---
 
@@ -481,7 +499,8 @@ A server session identifies the person. A role controls access to a Place. A roo
 | Place role | The access check takes the stronger applicable account or member role. Role requirements depend on the route. Verify access to files, frames and exports separately from opening a Place. | [Role logic](../server/world/world_access.ts) · [Access tests](../tests/unit/server/server_core_world_access.test.ts) |
 | Visual map management | Changing the status of a Place's visual map or deleting it requires the Place owner's token even on an open installation. | [Map deletion](../tests/unit/server/vps_map_deletion.test.ts) |
 | Scene questions | Live questions require a signed-in account. Saved questions need an editor or owner grant. Query-string tokens are rejected. | [Ask authorization](../tests/unit/server/scene_agent_routes.test.ts) |
-| Agent access | A separate key grants limited reads. Revoking the key and changing the editor selection are distinct operations. | [Key lifecycle](../tests/unit/server/agent_mcp_keys.test.ts) · [Scope checks](../tests/unit/server/agent_mcp_routes.test.ts) |
+| Account library | Authorize owned scans through the private account page. Optional photo access applies across eligible visits for the grant. A restart requires a fresh connection. | [Consent](../tests/unit/server/library_login.test.ts) · [Browser flow](../tests/mock-scan-library-consent.spec.ts) |
+| Place agent access | A separate key grants limited reads. Revoking the key and changing the editor selection are distinct operations. | [Key lifecycle](../tests/unit/server/agent_mcp_keys.test.ts) · [Scope checks](../tests/unit/server/agent_mcp_routes.test.ts) |
 
 #### Visual map revisions (`Project.vpsMaps`)
 
@@ -847,6 +866,7 @@ don't spin it — is in the README under *Capture geometry*.
 | Use linked Hub vision | Photos for recognition can reach the selected Hub and its peers. | [Pool routing](operations/HUB_POOL.md#where-the-captures-go) · [Recognition tests](../tests/unit/server/recognition_pool.test.ts) |
 | Enable private compute | Approved workers can receive original images, embedded metadata and the data required by the requested stage. | [Worker inputs](operations/SCAN_COMPUTE.md) · [Transfer limits](../tests/unit/server/compute_pool.test.ts) |
 | Ask or grant an agent access | Ask sends bounded text to the configured model when needed. A separate MCP grant can include layout or downloadable geometry. | [Hub tests](../tests/unit/server/scene_agent_hub.test.ts) · [Spatial tools](../tests/unit/server/agent_mcp_spatial.test.ts) |
+| Connect ChatGPT to saved scans | The provider may receive names, dates, tags, measurements, layouts and, with separate consent, one indexed image per request. Visible text survives metadata removal. | [Scope and photos](../tests/unit/server/account_source.test.ts) · [Library setup](operations/SCAN_LIBRARY.md) |
 | Publish or share counts | Review the exact action and selected scan. A full publication can disclose substantially more than a summary. | [Editor scope test](../tests/mock-editor-scan-pick.spec.ts) · [Memory integration](operations/MEMORY_PLACES.md) |
 
 ---
