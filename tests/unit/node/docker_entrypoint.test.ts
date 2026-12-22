@@ -19,7 +19,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSy
 import { tmpdir } from 'node:os'
 import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { defaultPlacesFile } from '../../../server/places_file.ts'
+import { defaultPlacesFile, resolvePlacesFile } from '../../../server/places_file.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
 const SCRIPT = join(ROOT, 'scripts', 'docker-entrypoint.sh')
@@ -256,7 +256,6 @@ test('Places left in the app folder get a warning that names the worlds folder f
   const worlds = join(SCRATCH, 'worlds-volume')
   for (const [env, kept] of [
     [{ WORLDS_DIR: worlds }, defaultPlacesFile(worlds)],
-    [{}, (cwd: string) => defaultPlacesFile(join(cwd, 'worlds'))],
     [{ WORLDS_DIR: 'data/worlds' }, (cwd: string) => defaultPlacesFile(join(cwd, 'data', 'worlds'))],
   ] as const) {
     const run = entrypoint({ env, before: (cwd) => writeFileSync(join(cwd, 'projects.json'), REGISTRY) })
@@ -274,15 +273,38 @@ test('Places left in the app folder get a warning that names the worlds folder f
     assert.match(run.out, /command ran: HOME=\/home\/node USER=node/)
     assert.doesNotMatch(run.out, /runs as root/)
   }
-  // A link the owner put there is read and saved over in the app folder all the same.
-  const linked = entrypoint({
-    env: { WORLDS_DIR: worlds },
-    before: (cwd) => {
-      writeFileSync(join(cwd, 'kept-by-me.json'), REGISTRY)
-      symlinkSync(join(cwd, 'kept-by-me.json'), join(cwd, 'projects.json'))
-    },
-  })
-  assert.ok(linked.out.includes(`[entrypoint] WARNING: ${join(linked.cwd, 'projects.json')} holds Places in the app folder`), linked.out)
+  // A link the owner put there is read and saved over in the app folder all the same, the app's own worlds folder or not:
+  // the server never moves a link.
+  for (const env of [{ WORLDS_DIR: worlds }, {}]) {
+    const linked = entrypoint({
+      env,
+      before: (cwd) => {
+        writeFileSync(join(cwd, 'kept-by-me.json'), REGISTRY)
+        symlinkSync(join(cwd, 'kept-by-me.json'), join(cwd, 'projects.json'))
+      },
+    })
+    assert.ok(linked.out.includes(`[entrypoint] WARNING: ${join(linked.cwd, 'projects.json')} holds Places in the app folder`), linked.out)
+  }
+})
+
+test('Places left in the app folder of an install whose worlds folder is the app\'s own get no word from the entrypoint: the server moves them as it starts', async () => {
+  for (const worldsDir of [undefined, './worlds/', 'worlds', 'sub/../worlds']) {
+    let app = ''
+    const run = entrypoint({
+      env: worldsDir === undefined ? {} : { WORLDS_DIR: worldsDir },
+      before: (cwd) => {
+        app = cwd
+        writeFileSync(join(cwd, 'projects.json'), REGISTRY)
+      },
+    })
+    assert.equal(run.status, 0, run.out)
+    assert.doesNotMatch(run.out, /\[entrypoint\]/, `${String(worldsDir)}: ${run.out}`)
+    assert.match(run.out, /command ran: HOME=\/home\/node USER=node/)
+    // The server, started there, takes the file into the worlds folder, which is why there is nothing to tell the operator.
+    const places = await resolvePlacesFile({ configured: undefined, worldsDir: join(app, 'worlds'), appDir: app })
+    assert.equal(places.path, defaultPlacesFile(join(app, 'worlds')))
+    assert.equal(readFileSync(places.path, 'utf8'), REGISTRY)
+  }
 })
 
 test('Places left in the app folder once the worlds folder has its own are named as not read, never as a file to move over them', () => {
@@ -296,8 +318,8 @@ test('Places left in the app folder once the worlds folder has its own are named
   const legacy = join(run.cwd, 'projects.json')
   assert.equal(run.status, 0, run.out)
   assert.ok(
-    run.out.includes(`[entrypoint] ${legacy} is not read: the Places are in ${defaultPlacesFile(join(run.cwd, 'worlds'))}.` +
-      ` Remove it (docker exec <container> rm ${legacy})`),
+    run.out.includes(`[entrypoint] ${legacy} is not read: the server keeps the Places in ${defaultPlacesFile(join(run.cwd, 'worlds'))}.` +
+      ` If ${legacy} holds Places that file lacks, add them there. Then remove it (docker exec <container> rm ${legacy})`),
     run.out,
   )
   assert.doesNotMatch(run.out, /WARNING|Move it/, 'moving it there would replace the Places saved since')

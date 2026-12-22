@@ -121,10 +121,14 @@ docker restart <new container>
 ```
 
 With `WORLDS_DIR` set, copy `places` into that folder instead of `/app/worlds`. With `PROJECTS_FILE` set, copy the file
-to the path it names. `docker cp` makes no missing folder above a file, so the step copies the whole `places` folder.
-The copy replaces any Places the new container has saved. The restart gives the file to the server's `node` user. Do
-not copy it into `/app`, as this page once said: `node` cannot write there, so with `WORLDS_DIR` off `/app/worlds`
-every Place save fails. A `/app/projects.json` makes the entrypoint log, at each start, where the file belongs
+to the path it names. `docker cp` reads a container path from `/`, not from the working folder, so put `/app/` before a
+relative one: `WORLDS_DIR=data/worlds` is `/app/data/worlds`. `docker cp` makes no missing folder above a file, so the
+step copies the whole `places` folder. The copy replaces any Places the new container has saved. `docker cp` makes the
+folder and the file root's. The restart gives them to the server's `node` user. A container started with `--user`
+changes no owner at the restart, so give them to that user yourself, or every Place save fails:
+`docker exec -u 0 <new container> chown -R <uid>:<gid> /app/worlds/places`. Do not copy it into `/app`, as this page
+once said: `node` cannot write there, so with `WORLDS_DIR` off `/app/worlds` every Place save fails. A
+`/app/projects.json` the server does not move makes the entrypoint log, at each start, where the file belongs
 (`tests/unit/node/docker_entrypoint.test.ts`). On a Companion Hub, copy the file out before updating the app. Then put
 it in the app's data folder as `data/places/projects.json`. An install without Docker needs nothing: `./projects.json`
 is moved at the next start. One whose `WORLDS_DIR` is another folder, or whose `projects.json` is a link, goes on using

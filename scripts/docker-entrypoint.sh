@@ -60,17 +60,20 @@ if [ -n "${PROJECTS_FILE:-}" ]; then give "$(dirname "$PROJECTS_FILE")"; fi
 
 # An earlier image kept the Places in the app folder. DEPLOY.md once had them copied back there (/app/projects.json).
 # While the worlds folder holds no Places file the server reads that one (server/places_file.ts). It moves it into the
-# worlds folder only when that folder is the app's own. Elsewhere it goes on saving into the app folder, which node
-# cannot write, so every Place save fails. Neither /app nor the file is given to node: the log says where the file
-# belongs and the server still runs as node.
+# worlds folder only when that folder is the app's own and the file is no link. Then it logs the move itself. Elsewhere it
+# goes on saving into the app folder, which node cannot write, so every Place save fails. Neither /app nor the file is
+# given to node: the log says where the file belongs and the server still runs as node.
 legacy="$app/projects.json"
 if [ -z "${PROJECTS_FILE:-}" ] && { [ -e "$legacy" ] || [ -L "$legacy" ]; }; then
   worlds="${WORLDS_DIR:-./worlds}"
   case "$worlds" in /*) ;; *) worlds="$app/${worlds#./}" ;; esac
   kept="$worlds/places/projects.json"
+  # Compared as the server compares them, by the path's spelling (path.resolve), not where links lead.
+  own="$(realpath -ms -- "$worlds" 2>/dev/null)" || own="$worlds"
   if [ -e "$kept" ] || [ -L "$kept" ]; then
-    say "$legacy is not read: the Places are in $kept. Remove it (docker exec <container> rm $legacy)"
-  else
+    say "$legacy is not read: the server keeps the Places in $kept. If $legacy holds Places that file lacks, add them" \
+      "there. Then remove it (docker exec <container> rm $legacy)"
+  elif [ "$own" != "$app/worlds" ] || [ -L "$legacy" ] || [ ! -f "$legacy" ]; then
     say "WARNING: $legacy holds Places in the app folder, which no volume keeps and the node user cannot write." \
       "Move it into the worlds volume as $kept, as docs/operations/DEPLOY.md shows, then restart. Or set PROJECTS_FILE"
   fi
