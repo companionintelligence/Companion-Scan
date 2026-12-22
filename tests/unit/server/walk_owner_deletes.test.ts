@@ -24,6 +24,7 @@ import { test } from 'node:test'
 import * as fs from 'node:fs/promises'
 import { assert, assertEquals } from './assert.ts'
 import { companionSession, type Reply, type RunningServer, SIGN_IN_ON, startServer, TEST_EMAIL, waitForJob, worldTokens } from './server_core_harness.ts'
+import { MAX_CHECKED_METADATA_CHARS } from '../../../server/world/patch_validate.ts'
 
 /** The second allowlisted account: an editor, not the server's owner. */
 const OTHER = 'other@example.com'
@@ -63,10 +64,10 @@ const record = async (server: RunningServer, id: string) =>
 const MEASURED = { knownDistances: [{ from: 'station-0', to: 'station-1', metres: 2.5 }] }
 
 /** POST /upload-scan of a small model with `metadata` as its sidecar, as `bearer` (or with no session). */
-function uploadScan(server: RunningServer, metadata: Record<string, unknown>, bearer?: string): Promise<Reply> {
+function uploadScan(server: RunningServer, metadata: Record<string, unknown> | string, bearer?: string): Promise<Reply> {
   const form = new FormData()
   form.append('file', new Blob([new Uint8Array(600)], { type: 'model/gltf-binary' }), 'room.glb')
-  form.append('metadata', JSON.stringify(metadata))
+  form.append('metadata', typeof metadata === 'string' ? metadata : JSON.stringify(metadata))
   return server.request('POST', '/upload-scan', { body: form, ...(bearer ? { bearer } : {}) })
 }
 
@@ -245,6 +246,39 @@ test('sign-in on: an upload cannot name another account\'s walk; deleting a scan
     assertEquals(deleted.json<{ keyframes: { sessions: number } }>().keyframes.sessions, 0, 'no walk went with it')
     assert(await exists(`${server.sessionsDir}/${named}/kf-00000.jpg`), 'A\'s frames stay')
     assertEquals((await server.get(`/sessions/${named}`, { bearer: a })).status, 200)
+  } finally {
+    await server.stop()
+  }
+})
+
+test('sign-in on: the walk check reads as much metadata as the upload does, and longer metadata names no walk', async () => {
+  const server = await startServer(SIGN_IN_TWO_ACCOUNTS)
+  const why = (reply: Reply) => `${reply.status} ${reply.text}\n${server.log()}`
+  try {
+    const a = await companionSession()
+    const b = await companionSession(OTHER)
+    const walk = await openWalk(server, a)
+    const padded = (chars: number) => {
+      const head = `{"sessionId":"${walk}","pad":"`
+      const text = head + 'x'.repeat(chars - head.length - 2) + '"}'
+      assertEquals(text.length, chars)
+      return text
+    }
+    // At the limit the metadata is read, as the upload reads it, and names A's walk: refused.
+    const atLimit = await uploadScan(server, padded(MAX_CHECKED_METADATA_CHARS), b)
+    assertEquals([atLimit.status, atLimit.json<{ error: string }>().error], [403, 'Only the owner of this walk can add a scan to it.'], why(atLimit))
+    // One character more and the upload reads none of it (patch_validate.ts sanitiseUploadMetadata): the scan is stored with
+    // a sidecar of the server's own that names no walk, so there is nothing for the check to refuse.
+    const before = await glbsIn(server)
+    const over = await uploadScan(server, padded(MAX_CHECKED_METADATA_CHARS + 1), b)
+    assertEquals(over.status, 200, why(over))
+    const [stored] = (await glbsIn(server)).filter((name) => !before.includes(name))
+    assert(stored, 'the scan is stored')
+    const sidecar = JSON.parse(await fs.readFile(`${server.scansDir}/${stored.replace(/\.glb$/, '.json')}`, 'utf8')) as Record<string, unknown>
+    assertEquals([sidecar['sessionId'], sidecar['owner']], [undefined, ownerB], 'B\'s scan, of no walk')
+    const deleted = await server.request('DELETE', `/scans/${stored}`, { bearer: b })
+    assertEquals([deleted.status, deleted.json<{ keyframes: { sessions: number } }>().keyframes.sessions], [200, 0], why(deleted))
+    assert(await exists(`${server.sessionsDir}/${walk}/kf-00000.jpg`), 'A\'s frames stay')
   } finally {
     await server.stop()
   }
