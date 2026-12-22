@@ -475,6 +475,32 @@ which is why the delete asks it to stop and runs only once it has ended (a 202 w
 above), and why the pump does not start a job for a scan being deleted. All the routes sit behind the
 same Companion session guard as the scan routes: once sign-in is on, or `SCAN_REQUIRE_AUTH=1`, none answers without a session.
 
+**With sign-in on, a scan or a walk that records the account that made it is that account's to delete.** `DELETE /scans/:filename`
+and `DELETE /sessions/:id` answer any other account 403, the server's owner too, as adding frames to the walk or finalizing it
+does. With `?withScans=1` the walk's owner deletes the walk and their own scans made from it. A scan another account made that
+names the walk stays. The 422 response lists it in `kept` with status 403 and reason `scan-owner`. A scan or a walk that records no account (made before accounts were
+recorded, or with sign-in off) is every allowlisted account's. `DELETE /scans?confirm=delete-all` takes every account's scans,
+so only the server's owner may send it: the first account on `PORTAL_OIDC_ALLOWED_EMAILS`. With sign-in off no account is asked
+for. Place editor checks still apply (`tests/unit/server/place_write_roles.test.ts`, `tests/unit/server/walk_owner_deletes.test.ts`).
+
+If the server cannot read the ownership record, deletion and device splat uploads return 503. Try again when
+storage is available. A malformed owner field cannot grant access. A valid legacy record with no owner field still
+uses the server's normal access rules (`tests/unit/server/walk_owner_deletes.test.ts`,
+`tests/unit/server/server_core_device_splat.test.ts`).
+
+**A scan names only a walk of its own account.** With sign-in on, `POST /upload-scan` whose metadata names another account's
+walk (`sessionId`) is refused with 403. Nothing is stored. So is `POST /upload-summary` that names one: a summary goes with the
+walk it names. A finalize that names another account's scan as the walk's
+(`glbFilename`, `followsGlbFilename`) finalizes the walk without that name. It is not refused, because the phone keeps a finalize
+refused with 403 and sends it again after every sign-in, so the walk would never be finalized. Such a link would make the walk the
+scan's: its frames would go when the scan is deleted. A Place the scan is filed in would also open the walk's photos to the
+Place's links. A link stored before this check does not take the walk with the scan: deleting a scan leaves every walk another
+account made. A scan whose sidecar records no account counts as the account's of the walk it was made from. One that no account
+is found for at all takes only walks that record none (`sessionIdsLinkedToScan`, `tests/unit/server/walk_owner_deletes.test.ts`,
+`tests/unit/server/keyframe_deletion.test.ts`). Nor does it open the walk's frames: such a scan names no walk to its Place, to a
+job on it or to the photo method. A Place's link opens no photo of the walk through it either, even from a world file written
+before this check (`readScanMeta`, `keyframeDenial`, `tests/unit/server/walk_owner_deletes.test.ts`).
+
 **The policy for a Place:** deleting a Place never removes keyframes by itself, and never leaves them behind. It is refused while
 the Place holds a scan; each scan takes its own frames with it when it is deleted; the reference photos and the Place's world belong
 to the Place and go with it, before its registry entry. A merge is a deletion of the merged-away Place, and its world goes with it

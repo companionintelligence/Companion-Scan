@@ -14,8 +14,8 @@
  * POST /scans/:filename/splat-layer?trained=scan-session|own-session  application/octet-stream SplatKit PLY → 201|200 { layer, replaced, bytes }: a splat made on a device, as the scan's splat layer; owner only (server/layers/device_splat_route.ts)
  * POST /scans/:filename/optimize     → (re-)enqueue optimization job
  * POST /scans/:filename/tag-edits    JSON { objectId, label?, category?, notes?, description?, facts?, fields?, visible? } → { ok, patch, revision, slug, kept? } | 409: a tag edited on the phone, stored as an object patch of its Place (server/world/scan_tag_edit.ts)
- * DELETE /scans/:filename            → delete stored .glb + sidecars + derived artifacts + the scan's camera-frame sessions (202 while a job on it stops, 404 once gone)
- * DELETE /scans?confirm=delete-all   → clear scan storage and every camera-frame session (test reset)
+ * DELETE /scans/:filename            → delete stored .glb + sidecars + derived artifacts + the scan's camera-frame sessions (202 while a job on it stops, 404 once gone); with sign-in on, its owner only
+ * DELETE /scans?confirm=delete-all   → clear scan storage and every camera-frame session (test reset); with sign-in on, the server's owner only
  * GET  /capabilities       → CapabilityReport (external tools, GPU/Vulkan, pipeline readiness) + `basemap` (the map tile source, MAP_TILE_SOURCE)
  * GET  /jobs               → Job[]   (processing queue state)
  * GET  /jobs/:id           → Job
@@ -23,7 +23,7 @@
  * POST /sessions/:id/keyframes         multipart { image, meta } → { ok, index }
  * POST /sessions/:id/finalize          JSON { glbFilename?, … } → session record
  * GET  /sessions/:id                   → session record, with keyframeIndices: the frames it holds
- * DELETE /sessions/:id                → remove one session's camera frames (202 while a job reading them stops, 404 once gone, 409 for the session an upload or a registered capture's scan is made from); ?withScans=1 takes the scans made from them too, a registered capture's included, each for an editor of its world
+ * DELETE /sessions/:id                → remove one session's camera frames (202 while a job reading them stops, 404 once gone, 409 for the session an upload or a registered capture's scan is made from); ?withScans=1 takes the scans made from them too, a registered capture's included, each for an editor of its world, with sign-in on only by the owning account. A retained scan is listed in a 422.
  * GET  /sessions/:id/station-coverage  → station-dome coverage + whether it can reconstruct
  * POST /sessions/:id/station-capture   JSON { name?, projectId?, areaId?, knownDistances? } → 202 { sessionId, scanId, jobId, frameCount, stationCount, framesPerStation } | 422 (cannot reconstruct)
  * GET  /sessions/:id/known-distances   → { sessionId, measurements }
@@ -355,7 +355,7 @@ import {
   signInEnabled,
 } from './portal_auth.ts'
 import { PUBLIC_GATE_LINE, publicGateOn, refuseInternetRequests } from './public_gate.ts'
-import { isOwnedBy, ownerFromRecord, ownerOf, recordSessionOwner, type ScanOwner, wantsOwnOnly, withOwner } from './scan_owner.ts'
+import { isAnotherAccounts, isAnotherAccountsWalk, isOwnedBy, ownerFromRecord, ownerOf, recordSessionOwner, type ScanOwner, wantsOwnOnly, withOwner } from './scan_owner.ts'
 import { sessionSecretAtBoot } from './session_secret.ts'
 import { keepSessionRevocationsIn } from './session_revocations.ts'
 import { keepPortalPairingIn } from './portal_pairing.ts'
@@ -388,6 +388,7 @@ import { calibrationFromMeta, calibrationGroundYFromMeta, calibrationScaleFromMe
 import { frameEpochFieldsFromMeta } from './frame_epoch_fields.ts'
 import { readCaptureGuidanceCodes } from '../src/shared/capture-guidance.ts'
 import {
+  MAX_CHECKED_METADATA_CHARS,
   PlacementRefused,
   cleanTransform,
   parseJsonObject,
@@ -976,6 +977,7 @@ async function jsonBody(c: { req: { raw: Request } }): Promise<unknown> {
 }
 
 app.onError((err, c) => {
+  if (err instanceof OwnershipUnavailable) return c.json({ error: 'The server could not verify ownership. Try again later.' }, 503)
   if (err instanceof WorldNotFoundError) return c.json(WORLD_NOT_FOUND, 404)
   if (err instanceof JsonBodyTooLargeError) return c.json({ error: `The request is over ${PLACE_JSON_MAX_BYTES} bytes.` }, 413)
   if (err instanceof JsonContentTypeError) return c.json(NOT_JSON_BODY, 415)
@@ -1123,6 +1125,68 @@ if (publicGateOn(process.env.SCAN_REQUIRE_AUTH, scanAuthCfg.enabled)) {
  */
 async function requestOwner(c: Context): Promise<ScanOwner | null> {
   return ownerOf(await scanSessionFor(c, scanAuthCfg))
+}
+
+/**
+ * Whether the caller may not change or delete a walk or a scan because another Companion Account made it. `record` reads
+ * what names its owner: a session's `session.json`, or a scan's metadata as readScanMeta merges it with its session's.
+ * With sign-in on, a record that names an owner (scan_owner.ts) is that account's alone, the rule POST
+ * /sessions/:id/keyframes and finalize hold a walk to. One that names none (made before owners were recorded, or by a
+ * request with no session) is every allowlisted account's, as for a splat layer (deviceSplatOwnerGate). With sign-in off
+ * no request names an account, the record is not read and nothing is refused, so an open install deletes as it did.
+ * `caller` is the account the route read already, before a body that can outlast a Portal token of an hour (LOGIN-08),
+ * or once for a deletion that waits on jobs scan by scan. Left out, the request is read now.
+ */
+async function madeByAnotherAccount(
+  c: Context,
+  record: () => Promise<Record<string, unknown> | null>,
+  caller?: ScanOwner | null,
+): Promise<boolean> {
+  if (!SESSION_GUARD_ON) return false
+  return isAnotherAccounts(await record(), caller === undefined ? await requestOwner(c) : caller)
+}
+
+class OwnershipUnavailable extends Error {}
+
+/** An absent record is compatible with a legacy scan. An unreadable or incomplete record is not proof of that. */
+async function ownershipRecord(path: string): Promise<Record<string, unknown> | null> {
+  try {
+    const parsed: unknown = JSON.parse(await fs.readFile(path, 'utf8'))
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new OwnershipUnavailable()
+    return parsed as Record<string, unknown>
+  } catch (error) {
+    if (isNotFound(error)) return null
+    throw new OwnershipUnavailable()
+  }
+}
+
+async function sessionRecordOf(id: string): Promise<Record<string, unknown> | null> {
+  const dir = sessionDir(id)
+  if (!dir) return null
+  const record = await ownershipRecord(`${dir}/session.json`)
+  if (!record && await SESSIONS.whyNotThere(id)) throw new OwnershipUnavailable()
+  return record
+}
+
+/**
+ * Resolve the owner in readScanMeta order without using the listing's best-effort reads. Most signed uploads
+ * have their own owner. Only a scan without an owner or an explicit walk needs the reverse index.
+ */
+async function scanOwnershipRecord(
+  filename: string,
+  sessions = () => loadSessionIndex(SESSIONS_DIR, { forOwnership: true }),
+): Promise<Record<string, unknown> | null> {
+  const meta = await ownershipRecord(scanMetaPath(filename))
+  if (meta?.['owner'] !== undefined) return meta
+  if (!meta && await SCANS.whyNotThere(filename)) throw new OwnershipUnavailable()
+  const id = asString(meta?.['sessionId'])
+  if (id) return sessionRecordOf(id)
+  try {
+    if (await SESSIONS.whyNotThere()) throw new OwnershipUnavailable()
+    return (await sessions()).byGlb.get(filename) ?? null
+  } catch {
+    throw new OwnershipUnavailable()
+  }
 }
 
 // A scan or a capture session whose deletion has been asked for is gone to every reader from that moment, and also while
@@ -1513,6 +1577,18 @@ app.post('/upload-scan', async (c) => {
   if (!file || !(file instanceof File)) {
     console.warn('[server] /upload-scan: Missing file field')
     return c.json({ error: 'Missing file field (expected .glb)' }, 400)
+  }
+  // The walk a scan names (`sessionId`) becomes the scan's. Deleting the scan takes its frames. A Place the scan is filed
+  // in opens its photos to the Place's links. So only the walk's owner names it, as only they add frames to it.
+  // A phone keeps a scan it got a 403 for and sends it again once its own account is back (src/page-upload-queue.ts).
+  // Parsed only where the check runs, and no longer than the upload's metadata sanitiser reads (one parse holds the one
+  // thread): longer metadata is stored without its own fields, so it names no walk.
+  const metaField = form.get('metadata')
+  const namedWalk = SESSION_GUARD_ON && typeof metaField === 'string' && metaField.length <= MAX_CHECKED_METADATA_CHARS
+    ? parseJsonObject(metaField)?.['sessionId']
+    : undefined
+  if (typeof namedWalk === 'string' && await madeByAnotherAccount(c, () => sessionRecordOf(namedWalk), owner)) {
+    return c.json({ error: 'Only the owner of this walk can add a scan to it.' }, 403)
   }
 
   // Sanitise filename: strip path components, allow only safe chars, remove double dots.
@@ -2060,8 +2136,7 @@ const deviceSplatOwnerGate: DeviceSplatRouteDeps['ownerGate'] = async (c, scanFi
   if (SESSION_GUARD_ON) {
     const caller = await requestOwner(c)
     if (!caller) return c.json({ error: 'Sign in with your Companion Account to send a splat to this scan.', code: 'needs-session' }, 401)
-    const owner = ownerFromRecord(await readScanMeta(scanFile, await loadSessionIndex(SESSIONS_DIR)))
-    if (owner && !isOwnedBy(owner, caller)) {
+    if (isAnotherAccounts(await scanOwnershipRecord(scanFile), caller)) {
       return c.json({ error: 'Only the Companion Account that made this scan may send it a splat.', code: 'not-owner' }, 403)
     }
     return null
@@ -2464,6 +2539,14 @@ app.delete('/scans/:filename', async (c) => {
     console.error(`[scan delete] ${escapeControlChars(filename)} is answered 503, not as deleted: ${why}`)
     return c.json({ error: 'The server cannot read this scan at the moment. Try again later.' }, 503)
   }
+  // Before an earlier copy is put back too, which changes the scan. Read with its session's record, which names the
+  // owner of a walk's model and is deleted with the scan.
+  if (await madeByAnotherAccount(c, () => scanOwnershipRecord(filename))) {
+    // With neither its GLB nor its sidecar here the scan is gone, as a 404 tells a client withdrawing it (a 403 is asked
+    // again for good). What its name still finds, a walk another account finalized naming it, is theirs and stays.
+    if (!held.includes(true)) return c.json({ error: 'Scan not found' }, 404)
+    return c.json({ error: 'Only the owner of this scan can delete it.' }, 403)
+  }
   if (scanReplacements.isKept(filename)) {
     let size: number | null = null
     try {
@@ -2499,6 +2582,11 @@ app.delete('/scans', async (c) => {
   const confirm = c.req.query('confirm')
   if (confirm !== 'delete-all') {
     return c.json({ error: 'Add ?confirm=delete-all to clear scan storage' }, 400)
+  }
+  // Every account's scans and frames, from every world: with sign-in on, the server's owner alone, the account that holds
+  // the owner's role on every world (isOwnerEmail, world_access.ts accountRole). With sign-in off as it was.
+  if (SESSION_GUARD_ON && !isOwnerEmail(scanAuthCfg, (await requestOwner(c))?.email)) {
+    return c.json({ error: 'Only the owner of this server can delete every scan.' }, 403)
   }
   const names = await storedScanNames()
   const denied = names.length > 0 ? await scanWorldsDenial(c, names) : await worldEditorDenial(c, null)
@@ -2726,32 +2814,47 @@ app.post('/sessions/:id/keyframes', async (c) => {
 // frames is asked to stop, and the answer is 202 when the deletion has to wait for it (server/session_deletion.ts).
 // With ?withScans=1 every scan made from the frames goes too, each as DELETE /scans/:filename deletes it: the phone's
 // upload whose reply was lost was stored under a name the phone never learnt, and a headset's capture is registered as
-// a scan when it is finalized (deleteSessionWithScans). Each of those scans asks what DELETE /scans/:filename asks, an editor
-// of its world (scanWorldsDenial), before anything is deleted. One the caller may not delete is kept and listed in a 422,
-// while the frames go as they go without ?withScans.
+// a scan when it is finalized (deleteSessionWithScans). Before deleting anything, check both the account that made each
+// scan and the caller's editor role in its world. List retained scans in a 422 so clients never report a complete deletion.
 app.delete('/sessions/:id', async (c) => {
   const id = c.req.param('id')
   const deleteSession = () => deleteStreamedSession(SESSIONS_DIR, id, {
     removeCopies: removeSessionDataElsewhere,
     jobs: sessionDeletionJobs(),
   })
+  // Read once: the scans below go one after another, each waiting a few seconds for a job on it, which a Portal token of
+  // an hour can run out during. The caller's own scans are the caller's whatever the time.
+  const caller = SESSION_GUARD_ON ? await requestOwner(c) : null
   // Not beside a finalize of the same session, which may be registering its capture as a scan (session_deletion.ts).
-  const reply = await withSessionRecordLock(id, () => c.req.query('withScans') !== '1' ? deleteSession() : deleteSessionWithScans(id, {
-    scansDir: SCANS_DIR,
-    sessionsDir: SESSIONS_DIR,
-    deleteSession,
-    deleteScan: async (filename) => {
-      const scan = await deleteScanAndReplaced(filename)
-      if (scan.status === 200) broadcast({ type: EVENT.SCAN_DELETED, filename })
-      return scan
-    },
-    refusal: async (filename) => {
-      const denied = await scanWorldsDenial(c, [filename])
-      if (!denied) return null
-      const error = (await denied.json() as Record<string, unknown>)['error']
-      return { status: denied.status === 401 ? 401 : 403, error: typeof error === 'string' ? error : 'editor capability required' }
-    },
-  }))
+  const reply = await withSessionRecordLock(id, async () => {
+    if (await madeByAnotherAccount(c, () => sessionRecordOf(id), caller)) return null
+    if (c.req.query('withScans') !== '1') return deleteSession()
+    let sessions: Promise<SessionIndex> | undefined
+    const index = () => sessions ??= loadSessionIndex(SESSIONS_DIR, { forOwnership: true })
+    return deleteSessionWithScans(id, {
+      scansDir: SCANS_DIR,
+      sessionsDir: SESSIONS_DIR,
+      deleteSession,
+      refusal: async (filename) => {
+        const denied = await scanWorldsDenial(c, [filename])
+        if (denied) {
+          const error = (await denied.json() as Record<string, unknown>)['error']
+          return { status: denied.status === 401 ? 401 : 403, error: typeof error === 'string' ? error : 'editor capability required' }
+        }
+        // Check ownership before the session record can disappear. An editor link never transfers ownership.
+        if (await madeByAnotherAccount(c, () => scanOwnershipRecord(filename, index), caller)) {
+          return { status: 403, reason: 'scan-owner', error: 'Only the owner of this scan can delete it.' }
+        }
+        return null
+      },
+      deleteScan: async (filename) => {
+        const scan = await deleteScanAndReplaced(filename)
+        if (scan.status === 200) broadcast({ type: EVENT.SCAN_DELETED, filename })
+        return scan
+      },
+    })
+  })
+  if (!reply) return c.json({ error: 'Only the owner of this walk can delete it.' }, 403)
   // When no frames were found, a 404, and the 200 ?withScans=1 gives for the scans alone (one that counts no bytes of
   // frames), would still tell the app that they are deleted: said only where "Session not found" may be. So is the 422
   // that says they are gone.
@@ -2798,12 +2901,29 @@ async function keyframeDenial(c: Context, sessionId: string): Promise<Response |
       const caller = await worldCallerFor(world, tokens, async () => false)
       if (!caller.member) continue
       known = true
-      if (world.scans.some((scan) => scan?.sessionId === sessionId) && !worldRoleDenial(caller, 'viewer', { strict: true })) return null
+      if (await listsScanOfWalk(world, sessionId) && !worldRoleDenial(caller, 'viewer', { strict: true })) return null
     }
   }
   return known
     ? c.json({ error: 'This key does not open a Place this photo belongs to.' }, 403)
     : c.json({ error: 'Sign in with your Companion Account, or open this photo from its Place with the Place\'s link.' }, 401)
+}
+
+/**
+ * Whether `world`, as its file holds it, lists a scan of walk `sessionId`: a row that names the walk, of a scan whose own
+ * sidecar does not record another account than the walk's (scan_owner.ts isAnotherAccountsWalk). Read from the file,
+ * which a world's next read brings up to date (refreshWorldScans, readScanMeta): until then a row written before uploads
+ * and finalize were checked may still name another account's walk for a scan.
+ */
+async function listsScanOfWalk(world: WorldProject, sessionId: string): Promise<boolean> {
+  const rows = world.scans.filter((scan) => scan?.sessionId === sessionId)
+  if (rows.length === 0) return false
+  const walk = await sessionRecordOf(sessionId)
+  for (const row of rows) {
+    const name = typeof row.filename === 'string' ? safeScanName(row.filename) : null
+    if (name && !isAnotherAccountsWalk(await ownershipRecord(scanMetaPath(name)), walk)) return true
+  }
+  return false
 }
 
 app.get('/sessions/:id/keyframes/:file', async (c) => {
@@ -3141,7 +3261,8 @@ app.post('/sessions/:id/finalize', async (c) => {
     const wantsRoom = body.room !== undefined
     const owner = ownerFromRecord(record)
     const eligible = questEnrichment && record['questEnrichmentEligible'] === true && record['sessionId'] === id
-    if (record['owner'] !== undefined && !isOwnedBy(owner, await requestOwner(c))) {
+    const caller = await requestOwner(c)
+    if (record['owner'] !== undefined && !isOwnedBy(owner, caller)) {
       return c.json({ error: 'Only the owner of this walk can finalize it.' }, 403)
     }
     const snapshot = quest ? await questFrameSnapshot(dir, MAX_KEYFRAMES_PER_SESSION, wantsRoom) : null
@@ -3153,8 +3274,21 @@ app.post('/sessions/:id/finalize', async (c) => {
     let glbFilename = body.glbFilename ? safeScanName(body.glbFilename) : null
     // Not `glbFilename`: that names the scan made from this session and resolves a scan through `byGlb`. This only lets deleting
     // the scan take the trailing frames of its walk with it (server/session_deletion.ts).
-    const followsGlbFilename = typeof body.followsGlbFilename === 'string' ? safeScanName(body.followsGlbFilename) : null
-    const wantsSessionScan = body.registerScan === true && !glbFilename && !followsGlbFilename && keyframeCount > 0
+    let followsGlbFilename = typeof body.followsGlbFilename === 'string' ? safeScanName(body.followsGlbFilename) : null
+    const namesScan = Boolean(glbFilename || followsGlbFilename)
+    // Either name makes this walk one of the scan's. The scan's deletion takes its frames. Its frames make the scan's
+    // layers. Only the account that made the scan names it, as only the walk's owner names the walk in an upload. A name
+    // of another account's scan is left out and the walk is finalized all the same. A refusal would not do: the phone
+    // keeps a finalize refused with 403 and sends it again after every sign-in, so the walk would never be finalized.
+    const anotherAccounts = (named: string | null) => named !== null &&
+      madeByAnotherAccount(c, () => scanOwnershipRecord(named), caller)
+    const named = [glbFilename, followsGlbFilename]
+    if (await anotherAccounts(glbFilename)) glbFilename = null
+    if (await anotherAccounts(followsGlbFilename)) followsGlbFilename = null
+    if (named[0] !== glbFilename || named[1] !== followsGlbFilename) {
+      console.warn(`[session] ${id} named a scan another account made: finalized without that name`)
+    }
+    const wantsSessionScan = body.registerScan === true && !namesScan && keyframeCount > 0
     const scanName = typeof body.scanName === 'string' && body.scanName.trim().length > 0 ? body.scanName.trim().slice(0, 120) : undefined
     let projectId = typeof body.projectId === 'string' && body.projectId.trim().length > 0 ? body.projectId.trim() : null
     let areaId = typeof body.areaId === 'string' && body.areaId.trim().length > 0 ? body.areaId.trim() : null
@@ -3359,17 +3493,17 @@ async function finalizeStationCapture(opts: {
 
   // Written before the job is queued, on purpose: `source` is what tells the
   // job preflight this is a station capture, and the pump can pick the job up
-  // as soon as it exists.
-  await fs.writeFile(`${opts.sessionDir}/session.json`, JSON.stringify({
-      ...opts.record,
-      source: STATION_DOME_SOURCE,
-      keyframeCount: frameCount,
-      stationCount,
-      framesPerStation,
-      framesWithoutStation: assessment.coverage.framesWithoutStation,
-      captureWarnings: assessment.warnings,
-      finalizedAt: new Date().toISOString(),
-    }, null, 2))
+  // as soon as it exists. Whole or not at all: a record read half written names no owner (madeByAnotherAccount).
+  await writeJsonAtomic(`${opts.sessionDir}/session.json`, {
+    ...opts.record,
+    source: STATION_DOME_SOURCE,
+    keyframeCount: frameCount,
+    stationCount,
+    framesPerStation,
+    framesWithoutStation: assessment.coverage.framesWithoutStation,
+    captureWarnings: assessment.warnings,
+    finalizedAt: new Date().toISOString(),
+  })
   // Separate write, through the module that owns the field's validation, so
   // there is exactly one writer of a measurement anywhere on the server.
   if (opts.measurements.length > 0) await writeKnownDistances(opts.sessionDir, opts.measurements)
@@ -3438,6 +3572,10 @@ app.post('/sessions/:id/station-capture', async (c) => {
     record = JSON.parse(await fs.readFile(`${dir}/session.json`, 'utf8')) as Record<string, unknown>
   } catch (error) {
     return sessionUnread(c, sessionId, error)
+  }
+  // Finishing a walk is its owner's, as finalize is.
+  if (await madeByAnotherAccount(c, async () => record)) {
+    return c.json({ error: 'Only the owner of this walk can finalize it.' }, 403)
   }
 
   const body = await jsonBody(c) as {
@@ -3522,6 +3660,10 @@ app.post('/sessions/:id/known-distances', async (c) => {
   const sessionId = c.req.param('id')
   const dir = await resolveSessionDirFor(sessionId)
   if (!dir) return sessionUnread(c, sessionId)
+  // The readings size the walk's model: its owner's to record, as its frames are.
+  if (await madeByAnotherAccount(c, () => sessionRecordOf(sessionId))) {
+    return c.json({ error: 'Only the owner of this walk can record its measurements.' }, 403)
+  }
 
   const body = await jsonBody(c) as { knownDistances?: unknown; measurements?: unknown }
   const parsed = parseDistanceMeasurements(body.knownDistances ?? body.measurements)
@@ -4350,7 +4492,8 @@ app.post('/takes/:takeId/sync', async (c) => {
       if (raw) record['syncOffset'] = raw
       record['sync'] = records.get(clientId)
         ?? (clientId === body.clientId && failed ? exchangeFailed(measuredAt) : record['sync'] ?? exchangeFailed(measuredAt))
-      await fs.writeFile(`${dir}/session.json`, JSON.stringify(record, null, 2))
+      // Whole or not at all: any account can ask for this write. A record read half written names no owner.
+      await writeJsonAtomic(`${dir}/session.json`, record)
     } catch (err) {
       console.error(`[take-sync] could not update ${sessionId}:`, err)
     }
@@ -4482,8 +4625,22 @@ async function readScanMeta(
   } catch {
     meta = {}
   }
-  const session = await sessionForScan(index, SESSIONS_DIR, filename, meta)
+  let session = await sessionForScan(index, SESSIONS_DIR, filename, meta)
   if (!session) return meta
+  // The first walk finalized naming the scan (byGlb) may be another account's, from before finalize was checked, while a
+  // later one is the scan's own: that one is read. A walk the sidecar names is the only one it is read with (sessionForScan).
+  if (asString(meta['sessionId']) === null && isAnotherAccountsWalk(meta, session)) {
+    session = [...index.bySessionId.values()].find((record) =>
+      record['glbFilename'] === filename && !isAnotherAccountsWalk(meta, record)) ?? session
+  }
+  // A walk another account made is not this scan's (scan_owner.ts isAnotherAccountsWalk), though a link stored before
+  // POST /upload-scan and finalize refused one names it. The scan takes nothing of the walk's record and names no walk, so
+  // no Place, job or photo method reads the walk's frames through it: they all read the walk off this (listStoredScans).
+  if (isAnotherAccountsWalk(meta, session)) {
+    const own = { ...meta }
+    delete own['sessionId']
+    return own
+  }
   return {
     ...session,
     ...meta,
@@ -5396,6 +5553,7 @@ async function refreshWorldScans(world: WorldProject): Promise<void> {
       || scan.geoDistanceM !== next.geoDistanceM
       || !!scan.geoOutlier !== !!next.geoOutlier
       || scan.frameSetUrl !== next.frameSetUrl
+      || (scan.sessionId ?? null) !== next.sessionId
       || scanSourceChanged(scan, next)
       || JSON.stringify(scan.qualitySummary ?? null) !== JSON.stringify(next.qualitySummary ?? null)
       || JSON.stringify(scan.layerIndex) !== JSON.stringify(next.layerIndex)
@@ -10511,12 +10669,21 @@ registerPlaceScanFileRoutes(app, {
 // apart, in unlinked/, as it was always accepted: only clear-all removes it. Refusing it is owner decision 4.
 app.post('/upload-summary', async (c) => {
   console.log('[server] /upload-summary route triggered')
+  // Read before the upload, as POST /upload-scan reads it (LOGIN-08).
+  const caller = SESSION_GUARD_ON ? await requestOwner(c) : null
   const form = await readFormDataCapped(c.req.raw, UPLOAD_MAX_SUMMARY_BYTES)
   if (!form) return c.json({ error: `summary exceeds ${UPLOAD_MAX_SUMMARY_BYTES} bytes`, maxBytes: UPLOAD_MAX_SUMMARY_BYTES }, 413)
   const file = form.get('file')
   if (!file || !(file instanceof File)) {
     console.warn('[server] /upload-summary: Missing file field')
     return c.json({ error: 'Missing file field (expected .md)' }, 400)
+  }
+  // A summary is kept under the walk it names and goes when that walk is deleted (scan_summaries.ts). So only the walk's
+  // owner names it, as for a scan (POST /upload-scan). The scanner has downloaded the summary before it sends this copy
+  // (src/export/summary.ts), so a refusal loses nothing on the phone.
+  const namedWalk = form.get('sessionId')
+  if (typeof namedWalk === 'string' && await madeByAnotherAccount(c, () => sessionRecordOf(namedWalk), caller)) {
+    return c.json({ error: 'Only the owner of this walk can add a summary to it.' }, 403)
   }
   try {
     const stored = await storeSummary({

@@ -58,6 +58,7 @@
 import { within } from './run_with_deadline.ts'
 import { isDerivedScanFile } from '../src/shared/scan-layers.ts'
 import { loadSessionIndex, type SessionIndex } from './scan_index.ts'
+import { isAnotherAccounts, OWNER_KEY, ownerFromRecord } from './scan_owner.ts'
 import {
   holdDeletion,
   markSessionsBeingDeleted,
@@ -118,6 +119,13 @@ function isSessionId(value: unknown): value is string {
  * The sessions a scan names: the one its sidecar says, every session finalized against it, every session that
  * follows it (the frames taken after its export), and, for a scan made from an upload, its own synthetic id.
  * Ids only; says nothing about whether a directory exists.
+ *
+ * Not a session that records another account than the scan's (scan_owner.ts isAnotherAccounts): a scan an account
+ * uploaded naming another account's walk, or a walk finalized against another account's scan, does not make the walk
+ * that scan's, so deleting the scan leaves it. The scan's account is the one its sidecar records, else the one the walk
+ * it was made from records (a walk's model): the walk its sidecar names, else the first finalized naming it, as main.ts
+ * readScanMeta reads it. A scan no account is found for (made before accounts were recorded) names only the sessions
+ * that record none either: it is any allowlisted account's to delete. Their walks are not.
  */
 export function sessionIdsLinkedToScan(
   index: SessionIndex,
@@ -132,7 +140,13 @@ export function sessionIdsLinkedToScan(
   }
   const synthetic = filename.endsWith('.glb') ? filename.slice(0, -'.glb'.length) : ''
   if (isSessionId(synthetic)) ids.add(synthetic)
-  return [...ids]
+  const named = typeof meta['sessionId'] === 'string' && meta['sessionId'] !== '' ? meta['sessionId'] : null
+  const madeFrom = named !== null ? index.bySessionId.get(named) : index.byGlb.get(filename)
+  const owner = ownerFromRecord(meta) ?? ownerFromRecord(madeFrom)
+  return [...ids].filter((id) => {
+    const walk = index.bySessionId.get(id)
+    return owner ? !isAnotherAccounts(walk, owner) : walk?.[OWNER_KEY] === undefined
+  })
 }
 
 /** Runs `work` over `items`, at most `READ_CONCURRENCY` at a time, and returns the results in order. */
@@ -764,6 +778,7 @@ export interface SessionWithScansDeps {
 /** A scan `DELETE /sessions/:id?withScans=1` keeps: the status and the words `DELETE /scans/:filename` would refuse it with. */
 export interface ScanRefusal {
   status: 401 | 403
+  reason?: 'scan-owner'
   error: string
 }
 
@@ -776,7 +791,7 @@ export interface ScanRefusal {
  * deleted, and 404 when nothing was there. An invalid id is a 400, and the session of an upload a 409, as without it.
  *
  * A scan the caller may not delete (`refusal`) is kept while the rest goes on. The frames are deleted, as `DELETE /sessions/:id`
- * deletes them for anyone, as is every scan the caller may delete. Only a registered capture's frames stay with its scan when
+ * deletes them for an authorized caller, as is every scan the caller may delete. Only a registered capture's frames stay with its scan when
  * that is kept: they are the scan's data, which that route does not delete either (its 409). Once nothing is left to wait for
  * or to try again, the answer is a 422 that lists what was kept (`kept`, each with its 401 or 403) and says what became of the
  * frames (`frames`: `deleted`, `gone` or `kept`). It is not a 401 or 403, after which the phone and the headsets ask again
@@ -891,10 +906,13 @@ export async function deleteSessionWithScans(id: string, deps: SessionWithScansD
     const error = frames === 'kept'
       ? `The camera frames are kept with ${one ? 'the scan' : `the ${kept.length} scans`} made from them`
       : `The camera frames are ${frames}, but ${one ? '1 scan' : `${kept.length} scans`} made from them ${one ? 'is' : 'are'} kept`
+    const permission = kept.some((scan) => scan.reason === 'scan-owner')
+      ? 'only the owning account with permission to edit the Place can delete a scan.'
+      : 'deleting a scan needs an editor of its Place.'
     return {
       status: 422,
       body: {
-        error: `${error}: deleting a scan needs an editor of its Place.`,
+        error: `${error}: ${permission}`,
         sessionId: id,
         frames,
         ...(session.status === 200 ? { bytes: session.body['bytes'] } : {}),

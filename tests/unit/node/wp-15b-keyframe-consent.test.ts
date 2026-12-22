@@ -506,6 +506,35 @@ test('a server that deletes the frames but ignores ?withScans is not said to hav
   )
 })
 
+test('a scan another account made from the frames, which the server keeps with a 403, is not said to be deleted', async () => {
+  const ledger = new KeyframeSessionLedger({ storage: memoryStorage() })
+  ledger.add(S1)
+  const scans = [{ filename: 'mine.glb', status: 200 }, { filename: 'theirs.glb', status: 403 }]
+  const server = (async () => new Response(JSON.stringify({ ok: true, sessionId: S1, bytes: 10, scans }), { status: 200 })) as typeof fetch
+  const result = await deleteSentFrames(ledger, server, { withScans: true })
+  assert.deepEqual(result, { deleted: 1, alreadyGone: 0, scansOfOthers: 1, pending: 0, failed: 0, offline: false, elsewhere: 0, forgotten: 0 })
+  assert.equal(ledger.count, 0, 'the frames are gone')
+  assert.equal(
+    deleteResultText(result, true, true),
+    'Deleted the frames from 1 scan session on your server. Another account owns 1 saved scan. It remains on your server.',
+  )
+})
+
+test('a partial withdrawal distinguishes ownership from a missing editor role', async () => {
+  const ledger = new KeyframeSessionLedger({ storage: memoryStorage() })
+  ledger.add(S1)
+  const kept = [{ filename: 'other.glb', status: 403, reason: 'scan-owner' }, { filename: 'private.glb', status: 403 }]
+  const server = (async () => new Response(JSON.stringify({ frames: 'deleted', kept }), { status: 422 })) as typeof fetch
+  const result = await deleteSentFrames(ledger, server, { withScans: true })
+  assert.equal(ledger.count, 0)
+  assert.equal(result.scansOfOthers, 1)
+  assert.equal(result.scansRefused, 1)
+  const message = deleteResultText(result, true, true)
+  assert.match(message, /Another account owns 1 saved scan/)
+  assert.match(message, /editor of its Place/)
+  assert.doesNotMatch(message, /Deleted the frames and saved scans/)
+})
+
 test('scans the server keeps because this phone may not delete them (422) leave the list and are named, not tried again', async () => {
   // A server with strict world auth asks for an editor of each scan's Place (server/session_deletion.ts): it deletes the
   // frames and keeps the scans it was not let delete, listed in `kept`.
