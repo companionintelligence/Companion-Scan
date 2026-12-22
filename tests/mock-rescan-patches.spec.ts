@@ -4,6 +4,9 @@ import { test, expect } from '@playwright/test'
 test.use({ serviceWorkers: 'block', viewport: { width: 393, height: 852 }, isMobile: true, hasTouch: true })
 
 test('camera and XR card agree on which patch needs another view and when it was photographed', async ({page}, info) => {
+  // Keep this in-memory camera session alive if Vite reloads clients as
+  // another test imports a new dependency. The fixture has no server events.
+  await page.routeWebSocket('**/*', () => {})
   await page.route('**/rescan-fixture', route => route.fulfill({contentType:'text/html', body:
     '<meta name="viewport" content="width=device-width"><link rel="stylesheet" href="/styles/app.css">' +
     '<body class="page-scan"><canvas id="camerafeed" style="height:524px;width:393px;top:0;left:0;margin:0"></canvas><main></main></body>'}))
