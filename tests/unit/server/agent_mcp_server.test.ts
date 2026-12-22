@@ -760,6 +760,8 @@ test("get_3d_model gives server paths, never this server's address", async () =>
   const files = answer['files'] as Array<Structured>
   // The redaction, which cuts a server file path to its name, leaves this link whole.
   assertEquals([files[0]!['path'], files[0]!['url']], ['/api/mcp/models/home/place.glb', undefined])
+  // The files are written one at a time (agent_mcp_busy.test.ts): an agent is told to fetch them in turn and wait out a 503.
+  assert((answer['notes'] as string[]).some((note) => note.includes('one after another') && note.includes('Retry-After')), JSON.stringify(answer['notes']))
   await client.close()
 })
 

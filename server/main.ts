@@ -9409,7 +9409,7 @@ if (AGENT_MCP) {
     values: !restrictions.get(source)?.scoped && AGENT_MCP_VALUES,
     version: PACKAGE_VERSION,
     sceneGraph: async (world: WorldProject) => {
-      const result = await loadSceneInput(world)
+      const result = await loadSceneInput(world, agentGraphReaders)
       return projectSceneGraph(result.world, result.tags)
     },
   })
@@ -10231,10 +10231,13 @@ async function exportTagsForScan(scan: ScanManifest): Promise<ScanTags> {
 
 // Resolve the same visible nodes as a tagged download, one GLB at a time. A candidate never supplies
 // its own frame, world, identity or Earth coordinates. A scan moving between Places is excluded here too.
-let graphReaders = 0
-async function loadSceneInput(world: WorldProject) {
-  if (graphReaders >= 2) throw new SceneGraphError(503, 'Another graph is loading. Retry shortly.')
-  graphReaders++
+// The editor's routes load two graphs at once. The agent server's query_scene_graph has its own single slot, so an
+// agent key that loops it is answered busy and never takes the editor's.
+const graphReaders = createIngestSlots(2)
+const agentGraphReaders = createIngestSlots(1)
+async function loadSceneInput(world: WorldProject, readers = graphReaders) {
+  const giveBack = readers.take()
+  if (!giveBack) throw new SceneGraphError(503, 'Another graph is loading. Retry shortly.')
   try {
     const tags: SceneTag[] = []
     const scans: ScanManifest[] = []
@@ -10256,7 +10259,7 @@ async function loadSceneInput(world: WorldProject) {
     }
     for (const scan of scans) if (!(await available(scan))) throw new SceneGraphError(409, 'Scan membership changed. Reload the scene.')
     return {world: {...world,scans},tags}
-  } finally { graphReaders-- }
+  } finally { giveBack() }
 }
 
 app.post('/worlds/:slug/scene-graph/publish', async c => {
