@@ -99,6 +99,36 @@ test('an upload is written to tmp while it arrives, stored byte for byte, and tm
   }
 })
 
+test('delete-all leaves an upload being taken, which is then stored', async () => {
+  const server = await startServer()
+  try {
+    const glb = new Uint8Array(randomBytes(2_000_000))
+    let cleared = { status: 0, text: '' }
+    let taking: string[] = []
+    let leftThen: string[] = []
+    const reply = await rawUpload(server, { 'Content-Type': MULTIPART, 'Transfer-Encoding': 'chunked' }, [
+      filePartHead('file', 'taken.glb'),
+      glb.subarray(0, 1_000_000),
+      glb.subarray(1_000_000),
+      textPart('metadata', '{}') + CLOSE,
+    ], async (index) => {
+      if (index !== 2) return
+      for (let n = 0; n < 200 && (await leftInTmp(server)).length === 0; n++) await new Promise((resolve) => setTimeout(resolve, 25))
+      taking = await leftInTmp(server)
+      cleared = await server.request('DELETE', '/scans?confirm=delete-all')
+      leftThen = await leftInTmp(server)
+    })
+    assertEquals(taking.length, 1, 'the upload was being written')
+    assertEquals([cleared.status, leftThen], [200, taking], `delete-all left it: ${cleared.text}`)
+    assertEquals(reply.status, 200, `${reply.text}\n${server.log()}`)
+    const { filename } = JSON.parse(reply.text) as { filename: string }
+    assertEquals(new Uint8Array(await fs.readFile(`${server.scansDir}/${filename}`)), glb, 'stored byte for byte')
+    assertEquals(await leftInTmp(server), [])
+  } finally {
+    await server.stop()
+  }
+})
+
 test('the route answers as it did: 413 past the cap, 400 with no file, 500 for a body it cannot read', async () => {
   const server = await startServer({ UPLOAD_MAX_SCAN_BYTES: '200000' })
   try {

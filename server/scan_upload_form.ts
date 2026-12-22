@@ -48,6 +48,11 @@ export interface ScanUploadFormOptions {
   fileField: string
   /** The text fields the route reads. */
   textFields: readonly string[]
+  /**
+   * The names in `tmpDir` of the uploads being taken now, which delete-all leaves (server/scan_deletion.ts). This
+   * upload's own name is in it while its file is there.
+   */
+  inFlight?: Set<string>
 }
 
 /** A part sent as a file under a name the route reads as text. Its bytes are not kept. */
@@ -66,7 +71,9 @@ export async function readScanUploadForm(req: Request, options: ScanUploadFormOp
     return form && { get: (name) => form.get(name), crops: () => cropsOfForm(form) }
   }
   await fs.mkdir(options.tmpDir, { recursive: true })
-  const path = `${options.tmpDir}/upload-scan-${Date.now()}-${randomUUID().slice(0, 8)}.glb`
+  const name = `upload-scan-${Date.now()}-${randomUUID().slice(0, 8)}`
+  const path = `${options.tmpDir}/${name}.glb`
+  options.inFlight?.add(name)
   try {
     let named = false
     const form = await streamFormToDisk(req, {
@@ -106,5 +113,6 @@ export async function readScanUploadForm(req: Request, options: ScanUploadFormOp
     }
   } finally {
     await fs.rm(path, { force: true })
+    options.inFlight?.delete(name)
   }
 }

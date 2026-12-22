@@ -1579,6 +1579,7 @@ app.post('/upload-scan', async (c) => {
     tmpDir: `${SCANS_DIR}/${INGEST_TMP_DIR}`,
     fileField: 'file',
     textFields: ['metadata', ROOM_PLAN_PART],
+    inFlight: ingestsInFlight,
   })
   if (!form) return c.json({ error: `scan exceeds ${UPLOAD_MAX_SCAN_BYTES} bytes`, maxBytes: UPLOAD_MAX_SCAN_BYTES }, 413)
   const file = form.get('file')
@@ -3699,7 +3700,8 @@ const ingestSlots = createIngestSlots(INGEST_MAX_CONCURRENT)
 app.use('/ingest-video', ingestSlotGuard(ingestSlots))
 app.use('/ingest-photos', ingestSlotGuard(ingestSlots))
 
-// The names in the scans folder's tmp/ of the uploads being taken now: delete-all leaves those (server/scan_deletion.ts).
+// The names in the scans folder's tmp/ of the uploads being taken now, the ingests' and /upload-scan's: delete-all
+// leaves those (server/scan_deletion.ts).
 const ingestsInFlight = new Set<string>()
 const ingestInFlight = (name: string): boolean => [...ingestsInFlight].some((stem) => name === stem || name.startsWith(`${stem}.`))
 
