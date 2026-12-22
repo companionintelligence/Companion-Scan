@@ -74,7 +74,7 @@ async function makePlace(server: RunningServer, name: string, scans: string[], w
   const place = made.json<{ projectId: string; areas: Array<{ areaId: string }> } & Record<string, unknown>>()
   for (const filename of scans) await putScan(server, filename, place.projectId)
   const slug = `project-${place.projectId}`
-  assertEquals((await server.get(`/worlds/${slug}`)).status, 200, `the world of ${name} is built on first read\n${server.log()}`)
+  assertEquals((await server.get(`/worlds/${slug}`, who)).status, 200, `the world of ${name} is built on first read\n${server.log()}`)
   return { projectId: place.projectId, record: place, slug, areaId: place.areas[0]!.areaId, tokens: await worldTokens(server, slug) }
 }
 
