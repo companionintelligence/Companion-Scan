@@ -121,8 +121,13 @@ export function registerQrSignIn(app: Hono, deps: Dependencies) {
       const deviceCode = generateDeviceCode()
       const entry: Invitation = { mode, issuer, userCode: '', expires: time + 300_000, state: 'claimed',
         client: 'browser', deviceHash: digest(deviceCode) }
-      invites.set(digest(generateDeviceCode()), entry)
-      return browserGrant(entry, deviceCode)
+      // Held in the pool while the grant is asked for. Let go if none comes: a start that failed must not keep one of
+      // the 64 places for its five minutes, or one address could fill them all and refuse every QR sign-in.
+      const key = digest(generateDeviceCode())
+      invites.set(key, entry)
+      const answer = await browserGrant(entry, deviceCode)
+      if (!entry.grant) invites.delete(key)
+      return answer
     }
     if (web) {
       if (!session?.sid || session.exp * 1000 <= time || isSessionRevoked(session.sid)) return c.json({ error: 'sign_in' }, 401)
@@ -183,11 +188,12 @@ export function registerQrSignIn(app: Hono, deps: Dependencies) {
       return c.json({ deviceCode, match: entry.match, expiresIn: remaining(entry) })
     }
 
-    if (!polls.allow(address, time)) return limited()
-    if (typeof body.deviceCode !== 'string' || !opaque.test(body.deviceCode)) return expired()
-    const hash = digest(body.deviceCode)
-    const entry = Array.from(invites.values()).find(e => e.deviceHash === hash)
-    if (!entry) return expired()
+    // Charged only to a request that names no live sign-in, as the shell exchange and the device token polls are: a
+    // stranger who shares the client's budget key (one /64 of a Wi-Fi) cannot name a live code (43 random characters),
+    // so spending the budget must not turn that sign-in away.
+    const hash = typeof body.deviceCode === 'string' && opaque.test(body.deviceCode) ? digest(body.deviceCode) : null
+    const entry = hash === null ? undefined : Array.from(invites.values()).find(e => e.deviceHash === hash)
+    if (!entry || hash === null) return polls.allow(address, time) ? expired() : limited()
     if (action === 'cancel') {
       entry.state = 'cancelled'
       delete entry.deviceHash

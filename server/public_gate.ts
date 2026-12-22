@@ -114,12 +114,35 @@ export function isPrivateAddress(address: string): boolean {
 /** How many leading bits of an IPv6 address name one host's network: a /64, the least a network hands a host. */
 const IPV6_HOST_GROUPS = 4
 
+/** The eight groups of an IPv6 address, as numbers. */
+function ipv6Groups(address: string): number[] {
+  // The shortest spelling holds at most one `::`, standing for the zero groups that make the address eight groups long.
+  const [head = '', tail] = shortestIPv6(address).split('::')
+  const left = head === '' ? [] : head.split(':')
+  const right = tail === undefined || tail === '' ? [] : tail.split(':')
+  const groups = tail === undefined ? left : [...left, ...Array<string>(8 - left.length - right.length).fill('0'), ...right]
+  return groups.map((group) => Number.parseInt(group, 16))
+}
+
+/**
+ * The IPv4 client a translated IPv6 address stands for, else null: NAT64's well-known prefix (`64:ff9b::203.0.113.7`)
+ * carries it in its last 32 bits, a Teredo address (2001::/32) in its last 32 bits inverted. Each of these prefixes
+ * holds every IPv4 client of one translator or relay in a single /64.
+ */
+function translatedIPv4(groups: readonly number[]): string | null {
+  const v4 = (high: number, low: number) => `${high >> 8}.${high & 255}.${low >> 8}.${low & 255}`
+  const [g0, g1, g2, g3, g4, g5, g6 = 0, g7 = 0] = groups
+  if (g0 === 0x64 && g1 === 0xff9b && g2 === 0 && g3 === 0 && g4 === 0 && g5 === 0) return v4(g6, g7)
+  if (g0 === 0x2001 && g1 === 0) return v4(g6 ^ 0xffff, g7 ^ 0xffff)
+  return null
+}
+
 /**
  * The key a per-address budget counts `address` under: the sign-in routes' (device_sign_in.ts, qr_sign_in.ts,
  * portal_pairing.ts, the shell exchange in portal_auth.ts) and POST /client-logs' (main.ts). An address is its own key,
  * except:
  *  - an IPv4-mapped IPv6 address (`::ffff:203.0.113.7`) counts as the IPv4 address it carries, the same client whichever
- *    way the socket or a proxy wrote it;
+ *    way the socket or a proxy wrote it, as does a NAT64 or Teredo one (translatedIPv4, above);
  *  - any other IPv6 address that is not private (above) counts under its /64, written `2001:db8:1:2::/64`. A network
  *    gives one host a whole /64 and the host may send from any address in it, so keyed on the address itself one host
  *    could take as many budgets as it liked and fill the pools they guard.
@@ -133,12 +156,11 @@ export function budgetKey(address: string): string {
   const v4 = mappedIPv4(bare)
   if (v4 !== null) return v4
   if (isPrivateAddress(bare)) return address
-  // The shortest spelling holds at most one `::`, standing for the zero groups that make the address eight groups long.
-  const [head = '', tail] = shortestIPv6(bare).split('::')
-  const left = head === '' ? [] : head.split(':')
-  const right = tail === undefined || tail === '' ? [] : tail.split(':')
-  const groups = tail === undefined ? left : [...left, ...Array<string>(8 - left.length - right.length).fill('0'), ...right]
-  return `${shortestIPv6(`${groups.slice(0, IPV6_HOST_GROUPS).join(':')}::`)}/64`
+  const groups = ipv6Groups(bare)
+  const carried = translatedIPv4(groups)
+  if (carried !== null) return carried
+  const prefix = groups.slice(0, IPV6_HOST_GROUPS).map((group) => group.toString(16)).join(':')
+  return `${shortestIPv6(`${prefix}::`)}/64`
 }
 
 /** What the gate needs of forwarded.ts's reading of a request: the client's address, and whether the peer is trusted. */

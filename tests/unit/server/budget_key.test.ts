@@ -46,6 +46,14 @@ test('budgetKey: an IPv4-mapped IPv6 address counts as its IPv4 address, written
   assertEquals(budgetKey('203.0.113.7'), '203.0.113.7', 'an IPv4 address is its own key')
 })
 
+test('budgetKey: a NAT64 or Teredo address counts as the IPv4 client it stands for, not as its translator\'s /64', () => {
+  assertEquals(budgetKey('64:ff9b::203.0.113.7'), '203.0.113.7')
+  assertEquals(budgetKey('64:ff9b::cb00:7108'), '203.0.113.8', 'the next IPv4 client of that translator has a key of its own')
+  // RFC 4380's example: a client at 192.0.2.45 behind the relay 65.54.227.120.
+  assertEquals(budgetKey('2001:0:4136:e378:8000:63bf:3fff:fdd2'), '192.0.2.45')
+  assertEquals(budgetKey('64:ff9b:1::1'), '64:ff9b:1::/64', 'only the well-known /96 is read as NAT64')
+})
+
 test('budgetKey: loopback and private addresses keep their own key, as before', () => {
   for (const address of ['::1', 'fe80::1', 'fe80::1%en0', 'fd7a:115c:a1e0::4e33:a14', 'fd7a:115c:a1e0::4e33:a15', 'fc00::1',
     '127.0.0.1', '10.0.0.1', '192.168.1.21', '100.83.10.20']) {
@@ -200,6 +208,38 @@ test('QR polls (POST /authenticate/pair/token): four addresses of one /64 share 
   const send: Send = (address) => Promise.resolve(t.app.request(`${BASE}/authenticate/pair/token`,
     json({ deviceCode: 'x'.repeat(43) }), from(address)))
   await assertOneBudgetPerSlash64('QR polls', send, await oneAddressBudget(send, ONE_IPV4, 960))
+})
+
+test('QR polls naming a live code are never refused for the budget a stranger in the same /64 spent', async () => {
+  const t = makeApp()
+  const start = await t.app.request(`${BASE}/authenticate/pair/start`,
+    json({}, { cookie: await sessionCookie(), origin: BASE, 'x-scan-pair': '1' }), from(ONE_IPV4))
+  assertEquals(start.status, 200, 'the owner\'s QR')
+  const { invite } = await start.json() as { invite: string }
+  const join = await t.app.request(`${BASE}/authenticate/pair/join`, json({ invite, client: 'phone' }), from(ONE_SLASH_64[0]!))
+  assertEquals(join.status, 200, 'the phone joins')
+  const { deviceCode } = await join.json() as { deviceCode: string }
+  const junk: Send = (address) => Promise.resolve(t.app.request(`${BASE}/authenticate/pair/token`,
+    json({ deviceCode: 'x'.repeat(43) }), from(address)))
+  await oneAddressBudget(junk, ONE_SLASH_64[1]!, 960)
+  assertEquals(await statusOf(junk, ONE_SLASH_64[3]!), 429, 'junk from the /64 is refused once it spent the budget')
+  const live = await t.app.request(`${BASE}/authenticate/pair/token`, json({ deviceCode }), from(ONE_SLASH_64[2]!))
+  assertEquals(live.status, 202, 'the phone\'s own poll waits for approval, not 429')
+})
+
+test('QR browser starts whose grant fails give their place in the pool back', async () => {
+  const t = makeApp()
+  const send: Send = (address) => Promise.resolve(t.app.request(`${BASE}/authenticate/pair/browser`,
+    json({ mode: 'server' }, { origin: BASE, 'x-scan-pair': '1' }), from(address)))
+  // Twenty starts a minute from one address for four minutes, inside the invites' five: past the first twenty, the
+  // device code budget turns each grant away. Kept, those starts would hold all 64 places.
+  for (let minute = 0; minute < 4; minute++) {
+    for (let i = 0; i < 20; i++) await statusOf(send, ONE_IPV4)
+    t.clock.ms += 60_001
+  }
+  const start = await t.app.request(`${BASE}/authenticate/pair/start`,
+    json({}, { cookie: await sessionCookie(), origin: BASE, 'x-scan-pair': '1' }), from(NEXT_SLASH_64))
+  assertEquals(start.status, 200, 'a signed-in owner still gets a QR')
 })
 
 test('the pairing page (/authenticate/portal-pairing): four addresses of one /64 share one budget', async () => {
