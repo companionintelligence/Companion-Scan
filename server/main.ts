@@ -2031,7 +2031,6 @@ for (const file of Object.keys(ROOM_EXPORTS) as RoomExport[]) {
       let bytes: Uint8Array
       if (format === 'capture' || format === 'estimate') {
         if (format === 'estimate' && !mapEnabled()) return gone()
-        const caller = await requestOwner(c)
         const authorized = async () => {
           const index = await loadSessionIndex(SESSIONS_DIR)
           const record = index.byGlb.get(filename)
@@ -2041,7 +2040,12 @@ for (const file of Object.keys(ROOM_EXPORTS) as RoomExport[]) {
           if (!dir || !(await fs.lstat(dir)).isDirectory()) return null
           // readScanMeta merges the session into the sidecar, hiding a missing reverse link.
           const scan = await readScanSidecar(filename)
-          return scan && canExportCapture(filename, id, record, scan, caller, SESSION_GUARD_ON) ? dir : null
+          if (!scan || !canExportCapture(filename, id, record, scan)) return null
+          // The archive holds the walk's photos, poses and lenses, so it goes to whoever reads those one at a time: the
+          // photo route's check. A route under the session guard sees a Companion session or nothing, so on a signed-in
+          // server any allowed account; on an open server anyone. A Place's link stops at the guard, as it does for the
+          // pose track and the session record.
+          return await keyframeDenial(c, id) ? null : dir
         }
         const dir = await authorized()
         if (!dir) return gone()
