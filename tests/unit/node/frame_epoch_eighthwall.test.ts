@@ -400,10 +400,10 @@ test('stop() takes the page listener away, and a later session starts an epoch o
   assert.equal(s.events[s.events.length - 1].cause, 'resumed')
 })
 
-// ─── The mock engine's frames, which carry no frame time ───────────────────
+// ─── Fallback when a hook omits the frame time ────────────────────────────
 
 test('frames with no engine frame time are timed by the page clock, and a jump is still seen', async (t) => {
-  // public/test-fixtures/xr8-mock.js calls onUpdate({ processCpuResult }) and nothing else.
+  // Omit the timestamp here even though the scripted XR8 walkthrough supplies one.
   const s = await session(t)
   for (let i = 0; i < 3; i++) s.play({ tMs: 0, status: 'NORMAL', engineClock: false })
   s.play({ tMs: 0, x: 0.5, status: 'NORMAL', engineClock: false })
