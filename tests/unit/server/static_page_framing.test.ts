@@ -124,6 +124,8 @@ describe('static page framing, sign-in on', () => {
     const policy = reply.headers.get('content-security-policy') ?? ''
     assertStringIncludes(policy, "frame-ancestors 'none'")
     assert(!policy.includes(FRAME_ANCESTORS), `not loosened to 'self': ${policy}`)
+    // A browser that reads only X-Frame-Options gets the same answer, not the static handler's SAMEORIGIN.
+    assertEquals(reply.headers.get('x-frame-options'), 'DENY')
   })
 })
 
@@ -180,7 +182,8 @@ describe('static page framing, `vite preview` (deploy/systemd/cscan-web.service 
   const env = { TAILSCALE_HOSTNAME: process.env.TAILSCALE_HOSTNAME, API_TARGET: process.env.API_TARGET }
   before(async () => {
     // Sign-in on, so the proxy has a page of the API's own to pass through: the code sign-in's, which refuses every frame.
-    api = await startServer(SIGN_IN_ON)
+    // The same bundle, so the API's own answer for the pairing page is there to hold vite.config.ts's copy of its rule to.
+    api = await startServer({ ...SIGN_IN_ON, STATIC_DIR: bundle })
     root = await makeTempDir({ prefix: 'static-framing-vite-' })
     const config = await repoConfigIn(root, api)
     vite = await preview({
@@ -213,8 +216,46 @@ describe('static page framing, `vite preview` (deploy/systemd/cscan-web.service 
     }
   })
 
-  test('so does every other page of the build', async () => {
-    for (const page of pages) assertViteFramedBySelfOnly(await askVite(port, 'GET', `/${page}`), `/${page}`)
+  test('so does every other page of the build but the pairing page', async () => {
+    for (const page of pages.filter((page) => page !== 'pair.html')) {
+      assertViteFramedBySelfOnly(await askVite(port, 'GET', `/${page}`), `/${page}`)
+    }
+  })
+
+  test("the pairing page, at every spelling Vite serves it by, refuses every frame with the API's own headers for it", async () => {
+    const own = await api.get('/pair.html')
+    assertEquals(own.status, 200)
+    for (const path of ['/pair.html', '/pair', '/pair.html/', '/pair%2Ehtml', '/x/../pair.html', '/pair.html?invite=x']) {
+      const answer = await askVite(port, 'GET', path)
+      assertEquals(answer.status, 200, path)
+      assertStringIncludes(String(answer.headers['content-type'] ?? ''), 'text/html', path)
+      for (const name of ['content-security-policy', 'x-frame-options', 'referrer-policy']) {
+        assertEquals(answer.headers[name], own.headers.get(name) ?? undefined, `${path}: ${name}`)
+      }
+      assertStringIncludes(String(answer.headers['content-security-policy']), "frame-ancestors 'none'", path)
+    }
+  })
+
+  test('a page asked for again with the ETag of the copy the browser holds (a 304) carries the same headers', async () => {
+    // The browser keeps the headers of its copy on a 304, so one without them would leave that copy frameable.
+    const ask304 = async (path: string) => {
+      const etag = String((await askVite(port, 'GET', path)).headers.etag ?? '')
+      assert(etag !== '', `${path}: an ETag to ask with`)
+      const answer = await askVite(port, 'GET', path, { 'If-None-Match': etag })
+      assertEquals(answer.status, 304, path)
+      return answer
+    }
+    for (const path of ['/', '/index.html', '/editor', '/viewer.html', '/places/no-such-page']) {
+      const answer = await ask304(path)
+      assertEquals(answer.headers['content-security-policy'], FRAME_ANCESTORS, `${path}: Content-Security-Policy`)
+      assertEquals(answer.headers['x-frame-options'], X_FRAME_OPTIONS, `${path}: X-Frame-Options`)
+    }
+    assertStringIncludes(String((await ask304('/pair.html')).headers['content-security-policy']), "frame-ancestors 'none'")
+    for (const path of ['/assets/index-3f9a1c.js', '/brand-mark.svg']) {
+      const answer = await ask304(path)
+      assertEquals(answer.headers['content-security-policy'], undefined, path)
+      assertEquals(answer.headers['x-frame-options'], undefined, path)
+    }
   })
 
   test('a HEAD of the editor carries the same headers', async () => {

@@ -58,6 +58,8 @@ export function registerQrSignIn(app: Hono, deps: Dependencies) {
   app.use('/pair.html', async (c, next) => {
     await next()
     c.header('Content-Security-Policy', "frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+    // Over the static handler's SAMEORIGIN, so a browser that reads only X-Frame-Options refuses every frame too.
+    c.header('X-Frame-Options', 'DENY')
     c.header('Referrer-Policy', 'same-origin')
   })
   app.use('/authenticate/pair/*', async (c, next) => {

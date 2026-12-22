@@ -336,15 +336,35 @@ const PAGE_FRAME_HEADERS: Readonly<Record<string, string>> = {
   'Content-Security-Policy': "frame-ancestors 'self'",
   'X-Frame-Options': 'SAMEORIGIN',
 }
+// The pairing page is a file of the bundle here, so the rule qr_sign_in.ts sets over the static handler's answer for it
+// never reaches it through the proxy. This is a copy of that rule, which refuses every frame: a hidden frame of it could
+// steer the owner's click onto Approve. The same test holds it equal to the API's answer for /pair.html.
+const PAIRING_PAGE_HEADERS: Readonly<Record<string, string>> = {
+  'Content-Security-Policy': "frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+  'X-Frame-Options': 'DENY',
+  'Referrer-Policy': 'same-origin',
+}
+
+/**
+ * The file an address names, as Vite's file server opens it: decoded, with `.` and `..` resolved, without a trailing
+ * slash and in lower case (a macOS disk opens /PAIR.HTML as pair.html). /pair%2Ehtml and /pair.html/ are the pairing page.
+ */
+function servedPagePath(url: string): string {
+  const raw = url.split('?')[0] ?? ''
+  let decoded = raw
+  try { decoded = decodeURI(raw) } catch { /* sirv serves an address it cannot decode as sent */ }
+  return path.posix.normalize(decoded).replace(/\/+$/, '').toLowerCase()
+}
 
 function pageFrameHeaders() {
   type Reply = {
+    statusCode: number
     getHeader(name: string): unknown
     setHeader(name: string, value: string): void
     writeHead(...args: unknown[]): unknown
   }
-  type Middleware = (req: unknown, res: Reply, next: () => void) => void
-  const frameRule: Middleware = (_req, res, next) => {
+  type Middleware = (req: { url?: string }, res: Reply, next: () => void) => void
+  const frameRule: Middleware = (req, res, next) => {
     const writeHead = res.writeHead
     // Every answer's head goes out through writeHead: sirv's with its headers in the call, the others' set before it
     // (an answer that only calls end() reaches it too). Whether it is a page is known only then.
@@ -353,9 +373,15 @@ function pageFrameHeaders() {
         Record<string, unknown> | undefined
       const header = (name: string) => res.getHeader(name)
         ?? Object.entries(given ?? {}).find(([key]) => key.toLowerCase() === name.toLowerCase())?.[1]
-      const page = /^text\/html\b/i.test(String(header('Content-Type') ?? ''))
+      // By now /editor and the page fallback have made the address the page's own file.
+      const file = servedPagePath(req.url ?? '')
+      // A 304 names no type. The browser keeps the headers of the copy it holds, so a page's 304 carries the rule too,
+      // or a copy from before it stays frameable: Home's ETag is a hash of its content, the same after a rebuild.
+      const status = typeof args[0] === 'number' ? args[0] : res.statusCode
+      const page = /^text\/html\b/i.test(String(header('Content-Type') ?? '')) || (status === 304 && file.endsWith('.html'))
       if (page && Object.keys(PAGE_FRAME_HEADERS).every((name) => header(name) === undefined)) {
-        for (const [name, value] of Object.entries(PAGE_FRAME_HEADERS)) res.setHeader(name, value)
+        const rule = file === '/pair.html' ? PAIRING_PAGE_HEADERS : PAGE_FRAME_HEADERS
+        for (const [name, value] of Object.entries(rule)) res.setHeader(name, value)
       }
       return writeHead.apply(this, args)
     }
