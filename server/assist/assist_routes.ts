@@ -46,7 +46,7 @@ import { SESSION_ID_RE } from '../session_id.ts'
 import { loadSessionIndex, type SessionIndex } from '../scan_index.ts'
 import { thingLikesForScan } from '../thing_match.ts'
 import { readSidecarDetections } from '../world/sidecar_detections.ts'
-import { activeMemberForToken, worldRequestTokens } from '../world/world_access.ts'
+import { agentMemberForToken, worldRequestTokens } from '../world/world_access.ts'
 import { scanProjectId } from '../world/world_membership.ts'
 import { redactForAssist } from './assist_redaction.ts'
 
@@ -153,7 +153,8 @@ async function open(c: Context, deps: AssistRouteDeps): Promise<Opened | Respons
   if (slug !== safeSlug(slug)) return c.json({ error: REFUSED }, 403)
   const file = await readWorldFile(`${deps.worldsDir}/${slug}.json`)
   if (file.state !== 'read') return c.json({ error: REFUSED }, 403)
-  const member = activeMemberForToken(file.world, token)
+  // The view link's token or a legacy agent key: these reads are an agent surface, as the agent MCP server is.
+  const member = agentMemberForToken(file.world, token)
   if (!member) return c.json({ error: REFUSED }, 403)
   if (member.role !== 'viewer') {
     return c.json({ error: 'An assist read takes a viewer token only, never one that can write or share.' }, 403)

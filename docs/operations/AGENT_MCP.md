@@ -49,7 +49,7 @@ Keep the public login in place. Route the private listener to the same Scan proc
 | `AGENT_MCP_PRIVATE=1` | Scoped grants for one named Place. Wins if both switches are set. Rejects old viewer credentials, Unassigned, and keys in URLs. |
 | `AGENT_MCP=1` alone | Compatibility mode. Older shared viewer credentials still work. Migrate each client before switching to private-only mode. |
 | `AGENT_MCP_URL_KEYS=1` | Legacy URL credentials only. A private key in a URL is always rejected. |
-| `AGENT_MCP_PHOTOS=1`, `AGENT_MCP_VALUES=1` | Additional legacy permissions. Scoped keys always exclude camera photos and prices. Spatial keys can fetch redacted geometry without photos, prices or GPS. A legacy key is held to the same two switches on the Place's own routes: no keyframe and no `/frames` without photos, no values in `/inventory` without values. With `AGENT_MCP_PRIVATE=1` it gets neither there, whatever the two switches say. |
+| `AGENT_MCP_PHOTOS=1`, `AGENT_MCP_VALUES=1` | Additional legacy permissions. Scoped keys always exclude camera photos and prices. Spatial keys can fetch redacted geometry without photos, prices or GPS. These switches apply on this endpoint only. A legacy key opens none of the Place's own routes and no keyframe by its address. |
 
 Checks live in `tests/unit/server/agent_mcp_key_routes.test.ts`, `tests/unit/node/agent_setup.test.ts`, `tests/mock-agents-page-app-server.spec.ts` and `tests/mock-editor-frame-tags.spec.ts`.
 
@@ -65,7 +65,7 @@ its test (the same two tests).
 - An owner or editor sends `POST /worlds/<place>/members` with e.g. `{"days":7,"label":"Hermes","scope":"facts"}`. Choose `facts` or `spatial`. The response includes a single-use display of the bearer secret. Scan stores the SHA-256 digest. Only MCP reads accept the secret. Editor, session, photo and upload requests need separate credentials.
 - `GET /worlds/<place>/members` returns the preview and scoped key records without credentials. Last use records successful authentication. It is a bounded, in-process indicator that resets on restart.
 - An owner sends `POST /worlds/<place>/members/<memberId>/revoke`. Each request rechecks the credential. An expired or revoked key alone yields HTTP 401. So does a key made by a signed-in account, or with a link such an account made, once a restart without that account on `PORTAL_OIDC_ALLOWED_EMAILS` has taken it off the allowlist (README, "Making a world and whose its tokens are"). A request containing multiple scoped keys uses the most restrictive data permissions. Use one per connection.
-- Compatibility grants omit `scope`. Legacy keys and share links use the old member rules. Avoid issuing either as an agent credential on a new installation.
+- Compatibility grants omit `scope`. Share links use the old member rules. A legacy key works only on this endpoint and the [scan assist](../../subsystems/scan-assist/README.md) reads: the Place's own routes and its photos refuse it, as they refuse a scoped key. Avoid issuing either as an agent credential on a new installation.
 
 See `tests/unit/server/agent_mcp_keys.test.ts` and `tests/unit/server/agent_mcp_key_routes.test.ts`.
 

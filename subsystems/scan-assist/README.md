@@ -87,8 +87,9 @@ To read a second Place, register a second server with its own id and token.
   `GET /worlds/project-<id>` would, with new member tokens.
 - **No write path.** The MCP server sends only `GET`, only to the two assist reads, and follows no redirect. The tool
   annotations say read-only, but the code is what holds it, not the annotations.
-- **The token is still a viewer token.** Whoever holds it can also read that Place's world, its frames and its export
-  through the ordinary routes. On an install without strict world auth, anyone who can reach the server can already
+- **The token is still a viewer token.** Whoever holds the view link's token can also read that Place's world, its
+  frames and its export through the ordinary routes. An agent key cannot: it opens only these reads and the agent MCP
+  endpoint. On an install without strict world auth, anyone who can reach the server can already
   do far more with no token at all (README, Strict world authorisation); this server does not change that.
 - **Revoking it.** Give the assistant an agent key of its own: a viewer member that expires, which an editor can make and
   the owner can revoke (`POST /worlds/project-<id>/members`, then `.../members/<memberId>/revoke`; see

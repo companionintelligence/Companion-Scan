@@ -37,7 +37,7 @@ import { createHash } from 'node:crypto'
 import type { MemberRole, WorldMember, WorldProject } from '../../src/world/types.ts'
 import { NEEDS_SESSION } from '../portal_auth.ts'
 import type { ScanOwner } from '../scan_owner.ts'
-import { creatorLeft } from './world_members.ts'
+import { creatorLeft, isLinkMember } from './world_members.ts'
 
 export const ROLE_RANK: Record<MemberRole, number> = {
   scanner: 0,
@@ -67,9 +67,22 @@ export function worldRequestTokens(queryToken: string | undefined | null, author
 
 /**
  * The member a token names, if it is one of this world's and is neither revoked nor expired, nor made by an account that
- * has left the allowlist (`creatorLeft`, ./world_members.ts).
+ * has left the allowlist (`creatorLeft`, ./world_members.ts). An agent's key is never one, so it opens no world route and
+ * no photo: a scoped key is found by its own grant (./agent_grants.ts) and a legacy agent key by `agentMemberForToken`,
+ * on the agent surfaces alone.
  */
 export function activeMemberForToken(world: Pick<WorldProject, 'members'>, token: string | null | undefined, now = Date.now()): WorldMember | null {
+  const member = agentMemberForToken(world, token, now)
+  return member && isLinkMember(member) ? member : null
+}
+
+/**
+ * The member a token names on the agent surfaces, the agent MCP server (server/agent_mcp/mcp_server.ts `agentKeyFor`) and
+ * the scan assist reads (server/assist/assist_routes.ts). These take what `activeMemberForToken` takes plus a legacy agent
+ * key, a viewer member that expires (./world_members.ts). A scoped key is not one here either: its grant is found by its
+ * own hash.
+ */
+export function agentMemberForToken(world: Pick<WorldProject, 'members'>, token: string | null | undefined, now = Date.now()): WorldMember | null {
   if (!token) return null
   return world.members.find((member) => {
     if (member.agentScope || member.token !== token || member.revokedAt || creatorLeft(member)) return false

@@ -12,7 +12,7 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 
 import { redactForAssist } from '../../../server/assist/assist_redaction.ts'
 import { agentCanRead, agentKeyFor, handleAgentMcpRequest, type PlaceSource } from '../../../server/agent_mcp/mcp_server.ts'
-import { activeMemberForToken } from '../../../server/world/world_access.ts'
+import { activeMemberForToken, agentMemberForToken } from '../../../server/world/world_access.ts'
 import {
   AGENT_KEY_DAYS_DEFAULT,
   AGENT_KEY_DAYS_MAX,
@@ -55,10 +55,11 @@ test('an agent key is one more viewer member, which expires, and opens the Place
   assertEquals([key.role, key.label, key.expiresAt], ['viewer', 'Claude Desktop', new Date(NOW + 30 * DAY).toISOString()])
   assert(/^viewer-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(key.token), 'the shape every member token has')
   assertEquals(world.members.length, 6)
-  assertEquals(activeMemberForToken(world, key.token, NOW)?.memberId, key.memberId)
+  assertEquals(agentMemberForToken(world, key.token, NOW)?.memberId, key.memberId)
+  assertEquals(activeMemberForToken(world, key.token, NOW), null, 'an agent surface opens with it, no world route does')
   assertEquals(agentCanRead(world, [key.token], NOW + 30 * DAY - 1), true)
   assertEquals(agentCanRead(world, [key.token], NOW + 30 * DAY), false, 'expired at its expiry')
-  assertEquals(activeMemberForToken(world, key.token, NOW + 31 * DAY), null, 'every route refuses it, not just the agent endpoint')
+  assertEquals(agentMemberForToken(world, key.token, NOW + 31 * DAY), null, 'the scan assist reads refuse it too, not just the agent endpoint')
 })
 
 test("an agent key is never handed out as the Place's view-only link", () => {

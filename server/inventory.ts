@@ -379,36 +379,6 @@ export function buildInventory(
   return rows.sort(compareRows)
 }
 
-/** What a caller is not given of the rows: their photos and objects' values. */
-export interface InventoryWithheld {
-  photos: boolean
-  values: boolean
-}
-
-/** The facts that make a value: the amount and the currency it is in. */
-const VALUE_FACTS = ['estimatedValue', 'currency'] as const satisfies readonly ObjectFactKey[]
-
-function withoutValue<T extends ObjectFacts | ObjectFactSources>(facts: T | null): T | null {
-  if (!facts) return facts
-  const kept = { ...facts }
-  for (const key of VALUE_FACTS) delete kept[key]
-  return kept
-}
-
-/**
- * The rows without what `withheld` names: each row's photos, or each object's value and currency (taken out of its facts
- * and its fact sources). An agent's key reads the inventory under the agent MCP server's switches (server/main.ts
- * `agentKeyWithholds`, AGENT_MCP_PHOTOS and AGENT_MCP_VALUES). Withholding nothing gives the rows as they are.
- */
-export function inventoryWithout(rows: InventoryRow[], withheld: InventoryWithheld): InventoryRow[] {
-  if (!withheld.photos && !withheld.values) return rows
-  return rows.map((row) => ({
-    ...row,
-    ...(withheld.photos ? { photos: [] } : {}),
-    ...(withheld.values ? { facts: withoutValue(row.facts), factSources: withoutValue(row.factSources) } : {}),
-  }))
-}
-
 // ─── CSV ────────────────────────────────────────────────────────────────────
 
 const CSV_COLUMNS = [
