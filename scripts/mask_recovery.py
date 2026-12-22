@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import base64
+from concurrent.futures import ThreadPoolExecutor
 import io
 
 import numpy as np
@@ -116,6 +117,32 @@ def staged_foliage_crops(labels, items, width, height):
     return crops
 
 
+def detail_crops(labels, items, width, height, *, staged=False):
+    """Bound the extra search to a visible utility run or a rocky understory."""
+    if min(width, height) < 128 or max(width, height) > 1600:
+        return []
+    subjects = [it for it in items if not it.get("review") and not it.get("confirmation")]
+    kinds = [it["label"] for it in subjects]
+    if "pipe" in labels and kinds.count("pipe") >= 2:
+        # Avoid magnifying the centre when all runs are peripheral.
+        if not staged and not any(it["label"] == "pipe" and it["bboxPx"][2] >= width / 3
+                                  and it["bboxPx"][0] <= 2 * width / 3 for it in subjects):
+            return []
+        return [((round(width / 4), round(height / 4), round(.75 * width), round(.75 * height)),
+                 {"pipe": "pipe"})]
+    if "moss" in labels and "moss" not in kinds and "bush" in kinds and kinds.count("rock") >= 2:
+        halves = (0, width // 2)
+        if not staged:
+            bush = max((it for it in subjects if it["label"] == "bush"), key=lambda it: it["areaPx"])
+            x, _, a, _ = bush["bboxPx"]
+            if a - x < .2 * width:
+                return []
+            halves = (0 if x + a < width else width // 2,)
+        return [((left, round(height / 3), left + width // 2, round(5 * height / 6)), {"moss": "moss"})
+                for left in halves]
+    return []
+
+
 def foliage_crop(labels, items, width, height):
     subject = _foliage_parent(labels, items, width, height)
     return subject[-1] if subject else None
@@ -207,6 +234,46 @@ def _foliage(frame, raw, gray, labels, threshold, cv2, detail, segment, encode):
         return
 
 
+def _detail(frame, raw, crop, threshold, cv2, detail, segment, encode, limit):
+    """Keep only SAM-supported, distinct detail in the original photograph."""
+    width, height = frame["width"], frame["height"]
+    evidence = frame["instances"]
+    proposals = [p for p in detail(raw, frame["file"], crop)
+                 if p["label"] in crop[1] and max(.35, threshold) <= p["confidence"] <= 1]
+    if not proposals:
+        return
+    by_score = {(p["label"], p["confidence"]): p for p in proposals}
+    for mask in segment(raw, (width, height, proposals))[2]:
+        label = mask["label"]
+        proposal = by_score.pop((label, mask["detectorScore"]), None)
+        if (not proposal or mask["review"] or not .65 <= mask["predictedIoU"] <= 1 or
+                len(evidence) >= limit):
+            continue
+        if label == "pipe":
+            x, y, a, b = mask["bboxPx"]
+            if max(a - x, b - y) < 4 * min(a - x + 1, b - y + 1):
+                continue
+            apply(frame, [mask], [proposal], (), limit)
+        elif label == "moss":
+            # A general "moss" prompt can return an entire forest floor.
+            # Restrict it to green SAM pixels outside existing objects.
+            image = cv2.imdecode(np.frombuffer(raw, np.uint8), cv2.IMREAD_COLOR | cv2.IMREAD_IGNORE_ORIENTATION)
+            if image is None or image.shape[:2] != (height, width):
+                continue
+            hsv = cv2.cvtColor(image, cv2.COLOR_BGR2HSV)
+            supported = bitmap(mask) & (cv2.inRange(hsv, (28, 35, 20), (55, 255, 245)) != 0)
+            for old in evidence:
+                if old["label"] != "rock":
+                    supported &= ~bitmap(old)
+            if np.count_nonzero(supported) < max(.009 * supported.size, .15 * mask["areaPx"]):
+                continue
+            item = encode(proposal, supported, mask["predictedIoU"])
+            if item and not item["review"]:
+                item["confirmation"] = "detail:moss"
+                item["detail"] = dict(detectorBox=proposal["bbox"], componentIoU=mask["predictedIoU"])
+                evidence.append(item)
+
+
 def inspect_crop(raw, region, detector, threshold):
     """Return camera-pixel proposals. Never run SAM on the magnified view."""
     box, phrases = region
@@ -241,9 +308,13 @@ def inspect_crop(raw, region, detector, threshold):
             continue
         if label == "hedge" and y + h >= bottom - top - 2:
             continue
+        if label == "pipe" and (max(w, h) < 4 * min(w, h) or candidate["confidence"] < .35):
+            continue
+        if label == "moss" and candidate["confidence"] < .35:
+            continue
         if label == "rock" and (x < 2 or y < 2 or x + w > right - left - 2 or y + h > bottom - top - 2):
             continue
-        if any(p["label"] == label for p in result):
+        if label != "pipe" and any(p["label"] == label for p in result):
             continue
         result.append(dict(candidate, bbox=[x + left, y + top, w, h], label=label,
                            confirmation="crop:" + candidate["label"]))
@@ -324,6 +395,32 @@ def _can_segment(frame, prompts, focus, limit):
 
 def _registered_prompt(item):
     return str(item.get("confirmation", "")).startswith("registered:")
+
+
+def _terrain_needed(items, crop):
+    """Reserve close-ups for ambiguous stumps or incompletely filled trunks.
+
+    A magnified crop can repair a trunk only *inside* its original box.
+    Skip broad masks filling most of that box and tiny edge intersections.
+    """
+    (left, top, right, bottom), phrases = crop
+    if "fallen log" in phrases:
+        return True
+    for item in items:
+        if item["review"] or item["label"] not in ("tree stump", "tree trunk") or _registered_prompt(item):
+            continue
+        x, y, a, b = item["bboxPx"]
+        x, y, a, b = max(x, left), max(y, top), min(a + 1, right), min(b + 1, bottom)
+        if x >= a or y >= b:
+            continue
+        if item["label"] == "tree stump":
+            return True
+        if b - y < .25 * (bottom - top) or a - x < .1 * (right - left):
+            continue
+        pixels = bitmap(item)[y:b, x:a]
+        if np.count_nonzero(pixels) < .65 * pixels.size:
+            return True
+    return False
 
 
 def _can_refine(items, proposal, sources, limit, encode):
@@ -584,7 +681,53 @@ def _packed(items):
     return packed
 
 
-def project(target, frame, neighbours, cv2, *, pack=None):
+def _resolve_shape(frame, gray, candidates, cv2):
+    """Resolve a generic shape only on agreement of two other photographs.
+
+    Preserve the original SAM outline, retain the competing label and record
+    registration so this observation cannot create an independent 3D vote.
+    """
+    kinds = {"opening": {"door", "window"}, "arch": {"window", "door"}, "path": {"ramp"}}
+    for index, local in enumerate(frame["instances"]):
+        options = kinds.get(local["label"])
+        if not options or local["review"] or local.get("confirmation") or local["predictedIoU"] < .80:
+            continue
+        votes = {}
+        moved = False
+        outline = bitmap(local)
+        for _, other, photo, (h, seeds), source, _ in candidates:
+            if (other["label"] not in options | {local["label"]} or other.get("confirmation") or
+                    other["predictedIoU"] < .80 or other["detectorScore"] < .40):
+                continue
+            if np.count_nonzero(outline[seeds[:, 1], seeds[:, 0]]) < 4:
+                continue
+            size = gray.shape[::-1]
+            warped = cv2.warpPerspective(bitmap(other).astype(np.uint8), h, size, flags=cv2.INTER_NEAREST)
+            if np.count_nonzero(outline & warped) < .85 * np.count_nonzero(outline | warped):
+                continue
+            a, b = gray[outline][::5], cv2.warpPerspective(photo, h, size)[outline][::5]
+            if min(np.std(a), np.std(b)) < 6 or not np.corrcoef(a, b)[0, 1] > .92:
+                continue
+            # Two recompressions or exposure variants alone cannot settle
+            # a label. Require an actual viewpoint change in the registration.
+            center = np.array([size[0] / 2, size[1] / 2, 1.])
+            dest = h @ center
+            if abs(dest[2]) > 1e-6 and np.linalg.norm(dest[:2] / dest[2] - center[:2]) > .02 * min(size):
+                moved = True
+            votes.setdefault(other["label"], {})[source["sha256"]] = (source["file"], other["detectorScore"])
+        if not moved or len(votes) != 1:
+            continue
+        label, support = next(iter(votes.items()))
+        if len(support) < 2 or label not in options:
+            continue
+        witnesses = sorted(support.values())
+        frame["instances"][index] = dict(
+            local, label=label, detectorScore=min(score for _, score in witnesses),
+            confirmation="registered:" + witnesses[0][0], witnesses=[name for name, _ in witnesses],
+            alternative=dict(label=local["label"], detectorScore=local["detectorScore"]))
+
+
+def project(target, frame, neighbours, cv2, *, pack=None, workers=None, resolve=None):
     """Use a neighbouring observation as a *box prompt*, never as the result.
 
     The photograph must register globally and locally on textured object pixels.
@@ -595,10 +738,17 @@ def project(target, frame, neighbours, cv2, *, pack=None):
     gray = target[0]
     height, width = gray.shape
     candidates = []
-    for other, source in neighbours:
-        if source is None or gray.shape != source[0].shape or other["sha256"] == frame["sha256"]:
-            continue
-        pair = _alignment(source, target, cv2)
+    sources = [(other, source) for other, source in neighbours
+               if source is not None and gray.shape == source[0].shape and
+               other["sha256"] != frame["sha256"] and
+               any(not it["review"] and it["predictedIoU"] >= .50 for it in other["instances"])]
+    # Resolve in input order, including ties. The workers read only image
+    # data and never share mutable detector state, masks or file handles.
+    def align(row):
+        return _alignment(row[1], target, cv2)
+
+    aligned = workers.map(align, sources) if workers else map(align, sources)
+    for (other, source), pair in zip(sources, aligned):
         if not pair:
             continue
         for bit, old in enumerate(other["instances"]):
@@ -606,6 +756,8 @@ def project(target, frame, neighbours, cv2, *, pack=None):
                 continue
             score = old["detectorScore"] * old["predictedIoU"]
             candidates.append((score, old, source[0], pair, other, bit))
+    if resolve is not None and candidates:
+        _resolve_shape(resolve, gray, candidates, cv2)
     # Rank before touching pixels. Stop once there are enough prompts and
     # warp each neighbouring image only if a distinct mask needs a check.
     prompts = []
@@ -662,6 +814,16 @@ def project(target, frame, neighbours, cv2, *, pack=None):
 
 def revisit(frames, load, detect, segment, labels, focus, threshold, limit, *, cv2=None, detail=None, encode=None):
     """Bound photo memory and prohibit chaining a recovery into another photo."""
+    from contextlib import nullcontext
+
+    # More threads on top of a threaded OpenCV build cause oversubscription.
+    # Single-threaded OpenCV can instead prepare independent views together.
+    parallel = cv2 is not None and len(frames) > 1 and getattr(cv2, "getNumThreads", lambda: 0)() == 1
+    with (ThreadPoolExecutor(max_workers=3) if parallel else nullcontext()) as workers:
+        _revisit(frames, load, detect, segment, labels, focus, threshold, limit, cv2, detail, encode, workers)
+
+
+def _revisit(frames, load, detect, segment, labels, focus, threshold, limit, cv2, detail, encode, workers):
     import hashlib
     import time
 
@@ -687,6 +849,8 @@ def revisit(frames, load, detect, segment, labels, focus, threshold, limit, *, c
         raw = checked(frame)
         shape = frame["width"], frame["height"]
         terrain = terrain_crop(labels, frame["instances"], *shape) if detail else None
+        if terrain and not _terrain_needed(frame["instances"], terrain):
+            terrain = None
         queries = retry_queries(labels, frame["instances"])
         if queries and _can_add(frame, focus, limit):
             checks = detect(raw, frame["file"], queries)
@@ -694,6 +858,10 @@ def revisit(frames, load, detect, segment, labels, focus, threshold, limit, *, c
             if _can_segment(frame, chosen, focus, limit):
                 masks = segment(raw, (*shape, chosen))[2]
                 apply(frame, masks, chosen, focus, limit)
+        # Direct image evidence has priority over borrowed prompts.
+        if detail and encode and cv2 is not None and len(frame["instances"]) < limit:
+            for crop in detail_crops(labels, frame["instances"], *shape):
+                _detail(frame, raw, crop, threshold, cv2, detail, segment, encode, limit)
         # Only attempt local registration for ordinary-sized photographs.
         sources = []
         target = None
@@ -701,13 +869,23 @@ def revisit(frames, load, detect, segment, labels, focus, threshold, limit, *, c
         if cv2 is not None and max(shape) <= 1600 and (slot_available or terrain):
             nearby = range(max(0, index - 4), min(len(frames), index + 5))
             cache = {i: v for i, v in cache.items() if i in nearby}
-            for i in nearby:
-                source = originals[i]
-                if i not in cache and shape == (source["width"], source["height"]):
-                    cache[i] = _features(checked(source), cv2)
+            missing = [i for i in nearby if i not in cache and
+                       shape == (originals[i]["width"], originals[i]["height"])]
+            # Keep the file reader on the calling thread. Bound concurrent
+            # JPEG buffers separately from the nine-entry descriptor cache.
+            for start_index in range(0, len(missing), 3):
+                batch = missing[start_index:start_index + 3]
+                if workers and len(batch) > 1:
+                    jobs = {i: workers.submit(_features, checked(originals[i]), cv2) for i in batch}
+                    cache.update((i, job.result()) for i, job in jobs.items())
+                    del jobs
+                else:
+                    for i in batch:
+                        cache[i] = _features(checked(originals[i]), cv2)
             sources = [(originals[i], cache[i]) for i in nearby if i != index and i in cache]
             target = cache[index]
-            prompts = project(target, originals[index], sources, cv2, pack=pack) if slot_available else []
+            prompts = project(target, originals[index], sources, cv2, pack=pack, workers=workers,
+                              resolve=frame) if slot_available else []
             if _can_segment(frame, prompts, focus, limit):
                 masks = segment(raw, (*shape, prompts))[2]
                 apply(frame, masks, prompts, focus, limit, encode=encode)
