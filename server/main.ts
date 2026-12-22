@@ -7452,10 +7452,11 @@ async function _runPanopticScanJob(slug: string, jobId: string, signal?: AbortSi
     const start = await claimSessionJob(slug, jobId)
     if (!start) return
     const { scan, sessionId, sessionPath, payload } = start
+    // No model from the payload: the worker downloads and loads whatever Hugging Face repo it is named, so the model is
+    // the operator's (PANOPTIC_MODEL, else the default checkpoint), never a request's.
     const result = await runPanopticScan({
       sessionDir: sessionPath,
       signal,
-      model: asString(payload?.['model']) ?? undefined,
       maxFrames: typeof payload?.['maxFrames'] === 'number' ? payload['maxFrames'] as number : undefined,
       sessionId: scan.sessionId ?? undefined,
       scanId: scan.scanId ?? undefined,
@@ -7488,11 +7489,14 @@ async function _runPanopticScanJob(slug: string, jobId: string, signal?: AbortSi
         applyCompletedJobToWorld(currentJob, current)
       } else if (result.status === 'skipped') {
         currentJob.status = 'completed'
-        currentJob.result = `Panoptic scan skipped: ${result.remediation ?? result.skippedReason ?? 'runtime unavailable'}`
+        // A skip names the interpreter or worker it looked for. The job is served to anyone who can read the world, so
+        // the path is cut to its file name (FN-118), as the floor plan's is. The manifest on disk keeps it whole.
+        const reason = result.skippedReason ? withoutServerPaths(result.skippedReason) : null
+        currentJob.result = `Panoptic scan skipped: ${result.remediation ?? reason ?? 'runtime unavailable'}`
         currentJob.artifacts = [{
           type: 'panoptic-skip',
           label: 'Panoptic runtime setup required',
-          metadata: { remediation: result.remediation ?? null, reason: result.skippedReason ?? null },
+          metadata: { remediation: result.remediation ?? null, reason },
         }]
       } else {
         currentJob.status = 'failed'

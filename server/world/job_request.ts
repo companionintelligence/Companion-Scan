@@ -179,7 +179,8 @@ const REQUEST_VALUES: Partial<Record<WorldJobType, ReadonlyArray<readonly [field
     ['minVotes', knob],
     ['minPeakScore', knob],
   ],
-  'panoptic-scan': [['model', nonEmptyText], ['maxFrames', numeric]],
+  // No model: the runner takes the operator's (PANOPTIC_MODEL), whatever a request names.
+  'panoptic-scan': [['maxFrames', numeric]],
   'grounded-sam2': [
     ['engine', nonEmptyText], ['bioclip', (v) => v === true ? 'on' : undefined], ['prompt', trimmedText],
     ['maxFrames', numeric], ['threshold', numeric],

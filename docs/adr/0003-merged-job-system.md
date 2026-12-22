@@ -282,6 +282,10 @@ per world. `POST /worlds/:slug/jobs` answers a request that was merged into a wa
 job with that job and `deduped: true`, so a caller can tell the payload on it is the
 one it was queued with. A field a runner starts to read belongs in the table; one that
 is missing only makes two requests that differ look like one, as every request did.
+A field a runner stops reading leaves the table: `panoptic-scan` no longer reads
+`model`, because its worker downloads and loads whatever repository it is named and
+that is the operator's choice (`PANOPTIC_MODEL`). Two panoptic scans that name
+different models are one job (`tests/unit/server/panoptic_model_request.test.ts`).
 One request also does another: a `place-register` job with `method: 'sfm'` compares the
 walls before it uses the photos, so a request without it is answered by such a job
 (`waitingKeyFor`), and not the other way round.

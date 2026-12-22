@@ -26,7 +26,6 @@ test('a request that asks for other work is another job', () => {
     ['splat-detect', { scoreThreshold: 0.2 }, { scoreThreshold: 0.4 }],
     ['splat-detect', { minVotes: 2 }, { minVotes: 3 }],
     ['splat-detect', { minPeakScore: 0.1 }, { minPeakScore: 0.3 }],
-    ['panoptic-scan', { model: 'small' }, { model: 'large' }],
     ['panoptic-scan', { maxFrames: 10 }, { maxFrames: 20 }],
     ['object-mesh', {engine: 'observed'}, {engine: 'trellis2'}],
     ['object-mesh', {objectId: 'a'}, {objectId: 'b'}],
@@ -55,6 +54,7 @@ test('the same request is one job, however it is spelled and wherever it came fr
   assertEquals(key('splat-detect', { prompt: '   ' }), key('splat-detect'), 'a blank prompt is the default prompt')
   assertEquals(key('floor-plan', { minWallM: -1 }), key('floor-plan'), 'a value the driver ignores asks for nothing')
   assertEquals(key('panoptic-scan', { maxFrames: 'many' }), key('panoptic-scan'), 'maxFrames is read as a number only')
+  assertEquals(key('panoptic-scan', { model: 'small' }), key('panoptic-scan', { model: 'large' }), 'the runner takes no model from a request')
   assertEquals(key('export-world', { includeGeoPose: 'yes' }), key('export-world'), 'only true asks for a GeoPose')
   assertEquals(key('splat-train', { useRefinedPoses: 'true' }), key('splat-train'), 'nor does the text "true" ask for refined poses')
   // Where a job came from says nothing about its work: a click and a chain that ask for the same thing are one job.
