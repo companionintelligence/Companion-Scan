@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { RoomPhotoViews, type AcceptedView } from '../../../src/capture/room-photo-views.ts'
 import { RescanGuide, type GuideSample } from '../../../src/capture/rescan-guide.ts'
 import { coverageDepth } from '../../../src/capture/coverage-depth.ts'
+import { rescanPatches } from '../../../src/capture/rescan-patches.ts'
 import { planeOutline } from '../../../src/ar/scene-geometry.ts'
 import type { ScenePlane } from '../../../src/world/types.ts'
 
@@ -20,6 +21,35 @@ function wall(id: string, x = 0, z = -4): ScenePlane {
 }
 
 const room = [wall('wall-a')]
+
+test('an oblique plane needs every focused ray to agree, including the center and the edges', () => {
+  const theta = 1.2
+  const c = Math.SQRT1_2 * Math.cos(theta/2), s = Math.SQRT1_2 * Math.sin(theta/2)
+  const plane = wall('tilted')
+  plane.pose.rotation = { x:c, y:s, z:-s, w:c }
+  plane.outline = planeOutline(plane.pose,plane.polygon)
+  const hit = {u:320,v:240,depthM:4,key:'x'}
+  const w = 128, h = 96
+  const map = Float32Array.from({length:w*h}, (_,i) =>
+    4/(1 - Math.tan(theta)*(((i%w + .5)*lens.width/w - lens.cx)/lens.fx)))
+  const probe = (meters: Float32Array, focus?: typeof hit) => {
+    const grid = coverageDepth({width:w,height:h,meters,registration:'color-frame',intrinsics:lens},lens,focus)!
+    const source = rescanPatches([plane],[{pose:pose(),intrinsics:lens,requested:2,grid}],2,'run',2,pose())
+    return source.check({key:'x',label:'wall',planeId:plane.id,epoch:2,run:'run',point:plane.pose.position,since:1,need:'frame'})
+  }
+  assert.ok(!probe(map).done, 'coarse cell spans several depths')
+  assert.equal(probe(map,hit).evidence,'depth')
+  assert.ok(!probe(map,{...hit,key:'previous-pin'}).done, 'even the same pixel cannot confirm another pin')
+  assert.ok(!probe(map,{...hit,u:400}).done)
+  assert.ok(!probe(map.slice().fill(4),hit).done, 'a flat foreground cannot stand in for a tilted surface')
+  const center = h/2*w + w/2
+  for (const index of [center,center+2*w-2]) for (const value of [0,NaN,1,5]) {
+    const corrupt = map.slice()
+    corrupt[index] = value
+    assert.ok(!probe(corrupt,hit).done)
+  }
+})
+
 function setup(scaleMode: AcceptedView['scaleMode'] = 'native-metric') {
   const views = new RoomPhotoViews()
   let requested = 0

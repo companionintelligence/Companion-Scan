@@ -1,7 +1,7 @@
 import type { ScenePlane, Vec3 } from '../world/types.ts'
 import type { Pose } from '../ar/provider.ts'
-import { cross, dot, isUsablePose, length, normalize, pointInPolygon, poseApply, poseInverseApply, sub } from '../ar/scene-geometry.ts'
-import { projectToFrame, type ProjectableFrame } from '../shared/frame-projection.ts'
+import { cross, dot, isUsablePose, length, normalize, planeNormal, pointInPolygon, poseApply, poseInverseApply, rotateInverse, sub } from '../ar/scene-geometry.ts'
+import { projectToFrame, type FramePixel, type ProjectableFrame } from '../shared/frame-projection.ts'
 import { blockedByDepth, type CoverageDepth } from './coverage-depth.ts'
 
 export type PhotoLens = ProjectableFrame & { grid?: CoverageDepth, requested?: number, index?: number }
@@ -44,7 +44,7 @@ function hidden(origin: Vec3, point: Vec3, planes: readonly ScenePlane[]) {
 
 // A photo projection alone says nothing about depth. Never use an invalid
 // registered sample to explain away a known obstruction or claim depth.
-function sighting(lens: PhotoLens, target: Vec3, planes: readonly ScenePlane[]) {
+function sighting(lens: PhotoLens, target: Vec3, planes: readonly ScenePlane[], pin?: {surface: ScenePlane, key: string}) {
   const hit = projectToFrame(lens, target, { farM: 16 })
   if (!hit) return
   const x = hit.u / lens.intrinsics.width, y = hit.v / lens.intrinsics.height
@@ -52,11 +52,38 @@ function sighting(lens: PhotoLens, target: Vec3, planes: readonly ScenePlane[]) 
   const grid = lens.grid
   if (!grid) return hidden(lens.pose.position, target, planes) ? 'hidden' : 'image'
   if (blockedByDepth(grid, x, y, hit.depthM)) return 'blocked'
+  if (pin && grid.focus) {
+    if (grid.focus.key !== pin.key || Math.floor(x*grid.focus.width) !== grid.focus.x ||
+        Math.floor(y*grid.focus.height) !== grid.focus.y) return 'uncertain'
+    return supportsSurface(grid.focus,grid.lens,lens.pose,hit,pin.surface) ? 'supported' : 'uncertain'
+  }
   const cell = Math.floor(y * grid.height) * grid.width + Math.floor(x * grid.width)
   if (grid.mixed[cell >> 3]! & (1 << (cell & 7))) return 'uncertain'
   const mm = grid.farthest[cell]
   if (!mm || Math.abs(mm / 1000 - hit.depthM) > Math.max(.15, .06 * hit.depthM)) return 'uncertain'
   return 'supported'
+}
+
+// A sloping wall can span a large depth range in one coarse cell. Require
+// all 25 native samples to match the mapped plane along their own rays.
+// No plane fitting from these pixels, hole filling or average across edges.
+function supportsSurface(focus: NonNullable<CoverageDepth['focus']>, k: CoverageDepth['lens'],
+  camera: Pose, hit: FramePixel, plane: ScenePlane) {
+  const normal = planeNormal(plane.pose)
+  const n = rotateInverse(camera.rotation, normal)
+  const distance = dot(normal, sub(plane.pose.position,camera.position))
+  function expected(u: number,v: number) {
+    const divisor = n.x*(u-k.cx)/k.fx + n.y*(k.cy-v)/k.fy - n.z
+    return Math.abs(divisor) > .05 ? distance/divisor : NaN
+  }
+  const matches = (m: number, z: number) =>
+    m >= .12 && m <= 16 && z >= .12 && z <= 16 && Math.abs(m-z) <= Math.max(.025, .01*z)
+  if (!matches(hit.depthM,expected(hit.u,hit.v))) return false
+  for (let b=-2; b<=2; b++) for (let a=-2; a<=2; a++) {
+    const u = (focus.x+a+.5)*k.width/focus.width, v = (focus.y+b+.5)*k.height/focus.height
+    if (!matches(focus.mm[(b+2)*5+a+2]!/1000,expected(u,v))) return false
+  }
+  return true
 }
 
 function photoNumber(lens: PhotoLens) {
@@ -182,7 +209,7 @@ export function rescanPatches(
         ? target.origin : undefined
       for (const lens of lenses) {
         if (lens.requested === undefined || !Number.isSafeInteger(lens.requested) || lens.requested <= target.since) continue
-        const seen = sighting(lens, target.point, surfaces())
+        const seen = sighting(lens, target.point, surfaces(), {surface:plane, key:target.key})
         if (!seen) continue
         if (seen === 'hidden') { obstructed = true; continue }
         if (seen === 'blocked') { blocked ??= lens.pose.position; continue }

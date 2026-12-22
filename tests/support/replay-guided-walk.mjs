@@ -186,9 +186,11 @@ async function show(page, base, input, output) {
     window.nextView = async (row, jpeg, packed) => {
       if (packed) {
         const { coverageDepth } = await mod('capture/coverage-depth.ts')
+        const { projectToFrame } = await mod('shared/frame-projection.ts')
         const bytes = Uint8Array.from(atob(packed), (c) => c.charCodeAt(0))
         const u16 = new DataView(bytes.buffer)
         const meters = Float32Array.from({ length: bytes.length / 2 }, (_, i) => u16.getUint16(i * 2, true) / 1000)
+        const hit = overlay.patch && projectToFrame(row, overlay.patch.point, {farM:16})
         row.coverageDepth = coverageDepth(
           {
             meters,
@@ -198,6 +200,7 @@ async function show(page, base, input, output) {
             intrinsics: row.intrinsics,
           },
           row.intrinsics,
+          hit ? {...hit, key:overlay.patch.key} : undefined,
         )
         if (!row.coverageDepth) throw Error('Failed to register the simulated lens')
       }

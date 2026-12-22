@@ -2594,6 +2594,7 @@ async function main() {
     canStreamNow: () => !document.getElementById('start-screen') && !cameraTimedOut() &&
       !headsetPreview(provider) && activeXR8(provider)?.hasCameraStream !== false,
   })
+  kfStreamer.coverageTarget = () => arOverlay.patch
   kfStreamer.onAcceptedView = (view) => {
     if (!keyframeCountClosed) {
       roomPhotoViews.accept(view, scanFrameEpochs.currentEpoch, store.arRunId)
