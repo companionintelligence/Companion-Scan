@@ -366,7 +366,8 @@ function findRealityObject(source: unknown, depth = 0): Record<string, unknown> 
 
 /**
  * The frame time of the frame a hook was given, in milliseconds, or the page clock for a hook that
- * carries none (the mock engine's). `frameStartResult.frameTime` is not in the documented field list
+ * carries none. The XR8 simulator supplies a clock tied to its scripted frames.
+ * `frameStartResult.frameTime` is not in the documented field list
  * (the documented timestamp is `videoTime`,
  * https://8thwall.org/docs/api/engine/camerapipelinemodule/onprocessgpu), so it is read only when it is a
  * finite number, taken to be seconds, and otherwise `performance.now()` is used. That a `frameTime` is

@@ -85,9 +85,16 @@ and downloads only the configuration, tokenizer and safetensors files for
 and [SAM 2.1 Hiera Tiny](https://huggingface.co/facebook/sam2.1-hiera-tiny/tree/de431c4043854a71d8101e17995dfe596bf101a5).
 The cache is the server user's Hugging Face cache. Keep `HF_HOME` consistent
 between setup and server if overriding it. A job runs offline, without the
-Grounding DINO HTTP service. The checkpoint config identifies a video model.
-Transformers warns when loading the image component. The worker checks for
-missing or mismatched image weights before processing.
+Grounding DINO HTTP service.
+
+The pinned SAM 2.1 checkpoint identifies itself as a video model. For still
+frames, the worker builds an image configuration from its vision encoder,
+prompt encoder and mask decoder. Video tracking settings stay out of the
+image model. The worker, field rehearsal and Workshop benchmark use the same
+local weights. An incompatible configuration or incomplete image weights
+stop the job before inference. See the
+[image loader tests](../../tests/unit/python/test_scan_tag_models.py)
+(`Sam2ImageLoader`).
 
 The stock container includes the scripts. Provision the environment, uv
 and model cache separately in the container or a derived image. For a custom
