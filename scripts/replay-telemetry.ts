@@ -1,7 +1,7 @@
 /** Replay a bounded timestamp export on stdin. No ROS runtime, bag deserialization,
  * arbitrary topics, file destinations, robot commands or live Scan server. */
 import { z } from 'zod'
-import { MAX_CAPTURE_POSE_AGE_MS } from '../src/ar/frame-epoch.ts'
+import { MAX_CAPTURE_POSE_AGE_MS } from '../src/shared/keyframe-epoch.ts'
 import { liveCaptureSchema, liveDiagnostic } from '../server/scene_agent/capture.ts'
 
 const ms = z.number().int().min(0).max(86_400_000)

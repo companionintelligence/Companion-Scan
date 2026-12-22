@@ -1,6 +1,6 @@
 /** A bounded snapshot reported by the scanner at question time. No room, run, target ID or coordinates. */
 import { z } from 'zod'
-import { MAX_CAPTURE_POSE_AGE_MS } from '../../src/ar/frame-epoch.ts'
+import { MAX_CAPTURE_POSE_AGE_MS } from '../../src/shared/keyframe-epoch.ts'
 import type { captureSchema } from '../agent_mcp/capture_diagnostics.ts'
 
 const age = z.number().int().min(0).max(86_400_000).nullable()
