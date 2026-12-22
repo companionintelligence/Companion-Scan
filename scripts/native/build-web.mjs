@@ -104,7 +104,7 @@ export const NATIVE_EXCLUDED = {
  * of a native build.
  */
 export const DEV_PAGES = {
-  'ar-hittest-sphere.html': 'an 8th Wall hit-test diagnostic. It loads the engine and three.js from jsDelivr, which the desktop CSP refuses and the shells never load.',
+  'ar-hittest-sphere.html': 'an 8th Wall hit-test diagnostic. It loads XRExtras and the landing page from jsDelivr, which the desktop CSP refuses and the shells never load.',
   'ar-ground-anchor.html': 'an 8th Wall ground-anchor diagnostic, loading from jsDelivr like ar-hittest-sphere.html.',
   'camera-check.html': 'a camera check for a phone browser, opened from the dev server.',
   'compass-bench.html': "the compass survey page of docs/testing/DEVICE_TESTING.md, opened in a phone's browser.",

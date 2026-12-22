@@ -533,6 +533,17 @@ export function createPhotoInventory(host: PhotoInventoryHost, elements: Element
     page,
     stepBy,
     focusObject,
+    /** A capture frame is evidence. A projection is just a possible angle. */
+    inspectSighting(scanId: string, object: Pick<PhotoObject, 'id' | 'label'>) {
+      focusObject(scanId, object, 'evidence')
+      const scan = host.scans().find(s => s.scanId === scanId)
+      const target = scan && host.objects(scanId).find(o => o.id === object.id)
+      const source = target && scan && recordedPhoto(scan, target.node.userData)
+      if (source) {
+        host.chosen()
+        show(scanId, source.frameId)
+      }
+    },
     clearFocus(): void {
       if (!focus) return
       focus = null

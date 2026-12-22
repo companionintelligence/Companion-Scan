@@ -11,6 +11,7 @@
 // module is imported by a server unit test as well as by Vite, and Node resolves
 // specifiers literally.
 import { qrcodegen } from '../third-party/qrcodegen/qrcodegen.ts'
+import { escapeHtml } from '../viewer/html.ts'
 
 /** Error-correction level, spelled the way the spec spells it. */
 export type QrEccLevel = 'L' | 'M' | 'Q' | 'H'
@@ -63,12 +64,8 @@ export function qrCodeSvg(value: string, options: QrCodeOptions = {}): string {
   }
 
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${span} ${span}" width="${size}" height="${size}" `
-    + `shape-rendering="crispEdges" role="img" aria-label="${escAttr(label)}">`
+    + `shape-rendering="crispEdges" role="img" aria-label="${escapeHtml(label)}">`
     + `<rect width="${span}" height="${span}" fill="${PLATE_COLOR}"/>`
     + `<path d="${modules}" fill="${MODULE_COLOR}"/>`
     + '</svg>'
-}
-
-function escAttr(value: string): string {
-  return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
 }

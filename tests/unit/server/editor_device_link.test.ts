@@ -60,9 +60,11 @@ test('the real server, the strict settings with no sign-in: look only where the 
 test('the real server, sign-in on: a device with no key may only look, and a signed-in page, which holds a role, is told from one that is not', async () => {
   const server = await startServer(SIGN_IN_ON)
   try {
-    assertEquals((await server.get('/worlds/default')).status, 200)
-    assertEquals(await fetchDeviceAccess('default', onServer(server)), access('on', false, 'look'))
     const cookie = `cs_session=${encodeURIComponent(await companionSession())}`
+    // With sign-in on a Place's record is refused to a request with no key and no session, so it is made with a session.
+    assertEquals((await server.get('/worlds/default')).status, 401)
+    assertEquals((await server.get('/worlds/default', { cookie })).status, 200)
+    assertEquals(await fetchDeviceAccess('default', onServer(server)), access('on', false, 'look'))
     // The signed-in page's session goes with the probe and is a role in the Place (SSO-01): it may change things.
     assertEquals(await fetchDeviceAccess('default', onServer(server, cookie)), access('on', true, 'change'),
       'signing in gives an editor role in the Place, so the share route answers')

@@ -46,7 +46,15 @@ def scale_from_stereo(predicted, measured):
 
 def predictor(info):
     import mapanything_worker as joint
+    import rescan_depth
     model, revision = info.get('model'), info.get('revision')
+    if model in rescan_depth.CHECKPOINTS:
+        pin = rescan_depth.model_identity(model)
+        stereo.require(all(info.get(k) == v and type(info[k]) is type(v) for k, v in pin.items())
+                       and all('inputDepthSha256' not in frame for frame in info['frames']),
+                       'Unexpected MoGe predictor')
+        return dict(model=model, revision=revision, mode=info['mode'],
+                    groupSize=1, checkpoint=pin['checkpointSha256'])
     if (model, revision) == (MODEL, REVISION):
         return dict(model=model, revision=revision)
     stereo.require((model, revision) == (joint.MODEL, joint.REVISION)

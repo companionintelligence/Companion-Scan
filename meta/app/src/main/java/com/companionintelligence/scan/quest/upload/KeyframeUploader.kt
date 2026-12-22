@@ -564,10 +564,10 @@ class KeyframeUploader(
     }
 
     /**
-     * True when the 413 is the session's byte budget (KEYFRAME_SESSION_MAX_BYTES) and not this frame. The server names the
-     * limit it hit as `maxBytes`. The per-frame cap (UPLOAD_MAX_FRAME_BYTES) counts the whole multipart body, so a body
-     * well under the limit named cannot have hit that cap: the session's budget is what refused it. No `maxBytes` says
-     * nothing, and the frame is only skipped.
+     * True when the 413 is the session's byte budget (KEYFRAME_SESSION_MAX_BYTES) or its full keyframes.jsonl
+     * (KEYFRAME_LOG_MAX_BYTES) and not this frame. The server names the limit it hit as `maxBytes`. The per-frame cap
+     * (UPLOAD_MAX_FRAME_BYTES) counts the whole multipart body, so a body well under the limit named cannot have hit that
+     * cap: the session is what refused it. No `maxBytes` says nothing, and the frame is only skipped.
      */
     private fun sessionOverBudget(job: Frame, meta: String, maxBytes: Long?): Boolean =
         maxBytes != null && job.jpeg.size.toLong() + meta.length + MULTIPART_ALLOWANCE_BYTES < maxBytes

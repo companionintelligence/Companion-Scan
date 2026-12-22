@@ -38,9 +38,11 @@ export SCAN_MAPANYTHING_DEVICE=cpu
 
 The default device is `cpu`. Choose `mps` on a supported Mac or `cuda` for a compatible NVIDIA setup. The [server adapter](../../server/room/mapanything.ts) runs the worker offline with a ten-minute deadline. It selects 3–12 overlapping calibrated views from one metric tracking run and epoch. A stationary panorama cannot supply this translation.
 
-1. Open the saved scan in [Explore](../../explore.html) and select **Build room** or **Rebuild room**.
-2. Wait for the room build to complete. If the estimate passes verification, choose **More formats → MapAnything · GLB** to save a separate point cloud. Use the measured room for dimensions.
+1. Open the saved scan in [Explore](../../explore.html). Select **Add MapAnything estimate** and then **Build room** or **Rebuild room**. A server must advertise support. The checkbox starts off and the choice is scoped to that scan during the page visit.
+2. Wait for the room build to complete. If the estimate passes verification, choose **View estimate** to orbit the isolated photo cloud. Choose **More formats → MapAnything · GLB** to save a separate point cloud. Use the measured room for dimensions.
 3. If the option is missing, check the latest room job for `Optional point estimate unavailable`, verify the paths and try the selected-image command below. A failed optional estimate can still leave a usable measured room.
+
+Explore always sends an explicit choice, including when the capability request fails. API clients can set a boolean `payload.mapAnything` on a `room-reconstruct` request. An omitted choice preserves the server default for existing clients. Disabling an estimate for a rebuild skips prediction. It does not delete an existing verified estimate from the session. Explore offers an estimate only with the most recent successful room build. See the [browser regression tests](../../tests/mock-explore-room-model.spec.ts).
 
 The [server and download tests](../../tests/unit/server/mapanything.test.ts) cover view selection, scan ownership, source checks and the link from a completed job. The private `GET /scans/:filename/estimate.glb` route uses the calibrated capture access checks. It rechecks the source images and calibration before serving the GLB. The server discards temporary depth and hint arrays. Unset `SCAN_MAPANYTHING` and restart to disable both new estimates and downloads. This leaves already stored estimates in their sessions.
 

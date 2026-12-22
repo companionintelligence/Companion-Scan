@@ -124,6 +124,31 @@ button.scene-companion-trigger {
   overflow-wrap: anywhere;
 }
 .scene-companion .sc-proof svg { flex: none; }
+.scene-companion .sc-sighting {
+  display: grid;
+  gap: 4px;
+  padding: 12px;
+  margin-bottom: 8px;
+  border: 1px solid var(--scan-sheet-edge);
+  border-radius: 12px;
+  color: var(--muted-foreground);
+  font: var(--scan-type-secondary);
+  overflow-wrap: anywhere;
+}
+.scene-companion .sc-sighting strong { color: var(--foreground); font: var(--scan-type-chip); }
+.scene-companion .sc-sighting strong::first-letter { text-transform: uppercase; }
+.scene-companion .sc-sighting-actions {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 112px), 1fr));
+  gap: 8px;
+  margin-top: 4px;
+}
+.scene-companion .sc-sighting-actions button {
+  padding: 4px;
+  gap: 4px;
+  background: var(--accent);
+  border-radius: 8px;
+}
 .scene-companion :is(button,summary):hover { background: var(--accent); }
 .scene-companion :focus-visible, .scene-companion-trigger:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
 .scene-companion header {

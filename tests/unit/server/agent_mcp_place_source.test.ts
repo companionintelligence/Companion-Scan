@@ -10,6 +10,7 @@ import * as path from 'node:path'
 import sharp from 'sharp'
 
 import { createFilePlaceSource } from '../../../server/agent_mcp/place_source.ts'
+import { areaAndBelow, areaList, findArea } from '../../../server/agent_mcp/place_queries.ts'
 import type { WorldProject } from '../../../src/world/types.ts'
 
 let root = ''
@@ -341,6 +342,18 @@ test('redaction cuts the stored address, the presented key and every member toke
   assert(!cut.note.includes('viewer-'), cut.note)
 })
 
+test('a saved Ask selector retains the original Place registration when it narrows the scan list', async () => {
+  const place = { projectId: 'p1', spatialFrameRevision: 1 }
+  const src = source(['project-p1'], async () => [place])
+  const [world] = await src.places()
+  const selected = { ...world!, scans: world!.scans.slice(0, 1) }
+  const inputs = await src.scans(selected)
+  assertEquals(inputs.length, 1)
+  assert(await src.observationsCurrent!(world!, inputs), 'captured the registration for the selected copy')
+  place.spatialFrameRevision++
+  assert(!await src.observationsCurrent!(world!, inputs), 'a subsequent registration still invalidates the selection')
+})
+
 test('a replaced registry frame invalidates cross-visit placement even without a world or georeference write', async () => {
   const place = { projectId: 'p1', spatialFrameRevision: 1, spatialFrame: { frameId: 'frame-A' }, georefVersion: 0 }
   let registry: unknown[] | null = [place]
@@ -388,6 +401,22 @@ test("a Place's Areas come from the registry; floors and rooms of an older recor
   const [home] = await source(['home']).places()
   assertEquals(await source(['home']).areas(home!), [], 'a world that is no Place\'s has none')
   assertEquals(await source(['project-p1'], async () => { throw new Error('unreadable') }).areas(place!), [], 'an unreadable registry gives none; the answer is refused by redaction anyway')
+})
+
+// The agent source reads the registry file itself, not through loadProjects (server/main.ts), so it serves the names as
+// text the same way (withTextNames): a floor named 5 stopped every look-up of an Area by name in that Place.
+test("a Place's Areas stored with names that are not text are served as text, so a look-up by name finds them", async () => {
+  const [place] = await source(['project-p1']).places()
+  const derived = await source(['project-p1'], async () => [{
+    projectId: 'p1', name: 'Home', floors: [{ floorId: 'f1', name: 5, level: 0, rooms: [{ roomId: 'r1', name: 7 }, { roomId: 'r2', name: { text: 'Den' } }] }],
+  }]).areas(place!)
+  assertEquals(derived.map((a) => [a.areaId, a.name]), [['area-p1', 'Home'], ['area-f1', '5'], ['area-r1', '7'], ['area-r2', undefined]])
+  assertEquals(findArea(derived, '7')?.areaId, 'area-r1')
+  assertEquals([...areaAndBelow(derived, findArea(derived, '5')!)].sort(), ['area-f1', 'area-r1', 'area-r2'])
+  assertEquals(areaList(derived).map((a) => a.name), ['Home', '5', '7', ''])
+  const own = await source(['project-p1'], async () => [{ projectId: 'p1', name: 'Home', floors: [], areas: [{ areaId: 'a-den', name: 12, kind: 'room' }, { areaId: 'a-hall', name: null, kind: 'room' }] }]).areas(place!)
+  assertEquals(own.map((a) => a.name), ['12', undefined])
+  assertEquals(findArea(own, '12')?.areaId, 'a-den')
 })
 
 test('when the Places registry cannot be read, redaction refuses rather than answer uncut', async () => {

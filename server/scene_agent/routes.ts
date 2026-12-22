@@ -10,6 +10,8 @@ import { isJsonContentType, readTextCapped } from '../wp-a-body.ts'
 import { askSceneHub, sceneHubConfigured, SceneHubError } from './hub.ts'
 import { asksForChanges, checkLiveAnswer, compareScans, evidenceAnswer, followUpKind, mentionedKinds } from './evidence.ts'
 import { savedMemoryAnswer } from './saved_memory.ts'
+import { captureAnswer } from './capture.ts'
+import { savedSightings, sightingQuery, supportingExamples, type SavedSightings } from './saved_sightings.ts'
 import { liveFacts, liveQuestion, savedFacts, savedQuestion, sceneTurn, taskFor } from './scene.ts'
 
 interface Dependencies {
@@ -50,7 +52,7 @@ export function registerSceneAgent(app: Hono, deps: Dependencies) {
     try {
       const task = taskFor(turn)
       let compare: (() => ReturnType<typeof compareScans>) | undefined
-      let recall: ((question: string, focus?: string) => ReturnType<typeof savedMemoryAnswer>) | undefined
+      let memory: SavedSightings | undefined
       let facts: ReturnType<typeof liveFacts | typeof savedFacts>
       let check: () => Promise<boolean>
       if ('live' in turn) {
@@ -72,7 +74,7 @@ export function registerSceneAgent(app: Hono, deps: Dependencies) {
         const { brief, index } = cutNames(await source.redact(sceneForTask(world, inputs, task), worlds))
         facts = savedFacts(brief, inputs.length, index)
         compare = () => compareScans(world, inputs)
-        if (task !== 'workshop') recall = (question, focus) => savedMemoryAnswer(world, inputs, question, focus)
+        memory = savedSightings(world, inputs, await source.areas(world))
       }
       const safe = await source.redact({ question: turn.question, history: turn.history }, worlds)
       if ('live' in turn && withholdLiveInventory(safe.question)) {
@@ -91,7 +93,9 @@ export function registerSceneAgent(app: Hono, deps: Dependencies) {
       const { tools, call, actions } = sceneTurn(facts, current)
       const previous = 'live' in turn && turn.previousLive && task !== 'workshop' && wantsPreviousLive(safe.question)
         ? compareLiveReports(turn.previousLive, turn.live) : null
-      const direct: ReturnType<typeof evidenceAnswer> = previous ?? recall?.(safe.question, focus) ?? (compare && task !== 'workshop' && asksForChanges(safe.question)
+      const diagnostic = task !== 'workshop' && !previous ? captureAnswer(safe.question, facts.diagnostic) : null
+      const recall = memory && !diagnostic && task !== 'workshop' ? savedMemoryAnswer(memory, safe.question, focus) : null
+      const direct: ReturnType<typeof evidenceAnswer> = previous ?? diagnostic ?? recall ?? (compare && task !== 'workshop' && asksForChanges(safe.question)
         ? compare() : evidenceAnswer(facts, safe.question, focus, safe.history))
       const subject = focus && facts.index.find(row => row.kind === focus)
       if (direct?.kind) await call('find_kind', { kind: direct.kind }, c.req.raw.signal)
@@ -100,9 +104,13 @@ export function registerSceneAgent(app: Hono, deps: Dependencies) {
       })
       const result = direct ?? checkLiveAnswer(facts, replyFromScene.answer, safe.question, safe.history) ?? replyFromScene
       // Only observed category names. The editor resolves actual objects in its current scope.
-      const references = !live ? [...mentionedKinds(result.answer.slice(0, 2000))]
+      const references = !live && !diagnostic ? [...mentionedKinds(result.answer.slice(0, 2000))]
         .filter(kind => facts.index.some(row => row.kind === kind)).slice(0, 4) : []
+      // Model prose is never a source of target IDs. Only point back to
+      // visible sightings in the authorized snapshot. Cards stay out of history.
+      const citations = recall?.citations ?? (memory ? supportingExamples(memory, references) : [])
       const reply = await source.redact({
+        ...(citations.length ? { citations } : {}),
         ...(references.length ? { references } : {}),
         answer: result.answer, toolsUsed: result.toolsUsed, mode: result.mode,
         source: facts.source + (result.mode === 'evidence' ? ' · Scan evidence' : ' · Companion Hub'), evidence: facts.evidence,
@@ -125,23 +133,39 @@ export function registerSceneAgent(app: Hono, deps: Dependencies) {
   }
   // An editor-only read of the same comparison as MCP, with the exact GLB
   // endpoints for highlighting. No Hub, submitted coordinates or writes.
-  app.post('/worlds/:slug/visit-comparison', async c => {
+  const inspect = (sighting: boolean) => async (c: Context) => {
     c.header('Cache-Control', 'private, no-store')
     if (c.req.query('token') !== undefined) return c.json({ error: 'Use a session or Authorization header.' }, 403)
-    const world = await deps.findWorld(c.req.param('slug'))
+    const world = await deps.findWorld(c.req.param('slug')!)
     if (!world) return c.json({ error: 'Place unavailable.' }, 404)
     const canRead = async (w: WorldProject) => w.worldId === world.worldId && w.shareSlug === world.shareSlug &&
       await deps.canEdit(c, w)
     if (!await canRead(world)) return c.json({ error: 'Open the Place with editor access.' }, 403)
     if (!isJsonContentType(c.req.raw.headers.get('content-type'))) return c.json(invalid, 415)
-    const body = await readTextCapped(c.req.raw, 4096).catch(() => '')
+    const body = await readTextCapped(c.req.raw, sighting ? 32 * 1024 : 4096).catch(() => '')
     if (body === null) return c.json(invalid, 413)
     let input: unknown
     try { input = JSON.parse(body) } catch { return c.json(invalid, 400) }
-    const parsed = editorComparison.safeParse(input)
-    if (!parsed.success) return c.json({ error: 'Choose two dated scans.' }, 400)
     try {
       const source = deps.source(c, canRead)
+      if (sighting) {
+        const parsed = sightingQuery.safeParse(input)
+        if (!parsed.success) return c.json(invalid, 400)
+        const { reference, scanIds } = parsed.data
+        const ids = scanIds && new Set(scanIds)
+        const inputs = await source.scans(ids ? { ...world, scans: world.scans.filter(s => ids.has(s.scanId)) } : world)
+        if (ids && (inputs.length !== ids.size || inputs.some(i => !ids.has(i.scan.scanId)) ||
+            new Set(inputs.map(i => i.scan.scanId)).size !== ids.size)) return c.json(stale, 409)
+        const matches = savedSightings(world, inputs, await source.areas(world)).rows
+          .filter(row => row.citation.reference === reference)
+        if (matches.length !== 1) return c.json(stale, 409)
+        const { scanId, targetId } = matches[0]!.observation
+        const result = await source.redact({ reference, scanId, targetId }, [world])
+        if (!await source.observationsCurrent?.(world, inputs)) return c.json(stale, 409)
+        return c.json(result)
+      }
+      const parsed = editorComparison.safeParse(input)
+      if (!parsed.success) return c.json({ error: 'Choose two dated scans.' }, 400)
       const scans = await source.scans(world)
       const result = compareVisits(world, scans, parsed.data, true)
       const safe = cutNames(await source.redact(result, [world]))
@@ -150,8 +174,10 @@ export function registerSceneAgent(app: Hono, deps: Dependencies) {
     } catch {
       return c.json({ error: 'Could not compare visits. Reopen the Place.' }, 503)
     }
-  })
+  }
 
+  app.post('/worlds/:slug/ask-evidence', inspect(true))
+  app.post('/worlds/:slug/visit-comparison', inspect(false))
   app.post('/capture/ask', handle(true))
   app.post('/worlds/:slug/ask', handle(false))
 }

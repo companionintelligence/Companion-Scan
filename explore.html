@@ -43,8 +43,21 @@
         </div>
         <div id="processing" hidden>
           <button id="build" type="button">Build room</button>
+          <label id="estimate-option" hidden><input type="checkbox" id="estimate-enable"> Add MapAnything estimate</label>
+          <button type="button" id="estimate-open" hidden>View estimate</button>
           <span id="progress" role="status"></span>
+          <details id="mask-priorities" hidden>
+            <summary>How views were selected</summary>
+            <p></p>
+          </details>
         </div>
+        <dialog id="estimate-dialog" aria-labelledby="estimate-title">
+          <form method="dialog"><button>Close</button></form>
+          <h2 id="estimate-title">MapAnything · Photo estimate</h2>
+          <p>Experimental 3D points. Use the measured room for dimensions.</p>
+          <div id="estimate-stage"></div>
+          <div id="estimate-status" role="status"></div>
+        </dialog>
         <div id="layers" role="group" aria-label="Views"></div>
         <div id="stage" aria-label="Space preview">
           <div id="media"></div>

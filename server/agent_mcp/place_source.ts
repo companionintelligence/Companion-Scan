@@ -22,10 +22,11 @@ import { calibrationScaleFromMeta } from '../calibration_fields.ts'
 import { floorPlanScaleKind, isUncalibratedScan, scaleKindOfScan, scenePlanSource, summarizePlan } from '../floor_plan.ts'
 import { readScanTags } from '../scan_tags.ts'
 import { readKeyframes } from '../splat/splat_train_dataset.ts'
-import { withDerivedAreas } from '../wp-a-projects.ts'
+import { withDerivedAreas, withTextNames } from '../wp-a-projects.ts'
 import { scanTakesPartInThingMatching } from '../thing_match.ts'
 import { belongsToWorldProject, scanProjectId } from '../world/world_membership.ts'
 import { photoSessionMatches } from '../photo_session.ts'
+import { receiptReader } from './capture_diagnostics.ts'
 import { readPhotoCandidates } from './spatial_candidates.ts'
 import { oneLine } from './answer_contract.ts'
 import { brightenFrame, type ColorSwatch, dominantColors, type FloorOutlines, type ScanInput } from './place_facts.ts'
@@ -145,27 +146,34 @@ async function retainedTags(dir: string | null, meta: Record<string, unknown>, s
 }
 
 /** Where the camera stood, frame by frame, from the session's keyframe log (`keyframes.jsonl`, each a pose). */
-function cameraPathOf(text: string | null): Pick<ScanInput, 'cameraPath' | 'minimumCameraY'> {
+function cameraPathOf(text: string | null, files: string[], meta: Record<string, unknown>): Pick<ScanInput, 'cameraPath' | 'minimumCameraY' | 'receipts'> {
   if (!text) return { cameraPath: [] }
+  const receipts = receiptReader(files, meta)
   let minimumCameraY = Infinity
   const out: Array<{ x: number; z: number }> = []
   for (const line of text.split('\n')) {
     if (!line.trim()) continue
     try {
-      const p = (JSON.parse(line) as { pose?: { position?: { x?: unknown; y?: unknown; z?: unknown } } }).pose?.position
+      const row = JSON.parse(line)
+      if (!row || typeof row !== 'object') continue
+      receipts.add(row)
+      const p = row.pose?.position
       if (p && typeof p.x === 'number' && typeof p.z === 'number' && Number.isFinite(p.x) && Number.isFinite(p.z)) {
         out.push({ x: p.x, z: p.z })
         if (typeof p.y === 'number' && Number.isFinite(p.y)) minimumCameraY = Math.min(minimumCameraY, p.y)
       }
     } catch { /* one bad line */ }
   }
-  return { cameraPath: out, ...(Number.isFinite(minimumCameraY) ? { minimumCameraY } : {}) }
+  return { cameraPath: out, receipts: receipts.summary(), ...(Number.isFinite(minimumCameraY) ? { minimumCameraY } : {}) }
 }
 
 export function createFilePlaceSource(deps: FilePlaceSourceDeps): PlaceSource {
   let placesCache: Promise<WorldProject[]> | null = null
   const worldFiles = new WeakMap<WorldProject, string>()
-  const registrations = new WeakMap<WorldProject, string>()
+  // Ask narrows a copy of the world for loading, then checks the original. Bind
+  // both to the same request-local identity without ever broadening the scan list.
+  const registrations = new Map<string, string>()
+  const placeKey = (world: WorldProject) => JSON.stringify([world.worldId, world.shareSlug, world.projectId])
   const retainedFiles = new WeakMap<ScanInput, { files: string[]; floor: string | null; poses: string | null }>()
   const scansCache = new Map<string, Promise<ScanInput[]>>()
   const readFloor = (base: string) => snapshot(path.join(deps.scansDir, `${base}.floor-plan.json`))
@@ -226,7 +234,7 @@ export function createFilePlaceSource(deps: FilePlaceSourceDeps): PlaceSource {
   async function scanInputs(world: WorldProject): Promise<ScanInput[]> {
     const inputs: ScanInput[] = []
     const current = world.projectId ? registration(world.projectId, await places()) : null
-    registrations.set(world, JSON.stringify(current))
+    registrations.set(placeKey(world), JSON.stringify(current))
     for (const scan of world.scans) {
       if (typeof scan?.filename !== 'string' || /[\\/]/.test(scan.filename) || scan.filename.startsWith('.')) continue
       const deleting = deps.beingDeleted?.(scan) ?? null
@@ -254,7 +262,7 @@ export function createFilePlaceSource(deps: FilePlaceSourceDeps): PlaceSource {
           ? { registrationStale: true } : {}),
         meta: fields,
         floorPlan: floorPlanOf(floor.text),
-        ...cameraPathOf(poses.text),
+        ...cameraPathOf(poses.text, files, fields),
         frameCount: files.length,
         ...(photoTags.length ? { photoTags } : {}),
         ...(session && photoTags.length >= 3 ? { loadPhotoCandidates: () => readPhotoCandidates(session, scan, fields) } : {}),
@@ -267,10 +275,10 @@ export function createFilePlaceSource(deps: FilePlaceSourceDeps): PlaceSource {
   }
 
   function scanInputsCached(world: WorldProject): Promise<ScanInput[]> {
-    let cached = scansCache.get(world.shareSlug)
+    let cached = scansCache.get(placeKey(world))
     if (!cached) {
       cached = scanInputs(world)
-      scansCache.set(world.shareSlug, cached)
+      scansCache.set(placeKey(world), cached)
     }
     return cached
   }
@@ -327,7 +335,7 @@ export function createFilePlaceSource(deps: FilePlaceSourceDeps): PlaceSource {
     }
     if (world.projectId) {
       const registry = await deps.readPlaces().catch(() => undefined)
-      if (registry === undefined || registrations.get(world) !== JSON.stringify(registration(world.projectId, registry ?? []))) return false
+      if (registry === undefined || registrations.get(placeKey(world)) !== JSON.stringify(registration(world.projectId, registry ?? []))) return false
     }
     const file = worldFiles.get(world)
     const fresh = file ? await readJson(file) as WorldProject | null : await deps.findWorld(world.shareSlug)
@@ -382,7 +390,8 @@ export function createFilePlaceSource(deps: FilePlaceSourceDeps): PlaceSource {
         return []
       }
       const project = registered.find((place) => place?.projectId === world.projectId)
-      return project ? withDerivedAreas(project).areas ?? [] : []
+      // The registry as it lies, so its names are read as text here, as loadProjects (server/main.ts) serves them.
+      return project ? withDerivedAreas(withTextNames(project)).areas ?? [] : []
     },
 
     scans(world) {

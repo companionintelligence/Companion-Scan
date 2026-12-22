@@ -891,9 +891,11 @@ def review_broad_overlaps(kept):
             active.append((item, pixels))
 
 
-def grounded(raw, labels, threshold, detector, processor, model, device, *, record_proposal=False, focus=()):
+def grounded(raw, labels, threshold, detector, processor, model, device, *, record_proposal=False, focus=(),
+             embeddings=None):
     boxes = detect_boxes(raw, labels, threshold, detector, focus)
-    return segment_boxes(raw, boxes, processor, model, device, record_proposal=record_proposal)
+    return segment_boxes(raw, boxes, processor, model, device, record_proposal=record_proposal,
+                         embeddings=embeddings)
 
 
 def _slender_mask(mask, score, alternative, quality):
@@ -1002,7 +1004,25 @@ def _separate_stems(mask, proposals, scores, seam):
     return output
 
 
-def segment_boxes(raw, boxes, processor, model, device, *, record_proposal=False):
+class PhotoEmbeddings:
+    """Short-lived feature reuse within one focused job, model and device."""
+    def __init__(self, budget=96 * 1024**2):
+        self.remaining = budget
+        self._features = {}
+
+    def get(self, digest):
+        return self._features.get(digest)
+
+    def remember(self, digest, features):
+        # Bound the backing storage, including views into a larger tensor.
+        if digest not in self._features and features:
+            size = sum(t.untyped_storage().nbytes() for t in features)
+            if 0 < size <= self.remaining:
+                self._features[digest] = features
+                self.remaining -= size
+
+
+def segment_boxes(raw, boxes, processor, model, device, *, record_proposal=False, embeddings=None):
     import numpy as np
     import torch
     from PIL import Image
@@ -1013,9 +1033,20 @@ def segment_boxes(raw, boxes, processor, model, device, *, record_proposal=False
         kept = []
         prompts = [[x, y, x+w, y+h] for x, y, w, h in (item["bbox"] for item in selected)]
         with Image.open(io.BytesIO(raw)) as image, torch.inference_mode():
-            inputs = processor(images=image.convert("RGB"), input_boxes=[prompts], return_tensors="pt")
+            digest = hashlib.sha256(raw).digest() if embeddings is not None else None
+            saved = embeddings.get(digest) if embeddings is not None else None
+            if saved is None:
+                inputs = processor(images=image.convert("RGB"), input_boxes=[prompts], return_tensors="pt")
+            else:
+                inputs = processor(original_sizes=[[image.height, image.width]], input_boxes=[prompts],
+                                   return_tensors="pt")
             sizes = inputs.pop("original_sizes")
-            output = model(**inputs.to(device), multimask_output=False)
+            model_inputs = inputs.to(device)
+            if saved is not None:
+                model_inputs["image_embeddings"] = saved
+            output = model(**model_inputs, multimask_output=False)
+            if saved is None and embeddings is not None:
+                embeddings.remember(digest, output.image_embeddings)
             # One embedding for all boxes. Copy the bounded low-resolution
             # predictions once and expand one mask at a time at full resolution.
             masks = output.pred_masks.cpu()
@@ -1227,12 +1258,27 @@ def detect_batch(paths, detector, labels, threshold, focus=(), *, recovery=None)
         if recovery is not None:
             # CUDA frees DINO before loading SAM. Mask review may change
             # the context, so only reuse an exact query match later.
-            from mask_recovery import retry_queries
+            from mask_recovery import detail_crops, inspect_crop, retry_queries, staged_foliage_crops, terrain_crop
             query = retry_queries(labels, boxes[2])
             if query:
                 recovery[path.name] = (query, detector.compact_boxes(raw, list(query), threshold))
+            terrain = terrain_crop(labels, boxes[2], *boxes[:2])
+            crops = staged_foliage_crops(labels, boxes[2], *boxes[:2])
+            crops.extend(detail_crops(labels, boxes[2], *boxes[:2], staged=True))
+            if terrain:
+                crops.insert(0, terrain)
+            recovery[("detail", path.name)] = [
+                (crop, inspect_crop(raw, crop, detector, threshold)) for crop in crops]
         results.append((hashlib.sha256(raw).hexdigest(), boxes, time.monotonic() - started))
     return results
+
+
+def staged_detail(recovery, file, region):
+    """Never reuse a different crop, even if it requested the same category."""
+    for original, checks in recovery.get(("detail", file), ()):
+        if original == region:
+            return checks
+    return []
 
 
 def segment(path, run, suggest, combine=None, prepared=None):
@@ -1339,6 +1385,14 @@ def with_memory_retry(torch, chosen, engine, infer_batch):
     return infer_batch(resolve_mask_device(torch, "cpu"))
 
 
+def _configure_registration(cv2, count):
+    """Reserve parallelism for independent views in this worker subprocess."""
+    # Zero disables OpenCV parallel regions. Apple's GCD backend can still
+    # report the full core count after setNumThreads(1).
+    if count > 1 and "OPENCV_FOR_THREADS_NUM" not in os.environ:
+        cv2.setNumThreads(0)
+
+
 def infer(args, labels, chosen, torch):
     from mask_geometry import lift
     order, later = focus_queue(args, labels) if args.prioritize_focus else (list(range(len(args.frame))), [])
@@ -1349,6 +1403,7 @@ def infer(args, labels, chosen, torch):
         evidence = room.read_evidence(args.rf_evidence, args, MAX_OUTPUT)
     prepared = None
     recovery = {} if getattr(args, "recover_focus", False) else None
+    embeddings = PhotoEmbeddings() if recovery is not None else None
     if args.engine in yolo_masks.ENGINES:
         run, provider, revisions = yolo_masks.load(args.engine, args.device, labels, args.threshold, encode_instance, MAX_INSTANCES)
         device_label = f"ONNX Runtime ({provider}, fp32)"
@@ -1399,11 +1454,11 @@ def infer(args, labels, chosen, torch):
         model.to(device).eval()
         if prepared is not None:
             def run(raw, boxes):
-                return segment_boxes(raw, boxes, processor, model, device)
+                return segment_boxes(raw, boxes, processor, model, device, embeddings=embeddings)
         else:
             def run(raw):
                 return grounded(raw, labels, args.threshold, detector, processor, model, device,
-                                record_proposal=wildlife, focus=args.focus)
+                                record_proposal=wildlife, focus=args.focus, embeddings=embeddings)
 
     if cross:
         revisions.update(evidence["models"])
@@ -1438,6 +1493,7 @@ def infer(args, labels, chosen, torch):
         import mask_recovery
         try:
             import cv2
+            _configure_registration(cv2, len(data["frames"]))
         except ImportError:
             cv2 = None
         data["focusRecovery"] = {"registeredPrompts": cv2 is not None}
@@ -1448,9 +1504,17 @@ def infer(args, labels, chosen, torch):
                 return checks if original == queries else []
             return detector.compact_boxes(raw, list(queries), args.threshold)
 
-        mask_recovery.revisit(data["frames"], lambda name: read_frame(args.session_dir / name),
-                              contrast, lambda raw, boxes: segment_boxes(raw, boxes, processor, model, device),
-                              labels, args.focus, args.threshold, MAX_INSTANCES, cv2=cv2)
+        def refine(raw, boxes):
+            return segment_boxes(raw, boxes, processor, model, device, embeddings=embeddings)
+
+        def detail(raw, file, region):
+            if prepared is not None:
+                return staged_detail(recovery, file, region)
+            return mask_recovery.inspect_crop(raw, region, detector, args.threshold)
+
+        mask_recovery.revisit(data["frames"], lambda name: read_frame(args.session_dir / name), contrast, refine,
+                              labels, args.focus, args.threshold, MAX_INSTANCES, cv2=cv2,
+                              detail=detail, encode=encode_instance)
         if len(json.dumps(data, allow_nan=False)) > MAX_OUTPUT - 4096:
             raise ValueError("Mask output exceeds 32 MiB. Request fewer frames or labels.")
     if not (args.evidence_only or args.raw_masks):

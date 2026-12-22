@@ -74,7 +74,7 @@ def score_room(fixture, baseline, mapped, *, error_maps=None):
     manifests = [json.loads(depth.stereo.read(p / "predictions.json")) for p in (baseline, mapped)]
     identities = [depth.predictor(m) for m in manifests]
     depth.stereo.require(identities[0]["model"] == depth.MODEL and "mode" in identities[1],
-                         "Expected baseline depth and MapAnything in that order")
+                         "Expected baseline depth then a calibrated candidate")
     # Run calibration and source/prediction hash checks, including the
     # independent odd-row stereo fit, before opening any scoring reference.
     rows, first = depth.reconstruct(fixture/"session", baseline, manifest=manifests[0])
@@ -110,7 +110,7 @@ def evaluate(fixtures, baseline, mapped, *, error_maps=None):
     depth.stereo.require(all(r["models"] == next(iter(rooms.values()))["models"] for r in rooms.values()),
                          "Models or conditioning changed between rooms")
     totals = {mode: aggregate([r[mode] for r in rooms.values()]) for mode in MODES}
-    return dict(schemaVersion=1, rooms=rooms, totals=totals,
+    return dict(schemaVersion=1, rooms=rooms, totals=totals, models=next(iter(rooms.values()))["models"],
                 metric="Euclidean error on common valid 4-pixel rays with finite references, strict <25 mm and >100 mm")
 
 

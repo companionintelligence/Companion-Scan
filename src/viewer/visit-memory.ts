@@ -33,6 +33,7 @@ interface Comparison {
 interface Host {
   scene(): Scene | null
   highlight(scanId: string, targetId: string): boolean
+  preview(scanId: string | null, scans: readonly Visit[]): boolean
 }
 
 const sideName = { earlier: 'Earlier', later: 'Later' }
@@ -53,10 +54,27 @@ export function mountVisitMemory(panel: HTMLElement, host: Host) {
   const compare = h(doc, 'button', 'ed-btn is-fill', { type: 'button' }, ['Compare'])
   const message = h(doc, 'p', 'ed-say', { role: 'status' })
   const results = h(doc, 'div', 'visits-results')
+  const slider = h(doc, 'input', '', { type: 'range', min: '0', step: '1', 'aria-label': 'Browse visits in 3D' })
+  const step = (delta: number) => {
+    const button = h(doc, 'button', 'ed-btn is-line', {
+      type: 'button', 'aria-label': delta < 0 ? 'Older visit' : 'Newer visit',
+    }, [iconEl(doc, delta < 0 ? 'chevron-left' : 'chevron-right', 18)])
+    button.onclick = () => {
+      slider.valueAsNumber += delta
+      scrub()
+    }
+    return button
+  }
+  const older = step(-1), newer = step(1)
+  const all = h(doc, 'button', 'ed-btn is-line', { type: 'button' }, ['Show all visits'])
+  const currentDate = h(doc, 'output', '')
+  const timeline = h(doc, 'div', 'visits-timeline', {}, [
+    currentDate, h(doc, 'div', 'visits-slider', {}, [older, slider, newer]), all,
+  ])
   const body = h(doc, 'div', 'ed-fold-body', {}, [
     h(doc, 'label', '', {}, ['Earlier visit', earlier]),
     h(doc, 'label', '', {}, ['Later visit', later]),
-    compare, message, results,
+    compare, timeline, message, results,
   ])
   const fold = h(doc, 'details', 'ed-fold visit-memory', { hidden: '' }, [
     h(doc, 'summary', '', {}, [iconEl(doc, 'clock', 18), 'Compare visits', iconEl(doc, 'chevron-down', 18)]), body,
@@ -64,11 +82,54 @@ export function mountVisitMemory(panel: HTMLElement, host: Host) {
   panel.prepend(fold)
   let key: string | undefined
   let visits: Visit[] = []
+  let dates: Visit[] = []
+  let isolated: string | null = null
   let pending: AbortController | undefined
 
-  function reset(status = '') {
+  function describe(index: number, action: string) {
+    const entry = dates[index]
+    if (!entry) return
+    const label = date.format(when(entry)) + ' · ' + (index + 1) + ' of ' + dates.length
+    currentDate.textContent = action + ' · ' + label
+    slider.valueAsNumber = index
+    slider.setAttribute('aria-valuetext', label)
+    older.disabled = index === 0
+    newer.disabled = index === dates.length - 1
+  }
+  function release() {
     pending?.abort()
     pending = undefined
+    compare.disabled = false
+    const restore = isolated
+    isolated = null
+    results.querySelectorAll('[aria-pressed="true"]').forEach(b => b.setAttribute('aria-pressed', 'false'))
+    all.hidden = true
+    describe(dates.length - 1, 'Browse in 3D')
+    if (restore) host.preview(null, visits)
+  }
+  function isolate(id: string) {
+    const index = dates.findIndex(s => s.scanId === id)
+    // Also hide undated scans and earlier autosaves of the same walk.
+    const scene = host.scene()
+    if (index < 0 || !scene || scene.key !== key || !host.preview(id, scene.scans)) {
+      release()
+      message.textContent = 'Finish any edits and check that the visit is loaded.'
+      return false
+    }
+    isolated = id
+    describe(index, 'Showing')
+    all.hidden = false
+    return true
+  }
+  function scrub() {
+    const chosen = dates[slider.valueAsNumber]
+    if (!chosen) return
+    if (chosen.scanId !== later.value) earlier.value = chosen.scanId
+    void read(0, undefined, undefined, chosen.scanId)
+  }
+
+  function reset(status = '') {
+    release()
     results.replaceChildren()
     message.textContent = status
     compare.disabled = false
@@ -85,14 +146,24 @@ export function mountVisitMemory(panel: HTMLElement, host: Host) {
     const keep = earlier.value
     earlier.replaceChildren(...options.map(option))
     if (options.some(s => s.scanId === keep)) earlier.value = keep
+    dates = end ? [...options.reverse(), end] : []
+    slider.max = String(Math.max(0, dates.length - 1))
+    describe(dates.length - 1, 'Browse in 3D')
   }
   function refresh() {
     const scene = host.scene()
     if (key === scene?.key) return
+    key = scene?.key
     reset()
     fold.open = false
-    key = scene?.key
+    const sessions = new Set<string>()
     visits = (scene?.scans ?? []).filter(s => Number.isFinite(when(s))).sort((a, b) => when(b) - when(a))
+      .filter(s => {
+        if (!s.sessionId) return true
+        if (sessions.has(s.sessionId)) return false
+        sessions.add(s.sessionId)
+        return true
+      })
     later.replaceChildren(...visits.filter(b => previous(b).length > 0).map(option))
     earlier.replaceChildren()
     chooseEarlier()
@@ -143,7 +214,7 @@ export function mountVisitMemory(panel: HTMLElement, host: Host) {
     }
   }
 
-  async function read(offset = 0, revision?: string, pick?: { entry: Entry, side: Side, button: HTMLButtonElement }) {
+  async function read(offset = 0, revision?: string, pick?: { entry: Entry, side: Side, button: HTMLButtonElement }, preview?: string) {
     const scene = host.scene()
     if (!scene || key !== scene.key || !fold.open || !earlier.value || !later.value) return refresh()
     pending?.abort()
@@ -169,12 +240,17 @@ export function mountVisitMemory(panel: HTMLElement, host: Host) {
       if (data.status !== 'available') return reset(revision ? changed : data.notes[0] ?? 'Check alignment in this room.')
       if (!data.revision || (revision && data.revision !== revision) ||
         data.earlier.scan !== query.earlierScan || data.later.scan !== query.laterScan) return reset(changed)
-      if (!pick) return draw(data, offset)
+      if (!pick) {
+        draw(data, offset)
+        if (preview) isolate(preview)
+        results.querySelector('article')?.scrollIntoView({ block: 'nearest' })
+        return
+      }
       // A click can come minutes later. Recheck permission, revision and the exact endpoint before selecting.
       const sighting = data.rows.find(r => r.id === pick.entry.id)?.[pick.side]
       if (!sighting?.targetId || sighting.scan !== data[pick.side].scan ||
         sighting.targetId !== pick.entry[pick.side]?.targetId) return reset(changed)
-      const found = host.highlight(sighting.scan, sighting.targetId)
+      const found = isolate(sighting.scan) && host.highlight(sighting.scan, sighting.targetId)
       if (!current()) return
       results.querySelectorAll('[aria-pressed]').forEach(b => b.setAttribute('aria-pressed', 'false'))
       pick.button.setAttribute('aria-pressed', String(found))
@@ -193,8 +269,19 @@ export function mountVisitMemory(panel: HTMLElement, host: Host) {
 
   earlier.addEventListener('change', () => reset())
   later.addEventListener('change', chooseEarlier)
+  slider.addEventListener('input', () => {
+    pending?.abort()
+    pending = undefined
+    compare.disabled = false
+    describe(slider.valueAsNumber, 'Preview')
+  })
+  slider.addEventListener('change', scrub)
+  all.onclick = () => {
+    release()
+    message.textContent = 'Showing all selected visits.'
+  }
   compare.addEventListener('click', () => void read())
   fold.addEventListener('toggle', () => { if (!fold.open) reset() })
   refresh()
-  return { refresh }
+  return { refresh, release }
 }

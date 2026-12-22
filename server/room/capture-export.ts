@@ -7,6 +7,8 @@ import { constants } from 'node:fs'
 import { open } from 'node:fs/promises'
 import { join } from 'node:path'
 import { zipSync, strToU8 } from 'fflate'
+// keyframes.jsonl is read up to the bound its writer keeps, which is this reader's limit.
+import { KEYFRAME_LOG_MAX_BYTES } from '../wp-a-keyframes.ts'
 
 type Vector = { x: number, y: number, z: number }
 interface Pose { position: Vector, rotation: Vector & { w: number } }
@@ -199,7 +201,7 @@ function preparePass(group: Frame[]) {
 // Reading and re-encoding the private images still happens only on an authorized download.
 export async function hasCaptureMetadata(sessionDir: string): Promise<boolean> {
   try {
-    const metadata = await readBounded(join(sessionDir, 'keyframes.jsonl'), 8 * MiB)
+    const metadata = await readBounded(join(sessionDir, 'keyframes.jsonl'), KEYFRAME_LOG_MAX_BYTES)
     for (const group of separatePasses(metadata.toString('utf8'))) preparePass(group)
     return true
   } catch {
@@ -216,7 +218,7 @@ function boundedZip(entries: Archive): Uint8Array {
 /** A single pass is directly usable. For multi-camera or multi-epoch scans,
  * unpack the outer container first. Each nested ZIP has its own camera frame. */
 export async function captureArchive(sessionDir: string): Promise<Uint8Array> {
-  const metadata = await readBounded(join(sessionDir, 'keyframes.jsonl'), 8 * MiB)
+  const metadata = await readBounded(join(sessionDir, 'keyframes.jsonl'), KEYFRAME_LOG_MAX_BYTES)
   const passes = separatePasses(metadata.toString('utf8'))
   const { default: sharp } = await import('sharp')
   const outer: Archive = {}

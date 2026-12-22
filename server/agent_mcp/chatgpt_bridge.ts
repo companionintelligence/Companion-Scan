@@ -1,5 +1,5 @@
 /**
- * Each process binds one expiring facts grant or a separately approved evidence export.
+ * Each origin handles one sharing mode. Library access is authorized per signed-in Companion session.
  * The Scan token never crosses the MCP boundary. No generic proxy, token passthrough or caller-selected URL.
  */
 import { createHash, randomBytes } from 'node:crypto'
@@ -40,12 +40,46 @@ export interface ChatBridgeConfig {
   onInventory?: (types: string[]) => void
 }
 
+export interface AccountAccess {
+  until: number
+  active(): Promise<boolean>
+  tools: import('./account_tools.ts').AccountTools
+}
+export interface AccountLink {
+  scope: 'scan.library'
+  start(link: string): string
+  redeem(link: string, receipt: string): AccountAccess | false | undefined
+  clear(): void
+}
+type AccountConfig = {
+  origin: string
+  now?: () => number
+  account: AccountLink
+  sessions?: never
+  onApproval?: never
+}
+type ToolMode = ChatBridgeConfig | { evidence: Evidence } | { access: AccountAccess }
+
 export type BridgeConfig =
-  ChatBridgeConfig | (Pick<ChatBridgeConfig, 'origin' | 'sessions' | 'onApproval' | 'now'> & { evidence: Evidence })
+  | AccountConfig
+  | ChatBridgeConfig
+  | (Pick<ChatBridgeConfig, 'origin' | 'sessions' | 'onApproval' | 'now'> & { evidence: Evidence })
 function validate(config: BridgeConfig) {
   const publicUrl = new URL(config.origin)
   if (publicUrl.protocol !== 'https:' || config.origin !== publicUrl.origin)
     throw Error('Set a dedicated HTTPS origin with no path.')
+  if ('account' in config) {
+    if (
+      config.account?.scope !== 'scan.library' ||
+      config.sessions ||
+      'evidence' in config ||
+      'upstream' in config ||
+      'place' in config ||
+      'viewer' in config
+    )
+      throw Error('Use a separate, in-memory library listener.')
+    return
+  }
   if ('evidence' in config) {
     if (!config.evidence || 'viewer' in config || 'upstream' in config || 'place' in config)
       throw Error('Use a separate evidence connection.')
@@ -203,9 +237,11 @@ function inventoryTool(config: ChatBridgeConfig) {
 }
 
 // Preserve the legacy JSON transport and its tool error contract for clients that initialize.
-async function legacyTools(req: Request, config: BridgeConfig) {
+async function legacyTools(req: Request, config: ToolMode) {
   const server = new LegacyServer(serverInfo)
-  if ('evidence' in config) {
+  if ('access' in config) {
+    for (const [name, spec, call] of config.access.tools) server.registerTool(name, spec, call)
+  } else if ('evidence' in config) {
     for (const [name, spec, call] of config.evidence.tools) server.registerTool(name, spec, call)
   } else server.registerTool(...inventoryTool(config))
   const transport = new WebStandardStreamableHTTPServerTransport({
@@ -220,11 +256,13 @@ async function legacyTools(req: Request, config: BridgeConfig) {
   }
 }
 
-async function modernTools(req: Request, config: BridgeConfig) {
+async function modernTools(req: Request, config: ToolMode) {
   const handler = createMcpHandler(
     () => {
       const server = new McpServer(serverInfo, { logger: {} })
-      if ('evidence' in config) {
+      if ('access' in config) {
+        for (const [name, spec, call] of config.access.tools) server.registerTool(name, spec, call)
+      } else if ('evidence' in config) {
         for (const [name, spec, call] of config.evidence.tools) server.registerTool(name, spec, call)
       } else server.registerTool(...inventoryTool(config))
       return server
@@ -238,7 +276,7 @@ async function modernTools(req: Request, config: BridgeConfig) {
   }
 }
 
-async function handleTools(req: Request, config: BridgeConfig) {
+async function handleTools(req: Request, config: ToolMode) {
   // 2026-07-28 clients can call tools directly. Let the SDK check their envelope and
   // routing headers. A malformed modern request must never fall back to the 2025 path.
   const legacy = await isLegacyRequest(req, undefined, requestLimits)
@@ -253,12 +291,14 @@ interface Ticket {
   state: string
   approved: boolean
   match: string
+  access?: AccountAccess
 }
 interface Grant {
   expires: number
   refresh: boolean
   family: string
   spent?: boolean
+  access?: AccountAccess
 }
 
 /** Pin the published ChatGPT public client. Do not fetch arbitrary metadata URLs. */
@@ -266,7 +306,8 @@ export function createChatBridge(config: BridgeConfig) {
   config = { ...config }
   validate(config)
   const evidence = 'evidence' in config ? config.evidence : undefined
-  const scope = evidence ? evidenceScope : inventoryScope
+  const account = 'account' in config ? config.account : undefined
+  const scope = account?.scope ?? (evidence ? evidenceScope : inventoryScope)
   const now = config.now ?? Date.now
   const issuer = config.origin
   const resource = issuer + '/mcp'
@@ -276,9 +317,11 @@ export function createChatBridge(config: BridgeConfig) {
   const grants = new Map<string, Grant>()
   const binding = digest(
     JSON.stringify(
-      'evidence' in config
-        ? [issuer, CHATGPT_CLIENT, scope, config.evidence.binding]
-        : [issuer, CHATGPT_CLIENT, scope, config.upstream, config.place, config.viewer],
+      'account' in config
+        ? [issuer, CHATGPT_CLIENT, scope]
+        : 'evidence' in config
+          ? [issuer, CHATGPT_CLIENT, scope, config.evidence.binding]
+          : [issuer, CHATGPT_CLIENT, scope, config.upstream, config.place, config.viewer],
     ),
   )
   const stored = config.sessions?.load()
@@ -333,6 +376,7 @@ export function createChatBridge(config: BridgeConfig) {
   }
   function approve(match: string) {
     expire()
+    if (account) return false
     const candidates = [...tickets.values()].filter((ticket) => ticket.match === match)
     if (candidates.length !== 1) return false
     candidates[0]!.approved = true
@@ -342,15 +386,30 @@ export function createChatBridge(config: BridgeConfig) {
     for (const [key, g] of grants) if (g.family === family) grants.delete(key)
     persist()
   }
-  function issue(family = random()) {
-    const remaining = evidence ? Math.floor((Date.parse(evidence.expires) - now()) / 1000) : 86400
+  function issue(family = random(), session?: AccountAccess) {
+    if (account && !session) return error('invalid_grant')
+    const remaining = session
+      ? Math.floor((session.until - now()) / 1000)
+      : evidence
+        ? Math.floor((Date.parse(evidence.expires) - now()) / 1000)
+        : 86400
     if (remaining <= 0) return error('invalid_grant')
     const ttl = Math.min(900, remaining)
     if (grants.size > 2046) return error('temporarily_unavailable', 503)
     const access = random(),
       refresh = random()
-    grants.set(digest(access), { expires: now() + ttl * 1000, refresh: false, family })
-    grants.set(digest(refresh), { expires: now() + Math.min(86400, remaining) * 1000, refresh: true, family })
+    grants.set(digest(access), {
+      expires: now() + ttl * 1000,
+      refresh: false,
+      family,
+      ...(session ? { access: session } : {}),
+    })
+    grants.set(digest(refresh), {
+      expires: now() + Math.min(86400, remaining) * 1000,
+      refresh: true,
+      family,
+      ...(session ? { access: session } : {}),
+    })
     persist()
     return json({ access_token: access, token_type: 'Bearer', expires_in: ttl, scope, refresh_token: refresh })
   }
@@ -374,7 +433,23 @@ export function createChatBridge(config: BridgeConfig) {
     if (tickets.size >= 64) return error('temporarily_unavailable', 429)
     const nonce = random(),
       match = randomBytes(6).toString('hex').toUpperCase()
-    tickets.set(digest(nonce), { challenge, state, approved: false, expires: now() + 180_000, match })
+    tickets.set(digest(nonce), {
+      challenge,
+      state,
+      approved: false,
+      expires: now() + (account ? 300_000 : 180_000),
+      match,
+    })
+    if (account) {
+      return new Response(null, {
+        status: 303,
+        headers: {
+          ...noStore,
+          Location: account.start(digest(nonce)),
+          'Set-Cookie': '__Host-ScanLink=' + nonce + '; Secure; HttpOnly; SameSite=Lax; Path=/; Max-Age=300',
+        },
+      })
+    }
     config.onApproval?.(match)
     const html =
       '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">' +
@@ -424,10 +499,31 @@ export function createChatBridge(config: BridgeConfig) {
         .includes('__Host-ScanLink=' + nonce)
     )
       return error('invalid_request', 403)
+    return redirect(ticket, nonce, params.get('choice') === 'allow')
+  }
+  function connected(req: Request, url: URL) {
+    const cookies =
+      req.headers
+        .get('cookie')
+        ?.split(/;\s*/)
+        .filter((c) => c.startsWith('__Host-ScanLink=')) ?? []
+    if (!account || cookies.length !== 1 || url.searchParams.size !== 1) return error('invalid_request', 403)
+    const nonce = cookies[0]!.slice('__Host-ScanLink='.length)
+    const ticket = tickets.get(digest(nonce))
+    if (!ticket) return error('invalid_request', 403)
+    const permission = account.redeem(digest(nonce), url.searchParams.get('receipt') ?? '')
+    if (permission === undefined) return error('invalid_request', 403)
+    if (permission) {
+      ticket.access = permission
+      ticket.approved = true
+    }
+    return redirect(ticket, nonce, !!permission)
+  }
+  function redirect(ticket: Ticket, nonce: string, allowed: boolean) {
     const callback = new URL(CHATGPT_CALLBACK)
     callback.searchParams.set('state', ticket.state)
     callback.searchParams.set('iss', issuer)
-    if (params.get('choice') === 'allow') {
+    if (allowed) {
       if (!ticket.approved)
         return new Response('Waiting for approval in the Scan terminal. Go back and continue after approval.', {
           status: 403,
@@ -447,7 +543,7 @@ export function createChatBridge(config: BridgeConfig) {
       },
     })
   }
-  function exchange(p: URLSearchParams) {
+  async function exchange(p: URLSearchParams) {
     if (!supported(p, 'scope', scope) || !supported(p, 'resource', resource)) return error('invalid_target')
     if (p.get('grant_type') === 'authorization_code') {
       const id = digest(p.get('code') ?? '')
@@ -460,13 +556,28 @@ export function createChatBridge(config: BridgeConfig) {
         digest(verifier) !== ticket.challenge
       )
         return error('invalid_grant')
+      if (ticket.access) {
+        const active = await ticket.access.active().catch(() => null)
+        if (active === null) return error('temporarily_unavailable', 503)
+        if (!active || codes.get(id) !== ticket || ticket.expires <= now()) return error('invalid_grant')
+      }
       codes.delete(id)
-      return issue()
+      return issue(undefined, ticket.access)
     }
     if (p.get('grant_type') !== 'refresh_token') return error('unsupported_grant_type')
     const grant = grants.get(digest(p.get('refresh_token') ?? ''))
     if (!grant?.refresh) return error('invalid_grant')
     // Reuse of a rotated refresh token invalidates its replacement too.
+    if (grant.access) {
+      const active = await grant.access.active().catch(() => null)
+      if (active === null) return error('temporarily_unavailable', 503)
+      if (!active) {
+        revoke(grant.family)
+        return error('invalid_grant')
+      }
+    }
+    if (grants.get(digest(p.get('refresh_token') ?? '')) !== grant || grant.expires <= now())
+      return error('invalid_grant')
     if (grant.spent) {
       revoke(grant.family)
       return error('invalid_grant')
@@ -474,9 +585,10 @@ export function createChatBridge(config: BridgeConfig) {
     if (grants.size > 2046) return error('temporarily_unavailable', 503)
     grant.spent = true
     for (const [id, other] of grants) if (other.family === grant.family && !other.refresh) grants.delete(id)
-    return issue(grant.family)
+    return issue(grant.family, grant.access)
   }
   function clearSessions() {
+    account?.clear()
     tickets.clear()
     codes.clear()
     grants.clear()
@@ -486,7 +598,10 @@ export function createChatBridge(config: BridgeConfig) {
     expire()
     const url = new URL(req.url),
       path = url.pathname
-    if (url.origin !== issuer || (path !== '/authorize' && url.search)) return error('invalid_request')
+    if (url.origin !== issuer) return error('invalid_request')
+    if (account && path === '/connected' && req.method === 'GET') return connected(req, url)
+    if (path !== '/authorize' && url.search) return error('invalid_request')
+    if (account && path === '/decision') return error('not_found', 404)
     if (
       evidence &&
       ((req.method === 'GET' && path === '/authorize') ||
@@ -523,6 +638,26 @@ export function createChatBridge(config: BridgeConfig) {
         clearSessions()
         return error('invalid_token', 401)
       }
+      if ('account' in config) {
+        const denied = () => json({ error: 'invalid_token' }, 401, auth)
+        const session = access.access
+        if (!session) return denied()
+        const check = async () => {
+          const authorized = await session.active().catch(() => null)
+          if (grants.get(digest(token!)) !== access || access.expires <= now()) return denied()
+          if (authorized === null) return error('temporarily_unavailable', 503)
+          if (authorized) return null
+          revoke(access.family)
+          return denied()
+        }
+        const before = await check()
+        if (before) return before
+        const response = await handleTools(req, { access: session })
+        const after = await check()
+        if (!after) return response
+        await response.body?.cancel()
+        return after
+      }
       return handleTools(req, config)
     }
     if (req.method !== 'POST' || !['/decision', '/token', '/revoke'].includes(path)) return error('not_found', 404)
@@ -543,6 +678,7 @@ export function createChatBridge(config: BridgeConfig) {
     approve,
     pending: () => {
       expire()
+      if (account) return []
       return [...tickets.values()].filter((t) => !t.approved).map((t) => t.match)
     },
     clear: clearSessions,

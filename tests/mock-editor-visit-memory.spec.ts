@@ -22,7 +22,7 @@ const reading = {
 }
 const path = '/worlds/project-home/visit-comparison'
 
-async function kitchen(page: Page, viewer = false) {
+async function kitchen(page: Page, viewer = false, extra = false) {
   const scans = homeWorld().scans as Record<string, unknown>[]
   // The scale bar covers every visible room. All sample room GLBs are authored in metres.
   for (const scan of scans) scan.scaleKind = 'metric'
@@ -30,10 +30,14 @@ async function kitchen(page: Page, viewer = false) {
   Object.assign(end, { calibrationFrameId: 'kitchen-reference', capturedAt: '2026-11-14T18:00:00Z' })
   scans.push({ ...end, scanId: earlierScan, name: 'First visit', filename: earlierScan + '.glb',
     glbUrl: '/scans/' + earlierScan + '.glb', capturedAt: '2026-11-08T18:00:00Z' })
+  if (extra) scans.push({ ...end, scanId: 's-old', name: 'Before remodel', filename: 's-old.glb',
+    glbUrl: '/scans/s-old.glb', capturedAt: '2026-11-01T18:00:00Z' })
   const members = viewer ? [{ memberId: 'viewer', role: 'viewer', token: 'viewer-key', createdAt: '2026-11-14T18:00:00Z' }] : []
   const { writes } = await sampleHome(page, { world: { scans, members },
     ...(viewer ? { share: { status: 403, json: { role: 'viewer', error: 'editor capability required' } } } : {}) })
   const table = ROOMS.find(r => r.scanId === laterScan)!.things[0]!
+  if (extra) await page.route('**/scans/s-old.glb', route => route.fulfill({ contentType: 'model/gltf-binary',
+    body: roomGlb([{ ...table, at: [-1, 0.38, 0] }]) }))
   await page.route('**/scans/s-earlier.glb', route => route.fulfill({ contentType: 'model/gltf-binary',
     body: roomGlb([{ ...table, at: [0.5, 0.38, 0] }]) }))
   await page.route('**' + path, route => route.fulfill({ json: reading }))
@@ -71,6 +75,41 @@ test('dated visits pick the exact table on both scans without editing the Place'
   await openEditorTab(page, 'scans', { room: 'Living room' })
   await expect(fold).toBeHidden()
   await expect(fold.locator('article')).toHaveCount(0)
+})
+
+test('scrubbing three dates isolates each 3D scan and restores the original layers', async ({ page }) => {
+  const { fold, writes } = await kitchen(page, false, true)
+  await page.route('**' + path, route => {
+    if (route.request().postDataJSON().earlierScan !== 's-old') return route.fulfill({ json: reading })
+    const table = { ...reading.rows[0], earlier: { scan: 's-old', targetId: 's-old:table:lod' },
+      distance: { value: 1, confidence: 'high' } }
+    return route.fulfill({ json: { ...reading, earlier: { scan: 's-old' }, rows: [table, reading.rows[1]] } })
+  })
+  const slider = fold.getByRole('slider')
+  await expect(slider).toHaveValue('2')
+  const fridge = page.locator('.label3d:visible').filter({ hasText: /^Fridge$/i })
+  await expect(fridge).toHaveCount(1)
+  await slider.press('Home')
+  await expect(fold).toContainText('1 of 3')
+  await expect(fold).toContainText('1 m apart')
+  await expect(fridge).toHaveCount(0)
+  await page.screenshot({ path: test.info().outputPath('first-of-three.png') })
+  await fold.getByRole('button', { name: 'Newer visit' }).click()
+  await expect(fold).toContainText('Showing')
+  await expect(fold).toContainText('2 of 3')
+  await expect(fold).toContainText('0.5 m apart')
+  await fold.getByRole('button', { name: 'Newer visit' }).click()
+  await expect(fold).toContainText('3 of 3')
+  await expect(fridge).toHaveCount(1)
+  await fold.getByRole('button', { name: 'Show all visits' }).click()
+  await expect(fold).toContainText('Showing all selected visits')
+  await expect(page.locator('.label3d:not(.is-hidden)').filter({ hasText: /^Table$/i })).toHaveCount(3)
+  await slider.press('Home')
+  await expect(fold).toContainText('1 m apart')
+  await fold.getByRole('button', { name: 'Earlier · Table' }).click()
+  await expect(page.locator('.scan-item.active')).toHaveAttribute('data-scan-id', 's-old')
+  await page.screenshot({ path: test.info().outputPath('earliest-object.png') })
+  expect(writes.every(w => w.path === path)).toBe(true)
 })
 
 test('a stale sighting or revoked read loses its controls before any selection', async ({ page }) => {
