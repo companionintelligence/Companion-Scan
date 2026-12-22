@@ -64,7 +64,7 @@ type GuideView = ReturnType<typeof result> & {
   target?: GuideTarget
   patch?: RescanPatch
   tile?: GuideTile
-  progress?: Pick<CaptureDiagnostic, 'target' | 'state'>
+  progress?: Pick<CaptureDiagnostic, 'target' | 'state' | 'repeatedBlock'>
 }
 
 function category(label: string) {
@@ -241,7 +241,7 @@ export class RescanGuide {
           ...result(view.title, detail, [], !!view.done, !view.done),
           evidence: view.evidence,
           patch: view.done || view.changed ? undefined : goal.patch,
-          progress: { target: category(goal.patch.label), state: view.changed ? 'changed'
+          progress: { target: category(goal.patch.label), ...(view.repeatedBlock ? { repeatedBlock: true } : {}), state: view.changed ? 'changed'
             : view.evidence === 'depth' ? 'support' : view.evidence === 'angles' ? 'angles' : 'pending' },
         }
       }

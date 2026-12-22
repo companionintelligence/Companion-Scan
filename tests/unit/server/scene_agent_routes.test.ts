@@ -54,6 +54,20 @@ test('live Ask distinguishes measured support from a named wall, stale poses and
   assert.match((await ask({}, 'How many photos were acknowledged?')).text, /2 photos acknowledged/)
   assert.match((await ask({}, 'Did my photos upload?')).text, /2 photos acknowledged/)
   assert.match((await ask({}, 'How old is the camera pose?')).text, /Pose age 25 ms/)
+  const reply = async (fields: object, question: string) =>
+    (await ask(fields, question)).json<{ answer: string }>().answer
+  assert.match(await reply({}, 'Did we get the marked spot?'), /^The scanner reports depth support/)
+  assert.match(await reply({state:'angles'}, 'Is this pinned patch verified yet?'), /^Two angles.*uncertain/)
+  assert.match(await reply({state:'pending'}, 'Do I still need another angle?'), /^Keep the marked feature/)
+  assert.match(await reply({state:'changed'}, 'Where should we scan next?'), /^Tracking changed/)
+  assert.match(await reply({poseAgeMs:300}, 'Have I captured the selected target?'), /^Wait for a fresh/)
+  assert.match(await reply({target:null,state:'unknown'}, 'Is the marked spot captured?'), /^I can’t verify/)
+  assert.match(await reply({}, 'Did I capture the marked patch beside the door?'), /can’t match a named spot/)
+  const blocked = { state:'pending', repeatedBlock:true }
+  assert.match(await reply(blocked, 'What should I scan next? What detail is missing from my walk?'), /still blocked.*skip/)
+  assert.match(await reply({ ...blocked, poseAgeMs:300 }, 'Did I get the marked spot?'), /^Wait for a fresh/)
+  assert.equal((await ask({ repeatedBlock:true })).status, 400)
+  assert.equal((await ask({ ...blocked, acceptedPhotos:1 })).status, 400)
   assert.equal(requests.length, 0)
 })
 

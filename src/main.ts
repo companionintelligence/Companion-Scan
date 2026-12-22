@@ -3878,6 +3878,7 @@ async function main() {
           epoch, ...roomPhotoViews.receipts(epoch, store.arRunId, now),
           poseAgeMs: tracking && lastUsablePose?.epoch === epoch ? Math.round(now - lastUsablePose.at) : null,
           target: progress?.target ?? null, state: progress?.state ?? 'unknown',
+          ...(progress?.repeatedBlock ? { repeatedBlock: true } : {}),
         }
         return { ...review, capture, walkLabels, beforeSave, spatial: tracking ? focus.snapshot().spatial : {} }
       },

@@ -1,6 +1,7 @@
 import { apiCredentials, apiUrl, appHasNoServer } from '../shared/api-base.ts'
 import { noQueueHeaders } from '../project/frame-sync.ts'
-import { briefKind, lookupKind, requestedKind } from '../shared/scene-tasks.ts'
+import { BLOCKED_VIEW_HINT, GUIDE_QUESTION, briefKind, lookupKind, requestedKind } from '../shared/scene-tasks.ts'
+import { MAX_CAPTURE_POSE_AGE_MS } from '../shared/keyframe-epoch.ts'
 import { wantsPreviousLive } from '../shared/previous-live.ts'
 import { squeezeText } from '../shared/tag-limits.ts'
 import type { SceneReply, SceneTurn } from './scene-companion.ts'
@@ -39,7 +40,7 @@ export function summarizeMaskFrame(instances: readonly unknown[]) {
 }
 
 export class SceneRequestError extends Error {}
-export const GUIDE_QUESTION = 'What should I scan next? What detail is missing from my walk?'
+export { GUIDE_QUESTION }
 export const PLAN_QUESTION = 'How should I plan a room scan before I start taking photos?'
 export const REVIEW_QUESTION = 'Which tags need a closer look?'
 export const FINISH_QUESTION = 'Am I ready to save?'
@@ -53,15 +54,17 @@ export type CaptureDiagnostic = {
   lastAcceptedAgeMs: number | null
   target: 'floor' | 'wall' | 'ceiling' | 'object' | null
   state: 'pending' | 'angles' | 'support' | 'changed' | 'unknown'
+  repeatedBlock?: true
 }
 
 // Never serialize callbacks, raw targets, private labels or extra telemetry.
-function captureAtSend({ epoch, poseAgeMs, acceptedPhotos, lastAcceptedAgeMs, target, state }: CaptureDiagnostic) {
+function captureAtSend({ epoch, poseAgeMs, acceptedPhotos, lastAcceptedAgeMs, target, state, repeatedBlock }: CaptureDiagnostic) {
   const age = (ms: number | null) => ms === null || !Number.isFinite(ms) || ms < 0 || ms > 86_400_000 ? null : Math.round(ms)
   if (!Number.isSafeInteger(epoch) || epoch < 0 || !Number.isSafeInteger(acceptedPhotos) || acceptedPhotos < 0 ||
       ![null, 'floor', 'wall', 'ceiling', 'object'].includes(target) ||
       !['pending', 'angles', 'support', 'changed', 'unknown'].includes(state)) return undefined
   return { epoch, acceptedPhotos: bounded(acceptedPhotos), poseAgeMs: age(poseAgeMs),
+    ...(repeatedBlock === true && state === 'pending' && target && acceptedPhotos >= 2 ? { repeatedBlock: true } : {}),
     lastAcceptedAgeMs: acceptedPhotos ? age(lastAcceptedAgeMs) : null, target, state }
 }
 
@@ -150,6 +153,14 @@ function walkCommand(target: WalkTarget, question: string): SceneReply | null {
   const request = squeezeText(question).toLowerCase().replace(/^(?:(?:can|could|would) you )?(?:please )?/, '')
   const command = removeRequestEnding(request)
   const result = { local: true, source: 'On this device' }
+  // Don't restart the guide or discard a pinned obstruction on a voice follow-up.
+  if (target.capture?.repeatedBlock && (command === 'what should i scan next' ||
+      command === removeRequestEnding(GUIDE_QUESTION.toLowerCase()))) {
+    const report = captureAtSend(target.capture)
+    if (report?.repeatedBlock) return { ...result,
+      answer: !live.tracking || report.poseAgeMs === null || report.poseAgeMs > MAX_CAPTURE_POSE_AGE_MS
+        ? 'Wait for tracking to recover before you continue.' : BLOCKED_VIEW_HINT }
+  }
   const field = /^(?:what am i (?:looking|pointing) at|what(?:'s| is) in (?:the )?(?:centre|center) of (?:my )?view)$/.test(command) ? 'lookingAt'
     : /^(?:what am i holding|what(?:'s| is) in my hands?)$/.test(command) ? 'held'
     : /^(?:what (?:did|have) i select(?:ed)?|what(?:'s| is) selected)$/.test(command) ? 'selected' : undefined

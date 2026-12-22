@@ -6,6 +6,22 @@ import { wantsPreviousLive } from '../../../src/shared/previous-live.ts'
 import { liveQuestion, liveFacts, taskFor, sceneTurn } from '../../../server/scene_agent/scene.ts'
 import { NANODET_OBJECT_LABELS } from '../../../src/shared/quest-frame-tags.ts'
 
+test('a repeat scan question keeps an obstructed guide pinned, including when offline', async t => {
+  const live = summarizeWalk([], () => false, true, 2)
+  const capture = { epoch: 3, poseAgeMs: 41, acceptedPhotos: 2, lastAcceptedAgeMs: 550,
+    target: 'wall', state: 'pending', repeatedBlock:true } as const
+  const net = t.mock.method(globalThis, 'fetch', () => { throw new Error('unexpected request') })
+  for (const question of ['What should I scan next?', 'What should I scan next? What detail is missing from my walk?']) {
+    const ask = (poseAgeMs: number) => askScene({ live, capture: { ...capture, poseAgeMs } },
+      question, [], new AbortController().signal)
+    const response = await ask(25)
+    assert.match(response.answer, /still blocked.*skip/)
+    assert.equal(response.cameraAction, undefined)
+    assert.match((await ask(201)).answer, /tracking to recover/)
+  }
+  assert.equal(net.mock.callCount(), 0)
+})
+
 test('Ask keeps only bounded capture diagnostics and retries a pre-diagnostic server once', async t => {
   const live = summarizeWalk([], () => false, true, 2)
   const capture = { epoch: 3, poseAgeMs: 41, acceptedPhotos: 2, lastAcceptedAgeMs: 550,

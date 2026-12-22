@@ -6,6 +6,9 @@ import { NANODET_OBJECT_LABELS, ROOM_OBJECT_LABELS } from './quest-frame-tags.ts
 export const SCENE_TASKS = ['overview', 'garden', 'fort', 'workshop', 'inventory', 'remodel', 'party', 'recipes'] as const
 export type SceneTask = typeof SCENE_TASKS[number]
 
+export const GUIDE_QUESTION = 'What should I scan next? What detail is missing from my walk?'
+export const BLOCKED_VIEW_HINT = 'The view of the marked spot is still blocked. Try a different angle if clear, or skip this spot and come back later.'
+
 // Whole nouns only. In particular, an arbitrary note containing the word "apple"
 // must never pass as a label or become an inferred ingredient.
 const kinds = new Set([
