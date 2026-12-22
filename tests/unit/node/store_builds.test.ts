@@ -343,12 +343,15 @@ test('the notarizing path stops unless Apple accepts, and staples the app before
     const accepted = run('Accepted')
     assert.equal(accepted.result.status, 0, accepted.result.stdout + accepted.result.stderr)
     assert.deepEqual(accepted.calls, [
+      'xcrun notarytool history --apple-id',
       'codesign --force scan-splat-solve',
       'codesign --force Dummy.app',
       'codesign --verify Dummy.app',
       'ditto -c app.zip',
       'xcrun notarytool submit app.zip',
       'xcrun stapler staple Dummy.app',
+      'xcrun stapler validate Dummy.app',
+      'spctl --assess Dummy.app',
       'ditto Dummy.app Dummy.app',
       'hdiutil create Dummy.dmg',
       'codesign --force Dummy.dmg',

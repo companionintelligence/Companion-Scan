@@ -44,6 +44,13 @@
 }
 .page-scan .fp-guide .fp-guide-stop { background: transparent; font-size: 24px; }
 .page-scan .fp-guide.has-matches { border-color: #ffcf74; }
+/* A requested surface sample. Open center and dashed edge distinguish it from a saved tag. */
+.page-scan .fp-patch-reticle {
+  position: absolute; inset: 0 auto auto 0; pointer-events: none;
+  box-sizing: border-box; width: 30px; height: 30px;
+  border: 3px dashed #ffcf74; border-radius: 50%;
+  box-shadow: 0 0 0 2px #041620dc, inset 0 0 0 2px #041620dc;
+}
 /* A two-sided dark keyline keeps the ring legible on both pale and dark surfaces.
    Shadows follow the round marks without changing the hit or layout bounds. */
 .page-scan .fp-ar.is-companion-match :is(.fp-ar-dot, .fp-ar-count) {
@@ -51,3 +58,9 @@
 }
 .page-scan .fp-ar.is-companion-match .fp-ar-name { color: #ffcf74; border-color: currentColor; }
 .page-scan .fp-ar.is-companion-match .fp-ar-name:not(.is-unsure) { box-shadow: inset 0 0 0 1.5px currentColor; }
+.page-scan .fp-guide-proof:not([hidden]) {
+  display:block; color:#ffcf74; font:700 12px/16px Manrope,system-ui,sans-serif;
+}
+.page-scan .fp-guide:is([data-evidence="depth"],[data-evidence="object"]) .fp-guide-proof { color:#8eeecb; }
+.page-scan .fp-guide[data-evidence="image"] { border-color:#ffcf74; }
+.page-scan .fp-camera:has(.fp-coach.is-block, .fp-coach-hint:not([hidden])) .fp-guide .fp-guide-proof { display:none; }

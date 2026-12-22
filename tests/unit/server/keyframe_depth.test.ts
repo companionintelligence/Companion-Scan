@@ -215,16 +215,26 @@ test('a bad depth part never loses the colour keyframe: the line says why it was
 
 // ── The budget ──────────────────────────────────────────────────────────────────
 
+/** What the budget counts in a session: every file in it but session.json (its frames, depth files and keyframes.jsonl). */
+async function counted(dir: string): Promise<number> {
+  return await directoryBytes(dir) - (await fs.stat(`${dir}/session.json`)).size
+}
+
+/** The bytes a frame's meta adds to the budget as it is written. */
+const metaBytes = (meta: Record<string, unknown>) => Buffer.byteLength(JSON.stringify(meta))
+
 test('depth bytes count in the session budget: depth that does not fit is dropped, then the frame that does not is refused', async () => {
   await withSession(async ({ dir }) => {
     const raw = upload({ encoding: 'raw' }, samples())
-    // Room for one frame with its depth (100 + 384), and one frame more without.
-    const maxBytes = 100 + GRID_BYTES + 150
-    assertEquals(await write(dir, 0, { depth: raw, maxBytes }), 'written')
+    assertEquals(await write(dir, 0, { depth: raw }), 'written')
+    assertEquals(await names(dir), ['keyframes.jsonl', 'kf-00000.depth', 'kf-00000.jpg', 'session.json'])
+    // Room for frame 0 with its depth and its line plus one frame more without depth (100 bytes and its meta), with 50 to spare.
+    const maxBytes = await counted(dir) + 100 + metaBytes({ index: 1 }) + 50
     assertEquals(await write(dir, 1, { depth: raw, maxBytes }), 'written')
     assertEquals((await records(dir))[1]!['depthDropped'], 'over-session-budget')
     assertEquals(await names(dir), ['keyframes.jsonl', 'kf-00000.depth', 'kf-00000.jpg', 'kf-00001.jpg', 'session.json'])
-    // 484 + 100 held: a third frame is over only because the depth already on disk counts.
+    // A third frame is over only because the depth already on disk counts: without its 384 bytes, it would fit.
+    assert(await counted(dir) - GRID_BYTES + 100 + metaBytes({ index: 2 }) <= maxBytes)
     assertEquals(await write(dir, 2, { maxBytes }), 'over-budget')
     assertEquals(await names(dir), ['keyframes.jsonl', 'kf-00000.depth', 'kf-00000.jpg', 'kf-00001.jpg', 'session.json'])
   })
@@ -233,9 +243,12 @@ test('depth bytes count in the session budget: depth that does not fit is droppe
 test('a retry of an index counts its depth once, and the line and the files follow the last write', async () => {
   await withSession(async ({ dir }) => {
     const raw = upload({ encoding: 'raw' }, samples())
-    const maxBytes = 100 + GRID_BYTES
+    // Exactly one frame with its depth and its meta.
+    const maxBytes = 100 + GRID_BYTES + metaBytes({ index: 0 })
     assertEquals(await write(dir, 0, { depth: raw, maxBytes }), 'written')
+    assertEquals(await names(dir), ['keyframes.jsonl', 'kf-00000.depth', 'kf-00000.jpg', 'session.json'], 'the depth fits')
     assertEquals(await write(dir, 0, { depth: raw, maxBytes }), 'written', 'the same bytes replace themselves')
+    assertEquals(await names(dir), ['keyframes.jsonl', 'kf-00000.depth', 'kf-00000.jpg', 'session.json'], 'its earlier line does not count, so the depth fits again')
     const first = await fs.readFile(`${dir}/keyframes.jsonl`, 'utf8')
     assertEquals((await records(dir)).length, 1)
     // The same index without depth: the file goes, and so does what the line said of it.

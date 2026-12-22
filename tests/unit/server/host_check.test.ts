@@ -87,6 +87,12 @@ test('the log line names the host, says how to allow it, and what else that sett
   assert(refusedHostLine(`${'a'.repeat(5000)}.example`).length < 400, 'a long header is cut short')
 })
 
+test('the log line writes the C1 controls a Host header can carry as escapes, which JSON quoting leaves', () => {
+  const line = refusedHostLine('evil\u009b2J.example')
+  assertStringIncludes(line, 'its Host header, "evil\\u009b2J.example", is not a host name')
+  assertEquals(line.includes('\u009b'), false, 'no raw CSI')
+})
+
 test('on a Hub the log line names the Hub\'s names and its list, and does not send the operator to a setting the Hub writes', () => {
   const line = refusedHostLine('hub.fritz.box:18878', true)
   assertStringIncludes(line, 'Refused a request for "hub.fritz.box:18878" with 421: this server does not answer to hub.fritz.box.')

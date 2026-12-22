@@ -2,7 +2,7 @@
   "id": "/?app=companion-scan",
   "name": "Scan Web",
   "short_name": "Scan Web",
-  "description": "Point your phone at a room and capture a semantic 3D map.",
+  "description": "Try a sample room in your browser or scan with a compatible phone camera. Revisit tags and floor plans with a Companion-hosted or self-hosted Scan server.",
   "start_url": "/?source=pwa",
   "scope": "/",
   "display": "standalone",

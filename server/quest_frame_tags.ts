@@ -71,6 +71,18 @@ function combined(native: unknown, extra: unknown) {
 /** Count and extract in one pass, after pending writes. A damaged line never shifts later frame indices.
  * On unreadable or oversized input return null so the caller can use the actual JPEG count and keep any prior summary. */
 export function questFrameSnapshot(dir: string, limit: number, checkRoom = false, digests?: Map<number, string>) {
+  return readSnapshot(dir, limit, checkRoom, digests, false)
+}
+
+/** Admission and post-decode checks need the current identities, not an
+ * aggregate of every saved detection. Still wait for writes and validate
+ * every index on disk rather than retaining a stale cross-request cache. */
+export async function questFrameDigests(dir: string, limit: number) {
+  const digests = new Map<number, string>()
+  return await readSnapshot(dir, limit, false, digests, true) ? digests : null
+}
+
+function readSnapshot(dir: string, limit: number, checkRoom: boolean, digests: Map<number, string> | undefined, digestOnly: boolean) {
   return queueKeyframeWrite(dir, async () => {
     const frames = new Map<number, QuestFrameTags>()
     const cameras: Array<ReturnType<typeof questCamera>> = []
@@ -97,9 +109,10 @@ export function questFrameSnapshot(dir: string, limit: number, checkRoom = false
           const digest = meta.questSha256
           if (index >= 0 && index < limit && typeof digest === 'string' && /^[a-f0-9]{64}$/.test(digest)) {
             digests?.set(index, digest)
+            if (digestOnly) continue
             if (cache === undefined) cache = await questResults(dir).catch(() => null)
             addFrame(frames, index, combined(meta.frameTags, cache?.results[digest]), limit)
-          } else addFrame(frames, index, frameDetections(meta.frameTags), limit)
+          } else if (!digestOnly) addFrame(frames, index, frameDetections(meta.frameTags), limit)
         } catch { /* Ignore one malformed line, including any untrusted text in the parse error. */ }
       }
       return { keyframeCount, frameTags: ordered(frames), ...(checkRoom ? { cameras } : {}) }

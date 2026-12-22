@@ -46,6 +46,7 @@ import { BlockList, isIP } from 'node:net'
 import { type HostAllowlist, hostOfHeader, isAllowedHost, MAX_LOGGED_REFUSALS } from './host_check.ts'
 import { isLoopbackAddress } from './listen_host.ts'
 import { remoteAddressOf } from './wp-a-client-logs.ts'
+import { escapeControlChars } from './wp-a-log.ts'
 
 /** The variable a Companion Hub writes the proxies it vouches for into: CI-Hub's TRUSTED_PROXY_ENV_KEY. */
 export const TRUSTED_PROXIES_VARIABLE = 'HUB_TRUSTED_PROXY_CIDRS'
@@ -250,7 +251,10 @@ export function readForwarded(
 
 /** The log line for a trusted proxy's X-Forwarded-Host naming a host this server does not answer to. */
 export function refusedForwardedHostLine(value: string, peer: string): string {
-  return `Set aside X-Forwarded-Host ${JSON.stringify(value.slice(0, 200))} from the proxy at ${peer}: this server does ` +
+  // A proxy may pass its client's X-Forwarded-Host on as it was sent. JSON.stringify writes C0 controls as escapes but not
+  // C1 ones, which a header can carry (bytes 0x80 to 0x9f), so those are escaped after it.
+  const named = escapeControlChars(JSON.stringify(value.slice(0, 200)))
+  return `Set aside X-Forwarded-Host ${named} from the proxy at ${peer}: this server does ` +
     'not answer to that name (server/host_check.ts), so sign-in addresses and share links for those requests use the ' +
     'address the request reached this server at. If pages are served at that name, set ALLOWED_ORIGIN_PREFIX to its ' +
     'origin, or APP_BASE_URL for sign-in (docs/operations/DEPLOY.md).'

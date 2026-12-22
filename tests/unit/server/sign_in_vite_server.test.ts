@@ -20,7 +20,8 @@
  *   node --test tests/unit/server/sign_in_vite_server.test.ts
  */
 import { after, before, test, type TestContext } from 'node:test'
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { request as httpRequest } from 'node:http'
 import { request } from 'node:https'
 import { type AddressInfo, createServer as createNetServer } from 'node:net'
 import { networkInterfaces, tmpdir } from 'node:os'
@@ -30,7 +31,9 @@ import { createServer, loadConfigFromFile, preview, type InlineConfig } from 'vi
 import { CALLER_FORWARDED_FOR } from '../../../server/forwarded.ts'
 import { isPrivateAddress, PUBLIC_REFUSAL } from '../../../server/public_gate.ts'
 import { assert, assertEquals, assertMatch } from './assert.ts'
+import { emptyGlb } from './georef_server_support.ts'
 import { serveFetch, type TestServer } from './http_server.ts'
+import { SESSION_COOKIE } from '../../../server/portal_auth.ts'
 import { companionSession, defaultWorldTokens, type RunningServer, SIGN_IN_ON, startServer, TEST_EMAIL } from './server_core_harness.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
@@ -495,5 +498,75 @@ test('SCAN_REQUIRE_AUTH=public behind `vite preview`: a proxy listed in HUB_TRUS
     await (close as (() => Promise<void>) | null)?.()
     process.env.API_TARGET = target
     await gated.stop()
+  }
+})
+
+/** A phone on the LAN that opened Vite's plain http port by its address. */
+const LAN_PAGE_HOST = '192.168.1.50'
+
+/** A multipart scan upload from that phone to Vite on 127.0.0.1:`port`, with the Host it opened and `headers`. */
+async function lanUpload(port: number, headers: Record<string, string>): Promise<Answer> {
+  const form = new FormData()
+  form.append('file', new Blob([emptyGlb()], { type: 'model/gltf-binary' }), 'lan-page.glb')
+  const encoded = new Request('http://form.invalid/', { method: 'POST', body: form })
+  const body = Buffer.from(await encoded.arrayBuffer())
+  return await new Promise((done, fail) => {
+    const req = httpRequest({
+      host: '127.0.0.1',
+      port,
+      method: 'POST',
+      path: '/upload-scan',
+      headers: {
+        Host: `${LAN_PAGE_HOST}:${port}`,
+        'Content-Type': encoded.headers.get('content-type') ?? '',
+        'Content-Length': String(body.length),
+        ...headers,
+      },
+    }, (res) => {
+      let text = ''
+      res.setEncoding('utf8')
+      res.on('data', (chunk) => { text += chunk })
+      res.on('end', () => done({ status: res.statusCode ?? 0, headers: res.headers, body: text }))
+    })
+    req.on('error', fail)
+    req.end(body)
+  })
+}
+
+test('`vite` on plain http (vite.http.config.ts): a LAN page uploads with its cookie but a page on another port cannot', async () => {
+  // Over plain http a browser sends no Fetch Metadata, only Origin. Vite's proxy rewrites Host to the API's
+  // (changeOrigin) and writes the page's host in X-Forwarded-Host, which the API believes from this machine, so the
+  // origin the request reached is the page's: http://<LAN address>:<Vite's port> (server/forwarded.ts).
+  const root = standIn('dev-http')
+  const config = await repoConfigIn(root)
+  const host = '127.0.0.1'
+  const server = await createServer({
+    ...config,
+    configFile: false,
+    root,
+    cacheDir: join(SCRATCH, 'cache-dev-http'),
+    logLevel: 'silent',
+    clearScreen: false,
+    optimizeDeps: { ...config.optimizeDeps, noDiscovery: true, include: [] },
+    // `https: false`, as vite.http.config.ts sets it, so the basic-ssl plugin leaves the server plain. Vite's type has no
+    // `false` for it.
+    server: { ...config.server, https: false, host, port: await freePort(host), strictPort: true, watch: null, hmr: false } as unknown as InlineConfig['server'],
+  })
+  await server.listen()
+  try {
+    const port = (server.httpServer!.address() as AddressInfo).port
+    const cookie = `${SESSION_COOKIE}=${await companionSession()}`
+    const own = await lanUpload(port, { Origin: `http://${LAN_PAGE_HOST}:${port}`, Cookie: cookie })
+    assertEquals(own.status, 200, own.body)
+    const filename = (JSON.parse(own.body) as { filename: string }).filename
+    assert(existsSync(join(api.scansDir, filename)), `${filename} is stored`)
+    const sibling = await lanUpload(port, { Origin: `http://${LAN_PAGE_HOST}:18999`, Cookie: cookie })
+    assertEquals(sibling.status, 403, sibling.body)
+    assertEquals((JSON.parse(sibling.body) as { code?: string }).code, 'cross-origin-write')
+    // What the phone sends as X-Forwarded-Host is dropped before Vite writes its own, so it cannot name the sibling.
+    const forged = await lanUpload(port, { Origin: `http://${LAN_PAGE_HOST}:18999`, Cookie: cookie, 'X-Forwarded-Host': `${LAN_PAGE_HOST}:18999` })
+    assertEquals(forged.status, 403, forged.body)
+  } finally {
+    await server.close()
   }
 })

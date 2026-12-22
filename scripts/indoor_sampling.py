@@ -41,7 +41,7 @@ def coverage(folder, name, row):
     return pos, look, cell_weights
 
 
-def anchors(views, count):
+def anchors(views, count, priority=()):
     """Greedily cover new surfaces with independent pairs. Only the first partner is committed."""
     cells = {}
     encoded = []
@@ -66,11 +66,14 @@ def anchors(views, count):
     for _ in range(count):
         discount = 1/(1+covered**1.6)
         best = max((pair for pair in pairs if not used.intersection(pair[:2])),
-                   key=lambda p: (discount[p[2]] @ p[3])*p[4], default=None)
+                   key=lambda p: (discount[p[2]] @ p[3])*p[4] *
+                   (1.3 if p[0] in priority or p[1] in priority else 1), default=None)
         if best is None:
             return []
         i, j, shared, scores, _ = best
-        chosen.append(i)
+        # Only bias geometrically supported pairs. The second pass must
+        # still independently verify the mask at the original resolution.
+        chosen.append(j if j in priority and i not in priority else i)
         used.update([i, j])
         covered[shared] += scores
     return sorted(chosen)
@@ -253,7 +256,7 @@ def revisit(views, names, slots, chosen, limit):
     return floor_revisit(views, seeds, chosen, votes)
 
 
-def select(folder, names, limit, evidence=None):
+def select(folder, names, limit, evidence=None, priority=()):
     if (not 2 <= limit <= 16 or not limit < len(names) <= 128 or len(set(names)) != len(names)
             or not all(re.fullmatch(r"kf-[0-9]+\.jpg", name) for name in names)):
         return []
@@ -267,7 +270,7 @@ def select(folder, names, limit, evidence=None):
         return []
     views = [coverage(folder, name, rows[name][0]) for name in names]
     if evidence is None:
-        indices = anchors(views, limit//2)
+        indices = anchors(views, limit//2, {i for i, name in enumerate(names) if name in priority})
     else:
         if evidence.is_symlink() or not evidence.is_file() or evidence.stat().st_size > 32 << 20:
             return []
@@ -289,5 +292,6 @@ if __name__ == "__main__":
     parser.add_argument("limit", type=int)
     parser.add_argument("frames", nargs="+")
     parser.add_argument("--anchors", type=Path)
+    parser.add_argument("--priority", nargs="+", default=[])
     args = parser.parse_args()
-    print(json.dumps(select(args.session, args.frames, args.limit, args.anchors)))
+    print(json.dumps(select(args.session, args.frames, args.limit, args.anchors, args.priority)))

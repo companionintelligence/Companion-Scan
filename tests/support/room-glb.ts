@@ -5,7 +5,7 @@
 import { Buffer } from 'node:buffer'
 
 /** One thing in the room: its node's name and extras, its box's size and its middle. */
-export interface GlbThing { id: string, label: string, confidence: number, size: [number, number, number], at: [number, number, number], description?: string }
+export interface GlbThing { id: string, label: string, confidence: number, size: [number, number, number], at: [number, number, number], description?: string, frameIndex?: number }
 
 /** A one-pixel PNG, for keyframes. */
 export const PIXEL = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAFklEQVQI12P4z8DAwMDAxMDAwMDAAAANHQEDasKb6QAAAABJRU5ErkJggg==', 'base64')
@@ -37,7 +37,8 @@ export function roomGlb(things: readonly GlbThing[], across = 4, deep = 3): Buff
       { name: 'points', mesh: 0 },
       ...things.map((thing) => ({
         name: thing.id, mesh: 1, translation: thing.at, scale: thing.size,
-        extras: { label: thing.label, confidence: thing.confidence, ...(thing.description ? { description: thing.description } : {}) },
+        extras: { label: thing.label, confidence: thing.confidence, ...(thing.description ? { description: thing.description } : {}),
+          ...(thing.frameIndex !== undefined ? { frameIndex: thing.frameIndex } : {}) },
       })),
     ],
     meshes: [

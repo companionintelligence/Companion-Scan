@@ -17,6 +17,9 @@ import { preparePacket, receivePacket, type Packet } from './transfer.ts'
 import { isCocoEngine } from '../../src/shared/mask-engines.ts'
 import { REPO_WORKER } from '../subprocess.ts'
 import { isIP } from 'node:net'
+import { maskEnv, WarmMask } from './warm_mask.ts'
+
+const warm = new WarmMask()
 
 async function compute(root: string, packet: Packet, signal: AbortSignal) {
   const options = packet.options
@@ -31,9 +34,17 @@ async function compute(root: string, packet: Packet, signal: AbortSignal) {
         !Number.isFinite(threshold) || threshold < 0.1 || threshold > 1 ||
         Object.keys(options).some(k => !['engine', 'threshold'].includes(k))) throw Error('Invalid mask settings')
     const path = join(root, 'masks.json')
+    if (process.env.SCAN_WORKER_MASK_WARM === '1') {
+      const deadline = AbortSignal.any([signal, AbortSignal.timeout(90_000)])
+      const done = await warm.run(root, engine, packet.files.map(f => f.name), threshold, deadline)
+      if (done) return preparePacket('masks', 'outputs', {}, [{ name: 'masks.json', path }])
+      signal = deadline
+      await fs.rm(path, { force: true })
+      console.warn('[scan-worker] falling back to one-shot masks')
+    }
     const result = await runWithDeadline(resolve('bin/mask-python'), {
       ...REPO_WORKER, stdout: 'piped', stderr: 'piped',
-      env: { HF_HUB_OFFLINE: '1', HF_HUB_DISABLE_TELEMETRY: '1', PYTHONDONTWRITEBYTECODE: '1' },
+      env: maskEnv,
       args: [resolve('scripts/grounded_sam2_worker.py'), '--engine', engine, '--session-dir', root,
         '--out', path, '--prompt=', '--threshold', String(threshold), '--raw-masks',
         '--device', process.env.SCAN_TAGS_DEVICE || 'auto', ...packet.files.flatMap(f => ['--frame', f.name])],
@@ -41,6 +52,8 @@ async function compute(root: string, packet: Packet, signal: AbortSignal) {
     if (result.code !== 0 || result.timeoutReason) throw Error('Mask worker failed')
     return preparePacket('masks', 'outputs', {}, [{ name: 'masks.json', path }])
   }
+  await warm.stop()
+  signal.throwIfAborted()
   if (packet.stage === 'colmap') {
     const result = await runColmapPoses({
       sessionDir: root, colmapBin: resolve('bin/colmap'), signal, maxImageSize: integer('maxImageSize', 128, 8192),

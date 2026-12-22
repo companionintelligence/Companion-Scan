@@ -14,6 +14,7 @@ import {
   readRegistry,
   RegistryUnparsableError,
   saveRegistry,
+  withTextNames,
 } from '../../../server/wp-a-projects.ts'
 import type { Project, ProjectSpatialFrame } from '../../../src/world/types.ts'
 import * as fs from 'node:fs/promises'
@@ -288,6 +289,59 @@ test('a body that is not an object, and a non-text name or id, are refused', () 
   assertEquals(placeBodyError({ ...CLIENT_PLACE, name: undefined }, 'replace'), 'name must be text')
   assertEquals(placeBodyError({ ...CLIENT_PLACE, projectId: 42 }, 'replace'), 'projectId must be text')
   assertEquals(placeBodyError({ ...CLIENT_PLACE, parentProjectId: 7 }, 'replace'), 'parentProjectId must be text or null')
+})
+
+// A floor named 5 was stored and the editor's hierarchy fields called trim() on it, so the Place stopped loading with
+// "World load error". A pin address of 5 did the same to the editor's place menu.
+test('a floor, room or Area name, a hierarchy name or a pin address that is not text is refused, on create and on replace', () => {
+  const floors = (floor: Record<string, unknown>) => ({ ...CLIENT_PLACE, floors: [{ ...CLIENT_PLACE.floors[0], ...floor }] })
+  const replaced: Array<[Record<string, unknown>, string]> = [
+    [floors({ name: 5 }), 'each floor name must be text'],
+    [floors({ name: null }), 'each floor name must be text'],
+    [floors({ rooms: [{ roomId: 'room-1', name: 3 }] }), 'each room name must be text'],
+    [{ ...CLIENT_PLACE, areas: [{ ...CLIENT_PLACE.areas[0], name: 2 }] }, 'each area name must be text'],
+    [{ ...CLIENT_PLACE, areas: [{ ...CLIENT_PLACE.areas[0], name: ['Kitchen'] }] }, 'each area name must be text'],
+  ]
+  for (const [body, error] of replaced) assertEquals(placeBodyError(body, 'replace'), error, JSON.stringify(body))
+  // An Area is checked on create as well, as its id already was.
+  assertEquals(placeBodyError({ name: 'Home', areas: [{ areaId: 'a', name: 7 }] }, 'create'), 'each area name must be text')
+  for (const mode of ['create', 'replace'] as const) {
+    const pose = (address: unknown) => ({ ...CLIENT_PLACE, geoPose: { ...CLIENT_PLACE.geoPose, address } })
+    assertEquals(placeBodyError(pose(5), mode), 'geoPose.address must be text', mode)
+    assertEquals(placeBodyError(pose({ street: '1 Example Road' }), mode), 'geoPose.address must be text', mode)
+    for (const field of ['address', 'notes', 'buildingName', 'floorName', 'roomName']) {
+      assertEquals(placeBodyError({ ...CLIENT_PLACE, [field]: 5 }, mode), `${field} must be text`, `${mode} ${field}`)
+      assertEquals(placeBodyError({ ...CLIENT_PLACE, [field]: null }, mode), null, `${mode} ${field}: null clears it`)
+      assertEquals(placeBodyError({ ...CLIENT_PLACE, [field]: 'Main building' }, mode), null, `${mode} ${field}`)
+    }
+    for (const address of [undefined, null, '1 Example Road', '']) assertEquals(placeBodyError(pose(address), mode), null, `${mode} ${String(address)}`)
+  }
+  // Text is taken as before. So is a name left out, as a record saved without one has it.
+  assertEquals(placeBodyError(floors({ name: 'Level 5', rooms: [{ roomId: 'room-1' }] }), 'replace'), null)
+  assertEquals(placeBodyError(floors({ name: undefined }), 'replace'), null)
+  assertEquals(placeBodyError({ ...CLIENT_PLACE, areas: [{ areaId: 'area-1', kind: 'site' }] }, 'replace'), null)
+})
+
+// Every client PUTs back the whole Place it read, so a Place stored before the check above would be refused on every save.
+test('a Place stored with a name or address that is not text is served as text, so its whole-record PUT is taken', () => {
+  const stored = {
+    ...CLIENT_PLACE,
+    buildingName: 12,
+    notes: { text: 'kept by hand' },
+    geoPose: { ...CLIENT_PLACE.geoPose, address: 5 },
+    areas: [{ ...CLIENT_PLACE.areas[0], name: 2 }, { areaId: 'area-2', name: ['Kitchen'], kind: 'room', parentAreaId: 'area-1' }],
+    floors: [{ ...CLIENT_PLACE.floors[0], name: 5, rooms: [{ roomId: 'room-1', name: null }, { roomId: 'room-2', name: 'Hall' }] }],
+  } as unknown as Project
+  assertEquals(placeBodyError(stored, 'replace'), 'notes must be text', 'as stored, it is refused')
+  const served = withTextNames(stored) as unknown as Record<string, any>
+  assertEquals(placeBodyError(served, 'replace'), null)
+  assertEquals([served.buildingName, served.notes, served.geoPose.address], ['12', null, '5'])
+  assertEquals(served.floors[0].name, '5')
+  assertEquals(served.floors[0].rooms, [{ roomId: 'room-1' }, { roomId: 'room-2', name: 'Hall' }])
+  assertEquals(served.areas.map((area: { name?: string }) => area.name), ['2', undefined])
+  // A Place that holds only text is served as it is stored.
+  assertEquals(withTextNames(CLIENT_PLACE as unknown as Project), CLIENT_PLACE as unknown as Project)
+  assertEquals((stored as unknown as { floors: Array<{ name: unknown }> }).floors[0].name, 5, 'the stored record is not changed in place')
 })
 
 // ── The frame in a whole-record body, and the one route that replaces it ──────────────────────────

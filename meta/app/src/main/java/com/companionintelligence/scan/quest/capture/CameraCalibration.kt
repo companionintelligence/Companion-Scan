@@ -40,6 +40,8 @@ data class CameraCalibration(
     /** The YUV_420_888 stream size the app opened. */
     val streamWidth: Int,
     val streamHeight: Int,
+    /** Only a reported fixed-focus camera can reuse a static calibration for each exposure. */
+    val fixedFocus: Boolean = false,
 ) {
     /** The camera's pose in the head frame (Spatial SDK convention), from the raw lens pose. */
     val headFromCamera: RigidPose

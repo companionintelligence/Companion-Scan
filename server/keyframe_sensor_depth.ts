@@ -96,8 +96,16 @@ export function checkSensorDepth(descriptor: unknown, png: Uint8Array): SensorDe
     return { ok: false, problem: `depth is ${header.width} by ${header.height}; each side must be 1 to ${SENSOR_DEPTH_MAX_SIDE} pixels` }
   }
   if (!isObject(descriptor)) return { ok: false, problem: 'meta.depth is missing: it says which camera measured the depth' }
-  if (descriptor['width'] !== header.width || descriptor['height'] !== header.height) {
-    return { ok: false, problem: `meta.depth says ${String(descriptor['width'])} by ${String(descriptor['height'])}; the PNG is ${header.width} by ${header.height}` }
+  const { width, height } = descriptor
+  if (width !== header.width || height !== header.height) {
+    // The reason goes on the frame's keyframes.jsonl line, where `meta.depth` does not count against the meta cap
+    // (KEYFRAME_META_MAX_BYTES), so only numbers from it are named back, never a string of any length.
+    return {
+      ok: false,
+      problem: typeof width === 'number' && typeof height === 'number'
+        ? `meta.depth says ${width} by ${height}; the PNG is ${header.width} by ${header.height}`
+        : `meta.depth.width and meta.depth.height must be numbers; the PNG is ${header.width} by ${header.height}`,
+    }
   }
   if (descriptor['units'] !== 'mm') return { ok: false, problem: "meta.depth.units must be 'mm'" }
   if (descriptor['kind'] !== 'z') return { ok: false, problem: "meta.depth.kind must be 'z', the distance along the camera's viewing axis" }

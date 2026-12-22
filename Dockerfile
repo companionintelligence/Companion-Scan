@@ -83,6 +83,7 @@ COPY src/geo/tile-source.ts ./src/geo/tile-source.ts
 # server/agent_mcp/place_facts.ts imports ../../src/ar/scene-geometry.ts, for the AR scene's own polygon test on floor
 # outlines. One file, not src/ar/: the rest of that folder runs in the browser.
 COPY src/ar/scene-geometry.ts ./src/ar/scene-geometry.ts
+COPY src/agents/mcp-call.ts ./src/agents/mcp-call.ts
 
 # Runtime worker scripts. The Python workers (lingbot-map, splat-detect) and
 # the Brush trainer need GPU-capable hosts — install them on the host and point
@@ -94,6 +95,8 @@ COPY src/ar/scene-geometry.ts ./src/ar/scene-geometry.ts
 # ingest routes in a real install. server/splat/splat_frame_selection.ts imports
 # ingest-quality.mjs as well, so without it the server does not start.
 COPY scripts/lingbot_map_worker.py ./scripts/lingbot_map_worker.py
+# Code only. The optional local worker runtime and weights are supplied separately.
+COPY scripts/mapanything_worker.py scripts/mapanything_geometry.py scripts/webxr_stereo.py ./scripts/
 # Both Python workers import this sibling for device selection (NVIDIA/AMD/
 # Apple/CPU). Omitting it does not fail the build — the workers degrade to
 # 'skipped' with a copy hint at run time, which reads like a missing GPU tool
@@ -101,7 +104,7 @@ COPY scripts/lingbot_map_worker.py ./scripts/lingbot_map_worker.py
 COPY scripts/_torch_device.py ./scripts/_torch_device.py
 COPY scripts/requirements-yolo-onnx.txt scripts/yolo_masks.py scripts/scan_tag_models.py scripts/mask_geometry.py scripts/room_crosscheck.py scripts/room_furniture.py scripts/room_art.py scripts/indoor_sampling.py scripts/fuse_masks.py scripts/floor_plan_ifc.py scripts/requirements-scan-tags.txt ./scripts/
 COPY scripts/requirements-mask-engines.txt ./scripts/
-COPY scripts/grounded_sam2_worker.py scripts/grounding_dino_server.py ./scripts/
+COPY scripts/grounded_sam2_worker.py scripts/grounding_dino_server.py scripts/mask_recovery.py ./scripts/
 COPY scripts/inat_species.py scripts/inat-field-v1.json ./scripts/
 COPY scripts/megadetector.py scripts/object_mesh.py scripts/generate_object_mesh.py ./scripts/
 COPY scripts/vps_rgbd.py scripts/requirements-vps-cpu.txt ./scripts/
