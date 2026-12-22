@@ -25,8 +25,11 @@
  *    proxy between the client and this server as well (its `chain`);
  *  - it carries the headers a Cloudflare tunnel's edge adds (`cf-connecting-ip`, `cf-ray`), or the one Tailscale Funnel
  *    adds (`Tailscale-Funnel-Request`, which `tailscale serve` sets on a Funnel request and deletes from any other);
+ *  - its X-Real-IP names an address that is not private. The walk never reads that header, so no X-Forwarded-For entry
+ *    vouches for it: nginx on this machine that names its client in X-Real-IP alone passes on the X-Forwarded-For its
+ *    client wrote, which may name an address in HUB_TRUSTED_PROXY_CIDRS;
  *  - no proxy listed in HUB_TRUSTED_PROXY_CIDRS named its client (it came straight from its client, or through Vite or
- *    another proxy on this machine alone), and an address in its X-Forwarded-For or X-Real-IP is not private.
+ *    another proxy on this machine alone) while an address in its X-Forwarded-For is not private.
  *
  * The last rule is for a proxy that is not listed in HUB_TRUSTED_PROXY_CIDRS. Its forwarded headers are not believed, so
  * the client's address is the proxy's own, which is private: without the rule every request through it passes, from
@@ -139,9 +142,9 @@ function throughListedProxy(seen: ClientReading): boolean {
   return seen.chain.slice(0, -1).some((address) => !isLoopbackAddress(address))
 }
 
-/** Whether X-Forwarded-For or X-Real-IP names an address that is not private. Entries that are not addresses are passed over. */
-export function namesInternetClient(c: ForwardedRequestLike): boolean {
-  for (const name of CLIENT_HEADERS) {
+/** Whether one of `names` names an address that is not private. Entries that are not addresses are passed over. */
+function namesInternetAddress(c: ForwardedRequestLike, names: readonly string[]): boolean {
+  for (const name of names) {
     const entries = (c.req.header(name) ?? '').split(',').slice(-MAX_CLIENT_ENTRIES)
     for (const entry of entries) {
       const address = entryAddress(entry)
@@ -151,15 +154,23 @@ export function namesInternetClient(c: ForwardedRequestLike): boolean {
   return false
 }
 
+/** Whether X-Forwarded-For or X-Real-IP names an address that is not private. Entries that are not addresses are passed over. */
+export function namesInternetClient(c: ForwardedRequestLike): boolean {
+  return namesInternetAddress(c, CLIENT_HEADERS)
+}
+
 /** Whether a request came in from the internet (above). `seen` is forwarded.ts's reading of it. */
 export function isFromInternet(c: ForwardedRequestLike, seen: ClientReading): boolean {
   if (EDGE_HEADERS.some((name) => c.req.header(name) !== undefined)) return true
   // The client's address is the last in the chain. The proxies it came through are the others.
   if (seen.chain.length === 0 || !seen.chain.every(isPrivateAddress)) return true
+  // X-Real-IP is read whatever the chain says. A proxy on this machine that names its client there alone may pass on
+  // the X-Forwarded-For its client wrote, so a listed address in that list proves nothing about who sent the request.
+  if (namesInternetAddress(c, ['x-real-ip'])) return true
   // Unless a listed proxy named the client, the client may be a proxy that is not listed: one that reached the server
   // itself, or Vite or another proxy on this machine, which pass on what it wrote. One that forwarded the request for an
   // internet address is refused, as a request from that address would be (above).
-  return !throughListedProxy(seen) && namesInternetClient(c)
+  return !throughListedProxy(seen) && namesInternetAddress(c, ['x-forwarded-for'])
 }
 
 /** Middleware: a request from the internet gets 403 and PUBLIC_REFUSAL; any other goes on. */

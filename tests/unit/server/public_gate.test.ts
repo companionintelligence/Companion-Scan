@@ -128,6 +128,11 @@ test('isFromInternet: through Vite, a proxy that is not listed is read as if it 
   const listed = trustedProxies('192.168.1.2/32')
   assertEquals(refuses('127.0.0.1', { 'x-forwarded-for': '203.0.113.7,192.168.1.50,192.168.1.2' }, listed), false, 'listed: its entry decides')
   assertEquals(refuses('127.0.0.1', { 'x-forwarded-for': '192.168.1.50,203.0.113.7,192.168.1.2' }, listed), true, 'listed, for an internet client')
+  // nginx on this machine that names its client in X-Real-IP alone passes on the X-Forwarded-For its client wrote. A
+  // client that writes a listed address there must not turn the X-Real-IP check off.
+  assertEquals(refuses('127.0.0.1', { 'x-forwarded-for': '192.168.1.50, 192.168.1.2,127.0.0.1', 'x-real-ip': '203.0.113.7' }, listed), true, 'a forged listed hop')
+  assertEquals(refuses('192.168.1.2', { 'x-forwarded-for': '192.168.1.50', 'x-real-ip': '203.0.113.7' }, listed), true, 'X-Real-IP from a listed proxy')
+  assertEquals(refuses('192.168.1.2', { 'x-forwarded-for': '192.168.1.50', 'x-real-ip': '192.168.1.50' }, listed), false)
 })
 
 test('isFromInternet: every address forwarded.ts believed counts, so a listed proxy at an internet address is from the internet', () => {
