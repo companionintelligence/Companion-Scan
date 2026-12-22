@@ -1519,7 +1519,7 @@ test('source shape: GET /capabilities carries the basemap the environment names,
   const server = read('server/main.ts')
   assert.match(server, /import \{[^}]*basemapFromEnv[^}]*\} from '\.\.\/src\/geo\/tile-source\.ts'/)
   assert.match(server, /const BASEMAP = basemapFromEnv\(\(name\) => process\.env\[name\]\)/)
-  assert.match(server, /app\.get\('\/capabilities'[\s\S]*?return c\.json\(\{ \.\.\.report, basemap: BASEMAP, \.\.\.recognition\.capabilities\(\) \}\)/)
+  assert.match(server, /app\.get\('\/capabilities'[\s\S]*?return c\.json\(\{ \.\.\.report, basemap: BASEMAP, \.\.\.recognition\.capabilities\(\), mapAnything: mapEnabled\(\) \}\)/)
   assert.match(server, /if \(BASEMAP\.problem\) \{\s*console\.warn\(/)
   assert.doesNotMatch(server.match(/if \(BASEMAP\.problem\) \{[\s\S]*?\n\}/)![0], /process\.env|\$\{BASEMAP\.urlTemplate/, 'the warning never prints the value')
 })
