@@ -256,3 +256,29 @@ test('the registry cannot authorize an unowned, foreign, retiring or mixed refer
   await store('right', b)
   assert.ok((await createAccountSource(opts).get(first, true))!.reviewed)
 })
+
+test('cross-visit residuals require explicit one-to-one landmark matches and use all three coordinates', async (t) => {
+  const { opts, data, first, second, a, b, get } = await fixture(t)
+  assert.equal((await get()).reviewedLandmarks[0].comparison, undefined)
+  const match = { A: a.pin.ids[0], B: b.pin.ids[0] }
+  for (const matches of [[match, match], [{ ...match, A: 'missing' }], [{ ...match, B: match.A }]])
+    assert.throws(() => parseAccountReviews({ ...data, matches }))
+  const reviews = parseAccountReviews({ ...data, matches: [match] })
+  const tools = accountTools(createAccountSource({ ...opts, reviews }), false)
+  for (const [scan, peer] of [
+    [first, second],
+    [second, first],
+  ]) {
+    const result = await tools.find((t) => t[0] === 'object_locations')![2]({ scan, label: 'sink' })
+    assert.ok('structuredContent' in result)
+    const json = JSON.stringify(result.structuredContent)
+    assert.doesNotMatch(json, /private|Sha256|tracks|rotation|objectIds/)
+    const item = JSON.parse(json).reviewedLandmarks[0]
+    assert.deepEqual(item.comparison, {
+      scan: peer,
+      planarDistanceM: 0.25,
+      verticalDifferenceM: 0.1,
+      spatialDistanceM: 0.269258,
+    })
+  }
+})

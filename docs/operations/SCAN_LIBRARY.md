@@ -38,6 +38,8 @@ Grants live only in memory. Access tokens last up to 15 minutes. Refresh rotates
 
 Optionally set `SCAN_LIBRARY_REVIEWS` to an absolute path to a private, owner-only JSON file outside the scans directory. The [review parser](../../server/agent_mcp/account_reviews.ts) accepts one reviewed pair. Pin both original metadata and plan files by SHA-256. If a file changes, either scan becomes inaccessible, or a match becomes ambiguous, review coordinates are withheld. Recheck the geometry before issuing new pins. Never commit a real registry.
 
+For landmarks explicitly matched by a reviewer, the optional `matches` array pairs a source tag ID from each walk, for example `[{"A":"tag-a","B":"tag-b"}]`. Each reviewed group can appear once. A shared label alone cannot establish a correspondence. In `object_locations`, read `reviewedLandmarks[].comparison.spatialDistanceM` for the 3D difference between the two estimates. The planar distance excludes height. These differences measure agreement across visits. A counter at the right height may still end before the estimated point. A positive `counterEdgeGapM` indicates a gap in the measured surface. See the [pairing regressions](../../tests/unit/server/account_reviews.test.ts).
+
 Run the focused checks from the repository root.
 
 ```sh

@@ -491,7 +491,7 @@ export function createAccountSource(options: AccountSourceOptions) {
       }
     }
     if (!other?.pinned) return
-    const reviewed = projectAccountReviews(target.pinned, other.pinned)
+    const reviewed = projectAccountReviews(target.pinned, other.pinned, options.reviews?.matches)
     if ((await target.reviewCurrent()) && (await other.reviewCurrent())) return reviewed
   }
   async function get(scan: string, includeReview = false) {

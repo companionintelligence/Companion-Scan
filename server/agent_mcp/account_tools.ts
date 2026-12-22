@@ -106,6 +106,16 @@ function reviewedSubset(walk: AccountWalk, query?: string) {
     .map((p) => ({
       label: p.label,
       landmark: p.landmark,
+      ...(p.comparison
+        ? {
+            comparison: {
+              scan: p.comparison.scan,
+              planarDistanceM: p.comparison.planarDistanceM,
+              verticalDifferenceM: p.comparison.verticalDifferenceM,
+              spatialDistanceM: p.comparison.spatialDistanceM,
+            },
+          }
+        : {}),
       sourceTags: p.sourceTags.map(({ id, confidence }) => ({ id, confidence })),
       u: p.u,
       v: p.v,
@@ -122,6 +132,8 @@ function reviewedSubset(walk: AccountWalk, query?: string) {
     reviewedLandmarks,
     reviewedNote:
       'Only these reviewed points use the reviewedFrame floor plan (u, v, up in metres). Raw tags remain in their original scan. ' +
+      'comparison.spatialDistanceM is the 3D difference between matched estimates across visits. It cannot establish clearance. ' +
+      'A positive counterEdgeGapM is outside the measured counter patch even at matching height. ' +
       'Confidence describes each source detection only. These estimates do not establish full room alignment, object edges or clearance.',
   }
 }
@@ -227,7 +239,7 @@ export function accountTools(source: ReturnType<typeof createAccountSource>, pho
   )
   const measure = tool(
     'measure',
-    'Get provisional walk area and ceiling height, or both from and to for separation between two unique tags. No physical clearance.',
+    'Get provisional walk area and ceiling height, or use from and to for two tags in this walk only. For cross-visit estimates use object_locations. No physical clearance.',
     z.strictObject({ scan, from: tag.optional(), to: tag.optional() }),
     async ({ scan, from, to }) => {
       if ((from === undefined) !== (to === undefined)) return { error: 'Supply both from and to, or neither.' }
@@ -242,7 +254,10 @@ export function accountTools(source: ReturnType<typeof createAccountSource>, pho
       if (!first || !second || a.length !== 1 || b.length !== 1 || first === second)
         return { error: 'Select two distinct unique observations by tag ID from object_locations.' }
       if (walk.unaligned || first.u == null || first.v == null || second.u == null || second.v == null)
-        return { error: 'These tags lack positions in one metric tracking frame.' }
+        return {
+          error:
+            'Raw tags lack positions in a shared metric frame. For reviewed visits use object_locations and look for reviewedLandmarks[].comparison.',
+        }
       const planar = Math.hypot(first.u - second.u, first.v - second.v)
       return {
         value: {
@@ -299,7 +314,11 @@ export function accountTools(source: ReturnType<typeof createAccountSource>, pho
       const jpeg = await source.photo(scan, frame)
       if (!jpeg || jpeg.length > 700000 || !jpeg.startsWith('/9j/')) return { error: 'Photo unavailable.' }
       return {
-        value: { scan, frame, note: 'Describe only what is visible. Detection tags can come from different frames.' },
+        value: {
+          scan,
+          frame,
+          note: 'Describe directly visible details. A partial view cannot prove object counts or hidden geometry. Different views can show the same object.',
+        },
         jpeg,
       }
     },
