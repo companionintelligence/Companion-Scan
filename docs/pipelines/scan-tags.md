@@ -170,6 +170,8 @@ and a fresh output path. [Dataset and attribution](grounded-sam2.md#real-capture
 The [preparer](../../scripts/eval-grounded-sam2.py) checks the checksum,
 uses the nearest recorded ground truth poses and registered depth, converts
 depth to millimetres and samples the cloud every fourth pixel on each axis.
+It saves the reference timestamps in `timing.json` for the
+[held-out RGB-D replay](visual-positioning.md#reproduce-the-cpu-check).
 It uses the Freiburg 1 pinhole calibration without lens distortion correction.
 The [test](../../tests/unit/server/scan_tags.test.ts) uploads the cloud, seven
 RGB-D pairs and poses, queues the worker, downloads both GLBs and checks

@@ -147,17 +147,22 @@ printed sheet, run a detector or establish the registration. See
 
 ## Reproduce the CPU check
 
-Use the [Grounded SAM 2 evaluation](grounded-sam2.md) timing report and the
-[scan tag replay](scan-tags.md) folder containing `positions`, `colors` and `sess-desk/`.
-Use the same RGB-D archive. The generated case file contains images and belongs in private temporary storage.
+Set `ARCHIVE` to the [TUM Freiburg 1 Desk archive](scan-tags.md#real-scan-test) and export
+`VPS_RGBD_PYTHON` pointing to a Python 3.11+ interpreter with
+[the CPU dependencies](../../scripts/requirements-vps-cpu.txt). The
+[fixture preparer](../../scripts/eval-grounded-sam2.py) writes the reference times, depth,
+poses and point cloud without downloading or running a detector. The generated query file
+contains images. Keep the replay directory private.
 
 ```sh
-"$VPS_RGBD_PYTHON" scripts/eval-vps-rgbd.py "$ARCHIVE" "$REPORT" "$TMPDIR/desk-cases.json"
-VPS_RGBD_CASES="$TMPDIR/desk-cases.json" SCAN_TAG_TEST_DIR="$REPLAY" \
-  node --test --test-name-pattern='RGB-D localization' tests/unit/server/scan_tags.test.ts
+SCAN_TAG_TEST_DIR=$(mktemp -d) || exit 1
+export SCAN_TAG_TEST_DIR
+export VPS_RGBD_CASES="$SCAN_TAG_TEST_DIR/desk-cases.json"
+"$VPS_RGBD_PYTHON" scripts/eval-grounded-sam2.py "$ARCHIVE" "$SCAN_TAG_TEST_DIR" --prepare-tags
+"$VPS_RGBD_PYTHON" scripts/eval-vps-rgbd.py "$ARCHIVE" "$SCAN_TAG_TEST_DIR/timing.json" "$VPS_RGBD_CASES"
+node --test --test-name-pattern='RGB-D localization' tests/unit/server/scan_tags.test.ts
 "$VPS_RGBD_PYTHON" tests/unit/python/test_vps_rgbd.py
-VPS_RGBD_CASES="$TMPDIR/desk-cases.json" SCAN_TAG_TEST_DIR="$REPLAY" \
-  node --test tests/unit/server/vps_rgbd.test.ts
+node --test tests/unit/server/vps_rgbd.test.ts
 ```
 
 Optionally set `VPS_RGBD_MASKS` to the matching Grounded SAM 2 result and `SCAN_TAG_RESULTS`

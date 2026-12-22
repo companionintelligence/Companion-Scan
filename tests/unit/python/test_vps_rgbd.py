@@ -8,6 +8,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'scripts'))
 has_solver = all(importlib.util.find_spec(name) for name in ('cv2', 'numpy', 'scipy', 'PIL'))
@@ -18,6 +19,25 @@ if has_solver:
 
 @unittest.skipUnless(has_solver, 'Install scripts/requirements-vps-cpu.txt')
 class ReferenceTests(unittest.TestCase):
+    def test_tag_fixture_keeps_reference_times_without_model_inference(self):
+        script = Path(__file__).resolve().parents[3] / 'scripts' / 'eval-grounded-sam2.py'
+        spec = importlib.util.spec_from_file_location('prepare_tags', script)
+        prep = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(prep)
+        timing = [{'rgb': 'rgb/1.2.png'}, {'rgb': 'rgb/2.3.png'}]
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp).resolve()
+            with (patch.object(sys, 'argv', [str(script), 'desk.tgz', tmp, '--prepare-tags']),
+                  patch.object(prep, 'frames', return_value=timing),
+                  patch.object(prep, 'prepare_tag_test') as prepare,
+                  patch.object(prep.subprocess, 'run') as infer):
+                prep.main()
+            prepare.assert_called_once_with(Path('desk.tgz'), folder / 'frames', timing)
+            infer.assert_not_called()
+            self.assertEqual(json.loads((folder / 'timing.json').read_text()),
+                             dict(dataset=prep.SEQUENCE, sha256=prep.SHA256, timing=timing))
+            self.assertFalse((folder / 'report.json').exists())
+
     def test_complementary_views_before_repeated_matches(self):
         # Second view has many weak matches over the same area. Third covers a new cell.
         scores = np.array([[.8, .7, 0], [.7, .5, 0], [0, 0, .4], [0, 0, 0]])
