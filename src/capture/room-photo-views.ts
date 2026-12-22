@@ -1,5 +1,5 @@
 import { projectToFrame } from '../shared/frame-projection.ts'
-import { rescanPatches, type PhotoLens } from './rescan-patches.ts'
+import { openingAt, rescanPatches, type PhotoLens } from './rescan-patches.ts'
 import type { ScenePlane } from '../world/types.ts'
 import { blockedByDepth, type CoverageDepth } from './coverage-depth.ts'
 import { motionBlurLimitPx } from './frame-image.ts'
@@ -294,6 +294,7 @@ export class RoomPhotoViews {
       for (let i=0; i<4; i++) {
         const corner = p.outline[Math.floor(n*i/4)]
         const target = { x:.4*center.x+.6*corner[0], y:.4*center.y+.6*corner[1], z:.4*center.z+.6*corner[2] }
+        if (openingAt(planes,epoch,p,target)) continue
         const key = [label,target.x,target.y,target.z].join('/')
         if (this.seenTargets.has(key)) continue
         let obstructed = this.missedTargets.get(key) ?? false

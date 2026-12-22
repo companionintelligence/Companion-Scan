@@ -342,3 +342,72 @@ for (const label of ['wall','ceiling','floor'] as const) {
     assert.equal(check().evidence,'depth')
   })
 }
+
+test('a door or window is never a wall target, including an opening mapped after the pin', () => {
+  for (const label of ['door','window']) {
+    const opening = {...wall('opening',-.6,-3.93),semanticLabel:label}
+    const { take, read, guide } = setup()
+    take({pose:pose(6)})
+    const old = guide.update(read())!.patch!
+    assert.ok(old.point.x < 0)
+    const withOpening = [...room,opening]
+    take({pose:pose(),coverageDepth:depth(4)})
+    const pending = guide.update(read(withOpening))!
+    assert.equal(pending.done,false)
+    assert.match(pending.detail,new RegExp(label))
+    assert.equal(pending.patch?.key,old.key)
+    const { take:seed, read:snapshot, guide:newGuide } = setup()
+    seed({pose:pose(6)})
+    const fresh = snapshot(withOpening)
+    assert.ok(newGuide.update(fresh)!.patch!.point.x > 0)
+    assert.ok(fresh.patches!.locate!('wall',0)!.point.x > 0)
+    assert.equal(snapshot([...room,{...opening,epoch:1}]).patches!.choose(new Set())?.key,old.key)
+  }
+})
+
+test('Skip can offer a new spot on the same wall, separate from the original obstruction and old photos', () => {
+  const {take,read,guide} = setup()
+  take({pose:pose(6)})
+  const target = guide.update(read())!.patch!
+  for (const x of [-.4,.4]) {
+    const grid = depth(4)!
+    for (let y=0;y<grid.height;y++) for (let i=0;i<grid.width;i++) {
+      if (x + ((i+.5)/grid.width*lens.width-lens.cx)*4/lens.fx < -.15) grid.farthest[y*grid.width+i] = 1500
+    }
+    take({pose:pose(x),coverageDepth:grid})
+  }
+  const blocked = guide.update(read())!
+  assert.equal(blocked.progress?.repeatedBlock,true)
+  assert.equal(blocked.patch?.key,target.key)
+  guide.next(true)
+  const nearby = guide.update(read())!
+  assert.equal(nearby.patch?.planeId,target.planeId)
+  assert.notEqual(nearby.patch?.key,target.key)
+  assert.equal(nearby.done,false)
+  assert.match(nearby.detail,/New wall spot/)
+  assert.ok(nearby.patch!.point.x>-.15)
+  take({pose:pose(.4),coverageDepth:depth(4),requested:3})
+  assert.equal(guide.update(read())!.done,false)
+  take({pose:pose(),coverageDepth:depth(4)})
+  assert.equal(guide.update(read())!.done,false,'a coarse grid cannot confirm the new spot')
+  take({pose:pose(.4)})
+  take({pose:pose(-.4)})
+  assert.equal(guide.update(read())!.done,false,'two projections cannot stand in for registered evidence')
+})
+
+test('no visible wall across a pan requests a map check without confirming any patch', () => {
+  const {take,read,guide} = setup()
+  take({pose:pose(6)})
+  const original = guide.update(read())!.patch!
+  for (const x of [-.4,.4]) take({pose:pose(x),coverageDepth:depth(1)})
+  take({pose:{position:pose().position,rotation:{x:0,y:1,z:0,w:0}},coverageDepth:depth(1)})
+  assert.equal(guide.update(read())!.patch,original)
+  guide.next(true)
+  const paused = guide.update(read())!
+  assert.equal(paused.done,false)
+  assert.equal(paused.patch,undefined)
+  assert.match(paused.title,/room map/)
+  assert.equal(paused.progress?.state,'pending')
+  guide.next(true)
+  assert.notEqual(guide.update(read())!.patch?.key,original.key)
+})
