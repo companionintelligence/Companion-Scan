@@ -24,6 +24,10 @@ The [44-scene replay](landmark-recovery.md) recovered 13 of 43 previously missed
 | Later · Design proposals | [Sculta](https://github.com/wrong-nebula/sculta) exposes programmatic modeling and MCP tools. Review its [GPL license](https://github.com/wrong-nebula/sculta/blob/main/LICENSE) before distribution. | Trial a bounded cabinet or desk fit in a copy. Accept typed dimensions and selected object IDs. Keep generic code execution and arbitrary file paths out of the assistant. | Test unit conversion, collision with a doorway, stale revision, explicit confirmation and undo. The original observation and its hash must survive every branch. |
 | Research only · Synthetic rehearsal | [Surround](https://github.com/facebookresearch/surround) conditions panoramic video on persistent 3D context. Its [license](https://github.com/facebookresearch/surround/blob/main/LICENSE) limits use to noncommercial research. | For the product, render observed pixels along a recorded path and mark holes clearly. Compare planned versus actual views. Keep generated imagery outside the product, marketing and scoring datasets. | Reject synthetic sources at ingest for recognition, measurement, mask confirmation, memory and task completion. A plausible completion of the wrong wall earns zero credit. |
 
+## Tracking failures and diagnostic questions
+
+The [ViPE, MoGe and ROSA comparison](pose-depth-and-ask.md) separates three questions in the same doorway exercise. Can the system recover a missing camera pose? Which surface needs a better angle? Can the assistant explain why the next photo did or did not resolve the gap? Score each independently so a plausible estimate cannot turn into a verified observation.
+
 ## One acceptance exercise
 
 1. In a disposable world, record the doorway and a nearby shelf. Omit one wall patch. Save its pose, epoch and selected surface ID. Confirm that the editor and MCP agree on the source photo and date.
