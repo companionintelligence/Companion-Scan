@@ -590,7 +590,7 @@ export function buildAgentMcpServer(options: AgentMcpOptions): McpServer {
   const readScene = options.sceneGraph
   if (!factsOnly && readScene) server.registerTool('query_scene_graph', {
     title: 'Inspect objects and relationships',
-    description: 'Look up the current scene by label or node ID. Returns reviewed links, candidate objects, the kind of each overlay and state values that are true, false or a number. The text of an overlay or a state written as words is not returned. Use node IDs from this tool to refresh a selection. A candidate is not a confirmed identity.',
+    description: 'Look up the current scene by label or node ID. Returns reviewed links, candidate objects, the kind of each overlay and state values that are true, false, a number or one of on, off, open, closed, yes, no, locked and unlocked. The text of an overlay or of any other state is not returned. Use node IDs from this tool to refresh a selection. A candidate is not a confirmed identity.',
     inputSchema: {
       place: placeArg,
       id: z.string().min(1).max(200).optional().describe('A node ID returned by query_scene_graph.'),

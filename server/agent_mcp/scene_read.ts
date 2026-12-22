@@ -2,8 +2,8 @@
  * Only reviewed current claims and safe identity fields cross this boundary. Never forward raw graph extras.
  * The answer goes to the agent's model, which may be hosted, so the text a person typed on an object stays here. An
  * overlay (a dashboard, a label or a note, each with a typed title) passes as its kind alone. A state value passes only
- * when it is true, false or a number. Object names and state keys are names and still pass
- * (docs/operations/AGENT_MCP.md, "What an agent's model can see").
+ * when it is true, false, a number or one of the few words in STATE_WORDS. Object names and state keys are names and
+ * still pass (docs/operations/AGENT_MCP.md, "What an agent's model can see").
  */
 import { z } from 'zod'
 import { querySceneGraph, sceneNeighbors } from '../scene_graph/graph.ts'
@@ -11,6 +11,16 @@ import { NOT_PLACE_CONTENTS } from './place_facts.ts'
 import { normalizeThingLabel } from '../thing_match.ts'
 import { figure, figureSchema, positionFigureSchema } from './answer_contract.ts'
 import type { SceneGraph, SceneGraphQuery } from '../../src/world/scene-graph.ts'
+
+/**
+ * The words a state value may be and still reach the agent, as the editor's own example ("Power", "Off") writes one. A
+ * closed list carries no more than which of these words was typed, so no text a person wrote rides on it. Each goes as
+ * the word itself: as a boolean "closed" would need a reading the key does not give (closed is false for "open" and
+ * true for "shut"), and the word says what it means. True and false are booleans already and go as booleans.
+ */
+export const STATE_WORDS = ['on', 'off', 'open', 'closed', 'yes', 'no', 'locked', 'unlocked'] as const
+type StateWord = (typeof STATE_WORDS)[number]
+const STATE_WORD: ReadonlySet<string> = new Set(STATE_WORDS)
 
 const id = z.string()
 export const sceneOutput = {
@@ -27,7 +37,11 @@ export const sceneOutput = {
       stale: z.boolean(),
       position: positionFigureSchema.nullable(),
       state: z.array(
-        z.object({ key: z.string(), value: z.union([z.boolean(), z.number()]).nullable(), observedAt: z.string() }),
+        z.object({
+          key: z.string(),
+          value: z.union([z.boolean(), z.number(), z.enum(STATE_WORDS)]).nullable(),
+          observedAt: z.string(),
+        }),
       ),
       overlays: z.array(z.object({ kind: z.string() })),
     }),
@@ -45,12 +59,14 @@ const NUMBER = /^-?(?:0|[1-9]\d*)(?:\.\d+)?$/
 const DIGITS_MAX = 15
 
 /**
- * A state value as the agent may see it: true, false or a number. Anything else is a person's text and is withheld
- * (null). So is a number that would change on the way: "0042" would arrive as 42 and a 20-digit serial rounded.
+ * A state value as the agent may see it: true, false, a number or one of STATE_WORDS, in lower case. Anything else is a
+ * person's text and is withheld (null). So is a number that would change on the way: "0042" would arrive as 42 and a
+ * 20-digit serial rounded.
  */
-function stateValueForAgent(value: string): boolean | number | null {
+function stateValueForAgent(value: string): boolean | number | StateWord | null {
   const word = value.trim().toLowerCase()
   if (word === 'true' || word === 'false') return word === 'true'
+  if (STATE_WORD.has(word)) return word as StateWord
   if (!NUMBER.test(word) || word.replace(/[-.]/g, '').replace(/^0+/, '').length > DIGITS_MAX) return null
   return Number(word)
 }
@@ -109,7 +125,7 @@ export function sceneGraphForAgent(place: string, graph: SceneGraph, query: Scen
     notes: [
       'A candidate needs review. Relations and state are operator observations. Distance by itself does not establish a relationship.',
       'Positions are in the Place display scene. Positions without a shared metric frame are omitted.',
-      'Overlay text and state values written as words stay in the Place editor. An overlay shows only its kind. A state value is true, false or a number; one a person wrote as words is null.',
+      `Overlay text and state values written as words stay in the Place editor. An overlay shows only its kind. A state value is true, false, a number or one of ${STATE_WORDS.join(', ')}; any other a person wrote is null.`,
     ],
   }
 }
