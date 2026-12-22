@@ -101,6 +101,38 @@ test('with AGENT_MCP_PHOTOS=1 and AGENT_MCP_VALUES=1 a legacy agent key opens th
   }
 })
 
+// AGENT_MCP_PRIVATE=1 refuses a legacy key on the agent MCP server whatever the two switches say, so the world routes give
+// it no photo and no value either. Such a key can no longer be made there, so this one stands for a key made before.
+test('with AGENT_MCP_PRIVATE=1 a legacy agent key gets no photo and no value, even with the two switches on', async () => {
+  const server = await startServer({ ...SIGN_IN_ON, AGENT_MCP_PRIVATE: '1', AGENT_MCP_PHOTOS: '1', AGENT_MCP_VALUES: '1' })
+  const why = (what: string) => `${what}\n${server.log()}`
+  try {
+    const session = await companionSession()
+    const scanId = await walkInDefaultWorld(server, session)
+    const link = (await defaultWorldTokens(server))['viewer']!
+    const file = `${server.worldsDir}/default.json`
+    const world = JSON.parse(await fs.readFile(file, 'utf8')) as { members: Array<Record<string, unknown>> }
+    const key = 'legacy-agent-key-made-before-private-mode'
+    world.members.push({
+      memberId: 'member-legacy-agent', role: 'viewer', token: key, label: 'An agent',
+      createdAt: new Date().toISOString(), expiresAt: new Date(Date.now() + 86_400_000).toISOString(),
+    })
+    await fs.writeFile(`${file}.tmp`, JSON.stringify(world))
+    await fs.rename(`${file}.tmp`, file)
+
+    const photo = await server.get(KEYFRAME, { token: key })
+    assertEquals(photo.status, 403, why('the photo'))
+    assertMatch(photo.text, /AGENT_MCP_PRIVATE/)
+    assertEquals((await server.get(`/worlds/default/frames/${scanId}`, { token: key })).status, 403, why('the frames'))
+    const rows = await inventory(server, key)
+    assertEquals(rows.map((row) => [row.facts?.['estimatedValue'], row.photos.length]), [[undefined, 0]], 'no value and no photo')
+    // The view-only link is a person's, as before.
+    assertEquals((await server.get(KEYFRAME, { token: link })).status, 200, why('the photo, view-only link'))
+  } finally {
+    await server.stop()
+  }
+})
+
 test('a scan filed into a Place opens its photos, frames and things to that Place, not to the default world that still lists it', async () => {
   const server = await startServer(SIGN_IN_ON)
   const why = (what: string) => `${what}\n${server.log()}`
@@ -136,6 +168,30 @@ test('a scan filed into a Place opens its photos, frames and things to that Plac
     assertEquals((await server.get(KEYFRAME, { token: placeLink })).status, 200, why('the Place\'s link'))
     assertEquals((await server.get(`/worlds/${slug}/frames/${place.scans[0]!.scanId}`, { token: placeLink })).status, 200, why('the Place\'s frames'))
     assertEquals((await server.get(`/worlds/${slug}/inventory`, { token: placeLink })).json<{ rows: Row[] }>().rows.length, 1, 'the Place\'s inventory')
+    assertEquals((await server.get(KEYFRAME, { bearer: session })).status, 200, why('a session, as before'))
+  } finally {
+    await server.stop()
+  }
+})
+
+// A sidecar that is there but cannot be read says nothing of where its scan is filed. Read as no Place's, it opened a
+// scan filed into a Place to the default world's link again. It is filed nowhere instead, as the world export has it.
+test('a filed scan whose sidecar cannot be read opens no photo to the default world\'s link', async () => {
+  const server = await startServer(SIGN_IN_ON)
+  const why = (what: string) => `${what}\n${server.log()}`
+  try {
+    const session = await companionSession()
+    const scanId = await walkInDefaultWorld(server, session)
+    const defaultLink = (await defaultWorldTokens(server))['viewer']!
+    const made = await server.post('/projects', { name: 'Workshop' }, { bearer: session })
+    assertEquals(made.status, 201, why('a Place'))
+    const projectId = made.json<{ projectId: string }>().projectId
+    const filed = await server.request('PATCH', `/projects/${projectId}/scans/${scanId}`, { bearer: session, json: { acceptFrameMismatch: true } })
+    assertEquals(filed.status, 200, why('file the walk into the Place'))
+    assertEquals((await server.get(KEYFRAME, { token: defaultLink })).status, 403, why('after filing'))
+
+    await fs.writeFile(`${server.scansDir}/photo-walk.json`, '{ "sessionId": "sess-photo-walk", "projectId": ')
+    assertEquals((await server.get(KEYFRAME, { token: defaultLink })).status, 403, why('the sidecar cut short'))
     assertEquals((await server.get(KEYFRAME, { bearer: session })).status, 200, why('a session, as before'))
   } finally {
     await server.stop()

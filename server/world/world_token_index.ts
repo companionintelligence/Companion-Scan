@@ -31,13 +31,24 @@ export function createWorldTokenIndex(deps: WorldTokenIndexDeps): WorldTokenInde
   const readText = deps.read ?? ((path: string) => fs.readFile(path, 'utf8'))
   const byFile = new Map<string, { stamp: string; tokens: ReadonlySet<string> }>()
 
-  /** One world file, or null when it cannot be read or is not a world (one broken file is no reason to fail the rest). */
-  async function readWorld(path: string): Promise<WorldProject | null> {
+  /**
+   * One world file, or null when it is not a world (one broken file is no reason to fail the rest). `settled` is false
+   * when the file could not be read at all (too many open files, an I/O error): that says nothing of what it holds, so
+   * its tokens are not kept and the next request reads it again. A file that was read and is not a world stays so until
+   * its stat changes.
+   */
+  async function readWorld(path: string): Promise<{ world: WorldProject | null; settled: boolean }> {
+    let text: string
     try {
-      const world = JSON.parse(await readText(path)) as WorldProject
-      return world && Array.isArray(world.scans) && Array.isArray(world.members) ? world : null
+      text = await readText(path)
     } catch {
-      return null
+      return { world: null, settled: false }
+    }
+    try {
+      const world = JSON.parse(text) as WorldProject
+      return { world: world && Array.isArray(world.scans) && Array.isArray(world.members) ? world : null, settled: true }
+    } catch {
+      return { world: null, settled: true }
     }
   }
 
@@ -61,13 +72,15 @@ export function createWorldTokenIndex(deps: WorldTokenIndexDeps): WorldTokenInde
       let kept = byFile.get(entry.name)
       let world: WorldProject | null | undefined
       if (kept?.stamp !== stamp) {
-        world = await readWorld(path)
+        const read = await readWorld(path)
+        world = read.world
         kept = { stamp, tokens: new Set(world ? world.members.map((member) => member.token) : []) }
-        byFile.set(entry.name, kept)
+        if (read.settled) byFile.set(entry.name, kept)
+        else byFile.delete(entry.name)
       }
       const held = kept.tokens
       if (!tokens.some((token) => held.has(token))) continue
-      world ??= await readWorld(path)
+      world ??= (await readWorld(path)).world
       if (world) worlds.push(world)
     }
     for (const name of byFile.keys()) if (!listed.has(name)) byFile.delete(name)

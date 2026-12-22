@@ -2707,9 +2707,16 @@ function filedUnderWorldPlace(world: WorldProject, sidecar: Record<string, unkno
   return belongsToWorldProject(world.projectId ?? null, scanProjectId(sidecar ?? {}))
 }
 
-/** filedUnderWorldPlace for the scan `filename` (a plain file name), by its own sidecar. */
+/**
+ * filedUnderWorldPlace for the scan `filename` (a plain file name), by its own sidecar. A sidecar that is there but cannot
+ * be read or is not an object says nothing of where the scan is filed, so the scan is filed nowhere, as the world export
+ * refuses it (exportSourceRevision): read as no Place's, it would open a scan filed into a Place to the default world's
+ * link. Only a scan with no sidecar at all is one no Place has taken.
+ */
 async function scanFiledUnderWorldPlace(world: WorldProject, filename: string): Promise<boolean> {
-  return filedUnderWorldPlace(world, await readScanSidecar(filename))
+  const sidecar = await readScanSidecar(filename)
+  if (!sidecar && await fs.stat(scanMetaPath(filename)).then(() => true, (error: unknown) => !isNotFound(error))) return false
+  return filedUnderWorldPlace(world, sidecar)
 }
 
 /** scanFiledUnderWorldPlace for one of the world's rows. A row whose file name holds a path is filed nowhere. */
@@ -2738,12 +2745,24 @@ async function worldForPhotoReader(c: Context, world: WorldProject): Promise<Wor
 /**
  * What a world route keeps from a caller whose credential is a legacy agent key (a viewer member made for an agent, which
  * expires and has no scope: server/world/world_members.ts): what the agent MCP server's own switches keep from that key.
- * It keeps camera frames back unless AGENT_MCP_PHOTOS=1 and objects' values unless AGENT_MCP_VALUES=1 (`agentOptions`). A share
- * link, a signed-in account and a scoped key, which opens no world route at all, keep everything they had.
+ * It keeps camera frames back unless AGENT_MCP_PHOTOS=1 and objects' values unless AGENT_MCP_VALUES=1 (`agentOptions`). With
+ * AGENT_MCP_PRIVATE=1 the agent MCP server refuses such a key whatever those two say (`agentReads`), so it keeps both back,
+ * as AGENT_MCP_URL_KEYS is off there too. A share link, a signed-in account and a scoped key, which opens no world route at
+ * all, keep everything they had.
  */
 function agentKeyWithholds(caller: WorldCaller): { photos: boolean; values: boolean } {
   const agentKey = !caller.account && !!caller.member && !caller.member.agentScope && !isLinkMember(caller.member)
-  return { photos: agentKey && !AGENT_MCP_PHOTOS, values: agentKey && !AGENT_MCP_VALUES }
+  return {
+    photos: agentKey && (PRIVATE_AGENT_MCP || !AGENT_MCP_PHOTOS),
+    values: agentKey && (PRIVATE_AGENT_MCP || !AGENT_MCP_VALUES),
+  }
+}
+
+/** The 403 a legacy agent key gets for a camera frame (agentKeyWithholds). */
+const AGENT_KEY_NO_PHOTOS = {
+  error: PRIVATE_AGENT_MCP
+    ? 'This server takes only private agent keys (AGENT_MCP_PRIVATE=1). It does not share camera photos with this one.'
+    : 'This server does not share camera photos with an agent key (AGENT_MCP_PHOTOS is off).',
 }
 
 /**
@@ -2751,8 +2770,9 @@ function agentKeyWithholds(caller: WorldCaller): { photos: boolean; values: bool
  * Otherwise a Companion session (the session guard's rule for every /sessions route), or a viewer token, or better, of a
  * Place that lists a scan of this session filed under that Place: the photos `GET /worlds/:slug/frames` and `/inventory`
  * name are readable with the token those routes took. A token of another Place is a 403. So is a legacy agent key while
- * AGENT_MCP_PHOTOS is off. A token no Place knows is no credential, so it is the guard's 401, given without reading a
- * world file. The guard lets the request through to here (isKeyframeFetch) so that this check, not the guard's, decides.
+ * AGENT_MCP_PHOTOS is off or AGENT_MCP_PRIVATE is on. A token no Place knows is no credential, so it is the guard's 401,
+ * given without reading a world file. The guard lets the request through to here (isKeyframeFetch) so that this check,
+ * not the guard's, decides.
  */
 async function keyframeDenial(c: Context, sessionId: string): Promise<Response | null> {
   // Keyframes are behind a credential where the session guard is (SESSION_GUARD_ON). With WORLD_STRICT_AUTH=1 alone the
@@ -2777,7 +2797,7 @@ async function keyframeDenial(c: Context, sessionId: string): Promise<Response |
       if (scan?.sessionId === sessionId && await rowFiledUnderWorldPlace(world, scan)) return null
     }
   }
-  if (agentKey) return c.json({ error: 'This server does not share camera photos with an agent key (AGENT_MCP_PHOTOS is off).' }, 403)
+  if (agentKey) return c.json(AGENT_KEY_NO_PHOTOS, 403)
   return known
     ? c.json({ error: 'This key does not open a Place this photo belongs to.' }, 403)
     : c.json({ error: 'Sign in with your Companion Account, or open this photo from its Place with the Place\'s link.' }, 401)
@@ -9853,7 +9873,7 @@ app.get('/worlds/:slug/frames/:scanId', async (c) => {
   // They are the scan's camera frames and where the camera stood for each, which an agent's key is not given unless the
   // server shares photos with agents (agentKeyWithholds).
   if (agentKeyWithholds(caller).photos) {
-    return c.json({ error: 'This server does not share camera photos with an agent key (AGENT_MCP_PHOTOS is off).' }, 403)
+    return c.json(AGENT_KEY_NO_PHOTOS, 403)
   }
   const scan = world.scans.find(s => s.scanId === c.req.param('scanId'))
   // A scan whose deletion has been asked for, or whose frames are being deleted, has none to show (server/scan_deletion.ts).

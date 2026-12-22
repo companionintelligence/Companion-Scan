@@ -36,7 +36,7 @@ Keep the public login in place. Route the private listener to the same Scan proc
 | `AGENT_MCP_PRIVATE=1` | Scoped grants for one named Place. Wins if both switches are set. Rejects old viewer credentials, Unassigned, and keys in URLs. |
 | `AGENT_MCP=1` alone | Compatibility mode. Older shared viewer credentials still work. Migrate each client before switching to private-only mode. |
 | `AGENT_MCP_URL_KEYS=1` | Legacy URL credentials only. A private key in a URL is always rejected. |
-| `AGENT_MCP_PHOTOS=1`, `AGENT_MCP_VALUES=1` | Additional legacy permissions. Scoped keys always exclude camera photos and prices. Spatial keys can fetch redacted geometry without photos, prices or GPS. A legacy key is held to the same two switches on the Place's own routes: no keyframe and no `/frames` without photos, no values in `/inventory` without values. |
+| `AGENT_MCP_PHOTOS=1`, `AGENT_MCP_VALUES=1` | Additional legacy permissions. Scoped keys always exclude camera photos and prices. Spatial keys can fetch redacted geometry without photos, prices or GPS. A legacy key is held to the same two switches on the Place's own routes: no keyframe and no `/frames` without photos, no values in `/inventory` without values. With `AGENT_MCP_PRIVATE=1` it gets neither there, whatever the two switches say. |
 
 Checks live in `tests/unit/server/agent_mcp_key_routes.test.ts`, `tests/unit/node/agent_setup.test.ts`, `tests/mock-agents-page-app-server.spec.ts` and `tests/mock-editor-frame-tags.spec.ts`.
 

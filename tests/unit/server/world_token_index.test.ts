@@ -102,3 +102,27 @@ test('a broken world file and a missing folder are no world and do not stop the 
     await fs.rm(dir, { recursive: true, force: true })
   }
 })
+
+// A read that fails (too many open files, an I/O error) says nothing of what the file holds. Kept as "no tokens", it
+// would refuse the world's links until the file next changed, which for a Place nobody edits is until a restart.
+test('a world file that could not be read is read again by the next request, not kept as holding no token', async () => {
+  const dir = await makeTempDir({ prefix: 'world-token-index-' })
+  try {
+    await fs.writeFile(`${dir}/a.json`, worldWith('a', ['viewer-a']))
+    let failures = 1
+    const index = createWorldTokenIndex({
+      worldsDir: dir,
+      read: async (path) => {
+        if (failures > 0) {
+          failures -= 1
+          throw Object.assign(new Error('EMFILE: too many open files'), { code: 'EMFILE' })
+        }
+        return await fs.readFile(path, 'utf8')
+      },
+    })
+    assertEquals(await index.worldsHolding(['viewer-a']), [], 'the request whose read failed finds nothing')
+    assertEquals((await index.worldsHolding(['viewer-a'])).map((world) => world.shareSlug), ['a'], 'the next one reads it')
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true })
+  }
+})
