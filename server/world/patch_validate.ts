@@ -362,7 +362,7 @@ function printed(meta: Record<string, unknown>, raw: string, rest: Omit<Sanitise
  *
  * Metadata too long to read ({@link MAX_CHECKED_METADATA_CHARS}) is not read: the scan is stored with a sidecar that
  * only says its placement was not used, and the phone's own text is not kept. So is metadata that was read but would
- * print longer than that once changed.
+ * print longer than that, changed or not: text kept as sent is printed again by the server's later writes.
  *
  * `projectTransformRejected` is the server's key. One the phone sends is removed, so an upload
  * cannot flag itself.
@@ -390,8 +390,12 @@ export function sanitiseUploadMetadata(raw: string): SanitisedUpload {
   delete meta['syncPointStatus']
   if (stale && marked) meta.syncPointStatus = 'rejected'
   delete meta['projectTransformRejected']
-  const unchanged = (): SanitisedUpload =>
-    claimedFlag || stale ? printed(meta, raw, { ...receipt, rejected: null }) : { ...receipt, metadata: raw, rejected: null }
+  // Printed even when the text is kept as sent: the server prints it again on later writes (withOwner, a move to a Place),
+  // so text that would print past the bound is not kept either.
+  const unchanged = (): SanitisedUpload => {
+    const print = printed(meta, raw, { ...receipt, rejected: null })
+    return claimedFlag || stale || print.rejected !== null ? print : { ...receipt, metadata: raw, rejected: null }
+  }
 
   const candidate = meta['projectTransform']
   if (candidate === undefined || candidate === null) return unchanged()

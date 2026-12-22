@@ -520,8 +520,9 @@ test('a printed sidecar longer than the bound is not kept: the scan gets the sid
   // A number written short prints long: 1e20 is printed as 100000000000000000000, four times the characters.
   const count = Math.floor((MAX_CHECKED_METADATA_CHARS - 100) / 5)
   const numbers = `[${'1e20,'.repeat(count - 1)}1e20]`
-  // Printed when the transform is set aside, and when the server takes out a key only it may write.
-  for (const raw of [`{"projectTransform":[1,2,3],"n":${numbers}}`, `{"syncPointStatus":"saved","n":${numbers}}`]) {
+  // Printed when the transform is set aside, when the server takes out a key only it may write and when the text would be
+  // kept as sent: withOwner and a move to a Place print a kept sidecar again.
+  for (const raw of [`{"projectTransform":[1,2,3],"n":${numbers}}`, `{"syncPointStatus":"saved","n":${numbers}}`, `{"projectId":"p","n":${numbers}}`]) {
     assert(raw.length <= MAX_CHECKED_METADATA_CHARS, 'the metadata itself is short enough to read')
     const result = sanitiseUploadMetadata(raw)
     assertStringIncludes(result.rejected ?? '', 'too long')
