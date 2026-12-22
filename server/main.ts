@@ -1524,8 +1524,8 @@ app.post('/upload-scan', async (c) => {
   // The walk a scan names (`sessionId`) becomes the scan's. Deleting the scan takes its frames. A Place the scan is filed
   // in opens its photos to the Place's links. So only the walk's owner names it, as only they add frames to it.
   // A phone keeps a scan it got a 403 for and sends it again once its own account is back (src/page-upload-queue.ts).
-  // Parsed only where the check runs, and no longer than sanitiseUploadMetadata reads (one parse holds the one thread):
-  // longer metadata is stored without its own fields, so it names no walk.
+  // Parsed only where the check runs, and no longer than the upload's metadata sanitiser reads (one parse holds the one
+  // thread): longer metadata is stored without its own fields, so it names no walk.
   const metaField = form.get('metadata')
   const namedWalk = SESSION_GUARD_ON && typeof metaField === 'string' && metaField.length <= MAX_CHECKED_METADATA_CHARS
     ? parseJsonObject(metaField)?.['sessionId']
