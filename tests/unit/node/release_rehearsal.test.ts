@@ -19,6 +19,10 @@ test('each fixture belongs to exactly one group and all inputs exist', () => {
   assert.deepEqual(checkInputs(), [])
   const files = Object.values(suites).flat()
   assert.equal(new Set(files).size, files.length)
+  for (const fixture of ['rescan_patches', 'continuous_walk', 'wp-keyframe-depth', 'recorded_telemetry',
+    'scene_agent_routes', 'library_login', 'account_source', 'account_tools', 'account_reviews']) {
+    assert.ok(files.some(path => path.endsWith('/' + fixture + '.test.ts')), fixture)
+  }
   assert.deepEqual(Object.keys(suites).sort(), ['access', 'evidence', 'immersive', 'packaging', 'privacy', 'review', 'solve', 'walk'])
 })
 

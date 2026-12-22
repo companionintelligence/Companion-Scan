@@ -8,6 +8,13 @@
 
 ### What changes for someone scanning
 
+- **iPhone, Android and Scan Web.** Guide rescan keeps one wall spot marked while you take another view. A photo pointing elsewhere leaves it open. Two angles without matching depth still leave depth uncertain. If the view stays blocked, choose another angle or Skip. [Camera and XR controls](../../tests/mock-rescan-patches.spec.ts) · [Depth and occlusion checks](../../tests/unit/node/rescan_patches.test.ts)
+- **Ask Companion.** Ask “Did we get the marked spot?” A compatible server can distinguish acknowledged photos, two angles, depth support and changed tracking. For a saved walk, check the retained photos and alignment before combining visits. [Ask tests](../../tests/unit/server/scene_agent_routes.test.ts) · [Scoped library access](../operations/SCAN_LIBRARY.md)
+- **Quest private testing.** Confirm a sweep advances only on the matching photo receipt. Keep the headset release on hold for the 18+ requirement. [Receipt tests](../../meta/app/src/test/java/com/companionintelligence/scan/quest/upload/KeyframeUploaderTest.kt)
+- **PICO review.** Use the practice room to compare Scene, Depth and Mesh. Verify the browser handoff on PICO 4 Ultra before promoting this route. [PICO preview](../../tests/mock-pico-webxr.spec.ts) · [Practice room](../../tests/mock-footprint-simulation.spec.ts)
+
+The [continuous room walkthroughs](../pipelines/continuous-walk.md) and [pose and depth comparisons](../pipelines/pose-depth-replay.md) are development tools. Keep synthetic results and experimental model names out of store accuracy claims.
+
 A walk can use a location fix to place a room on the map. When enabled, the first pose starts a one-minute window for position fixes. Starting a review or leaving the app stops the feed. Returning to the same walk does not grant another minute. Verify both an allowed and a denied walk. Check that a room still saves without a location. [Lifecycle tests](../../tests/unit/node/wp-walk-location.test.ts) · [Seed selection](../../src/world/georef.ts)
 
 For an upgrade, pair once on the prior build, save a room, install in place and reopen the same Place. Keep its tags, floor marks, upload status, account and optional reporting preference. Also test a clean install with reporting off. Revoke microphone, location and camera separately. Confirm the scanner explains how to recover. [Account](../../tests/mock-pair-entry.spec.ts) · [Diagnostics](../../tests/unit/node/scan-diagnostics.test.ts) · [Control checks](../testing/SCAN_CONTROLS.md)
@@ -21,6 +28,7 @@ npm ci
 npm ci --prefix mobile --ignore-scripts
 node scripts/native/check-versions.mjs --tag v0.2.5
 node scripts/release/rehearse.mjs --check
+node scripts/release/store-copy.mjs --export ../scan-35-listing-drafts
 node scripts/release/rehearse.mjs --run ../scan-35-fixtures.json
 npx playwright install chromium webkit
 npm run test:companion:sim
