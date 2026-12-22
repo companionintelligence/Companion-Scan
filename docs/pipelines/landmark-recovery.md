@@ -45,9 +45,17 @@ crop, registration, mask and capacity guards.
   bush. A moss detail requires a detector hit, SAM support and green
   pixels outside other objects except rocks. It stays photo-only. Its
   score describes the original SAM mask. Green texture can include
-  leaves, so review it before identifying vegetation. Either search
-  needs a requested label and a free slot. CUDA can stage up to two
-  additional crops before the final masks determine which side to use.
+  leaves, so review it before identifying vegetation.
+- A low railing cut by the image edge can trigger a search above it.
+  Several rocks between trunks can trigger a closer look at smaller
+  stones. Each of these masks needs at least 0.8 predicted SAM IoU.
+  At the end of a row of tall trees, a second detector query can find
+  a partly visible canopy. Only the largest tall connected component
+  left outside all existing objects can become a photo-only tree detail.
+  These searches share a budget with pipe and moss recovery. They require
+  a requested label, an unused slot and at most one selected crop per
+  photo. CUDA can stage up to two crops before the masks determine which
+  side to inspect.
 - A path or opening can have a more specific label in other photographs.
   The worker keeps the local outline and the original label under
   `alternative` if two distinct photos support the same interpretation
@@ -185,16 +193,17 @@ latency on the deployment worker before turning the feature on broadly.
 
 ## Saved-photo validation
 
-Compared with `7c925696`, two 44-scene replays kept all 570 baseline hits
-and recovered five more checks out of 600. Those were two pipes, one moss
-detail and two disambiguated shapes. Only the moss detail added a previously
-unseen group, giving 172 of 176. All 1,885 original mask outlines survived.
-The remaining 25 misses include a group annotated as a crate where the
+Compared with `7c925696`, the 44-scene replay kept all 570 baseline hits
+and recovered eight more checks out of 600. Those were two pipes, one moss
+detail, a tree, a rail, a rock and two disambiguated shapes. The moss and
+tree added previously unseen groups, giving 173 of 176. All 1,885 original
+mask outlines survived. The remaining 22 misses include a group annotated as a crate where the
 detector reported a box. The scorer still counts those as misses.
 
 Both sides reused the same first-pass masks for 220 photos and ran the
-follow-up models on Apple MPS. Detector calls fell from 52 to 47, with 77
-SAM batches on both sides. Shared-machine timings varied in both directions.
+follow-up models on Apple MPS. Alternating the order per scene, recovery
+took 49.64 seconds before and 51.63 seconds after. Detector calls rose
+from 52 to 53 and SAM batches rose from 77 to 81.
 This is a recovery benchmark on known scenes. It cannot establish production
 latency, precision on unmarked objects or generalization to new scenes.
 
