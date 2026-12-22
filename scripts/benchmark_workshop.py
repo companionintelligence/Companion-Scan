@@ -21,7 +21,7 @@ import time
 
 from grounded_sam2_worker import (
     KeyframeDetector, MAX_INSTANCES, REVISIONS, _detect_boxes, checkpoints, detect_boxes,
-    read_frame, segment_boxes,
+    load_sam2_image, read_frame, segment_boxes,
 )
 from score_hdri_rehearsals import FIXTURE, THRESHOLD, match, verified_views
 
@@ -92,11 +92,9 @@ def main():
     os.environ['HF_HUB_OFFLINE'] = '1'
     os.environ['TRANSFORMERS_OFFLINE'] = '1'
     os.environ.setdefault('PYTORCH_ENABLE_MPS_FALLBACK', '1')
-    from transformers import Sam2Model, Sam2Processor
     dino, sam = checkpoints()
     detector = KeyframeDetector(dino, args.device, whole_phrases=True)
-    processor = Sam2Processor.from_pretrained(sam, local_files_only=True)
-    model = Sam2Model.from_pretrained(sam, local_files_only=True).to(detector.device).eval()
+    processor, model = load_sam2_image(sam, detector.device)
 
     def run(raw, labels, focus, cached):
         detect = detect_boxes if cached else _detect_boxes

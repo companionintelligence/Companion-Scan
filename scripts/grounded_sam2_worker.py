@@ -41,6 +41,33 @@ def checkpoints(install=False, sam_only=False):
             for repo, revision in REVISIONS.items() if not sam_only or repo == SAM]
 
 
+def load_sam2_image(path, device):
+    """Load the still-image modules of the pinned local SAM 2.1 checkpoint."""
+    from transformers import Sam2Config, Sam2Model, Sam2Processor
+
+    config, _ = Sam2Config.get_config_dict(path, local_files_only=True)
+    if config.get("model_type") == "sam2_video":
+        # The video checkpoint shares these modules with Sam2Model. Keep the
+        # checkpoint's Hiera dimensions, without importing tracking and memory settings.
+        parts = ("vision_config", "prompt_encoder_config", "mask_decoder_config")
+        if config.get("architectures") != ["Sam2VideoModel"] or not all(
+                isinstance(config.get(key), dict) and config[key] for key in parts):
+            raise RuntimeError("Invalid SAM 2 video checkpoint for image segmentation.")
+        config = {key: config[key] for key in (*parts, "initializer_range", "torch_dtype") if key in config}
+        config["architectures"] = ["Sam2Model"]
+    elif config.get("model_type") != "sam2":
+        raise RuntimeError("Expected a local SAM 2 image or video checkpoint.")
+
+    processor = Sam2Processor.from_pretrained(path, local_files_only=True)
+    model, loaded = Sam2Model.from_pretrained(
+        path, config=Sam2Config.from_dict(config), local_files_only=True,
+        use_safetensors=True, output_loading_info=True)
+    if any(loaded[key] for key in ("missing_keys", "mismatched_keys", "error_msgs")):
+        raise RuntimeError("Incomplete SAM 2 image weights. Check the pinned checkpoint and transformers version.")
+    model.to(device).eval()
+    return processor, model
+
+
 def proposals(detections):
     """Suppress duplicate boxes for one phrase while keeping nested objects of other classes."""
     selected = []
@@ -1445,13 +1472,7 @@ def infer(args, labels, chosen, torch):
                 del detector
                 gc.collect()
                 torch.cuda.empty_cache()
-        from transformers import Sam2Model, Sam2Processor
-        processor = Sam2Processor.from_pretrained(sam_path)
-        # The official checkpoint also supports video. Require a fully populated image model.
-        model, loaded = Sam2Model.from_pretrained(sam_path, output_loading_info=True)
-        if loaded["missing_keys"] or loaded["mismatched_keys"] or loaded["error_msgs"]:
-            raise RuntimeError("Incomplete SAM 2 image weights. Check the pinned checkpoint and transformers version.")
-        model.to(device).eval()
+        processor, model = load_sam2_image(sam_path, device)
         if prepared is not None:
             def run(raw, boxes):
                 return segment_boxes(raw, boxes, processor, model, device, embeddings=embeddings)
