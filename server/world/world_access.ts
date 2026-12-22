@@ -80,7 +80,7 @@ export function activeMemberForToken(world: Pick<WorldProject, 'members'>, token
  * The member a token names on the agent surfaces, the agent MCP server (server/agent_mcp/mcp_server.ts `agentKeyFor`) and
  * the scan assist reads (server/assist/assist_routes.ts). These take what `activeMemberForToken` takes plus a legacy agent
  * key, a viewer member that expires (./world_members.ts). A scoped key is not one here either: its grant is found by its
- * own hash.
+ * own hash. With AGENT_MCP_PRIVATE=1 both surfaces refuse a legacy key with `PRIVATE_KEYS_ONLY`.
  */
 export function agentMemberForToken(world: Pick<WorldProject, 'members'>, token: string | null | undefined, now = Date.now()): WorldMember | null {
   if (!token) return null
@@ -90,6 +90,9 @@ export function agentMemberForToken(world: Pick<WorldProject, 'members'>, token:
     return true
   }) ?? null
 }
+
+/** What the agent surfaces answer a key that is not a private one while AGENT_MCP_PRIVATE=1 is set. */
+export const PRIVATE_KEYS_ONLY = 'Use a private key from the Place owner or editor.'
 
 /** Who is calling one world. */
 export interface WorldCaller {

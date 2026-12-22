@@ -262,6 +262,7 @@ import {
   creatorFor,
   effectiveRole,
   heldRole,
+  PRIVATE_KEYS_ONLY,
   redactWorldForCaller,
   ROLE_RANK,
   shareableRoles,
@@ -2179,7 +2180,7 @@ if (process.env.SCAN_ASSIST === '1') {
   const readPlaces = () => readRegistry(PROJECTS_FILE)
   registerAssistRoutes(app, {
     scansDir: SCANS_DIR, sessionsDir: SESSIONS_DIR, worldsDir: WORLDS_DIR, projectWorldSlug, readScanMeta, isDerivedScanFile, readPlaces,
-    beingDeleted: whatOfScanIsBeingDeleted,
+    beingDeleted: whatOfScanIsBeingDeleted, privateAgentMcp: PRIVATE_AGENT_MCP,
   })
 }
 
@@ -9584,7 +9585,7 @@ if (AGENT_MCP) {
   const restrictions = new WeakMap<PlaceSource, { factsOnly: boolean; scoped: boolean }>()
   const agentReads = async (queryKey: string | undefined, authorization: string | undefined): Promise<PlaceSource | Response> => {
     const tokens = agentMcpTokens(queryKey, authorization, AGENT_MCP_URL_KEYS)
-    if (PRIVATE_AGENT_MCP && tokens.some(t => !scopedToken(t))) return agentMcpUnauthorized('Use a private key from the Place owner or editor.')
+    if (PRIVATE_AGENT_MCP && tokens.some(t => !scopedToken(t))) return agentMcpUnauthorized(PRIVATE_KEYS_ONLY)
     if (tokens.length === 0) {
       return agentMcpUnauthorized(queryKey
         ? 'A key in the URL is off on this server. Use the Authorization header or connect ChatGPT through the Scan OAuth bridge.'

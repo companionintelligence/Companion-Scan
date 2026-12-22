@@ -46,7 +46,8 @@ import { SESSION_ID_RE } from '../session_id.ts'
 import { loadSessionIndex, type SessionIndex } from '../scan_index.ts'
 import { thingLikesForScan } from '../thing_match.ts'
 import { readSidecarDetections } from '../world/sidecar_detections.ts'
-import { agentMemberForToken, worldRequestTokens } from '../world/world_access.ts'
+import { agentMemberForToken, PRIVATE_KEYS_ONLY, worldRequestTokens } from '../world/world_access.ts'
+import { isLinkMember } from '../world/world_members.ts'
 import { scanProjectId } from '../world/world_membership.ts'
 import { redactForAssist } from './assist_redaction.ts'
 
@@ -72,6 +73,8 @@ export interface AssistRouteDeps {
    * scan's review would read: `scan`, `frames` (that session's), or null.
    */
   beingDeleted(scan: { filename: string; sessionId?: string | null }): 'scan' | 'frames' | null
+  /** AGENT_MCP_PRIVATE=1, as main.ts reads it: the agent MCP server then takes private keys only, so these take no legacy key. */
+  privateAgentMcp: boolean
 }
 
 type PlaceWorld = WorldProject & { projectId: string }
@@ -156,6 +159,9 @@ async function open(c: Context, deps: AssistRouteDeps): Promise<Opened | Respons
   // The view link's token or a legacy agent key: these reads are an agent surface, as the agent MCP server is.
   const member = agentMemberForToken(file.world, token)
   if (!member) return c.json({ error: REFUSED }, 403)
+  // In private mode the agent MCP server refuses a legacy agent key (main.ts `agentReads`), so these reads do too. The view
+  // link's token still opens them.
+  if (deps.privateAgentMcp && !isLinkMember(member)) return c.json({ error: PRIVATE_KEYS_ONLY }, 401)
   if (member.role !== 'viewer') {
     return c.json({ error: 'An assist read takes a viewer token only, never one that can write or share.' }, 403)
   }
