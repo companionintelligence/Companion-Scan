@@ -1,6 +1,6 @@
 /**
- * The optimizer run on a worker thread (server/glb_worker.ts) gives what it gives on the caller's, says why when it
- * fails, and stops when its caller's signal aborts. tests/unit/server/optimize_off_thread.test.ts shows the job using it.
+ * The optimizer run on a worker thread (server/glb_worker.ts) gives what it gives on the caller's. It says why when it
+ * fails and stops when its caller's signal aborts. tests/unit/server/optimize_off_thread.test.ts shows the job using it.
  *
  * Run: node --test tests/unit/server/glb_worker.test.ts
  */
@@ -17,7 +17,7 @@ async function cloud(count: number): Promise<Uint8Array> {
   return await pointCloudGlb(positions)
 }
 
-test('optimizeScanOnWorker gives the files and stats optimizeScan gives, and takes the bytes it was handed', async () => {
+test('optimizeScanOnWorker gives the files and stats optimizeScan gives and takes the bytes it was handed', async () => {
   const source = await cloud(6000)
   const here = await optimizeScan(source.slice(), { provenance: { scanId: 'scan-worker' } })
   const handed = source.slice()
@@ -37,7 +37,7 @@ test('a failure in the worker comes back with the message the optimizer gave', a
   assertEquals(there.message, here.message)
 })
 
-test('the signal ends the worker: the call rejects at once, and before it starts one when it has already aborted', async () => {
+test('the signal ends the worker: the call rejects at once, or before it starts one when the signal has already aborted', async () => {
   const big = await cloud(300_000)
   const controller = new AbortController()
   const pending = optimizeScanOnWorker(big, {}, controller.signal)
@@ -49,7 +49,7 @@ test('the signal ends the worker: the call rejects at once, and before it starts
   await assertRejects(() => optimizeScanOnWorker(small, {}, controller.signal), GlbWorkerStopped)
 })
 
-test('transferable hands over a buffer a view covers whole, once, and copies a view of part of one', () => {
+test('transferable hands over each buffer a view covers whole just once and copies a view of part of one', () => {
   const whole = new Uint8Array(8)
   const part = new Uint8Array(new ArrayBuffer(16), 4, 8)
   assertEquals(transferable([whole, whole, part]), [whole.buffer])

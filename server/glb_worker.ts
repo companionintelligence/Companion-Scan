@@ -1,8 +1,8 @@
 /**
  * The work that reads a stored scan's GLB whole, run on a worker thread of its own so the server's one thread keeps
  * answering while it runs. A GLB's JSON chunk is read with one JSON.parse, which holds whatever thread runs it for as
- * long as it takes: a 60 MB chunk held the server about 2 s on the workstation, and an upload's chunk may be most of
- * the upload cap. The optimizer (server/pipeline.ts) parses it more than once, then quantizes and compresses in the
+ * long as it takes: a 60 MB chunk held the server about 2 s on a workstation. An upload's chunk may be most of the
+ * upload cap. The optimizer (server/pipeline.ts) parses it more than once, then quantizes and compresses in the
  * same thread.
  *
  * Each call starts a worker (glb_worker_entry.ts) and ends it once it has answered. The file's bytes are handed over,

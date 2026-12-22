@@ -1,6 +1,6 @@
 /**
  * The optimize job reads a scan's GLB on a worker thread (server/glb_worker.ts), never on the server's own. The optimizer
- * gives the GLB's whole JSON chunk to JSON.parse more than once, and a parse holds the thread it runs on for as long as it
+ * gives the GLB's whole JSON chunk to JSON.parse more than once. A parse holds the thread it runs on for as long as it
  * takes: about 2 s for a 60 MB chunk, during which the server answered nothing, /health included. The chunk is the
  * phone's and may be most of the upload cap, so the job now runs the optimizer on a worker and only the files it made
  * come back.
@@ -59,7 +59,7 @@ async function jobEnded(server: RunningServer, jobId: string): Promise<WorldJob>
   throw new Error(`job ${jobId} did not end: ${JSON.stringify(job)}\n${server.log()}`)
 }
 
-test('the optimize job parses a scan\'s JSON chunk on a worker, not on the server\'s thread, and writes the files it wrote before', async () => {
+test('the optimize job parses a scan\'s JSON chunk on a worker instead of the server\'s thread and writes the files it wrote before', async () => {
   const server = await startServer({ NODE_OPTIONS: `--import=${RECORD_PARSES}`, LONG_PARSE_OVER: String(LONG) })
   try {
     const glb = withLongJson(await pointCloudGlb([0, 0, 0, 1, 0, 0, 0, 0, 1, 1, 1, 1]), 2 * LONG)
@@ -82,7 +82,7 @@ test('the optimize job parses a scan\'s JSON chunk on a worker, not on the serve
     assertEquals(during.filter((line) => line.startsWith('main ')), [], 'nothing that long was parsed on the server\'s thread')
     assert(during.some((line) => line.startsWith('worker ') && Number(line.split(' ')[1]) > 2 * LONG), `the chunk was parsed, on a worker: ${during.join(', ')}`)
 
-    // What the job wrote, and its note, are as before: the note gives the size of the scan it read.
+    // What the job wrote is as before, as is its note, which gives the size of the scan it read.
     const base = filename.replace(/\.glb$/, '')
     assertStringIncludes(job.result ?? '', `${(glb.byteLength / 1024).toFixed(0)} KB → `)
     const manifest = JSON.parse(await fs.readFile(`${server.scansDir}/${base}.manifest.json`, 'utf8')) as {

@@ -93,7 +93,7 @@ test('readScanTagFrames reads the GLB the editor draws: the optimizer\'s when th
 })
 
 test('readScanTagFrames parses the GLB\'s JSON chunk on a worker, not on the thread that asks', async () => {
-  // The Memory push asks on the server's one thread, and a scan's chunk can take seconds to parse.
+  // The Memory push asks on the server's one thread. A scan's chunk can take seconds to parse.
   const long = 200_000
   const bytes = await glb(long)
   const read = {
