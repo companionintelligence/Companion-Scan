@@ -334,14 +334,15 @@ test('a new worker whose cache refuses writes still takes every token out and ta
   assert.deepEqual(worker.keys(), [], 'each entry is deleted before its page is put back: a refused write loses the copy, never the token')
 })
 
-test('an entry the cache will not read keeps its token alone: the clean-up goes on to the entries after it', async () => {
+test('an unreadable page loses its credential-bearing cache key and later pages still migrate', async () => {
   const worker = loadFetchHandler()
   worker.keep(SHARE_LINK, 'editor page', HTML)
   worker.keep('/scanner.html?world=home&token=scanner-5a7c', 'scanner page', HTML)
   worker.failReadsOf(SHARE_LINK)
   await worker.activate()
   assert.equal(worker.claimed(), true)
-  assert.deepEqual(worker.keys(), [`https://scan.test${SHARE_LINK}`, 'https://scan.test/scanner.html?world=home'])
+  assert.deepEqual(worker.keys(), ['https://scan.test/scanner.html?world=home'])
+  assert.equal(await worker.answer('/scanner.html?world=home', { navigate: true }), 'scanner page')
 })
 
 test('CI-Portal\'s return after pairing is left to the server and never kept: each one answers for its own state', async () => {
