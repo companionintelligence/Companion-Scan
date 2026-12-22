@@ -203,6 +203,15 @@ fn plain(status: StatusCode, text: &'static str) -> Response<Body> {
 }
 
 /// The file, cached as the Scan server caches it (server/main.ts). hyper sends no body for a HEAD request.
+///
+/// Only this server's own pages may show a file of the bundle in a frame, as the Scan server answers for its pages
+/// (server/wp-a-static.ts). A page on another site could otherwise frame the scanner on a phone that has accepted this
+/// server's certificate and steer its taps. Nothing frames these pages: a phone opens them as the whole page, and the
+/// app's window never shows this server (main.rs, is_app_page). Every file gets the two headers, not only those named
+/// .html, so no spelling of a page's name leaves it out: `/INDEX.HTML` opens index.html on a disk that ignores case.
+/// `X-Frame-Options` is for a browser that predates `frame-ancestors`. The pairing page is not in the bundle
+/// (scripts/native/build-web.mjs builds it with no PWA), so a request for it goes on to the Scan server, and that
+/// server's own rule for it comes back with it.
 async fn serve_file(file: PathBuf) -> Response<Body> {
     let Ok(bytes) = tokio::fs::read(&file).await else {
         return plain(StatusCode::NOT_FOUND, "Not found");
@@ -212,6 +221,8 @@ async fn serve_file(file: PathBuf) -> Response<Body> {
     let headers = response.headers_mut();
     headers.insert(header::CONTENT_TYPE, HeaderValue::from_static(content_type(&file)));
     headers.insert(header::CACHE_CONTROL, HeaderValue::from_static(cache));
+    headers.insert(header::CONTENT_SECURITY_POLICY, HeaderValue::from_static("frame-ancestors 'self'"));
+    headers.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("SAMEORIGIN"));
     response
 }
 
@@ -731,6 +742,23 @@ mod tests {
         }
     }
 
+    /// Every file of the bundle, a page or not, says that only this server's own pages may frame it.
+    #[test]
+    fn no_other_site_may_frame_a_file_of_the_bundle() {
+        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let web = std::env::temp_dir().join(format!("phone-server-frames-{}", std::process::id()));
+        std::fs::create_dir_all(web.join("assets")).unwrap();
+        std::fs::write(web.join("index.html"), "<!doctype html>").unwrap();
+        std::fs::write(web.join("assets/app.js"), "1").unwrap();
+        for file in [web.join("index.html"), web.join("assets/app.js")] {
+            let response = runtime.block_on(serve_file(file.clone()));
+            assert_eq!(response.status(), StatusCode::OK, "{file:?}");
+            assert_eq!(response.headers()["content-security-policy"], "frame-ancestors 'self'", "{file:?}");
+            assert_eq!(response.headers()["x-frame-options"], "SAMEORIGIN", "{file:?}");
+        }
+        std::fs::remove_dir_all(web).unwrap();
+    }
+
     #[test]
     fn a_websocket_upgrade_is_passed_on_as_one() {
         let mut headers = HeaderMap::new();
@@ -843,6 +871,8 @@ mod tests {
             let page = ask("GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n".into()).await;
             assert!(page.starts_with("HTTP/1.1 200"), "{page}");
             assert!(page.ends_with("scanner"), "{page}");
+            assert!(page.to_lowercase().contains("content-security-policy: frame-ancestors 'self'"), "{page}");
+            assert!(page.to_lowercase().contains("x-frame-options: sameorigin"), "{page}");
             // A tunnel on this machine, for an internet client.
             let tunnelled = ask(
                 "GET /health HTTP/1.1\r\nHost: localhost\r\nX-Forwarded-For: 203.0.113.7\r\nX-Real-IP: 203.0.113.7\r\nConnection: close\r\n\r\n"
