@@ -7,15 +7,16 @@
  * rule only. Another app under the same Hub domain is same-site, so it could show either in a hidden frame with the
  * owner's session riding along and steer the owner's clicks onto Share, Copy link or Delete scan.
  *
- * The systemd and launchd installs serve the same pages through `vite preview` (deploy/systemd/cscan-web.service), which
- * sent neither header either. Its copy of the rule is in vite.config.ts (pageFrameHeaders). The Vite suite holds it to
- * the server's.
+ * The systemd and launchd installs serve the same pages through `vite preview` (deploy/systemd/cscan-web.service). A
+ * developer's machine serves them through the dev server (`npm start`). Both sent neither header either. Their copy of the rule is in
+ * vite.config.ts (pageFrameHeaders). The Vite suites hold it to the server's. The dev server 8th Wall Desktop shows in a
+ * frame of its own (SCAN_XR_DESKTOP=1) sends none.
  *
  * With sign-in on, the pairing page refuses every frame (qr_sign_in.ts) at every address that opens it, not only
  * `/pair.html`: `//pair.html` reads the same file.
  *
  * The real server/main.ts and the real `vite preview`, from the repo's own vite.config.ts, run over a stand-in bundle: one
- * small file for each page of the repo, under the name the build gives it.
+ * small file for each page of the repo, under the name the build gives it. The dev server serves the repo's own pages.
  *
  *   node --test tests/unit/server/static_page_framing.test.ts
  */
@@ -31,7 +32,7 @@ import { request } from 'node:https'
 import type { AddressInfo } from 'node:net'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { loadConfigFromFile, preview, type InlineConfig, type PreviewServer } from 'vite'
+import { createServer, loadConfigFromFile, preview, type InlineConfig, type PreviewServer, type ViteDevServer } from 'vite'
 import { after, before, describe, test } from 'node:test'
 
 const FRAME_ANCESTORS = "frame-ancestors 'self'"
@@ -159,12 +160,16 @@ describe('static page framing, sign-in on', () => {
 // ── `vite preview`, what the systemd and launchd installs serve every page with ─────────────────────────────────────
 
 /**
- * The repo's vite.config.ts, evaluated with `cwd` as the working folder, with `api` as the proxy's target. A host name is
- * given, so no tailscale CLI is asked and no machine's own certificate is found (Vite serves a self-signed one).
+ * The repo's vite.config.ts, evaluated with `cwd` as the working folder, with `api` as the proxy's target and, when
+ * `desktop`, as 8th Wall Desktop's dev server. A host name is given, so no tailscale CLI is asked and no machine's own
+ * certificate is found (Vite serves a self-signed one).
  */
-async function repoConfigIn(cwd: string, api: RunningServer): Promise<InlineConfig> {
+async function repoConfigIn(cwd: string, api: RunningServer, desktop = false): Promise<InlineConfig> {
   process.env.TAILSCALE_HOSTNAME = '127.0.0.1'
   process.env.API_TARGET = `http://127.0.0.1:${api.port}`
+  // Read when the config is evaluated, as scripts/serve-8thwall.mjs sets it before its createServer call.
+  if (desktop) process.env.SCAN_XR_DESKTOP = '1'
+  else delete process.env.SCAN_XR_DESKTOP
   const before = process.cwd()
   process.chdir(cwd)
   try {
@@ -181,7 +186,7 @@ interface ViteAnswer { status: number; headers: Record<string, string | string[]
 
 /**
  * `method` `path` at 127.0.0.1:`port`, with the path sent as written (fetch would tidy `/./` and `/%2e/` away first). Over
- * HTTPS with Vite's self-signed certificate, or plain HTTP for the API.
+ * HTTPS with Vite's self-signed certificate, or plain HTTP for the API and 8th Wall Desktop's dev server.
  */
 function ask(port: number, method: string, path: string, headers: Record<string, string> = {}, scheme: 'https' | 'http' = 'https'): Promise<ViteAnswer> {
   return new Promise((done, fail) => {
@@ -198,7 +203,7 @@ function ask(port: number, method: string, path: string, headers: Record<string,
 
 /** The variables repoConfigIn sets, as they were, for restore() to put back. */
 function viteEnv(): Record<string, string | undefined> {
-  return Object.fromEntries(['TAILSCALE_HOSTNAME', 'API_TARGET'].map((name) => [name, process.env[name]]))
+  return Object.fromEntries(['TAILSCALE_HOSTNAME', 'API_TARGET', 'SCAN_XR_DESKTOP'].map((name) => [name, process.env[name]]))
 }
 function restore(env: Record<string, string | undefined>): void {
   for (const [name, value] of Object.entries(env)) {
@@ -325,5 +330,119 @@ describe('static page framing, `vite preview` (deploy/systemd/cscan-web.service 
     assertStringIncludes(String(answer.headers['content-type'] ?? ''), 'text/html')
     assertStringIncludes(String(answer.headers['content-security-policy'] ?? ''), "frame-ancestors 'none'")
     assertEquals(answer.headers['x-frame-options'], 'DENY')
+  })
+})
+
+// ── The dev server (`npm start`, `npm run dev`), over the repo's own pages ──────────────────────────────────────────────
+
+/**
+ * The repo's dev server from its own vite.config.ts on a free port of 127.0.0.1, with its cache in `cacheDir` (not the
+ * shared node_modules) and nothing it would start for a developer's session: no file watcher, no HMR, no dependency
+ * scan and no fetching ahead of a page's scripts. A page still goes through every plugin's transformIndexHtml.
+ */
+async function devServer(config: InlineConfig, cacheDir: string): Promise<{ vite: ViteDevServer; port: number }> {
+  const vite = await createServer({
+    ...config,
+    configFile: false,
+    root: fileURLToPath(REPO_ROOT),
+    cacheDir,
+    logLevel: 'silent',
+    optimizeDeps: { noDiscovery: true, include: [] },
+    server: { ...config.server, host: '127.0.0.1', port: 0, strictPort: false, hmr: false, watch: null, preTransformRequests: false },
+  })
+  await vite.listen()
+  return { vite, port: (vite.httpServer?.address() as AddressInfo).port }
+}
+
+describe('static page framing, the dev server (`npm start`, `npm run dev`)', () => {
+  let api: RunningServer
+  let dev: { vite: ViteDevServer; port: number } | undefined
+  let cache = ''
+  const env = viteEnv()
+  before(async () => {
+    // Sign-in on and the stand-in bundle, for the API's own answer for the pairing page and its code sign-in page.
+    api = await startServer({ ...SIGN_IN_ON, STATIC_DIR: bundle })
+    cache = await makeTempDir({ prefix: 'static-framing-dev-' })
+    dev = await devServer(await repoConfigIn(fileURLToPath(REPO_ROOT), api), cache)
+  })
+  after(async () => {
+    await dev?.vite.close()
+    await api?.stop()
+    if (cache) await fs.rm(cache, { recursive: true, force: true })
+    restore(env)
+  })
+
+  test('the Home page, the scanner, the editor and the page fallback answer a frame of this server only', async () => {
+    for (const path of ['/', '/index.html', '/scanner.html', '/editor', '/editor?world=default', '/viewer.html', '/places/no-such-page']) {
+      assertViteFramedBySelfOnly(await ask(dev!.port, 'GET', path), path)
+    }
+  })
+
+  test('so does every other page of the repo but the pairing page, public/ pages too', async () => {
+    for (const page of pages.filter((page) => page !== 'pair.html')) {
+      assertViteFramedBySelfOnly(await ask(dev!.port, 'GET', `/${page}`), `/${page}`)
+    }
+  })
+
+  test("the pairing page, at every spelling the dev server serves it by, refuses every frame with the API's own headers", async () => {
+    const own = await api.get('/pair.html')
+    assertEquals(own.status, 200)
+    for (const path of ['/pair.html', '/pair', '//pair.html', '/pair%2Ehtml', '/%70air.html', '/x/../pair.html', '/pair.html?invite=x']) {
+      const answer = await ask(dev!.port, 'GET', path)
+      assertEquals(answer.status, 200, path)
+      assertStringIncludes(String(answer.headers['content-type'] ?? ''), 'text/html', path)
+      for (const name of PAIRING_HEADERS) assertEquals(answer.headers[name], own.headers.get(name) ?? undefined, `${path}: ${name}`)
+    }
+  })
+
+  test('a page asked for again with its ETag (a 304) carries the same headers', async () => {
+    for (const [path, policy] of [['/', FRAME_ANCESTORS], ['/editor', FRAME_ANCESTORS], ['/pair.html', "frame-ancestors 'none'; base-uri 'none'; form-action 'self'"]]) {
+      const etag = String((await ask(dev!.port, 'GET', path!)).headers.etag ?? '')
+      assert(etag !== '', `${path}: an ETag to ask with`)
+      const answer = await ask(dev!.port, 'GET', path!, { 'If-None-Match': etag })
+      assertEquals(answer.status, 304, path)
+      assertEquals(answer.headers['content-security-policy'], policy, `${path}: Content-Security-Policy`)
+    }
+  })
+
+  test("a script, a picture or an API answer is not a page and carries neither; the code sign-in's page keeps its own", async () => {
+    for (const path of ['/@vite/client', '/brand-mark.svg', '/health']) {
+      const answer = await ask(dev!.port, 'GET', path)
+      assertEquals(answer.status, 200, path)
+      assertEquals(answer.headers['content-security-policy'], undefined, path)
+      assertEquals(answer.headers['x-frame-options'], undefined, path)
+    }
+    const answer = await ask(dev!.port, 'GET', '/authenticate/device', { Cookie: `cs_session=${encodeURIComponent(await companionSession())}` })
+    assertEquals(answer.status, 200)
+    assertStringIncludes(String(answer.headers['content-security-policy'] ?? ''), "frame-ancestors 'none'")
+    assertEquals(answer.headers['x-frame-options'], 'DENY')
+  })
+})
+
+describe('static page framing, the dev server for 8th Wall Desktop (SCAN_XR_DESKTOP=1, scripts/serve-8thwall.mjs)', () => {
+  let api: RunningServer
+  let dev: { vite: ViteDevServer; port: number } | undefined
+  let cache = ''
+  const env = viteEnv()
+  before(async () => {
+    api = await startServer({})
+    cache = await makeTempDir({ prefix: 'static-framing-desktop-' })
+    dev = await devServer(await repoConfigIn(fileURLToPath(REPO_ROOT), api, true), cache)
+  })
+  after(async () => {
+    await dev?.vite.close()
+    await api?.stop()
+    if (cache) await fs.rm(cache, { recursive: true, force: true })
+    restore(env)
+  })
+
+  test('sends no framing header on any page: the desktop app shows it in a frame of its own', async () => {
+    for (const path of ['/', '/scanner.html', '/editor', '/pair.html', '//pair.html']) {
+      const answer = await ask(dev!.port, 'GET', path, {}, 'http')
+      assertEquals(answer.status, 200, path)
+      assertStringIncludes(String(answer.headers['content-type'] ?? ''), 'text/html', path)
+      assertEquals(answer.headers['content-security-policy'], undefined, path)
+      assertEquals(answer.headers['x-frame-options'], undefined, path)
+    }
   })
 })

@@ -327,18 +327,21 @@ function rewriteEditorRoute() {
 // main.ts's static handler sends every page with two headers that let only this server's own pages show it in a frame
 // (staticFrameHeaders in server/wp-a-static.ts). Another app under the same Hub domain is same-site, so a hidden frame of
 // Home or the editor would carry the owner's session. Clicks steered onto it could copy an editor link or delete a
-// scan. `vite preview` serves every page under the systemd and launchd installs, so it sends the same two on each answer
-// that is a page: a file of the bundle, /editor and the page fallback alike. A script, a picture or a stylesheet carries
-// neither, as on the static handler. A page the API answers through the proxy that has a framing rule of its own keeps
-// it (the code sign-in's pages refuse every frame). The dev server sends none: 8th Wall Desktop embeds it. A copy of the
-// server's two values, as rewriteEditorPath is above. tests/unit/server/static_page_framing.test.ts holds them equal.
+// scan. `vite preview` serves every page under the systemd and launchd installs. The dev server (`npm start`) serves
+// every page on a developer's machine. Both send the same two on each answer that is a page: a file of the bundle or the
+// repo, /editor and the page fallback alike. A script, a picture or a stylesheet carries neither, as on the static
+// handler. A page the API answers through the proxy that has a framing rule of its own keeps it (the code sign-in's pages
+// refuse every frame). The dev server for 8th Wall Desktop (SCAN_XR_DESKTOP=1, scripts/serve-8thwall.mjs) sends none: the
+// desktop app shows it in a frame of its own. A copy of the server's two values, as rewriteEditorPath is above.
+// tests/unit/server/static_page_framing.test.ts holds them equal.
 const PAGE_FRAME_HEADERS: Readonly<Record<string, string>> = {
   'Content-Security-Policy': "frame-ancestors 'self'",
   'X-Frame-Options': 'SAMEORIGIN',
 }
-// Vite serves the pairing page itself, from the bundle, so the rule qr_sign_in.ts sets over the static
-// handler's answer for it never reaches it through the proxy. This is a copy of that rule, which refuses every frame: a hidden frame of it could
-// steer the owner's click onto Approve. The same test holds it equal to the API's answer for /pair.html.
+// Vite serves the pairing page itself, from the bundle or the repo, so the rule qr_sign_in.ts sets over the static
+// handler's answer for it never reaches it through the proxy. This is a copy of that rule, which refuses every frame: a
+// hidden frame of it could steer the owner's click onto Approve. The same test holds it equal to the API's answer for
+// /pair.html.
 const PAIRING_PAGE_HEADERS: Readonly<Record<string, string>> = {
   'Content-Security-Policy': "frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
   'X-Frame-Options': 'DENY',
@@ -382,8 +385,9 @@ function pageFrameHeaders() {
   }
   type Middleware = (req: { url?: string }, res: Reply, next: () => void) => void
   type Server = { middlewares: { use: (fn: Middleware) => void } }
+  let root = ''
   let outDir = ''
-  // `pages` is the folder the server reads pages from, the bundle.
+  // `pages` is the folder the server reads pages from: the repo for the dev server, the bundle for `vite preview`.
   const frameRule = (pages: () => string): Middleware => (req, res, next) => {
     const writeHead = res.writeHead
     // Every answer's head goes out through writeHead: sirv's with its headers in the call, the others' set before it
@@ -412,7 +416,11 @@ function pageFrameHeaders() {
   return {
     name: 'page-frame-headers',
     configResolved(config: { root: string; build: { outDir: string } }) {
+      root = config.root
       outDir = path.resolve(config.root, config.build.outDir)
+    },
+    configureServer(server: Server) {
+      if (!desktopPreview) server.middlewares.use(frameRule(() => root))
     },
     configurePreviewServer(server: Server) { server.middlewares.use(frameRule(() => outDir)) },
   }
