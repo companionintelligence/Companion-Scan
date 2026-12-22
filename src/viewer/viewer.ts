@@ -276,7 +276,7 @@ import { jobRequiresScan } from '../world/job-types'
 import { isPlaceholderJobType } from '../shared/placeholder-jobs.ts'
 import { OBJECT_MESH_ENGINES, type ObjectMeshEngine } from '../shared/object-mesh'
 import { isServerSessionId } from '../shared/session-id'
-import { JobRequestRefused, guidedStatusLine, queueGuidedJobs, refusalMessage } from './guided-workflow'
+import { JobRequestRefused, guidedStatusLine, queueGuidedJobs, refusalMessage, serverRefusal } from './guided-workflow'
 import { requestRevert } from './patch-revert'
 import { ObjectUndoStack, requestObjectRevert, UNDO_COPY, undoLeavesStack, type UndoEntry } from './object-undo'
 import { createSaveRetry } from './save-retry'
@@ -819,6 +819,11 @@ let moveMode: MoveMode | null = null
 let scanHealthPanel: ScanHealthPanel | null = null
 let closeResults: (() => void) | undefined
 let selectedScanId: string | null = null
+/**
+ * Why the server refused the job the Advanced queue last asked for, with the job and scan it was asked for
+ * (showJobRefusal). Kept here because renderJobTypeHint redraws the hint on every refresh of the job list.
+ */
+let jobRefusal: { message: string; type: string; scanId: string | null } | null = null
 // The scan to pick again once the Place has been reloaded. A delete reloads it twice, for the request and for the
 // server's event, and the second reload finds the selection already cleared by the first.
 let scanToPickAgain: string | null = null
@@ -7308,8 +7313,12 @@ async function queueJob(type: WorldJobType | 'memory-summary'): Promise<void> {
       payload: { source: 'viewer', requestedAt: new Date().toISOString(), ...options },
     }),
   })
-  // The status rides along, so a guided step can tell a job that needs a credential (401) from a fault.
-  if (!response.ok) throw new JobRequestRefused(response.status, refusalMessage(response.status, await response.text()))
+  // The status rides along, so a guided step can tell a job that needs a credential (401) from a fault. So does whether
+  // the sentence is the server's own, which a proxy's error page is not.
+  if (!response.ok) {
+    const body = await response.text()
+    throw new JobRequestRefused(response.status, refusalMessage(response.status, body), serverRefusal(body) !== null)
+  }
   const job = await response.json() as WorldJob
   world.jobs.unshift(job)
 }
@@ -7351,7 +7360,12 @@ function renderJobTypeHint(): void {
   const masks = document.getElementById('grounded-sam2-options')
   if (masks) masks.hidden = select.value !== 'grounded-sam2'
   loadMeshInputs()
-  if (!jobRequiresScan(select.value)) {
+  // The server's reason for the last refusal stays through the job list's refreshes, until another job or scan is picked.
+  if (jobRefusal && (jobRefusal.type !== select.value || jobRefusal.scanId !== selectedScanId)) jobRefusal = null
+  if (jobRefusal) {
+    hint.textContent = jobRefusal.message
+    hint.dataset['tone'] = 'warn'
+  } else if (!jobRequiresScan(select.value)) {
     hint.textContent = 'Runs for the whole Place.'
     hint.dataset['tone'] = 'plain'
   } else if (scan) {
@@ -7400,10 +7414,9 @@ async function queueGuidedWorkflow(name: string, button: HTMLButtonElement): Pro
 
 /** Why the server refused the job the Advanced queue asked for, in its words, where the select's hint goes. */
 function showJobRefusal(message: string): void {
-  const hint = document.getElementById('job-type-hint')
-  if (!hint) return
-  hint.textContent = message
-  hint.dataset['tone'] = 'warn'
+  const select = document.getElementById('job-type') as HTMLSelectElement | null
+  jobRefusal = { message, type: select?.value ?? '', scanId: selectedScanId }
+  renderJobTypeHint()
 }
 
 /** The line under the guided steps: what the last step could not queue and why, or nothing. */
@@ -8367,8 +8380,9 @@ document.getElementById('btn-memory-summary')?.addEventListener('click', async (
     const status = error instanceof JobRequestRefused ? error.status : null
     setGuidedStatus(status === 401 || status === 403
       ? 'Sign in or open an editor link to share a summary.'
-      // A scan gone since it was selected, or a world with as many jobs waiting as it takes: the server says which.
-      : (status === 404 || status === 503) && error instanceof Error
+      // A scan gone since it was selected, or a world with as many jobs waiting as it takes: the server says which. A
+      // proxy's 503 page while the server is down is not the server's sentence. It gets the line below.
+      : (status === 404 || status === 503) && error instanceof JobRequestRefused && error.serverSaid
       ? error.message
       : 'Summary could not be queued. Check that your Scan server supports summaries.')
   } finally {
@@ -8381,7 +8395,8 @@ document.getElementById('btn-queue-job')?.addEventListener('click', () => {
     console.error('[viewer] queue job failed:', error)
     flashButton('btn-queue-job', 'Failed')
     // The server's sentence says why, such as a scan gone since it was selected or a full queue, under the job select.
-    if (error instanceof JobRequestRefused) showJobRefusal(error.message)
+    // A proxy's error page while the server is down is no sentence: the button's "Failed" says that much.
+    if (error instanceof JobRequestRefused && error.serverSaid) showJobRefusal(error.message)
   })
 })
 
@@ -8395,7 +8410,7 @@ document.querySelectorAll<HTMLButtonElement>('[data-workflow]').forEach((button)
   button.addEventListener('click', () => {
     void queueGuidedWorkflow(button.dataset['workflow'] ?? '', button).catch((error) => {
       console.error('[viewer] guided workflow queue failed:', error)
-      if (error instanceof JobRequestRefused) setGuidedStatus(error.message)
+      if (error instanceof JobRequestRefused && error.serverSaid) setGuidedStatus(error.message)
       button.textContent = 'Failed'
       setTimeout(() => { button.textContent = button.dataset['workflow'] ?? 'Retry' }, 1500)
     })

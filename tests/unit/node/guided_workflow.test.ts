@@ -12,7 +12,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { JobRequestRefused, guidedStatusLine, queueGuidedJobs, refusalMessage } from '../../../src/viewer/guided-workflow.ts'
+import { JobRequestRefused, guidedStatusLine, queueGuidedJobs, refusalMessage, serverRefusal } from '../../../src/viewer/guided-workflow.ts'
 import { credentialRequiredMessage } from '../../../server/world/job_request.ts'
 import type { WorldJobType } from '../../../src/world/types.ts'
 
@@ -71,12 +71,21 @@ test("a refused request's sentence is the server's error field, else its body, e
   assert.equal(refusalMessage(400, JSON.stringify({ message: 'no error field' })), JSON.stringify({ message: 'no error field' }))
 })
 
+test("only the server's own JSON sentence is its refusal: a proxy's page while it is down is not", () => {
+  assert.equal(serverRefusal(JSON.stringify({ error: 'Scan not found' })), 'Scan not found')
+  assert.equal(serverRefusal('<html><body><h1>503 Service Temporarily Unavailable</h1></body></html>'), null)
+  assert.equal(serverRefusal(''), null)
+  assert.equal(serverRefusal(JSON.stringify({ message: 'no error field' })), null)
+  assert.equal(new JobRequestRefused(503, 'x').serverSaid, false, 'a refusal is not the server\'s unless it says so')
+  assert.equal(new JobRequestRefused(503, 'x', true).serverSaid, true)
+})
+
 test('source shape: the editor queues guided steps through queueGuidedJobs, and the page has the line it writes to', () => {
   const viewer = read('src/viewer/viewer.ts')
   const fn = viewer.slice(viewer.indexOf('async function queueGuidedWorkflow'), viewer.indexOf('async function refreshJobs'))
   assert.match(fn, /queueGuidedJobs\(types, queueJob\)/)
   assert.doesNotMatch(fn, /for \(const type of types\) await queueJob\(type\)/, 'the old loop stopped at the first refusal')
-  assert.match(viewer, /throw new JobRequestRefused\(response\.status, /, 'queueJob keeps the status')
+  assert.match(viewer, /throw new JobRequestRefused\(response\.status, refusalMessage\(response\.status, body\), serverRefusal\(body\) !== null\)/, 'queueJob keeps the status and whose sentence it is')
   assert.match(read('viewer.html'), /id="processing-flow-status" role="status" aria-live="polite" hidden/)
   // Publish still pushes before it exports: the order is the step's copy ("Sync ..., then prepare an export").
   assert.match(viewer, /publish: \['memory-push', 'export-world'\]/)
@@ -87,9 +96,14 @@ test('source shape: a refused job request shows the server\'s sentence, not only
   // A scan gone since it was selected is 404 and a world with as many jobs waiting as it takes is 503. The reason is the
   // server's. The console alone is no place for it.
   const handler = (id: string) => viewer.slice(viewer.indexOf(id), viewer.indexOf('})', viewer.indexOf(id)))
-  assert.match(handler("getElementById('btn-queue-job')"), /if \(error instanceof JobRequestRefused\) showJobRefusal\(error\.message\)/)
-  assert.match(handler("querySelectorAll<HTMLButtonElement>('[data-workflow]')"), /if \(error instanceof JobRequestRefused\) setGuidedStatus\(error\.message\)/)
+  // A proxy's error page while the server is down is not the server's sentence. It is never shown as one.
+  assert.match(handler("getElementById('btn-queue-job')"), /if \(error instanceof JobRequestRefused && error\.serverSaid\) showJobRefusal\(error\.message\)/)
+  assert.match(handler("querySelectorAll<HTMLButtonElement>('[data-workflow]')"), /if \(error instanceof JobRequestRefused && error\.serverSaid\) setGuidedStatus\(error\.message\)/)
   const summary = viewer.slice(viewer.indexOf("getElementById('btn-memory-summary')"), viewer.indexOf("getElementById('btn-queue-job')"))
-  assert.match(summary, /\(status === 404 \|\| status === 503\) && error instanceof Error\s+\? error\.message/)
+  assert.match(summary, /\(status === 404 \|\| status === 503\) && error instanceof JobRequestRefused && error\.serverSaid\s+\? error\.message/)
+  // The hint redraws on every refresh of the job list, so the refusal is kept until another job or scan is picked.
+  const hint = viewer.slice(viewer.indexOf('function renderJobTypeHint'), viewer.indexOf('const GUIDED_WORKFLOWS'))
+  assert.match(hint, /if \(jobRefusal && \(jobRefusal\.type !== select\.value \|\| jobRefusal\.scanId !== selectedScanId\)\) jobRefusal = null/)
+  assert.match(hint, /if \(jobRefusal\) \{\s+hint\.textContent = jobRefusal\.message/)
   assert.match(read('viewer.html'), /id="job-type-hint" role="status" aria-live="polite"/)
 })
