@@ -1,7 +1,7 @@
 /** Browser side of the rehearsals. Only sightings and replies are scripted, no model or account. */
 import { test, expect } from '@playwright/test'
 import { rehearsals } from './support/companion-cases'
-import { startArScan, withoutSavedPlaces } from './support/start-scan'
+import { expectInitialCapture, startArScan, withoutSavedPlaces } from './support/start-scan'
 
 test.use({ serviceWorkers: 'block', viewport: { width: 430, height: 932 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true })
 test.describe.configure({ mode: 'parallel' })
@@ -169,7 +169,8 @@ for (const [index, scene] of rehearsals.entries()) {
       const history = turns.slice(Math.max(0, i - 2), i).flatMap(([q, a]) => [
         { role: 'user', content: q }, { role: 'assistant', content: a },
       ])
-      expect(requests[i]).toEqual({ question, live, history })
+      const capture = expectInitialCapture(requests[i])
+      expect(requests[i]).toEqual({ question, live: { ...live, capture }, history })
       if (i === 0) {
         await log.getByText(question, { exact: true }).scrollIntoViewIfNeeded()
         await page.screenshot({ path: test.info().outputPath(name), animations: 'disabled' })

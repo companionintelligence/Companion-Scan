@@ -17,6 +17,22 @@ export async function withoutSavedPlaces({ page }: { page: Page }): Promise<void
     route.request().method() === 'GET' ? route.fulfill({ json: [] }) : route.fallback())
 }
 
+/** A fresh simulated walk has no accepted keyframes or active guide. Only the
+ * tracking age varies. Keep exact payload checks so raw poses cannot slip in. */
+export function expectInitialCapture(request: unknown) {
+  const capture = (request as { live?: { capture?: { poseAgeMs?: unknown } } })?.live?.capture
+  const poseAgeMs = capture?.poseAgeMs
+  if (poseAgeMs !== null) {
+    expect(Number.isSafeInteger(poseAgeMs)).toBe(true)
+    expect(poseAgeMs).toBeGreaterThanOrEqual(0)
+    expect(poseAgeMs).toBeLessThanOrEqual(86_400_000)
+  }
+  expect(capture).toEqual({
+    epoch: 0, acceptedPhotos: 0, lastAcceptedAgeMs: null, poseAgeMs, target: null, state: 'unknown',
+  })
+  return capture
+}
+
 export interface StartArScanOptions {
   /** Where to boot. Defaults to the scripted 8th Wall mock engine. */
   url?: string
