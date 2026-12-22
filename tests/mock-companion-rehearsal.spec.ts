@@ -1,7 +1,7 @@
 /** Browser side of the rehearsals. Only sightings and replies are scripted, no model or account. */
 import { test, expect } from '@playwright/test'
 import { rehearsals } from './support/companion-cases'
-import { expectInitialCapture, startArScan, withoutSavedPlaces } from './support/start-scan'
+import { expectInitialCapture, openMovingTag, startArScan, withoutSavedPlaces } from './support/start-scan'
 
 test.use({ serviceWorkers: 'block', viewport: { width: 430, height: 932 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true })
 test.describe.configure({ mode: 'parallel' })
@@ -155,7 +155,7 @@ for (const [index, scene] of rehearsals.entries()) {
       if (i === 1 && 'after' in scene) {
         if (scene.title === 'Moving day') {
           await chat.getByRole('button', { name: 'Close companion' }).tap()
-          await page.locator('#camera-hud .fp-ar[data-key="box:2"] .fp-ar-dot').tap()
+          await openMovingTag(page, 'box:2', 'box')
           await page.locator('dialog.fp-thing-card[open]').getByRole('button', { name: 'Remove' }).tap()
           await page.locator('.walk-companion').getByRole('button', { name: 'Ask Companion' }).tap()
         } else {

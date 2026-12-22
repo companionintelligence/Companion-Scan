@@ -1,6 +1,6 @@
 /** Script only the reply and the sightings. Drive the actual scanner, AR marks, and sheet. */
 import { test, expect, type Page } from '@playwright/test'
-import { startArScan, withoutSavedPlaces } from './support/start-scan'
+import { openMovingTag, startArScan, withoutSavedPlaces } from './support/start-scan'
 
 test.use({ serviceWorkers: 'block', viewport: { width: 411, height: 915 }, isMobile: true, hasTouch: true })
 test.beforeEach(withoutSavedPlaces)
@@ -266,7 +266,7 @@ test('a removed tag in an earlier answer opens current choices instead of an emp
   await chat.getByRole('textbox', { name: 'Question' }).fill('Highlight lamp')
   await chat.getByRole('button', { name: 'Send question' }).tap()
   await page.getByRole('button', { name: 'Dismiss guide' }).tap()
-  await page.locator('#camera-hud .fp-ar[data-key="lamp:0"] .fp-ar-dot').tap()
+  await openMovingTag(page, 'lamp:0', 'lamp')
   await page.locator('dialog.fp-thing-card[open]').getByRole('button', { name: 'Remove' }).tap()
   await expect(page.locator('#things-btn')).toHaveAttribute('aria-label', 'Things, 1')
   await open.tap()

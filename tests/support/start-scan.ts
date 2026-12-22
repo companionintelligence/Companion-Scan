@@ -9,6 +9,24 @@
 import { expect, type Page } from '@playwright/test'
 import { AUTO_CAPTURE_KEY } from '../../src/shared/storage-keys'
 
+/** AR dots follow every pose. WebKit waits indefinitely for locator.tap's
+ * stationary frames, so hit-test the current centre and send one real touch.
+ * No forced events or retries after the finger goes down. */
+export async function openMovingTag(page: Page, key: string, label: string) {
+  const dot = page.locator(`#camera-hud .fp-ar[data-key="${key}"] .fp-ar-dot`)
+  await expect(dot).toBeVisible()
+  await expect(dot).toBeInViewport()
+  const point = await dot.evaluate(el => {
+    const rect = el.getBoundingClientRect()
+    const x = rect.left + rect.width / 2, y = rect.top + rect.height / 2
+    const top = document.elementFromPoint(x, y)
+    if (!top || top.closest('.fp-ar') !== el.closest('.fp-ar')) throw new Error('AR dot is covered')
+    return { x, y }
+  })
+  await page.touchscreen.tap(point.x, point.y)
+  await expect(page.locator('dialog.fp-thing-card[open] .fp-sheet-title')).toHaveText(label, { ignoreCase: true })
+}
+
 /** A standalone walk. A parallel calibration spec can otherwise leave a single
  * marked place on the shared server, opening "Find the marks first" over the
  * walk and intentionally hiding its tags. Leave writes and other routes real. */
