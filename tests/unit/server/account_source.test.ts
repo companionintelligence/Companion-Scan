@@ -5,6 +5,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import sharp from 'sharp'
 import { createAccountSource } from '../../../server/agent_mcp/account_source.ts'
+import { accountTools } from '../../../server/agent_mcp/account_tools.ts'
+import { detectionLabels } from '../../../src/inference/prompt.ts'
+import { NANODET_OBJECT_LABELS, ROOM_OBJECT_LABELS } from '../../../src/shared/quest-frame-tags.ts'
+import { briefKind } from '../../../src/shared/scene-tasks.ts'
 
 const owner = { sub: 'subject-A-private', email: 'same@example.com' }
 const other = { sub: 'subject-B-private', email: owner.email }
@@ -314,6 +318,33 @@ test('do not follow symlinked files, folders, hardlinks, or in-progress deletion
     (await createAccountSource({ ...config, photos: true }).list()).scans.find((s) => s.scan !== alias)?.frames,
     [],
   )
+})
+
+test('search, inventory and tag lookup agree beyond the first hundred distinct types', async (t) => {
+  const { scan, source } = await fixture(t)
+  const labels = [
+    ...new Set(
+      [
+        ...detectionLabels(),
+        ...detectionLabels('office'),
+        ...detectionLabels('street'),
+        ...detectionLabels('farm'),
+        ...NANODET_OBJECT_LABELS,
+        ...ROOM_OBJECT_LABELS,
+      ].map(briefKind),
+    ),
+  ].filter((label) => label !== 'sink' && label !== 'object' && /^[a-z][a-z0-9 -]{0,39}$/.test(label))
+  assert.ok(labels.length >= 100)
+  await scan('workshop', { owner, detections: [...labels.map((label) => ({ label })), detection] })
+  const page = await source.list(0, 1, 'sink')
+  assert.equal(page.total, 1)
+  const row = page.scans[0]!
+  assert.deepEqual(row.types, [...labels, 'sink'].sort())
+  const tools = accountTools(source, false)
+  const inventory = await tools.find((tool) => tool[0] === 'inventory')![2]({ scan: row.scan })
+  assert.ok('structuredContent' in inventory)
+  assert.deepEqual(inventory.structuredContent.types, row.types)
+  assert.equal((await source.get(row.scan))!.objects.at(-1)?.label, 'sink')
 })
 
 test('label searches and floor plan totals use every owned result before pagination', async (t) => {

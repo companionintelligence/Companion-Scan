@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { chmod, link, mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
-import { parseAccountReviews } from '../../../server/agent_mcp/account_reviews.ts'
+import { loadAccountReviews, parseAccountReviews } from '../../../server/agent_mcp/account_reviews.ts'
 import { createAccountSource } from '../../../server/agent_mcp/account_source.ts'
 import { accountTools } from '../../../server/agent_mcp/account_tools.ts'
 
@@ -103,6 +103,42 @@ async function fixture(t: TestContext, count = 0) {
   }
   return { source, opts, first, second, get, a, b, data, store, scansDir }
 }
+
+test('the review registry must be an owner-only regular file outside both data roots', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'scan-review-loader-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const scansDir = join(root, 'data')
+  const sessionsDir = join(root, 'sessions')
+  const privateDir = join(root, 'data-private')
+  const nested = join(scansDir, 'nested')
+  await mkdir(nested, { recursive: true })
+  await mkdir(sessionsDir)
+  await mkdir(privateDir)
+  const data = { version: 1, scans: [input('A').pin, input('B').pin] }
+  const save = async (dir: string) => {
+    const path = join(dir, 'reviews.json')
+    await writeFile(path, JSON.stringify(data), { mode: 0o600 })
+    return path
+  }
+  const load = (path?: string) => loadAccountReviews(path, scansDir, sessionsDir)
+  const reject = (path: string) => assert.throws(() => load(path), /^Error: Invalid account review registry$/)
+  const file = await save(privateDir)
+  assert.equal(load(), undefined)
+  assert.deepEqual(load(file), parseAccountReviews(data))
+  reject(await save(nested))
+  reject(await save(sessionsDir))
+  await symlink(nested, join(root, 'alias'))
+  reject(join(root, 'alias', 'reviews.json'))
+  await symlink(file, join(root, 'linked.json'))
+  reject(join(root, 'linked.json'))
+  await chmod(file, 0o644)
+  reject(file)
+  await chmod(file, 0o600)
+  await link(file, join(root, 'copy.json'))
+  reject(file)
+  reject('relative.json')
+  reject(join(root, 'missing.json'))
+})
 
 test('strict pins partition the reviewed tags and require a single fixed reference', () => {
   const a = input('A').pin,

@@ -1,5 +1,7 @@
 /** Operator-provided pins only. No paths, identity grants or photo access.
  * The account source must resolve both live sidecars under the same subject. */
+import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, realpathSync } from 'node:fs'
+import { isAbsolute, relative, sep } from 'node:path'
 import { z } from 'zod'
 import { floorProjection, referenceSurfaces, reviewedPoint, reviewSchema } from './evidence_geometry.ts'
 import { applyReviews, projectScan } from './scan_evidence.ts'
@@ -15,6 +17,41 @@ const pin = z.strictObject({
 const registry = z.strictObject({ version: z.literal(1), scans: z.tuple([pin, pin]) })
 export type AccountReviews = z.infer<typeof registry>
 type Pin = AccountReviews['scans'][number]
+
+/** The registry contains camera tracks. Keep it outside both served data trees
+ * and validate the handle we actually read, including when a parent is a symlink. */
+export function loadAccountReviews(file: string | undefined, scansDir: string, sessionsDir: string) {
+  if (!file) return
+  try {
+    if (!isAbsolute(file)) throw Error()
+    const fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+    try {
+      const stat = fstatSync(fd)
+      if (
+        !stat.isFile() ||
+        stat.nlink !== 1 ||
+        stat.size > 2 * 1024 * 1024 ||
+        stat.uid !== process.getuid?.() ||
+        (stat.mode & 0o077) !== 0
+      )
+        throw Error()
+      const path = realpathSync.native(file)
+      for (const root of [scansDir, sessionsDir]) {
+        const rel = relative(realpathSync.native(root), path)
+        if (!isAbsolute(rel) && rel !== '..' && !rel.startsWith('..' + sep)) throw Error()
+      }
+      const named = lstatSync(path)
+      if (stat.dev !== named.dev || stat.ino !== named.ino) throw Error()
+      const bytes = Buffer.alloc(stat.size + 1)
+      if (readSync(fd, bytes) !== stat.size || fstatSync(fd).ctimeMs !== stat.ctimeMs) throw Error()
+      return parseAccountReviews(JSON.parse(bytes.toString('utf8', 0, stat.size)))
+    } finally {
+      closeSync(fd)
+    }
+  } catch {
+    throw Error('Invalid account review registry')
+  }
+}
 
 export function parseAccountReviews(data: unknown): AccountReviews {
   try {

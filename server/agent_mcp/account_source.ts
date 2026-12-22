@@ -162,7 +162,9 @@ function project(meta: Fields, plan: Fields | undefined) {
   const types = new Set<string>()
   const addType = (value: unknown) => {
     const label = kind(value)
-    if (label && types.size < 100) types.add(label)
+    // The closed vocabulary already bounds this set. A prefix limit makes
+    // late detections visible to tag lookup but invisible to library search.
+    if (label) types.add(label)
     return label
   }
   const selected: Fields[] = []

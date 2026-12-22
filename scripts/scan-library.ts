@@ -1,8 +1,7 @@
 /** Run next to Scan. Only expose the public port to the MCP client. See docs/operations/SCAN_LIBRARY.md. */
-import { readFileSync, lstatSync } from 'node:fs'
-import { parseAccountReviews } from '../server/agent_mcp/account_reviews.ts'
 import { createServer } from 'node:http'
 import { isAbsolute, join } from 'node:path'
+import { loadAccountReviews } from '../server/agent_mcp/account_reviews.ts'
 import { createChatBridge } from '../server/agent_mcp/chatgpt_bridge.ts'
 import { createLibraryLogin } from '../server/agent_mcp/library_login.ts'
 
@@ -25,24 +24,13 @@ const publicPort = port('SCAN_LIBRARY_PORT')
 const consentPort = port('SCAN_LIBRARY_CONSENT_PORT')
 const scanPort = port('SCAN_LIBRARY_LOCAL_SCAN_PORT')
 if (new Set([publicPort, consentPort, scanPort]).size !== 3) throw Error('Use three distinct ports')
-function loadReviews(file?: string) {
-  if (!file) return
-  const stat = isAbsolute(file) && lstatSync(file)
-  if (!stat || !stat.isFile() || stat.nlink !== 1 || stat.size > 2 * 1024 * 1024 || (stat.mode & 0o077) !== 0)
-    throw Error('Use an owner-only review file outside the scan directory')
-  try {
-    return parseAccountReviews(JSON.parse(readFileSync(file, 'utf8')))
-  } catch {
-    throw Error('Invalid account review registry')
-  }
-}
 
 const { account, handlePrivate } = createLibraryLogin({
   origin,
   scanOrigin,
   scansDir,
   sessionsDir,
-  reviews: loadReviews(process.env['SCAN_LIBRARY_REVIEWS']),
+  reviews: loadAccountReviews(process.env['SCAN_LIBRARY_REVIEWS'], scansDir, sessionsDir),
   loopback: 'http://127.0.0.1:' + scanPort,
   enablePhotos: process.env['SCAN_LIBRARY_PHOTOS'] === '1',
 })
