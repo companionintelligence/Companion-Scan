@@ -26,6 +26,7 @@ import { withDerivedAreas } from '../wp-a-projects.ts'
 import { scanTakesPartInThingMatching } from '../thing_match.ts'
 import { belongsToWorldProject, scanProjectId } from '../world/world_membership.ts'
 import { photoSessionMatches } from '../photo_session.ts'
+import { receiptReader } from './capture_diagnostics.ts'
 import { readPhotoCandidates } from './spatial_candidates.ts'
 import { oneLine } from './answer_contract.ts'
 import { brightenFrame, type ColorSwatch, dominantColors, type FloorOutlines, type ScanInput } from './place_facts.ts'
@@ -145,21 +146,25 @@ async function retainedTags(dir: string | null, meta: Record<string, unknown>, s
 }
 
 /** Where the camera stood, frame by frame, from the session's keyframe log (`keyframes.jsonl`, each a pose). */
-function cameraPathOf(text: string | null): Pick<ScanInput, 'cameraPath' | 'minimumCameraY'> {
+function cameraPathOf(text: string | null, files: string[], meta: Record<string, unknown>): Pick<ScanInput, 'cameraPath' | 'minimumCameraY' | 'receipts'> {
   if (!text) return { cameraPath: [] }
+  const receipts = receiptReader(files, meta)
   let minimumCameraY = Infinity
   const out: Array<{ x: number; z: number }> = []
   for (const line of text.split('\n')) {
     if (!line.trim()) continue
     try {
-      const p = (JSON.parse(line) as { pose?: { position?: { x?: unknown; y?: unknown; z?: unknown } } }).pose?.position
+      const row = JSON.parse(line)
+      if (!row || typeof row !== 'object') continue
+      receipts.add(row)
+      const p = row.pose?.position
       if (p && typeof p.x === 'number' && typeof p.z === 'number' && Number.isFinite(p.x) && Number.isFinite(p.z)) {
         out.push({ x: p.x, z: p.z })
         if (typeof p.y === 'number' && Number.isFinite(p.y)) minimumCameraY = Math.min(minimumCameraY, p.y)
       }
     } catch { /* one bad line */ }
   }
-  return { cameraPath: out, ...(Number.isFinite(minimumCameraY) ? { minimumCameraY } : {}) }
+  return { cameraPath: out, receipts: receipts.summary(), ...(Number.isFinite(minimumCameraY) ? { minimumCameraY } : {}) }
 }
 
 export function createFilePlaceSource(deps: FilePlaceSourceDeps): PlaceSource {
@@ -257,7 +262,7 @@ export function createFilePlaceSource(deps: FilePlaceSourceDeps): PlaceSource {
           ? { registrationStale: true } : {}),
         meta: fields,
         floorPlan: floorPlanOf(floor.text),
-        ...cameraPathOf(poses.text),
+        ...cameraPathOf(poses.text, files, fields),
         frameCount: files.length,
         ...(photoTags.length ? { photoTags } : {}),
         ...(session && photoTags.length >= 3 ? { loadPhotoCandidates: () => readPhotoCandidates(session, scan, fields) } : {}),

@@ -1,0 +1,285 @@
+/** Compare the scanner HUD on the exact same first acknowledged projection.
+ * node tests/support/replay-guided-walk.mjs ROOMS WALKS OUTPUT OLD_LOCAL_VITE NEW_LOCAL_VITE
+ * The room geometry supplies simulated tracking planes. No reference poses,
+ * depth, recovered poses or hidden intervals enter the guide. */
+import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
+import { readFile, writeFile, mkdir, readdir } from 'node:fs/promises'
+import { join } from 'node:path'
+import { chromium } from '@playwright/test'
+import { Matrix4, Quaternion, Vector3 } from 'three'
+import { projectToFrame } from '../../src/shared/frame-projection.ts'
+import { rescanPatches } from '../../src/capture/rescan-patches.ts'
+
+const [rooms, walks, out, before, after] = process.argv.slice(2)
+const registered = before === '--registered'
+const confirmMode = registered || before === '--confirm'
+for (const base of confirmMode ? [after] : [before, after]) {
+  const url = new URL(base)
+  assert(['127.0.0.1', 'localhost'].includes(url.hostname) && ['https:', 'http:'].includes(url.protocol))
+}
+const xyz = ({ x, y, z }) => ({ x, y, z })
+function surface({ corners, label }, i) {
+  const [origin, right, , far] = corners.map((p) => new Vector3(...p))
+  const x = right.clone().sub(origin).normalize()
+  const y = far.clone().sub(origin).cross(x).normalize()
+  const z = x.clone().cross(y)
+  const q = new Quaternion().setFromRotationMatrix(new Matrix4().makeBasis(x, y, z))
+  const polygon = corners.map((p) => new Vector3(...p).sub(origin)).map((p) => [p.dot(x), p.dot(z)])
+  const areaM2 = Math.abs(polygon[1][0] * polygon[3][1])
+  return {
+    id: String(i),
+    epoch: 0,
+    semanticLabel: label.toLowerCase(),
+    polygon,
+    areaM2,
+    pose: { position: xyz(origin), rotation: { ...xyz(q), w: q.w } },
+  }
+}
+
+async function scenario(name) {
+  const folder = join(walks, name, 'session')
+  const room = JSON.parse(await readFile(join(rooms, name, 'room.json'), 'utf8'))
+  const walls = room.planes.filter((p) => p.label === 'Wall' && p.corners.length === 4).map(surface)
+  const frames = (await readFile(join(folder, 'keyframes.jsonl'), 'utf8'))
+    .trim()
+    .split('\n')
+    .map(JSON.parse)
+    .filter((f) => f.epoch === 0 && f.pose && !f.poseUnavailable)
+  const [seed, ...later] = frames
+  const run = seed.arRunId
+  assert(frames.every((f) => f.arRunId === run && f.intrinsics.width === 480 && f.intrinsics.height === 360))
+  const source = rescanPatches(walls, [{ ...seed, requested: 1 }], 0, run, 1, seed.pose)
+  const skip = new Set()
+  let best
+  // Skip toward one clear, centrally framed wall inset. This sampling
+  // rule is identical in both builds, independent of whether either clears.
+  for (let patch; (patch = source.choose(skip)); skip.add(patch.key)) {
+    if (patch.need !== 'frame') continue
+    for (const view of later) {
+      const pixel = projectToFrame(view, patch.point, { farM: 16 })
+      if (!pixel || pixel.v < 108 || pixel.v > 306 || pixel.u < 48 || pixel.u > 432) continue
+      const score = Math.hypot(pixel.u - 240, pixel.v - 190)
+      if (best && score >= best.score) continue
+      const check = rescanPatches(
+        walls,
+        [{ ...view, requested: view.index + 1 }],
+        0,
+        run,
+        view.index + 1,
+        view.pose,
+      ).check(patch)
+      if (check.evidence === 'image') best = { score, view, key: patch.key }
+    }
+  }
+  assert(best, 'No isolated wall projection in ' + name)
+  const { view, key } = best
+  assert(/^kf-\d+\.jpg$/.test(view.file))
+  const bytes = await readFile(join(folder, view.file))
+  assert.equal(createHash('sha256').update(bytes).digest('hex'), view.sha256)
+  const segments = room.planes
+    .filter((p) => p.label === 'Wall')
+    .map((p) => p.corners.slice(0, 2).map(([x, , z]) => ({ x, z })))
+  const floor = room.planes.find((p) => p.label === 'Floor')?.corners[0][1] ?? null
+  const path = frames.filter((f) => f.index <= view.index).map((f) => f.pose)
+  return {
+    frames,
+    input: {
+      name,
+      seed,
+      view,
+      key,
+      walls,
+      segments,
+      floor,
+      path,
+      image: 'data:image/jpeg;base64,' + bytes.toString('base64'),
+    },
+  }
+}
+
+async function show(page, base, input, output) {
+  await page.goto(new URL('/guided-replay', base).href)
+  const result = await page.evaluate(async ({ name, seed, view, key, walls, segments, floor, path, image }) => {
+    const mod = (s) => import('/src/' + s)
+    await mod('ui/fp/rescan-guide.css')
+    const { mountCamera } = await mod('ui/fp/camera.ts')
+    const { verdictLine } = await mod('capture/coach.ts')
+    const { mountRescanGuide } = await mod('ui/fp/rescan-guide.ts')
+    const { AROverlay } = await mod('ui/overlay.ts')
+    const { RoomPhotoViews } = await mod('capture/room-photo-views.ts')
+    const { FootprintTiles } = await mod('capture/footprint-tiles.ts')
+    const img = new Image()
+    img.src = image
+    await img.decode()
+    document.querySelector('canvas').getContext('2d').drawImage(img, 0, 0)
+    const noop = () => {}
+    const cam = mountCamera(document, document.querySelector('main'), {
+      sending: noop,
+      things: noop,
+      more: noop,
+      thing: noop,
+      bubble: noop,
+      cancelAdding: noop,
+    })
+    cam.show()
+    cam.update({
+      loading: false,
+      walkMs: view.timestamp,
+      sending: 'sending',
+      coach: verdictLine('needs-rescan'),
+      hint: null,
+      context: name,
+      things: 0,
+      verdict: 'needs-rescan',
+      points: 0,
+      shutter: false,
+    })
+    const { arRunId: run, intrinsics: lens } = view
+    const provider = {
+      isTracking: () => true,
+      trackingStatus: () => 'NORMAL',
+      getPose: () => view.pose,
+      getCameraFovY: () => (2 * Math.atan(lens.height / 2 / lens.fy) * 180) / Math.PI,
+      getFrameEpoch: () => 0,
+      getCameraAspect: () => 4 / 3,
+    }
+    const overlay = new AROverlay({ arRunId: run, currentRunDetections: () => new Map() }, false, provider)
+    const tiles = new FootprintTiles()
+    tiles.setWalls(segments)
+    for (const pose of path) tiles.observe({ ...pose, fovYDeg: provider.getCameraFovY(), aspect: 4 / 3 }, floor, 1 / 24)
+    cam.drawFootprint({ name, ...tiles.snapshot() }, { state: 'live', walls: true }, performance.now())
+    const views = new RoomPhotoViews()
+    let requested = 0
+    function photo(row) {
+      requested = row.index + 1
+      views.accept({ ...row, requested }, 0, run)
+    }
+    photo(seed)
+    const guide = mountRescanGuide(
+      cam.element,
+      () => ({
+        scope: run,
+        tracking: true,
+        tags: [],
+        gap: null,
+        captureIndex: 0,
+        seen: 0,
+        patches: views.patches(walls, 0, run, requested, view.pose),
+      }),
+      noop,
+      noop,
+      (patch) => {
+        overlay.patch = patch
+      },
+    )
+    guide.start()
+    for (let i = 0; i < walls.length * 4 && overlay.patch?.key !== key; i++)
+      document.querySelector('.fp-guide-step').click()
+    if (overlay.patch?.key !== key) throw Error('Different target for ' + name)
+    photo(view)
+    guide.update()
+    await document.fonts.ready
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+    overlay.frame()
+    const card = document.querySelector('.fp-guide')
+    window.nextView = async (row, jpeg, packed) => {
+      if (packed) {
+        const { coverageDepth } = await mod('capture/coverage-depth.ts')
+        const { projectToFrame } = await mod('shared/frame-projection.ts')
+        const bytes = Uint8Array.from(atob(packed), (c) => c.charCodeAt(0))
+        const u16 = new DataView(bytes.buffer)
+        const meters = Float32Array.from({ length: bytes.length / 2 }, (_, i) => u16.getUint16(i * 2, true) / 1000)
+        const hit = overlay.patch && projectToFrame(row, overlay.patch.point, {farM:16})
+        row.coverageDepth = coverageDepth(
+          {
+            meters,
+            width: lens.width,
+            height: lens.height,
+            registration: 'color-frame',
+            intrinsics: row.intrinsics,
+          },
+          row.intrinsics,
+          hit ? {...hit, key:overlay.patch.key} : undefined,
+        )
+        if (!row.coverageDepth) throw Error('Failed to register the simulated lens')
+      }
+      img.src = jpeg
+      await img.decode()
+      document.querySelector('canvas').getContext('2d').drawImage(img, 0, 0)
+      view = row
+      tiles.observe({ ...row.pose, fovYDeg: provider.getCameraFovY(), aspect: 4 / 3 }, floor, 1 / 24)
+      cam.drawFootprint({ name, ...tiles.snapshot() }, { state: 'live', walls: true }, performance.now())
+      photo(row)
+      const progress = guide.update()
+      overlay.frame()
+      const xr = await mod('ar/xr-walk-hud.ts')
+      const panel = xr.readWalk(cam.element, 'walk', [], 0)
+      const done = card.classList.contains('is-done')
+      if (done !== (panel.guide === 'done')) throw Error('XR and mobile disagree')
+      return { done, evidence: card.dataset.evidence, state: progress?.state, pinned: overlay.patch?.key === key }
+    }
+    return {
+      done: card.classList.contains('is-done'),
+      evidence: card.dataset.evidence,
+      reticle: !!document.querySelector('.fp-patch-reticle:not([hidden])'),
+    }
+  }, input)
+  await page.screenshot({ path: output })
+  return result
+}
+
+const browser = await chromium.launch()
+try {
+  const page = await browser.newPage({
+    ignoreHTTPSErrors: true,
+    viewport: { width: 840, height: 390 },
+    isMobile: true,
+    hasTouch: true,
+  })
+  // No HMR during the paired capture. A dev-server restart or page reload
+  // would discard the chosen patch between camera updates.
+  await page.routeWebSocket('**/*', () => {})
+  await page.route('**/guided-replay', (route) =>
+    route.fulfill({
+      contentType: 'text/html',
+      body:
+        '<meta name="viewport" content="width=device-width"><link rel="stylesheet" href="/styles/app.css">' +
+        '<body class="page-scan"><canvas id="camerafeed" width="480" height="360" style="height:390px;width:520px;top:0;left:0;margin:0"></canvas><main></main></body>',
+    }),
+  )
+  const summary = {}
+  for (const d of await readdir(walks, { withFileTypes: true })) {
+    if (!d.isDirectory() || !/^[a-z0-9-]+$/i.test(d.name)) continue
+    const name = d.name,
+      folder = join(out, name)
+    await mkdir(folder, { recursive: true })
+    const { input, frames } = await scenario(name)
+    if (confirmMode) {
+      const { confirm } = await import('./guided-confirmation.mjs')
+      const cue = await show(page, after, input, join(folder, 'cue.png'))
+      assert(!cue.done && cue.reticle && cue.evidence === 'image')
+      summary[name] = await confirm(page, folder, join(rooms, name), input, frames, registered)
+      console.log(name, summary[name])
+      continue
+    }
+    const a = await show(page, before, input, join(folder, 'before.png'))
+    const b = await show(page, after, input, join(folder, 'after.png'))
+    assert(a.evidence === 'image' && b.evidence === 'image' && !b.done && b.reticle, JSON.stringify({ name, a, b }))
+    summary[name] = {
+      frame: input.view.index,
+      sha256: input.view.sha256,
+      target: 'wall',
+      key: input.key,
+      beforeDone: a.done,
+      afterDone: b.done,
+      beforeReticle: a.reticle,
+      afterReticle: b.reticle,
+    }
+    console.log(name, summary[name].frame, a.done, b.done)
+  }
+  assert(Object.keys(summary).length)
+  await writeFile(confirmMode ? out + '.json' : join(out, 'result.json'), JSON.stringify(summary, null, 2) + '\n')
+} finally {
+  await browser.close()
+}

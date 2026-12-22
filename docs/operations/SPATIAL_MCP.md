@@ -9,6 +9,34 @@ Use the [agent setup guide](AGENT_MCP.md) to connect an agent to one Place. Spat
 3. Ask “Would a 1.2 by 0.6 by 1.5 metre shelf fit upright with 10 cm clearance? Check the door separately.” Verify the actual opening, turns and usable space before buying anything.
 4. If the agent has only photo labels, ask “Which chair sightings have enough views to review a 3D position?” Set `includeCandidates` on `get_spatial_map`. Open the cited frames in the signed-in editor and compare them before adding anything to the inventory.
 
+## Check a rescan
+
+Ask “Did I get the wall beside the second door?” During capture, Ask can report the scanner’s tracking segment, pose age and acknowledged photos at question time. The selected patch can have two views while its depth is still uncertain. Check the photo number on the guide and confirm that the marker actually points at the named wall. If tracking changed, realign first. Older clients can omit these diagnostics. See the [live and saved Ask tests](../../tests/unit/server/scene_agent_routes.test.ts) and [client compatibility checks](../../tests/unit/node/scene_client.test.ts).
+
+For a saved walk, use the Place key and scan ID from `describe_place` with `scene_brief`. Read `capture` and `readiness.unverifiedEdges`. The receipt time is the last server upload among retained photos. A retry can arrive later than a newer capture. A missing timestamp stays unknown. If the photo and floor epochs disagree, check the floor marks before comparing visits. A receipt cannot verify a particular target. The [MCP tests](../../tests/unit/server/agent_mcp_server.test.ts) check the one-walk scope and access revalidation.
+
+## Rehearse with recorded odometry
+
+The [offline reader](../../scripts/replay-telemetry.ts) accepts a timestamp-only JSONL export on standard input. Replay the [synthetic walk](../../tests/fixtures/recorded-telemetry.jsonl) under Node’s permission model from the repo root.
+
+```sh
+node --permission --allow-fs-read='*' scripts/replay-telemetry.ts < tests/fixtures/recorded-telemetry.jsonl
+node --test tests/unit/server/recorded_telemetry.test.ts
+```
+
+Prepare one recording per walk. Use integer milliseconds from a common monotonic origin. For a ROS recording, export only the following fields in receipt order. Omit topic names, images, coordinates, commands and raw messages.
+
+| Record | Fields and meaning |
+| --- | --- |
+| Every record | `kind`, `atMs` (receipt time), `epoch` (tracking segment) |
+| `start` | First row at zero with `cameraFreshMs` from 1 to 10000 and `receipts` true only for an export including successful Scan upload acknowledgements |
+| `odom`, `camera` | `stampMs` for source time. Camera also needs a monotonically increasing integer `frame` within the segment |
+| `ack` | `frame` of a recorded camera sample in this segment |
+| `disconnect`, `reset` | Freeze the last observation on disconnect. Resume only with an explicit reset to a higher epoch |
+| `check` | Emit an observation at this time. Include at least one per export |
+
+The [reader tests](../../tests/unit/server/recorded_telemetry.test.ts) cover stale streams, late packets, duplicate acknowledgements, changed frames, disconnect and rejection of unknown fields. A camera message cannot prove an upload or visible surface. Results stay on stdout. This path has no ROS connection, bag decoder, motion control or server write.
+
 ## Trace one object across visits
 
 With an object ID, the [object history test](../../tests/unit/server/agent_mcp_server.test.ts) checks that the timeline counts all visible matching scans across pages. It includes the oldest and newest capture time, distinct filed Areas, known device families and the number of scans with unknown devices. The same date, Area and device filters apply to both the timeline and the evidence rows. Two scans can come from one visit. A second device does not prove an object moved.

@@ -11,7 +11,7 @@
 | P1 · Reconstruction | A separate proposed camera path after a tracking dropout | Compare ViPE with the existing solve on continuous video. Preserve the original tracking segments, sync marks and scan. |
 | Later · Robotics | A read-only report on a recorded robot walkthrough | Evaluate an isolated ROS 2 reader only if the recorded telemetry answers a question Scan cannot already answer. |
 
-No third-party models or robotics software ran in this review. The experiments below are proposals.
+No third-party models or robotics software ran in this source review. The follow-up [continuous walks and guided checks](continuous-walk.md) and [offline pose and depth tools](pose-depth-replay.md) cover simulation, interchange and evidence handling. Real ViPE and MoGe inference remain separate experiments.
 
 ## What the saved inputs can test
 

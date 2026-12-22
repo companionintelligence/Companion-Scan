@@ -75,6 +75,7 @@ export function mountRescanGuide(
     const hideStep = !next && !skip && !matches.length
     if (step.hidden !== hideStep) step.hidden = hideStep
     if (card.hidden) card.hidden = false
+    return view.progress
   }
   function start(kind?: string) {
     const sample = read()

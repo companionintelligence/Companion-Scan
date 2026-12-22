@@ -1258,18 +1258,26 @@ def detect_batch(paths, detector, labels, threshold, focus=(), *, recovery=None)
         if recovery is not None:
             # CUDA frees DINO before loading SAM. Mask review may change
             # the context, so only reuse an exact query match later.
-            from mask_recovery import foliage_crop, inspect_crop, retry_queries, terrain_crop
+            from mask_recovery import inspect_crop, retry_queries, staged_foliage_crops, terrain_crop
             query = retry_queries(labels, boxes[2])
             if query:
                 recovery[path.name] = (query, detector.compact_boxes(raw, list(query), threshold))
             terrain = terrain_crop(labels, boxes[2], *boxes[:2])
+            crops = staged_foliage_crops(labels, boxes[2], *boxes[:2])
             if terrain:
-                recovery[("terrain", path.name)] = (terrain, inspect_crop(raw, terrain, detector, threshold))
-            foliage = foliage_crop(labels, boxes[2], *boxes[:2])
-            if foliage and len(boxes[2]) < MAX_INSTANCES:
-                recovery[("foliage", path.name)] = (foliage, inspect_crop(raw, foliage, detector, threshold))
+                crops.insert(0, terrain)
+            recovery[("detail", path.name)] = [
+                (crop, inspect_crop(raw, crop, detector, threshold)) for crop in crops]
         results.append((hashlib.sha256(raw).hexdigest(), boxes, time.monotonic() - started))
     return results
+
+
+def staged_detail(recovery, file, region):
+    """Never reuse a different crop, even if it requested the same category."""
+    for original, checks in recovery.get(("detail", file), ()):
+        if original == region:
+            return checks
+    return []
 
 
 def segment(path, run, suggest, combine=None, prepared=None):
@@ -1491,11 +1499,7 @@ def infer(args, labels, chosen, torch):
 
         def detail(raw, file, region):
             if prepared is not None:
-                for key in ("terrain", "foliage"):
-                    original, checks = recovery.get((key, file), (None, []))
-                    if original == region:
-                        return checks
-                return []
+                return staged_detail(recovery, file, region)
             return mask_recovery.inspect_crop(raw, region, detector, args.threshold)
 
         mask_recovery.revisit(data["frames"], lambda name: read_frame(args.session_dir / name), contrast, refine,

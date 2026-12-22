@@ -53,6 +53,8 @@ export { SQFT_PER_M2 } from './answer_contract.ts'
 /** One scan as the agent tools read it: the world's entry, its upload sidecar, and what else the server has on disk. */
 export interface ScanInput {
   scan: ScanManifest
+  /** Receipt and tracking summary restricted to the photos this session still retains. */
+  receipts?: import('./capture_diagnostics.ts').ReceiptSummary
   /** The live Place registry no longer backs this world's calibration or map registration. */
   registrationStale?: true
   /** The upload sidecar (`<base>.json`), or `{}` when there is none. */

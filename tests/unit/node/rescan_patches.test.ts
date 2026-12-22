@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { RoomPhotoViews, type AcceptedView } from '../../../src/capture/room-photo-views.ts'
 import { RescanGuide, type GuideSample } from '../../../src/capture/rescan-guide.ts'
 import { coverageDepth } from '../../../src/capture/coverage-depth.ts'
+import { rescanPatches } from '../../../src/capture/rescan-patches.ts'
 import { planeOutline } from '../../../src/ar/scene-geometry.ts'
 import type { ScenePlane } from '../../../src/world/types.ts'
 
@@ -20,6 +21,35 @@ function wall(id: string, x = 0, z = -4): ScenePlane {
 }
 
 const room = [wall('wall-a')]
+
+test('an oblique plane needs every focused ray to agree, including the center and the edges', () => {
+  const theta = 1.2
+  const c = Math.SQRT1_2 * Math.cos(theta/2), s = Math.SQRT1_2 * Math.sin(theta/2)
+  const plane = wall('tilted')
+  plane.pose.rotation = { x:c, y:s, z:-s, w:c }
+  plane.outline = planeOutline(plane.pose,plane.polygon)
+  const hit = {u:320,v:240,depthM:4,key:'x'}
+  const w = 128, h = 96
+  const map = Float32Array.from({length:w*h}, (_,i) =>
+    4/(1 - Math.tan(theta)*(((i%w + .5)*lens.width/w - lens.cx)/lens.fx)))
+  const probe = (meters: Float32Array, focus?: typeof hit) => {
+    const grid = coverageDepth({width:w,height:h,meters,registration:'color-frame',intrinsics:lens},lens,focus)!
+    const source = rescanPatches([plane],[{pose:pose(),intrinsics:lens,requested:2,grid}],2,'run',2,pose())
+    return source.check({key:'x',label:'wall',planeId:plane.id,epoch:2,run:'run',point:plane.pose.position,since:1,need:'frame'})
+  }
+  assert.ok(!probe(map).done, 'coarse cell spans several depths')
+  assert.equal(probe(map,hit).evidence,'depth')
+  assert.ok(!probe(map,{...hit,key:'previous-pin'}).done, 'even the same pixel cannot confirm another pin')
+  assert.ok(!probe(map,{...hit,u:400}).done)
+  assert.ok(!probe(map.slice().fill(4),hit).done, 'a flat foreground cannot stand in for a tilted surface')
+  const center = h/2*w + w/2
+  for (const index of [center,center+2*w-2]) for (const value of [0,NaN,1,5]) {
+    const corrupt = map.slice()
+    corrupt[index] = value
+    assert.ok(!probe(corrupt,hit).done)
+  }
+})
+
 function setup(scaleMode: AcceptedView['scaleMode'] = 'native-metric') {
   const views = new RoomPhotoViews()
   let requested = 0
@@ -125,11 +155,78 @@ test('a previously empty guide can discover a new gap when the first usable phot
   assert.equal(guide.update(read())!.patch,undefined)
   take({pose:pose(6)})
   assert.equal(guide.update(read())!.patch?.planeId,'wall-a')
-  take({pose:pose(.4)})
+  take({pose:pose(.4), index: 41})
+  const projection = guide.update(read())!
+  assert.equal(projection.done,false)
+  assert.deepEqual(projection.progress, { target:'wall', state:'pending' })
+  assert.equal(projection.patch?.planeId,'wall-a')
+  assert.match(projection.detail,/Need side view · Photo 42/)
+  take({pose:pose(.41), index: 42})
+  assert.equal(guide.update(read())!.done,false)
+  take({pose:pose(), index: 43})
   assert.equal(guide.update(read())!.done,true)
+  assert.deepEqual(guide.update(read())!.progress, { target:'wall', state:'angles' })
+  assert.match(guide.update(read())!.detail,/Photo 44/)
   const another = setup()
   another.take({ coverageDepth:depth(4) })
   assert.equal(another.guide.update(another.read())!.patch,undefined)
+})
+
+test('a new measured partition vetoes two projected photos of a farther target including the old anchor', () => {
+  const { take, read, guide } = setup()
+  take()
+  const target = guide.update(read())!.patch
+  assert.equal(target?.need,'angle')
+  const barrier = wall('partition',0,-2)
+  take({pose:pose(.4)})
+  const blocked = guide.update(read([...room, barrier]))!
+  assert.match(blocked.detail,/View blocked/)
+  assert.equal(blocked.done,false)
+  assert.equal(blocked.patch,target)
+  // Moving the partition just past the new sightline exposes the second
+  // view alone. The first camera still sees the partition at x = -.3.
+  const half = wall('partition',-1.2,-2)
+  const one = guide.update(read([...room,half]))!
+  assert.equal(one.evidence,'image')
+  assert.equal(one.done,false)
+  assert.equal(guide.update(read([...room, wall('partition',0,-6)]))!.done,true)
+  assert.equal(guide.update(read([...room, {...barrier, epoch: 1}]))!.done,true)
+  assert.deepEqual(guide.update(read([barrier]))!.progress,{target:'wall',state:'changed'})
+})
+
+test('a foreground edge in the registered depth cell cannot confirm the wall behind it', () => {
+  const { take, read, guide } = setup()
+  take({pose:pose(6)})
+  assert.equal(guide.update(read())!.patch?.need,'frame')
+  const meters = new Float32Array(128*96).fill(4)
+  // Every cross straddles an edge. The farthest of the five samples is
+  // exactly at the wall, but another sample is three metres closer.
+  for (let i=0; i<meters.length; i+=2) meters[i] = 1
+  const mixed = coverageDepth({meters,width:128,height:96,registration:'color-frame',intrinsics:lens},lens)!
+  assert.ok(mixed.farthest.every(mm => mm === 4000))
+  take({coverageDepth:mixed})
+  const pending = guide.update(read())!
+  assert.equal(pending.done,false)
+  assert.match(pending.detail,/Depth unclear/)
+  take({pose:pose(.4),coverageDepth:depth(4),index:8})
+  const done = guide.update(read())!
+  assert.deepEqual(done.progress,{target:'wall',state:'support'})
+  assert.match(done.detail,/Photo 9/)
+  assert.equal(guide.update({...read(),tracking:false})!.progress,undefined)
+})
+
+test('receipt ages and counts are local to the acknowledged run and epoch, including blurry uploads', () => {
+  const views = new RoomPhotoViews()
+  const empty = {acceptedPhotos:0,lastAcceptedAgeMs:null}
+  const photo = {pose:pose(), epoch:2, arRunId:'run', intrinsics:lens}
+  views.accept(photo,2,'run',50)
+  views.accept({...photo,motionBlurPx:50},2,'run',70)
+  views.accept({...photo,epoch:1},2,'run',90)
+  assert.deepEqual(views.receipts(2,'run',120),{acceptedPhotos:2,lastAcceptedAgeMs:50})
+  assert.deepEqual(views.receipts(3,'run',120),empty)
+  assert.deepEqual(views.receipts(2,'other',120),empty)
+  views.reset()
+  assert.deepEqual(views.receipts(2,'run',120),empty)
 })
 
 test('a tile request survives a changing grid origin, ignores other tiles and stops on a map reset', () => {

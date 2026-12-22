@@ -27,6 +27,7 @@ import { placementTransform } from '../../../src/world/scan-placement.ts'
 import { sceneBrief, SCENE_TASKS, briefKind } from '../../../server/agent_mcp/scene_brief.ts'
 import { CONCLUSIONS, evaluatePractice } from '../../../src/shared/scene-practice.ts'
 import { buildSceneGraph } from '../../../server/scene_graph/graph.ts'
+import { receiptReader } from '../../../server/agent_mcp/capture_diagnostics.ts'
 import { runThingCorrespondence, thingLikesForScan } from '../../../server/thing_match.ts'
 import { readSidecarDetections } from '../../../server/world/sidecar_detections.ts'
 import type { PlaceArea, ScanManifest, WorldProject } from '../../../src/world/types.ts'
@@ -191,6 +192,53 @@ test('scene MCP lists candidate IDs but never exports earth positions, sightings
   assertEquals(output.matched,1)
   assertEquals((output.nodes as Structured[])[0]?.id,graph.nodes.find(n=>n.label==='monitor')?.id)
   assert(!/"observations"|35\.8764321|earthPosition|private-text|sess-scan-home/.test(JSON.stringify(result)))
+})
+
+test('scene_brief scopes capture receipts to the selected walk and rechecks the grant', async t => {
+  const reader = receiptReader(['kf-00000.jpg', 'kf-00002.jpg'], {})
+  const latest = Date.parse('2025-06-02T12:00:12Z')
+  const second = { index: 2, file: 'kf-00002.jpg', epoch: 0, arRunId: 'private-b', receivedAt: latest - 500 }
+  const first = { index: 0, file: 'kf-00000.jpg', epoch: 0, arRunId: 'private-a', receivedAt: latest }
+  reader.add(first)
+  assertEquals(reader.summary().lastReceivedAt, null)
+  reader.add(second)
+  const firstWalk = { scan: FLAT.scans[0]!, meta: {}, frameCount: 2, receipts: reader.summary() }
+  const visits = [firstWalk, { scan: FLAT.scans[1]!, meta: {}, frameCount: 8 }]
+  let revoked = false
+  const client = await connect({ factsOnly: true, source: { ...fakeSource([FLAT]), scans: async () => visits,
+    observationsCurrent: async () => !revoked } })
+  t.after(() => client.close())
+  const ask = (scan?: string) => client.callTool({ name: 'scene_brief', arguments: { place: 'flat', scan } })
+  assertEquals(structured(await ask())['capture'], undefined)
+  const result = await ask('flat-1')
+  const data = structured(result) as ReturnType<typeof sceneBrief>
+  assertEquals(data.capture?.tracking, 'different-frames')
+  assertEquals(data.capture?.retainedPhotos, 2)
+  assertEquals(data.capture?.lastReceivedAt, '2025-06-02T12:00:12.000Z')
+  assertEquals(data.capture?.patchVerified, null)
+  assert(!/private-|kf-|sess-/.test(JSON.stringify(result)))
+  revoked = true
+  const stale = await ask('flat-1')
+  assert(stale.isError)
+  assert(!JSON.stringify(stale).includes('2025-06-02'))
+  reader.add(second)
+  assertEquals(reader.summary().lastReceivedAt, null)
+  assertEquals(reader.summary().tracking, 'unknown')
+})
+
+test('a floor epoch cannot identify photos from another run even if the epoch numbers match', () => {
+  const frame = { index: 0, file: 'kf-00000.jpg', epoch: 1, arRunId: 'private-a', receivedAt: 42 }
+  for (const ids of [{ arRunId: 'private-b' }, { walk: { arRunId: 'private-b' } },
+    { arRunId: 'private-a', walk: { arRunId: 'private-b' } }]) {
+    const meta = { ...ids, frameEpochs: { version: 1, floorEpoch: 1 } }
+    const reader = receiptReader([frame.file], meta)
+    reader.add(frame)
+    const receipts = reader.summary()
+    const brief = sceneBrief(HOME, [{ scan: HOME.scans[0]!, frameCount: 1, meta, receipts }])
+    assertEquals(brief.capture?.tracking, 'different-frames')
+    assert(brief.capture?.next.includes('alignment'))
+    assert(!JSON.stringify([receipts, brief]).includes('private-'))
+  }
 })
 
 test('scene_brief prioritizes a task without changing the inventory or upgrading a guess', async t => {

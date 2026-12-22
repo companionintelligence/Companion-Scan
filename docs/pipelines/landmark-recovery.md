@@ -25,6 +25,13 @@ crop, registration, mask and capacity guards.
   records both model estimates, the parent box, detector box and prompt.
   The reported quality is the lower of the two SAM estimates. The
   accuracy of the intersection remains unmeasured.
+  On CUDA the detector releases GPU memory before segmentation. The
+  [staging tests](../../tests/unit/python/test_mask_recovery.py) allow
+  up to three candidate crops per eligible image ahead of that release.
+  A child proposal can disappear after segmentation, or its parent can
+  shift across the image centre. Only one matching crop can contribute a
+  component after the final capacity check. Budget the extra detector
+  work separately from the Apple replay timings below.
 - For clipped vegetation or weak rock detections, the worker can inspect one
   smaller region and segment the original photo. A trunk repair combines
   only pixels supported by SAM. Its quality field keeps the lower component

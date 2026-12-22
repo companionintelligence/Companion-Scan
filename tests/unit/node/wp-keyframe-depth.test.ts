@@ -381,6 +381,7 @@ async function streamOne(
   expectedUploads = 1,
   onStatus?: (status: StreamerStatus) => void,
   onView?: KeyframeStreamer['onAcceptedView'],
+  target?: KeyframeStreamer['coverageTarget'],
 ): Promise<unknown[][]> {
   uploads.length = 0
   const calls: unknown[][] = []
@@ -402,6 +403,7 @@ async function streamOne(
     const streamer = new KeyframeStreamer(provider, { pollIntervalMs: 5, minIntervalMs: 0, ...options })
     streamer.onStatus = onStatus ?? null
     streamer.onAcceptedView = onView ?? null
+    if (target) streamer.coverageTarget = target
     await streamer.start()
     // Longer than the back-off before a third attempt (500 ms and 1 s), which one test waits through.
     const deadline = Date.now() + 5000
@@ -485,4 +487,20 @@ test('a local visibility grid follows the acknowledged depth part, never the wir
     for (const body of uploads) assert.ok(!String(body.get('meta')).includes('coverageDepth'))
   }
   assert.deepEqual(observed, [true, false])
+})
+
+test('only a fresh guided photo keeps a local 5 × 5 crop through its depth acknowledgement', async () => {
+  const observed: Array<number | undefined> = []
+  for (const [run,epoch,since,drop] of [
+    ['scan',0,0,false], ['other',0,0,false], ['scan',1,0,false], ['scan',0,5,false], ['scan',0,0,true],
+  ] as const) {
+    if (drop) answers.push(413)
+    await streamOne(frameWith(ramp(48,64)), {depth:true, runId:() => 'scan'}, drop ? 2 : 1, undefined,
+      view => observed.push(view.coverageDepth?.focus?.mm.length),
+      () => ({run,epoch,since,point:{x:0,y:0,z:-1},label:'wall',planeId:'wall-a',key:'patch',need:'frame'}))
+    for (const body of uploads) for (const field of ['meta','depthMeta']) {
+      assert.doesNotMatch(String(body.get(field)), /focus|coverageDepth|wall-a/)
+    }
+  }
+  assert.deepEqual(observed, [25,undefined,undefined,undefined,undefined])
 })
