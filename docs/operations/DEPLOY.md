@@ -110,20 +110,25 @@ A container keeps only what is on a volume. The Places (names, addresses, map po
 its folder must exist and be on a volume, and a mount of the file alone does not work, since a save replaces the file.
 
 **Coming from an image that kept Places in the app folder.** Its Places are in `/app/projects.json`, which no volume
-holds, so removing that container loses them. Copy the file out first, and into the new container before you add a
-Place there:
+holds, so removing that container loses them. Copy the file out first, then into the new container's worlds volume as
+`places/projects.json`, where the server reads it (`server/places_file.ts`):
 
 ```bash
-docker cp <old container>:/app/projects.json ./projects.json
-docker cp ./projects.json <new container>:/app/projects.json   # after starting the new container
+mkdir places
+docker cp <old container>:/app/projects.json places/projects.json
+docker cp places <new container>:/app/worlds/   # after starting the new container
 docker restart <new container>
 ```
 
-The server moves it into the worlds volume as it starts (`server/places_file.ts`). A new container that already has
-saved Places, or has `PROJECTS_FILE` set, does not read it: put the file at the new location by hand, which replaces
-what is there. On a Companion Hub, copy the file out before updating the app, and afterwards put it in the app's data
-folder as `data/places/projects.json`. An install without Docker needs nothing: `./projects.json` is moved at the next
-start. One whose `WORLDS_DIR` is another folder, or whose `projects.json` is a link, goes on using it where it is.
+With `WORLDS_DIR` set, copy `places` into that folder instead of `/app/worlds`. With `PROJECTS_FILE` set, copy the file
+to the path it names. `docker cp` makes no missing folder above a file, so the step copies the whole `places` folder.
+The copy replaces any Places the new container has saved. The restart gives the file to the server's `node` user. Do
+not copy it into `/app`, as this page once said: `node` cannot write there, so with `WORLDS_DIR` off `/app/worlds`
+every Place save fails. A `/app/projects.json` makes the entrypoint log, at each start, where the file belongs
+(`tests/unit/node/docker_entrypoint.test.ts`). On a Companion Hub, copy the file out before updating the app. Then put
+it in the app's data folder as `data/places/projects.json`. An install without Docker needs nothing: `./projects.json`
+is moved at the next start. One whose `WORLDS_DIR` is another folder, or whose `projects.json` is a link, goes on using
+it where it is.
 
 Then open `https://<this machine's address>:8443/` on the phone and accept the warning the first time.
 The certificate is self-signed and lasts a year; the volume keeps it, so the phone's exception holds

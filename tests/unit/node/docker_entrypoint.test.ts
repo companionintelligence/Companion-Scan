@@ -19,6 +19,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSy
 import { tmpdir } from 'node:os'
 import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { defaultPlacesFile } from '../../../server/places_file.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
 const SCRIPT = join(ROOT, 'scripts', 'docker-entrypoint.sh')
@@ -39,11 +40,18 @@ function script(file: string, body: string): void {
  * with `env` set. The command prints who it runs as. `findFails` makes the stand-in find fail, as chown does on a
  * read-only mount.
  */
-function entrypoint({ uid = 0, env = {}, findFails = false }: { uid?: number; env?: Record<string, string>; findFails?: boolean } = {}) {
+function entrypoint({ uid = 0, env = {}, findFails = false, before }: {
+  uid?: number
+  env?: Record<string, string>
+  findFails?: boolean
+  /** Lays out files in the working folder before the run. */
+  before?: (cwd: string) => void
+} = {}) {
   const cwd = join(SCRATCH, `app-${++runs}`)
   const bin = join(SCRATCH, `bin-${runs}`)
   const calls = join(bin, 'calls')
   mkdirSync(cwd, { recursive: true })
+  before?.(cwd)
   script(join(bin, 'id'), `echo ${uid}`)
   script(join(bin, 'find'), `echo "find $*" >> '${calls}'\n${findFails ? 'echo "chown: changing ownership of $1: Read-only file system" >&2; exit 1' : 'exit 0'}`)
   script(join(bin, 'setpriv'), `echo "setpriv $*" >> '${calls}'\nwhile [ "$1" != "--" ]; do shift; done\nshift\nexec "$@"`)
@@ -85,6 +93,7 @@ test('as root it gives node the default data folders, changing only what node do
   }
   assert.deepEqual(run.setpriv, ['setpriv --reuid=node --regid=node --init-groups -- sh -c echo "command ran: HOME=$HOME USER=$USER"'])
   assert.match(run.out, /command ran: HOME=\/home\/node USER=node/)
+  assert.doesNotMatch(run.out, /\[entrypoint\]/, 'a start with nothing wrong logs nothing')
 })
 
 test('a data folder a setting moves is the one it gives, as is the folder of PROJECTS_FILE, but never the working folder or /', () => {
@@ -237,4 +246,85 @@ test('the Docker image starts the server through the entrypoint, with no USER li
   assert.match(server, /^CMD \["node", "server\/main\.ts"\]$/m)
   assert.match(server, /^WORKDIR \/app$/m, 'the entrypoint reads the default folders from /app, the working folder')
   assert.doesNotMatch(server, /^USER\b/m)
+})
+
+/** A Places registry with one Place, as an earlier image saved it. */
+const REGISTRY = '[{"projectId":"proj-1","name":"Old Barn","createdAt":0,"updatedAt":0,"floors":[]}]\n'
+
+test('Places left in the app folder get a warning that names the worlds folder file the server reads, while the server still runs as node', () => {
+  // The case that breaks: with WORLDS_DIR off the app's own worlds folder the server goes on saving into the app folder.
+  const worlds = join(SCRATCH, 'worlds-volume')
+  for (const [env, kept] of [
+    [{ WORLDS_DIR: worlds }, defaultPlacesFile(worlds)],
+    [{}, (cwd: string) => defaultPlacesFile(join(cwd, 'worlds'))],
+    [{ WORLDS_DIR: 'data/worlds' }, (cwd: string) => defaultPlacesFile(join(cwd, 'data', 'worlds'))],
+  ] as const) {
+    const run = entrypoint({ env, before: (cwd) => writeFileSync(join(cwd, 'projects.json'), REGISTRY) })
+    const legacy = join(run.cwd, 'projects.json')
+    const where = typeof kept === 'string' ? kept : kept(run.cwd)
+    assert.equal(run.status, 0, run.out)
+    assert.ok(
+      run.out.includes(`[entrypoint] WARNING: ${legacy} holds Places in the app folder, which no volume keeps and the node user cannot write.` +
+        ` Move it into the worlds volume as ${where}, as docs/operations/DEPLOY.md shows, then restart. Or set PROJECTS_FILE`),
+      `${JSON.stringify(env)}: ${run.out}`,
+    )
+    // A warning, not a reason to stay root: the app folder and the file stay root's. Nothing else is wrong.
+    assert.ok(!run.walked.includes('.'), 'the app folder is not given')
+    assert.equal(run.setpriv.length, 1, run.out)
+    assert.match(run.out, /command ran: HOME=\/home\/node USER=node/)
+    assert.doesNotMatch(run.out, /runs as root/)
+  }
+  // A link the owner put there is read and saved over in the app folder all the same.
+  const linked = entrypoint({
+    env: { WORLDS_DIR: worlds },
+    before: (cwd) => {
+      writeFileSync(join(cwd, 'kept-by-me.json'), REGISTRY)
+      symlinkSync(join(cwd, 'kept-by-me.json'), join(cwd, 'projects.json'))
+    },
+  })
+  assert.ok(linked.out.includes(`[entrypoint] WARNING: ${join(linked.cwd, 'projects.json')} holds Places in the app folder`), linked.out)
+})
+
+test('Places left in the app folder once the worlds folder has its own are named as not read, never as a file to move over them', () => {
+  const run = entrypoint({
+    before: (cwd) => {
+      mkdirSync(join(cwd, 'worlds', 'places'), { recursive: true })
+      writeFileSync(defaultPlacesFile(join(cwd, 'worlds')), REGISTRY)
+      writeFileSync(join(cwd, 'projects.json'), REGISTRY)
+    },
+  })
+  const legacy = join(run.cwd, 'projects.json')
+  assert.equal(run.status, 0, run.out)
+  assert.ok(
+    run.out.includes(`[entrypoint] ${legacy} is not read: the Places are in ${defaultPlacesFile(join(run.cwd, 'worlds'))}.` +
+      ` Remove it (docker exec <container> rm ${legacy})`),
+    run.out,
+  )
+  assert.doesNotMatch(run.out, /WARNING|Move it/, 'moving it there would replace the Places saved since')
+  assert.match(run.out, /command ran: HOME=\/home\/node USER=node/)
+})
+
+test('with PROJECTS_FILE set, a projects.json in the app folder is no Places file of the server\'s and goes unmentioned', () => {
+  for (const projects of ['places/projects.json', '/srv/places/projects.json']) {
+    const run = entrypoint({ env: { PROJECTS_FILE: projects }, before: (cwd) => writeFileSync(join(cwd, 'projects.json'), REGISTRY) })
+    assert.equal(run.status, 0, run.out)
+    assert.doesNotMatch(run.out, /projects\.json/, `${projects}: ${run.out}`)
+  }
+})
+
+test('DEPLOY.md copies Places from an earlier image into the worlds volume, where the server reads them, not into the app folder', () => {
+  const deploy = readFileSync(join(ROOT, 'docs', 'operations', 'DEPLOY.md'), 'utf8')
+  const step = /\*\*Coming from an image that kept Places in the app folder\.\*\*[\s\S]*?```bash\n([\s\S]*?)```/.exec(deploy)?.[1]
+  assert.ok(step, 'DEPLOY.md no longer has the Places upgrade step in the shape this test reads')
+  assert.match(deploy, / -v cscan-worlds:\/app\/worlds\b/, 'the documented run keeps the worlds folder at /app/worlds')
+  assert.equal(step, [
+    'mkdir places',
+    'docker cp <old container>:/app/projects.json places/projects.json',
+    'docker cp places <new container>:/app/worlds/   # after starting the new container',
+    'docker restart <new container>',
+    '',
+  ].join('\n'))
+  // Copied as the folder holding it, the file lands where the server reads it with WORLDS_DIR unset.
+  assert.equal(`/app/worlds/places/projects.json`, defaultPlacesFile('/app/worlds'))
+  assert.doesNotMatch(step, /<new container>:\/app\/projects\.json/)
 })

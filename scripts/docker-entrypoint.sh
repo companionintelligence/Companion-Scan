@@ -58,6 +58,24 @@ done
 # PROJECTS_FILE unset keeps the Places file in the worlds folder (server/places_file.ts).
 if [ -n "${PROJECTS_FILE:-}" ]; then give "$(dirname "$PROJECTS_FILE")"; fi
 
+# An earlier image kept the Places in the app folder. DEPLOY.md once had them copied back there (/app/projects.json).
+# While the worlds folder holds no Places file the server reads that one (server/places_file.ts). It moves it into the
+# worlds folder only when that folder is the app's own. Elsewhere it goes on saving into the app folder, which node
+# cannot write, so every Place save fails. Neither /app nor the file is given to node: the log says where the file
+# belongs and the server still runs as node.
+legacy="$app/projects.json"
+if [ -z "${PROJECTS_FILE:-}" ] && { [ -e "$legacy" ] || [ -L "$legacy" ]; }; then
+  worlds="${WORLDS_DIR:-./worlds}"
+  case "$worlds" in /*) ;; *) worlds="$app/${worlds#./}" ;; esac
+  kept="$worlds/places/projects.json"
+  if [ -e "$kept" ] || [ -L "$kept" ]; then
+    say "$legacy is not read: the Places are in $kept. Remove it (docker exec <container> rm $legacy)"
+  else
+    say "WARNING: $legacy holds Places in the app folder, which no volume keeps and the node user cannot write." \
+      "Move it into the worlds volume as $kept, as docs/operations/DEPLOY.md shows, then restart. Or set PROJECTS_FILE"
+  fi
+fi
+
 # Keeps the server root when node cannot read $1, a file of the operator's own that setting $2 names.
 must_read() {
   if [ -n "$1" ] && [ -e "$1" ] && ! as_node test -r "$1"; then
