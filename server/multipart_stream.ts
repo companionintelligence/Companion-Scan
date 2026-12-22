@@ -271,6 +271,21 @@ function dispositionParams(value: string): Map<string, string> {
   return params
 }
 
+/**
+ * The value of an RFC 8187 extended parameter in UTF-8 (`filename*=UTF-8''K%C3%BCche.glb`), or undefined when there is
+ * none or it does not decode. fetch's form-data parser reads `filename*` ahead of `filename` (.NET's
+ * MultipartFormDataContent sends both). A part with `name*` and no `name` is named by it, as that parser names it.
+ */
+function extendedParam(raw: string | undefined): string | undefined {
+  const match = raw === undefined ? null : /^utf-8'[^']*'(.*)$/i.exec(raw)
+  if (!match) return undefined
+  try {
+    return decodeURIComponent(match[1] ?? '')
+  } catch {
+    return undefined
+  }
+}
+
 /** Writes all of `bytes`: a write to a file may take fewer than it was given. */
 async function writeAll(handle: fs.FileHandle, bytes: Buffer): Promise<void> {
   let offset = 0
@@ -403,8 +418,8 @@ class PartWriter {
     }
     const headers = partHeaders(block)
     const params = dispositionParams(headers.get('content-disposition') ?? '')
-    const name = params.get('name')
-    const filename = params.get('filename')
+    const name = params.get('name') ?? extendedParam(params.get('name*'))
+    const filename = extendedParam(params.get('filename*')) ?? params.get('filename')
     if (name === undefined) {
       // A part with no name belongs to no field: it is read and dropped.
       this.#part = { kind: 'field', name: '', keep: false, size: 0, chunks: [] }

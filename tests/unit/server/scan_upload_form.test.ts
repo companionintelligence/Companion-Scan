@@ -125,6 +125,24 @@ test('the first part under a name is the one read, text or a file, as FormData.g
   })
 })
 
+test('a scan file named by filename* or name* (RFC 8187) reads as formData() read it, not as text or as no part', async () => {
+  const boundary = 'b'.repeat(30)
+  const contentType = `multipart/form-data; boundary=${boundary}`
+  for (const disposition of [
+    `form-data; name="file"; filename*=UTF-8''K%C3%BCche%20scan.glb`,
+    `form-data; name="file"; filename="fallback.glb"; filename*=utf-8''K%C3%BCche.glb`,
+    `form-data; name*=UTF-8''file; filename="scan.glb"`,
+  ]) {
+    const bytes = new Uint8Array(encoder.encode(`--${boundary}\r\nContent-Disposition: ${disposition}\r\n\r\nglTF\r\n--${boundary}--\r\n`))
+    const expected = await fetched(bytes, contentType)
+    assert(expected.fields['file'] !== null && typeof expected.fields['file'] === 'object', `formData() reads a file: ${disposition}`)
+    await withTmp(async (tmpDir) => {
+      const read = await readScanUploadForm(post(body(bytes, 7), { 'content-type': contentType }), { ...OPTIONS, tmpDir })
+      assertEquals(await asRouteReadsIt(read!), expected, disposition)
+    })
+  }
+})
+
 test('a body over the cap is null, by its declared length or as it arrives, and leaves nothing in tmp', async () => {
   const form = new FormData()
   form.append('file', new Blob([new Uint8Array(randomBytes(50_000))]), 'big.glb')
