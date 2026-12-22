@@ -138,16 +138,12 @@ export function captureRow(frame, bytes) {
   }
 }
 
-export async function renderWalk(room, out, video) {
+export async function openRoomRenderer(room) {
   const source = join(room, 'sess-meta-posed')
   const { reference } = JSON.parse(await read(join(room, 'expected.json')))
   const rows = (await read(join(source, 'keyframes.jsonl'))).trim().split('\n').map(JSON.parse)
   assert(reference.length === rows.length && rows.length >= 5 && rows.length <= 256)
   const faces = asFaces(JSON.parse(await read(join(room, 'room.json'))).mesh)
-  const { before, after, cameras, truth } = pathFor(
-    reference.map((pair) => pair.left),
-    'virtual-' + randomUUID() + '.0',
-  )
   const photo = async (row) => {
     assert(/^kf-\d+\.jpg$/.test(row.file))
     const bytes = await boundedFile(join(source, row.file), 16 << 20)
@@ -158,6 +154,34 @@ export async function renderWalk(room, out, video) {
   const sources = alignedRows(rows, intervals)
     .filter((row) => !row.poseUnavailable)
     .map((row) => ({ ...reference[row.simulatorPoseIndex ?? row.index].left, row }))
+  const render = async (camera) => {
+    const angles = neighbours(camera, sources).slice(0, 6)
+    for (const view of angles) {
+      if (view.rgb) continue
+      assert(view.w > 0 && view.h > 0 && view.w * view.h <= 4096 ** 2)
+      view.rgb = await sharp(await photo(view.row), { limitInputPixels: 4096 ** 2 })
+        .toColourspace('srgb')
+        .removeAlpha()
+        .raw()
+        .toBuffer()
+      view.depth = depthBuffer(faces, view)
+    }
+    const depth = depthBuffer(faces, camera)
+    const { rgb, mask } = projectView({ ...camera, depth }, angles)
+    const bytes = await sharp(rgb, { raw: { width: lens.width, height: lens.height, channels: 3 } })
+      .jpeg({ quality: 91 })
+      .toBuffer()
+    return { bytes, depth, mask }
+  }
+  return { reference, render }
+}
+
+export async function renderWalk(room, out, video) {
+  const { reference, render } = await openRoomRenderer(room)
+  const { before, after, cameras, truth } = pathFor(
+    reference.map((pair) => pair.left),
+    'virtual-' + randomUUID() + '.0',
+  )
   const session = join(out, 'session')
   await mkdir(out, { mode: 0o700 })
   await mkdir(session, { mode: 0o700 })
@@ -170,22 +194,8 @@ export async function renderWalk(room, out, video) {
       playlist.push(playlist.at(-1))
       continue
     }
-    const angles = neighbours(camera, sources).slice(0, 6)
-    for (const view of angles) {
-      if (view.rgb) continue
-      assert(view.w > 0 && view.h > 0 && view.w * view.h <= 4096 ** 2)
-      view.rgb = await sharp(await photo(view.row), { limitInputPixels: 4096 ** 2 })
-        .toColourspace('srgb')
-        .removeAlpha()
-        .raw()
-        .toBuffer()
-      view.depth = depthBuffer(faces, view)
-    }
-    const { rgb, mask } = projectView({ ...camera, depth: depthBuffer(faces, camera) }, angles)
+    const { bytes, mask } = await render(camera)
     for (const valid of mask) supported += valid
-    const bytes = await sharp(rgb, { raw: { width: lens.width, height: lens.height, channels: 3 } })
-      .jpeg({ quality: 91 })
-      .toBuffer()
     const record = captureRow(truth.frames[i], bytes)
     records.push(record)
     await write(join(session, record.file), bytes)

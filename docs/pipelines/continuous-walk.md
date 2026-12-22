@@ -67,3 +67,21 @@ node tests/support/replay-guided-walk.mjs "$ROOMS" "$WORK/walks" "$WORK/guided" 
 The replay chooses one wall inset per room that projects near the middle of a saved image. It feeds both builds the same simulated planes, first pose and subsequent photo acknowledgement. Check the frame index, hash, target, completion flag and reticle visibility in `result.json` and the paired screenshots in each room. The photo number shown by the guide is the saved index plus one. Black regions in the RGB image have no source texture.
 
 All nine selected cases advanced after one projection in the original build. In the candidate all nine kept the marker and requested another view. This measures the first cue only. The [mock HUD check](../../tests/mock-rescan-patches.spec.ts) follows a second angle and a registered depth sample. The [patch tests](../../tests/unit/node/rescan_patches.test.ts) exercise foreground edges, intervening walls and tracking changes. Two projected views still leave depth unverified.
+
+## What happens if the person follows the cue?
+
+Use the same candidate Vite server and a separate output folder for each experiment. The [follow-up replay](../../tests/support/guided-confirmation.mjs) re-renders the chosen frame and requires its SHA-256 to match the archived JPEG. It compares available later camera positions in the same tracking epoch against a new virtual branch. On that branch the camera turns 90° away from the target and then moves 45 cm sideways while facing the same inset. Both new images come from the same room mesh and archived textures. The phone guide and WebXR panel read the same scripted acknowledgements.
+
+~~~sh
+for mode in confirm registered
+do
+  node tests/support/replay-guided-walk.mjs "$ROOMS" "$WORK/walks" "$WORK/$mode" \
+    "--$mode" https://127.0.0.1:25872
+done
+~~~
+
+The RGB trial supplies no depth. In the registered trial only the returning image carries simulated camera-Z in millimetres. The depth buffer uses the same lens, frame and pixel grid as the image, with untextured or invalid samples omitted. Each trial writes a sibling JSON report with the per-room results. Each room folder holds the exact RGB files, poses and HUD screenshots. Compare `cue.png`, `wrong.png` and `side.png`.
+
+For scoring alone, check the 5 × 5 neighbourhood around the projected target. Record texture holes, foreground occlusion, more distant geometry and missing depth separately. Count a view as supported when at least 20 samples have texture and lie within 10 cm of the target camera depth. The [scoring test](../../tests/unit/node/continuous_walk.test.ts) checks the categories. The live guide uses a broader cell and may defer a clear-looking centre. Neither trial establishes real sensor precision or independent reconstruction coverage.
+
+On the December 21 paths, none of the nine selected views had a qualifying later partner before the epoch changed. Trapezoidal Room had no later posed frames in that epoch. The wrong direction advanced zero requests. All nine directed RGB pairs reached the two-view step and left depth unverified. On identical RGB pairs, the simulated depth arm confirmed Bedroom and Furniture-filled Room. Game Room, High-ceiling Room, L-shape Room and Trapezoidal Room had foreground geometry at all 25 return pixels and stayed pending. Corridor, Living Room and Office met the small neighbourhood criterion yet remained pending in the live guide.

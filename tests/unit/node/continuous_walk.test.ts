@@ -182,3 +182,26 @@ test('the pace constraint helps steady turns and stays off for S-bends and chang
     assert.ok(pace > 0.025, 'an unobserved change in motion can exceed 25 mm')
   }
 })
+
+test('registered depth excludes untextured or missing pixels independently of the guide target', async () => {
+  const { registeredDepth, inspectTarget } = await import('../../support/guided-confirmation.mjs')
+  const depth = new Float32Array(25).fill(4)
+  const mask = new Uint8Array(25).fill(1)
+  mask[0] = 0
+  depth.set([1, 5, Infinity, NaN], 1)
+  const packed = registeredDepth(depth, mask)
+  assert.equal(packed.length, 50)
+  assert.deepEqual(
+    Array.from({ length: 6 }, (_, i) => packed.readUInt16LE(i * 2)),
+    [0, 1000, 5000, 0, 0, 4000],
+  )
+  assert.deepEqual(inspectTarget({ u: 2, v: 2, depthM: 4 }, depth, mask, 5), {
+    matched: 20,
+    missing: 2,
+    noTexture: 1,
+    foreground: 1,
+    behind: 1,
+  })
+  assert.throws(() => registeredDepth(depth, mask.slice(1)))
+  assert.throws(() => inspectTarget({ u: 1, v: 2, depthM: 4 }, depth, mask, 5))
+})
