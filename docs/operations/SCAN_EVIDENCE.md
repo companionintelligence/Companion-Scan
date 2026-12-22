@@ -1,6 +1,6 @@
 # Ask an assistant about selected walks
 
-Use an expiring evidence export when an assistant needs to see a photo or understand where two tags were placed. The default [ChatGPT inventory connection](CHATGPT_BRIDGE.md) keeps its existing permissions. Each export gets a separate consent flow. The [live Place endpoint](AGENT_MCP.md) remains available for ongoing queries.
+Use an expiring evidence export when an assistant needs to see a photo or understand where two tags were placed. The default [ChatGPT inventory connection](CHATGPT_BRIDGE.md) keeps its existing permissions. Each export gets a separate consent flow. Choose [Companion Scan Library](SCAN_LIBRARY.md) only if you intend to let ChatGPT query all your owned visits on that server while connected. The [private Place endpoint](AGENT_MCP.md) is a separate option for ongoing reads without camera photos.
 
 ## Choose the evidence
 

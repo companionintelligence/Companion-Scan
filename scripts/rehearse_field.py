@@ -91,18 +91,13 @@ def detect(output, deck, requested):
     import torch
     import grounded_sam2_worker as worker
     from _torch_device import resolve_mask_device
-    from transformers import Sam2Model, Sam2Processor
 
     device = resolve_mask_device(torch, requested).device
     dino_path, sam_path = worker.checkpoints()
     detector = worker.KeyframeDetector(dino_path, device, whole_phrases=True)
     if detector.device != device:
         raise RuntimeError('Detector lost its requested device')
-    processor = Sam2Processor.from_pretrained(sam_path)
-    model, loaded = Sam2Model.from_pretrained(sam_path, output_loading_info=True)
-    if any(loaded[k] for k in ('missing_keys', 'mismatched_keys', 'error_msgs')):
-        raise RuntimeError('Incomplete SAM 2 image weights')
-    model.to(device).eval()
+    processor, model = worker.load_sam2_image(sam_path, device)
     for name, scene in deck.items():
         folder = output / name
         labels = worker.parse_labels(scene['prompt'])

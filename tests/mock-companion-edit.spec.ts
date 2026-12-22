@@ -42,6 +42,15 @@ async function editor(page: Page, overrides: Record<string, unknown> = {}) {
 
 const sheet = (page: Page) => page.getByRole('dialog', { name: 'Rename this object?' })
 
+// Undo starts hidden but enabled. Only the visible control reflects the save queue.
+const expectSaved = (page: Page) => expect(page.locator('#edit-undo-btn:visible')).toBeEnabled()
+async function expectReverted(page: Page) {
+  const undo = page.locator('#edit-undo-btn')
+  await expect(undo).toBeDisabled()
+  // Undo is also disabled while the revert is in flight. Wait for the stack to empty.
+  await expect(undo).toBeHidden()
+}
+
 test('Inspect shows calibrated model extents and a detection score on the matching object', async ({ page }) => {
   const { ask, chat, action, writes } = await editor(page)
   await ask('Inspect desk')
@@ -79,12 +88,12 @@ for (const [question, op, fields] of [
     expect(writes).toHaveLength(0)
     await page.screenshot({ path: test.info().outputPath(op + '.png') })
     await dialog.getByRole('button', { name: verb + (op === 'merge' ? ' tags' : ' tag') }).click()
-    await expect(page.locator('#edit-undo-btn')).toBeEnabled()
+    await expectSaved(page)
     expect(writes).toHaveLength(1)
     expect(writes[0]?.body).toMatchObject({ scope:'object', targetId:'s-living:desk:lod', baseRevision:0, ...fields })
     await ask(op === 'delete' ? 'Restore desk' : 'Undo ' + op)
     await action(op === 'delete' ? 'Restore tag' : 'Undo ' + op).click()
-    await expect(page.locator('#edit-undo-btn')).toBeDisabled()
+    await expectReverted(page)
     expect(writes[1]?.body).toMatchObject({patchId:'p-1', ...(['move','resize'].includes(op)
       ? { transform:{ scale:{x:expect.closeTo(1.2)}, position:{y:expect.closeTo(0.38)} } } : {})})
   })
@@ -95,7 +104,7 @@ test('resizing a calibrated desk does not manufacture new captured measurements'
   await ask('Resize desk to 200%')
   await action('Review resize').click()
   await page.getByRole('dialog', {name:'Resize this tag?'}).getByRole('button', {name:'Resize tag'}).click()
-  await expect(page.locator('#edit-undo-btn')).toBeEnabled()
+  await expectSaved(page)
   await ask('Measure desk')
   await expect(chat).toContainText('Edited bounds · No verified capture dimensions')
   await expect(chat).not.toContainText('2.40 × 1.50 × 1.20 m')
@@ -105,15 +114,30 @@ test('a linked move uses one revision for the observation and the Thing, with on
   const { ask, action, writes } = await editor(page)
   await ask('Move desk 20 cm up')
   await action('Review move').click()
-  await page.getByRole('dialog', {name:'Move this tag?'}).getByRole('button', {name:'Move tag'}).click()
-  await expect(page.locator('#edit-undo-btn')).toBeEnabled()
+  // Hold the Thing response so the observation alone cannot make Undo available.
+  let release!: () => void
+  const pending = new Promise<void>(resolve => { release = resolve })
+  await page.route(/\/worlds\/project-home\/patches$/, async route => {
+    const request = route.request()
+    if (request.method() === 'POST' && request.postDataJSON().scope === 'thing') await pending
+    await route.fallback()
+  })
+  try {
+    await page.getByRole('dialog', {name:'Move this tag?'}).getByRole('button', {name:'Move tag'}).click()
+    await expect.poll(() => writes.length).toBe(2)
+    await expect(page.locator('#edit-undo-btn:visible')).toBeDisabled()
+  } finally {
+    release()
+  }
+  await expectSaved(page)
   expect(writes).toHaveLength(2)
   expect(writes[0]?.body).toMatchObject({scope:'object',baseRevision:0,targetId:'s-living:desk:lod'})
   expect(writes[1]?.body).toMatchObject({scope:'thing',baseRevision:0,targetId:'t-desk',originTargetId:'s-living:desk:lod',
     transform:{scanPosition:{y:expect.closeTo(0.58)}}})
   await ask('Undo move')
   await action('Undo move').click()
-  await expect(page.locator('#edit-undo-btn')).toBeDisabled()
+  await expectReverted(page)
+  expect(writes).toHaveLength(3)
   expect(writes[2]?.body).toMatchObject({patchId:'p-1'})
 })
 
@@ -146,7 +170,7 @@ test('A selected object can be renamed after preview and undone through the save
   expect(writes).toEqual([])
   await page.screenshot({ path: test.info().outputPath('review.png') })
   await sheet(page).getByRole('button', { name: 'Save rename' }).click()
-  await expect(page.locator('#edit-undo-btn')).toBeEnabled()
+  await expectSaved(page)
   expect(writes).toEqual([{ method: 'POST', path: '/worlds/project-home/patches', body: {
     scope: 'thing', targetId: 't-desk', originTargetId: 's-living:desk:lod', scanId: 's-living', label: 'Workbench', baseRevision: 0,
   } }])
@@ -155,7 +179,7 @@ test('A selected object can be renamed after preview and undone through the save
   await expect(chat).toContainText('Original detection score before rename 93%')
   await ask('Undo rename')
   await action('Undo rename').click()
-  await expect(page.locator('#edit-undo-btn')).toBeDisabled()
+  await expectReverted(page)
   await expect(page.locator('.label3d.is-picked:visible')).toHaveText('Desk')
   expect(writes[1]).toEqual({ method: 'POST', path: '/worlds/project-home/patches/revert', body: { patchId: 'p-1' } })
 })
