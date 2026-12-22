@@ -52,7 +52,7 @@ export function resolveListenHost(raw: string | null | undefined): ListenHostSet
 }
 
 /** `0:0:0:0:0:0:0:1` as `::1`. An address with a zone (`fe80::1%en0`) is kept as it came: a URL cannot hold one. */
-function shortestIPv6(address: string): string {
+export function shortestIPv6(address: string): string {
   try {
     return new URL(`http://[${address}]/`).hostname.slice(1, -1)
   } catch {

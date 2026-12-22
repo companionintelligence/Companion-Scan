@@ -11,6 +11,7 @@ import type { SessionClaims } from './portal_auth.ts'
 import { browserGrants, approvalUrl, userCodeShape, type DeviceIssuer, type DeviceRoute, type BrowserGrant } from './browser_device_grant.ts'
 import { isSessionRevoked } from './session_revocations.ts'
 import { readTextCapped } from './wp-a-body.ts'
+import { budgetKey } from './public_gate.ts'
 import { HitLimiter } from './wp-a-client-logs.ts'
 
 interface Dependencies {
@@ -83,7 +84,8 @@ export function registerQrSignIn(app: Hono, deps: Dependencies) {
     } catch { return c.json({ error: 'invalid_request' }, 400) }
 
     const session = web ? await deps.webSession(c) : null
-    const address = deps.clientAddress(c)
+    // Every budget on this route counts the client by budgetKey (public_gate.ts), an IPv6 one by its /64.
+    const address = budgetKey(deps.clientAddress(c))
     const time = now()
     for (const [key, entry] of invites) {
       if (!active(entry)) invites.delete(key)

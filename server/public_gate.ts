@@ -45,6 +45,7 @@
 import type { Context } from 'hono'
 import { BlockList, isIP } from 'node:net'
 import { entryAddress, type ForwardedRequest, type ForwardedRequestLike, TRUSTED_PROXIES_VARIABLE } from './forwarded.ts'
+import { shortestIPv6 } from './listen_host.ts'
 
 /** The SCAN_REQUIRE_AUTH value that turns the gate on. `1` keeps its meaning: the session gate, for every request. */
 export const PUBLIC_GATE_VALUE = 'public'
@@ -108,6 +109,36 @@ export function isPrivateAddress(address: string): boolean {
   } catch {
     return false
   }
+}
+
+/** How many leading bits of an IPv6 address name one host's network: a /64, the least a network hands a host. */
+const IPV6_HOST_GROUPS = 4
+
+/**
+ * The key a per-address budget counts `address` under: the sign-in routes' (device_sign_in.ts, qr_sign_in.ts,
+ * portal_pairing.ts, the shell exchange in portal_auth.ts) and POST /client-logs' (main.ts). An address is its own key,
+ * except:
+ *  - an IPv4-mapped IPv6 address (`::ffff:203.0.113.7`) counts as the IPv4 address it carries, the same client whichever
+ *    way the socket or a proxy wrote it;
+ *  - any other IPv6 address that is not private (above) counts under its /64, written `2001:db8:1:2::/64`. A network
+ *    gives one host a whole /64 and the host may send from any address in it, so keyed on the address itself one host
+ *    could take as many budgets as it liked and fill the pools they guard.
+ * A loopback or private IPv6 address keeps its own key, as before: every device of a tailnet has an address in one /64
+ * (fd7a:115c:a1e0::), as every device on a link does in fe80::/64, so a /64 there would put a household in one budget.
+ * Only the key changes. The approval page and the logs still show the address itself.
+ */
+export function budgetKey(address: string): string {
+  const bare = address.replace(/%[^%]*$/, '')
+  if (isIP(bare) !== 6) return address
+  const v4 = mappedIPv4(bare)
+  if (v4 !== null) return v4
+  if (isPrivateAddress(bare)) return address
+  // The shortest spelling holds at most one `::`, standing for the zero groups that make the address eight groups long.
+  const [head = '', tail] = shortestIPv6(bare).split('::')
+  const left = head === '' ? [] : head.split(':')
+  const right = tail === undefined || tail === '' ? [] : tail.split(':')
+  const groups = tail === undefined ? left : [...left, ...Array<string>(8 - left.length - right.length).fill('0'), ...right]
+  return `${shortestIPv6(`${groups.slice(0, IPV6_HOST_GROUPS).join(':')}::`)}/64`
 }
 
 /** What the gate needs of forwarded.ts's reading of a request: the client's address, and whether the peer is trusted. */

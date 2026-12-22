@@ -232,7 +232,10 @@ export function refusedForwardedHostLine(value: string, peer: string): string {
 /** Reads requests with one set of trusted proxies and one host list, and logs each set-aside host name once. */
 export interface ForwardedView {
   read(c: ForwardedRequestLike): ForwardedRequest
-  /** The client's address: the key of every per-address budget on the sign-in routes, and what the approval page shows. */
+  /**
+   * The client's address: what the approval page shows, and through budgetKey (public_gate.ts) the key of every
+   * per-address budget on the sign-in routes.
+   */
   clientAddress(c: ForwardedRequestLike): string
   /** Whether the client's connection is HTTPS, which decides a cookie's Secure flag. */
   isHttps(c: ForwardedRequestLike): boolean

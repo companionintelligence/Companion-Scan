@@ -354,7 +354,7 @@ import {
   setFallbackSessionSecret,
   signInEnabled,
 } from './portal_auth.ts'
-import { PUBLIC_GATE_LINE, publicGateOn, refuseInternetRequests } from './public_gate.ts'
+import { budgetKey, PUBLIC_GATE_LINE, publicGateOn, refuseInternetRequests } from './public_gate.ts'
 import { isAnotherAccounts, isAnotherAccountsWalk, isOwnedBy, ownerFromRecord, ownerOf, recordSessionOwner, type ScanOwner, wantsOwnOnly, withOwner } from './scan_owner.ts'
 import { sessionSecretAtBoot } from './session_secret.ts'
 import { keepSessionRevocationsIn } from './session_revocations.ts'
@@ -1471,7 +1471,8 @@ function isDecodeError(err: unknown): boolean {
 }
 
 // ── Phone-side console relay (?debug=remote pages POST here) ─────────────────
-// Keyed on the connection's address. A header the client sets (X-Forwarded-For) is not a key.
+// Keyed on the connection's address, an IPv6 one by its /64 (public_gate.ts budgetKey). A header the client sets
+// (X-Forwarded-For) is not a key.
 const clientLogLimiter = new HitLimiter(60, 60_000)
 // Most entries one POST may carry (the phone relay buffers 50 per flush), and the size at which
 // client-logs.jsonl rotates to client-logs.jsonl.1. Both take an env override. The fixed limits (a 16 KiB
@@ -1490,7 +1491,7 @@ const CLIENT_LOGS_MAX_BYTES = Number(process.env.CLIENT_LOGS_MAX_BYTES ?? '') ||
 app.post('/client-logs', async (c) => {
   const now = Date.now()
   const ip = remoteAddressOf(c.env)
-  if (!clientLogLimiter.allow(ip, now)) return c.json({ error: 'Rate limit exceeded' }, 429)
+  if (!clientLogLimiter.allow(budgetKey(ip), now)) return c.json({ error: 'Rate limit exceeded' }, 429)
 
   // Refused before it is read when declared over the body cap, and cut off there if it arrives without a length.
   const raw = await readTextCapped(c.req.raw, CLIENT_LOG_MAX_BODY_BYTES)
