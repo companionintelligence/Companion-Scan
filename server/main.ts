@@ -7264,11 +7264,14 @@ async function _runPanopticScanJob(slug: string, jobId: string, signal?: AbortSi
         applyCompletedJobToWorld(currentJob, current)
       } else if (result.status === 'skipped') {
         currentJob.status = 'completed'
-        currentJob.result = `Panoptic scan skipped: ${result.remediation ?? result.skippedReason ?? 'runtime unavailable'}`
+        // A skip names the interpreter or worker it looked for. The job is served to anyone who can read the world, so
+        // the path is cut to its file name (FN-118), as the floor plan's is. The manifest on disk keeps it whole.
+        const reason = result.skippedReason ? withoutServerPaths(result.skippedReason) : null
+        currentJob.result = `Panoptic scan skipped: ${result.remediation ?? reason ?? 'runtime unavailable'}`
         currentJob.artifacts = [{
           type: 'panoptic-skip',
           label: 'Panoptic runtime setup required',
-          metadata: { remediation: result.remediation ?? null, reason: result.skippedReason ?? null },
+          metadata: { remediation: result.remediation ?? null, reason },
         }]
       } else {
         currentJob.status = 'failed'

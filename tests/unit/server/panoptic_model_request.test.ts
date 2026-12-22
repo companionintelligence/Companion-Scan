@@ -12,7 +12,7 @@
 import { assert, assertEquals, assertFalse, assertStringIncludes } from './assert.ts'
 import { dedupeKeyFor } from '../../../server/world/job_request.ts'
 import { emptyGlb } from './georef_server_support.ts'
-import { defaultWorldTokens, startServer, waitForJob } from './server_core_harness.ts'
+import { defaultWorldTokens, type RunningServer, startServer, waitForJob } from './server_core_harness.ts'
 import { makeTempDir } from '../../../server/fs_util.ts'
 import * as fs from 'node:fs/promises'
 import { test } from 'node:test'
@@ -43,6 +43,24 @@ function failingInterpreter(root: string, argvFile: string): string {
   ].join('\n')
 }
 
+/** A session with one keyframe and the scan made from it, left where the server finds them at boot. */
+async function seedScan(dirs: { scansDir: string; sessionsDir: string }): Promise<void> {
+  await fs.mkdir(`${dirs.sessionsDir}/${SESSION}`, { recursive: true })
+  await fs.writeFile(`${dirs.sessionsDir}/${SESSION}/session.json`, JSON.stringify({ sessionId: SESSION }))
+  await fs.writeFile(`${dirs.sessionsDir}/${SESSION}/kf-00000.jpg`, 'x')
+  await fs.writeFile(`${dirs.scansDir}/${SCAN}`, emptyGlb())
+  await fs.writeFile(`${dirs.scansDir}/${SCAN.replace(/\.glb$/, '.json')}`, JSON.stringify({ sessionId: SESSION, name: 'Panoptic' }))
+}
+
+/** The seeded scan's id in the default world. */
+async function seededScanId(server: RunningServer): Promise<string> {
+  await defaultWorldTokens(server)
+  const rows = (await server.get('/worlds/default')).json<{ scans: Array<{ scanId: string; filename: string }> }>().scans
+  const scanId = rows.find((row) => row.filename === SCAN)?.scanId
+  assert(scanId, `the seeded scan is a row: ${JSON.stringify(rows)}\n${server.log()}`)
+  return scanId
+}
+
 test('panoptic-scan: a model named in the request is not the one the worker is given', async () => {
   // The venv and the worker checkout, outside the server's data folders as an install has them.
   const tools = await makeTempDir({ prefix: 'panoptic-tools-' })
@@ -57,22 +75,13 @@ test('panoptic-scan: a model named in the request is not the one the worker is g
       PANOPTIC_DIR: `${tools}/panoptic`,
       PANOPTIC_MODEL: OPERATOR_MODEL,
     },
-    async (dirs) => {
-      await fs.mkdir(`${dirs.sessionsDir}/${SESSION}`, { recursive: true })
-      await fs.writeFile(`${dirs.sessionsDir}/${SESSION}/session.json`, JSON.stringify({ sessionId: SESSION }))
-      await fs.writeFile(`${dirs.sessionsDir}/${SESSION}/kf-00000.jpg`, 'x')
-      await fs.writeFile(`${dirs.scansDir}/${SCAN}`, emptyGlb())
-      await fs.writeFile(`${dirs.scansDir}/${SCAN.replace(/\.glb$/, '.json')}`, JSON.stringify({ sessionId: SESSION, name: 'Panoptic' }))
-    },
+    seedScan,
   ).catch(async (error) => {
     await fs.rm(tools, { recursive: true }).catch(() => undefined)
     throw error
   })
   try {
-    await defaultWorldTokens(server)
-    const rows = (await server.get('/worlds/default')).json<{ scans: Array<{ scanId: string; filename: string }> }>().scans
-    const scanId = rows.find((row) => row.filename === SCAN)?.scanId
-    assert(scanId, `the seeded scan is a row: ${JSON.stringify(rows)}\n${server.log()}`)
+    const scanId = await seededScanId(server)
 
     const queued = await server.post('/worlds/default/jobs', { type: 'panoptic-scan', scanId, payload: { model: REQUESTED_MODEL } })
     assertEquals(queued.status, 202, `${queued.text}\n${server.log()}`)
@@ -96,6 +105,23 @@ test('panoptic-scan: a model named in the request is not the one the worker is g
   } finally {
     await server.stop()
     await fs.rm(tools, { recursive: true }).catch(() => undefined)
+  }
+})
+
+test('panoptic-scan: a skip names the interpreter it looked for by file name, not by its folder', async () => {
+  // The harness points PANOPTIC_PYTHON at a file that is not there, so the run is a skip that names it.
+  const server = await startServer({}, seedScan)
+  try {
+    const scanId = await seededScanId(server)
+    const queued = await server.post('/worlds/default/jobs', { type: 'panoptic-scan', scanId })
+    assertEquals(queued.status, 202, `${queued.text}\n${server.log()}`)
+    const job = await waitForJob(server, 'default', queued.json<{ jobId: string }>().jobId)
+    assertEquals(job.status, 'completed', `a missing interpreter is a skip: ${JSON.stringify(job)}\n${server.log()}`)
+    const skip = job.artifacts?.find((artifact) => artifact.type === 'panoptic-skip')
+    assertEquals(skip?.metadata?.['reason'], 'panoptic python not found or not executable: python', JSON.stringify(job))
+    assertFalse(JSON.stringify(job).includes(server.root), `the job names no server folder: ${JSON.stringify(job)}`)
+  } finally {
+    await server.stop()
   }
 })
 
