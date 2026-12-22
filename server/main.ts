@@ -117,7 +117,8 @@ import { BASEMAP_ENV_VAR, basemapFromEnv, basemapProblemText, tileProxyFromEnv }
 import { registerTileProxyRoutes } from './gis/tile_proxy.ts'
 import { fileTileCacheStore } from './gis/tile_cache_store.ts'
 import type { Job, JobStatus, OptimizeScanManifest } from './jobs.ts'
-import { optimizeScan } from './pipeline.ts'
+import { optimizeScanOnWorker } from './glb_worker.ts'
+import type { PipelineResult } from './pipeline.ts'
 import {
   isLostWorldJob,
   lostWorldJobs,
@@ -8741,9 +8742,16 @@ async function _runOptimizeScanJob(slug: string, jobId: string, signal?: AbortSi
     // are identical by construction — and deriving also works in the window
     // between an upload and `refreshWorldScans` adding the entry, where a
     // lookup would find nothing and silently stamp nothing.
-    const result = await optimizeScan(glb, { provenance: { scanId: scanIdFor(filename) } })
-    // optimizeScan (server/pipeline.ts) cannot stop part way; its outputs are not written once the deadline has passed.
-    stopIfOverdue(signal)
+    // On a worker thread (server/glb_worker.ts): the parse of a large JSON chunk and the transforms after it would hold
+    // this thread for seconds. The worker takes `glb`, which is empty afterwards. The pump's signal ends the worker, and
+    // nothing it made is written then.
+    const sourceBytes = glb.byteLength
+    let result: PipelineResult
+    try {
+      result = await optimizeScanOnWorker(glb, { provenance: { scanId: scanIdFor(filename) } }, signal)
+    } finally {
+      stopIfOverdue(signal)
+    }
     if (result.skipped) {
       // A file the optimizer must not touch (a Gaussian splat and nothing else): it stays as it was uploaded, and nothing is written
       // beside it, not even a copy of it under the optimized name. The job says so, as every runner that does nothing does.
@@ -8800,8 +8808,8 @@ async function _runOptimizeScanJob(slug: string, jobId: string, signal?: AbortSi
     }
     await fs.writeFile(`${SCANS_DIR}/${base}.manifest.json`, JSON.stringify(manifest, null, 2))
 
-    const ratio = result.optimized.bytes.byteLength / glb.byteLength
-    const note = `${(glb.byteLength / 1024).toFixed(0)} KB → ${(result.optimized.bytes.byteLength / 1024).toFixed(0)} KB (${Math.round(ratio * 100)}%)` +
+    const ratio = result.optimized.bytes.byteLength / sourceBytes
+    const note = `${(sourceBytes / 1024).toFixed(0)} KB → ${(result.optimized.bytes.byteLength / 1024).toFixed(0)} KB (${Math.round(ratio * 100)}%)` +
       (lodEntries.length ? ` + ${lodEntries.length} LODs` : '')
     console.log(`[world-jobs] ${filename}: ${note}`)
     // ── End ported section ────────────────────────────────────────────────

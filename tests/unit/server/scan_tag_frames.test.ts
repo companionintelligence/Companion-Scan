@@ -13,8 +13,11 @@ import { mat4Close } from '../../../src/world/mat4.ts'
 
 const IDENTITY = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
 
-/** Tags in both shapes under a moved group, a labelled child under one, and an older scan's tag keyed by its name. */
-async function glb(): Promise<Uint8Array> {
+/**
+ * Tags in both shapes under a moved group, a labelled child under one, and an older scan's tag keyed by its name. With
+ * `note`, the scene's extras hold a text that many characters long.
+ */
+async function glb(note = 0): Promise<Uint8Array> {
   const doc = new Document()
   const buffer = doc.createBuffer()
   const primitive = (mode: 0 | 1 | 4) => doc.createPrimitive().setMode(mode)
@@ -33,7 +36,8 @@ async function glb(): Promise<Uint8Array> {
     .addChild(doc.createNode().setMesh(mesh(4)).setScale([0.8, 0.8, 0.8])))
   // A scan exported before objectIds: no objectId, keyed by its node name.
   group.addChild(doc.createNode('Lamp_003').setExtras({ label: 'lamp' }).setTranslation([0, 0, -1]))
-  doc.createScene('scan').addChild(group)
+  const scene = doc.createScene('scan').addChild(group)
+  if (note > 0) scene.setExtras({ note: 'x'.repeat(note) })
   return new NodeIO().writeBinary(doc)
 }
 
@@ -86,4 +90,30 @@ test('readScanTagFrames reads the GLB the editor draws: the optimizer\'s when th
   const frames = await readScanTagFrames('/scans', 'room.glb', read)
   assert.ok(mat4Close(frames.get('Lamp_003')!.node, composeMat4([0, 0, -1], [0, 0, 0, 1], [1, 1, 1]), 1e-12))
   assert.ok(!mat4Close(frames.get('Lamp_003')!.parent, IDENTITY, 1e-12))
+})
+
+test('readScanTagFrames parses the GLB\'s JSON chunk on a worker, not on the thread that asks', async () => {
+  // The Memory push asks on the server's one thread, and a scan's chunk can take seconds to parse.
+  const long = 200_000
+  const bytes = await glb(long)
+  const read = {
+    readFile: async () => bytes,
+    readTextFile: async (): Promise<string> => { throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' }) },
+  }
+  const parsedHere: number[] = []
+  const parse = JSON.parse
+  JSON.parse = function (text: string, reviver?: (this: unknown, key: string, value: unknown) => unknown) {
+    if (typeof text === 'string' && text.length > long) parsedHere.push(text.length)
+    return parse.call(this, text, reviver)
+  }
+  let frames: Awaited<ReturnType<typeof readScanTagFrames>>
+  try {
+    frames = await readScanTagFrames('/scans', 'room.glb', read)
+  } finally {
+    JSON.parse = parse
+  }
+  assert.deepEqual(parsedHere, [], 'the chunk was not parsed on this thread')
+  assert.deepEqual([...frames.keys()].sort(), ['Lamp_003', 'b7e1c2d4-0f3a-4c5b-9e8d-7a6b5c4d3e2f', 'sofa_002'])
+  assert.deepEqual(frames, tagFramesOf(glbJson(bytes)!), 'the frames are the ones read here')
+  assert.equal(bytes.byteLength > long, true, 'the caller\'s bytes are left as they were')
 })
