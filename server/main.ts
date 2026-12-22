@@ -144,7 +144,7 @@ import {
 import { loadSessionIndex, sessionForScan, sessionsForTake, type SessionIndex } from './scan_index.ts'
 import { isClientId, isTakeId } from './take_id.ts'
 import { buildTakeSync, exchangeFailed } from './world/take_sync.ts'
-import { notModified, rangedResponse, readFileRange } from './http_range.ts'
+import { type FileBody, fileBody, notModified, rangedResponse, readFileRange } from './http_range.ts'
 import { isJsonContentType, photoUploadRefusal, readFormDataCapped, readTextCapped } from './wp-a-body.ts'
 import { HUB_APP_HOST_VARIABLES, hostAllowlist, hostGuard, hubAllowedHosts } from './host_check.ts'
 import { ingestUploadFailure, type StreamedForm, streamFormToDisk } from './multipart_stream.ts'
@@ -501,8 +501,7 @@ import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { runCommand, stopLeftoverProcessGroups, stopProcessGroupsOnExit } from './subprocess.ts'
 import { errorKind, isNotFound, readBytes } from './fs_util.ts'
-import { createReadStream, readFileSync, type Stats, statSync } from 'node:fs'
-import { Readable } from 'node:stream'
+import { readFileSync, type Stats, statSync } from 'node:fs'
 import { scopedToken, issueGrant, findGrant } from './world/agent_grants.ts'
 import { agentKeyFor, agentMcpTokens, agentMcpUnauthorized, handleAgentMcpRequest, type PlaceSource } from './agent_mcp/mcp_server.ts'
 import { handleAgentModelRequest } from './agent_mcp/model_export.ts'
@@ -1894,10 +1893,12 @@ async function servedScanLayers(c: Context, rawName: string): Promise<Response> 
 app.get('/scans/:filename/room.glb', async (c) => {
   const filename = safeScanName(c.req.param('filename'))
   if (!filename || !filename.endsWith('.glb') || isDerivedScanFile(filename)) return c.json({ error: 'Invalid filename' }, 400)
-  const data = await readBytes(`${SCANS_DIR}/${roomFile(filename)}`).catch(() => null)
-  if (!data || scanIsBeingDeleted(filename)) return c.json({ error: 'Room model not found' }, 404)
-  return new Response(data, { headers: {
+  // Sent as it is read, as the scan's own GLB is: a room model runs to 96 MiB (server/room/reconstruct.ts).
+  const file = await fileBody(`${SCANS_DIR}/${roomFile(filename)}`)
+  if (!file || scanIsBeingDeleted(filename)) return c.json({ error: 'Room model not found' }, 404)
+  return new Response(file.stream(), { headers: {
     'Content-Type': 'model/gltf-binary',
+    'Content-Length': String(file.stat.size),
     'Content-Disposition': 'attachment; filename="room.glb"',
     'Cache-Control': 'private, no-store',
     ...originResponseHeaders(c.req.header('origin'), ORIGIN_ALLOWLIST),
@@ -2212,13 +2213,9 @@ const SPLAT_ARTIFACT_MIME: Array<{ suffix: string; mime: string }> = [
  * browser ask again and get a 304 instead of the bytes.  */
 async function servedBinarySidecar(c: Context, path: string, contentType = 'application/octet-stream'): Promise<Response> {
   const missing = contentType === 'video/mp4' ? 'Video not found' : 'Splat artifact not found'
-  let stat: Stats
-  try {
-    stat = await fs.stat(path)
-  } catch {
-    return c.json({ error: missing }, 404)
-  }
-  if (!stat.isFile()) return c.json({ error: missing }, 404)
+  const file = await fileBody(path)
+  if (!file) return c.json({ error: missing }, 404)
+  const { stat } = file
   // no-cache: a browser revalidates on each use. The ETag makes that a 304 while the file is unchanged, and a file that a
   // retrain or a finish has replaced is never answered from the browser's own copy.
   const cacheControl = 'private, no-cache'
@@ -2238,7 +2235,7 @@ async function servedBinarySidecar(c: Context, path: string, contentType = 'appl
     cacheControl,
     extraHeaders: validators,
     readRange: (start, length) => readFileRange(path, start, length),
-    streamAll: () => Readable.toWeb(createReadStream(path)) as ReadableStream<Uint8Array>,
+    streamAll: file.stream,
   })
 }
 
@@ -2299,11 +2296,13 @@ app.get('/scans/:filename', async (c) => {
 async function scanGlbResponse(filename: string, origin: string | undefined): Promise<Response | null> {
   // A scan whose deletion has been asked for is served by neither route (server/scan_deletion.ts).
   if (scanIsBeingDeleted(filename)) return null
-  const data = await readBytes(`${SCANS_DIR}/${filename}`).catch(() => null)
-  if (!data) return null
-  return new Response(data, {
+  // Sent as it is read: an upload runs to 300 MB, and a copy held per download let a few slow ones fill the memory.
+  const file = await fileBody(`${SCANS_DIR}/${filename}`)
+  if (!file) return null
+  return new Response(file.stream(), {
     headers: {
       'Content-Type': 'model/gltf-binary',
+      'Content-Length': String(file.stat.size),
       'Content-Disposition': `attachment; filename="${filename}"`,
       ...originResponseHeaders(origin, ORIGIN_ALLOWLIST),
       // Behind a Companion session once sign-in is on, or a world's token, so no shared cache may keep it.
@@ -2868,20 +2867,19 @@ async function servedScanFolderFile(c: Context, base: string, frame: string): Pr
   if (crop && !isCropFileName(frame)) return c.json({ error: 'Invalid crop path' }, 400)
   if (!contentType) return c.json({ error: 'Invalid asset path' }, 400)
 
-  try {
-    const bytes = await readBytes(`${SCANS_DIR}/${base}/${frame}`)
-    return new Response(bytes, {
-      headers: {
-        'Content-Type': contentType,
-        // A sequence frame is immutable once written — a rebuild lands under a
-        // new job rather than editing in place. An asset's files are named by
-        // their job, and a job lands them once.
-        'Cache-Control': 'private, max-age=3600',
-      },
-    })
-  } catch {
-    return c.json({ error: 'Not found' }, 404)
-  }
+  // Sent as it is read: an asset's GLB runs to the scan upload cap, and a Place's view link reaches a sequence's frames.
+  const file = await fileBody(`${SCANS_DIR}/${base}/${frame}`)
+  if (!file) return c.json({ error: 'Not found' }, 404)
+  return new Response(file.stream(), {
+    headers: {
+      'Content-Type': contentType,
+      'Content-Length': String(file.stat.size),
+      // A sequence frame is immutable once written: a rebuild lands under a
+      // new job rather than editing in place. An asset's files are named by
+      // their job, and a job lands them once.
+      'Cache-Control': 'private, max-age=3600',
+    },
+  })
 }
 
 app.get('/sessions/:id/pose-track.json', async (c) => {
@@ -6388,6 +6386,39 @@ async function exportFileStat(path: string) {
 
 function exportFileGeneration(stat: import('node:fs').BigIntStats): string {
   return createHash('sha256').update([stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join('/')).digest('hex')
+}
+
+/**
+ * The sha256 of the world export at `path`, which GET /worlds/:slug/export.glb compares with its build record. It is kept
+ * against the file's generation (exportFileGeneration), so the file is read for it once, not on every download, until
+ * another export replaces it. `file` is the body the route made of `path`, and the digest is read through it. Null when
+ * the file at `path` is no longer the one fileBody found, or that read fails.
+ */
+const exportDigests = new Map<string, { generation: string; sha256: Promise<string> }>()
+async function exportDigest(path: string, file: FileBody): Promise<string | null> {
+  // After fileBody's look at the file. One replaced in between is refused here: a digest another request kept for the
+  // new file would otherwise vouch for it, and the body, still bound to the old one, would fail after the headers.
+  const stat = await exportFileStat(path).catch(() => null)
+  const found = file.stat
+  if (!stat || Number(stat.dev) !== found.dev || Number(stat.ino) !== found.ino || Number(stat.size) !== found.size) {
+    return null
+  }
+  const generation = exportFileGeneration(stat)
+  let known = exportDigests.get(path)
+  if (known?.generation !== generation) {
+    const sha256 = (async () => {
+      const hash = createHash('sha256')
+      for await (const chunk of file.stream()) hash.update(chunk)
+      return hash.digest('hex')
+    })()
+    known = { generation, sha256 }
+    // One entry a world, and none for a read that failed.
+    exportDigests.set(path, known)
+    sha256.catch(() => {
+      if (exportDigests.get(path) === known) exportDigests.delete(path)
+    })
+  }
+  return await known.sha256.catch(() => null)
 }
 
 async function exportFileStamp(path: string): Promise<string | null> {
@@ -9944,18 +9975,20 @@ app.get('/worlds/:slug/export.glb', async (c) => {
     }
     return c.json({ error: 'This export is no longer current. Build the Place again.' }, 409)
   }
-  const data = await readBytes(worldExportPath(slug)).catch(() => null)
-  if (!data) return c.json({ error: 'World export has not been built. Queue an export-world job for this world first.' }, 404)
+  const file = await fileBody(worldExportPath(slug))
+  if (!file) return c.json({ error: 'World export has not been built. Queue an export-world job for this world first.' }, 404)
   const revision = await exportSourceRevision(world, job?.payload?.['includeLayers'] === true).catch(() => null)
   if (!revision || build['sourceRevision'] !== revision) {
     return c.json({ error: 'This export is no longer current. Build the Place again.' }, 409)
   }
-  if (build['sha256'] !== createHash('sha256').update(data).digest('hex')) {
+  if (build['sha256'] !== await exportDigest(worldExportPath(slug), file)) {
     return c.json({ error: 'Another export replaced this file. Build the Place again.' }, 409)
   }
-  return new Response(data, {
+  // Sent as it is read, as a scan's GLB is.
+  return new Response(file.stream(), {
     headers: {
       'Content-Type': 'model/gltf-binary',
+      'Content-Length': String(file.stat.size),
       'Content-Disposition': `attachment; filename="${safeSlug(slug)}.world.glb"`,
       // Behind the world's token, so no shared cache may keep it. The same as GET /scans/:filename.
       'Cache-Control': 'private, no-store',
