@@ -119,6 +119,70 @@ test('an obstructed patch needs side motion and independent support, even after 
   assert.equal(guide.update(read())!.done,true)
 })
 
+test('two distinct blocked views suggest another angle or Skip and never count as a confirmed pair', () => {
+  const { take, read, guide } = setup()
+  take({pose:pose(6)})
+  const target = guide.update(read())!.patch!
+  const obstructed = depth(1)
+  take({pose:pose(.45),coverageDepth:obstructed})
+  take({pose:pose(.46),coverageDepth:obstructed})
+  // A duplicate response or repeating the same view cannot count twice.
+  take({pose:pose(-.45),requested:2,coverageDepth:obstructed})
+  assert.equal(guide.update(read())!.progress?.repeatedBlock,undefined)
+  take({pose:pose(-.45),coverageDepth:obstructed})
+  take({pose:pose()})
+  const attempt = guide.update(read())!
+  assert.deepEqual(attempt.progress,{target:'wall',state:'pending',repeatedBlock:true})
+  assert.equal(attempt.patch,target)
+  assert.equal(attempt.done,false)
+  assert.equal(attempt.canSkip,true)
+  assert.match(attempt.title,/another angle or skip/i)
+  assert.match(attempt.detail,/blocked twice/)
+  take({pose:pose(),coverageDepth:depth(4)})
+  const recovered = guide.update(read())!
+  assert.equal(recovered.done,true)
+  assert.deepEqual(recovered.progress,{target:'wall',state:'support'})
+})
+
+test('two unclear depth returns prompt a different view without claiming an obstruction', () => {
+  const { take, read, guide } = setup()
+  take({pose:pose(6)})
+  const target = guide.update(read())!.patch!
+  take({pose:pose(.45),coverageDepth:depth(0)})
+  take({pose:pose(-.45),coverageDepth:depth(0)})
+  const attempt = guide.update(read())!
+  assert.deepEqual(attempt.progress,{target:'wall',state:'pending'})
+  assert.equal(attempt.done,false)
+  assert.equal(attempt.patch,target)
+  assert.match(attempt.title,/another angle or skip/i)
+  assert.match(attempt.detail,/Depth unclear/)
+  guide.next(true)
+  assert.notEqual(guide.update(read())!.patch?.key,target.key)
+})
+
+test('small foreground offsets need every focused ray before diagnosing a repeated block', () => {
+  // Ten centimetres at four metres is inside the coarse-grid tolerance but
+  // twice as large as a typical residual for a wall this far away.
+  const plane = wall('far')
+  const probe = (offset: number, key = 'pin') => {
+    const photos = [-.4,.4].map((x,i) => {
+      const hit = {u:lens.cx - x*lens.fx/4,v:lens.cy,depthM:4,key:i ? key : 'pin'}
+      const meters = new Float32Array(128*96).fill(3.9)
+      if (i) meters[48*128+Math.floor(hit.u/5)] = offset
+      const grid = coverageDepth({width:128,height:96,meters,registration:'color-frame',intrinsics:lens},lens,hit)
+      return {requested:i+2,pose:pose(x),grid,intrinsics:lens}
+    })
+    return rescanPatches([plane],photos,2,'run',3,pose()).check({
+      key:'pin',label:'wall',planeId:plane.id,epoch:2,run:'run',point:plane.pose.position,since:1,need:'frame',
+    })
+  }
+  assert.equal(probe(3.9).repeatedBlock,true)
+  for (const result of [probe(0),probe(4),probe(3.9,'other')]) {
+    assert.ok(!result.done)
+    assert.ok(!result.repeatedBlock)
+  }
+})
+
 test('revisions never shift a target onto a different wall or an unsupported epoch', () => {
   const { take, read, guide, views } = setup()
   take()

@@ -138,7 +138,11 @@ export async function confirm(page, folder, room, input, rows, registered) {
     if (result.done) {
       assert(!result.pinned && result.evidence === 'depth' && result.state === 'support')
     } else assert(result.pinned, 'opposite sidestep lost the selected patch')
-    await writeFile(join(folder, 'opposite.json'), JSON.stringify({...retry.row, file:'opposite.jpg'}, null, 2) + '\n')
+    if (result.repeatedBlock) {
+      assert(!result.done && result.state === 'pending' && result.pinned)
+      assert.match(result.title, /another angle or skip/i)
+    }
+    await writeFile(join(folder, 'opposite.json'), JSON.stringify({ ...retry.row, file: 'opposite.jpg' }, null, 2) + '\n')
     followUp = { ...result, inspection: retry.counts, offsetM: -0.45 }
   }
   await writeFile(join(folder, 'first.jpg'), first.bytes)

@@ -24,7 +24,7 @@ export interface PatchSource {
   /** Pin an inset on the named surface as soon as the runtime maps it. */
   locate?(label: string, since: number): RescanPatch | undefined
   choose(skip: ReadonlySet<string>): RescanPatch | undefined
-  check(patch: RescanPatch): { title: string, detail: string, done?: boolean, changed?: boolean, evidence?: 'image' | 'angles' | 'depth', photo?: number }
+  check(patch: RescanPatch): { title: string, detail: string, done?: boolean, changed?: boolean, repeatedBlock?: boolean, evidence?: 'image' | 'angles' | 'depth', photo?: number }
 }
 
 // Intersect the open segment with each mapped polygon, in its local XZ
@@ -55,7 +55,7 @@ function sighting(lens: PhotoLens, target: Vec3, planes: readonly ScenePlane[], 
   if (pin && grid.focus) {
     if (grid.focus.key !== pin.key || Math.floor(x*grid.focus.width) !== grid.focus.x ||
         Math.floor(y*grid.focus.height) !== grid.focus.y) return 'uncertain'
-    return supportsSurface(grid.focus,grid.lens,lens.pose,hit,pin.surface) ? 'supported' : 'uncertain'
+    return surfaceSighting(grid.focus,grid.lens,lens.pose,hit,pin.surface)
   }
   const cell = Math.floor(y * grid.height) * grid.width + Math.floor(x * grid.width)
   if (grid.mixed[cell >> 3]! & (1 << (cell & 7))) return 'uncertain'
@@ -67,7 +67,7 @@ function sighting(lens: PhotoLens, target: Vec3, planes: readonly ScenePlane[], 
 // A sloping wall can span a large depth range in one coarse cell. Require
 // all 25 native samples to match the mapped plane along their own rays.
 // No plane fitting from these pixels, hole filling or average across edges.
-function supportsSurface(focus: NonNullable<CoverageDepth['focus']>, k: CoverageDepth['lens'],
+function surfaceSighting(focus: NonNullable<CoverageDepth['focus']>, k: CoverageDepth['lens'],
   camera: Pose, hit: FramePixel, plane: ScenePlane) {
   const normal = planeNormal(plane.pose)
   const n = rotateInverse(camera.rotation, normal)
@@ -78,12 +78,17 @@ function supportsSurface(focus: NonNullable<CoverageDepth['focus']>, k: Coverage
   }
   const matches = (m: number, z: number) =>
     m >= .12 && m <= 16 && z >= .12 && z <= 16 && Math.abs(m-z) <= Math.max(.025, .01*z)
-  if (!matches(hit.depthM,expected(hit.u,hit.v))) return false
+  if (!matches(hit.depthM,expected(hit.u,hit.v))) return 'uncertain'
+  let supported = true, foreground = true
   for (let b=-2; b<=2; b++) for (let a=-2; a<=2; a++) {
     const u = (focus.x+a+.5)*k.width/focus.width, v = (focus.y+b+.5)*k.height/focus.height
-    if (!matches(focus.mm[(b+2)*5+a+2]!/1000,expected(u,v))) return false
+    const m = focus.mm[(b+2)*5+a+2]! / 1000, z = expected(u,v)
+    if (!matches(m,z)) supported = false
+    // The foreground diagnosis also needs all 25 rays. A hole, edge or
+    // modest calibration residual should remain "depth unclear".
+    if (!(m >= .12 && z <= 16 && z-m > Math.max(.05,.02*z))) foreground = false
   }
-  return true
+  return supported ? 'supported' : foreground ? 'blocked' : 'uncertain'
 }
 
 function photoNumber(lens: PhotoLens) {
@@ -203,14 +208,27 @@ export function rescanPatches(
       }
       let blocked = target.need === 'obstructed' ? target.origin : undefined
       let unsure = false, obstructed = false
+      let obstruction: PhotoLens | undefined, failed: PhotoLens | undefined
+      let repeatedBlock = false, repeatedFailure = false
       let first: PhotoLens | undefined, second: PhotoLens | undefined
       // The anchor view can itself become occluded as the room map grows.
       const anchor = target.need === 'angle' && target.origin && !hidden(target.origin, target.point, surfaces())
         ? target.origin : undefined
       for (const lens of lenses) {
         if (lens.requested === undefined || !Number.isSafeInteger(lens.requested) || lens.requested <= target.since) continue
+        if (lens.grid?.focus && lens.grid.focus.key !== target.key) continue
         const seen = sighting(lens, target.point, surfaces(), {surface:plane, key:target.key})
         if (!seen) continue
+        if (seen === 'hidden' || seen === 'blocked' || seen === 'uncertain') {
+          const separate = (prior: PhotoLens) => prior.requested !== lens.requested &&
+            sideView(target.point, prior.pose.position, lens.pose.position)
+          failed ??= lens
+          if (separate(failed)) repeatedFailure = true
+          if (seen !== 'uncertain') {
+            obstruction ??= lens
+            if (separate(obstruction)) repeatedBlock = true
+          }
+        }
         if (seen === 'hidden') { obstructed = true; continue }
         if (seen === 'blocked') { blocked ??= lens.pose.position; continue }
         if (seen === 'uncertain' || (blocked && seen !== 'supported')) { unsure = true; continue }
@@ -225,6 +243,11 @@ export function rescanPatches(
         if (anchor || (first && first.requested !== lens.requested && sideView(target.point, first.pose.position, lens.pose.position)))
           second ??= lens
         first ??= lens
+      }
+      if (repeatedBlock || (repeatedFailure && (!second || blocked))) return {
+        title: 'Try another angle or skip.',
+        detail: target.label + (repeatedBlock ? ' · View blocked twice' : ' · Depth unclear'),
+        ...(repeatedBlock ? { repeatedBlock: true } : {}),
       }
       if (second && !blocked) return {
         title: 'Second angle saved',
