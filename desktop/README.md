@@ -109,6 +109,12 @@ is the scanner link the server gave, with its key, as the share codes are.
 - A request must name this computer (an IP address, `localhost` or its own host name), and one
   that says where it comes from must come from the served page itself
   (`src-tauri/src/phone_server.rs`).
+- A tunnel on this computer in front of it (ngrok, Caddy) names its client in `X-Forwarded-For` or
+  `X-Real-IP`. Both go on to the Scan server, the first as `X-Scan-Caller-Forwarded-For`. A Scan
+  server with `SCAN_REQUIRE_AUTH=public` refuses an internet client named there. Sign-in and its
+  limits still count the address that connected to the app. No other site may show the served
+  pages in a frame (the tests `a_tunnels_client_goes_on_beside_the_address_that_connected` and
+  `no_other_site_may_frame_a_file_of_the_bundle` in `src-tauri/src/phone_server.rs`).
 - A server that asks people to sign in cannot be signed in to through it, and the served
   scanner has no service worker: uploads wait in the page's own queue while the network is away.
 
