@@ -3,15 +3,19 @@
  * 2026-12-02 iOS review).
  *
  * `Response.formData()` (readFormDataCapped in server/wp-a-body.ts) holds a whole body in memory until its last byte
- * has arrived. For POST /ingest-video and /ingest-photos that was up to 1.5 GB an upload. Here the next chunk is read
- * only once the last one is on disk, so a slow disk slows the sender down instead of filling memory. What one upload
+ * has arrived, then parses it in one go on the server's one thread. For POST /ingest-video and /ingest-photos that was
+ * up to 1.5 GB an upload. POST /upload-scan reads its body here too (server/scan_upload_form.ts). Here the next chunk
+ * is read only once the last one is on disk, so a slow disk slows the sender down instead of filling memory. What one upload
  * holds in memory is set by its options, not by its size: a chunk or two of the body, the first value of each text
- * field asked for (each under `maxFieldBytes`), and a record of a few hundred bytes for each file written and for each
- * field name the file parts used, of which there are at most `maxParts`. A repeat of a kept field is read and dropped,
+ * field asked for (each under `maxFieldBytes`), each file part `memoryTarget` keeps (each under the cap it gives), and a
+ * record of a few hundred bytes for each file written and for each field name the file parts used, of which there are
+ * at most `maxParts`. A repeat of a kept field is read and dropped,
  * as a field nobody asked for is, and a part's field name, file name and type are kept to their first 255 characters.
  *
- * The caller names the text fields it reads. As each file part starts, the caller says where it goes: a path, or null
- * to count the part's bytes and keep none. A written part that passes `maxFileBytes` is cut off there and its file
+ * The caller names the text fields it reads, and is told for each of them whether its first part was text or a file, as
+ * FormData.get would give it. As each file part starts, the caller says where it goes: a path, or null to count the
+ * part's bytes and keep none. A caller may keep a small file part in memory instead, up to a size it names
+ * (`memoryTarget`), so many small parts cost no file each. A written part that passes `maxFileBytes` is cut off there and its file
  * removed, and the rest of its bytes are still counted, so the caller can say how large it was (`tally`). The body is
  * refused past `maxBytes` (by its declared length before a byte is read, otherwise as it arrives), past `maxParts`
  * parts, when nothing arrives for `idleMs`, when it arrives slower on average than `minBytesPerSecond` once
@@ -104,6 +108,12 @@ export interface FilePart extends FilePartStart {
   size: number
 }
 
+/** A file part kept in memory (`memoryTarget`): how many bytes it carried, and those bytes, or null past its cap. */
+export interface MemoryFilePart extends FilePartStart {
+  size: number
+  bytes: Uint8Array | null
+}
+
 /** The file parts sent under one field name, written or not: how many, and the bytes of the largest. */
 export interface FileTally {
   count: number
@@ -119,11 +129,16 @@ export interface StreamFormOptions {
   fields: readonly string[]
   /** Where a file part is written, or null to count its bytes and keep none. Asked as each part starts. */
   fileTarget: (part: FilePartStart) => string | null
+  /**
+   * The most bytes of a file part to keep in memory instead, or null to leave the part to `fileTarget`. Asked first,
+   * as each part starts. A part past its cap keeps no bytes and is only counted. Default: none is kept in memory.
+   */
+  memoryTarget?: (part: FilePartStart) => number | null
   /** Most bytes one written file part may hold. Default: no cap but `maxBytes`. */
   maxFileBytes?: number
   /** Most bytes one kept text field may hold. Default DEFAULT_MAX_FIELD_BYTES. */
   maxFieldBytes?: number
-  /** Longest wait for the next piece of the body, in milliseconds. Default DEFAULT_IDLE_MS. */
+  /** Longest wait for the next piece of the body, in milliseconds, or Infinity for no limit. Default DEFAULT_IDLE_MS. */
   idleMs?: number
   /** Slowest average the body may arrive at, in bytes a second, once `rateGraceMs` have passed. Default DEFAULT_MIN_BYTES_PER_SECOND. */
   minBytesPerSecond?: number
@@ -166,13 +181,32 @@ function kept(text: string): string {
 export class StreamedForm {
   /** The file parts written, in the order sent. */
   readonly files: readonly FilePart[]
+  /** The file parts kept in memory (`memoryTarget`), in the order sent. */
+  readonly inMemory: readonly MemoryFilePart[]
   readonly #fields: ReadonlyMap<string, string>
   readonly #tallies: ReadonlyMap<string, FileTally>
+  readonly #firstKinds: ReadonlyMap<string, 'text' | 'file'>
 
-  constructor(fields: ReadonlyMap<string, string>, files: readonly FilePart[], tallies: ReadonlyMap<string, FileTally>) {
+  constructor(
+    fields: ReadonlyMap<string, string>,
+    files: readonly FilePart[],
+    tallies: ReadonlyMap<string, FileTally>,
+    inMemory: readonly MemoryFilePart[] = [],
+    firstKinds: ReadonlyMap<string, 'text' | 'file'> = new Map(),
+  ) {
     this.#fields = fields
     this.files = files
     this.#tallies = tallies
+    this.inMemory = inMemory
+    this.#firstKinds = firstKinds
+  }
+
+  /**
+   * Whether the first part sent under `name`, one of the text fields asked for, was text or a file, or null when none
+   * was sent. FormData.get gives that first part, so a caller can tell a field sent as a file from one not sent.
+   */
+  firstPart(name: string): 'text' | 'file' | null {
+    return this.#firstKinds.get(name) ?? null
   }
 
   /** The first value sent for a kept text field, or null, as FormData.get gives a text field. */
@@ -250,6 +284,7 @@ type OpenPart =
   | { kind: 'none' }
   | { kind: 'field'; name: string; keep: boolean; size: number; chunks: Buffer[] }
   | { kind: 'file'; start: FilePartStart; path: string | null; handle: fs.FileHandle | null; size: number }
+  | { kind: 'memory'; start: FilePartStart; cap: number; size: number; chunks: Buffer[] | null }
 
 /** The parser: bytes in, parts out, one state at a time. */
 class PartWriter {
@@ -259,7 +294,9 @@ class PartWriter {
   readonly #wanted: ReadonlySet<string>
   readonly #fields = new Map<string, string>()
   readonly #files: FilePart[] = []
+  readonly #inMemory: MemoryFilePart[] = []
   readonly #tallies = new Map<string, FileTally>()
+  readonly #firstKinds = new Map<string, 'text' | 'file'>()
   /** Every path written and not yet removed. */
   readonly #written = new Set<string>()
   #parts = 0
@@ -284,7 +321,7 @@ class PartWriter {
   async finish(): Promise<StreamedForm> {
     await this.#drain()
     if (this.#state !== 'epilogue') throw new MultipartRefusal('malformed', 'the body ended before its closing boundary')
-    return new StreamedForm(this.#fields, this.#files, this.#tallies)
+    return new StreamedForm(this.#fields, this.#files, this.#tallies, this.#inMemory, this.#firstKinds)
   }
 
   /** Closes the file being written and removes every file written. */
@@ -373,6 +410,7 @@ class PartWriter {
       this.#part = { kind: 'field', name: '', keep: false, size: 0, chunks: [] }
       return
     }
+    if (this.#wanted.has(name) && !this.#firstKinds.has(name)) this.#firstKinds.set(name, filename === undefined ? 'text' : 'file')
     if (filename === undefined) {
       // Only the first value of a kept field is kept, as FormData.get gives it, so a body that repeats one holds no more.
       const keep = this.#wanted.has(name) && !this.#fields.has(name)
@@ -380,6 +418,11 @@ class PartWriter {
       return
     }
     const start: FilePartStart = { field: name, filename, contentType: headers.get('content-type') ?? '' }
+    const cap = this.#options.memoryTarget?.(start) ?? null
+    if (cap !== null) {
+      this.#part = { kind: 'memory', start, cap, size: 0, chunks: [] }
+      return
+    }
     const path = this.#options.fileTarget(start)
     let handle: fs.FileHandle | null = null
     if (path !== null) {
@@ -399,6 +442,12 @@ class PartWriter {
         throw new MultipartRefusal('field-too-large', `the ${part.name} field is over ${this.#maxFieldBytes} bytes`)
       }
       part.chunks.push(Buffer.from(bytes))
+    } else if (part.kind === 'memory') {
+      part.size += bytes.length
+      if (!part.chunks) return
+      // Past its cap the part keeps nothing, and the rest of it is only counted.
+      if (part.size > part.cap) part.chunks = null
+      else part.chunks.push(Buffer.from(bytes))
     } else if (part.kind === 'file') {
       part.size += bytes.length
       if (!part.handle) return
@@ -421,13 +470,16 @@ class PartWriter {
   async #endPart(): Promise<void> {
     const part = this.#part
     this.#part = { kind: 'none' }
-    if (part.kind === 'file') {
-      if (part.handle) await part.handle.close()
+    if (part.kind === 'file' || part.kind === 'memory') {
       const field = kept(part.start.field)
       const tally = this.#tallies.get(field) ?? { count: 0, largest: 0 }
       tally.count += 1
       tally.largest = Math.max(tally.largest, part.size)
       this.#tallies.set(field, tally)
+    }
+    if (part.kind === 'file') {
+      if (part.handle) await part.handle.close()
+      const field = kept(part.start.field)
       if (part.path !== null) {
         this.#files.push({
           field,
@@ -437,6 +489,14 @@ class PartWriter {
           size: part.size,
         })
       }
+    } else if (part.kind === 'memory') {
+      this.#inMemory.push({
+        field: kept(part.start.field),
+        filename: kept(part.start.filename),
+        contentType: kept(part.start.contentType),
+        size: part.size,
+        bytes: part.chunks ? new Uint8Array(Buffer.concat(part.chunks)) : null,
+      })
     } else if (part.kind === 'field' && part.keep) {
       this.#fields.set(part.name, Buffer.concat(part.chunks).toString('utf8'))
     }
@@ -450,7 +510,7 @@ async function readWithin(
   timedOut: () => MultipartRefusal,
 ) {
   let timer: ReturnType<typeof setTimeout> | undefined
-  const timeout = new Promise<never>((_, reject) => {
+  const timeout = !Number.isFinite(ms) ? null : new Promise<never>((_, reject) => {
     // Node rounds fractional timer delays down. A timer can wake before the
     // grace period has elapsed. Keep the same read and verify the deadline.
     const deadline = performance.now() + ms
@@ -462,7 +522,7 @@ async function readWithin(
     timer = setTimeout(check, Math.ceil(ms))
   })
   try {
-    return await Promise.race([reader.read(), timeout])
+    return await (timeout ? Promise.race([reader.read(), timeout]) : reader.read())
   } catch (err) {
     if (err instanceof MultipartRefusal) throw err
     // The sender went away, or the connection failed, partway through.

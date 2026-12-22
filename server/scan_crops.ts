@@ -27,15 +27,27 @@ export const MAX_CROP_BYTES = 512 * 1024
 
 const isJpeg = (bytes: Uint8Array) => bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff
 
+/** A part of an upload as the crops are read from it: its text, or a file's size and a way to read its bytes. */
+export type CropPart = string | { size: number; arrayBuffer(): Promise<ArrayBuffer> }
+
 /**
  * The crops of an upload's form, by objectId, and why any part was left out. A part is kept when its name is a safe
  * objectId, it is a file of at most MAX_CROP_BYTES and it is a JPEG; at most MAX_CROPS are kept. A refused crop never
  * refuses the scan: the GLB is the upload, its pictures are extra.
  */
 export async function cropsOfForm(form: FormData): Promise<{ crops: Map<string, Uint8Array>; refused: string[] }> {
+  return cropsOfParts(form.entries())
+}
+
+/**
+ * cropsOfForm, of an upload's parts in the order they were sent, as `[field name, part]`. A file's bytes are read only
+ * when nothing else refuses it. /upload-scan reads its body as it arrives (server/scan_upload_form.ts) and passes the
+ * file parts it kept in memory.
+ */
+export async function cropsOfParts(parts: Iterable<[string, CropPart]>): Promise<{ crops: Map<string, Uint8Array>; refused: string[] }> {
   const crops = new Map<string, Uint8Array>()
   const refused: string[] = []
-  for (const [field, value] of form.entries()) {
+  for (const [field, value] of parts) {
     if (!field.startsWith(CROP_FIELD_PREFIX)) continue
     const objectId = field.slice(CROP_FIELD_PREFIX.length)
     const problem = !CROP_ID.test(objectId) ? 'not an objectId'
@@ -48,7 +60,7 @@ export async function cropsOfForm(form: FormData): Promise<{ crops: Map<string, 
       refused.push(`${field.slice(0, 120)}: ${problem}`)
       continue
     }
-    const bytes = new Uint8Array(await (value as Blob).arrayBuffer())
+    const bytes = new Uint8Array(await (value as Exclude<CropPart, string>).arrayBuffer())
     if (!isJpeg(bytes)) {
       refused.push(`${field}: not a JPEG`)
       continue

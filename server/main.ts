@@ -408,7 +408,8 @@ import { ScanReplacements, mergeReplacementSidecar, scanReplacedByUpload } from 
 import { hasReplacementProof, recordReplacementProof, ScanUploadReplays, type UploadClaim, UPLOAD_KEY_HEADER, UPLOAD_REPLAYED_HEADER, uploadReplayKey } from './scan_upload_replay.ts'
 import { ROOM_PLAN_SUFFIX, uploadedRoomPlan } from './room_plan.ts'
 import { ROOM_PLAN_PART } from '../src/world/room-plan.ts'
-import { CROPS_DIR_SUFFIX, cropsOfForm, glbWithCropsAt, isCropFileName } from './scan_crops.ts'
+import { CROPS_DIR_SUFFIX, glbWithCropsAt, isCropFileName } from './scan_crops.ts'
+import { readScanUploadForm } from './scan_upload_form.ts'
 import { patchesAfterScanRemoval } from './world/scan_removal_patches.ts'
 import { calibrationEvidenceFromMeta } from './calibration_fields.ts'
 import { scanSourceChanged, scanSourceFromMeta } from './scan_source_fields.ts'
@@ -1571,10 +1572,17 @@ app.post('/upload-scan', async (c) => {
   // Read before the upload, which can outlast a Portal token of an hour (LOGIN-08).
   const owner = await requestOwner(c)
   if (!destinationMatches(c, owner)) return c.json({ error: 'Return to the original scan account.' }, 403)
-  const form = await readFormDataCapped(c.req.raw, UPLOAD_MAX_SCAN_BYTES)
+  // Read as it arrives, the scan file through the scans folder's tmp/, so a large body never holds this thread while it
+  // is parsed. The same answers as Response.formData() gave (server/scan_upload_form.ts).
+  const form = await readScanUploadForm(c.req.raw, {
+    maxBytes: UPLOAD_MAX_SCAN_BYTES,
+    tmpDir: `${SCANS_DIR}/${INGEST_TMP_DIR}`,
+    fileField: 'file',
+    textFields: ['metadata', ROOM_PLAN_PART],
+  })
   if (!form) return c.json({ error: `scan exceeds ${UPLOAD_MAX_SCAN_BYTES} bytes`, maxBytes: UPLOAD_MAX_SCAN_BYTES }, 413)
   const file = form.get('file')
-  if (!file || !(file instanceof File)) {
+  if (!file || typeof file === 'string') {
     console.warn('[server] /upload-scan: Missing file field')
     return c.json({ error: 'Missing file field (expected .glb)' }, 400)
   }
@@ -1608,7 +1616,7 @@ app.post('/upload-scan', async (c) => {
     const roomRaw = form.get(ROOM_PLAN_PART)
     // A repeat of an upload this server stored, whose reply was lost on the way back, gets that upload's reply, and
     // nothing is stored or queued again (server/scan_upload_replay.ts).
-    const { crops, refused: cropsRefused } = await cropsOfForm(form)
+    const { crops, refused: cropsRefused } = await form.crops()
     const replayKey = uploadReplayKey(
       c.req.header(UPLOAD_KEY_HEADER),
       new Uint8Array(buffer),
