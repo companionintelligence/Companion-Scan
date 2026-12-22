@@ -79,16 +79,24 @@ function pingFloodCutAfter(port: number, path: string, limitMs: number): Promise
         done = true
         clearTimeout(timer)
         socket.destroy()
-        resolve(cutAfterMs)
+        // A cut noticed only after the limit is not one: the server held the socket open for the whole flood.
+        resolve(cutAfterMs !== null && cutAfterMs <= limitMs ? cutAfterMs : null)
       }
       const timer = setTimeout(() => finish(null), limitMs)
       // Nothing is read from here on, so the server's pongs back up on its side of the connection.
       socket.pause()
       socket.on('error', () => finish(Date.now() - started))
       socket.on('close', () => finish(Date.now() - started))
+      // While the server keeps up with the pings, write() never asks to wait. A loop that stopped only for 'drain' would
+      // then never give the timer above a turn, so the pings go out in batches with a turn of the event loop between.
       const send = (): void => {
-        while (!done && socket.write(frame)) { /* until the socket asks to wait */ }
-        if (!done) socket.once('drain', send)
+        for (let sent = 0; sent < 1000 && !done; sent++) {
+          if (!socket.write(frame)) {
+            socket.once('drain', send)
+            return
+          }
+        }
+        if (!done) setImmediate(send)
       }
       send()
     })
@@ -118,6 +126,9 @@ test('a client on /events that sends pings and never reads the pongs is cut off 
   try {
     const cutAfterMs = await pingFloodCutAfter(server.port, '/events', 10_000)
     assert(cutAfterMs !== null, `the socket was still open after 10 s of pings\n${server.log()}`)
+    // A server that ran out of memory and died drops the socket too. The cut counts only if the server is still up.
+    const after = await upgradeStatus(server.port, '/events').catch((err: Error) => err.message)
+    assertEquals(after, 101, `the server stopped answering after the flood\n${server.log()}`)
   } finally {
     await server.stop()
   }
