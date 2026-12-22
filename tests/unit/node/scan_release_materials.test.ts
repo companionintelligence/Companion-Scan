@@ -29,7 +29,11 @@ test('store drafts include a server choice and fit the release kit field budgets
 })
 
 test('listing drafts separate preview, capture and conditional processing claims', () => {
-  assert.equal(listings.meta_horizon.appName, 'Scan for Quest')
+  // The storefront title and installed app label differ.
+  assert.equal(listings.meta_horizon.appName, 'Companion Scan')
+  assert.match(read('../meta/app/src/main/AndroidManifest.xml'), /android:label="Scan for Quest"/)
+  assert.match(listings.meta_horizon.description, /Start \+ room[\s\S]+Photos only[\s\S]+Stop & save/)
+  assert.doesNotMatch(listings.meta_horizon.description, /Add room/i)
   assert.equal(listings.microsoft_store_and_desktop.appName, 'Companion Scan Editor')
   for (const key of ['apple_app_store', 'google_play', 'pico']) {
     assert.equal(listings[key].appName, 'Companion Scan')
@@ -37,12 +41,22 @@ test('listing drafts separate preview, capture and conditional processing claims
   for (const key of ['apple_app_store', 'google_play']) {
     assert.match(listings[key].description, /location is optional/i)
     assert.match(listings[key].releaseNotes, /first minute/i)
+    assert.match(listings[key].releaseNotes, /second photo.*depth uncertain/i)
   }
   assert.match(listings.pico.description, /practice room/i)
   // The sample panorama opens Scene, Depth and Mesh. A saved plan is a different flow.
   assert.doesNotMatch(JSON.stringify(listings.pico), /floor[ -]?plan/i)
   assert.match(listings.pico.description, /WebXR[\s\S]+without providing camera images/i)
   assert.match(listings.microsoft_store_and_desktop.description, /when a compatible server.*Gaussian splat/i)
+})
+
+test('Quest listing checks the tighter long description budget', () => {
+  const input = structuredClone(drafts)
+  const lead = 'Companion-hosted or self-hosted '
+  input.meta_horizon.description = lead.padEnd(1500, 'a')
+  reviewFields(input)
+  input.meta_horizon.description += 'b'
+  assert.throws(() => reviewFields(input), /exceeds the review budget/)
 })
 
 test('the Scan Web manifest, previews and structured descriptions agree', () => {
@@ -68,6 +82,18 @@ test('listing checks reject malformed fields, private review notes and multibyte
   ]) {
     assert.throws(() => reviewFields({ ...drafts, apple_app_store: { ...drafts.apple_app_store, ...changes } }))
   }
+})
+
+test('Apple keywords have separate term and total byte limits', () => {
+  const review = (keywords: string) => reviewFields({
+    ...drafts, apple_app_store: { ...drafts.apple_app_store, keywords },
+  })
+  for (const value of ['tools,AR', 'tools,éé', 'tools,👩‍💻x', 'room,,tags', 'room, room', 'room,ROOM', 'café,cafe\u0301']) {
+    assert.throws(() => review(value), /keywords/)
+  }
+  assert.doesNotThrow(() => review('floor plan,office'))
+  assert.doesNotThrow(() => review('é'.repeat(50)))
+  assert.throws(() => review('é'.repeat(50) + 'a'), /exceeds the review budget/)
 })
 
 test('offline listing handoff preserves exact copy, separates holds and refuses to overwrite', () => {
