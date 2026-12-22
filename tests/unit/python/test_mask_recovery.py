@@ -4,15 +4,16 @@ import io
 from pathlib import Path
 import sys
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import numpy as np
 from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts"))
-from grounded_sam2_worker import PhotoEmbeddings, encode_instance
+from grounded_sam2_worker import PhotoEmbeddings, detect_batch, encode_instance, staged_detail
 from mask_recovery import (_can_add, _can_refine, _can_segment, _foliage, _local_tracks, _packed, _refine, apply,
-                           bitmap, foliage_crop, inspect_crop, retry_queries, revisit, select, terrain_crop)
+                           bitmap, foliage_crop, inspect_crop, retry_queries, revisit, select,
+                           staged_foliage_crops, terrain_crop)
 
 
 def item(label, x, y, width, height, score=.4):
@@ -127,6 +128,66 @@ class MaskRecoveryTests(unittest.TestCase):
             self.assertEqual(result["detail"]["parentBox"], source["bboxPx"])
             attempt(gray)
             self.assertEqual(len(photo["instances"]), 2)
+
+    def test_staged_parent_crop_survives_empty_or_suppressed_sam_proposals(self):
+        try:
+            import cv2
+        except ImportError:
+            self.skipTest("Components require OpenCV")
+        path = Path("kf-00000.jpg")
+        parent = dict(label="tree trunk", bbox=[12, 8, 210, 180], confidence=.4)
+        child = dict(label="branch", bbox=[0, 16, 210, 20], confidence=.4)
+        leaf = dict(label="leaf", bbox=[0, 0, 12, 12], confidence=.4)
+        labels = ["tree trunk", "branch", "leaf"]
+        gray = np.full((200, 320), 160, np.uint8)
+        gray[24:30] = 30
+        buf = io.BytesIO()
+        Image.fromarray(gray).save(buf, format="JPEG")
+        raw = buf.getvalue()
+        for boxes in ([parent, child], [parent] + [leaf] * 11):
+            cache, detector = {}, Mock()
+            detector.compact_boxes.return_value = [
+                dict(label="tree branch", bbox=[0, 0, 290, 110], confidence=.4)]
+            with patch("grounded_sam2_worker.read_frame", return_value=raw), \
+                    patch("grounded_sam2_worker.detect_boxes", return_value=(320, 200, boxes)):
+                detect_batch([path], detector, labels, .3, recovery=cache)
+            detector.compact_boxes.assert_called_once()
+            self.assertEqual(staged_detail(cache, "other.jpg", ((0, 0, 320, 150), {"tree branch": "branch"})), [])
+            self.assertEqual(staged_detail(cache, path.name, ((1, 0, 320, 150), {"tree branch": "branch"})), [])
+            # One proposed mask disappeared. A free slot and new SAM support are still required.
+            photo = frame(path.name, raw, item("tree trunk", 12, 8, 210, 180),
+                          *(item("leaf", i * 10, 174, 8, 8) for i in range(len(boxes) - 2)))
+            segment = Mock(return_value=(320, 200, [item("branch", 0, 16, 210, 20)]))
+            _foliage(photo, raw, gray, labels, .3, cv2,
+                     lambda _, file, crop: staged_detail(cache, file, crop), segment, encode_instance)
+            self.assertEqual(len(photo["instances"]), len(boxes))
+            self.assertEqual(photo["instances"][-1]["confirmation"], "detail:branch")
+            segment.assert_called_once()
+
+    def test_staged_crops_are_bounded_and_stable_when_parent_order_changes(self):
+        labels = ["branch", "hedge"]
+        left = dict(label="shrub", bbox=[5, 60, 130, 40], confidence=.4)
+        right = dict(left, bbox=[182, 60, 130, 40])
+        trunk = dict(label="tree trunk", bbox=[12, 8, 210, 180], confidence=.4)
+        parents = [trunk, right, left] * 4
+        crops = staged_foliage_crops(labels, parents, 320, 200)
+        self.assertEqual([box for box, _ in crops],
+                         [(0, 0, 320, 150), (0, 50, 160, 200), (160, 50, 320, 200)])
+        self.assertEqual(staged_foliage_crops(labels, parents[::-1], 320, 200), crops)
+        self.assertEqual(staged_foliage_crops(["chair"], parents, 320, 200), [])
+        self.assertEqual(staged_foliage_crops(labels, parents, 320, 1601), [])
+        self.assertEqual(staged_foliage_crops(labels, parents, 320, 127), [])
+        self.assertEqual(staged_foliage_crops(labels, [dict(left, review=["spill"])], 320, 200), [])
+        # A mask can grow beyond its original box or shift across the center.
+        self.assertEqual(staged_foliage_crops(labels, [dict(trunk, bbox=[12, 8, 159, 180])], 320, 200),
+                         crops[:1])
+        self.assertEqual(staged_foliage_crops(labels, [dict(left, bbox=[94, 60, 130, 40])], 320, 200),
+                         crops[1:])
+        # SAM may exclude the largest parent. The two remaining shrubs tie on area.
+        masks = [item("shrub", x, 60, 130, 40) for x in (182, 5)]
+        self.assertEqual(foliage_crop(labels, masks, 320, 200), crops[1])
+        self.assertEqual(foliage_crop(labels, masks[::-1], 320, 200), crops[1])
+        self.assertEqual(foliage_crop(labels, masks[:1], 320, 200), crops[2])
 
     def test_registered_shrub_in_a_bed_needs_tracks_and_strong_target_support(self):
         crop = item("shrub", 70, 40, 50, 40)

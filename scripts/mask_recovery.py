@@ -62,8 +62,16 @@ def terrain_crop(labels, items, width, height):
              "tree branch": None, "bush": None, "forest path": None})
 
 
+def _branch_crop(width, height):
+    return (0, 0, width, round(.75 * height)), {"tree branch": "branch"}
+
+
+def _hedge_crop(width, height, left):
+    return (left, round(.25 * height), left + width // 2, height), {"hedge": "hedge"}
+
+
 def _foliage_parent(labels, items, width, height):
-    """One requested component of a large, directly observed plant."""
+    """Rank directly observed parents independently of detector output order."""
     missing = set(labels).difference(it["label"] for it in items)
     if min(width, height) < 128 or not missing.intersection({"branch", "hedge"}):
         return None
@@ -76,18 +84,36 @@ def _foliage_parent(labels, items, width, height):
         else:
             x, y, a, b = it["bboxPx"]
             w, h = a - x + 1, b - y + 1
-            if not .70 <= it["predictedIoU"] <= 1:
+            if it.get("predictedIoU") is None or not .70 <= it["predictedIoU"] <= 1:
                 continue
+        rank = (-w * h, x, y, w, h, it["label"], -it.get("detectorScore", it.get("confidence", 0)),
+                -(it.get("predictedIoU") or 0), it.get("maskPng", ""))
         if (it["label"] == "tree trunk" and "branch" in missing and
                 width / 2 <= w < .95 * width and h >= height / 2):
-            possible.append((w * h, it, "branch", ((0, 0, width, round(.75 * height)),
-                                                   {"tree branch": "branch"})))
+            possible.append((rank, it, "branch", _branch_crop(width, height)))
         if (it["label"] == "shrub" and "hedge" in missing and w >= width / 4 and
                 w > 2 * h and h >= 32 and y + h < .97 * height):
             left = 0 if x + w / 2 < width / 2 else width // 2
-            possible.append((w * h, it, "hedge", ((left, round(.25 * height), left + width // 2, height),
-                                                  {"hedge": "hedge"})))
-    return max(possible, key=lambda p: p[0])[1:] if possible else None
+            possible.append((rank, it, "hedge", _hedge_crop(width, height, left)))
+    return min(possible, key=lambda p: p[0])[1:] if possible else None
+
+
+def staged_foliage_crops(labels, items, width, height):
+    """Before SAM, even a full set of proposals can lose a child or a parent.
+
+    SAM can change extent or move a shrub's center across the midline.
+    Check each eligible region once (upper branch, left hedge, right hedge).
+    The final pass still selects one surviving parent and requires a free slot.
+    """
+    if min(width, height) < 128 or max(width, height) > 1600:
+        return []
+    parents = {it["label"] for it in items if not it.get("review") and not it.get("confirmation")}
+    crops = []
+    if "tree trunk" in parents and "branch" in labels:
+        crops.append(_branch_crop(width, height))
+    if "shrub" in parents and "hedge" in labels:
+        crops.extend(_hedge_crop(width, height, left) for left in (0, width // 2))
+    return crops
 
 
 def foliage_crop(labels, items, width, height):
