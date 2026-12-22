@@ -243,16 +243,18 @@ test('an API that drops every request is asked again, with no warning, until Vit
     socket.destroy()
   })
   await new Promise<void>((done) => api.listen(0, '127.0.0.1', () => done()))
-  const page = await devServer('0.0.0.0', (api.address() as AddressInfo).port)
+  // Closed whatever fails below: a stand-in left listening keeps this file's process alive, so a failure would hang the
+  // suite instead of failing it.
   try {
-    const until = Date.now() + 10_000
-    while (asked < 2 && Date.now() < until) await new Promise((done) => setTimeout(done, 50))
-    assert(asked >= 2, `asked again after a failed answer: ${asked}`)
-    assertEquals(page.warnings.filter((line) => line.startsWith(WARNING)), [])
-  } finally {
-    await page.close()
-  }
-  try {
+    const page = await devServer('0.0.0.0', (api.address() as AddressInfo).port)
+    try {
+      const until = Date.now() + 10_000
+      while (asked < 2 && Date.now() < until) await new Promise((done) => setTimeout(done, 50))
+      assert(asked >= 2, `asked again after a failed answer: ${asked}`)
+      assertEquals(page.warnings.filter((line) => line.startsWith(WARNING)), [])
+    } finally {
+      await page.close()
+    }
     // A request sent just before the close may still arrive. After that, nothing does.
     await new Promise((done) => setTimeout(done, 500))
     const atClose = asked
