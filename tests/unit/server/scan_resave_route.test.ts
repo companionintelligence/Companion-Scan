@@ -436,8 +436,17 @@ test('a scan sent again keeps its owner and takes the new photo crops, another a
     const cropPath = `${server.scansDir}/${stem}.crops/${SOFA_ID}.jpg`
     const ownerOfScan = async (): Promise<unknown> => (JSON.parse(await fs.readFile(`${server.scansDir}/${stem}.json`, 'utf8')) as { owner?: unknown }).owner
 
-    // Another account naming the same session: a scan of its own, and nothing of the first one changes.
+    // Another account naming the same session is refused: the walk is its owner's to name (main.ts madeByAnotherAccount).
+    const refused = await uploadWithCrop(server, other, sidecarOf(sessionId, 'armchair'), jpeg(2))
+    assertEquals([refused.status, refused.body.error], [403, 'Only the owner of this walk can add a scan to it.'])
+    // A walk whose record names no owner (one opened while sign-in was off) any account may name. Its upload is a scan of
+    // its own and nothing of the first one changes.
+    const walkRecord = `${server.scansDir}/sessions/${sessionId}/session.json`
+    const recorded = await fs.readFile(walkRecord, 'utf8')
+    const { owner: _walkOwner, ...unowned } = JSON.parse(recorded) as Record<string, unknown>
+    await fs.writeFile(walkRecord, JSON.stringify(unowned))
     const foreign = await uploadWithCrop(server, other, sidecarOf(sessionId, 'armchair'), jpeg(2))
+    await fs.writeFile(walkRecord, recorded)
     assertEquals(foreign.status, 200, JSON.stringify(foreign.body))
     assertEquals(foreign.body.replaced, undefined)
     assert(foreign.body.filename !== firstName, 'stored beside it')

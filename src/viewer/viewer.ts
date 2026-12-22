@@ -173,6 +173,7 @@ import {
 import { accessTokenFrom, addAccessToken, mediaUrl } from '../shared/access-token'
 import { PlacesPanel } from './places'
 import { escapeHtml } from './html'
+import { hierarchyNameCandidates, normalizedHierarchyName } from './place-hierarchy.ts'
 import { PLACE_TYPE_LABELS } from '../project/new-place-type'
 import { mountRegisterProposals, type RegisterProposals } from './register-proposal'
 import {
@@ -206,6 +207,7 @@ import { isHandPlaced, replayedScanPlacement } from '../world/scan-hand-placemen
 import { isEarlierFrame } from './georeference-form'
 import { type LocationPanel, mountLocationPanel } from './georeference-panel'
 import { createPlaceGeorefMap } from './place-georef-map'
+import { browserGeoreferenceEnv, type GeoreferenceClientEnv } from '../world/georef-client'
 import { compassNeedleRad } from '../world/enu'
 import { boundsFootprint, planFootprint, type FootprintShape } from '../world/scan-geo'
 import { fetchScanDetails, saveScanDetails, type ScanDetailsAnswer, type ScanDetailsSaveOutcome, type ScanGeoClientEnv } from '../world/scan-geo-client'
@@ -240,8 +242,10 @@ import type {
 } from '../world/types'
 import { apiBase, apiCredentials, apiUrl, captureSession, isNativeShell, shellSessionReady } from '../shared/api-base.ts'
 import { mountSceneCompanion } from '../agents/scene-companion.ts'
+import { resolveSighting } from '../agents/scene-evidence.ts'
 import { askScene } from '../agents/scene-client.ts'
 import { companionEdits } from './companion-edits.ts'
+import { mountVisitMemory } from './visit-memory.ts'
 import './companion-edits.css'
 import './editor-chrome.css'
 import { beginShellSignIn } from '../shared/shell-sign-in.ts'
@@ -795,10 +799,12 @@ let worldGen = 0
 let companionLoaded = -1
 let companionSession: ReturnType<typeof captureSession> | undefined
 let editorCompanion: ReturnType<typeof mountSceneCompanion> | undefined
+let visitMemory: ReturnType<typeof mountVisitMemory> | undefined
 function refreshCompanion() {
   const host = document.getElementById('editor-companion')
   if (host) host.hidden = !canEdit() || companionLoaded !== worldGen
   editorCompanion?.refresh()
+  visitMemory?.refresh()
 }
 let selectedTransformTarget: THREE.Object3D | null = null
 /** What somebody picked, for the right panel. A thing picked on a photo closes back to the photo. */
@@ -837,8 +843,13 @@ const macSplats = new Map<string, LoadedSplat>()
 const macSplatLoads = new Map<string, Promise<void>>()
 let placesPanel: PlacesPanel | null = null
 
-function scanRendered(loaded: Pick<LoadedScan, 'visible' | 'offFloor'> | null | undefined): boolean {
-  return !!loaded && loaded.visible && !loaded.offFloor
+// Temporary, display-only isolation. Never change Show, the user's ticked scans
+// or the set the editor can ask about when moving the visit thumb.
+let visitPreview: { scan: string; room: Set<string> } | null = null
+function scanRendered(loaded: (Pick<LoadedScan, 'visible' | 'offFloor'> & Partial<Pick<LoadedScan, 'manifest'>>) | null | undefined): boolean {
+  if (!loaded || !loaded.visible || loaded.offFloor) return false
+  const id = loaded.manifest?.scanId
+  return !visitPreview || !id || !visitPreview.room.has(id) || id === visitPreview.scan
 }
 
 const sceneAuthoring = mountSceneAuthoring({
@@ -2344,28 +2355,6 @@ function canUseProjectAsParent(candidateId: string, projectId: string): boolean 
   return true
 }
 
-function normalizedHierarchyName(value: string): string {
-  return value.trim().toLocaleLowerCase()
-}
-
-function hierarchyNameCandidates(kind: 'building' | 'floor'): string[] {
-  const names = new Set<string>()
-  for (const project of knownProjects) {
-    const fieldName = kind === 'building' ? project.buildingName : project.floorName
-    if (fieldName?.trim()) names.add(fieldName.trim())
-    if (project.placeType === kind && project.name.trim()) names.add(project.name.trim())
-    for (const area of project.areas ?? []) {
-      if (area.kind === kind && area.name.trim()) names.add(area.name.trim())
-    }
-    if (kind === 'floor') {
-      for (const floor of project.floors) {
-        if (floor.name.trim()) names.add(floor.name.trim())
-      }
-    }
-  }
-  return [...names].sort((a, b) => a.localeCompare(b))
-}
-
 function setHierarchySuggestions(id: string, values: string[]): void {
   const list = document.getElementById(id) as HTMLDataListElement | null
   if (!list) return
@@ -2459,8 +2448,8 @@ function renderProjectHierarchyEditor(): void {
   fill(name, project.name)
   fill(building, project.buildingName ?? hierarchyContextFromAncestors(project, 'building'))
   fill(floor, project.floorName ?? hierarchyContextFromAncestors(project, 'floor'))
-  setHierarchySuggestions('project-building-name-options', hierarchyNameCandidates('building'))
-  setHierarchySuggestions('project-floor-name-options', hierarchyNameCandidates('floor'))
+  setHierarchySuggestions('project-building-name-options', hierarchyNameCandidates(knownProjects, 'building'))
+  setHierarchySuggestions('project-floor-name-options', hierarchyNameCandidates(knownProjects, 'floor'))
   syncProjectHierarchyFields()
   if (status) status.textContent = ''
   updateProjectHierarchyPreview()
@@ -2679,6 +2668,7 @@ function refreshPanel(): void {
     if (scan && !item.hidden) drawScanRow(item, scan, edits ??= resolvedEdits())
   }
   homePanel?.refresh()
+  visitMemory?.refresh()
   findBox?.refresh()
   drawJobsLine()
   drawOverFloors()
@@ -7682,12 +7672,21 @@ function updateWorldHud(viewportWidth?: number): void {
 /** The Place location and heading panel (src/viewer/georeference-panel.ts): a location saved there places the world's scans again. */
 let locationPanel: LocationPanel | null | undefined
 
+/**
+ * The Place location requests with the access token, as `scanGeoEnv`'s: saving and clearing a location ask for an editor of the
+ * Place's world, which a share link's token is.
+ */
+function placeLocationEnv(): GeoreferenceClientEnv {
+  return { ...browserGeoreferenceEnv(), url: withAccessToken }
+}
+
 /** The Place's own origin and heading on the map (G29, src/viewer/place-georef-map.ts), opened from the panel; its saves are the panel's. */
 const placeGeorefMap = createPlaceGeorefMap({
   projectId: () => activeProjectId,
   world: () => world,
   footprintOf: scanFootprint,
   changed: () => void loadWorldProject(),
+  env: placeLocationEnv(),
 })
 
 /** The "Mirrored placement" flag of an older world, and the action that opens the Place location panel. */
@@ -7704,6 +7703,7 @@ function renderPlacementFlag(): void {
       worldChanged: () => void loadWorldProject(),
       placeOnMap: () => void placeGeorefMap.open(),
       reveal: openPlacePage,
+      env: placeLocationEnv(),
     })
     host.addEventListener('click', (event) => {
       // The action is `data-edit`: it opens Place settings, where a link that can't change the Place has nothing to do.
@@ -12757,6 +12757,40 @@ if (solvedSplatId) {
     }
   }
   const busy = () => !!doing || undoWaits() || editSaves.refusedCount > 0
+  function highlightSighting(scanId: string, targetId: string) {
+    const scan = loadedScans.get(scanId)
+    if (busy() || !scan?.loaded || !scanRendered(scan)) return false
+    const node = findObjectByTargetId(scan.root, targetId)
+    if (!node || node === scan.root || stableObjectId(node) !== targetId || hiddenByPatch(node)) return false
+    selectEditableObject(node, false)
+    const box = new THREE.Box3().setFromObject(node)
+    if (!box.isEmpty()) {
+      box.expandByScalar(0.25)
+      lookAt({ min: box.min.toArray(), max: box.max.toArray() })
+    }
+    return selectedTransformTarget === node
+  }
+  if (DESK_ON) visitMemory = mountVisitMemory(document.getElementById('tab-scans')!, {
+    scene() {
+      if (panelTab !== 'scans' || !homePicked || !world || scansRefused) return null
+      const scene = target()
+      if (!scene) return null
+      const scans = shownScans().filter(s => !scene.scanIds || scene.scanIds.includes(s.scanId))
+      const key = JSON.stringify([scene.key, editBases.revision, scans.map(s => [s.scanId, s.capturedAt, s.name])])
+      return { slug: scene.slug, key, token: accessToken, scans }
+    },
+    highlight: highlightSighting,
+    preview(scanId, scans) {
+      if (scanId) {
+        const loaded = loadedScans.get(scanId)
+        if (busy() || !loaded?.loaded || !loaded.visible || loaded.offFloor) return false
+        if (selectedScanId && selectedScanId !== scanId) clearSelection()
+        visitPreview = { scan: scanId, room: new Set(scans.map(s => s.scanId)) }
+      } else visitPreview = null
+      applyLayerVisibility()
+      return true
+    },
+  })
   const edits = companionEdits({
     version() {
       const scene = target()
@@ -12955,7 +12989,22 @@ if (solvedSplatId) {
       const command = edits.command(question)
       if (command) return command
       const reply = await askScene({ ...scene, token: accessToken }, question, history, signal)
-      return signal.aborted || scene.key !== target()?.key ? reply : edits.addHighlights(reply)
+      // An exact historical sighting must never fall back to a current label match.
+      return signal.aborted || scene.key !== target()?.key || reply.citations?.length ? reply : edits.addHighlights(reply)
+    },
+    async onSighting(citation, view, signal) {
+      const scene = target()
+      if (!scene || busy()) return false
+      const revision = editBases.revision
+      const hit = await resolveSighting({ ...scene, token: accessToken }, citation.reference, signal)
+      if (!hit || signal.aborted || revision !== editBases.revision || scene.key !== target()?.key || busy()) return false
+      visitMemory?.release()
+      if (!highlightSighting(hit.scanId, hit.targetId)) return false
+      if (view === 'photos') {
+        switchSidebarTab('photos')
+        photoInventory.inspectSighting(hit.scanId, { id: hit.targetId, label: citation.kind })
+      }
+      return true
     },
     onAction: id => {
       if (id.startsWith('editor:')) edits.act(id)

@@ -26,6 +26,8 @@ export interface AgentSetupInput {
   key: string
   /** The name the agent files the server under. */
   serverName?: string
+  /** One named Place, required to run the ChatGPT bridge. */
+  place?: string | undefined
 }
 
 export interface AgentSetup {
@@ -74,8 +76,15 @@ export function agentEndpoint(
 /** Who can open a server address: what a person needs to know before an agent on another machine is given it. */
 export type AddressReach = 'this-computer' | 'local-network' | 'tailnet' | 'public'
 
+/**
+ * Who can open `url`, read from its host. Only an http or https address is a server address: any other (`javascript:`,
+ * `data:`, `file:`) throws, as one that does not parse does, however tailnet-like its host. Share's Open in Memory button
+ * (src/ui/fp/share.ts) is offered only for an address this answers tailnet or public for.
+ */
 export function addressReach(url: string): AddressReach {
-  const host = new URL(url).hostname.replace(/^\[|\]$/g, '').toLowerCase()
+  const parsed = new URL(url)
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') throw new TypeError(`Not an http or https address: ${parsed.protocol}`)
+  const host = parsed.hostname.replace(/^\[|\]$/g, '').toLowerCase()
   if (host === 'localhost' || host.endsWith('.localhost') || host === '::1' || /^127\./.test(host)) return 'this-computer'
   if (host.endsWith('.ts.net') || /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(host) || host.startsWith('fd7a:115c:a1e0:')) return 'tailnet'
   if (/^10\./.test(host) || /^192\.168\./.test(host) || /^172\.(1[6-9]|2\d|3[01])\./.test(host)) return 'local-network'
@@ -108,11 +117,40 @@ export function setupToSend(setup: AgentSetup): string {
   return [`${setup.title}: ${setup.where}`, ...setup.steps.map((step, at) => `${at + 1}. ${step}`), '', setup.snippet].join('\n')
 }
 
-/** The URL with the key as `?token=`, for a client that cannot send a header (ChatGPT's no-authentication mode). */
-export function urlWithKey(url: string, key: string): string {
-  const u = new URL(url)
-  u.searchParams.set('token', key)
-  return u.toString()
+export const CHATGPT_GRANT = { scope: 'facts', days: 1 } as const
+export const CHATGPT_QUESTION = 'Use the Scan inventory tool. Which object types did the scan find?'
+
+/** The bridge receives its one-day key separately in a file. Never serialize a credential into its setup. */
+function chatGptBridge(url: string, place?: string): AgentSetup {
+  const target = new URL(url)
+  const local = ['127.0.0.1', '[::1]', 'localhost'].includes(target.hostname)
+  const safe = (target.protocol === 'https:' || (local && target.protocol === 'http:')) &&
+    target.pathname.endsWith('/api/mcp') && !/["`$\\]/.test(target.origin + target.pathname)
+  const upstream = safe ? target.origin + target.pathname : 'https://scan.example.com/api/mcp'
+  const slug = place && /^[\w-]{1,120}$/.test(place) ? place : '<place-slug>'
+  return {
+    client: 'chatgpt',
+    title: 'ChatGPT',
+    where: 'Your bridge computer, then ChatGPT Plugins',
+    steps: [
+      'Save only the key in the file named by SCAN_VIEWER_FILE (chmod 600). Never paste the key into a chat or URL.',
+      'Replace bridge.example.com with a dedicated HTTPS host that forwards to the bridge. Run the setup from the Scan source folder with Node 26 or later.',
+      'In ChatGPT Plugins, choose Add custom MCP server. Use your bridge URL and OAuth. Approve the matching code in your bridge terminal, then continue in ChatGPT.',
+    ],
+    snippet: [
+      'export SCAN_MCP_URL=' + quoteArg(upstream),
+      'export SCAN_VIEWER_FILE="$HOME/.companion-scan/chatgpt.viewer"',
+      'export SCAN_PLACE=' + quoteArg(slug),
+      'export SCAN_BRIDGE_ORIGIN="https://bridge.example.com"',
+      'node scripts/scan-chatgpt.ts',
+    ].join('\n'),
+    language: 'shell',
+    notes: [
+      'ChatGPT uses https://bridge.example.com/mcp with your host. Keep Scan’s /api/mcp address private.',
+      ...(!safe ? ['Replace scan.example.com with a secure Scan address reachable from the bridge.'] : []),
+    ],
+    worksOnTailnet: true,
+  }
 }
 
 /** A string as one double-quoted shell argument, for PowerShell and POSIX shells alike (no $, `, \ or " in it). */
@@ -214,24 +252,7 @@ export function agentSetup(client: AgentClient, input: AgentSetupInput): AgentSe
         worksOnTailnet: true,
       }
     case 'chatgpt':
-      return {
-        client,
-        title: 'ChatGPT',
-        where: 'ChatGPT on the web: Settings > Apps & Connectors',
-        steps: [
-          'Turn on Developer mode: Settings > Apps & Connectors > Advanced settings > Developer mode (Plus, Pro, Business, Enterprise or Edu).',
-          'Create a connector: name it Companion Scan, paste this URL, and choose "No authentication": the key is in the URL.',
-          'In a new chat, choose Developer mode and turn the Companion Scan connector on.',
-        ],
-        snippet: urlWithKey(url, key),
-        language: 'text',
-        notes: [
-          'ChatGPT connects from OpenAI\'s servers, so this server must be reachable on the public internet over HTTPS (for example with Tailscale Funnel). It does not work while the server is only on your tailnet.',
-          'ChatGPT takes OAuth or no authentication for a custom connector, not a key header, so the key rides in the URL. The server refuses a key in a URL unless it runs with AGENT_MCP_URL_KEYS=1, because a URL ends up in logs and histories.',
-          'Anyone who has this URL can read the Places it opens: keep it as private as a password. Not yet tried against ChatGPT itself.',
-        ],
-        worksOnTailnet: false,
-      }
+      return chatGptBridge(url, input.place)
     case 'hermes': {
       const yaml = [
         'mcp_servers:',

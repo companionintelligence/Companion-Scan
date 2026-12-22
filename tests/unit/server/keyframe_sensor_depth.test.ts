@@ -61,6 +61,16 @@ test('a depth map that is not 16-bit greyscale, or is interlaced or too big, is 
   assertStringIncludes(problemOf(depthDescriptor(), new Uint8Array([1, 2, 3])), 'not a PNG')
 })
 
+test('a size in the record that is not a number is not named back: the reason goes on the frame\'s line', () => {
+  const long = 'x'.repeat(100_000)
+  for (const descriptor of [depthDescriptor({ width: long }), depthDescriptor({ height: [long] }), depthDescriptor({ width: { long } })]) {
+    const problem = problemOf(descriptor)
+    assertFalse(problem.includes('xxxxxxxx'), 'none of the string is in the reason')
+    assert(problem.length < 200, `a short reason, not ${problem.length} characters`)
+    assertStringIncludes(problem, 'the PNG is 4 by 3')
+  }
+})
+
 test('the record must say which camera measured the depth, in the units and kind the contract fixes', () => {
   assertStringIncludes(problemOf(undefined), 'meta.depth is missing')
   assertStringIncludes(problemOf(depthDescriptor({ width: 3 })), 'the PNG is 4 by 3')
@@ -143,9 +153,12 @@ test('a retry of a frame keeps its line, which follows the last depth sent, in e
 test('a measured depth map that does not fit is dropped and its frame kept, and it counts against later frames', async () => {
   const dir = await makeTempDir({ prefix: 'sensor-depth-budget-' })
   try {
-    // Room for two frames and one depth map, plus one byte short of a second depth map.
-    const budget = 2 * FRAME_BYTES + 2 * PNG.byteLength - 1
-    assertEquals((await write(dir, 0, sensorUpload(), budget)).outcome, { depth: 'kf-00000.sensor-depth.png' })
+    assertEquals((await write(dir, 0, sensorUpload())).outcome, { depth: 'kf-00000.sensor-depth.png' })
+    // Room for what frame 0 left on disk (its frame, its map and its line) and a second frame with its meta, plus one byte
+    // short of a second depth map. The `depth` of a meta is the server's to write, so only `index` counts.
+    let held = 0
+    for (const name of await fs.readdir(dir)) held += (await fs.stat(`${dir}/${name}`)).size
+    const budget = held + FRAME_BYTES + Buffer.byteLength(JSON.stringify({ index: 1 })) + PNG.byteLength - 1
     const second = await write(dir, 1, sensorUpload(), budget)
     assertEquals(second, { result: 'written', outcome: { depthDropped: 'over-session-budget' } })
     assertEquals(await files(dir), ['kf-00000.jpg', 'kf-00000.sensor-depth.png', 'kf-00001.jpg'])

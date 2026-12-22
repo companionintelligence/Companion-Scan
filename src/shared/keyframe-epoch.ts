@@ -6,6 +6,9 @@
  * Node-API-free (ADR 0002): both runtimes import it.
  */
 
+/** Maximum held-pose age for capture, diagnostics and offline replay (ADR 0005). */
+export const MAX_CAPTURE_POSE_AGE_MS = 200
+
 /**
  * The epoch a record was taken in. A record with none (a session streamed by a build from before epochs, or a provider
  * with no signal) is in epoch 0, which is what the streamer writes for a provider that never reports one.

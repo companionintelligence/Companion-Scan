@@ -135,11 +135,11 @@ export const ASK_COPY = {
   turnOff: 'Turn off',
   details: 'Details',
   setting: 'AGENT_MCP=1',
-  urlUnavailable: 'This setup needs HTTPS and a server that accepts keys in links. Choose another assistant.',
 } as const
 
 /** How long a key lasts, in the order the field lists them. 30 days is the one it starts on. */
 export const KEY_LASTS: ReadonlyArray<{ days: number, label: string }> = [
+  { days: 1, label: '1 day' },
   { days: 7, label: '7 days' },
   { days: 30, label: '30 days' },
   { days: 90, label: '90 days' },
@@ -172,7 +172,7 @@ export function endsWhen(at: number, now: number): string {
 }
 
 export function chatGptReach(server: string): string {
-  return `ChatGPT needs a public HTTPS address for ${server}. The link contains your key and may appear in logs or history. Check the connection in ChatGPT.`
+  return `Use a one-day facts key on a bridge computer that can reach ${server}. ChatGPT sees only object types from this Place. Photos, positions and edits stay private.`
 }
 
 export function keyWorks(place: string, server: string): string {

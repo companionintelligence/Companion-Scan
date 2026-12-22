@@ -21,6 +21,7 @@
  * lucide conventions companion-avatar standardised on (24-unit box,
  * 1.8 stroke, round caps and joins), so the two products read as one family.
  */
+import { escapeHtml } from '../viewer/html.ts'
 
 export type IconName =
   | 'camera'
@@ -167,12 +168,12 @@ export interface IconOptions {
 
 /**
  * Inline SVG markup for `name`. Safe to interpolate into innerHTML: the output
- * contains no interpolated user data, only the fixed geometry above plus the
- * caller's own size/class strings.
+ * holds the fixed geometry above, and the caller's size and class strings are
+ * escaped (../viewer/html.ts), so a value that came from data stays text.
  */
 export function icon(name: IconName, options: IconOptions = {}): string {
-  const size = options.size ?? '1em'
-  const cls = options.className ? ` class="${options.className}"` : ''
+  const size = escapeHtml(options.size ?? '1em')
+  const cls = options.className ? ` class="${escapeHtml(options.className)}"` : ''
   return (
     `<svg${cls} width="${size}" height="${size}" viewBox="0 0 24 24" fill="none"` +
     ' stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"' +
@@ -180,9 +181,9 @@ export function icon(name: IconName, options: IconOptions = {}): string {
   )
 }
 
-/** `icon()` plus a label, laid out inline — the shape almost every button wants. */
+/** `icon()` plus a label, laid out inline: the shape almost every button wants. The label is escaped as text. */
 export function iconLabel(name: IconName, label: string, options: IconOptions = {}): string {
-  return `<span class="ui-icon-label">${icon(name, options)}<span>${label}</span></span>`
+  return `<span class="ui-icon-label">${icon(name, options)}<span>${escapeHtml(label)}</span></span>`
 }
 
 /**
@@ -445,8 +446,8 @@ export const LUCIDE_STROKE = 1.75
  * default `1em` tracks the font size. Safe to interpolate into innerHTML for the same reason as `icon()`.
  */
 export function lucideIcon(name: LucideName, options: IconOptions = {}): string {
-  const size = options.size ?? '1em'
-  const cls = options.className ? ` class="${options.className}"` : ''
+  const size = escapeHtml(options.size ?? '1em')
+  const cls = options.className ? ` class="${escapeHtml(options.className)}"` : ''
   return (
     `<svg${cls} width="${size}" height="${size}" viewBox="0 0 24 24" fill="none"` +
     ` stroke="currentColor" stroke-width="${LUCIDE_STROKE}" stroke-linecap="round" stroke-linejoin="round"` +

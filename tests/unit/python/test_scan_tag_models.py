@@ -43,6 +43,49 @@ class GroundedBatch(unittest.TestCase):
     def candidate(label, box, score=.55):
         return dict(label=label, bbox=box, confidence=score)
 
+    def test_shore_uses_existing_focus_pass_and_keeps_duplicate_for_review(self):
+        from grounded_sam2_worker import _prompt_boxes
+        labels = ['ramp', 'water', 'path', 'tree', 'bush']
+        with patch.object(GroundingDinoDetector, "__init__", return_value=None):
+            detector = KeyframeDetector("fixture")
+            detector.detect = Mock(side_effect=[
+                (100, 100, [.7, .42, .41, .32],
+                 [[40, 30, 100, 50], [5, 45, 55, 100], [14, 18, 39, 33], [9, 17, 40, 36]],
+                 ['water', 'path', 'tree', 'tree']),
+                (100, 100, [.52, .49, .37], [[5, 44, 55, 100], [14, 18, 39, 33], [65, 50, 100, 100]],
+                 ['paved ramp', 'low bush', 'sloped path'])])
+            found = _prompt_boxes(b'f', labels, .3, detector, ['ramp'])[2]
+            self.assertEqual(detector.detect.call_count, 2)
+            self.assertEqual(detector.detect.call_args.args[1], ['paved ramp', 'sloped path', 'low bush'])
+        self.assertEqual(found[1], dict(self.candidate('ramp', [5, 45, 50, 55], .52), focusLabel='ramp'))
+        self.assertEqual(found[2], self.candidate('bush', [14, 18, 25, 15], .49))
+        self.assertTrue(found[3]['needsAnotherView'])
+        self.assertEqual(len(found), 4)
+
+    def test_only_ambiguous_waterfront_paths_with_agreeing_boxes_change(self):
+        from grounded_sam2_worker import _shore_candidates, _contrast_shore
+        d = self.candidate
+        path = d('path', [0, 50, 40, 50], .45)
+        water = d('water', [30, 30, 70, 25])
+        tree = d('tree', [15, 5, 25, 18], .46)
+        labels = ['water', 'path', 'tree', 'ramp']
+        for broad in ([tree, path], [water, dict(path, confidence=.75)], [water, dict(path, needsAnotherView=True)],
+                      [water, d('path', [30, 10, 40, 40], .4)], [d('water', [70, 30, 25, 25]), path]):
+            self.assertFalse(_shore_candidates(broad, labels, 100, 100))
+        broad = [water, path, tree]
+        targets = _shore_candidates(broad, labels, 100, 100)
+        self.assertEqual(list(targets), [1])  # No bush requested.
+        paved = d('paved ramp', path['bbox'])
+        for contrast in ([], [dict(paved, confidence=.34)], [paved, d('sloped path', path['bbox'], .76)],
+                         [d('paved ramp', [55, 50, 40, 50])]):
+            self.assertEqual(_contrast_shore(broad, targets, contrast, ['ramp']), broad)
+        existing = broad + [d('ramp', path['bbox'])]
+        self.assertEqual(_contrast_shore(existing, targets, [paved], ['ramp']), existing)
+        targets = _shore_candidates(broad, [*labels, 'bush'], 100, 100)
+        contrast = [paved, d('low bush', tree['bbox'])]
+        found = _contrast_shore(broad, targets, contrast, ['ramp', 'bush'])
+        self.assertEqual([item.get('focusLabel') for item in found], [None, 'ramp', 'bush'])
+
     def test_cafe_distinguishes_the_stand_from_a_light_and_holds_the_tray(self):
         from grounded_sam2_worker import _check_coat_rack
         d = self.candidate
@@ -1012,8 +1055,8 @@ def load_tests(loader, tests, pattern):
                 raise unittest.SkipTest("Install scripts/requirements-vps-cpu.txt for indoor mask tests")
             tests.addTest(unittest.FunctionTestCase(unavailable))
         else:
-            for name in ("test_fuse_masks", "test_indoor_sampling", "test_mask_geometry",
-                         "test_room_art", "test_room_furniture", "test_room_storage",
+            for name in ("test_fuse_masks", "test_indoor_sampling", "test_mask_geometry", "test_focus_schedule",
+                         "test_mask_recovery", "test_room_art", "test_room_furniture", "test_room_storage",
                          "test_bioclip_field", "test_yolo_masks", "test_inat_species"):
                 tests.addTests(loader.loadTestsFromName(name))
     return tests

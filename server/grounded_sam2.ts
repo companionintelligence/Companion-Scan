@@ -126,7 +126,7 @@ export async function maskKeyframes(sessionDir: string, limit: number, preferFor
 type Result = { status: 'skipped'; remediation: string } |
   { status: 'ok'; frames: number; instances: number; nearFullFrame: number; objects: number; suggestions: number;
     focused?: number; speciesShortlists?: number; engine: string; device: string; bytes: number;
-    sampling?: string; remoteFrames?: number; medianFrameMs?: number }
+    attention?: import('./compute/view_priority.ts').Attention; sampling?: string; remoteFrames?: number; medianFrameMs?: number }
 
 /** The job pump serializes these runs. The session owns the last complete result, including an honest zero. */
 export async function runGroundedSam2(sessionDir: string, payload: Record<string, unknown> = {}, signal?: AbortSignal, scanId?: string, strictAuth = false): Promise<Result> {
@@ -136,6 +136,10 @@ export async function runGroundedSam2(sessionDir: string, payload: Record<string
   if (!frames.length) return { status: 'skipped', remediation: 'Capture with Camera frames enabled and run again.' }
   const engine = String(payload.engine ?? 'grounded-sam2')
   const focus = typeof payload.focusLabels === 'string' ? payload.focusLabels.split(',').map(normalizedLabel) : []
+  // The durable world job still owns every selected frame. The worker only
+  // alters execution order and restores capture order before the single lift.
+  const prioritize = !!scanId && !!focus.length && process.env.SCAN_MASK_FOCUS_PRIORITY !== '0'
+  const recover = !!scanId && !!focus.length && !payload.bioclip && process.env.SCAN_MASK_FOCUS_RECOVERY === '1'
   const coco = isCocoEngine(engine)
   const onnx = isOnnxEngine(engine)
   const cross = engine === 'room-crosscheck'
@@ -156,6 +160,7 @@ export async function runGroundedSam2(sessionDir: string, payload: Record<string
   const deadline = performance.now() + budget
   const pool = poolMasks(strictAuth, engine, payload)
   let remoteFrames = 0
+  let attention: import('./compute/view_priority.ts').Attention | undefined
   try {
     if (pool || (cross && !payload.bioclip)) {
       const timeout = AbortSignal.timeout(budget)
@@ -169,6 +174,7 @@ export async function runGroundedSam2(sessionDir: string, payload: Record<string
         frames = batch.frames
         sampling = batch.sampling
         remoteFrames = batch.remoteFrames
+        attention = batch.attention
       } catch (error) {
         if (error instanceof MaskSetupNeeded) return { status: 'skipped', remediation: setup }
         throw error
@@ -182,6 +188,8 @@ export async function runGroundedSam2(sessionDir: string, payload: Record<string
           WORKER, '--session-dir', sessionDir, '--out', first ? evidence : temp,
           ...(scanId ? ['--scan-id=' + scanId] : []), ...(payload.bioclip && !first ? ['--bioclip'] : []),
           ...(payload.species && !first ? ['--species'] : []), ...focus.map(name => '--focus=' + name),
+          ...(prioritize ? ['--prioritize-focus'] : []),
+          ...(recover ? ['--recover-focus'] : []),
           ...(first ? ['--evidence-only'] : cross ? ['--rf-evidence', evidence] : []),
           '--engine', first ? 'rf-detr-seg-small' : engine,
           '--prompt=' + (first ? '' : String(payload.prompt ?? (wildlife ? 'animal' : coco || onnx ? '' : DEFAULT_PROMPT))),
@@ -241,7 +249,7 @@ export async function runGroundedSam2(sessionDir: string, payload: Record<string
     await fs.rename(temp, sessionDir + '/' + (wildlife ? WILDLIFE_MASKS : GROUNDED_MASKS))
     return { status: 'ok', frames: frames.length, instances, nearFullFrame, objects: data.objects.length, suggestions, engine: data.engine, device: data.device, bytes: stat.size,
       ...(focus.length ? { focused } : {}), ...(payload.species ? { speciesShortlists: ranked } : {}),
-      medianFrameMs: medianMaskFrameMs(data.frames), ...(payload.preferForward || cross ? { sampling } : {}), ...(pool ? { remoteFrames } : {}) }
+      medianFrameMs: medianMaskFrameMs(data.frames), ...(payload.preferForward || cross || attention ? { sampling } : {}), ...(pool ? { remoteFrames } : {}), ...(attention ? { attention } : {}) }
   } finally {
     await Promise.all([fs.rm(temp, { force: true }), cross && fs.rm(evidence, { force: true })])
   }

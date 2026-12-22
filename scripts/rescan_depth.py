@@ -1,0 +1,178 @@
+"""Offline depth-boundary guidance and optional local MoGe comparison on calibrated sweeps."""
+import argparse
+from hashlib import sha256
+import json
+from pathlib import Path
+import time
+
+import cv2
+import numpy as np
+
+from feedforward_depth import depth_candidate
+from mapanything_geometry import EDGE, GAP, surface_hints
+import webxr_stereo as st
+from webxr_stereo import require
+
+# Research inputs only. No implicit model downloads or worker registration.
+CHECKPOINTS = {
+    "microsoft/moge-2-vits-normal": ("3e105a1bb4e1b8e432f7533703854b9397fd8905",
+        "79a16621928c2bf0ed04659218c55c01075e950507f40bb3332fb4c873d3e1dc"),
+    "microsoft/moge-3-vitl": ("cad1078e31a8f138e2d36af43f456832294eb814",
+        "9b41b7b9f65ad80aab7ad686f5e9cc0d1fd33f1964022618dfbcd52fc1fb7925"),
+}
+
+
+def model_identity(model):
+    revision, checkpoint = CHECKPOINTS[model]
+    return dict(model=model, revision=revision, checkpointSha256=checkpoint, method="moge",
+                mode="calibrated", groupSize=1, measured=False, experimental=True)
+
+
+def field_of_view(lens):
+    w, h = lens["width"], lens["height"]
+    require(abs(lens["cx"] - w/2) < .01 and abs(lens["cy"] - h/2) < .01
+            and np.isclose(lens["fx"], lens["fy"], rtol=1e-4) and lens["fx"] > 0,
+            "Rectify an off-axis or non-square lens before prediction")
+    return float(np.rad2deg(2*np.arctan(w/(2*lens["fx"]))))
+
+
+def masked_z(depth, valid):
+    z, mask = np.asarray(depth, dtype="<f4"), np.asarray(valid)
+    require(mask.dtype == np.bool_ and mask.shape == z.shape and z.ndim == 2, "Need depth validity")
+    return np.where(mask & np.isfinite(z) & (z > 0) & (z <= 20), z, np.float32(0))
+
+
+def next_view(depth, k, stereo=None):
+    """Suggest one supported vertical occlusion. Never certify the occluded surface."""
+    hints, counts = surface_hints(depth, k)
+    h, w = depth.shape
+    result = dict(counts=counts, suggestion=None, measured=False)
+    if min(h, w) < 48:
+        return result
+    # Predictions may suppress depth on silhouettes. Look across that excluded
+    # band, requiring locally stable surfaces on both sides of the boundary.
+    z = masked_z(depth, np.ones(depth.shape, bool))
+    span = max(5, w // 32)
+    left, right = z[:, :-2*span], z[:, 2*span:]
+    status = hints[:, span:-span, 3]
+    valid = ((np.minimum(left, right) > .15) & ((status == EDGE) | (status == GAP))
+             & (np.abs(left - z[:, 3:3-2*span]) < .04 * left)
+             & (np.abs(right - z[:, 2*span-3:-3]) < .04 * right))
+    diff = np.subtract(right, left, where=valid, out=np.zeros_like(left, dtype=float))
+    radius = max(4, h // 36)
+    if stereo is not None:
+        require(stereo.shape == z.shape, "Need registered stereo")
+        # Check two small windows against independent precision stereo. A bare
+        # model edge can also be a gradual incline or an invalid sky pixel.
+        good = np.isfinite(stereo) & (stereo > .15) & (stereo <= 20)
+        def box(a):
+            return cv2.boxFilter(a, -1, (7, 7), normalize=False, borderType=cv2.BORDER_CONSTANT)
+        count = box(good.astype(np.float32))
+        observed = np.where(good, stereo, 0.).astype(np.float32)
+        average = box(observed)/np.maximum(count, 1)
+        variance = box(observed**2)/np.maximum(count, 1) - average**2
+        stable = (count >= 6) & (variance <= .025**2)
+        verified = stable[:, :-2*span] & stable[:, 2*span:]
+        delta = average[:, 2*span:] - average[:, :-2*span]
+    best = 0
+    for direction, sign in (("right", 1), ("left", -1)):
+        jumps = sign*diff > np.maximum(.10, .08*np.minimum(left, right))
+        support = cv2.boxFilter(jumps.astype(np.float32), -1, (9, 2*radius+1),
+                                normalize=False, borderType=cv2.BORDER_CONSTANT)
+        if stereo is not None:
+            jumps &= verified & (sign*delta > .125)
+        support[~jumps] = 0
+        support[:h//10] = support[-(h//10):] = 0
+        support[:, :w//10] = support[:, -(w//10):] = 0
+        y, x = np.unravel_index(support.argmax(), support.shape)
+        if support[y, x] <= best or support[y, x] < radius*2:
+            continue
+        if (sign*diff[y-radius:y+radius+1, x-4:x+5] > .10).any(axis=1).sum() < radius * 1.5:
+            continue
+        best = int(support[y, x])
+        result["suggestion"] = dict(pixel=[int(x)+span, int(y)], side=direction, supportPixels=best, span=span,
+                                    reason="depth-edge", stereoChecked=stereo is not None, requiresNewPhoto=True)
+    return result
+
+
+def guide(session, predictions, *, include_model_only=False):
+    from mapanything_support import load_inputs
+    groups, depths, _, fingerprint = load_inputs(session, predictions)
+    rows = st.records(session)
+    try:
+        accepted, _ = st.solve_sweeps(session, groups, precision=True)
+    except st.NoSupport:
+        accepted = []
+    anchors = {s.rows[1]['index']: s.depth for s in accepted}
+    frames = []
+    for i, z in depths.items():
+        k = st.camera(rows[i])[0]
+        item = dict(index=i, **next_view(z, k, anchors.get(i, np.zeros_like(z))))
+        if include_model_only:
+            item["modelOnly"] = next_view(z, k)["suggestion"]
+        frames.append(item)
+    return dict(predictionsSha256=fingerprint, frames=frames)
+
+
+def load_model(name, path, device):
+    require(path.is_file() and not path.is_symlink(), "Expected local checkpoint")
+    with path.open("rb") as stream:
+        digest = sha256()
+        while chunk := stream.read(1 << 20):
+            digest.update(chunk)
+    require(digest.hexdigest() == CHECKPOINTS[name][1], "Unrecognized MoGe checkpoint")
+    if name == "microsoft/moge-3-vitl":
+        from moge.model.v3 import MoGeModel
+    else:
+        from moge.model.v2 import MoGeModel
+    import torch
+    network = MoGeModel.from_pretrained(str(path.resolve())).to(device).eval()
+
+    @torch.inference_mode()
+    def predict(image, fov):
+        rgb = torch.from_numpy(np.array(image)).permute(2, 0, 1).to(device, dtype=torch.float32) / 255
+        output = network.infer(rgb, fov_x=fov, apply_mask=False, use_fp16=False)
+        return masked_z(output["depth"].cpu().numpy(), output["mask"].cpu().numpy())
+    return predict
+
+
+def predict_sweep(session, out, name, path, device):
+    rows = st.records(session)
+    require(len(rows) == 12, "Expected four triplets")
+    fovs = {i: field_of_view(row["intrinsics"]) for i, row in rows.items()}
+    predict = load_model(name, path, device)
+    out.mkdir(mode=0o700)
+    frames = []
+    for i, row in rows.items():
+        require(row["file"] == f"kf-{i:05d}.jpg", "Unexpected source file")
+        raw = st.read(session / row["file"])
+        start = time.perf_counter()
+        depth = depth_candidate(row, raw, lambda image: predict(image, fovs[i]))
+        ms = round(1000*(time.perf_counter() - start), 2)
+        data = depth.astype("<f4").tobytes()
+        (out / f"kf-{i:05d}.f32").write_bytes(data)
+        capture = json.dumps(row, sort_keys=True, allow_nan=False).encode()
+        frames.append(dict(file=row["file"], imageSha256=sha256(raw).hexdigest(),
+                           captureSha256=sha256(capture).hexdigest(), depthSha256=sha256(data).hexdigest(),
+                           valid=int(np.count_nonzero(depth)), elapsedMs=ms))
+    result = dict(schemaVersion=1, device=device, frames=frames, **model_identity(name))
+    (out / "predictions.json").write_text(json.dumps(result, allow_nan=False))
+
+
+if __name__ == "__main__":
+    cli = argparse.ArgumentParser(description=__doc__)
+    subs = cli.add_subparsers(dest="command", required=True)
+    hints = subs.add_parser("guide")
+    hints.add_argument("session", type=Path)
+    hints.add_argument("predictions", type=Path)
+    infer = subs.add_parser("moge")
+    infer.add_argument("session", type=Path)
+    infer.add_argument("out", type=Path)
+    infer.add_argument("model", choices=CHECKPOINTS)
+    infer.add_argument("checkpoint", type=Path)
+    infer.add_argument("--device", choices=["cpu", "mps", "cuda"], default="cpu")
+    args = cli.parse_args()
+    if args.command == "guide":
+        print(json.dumps(guide(args.session, args.predictions), allow_nan=False))
+    else:
+        predict_sweep(args.session, args.out, args.model, args.checkpoint, args.device)

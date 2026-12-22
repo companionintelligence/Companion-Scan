@@ -83,6 +83,22 @@ class KeyframeMetaTest {
     }
 
     @Test
+    fun fixedFocusMetadataMatchesServerFixtureAndRequiresARun() {
+        val frame = meta().copy(arRunId = "quest-test-1", fixedLensPose = true)
+        val expected = requireNotNull(javaClass.getResource("/quest-keyframe.json")).readText()
+        val actual = parse(frame.toJson())
+        // Transcendental rounding can differ between JVMs.
+        fun withoutFov(row: JsonObject) = JsonObject(row + ("intrinsics" to
+            JsonObject(row.getValue("intrinsics").jsonObject - "fovYDeg")))
+        assertEquals(withoutFov(parse(expected)), withoutFov(actual))
+        for (missing in listOf(frame.copy(fixedLensPose = false), frame.copy(arRunId = null))) {
+            val lens = parse(missing.toJson()).getValue("intrinsics").jsonObject
+            assertFalse("perFrame" in lens || "calibrationSource" in lens)
+        }
+        assertThrows(IllegalArgumentException::class.java) { frame.copy(arRunId = " ").toJson() }
+    }
+
+    @Test
     fun indexIsAnIntegerLiteral() {
         // server/main.ts: Number.isInteger(meta['index']).
         val index = parse(meta(index = 42).toJson())["index"]!!.jsonPrimitive

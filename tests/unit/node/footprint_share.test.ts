@@ -57,7 +57,7 @@ test('A29: the sheet\'s words are the design\'s, with the place and the server n
 test('A30: the page\'s words are the design\'s', () => {
   assert.equal(words.askTitle('Home'), 'Ask an AI about Home')
   assert.equal(words.askIntro('Home', 'beta-red'), 'An assistant on your computer can answer questions about Home, like what\'s in the living room. It reads Home through beta-red and can\'t change anything.')
-  assert.deepEqual(words.KEY_LASTS.map((choice) => choice.label), ['7 days', '30 days', '90 days', '1 year'])
+  assert.deepEqual(words.KEY_LASTS.map((choice) => choice.label), ['1 day', '7 days', '30 days', '90 days', '1 year'])
   assert.equal(words.KEY_LASTS.find((choice) => choice.days === words.KEY_DAYS_FIRST)?.label, '30 days')
   assert.equal(words.keyWorks('Home', 'beta-red'), 'It works. The key can read Home on beta-red.')
   assert.equal(words.noAnswer('beta-red'), 'beta-red didn\'t answer the test. Try again in a moment.')
@@ -302,10 +302,11 @@ test('every assistant\'s setup is sent and copied whole, and drawn without the k
   for (const client of AGENT_CLIENTS) {
     const setup = agentSetup(client, { url: `${BASE}/api/mcp`, key })
     const copied = setupToCopy(setup)
-    assert.ok(copied.includes(key), `${client}: what is copied holds the key`)
+    assert.equal(copied.includes(key), client !== 'chatgpt', `${client}: bridge settings never include the key`)
     const sent = setupToSend(setup)
     assert.ok(sent.startsWith(`${setup.title}: `), `${client}: what is sent names the assistant`)
-    assert.ok(sent.includes(key) && sent.includes(setup.snippet), `${client}: what is sent holds the setup`)
+    assert.ok(sent.includes(setup.snippet), `${client}: what is sent holds the setup`)
+    assert.equal(sent.includes(key), client !== 'chatgpt')
     assert.equal(maskKey(copied, key).includes(key), false, `${client}: what is drawn holds no key`)
   }
 })
@@ -313,7 +314,8 @@ test('every assistant\'s setup is sent and copied whole, and drawn without the k
 test('a setup drawn before there is a key shows dots for it', () => {
   for (const client of AGENT_CLIENTS) {
     const drawn = maskKey(setupToCopy(agentSetup(client, { url: `${BASE}/api/mcp`, key: AGENT_KEY_PLACEHOLDER })), AGENT_KEY_PLACEHOLDER)
-    assert.match(drawn, /••••/)
+    if (client === 'chatgpt') assert.doesNotMatch(drawn, /••••/)
+    else assert.match(drawn, /••••/)
     assert.equal(drawn.includes(AGENT_KEY_PLACEHOLDER), false)
   }
 })

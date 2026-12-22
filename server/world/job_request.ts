@@ -179,6 +179,7 @@ const REQUEST_FLAGS: Partial<Record<WorldJobType, ReadonlyArray<readonly [field:
 }
 
 const REQUEST_VALUES: Partial<Record<WorldJobType, ReadonlyArray<readonly [field: string, reading: Reading]>>> = {
+  'room-reconstruct': [['mapAnything', (value) => typeof value === 'boolean' ? String(value) : undefined]],
   'splat-detect': [
     ['prompt', trimmedText],
     ['quality', knob],
@@ -186,7 +187,8 @@ const REQUEST_VALUES: Partial<Record<WorldJobType, ReadonlyArray<readonly [field
     ['minVotes', knob],
     ['minPeakScore', knob],
   ],
-  'panoptic-scan': [['model', nonEmptyText], ['maxFrames', numeric]],
+  // No model: the runner takes the operator's (PANOPTIC_MODEL), whatever a request names.
+  'panoptic-scan': [['maxFrames', numeric]],
   'grounded-sam2': [
     ['engine', nonEmptyText], ['bioclip', (v) => v === true ? 'on' : undefined], ['prompt', trimmedText],
     ['maxFrames', numeric], ['threshold', numeric],
@@ -397,6 +399,9 @@ export function parseJobRequest(body: unknown): ParsedJobRequest {
   }
   if (new TextEncoder().encode(JSON.stringify(payload)).byteLength > JOB_PAYLOAD_MAX_BYTES) {
     return refuse(`payload is over ${JOB_PAYLOAD_MAX_BYTES} bytes.`)
+  }
+  if (type === 'room-reconstruct' && payload.mapAnything !== undefined && typeof payload.mapAnything !== 'boolean') {
+    return refuse('Choose true or false for the optional MapAnything estimate.')
   }
   if (type === 'grounded-sam2') {
     if (payload.source === MASK_SAVE_SOURCE) return refuse('The scan-save source is reserved for automatic masks.')

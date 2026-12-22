@@ -268,7 +268,7 @@ test('active search marks follow moves and floor renames without a second keystr
     const world = { scans }, panelState = () => ({ rooms, floors })
     let panelNow, findScans = null, paints = 0
     const applyLayerVisibility = () => { paints++ }
-    const selectedScanId = null, scanItems = [], homePanel = null, findBox = null
+    const selectedScanId = null, scanItems = [], homePanel = null, visitMemory = null, findBox = null
     const photosTabOpen = () => false, scheduleScanHealth = () => {}, drawJobsLine = () => {}
     const drawOverFloors = () => {}, drawShow = () => {}, schedulePicked = () => {}
     ${viewerFunction('homeRoomOf')}

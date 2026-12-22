@@ -10,15 +10,24 @@
       Scan app. Purpose: confirm camera passthrough + XrController.hitTest()
       work on this device/build before trusting the full scanner.
 
-      Loads the same @8thwall/engine-binary@1 CDN build public/xr.js is
-      vendored from — a byte-for-byte md5 comparison confirmed the two are
-      identical, so this page is not compensating for a stale vendored file.
-      Its value is isolating the SLAM engine from the rest of the app for
-      on-device debugging, not chasing a version mismatch.
+      Every script here runs as the Scan origin, so none may come from a host
+      that could change it. The engine is this origin's /xr.js, which is
+      @8thwall/engine-binary 1.0.0 byte for byte (scripts/native/check-xr-engine.mjs),
+      the build jsDelivr serves; its chunks then load from here too. XRExtras
+      and the landing page are not in the repository. They load from jsDelivr
+      at an exact version with integrity, so the browser refuses any other
+      bytes. That covers those two files only. The landing page adds three.js
+      r131 scripts from jsDelivr when its media is a model. XRExtras.Stats
+      adds stats.js. Neither has integrity, so this page uses neither.
+      three.js is the app's own, bundled by Vite.
+      tests/unit/node/external_scripts.test.ts holds every page to this.
+      The page's value is isolating the SLAM engine from the rest of the app
+      for on-device debugging, not a different engine build.
     -->
-    <script src="https://cdn.jsdelivr.net/npm/@8thwall/engine-binary@1/dist/xr.js" async crossorigin="anonymous" data-preload-chunks="slam"></script>
-    <script src="https://cdn.jsdelivr.net/npm/@8thwall/xrextras@1/dist/xrextras.js" crossorigin="anonymous"></script>
-    <script src="https://cdn.jsdelivr.net/npm/@8thwall/landing-page@1/dist/landing-page.js" crossorigin="anonymous"></script>
+    <script src="/engine-message-guard.js"></script>
+    <script src="/xr.js" async data-preload-chunks="slam"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@8thwall/xrextras@1.0.0/dist/xrextras.js" integrity="sha384-FBP0ovMkbkCCSsc8IUC82onTsdqDZp9bDMSe37690NZnCXlfWk+hlupzHH7AsBVA" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@8thwall/landing-page@1.0.0/dist/landing-page.js" integrity="sha384-AWtFm2UVSGxj0NlOo0nqxcVGwFopjKDImToiYfi1+T1p8TU6k/89tVAshCJtUW+d" crossorigin="anonymous"></script>
 
     <link rel="stylesheet" href="/styles/app.css">
   </head>
@@ -28,8 +37,12 @@
     <div id="hint">tap anywhere to hit-test + place a sphere</div>
 
     <script type="module">
-      import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.183.0/build/three.module.js'
+      import * as THREE from 'three'
+      import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
       window.THREE = THREE
+      // On a headset the engine needs a GLTFLoader. Without window.GLTFLoader it
+      // adds a script from cdn.rawgit.com to this page, so it gets three.js's own.
+      window.GLTFLoader = GLTFLoader
 
       // Shared across every placed sphere — a fresh geometry/material per tap
       // leaks GPU/CPU memory over a long diagnostic session.

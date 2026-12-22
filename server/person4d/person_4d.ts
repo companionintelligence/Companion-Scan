@@ -24,11 +24,11 @@
  *
  * ## Idempotence is mandatory here
  *
- * `recoverStuckWorldJobs` requeues every in-flight job unconditionally on boot —
- * requeue-always is type-agnostic by design (ADR 0003). For a local job that
- * only costs time. For a remote GPU job it costs money, twice. So submission is
- * keyed on `takeId` and re-attaches to an existing remote job rather than
- * starting a second one.
+ * `recoverStuckWorldJobs` requeues every in-flight job on boot, whatever its
+ * type (ADR 0003), until the server has stopped in it MAX_INTERRUPTED_RUNS
+ * times. For a local job that only costs time. For a remote GPU job it costs
+ * money, twice. So submission is keyed on `takeId` and re-attaches to an
+ * existing remote job rather than starting a second one.
  *
  * See docs/factory/10-4d-person-capture/0005-frame-set-contract-and-job.md.
  */

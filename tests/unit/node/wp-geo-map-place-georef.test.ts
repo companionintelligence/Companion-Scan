@@ -646,6 +646,8 @@ function guardedRoutes(projects: Project[]) {
       return run
     },
     loadProjects: async () => projects,
+    // main.ts's editor gate (worldEditorDenial), which tests/unit/server/place_write_roles.test.ts holds: every caller passes here.
+    editorDenial: async () => null,
     scansOfPlace: async () => [],
     seedHost: { geoPoseFor: () => ({ lat: null, lng: null, altitudeM: null, bearing: null, accuracyM: null }), matrixFor: () => null },
   })
@@ -723,7 +725,7 @@ test('the new modules send nothing of their own: every request is the georeferen
   assert.match(history, /clear: \(projectId, expectedVersion\) => clearGeoreference\(projectId, expectedVersion, host\.env\)/)
   assert.match(history, /save: \(projectId, georeference, expectedVersion\) => saveGeoreference\(projectId, georeference, expectedVersion, host\.env\)/)
   const dialog = read('src/viewer/place-georef-map.ts')
-  assert.match(dialog, /saveGeoreference\(projectId, built\.georeference, savedVersionOf\(copy\)\)/)
+  assert.match(dialog, /saveGeoreference\(projectId, built\.georeference, savedVersionOf\(copy\), host\.env\)/)
 })
 
 // ─── The hooks ───────────────────────────────────────────────────────────────
@@ -757,9 +759,14 @@ test('the panel and the editor: Place on map, Clear location and History are on 
   assert.match(panel, /placeOnMapButton\.addEventListener\('click', \(\) => host\.placeOnMap\?\.\(\)\)/)
 
   const viewer = read('src/viewer/viewer.ts')
-  assert.match(viewer, /const placeGeorefMap = createPlaceGeorefMap\(\{\s*projectId: \(\) => activeProjectId,\s*world: \(\) => world,\s*footprintOf: scanFootprint,\s*changed: \(\) => void loadWorldProject\(\),\s*\}\)/)
+  assert.match(viewer, /const placeGeorefMap = createPlaceGeorefMap\(\{\s*projectId: \(\) => activeProjectId,\s*world: \(\) => world,\s*footprintOf: scanFootprint,\s*changed: \(\) => void loadWorldProject\(\),\s*env: placeLocationEnv\(\),\s*\}\)/)
   const flag = viewer.slice(viewer.indexOf('function renderPlacementFlag('), viewer.indexOf('\n}\n', viewer.indexOf('function renderPlacementFlag(')))
   assert.match(flag, /placeOnMap: \(\) => void placeGeorefMap\.open\(\),/)
+  // A save, a clear and a revert ask for an editor of the Place's world, so they carry the page's access token (server/main.ts worldEditorDenial).
+  assert.match(flag, /env: placeLocationEnv\(\),/)
+  assert.match(viewer, /function placeLocationEnv\(\): GeoreferenceClientEnv \{\s*return \{ \.\.\.browserGeoreferenceEnv\(\), url: withAccessToken \}/)
+  assert.match(panel, /saveGeoreference\(projectId, built\.georeference, savedVersionOf\(place\), host\.env\)/)
+  assert.match(panel, /say,\s*env: host\.env,\s*\}, \{ clear: clearButton/)
 
   const page = read('viewer.html')
   const section = page.slice(page.indexOf('id="picked-place"'), page.indexOf('id="picked-foot"'))

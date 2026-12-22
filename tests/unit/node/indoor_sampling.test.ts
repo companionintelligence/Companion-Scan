@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { indoorSamples } from '../../../server/indoor_sampling.ts'
+import { indoorSamples, pooledMaskSample } from '../../../server/indoor_sampling.ts'
 
 const picks = (...ids: number[]) => ids.map(n => 'kf-' + String(n).padStart(5, '0') + '.jpg')
 
@@ -48,3 +48,39 @@ console.log(process.argv.includes('--anchors') ? process.argv.at(-1) : '${JSON.s
       return ''
     }), /cancelled/)
   })
+
+test('pool saves room for the walk and reviews rare, weak and missing headings without depth', async t => {
+  const { dir, files, controller } = await fixture(t)
+  const tags = (label:string, confidence:number) => [{label,confidence,bbox:[.2,.3,.5,.6]}]
+  const rows = files.map((file,index) => ({ file,index,epoch:0,arRunId:'one',
+    pose:{rotation:index===5?{x:0,y:1,z:0,w:0}:{x:0,y:0,z:0,w:1}},
+    motionBlurPx:index===1?8:0,
+    frameTags:index===1?tags('oven',.4):index===3?tags('potted plant',.42):tags('chair',.86),
+  }))
+  const save=()=>writeFile(join(dir,'keyframes.jsonl'),rows.map(row=>JSON.stringify(row)).join('\n'))
+  await save()
+  const choose=()=>indoorSamples(dir,4,'missing',controller.signal,async()=>assert.fail('no depth'),true)
+  assert.deepEqual(await choose(), {frames:picks(0,3,5,6),sampling:'priority',attention:{rare:1,weak:1,directions:1}})
+  const fixed = () => pooledMaskSample(dir,4,picks(0,2,4,6),controller.signal)
+  assert.deepEqual(await fixed(),await choose())
+  rows[3]!.file='../other.jpg'
+  await save()
+  assert.deepEqual(await choose(),{frames:picks(0,2,4,6),sampling:'even'})
+  assert.deepEqual((await fixed()).frames,picks(0,2,4,6))
+})
+
+test('a duplicate weak tag cannot displace a new heading or join unrelated tracking runs', async t => {
+  const {dir,files,controller}=await fixture(t)
+  const rows=files.map((file,index)=>({
+    file,index,epoch:0,arRunId:'run',
+    pose:{rotation:index===6?{x:0,y:1,z:0,w:0}:{x:0,y:0,z:0,w:1}},
+    frameTags:[0,3].includes(index)?[{label:'chair',confidence:.41,bbox:[0,.1,.4,.7]}]:[],
+  }))
+  const sample=async()=>{
+    await writeFile(join(dir,'keyframes.jsonl'),rows.map(row=>JSON.stringify(row)).join('\n'))
+    return indoorSamples(dir,2,'missing',controller.signal,async()=>assert.fail('no depth'),true)
+  }
+  assert.deepEqual(await sample(), {frames:picks(3,6),sampling:'priority',attention:{rare:0,weak:0,directions:1}})
+  rows[6]!.epoch = 1
+  assert.equal((await sample()).sampling,'even')
+})

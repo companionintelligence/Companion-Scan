@@ -9,6 +9,8 @@ import {
   AGENT_KEY_PLACEHOLDER,
   agentEndpoint,
   agentSetup,
+  CHATGPT_GRANT,
+  CHATGPT_QUESTION,
   maskKey,
   setupToCopy,
   setupToSend,
@@ -19,6 +21,7 @@ import {
 import { keysInForce, placeWorld, serverBase, type PlaceKey, type PlaceShare } from '../../project/share-model.ts'
 import { apiBase } from '../../shared/api-base.ts'
 import { shareText } from '../../shared/share-text.ts'
+import { clearCopyFallback } from '../copy-text.ts'
 import type { WorldMember, WorldProject } from '../../world/types.ts'
 import { backStack, type BackStack } from './back-stack.ts'
 import { fpButton, setButtonBusy, setButtonUnavailable } from './button.ts'
@@ -85,6 +88,8 @@ export function openAskPage(doc: Document, host: ShareHost, options: AskOptions 
   let share: PlaceShare | null = null
   let members: readonly WorldMember[] = []
   let key: MadeKey | null = null
+  // Never reuse a regular or spatial key for the bridge, or send the bridge key to a different client.
+  let bridgeKey: MadeKey | null = null
   let client: AgentClient = 'claude-code'
   let setupShown = false
   let result: KeyTest | null = null
@@ -107,6 +112,8 @@ export function openAskPage(doc: Document, host: ShareHost, options: AskOptions 
     className: 'fp-ask-page',
     onClose: () => {
       key = null
+      bridgeKey = null
+      clearCopyFallback()
       options.onBack?.()
     },
   }, stack)
@@ -119,8 +126,10 @@ export function openAskPage(doc: Document, host: ShareHost, options: AskOptions 
     return named && addressReach(testEndpoint) === 'this-computer' ? agentEndpoint(named, named) : testEndpoint
   }
   const privateMode = (): boolean => share?.agentPrivate === true
-  const urlBlocked = (): boolean => client === 'chatgpt' && (privateMode() || share?.agentUrlKeys !== true || new URL(endpoint()).protocol !== 'https:')
-  const setup = (): AgentSetup => agentSetup(client, { url: endpoint(), key: urlBlocked() ? AGENT_KEY_PLACEHOLDER : key?.token ?? AGENT_KEY_PLACEHOLDER })
+  const setup = (): AgentSetup => agentSetup(client, {
+    url: endpoint(), key: client === 'chatgpt' ? AGENT_KEY_PLACEHOLDER : key?.token ?? AGENT_KEY_PLACEHOLDER,
+    place: placeWorld(host.projectId),
+  })
 
   // ── 1 Make a key ───────────────────────────────────────────────────────────
   const name = fpField(doc, { label: ASK_COPY.name, placeholder: ASK_COPY.namePlaceholder, autocomplete: 'off' })
@@ -152,13 +161,16 @@ export function openAskPage(doc: Document, host: ShareHost, options: AskOptions 
     }
     keyProblem.replaceChildren()
     setButtonBusy(doc, makeButton, ASK_COPY.making)
-    const requested = privateMode() ? scope.select.value : undefined
+    const bridge = client === 'chatgpt'
+    const requested = bridge ? CHATGPT_GRANT.scope : privateMode() ? scope.select.value : undefined
+    chips.forEach(chip => { chip.disabled = true })
     scope.select.disabled = true
     const response = await host.request('POST', `/worlds/${world}/members`, {
-      label, days: Number(lasts.select.value), ...(requested ? { scope: requested } : {}),
+      label, days: bridge ? CHATGPT_GRANT.days : Number(lasts.select.value), ...(requested ? { scope: requested } : {}),
     })
     const made = response?.ok ? await response.json().catch(() => null) as { member?: WorldMember, token?: string } | null : null
-    scope.select.disabled = false
+    chips.forEach(chip => { chip.disabled = false })
+    scope.select.disabled = bridge
     setButtonBusy(doc, makeButton, null)
     if (!page.open) return
     if (requested && made && (made.member?.agentScope !== requested || !made.token?.startsWith(`viewer-${requested}-`))) {
@@ -170,17 +182,34 @@ export function openAskPage(doc: Document, host: ShareHost, options: AskOptions 
       keyProblem.replaceChildren(resultLine(doc, full ? keysFull(placeName) : response ? keyNotMade(serverName) : cantReach(serverName), false))
       return
     }
-    key = { memberId: made.member.memberId, name: made.member.label ?? label, endsAt: Date.parse(made.member.expiresAt), token: made.token }
-    result = null
+    const created = { memberId: made.member.memberId, name: made.member.label ?? label, endsAt: Date.parse(made.member.expiresAt), token: made.token }
+    if (bridge) bridgeKey = created
+    else {
+      key = created
+      result = null
+    }
     name.input.value = ''
     members = [...members, made.member]
     draw()
     keyDone.querySelector<HTMLElement>('.fp-pill')?.scrollIntoView?.({ block: 'nearest' })
   }
 
-  // ── 2 Set up the assistant ─────────────────────────────────────────────────
+  // A client is chosen before the grant so the bridge can request its own short-lived facts key.
+  let regularDays = String(KEY_DAYS_FIRST)
+  let regularScope = 'facts'
   const chips = ASK_CLIENTS.map((option) => {
     const chip = fpChip(doc, { label: agentSetup(option, { url: 'https://scan.invalid/api/mcp', key: AGENT_KEY_PLACEHOLDER }).title, selected: option === client, onClick: () => {
+      clearCopyFallback()
+      keyProblem.replaceChildren()
+      if (client !== 'chatgpt' && option === 'chatgpt') {
+        regularDays = lasts.select.value
+        regularScope = scope.select.value
+        lasts.select.value = String(CHATGPT_GRANT.days)
+        scope.select.value = CHATGPT_GRANT.scope
+      } else if (client === 'chatgpt' && option !== 'chatgpt') {
+        lasts.select.value = regularDays
+        scope.select.value = regularScope
+      }
       client = option
       chips.forEach((each, at) => setChipSelected(each, ASK_CLIENTS[at] === client))
       draw()
@@ -189,7 +218,14 @@ export function openAskPage(doc: Document, host: ShareHost, options: AskOptions 
     return chip
   })
   const chatGpt = fpCaution(doc, chatGptReach(serverName), 'globe')
-  const urlUnavailable = h(doc, 'p', 'fp-sheet-text', {}, [ASK_COPY.urlUnavailable])
+  // ── 2 Set up the assistant ─────────────────────────────────────────────────
+  const bridgeSteps = h(doc, 'ol', 'fp-sheet-text', { id: 'ask-bridge-steps' })
+  const bridgeCopy = fpButton(doc, { label: 'Copy private key', icon: 'key-round', block: true, onClick: () => {
+    if (client === 'chatgpt' && bridgeKey && bridgeKey.endsAt > now()) {
+      void copyAndSay(doc, bridgeKey.token, bridgeCopy, 'Key copied. Save it in the bridge file only.')
+    }
+  } })
+  bridgeCopy.id = 'ask-bridge-key'
   const sendButton = fpButton(doc, { label: ASK_COPY.send, icon: 'laptop', block: true, onClick: () => { if (hasKey()) askBeforeSending() } })
   sendButton.id = 'ask-send'
   const copyButton = fpButton(doc, { label: ASK_COPY.copy, icon: 'copy', onClick: () => { if (hasKey()) void copyAndSay(doc, setupToCopy(setup()), copyRow, ASK_COPY.copied) } })
@@ -206,12 +242,13 @@ export function openAskPage(doc: Document, host: ShareHost, options: AskOptions 
   const copyRow = h(doc, 'div', 'fp-ask-setup-row', {}, [copyButton, showButton])
 
   const hasKey = (): boolean => {
-    if (key && !urlBlocked()) return true
+    if (client === 'chatgpt' ? bridgeKey && bridgeKey.endsAt > now() : key && key.endsAt > now()) return true
     showToast(doc, { message: ASK_COPY.keyFirst, kind: 'info' })
     return false
   }
 
   const askBeforeSending = (): void => {
+    if (client === 'chatgpt') return
     const only = h(doc, 'p', 'fp-sheet-text', {}, [ASK_COPY.onlyYourself])
     const sheet = openSheet(doc, {
       title: ASK_COPY.holdsKey,
@@ -238,7 +275,7 @@ export function openAskPage(doc: Document, host: ShareHost, options: AskOptions 
   const testResult = h(doc, 'div', 'fp-ask-result', { id: 'ask-result', 'aria-live': 'polite' })
   const test = async (): Promise<void> => {
     const tested = key
-    if (!tested) return
+    if (!tested || client === 'chatgpt') return
     result = null
     testResult.replaceChildren()
     setButtonBusy(doc, testButton, ASK_COPY.testing)
@@ -261,6 +298,8 @@ export function openAskPage(doc: Document, host: ShareHost, options: AskOptions 
     }
     showToast(doc, { message: turnedOff(held.name), kind: 'ok' })
     members = members.filter((member) => member.memberId !== held.memberId)
+    clearCopyFallback()
+    if (bridgeKey?.memberId === held.memberId) bridgeKey = null
     if (key?.memberId === held.memberId) {
       key = null
       result = null
@@ -269,33 +308,36 @@ export function openAskPage(doc: Document, host: ShareHost, options: AskOptions 
   }
 
   const checkStep = step(doc, 3, ASK_COPY.check, [testButton, testResult])
+  const bridgeCheck = step(doc, 3, 'Check in ChatGPT', [
+    h(doc, 'p', 'fp-sheet-text', {}, [`Choose Companion Scan in a new chat and ask “${CHATGPT_QUESTION}”`]),
+  ])
   steps.append(
-    step(doc, 1, ASK_COPY.makeAKey, [keyDone, keyForm]),
-    step(doc, 2, ASK_COPY.setUp, [fpChips(doc, chips, ASK_COPY.setUp), chatGpt, urlUnavailable, sendButton, copyRow, code]),
-    checkStep,
+    step(doc, 1, ASK_COPY.makeAKey, [fpChips(doc, chips, ASK_COPY.setUp), chatGpt, keyDone, keyForm]),
+    step(doc, 2, ASK_COPY.setUp, [bridgeSteps, bridgeCopy, sendButton, copyRow, code]),
+    checkStep, bridgeCheck,
   )
 
   const draw = (): void => {
     const at = now()
     // A key the test refused stays named, with the form for a new one under it.
-    keyDone.hidden = key === null
-    keyForm.hidden = key !== null && result !== 'refused'
-    keyDone.replaceChildren(...(key ? [fpPill(doc, { label: keyMade(key.name, key.endsAt, at), kind: 'success', icon: 'circle-check' })] : []))
-    // This check uses Authorization. It cannot verify a URL key or reachability from ChatGPT.
-    const urlKey = client === 'chatgpt'
-    const blocked = urlBlocked()
-    scope.element.hidden = !privateMode()
-    chips.forEach((chip, index) => { chip.hidden = privateMode() && ASK_CLIENTS[index] === 'chatgpt' })
-    chatGpt.hidden = !urlKey
-    urlUnavailable.hidden = !blocked
-    setButtonUnavailable(doc, copyButton, blocked ? undefined : null)
-    setButtonUnavailable(doc, sendButton, blocked ? undefined : null)
-    checkStep.hidden = urlKey
+    const bridge = client === 'chatgpt'
+    const active = bridge ? bridgeKey : key
+    const ready = active !== null && active.endsAt > at
+    keyDone.hidden = !ready
+    keyForm.hidden = ready && (bridge || result !== 'refused')
+    keyDone.replaceChildren(...(ready ? [fpPill(doc, { label: keyMade(active.name, active.endsAt, at), kind: 'success', icon: 'circle-check' })] : []))
+    scope.element.hidden = !bridge && !privateMode()
+    scope.select.disabled = lasts.select.disabled = bridge
+    chatGpt.hidden = bridgeSteps.hidden = bridgeCopy.hidden = bridgeCheck.hidden = !bridge
+    setButtonUnavailable(doc, bridgeCopy, ready ? null : undefined)
+    setButtonUnavailable(doc, copyButton, bridge && !ready ? undefined : null)
+    sendButton.hidden = checkStep.hidden = bridge
     code.hidden = !setupShown
     showButton.setAttribute('aria-expanded', String(setupShown))
     const shown = setup()
-    code.setAttribute('aria-label', `Setup for ${shown.title}, key hidden`)
-    code.replaceChildren(...maskKey(setupToCopy(shown), blocked ? AGENT_KEY_PLACEHOLDER : key?.token ?? AGENT_KEY_PLACEHOLDER).split('\n').map((line) => h(doc, 'span', 'fp-ask-code-line', {}, [line])))
+    bridgeSteps.replaceChildren(...(bridge ? [...shown.steps, ...shown.notes].map(text => h(doc, 'li', '', {}, [text])) : []))
+    code.setAttribute('aria-label', bridge ? 'ChatGPT bridge settings without a key' : `Setup for ${shown.title}, key hidden`)
+    code.replaceChildren(...maskKey(setupToCopy(shown), active?.token ?? AGENT_KEY_PLACEHOLDER).split('\n').map((line) => h(doc, 'span', 'fp-ask-code-line', {}, [line])))
     testResult.replaceChildren(...(result === null ? [] : [
       resultLine(doc, result === 'works' ? keyWorks(placeName, serverName) : result === 'refused' ? ASK_COPY.refused : noAnswer(serverName), result === 'works'),
     ]))

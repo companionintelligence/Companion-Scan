@@ -64,8 +64,11 @@ export function isScanNamed(filename: string, meta: Record<string, unknown>, sca
 export type ScanMovePlan =
   /** Nothing is stored under the name the request gives: the route answers 404. */
   | { kind: 'none' }
-  /** The scans were measured in another frame than the Place's, and the request did not say it knows: the route answers 409 with `body`. */
-  | { kind: 'refused'; body: FrameMismatchBody }
+  /**
+   * The scans were measured in another frame than the Place's, and the request did not say it knows: the route answers 409 with
+   * `body`. `filenames` are the scans the request names, so the route can ask who may move them before it answers.
+   */
+  | { kind: 'refused'; body: FrameMismatchBody; filenames: string[] }
   /** The move may go on: file exactly `filenames`, and call `commit` once they are filed. */
   | { kind: 'go'; filenames: string[]; commit(): Promise<void> }
 
@@ -165,7 +168,11 @@ export function createPlaceMoves(deps: PlaceMoveDeps): PlaceMoves {
         const from = projects.find((place) => place.projectId === scanProjectId(scan.meta)) ?? null
         const decision = decideReassignFrames(calibrationFromMeta(scan.meta), from, target)
         if (decision.kind === 'mismatch' && !accepted) {
-          return { kind: 'refused', body: { ...reassignMismatchBody(decision, target), scans: moving.length } }
+          return {
+            kind: 'refused',
+            body: { ...reassignMismatchBody(decision, target), scans: moving.length },
+            filenames: moving.map((scan) => scan.filename),
+          }
         }
       }
     }

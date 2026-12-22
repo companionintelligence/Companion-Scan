@@ -306,6 +306,33 @@ export interface FootprintSnapshot extends FootprintGrid {
   row0: number
 }
 
+/** A tile in the walk frame. Grid indices change when another row comes into view. */
+export type GuideTile = { col: number, row: number }
+
+export function nextGuideTile(map: FootprintSnapshot, skip: ReadonlySet<string>): GuideTile | undefined {
+  const you = map.you
+  if (!you) return
+  let picked: GuideTile | undefined
+  let best = Infinity
+  for (let r = 0; r < map.rows; r++) for (let c = 0; c < map.cols; c++) {
+    if (map.tiles[r * map.cols + c] !== 'unseen') continue
+    const dx = c + .5 - you.x, dy = r + .5 - you.y
+    const d = Math.hypot(dx, dy)
+    // Prefer a nearby outline already in front. Never ask for the tile underfoot.
+    if (d < 1 || d > FOOTPRINT_GAP_RANGE_TILES) continue
+    const score = d - 2 * (dx * you.heading[0] + dy * you.heading[1]) / d
+    const col = c + map.col0, row = r + map.row0
+    if (score < best && !skip.has(keyOf(col, row))) { best = score; picked = { col, row } }
+  }
+  return picked
+}
+
+export function guideTileState(map: FootprintSnapshot, { col, row }: GuideTile) {
+  const c = col - map.col0, r = row - map.row0
+  if (c < 0 || c >= map.cols || r < 0 || r >= map.rows) return
+  return map.tiles[r * map.cols + c]
+}
+
 /**
  * The tiles of one walk. Feed it each frame's camera with `observe()` and the points the cloud inserted with
  * `addPoints()`; read it with `snapshot()`. The first camera sets the walk's frame.
