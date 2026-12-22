@@ -118,11 +118,36 @@ def staged_foliage_crops(labels, items, width, height):
 
 
 def detail_crops(labels, items, width, height, *, staged=False):
-    """Bound the extra search to a visible utility run or a rocky understory."""
+    """Choose at most one close-up from the utility or landscape context."""
     if min(width, height) < 128 or max(width, height) > 1600:
         return []
     subjects = [it for it in items if not it.get("review") and not it.get("confirmation")]
     kinds = [it["label"] for it in subjects]
+    if "railing" in labels and kinds.count("railing") == 1:
+        # A cropped foreground rail can hide a second run at eye level.
+        rail = next(it for it in subjects if it["label"] == "railing")
+        halves = (0, width // 2)
+        if not staged:
+            x, y, a, b = rail["bboxPx"]
+            if y < height / 2 or b < height - 3:
+                return []
+            halves = (0 if x + a < width else width // 2,)
+        return [((left, round(height / 4), left + width // 2, round(.75 * height)), {"railing": "railing"})
+                for left in halves]
+    if "rock" in labels and kinds.count("rock") >= 3 and "tree trunk" in kinds and "bush" not in kinds:
+        # A closer scale for small stones between more prominent boulders.
+        return [((round(width / 3), round(height / 6), round(2 * width / 3), round(2 * height / 3)),
+                 {"rock": "rock", "tree trunk": None})]
+    if "tree" in labels and kinds.count("tree") >= 3:
+        halves = (0, width - width // 4)
+        if not staged:
+            boxes = [it["bboxPx"] for it in items if it["label"] == "tree"]
+            if sum(b - y > height / 4 for _, y, _, b in boxes) < 2:
+                return []
+            gaps = min(x for x, _, _, _ in boxes), width - max(a for _, _, a, _ in boxes)
+            halves = [left for left, gap in zip(halves, gaps) if width / 8 <= gap < width / 4][:1]
+        return [((left, 0, left + width // 4, height),
+                 {"evergreen": "tree", "pine tree": "tree", "house": None, "mountain": None}) for left in halves]
     if "pipe" in labels and kinds.count("pipe") >= 2:
         # Avoid magnifying the centre when all runs are peripheral.
         if not staged and not any(it["label"] == "pipe" and it["bboxPx"][2] >= width / 3
@@ -239,7 +264,7 @@ def _detail(frame, raw, crop, threshold, cv2, detail, segment, encode, limit):
     width, height = frame["width"], frame["height"]
     evidence = frame["instances"]
     proposals = [p for p in detail(raw, frame["file"], crop)
-                 if p["label"] in crop[1] and max(.35, threshold) <= p["confidence"] <= 1]
+                 if p["label"] in crop[1].values() and max(.35, threshold) <= p["confidence"] <= 1]
     if not proposals:
         return
     by_score = {(p["label"], p["confidence"]): p for p in proposals}
@@ -254,6 +279,27 @@ def _detail(frame, raw, crop, threshold, cv2, detail, segment, encode, limit):
             if max(a - x, b - y) < 4 * min(a - x + 1, b - y + 1):
                 continue
             apply(frame, [mask], [proposal], (), limit)
+        elif label in {"rock", "railing"} and mask["predictedIoU"] >= .8:
+            apply(frame, [mask], [proposal], (), limit)
+        elif label == "tree" and mask["predictedIoU"] >= .8:
+            # A canopy detector can include a stand of neighbouring trees.
+            # Keep only a distinct, vertically extended edge component.
+            pixels = bitmap(mask).copy()
+            for old in evidence:
+                pixels &= ~bitmap(old)
+            n, labels, stats, _ = cv2.connectedComponentsWithStats(pixels.astype(np.uint8))
+            if n < 2:
+                continue
+            best = 1 + int(stats[1:, cv2.CC_STAT_AREA].argmax())
+            x, y, w, h, area = stats[best]
+            if ((x > 2 and x + w < width - 2) or h < 2 * w or
+                    area < max(.02 * pixels.size, .45 * mask["areaPx"])):
+                continue
+            item = encode(proposal, labels == best, mask["predictedIoU"])
+            if item and not item["review"]:
+                item["confirmation"] = "detail:tree"
+                item["detail"] = dict(detectorBox=proposal["bbox"], componentIoU=mask["predictedIoU"])
+                evidence.append(item)
         elif label == "moss":
             # A general "moss" prompt can return an entire forest floor.
             # Restrict it to green SAM pixels outside existing objects.
@@ -858,10 +904,6 @@ def _revisit(frames, load, detect, segment, labels, focus, threshold, limit, cv2
             if _can_segment(frame, chosen, focus, limit):
                 masks = segment(raw, (*shape, chosen))[2]
                 apply(frame, masks, chosen, focus, limit)
-        # Direct image evidence has priority over borrowed prompts.
-        if detail and encode and cv2 is not None and len(frame["instances"]) < limit:
-            for crop in detail_crops(labels, frame["instances"], *shape):
-                _detail(frame, raw, crop, threshold, cv2, detail, segment, encode, limit)
         # Only attempt local registration for ordinary-sized photographs.
         sources = []
         target = None
@@ -901,4 +943,7 @@ def _revisit(frames, load, detect, segment, labels, focus, threshold, limit, cv2
                         _refine(frame, mask, proposal, encode, target, witnesses, cv2, limit)
         if detail and encode and target is not None and len(frame["instances"]) < limit:
             _foliage(frame, raw, target[0], labels, threshold, cv2, detail, segment, encode)
+        if detail and encode and cv2 is not None and len(frame["instances"]) < limit:
+            for crop in detail_crops(labels, frame["instances"], *shape):
+                _detail(frame, raw, crop, threshold, cv2, detail, segment, encode, limit)
         frame["elapsedMs"] += round((time.monotonic() - start) * 1000)

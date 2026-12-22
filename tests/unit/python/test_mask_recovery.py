@@ -3,6 +3,7 @@ import hashlib
 import io
 from pathlib import Path
 import sys
+import threading
 import unittest
 from unittest.mock import Mock, patch
 
@@ -64,6 +65,41 @@ class MaskRecoveryTests(unittest.TestCase):
             if accepted:
                 self.assertEqual(photo["instances"][-1]["confirmation"], "detail:moss")
                 np.testing.assert_array_equal(bitmap(photo["instances"][-1]), bitmap(mask) & ~bitmap(bush))
+
+    def test_rail_and_rock_closeups_are_bounded_by_local_context(self):
+        low = item("railing", 200, 155, 110, 45)
+        high = item("railing", 20, 10, 90, 55)
+        self.assertFalse(detail_crops(["railing"], [high], 320, 200))
+        self.assertFalse(detail_crops(["railing"], [low, high], 320, 200))
+        crops = detail_crops(["railing"], [low], 320, 200)
+        self.assertEqual(crops, [((160, 50, 320, 150), {"railing": "railing"})])
+        self.assertIn(crops[0], detail_crops(["railing"], [low], 320, 200, staged=True))
+        trunk = item("tree trunk", 60, 0, 20, 140)
+        rocks = [item("rock", x, 100, 20, 30) for x in (30, 60, 100)]
+        self.assertFalse(detail_crops(["rock"], rocks, 320, 200))
+        self.assertFalse(detail_crops(["rock"], [trunk, *rocks[:-1]], 320, 200))
+        crops = detail_crops(["rock"], [trunk, *rocks], 320, 200)
+        self.assertEqual(len(crops), 1)
+        self.assertIsNone(crops[0][1]["tree trunk"])
+
+    def test_tree_detail_preserves_a_preexisting_neighbour(self):
+        try:
+            import cv2
+        except ImportError:
+            self.skipTest("Needs OpenCV")
+        trees = [item("tree", x, 20, 28, 160) for x in (50, 90, 160)]
+        photo = frame("one", b"x", *trees)
+        crop, = detail_crops(["tree"], trees, 320, 200)
+        self.assertIn(crop, detail_crops(["tree"], trees, 320, 200, staged=True))
+        mask = item("tree", 0, 20, 74, 160)
+        detail = Mock(return_value=[dict(label="tree", bbox=[0, 20, 74, 160], confidence=.4)])
+        segment = Mock(return_value=(320, 200, [mask]))
+        _detail(photo, b"x", crop, .30, cv2, detail, segment, encode_instance, 12)
+        recovered = photo["instances"][-1]
+        self.assertEqual(recovered.get("confirmation"), "detail:tree")
+        np.testing.assert_array_equal(bitmap(recovered), bitmap(mask) & ~bitmap(trees[0]))
+        self.assertEqual(photo["instances"][:-1], trees)
+        self.assertFalse(detail_crops(["tree"], photo["instances"], 320, 200))
 
     def test_terrain_skips_a_filled_trunk_but_not_a_competing_stump(self):
         trunk = item("tree trunk", 20, 15, 60, 150)
@@ -441,11 +477,18 @@ class MaskRecoveryTests(unittest.TestCase):
         image = rng.integers(0, 255, (200, 320), dtype=np.uint8)
         frames = {"a": cv2.imencode(".png", image)[1].tobytes(),
                   "b": cv2.imencode(".png", np.roll(image, 7, axis=1))[1].tobytes()}
-        for x in [40, 87]:
+        caller = threading.get_ident()
+
+        def read(name):
+            self.assertEqual(threading.get_ident(), caller)
+            return frames[name]
+
+        for x, threads in [(40, 2), (87, 2), (40, 1), (87, 1)]:
             a = frame("a", frames["a"], item("window", 80, 40, 130, 125))
             b = frame("b", frames["b"])
             sampler = Mock(return_value=(320, 200, [item("window", x, 40, 130, 125)]))
-            revisit([a, b], frames.__getitem__, None, sampler, ["window"], ["window"], .3, 12, cv2=cv2)
+            with patch.object(cv2, "getNumThreads", return_value=threads):
+                revisit([a, b], read, None, sampler, ["window"], ["window"], .3, 12, cv2=cv2)
             sampler.assert_called_once()
             self.assertEqual(len(b["instances"]), int(x == 87))
             if b["instances"]:
