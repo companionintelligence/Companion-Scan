@@ -203,7 +203,7 @@ test('points and poses are not added to the scan while recording is held, and th
   assert.match(tick, /const held = reanchor\.recordingHeld \|\| endingScan\n/)
   assert.match(tick, /const inserted = trackingUsable && !held \? pointCloud\.add\(frame\.points, frame\.epoch\) : \[\]/)
   assert.equal(tick.match(/poseHistory\.push\(/g)?.length, 1, 'no other pose path can bypass the hold')
-  assert.match(tick, /if \(trackingUsable && provider\.isTracking\(\) && poseIsFinite\(frame\.pose\) && !held\) \{\s+poseHistory\.push\(\{ \.\.\.frame\.pose, epoch: frame\.epoch \}\)\s+\}/,
+  assert.match(tick, /if \(trackingUsable && provider\.isTracking\(\) && poseIsFinite\(frame\.pose\) && !held\) \{\s+(?:lastUsablePose = [^\n]*\n\s+)?poseHistory\.push\(\{ \.\.\.frame\.pose, epoch: frame\.epoch \}\)\s+\}/,
     'only a usable, finite, unheld pose enters the history with its own tracking epoch')
   assert.match(tick, /if \(recordingPaused !== !trackingUsable\) \{/, 'the "Not recording" state still follows the runtime\'s tracking and nothing else: the hold has its own hint, below')
 })
