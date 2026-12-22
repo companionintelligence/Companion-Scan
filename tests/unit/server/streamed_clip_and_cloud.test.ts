@@ -8,7 +8,8 @@
  * disk and holds in memory. /proc is Linux's, so those cases run on Linux only.
  *
  * The clip's ranged answers stay as they were: http_range.test.ts and wp-a-range_cap.test.ts cover them in detail.
- * The last case here checks them through the route.
+ * The third case here checks them through the route. The fourth checks that a HEAD of a splat sidecar or of a video in
+ * the app bundle, which go out through the same reading, leaves no file open.
  */
 import { test } from 'node:test'
 import { createHash } from 'node:crypto'
@@ -221,6 +222,35 @@ test('the clip and the cloud: a Range on the clip, a missing file and a degenera
     await fs.rm(`${sessionPath}/lingbot-map.point-cloud.ply`)
     const missing = await server.get(CLOUD)
     assertEquals([missing.status, missing.json<{ error: string }>().error], [404, 'Artifact not found'])
+  } finally {
+    await server.stop()
+  }
+})
+
+test('HEADs of a splat sidecar and of a video in the app bundle hold no file open', { skip: LINUX_ONLY }, async () => {
+  const bytes = new Uint8Array(4 * MIB).map((_, i) => i & 0xff)
+  const server = await startServer({}, async ({ root, scansDir }) => {
+    await fs.writeFile(`${scansDir}/room.splat.ply`, bytes)
+    // The bundle the server serves after its routes (STATIC_DIR), whose videos go out as the splats do.
+    await fs.mkdir(`${root}/no-static-bundle`, { recursive: true })
+    await fs.writeFile(`${root}/no-static-bundle/nerf.mp4`, bytes)
+  })
+  const root = await fs.realpath(server.root)
+  try {
+    for (const [path, file] of [['/scans/room.splat.ply', `${root}/scans/room.splat.ply`], ['/nerf.mp4', `${root}/no-static-bundle/nerf.mp4`]]) {
+      // Hono answers a HEAD by running the GET and dropping its body unread.
+      for (let i = 0; i < 5; i++) {
+        const head = await fetch(`http://127.0.0.1:${server.port}${path}`, { method: 'HEAD' })
+        assertEquals([head.status, head.headers.get('content-length')], [200, String(bytes.byteLength)], `HEAD ${path}\n${server.log()}`)
+        await head.arrayBuffer()
+      }
+      await settle()
+      assertEquals(await openOn(server.pid, file), 0, `five HEADs of ${path} left it open`)
+      const whole = await download(server, path)
+      assertEquals([whole.status, whole.length, whole.sha256], [200, bytes.byteLength, sha256(bytes)], `GET ${path}`)
+      const part = await server.get(path, { headers: { range: 'bytes=0-99' } })
+      assertEquals([part.status, part.body], [206, bytes.subarray(0, 100)], `${path} with a Range`)
+    }
   } finally {
     await server.stop()
   }
