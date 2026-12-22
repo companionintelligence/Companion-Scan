@@ -63,6 +63,27 @@ class Comparison(unittest.TestCase):
         self.assertIsNone(report['stereoScaled']['over10cm'])
         self.assertFalse((self.root/'out/stereoScaled.glb').exists())
 
+    def test_local_moge_contract_preserves_model_lens_and_filtered_depth(self):
+        import rescan_depth
+        self.fixture()
+        name = 'microsoft/moge-2-vits-normal'
+        def predict(image, degrees):
+            self.assertAlmostEqual(degrees, 2*np.rad2deg(np.arctan(160/384)))
+            self.assertEqual(image.size, (320, 224))
+            return np.full((224, 320), 2., np.float32)
+        candidate = self.root/'candidate'
+        with patch.object(rescan_depth, 'load_model', return_value=predict):
+            rescan_depth.predict_sweep(self.session, candidate, name, None, 'cpu')
+        report = score.evaluate(self.root, candidate, self.root/'result')
+        self.assertEqual(report['raw']['model'], name)
+        self.assertEqual(report['raw']['checkpoint'], rescan_depth.CHECKPOINTS[name][1])
+        self.assertFalse(report['raw']['measured'])
+        self.assertEqual(report['raw']['over10cm'], 0)
+        self.rows[3]['intrinsics']['fx'] += 1
+        self.update()
+        with self.assertRaisesRegex(ValueError, 'calibration'):
+            score.reconstruct(self.session, candidate)
+
     def test_stereo_lens_does_not_resize_predictions_or_references(self):
         from types import SimpleNamespace
         self.fixture(1024)
