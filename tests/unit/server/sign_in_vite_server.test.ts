@@ -15,7 +15,7 @@
  * With sign-in off and SCAN_REQUIRE_AUTH=public, the same proxy is how a tunnel on this machine (Tailscale Funnel, ngrok,
  * Caddy) reaches Vite: the gate refuses the internet client it names and a request Funnel marks. A machine on the LAN is
  * stood in for by this machine's own non-loopback IPv4 address, as forwarded_server.test.ts does: such a caller is the
- * address Vite saw, and what it writes in X-Forwarded-For or X-Real-IP is read only to refuse.
+ * address Vite saw. What it writes in X-Forwarded-For or X-Real-IP is read only to refuse.
  *
  *   node --test tests/unit/server/sign_in_vite_server.test.ts
  */
@@ -431,7 +431,7 @@ for (const kind of ['vite', 'vite preview'] as const) {
   })
 }
 
-test('SCAN_REQUIRE_AUTH=public behind `vite preview`: a caller on another address is that address, and what it writes is read to refuse', async (t) => {
+test('SCAN_REQUIRE_AUTH=public behind `vite preview`: a caller on another address is that address; what it writes is read to refuse', async (t) => {
   const address = otherAddress()
   if (address === null) {
     t.skip('this machine has no address but loopback: no caller from another address to try')

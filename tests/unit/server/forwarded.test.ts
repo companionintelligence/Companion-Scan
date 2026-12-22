@@ -384,7 +384,7 @@ test('through Vite, the list its caller sent is walked only past a listed caller
   assertEquals(read('192.168.1.2', '192.168.1.2', '10.0.0.4').clientAddress, '192.168.1.2', 'only Vite on this machine sends the header')
   assertEquals(read('203.0.113.7', '', '10.0.0.4').chain, ['203.0.113.7'], 'from an untrusted peer nothing is read')
 
-  // A relay on this machine whose client writes a new address each time still spends one budget, and the approval page
+  // A relay on this machine whose client writes a new address each time still spends one budget. The approval page
   // names the relay, as before Vite kept anything its caller wrote.
   const app = signInApp(null)
   const viaRelay = (wrote: string) => askForCode(app, '127.0.0.1', {

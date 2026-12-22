@@ -103,7 +103,7 @@ test("isFromInternet: Tailscale Funnel's mark is from the internet, whatever the
 
 /**
  * Whether the gate refuses a request through Vite: Vite writes X-Forwarded-For as `caller`, the address its caller
- * connected from, and moves the X-Forwarded-For the caller sent, `wrote`, to CALLER_FORWARDED_FOR (vite.config.ts).
+ * connected from. It moves the X-Forwarded-For the caller sent, `wrote`, to CALLER_FORWARDED_FOR (vite.config.ts).
  */
 const viaVite = (caller: string, wrote: string, extra: Record<string, string> = {}, proxies = trustedProxies(undefined)) =>
   refuses('127.0.0.1', { 'x-forwarded-for': caller, ...(wrote === '' ? {} : { [CALLER_FORWARDED_FOR]: wrote }), ...extra }, proxies)

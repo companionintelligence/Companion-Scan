@@ -40,11 +40,11 @@
  * this gate, so a proxy in front of the server belongs in that list.
  *
  * A source checkout serves the page through Vite on this machine. A tunnel there (Tailscale Funnel, ngrok, Caddy)
- * reaches Vite from loopback, and Vite hands the API the address it saw and, apart, the X-Forwarded-For the tunnel
+ * reaches Vite from loopback. Vite hands the API the address it saw and, apart, the X-Forwarded-For the tunnel
  * wrote (vite.config.ts, forwarded.ts CALLER_FORWARDED_FOR). Sign-in and the budgets keep reading the tunnel's own
  * address, since a relay that names no client looks the same and its client could write anything there. This gate reads
  * what the tunnel wrote only to refuse, so an internet client it names is refused. So is a proxy on the LAN, or one on
- * this machine that opens Vite by its LAN or tailnet name, that names an internet client, and a caller that writes
+ * this machine that opens Vite by its LAN or tailnet name, that names an internet client. A caller that writes
  * 127.0.0.1 from an internet address is that address. A proxy listed in HUB_TRUSTED_PROXY_CIDRS in front of Vite is
  * read as forwarded.ts reads it. Vite passes X-Real-IP on as it was sent. Every believed hop counts, so a proxy listed
  * in HUB_TRUSTED_PROXY_CIDRS at an internet address makes every request through it from the internet, even when it
@@ -87,7 +87,7 @@ export const PUBLIC_GATE_LINE = 'SCAN_REQUIRE_AUTH=public: with sign-in off, the
 const EDGE_HEADERS = ['cf-connecting-ip', 'cf-ray', 'tailscale-funnel-request'] as const
 
 /**
- * The lists a proxy names its client in, read only to refuse: X-Forwarded-For, and through Vite the X-Forwarded-For its
+ * The lists a proxy names its client in, read only to refuse: X-Forwarded-For and through Vite the X-Forwarded-For its
  * caller sent (forwarded.ts CALLER_FORWARDED_FOR).
  */
 const FORWARDED_LISTS = ['x-forwarded-for', CALLER_FORWARDED_FOR] as const
@@ -144,7 +144,7 @@ export type ClientReading = Pick<ForwardedRequest, 'chain'>
 
 /**
  * Whether forwarded.ts read X-Forwarded-For on past a proxy listed in HUB_TRUSTED_PROXY_CIDRS. Each address in the
- * chain but the last is a trusted proxy the walk read on past, and a trusted one that is not loopback is a listed one.
+ * chain but the last is a trusted proxy the walk read on past. A trusted one that is not loopback is a listed one.
  */
 function throughListedProxy(seen: ClientReading): boolean {
   return seen.chain.slice(0, -1).some((address) => !isLoopbackAddress(address))

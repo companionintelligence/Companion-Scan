@@ -28,8 +28,8 @@
  *    the request's own scheme and Host. With no X-Forwarded-Host the origin is the Host under the forwarded scheme.
  *
  * Vite keeps a client's own X-Forwarded-Host and adds to a client's X-Forwarded-For and -Proto, so vite.config.ts drops
- * the client's copies of -Host and -Proto before Vite writes its own, and moves the client's X-Forwarded-For into
- * CALLER_FORWARDED_FOR. Through Vite the walk above sees the address Vite's caller connected from, and reads on into
+ * the client's copies of -Host and -Proto before Vite writes its own. It moves the client's X-Forwarded-For into
+ * CALLER_FORWARDED_FOR. Through Vite the walk above sees the address Vite's caller connected from. It reads on into
  * what that caller wrote only when the caller is a proxy listed in HUB_TRUSTED_PROXY_CIDRS. A caller on this machine,
  * such as a tunnel, is not read on past: it may be a relay that names no client (a TCP port forward, or Funnel's TCP
  * mode), whose client would then choose its own budget and the address the approval page names. Every such caller is
@@ -57,7 +57,7 @@ const MAX_HOPS = 16
  * The header Vite puts the X-Forwarded-For its caller sent in, after it deletes any copy the caller sent of this one
  * (vite.config.ts, which spells the name itself). Vite then writes X-Forwarded-For as the caller's address alone, so a
  * relay on this machine that names no client cannot pass on a list its own client wrote. The walk reads this header only
- * past a caller listed in HUB_TRUSTED_PROXY_CIDRS, and public_gate.ts reads it only to refuse.
+ * past a caller listed in HUB_TRUSTED_PROXY_CIDRS. public_gate.ts reads it only to refuse.
  */
 export const CALLER_FORWARDED_FOR = 'x-scan-caller-forwarded-for'
 

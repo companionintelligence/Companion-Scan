@@ -172,7 +172,7 @@ const PROXIED_ROUTES = [
 // caller's X-Forwarded-For is not lost: it goes to the API in CALLER_FORWARDED_FOR, the name server/forwarded.ts gives
 // it, after any copy of that header the caller sent is deleted. A caller on this machine may be a tunnel that names its
 // client (Tailscale Funnel, ngrok, Caddy) or a relay that names none, whose client wrote the list itself. So the API
-// reads on into that list only past a caller listed in HUB_TRUSTED_PROXY_CIDRS, and the public gate
+// reads on into that list only past a caller listed in HUB_TRUSTED_PROXY_CIDRS. The public gate
 // (SCAN_REQUIRE_AUTH=public, server/public_gate.ts) reads it only to refuse an internet client it names. The preview
 // server (`vite preview`) takes this proxy too. tests/unit/server/sign_in_vite_server.test.ts runs both in front of the
 // real API.
