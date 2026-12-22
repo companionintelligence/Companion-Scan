@@ -39,8 +39,8 @@ enum class FailKind {
     SIGN_IN_REQUIRED,
 
     /**
-     * 413: the frame is over UPLOAD_MAX_FRAME_BYTES, its meta over KEYFRAME_META_MAX_BYTES (server/wp-a-keyframes.ts), or the
-     * session over KEYFRAME_SESSION_MAX_BYTES; `maxBytes` says which limit.
+     * 413: the frame is over UPLOAD_MAX_FRAME_BYTES, its meta over KEYFRAME_META_MAX_BYTES (server/wp-a-keyframes.ts), the
+     * session over KEYFRAME_SESSION_MAX_BYTES or its keyframes.jsonl full (KEYFRAME_LOG_MAX_BYTES); `maxBytes` says which limit.
      */
     TOO_LARGE,
 
