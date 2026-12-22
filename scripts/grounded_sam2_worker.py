@@ -1385,6 +1385,14 @@ def with_memory_retry(torch, chosen, engine, infer_batch):
     return infer_batch(resolve_mask_device(torch, "cpu"))
 
 
+def _configure_registration(cv2, count):
+    """Reserve parallelism for independent views in this worker subprocess."""
+    # Zero disables OpenCV parallel regions. Apple's GCD backend can still
+    # report the full core count after setNumThreads(1).
+    if count > 1 and "OPENCV_FOR_THREADS_NUM" not in os.environ:
+        cv2.setNumThreads(0)
+
+
 def infer(args, labels, chosen, torch):
     from mask_geometry import lift
     order, later = focus_queue(args, labels) if args.prioritize_focus else (list(range(len(args.frame))), [])
@@ -1485,10 +1493,7 @@ def infer(args, labels, chosen, torch):
         import mask_recovery
         try:
             import cv2
-            # This worker is a dedicated subprocess. Prefer bounded parallel
-            # views to a nested machine-wide thread pool for every SIFT call.
-            if len(data["frames"]) > 1 and "OPENCV_FOR_THREADS_NUM" not in os.environ:
-                cv2.setNumThreads(1)
+            _configure_registration(cv2, len(data["frames"]))
         except ImportError:
             cv2 = None
         data["focusRecovery"] = {"registeredPrompts": cv2 is not None}
