@@ -25,6 +25,7 @@ jobs:
       - run: node scripts/release/rehearse.mjs --check
       - run: npm ci --include=dev --ignore-scripts
       - run: npm ci --prefix mobile --include=dev --ignore-scripts
+      - run: npm ci --prefix spec --include=dev --ignore-scripts
       - run: node scripts/copy-draco.mjs && node scripts/copy-ort-wasm.mjs
       - run: node scripts/release/rehearse.mjs --run "$RUNNER_TEMP/fixture-receipt.json"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
