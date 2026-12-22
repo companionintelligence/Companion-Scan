@@ -191,7 +191,12 @@ test('a filed scan whose sidecar cannot be read opens no photo to the default wo
     assertEquals((await server.get(KEYFRAME, { token: defaultLink })).status, 403, why('after filing'))
 
     await fs.writeFile(`${server.scansDir}/photo-walk.json`, '{ "sessionId": "sess-photo-walk", "projectId": ')
-    assertEquals((await server.get(KEYFRAME, { token: defaultLink })).status, 403, why('the sidecar cut short'))
+    // The keyframe check reads the world's file as stored, which still lists the scan, and reads the sidecar as the owner
+    // checks do: one that cannot be read is a 503, not a photo.
+    assertEquals((await server.get(KEYFRAME, { token: defaultLink })).status, 503, why('the photo, the sidecar cut short'))
+    // The world routes read the world through its refresh, which drops the scan, so they have nothing of it to give.
+    assertEquals((await server.get(`/worlds/default/frames/${scanId}`, { token: defaultLink })).status, 404, why('its frames'))
+    assertEquals((await server.get('/worlds/default/scans/photo-walk.glb', { token: defaultLink })).status, 404, why('its GLB'))
     assertEquals((await server.get(KEYFRAME, { bearer: session })).status, 200, why('a session, as before'))
   } finally {
     await server.stop()
