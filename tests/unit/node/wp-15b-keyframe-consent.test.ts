@@ -506,6 +506,40 @@ test('a server that deletes the frames but ignores ?withScans is not said to hav
   )
 })
 
+test('scans the server keeps because this phone may not delete them (422) leave the list and are named, not tried again', async () => {
+  // A server with strict world auth asks for an editor of each scan's Place (server/session_deletion.ts): it deletes the
+  // frames and keeps the scans it was not let delete, listed in `kept`.
+  const ledger = new KeyframeSessionLedger({ storage: memoryStorage() })
+  for (const id of [S1, S2, S3]) ledger.add(id)
+  const refusal = { status: 401, error: 'A editor token is required' }
+  const replies: Record<string, { status: number; body: Record<string, unknown> }> = {
+    [S1]: { status: 422, body: { frames: 'deleted', scans: [], kept: [{ filename: 'a.glb', ...refusal }] } },
+    [S2]: { status: 422, body: { frames: 'gone', scans: [{ filename: 'b.glb', status: 200 }], kept: [{ filename: 'c.glb', ...refusal }, { filename: 'd.glb', ...refusal }] } },
+    [S3]: { status: 200, body: { scans: [{ filename: 'e.glb', status: 200 }] } },
+  }
+  const fetchFn = (async (input: RequestInfo | URL) => {
+    const reply = replies[String(input).split('/').pop()!.replace('?withScans=1', '')]!
+    return new Response(JSON.stringify(reply.body), { status: reply.status })
+  }) as typeof fetch
+  const result = await deleteSentFrames(ledger, fetchFn, { withScans: true })
+  assert.deepEqual(result, { deleted: 2, alreadyGone: 1, scansRefused: 3, pending: 0, failed: 0, offline: false, elsewhere: 0, forgotten: 0 })
+  assert.equal(ledger.count, 0, 'asked again, the server would refuse the same scans')
+  assert.equal(
+    deleteResultText(result, true, true),
+    'Deleted the frames from 3 scan sessions on your server. 3 saved scans made from them are still on your server: deleting them needs an editor of their Place.',
+  )
+  assert.equal(
+    deleteResultText({ deleted: 1, alreadyGone: 0, scansRefused: 1, pending: 0, failed: 0, offline: false, elsewhere: 0, forgotten: 0 }, true, true),
+    'Deleted the frames from 1 scan session on your server. 1 saved scan made from them is still on your server: deleting it needs an editor of its Place.',
+  )
+  // A 422 that lists nothing kept is no such answer: it is a failure, kept on the list for another try.
+  const other = new KeyframeSessionLedger({ storage: memoryStorage() })
+  other.add(S1)
+  const failed = await deleteSentFrames(other, (async () => new Response('{"error":"nope"}', { status: 422 })) as typeof fetch, { withScans: true })
+  assert.deepEqual(failed, { deleted: 0, alreadyGone: 0, pending: 0, failed: 1, offline: false, elsewhere: 0, forgotten: 0 })
+  assert.deepEqual(other.ids(), [S1])
+})
+
 test('a session that fails stays in the ledger for another try', async () => {
   const ledger = new KeyframeSessionLedger({ storage: memoryStorage() })
   for (const id of [S1, S2]) ledger.add(id)

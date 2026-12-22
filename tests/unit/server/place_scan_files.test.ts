@@ -12,7 +12,7 @@ import { Hono } from 'hono'
 import { assert, assertEquals, assertFalse, assertMatch, assertStringIncludes } from './assert.ts'
 import { registerPlaceScanFileRoutes, type PlaceScanFileDeps } from '../../../server/world/place_scan_files.ts'
 import { PLACE_SCAN_ARTIFACT_SUFFIXES, placeScanFileOwner, placeScanFilePath, placeSequenceOwner } from '../../../src/shared/place-scan-files.ts'
-import { companionSession, SIGN_IN_ON, startServer, TEST_EMAIL, worldTokens, type RunningServer } from './server_core_harness.ts'
+import { builtWorldTokens, companionSession, SIGN_IN_ON, startServer, TEST_EMAIL, type RunningServer } from './server_core_harness.ts'
 
 const FILE = '1800000000000_home-walk.glb'
 const BASE = FILE.replace(/\.glb$/, '')
@@ -98,9 +98,7 @@ async function homeWithFiles(env: Record<string, string>): Promise<RunningServer
 
 /** Reads the Place's world, which builds it on first use, and the tokens of its members. */
 async function placeTokens(server: RunningServer, slug = SLUG): Promise<Record<string, string>> {
-  const read = await server.get(`/worlds/${slug}`)
-  assertEquals(read.status, 200, `${read.text}\n${server.log()}`)
-  return worldTokens(server, slug)
+  return await builtWorldTokens(server, slug)
 }
 
 /** Every path of the Place that serves a file, for one scan: what the editor may ask for. */
@@ -204,8 +202,7 @@ test('a name no scan of the Place accounts for is not served: another Place\'s s
     }
     // A world that is no Place's still lists, in its file, a scan filed under a Place (a world an older build saved), and serves
     // none of its files: the rule the GLB's route keeps, and the agent's reads.
-    assertEquals((await server.get('/worlds/default')).status, 200)
-    const defaults = await worldTokens(server, 'default')
+    const defaults = await builtWorldTokens(server, 'default')
     const home = JSON.parse(await fs.readFile(`${server.worldsDir}/${SLUG}.json`, 'utf8')) as { scans: Array<{ filename: string }> }
     const borrowed = home.scans.find((scan) => scan.filename === FILE)
     assert(borrowed !== undefined, 'the Place\'s world lists its scan')

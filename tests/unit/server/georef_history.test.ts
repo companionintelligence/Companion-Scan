@@ -117,6 +117,8 @@ function routes(projects: Project[]) {
       return run
     },
     loadProjects: async () => projects,
+    // The editor gate is main.ts's (worldEditorDenial), held by place_write_roles.test.ts: every caller passes here.
+    editorDenial: async () => null,
     scansOfPlace: async () => [],
     seedHost: { geoPoseFor: () => ({ lat: null, lng: null, altitudeM: null, bearing: null, accuracyM: null }), matrixFor: () => null },
   })

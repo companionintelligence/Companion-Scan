@@ -207,6 +207,7 @@ import { isHandPlaced, replayedScanPlacement } from '../world/scan-hand-placemen
 import { isEarlierFrame } from './georeference-form'
 import { type LocationPanel, mountLocationPanel } from './georeference-panel'
 import { createPlaceGeorefMap } from './place-georef-map'
+import { browserGeoreferenceEnv, type GeoreferenceClientEnv } from '../world/georef-client'
 import { compassNeedleRad } from '../world/enu'
 import { boundsFootprint, planFootprint, type FootprintShape } from '../world/scan-geo'
 import { fetchScanDetails, saveScanDetails, type ScanDetailsAnswer, type ScanDetailsSaveOutcome, type ScanGeoClientEnv } from '../world/scan-geo-client'
@@ -7650,12 +7651,21 @@ function updateWorldHud(viewportWidth?: number): void {
 /** The Place location and heading panel (src/viewer/georeference-panel.ts): a location saved there places the world's scans again. */
 let locationPanel: LocationPanel | null | undefined
 
+/**
+ * The Place location requests with the access token, as `scanGeoEnv`'s: saving and clearing a location ask for an editor of the
+ * Place's world, which a share link's token is.
+ */
+function placeLocationEnv(): GeoreferenceClientEnv {
+  return { ...browserGeoreferenceEnv(), url: withAccessToken }
+}
+
 /** The Place's own origin and heading on the map (G29, src/viewer/place-georef-map.ts), opened from the panel; its saves are the panel's. */
 const placeGeorefMap = createPlaceGeorefMap({
   projectId: () => activeProjectId,
   world: () => world,
   footprintOf: scanFootprint,
   changed: () => void loadWorldProject(),
+  env: placeLocationEnv(),
 })
 
 /** The "Mirrored placement" flag of an older world, and the action that opens the Place location panel. */
@@ -7672,6 +7682,7 @@ function renderPlacementFlag(): void {
       worldChanged: () => void loadWorldProject(),
       placeOnMap: () => void placeGeorefMap.open(),
       reveal: openPlacePage,
+      env: placeLocationEnv(),
     })
     host.addEventListener('click', (event) => {
       // The action is `data-edit`: it opens Place settings, where a link that can't change the Place has nothing to do.

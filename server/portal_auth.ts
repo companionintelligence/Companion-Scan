@@ -851,8 +851,14 @@ export async function scanSessionFor(c: Context, cfg: PortalAuthConfig): Promise
 }
 
 /**
- * Middleware for the Scan's own API: a request without an allowlisted Companion session gets a 401, `code:
- * 'needs-session'`, so an app can tell it from a 401 that asks for something else (a world's owner token).
+ * The body of the 401 a request with no Companion session gets where one is needed. `code` lets an app tell it from a 401
+ * that asks for something else (a world's owner token). The guard below sends it. So do a world's reads with sign-in on,
+ * to a caller with neither a session nor a token of that world (server/world/world_access.ts).
+ */
+export const NEEDS_SESSION = { error: 'Sign in with your Companion Account to use this Scan.', code: 'needs-session' } as const
+
+/**
+ * Middleware for the Scan's own API: a request without an allowlisted Companion session gets a 401, {@link NEEDS_SESSION}.
  *
  * `admit` lets one kind of request through without a session, and is asked first. main.ts passes the 4D clip contract
  * (`isPersonClipFetch`): the off-box 4d-capture service has no Companion Account, and fetches a take's clips and pose
@@ -865,7 +871,62 @@ export function requireScanSession(cfg: PortalAuthConfig, admit?: (c: Context) =
       return
     }
     const claims = await scanSessionFor(c, cfg)
-    if (!claims) return c.json({ error: 'Sign in with your Companion Account to use this Scan.', code: 'needs-session' }, 401)
+    if (!claims) return c.json(NEEDS_SESSION, 401)
+    await next()
+  }
+}
+
+/** The methods a request may use to read. Every other one can change something. */
+const READ_METHODS = new Set(['GET', 'HEAD', 'OPTIONS'])
+
+/** What the browser's `Sec-Fetch-Site` may say for a request this server's own pages made, or one a person started. */
+const OWN_FETCH_SITES = new Set(['same-origin', 'none'])
+
+/**
+ * Whether a request is a write that another origin made in a signed-in browser, with the session cookie as its only
+ * credential. The cookie is SameSite=Lax, which keeps it off a post from another site but not from another origin of the
+ * same site. Every app on a Companion Hub is a subdomain of one parent domain that is not a public suffix. Every app
+ * opened on the Hub's LAN address is on the same host. So any other app there could make this browser upload, ingest or
+ * queue work as its person, with a multipart or empty body that needs no CORS preflight.
+ *
+ * The browser says where a request came from in `Sec-Fetch-Site` (Fetch Metadata). When that header is there, it decides.
+ * A browser sends it only to an https or localhost address, though. A page and a Scan on plain http (an app opened on a
+ * Hub's LAN port) bring Origin alone, so then Origin decides: a write whose Origin is not one `ownOrigin` accepts is
+ * refused. So is `Origin: null`. Comparing Origin with Host is sound in that case only: the tunnel that rewrites Host
+ * on a Hub is https, so a browser behind it brings Fetch Metadata. A request with neither header is let through: it is
+ * not a browser's (the apps' native HTTP, a script, the 4D service). A world token in `?token=` does not change that,
+ * because the cookie would still give the request its account's role on the world (main.ts accountOf).
+ *
+ * A Bearer header lets a write through only when the browser marks it `cross-site`: an app's page (capacitor://localhost,
+ * https://localhost, tauri://localhost) is another site, where a SameSite=Lax cookie never rides in any case. Anywhere
+ * else the header proves nothing. The session lookup reads the cookie before the header (headerSessionFor), so the header
+ * would not be the credential used. And an origin the CORS layer admits passes the preflight for it and could send any
+ * value at all: another port of the tailnet host, or with ALLOW_DEV_ORIGINS=1 any private-network address on any port.
+ */
+function isCrossOriginCookieWrite(c: Context, ownOrigin: (origin: string, c: Context) => boolean): boolean {
+  if (READ_METHODS.has(c.req.method.toUpperCase())) return false
+  if (!cookie(c, SESSION_COOKIE)) return false
+  const site = c.req.header('sec-fetch-site')?.trim().toLowerCase()
+  if (site) {
+    if (OWN_FETCH_SITES.has(site)) return false
+    return !(site === 'cross-site' && /^Bearer\s+\S/i.test(c.req.header('authorization') ?? ''))
+  }
+  const origin = c.req.header('origin')?.trim()
+  if (!origin) return false
+  return origin === 'null' || !ownOrigin(origin, c)
+}
+
+/**
+ * Middleware for every route: refuses {@link isCrossOriginCookieWrite} with a 403, `code: 'cross-origin-write'`, before any
+ * guard or handler reads the cookie. `ownOrigin` says whether an Origin header names this Scan's own page; main.ts answers
+ * it with the origin the request reached, APP_BASE_URL and ALLOWED_ORIGIN_PREFIX, each matched whole. The page that sent a
+ * refused write cannot read the answer; the code is for the logs and the tests.
+ */
+export function refuseCrossOriginCookieWrites(ownOrigin: (origin: string, c: Context) => boolean) {
+  return async (c: Context, next: () => Promise<void>): Promise<Response | void> => {
+    if (isCrossOriginCookieWrite(c, ownOrigin)) {
+      return c.json({ error: 'A page on another site cannot change this Scan with your sign-in. Open the Scan itself and try again.', code: 'cross-origin-write' }, 403)
+    }
     await next()
   }
 }

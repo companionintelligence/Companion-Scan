@@ -42,9 +42,12 @@ async function placeWithAScan(env: Record<string, string>, optimized = false): P
   })
 }
 
-/** The server's Place world as a page holding `token` reads it, and the scan in it. */
-async function openPlace(server: RunningServer, token: string | null) {
-  const read = await server.get('/worlds/project-p1', token ? { token } : {})
+/** A browser's session cookie: with sign-in on, a Place's world reads with it or with a link's token. */
+const signedIn = async (): Promise<string> => `cs_session=${encodeURIComponent(await companionSession())}`
+
+/** The server's Place world as a page holding `token`, or signed in with `cookie`, reads it, and the scan in it. */
+async function openPlace(server: RunningServer, token: string | null, cookie?: string) {
+  const read = await server.get('/worlds/project-p1', { ...(token ? { token } : {}), ...(cookie ? { cookie } : {}) })
   assertEquals(read.status, 200, `${read.text}\n${server.log()}`)
   const world = read.json<{ shareSlug: string; scans: Array<{ filename: string; glbUrl: string }> }>()
   const scan = world.scans.find((s) => s.filename === FILE)
@@ -57,7 +60,7 @@ async function openPlace(server: RunningServer, token: string | null) {
  * load the GLB from where the rule says. `oldPath` is what they asked for before.
  */
 async function loadScan(server: RunningServer, token: string | null, cookie?: string) {
-  const { world, scan } = await openPlace(server, token)
+  const { world, scan } = await openPlace(server, token, cookie)
   const opts = cookie ? { cookie } : {}
   const source = await readScanSource(
     scan,
@@ -74,7 +77,7 @@ async function loadScan(server: RunningServer, token: string | null, cookie?: st
 test('sign-in on: a view link holder, refused by /scans, loads each scan through the Place', async () => {
   const server = await placeWithAScan(SIGN_IN_ON)
   try {
-    await openPlace(server, null)
+    await openPlace(server, null, await signedIn())
     const tokens = await worldTokens(server, 'project-p1')
     for (const role of ['viewer', 'commenter', 'editor']) {
       const loaded = await loadScan(server, tokens[role]!)
@@ -97,7 +100,7 @@ test('sign-in on: a view link holder, refused by /scans, loads each scan through
 test('sign-in on: a link holder reads the manifest, the optimizer\'s copy and its preview through the Place, as a signed-in person reads them from /scans', async () => {
   const server = await placeWithAScan(SIGN_IN_ON, true)
   try {
-    await openPlace(server, null)
+    await openPlace(server, null, await signedIn())
     const tokens = await worldTokens(server, 'project-p1')
     const base = FILE.replace(/\.glb$/, '')
     const viewer = tokens['viewer']!
@@ -127,7 +130,7 @@ test('sign-in on: a link holder reads the manifest, the optimizer\'s copy and it
 test('sign-in on: a signed-in person keeps reading /scans, with a link token or without one', async () => {
   const server = await placeWithAScan(SIGN_IN_ON)
   try {
-    await openPlace(server, null)
+    await openPlace(server, null, await signedIn())
     const tokens = await worldTokens(server, 'project-p1')
     const cookie = `cs_session=${encodeURIComponent(await companionSession())}`
     for (const token of [tokens['owner']!, null]) {
