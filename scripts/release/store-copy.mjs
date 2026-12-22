@@ -20,7 +20,7 @@ const channels = {
   apple_app_store: { ...common, subtitle: 30, promotionalText: 170, keywords: 100 },
   google_play: standard,
   pico: standard,
-  meta_horizon: standard,
+  meta_horizon: { ...standard, description: 1500 },
   microsoft_store_and_desktop: standard,
   browser: { appName: 30, description: 160 },
 }
@@ -37,6 +37,19 @@ export function reviewFields(listings) {
       assert(typeof text === 'string' && text.trim() && text.trim() === text, path)
       assert.doesNotMatch(text, /@|https?:\/\/|demo-[12]|\.ts\.net|localhost|\b(?:password|draft)\b|\r|\t/i, path)
       if (!['description', 'releaseNotes'].includes(field)) assert.doesNotMatch(text, /\n/, path)
+      if (channel === 'apple_app_store' && field === 'keywords') {
+        // Apple requires each keyword to exceed two characters. Count graphemes,
+        // separately from the 100-byte budget for the entire comma-separated field.
+        const seen = new Set()
+        const units = new Intl.Segmenter('en', { granularity: 'grapheme' })
+        for (const term of text.split(',')) {
+          const word = term.trim().normalize('NFC')
+          const key = word.toLowerCase()
+          assert(key && term === term.trim() && [...units.segment(word)].length >= 3, path + ' needs terms of at least 3 characters without padding')
+          assert(!seen.has(key), path + ' contains a repeated keyword')
+          seen.add(key)
+        }
+      }
       const bytes = Buffer.byteLength(text)
       assert(bytes <= budget, path + ' exceeds the review budget')
       checks.push({ channel, field, path, bytes, budget })

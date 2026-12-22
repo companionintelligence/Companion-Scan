@@ -49,7 +49,7 @@ export function registeredDepth(depth, mask) {
   return packed
 }
 
-export async function confirm(page, folder, room, input, rows, registered) {
+export async function confirm(page, folder, room, input, rows, registered, recover = false) {
   const { seed, view, key, walls } = input
   const run = seed.arRunId
   const source = rescanPatches(walls, [{ ...seed, requested: 1 }], 0, run, 1, seed.pose)
@@ -80,7 +80,7 @@ export async function confirm(page, folder, room, input, rows, registered) {
   const shaft = new Vector3().subVectors(aim, start)
   const angle = (shaft.angleTo(new Vector3().subVectors(aim, shifted)) * 180) / Math.PI
 
-  async function frame(p, q, i) {
+  async function frame(p, q, i, selected = target) {
     const m = new Matrix4().makeRotationFromQuaternion(q).setPosition(p).transpose().elements
     const { bytes, mask, depth } = await render({
       position: p.toArray(),
@@ -99,7 +99,7 @@ export async function confirm(page, folder, room, input, rows, registered) {
       },
       bytes,
     )
-    const hit = projectToFrame(row, target, { farM: 16 })
+    const hit = projectToFrame(row, selected, { farM: 16 })
     const counts = hit && inspectTarget(hit, depth, mask, 480)
     const packed = registered && i >= 2 ? registeredDepth(depth, mask) : null
     return { row, hit, counts, bytes, packed }
@@ -145,6 +145,44 @@ export async function confirm(page, folder, room, input, rows, registered) {
     await writeFile(join(folder, 'opposite.json'), JSON.stringify({ ...retry.row, file: 'opposite.jpg' }, null, 2) + '\n')
     followUp = { ...result, inspection: retry.counts, offsetM: -0.45 }
   }
+  let recovery
+  if (recover && followUp && !followUp.done) {
+    // Add the newly available opening polygons after replaying the unchanged
+    // registered branch. The guide sees only measured planes and past receipts.
+    const revised = await page.evaluate(openings => window.reviseMap(openings,false),input.openings)
+    assert(!revised.done && revised.patch.key===key)
+    await page.screenshot({path: join(folder,'map.png')})
+    const retryFirst = revised.title.includes('first view')
+    if (!retryFirst) {
+      for (const [i,angle] of [90,-90,180].entries()) {
+        const turn = new Quaternion().setFromAxisAngle(up,angle*Math.PI/180).multiply(opposite.rotation)
+        const scan = await frame(opposite.position,turn,4+i)
+        const observed = await present('pan-'+i,scan)
+        assert(!observed.done && observed.pinned)
+      }
+    }
+    const offer = retryFirst ? revised : await page.evaluate(() => window.reviseMap([],true))
+    assert(!offer.done)
+    await page.screenshot({path:join(folder,'offer.png')})
+    const candidate = offer.patch
+    if (retryFirst || candidate?.nearby) {
+      assert(candidate.run===patch.run && candidate.epoch===patch.epoch)
+      assert.equal(!!candidate.otherWall,candidate.planeId!==patch.planeId)
+      assert.equal(candidate.key===key,retryFirst)
+      if (!retryFirst) assert(candidate.since>=view.index+7)
+      const at = retryFirst ? start : opposite.position
+      const aimed = new Quaternion().setFromRotationMatrix(new Matrix4().lookAt(at,new Vector3().copy(candidate.point),up))
+      const capture = await frame(at,aimed,retryFirst ? 4 : 7,candidate.point)
+      const outcome = await present('recovery',capture)
+      if (outcome.done) assert(outcome.evidence==='depth' && outcome.state==='support')
+      await writeFile(join(folder,'recovery.json'),JSON.stringify({...capture.row,file:'recovery.jpg'},null,2)+'\n')
+      recovery = {
+        mode: retryFirst ? 'original' : 'new-spot',
+        reason: revised.detail, offer: offer.detail, originalPoint: target,
+        candidate, inspection:capture.counts, outcome,
+      }
+    } else recovery = { mode:'abstained', reason:revised.detail, title:offer.title, detail:offer.detail }
+  }
   await writeFile(join(folder, 'first.jpg'), first.bytes)
   await writeFile(
     join(folder, 'branch.json'),
@@ -175,5 +213,6 @@ export async function confirm(page, folder, room, input, rows, registered) {
     state: guided.state,
     bothSupported: first.counts.matched >= 20 && next.counts.matched >= 20,
     ...(registered ? { followUp } : {}),
+    ...(recover ? { recovery } : {}),
   }
 }

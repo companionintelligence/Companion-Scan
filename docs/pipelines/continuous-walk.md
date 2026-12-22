@@ -103,3 +103,25 @@ In the report, `guidedDone` and `sideInspection` still describe the first attemp
 All four opposite returns stayed pending on December 21. In Game Room and L-shape Room the foreground still obscured all 25 pixels. High-ceiling Room and Trapezoidal Room had 25 pixels within the scoring window, but they failed the stricter plane test. The simulated surface in High-ceiling Room was 7–8 cm closer than predicted. Trapezoidal Room had residuals as large as 3.5 cm. Neither counts as new confirmation.
 
 After two failed views from separate angles the HUD now offers “Try another angle or skip.” It keeps the marker on the original inset. Game Room, High-ceiling Room and L-shape Room showed “View blocked twice” and set `repeatedBlock`. In High-ceiling Room all 25 rays returned a surface closer than the plane by more than the larger of 5 cm and 2% of depth. Trapezoidal Room showed “Depth unclear” and left that flag unset. Read the retry title, detail and flag in `followUp`. A valid later depth acknowledgement can still confirm the spot.
+
+## Recovery after two blocked returns
+
+Run the [recovery replay](../../tests/support/guided-confirmation.mjs) with the same saved inputs, using a fresh destination. The loopback Vite URL must point to the candidate checkout.
+
+~~~sh
+node tests/support/replay-guided-walk.mjs "$ROOMS" "$WORK/walks" "$WORK/recovered" --recover "$NEW_LOCAL_VITE"
+node --test tests/unit/node/rescan_patches.test.ts
+~~~
+
+The first and opposite returns use the original poses. The guide then receives the tracked door and window polygons, including any that arrived after the pin. The operator can retry a previously photographed position if clear, or pan both ways and press Skip. The [guide tests](../../tests/unit/node/rescan_patches.test.ts) keep the original pin pending until that choice. A new spot on a wall requires a fresh registered photo and all 25 focused depth samples. A grid used for planning cannot confirm that spot. A separately selected point never upgrades the skipped one.
+
+On December 21 the nine rooms retained the five original confirmations with no advances from the nine wrong turns. The recovery pass made these changes.
+
+| Room | Original pin | After the additional action |
+|---|---|---|
+| Trapezoidal | Depth unclear | A new photo taken from the first position confirmed the original pin. |
+| High-ceiling | Inside the door frame | After Skip, a different spot on the same wall had depth support. |
+| L-shape | Inside a window frame | After Skip, a spot on a different wall had depth support. |
+| Game | Shelving in front of the wall | No clear alternative wall spot in the recent views. Check the room map. |
+
+This yields six original confirmations, two distinct alternate spots and one room without a depth-confirmed wall spot. Inspect the new target key, original point, outcome and image in `recovery` and `recovery.png`. In the abstention case `offer.png` shows the map check. All photos, depth and acknowledgements in this exercise are simulated. A verified spot says nothing about the rest of the wall.

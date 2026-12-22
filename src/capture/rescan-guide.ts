@@ -43,6 +43,7 @@ type Goal =
   | { type: 'patch'; patch: RescanPatch }
   | { type: 'tile'; tile: GuideTile }
   | { type: 'practice' }
+  | { type: 'check-map' }
   | { type: 'parallax' }
   | { type: 'coverage'; seen: number; checkedPatches: boolean; checkedMap: boolean; directionOnly: boolean }
 
@@ -91,6 +92,8 @@ function missingRing(sample: GuideSample, kind: string, keys: string[]) {
  * No captures, chat turns, writes to the scene, or changes to the Finish verdict. */
 export class RescanGuide {
   private goal?: Goal
+  private retryWall?: RescanPatch
+  private mayRetryWall = false
   private tip = 0
   private skipMap = false
   private readonly checked = new Set<string>()
@@ -139,12 +142,19 @@ export class RescanGuide {
     if (skipSurface && this.goal?.type === 'parallax') this.skipMap = true
     if (skipSurface && this.goal?.type === 'surface') this.deferred.add(this.goal.surface)
     if (this.goal?.type === 'check') this.checked.add(this.goal.tag.key)
-    if (this.goal?.type === 'patch') this.visitedPatches.add(this.goal.patch.key)
+    if (this.goal?.type === 'patch') {
+      this.visitedPatches.add(this.goal.patch.key)
+      if (skipSurface && this.mayRetryWall) this.retryWall = this.goal.patch
+    }
+    this.mayRetryWall = false
     if (skipSurface && this.goal?.type === 'tile') this.skippedTiles.add(this.goal.tile.col + ',' + this.goal.tile.row)
     this.goal = undefined
   }
 
   update(sample: GuideSample): GuideView | null {
+    const retry = this.retryWall
+    this.retryWall = undefined
+    this.mayRetryWall = false
     if (sample.scope !== this.scope) {
       if (this.find || !this.walkKey || this.walkKey !== sample.walkKey) return null
       // Keep only the request for guidance. No IDs, counts, skipped planes
@@ -165,13 +175,21 @@ export class RescanGuide {
       return result('Camera timed out', 'Save this walk, then restart to try the camera again.')
     }
     if (this.goal?.type === 'parallax' && (sample.trackingOnly || sample.webMapPoints === undefined)) this.goal = undefined
-    if (sample.trackingOnly && this.goal && ['check', 'coverage', 'patch', 'tile'].includes(this.goal.type)) this.goal = undefined
+    if (sample.trackingOnly && this.goal && ['check', 'coverage', 'patch', 'tile', 'check-map'].includes(this.goal.type)) this.goal = undefined
     if (this.goal?.type === 'coverage' && ((!this.goal.checkedPatches && sample.patches) ||
         (!this.goal.checkedMap && sample.footprint))) this.goal = undefined
     if (sample.trackingOnly && this.goal?.type === 'surface' && !measured(sample)) this.goal = undefined
     if (this.goal?.type === 'practice' && (!sample.trackingOnly || this.missingSurface(sample))) this.goal = undefined
+    if (retry && !sample.trackingOnly && !this.goal) {
+      const nearby = sample.patches?.nearby?.(retry,this.visitedPatches)
+      if (nearby === 'check-map') this.goal = { type: 'check-map' }
+      else if (nearby) this.goal = { type: 'patch', patch: nearby }
+    }
     const goal = this.goal ??= this.choose(sample)
     switch (goal.type) {
+      case 'check-map':
+        return { ...result('Check the room map.', 'No clear wall spot · Earlier spot skipped', [], false, true),
+          progress:{target:'wall',state:'pending'} }
       case 'parallax': {
         const points = sample.webMapPoints ?? 0
         return points > 0
@@ -236,7 +254,11 @@ export class RescanGuide {
       case 'patch': {
         const view = sample.patches?.check(goal.patch)
         if (!view) return result('Guide paused', 'Waiting for room photos.', [], false, true)
-        const detail = capital(view.detail) + (view.photo === undefined ? '' : ' · Photo ' + view.photo)
+        this.mayRetryWall = !!view.canRetarget
+        const label = goal.patch.nearby && !view.changed && !view.canRetarget
+          ? (goal.patch.otherWall ? 'Different wall · ' : 'New wall spot · ') + (view.done ? 'Depth verified' : 'Needs fresh depth')
+          : capital(view.detail)
+        const detail = label + (view.photo === undefined ? '' : ' · Photo ' + view.photo)
         return {
           ...result(view.title, detail, [], !!view.done, !view.done),
           evidence: view.evidence,
