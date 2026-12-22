@@ -17,6 +17,7 @@ import {
   fetchGeoreferenceSeed,
   fetchPlaceRecord,
   GEOREFERENCE_CONFLICT_TEXT,
+  type GeoreferenceClientEnv,
   saveGeoreference,
   savedVersionOf,
 } from '../world/georef-client.ts'
@@ -60,6 +61,11 @@ export interface LocationPanelHost {
   placeOnMap?: () => void
   /** Brings the place's settings up, which this panel is one fold of. */
   reveal?: () => void
+  /**
+   * The editor's server address with its access token, for every request here: the save and the clear ask for an editor of the
+   * Place's world, which a share link's token is. The browser's (no token) when absent.
+   */
+  env?: GeoreferenceClientEnv
 }
 
 export interface LocationPanel {
@@ -190,7 +196,7 @@ export function mountLocationPanel(host: LocationPanelHost): LocationPanel | nul
     }
     const projectId = host.projectId()
     const [record, seedReply] = projectId
-      ? await Promise.all([fetchPlaceRecord(projectId), fetchGeoreferenceSeed(projectId)])
+      ? await Promise.all([fetchPlaceRecord(projectId, host.env), fetchGeoreferenceSeed(projectId, host.env)])
       : [null, null]
     // A newer read supersedes this one, and a draft that was started while this was in flight must keep the version it began from.
     if (mine !== reads || (!opened && (dirty || busy))) return
@@ -228,7 +234,7 @@ export function mountLocationPanel(host: LocationPanelHost): LocationPanel | nul
     render()
     renderEstimateButton()
     say('Saving...')
-    const outcome = await saveGeoreference(projectId, built.georeference, savedVersionOf(place))
+    const outcome = await saveGeoreference(projectId, built.georeference, savedVersionOf(place), host.env)
     busy = false
     if (outcome.status === 'saved') {
       adoptGeoreferenceOutcome(place, outcome)
@@ -270,6 +276,7 @@ export function mountLocationPanel(host: LocationPanelHost): LocationPanel | nul
         host.worldChanged()
       },
       say,
+      env: host.env,
     }, { clear: clearButton, history: historySection, list: historyList, note: historyNote })
     : null
   if (placeOnMapButton) {

@@ -68,7 +68,7 @@ export function worldRequestTokens(queryToken: string | undefined | null, author
  * The member a token names, if it is one of this world's and is neither revoked nor expired, nor made by an account that
  * has left the allowlist (`creatorLeft`, ./world_members.ts).
  */
-export function activeMemberForToken(world: WorldProject, token: string | null | undefined, now = Date.now()): WorldMember | null {
+export function activeMemberForToken(world: Pick<WorldProject, 'members'>, token: string | null | undefined, now = Date.now()): WorldMember | null {
   if (!token) return null
   return world.members.find((member) => {
     if (member.agentScope || member.token !== token || member.revokedAt || creatorLeft(member)) return false
@@ -127,7 +127,7 @@ export function heldRole(caller: WorldCaller): MemberRole | null {
  * not one is asked `isSession`. The answer is `invalid` only when something was presented and none of it was either.
  */
 export async function worldCallerFor(
-  world: WorldProject,
+  world: Pick<WorldProject, 'members'>,
   tokens: readonly string[],
   isSession: (token: string) => Promise<boolean>,
   now = Date.now(),

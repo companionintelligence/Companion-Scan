@@ -10,8 +10,9 @@
  *   F-05  A Companion session sent as Bearer is never answered 403 "invalid world token" on a world route. A session
  *         in ?token= is not read as one (A-03): a URL carries a member token or nothing.
  *
- * Strict world auth covers the /worlds/<slug> routes only. The README ("Strict world authorisation") says what the
- * Place, scan and process-scan routes still allow, and the last tests here hold those sentences.
+ * Strict world auth covers the /worlds/<slug> routes and the Place and scan writes that change a world from outside them
+ * (place_write_roles.test.ts holds those route by route). The README ("Strict world authorisation") says what the Place,
+ * scan and process-scan routes still allow, and the last tests here hold those sentences.
  */
 import { assert, assertEquals, assertFalse, assertMatch } from './assert.ts'
 import {
@@ -38,9 +39,16 @@ async function worldFiles(server: RunningServer): Promise<string[]> {
 
 /**
  * Makes a Place with one scan, then does to it, with `opts` as the only credential, everything the README says the
- * routes outside /worlds/<slug> allow. The world's own jobs route has to refuse the same caller.
+ * routes outside /worlds/<slug> allow. The world's own jobs route has to refuse the same caller. `placeWrites` is what the
+ * rename and the two deletions answer: they ask for an editor of the world as the world's routes do (`refused` is the 401
+ * strict world auth gives a caller with no token). Nothing changes when they refuse.
  */
-async function changePlaceWithNoWorldToken(server: RunningServer, opts: { bearer?: string }, worldRoutes: 'refused' | 'open' = 'refused'): Promise<void> {
+async function changePlaceWithNoWorldToken(
+  server: RunningServer,
+  opts: { bearer?: string },
+  worldRoutes: 'refused' | 'open' = 'refused',
+  placeWrites: 'refused' | 'open' = 'open',
+): Promise<void> {
   const why = (what: string) => `${what}\n${server.log()}`
   const made = await server.post('/projects', { name: 'A Place' }, opts)
   assertEquals(made.status, 201, why('create the Place'))
@@ -63,6 +71,15 @@ async function changePlaceWithNoWorldToken(server: RunningServer, opts: { bearer
   await waitForJob(server, slug, queued.json<{ jobId: string }>().jobId, opts)
 
   const renamed = await server.request('PUT', `/projects/${place.projectId}`, { ...opts, json: { ...place, name: 'Renamed' } })
+  if (placeWrites === 'refused') {
+    assertEquals(renamed.status, 401, why('PUT /projects/:id'))
+    assertEquals((await server.request('DELETE', `/projects/${place.projectId}`, opts)).status, 401, why('DELETE /projects/:id'))
+    assertEquals((await server.request('DELETE', `/scans/${filename}`, opts)).status, 401, why('DELETE /scans/:filename'))
+    assertEquals((await server.get(`/projects/${place.projectId}`, opts)).json<{ name: string }>().name, 'A Place', 'the Place kept its name')
+    assert((await filesUnder(server.scansDir)).includes(filename), 'the scan is still stored')
+    assert((await worldFiles(server)).includes(`${slug}.json`), 'the world file is still there')
+    return
+  }
   assertEquals(renamed.status, 200, why('PUT /projects/:id'))
   assertEquals(renamed.json<{ name: string }>().name, 'Renamed')
 
@@ -488,11 +505,12 @@ async function placesWithPhotos(server: RunningServer): Promise<{ photos: Record
   return { photos: await place('photos', PHOTO_SESSION), other: await place('elsewhere', OTHER_SESSION) }
 }
 
-// README.md ("Strict world authorisation"): with sign-in off there is no session guard, whatever this flag says.
-test('world access, WORLD_STRICT_AUTH=1 alone: strict on the world routes, the Place and scan routes stay open', async () => {
+// README.md ("Strict world authorisation"): with sign-in off there is no session guard, whatever this flag says. The Place and
+// scan writes that change a world ask for its editor as the world routes do; the other Place, scan and session routes stay open.
+test('world access, WORLD_STRICT_AUTH=1 alone: strict on the world routes and the Place and scan writes, the rest stays open', async () => {
   const server = await startServer({ WORLD_STRICT_AUTH: '1' })
   try {
-    await changePlaceWithNoWorldToken(server, {})
+    await changePlaceWithNoWorldToken(server, {}, 'refused', 'refused')
     // Its photos are as open as its GLBs: no guard, so no keyframe check.
     await placesWithPhotos(server)
     assertEquals((await server.get(`/sessions/${PHOTO_SESSION}/keyframes/kf-00000.jpg`)).status, 200, server.log())
