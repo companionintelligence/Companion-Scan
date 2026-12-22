@@ -405,7 +405,7 @@ import { memorySnapshot } from './memory_snapshot.ts'
 import { namesObjectPatch, planObjectRevert } from '../src/world/object-revert.ts'
 import { planScanTagEdit } from './world/scan_tag_edit.ts'
 import { ScanReplacements, mergeReplacementSidecar, scanReplacedByUpload } from './world/scan_replace.ts'
-import { hasReplacementProof, recordReplacementProof, ScanUploadReplays, type UploadClaim, UPLOAD_KEY_HEADER, UPLOAD_REPLAYED_HEADER, uploadReplayKey } from './scan_upload_replay.ts'
+import { hasReplacementProof, recordReplacementProof, ScanUploadReplays, type UploadClaim, UPLOAD_KEY_HEADER, UPLOAD_REPLAYED_HEADER, uploadReplayKeyInSlices } from './scan_upload_replay.ts'
 import { ROOM_PLAN_SUFFIX, uploadedRoomPlan } from './room_plan.ts'
 import { ROOM_PLAN_PART } from '../src/world/room-plan.ts'
 import { CROPS_DIR_SUFFIX, glbWithCropsAt, isCropFileName } from './scan_crops.ts'
@@ -1617,7 +1617,7 @@ app.post('/upload-scan', async (c) => {
     // A repeat of an upload this server stored, whose reply was lost on the way back, gets that upload's reply, and
     // nothing is stored or queued again (server/scan_upload_replay.ts).
     const { crops, refused: cropsRefused } = await form.crops()
-    const replayKey = uploadReplayKey(
+    const replayKey = await uploadReplayKeyInSlices(
       c.req.header(UPLOAD_KEY_HEADER),
       new Uint8Array(buffer),
       typeof metaRaw === 'string' ? metaRaw : null,

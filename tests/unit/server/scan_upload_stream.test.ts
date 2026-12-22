@@ -3,7 +3,8 @@
  * written to the scans folder's tmp while the body is still coming, so a large body is never parsed whole on the
  * server's one thread, as Response.formData() parsed it. The replies are the ones the route gave before: 413 past the
  * cap, 400 for a body with no file, and 500 for a body it cannot read, which the offline queue sends again (public/sw.js
- * drops a scan after most 4xx). Nothing is left in tmp.
+ * drops a scan after most 4xx). Nothing is left in tmp. An upload named with an Idempotency-Key is hashed a slice at a
+ * time, so the hash does not hold the thread either. Its repeat is still answered as stored.
  *
  *   node --test tests/unit/server/scan_upload_stream.test.ts
  */
@@ -11,7 +12,7 @@ import { assert, assertEquals } from './assert.ts'
 import { type RunningServer, startServer } from './server_core_harness.ts'
 import * as fs from 'node:fs/promises'
 import { randomBytes } from 'node:crypto'
-import { request } from 'node:http'
+import { type IncomingHttpHeaders, request } from 'node:http'
 import { test } from 'node:test'
 
 const BOUNDARY = 'ScanUploadBoundary'
@@ -27,6 +28,7 @@ function textPart(field: string, text: string): string {
 }
 
 const CLOSE = `\r\n--${BOUNDARY}--\r\n`
+const RECORD_HASH_UPDATES = new URL('./record_hash_updates.mjs', import.meta.url).href
 
 /** What the scans folder's tmp holds: the route's own upload files, and an ingest's. */
 async function leftInTmp(server: RunningServer): Promise<string[]> {
@@ -42,13 +44,13 @@ function rawUpload(
   headers: Record<string, string>,
   pieces: Array<string | Uint8Array>,
   between?: (index: number) => Promise<void>,
-): Promise<{ status: number; text: string }> {
+): Promise<{ status: number; text: string; headers: IncomingHttpHeaders }> {
   return new Promise((resolve, reject) => {
     const req = request({ host: '127.0.0.1', port: server.port, method: 'POST', path: '/upload-scan', headers }, (res) => {
       let text = ''
       res.setEncoding('utf8')
       res.on('data', (chunk: string) => (text += chunk))
-      res.on('end', () => resolve({ status: res.statusCode ?? 0, text }))
+      res.on('end', () => resolve({ status: res.statusCode ?? 0, text, headers: res.headers }))
     })
     // A reply sent before the whole body was written (a refusal) may reset the connection under the last write.
     req.on('error', (error) => {
@@ -120,6 +122,28 @@ test('the route answers as it did: 413 past the cap, 400 with no file, 500 for a
     const json = await rawUpload(server, { 'Content-Type': 'application/json' }, ['{}'])
     assertEquals([json.status, JSON.parse(json.text)], [500, failed], 'a body that is no form')
     assertEquals(await leftInTmp(server), [])
+  } finally {
+    await server.stop()
+  }
+})
+
+test('an upload named with an Idempotency-Key is hashed a megabyte at most at a time while its repeat is still answered as stored', async () => {
+  const megabyte = 1024 * 1024
+  const server = await startServer({ NODE_OPTIONS: `--import=${RECORD_HASH_UPDATES}`, HASH_UPDATE_OVER: String(megabyte) })
+  try {
+    const glb = new Uint8Array(randomBytes(3_000_000))
+    const metadata = JSON.stringify({ scanName: 'Keyed', note: 'x'.repeat(2_000_000) })
+    const send = () => rawUpload(server, { 'Content-Type': MULTIPART, 'Idempotency-Key': 'sess-1:keyed' }, [
+      filePartHead('file', 'keyed.glb'),
+      glb,
+      textPart('metadata', metadata) + CLOSE,
+    ])
+    const first = await send()
+    assertEquals(first.status, 200, `${first.text}\n${server.log()}`)
+    const again = await send()
+    assertEquals([again.status, again.headers['idempotent-replayed'], JSON.parse(again.text)], [200, 'true', JSON.parse(first.text)])
+    const updates = await fs.readFile(`${server.scansDir}/../hash-updates.txt`, 'utf8').catch(() => '')
+    assertEquals(updates.split('\n').filter(Boolean), [], 'every hash update was a megabyte or less')
   } finally {
     await server.stop()
   }
