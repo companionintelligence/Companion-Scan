@@ -49,7 +49,12 @@ The library offers five read tools plus a sixth when photos are enabled and appr
 
 ## Run alongside the private Scan server
 
-Install the project's locked dependencies with Node 26. Run the [library listener](../../scripts/scan-library.ts) as the Scan service user with read access to the same data. The example uses separate hostnames for the public OAuth issuer and the private Scan site. Replace both example hosts and the absolute path.
+**Before starting the bridge**, verify both prerequisites in the [login handler](../../server/agent_mcp/library_login.ts) and [session tests](../../tests/unit/server/library_login.test.ts).
+
+- Use **distinct HTTPS hostnames** for the public OAuth issuer and the private Scan site. The bridge rejects two ports on the same hostname. Set each origin without a path or trailing slash.
+- Confirm that Companion sign-in works in a browser on the private Scan site and sets a single `cs_session` cookie. With that session, Scan's `/authenticate/whoami` must return JSON with nonempty `sub` and `email` strings and `via` set to `session` or `portal-device`. The bridge checks this over loopback. Keep the cookie private.
+
+Install the project's locked dependencies with Node 26. Run the [library listener](../../scripts/scan-library.ts) as the Scan service user with read access to the same data. Replace both example hosts and the absolute path.
 
 ```sh
 export SCAN_LIBRARY_ORIGIN=https://library.example.org
