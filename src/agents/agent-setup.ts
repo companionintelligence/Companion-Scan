@@ -76,8 +76,15 @@ export function agentEndpoint(
 /** Who can open a server address: what a person needs to know before an agent on another machine is given it. */
 export type AddressReach = 'this-computer' | 'local-network' | 'tailnet' | 'public'
 
+/**
+ * Who can open `url`, read from its host. Only an http or https address is a server address: any other (`javascript:`,
+ * `data:`, `file:`) throws, as one that does not parse does, however tailnet-like its host. Share's Open in Memory button
+ * (src/ui/fp/share.ts) is offered only for an address this answers tailnet or public for.
+ */
 export function addressReach(url: string): AddressReach {
-  const host = new URL(url).hostname.replace(/^\[|\]$/g, '').toLowerCase()
+  const parsed = new URL(url)
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') throw new TypeError(`Not an http or https address: ${parsed.protocol}`)
+  const host = parsed.hostname.replace(/^\[|\]$/g, '').toLowerCase()
   if (host === 'localhost' || host.endsWith('.localhost') || host === '::1' || /^127\./.test(host)) return 'this-computer'
   if (host.endsWith('.ts.net') || /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(host) || host.startsWith('fd7a:115c:a1e0:')) return 'tailnet'
   if (/^10\./.test(host) || /^192\.168\./.test(host) || /^172\.(1[6-9]|2\d|3[01])\./.test(host)) return 'local-network'

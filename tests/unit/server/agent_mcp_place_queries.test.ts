@@ -109,6 +109,17 @@ test('an Area is found by its id or its name, and holds the Areas under it', () 
   assertEquals(areaList(AREAS)[2], { area: 'area-living', name: 'Living room', kind: 'room', parent: 'area-ground' })
 })
 
+// A Place stored with an Area named ['Den'] is served with that Area unnamed (withTextNames, server/wp-a-projects.ts).
+test('an Area with no name is listed with an empty one, while a look-up by name still finds the others', () => {
+  const unnamed = { areaId: 'area-den', kind: 'room', parentAreaId: 'area-ground' } as unknown as PlaceArea
+  const areas = [unnamed, ...AREAS]
+  assertEquals(findArea(areas, 'kitchen')?.areaId, 'area-kitchen')
+  assertEquals(findArea(areas, 'itch')?.areaId, 'area-kitchen', 'part of a name, past the unnamed Area')
+  assertEquals(findArea(areas, 'area-den'), unnamed, 'by its id')
+  assertEquals(findArea(areas, 'attic'), null, 'nothing is named that: the unnamed Area matches no name')
+  assertEquals(areaList(areas)[0], { area: 'area-den', name: '', kind: 'room', parent: 'area-ground' })
+})
+
 test('find_object: by its label (a couch is a sofa), its brand, or every word of the question', () => {
   const { things, index } = place()
   const drill = findObjects(things, 'drill', index)

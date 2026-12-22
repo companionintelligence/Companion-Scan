@@ -32,6 +32,8 @@ const APP_SHELL = [
   '/smoke.html',
   '/xr.js',
   '/xr-slam.js',
+  // index.html loads it before the engine, so a scanner opened offline still keeps other origins out of the engine.
+  '/engine-message-guard.js',
 ]
 
 // Every server path a page reads with GET. A path missing here falls through to
@@ -47,6 +49,9 @@ const API_PREFIXES = [
   '/api/scan',
   '/capture',
   '/api/mcp', // whether agents are let in (Ask an AI, /agents.html): a cached answer would outlive the setting
+  // CI-Portal's return after pairing (server/portal_pairing.ts): a page the server makes for one state, which says whether
+  // that pairing landed. A copy kept would tell a later return that never reached the server it had.
+  '/api/portal-registration',
   '/infer',
   '/upload-scan',
   '/upload-summary',
@@ -192,6 +197,14 @@ const DURABLE_QUEUE_KINDS = ['place']
 // src/shared/offline-queue.ts, and tests/unit/node/sw_offline_queue.test.ts asserts the two agree.
 const NO_QUEUE_HEADER = 'X-Companion-No-Queue'
 
+// The query parameters that carry a credential: a world's share token (`?token=`) above all, then the one-time values of a
+// sign-in or a pairing. The cache keeps none of them. A page is kept under its address without them (pageCacheKey). Any
+// other file asked for with one is left to the network. The cache outlives a sign-out and a cleared history, so a token
+// kept there could be read by anyone using the same browser profile. These are TOKEN_PARAMETERS in server/wp-a-log.ts, the
+// names redactTokens blanks in logged text, compared without case as it does; tests/unit/node/sw_offline_queue.test.ts holds
+// the two equal.
+const CREDENTIAL_PARAMETERS = ['access_token', 'token', 'code', 'state', 'session']
+
 self.addEventListener('install', (event) => {
   event.waitUntil(
     caches.open(CACHE_VERSION)
@@ -206,6 +219,8 @@ self.addEventListener('activate', (event) => {
       .then((keys) => Promise.all(keys
         .filter((key) => key !== CACHE_VERSION)
         .map((key) => caches.delete(key))))
+      // A clean-up that fails must not keep this worker from taking over the open pages.
+      .then(() => forgetCredentialEntries().catch(() => {}))
       .then(() => self.clients.claim()),
   )
 })
@@ -222,9 +237,7 @@ self.addEventListener('fetch', (event) => {
     }
     return
   }
-  if (API_PREFIXES.some((prefix) => url.pathname === prefix || url.pathname.startsWith(`${prefix}/`))) {
-    return
-  }
+  if (isServerPath(url)) return
 
   if (request.mode === 'navigate') {
     const fallback = url.pathname.endsWith('/viewer.html') ? '/viewer.html'
@@ -240,6 +253,10 @@ self.addEventListener('fetch', (event) => {
     event.respondWith(networkFirst(request, STYLESHEET_PATH))
     return
   }
+
+  // Kept, the file would keep its credential in the cache with it. Today every file the app asks for with a token is on a
+  // server path above, so this passes nothing new to the network.
+  if (carriesCredential(url)) return
 
   event.respondWith(staleWhileRevalidate(request))
 })
@@ -268,14 +285,73 @@ self.addEventListener('message', (event) => {
 
 async function networkFirst(request, fallbackPath) {
   const cache = await caches.open(CACHE_VERSION)
+  const key = pageCacheKey(request.url)
   try {
     const response = await fetch(request)
-    if (response.ok) cache.put(request, response.clone())
+    if (response.ok) cache.put(key, withoutAddress(response.clone()))
     return response
   } catch {
-    return (await cache.match(request))
+    return (await cache.match(key))
       ?? (await cache.match(fallbackPath))
       ?? Response.error()
+  }
+}
+
+/** True for a path under API_PREFIXES, which the worker leaves to the network and keeps nothing of. */
+function isServerPath(url) {
+  return API_PREFIXES.some((prefix) => url.pathname === prefix || url.pathname.startsWith(`${prefix}/`))
+}
+
+/** True when the URL's query has one of CREDENTIAL_PARAMETERS. */
+function carriesCredential(url) {
+  return [...url.searchParams.keys()].some((name) => CREDENTIAL_PARAMETERS.includes(name.toLowerCase()))
+}
+
+/**
+ * The address a page is kept and found under: its own, without its CREDENTIAL_PARAMETERS and without a fragment (the
+ * sign-in QR page carries its one-time invite in one, /pair.html#<invite>). The page still loads with its whole address and
+ * reads its token from that. A page is the same file whatever its token, so an offline load of a share link finds the copy
+ * kept by any earlier load of that page. A query with nothing to take out is left exactly as written.
+ */
+function pageCacheKey(href) {
+  const url = new URL(href)
+  url.hash = ''
+  for (const name of [...url.searchParams.keys()]) {
+    if (CREDENTIAL_PARAMETERS.includes(name.toLowerCase())) url.searchParams.delete(name)
+  }
+  return url.href
+}
+
+/**
+ * A copy of a response that has no address of its own. The cache keeps the address a response came from beside it (it is
+ * the `url` of the copy read back), so a page kept under pageCacheKey would otherwise still hold the token in its URL.
+ */
+function withoutAddress(response) {
+  return new Response(response.body, { status: response.status, statusText: response.statusText, headers: response.headers })
+}
+
+/**
+ * Deletes the entries an earlier worker kept under an address with a credential or a fragment in it. Those workers kept a
+ * page under its whole address, so every share link opened in this browser left its token in the cache (and the sign-in QR
+ * page its one-time invite). A page among them that this worker answers is put back under pageCacheKey, without its
+ * address, unless a copy is kept there already, so it still opens offline. Anything else is only deleted: a file that is
+ * not a page, and a page under a server path, which an earlier worker kept before the path was added to API_PREFIXES.
+ */
+async function forgetCredentialEntries() {
+  const cache = await caches.open(CACHE_VERSION)
+  for (const request of await cache.keys()) {
+    const key = pageCacheKey(request.url)
+    if (key === request.url) continue
+    // A read, delete or write the cache refuses (a full disk, a broken store) ends only this entry. A refused write loses this
+    // page's offline copy. Either way the entries after it still lose their tokens.
+    try {
+      const response = await cache.match(request)
+      await cache.delete(request)
+      const page = response?.headers.get('Content-Type')?.startsWith('text/html') && !isServerPath(new URL(key))
+      if (page && !(await cache.match(key))) await cache.put(key, withoutAddress(response))
+    } catch {
+      // On to the next entry.
+    }
   }
 }
 

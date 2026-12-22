@@ -11,6 +11,7 @@ import type { MemberRole, Project } from '../world/types.ts'
 import { h, iconEl } from '../ui/fp/dom.ts'
 import { olderScans, placeMeta, PLACES_COPY, SHARED_ROLE_WORDS } from '../ui/fp/home-copy.ts'
 import type { ProjectLocationEntry } from './geomap.ts'
+import { textOf } from './html.ts'
 
 /** Places this close to the open one are listed first, with how far they are. */
 export const NEAR_PLACE_M = 50
@@ -45,7 +46,8 @@ function metresBetween(a: Located, b: Located): number | null {
   )
 }
 
-const addressKey = (place: Located): string => place.address?.trim().toLocaleLowerCase() ?? ''
+/** The address two places are compared by. Read as text: a Place's pin saved before the server took only text can hold a number. */
+const addressKey = (place: Located): string => textOf(place.address).trim().toLocaleLowerCase()
 
 /**
  * What the menu lists, from the server's two answers about places. The open place is first, then those near it. `places`

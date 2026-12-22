@@ -23,11 +23,21 @@ export function redactedRequestLogger(sink: (line: string) => void = console.log
 }
 
 /**
+ * The query parameters that carry a credential in this app's addresses: a share or URL token, then the one-time values
+ * of a sign-in or a pairing. redactTokens blanks them, compared without case. The service worker keeps none of them in
+ * its cache (CREDENTIAL_PARAMETERS in public/sw.js, a classic script that cannot import this);
+ * tests/unit/node/sw_offline_queue.test.ts holds the two lists equal.
+ */
+export const TOKEN_PARAMETERS: readonly string[] = ['access_token', 'token', 'code', 'state', 'session']
+
+const TOKEN_PARAMETER_VALUE = new RegExp(`([?&#](?:${TOKEN_PARAMETERS.join('|')})=)[^&\\s"'<>#),\\]}]*`, 'gi')
+
+/**
  * Client-reported text (a log message or stack trace) with token-like parameters blanked, so a
  * URL pasted into a message cannot carry a credential into the log or the event stream.
  */
 export function redactTokens(text: string): string {
-  return text.replace(/([?&#](?:access_token|token|code|state|session)=)[^&\s"'<>#),\]}]*/gi, '$1[redacted]')
+  return text.replace(TOKEN_PARAMETER_VALUE, '$1[redacted]')
 }
 
 /**

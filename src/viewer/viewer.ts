@@ -173,6 +173,7 @@ import {
 import { accessTokenFrom, addAccessToken, mediaUrl } from '../shared/access-token'
 import { PlacesPanel } from './places'
 import { escapeHtml } from './html'
+import { hierarchyNameCandidates, normalizedHierarchyName } from './place-hierarchy.ts'
 import { PLACE_TYPE_LABELS } from '../project/new-place-type'
 import { mountRegisterProposals, type RegisterProposals } from './register-proposal'
 import {
@@ -2348,28 +2349,6 @@ function canUseProjectAsParent(candidateId: string, projectId: string): boolean 
   return true
 }
 
-function normalizedHierarchyName(value: string): string {
-  return value.trim().toLocaleLowerCase()
-}
-
-function hierarchyNameCandidates(kind: 'building' | 'floor'): string[] {
-  const names = new Set<string>()
-  for (const project of knownProjects) {
-    const fieldName = kind === 'building' ? project.buildingName : project.floorName
-    if (fieldName?.trim()) names.add(fieldName.trim())
-    if (project.placeType === kind && project.name.trim()) names.add(project.name.trim())
-    for (const area of project.areas ?? []) {
-      if (area.kind === kind && area.name.trim()) names.add(area.name.trim())
-    }
-    if (kind === 'floor') {
-      for (const floor of project.floors) {
-        if (floor.name.trim()) names.add(floor.name.trim())
-      }
-    }
-  }
-  return [...names].sort((a, b) => a.localeCompare(b))
-}
-
 function setHierarchySuggestions(id: string, values: string[]): void {
   const list = document.getElementById(id) as HTMLDataListElement | null
   if (!list) return
@@ -2463,8 +2442,8 @@ function renderProjectHierarchyEditor(): void {
   fill(name, project.name)
   fill(building, project.buildingName ?? hierarchyContextFromAncestors(project, 'building'))
   fill(floor, project.floorName ?? hierarchyContextFromAncestors(project, 'floor'))
-  setHierarchySuggestions('project-building-name-options', hierarchyNameCandidates('building'))
-  setHierarchySuggestions('project-floor-name-options', hierarchyNameCandidates('floor'))
+  setHierarchySuggestions('project-building-name-options', hierarchyNameCandidates(knownProjects, 'building'))
+  setHierarchySuggestions('project-floor-name-options', hierarchyNameCandidates(knownProjects, 'floor'))
   syncProjectHierarchyFields()
   if (status) status.textContent = ''
   updateProjectHierarchyPreview()
