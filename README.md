@@ -14,10 +14,12 @@
 <p align="center"><a href="docs/product/SCAN_A_ROOM.md">Scan a room</a> · <a href="docs/README.md">Documentation</a> · <a href="docs/SIMULATION.md">Simulation</a> · <a href="#builds">Builds</a> · <a href="#device-targets">Device targets</a> · <a href="#screens">Screens</a> · <a href="#quick-setup">Get started</a> · <a href="#license">License</a> · <a href="https://docs.ci.computer/docs/reference/open-source-systems">Systems map</a></p>
 
 <p align="center">
-  <a href="https://docs.ci.computer/docs/apps-available/first-party-apps/spatial-scan"><img src="https://img.shields.io/badge/Companion%20Scan%20docs-Companion%20Scan%20docs-0a6358?style=for-the-badge&logo=googlechrome&logoColor=white" alt="Companion Scan docs" height="30"></a>
+  <a href="https://docs.ci.computer/docs/spatial-scan"><img src="https://img.shields.io/badge/Companion%20Scan%20docs-Companion%20Scan%20docs-0a6358?style=for-the-badge&logo=googlechrome&logoColor=white" alt="Companion Scan docs" height="30"></a>
 </p>
 
 Open a **Place**, scan a room and check the things the scanner found. Ask Companion can help you find a tagged object during a walk. Later, open the same Place in the editor to check an answer against the saved evidence. [Follow a room walk](docs/product/SCAN_A_ROOM.md) or [rehearse 22 conversations](docs/product/SCANNER_REHEARSALS.md).
+
+**“How many screens go back on the middle desk?”** Start with the saved walk from before the move. Ask which `monitor` tags might repeat, then check the desk in a photo. [Choose an assistant and a sharing scope](docs/operations/AGENT_MCP.md#choose-a-connection) before sharing the room. A tag marks a sighting. It cannot establish a physical count. [Inventory checks](tests/unit/server/account_tools.test.ts)
 
 <p align="center"><a href="docs/images/screens/current/README.md"><img src="docs/images/screens/current/evidence.png" width="840" alt="Companion Scan Editor with the Living room selected, tagged furniture in the 3D view and a desk and lamp cited in Ask Companion"></a></p>
 
@@ -26,7 +28,8 @@ Open a **Place**, scan a room and check the things the scanner found. Ask Compan
 | Try it without a headset | [Local setup](#quick-setup) · [Simulation](docs/SIMULATION.md) · [Current screen tour](docs/images/screens/current/README.md) |
 | Choose a client | [Builds](#builds) · [Target capabilities](docs/targets/README.md) · [Sign in another device](#companion-account-sign-in) |
 | Check a count | [Compare live sightings](docs/operations/SCENE_COMPANION.md#compare-live-counts) · [Plan a kit](docs/operations/SCENE_COMPANION.md#plan-a-kit-from-sightings) · [Practice on a saved walk](docs/operations/AGENT_MCP.md#rehearse-an-inventory-handoff) |
-| Connect an assistant | [Ask Companion](docs/operations/SCENE_COMPANION.md) · [Scoped MCP access](docs/operations/AGENT_MCP.md) · [Ask ChatGPT about your saved scans](docs/operations/SCAN_LIBRARY.md) · [Connect ChatGPT to a room inventory](docs/operations/CHATGPT_BRIDGE.md) · [Share selected tags, measurements, plans and photos](docs/operations/SCAN_EVIDENCE.md) |
+| Ask about saved visits | [Connect ChatGPT to Companion Scan Library](docs/operations/SCAN_LIBRARY.md) · [Compare a kitchen, office, garden or café](docs/operations/SCAN_LIBRARY.md#try-a-real-question) · [Check the answer](docs/testing/SCAN_LIBRARY.md) |
+| Limit what an assistant can read | [One Place for Claude Code, Hermes, OpenClaw or OpenCode](docs/operations/AGENT_MCP.md#connect-a-private-place) · [Object types only in ChatGPT](docs/operations/CHATGPT_BRIDGE.md) · [Selected walks and photos](docs/operations/SCAN_EVIDENCE.md) |
 | Test a device | [Capture and recovery checklist](docs/testing/SCAN_CONTROLS.md) · [Ask and camera evidence](docs/testing/ASK_SPATIAL_REHEARSAL.md) · [Record a result](docs/change-evidence.md) |
 | Test the next release | [0.2.5 build 35](docs/release/README.md) · [Location during a walk](docs/release/location-behavior.md) · [Load tests](docs/release/device-load.md) · [Campaign and short films](docs/release/marketing.md) |
 | Plan a change | [Product model](docs/product/PLACE_SCAN_DESIGN.md) · [Architecture](docs/architecture.md) · [Release gates](docs/roadmap.md#release-gates) |

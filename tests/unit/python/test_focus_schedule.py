@@ -111,6 +111,7 @@ class FocusScheduleTests(unittest.TestCase):
                 device = SimpleNamespace(device="cuda" if cuda else "cpu", vendor="test", is_cuda=cuda,
                                          use_autocast_fp16=lambda: False)
                 transformers = Mock()
+                transformers.Sam2Config.get_config_dict.return_value = ({"model_type": "sam2"}, {})
                 transformers.Sam2Model.from_pretrained.return_value = (
                     Mock(), dict(missing_keys=[], mismatched_keys=[], error_msgs=[]))
                 stack.enter_context(patch.dict(sys.modules, {

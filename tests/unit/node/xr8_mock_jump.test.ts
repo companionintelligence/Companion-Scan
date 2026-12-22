@@ -30,20 +30,29 @@ interface Reality {
   trackingStatus: string
 }
 
+interface Frame {
+  frameStartResult?: { frameTime: number }
+}
 interface Mock {
-  addCameraPipelineModules(mods: Array<{ name: string; onUpdate?: (a: { processCpuResult: { reality: Reality } }) => void }>): void
+  addCameraPipelineModules(mods: Array<{
+    name: string
+    onProcessCpu?: (a: Frame) => void
+    onUpdate?: (a: Frame & { processCpuResult: { reality: Reality } }) => void
+  }>): void
   run(opts: { canvas: null }): void
   stop(): void
   jumpAt(tick: number | null): number | null
 }
 
 /** The mock, loaded as a page would, with `search` as the URL's query. Returns it and the realities it emits. */
-function load(t: { mock: { method: (o: object, m: string, i: () => void) => unknown } }, search: string): { xr8: Mock; realities: Reality[]; advance(ticks: number): void } {
+function load(t: { mock: { method: (o: object, m: string, i: () => void) => unknown } }, search: string) {
   t.mock.method(console, 'log', () => {})
   // Its own clock: the mock asks for one setInterval, and each tick is one call of it.
   const intervals = new Map<number, () => void>()
   const window: { XR8?: Mock; dispatchEvent(): void } = { dispatchEvent() {} }
+  let now = 0
   const sandbox = {
+    performance: { now: () => now },
     window,
     document: { createElement: () => ({ width: 0, height: 0, getContext: () => null }) },
     location: { search },
@@ -67,13 +76,28 @@ function load(t: { mock: { method: (o: object, m: string, i: () => void) => unkn
   const xr8 = window.XR8
   assert.ok(xr8, 'the mock did not install window.XR8')
   const realities: Reality[] = []
-  xr8.addCameraPipelineModules([{ name: 'probe', onUpdate: (a) => realities.push(a.processCpuResult.reality) }])
+  const cpuTimes: number[] = []
+  const times: number[] = []
+  const timeMs = (a: Frame) => a.frameStartResult ? Math.round(a.frameStartResult.frameTime * 1000) : now
+  xr8.addCameraPipelineModules([{
+    name: 'probe',
+    onProcessCpu: a => cpuTimes.push(timeMs(a)),
+    onUpdate: a => {
+      times.push(timeMs(a))
+      realities.push(a.processCpuResult.reality)
+    },
+  }])
   xr8.run({ canvas: null })
   return {
     xr8,
     realities,
-    advance(ticks) {
-      for (let i = 0; i < ticks; i++) for (const tick of [...intervals.values()]) tick()
+    times,
+    cpuTimes,
+    advance(ticks: number, interval = TICK_MS) {
+      for (let i = 0; i < ticks; i++) {
+        for (const tick of [...intervals.values()]) tick()
+        now += interval
+      }
     },
   }
 }
@@ -119,13 +143,25 @@ test('jumpAt() sets and clears it from a script, and refuses what is not a tick'
   assert.throws(() => xr8.jumpAt(Number.NaN), /non-negative/)
 })
 
-test('the app\'s frame-epoch detector reads the mock\'s jump as one frame shift, and the walk before it as none', (t) => {
-  const { realities, advance } = load(t, '?mock=xr8&mockJumpAt=90')
-  advance(180)
+test('freezing the scripted pose keeps CPU and update timestamps advancing together', t => {
+  const { times, cpuTimes, advance } = load(t, '?mock=xr8&mockFreeze=20')
+  advance(3, 200)
+  assert.deepEqual(times, [0, TICK_MS, 2 * TICK_MS])
+  assert.deepEqual(cpuTimes, times)
+})
+
+test('callback jitter cannot invent a frame shift or hide the scripted jump', (t) => {
+  const { realities, times, cpuTimes, advance } = load(t, '?mock=xr8&mockJumpAt=90')
+  // WebKit delivered two normal steps 2 ms and 43 ms apart under load.
+  advance(18)
+  advance(1, 2)
+  advance(1, 43)
+  advance(160)
+  assert.deepEqual(cpuTimes, times)
   const tracker = new FrameEpochTracker()
   const events = []
   realities.forEach((r, i) => {
-    const event = tracker.observe({ tMs: i * TICK_MS, pose: { position: r.position, rotation: r.rotation }, status: r.trackingStatus })
+    const event = tracker.observe({ tMs: times[i], pose: { position: r.position, rotation: r.rotation }, status: r.trackingStatus })
     if (event) events.push(event)
   })
   assert.equal(events.length, 1)
