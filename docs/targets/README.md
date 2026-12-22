@@ -180,7 +180,7 @@ the notices. The Android release build signs from four environment variables or 
 
 1. Update the [native version sources](../../scripts/native/check-versions.mjs), including package locks, Quest,
    both iOS configurations and the diagnostics fallback. Increment both Android codes and the iOS build together.
-   Run `node scripts/native/check-versions.mjs --tag v0.2.4` with the proposed tag and [rehearse the release](../release/README.md).
+   Run `node scripts/native/check-versions.mjs --tag v0.2.5` with the proposed tag and [rehearse the release](../release/README.md).
 2. Dispatch **Native Release** with the tag `v<version>` (for example `v0.2.0`; `v0.1.0` is the
    container pre-release), `publish` on, and `android_signing`: `auto` signs with the release key when the four
    repository secrets `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`

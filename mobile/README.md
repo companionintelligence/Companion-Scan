@@ -1,6 +1,6 @@
 # Scan mobile shell
 
-[Prepare 0.2.4 build 34](../docs/release/README.md) · [Foreground location and export](../docs/release/location-behavior.md) · [Check save and recovery](../docs/release/device-load.md)
+[Prepare 0.2.5 build 35](../docs/release/README.md) · [Foreground location and export](../docs/release/location-behavior.md) · [Check save and recovery](../docs/release/device-load.md)
 
 Capacitor 8 iOS and Android shell around the Scan web app in the repo root.
 
@@ -80,7 +80,7 @@ The app icon and both launch screens are drawn from `scripts/icon-source/scan-ro
 | Android permissions | `INTERNET`, `CAMERA`, `RECORD_AUDIO`, `ACCESS_FINE_LOCATION`, `ACCESS_COARSE_LOCATION` | The microphone is optional. Deny access and verify typed questions still work. See [permission tests](../tests/unit/node/mobile_shell_config.test.ts). ARCore is optional (`com.google.ar.core` meta-data `optional`), so the app installs on phones without it. |
 | Android backup | Off: `allowBackup="false"`, and `res/xml/data_extraction_rules.xml` excludes every domain from cloud backup and device-to-device transfer | The WebView's storage holds the session token and the scans. `allowBackup="false"` alone still lets Android 12 and later copy them to a new phone. |
 | iOS backup | On for the WebView's storage; the session token is a Keychain item that never leaves the phone (`AfterFirstUnlockThisDeviceOnly`) | The WebView's storage holds the person's scans, Places, settings and the upload queue (IndexedDB `companion-scan-offline-queue`), which a restored phone should keep, and no token: the queue never stores the Authorization header (`tests/unit/node/wp-14-scanner-ui-page-queue.test.ts`). A backup restored to another phone holds no session, so the app there asks to sign in (`tests/unit/node/mobile_shell_config.test.ts`, `tests/unit/node/shell_session_keychain.test.ts`). |
-| Version | Android and iOS 0.2.4, build 34 in the [source version checks](../tests/unit/node/native_release.test.ts) | In step with the desktop app (`scripts/native/check-versions.mjs`). Raise the Android and Quest version codes with the iOS build number. Verify the compiled package before signing. |
+| Version | Android and iOS 0.2.5, build 35 in the [source version checks](../tests/unit/node/native_release.test.ts) | In step with the desktop app (`scripts/native/check-versions.mjs`). Raise the Android and Quest version codes with the iOS build number. Verify the compiled package before signing. |
 | Release signing | Four environment variables, or `keystore.properties` | See *Publishing*. The release build type is never debuggable. |
 
 ## Server address

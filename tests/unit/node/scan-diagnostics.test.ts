@@ -16,7 +16,7 @@ function fixture(value = dsn, allow = true) {
   }, async (url, init) => {
     events.push(new Request(url, init))
     return new Response('', {status:200})
-  }, '0.2.4')
+  }, '0.2.5')
   return { store, client, events }
 }
 test('reject malformed, insecure, secret, arbitrary or redirected destinations', () => {
@@ -49,7 +49,7 @@ test('only a local opt-in admits fixed categories, never console or native messa
   const [header,item,event] = (await req.text()).trim().split('\n').map(s=>JSON.parse(s))
   assert.equal(item.type,'event')
   assert.equal(header.event_id,event.event_id)
-  assert.equal(event.release, 'companion-scan@0.2.4')
+  assert.equal(event.release, 'companion-scan@0.2.5')
   assert.deepEqual(event.tags,{client:'ios',operation:'save_failed'})
   assert.deepEqual(Object.keys(event).sort(), ['environment','event_id','fingerprint','level','message','platform','release','tags','timestamp'])
   assert.ok(client.change(false))
@@ -60,7 +60,7 @@ test('revocation cancels a pending request and delivery failures are contained',
   let signal:AbortSignal | undefined
   const d = makeDiagnostics(dsn,()=>({getItem:()=> '1',setItem:()=>{}, removeItem:()=>{}}),
     (_,init) => new Promise((_,reject)=>{ signal = init?.signal ?? undefined
-      signal?.addEventListener('abort',()=>reject(new Error('cancelled'))) }), '0.2.4')
+      signal?.addEventListener('abort',()=>reject(new Error('cancelled'))) }), '0.2.5')
   const pending=d.record('render_failed','editor')
   assert.ok(d.change(false))
   assert.ok(signal?.aborted)

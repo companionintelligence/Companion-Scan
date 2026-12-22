@@ -1,6 +1,6 @@
 # Companion Scan listing drafts
 
-English · 0.2.4 build 34 · [Release checklist](README.md) · [Store fields](store-copy.json) · [Browser listing](../../public/manifest.json)
+English · 0.2.5 build 35 · [Release checklist](README.md) · [Store fields](store-copy.json) · [Browser listing](../../public/manifest.json)
 
 Use the [store fields](store-copy.json) for the five store records and the Scan Web manifest for the browser. Keep existing titles and package IDs. Make sure a reviewer can reach the screen in the first picture on the submitted build.
 
@@ -11,7 +11,7 @@ From the repository root, choose a new output directory. The [offline exporter](
 ```sh
 node scripts/release/store-copy.mjs --check
 node --test tests/unit/node/scan_release_materials.test.ts
-node scripts/release/store-copy.mjs --export ../scan-34-listing-drafts
+node scripts/release/store-copy.mjs --export ../scan-35-listing-drafts
 ```
 
 Compare each draft with its current console record. Check the destination's own limits, submission status and review implications before changing any live field. The [listing tests](../../tests/unit/node/scan_release_materials.test.ts) verify draft structure and copy boundaries. A console review and device checks remain separate.

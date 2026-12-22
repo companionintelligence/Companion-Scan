@@ -28,7 +28,7 @@ Open a **Place**, scan a room and check the things the scanner found. Ask Compan
 | Check a count | [Compare live sightings](docs/operations/SCENE_COMPANION.md#compare-live-counts) · [Plan a kit](docs/operations/SCENE_COMPANION.md#plan-a-kit-from-sightings) · [Practice on a saved walk](docs/operations/AGENT_MCP.md#rehearse-an-inventory-handoff) |
 | Connect an assistant | [Ask Companion](docs/operations/SCENE_COMPANION.md) · [Scoped MCP access](docs/operations/AGENT_MCP.md) · [Ask ChatGPT about your saved scans](docs/operations/SCAN_LIBRARY.md) · [Connect ChatGPT to a room inventory](docs/operations/CHATGPT_BRIDGE.md) · [Share selected tags, measurements, plans and photos](docs/operations/SCAN_EVIDENCE.md) |
 | Test a device | [Capture and recovery checklist](docs/testing/SCAN_CONTROLS.md) · [Ask and camera evidence](docs/testing/ASK_SPATIAL_REHEARSAL.md) · [Record a result](docs/change-evidence.md) |
-| Test the next release | [0.2.4 build 34](docs/release/README.md) · [Location during a walk](docs/release/location-behavior.md) · [Load tests](docs/release/device-load.md) · [Campaign and short films](docs/release/marketing.md) |
+| Test the next release | [0.2.5 build 35](docs/release/README.md) · [Location during a walk](docs/release/location-behavior.md) · [Load tests](docs/release/device-load.md) · [Campaign and short films](docs/release/marketing.md) |
 | Plan a change | [Product model](docs/product/PLACE_SCAN_DESIGN.md) · [Architecture](docs/architecture.md) · [Release gates](docs/roadmap.md#release-gates) |
 
 
@@ -36,7 +36,7 @@ Open a **Place**, scan a room and check the things the scanner found. Ask Compan
 
 ## Builds
 
-**Candidate 0.2.4** uses build 34 for iPhone, Android, WebXR and Quest. The [release guide](docs/release/README.md) separates store packages from compatibility builds and lists the checks needed for each. For a quick checkout check, run `node scripts/release/rehearse.mjs --check` using [.node-version](.node-version). [Version tests](tests/unit/node/native_release.test.ts) · [Release checks](tests/unit/node/release_rehearsal.test.ts)
+**Candidate 0.2.5** uses build 35 for iPhone, Android, WebXR and Quest. The [release guide](docs/release/README.md) separates store packages from compatibility builds and lists the checks needed for each. For a quick checkout check, run `node scripts/release/rehearse.mjs --check` using [.node-version](.node-version). [Version tests](tests/unit/node/native_release.test.ts) · [Release checks](tests/unit/node/release_rehearsal.test.ts)
 
 The iPhone app and the Android ARCore app are named **Companion Scan**, as the app's own help says. Every other
 build is named **Scan** plus what sets it apart from the other builds on the same device, and the desktop app is

@@ -1,6 +1,6 @@
 # Where did I put it?
 
-**A two-week launch plan for Companion Scan 0.2.4.** Start with an object someone wants to find. Show how to check the result. Only then introduce the option to give an assistant access to a saved Place.
+**A two-week launch plan for Companion Scan 0.2.5.** Start with an object someone wants to find. Show how to check the result. Only then introduce the option to give an assistant access to a saved Place.
 
 [14 post drafts](social.json) · [Video production and source files](../../video/campaign/README.md) · [Walkthrough](../product/SCAN_A_ROOM.md) · [Agent setup](../operations/AGENT_MCP.md) · [Store gates](README.md)
 
