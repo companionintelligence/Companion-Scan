@@ -161,7 +161,7 @@ import {
   remoteAddressOf,
 } from './wp-a-client-logs.ts'
 import { degenerateCloudRefusal, lingBotManifestForViewer } from './wp-a-cloud-verdict.ts'
-import { countKeyframeLines, KEYFRAME_FILE_RE, KEYFRAME_META_MAX_BYTES, KEYFRAME_SESSION_DEFAULT_MAX_BYTES, type KeyframeDepthOutcome, storedKeyframeIndices, writeKeyframe } from './wp-a-keyframes.ts'
+import { countKeyframeLines, KEYFRAME_FILE_RE, KEYFRAME_LOG_MAX_BYTES, KEYFRAME_META_MAX_BYTES, KEYFRAME_SESSION_DEFAULT_MAX_BYTES, type KeyframeDepthOutcome, storedKeyframeIndices, writeKeyframe } from './wp-a-keyframes.ts'
 import { questBoxUpdate, questRoom, questRoomMesh, type RoomStatus } from './quest_room.ts'
 import { QuestEnrichment, questDigest } from './quest_enrichment.ts'
 import { frameDetections, questFrameSnapshot, sessionFrameTags, savedFrameTags, type QuestFrameTags } from './quest_frame_tags.ts'
@@ -2649,6 +2649,12 @@ app.post('/sessions/:id/keyframes', async (c) => {
     if (outcome === 'room-finalized') return c.json({ error: 'The camera track for this room is finalized.' }, 409)
     if (outcome === 'meta-too-large') {
       return c.json({ error: `keyframe meta exceeds ${KEYFRAME_META_MAX_BYTES} bytes`, maxBytes: KEYFRAME_META_MAX_BYTES }, 413)
+    }
+    if (outcome === 'log-full') {
+      return c.json({
+        error: `session frame data is full: keyframes.jsonl would exceed ${KEYFRAME_LOG_MAX_BYTES} bytes`,
+        maxBytes: KEYFRAME_LOG_MAX_BYTES,
+      }, 413)
     }
     if (outcome === 'over-budget') {
       return c.json({

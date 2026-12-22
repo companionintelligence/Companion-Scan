@@ -11,6 +11,8 @@
  *
  * Every reader of a session parses keyframes.jsonl whole, so one frame's meta is capped as well
  * (KEYFRAME_META_MAX_BYTES). A frame whose meta is over it is refused and nothing of it is written.
+ * The whole file is bounded too, at the smallest limit a reader of it has (KEYFRAME_LOG_MAX_BYTES):
+ * a frame whose line would take the file past it is refused, and nothing of it is written.
  *
  * A repeated index overwrites its frame file and rewrites its line, because a retry depends on that.
  * Neither is counted twice: the bytes of the file and of the line it replaces do not count against
@@ -49,6 +51,16 @@ export const KEYFRAME_SESSION_DEFAULT_MAX_BYTES = 2 * 1024 * 1024 * 1024
  * skips it (server/quest_frame_tags.ts).
  */
 export const KEYFRAME_META_MAX_BYTES = 16 * 1024
+
+/**
+ * Most bytes a session's keyframes.jsonl may hold: 8 MiB, the smallest limit a reader of it has. The capture export
+ * (server/room/capture-export.ts) reads it up to this and no further. The others read more: the Quest frame tags 16 MiB
+ * (server/quest_frame_tags.ts), scan tags and the reconstruction fingerprint 32 MiB (server/scan_tags.ts,
+ * server/main.ts), the offline stereo estimator 32 MiB (scripts/webxr_stereo.py). tests/unit/server/keyframe_meta.test.ts
+ * checks each against this. A frame whose line would take the file past it is refused (writeKeyframe). A long capture
+ * fits: 2000 frames with the largest meta a client sends and a measured depth record on every line come to about 5.5 MB.
+ */
+export const KEYFRAME_LOG_MAX_BYTES = 8 * 1024 * 1024
 
 /**
  * The name of a keyframe file the server writes into a session: `kf-NNNNN.jpg` (POST /sessions/:id/keyframes). The
@@ -216,12 +228,13 @@ export function queueKeyframeWrite<T>(sessionDir: string, critical: () => Promis
 
 /**
  * Writes one keyframe into a session and records its line in keyframes.jsonl. Resolves
- * `'meta-too-large'` when its meta is over KEYFRAME_META_MAX_BYTES and `'over-budget'` when the
- * write would take the session past its budget. It writes nothing for either. The budget check
+ * `'meta-too-large'` when its meta is over KEYFRAME_META_MAX_BYTES, `'over-budget'` when the
+ * write would take the session past its budget and `'log-full'` when its line would take
+ * keyframes.jsonl past KEYFRAME_LOG_MAX_BYTES. It writes nothing for any of them. The checks
  * and the write run inside `queueKeyframeWrite`, so each one sees every write before it for the
  * same session.
  */
-export function writeKeyframe(sessionDir: string, frame: KeyframeWrite): Promise<'written' | 'over-budget' | 'meta-too-large'> {
+export function writeKeyframe(sessionDir: string, frame: KeyframeWrite): Promise<'written' | 'over-budget' | 'meta-too-large' | 'log-full'> {
   // The two depth fields of a line are the server's: a client's `meta` cannot name a file.
   const { depth: _depth, depthDropped: _dropped, ...meta } = frame.meta
   const metaBytes = Buffer.byteLength(JSON.stringify(meta))
@@ -246,6 +259,20 @@ export function writeKeyframe(sessionDir: string, frame: KeyframeWrite): Promise
       depth = { ok: false, reason: 'over-session-budget' }
     }
 
+    // The line is made before anything is written, so the bound on the whole file is judged on its real size. A depth map
+    // whose write fails below only makes it shorter. On a retry, `sizes` already leaves out the line it replaces.
+    const receivedAt = Date.now()
+    const recordOf = (kept: CheckedUpload | null): Record<string, unknown> => ({
+      ...meta,
+      ...(kept === null ? {} : kept.ok ? { depth: { ...kept.record, file: kept.name, bytes: kept.bytes.byteLength } } : { depthDropped: kept.reason }),
+      file: frame.name, bytes: frame.bytes.byteLength, receivedAt,
+      imageSha256: kept?.ok ? createHash('sha256').update(frame.bytes).digest('hex') : undefined,
+      depthSha256: kept?.ok ? createHash('sha256').update(kept.bytes).digest('hex') : undefined,
+    })
+    let record = recordOf(depth)
+    const lineBytes = Buffer.byteLength(JSON.stringify(record)) + 1
+    if ((sizes.get('keyframes.jsonl') ?? 0) + lineBytes > KEYFRAME_LOG_MAX_BYTES) return 'log-full'
+
     await fs.writeFile(`${sessionDir}/${frame.name}`, frame.bytes)
     if (depth?.ok) {
       try {
@@ -253,6 +280,7 @@ export function writeKeyframe(sessionDir: string, frame: KeyframeWrite): Promise
       } catch (err) {
         console.warn('[session keyframe] a depth map could not be written:', err)
         depth = { ok: false, reason: 'write-failed' }
+        record = recordOf(depth)
       }
     }
     // A depth file left from an earlier write of this index, or half written by this one, is not this frame's.
@@ -262,19 +290,8 @@ export function writeKeyframe(sessionDir: string, frame: KeyframeWrite): Promise
     }
     if (depth && !depth.ok) console.warn(`[session keyframe] depth not kept: ${depth.reason}`)
 
-    const depthFields: Record<string, unknown> = depth === null
-      ? {}
-      : depth.ok
-        ? { depth: { ...depth.record, file: depth.name, bytes: depth.bytes.byteLength } }
-        : { depthDropped: depth.reason }
-
     // A repeated index (a retry) overwrites its frame. It adds no second line when the first one is
     // recorded, because finalize counts the lines of keyframes.jsonl.
-    const record = {
-      ...meta, ...depthFields, file: frame.name, bytes: frame.bytes.byteLength, receivedAt: Date.now(),
-      imageSha256: depth?.ok ? createHash('sha256').update(frame.bytes).digest('hex') : undefined,
-      depthSha256: depth?.ok ? createHash('sha256').update(depth.bytes).digest('hex') : undefined,
-    }
     if (earlierLine === null) {
       await fs.appendFile(jsonl, JSON.stringify(record) + '\n')
     } else {

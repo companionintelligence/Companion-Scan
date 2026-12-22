@@ -35,7 +35,7 @@ import { fileURLToPath } from 'node:url'
 import { makeTempDir } from '../../../server/fs_util.ts'
 import { type SpawnedCommand, spawnCommand } from '../../../server/subprocess.ts'
 import { depthDescriptor, png16 } from './png16.ts'
-import { KEYFRAME_FILE_RE, KEYFRAME_META_MAX_BYTES, writeKeyframe } from '../../../server/wp-a-keyframes.ts'
+import { KEYFRAME_FILE_RE, KEYFRAME_LOG_MAX_BYTES, KEYFRAME_META_MAX_BYTES, writeKeyframe } from '../../../server/wp-a-keyframes.ts'
 import { test } from 'node:test'
 
 /** Root can write anywhere, so a test that makes its failure with permissions is ignored there, not passed. */
@@ -870,6 +870,27 @@ test('a keyframe whose meta is over 16 KiB is refused with 413 and nothing of it
     const lines = await keyframeLines(server, sessionId)
     assertEquals(lines.length, 1)
     assertEquals([lines[0]!['index'], lines[0]!['file'], String(lines[0]!['note']).length > 0], [1, 'kf-00001.jpg', true])
+  } finally {
+    await server.stop()
+  }
+})
+
+test('a keyframe whose line would take keyframes.jsonl past 8 MiB is refused with 413 and nothing of it is kept', async () => {
+  const server = await startServer()
+  try {
+    const sessionId = await openSession(server)
+    const dir = `${server.dirs.sessions}/${sessionId}`
+    // Earlier frames left keyframes.jsonl 100 bytes short of its bound, less than one more line takes.
+    const earlier = JSON.stringify({ note: 'x'.repeat(KEYFRAME_LOG_MAX_BYTES - 100 - 12) }) + '\n'
+    await fs.writeFile(`${dir}/keyframes.jsonl`, earlier)
+    const refused = await sendFrame(server, sessionId, 0)
+    assertEquals(refused.status, 413, refused.text)
+    assertEquals(refused.json(), {
+      error: `session frame data is full: keyframes.jsonl would exceed ${KEYFRAME_LOG_MAX_BYTES} bytes`,
+      maxBytes: KEYFRAME_LOG_MAX_BYTES,
+    })
+    assertFalse(await exists(`${dir}/kf-00000.jpg`), 'the refused frame is not written')
+    assertEquals((await fs.stat(`${dir}/keyframes.jsonl`)).size, KEYFRAME_LOG_MAX_BYTES - 100, 'and adds no line')
   } finally {
     await server.stop()
   }
