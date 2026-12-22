@@ -1,5 +1,9 @@
 # Companion Scan — product video
 
+## Return to a saved space
+
+The [Scan Library films](library/README.md) follow a studio move, a garden handoff, a café remodel and a separate 3D desk reconstruction. The review plan includes narration, frame timing, sample sources and an offline check for the final exports.
+
 ## Release campaign
 
 Start with [three 15-second films](campaign/README.md) for **Ask Companion**, **Find a tag** and **MCP access**. Each has a landscape and a vertical composition with voice, music, captions, a sample-scene label and an end card. Build the local review player and six MP4s with the campaign pipeline. Rights review and device verification remain separate.

@@ -1,6 +1,19 @@
 # Ask an agent about a scanned Place
 
-For the green orb in the scanner and editor, see [Ask Companion](SCENE_COMPANION.md). External agents use this MCP setup.
+For the green orb in the scanner and editor, see [Ask Companion](SCENE_COMPANION.md). For an external assistant, choose how much of your saved work it should be able to read.
+
+## Choose a connection
+
+| Task | Connection | Access boundary |
+| --- | --- | --- |
+| Search visits on one server in ChatGPT | [Companion Scan Library](SCAN_LIBRARY.md) | The signed-in account's current and future scans while connected. The operator and account holder must both allow photo reads. [Consent tests](../../tests/unit/server/library_login.test.ts) |
+| Check one office in Claude Code, Hermes, OpenClaw or OpenCode | [Private Place key](#connect-a-private-place) | One Place including future walks filed there. Choose facts or spatial data. Neither scope includes camera photos. [Key tests](../../tests/unit/server/agent_mcp_keys.test.ts) |
+| Ask ChatGPT which object types were tagged in the Game Room | [Inventory bridge](CHATGPT_BRIDGE.md) | Generic labels for one Place. The ChatGPT tab on the setup page prepares this connection. [Setup tests](../../tests/unit/node/agent_setup.test.ts) |
+| Review specific walks, plans and photos | [Selected evidence](SCAN_EVIDENCE.md) | An expiring export for ChatGPT or a local MCP client. Inspect the complete plan of each selected walk before sharing. [Export tests](../../tests/unit/server/scan_evidence.test.ts) |
+
+A prompt can narrow an answer. Only the connection limits which scans the assistant can request. See the [five-client check](../testing/SCAN_LIBRARY.md) for the difference between a direct connection and a test adapter.
+
+## Place endpoint
 
 The Scan server can answer an AI agent's questions about the owner's scanned Places over MCP: roughly how much floor a
 home has, whether it seats 30, what is made of wood or fabric, and what colour the furniture and walls are. The agent
@@ -62,7 +75,7 @@ See `tests/unit/server/agent_mcp_keys.test.ts` and `tests/unit/server/agent_mcp_
 | --- | --- | --- |
 | Claude Code | `claude mcp add --transport http --scope user companion-scan <url> --header "Authorization: Bearer <key>"` | Yes: it connects from your computer |
 | Claude Desktop | `claude_desktop_config.json`, through the `mcp-remote` bridge (pinned to `mcp-remote@0.1.49`) | Yes. Claude's own custom connectors connect from Anthropic's servers and cannot |
-| ChatGPT | [Single-place OAuth bridge](CHATGPT_BRIDGE.md) with a dedicated expiring facts key. The UI issues a one-day key for object types. [Selected evidence](SCAN_EVIDENCE.md) has its own approval and expiry. | Yes, when the bridge can reach Scan and ChatGPT can reach the bridge over HTTPS. |
+| ChatGPT | The editor's ChatGPT tab prepares the [one-Place inventory](CHATGPT_BRIDGE.md) with a one-day facts key. [Library](SCAN_LIBRARY.md) and [selected evidence](SCAN_EVIDENCE.md) require separate services and approvals. | The public OAuth bridge must be reachable from ChatGPT. For library consent the browser also needs access to private Scan. |
 | Hermes | `mcp_servers.companion_scan` in `config.yaml`: `url`, `headers.Authorization`, timeouts, no `transport` line (the shape CI-Hermes's `configure-hub-mcp.py` writes) | Yes, from a device on the tailnet |
 | OpenClaw | `mcp.servers.companion-scan` in `openclaw.json` with `transport: streamable-http` and `Authorization: Bearer ${COMPANION_SCAN_KEY}`; the key in OpenClaw's environment (as CI-OpenClaw keeps its Hub key) | Yes, from a device on the tailnet |
 | OpenCode v2 | `mcp.servers.companion-scan` with type `remote`, `oauth: false` and `Authorization: Bearer {env:COMPANION_SCAN_KEY}`. Start the service with the variable set and refresh the list after startup. | Yes, from a device on the tailnet |
