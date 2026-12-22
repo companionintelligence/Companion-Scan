@@ -78,6 +78,57 @@ models. Each version ran once under shared load. Initial detection, network
 transfer and Hub queue time are excluded. The extra crops cost compute.
 Measure whole jobs on the intended pool before enabling this for every scan.
 
+## Audit gains across two recovery runs
+
+The [paired scorer](../../tests/support/compare_field_recovery.py) compares two
+complete focused passes on the same device backend. Give it the
+[prepared deck](../testing/ASK_SIMULATION.md), two roots containing
+`<scene>/focus.json` and a new output path. The scorer checks the original
+pixels, camera views, model revisions, thresholds and prompts before writing
+a CSV and a summary. It leaves the input runs unchanged.
+
+~~~sh
+python tests/support/compare_field_recovery.py "$FIELD" "$BEFORE" "$AFTER" "$REPORT"
+python -m unittest discover -s tests/unit/python -p test_compare_field_recovery.py
+~~~
+
+Count the repeated observations of one marked position in a panorama as
+one group. Keep video timepoints separate because their subjects can move.
+For this Apple replay, the number of groups matched at least once rose from
+170 to 171 out of 176. The branch in Pathway Morning was newly visible to
+the detector in four of four eligible views. The other nine gains recovered
+additional views of marks already matched somewhere. Five groups remain
+unseen, including moss, a tree stump and a crate. These group IDs track
+the test annotations. They cannot identify the same physical object across
+different panoramas.
+
+## Repeat on a second GPU
+
+A separate RTX 3070 check ran all 220 photos through Grounding DINO and
+SAM 2 afresh, with the two models using GPU memory in turn. Both recovery
+versions saw the same initial masks for each batch. Scoring ran locally
+after inference using the original 600 points. The detector received the
+photos and prompts without annotations.
+
+| Backend | All points before → after | Vegetation before → after | Lost hits |
+| --- | --- | --- | --- |
+| Apple MPS | 557 → 570 | 155 → 168 | 0 |
+| NVIDIA CUDA | 530 → 536 | 147 → 153 | 0 |
+
+The 178 vegetation checks cover trees, trunks, branches, fallen logs,
+stumps, bushes, shrubs, hedges, flowers, lawn, moss and palms. Four
+branch and two shrub improvements repeated on both runs. Across all
+categories, 532 checks passed on both after recovery, 38 on Apple only,
+four on NVIDIA only and 26 on neither. Never combine these as a single
+recall score. Repeating the runs with matched precision, proposal order
+and held-out lighting is the next test.
+
+The shared NVIDIA host could not keep both models on the GPU within
+the test budget. The staged run peaked at 2,160 MiB of allocated torch
+memory. Disk contention, a resumed run and shared proposals make the
+timing unsuitable for a speed comparison. The independent pooled
+RF-DETR test measures a different model and workload.
+
 ## Earlier recovery baseline
 
 The 44-scene replay used 220 photos and 600 positive landmark checks.

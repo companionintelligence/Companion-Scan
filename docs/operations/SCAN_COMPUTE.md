@@ -89,6 +89,29 @@ within the same deadline. To verify reuse, time two consecutive jobs with matchi
 settings and compare the decoded masks, hashes and model revisions, excluding elapsed
 times. Check [worker lifecycle tests](../../tests/unit/server/warm_mask.test.ts).
 
+#### December 21 fixed-model check
+
+Each request used the same 16 public images and RF-DETR Seg Small at 0.30.
+The test called the coordinator on the NVIDIA host and used the private
+transport to one AMD ROCm worker. Elapsed time includes the worker request,
+transfer and coordinator validation. It excludes the scan queue and capture.
+All 14 completed requests matched the input hashes and returned the same 65
+mask proposals. All proposals retained their review flags.
+
+| Coordinator | Worker | First batch | Repeat times |
+| --- | --- | ---: | --- |
+| Original | Separate process per request | 10.195 s | 9.408, 6.923 s |
+| Original | Warm helper enabled | 7.124 s | 3.671, 5.419, 7.746, 4.775 s |
+| Updated | Warm helper enabled | 13.578 s | 4.583, 4.212, 1.998, 2.787, 5.829 s |
+
+With the coordinator fixed, the median over three single-use requests was
+9.408 seconds. The median of the four warm requests was 5.097 seconds.
+After the coordinator update, the first request was slower than the old
+median while the five repeats had a 4.212 second median. Disk load and
+transfer times varied. A repeat cannot predict first-use latency.
+The [vegetation replay](../pipelines/landmark-recovery.md) uses a separate
+prompted model and its timing must be reported independently.
+
 ### Run masks on save
 
 After testing the pool with a manual job, set `SCAN_MASK_AUTO=1` on the coordinator and restart it. Enable this only for a server whose users have approved sending their selected photos, including embedded metadata, to the enrolled workers. Removing the setting stops new automatic jobs. The manual queue still works.
