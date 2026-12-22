@@ -297,7 +297,7 @@ export function buildAgentMcpServer(options: AgentMcpOptions): McpServer {
     + ' For 2D photo evidence call search_sightings. Its counts are observations, never distinct objects or proof of absence.'
     + ' Keep unlinked photo detections separate from inventory IDs. Never infer a photo-to-object link from the label, box, matching order or time. Copy the supplied viewer path exactly. Describe left and right only relative to a stated viewpoint.'
     + (factsOnly ? ' This key cannot read exact positions, images, monetary values or models.'
-      : ' Call get_spatial_map first for geometry. Positions compare only within one frame. Route and fit estimates are for planning only.')
+      : ' Call get_spatial_map first for geometry. Positions compare only within one frame. For historical proximity use object_history with near, taking the reference objectId and scan from the same sighting. Verify any change with compare_visits. Route and fit estimates are for planning only.')
   const server = new McpServer({ name: 'companion-scan', title: 'Companion Scan', version: options.version }, { instructions })
 
   const sharePosition = <T extends { position: unknown }>(entry: T) => {
@@ -374,7 +374,7 @@ export function buildAgentMcpServer(options: AgentMcpOptions): McpServer {
 
   server.registerTool('scene_brief', {
     title: 'Gather scene evidence for a task',
-    description: 'A compact briefing for one walk or the whole Place. Prioritizes relevant object kinds, sizes and colors, separates photo clues from counts and flags what to verify. Use for a garden poem, pillow fort, workshop check, inventory, remodel, party or recipe ideas. With a scan id, optional practice rehearses a handoff with hints and retries. No scores or proof of physical readiness.',
+    description: 'A compact briefing for one walk or the whole Place. Select one scan for retained photo receipts, tracking changes and rescan guidance. Separates photo clues from counts and flags what to verify. Use for a garden poem, pillow fort, workshop check, inventory, remodel, party or recipe ideas. With a scan id, optional practice rehearses a handoff with hints and retries. No scores or proof of physical readiness.',
     inputSchema: sceneBriefInput,
     outputSchema: sceneBriefOutput,
     annotations: { title: 'Gather scene evidence for a task', ...READ_ONLY },
@@ -590,7 +590,7 @@ export function buildAgentMcpServer(options: AgentMcpOptions): McpServer {
   const readScene = options.sceneGraph
   if (!factsOnly && readScene) server.registerTool('query_scene_graph', {
     title: 'Inspect objects and relationships',
-    description: 'Look up the current scene by label or node ID. Returns reviewed links, state and candidate objects. Use node IDs from this tool to refresh a selection. A candidate is not a confirmed identity.',
+    description: 'Look up the current scene by label or node ID. Returns reviewed links, candidate objects, the kind of each overlay and state values that are true, false, a number or one of on, off, open, closed, yes, no, locked and unlocked. The text of an overlay or of any other state is not returned. Use node IDs from this tool to refresh a selection. A candidate is not a confirmed identity.',
     inputSchema: {
       place: placeArg,
       id: z.string().min(1).max(200).optional().describe('A node ID returned by query_scene_graph.'),
@@ -824,7 +824,7 @@ export function buildAgentMcpServer(options: AgentMcpOptions): McpServer {
 /**
  * The keys an agent request carries: the Bearer header, which may list several Places' viewer tokens separated by
  * commas so one connection can cover a home and an office, and `?token=` only when `allowQuery` (AGENT_MCP_URL_KEYS=1,
- * for ChatGPT, which cannot send a header): a key in a URL lands in proxy logs and browser histories.
+ * legacy clients only). Use OAuth for ChatGPT. URL keys can appear in logs and browser history.
  */
 export function agentMcpTokens(queryToken: string | undefined | null, authorization: string | undefined | null, allowQuery = false): string[] {
   const raw: string[] = []

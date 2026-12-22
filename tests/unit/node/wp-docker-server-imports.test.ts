@@ -68,7 +68,10 @@ function copiedPaths(dockerfile: string): { directories: string[]; files: string
       if (source.startsWith('--')) continue
       if (/^\*\.[a-z]+$/.test(source)) rootGlobs.push(source)
       else if (source.endsWith('/') && destination === `./${source}`) directories.push(source.slice(0, -1))
-      else if (!source.includes('*') && (destination === `./${source}` || destination === './')) files.push(source)
+      else if (!source.includes('*') && !source.endsWith('/')) {
+        const parent = source.slice(0, source.lastIndexOf('/') + 1)
+        if (destination === `./${source}` || destination === `./${parent}`) files.push(source)
+      }
     }
   }
   return { directories, files, rootGlobs }
@@ -139,7 +142,8 @@ test('the server image includes the separately launched room worker, its imports
   const dockerfile = readFileSync(join(ROOT, 'Dockerfile'), 'utf8')
   const entry = 'scripts/reconstruct-room.mjs'
   const copied = copiedPaths(dockerfile)
-  for (const path of [entry, 'scripts/room-field.py', 'scripts/simulator-nerf/field.py', 'scripts/wildtrack3d.py', 'scripts/room-export.py']) {
+  for (const path of [entry, 'scripts/mapanything_worker.py', 'scripts/mapanything_geometry.py', 'scripts/webxr_stereo.py',
+      'scripts/mask_geometry.py', 'scripts/room-field.py', 'scripts/simulator-nerf/field.py', 'scripts/wildtrack3d.py', 'scripts/room-export.py']) {
     assert.ok(copied.files.includes(path), path)
   }
   assert.deepEqual(uncopiedImports(dockerfile, [entry], readFromDisk), [])
@@ -167,6 +171,11 @@ test('the guard sees what it is there to see: the map tile setting is reached fr
     ['src/geo/tile-source.ts'],
     'with that line gone, the guard names the file the build would stop on',
   )
+})
+
+test('multi-source COPY keeps the original path only under the same parent directory', () => {
+  const text = 'FROM node\nCOPY scripts/a.py scripts/b.py ./scripts/\nCOPY scripts/c.py ./\nCOPY scripts/d.py ./other/\n'
+  assert.deepEqual(copiedPaths(text).files, ['scripts/a.py', 'scripts/b.py'])
 })
 
 test('the guard follows imports through a copied file, and ignores a comment that only mentions an import', () => {

@@ -1,6 +1,6 @@
 # Location in a Scan room walk
 
-This note describes the 0.2.4 candidate for store review. It covers the room scanner in a browser and the Android and iOS mobile shells. It does not describe the standalone viewer or native headset apps. No store declaration has been made from these findings.
+This note describes the 0.2.5 candidate for store review. It covers the room scanner in a browser and the Android and iOS mobile shells. It does not describe the standalone viewer or native headset apps. No store declaration has been made from these findings.
 
 ## Suggested description for reviewers
 

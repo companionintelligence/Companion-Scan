@@ -10,6 +10,7 @@ export const ROOM_EXPORTS = {
   'room.obj.zip': { format: 'obj', label: 'OBJ and materials', mime: 'application/zip' },
   'room.usdz': { format: 'usdz', label: 'USDZ', mime: 'model/vnd.usdz+zip' },
   'room.fbx': { format: 'fbx', label: 'FBX', mime: 'application/octet-stream' },
+  'estimate.glb': { format: 'estimate', label: 'MapAnything point estimate', mime: 'model/gltf-binary' },
   'capture.zip': { format: 'capture', label: 'Calibrated capture', mime: 'application/zip' },
 } as const
 export type RoomExport = keyof typeof ROOM_EXPORTS
@@ -17,6 +18,7 @@ export type RoomExport = keyof typeof ROOM_EXPORTS
 export function roomArtifacts(filename: string, mesh: boolean, photos: boolean, blender: boolean) {
   return (Object.keys(ROOM_EXPORTS) as RoomExport[]).flatMap((file) => {
     const { format, label } = ROOM_EXPORTS[file]
+    if (format === 'estimate') return [] // Offered separately only for a validated completed candidate.
     if (format === 'capture' ? !photos : !mesh || (format !== 'obj' && !blender)) return []
     return [{ type: 'room-' + format, label, url: '/scans/' + encodeURIComponent(filename) + '/' + file }]
   })

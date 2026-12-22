@@ -1,5 +1,6 @@
 import { apiCredentials, apiUrl } from '../shared/api-base.ts'
 import { noQueueHeaders } from '../project/frame-sync.ts'
+import { estimatePreview } from './estimate-preview.ts'
 import type { Space } from './model.ts'
 import { roomDownloads, roomArtifact, roomPending, roomStatus, type RoomJob } from './room-job.ts'
 
@@ -8,6 +9,11 @@ export function processingPanel(onReady: (room: Space) => void) {
   const row = document.getElementById('processing')!
   const build = document.getElementById('build') as HTMLButtonElement
   const message = document.getElementById('progress')!
+  const option = document.getElementById('estimate-option')!
+  const enable = document.getElementById('estimate-enable') as HTMLInputElement
+  const preview = estimatePreview()
+  const choices = new WeakMap<Space, boolean>()
+  let available: Promise<boolean> | undefined
   const submitting = new WeakSet<Space>()
   let timer = 0,
     revision = 0
@@ -15,8 +21,32 @@ export function processingPanel(onReady: (room: Space) => void) {
     window.clearTimeout(timer)
     const current = ++revision
     row.hidden = !s?.source
+    option.hidden = true
+    preview(s)
     if (!s?.source) return
     const source = s.source
+    const priorities = document.getElementById('mask-priorities')!
+    priorities.hidden = !source.priorities
+    priorities.querySelector('p')!.textContent = source.priorities ?? ''
+    // Only probe server-backed scans. Never let a slow probe implicitly enable a worker.
+    available ??= fetch(apiUrl('/capabilities'), {
+      signal: AbortSignal.timeout(5000),
+      credentials: apiCredentials(),
+      redirect: 'error',
+      cache: 'no-store',
+    })
+      .then(async (response) => {
+        if (!response.ok) throw Error()
+        return (await response.json()).mapAnything === true
+      })
+      .catch(() => { available = undefined; return false })
+    void available.then((enabled) => {
+      if (current !== revision || !enabled) return
+      enable.checked = choices.get(s) ?? false
+      enable.onchange = () => choices.set(s, enable.checked)
+      enable.disabled = build.disabled
+      option.hidden = false
+    })
     function accept(update: RoomJob) {
       source.latest = update
       const ready = !!roomArtifact(update, source.model)
@@ -66,6 +96,7 @@ export function processingPanel(onReady: (room: Space) => void) {
     build.onclick = async () => {
       if (build.disabled || submitting.has(s)) return
       submitting.add(s)
+      enable.disabled = true
       build.disabled = true
       message.textContent = 'Requesting a room model…'
       let error = ''
@@ -73,7 +104,11 @@ export function processingPanel(onReady: (room: Space) => void) {
       try {
         const response = await fetch(apiUrl(source.jobs), {
           method: 'POST',
-          body: JSON.stringify({ type: 'room-reconstruct', scanId: s.scanId }),
+          body: JSON.stringify({
+            type: 'room-reconstruct',
+            scanId: s.scanId,
+            payload: { mapAnything: !option.hidden && choices.get(s) === true },
+          }),
           headers: { 'Content-Type': 'application/json', ...noQueueHeaders() },
           credentials: apiCredentials(),
           redirect: 'error',

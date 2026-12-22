@@ -28,7 +28,7 @@ import { roomCoverage, type RoomCoverage } from './capture/room-coverage'
 import { mountRescanGuide } from './ui/fp/rescan-guide.ts'
 import './ui/fp/rescan-guide.css'
 import { mountSceneCompanion } from './agents/scene-companion.ts'
-import { walkReview } from './agents/scene-client.ts'
+import { walkReview, type CaptureDiagnostic } from './agents/scene-client.ts'
 import { connectWalkTags, readWalkTags, walkTag, type WalkTag } from './ar/walk-tags.ts'
 import { walkFocus } from './ar/walk-focus.ts'
 import { finishMarkReady, placeSync } from './ui/place-sync.ts'
@@ -169,7 +169,7 @@ import { sendIngest, type IngestProgress, type IngestRequest, type SaveTarget } 
 import { contextText } from './ui/fp/camera-copy.ts'
 import { linedUpWith } from './ui/fp/marks-copy.ts'
 import { COACH_COPY, HEADSET_COACH, Coach, SendingWatch, type CoachLine } from './capture/coach.ts'
-import { FootprintTiles, footprintFloorY, gapDirection, toPlan, type GapDirection, type WallSegment } from './capture/footprint-tiles.ts'
+import { FootprintTiles, footprintFloorY, gapDirection, toPlan, type FootprintSnapshot, type GapDirection, type GuideTile, type WallSegment } from './capture/footprint-tiles.ts'
 import { LOW_CONFIDENCE } from './viewer/scan-health.ts'
 import { segmentOfOutline } from './viewer/schematic-map.ts'
 import { serverBuilds3d, serverInferenceConcurrency, serverStages } from './shared/server-capabilities.ts'
@@ -679,9 +679,13 @@ async function main() {
   const headset = headsetGuidance()
   const coach = new Coach()
   const sendingWatch = new SendingWatch()
-  const footprintTiles = new FootprintTiles()
+  let footprintTiles = new FootprintTiles()
+  let footprintEpoch = 0
+  let guideTile: GuideTile | undefined
+  let guideGrid: FootprintSnapshot | undefined
   /** When the camera started: the Recording timer's zero. Null until AR runs. */
   let walkStartedAt: number | null = null
+  let lastUsablePose: { epoch: number; at: number } | undefined
   let walkCompanion: ReturnType<typeof mountSceneCompanion> | undefined
   let rescanGuide: ReturnType<typeof mountRescanGuide> | undefined
   /** The floor the tiles are seen on, from the scanner tick's ground estimate. */
@@ -691,6 +695,14 @@ async function main() {
   let footprintSeen = 0
   let lastObserveAt: number | null = null
   let lastFootprintDraw = Number.NEGATIVE_INFINITY
+  function resetFootprint(epoch: number) {
+    footprintEpoch = epoch
+    footprintTiles = new FootprintTiles()
+    footprintFloor = footprintGap = lastObserveAt = null
+    footprintSeen = 0
+    guideTile = guideGrid = undefined
+    lastFootprintDraw = Number.NEGATIVE_INFINITY
+  }
   /** The line the coach shows, and the verdict it was picked with. */
   let coachShown: CoachLine | null = null
   let verdictShown: ReturnType<typeof displayedStatus> = 'needs-rescan'
@@ -1359,6 +1371,7 @@ async function main() {
     scanFrameEpochs.reset()
     reanchor.noteScanReset()
     geoSession.reset()
+    resetFootprint(scanFrameEpochs.currentEpoch)
     // A Clear keeps the live session, so the count only rises. A load or a delete may have
     // moved the store to another session, or to none, and that one counts from its own history.
     followCaptureSession()
@@ -2581,6 +2594,7 @@ async function main() {
     canStreamNow: () => !document.getElementById('start-screen') && !cameraTimedOut() &&
       !headsetPreview(provider) && activeXR8(provider)?.hasCameraStream !== false,
   })
+  kfStreamer.coverageTarget = () => arOverlay.patch
   kfStreamer.onAcceptedView = (view) => {
     if (!keyframeCountClosed) {
       roomPhotoViews.accept(view, scanFrameEpochs.currentEpoch, store.arRunId)
@@ -3776,13 +3790,21 @@ async function main() {
         : { key: JSON.stringify([server, store.sessionId, store.arRunId, scanFrameEpochs.currentEpoch]),
           walkKey: JSON.stringify([server, store.sessionId, store.arRunId]), label: 'Current walk' }
     }
-    function liveCoverage() {
+    function liveCoverage(forGuide = false) {
       const tracking = provider.isTracking() && trackingIsUsable(provider.trackingStatus()) && !reanchor.recordingHeld
-      const planes = walkKind === 'object' || !tracking ? undefined : roomCoverage({
-        planes: provider.sceneGraph?.snapshot().planes, epoch: scanFrameEpochs.currentEpoch, tracking,
+      const surfaces = walkKind === 'object' || !tracking ? undefined : provider.sceneGraph?.snapshot().planes
+      const epoch = scanFrameEpochs.currentEpoch
+      const planes = !surfaces ? undefined : roomCoverage({
+        planes: surfaces, epoch, tracking,
         trackingOnly: headsetPreview(provider), photosSent: latestKeyframeCount, setupAvailable: false,
       }).counts
-      return { tracking, planes }
+      const canVerify = forGuide && surfaces && !photosPaused && kfStreamer.active &&
+        !headsetPreview(provider) && !cameraTimedOut() && !use8thWall && (provider.getFrameEpoch?.() ?? epoch) === epoch
+      const patches = canVerify && surfaces
+        ? roomPhotoViews.patches(surfaces, epoch, store.arRunId, kfStreamer.requestsStarted,
+          provider.floorView ? provider.floorView()?.pose ?? null : provider.getPose())
+        : undefined
+      return { tracking, planes, patches, requested: canVerify ? kfStreamer.requestsStarted : undefined }
     }
     // Local matches can include custom labels. Only summarizeWalk's closed vocabulary leaves the device.
     const walkLabels = () => Array.from(walkDetections().values(), d => d.label.trim().toLowerCase())
@@ -3796,17 +3818,25 @@ async function main() {
       const tags = [...walkDetections()].map(([key, d]) => ({
         key, kind: d.label.trim().toLowerCase(), unsure: thingIsUnsure(d, LOW_CONFIDENCE), unplaced: d.placement === 'fallback',
         observedIndex: d.labelSource === 'user' || d.origin === 'user' ? 0
-          : d.observations.reduce((index, view) => view.sessionId === store.sessionId
-            ? Math.max(index, view.captureIndex ?? 0) : index, d.captureIndex ?? 0),
+          : d.observations.reduce((index, view) => view.sessionId === store.sessionId &&
+              view.label.trim().toLowerCase() === d.label.trim().toLowerCase() &&
+              (thingIsUnsure(d, LOW_CONFIDENCE) || view.confidence >= LOW_CONFIDENCE)
+            // Current-run detector records may predate the observation list.
+            ? Math.max(index, view.captureIndex ?? 0) : index, d.observations.length ? 0 : d.captureIndex ?? 0),
       }))
       return {
-        scope: scope.key, walkKey: scope.walkKey, ...liveCoverage(), tags, captureIndex: captureCount, seen: footprintSeen,
+        scope: scope.key, walkKey: scope.walkKey, ...liveCoverage(true), tags, captureIndex: captureCount, seen: footprintSeen,
+        footprint: !use8thWall && walkKind !== 'object' && footprintFloor !== null && footprintEpoch === scanFrameEpochs.currentEpoch
+          ? guideGrid : undefined,
         trackingOnly: headsetPreview(provider), cameraTimedOut: cameraTimedOut(),
         visibleFocus: arOverlay.visibleFocus, focusDirection: arOverlay.focusDirection,
         webMapPoints: webMapPoints(),
         gap: probeRuntimeLabel(provider, use8thWall) === '8thwall' ? null : footprintGap,
       }
-    }, keys => { arOverlay.focused = new Set(keys) }, keys => walkActions.bubble(keys))
+    }, keys => { arOverlay.focused = new Set(keys) }, keys => walkActions.bubble(keys), (patch, tile) => {
+      arOverlay.patch = patch
+      guideTile = tile
+    })
     // The headset renders a separate panel while the browser HUD is hidden.
     // Validate again at the moment of selection. A stale list must not focus a new tag.
     cameraHud!.element.addEventListener('scan:xr-find', event => {
@@ -3839,7 +3869,18 @@ async function main() {
             webMapPoints: webMapPoints(), cameraTimedOut: facts.cameraTimedOut,
             pending: unread + Number(captureInFlight), resets: facts.frameShifts }
         }
-        return { ...review, walkLabels, beforeSave, spatial: tracking ? focus.snapshot().spatial : {} }
+        // Recheck the pinned patch now, rather than reporting an old HUD
+        // state after a room revision or an acknowledgement between ticks.
+        const progress = tracking ? rescanGuide?.update() : undefined
+        const epoch = scanFrameEpochs.currentEpoch
+        const now = performance.now()
+        const capture: CaptureDiagnostic = {
+          epoch, ...roomPhotoViews.receipts(epoch, store.arRunId, now),
+          poseAgeMs: tracking && lastUsablePose?.epoch === epoch ? Math.round(now - lastUsablePose.at) : null,
+          target: progress?.target ?? null, state: progress?.state ?? 'unknown',
+          ...(progress?.repeatedBlock ? { repeatedBlock: true } : {}),
+        }
+        return { ...review, capture, walkLabels, beforeSave, spatial: tracking ? focus.snapshot().spatial : {} }
       },
       onAction: id => {
         if (id === 'things') walkActions.things()
@@ -3885,6 +3926,8 @@ async function main() {
   // readiness step is real scanning, in the same AR session frame, so the
   // points it collects belong in the scan anyway.
   scanner.start(provider, (frame) => {
+    // An absolute grid address is valid only within one tracking frame.
+    if (footprintEpoch !== scanFrameEpochs.currentEpoch) resetFootprint(scanFrameEpochs.currentEpoch)
     // Only record geometry while the runtime says its own tracking is good.
     //
     // This used to be unconditional, while the pose history one line below was
@@ -3928,8 +3971,9 @@ async function main() {
     // Keep the frame boundary with the pose. The provider may still report
     // isTracking() during a loss, before the next origin has been recovered.
     if (trackingUsable && provider.isTracking() && poseIsFinite(frame.pose) && !held) {
+      lastUsablePose = { epoch: frame.epoch, at: performance.now() }
       poseHistory.push({ ...frame.pose, epoch: frame.epoch })
-    }
+    } else lastUsablePose = undefined
     const firstPose = geoSession.startedAt === null
     geoSession.onFrame(frame.pose, trackingUsable && !held)
     if (firstPose && geoSession.startedAt !== null && !readOnlyScanner && !endingScan && !arStopped) locationWatch.begin(geoSession.startedAt)
@@ -4471,8 +4515,7 @@ async function main() {
   }
 
   /** The walk's footprint as the panel draws it, and Finish's hero (0009): its tiles, and its things on them. */
-  function walkFootprintRoom(): FootprintRoom {
-    const grid = footprintTiles.snapshot()
+  function walkFootprintRoom(grid = footprintTiles.snapshot()): FootprintRoom {
     const frame = footprintTiles.walkFrame
     const things = frame
       ? walkThings(walkDetections(), (x, z) => {
@@ -4486,7 +4529,9 @@ async function main() {
   /** The panel's drawing: live, paused while a blocking line shows, ready at Ready. Its gap is the coach's. */
   function drawFootprintPanel(now: number): void {
     if (!cameraHud) return
-    const room = walkFootprintRoom()
+    guideGrid = footprintTiles.snapshot()
+    const room = walkFootprintRoom(guideGrid)
+    if (guideTile) room.guidePoint = [guideTile.col - guideGrid.col0 + .5, guideTile.row - guideGrid.row0 + .5]
     footprintGap = gapDirection(room).dir
     footprintSeen = room.tiles.reduce((n, tile) => n + (tile === 'seen' ? 1 : 0), 0)
     const paused = coachShown?.kind === 'block'

@@ -25,6 +25,7 @@ import {
   PropertyType,
   VertexLayout,
   type Document,
+  type GLTF,
   type IProperty,
   type NodeIO,
   type Nullable,
@@ -60,6 +61,32 @@ export function uncarriedSplatExtensions(doc: Document): string[] {
     for (const prim of mesh.listPrimitives()) for (const name of nestedSplatExtensions(prim)) names.add(name)
   }
   return [...names].sort()
+}
+
+/**
+ * The accessors of a compressed splat, read from a GLB's JSON before it is decoded: every attribute of a primitive whose
+ * KHR_gaussian_splatting object nests an extension that `extensionsUsed` lists (SPZ compression, say), where the
+ * accessor has no buffer view and is not sparse. Such an accessor holds no data of its own: its values are in the
+ * compressed stream (khr-spec spz-2 README "Accessors"), which this server cannot decode ({@link nestedSplatExtensions}).
+ * glTF-Transform would fill each with `count` zeros, so server/pipeline.ts reads them as empty instead.
+ */
+export function compressedSplatAccessors(json: GLTF.IGLTF): Set<number> {
+  const accessors = new Set<number>()
+  const used: unknown[] = Array.isArray(json.extensionsUsed) ? json.extensionsUsed : []
+  if (!used.includes(KHR_GAUSSIAN_SPLATTING)) return accessors
+  for (const mesh of json.meshes ?? []) {
+    for (const prim of mesh.primitives ?? []) {
+      const splat = prim.extensions?.[KHR_GAUSSIAN_SPLATTING] as { extensions?: unknown } | undefined
+      const nested = splat && typeof splat === 'object' ? splat.extensions : undefined
+      if (!nested || typeof nested !== 'object' || Array.isArray(nested)) continue
+      if (!Object.keys(nested).some((name) => used.includes(name))) continue
+      for (const index of Object.values(prim.attributes ?? {})) {
+        const accessor = json.accessors?.[index]
+        if (accessor && accessor.bufferView === undefined && !accessor.sparse) accessors.add(index)
+      }
+    }
+  }
+  return accessors
 }
 
 /** A write, or a pass that would end in one, of a splat whose nested extensions this server cannot carry. */

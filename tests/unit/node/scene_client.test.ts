@@ -6,6 +6,42 @@ import { wantsPreviousLive } from '../../../src/shared/previous-live.ts'
 import { liveQuestion, liveFacts, taskFor, sceneTurn } from '../../../server/scene_agent/scene.ts'
 import { NANODET_OBJECT_LABELS } from '../../../src/shared/quest-frame-tags.ts'
 
+test('a repeat scan question keeps an obstructed guide pinned, including when offline', async t => {
+  const live = summarizeWalk([], () => false, true, 2)
+  const capture = { epoch: 3, poseAgeMs: 41, acceptedPhotos: 2, lastAcceptedAgeMs: 550,
+    target: 'wall', state: 'pending', repeatedBlock:true } as const
+  const net = t.mock.method(globalThis, 'fetch', () => { throw new Error('unexpected request') })
+  for (const question of ['What should I scan next?', 'What should I scan next? What detail is missing from my walk?']) {
+    const ask = (poseAgeMs: number) => askScene({ live, capture: { ...capture, poseAgeMs } },
+      question, [], new AbortController().signal)
+    const response = await ask(25)
+    assert.match(response.answer, /still blocked.*skip/)
+    assert.equal(response.cameraAction, undefined)
+    assert.match((await ask(201)).answer, /tracking to recover/)
+  }
+  assert.equal(net.mock.callCount(), 0)
+})
+
+test('Ask keeps only bounded capture diagnostics and retries a pre-diagnostic server once', async t => {
+  const live = summarizeWalk([], () => false, true, 2)
+  const capture = { epoch: 3, poseAgeMs: 41, acceptedPhotos: 2, lastAcceptedAgeMs: 550,
+    target: 'wall', state: 'angles' } as const
+  const target = { live, capture: { ...capture, pose: [1, 2, 3], run: 'private-run' } }
+  const question = 'Did I get the wall beside the second door?'
+  const signal = new AbortController().signal
+  let calls = 0
+  t.mock.method(globalThis, 'fetch', async (_: string, opts: RequestInit) => {
+    const body = liveQuestion.parse(JSON.parse(String(opts.body)))
+    assert.doesNotMatch(String(opts.body), /private-run|"pose"/)
+    assert.deepEqual(body.live.capture, calls++ === 0 ? capture : undefined)
+    return Response.json({ code: 'invalid' }, { status: 400 })
+  })
+  await assert.rejects(askScene(target, question, [], signal), SceneRequestError)
+  assert.equal(calls, 2)
+  const withTelemetry = { ...live, capture }
+  assert.deepEqual(observationSummary(withTelemetry), { observations: [], truncated: false })
+})
+
 test('the café and lounge labels are whole categories, never arbitrary notes or identifying text', () => {
   for (const label of ['coat rack', 'coffee table']) {
     assert.equal(briefKind('  ' + label.toUpperCase() + ' '), label)

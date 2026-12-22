@@ -326,6 +326,7 @@ class PassthroughCamera(private val context: Context, private val listener: List
             sensorOrientation = c.get(CameraCharacteristics.SENSOR_ORIENTATION),
             streamWidth = size.width,
             streamHeight = size.height,
+            fixedFocus = c.get(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE) == 0f,
         )
     }
 

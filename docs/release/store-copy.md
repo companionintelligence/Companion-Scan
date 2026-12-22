@@ -1,84 +1,51 @@
-# Companion Scan store copy
+# Companion Scan listing drafts
 
-English release candidates · 0.2.4 build 34 · [Review checklist](README.md)
+English · 0.2.5 build 35 · [Release checklist](README.md) · [Store fields](store-copy.json) · [Browser listing](../../public/manifest.json)
 
-Use the product text below only with a matching, tested build. The machine-readable [listing fields](store-copy.json) are the source for individual consoles. Keep existing app identifiers and approved names. Review the [walkthrough](../product/SCAN_A_ROOM.md) and [device checks](../testing/SCAN_CONTROLS.md) before replacing images. These drafts make no change to a submission.
+Use the [store fields](store-copy.json) for the five store records and the Scan Web manifest for the browser. Keep existing titles and package IDs. Make sure a reviewer can reach the screen in the first picture on the submitted build.
 
-## iPhone and Android
+## Prepare the review kit
 
-**Companion Scan** · Map rooms and find objects
+From the repository root, choose a new output directory. The [offline exporter](../../scripts/release/store-copy.mjs) checks the field set, internal UTF-8 byte budgets, both hosting choices and common signs of private review material. It writes one plain text file per field, a JSON copy and a draft receipt. It makes no store requests.
 
-Walk through a room and revisit it later. See where you put a tool, check a furniture layout or leave a visual record for the next person working in the space.
+```sh
+node scripts/release/store-copy.mjs --check
+node --test tests/unit/node/scan_release_materials.test.ts
+node scripts/release/store-copy.mjs --export ../scan-35-listing-drafts
+```
 
-- Follow the prompts to include the floor, walls and ceiling. Check the coverage map for places you missed.
-- Review the objects Scan suggests. Correct a name or remove a mistaken tag.
-- Ask Companion about a tag or get a suggestion for the next view on a compatible server. Check suggestions against the room.
-- Save the room and open it on a larger screen. Compare the floor plan with the 3D view.
+Compare each draft with its current console record. Check the destination's own limits, submission status and review implications before changing any live field. The [listing tests](../../tests/unit/node/scan_release_materials.test.ts) verify draft structure and copy boundaries. A console review and device checks remain separate.
 
-You need a compatible camera and access to a Companion Scan server. Check the destination before scanning. Your selected server can be Companion-hosted or self-hosted. Processing depends on the services enabled there. Get permission before capturing a space. Verify measurements on site.
+### Check search terms and opening lines
 
-## PICO
+- **Apple.** Review the [keyword field](https://developer.apple.com/help/app-store-connect/reference/app-information/platform-version-information/) separately. Use at least three characters per term and at most 100 UTF-8 bytes in total. Keep app and company names out. The English exporter checks term length, whitespace around separators and duplicates. Check the subtitle against the [product page guidance](https://developer.apple.com/app-store/product-page/).
+- **Google Play.** Check the [title, short description and full description limits](https://support.google.com/googleplay/android-developer/answer/9859152?hl=en). In a Place with saved sightings, search for a tag and check the room and any available date. Avoid implying live tracking.
+- **Meta Horizon.** The English listing draft uses Companion Scan. Check the existing store record and registered package before applying any change. After installation, open [Scan for Quest](../../meta/app/src/main/AndroidManifest.xml). The exporter budgets 1,500 bytes for the long description. Verify the choice between Start + room and Photos only before capture in the [wrist controls](../../meta/app/src/main/java/com/companionintelligence/scan/quest/ControlPanel.kt).
+- **Other destinations.** Verify each field in its own console. The shared 80-byte short description budget is a house limit. For PICO, check the practice room before testing browser handoff. For Quest, keep the 18+ hold. For desktop, verify both photo access and plan comparison. Keep the web manifest and page previews in sync.
+- **Background reading.** [How we built Companion Scan](https://ci.computer/blog/how-we-built-companion-scan) explains the simulator tests. Keep the article link outside the copy fields. Use a capture from the submitted build to demonstrate each claim.
 
-**Companion Scan** · Explore a practice room and inspect its floor plan on PICO 4 Ultra.
+## Match the first three pictures to the listing
 
-Explore a practice room on PICO 4 Ultra. Check the floor and ceiling, inspect the floor plan and try immersive preview in a compatible browser. Return to the window to review the room.
+Each row describes a shot sequence for the matching build. Capture the actual app at the target resolution in a space cleared for promotion. Keep people, private rooms, pairing codes, account details and server addresses out of frame. Campaign films and simulated UI fixtures belong in internal review.
 
-If camera access is unavailable, enter the sign-in code. A browser may track movement without providing images. In that case use preview and manual controls. Photo reconstruction requires captured images.
+| Channel | First picture | Second picture | Third picture | Evidence and limits |
+| --- | --- | --- | --- | --- |
+| iPhone | Walk past the desk before moving it | Enlarge the coverage map and check the ceiling | Reopen the saved desk tag in the room | [Coverage](../../tests/mock-footprint-walk.spec.ts) · [Things](../../tests/mock-footprint-things.spec.ts) · [Finish](../../tests/mock-footprint-finish.spec.ts). Use iPhone assets. Keep iPad compatibility checks separate. |
+| Google Play | Record a workshop bench on an Android phone | Correct the name of a shelf in Things | Search for the tag from Home | [Search and review](../../tests/mock-footprint-things.spec.ts) · [Runtime choice](../../tests/unit/node/native_ar_runtime_select.test.ts). Use the phone package and test a supported camera. |
+| PICO Global | Open a practice room on PICO 4 Ultra | Select a tagged object and switch to Depth | Return to the window after preview | [Practice](../../tests/mock-footprint-simulation.spec.ts) · [PICO fallback](../../tests/mock-pico-webxr.spec.ts) · [WebXR controls](../../tests/mock-webxr-session-panel.spec.ts). Use the WebXR package. Verify entry and exit on the headset. Tracking alone supplies no evidence of photo capture. |
+| Meta Quest | Raise the wrist panel | Mark two floor spots with room sharing enabled | Review the map and a selected tag after saving | [Panel fixtures](../../meta/app/src/test/java/com/companionintelligence/scan/quest/ControlPanelScreensTest.kt) · [Room capture](../../meta/app/src/test/java/com/companionintelligence/scan/quest/scene/RoomCaptureTest.kt). **Hold for 18+.** Keep this record private unless the audience requirement can be met. |
+| Desktop | Open a tagged chair in a saved room | Check the same chair from a second photo | Overlay two compatible walks, checking the walls | [Compare walks](../../tests/mock-editor-paired-walks.spec.ts) · [Photo tags](../../tests/mock-editor-frame-tags.spec.ts) · [Layers](../../tests/mock-editor-space-views.spec.ts) · [Desktop checks](device-load.md). Verify the installed Editor on each OS. Direct installers and a Microsoft Store submission are separate routes. |
+| Scan Web | Start with a sample room | Review the available controls in the browser | Compare Scene and Mesh for the same object | [Practice room](../../tests/mock-footprint-simulation.spec.ts) · [Desktop browser](../../tests/mock-footprint-desktop.spec.ts) · [Tracking and images](../../tests/unit/node/webxr_camera_image.test.ts). Check the actual browser and permission state. Android XR and XREAL remain compatibility tests. |
 
-## Meta Quest
+## Check the release notes
 
-**Scan for Quest** · Tag objects and check your room map from your wrist.
+- **Phones.** In Guide rescan, pick a marked wall. Take a photo pointing elsewhere, then try another angle. A blocked view should keep the marker in place. Check the [scanner and XR card](../../tests/mock-rescan-patches.spec.ts), [photo evidence](../../tests/unit/node/rescan_patches.test.ts) and [acknowledgements](../../tests/unit/server/scene_agent_routes.test.ts). Keep depth unverified on an image-only pair.
+- **Quest.** Interrupt one photo upload. Confirm that guidance waits for a matching receipt. [Sweep](../../meta/app/src/test/java/com/companionintelligence/scan/quest/capture/CaptureSweepTest.kt) · [Upload](../../meta/app/src/test/java/com/companionintelligence/scan/quest/upload/KeyframeUploaderTest.kt)
+- **Desktop.** Select a single saved walk on the intended server. Ask how many photos the server received and whether tracking changed. Check the answer against the [saved diagnostic test](../../tests/unit/server/scene_agent_routes.test.ts). Keep this example out of any channel whose review server lacks that capability.
 
-Choose a wrist for the controls. Start a walk, check how many images have reached your server and inspect the room map. Point at a tag to review its label or adjust the box. Set a sync point to help line up another walk. Choose Stop & save and check the result on your server.
+## Review the claims
 
-Room geometry requires supported hardware, room setup and permission. Object suggestions can be wrong. Check the result before using it.
-
-## Desktop
-
-**Companion Scan Editor** · Review room scans, edit tags and compare views on a larger screen.
-
-Open a saved space, find an object on its floor plan and inspect it in 3D. Correct a label or position, then save your edits. Available layers depend on what you captured and what the server processed. Use a compatible phone or headset to capture a walk.
-
-## What’s new by channel
-
-**Apple**
-
-You can still scan without location. If you allow it, Scan now looks for a location fix only during the first minute of a walk. Opening review or leaving the app stops those requests. Saved scans also keep the distinction between true and magnetic north.
-
-**Google Play**
-
-You can still scan without location. If you allow it, Scan now looks for a location fix only during the first minute of a walk. Opening review or leaving the app stops those requests. Saved scans also keep the distinction between true and magnetic north.
-
-**PICO Global**
-
-Explore a sample room and check its floor plan. When the runtime offers location and you allow it, the scanner limits requests to the first minute of a walk. Camera access depends on the runtime.
-
-**Quest · held**
-
-Review tags and check the room map from your wrist. Optional error reports include the app version so support can identify the affected build. Reporting starts off.
-
-**Desktop**
-
-Open a saved room, inspect tags and compare the plan with the available 3D layers. Optional error reports identify the Editor version and start off.
-
-[Location review note](location-behavior.md) · [Optional error reporting](optional-error-reports.md). Capture fresh, uncropped screenshots on each target. Keep the sample campaign films separate from store evidence.
-
-## Before showing Ask in a listing
-
-Use the release notes in [the listing fields](store-copy.json). Verify the answer against the selected tag and reproduce it on the signed app with the server a reviewer can reach. Check the [device load walkthrough](device-load.md). Leave out voice, camera capture and reconstruction claims on runtimes where you only verified the preview. For the desktop package, verify Ask in the installed editor before using that line.
-
-Keep promotional scenes separate from store evidence. Record real navigation on the approved build, obscure accounts and pairing codes, and keep object labels legible. Clear the voice, music and footage for public use before uploading.
-
-## Release checks
-
-- Use the shared server and consent disclosure in [the listing fields](store-copy.json) for every client. Keep reviewer credentials, private addresses and room imagery out of public copy.
-- Test phone framing, coverage, save and reopen on the signed build. The Apple target is iPhone. Check compatibility mode separately on iPad. Do not advertise native iPad support.
-- Check PICO sign-in, camera availability, entry, exit and browser save on the submitted runtime. Android XR and XREAL remain compatibility tests. The offline probe is a diagnostic.
-- Keep the Quest release on hold unless the 18+ audience requirement can be met. Capture actual in-headset images before updating that record. Do not substitute mock images for device screenshots.
-- Verify the appropriate installer signature, launch, server selection and reopening a saved room on each desktop OS. Keep reconstruction and splat output conditional on configured workers and successful jobs.
-
-## Evidence
-
-[Walk and map](../../tests/mock-footprint-walk.spec.ts) · [Object review](../../tests/mock-footprint-things.spec.ts) · [Save flow](../../tests/mock-footprint-finish.spec.ts) · [PICO](../../tests/mock-pico-webxr.spec.ts) · [WebXR controls](../../tests/mock-webxr-session-panel.spec.ts) · [Quest panel fixtures](../../meta/app/src/test/java/com/companionintelligence/scan/quest/ControlPanelScreensTest.kt) · [Editor views](../../tests/mock-editor-space-views.spec.ts) · [Device support](../targets/README.md)
-
-[Account access](../../tests/mock-account-chip.spec.ts) · [Camera guidance](../../tests/mock-phone-guide-dock.spec.ts) · [Ask on headsets](../../tests/mock-webxr-conversation.spec.ts) · [Ask with saved scans](../../tests/unit/node/scene_client.test.ts) · [Listing fields](../../tests/unit/node/scan_release_materials.test.ts)
+- **Ask Companion.** Reproduce a tag highlight and a suggested next view on the signed phone with the intended review server. Use a new camera angle to check the result. If the service is unavailable, omit the connected example. [Find a tag](../../tests/mock-companion-rehearsal.spec.ts) · [Rescan guidance](../../tests/mock-rescan-guide.spec.ts)
+- **Saved views.** Check the exact scan for a completed point cloud, model or splat before showing a layer. Verify a second sighting against the source photos before confirming one object. [Splat review](../../tests/unit/node/splat_object_review.test.ts) · [Photo matches](../../tests/mock-editor-frame-tags.spec.ts)
+- **Permissions.** Check the [location behavior](location-behavior.md), [optional reporting](optional-error-reports.md) and [server choice](../product/SCAN_A_ROOM.md). Verify the [location window](../../tests/unit/node/wp-walk-location.test.ts) and [reporting default](../../tests/unit/node/scan-diagnostics.test.ts) on each relevant build.
+- **Launch.** Check the public download and a saved-room round trip before linking a campaign to that channel. Use the [rollout checklist](README.md#handoff-and-rollback) and keep [film rights and performance checks](marketing.md) separate from listing approval.

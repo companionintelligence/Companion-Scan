@@ -1,8 +1,8 @@
 // The only way this server talks to a Companion Scan server: GET, to the two assist reads of one Place
 // (server/assist/assist_routes.ts), always with that Place's viewer token as a Bearer header.
 //
-// It never asks for /worlds, /worlds/:slug or /projects/:id/world: those answer without a token, and build a world
-// that does not exist, with new member tokens, on a first read.
+// It never asks for /worlds, /worlds/:slug or /projects/:id/world: with sign-in off those answer without a token, and
+// they build a world that does not exist, with new member tokens, on a first read.
 import { safeSlug } from '../../../server/scan_id.ts';
 
 const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';

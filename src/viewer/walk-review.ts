@@ -190,7 +190,7 @@ export function openWalk(host: Host, initial: Layer) {
       showSamples = false
     const head = find('h2')
     const time = new Date(record.startedAt)
-    head.textContent = 'Walk · ' + frames.length + ' photos'
+    head.textContent = 'Walk · ' + frames.length + (frames.length === 1 ? ' photo' : ' photos')
     find('.wr-summary').textContent = [
       Number.isFinite(time.getTime())
         ? time.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })

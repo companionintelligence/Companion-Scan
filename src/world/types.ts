@@ -1693,6 +1693,15 @@ export interface WorldMember {
   revokedAt?: string | null
   /** What an agent key was made for, as the person who made it named it ("Claude Desktop"). Absent on share links. */
   label?: string | null
+  /**
+   * The Companion Account this token answers to, as a scan or a capture session records the account that made it
+   * (`ScanOwner`, server/scan_owner.ts): the account of the request that made it, or the one the member token that
+   * request came with answers to. With sign-in on, a token whose account is no longer on the allowlist opens nothing
+   * (`creatorLeft`, server/world/world_members.ts). Absent on the tokens the server makes itself (`default`, a Place's
+   * own world), on those made with no account behind them and on every token made before the field existed. The
+   * server's to keep: a world read never carries it (`redactWorldForCaller`).
+   */
+  createdBy?: { sub: string; email: string } | null
 }
 
 /**
@@ -1731,6 +1740,12 @@ export interface WorldJob {
   artifacts?: Array<{ type: string; url?: string; label: string; metadata?: Record<string, unknown> }>
   progress?: number
   error?: string
+  /**
+   * How many times the server started and found this job `processing`: the process had stopped while it ran (a crash,
+   * an out-of-memory kill or a restart). Counted at boot by recoverStuckWorldJobs (server/world/world_job_pump.ts),
+   * which fails the job instead of running it again once this reaches MAX_INTERRUPTED_RUNS. Absent until the first time.
+   */
+  interruptedRuns?: number
   createdAt: string
   updatedAt: string
 }
