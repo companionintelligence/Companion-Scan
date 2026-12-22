@@ -121,7 +121,8 @@ async function recordedLineBytes(jsonlPath: string, name: string): Promise<numbe
     throw err
   }
   for (const line of text.split('\n')) {
-    if (line.trim() === '') continue
+    // A frame's name has no character JSON escapes, so its record holds the name as written: no other line is parsed.
+    if (!line.includes(name)) continue
     try {
       if ((JSON.parse(line) as { file?: unknown } | null)?.file === name) return Buffer.byteLength(line) + 1
     } catch {
@@ -198,6 +199,8 @@ async function rewriteFrameRecord(jsonlPath: string, name: string, fields: Recor
   const text = await fs.readFile(jsonlPath, 'utf8')
   let changed = false
   const lines = text.split('\n').map((line) => {
+    // Not this frame's record: it would hold the name as written (recordedLineBytes says why).
+    if (!line.includes(name)) return line
     let record: Record<string, unknown>
     try {
       record = JSON.parse(line) as Record<string, unknown>
