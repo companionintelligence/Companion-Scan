@@ -498,8 +498,8 @@ test('SCAN_REQUIRE_AUTH=public behind `vite preview`: a proxy listed in HUB_TRUS
     close = vite.close
     // The caller at the listed address is a proxy the operator vouched for, so the API reads on into what it wrote.
     // It may be a desktop running the desktop app's phone server for a tunnel there, which reaches the phone server from
-    // the desktop's loopback: the walk stops at that address, and the tunnel's client is in the list the phone server
-    // moved aside, which is read to refuse.
+    // the desktop's loopback. The walk stops at that address. The tunnel's client is in the list the phone server moved
+    // aside, which is read to refuse.
     const claims: [Record<string, string>, number][] = [
       [{}, 200],
       [{ 'X-Forwarded-For': '192.168.1.50' }, 200],

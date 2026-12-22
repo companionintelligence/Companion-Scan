@@ -36,9 +36,10 @@
  *
  * The moved lists are read whatever the walk says because a listed proxy does not vouch for them. A machine listed in
  * HUB_TRUSTED_PROXY_CIDRS that runs the desktop app's phone server, with a tunnel in front of it, forwards for its own
- * loopback or LAN address, and the internet client the tunnel named is only in the moved list. The walk believes the
- * listed machine and stops at that address, so reading the list only when no listed proxy named the client let that
- * client in. Anyone can write a moved list, but one that names an internet address shuts out only its sender.
+ * loopback or LAN address. The internet client the tunnel named is only in the moved list. The walk believes the
+ * listed machine and stops at that address, so a gate that read the list only when no listed proxy named the client
+ * would let that client in. Anyone can write a moved list, but one that names an internet address shuts out only its
+ * sender.
  *
  * The last rule is for a proxy that is not listed in HUB_TRUSTED_PROXY_CIDRS. Its forwarded headers are not believed, so
  * the client's address is the proxy's own, which is private: without the rule every request through it passes, from
@@ -55,8 +56,8 @@
  * write anything there. This gate reads what the tunnel wrote only to refuse, so an internet client it names is refused.
  * So is a proxy on the LAN, or one on this machine that opens Vite by its LAN or tailnet name, that names an internet
  * client. A caller that writes 127.0.0.1 from an internet address is that address. A proxy listed in
- * HUB_TRUSTED_PROXY_CIDRS in front of Vite names the address as forwarded.ts reads it, and the list it sent is still
- * read to refuse. Vite passes X-Real-IP on as it was sent. Every believed hop counts, so a proxy listed in
+ * HUB_TRUSTED_PROXY_CIDRS in front of Vite names the address as forwarded.ts reads it. The list it sent is still read
+ * to refuse. Vite passes X-Real-IP on as it was sent. Every believed hop counts, so a proxy listed in
  * HUB_TRUSTED_PROXY_CIDRS at an internet address makes every request through it from the internet, even when it passes
  * on a client's own X-Forwarded-For that names this machine.
  *
@@ -104,7 +105,7 @@ export const PUBLIC_GATE_LINE = 'SCAN_REQUIRE_AUTH=public: with sign-in off, the
 const EDGE_HEADERS = ['cf-connecting-ip', 'cf-ray', 'tailscale-funnel-request'] as const
 
 /**
- * The headers read only to refuse, whatever the walk says: X-Real-IP's one address, and the lists Vite and the desktop
+ * The headers read only to refuse, whatever the walk says: X-Real-IP's one address plus the lists Vite and the desktop
  * app's phone server moved their callers' X-Forwarded-For into (forwarded.ts CALLER_FORWARDED_FOR and
  * RELAYED_FORWARDED_FOR).
  */

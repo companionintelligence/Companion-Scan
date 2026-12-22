@@ -182,7 +182,7 @@ const PROXIED_ROUTES = [
 const CALLER_FORWARDED_FOR = 'x-scan-caller-forwarded-for'
 const RELAYED_FORWARDED_FOR = 'x-scan-relayed-forwarded-for'
 const CLIENT_FORWARDING_HEADERS = ['x-forwarded-for', 'x-forwarded-host', 'x-forwarded-proto', 'x-forwarded-port', 'forwarded']
-/** One header as a list: Node joins a repeated header with ", ", and this joins what it left as an array. */
+/** One header as a list. Node joins a repeated header with ", " itself. This joins what it left as an array. */
 function listOf(value: unknown): string {
   return Array.isArray(value) ? value.join(', ') : typeof value === 'string' ? value : ''
 }
