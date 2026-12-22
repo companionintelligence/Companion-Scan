@@ -19,6 +19,10 @@ test('each fixture belongs to exactly one group and all inputs exist', () => {
   assert.deepEqual(checkInputs(), [])
   const files = Object.values(suites).flat()
   assert.equal(new Set(files).size, files.length)
+  for (const fixture of ['rescan_patches', 'continuous_walk', 'wp-keyframe-depth', 'recorded_telemetry',
+    'scene_agent_routes', 'library_login', 'account_source', 'account_tools', 'account_reviews']) {
+    assert.ok(files.some(path => path.endsWith('/' + fixture + '.test.ts')), fixture)
+  }
   assert.deepEqual(Object.keys(suites).sort(), ['access', 'evidence', 'immersive', 'packaging', 'privacy', 'review', 'solve', 'walk'])
 })
 
@@ -31,6 +35,12 @@ test('release rehearsal uses read-only access, no signing or upload credentials 
   const quest = workflow('quest-release')
   assert.match(quest, /:app:assembleRelease[\s\S]*quest_notices\.test\.ts[\s\S]*# skipped 0/)
   assert.match(plan, /suite: \[companion, webxr\]/)
+  assert.match(plan, /\n  browser:\n    runs-on: ubuntu-24\.04\n/, 'Lock the browser runner to a distribution supported by the pinned Playwright binaries')
+  for (const suite of ['streamed_downloads', 'http_range', 'cross_origin_cookie_writes',
+    'place_write_roles', 'server_world_create_claims', 'server_core_world_access']) {
+    const path = 'tests/unit/server/' + suite + '.test.ts'
+    assert.ok(plan.slice(plan.indexOf('  browser:')).includes(path), path)
+  }
   assert.match(plan, /--run "\$RUNNER_TEMP\/fixture-receipt.json"/)
   for (const name of ['ios-release', 'android-release', 'quest-release', 'desktop-build', 'native-release', 'docker-publish']) {
     assert.match(workflow(name), /node scripts\/release\/rehearse.mjs --check/, name)
@@ -39,16 +49,16 @@ test('release rehearsal uses read-only access, no signing or upload credentials 
 
 test('the actual Play module must match the release, permission boundary and package', async () => {
   const { spawnSync } = await import('node:child_process')
-  const base = '<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.companionintelligence.scan" android:versionName="0.2.4" android:versionCode="34">' +
+  const base = '<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.companionintelligence.scan" android:versionName="0.2.5" android:versionCode="35">' +
     '<uses-sdk android:targetSdkVersion="36"/><uses-permission android:name="android.permission.CAMERA"/>' +
     '<uses-permission android:name="android.permission.INTERNET"/><uses-permission android:name="android.permission.RECORD_AUDIO"/>' +
     '<uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/><uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>' +
     '<uses-permission android:name="com.companionintelligence.scan.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"/><application/></manifest>'
-  const run = (input: string) => spawnSync('python3', ['scripts/release/play-manifest.py', '-', '0.2.4', '34'], { input, encoding: 'utf8' })
+  const run = (input: string) => spawnSync('python3', ['scripts/release/play-manifest.py', '-', '0.2.5', '35'], { input, encoding: 'utf8' })
   const valid = run(base)
   assert.equal(valid.status, 0, valid.stderr)
   for (const invalid of [
-    base.replace('scan"', 'scan.webxr"'), base.replace('0.2.4', '0.2.3'), base.replace('34', '33'),
+    base.replace('scan"', 'scan.webxr"'), base.replace('0.2.5', '0.2.4'), base.replace('35', '34'),
     base.replace('36', '35'), base.replace('CAMERA', 'RECORD_AUDIO'),
     base.replace('<application', '<uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION"/><application'),
     base.replace('ACCESS_COARSE_LOCATION', 'FOREGROUND_SERVICE_LOCATION'),

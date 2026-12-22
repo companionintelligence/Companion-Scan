@@ -13,7 +13,7 @@
       <header>
         <a class="back" id="back-to-editor" href="/editor">← Back to the editor</a>
         <h1>Connect an AI agent</h1>
-        <p>Ask Hermes, OpenClaw, Claude or OpenCode what your scan saw. Choose one Place and decide whether your agent can read its layout.</p>
+        <p>Ask ChatGPT, Hermes, OpenClaw, Claude or OpenCode what your scan saw. Choose one Place and decide what to share.</p>
       </header>
 
       <div class="server-status" id="server-status" role="status" data-tone="unknown"><strong>Checking this server…</strong></div>
@@ -35,7 +35,7 @@
             <label>Expires in <select id="grant-days"><option value="1">1 day</option><option value="7">7 days</option><option value="30" selected>30 days</option><option value="90">90 days</option></select></label>
             <button type="button" class="btn" id="grant-create" disabled>Create private key</button>
           </div>
-          <p class="hint">Each key is read-only. Photos and prices stay private. Spatial access also includes positions, room boundaries and 3D downloads.</p>
+          <p class="hint" id="grant-hint">Each key is read-only. Photos and prices stay private. Spatial access also includes positions, room boundaries and 3D downloads.</p>
           <p id="grant-result" role="status"></p>
           <details><summary>Manage existing connections</summary><div id="grant-list"></div></details>
         </div>
@@ -55,7 +55,7 @@
 
       <section aria-labelledby="test-heading">
         <h2 id="test-heading"><span class="step">3</span> Check it works</h2>
-        <p class="hint">Asks this server the way the agent will, with the key above.</p>
+        <p class="hint" id="test-hint">Asks this server the way the agent will, with the key above.</p>
         <div class="row"><button type="button" class="btn" id="test-connection" disabled>Test the connection</button></div>
         <div id="test-result" role="status" aria-live="polite"></div>
       </section>

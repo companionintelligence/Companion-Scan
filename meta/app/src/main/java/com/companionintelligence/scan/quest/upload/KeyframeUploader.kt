@@ -99,7 +99,9 @@ class KeyframeUploader(
     }
 
     private data class Open(override val generation: Int, val client: ScanServerClient) : Job
-    private class Frame(override val generation: Int, val index: Int, val jpeg: ByteArray) : Job {
+    private class Frame(
+        override val generation: Int, val index: Int, val jpeg: ByteArray, val onAcknowledged: (() -> Unit)?,
+    ) : Job {
         // Guarded by lock. Null after completion means the reservation was dropped.
         var pending = true
         var meta: String? = null
@@ -241,7 +243,10 @@ class KeyframeUploader(
      * Queues a keyframe. [buildMeta] gets the index the frame will be sent under (0, 1, 2 … in offer order) and
      * returns the meta JSON. Returns false, counting the frame as skipped, when it cannot be queued.
      */
-    fun offer(jpeg: ByteArray, buildMeta: (index: Int) -> String): Boolean {
+    fun offer(jpeg: ByteArray, buildMeta: (index: Int) -> String): Boolean = offer(jpeg, null, buildMeta)
+
+    /** Called once on the uploader thread, outside the lock, after a matching server receipt. */
+    fun offer(jpeg: ByteArray, onAcknowledged: (() -> Unit)?, buildMeta: (index: Int) -> String): Boolean {
         val frame = synchronized(lock) {
             if (!acceptingLocked() || queuedFrames >= maxQueuedFrames) {
                 if (state == State.OPENING || state == State.ACTIVE) skipped++
@@ -254,7 +259,7 @@ class KeyframeUploader(
             }
             // Queue the reservation before releasing the lock so Stop cannot pass it.
             queuedFrames++
-            Frame(generation, nextIndex++, jpeg).also { jobs.add(it) }
+            Frame(generation, nextIndex++, jpeg, onAcknowledged).also { jobs.add(it) }
         }
         var meta: String? = null
         var accepted = false
@@ -498,6 +503,14 @@ class KeyframeUploader(
                         FailKind.REJECTED, FailKind.BAD_RESPONSE -> Unit
                     }
                 }
+            }
+        }
+        if (result is CallResult.Ok) {
+            try {
+                job.onAcknowledged?.invoke()
+            } catch (e: RuntimeException) {
+                // Advisory progress cannot turn a confirmed frame into a failed upload.
+                warn("keyframe progress callback failed", Redacted(e))
             }
         }
     }

@@ -32,6 +32,18 @@ class CaptureSweepTest {
     }
 
     @Test
+    fun delayedAndDuplicateExposuresCannotAdvanceOrInterruptTheCurrentSweep() {
+        val lens = PinholeIntrinsics(850.0, 850.0, 400.0, 400.0, 800, 800)
+        val current = CaptureSweep().including(pose(0.0), 1, 1100.0, lens)
+        for (ms in listOf(1000.0, 1100.0, Double.NaN, Double.POSITIVE_INFINITY)) {
+            assertEquals(current, current.including(pose(90.0, .5), 1, ms, lens))
+            assertEquals(current, current.including(pose(0.0, pitch = 55.0), 1, ms, lens))
+        }
+        assertEquals(2, current.including(pose(90.0), 1, 1200.0, lens).directions)
+        assertTrue(current.including(pose(0.0, pitch = 55.0), 2, 800.0, lens).angles.down)
+    }
+
+    @Test
     fun trackingChangesResetBaselineAndRejectDelayedPoses() {
         val two = CaptureSweep().including(pose(0.0), 1).including(pose(180.0, 1.0), 1)
         assertTrue(two.translated)

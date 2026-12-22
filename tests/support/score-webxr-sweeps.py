@@ -42,6 +42,9 @@ def score(xyz, meta, references, records, total):
         uv = (camera @ k.T)[:, :2] / camera[:, 2, None]
         stereo.require(np.max(np.abs(uv-np.rint(uv))) < .01, 'Sample no longer on original ray')
         x, y = np.rint(uv).astype(int).T
+        h, w = references[i].shape[:2]
+        stereo.require((camera[:, 2] > 0).all() and ((x >= 0) & (x < w) & (y >= 0) & (y < h)).all(),
+                       'Sample outside reference camera')
         target = references[i][y, x]
         err = np.linalg.norm(target-points, axis=1)
         errors.append(err[np.isfinite(err)])
@@ -50,6 +53,7 @@ def score(xyz, meta, references, records, total):
     stereo.require(error.size > 0 and total > 0, 'No scorable points')
     reached = len(np.unique(np.concatenate(hits)))
     return dict(points=len(xyz), scored=len(error), coverage=reached/total, covered=reached,
+                under25mm=int((error < .025).sum()),
                 medianEuclideanMm=1000*float(np.median(error)), over10cm=int((error > .1).sum()))
 
 

@@ -126,6 +126,47 @@ export function withDerivedAreas(project: Project): Project {
   return { ...project, areas }
 }
 
+/**
+ * A Place with its names and addresses as text, as `placeBodyError` takes them. A Place saved before that check, or written
+ * by hand, can name a floor 5 or hold a pin address of 5. Every client PUTs back the whole Place it read, so served as
+ * stored such a Place would be refused on every save from then on. A number or a boolean becomes its text. A floor, room
+ * or Area name that is anything else is left out, as a name never given is. An address, notes or hierarchy name that is
+ * anything else reads as null. main.ts applies it to every Place it loads, before `withDerivedAreas`.
+ */
+export function withTextNames(project: Project): Project {
+  const place = { ...project } as unknown as Record<string, unknown>
+  for (const field of ['address', 'notes', 'buildingName', 'floorName', 'roomName'] as const) {
+    if (!isTextOrNone(place[field])) place[field] = asText(place[field])
+  }
+  if (isRecord(place.geoPose) && !isTextOrNone(place.geoPose.address)) {
+    place.geoPose = { ...place.geoPose, address: asText(place.geoPose.address) }
+  }
+  if (Array.isArray(place.floors)) {
+    place.floors = place.floors.map((floor: unknown) => {
+      if (!isRecord(floor)) return floor
+      const named = withTextName(floor)
+      return Array.isArray(named.rooms)
+        ? { ...named, rooms: named.rooms.map((room: unknown) => (isRecord(room) ? withTextName(room) : room)) }
+        : named
+    })
+  }
+  if (Array.isArray(place.areas)) place.areas = place.areas.map((area: unknown) => (isRecord(area) ? withTextName(area) : area))
+  return place as unknown as Project
+}
+
+/** A stored value that is not text, as text: a number or a boolean as what it says, anything else as null. */
+function asText(value: unknown): string | null {
+  return typeof value === 'number' || typeof value === 'boolean' ? String(value) : null
+}
+
+/** `item` with its `name` as text, or with no name where it holds one that cannot be read as text. */
+function withTextName(item: Record<string, unknown>): Record<string, unknown> {
+  if (isTextOrAbsent(item.name)) return item
+  const { name, ...rest } = item
+  const text = asText(name)
+  return text === null ? rest : { ...rest, name: text }
+}
+
 export async function readRegistry(path: string): Promise<Project[] | null> {
   let text: string
   try {
@@ -272,15 +313,15 @@ export function placeBodyError(body: unknown, mode: 'create' | 'replace'): strin
   if (body.parentProjectId !== undefined && body.parentProjectId !== null && typeof body.parentProjectId !== 'string') {
     return 'parentProjectId must be text or null'
   }
-  if (body.address !== undefined && body.address !== null && typeof body.address !== 'string') {
-    return 'address must be text'
-  }
-  if (body.notes !== undefined && body.notes !== null && typeof body.notes !== 'string') {
-    return 'notes must be text'
+  // The address and the names the editor's hierarchy fields offer and match: clients call string methods on each.
+  for (const field of ['address', 'notes', 'buildingName', 'floorName', 'roomName'] as const) {
+    if (!isTextOrNone(body[field])) return `${field} must be text`
   }
   if (body.geoPose !== undefined && body.geoPose !== null && !isRecord(body.geoPose)) {
     return 'geoPose must be an object'
   }
+  // The pin's address is the Place's address on the map (`projectLocation`, server/world/project_locations.ts) when it has none of its own.
+  if (isRecord(body.geoPose) && !isTextOrNone(body.geoPose.address)) return 'geoPose.address must be text'
   // The north the pose's bearing counts from (G31, `GeoPose.bearingReference`): the Place keeps the pose as it is sent, both on
   // create and on a whole-record PUT, so a north nothing reads is refused rather than stored. None is a pose from before the field.
   if (isRecord(body.geoPose) && !isBearingReference(body.geoPose.bearingReference)) {
@@ -295,9 +336,12 @@ export function placeBodyError(body: unknown, mode: 'create' | 'replace'): strin
     if (!Array.isArray(body.floors)) return 'floors must be a list'
     for (const floor of body.floors) {
       if (!isRecord(floor) || typeof floor.floorId !== 'string') return 'each floor needs a floorId'
+      if (!isTextOrAbsent(floor.name)) return 'each floor name must be text'
       if (!Array.isArray(floor.rooms)) return 'each floor needs a rooms list'
       for (const room of floor.rooms) {
         if (!isRecord(room) || typeof room.roomId !== 'string') return 'each room needs a roomId'
+        // A room becomes an Area of the same name when the Place lists none (`withDerivedAreas`).
+        if (!isTextOrAbsent(room.name)) return 'each room name must be text'
       }
     }
   }
@@ -305,9 +349,23 @@ export function placeBodyError(body: unknown, mode: 'create' | 'replace'): strin
     if (!Array.isArray(body.areas)) return 'areas must be a list'
     for (const area of body.areas) {
       if (!isRecord(area) || typeof area.areaId !== 'string') return 'each area needs an areaId'
+      if (!isTextOrAbsent(area.name)) return 'each area name must be text'
     }
   }
   return null
+}
+
+/** An optional text field a Place may also clear with null, as `address` and `notes` are. */
+function isTextOrNone(value: unknown): boolean {
+  return value === undefined || value === null || typeof value === 'string'
+}
+
+/**
+ * A name a floor, room or Area holds. Absent is left as it was taken before the check, so a record saved without one
+ * can still be saved again; anything there must be text.
+ */
+function isTextOrAbsent(value: unknown): boolean {
+  return value === undefined || typeof value === 'string'
 }
 
 /** Whether a Place already holds a frame. A stored `null` is none. */

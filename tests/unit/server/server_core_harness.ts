@@ -71,6 +71,8 @@ export interface RunningServer {
   post(path: string, json: unknown, opts?: RequestOptions): Promise<Reply>
   /** The port the server listens on. */
   port: number
+  /** The server's process id, to read what it holds from /proc on Linux. */
+  pid: number
   /** What the server printed so far, for a failure message. */
   log(): string
   stop(): Promise<void>
@@ -229,6 +231,7 @@ export async function startServer(
     return {
       ...dirs,
       port: outcome.port,
+      pid: child.pid,
       request,
       get: (path, opts = {}) => request('GET', path, opts),
       post: (path, json, opts = {}) => request('POST', path, { ...opts, json }),
@@ -282,13 +285,20 @@ export async function worldTokens(server: RunningServer, slug: string): Promise<
 }
 
 /**
- * Makes the default world exist: an anonymous read builds it, on every install. Returns its tokens. On an install
- * whose session guard covers nothing world-shaped, this is the one world a test can get without signing in.
+ * Makes a world exist and returns its tokens: a read builds the default world and a known Place's `project-<id>`, on every
+ * install. The read is anonymous. With sign-in on, which refuses a world's record to a caller with neither its token nor a
+ * session, it is made with the test account's session.
  */
+export async function builtWorldTokens(server: RunningServer, slug: string): Promise<Record<string, string>> {
+  let read = await server.get(`/worlds/${slug}`)
+  if (read.status === 401) read = await server.get(`/worlds/${slug}`, { bearer: await companionSession() })
+  if (read.status !== 200) throw new Error(`GET /worlds/${slug} answered ${read.status}: ${read.text}\n${server.log()}`)
+  return await worldTokens(server, slug)
+}
+
+/** Makes the default world exist and returns its tokens ({@link builtWorldTokens}). */
 export async function defaultWorldTokens(server: RunningServer): Promise<Record<string, string>> {
-  const read = await server.get('/worlds/default')
-  if (read.status !== 200) throw new Error(`GET /worlds/default answered ${read.status}: ${read.text}`)
-  return await worldTokens(server, 'default')
+  return await builtWorldTokens(server, 'default')
 }
 
 /**

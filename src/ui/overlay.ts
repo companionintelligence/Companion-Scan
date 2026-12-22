@@ -18,6 +18,7 @@ import { outlinePath } from './tag-outline.ts'
 import { pinnedTag } from '../ar/walk-tags.ts'
 import { trackingIsUsable } from '../ar/tracking-quality.ts'
 import type { ARProvider } from '../ar/provider'
+import type { RescanPatch } from '../capture/rescan-patches.ts'
 import type { DetectionStore, StoredDetection } from '../scene/store'
 import { cameraViewRect, ndcToScreen } from './pin-geometry'
 import { pipelineDrewRecently } from './frame-loop.ts'
@@ -74,6 +75,9 @@ export class AROverlay {
   private requested: ReadonlySet<string> = new Set()
   private readonly visible = new Set<string>()
   private direction?: string
+  /** Temporary photo goal only. A hollow reticle never becomes a Thing. */
+  patch?: RescanPatch
+  private reticle?: Mark
   get focused(): ReadonlySet<string> { return this.requested }
   set focused(keys: ReadonlySet<string>) {
     if (keys.size !== this.requested.size || [...keys].some(key => !this.requested.has(key))) this.clearFeedback()
@@ -149,10 +153,11 @@ export class AROverlay {
     // One snapshot per rendered frame. Checking the size through the store
     // separately used to copy every detection twice, even on pipeline frames.
     const dets = this._suspended ? null : this.store.currentRunDetections()
-    const camera = dets?.size ? this._buildCameraFromProvider() : null
+    const camera = dets && (dets.size || this.patch) ? this._buildCameraFromProvider() : null
     if (!camera || !dets) {
       // A latched last position is a bad hit target after a tracking loss.
       this.clearFeedback()
+      if (this.reticle) this.reticle.el.hidden = true
       if (this.dots.size || this.bubbles.size) {
         this.outline?.setAttribute('d', '')
         this._draw([], [], null)
@@ -261,6 +266,7 @@ export class AROverlay {
       })
     }
     const avoid = this._zoneGlass()
+    this.drawPatch(camera, view, avoid)
     const { dots, bubbles } = this.layout.layout(things, { width: w, height: h, image, avoid }, nowMs)
     if (this.focused.size) {
       // Read visibility before the DOM writes below. Sync and calibration can
@@ -302,6 +308,33 @@ export class AROverlay {
       if (this.outline.getAttribute('d') !== path) this.outline.setAttribute('d', path)
     }
     this._draw(dots, bubbles, dets)
+  }
+
+  private drawPatch(camera: THREE.Camera, view: ReturnType<typeof cameraViewRect>, avoid: Rect[]): void {
+    const patch = this.patch
+    if (!patch || this._suspended || this.use8thWall || patch.run !== this.store.arRunId ||
+        (this.provider.getFrameEpoch?.() ?? patch.epoch) !== patch.epoch) {
+      if (this.reticle) this.reticle.el.hidden = true
+      return
+    }
+    const point = this.projected.copy(patch.point).project(camera)
+    const { x, y } = ndcToScreen(point.x, point.y, view)
+    if (!Number.isFinite(x + y + point.z) || Math.abs(point.z) > 1 ||
+        Math.min(x - view.left, y - view.top, view.left + view.width - x, view.top + view.height - y) < 18 ||
+        avoid.some(r => x > r.left - 18 && x < r.right + 18 && y > r.top - 18 && y < r.bottom + 18)) {
+      if (this.reticle) this.reticle.el.hidden = true
+      return
+    }
+    if (!this.reticle) {
+      const el = document.createElement('div')
+      el.className = 'fp-patch-reticle'
+      el.setAttribute('aria-hidden', 'true')
+      this.container.append(el)
+      this.reticle = { el }
+    }
+    if (this.reticle.el.hidden) this.reticle.el.hidden = false
+    move(this.reticle, x - 15, y - 15)
+    avoid.push({ left: x - 18, top: y - 18, right: x + 18, bottom: y + 18 })
   }
 
   /** Prefer the smallest angular turn. Never point toward a guessed depth,

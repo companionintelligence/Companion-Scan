@@ -507,9 +507,12 @@ export function withSessionRecordLock<T>(sessionId: string, work: () => Promise<
   return withWorldLock(`session-record:${sessionId}`, work)
 }
 
-/** The reply to `DELETE /sessions/:id`: a status and a body, so the route is a few lines. */
+/**
+ * The reply to `DELETE /sessions/:id`: a status and a body, so the route is a few lines. 422 only with `?withScans=1`, when a
+ * scan made from the frames was kept because the caller may not delete it (`deleteSessionWithScans`).
+ */
 export interface SessionDeleteReply {
-  status: 200 | 202 | 400 | 404 | 409 | 500 | 503
+  status: 200 | 202 | 400 | 404 | 409 | 422 | 500 | 503
   body: Record<string, unknown>
 }
 
@@ -765,6 +768,18 @@ export interface SessionWithScansDeps {
   sessionsDir: string
   deleteSession(): Promise<SessionDeleteReply>
   deleteScan(filename: string): Promise<ScanDeletionOutcome>
+  /**
+   * Why the caller may not delete the scan `filename`, as `DELETE /scans/:filename` would refuse it (main.ts asks for an editor
+   * of the scan's world), or null when it may. Asked of every scan this deletion would delete, before anything is deleted.
+   */
+  refusal(filename: string): Promise<ScanRefusal | null>
+}
+
+/** A scan `DELETE /sessions/:id?withScans=1` keeps: the status and the words `DELETE /scans/:filename` would refuse it with. */
+export interface ScanRefusal {
+  status: 401 | 403
+  reason?: 'scan-owner'
+  error: string
 }
 
 /**
@@ -774,6 +789,15 @@ export interface SessionWithScansDeps {
  * the frames is waited for once. The answer is the worst of them: 500 when one could not be done, 202 while one waits for a
  * job or a scan made from the frames is still being stored (asked again, it is deleted then), 200 when something was
  * deleted, and 404 when nothing was there. An invalid id is a 400, and the session of an upload a 409, as without it.
+ *
+ * A scan the caller may not delete (`refusal`) is kept while the rest goes on. The frames are deleted, as `DELETE /sessions/:id`
+ * deletes them for an authorized caller, as is every scan the caller may delete. Only a registered capture's frames stay with its scan when
+ * that is kept: they are the scan's data, which that route does not delete either (its 409). Once nothing is left to wait for
+ * or to try again, the answer is a 422 that lists what was kept (`kept`, each with its 401 or 403) and says what became of the
+ * frames (`frames`: `deleted`, `gone` or `kept`). It is not a 401 or 403, after which the phone and the headsets ask again
+ * (a headset once signed in), though the caller may never get the role. Nor is it a 200 or a 404, which tell them the scans
+ * are gone. They stop asking after a 422 and say that it was refused.
+ *
  * A capture registered as a scan, which is a 409 without it, goes with that scan, and its frames wait while the scan does.
  * With the session's record gone, `<sessionId>.glb` is deleted by name too, after the rest, and listed when anything of it was
  * there. With the record there and unreadable, what would be a 200 or a 404 is a 503, as what was made from the frames is
@@ -797,31 +821,47 @@ export async function deleteSessionWithScans(id: string, deps: SessionWithScansD
   const dir = sessionDirPath(deps.sessionsDir, id)
   const recordGone = dir !== null && await fs.lstat(`${dir}/session.json`).then(() => false, isNotFound)
   const byName = recordGone && !found.filenames.includes(`${id}.glb`) ? `${id}.glb` : null
+  // Every scan deleted below is asked about first, `byName` too when its GLB or sidecar is here. With neither, no scan of that
+  // name is left to keep: a session that is gone stays the 404 it was, not a refusal.
+  const asked = [...found.filenames]
+  if (byName !== null) {
+    const held = await Promise.all([byName, byName.replace(/\.glb$/, '.json')]
+      .map((name) => fs.lstat(`${deps.scansDir}/${name}`).then(() => true, () => false)))
+    if (held.includes(true)) asked.push(byName)
+  }
+  const kept: Array<{ filename: string } & ScanRefusal> = []
+  for (const filename of asked) {
+    const refusal = await deps.refusal(filename)
+    if (refusal) kept.push({ filename, ...refusal })
+  }
+  const isKept = (filename: string) => kept.some((scan) => scan.filename === filename)
+  const deleting = found.filenames.filter((filename) => !isKept(filename))
   // The scans one after another (each changes the worlds and the exports), and beside the session's own deletion.
   const scanReplies = (async (): Promise<ScanDeletionOutcome[]> => {
     const out: ScanDeletionOutcome[] = []
-    for (const filename of found.filenames) out.push(await deps.deleteScan(filename))
+    for (const filename of deleting) out.push(await deps.deleteScan(filename))
     return out
   })()
   // A registered capture is not deleted on its own: its scan's deletion takes the frames, once no job works on the scan.
-  // Until then they are held and the record stays, so that asking again still finds the scan.
+  // Until then they are held and the record stays, so that asking again still finds the scan. A kept scan keeps them.
   const ownDeletion = found.registeredCapture
     ? Promise.resolve<SessionDeleteReply>({ status: 404, body: {} }) // nothing to report beyond the scans
     : deps.deleteSession()
   const [session, replies] = await Promise.all([ownDeletion, scanReplies])
   if (session.status === 400 || session.status === 409) return session
-  const scans = found.filenames.map((filename, i) => ({ filename, status: replies[i]!.status }))
+  const scans = deleting.map((filename, i) => ({ filename, status: replies[i]!.status }))
   // Not beside the deletions above: its own cleans up after the same gone session, and two at once can fail on each other.
   // A 404 says nothing of that name was there, so it is not a scan made from the session.
-  if (byName) {
+  if (byName && !isKept(byName)) {
     const { status } = await deps.deleteScan(byName)
     if (status !== 404) scans.push({ filename: byName, status })
   }
+  const keptBody = kept.length > 0 ? { kept } : {}
   const statuses = [session.status, ...scans.map((scan) => scan.status)]
   if (statuses.includes(500)) {
     return session.status === 500
-      ? { status: 500, body: { ...session.body, scans } }
-      : { status: 500, body: { error: 'Could not delete every scan made from this session. Try again.', sessionId: id, scans } }
+      ? { status: 500, body: { ...session.body, scans, ...keptBody } }
+      : { status: 500, body: { error: 'Could not delete every scan made from this session. Try again.', sessionId: id, scans, ...keptBody } }
   }
   if (statuses.includes(202) || found.arriving) {
     return {
@@ -834,6 +874,7 @@ export async function deleteSessionWithScans(id: string, deps: SessionWithScansD
           'them, or a scan made from them was still being stored. What a job works on is deleted as soon as it has ended, and ' +
           'until then none of it is listed or served. Ask again to see when it is all gone: the answer is then 404.',
         scans,
+        ...keptBody,
       },
     }
   }
@@ -852,6 +893,31 @@ export async function deleteSessionWithScans(id: string, deps: SessionWithScansD
         error: 'The server could not read what was made from these camera frames, so it cannot say that all of it is deleted. Ask again.',
         sessionId: id,
         scans,
+        ...keptBody,
+      },
+    }
+  }
+  if (kept.length > 0) {
+    // A registered capture's frames go with its scan's deletion. They stay with it when it is kept.
+    const capture = scans.find((scan) => scan.filename === `${id}.glb`)
+    const deleted = found.registeredCapture ? capture?.status === 200 : session.status === 200
+    const frames = found.registeredCapture && isKept(`${id}.glb`) ? 'kept' : deleted ? 'deleted' : 'gone'
+    const one = kept.length === 1
+    const error = frames === 'kept'
+      ? `The camera frames are kept with ${one ? 'the scan' : `the ${kept.length} scans`} made from them`
+      : `The camera frames are ${frames}, but ${one ? '1 scan' : `${kept.length} scans`} made from them ${one ? 'is' : 'are'} kept`
+    const permission = kept.some((scan) => scan.reason === 'scan-owner')
+      ? 'only the owning account with permission to edit the Place can delete a scan.'
+      : 'deleting a scan needs an editor of its Place.'
+    return {
+      status: 422,
+      body: {
+        error: `${error}: ${permission}`,
+        sessionId: id,
+        frames,
+        ...(session.status === 200 ? { bytes: session.body['bytes'] } : {}),
+        scans,
+        kept,
       },
     }
   }

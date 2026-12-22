@@ -64,9 +64,9 @@ process.on('SIGINT', stop)
 process.on('SIGTERM', stop)
 
 try {
-  // A Place's world is built on its first read, which stays open with sign-in on.
+  // A Place's world is built on its first read. With sign-in on that read needs a session.
   async function build(slug: string): Promise<Record<string, string>> {
-    const read = await server.get(`/worlds/${slug}`)
+    const read = await server.get(`/worlds/${slug}`, signIn ? { bearer: await companionSession() } : {})
     if (read.status !== 200) throw new Error(`GET /worlds/${slug} answered ${read.status}: ${read.text}\n${server.log()}`)
     return await worldTokens(server, slug)
   }

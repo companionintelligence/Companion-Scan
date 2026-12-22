@@ -23,7 +23,7 @@
 import { test } from 'node:test'
 import * as fs from 'node:fs/promises'
 import { assert, assertEquals } from './assert.ts'
-import { companionSession, type Reply, type RunningServer, SIGN_IN_ON, startServer, TEST_EMAIL, waitForJob, worldTokens } from './server_core_harness.ts'
+import { companionSession, defaultWorldTokens, type Reply, type RunningServer, SIGN_IN_ON, startServer, TEST_EMAIL, waitForJob, worldTokens } from './server_core_harness.ts'
 import { MAX_CHECKED_METADATA_CHARS } from '../../../server/world/patch_validate.ts'
 
 /** The second allowlisted account: an editor, not the server's owner. */
@@ -183,8 +183,15 @@ test('sign-in on: ?withScans=1 by the walk\'s owner leaves a scan another accoun
     await writeScan(server, 'mine', { sessionId: id, owner: ownerA })
     await writeScan(server, 'theirs', { sessionId: id, owner: ownerB })
     const deleted = await server.request('DELETE', `/sessions/${id}?withScans=1`, { bearer: a })
-    assertEquals(deleted.status, 200, why(deleted))
-    assertEquals(deleted.json<{ scans: unknown }>().scans, [{ filename: 'mine.glb', status: 200 }, { filename: 'theirs.glb', status: 403 }])
+    assertEquals(deleted.status, 422, why(deleted))
+    const partial = deleted.json<{ frames: string; scans: unknown; kept: unknown }>()
+    assertEquals(partial.frames, 'deleted')
+    assertEquals(partial.scans, [{ filename: 'mine.glb', status: 200 }])
+    assertEquals(partial.kept, [{ filename: 'theirs.glb', status: 403, reason: 'scan-owner', error: 'Only the owner of this scan can delete it.' }])
+    const again = await server.request('DELETE', `/sessions/${id}?withScans=1`, { bearer: a })
+    assertEquals(again.status, 422, why(again))
+    assertEquals(again.json<{ frames: string }>().frames, 'gone')
+    assertEquals(again.json<{ kept: unknown }>().kept, partial.kept)
     assertEquals(await exists(`${server.sessionsDir}/${id}`), false, 'the frames are deleted')
     assertEquals(await exists(`${server.scansDir}/mine.glb`), false, 'the owner\'s scan is deleted')
     assert(await exists(`${server.scansDir}/theirs.glb`), 'the other account\'s scan stays')
@@ -431,8 +438,7 @@ test('sign-in on: a scan reads its own walk when another account\'s walk was fin
   }
 })
 
-// WORLD_STRICT_AUTH=1 alone asks for a world token on the world routes and leaves the scan and session routes open, as with
-// sign-in off (README.md, "Strict world authorisation"): no request there names an account either.
+// WORLD_STRICT_AUTH=1 alone does not name an account. It still requires the appropriate editor role for scan deletion.
 for (const [mode, env] of [['sign-in off', {}], ['WORLD_STRICT_AUTH=1 alone', { WORLD_STRICT_AUTH: '1' }]] as const) {
   test(`${mode}: deletes and walk changes are as they were, also for a record that names an owner`, async () => {
     const server = await startServer(env)
@@ -446,13 +452,18 @@ for (const [mode, env] of [['sign-in off', {}], ['WORLD_STRICT_AUTH=1 alone', { 
 
       assertEquals((await server.post(`/sessions/${id}/known-distances`, MEASURED)).status, 200)
       assertEquals((await server.post(`/sessions/${id}/station-capture`, {})).status, 422)
-      const scan = await server.request('DELETE', '/scans/uploaded-a.glb')
+      const editor = 'WORLD_STRICT_AUTH' in env ? { token: (await defaultWorldTokens(server)).editor } : {}
+      if ('WORLD_STRICT_AUTH' in env) {
+        assertEquals((await server.request('DELETE', '/scans/uploaded-a.glb')).status, 401)
+        assertEquals((await server.request('DELETE', '/scans?confirm=delete-all')).status, 401)
+      }
+      const scan = await server.request('DELETE', '/scans/uploaded-a.glb', editor)
       assertEquals(scan.status, 200, why(scan))
-      const walk = await server.request('DELETE', `/sessions/${id}?withScans=1`)
+      const walk = await server.request('DELETE', `/sessions/${id}?withScans=1`, editor)
       assertEquals(walk.status, 200, why(walk))
       assertEquals(walk.json<{ scans: unknown }>().scans, [{ filename: 'withdrawn-a.glb', status: 200 }])
       await writeScan(server, 'left', { owner: ownerB })
-      const cleared = await server.request('DELETE', '/scans?confirm=delete-all')
+      const cleared = await server.request('DELETE', '/scans?confirm=delete-all', editor)
       assertEquals(cleared.status, 200, why(cleared))
       assertEquals(await exists(`${server.scansDir}/left.glb`), false)
 

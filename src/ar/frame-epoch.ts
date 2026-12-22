@@ -156,6 +156,7 @@ import type { AnchorLossKind, AnchorMovement } from './anchors.ts'
 import type { GroundEstimate } from '../scene/pointcloud.ts'
 import type { FrameClosureRecord } from './closure.ts'
 import { yawTwistDeg } from '../shared/pose-math.ts'
+import { MAX_CAPTURE_POSE_AGE_MS } from '../shared/keyframe-epoch.ts'
 import { REASON_RELOCALIZING, isUnstableTrackingReason } from './tracking-reasons.ts'
 
 // ── Adopted constants ───────────────────────────────────────────────────────
@@ -260,7 +261,7 @@ export const RECOVERY_SUSPECT_MS = 1_000
  *
  * Adopted, not measured (ADR 0005 rule 5).
  */
-export const MAX_CAPTURE_POSE_AGE_MS = 200
+export { MAX_CAPTURE_POSE_AGE_MS }
 
 /**
  * What a capture is refused with when the pose it would carry is older than

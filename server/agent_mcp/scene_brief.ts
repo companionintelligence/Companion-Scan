@@ -13,6 +13,7 @@ import {
 import { practiceInput, practiceOutput } from './scene_practice.ts'
 import { readiness } from './sightings.ts'
 import { describePlaceOutput } from './tool_schemas.ts'
+import { captureSchema, savedCapture } from './capture_diagnostics.ts'
 
 export { briefKind, SCENE_TASKS, type SceneTask }
 
@@ -24,6 +25,7 @@ export const sceneBriefInput = z.strictObject({
 })
 
 export const sceneBriefOutput = {
+  capture: captureSchema.optional().describe('Available for one walk only. Historical diagnostics, never a live feed.'),
   practice: practiceOutput.optional(),
   notice: z.string(), place: z.string(), scan: z.string().optional(), task: z.enum(SCENE_TASKS),
   readiness: describePlaceOutput.readiness,
@@ -152,6 +154,7 @@ export function sceneForTask(world: WorldProject, inputs: readonly ScanInput[], 
   }
   if (task === 'remodel' && (!area.area || area.area.confidence === 'low')) advice.push('Capture floor edges and wall corners with a scale reference.')
   const brief = {
+    ...(inputs.length === 1 ? { capture: savedCapture(inputs[0]!, ready.unverifiedEdges) } : {}),
     task, objectCount: compact(countFigure(objects)), kinds, objects: examples, omittedKinds: groups.size - listed.length,
     photoLabels, readiness: ready, floorArea: area.area ? compact(area.area) : null, floorCombined: area.combined,
     seats: compact(estimateSeating(objects).seats), guidance: advice, notes,

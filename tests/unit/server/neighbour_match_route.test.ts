@@ -72,8 +72,9 @@ interface Scans {
   hall: string
 }
 
-async function scanIds(server: RunningServer): Promise<{ ids: Scans; world: WorldProject }> {
-  const reply = await server.get('/worlds/default')
+/** The scans of the default world, read as `opts` reads it: with sign-in on, the record needs a token or a session. */
+async function scanIds(server: RunningServer, opts: RequestOptions = {}): Promise<{ ids: Scans; world: WorldProject }> {
+  const reply = await server.get('/worlds/default', opts)
   assertEquals(reply.status, 200, `${reply.text}\n${server.log()}`)
   const world = reply.json<WorldProject>()
   const id = (name: string): string => {
@@ -226,7 +227,7 @@ test('neighbour-match, sign-in on: an editor\'s or owner\'s token, or a signed-i
   const why = (what: string) => `${what}\n${server.log()}`
   try {
     const tokens = await defaultWorldTokens(server)
-    const { ids } = await scanIds(server)
+    const { ids } = await scanIds(server, { token: tokens.viewer! })
     const session = await companionSession()
     const body = { scanId: ids.hall, referenceScanId: ids.kitchen }
     const callers: Array<[string, RequestOptions, number]> = [

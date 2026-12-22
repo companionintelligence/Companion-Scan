@@ -115,6 +115,14 @@ function drawMap(ctx: CanvasRenderingContext2D, svg: SVGSVGElement): void {
       ctx.fillRect(...args)
     }
   }
+  const goal = svg.querySelector<SVGCircleElement>('.fp-guide-tile')
+  if (goal) {
+    ctx.beginPath()
+    ctx.arc(goal.cx.baseVal.value, goal.cy.baseVal.value, goal.r.baseVal.value, 0, Math.PI * 2)
+    ctx.strokeStyle = AMBER
+    ctx.lineWidth = 2.5
+    ctx.stroke()
+  }
   for (const path of svg.querySelectorAll<SVGPathElement>('.fp-trail, .fp-casing, .fp-wedge, .fp-you')) {
     const shape = new Path2D(path.getAttribute('d') ?? '')
     ctx.lineWidth = Number(path.getAttribute('stroke-width')) || 2

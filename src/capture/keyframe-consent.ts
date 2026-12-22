@@ -473,9 +473,11 @@ export interface DeleteSentFramesResult {
   /** Of the deleted ones, asked for with their scans, those whose server kept the scans: one from before `?withScans`. */
   scansKept?: number
   /**
-   * Scans another account made from the deleted frames, which the server kept: they are that account's. Its reply
-   * lists each with a 403 (server/main.ts DELETE /sessions/:id).
+   * Saved scans made from the frames that the server kept because this phone may not delete them (its 422): deleting a scan
+   * needs an editor of its Place, which this phone is not where the server asks for one. Asking again changes nothing.
    */
+  scansRefused?: number
+  /** Scans the server kept because another account owns them. */
   scansOfOthers?: number
   /**
    * Sessions the server has taken on but not yet removed (202): a job was still reading their frames, and they go as soon as
@@ -498,9 +500,11 @@ export interface DeleteSentFramesResult {
  * so its sessions count as failed and stay. One the server has taken on but must finish once a job reading it has ended
  * (202) is not done yet: it stays, and is asked about again on the next press. One the server will not delete because it
  * is a scan's own source (409) is dropped from the ledger and counted as failed: it is not this phone's streamed frames
- * and is deleted with its scan. A network failure stops the run, so an offline phone does not wait out a timeout per
- * session. What the server removed or no longer had leaves the ledger; the rest stays for a retry. Sessions sent to
- * another Scan server are not asked about, and stay.
+ * and is deleted with its scan. With its scans, one whose scans the server kept because this phone may not delete them
+ * (422, listed in `kept`) is dropped too: its frames are deleted or were gone already. Asking again would only be refused
+ * again. A network failure stops the run, so an offline phone does not wait out a timeout per session. What the server
+ * removed or no longer had leaves the ledger; the rest stays for a retry. Sessions sent to another Scan server are not
+ * asked about, and stay.
  */
 export async function deleteSentFrames(
   ledger: KeyframeSessionLedger,
@@ -542,6 +546,20 @@ export async function deleteSentFrames(
     } else if (response.status === 409) {
       result.failed += 1
       done.push(sessionId)
+    } else if (response.status === 422 && options.withScans) {
+      const body = await replyObject(response)
+      const kept = body?.['kept']
+      if (Array.isArray(kept) && kept.length > 0) {
+        const others = kept.filter((scan: unknown) => (scan as { reason?: unknown } | null)?.reason === 'scan-owner').length
+        if (others > 0) result.scansOfOthers = (result.scansOfOthers ?? 0) + others
+        if (kept.length > others) result.scansRefused = (result.scansRefused ?? 0) + kept.length - others
+        done.push(sessionId)
+        if (body?.['frames'] === 'deleted') result.deleted += 1
+        else if (body?.['frames'] === 'gone') result.alreadyGone += 1
+        else result.failed += 1 // a headset's capture, whose frames stay with its scan
+      } else {
+        result.failed += 1
+      }
     } else {
       result.failed += 1
     }
@@ -572,14 +590,22 @@ export function deleteResultText(result: DeleteSentFramesResult, hadAny: boolean
   const waiting = result.pending > 0 ? ` ${pendingText(result.pending)}` : ''
   const others = result.scansOfOthers ?? 0
   const kept = (result.scansKept ? ' The saved scans are still on your server, which cannot delete them with their frames.' : '') +
-    (others === 1 ? ' 1 saved scan another account made from these frames stays on your server: it is theirs.' : '') +
-    (others > 1 ? ` ${others} saved scans other accounts made from these frames stay on your server: they are theirs.` : '')
+    (result.scansRefused ? ` ${refusedText(result.scansRefused)}` : '') +
+    (others === 1 ? ' Another account owns 1 saved scan. It remains on your server.' : '') +
+    (others > 1 ? ` Other accounts own ${others} saved scans. They remain on your server.` : '')
   if (result.offline) return `Could not reach your server. Nothing more was deleted.${kept}${waiting}${tail}`
   const removed = result.deleted + result.alreadyGone
   if (result.failed > 0) return `Deleted ${removed}. ${result.failed} could not be deleted. Try again.${kept}${waiting}${tail}`
   if (removed === 0 && result.pending > 0) return `${pendingText(result.pending)}${tail}`
-  const what = withScans && !result.scansKept ? 'the frames and saved scans' : 'the frames'
+  const what = withScans && !result.scansKept && !result.scansRefused && !others ? 'the frames and saved scans' : 'the frames'
   return (removed === 1 ? `Deleted ${what} from 1 scan session on your server.` : `Deleted ${what} from ${removed} scan sessions on your server.`) + kept + waiting + tail
+}
+
+/** What is said of saved scans the server kept because this phone may not delete them (its 422). */
+function refusedText(scans: number): string {
+  return scans === 1
+    ? '1 saved scan made from them is still on your server: deleting it needs an editor of its Place.'
+    : `${scans} saved scans made from them are still on your server: deleting them needs an editor of their Place.`
 }
 
 /** What is said of sessions the server answered 202 for: hidden now, and deleted when the job reading them has ended. */

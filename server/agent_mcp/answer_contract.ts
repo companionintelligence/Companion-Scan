@@ -124,7 +124,7 @@ export function oneLine(value: string): string {
 const cut = (value: string) => (value.length > LABEL_MAX ? `${value.slice(0, LABEL_MAX - 1)}\u2026` : value)
 
 /** Strings an answer carries whole: the ids and paths a caller sends back, and the server's own sentences. */
-const WHOLE = new Set(['place', 'scan', 'scanId', 'frameId', 'room', 'area', 'parent', 'id', 'observations', 'scanIds', 'evidence', 'path', 'query', 'notice', 'rule', 'assumptions'])
+const WHOLE = new Set(['place', 'scan', 'scanId', 'frameId', 'targetId', 'room', 'area', 'parent', 'id', 'observations', 'scanIds', 'evidence', 'path', 'query', 'notice', 'rule', 'assumptions'])
 /** Sentences that quote names: only what they quote is cut. */
 const PROSE = new Set(['notes', 'caption', 'guidance'])
 

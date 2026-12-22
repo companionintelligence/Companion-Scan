@@ -9,7 +9,7 @@
 import test from 'node:test'
 import { spawnSync } from 'node:child_process'
 import assert from 'node:assert/strict'
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -19,8 +19,8 @@ import { runStep, stepScript } from './support/workflow-steps.ts'
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
 const read = (path: string) => readFileSync(join(ROOT, path), 'utf8')
 
-const releaseVersion = '0.2.4'
-const releaseBuild = 34
+const releaseVersion = '0.2.5'
+const releaseBuild = 35
 const releaseTag = 'v' + releaseVersion
 const badging = (suffix = '') => `package: name='com.companionintelligence.scan${suffix}' versionCode='${releaseBuild}' versionName='${releaseVersion}' compileSdkVersion='36'`
 
@@ -263,7 +263,7 @@ test('the release key reaches the step that runs Gradle only in a run that signs
     ANDROID_KEY_ALIAS: 'alias-of-the-release',
     ANDROID_KEY_PASSWORD: 'key-password-of-the-release',
   }
-  const run = (signing: string, publish: boolean, secrets: Record<string, string>) => {
+  const run = (signing: string, publish: boolean, secrets: Record<string, string>, ref = 'refs/heads/main') => {
     const dir = mkdtempSync(join(tmpdir(), 'apk-step-'))
     try {
       // Stand-ins: keytool makes an empty keystore, and Gradle notes its environment and the keystore it was given.
@@ -276,7 +276,7 @@ test('the release key reaches the step that runs Gradle only in a run that signs
         chmodSync(join(dir, name), 0o755)
       }
       const env = stepEnv(android, 'Build the release APK', { inputs: { android_signing: signing, publish }, secrets })
-      const result = runStep(script, { cwd: dir, env: { ...env, TAG: releaseTag, PATH: `${dir}:${process.env.PATH}` } })
+      const result = runStep(script, { cwd: dir, env: { ...env, TAG: releaseTag, GITHUB_REF: ref, PATH: `${dir}:${process.env.PATH}` } })
       const seen = (file: string) => (existsSync(join(dir, file)) ? readFileSync(join(dir, file), 'utf8') : '')
       return { ...result, env, gradle: seen('seen-env'), keystore: seen('seen-keystore'), mode: result.outputs.match(/^mode=(\w+)$/m)?.[1] }
     } finally {
@@ -309,6 +309,16 @@ test('the release key reaches the step that runs Gradle only in a run that signs
     assert.match(partly.log, /::error::android_signing is auto, but only 3 of the four release-key secrets are set \(missing: ANDROID_KEY_ALIAS\)/)
     assert.equal(partly.gradle, '')
   }
+  // The release key signs only builds of main, as in android-release.yml: the environment's reviewer is one click away
+  // from handing it to another branch's Gradle build.
+  for (const [signing, publish] of [['auto', true], ['keystore', false], ['keystore', true]] as const) {
+    const what = `${signing}, publish ${publish}, from a branch`
+    const branch = run(signing, publish, key, 'refs/heads/feature')
+    assert.equal(branch.status, 1, `${what}: ${branch.log}`)
+    assert.match(branch.log, /::error::the release key signs only builds of main\. This run is on refs\/heads\/feature:/, what)
+    assert.equal(branch.gradle + branch.keystore, '', `${what}: Gradle never runs`)
+  }
+  for (const [signing, publish, mode] of dry) assert.equal(run(signing, publish, key, 'refs/heads/feature').mode, mode, `${signing}, publish ${publish}, from a branch`)
 })
 
 test('the release APK is checked for 16 KB memory pages', () => {
@@ -371,6 +381,46 @@ test('the build workflows pin their actions, use no third-party action outside t
     assertPinnedActions(file, wf)
     assert.doesNotMatch(wf, /^\s*VITE_API_BASE\s*:/m, `${file}: no server address built in`)
     assert.doesNotMatch(wf, /android-actions\/setup-android|dtolnay\/rust-toolchain/, `${file}: no third-party action`)
+  }
+})
+
+/**
+ * A workflow with a job that can write (to the repository, to packages or an OIDC token), that names an environment
+ * or that reads a secret runs every action from a commit, never from a tag its owner can move. The release that commit
+ * is stays in a comment beside it, as the full version: a major tag such as v3 moves, so the comment would stop being
+ * true. Its read-only jobs too: the container workflow's build job fills the build cache its publish job builds from.
+ */
+test('a workflow that can write or read a secret runs every action from a commit, its tag beside it', () => {
+  const workflows = readdirSync(join(ROOT, '.github/workflows')).filter((name) => /\.ya?ml$/.test(name)).sort()
+    .map((name) => [name, read(`.github/workflows/${name}`).replace(/\r\n/g, '\n')] as const)
+  // A write permission however it is spelled: quoted, in a flow mapping or with a comment after it.
+  const writes = /^[^#\n]*\b[\w-]+: ['"]?write['"]?\s*(?:[,}#]|$)|^[^#\n]*\bwrite-all\b/m
+  for (const line of ['      packages: write', "      contents: 'write'", '    permissions: { contents: read, packages: write }', '      id-token: write # Azure', 'permissions: write-all']) {
+    assert.match(line, writes, line)
+  }
+  for (const line of ['      contents: read', '      # contents: write', '        description: Push and write nothing']) assert.doesNotMatch(line, writes, line)
+  const privileged = workflows.filter(([, wf]) => writes.test(wf) || /^ {4}environment:|\bsecrets\./m.test(wf))
+  for (const name of ['desktop-build.yml', 'docker-publish.yml', 'native-release.yml']) assert.ok(privileged.some(([file]) => file === name), `${name} is one`)
+  for (const [name, wf] of privileged) {
+    for (const [, action, rest] of wf.matchAll(/^[ -]*uses: (\S+)(.*)$/gm)) {
+      if (action!.startsWith('./')) continue
+      if (action!.startsWith('docker://')) {
+        assert.match(action!, /@sha256:[0-9a-f]{64}$/, `${name}: ${action} runs from a digest`)
+        continue
+      }
+      assert.match(action!, /^[\w.-]+\/[\w./-]+@[0-9a-f]{40}$/, `${name}: ${action} runs from a commit`)
+      assert.match(rest!, /^ # v\d+\.\d+\.\d+(?:\s|$)/, `${name}: ${action} says which release that commit is`)
+    }
+  }
+})
+
+test('native-release.yml reads the release key only in the Android job, through the environment android-signing', () => {
+  const jobs = workflowJobs(read('.github/workflows/native-release.yml').replace(/\r\n/g, '\n'))
+  assert.match(jobs.android ?? '', /^ {4}environment: android-signing\n/m, 'the release key is a secret of the environment, so its rules decide which runs read it')
+  for (const [id, job] of Object.entries(jobs)) {
+    if (id === 'android') continue
+    assert.doesNotMatch(job, /^ {4}environment:/m, `${id}: names no environment`)
+    assert.doesNotMatch(job, /\bsecrets\./, `${id}: reads no secret`)
   }
 })
 

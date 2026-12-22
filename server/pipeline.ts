@@ -46,11 +46,12 @@
  *    geometry, never by assuming the mesh-bearing node carries it. That is
  *    the rule `src/viewer/detections.ts` already implements for detections.
  */
-import { Document, NodeIO, Primitive, type Accessor } from '@gltf-transform/core'
+import { Accessor, Document, NodeIO, Primitive, type GLTF } from '@gltf-transform/core'
 import { KHRDracoMeshCompression, KHRMeshQuantization } from '@gltf-transform/extensions'
 import {
   SCAN_GLTF_EXTENSIONS,
   UncarriedSplatExtensionError,
+  compressedSplatAccessors,
   isSplatPrimitive,
   uncarriedSplatExtensions,
   withSplatsSetAside,
@@ -126,6 +127,82 @@ export interface PipelineOptions {
 const DEFAULT_LOD_VOXELS_M = [0.3, 0.12]
 const DEFAULT_LOD_MIN_POINTS = 5000
 
+/**
+ * The most bytes a GLB's accessors may decode to for each byte of the file, the ones Draco fills and the ones a
+ * compressed splat leaves empty aside.
+ *
+ * glTF-Transform gives an accessor with no buffer view `count` zeros. It sizes an interleaved accessor or the base of a
+ * sparse one from `count` too. So a 268-byte GLB that declares 400,000,000 points reads as 4.8 GB, which the optimizer
+ * then walks byte by byte until the server is killed. The phone's exporter (three.js GLTFExporter,
+ * src/export/gltf.ts) writes every accessor into the binary chunk, uncompressed, so a real scan decodes to no more than
+ * the file's own size. Four times that leaves room for accessors that share a buffer view or a zero-filled morph target.
+ * It still holds an upload at the default 300 MB limit (UPLOAD_MAX_SCAN_BYTES) to 1.2 GB.
+ *
+ * Draco is the one compression that legitimately decodes to many times its size: this pipeline's own .opt.glb
+ * meshes measured 11 to 44 times. Its accessors are left out of the sum, because the Draco decoder sizes them from
+ * the compressed stream, not from `count`. EXT_meshopt_compression is never decoded here: no decoder is registered.
+ *
+ * A splat compressed as KHR_gaussian_splatting_compression_spz_2 declares 4 to 10 times its file too, at 14 to 40 bytes
+ * a gaussian in the stream. Its accessors hold no data of their own and this server has no SPZ decoder, so ScanGlbIO
+ * reads them as empty (compressedSplatAccessors): they ask for no memory and count for nothing here. Such a splat is
+ * skipped or refused by name further on, as before (gaussianSplatting, UncarriedSplatExtensionError).
+ */
+export const GLB_MAX_DECODED_BYTES_PER_BYTE = 4
+
+/**
+ * Throws when a GLB's JSON chunk, `json`, declares more accessor data than a file of `fileBytes` can hold
+ * (GLB_MAX_DECODED_BYTES_PER_BYTE). It reads the JSON only, so nothing is decoded first.
+ */
+function refuseInflatedGlb(json: GLTF.IGLTF, fileBytes: number): void {
+  // Filled by the Draco decoder from its stream, but only when the extension is declared: otherwise the reader zero-fills.
+  const dracoFilled = new Set<number>()
+  if (json.extensionsUsed?.includes(KHRDracoMeshCompression.EXTENSION_NAME)) {
+    for (const mesh of json.meshes ?? []) {
+      for (const prim of mesh.primitives ?? []) {
+        const draco = prim.extensions?.[KHRDracoMeshCompression.EXTENSION_NAME] as { attributes?: Record<string, number> } | undefined
+        if (!draco) continue
+        for (const semantic of Object.keys(draco.attributes ?? {})) dracoFilled.add(prim.attributes[semantic]!)
+        if (prim.indices !== undefined) dracoFilled.add(prim.indices)
+      }
+    }
+  }
+  let declared = 0
+  for (const [index, accessor] of (json.accessors ?? []).entries()) {
+    // Throws on a type glTF does not define, as the reader would.
+    const elementBytes = Accessor.getElementSize(accessor.type) * Accessor.getComponentSize(accessor.componentType)
+    const sparse = accessor.sparse
+    // A sparse accessor is rebuilt from `count` zeros afterwards, whatever filled it.
+    if (!dracoFilled.has(index) || sparse) declared += Math.abs(Number(accessor.count)) * elementBytes
+    if (sparse) {
+      const indexBytes = Accessor.getComponentSize(sparse.indices?.componentType ?? accessor.componentType)
+      declared += Math.abs(Number(sparse.count)) * (indexBytes + elementBytes)
+    }
+  }
+  // `!(a <= b)` refuses a count that is not a number too.
+  if (!(declared <= GLB_MAX_DECODED_BYTES_PER_BYTE * fileBytes)) {
+    throw new Error(
+      `The GLB was not opened: its accessors declare ${declared.toLocaleString('en-US')} bytes of data ` +
+        `but the whole file is ${fileBytes.toLocaleString('en-US')} bytes.`,
+    )
+  }
+}
+
+/**
+ * The IO both getters below make: its readBinary refuses an inflated GLB (refuseInflatedGlb) before glTF-Transform
+ * decodes anything, so the optimizer and every stage that reads a stored scan through getGltfReadIO are covered. The
+ * LAS export (point_cloud_las.ts) reads through readJSON instead, under its own cap, LIVE_GLB_MAX_ACCESSOR_VALUES.
+ */
+class ScanGlbIO extends NodeIO {
+  async readBinary(glb: Uint8Array): Promise<Document> {
+    // What PlatformIO.readBinary does, with the JSON looked at in between. binaryToJSON refuses a file that is not a GLB.
+    const jsonDoc = await this.binaryToJSON(glb)
+    // A count of none, so the reader gives each an empty array, not `count` zeros.
+    for (const index of compressedSplatAccessors(jsonDoc.json)) jsonDoc.json.accessors![index]!.count = 0
+    refuseInflatedGlb(jsonDoc.json, glb.byteLength)
+    return this.readJSON(jsonDoc)
+  }
+}
+
 // IO + Draco WASM modules are expensive to initialise — do it once per process.
 let ioPromise: Promise<NodeIO> | null = null
 let readIoPromise: Promise<NodeIO> | null = null
@@ -140,12 +217,13 @@ let readIoPromise: Promise<NodeIO> | null = null
  *
  * One per process, shared by the stages that only read a scan GLB
  * (panoptic_lift.ts, world_export.ts). The
- * optimizer itself uses the encoder-and-decoder IO below.
+ * optimizer itself uses the encoder-and-decoder IO below. Both refuse a GLB that
+ * declares more data than it holds (GLB_MAX_DECODED_BYTES_PER_BYTE) in readBinary.
  */
 export function getGltfReadIO(): Promise<NodeIO> {
   readIoPromise ??= (async () => {
     const decoder = await draco3d.createDecoderModule({})
-    return new NodeIO()
+    return new ScanGlbIO()
       .registerExtensions(SCAN_GLTF_EXTENSIONS)
       .registerDependencies({ 'draco3d.decoder': decoder })
   })()
@@ -168,7 +246,7 @@ function getIO(): Promise<NodeIO> {
     // quantization are both in ALL_EXTENSIONS, so this is a superset. The same
     // holds for KHR_gaussian_splatting, which glTF-Transform does not implement:
     // SCAN_GLTF_EXTENSIONS adds a pass-through for it (server/layers/khr_gaussian_splatting.ts).
-    return new NodeIO()
+    return new ScanGlbIO()
       .registerExtensions(SCAN_GLTF_EXTENSIONS)
       .registerDependencies({ 'draco3d.encoder': encoder, 'draco3d.decoder': decoder })
   })()

@@ -5,6 +5,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { ROOT, androidVersionCode, appVersions, versionProblems } from '../native/check-versions.mjs'
+import { drafts, reviewFields } from './store-copy.mjs'
 
 const node = (...names) => names.map(n => 'tests/unit/node/' + n + '.test.ts')
 const server = (...names) => names.map(n => 'tests/unit/server/' + n + '.test.ts')
@@ -14,15 +15,17 @@ export const suites = {
     'scan_release_materials', 'release_rehearsal', 'xr_engine'),
   privacy: node('wp-walk-location', 'geo_session_seed', 'geo_session_export', 'wp-geo-map-bearing-reference', 'geo_tracker_compass', 'wp-capture-core-geo-privacy', 'probe_log',
     'scan-diagnostics', 'footprint_settings', 'footprint_place_settings'),
-  access: node('phone_pair', 'browser_pair', 'portal_device_sign_in', 'shell_sign_in', 'account_chip'),
+  access: [...node('phone_pair', 'browser_pair', 'portal_device_sign_in', 'shell_sign_in', 'account_chip'),
+    ...server('account_reviews', 'account_source', 'account_tools', 'library_login')],
   walk: node('native_ar_runtime_select', 'native_ar_room_plan', 'native_ar_bridge', 'room_sync',
-    'footprint_finish', 'footprint_room_marks', 'footprint_upload', 'footprint_walk'),
+    'footprint_finish', 'footprint_room_marks', 'footprint_upload', 'footprint_walk',
+    'continuous_walk', 'rescan_guide', 'rescan_patches', 'wp-keyframe-depth'),
   immersive: node('quest_entry', 'frame_epoch_webxr', 'webxr_camera_image',
     'webxr_scene_mode', 'wp-c-webxr-teardown'),
   review: node('desktop_phone_server', 'desktop_engine_state', 'splat_object_review', 'scene_client',
     'companion_focus', 'companion_spatial', 'store_tag_edits'),
   evidence: server('health_version', 'scene_agent_conversation', 'scene_agent_checks', 'agent_mcp_keys',
-    'agent_mcp_place_facts', 'agent_mcp_spatial', 'scan_owner'),
+    'agent_mcp_place_facts', 'agent_mcp_spatial', 'scan_owner', 'scene_agent_routes', 'recorded_telemetry'),
   solve: server('scan_upload_replay', 'quest_room', 'room_coverage', 'room_plan', 'combine_tracked_rooms',
     'splat_finish', 'splat_holdout', 'splat_align'),
 }
@@ -31,12 +34,15 @@ const version = Object.values(appVersions())[0]
 const build = androidVersionCode()
 export function checkInputs() {
   const errors = versionProblems()
+  try { reviewFields(drafts) } catch { errors.push('Listing fields failed validation. Run node scripts/release/store-copy.mjs --check') }
   for (const [name, files] of Object.entries(suites)) {
     if (!files.length) errors.push('No tests for ' + name)
     for (const file of files) if (!existsSync(resolve(ROOT, file))) errors.push('Missing ' + file)
   }
   const guide = readFileSync(resolve(ROOT, 'docs/release/README.md'), 'utf8')
   if (!guide.includes('## ' + version + ' build ' + build + '\n')) errors.push('Update the release guide for ' + version + ' build ' + build)
+  const copy = readFileSync(resolve(ROOT, 'docs/release/store-copy.md'), 'utf8')
+  if (!copy.includes('English · ' + version + ' build ' + build + ' · ')) errors.push('Update the listing guide for ' + version + ' build ' + build)
   return errors
 }
 

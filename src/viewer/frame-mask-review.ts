@@ -16,6 +16,22 @@ type Instance = {
 type Frame = { file: string; sha256: string; width: number; height: number; instances: Instance[] }
 type Scope = { sessionId: string; scanId: string; engine: MaskEngineId }
 
+const reviewReasons = [
+  ['conflicting-label', 'Labels disagree'],
+  ['spans-multiple-instances', 'One mask may cover several objects'],
+  ['overlapping-same-frame', 'Possible duplicate in this photo'],
+  ['near-full-frame', 'Mask covers almost the whole photo'],
+  ['needs-another-view', 'Move at least 5 cm and capture the same object again'],
+  ['weak-evidence', 'Low confidence across views'],
+  ['overlapping-object', 'Overlaps a stronger 3D tag'],
+  ['sparse-depth', 'Too few depth samples. Try a closer view'],
+  ['discontinuous-depth', 'Depth jumps across the mask. Try a side view'],
+] as const
+
+function reviewReason(item: Instance) {
+  return reviewReasons.find(([key]) => item.review.includes(key))?.[1]
+}
+
 function maskName(item: Instance) {
   // COCO panoptic labels include training-category suffixes such as
   // "wall-other-merged". Keep the exact model vocabulary in the artifact.
@@ -123,8 +139,16 @@ export async function reviewFrameMasks(scope: Scope) {
         <select class="ci-select" aria-label="Source photo"></select>
         <select class="ci-select" aria-label="Mask in this photo"></select>
       </div>
+      <nav class="mask-checks" aria-label="Flagged masks" hidden>
+        <button class="ed-btn is-line" type="button" aria-label="Previous flagged mask">Previous</button>
+        <span aria-live="polite"></span>
+        <button class="ed-btn is-line" type="button" aria-label="Next flagged mask">Next</button>
+      </nav>
       <canvas role="img" hidden></canvas>
-      <button class="ed-btn is-line" type="button" hidden></button>
+      <div class="mask-compare" hidden>
+        <label>Original<input type="range" min="0" max="100" aria-label="Mask reveal">Mask</label>
+        <button class="ed-btn is-line" type="button"></button>
+      </div>
       <small role="status">Checking the latest masks…</small>
       <small class="mask-biology" aria-live="polite" hidden></small>
     </section>`
@@ -135,7 +159,10 @@ export async function reviewFrameMasks(scope: Scope) {
   const photos = controls.querySelector('select')!
   const select = controls.querySelector('select:last-child') as HTMLSelectElement
   const canvas = dialog.querySelector('canvas')!
-  const toggle = dialog.querySelector<HTMLButtonElement>('section button')!
+  const checks = dialog.querySelector('nav')!
+  const compare = dialog.querySelector<HTMLElement>('.mask-compare')!
+  const toggle = compare.querySelector('button')!
+  const reveal = compare.querySelector('input')!
   const local = document.createElement('div')
   dialog.querySelector('section')!.append(local)
   const ctx = canvas.getContext('2d')!
@@ -161,9 +188,24 @@ export async function reviewFrameMasks(scope: Scope) {
     }
     for (const { name } of frames) photos.add(new Option(name))
     controls.hidden = false
-    function selectPhoto() {
+    // Preserve photo order. A surface or absent depth alone is normal 2D evidence.
+    const flags = frames.flatMap(({ frame }, p) => frame.instances.flatMap((item, m) =>
+      reviewReason(item)
+        ? [{ p, m }] : []))
+    checks.hidden = !flags.length
+    function jump(direction: number) {
+      const ordered = direction > 0 ? flags : flags.slice().reverse()
+      const target = ordered.find(({ p, m }) =>
+        (p - photos.selectedIndex || m - select.selectedIndex) * direction > 0) ?? ordered[0]!
+      photos.selectedIndex = target.p
+      void selectPhoto(target.m)
+    }
+    checks.querySelector('button')!.onclick = () => jump(-1)
+    checks.querySelector<HTMLButtonElement>('button:last-child')!.onclick = () => jump(1)
+    function selectPhoto(index = 0) {
       const { frame } = frames[photos.selectedIndex]!
       select.replaceChildren(...frame.instances.map((item, i) => new Option(`${i + 1}. ${maskName(item)}`)))
+      select.selectedIndex = index
       return choose()
     }
     async function choose() {
@@ -173,7 +215,12 @@ export async function reviewFrameMasks(scope: Scope) {
       const { frame, name } = frames[photos.selectedIndex]!
       const item = frame.instances[select.selectedIndex]!
       const text = name + ' · ' + maskName(item)
-      canvas.hidden = toggle.hidden = true
+      const position = flags.findIndex(({ p, m }) => p === photos.selectedIndex && m === select.selectedIndex)
+      checks.querySelector('span')!.textContent = position < 0 ? flags.length + ' flagged'
+        : 'Flag ' + (position + 1) + ' of ' + flags.length
+      checks.querySelectorAll('button').forEach(b => { b.disabled = flags.length === 1 && position === 0 })
+      canvas.hidden = compare.hidden = true
+      reveal.oninput = null
       biology.hidden = true
       biology.textContent = ''
       toggle.onclick = null
@@ -189,17 +236,27 @@ export async function reviewFrameMasks(scope: Scope) {
           signal.throwIfAborted()
           if (mask.width !== frame.width || mask.height !== frame.height) throw new Error()
           const tinted = tintMask(ctx, original, mask)
-          const show = (visible: boolean) => {
-            ctx.putImageData(visible ? tinted : original, 0, 0)
-            canvas.setAttribute('aria-label', text + (visible ? ' highlighted' : ' original'))
-            toggle.textContent = visible ? 'Hide mask' : 'Show mask'
-            toggle.onclick = () => show(!visible)
+          // Reuse both decoded buffers. Sliding never fetches or changes the artifact.
+          const show = (amount: number) => {
+            reveal.valueAsNumber = amount
+            const split = Math.round(canvas.width * amount / 100)
+            ctx.putImageData(amount === 100 ? tinted : original, 0, 0)
+            if (amount > 0 && amount < 100) {
+              ctx.putImageData(tinted, 0, 0, 0, 0, split, canvas.height)
+              ctx.fillStyle = '#ffffff'
+              ctx.fillRect(split, 0, 1, canvas.height)
+            }
+            const state = amount === 100 ? 'highlighted' : amount === 0 ? 'original' : 'mask revealed on left ' + amount + '%'
+            canvas.setAttribute('aria-label', text + ' ' + state)
+            toggle.textContent = amount ? 'Hide mask' : 'Show mask'
           }
-          show(true)
+          toggle.onclick = () => show(reveal.valueAsNumber ? 0 : 100)
+          reveal.oninput = () => show(reveal.valueAsNumber)
+          show(100)
         } finally {
           mask.close()
         }
-        canvas.hidden = toggle.hidden = false
+        canvas.hidden = compare.hidden = false
         const note = [biologyNote(item), speciesNote(item)].filter(Boolean).join(' ')
         biology.hidden = !note
         biology.textContent = note && (item.biology || item.species) ? note + ' Never use these suggestions to decide what to eat.' : note
@@ -208,12 +265,10 @@ export async function reviewFrameMasks(scope: Scope) {
           point[0] >= 0 && point[0] < frame.width && point[1] >= 0 && point[1] < frame.height) {
           void offerLocalMask(local, original, { x: point[0] / frame.width, y: point[1] / frame.height }, signal)
         }
-        status.textContent = item.review.includes('surface') ? 'Surface mask · Photo only'
-          : item.review.includes('conflicting-label') ? 'Photo only · Labels disagree'
+        const reason = reviewReason(item)
+        status.textContent = reason ? 'Photo only · ' + reason
+          : item.review.includes('surface') ? 'Surface mask · Photo only'
           : item.review.includes('no-depth') ? 'Photo only · No depth data for this view'
-          : item.review.includes('needs-another-view') ? 'Photo only · Move at least 5 cm and capture the same object again'
-          : item.review.includes('weak-evidence') ? 'Photo only · Low confidence across views'
-          : item.review.includes('overlapping-object') ? 'Photo only · Overlaps a stronger 3D tag'
           : item.review.length ? 'Photo only · Excluded from 3D placement'
           : 'Photo detection · Check 3D tags for placement'
         if (scope.engine === 'grounded-sam2' && item.focusLabel === item.label) {
@@ -225,7 +280,7 @@ export async function reviewFrameMasks(scope: Scope) {
         if (!signal.aborted) status.textContent = 'This photo or mask changed or could not be verified.'
       }
     }
-    photos.onchange = selectPhoto
+    photos.onchange = () => selectPhoto()
     select.onchange = choose
     await selectPhoto()
   } catch {

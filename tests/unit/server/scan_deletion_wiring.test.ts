@@ -104,7 +104,7 @@ test('while a scan is being deleted no export of its world is served, an export 
   // later removes once the job has ended: until then the route serves no export of a world that lists a scan being deleted.
   const route = MAIN.slice(MAIN.indexOf("app.get('/worlds/:slug/export.glb'"), MAIN.indexOf('registerPlaceScanFileRoutes(app, {'))
   const asks = route.indexOf('world.scans.some((scan) => scanIsBeingDeleted(scan.filename))')
-  const reads = route.indexOf('readBytes(worldExportPath(slug))')
+  const reads = route.indexOf('fileBody(worldExportPath(slug))')
   assert(asks > 0 && reads > asks, 'the route asks before it reads the file')
   // A job that starts later builds from the world as a reader sees it.
   assertMatch(functionBody('_runExportWorldJob'), /const world = listedWorld\(await loadWorld\(slug\)\)/)

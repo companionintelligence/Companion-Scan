@@ -203,6 +203,27 @@ class KeyframeUploaderTest {
     }
 
     @Test
+    fun onlyAConfirmedPhotoAdvancesGuidanceOnceEvenAfterRetries() {
+        https.server.enqueue(json(201, """{"sessionId":"sess-8"}"""))
+        https.server.enqueue(json(413, """{"error":"keyframe exceeds 1000 bytes","maxBytes":1000}"""))
+        https.server.enqueue(json(200, """{"ok":true,"index":42}"""))
+        https.server.enqueue(json(503))
+        https.server.enqueue(json(200, """{"ok":true,"index":2}"""))
+        https.server.enqueue(https.finalized("sess-8", 1))
+        val u = newUploader()
+        val views = Collections.synchronizedList(mutableListOf<Int>())
+        u.start(https.scanClient())
+        repeat(3) { shot ->
+            assertTrue(u.offer(byteArrayOf(1), onAcknowledged = { views.add(shot) }) { i -> """{"index":$i}""" })
+        }
+        u.finish()
+        val status = awaitState(u, KeyframeUploader.State.FINISHED, KeyframeUploader.State.FAILED)
+        assertEquals(1, status.sent)
+        assertEquals(2, status.failed)
+        assertEquals(listOf(2), views)
+    }
+
+    @Test
     fun retriesWithExponentialBackoff() {
         https.server.enqueue(json(201, """{"sessionId":"sess-2"}"""))
         https.server.enqueue(json(503))

@@ -449,6 +449,8 @@ test('the Place location panel\'s client clears a location by version and reads 
       return run
     },
     loadProjects: async () => projects,
+    // main.ts's editor gate (worldEditorDenial), which tests/unit/server/place_write_roles.test.ts holds: every caller passes here.
+    editorDenial: async () => null,
     scansOfPlace: async () => [],
     seedHost: { geoPoseFor: () => pose(null, null), matrixFor: () => null },
   })

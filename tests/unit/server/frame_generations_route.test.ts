@@ -679,6 +679,36 @@ test('a scan moved to a Place with another frame: 409 with a sentence and nothin
   }
 })
 
+// With strict auth. On an open install the request with no token is an editor of both, which the 409 may tell.
+test('a move into another frame by an editor of the target alone is refused before the 409, which would describe the frame of the Place the scan is in', async () => {
+  // House A's seeded world has no members: it is given an editor's link, as a share would.
+  const editorOfA = 'house-a-editor-link'
+  const server = await startServer({
+    env: { WORLD_STRICT_AUTH: '1' },
+    seed: async (dirs) => {
+      await seedHouses(dirs)
+      const file = `${dirs.worlds}/project-proj-a.json`
+      const world = JSON.parse(await fs.readFile(file, 'utf8')) as WorldProject
+      world.members.push({ memberId: 'member-a-editor', role: 'editor', token: editorOfA, createdAt: AT_A })
+      await fs.writeFile(file, JSON.stringify(world, null, 2))
+    },
+  })
+  try {
+    const read = await server.send('GET', '/worlds/project-proj-b')
+    assertEquals(read.status, 200, `House B's world is built on first read: ${read.text}`)
+    const editorOfB = (await server.worldFile('project-proj-b')).members.find((member) => member.role === 'editor')?.token
+    assert(editorOfB, 'House B\'s world has an editor token')
+    const moved = await server.send('PATCH', `/projects/proj-b/scans/${scanIdOf(KITCHEN)}`, {}, editorOfB)
+    assertEquals(moved.status, 403, moved.text)
+    assertEquals((moved.json as { source?: unknown }).source, undefined, 'nothing of House A\'s frame is told')
+    // An editor of both, House A's link in the query and House B's as Bearer, gets the 409 a person reads.
+    const both = await server.send('PATCH', `/projects/proj-b/scans/${scanIdOf(KITCHEN)}?token=${editorOfA}`, {}, editorOfB)
+    assertEquals(both.status, 409, both.text)
+  } finally {
+    await server.stop()
+  }
+})
+
 test('a scan placed by its world\'s origin moves freely with its notes; the placement set by hand against that origin stays in the old world, and the answer says so', async () => {
   const server = await startServer({ seed: seedHouses })
   try {
@@ -1516,6 +1546,8 @@ for (const mode of GUARD_MODES) {
         const before = await marked()
         const upload = await server.upload('/projects/proj-b/frames/gen-b/reference-photos', bytesOf('heading'), photoMeta('heading'), bearer)
         assertEquals(upload.status, allowed ? 200 : 401, why(`${who}: a frame photo upload. ${upload.text}`))
+        // A merge and a move also ask for an editor of both worlds (server/main.ts worldEditorDenial). Where sign-in is off and
+        // strict auth is not on, a bearer that is no account's and no member token counts as no token there and is let in.
         const merge = await server.send('POST', '/projects/proj-b/merge', { sourceProjectId: 'proj-a' }, bearer)
         assertEquals(merge.status, allowed ? 409 : 401, why(`${who}: a merge reaches its own refusal only past the guard`))
         const move = await server.send('PATCH', `/projects/proj-b/scans/${scanIdOf(KITCHEN)}`, {}, bearer)

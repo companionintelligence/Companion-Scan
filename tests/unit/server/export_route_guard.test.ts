@@ -14,6 +14,7 @@
  * over HTTP. That is the route as wired: the middleware, the guard and the handler together.
  */
 import { assert, assertEquals, assertNotEquals } from './assert.ts'
+import { signSession } from '../../../server/portal_auth.ts'
 import { REPO_ROOT } from '../../../server/repo-root.ts'
 import * as fs from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
@@ -35,6 +36,12 @@ const SIGN_IN_ON: Record<string, string> = {
   OIDC_ISSUER_URL: 'http://127.0.0.1:9',
   PORTAL_OIDC_ALLOWED_EMAILS: 'owner@example.com',
   SESSION_SECRET: 'export-route-guard-test-secret',
+}
+
+/** A session of the account SIGN_IN_ON allows, signed with its secret, valid for an hour. */
+function signedInSession(): Promise<string> {
+  const exp = Math.floor(Date.now() / 1000) + 3600
+  return signSession({ sub: 'sub-owner', email: SIGN_IN_ON['PORTAL_OIDC_ALLOWED_EMAILS']!, exp }, SIGN_IN_ON['SESSION_SECRET']!)
 }
 
 /** What the spawned server may inherit: the search path, temp folders, proxies and certificates, and nothing that configures the Scan. */
@@ -171,13 +178,16 @@ async function startServer(env: Record<string, string>): Promise<RunningServer> 
 }
 
 /**
- * The member tokens of a world. Reading the default world is open on every install, and it makes the server write
- * its file, with its tokens, so the test reads them from there. Any other world is not made by a read (F-03): it is
- * written here the way POST /worlds leaves one, a copy of the default world with fresh tokens, because two of the
- * modes below (SCAN_REQUIRE_AUTH=1 and sign-in on) put POST /worlds behind a session the test does not hold.
+ * The member tokens of a world. Reading the default world makes the server write its file, with its tokens, so the test
+ * reads them from there. The read is anonymous. With sign-in on, which refuses a world's record to a caller with neither
+ * its token nor a session, it carries a session of the allowlisted account. Any other world is not made by a read (F-03):
+ * it is written here the way POST /worlds leaves one, a copy of the default world with fresh tokens, because two of the
+ * modes below (SCAN_REQUIRE_AUTH=1 and sign-in on) put POST /worlds behind a session, which SCAN_REQUIRE_AUTH=1 gives
+ * no request.
  */
 async function worldTokens(server: RunningServer, slug: string): Promise<Record<string, string>> {
-  const read = await server.get('/worlds/default')
+  let read = await server.get('/worlds/default')
+  if (read.status === 401) read = await server.get('/worlds/default', { bearer: await signedInSession() })
   assertEquals(read.status, 200, `GET /worlds/default should create the default world: ${read.text}`)
   type Members = { members: Array<{ role: string; token: string; memberId: string }> }
   const world = JSON.parse(await fs.readFile(`${server.worldsDir}/default.json`, 'utf8')) as Members & Record<string, unknown>

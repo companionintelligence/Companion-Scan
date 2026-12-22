@@ -1,0 +1,154 @@
+/** The production editor and two generated GLBs. Only Scan's HTTP boundary is mocked. */
+import { test, expect, type Page } from '@playwright/test'
+import { homeWorld, openSampleHome, ROOMS, sampleHome } from './support/sample-home'
+import { openEditorTab } from './support/editor-page'
+import { roomGlb } from './support/room-glb'
+
+test.use({ serviceWorkers: 'block', viewport: { width: 1440, height: 960 } })
+
+const earlierScan = 's-earlier'
+const laterScan = 's-kitchen'
+const revision = 'abcd'.repeat(8)
+const reading = {
+  status: 'available', revision, total: 2, differenceCount: 1, singleCount: 1, reviewCount: 0,
+  earlier: { scan: earlierScan }, later: { scan: laterScan }, nextOffset: null,
+  rows: [
+    { id: 'table', label: 'Table', comparison: 'position-differs', distance: { value: 0.5, confidence: 'high' },
+      earlier: { scan: earlierScan, targetId: earlierScan + ':table:lod' },
+      later: { scan: laterScan, targetId: laterScan + ':table:lod' } },
+    { id: 'fridge', label: 'Fridge', comparison: 'unobserved-earlier', distance: null, earlier: null,
+      later: { scan: laterScan, targetId: laterScan + ':fridge:lod' } },
+  ],
+}
+const path = '/worlds/project-home/visit-comparison'
+
+async function kitchen(page: Page, viewer = false, extra = false) {
+  const scans = homeWorld().scans as Record<string, unknown>[]
+  // The scale bar covers every visible room. All sample room GLBs are authored in metres.
+  for (const scan of scans) scan.scaleKind = 'metric'
+  const end = scans.find(s => s.scanId === laterScan)!
+  Object.assign(end, { calibrationFrameId: 'kitchen-reference', capturedAt: '2026-11-14T18:00:00Z' })
+  scans.push({ ...end, scanId: earlierScan, name: 'First visit', filename: earlierScan + '.glb',
+    glbUrl: '/scans/' + earlierScan + '.glb', capturedAt: '2026-11-08T18:00:00Z' })
+  if (extra) scans.push({ ...end, scanId: 's-old', name: 'Before remodel', filename: 's-old.glb',
+    glbUrl: '/scans/s-old.glb', capturedAt: '2026-11-01T18:00:00Z' })
+  const members = viewer ? [{ memberId: 'viewer', role: 'viewer', token: 'viewer-key', createdAt: '2026-11-14T18:00:00Z' }] : []
+  const { writes } = await sampleHome(page, { world: { scans, members },
+    ...(viewer ? { share: { status: 403, json: { role: 'viewer', error: 'editor capability required' } } } : {}) })
+  const table = ROOMS.find(r => r.scanId === laterScan)!.things[0]!
+  if (extra) await page.route('**/scans/s-old.glb', route => route.fulfill({ contentType: 'model/gltf-binary',
+    body: roomGlb([{ ...table, at: [-1, 0.38, 0] }]) }))
+  await page.route('**/scans/s-earlier.glb', route => route.fulfill({ contentType: 'model/gltf-binary',
+    body: roomGlb([{ ...table, at: [0.5, 0.38, 0] }]) }))
+  await page.route('**' + path, route => route.fulfill({ json: reading }))
+  await openSampleHome(page, viewer ? '&token=viewer-key' : '')
+  await openEditorTab(page, 'scans', { room: 'Kitchen' })
+  const fold = page.locator('#tab-scans .visit-memory')
+  if (!viewer) {
+    await fold.locator('summary').click()
+    await expect(fold.getByLabel('Earlier visit')).toHaveValue(earlierScan)
+    await expect(fold.getByLabel('Later visit')).toHaveValue(laterScan)
+    await fold.getByRole('button', { name: 'Compare', exact: true }).click()
+    await expect(fold).toContainText('0.5 m apart')
+  }
+  return { fold, writes }
+}
+
+test('dated visits pick the exact table on both scans without editing the Place', async ({ page }) => {
+  const { fold, writes } = await kitchen(page)
+  await expect(fold).toContainText('Later only')
+  await expect(fold.getByRole('button', { name: 'Earlier · Fridge' })).toHaveCount(0)
+  expect(writes).toEqual([{ method: 'POST', path, body: { earlierScan, laterScan, limit: 6, offset: 0 } }])
+  await expect(fold).toContainText('high confidence')
+  await expect(page.locator('#scale-label')).not.toContainText('unit not checked')
+  await page.screenshot({ path: test.info().outputPath('Compare.png') })
+  for (const [name, scan] of [['Earlier', earlierScan], ['Later', laterScan]]) {
+    const button = fold.getByRole('button', { name: name + ' · Table' })
+    await button.click()
+    await expect(button).toHaveAttribute('aria-pressed', 'true')
+    await expect(page.locator('.scan-item.active')).toHaveAttribute('data-scan-id', scan)
+    await expect(page.locator('.label3d.is-picked:visible')).toHaveText('Table')
+    await page.screenshot({ path: test.info().outputPath(name + '.png') })
+  }
+  expect(writes.map(w => w.path)).toEqual([path, path, path])
+  expect(writes.at(-1)?.body).toMatchObject({ revision })
+  await openEditorTab(page, 'scans', { room: 'Living room' })
+  await expect(fold).toBeHidden()
+  await expect(fold.locator('article')).toHaveCount(0)
+})
+
+test('scrubbing three dates isolates each 3D scan and restores the original layers', async ({ page }) => {
+  const { fold, writes } = await kitchen(page, false, true)
+  await page.route('**' + path, route => {
+    if (route.request().postDataJSON().earlierScan !== 's-old') return route.fulfill({ json: reading })
+    const table = { ...reading.rows[0], earlier: { scan: 's-old', targetId: 's-old:table:lod' },
+      distance: { value: 1, confidence: 'high' } }
+    return route.fulfill({ json: { ...reading, earlier: { scan: 's-old' }, rows: [table, reading.rows[1]] } })
+  })
+  const slider = fold.getByRole('slider')
+  await expect(slider).toHaveValue('2')
+  const fridge = page.locator('.label3d:visible').filter({ hasText: /^Fridge$/i })
+  await expect(fridge).toHaveCount(1)
+  await slider.press('Home')
+  await expect(fold).toContainText('1 of 3')
+  await expect(fold).toContainText('1 m apart')
+  await expect(fridge).toHaveCount(0)
+  await page.screenshot({ path: test.info().outputPath('first-of-three.png') })
+  await fold.getByRole('button', { name: 'Newer visit' }).click()
+  await expect(fold).toContainText('Showing')
+  await expect(fold).toContainText('2 of 3')
+  await expect(fold).toContainText('0.5 m apart')
+  await fold.getByRole('button', { name: 'Newer visit' }).click()
+  await expect(fold).toContainText('3 of 3')
+  await expect(fridge).toHaveCount(1)
+  await fold.getByRole('button', { name: 'Show all visits' }).click()
+  await expect(fold).toContainText('Showing all selected visits')
+  await expect(page.locator('.label3d:not(.is-hidden)').filter({ hasText: /^Table$/i })).toHaveCount(3)
+  await slider.press('Home')
+  await expect(fold).toContainText('1 m apart')
+  await fold.getByRole('button', { name: 'Earlier · Table' }).click()
+  await expect(page.locator('.scan-item.active')).toHaveAttribute('data-scan-id', 's-old')
+  await page.screenshot({ path: test.info().outputPath('earliest-object.png') })
+  expect(writes.every(w => w.path === path)).toBe(true)
+})
+
+test('a stale sighting or revoked read loses its controls before any selection', async ({ page }) => {
+  const { fold } = await kitchen(page)
+  await page.route('**' + path, route => route.fulfill({ json: { ...reading, revision: 'bbbb'.repeat(8) } }), { times: 1 })
+  await fold.getByRole('button', { name: 'Earlier · Table' }).click()
+  await expect(fold).toContainText('The visits changed')
+  await expect(fold.locator('article')).toHaveCount(0)
+  await fold.getByRole('button', { name: 'Compare', exact: true }).click()
+  await expect(fold).toContainText('Later only')
+  await page.route('**' + path, route => route.fulfill({ status: 403, json: {} }))
+  await fold.getByRole('button', { name: 'Later · Table' }).click()
+  await expect(fold).toContainText('editor access')
+  await expect(fold.locator('article')).toHaveCount(0)
+  await expect(page.locator('.label3d.is-picked:visible')).toHaveCount(0)
+})
+
+test('view-only links do not show or read comparisons', async ({ page }) => {
+  const { fold, writes } = await kitchen(page, true)
+  await expect(fold).toBeHidden()
+  expect(writes).toEqual([])
+})
+
+test('a second page keeps its revision and wraps a long name in the narrow drawer', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  const { fold, writes } = await kitchen(page)
+  const entries = Array.from({ length: 7 }, (_, i) => ({ ...reading.rows[0], id: String(i), label: 'Sighting ' + i }))
+  entries[6]!.label = 'Long label ' + 'W'.repeat(120)
+  await page.route('**' + path, route => {
+    const { offset } = route.request().postDataJSON()
+    return route.fulfill({ json: { ...reading, total: entries.length, nextOffset: offset ? null : 6,
+      rows: entries.slice(offset, offset + 6) } })
+  })
+  await fold.getByRole('button', { name: 'Compare', exact: true }).click()
+  await fold.getByRole('button', { name: 'Next', exact: true }).click()
+  await expect(fold).toContainText('Long label')
+  expect(writes.at(-1)?.body).toMatchObject({ revision, offset: 6 })
+  expect(await fold.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+  await fold.getByRole('button', { name: 'Previous', exact: true }).click()
+  await expect(fold).toContainText('Sighting 0')
+  expect(writes.at(-1)?.body).toMatchObject({ revision, offset: 0 })
+})
