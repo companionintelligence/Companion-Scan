@@ -4,7 +4,7 @@ import { cross, dot, isUsablePose, length, normalize, pointInPolygon, poseApply,
 import { projectToFrame, type ProjectableFrame } from '../shared/frame-projection.ts'
 import { blockedByDepth, type CoverageDepth } from './coverage-depth.ts'
 
-export type PhotoLens = ProjectableFrame & { grid?: CoverageDepth, requested?: number }
+export type PhotoLens = ProjectableFrame & { grid?: CoverageDepth, requested?: number, index?: number }
 
 export interface RescanPatch {
   key: string
@@ -24,22 +24,43 @@ export interface PatchSource {
   /** Pin an inset on the named surface as soon as the runtime maps it. */
   locate?(label: string, since: number): RescanPatch | undefined
   choose(skip: ReadonlySet<string>): RescanPatch | undefined
-  check(patch: RescanPatch): { title: string, detail: string, done?: boolean, changed?: boolean, evidence?: 'image' | 'angles' | 'depth', direction?: string }
+  check(patch: RescanPatch): { title: string, detail: string, done?: boolean, changed?: boolean, evidence?: 'image' | 'angles' | 'depth', photo?: number }
+}
+
+// Intersect the open segment with each mapped polygon, in its local XZ
+// plane. A partition between the camera and a far wall can project onto
+// exactly the same pixel. Do not let two such projections clear the task.
+function hidden(origin: Vec3, point: Vec3, planes: readonly ScenePlane[]) {
+  for (const plane of planes) {
+    const b = poseInverseApply(plane.pose, point)
+    if (Math.abs(b.y) <= .05) continue // the target's own surface or a seam
+    const a = poseInverseApply(plane.pose, origin)
+    if (a.y*b.y >= 0 || Math.abs(a.y) <= .05) continue
+    const t = a.y / (a.y-b.y)
+    if (pointInPolygon(a.x+t*(b.x-a.x), a.z+t*(b.z-a.z), plane.polygon)) return true
+  }
+  return false
 }
 
 // A photo projection alone says nothing about depth. Never use an invalid
 // registered sample to explain away a known obstruction or claim depth.
-function sighting(lens: PhotoLens, target: Vec3) {
+function sighting(lens: PhotoLens, target: Vec3, planes: readonly ScenePlane[]) {
   const hit = projectToFrame(lens, target, { farM: 16 })
   if (!hit) return
   const x = hit.u / lens.intrinsics.width, y = hit.v / lens.intrinsics.height
   if (Math.min(x, y, 1-x, 1-y) <= .06) return
   const grid = lens.grid
-  if (!grid) return 'image'
+  if (!grid) return hidden(lens.pose.position, target, planes) ? 'hidden' : 'image'
   if (blockedByDepth(grid, x, y, hit.depthM)) return 'blocked'
-  const mm = grid.farthest[Math.floor(y * grid.height) * grid.width + Math.floor(x * grid.width)]
+  const cell = Math.floor(y * grid.height) * grid.width + Math.floor(x * grid.width)
+  if (grid.mixed[cell >> 3]! & (1 << (cell & 7))) return 'uncertain'
+  const mm = grid.farthest[cell]
   if (!mm || Math.abs(mm / 1000 - hit.depthM) > Math.max(.15, .06 * hit.depthM)) return 'uncertain'
   return 'supported'
+}
+
+function photoNumber(lens: PhotoLens) {
+  return lens.index !== undefined && Number.isSafeInteger(lens.index) && lens.index >= 0 ? lens.index + 1 : undefined
 }
 
 // A real change of viewpoint around this point. A forward step, turn in
@@ -96,6 +117,9 @@ export function rescanPatches(
   planes: readonly ScenePlane[], lenses: readonly PhotoLens[], epoch: number, run: string,
   requested: number, pose: Pose | null,
 ): PatchSource {
+  // Evaluate occlusion lazily. Most ticks have no active guide.
+  let solids: ScenePlane[] | undefined
+  const surfaces = () => solids ??= planes.slice(0, 64).filter(p => usable(p, epoch))
   return {
     locate(label, since) {
       // Pin once. Prefer a recently photographed inset, then the one
@@ -108,8 +132,8 @@ export function rescanPatches(
         for (const { key, point } of candidates(plane)) {
           const local = pose && isUsablePose(pose) ? poseInverseApply(pose, point) : null
           const facing = local ? -local.z / Math.max(length(local), .001) : 0
-          const views = recent.map(lens => sighting(lens, point))
-          const rank = facing + (views.includes('supported') ? 6 : views.includes('blocked') ? -3 :
+          const views = recent.map(lens => sighting(lens, point, surfaces()))
+          const rank = facing + (views.includes('supported') ? 6 : views.includes('blocked') || views.includes('hidden') ? -3 :
             views.includes('image') ? 3 : 0)
           if (rank <= score) continue
           best = { key, point, epoch, run, label, planeId: plane.id, since, need: 'frame' }
@@ -126,8 +150,8 @@ export function rescanPatches(
           if (skip.has(key)) continue
           let first: Vec3 | undefined, blocked: Vec3 | undefined, enough = false
           for (const lens of lenses) {
-            const seen = sighting(lens, point)
-            if (!seen) continue
+            const seen = sighting(lens, point, surfaces())
+            if (!seen || seen === 'hidden') continue
             if (seen === 'blocked') { blocked = lens.pose.position; continue }
             if (seen === 'uncertain') continue
             if (seen === 'supported' || (first && sideView(point, first, lens.pose.position))) {
@@ -151,32 +175,41 @@ export function rescanPatches(
         return { title: 'Room map changed', detail: 'Skip to pick a new spot.', changed: true }
       }
       let blocked = target.need === 'obstructed' ? target.origin : undefined
-      let unsure = false
-      let first: Vec3 | undefined
-      let angles = false
+      let unsure = false, obstructed = false
+      let first: PhotoLens | undefined, second: PhotoLens | undefined
+      // The anchor view can itself become occluded as the room map grows.
+      const anchor = target.need === 'angle' && target.origin && !hidden(target.origin, target.point, surfaces())
+        ? target.origin : undefined
       for (const lens of lenses) {
-        if (lens.requested === undefined || lens.requested <= target.since) continue
-        const seen = sighting(lens, target.point)
+        if (lens.requested === undefined || !Number.isSafeInteger(lens.requested) || lens.requested <= target.since) continue
+        const seen = sighting(lens, target.point, surfaces())
         if (!seen) continue
+        if (seen === 'hidden') { obstructed = true; continue }
         if (seen === 'blocked') { blocked ??= lens.pose.position; continue }
         if (seen === 'uncertain' || (blocked && seen !== 'supported')) { unsure = true; continue }
         if (blocked && !sideView(target.point, blocked, lens.pose.position)) continue
-        if (target.origin && !sideView(target.point, target.origin, lens.pose.position)) continue
+        if (anchor && !sideView(target.point, anchor, lens.pose.position)) continue
         // A registered sample outweighs projections, even if its upload
         // arrived later. Do not lose a new occlusion behind an old photo.
         if (seen === 'supported') return {
           title: target.need === 'angle' ? 'Second angle saved' : 'Photo saved',
-          detail: target.label + ' · Photo and depth agree', done: true, evidence: 'depth',
+          detail: target.label + ' · Photo and depth agree', done: true, evidence: 'depth', photo: photoNumber(lens),
         }
-        angles ||= target.need === 'angle' || (!!first && sideView(target.point, first, lens.pose.position))
-        first ??= lens.pose.position
+        if (anchor || (first && first.requested !== lens.requested && sideView(target.point, first.pose.position, lens.pose.position)))
+          second ??= lens
+        first ??= lens
+      }
+      if (second && !blocked) return {
+        title: 'Second angle saved',
+        detail: target.label + ' · In frame, depth unverified',
+        done: true, evidence: 'angles', photo: photoNumber(second),
       }
       if (first && !blocked) return {
-        title: angles ? 'Second angle saved' : 'Photo saved',
-        detail: target.label + ' · In frame, depth unverified',
-        done: true, evidence: angles ? 'angles' : 'image', direction: cue(pose, { ...target, origin: first }),
+        title: cue(pose, { ...target, origin: first.pose.position }),
+        detail: target.label + ' · Need side view',
+        evidence: 'image', photo: photoNumber(first),
       }
-      const reason = unsure ? 'Depth unclear' : blocked ? 'View blocked' : target.need === 'angle' ? 'Need side view' : 'Need photo'
+      const reason = unsure ? 'Depth unclear' : blocked || obstructed ? 'View blocked' : anchor ? 'Need side view' : 'Need photo'
       return { title: cue(pose, blocked ? { ...target, origin: blocked } : target), detail: target.label + ' · ' + reason }
     },
   }

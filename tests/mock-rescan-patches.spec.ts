@@ -17,6 +17,7 @@ test('camera and XR card agree on which patch needs another view and when it was
     const { AROverlay } = await mod('ui/overlay.ts') as typeof import('../src/ui/overlay')
     const { readWalk } = await mod('ar/xr-walk-hud.ts') as typeof import('../src/ar/xr-walk-hud')
     const { RoomPhotoViews } = await mod('capture/room-photo-views.ts') as typeof import('../src/capture/room-photo-views')
+    const { coverageDepth } = await mod('capture/coverage-depth.ts') as typeof import('../src/capture/coverage-depth')
     const idle = () => {}
     const cam = mountCamera(document, document.querySelector('main')!, {
       sending:idle, things:idle, more:idle, thing:idle, bubble:idle, cancelAdding:idle,
@@ -43,9 +44,13 @@ test('camera and XR card agree on which patch needs another view and when it was
       ], you:{x:2.5,y:2.5,heading:[0,-1]},
     }, { state:'live' }, performance.now())
     let requested = 0
-    const photo = (x: number) => views.accept({pose:pose(x), scaleMode:'webxr-metric', requested:++requested, epoch,
-      arRunId:'run',intrinsics:{width:1280,height:960,fovYDeg:60}},epoch,'run')
-    photo(0)
+    const lens = {width:1280,height:960,fx:830,fy:830,cx:640,cy:480}
+    const depth = coverageDepth({width:128,height:96,meters:new Float32Array(128*96).fill(4),
+      registration:'color-frame',intrinsics:lens}, lens)
+    const photo = (x: number, registered = false) => views.accept({pose:pose(x), scaleMode:'webxr-metric',
+      index:requested, requested:++requested, epoch, coverageDepth:registered ? depth : undefined,
+      arRunId:'run',intrinsics:{...lens,fovYDeg:60}},epoch,'run')
+    photo(6)
     const guide = mountRescanGuide(cam.element, () => ({
       scope:'run-'+epoch, walkKey:'walk', tracking:true, tags:[], gap:null, captureIndex:0, seen:requested,
       patches:views.patches([wall],epoch,'run',requested,pose()),
@@ -54,7 +59,9 @@ test('camera and XR card agree on which patch needs another view and when it was
     overlay.frame()
     Object.assign(window,{ fixtureStep:(action: string) => {
       if (action==='wrong') photo(6)
+      if (action==='first') photo(0)
       if (action==='side') photo(.45)
+      if (action==='depth') photo(.45,true)
       if (action==='reset') epoch++
       guide.update()
       overlay.frame()
@@ -71,18 +78,26 @@ test('camera and XR card agree on which patch needs another view and when it was
   const guideRect = await guide.boundingBox()
   const controlsRect = await page.locator('#scan-more-btn').boundingBox()
   expect(guideRect!.y + guideRect!.height).toBeLessThan(controlsRect!.y)
-  await expect(guide).toContainText('Need side view')
+  await expect(guide).toContainText('Need photo')
   await expect(guide.getByRole('button',{name:'Skip'})).toBeVisible()
   expect((await step('wrong')).guide).toBe('skippable')
+  await expect(reticle).toBeVisible()
+  expect((await step('first')).guide).toBe('skippable')
+  await expect(guide).toHaveAttribute('data-evidence','image')
+  await expect(guide).toContainText('Need side view · Photo 3')
+  await expect(guide.getByRole('button',{name:'Next'})).toHaveCount(0)
   await expect(reticle).toBeVisible()
   await page.screenshot({path:info.outputPath('target.png')})
   const result = await step('side')
   expect(result.guide).toBe('done')
   expect(result.coach).toBe('Second angle saved')
-  expect(result.context).toContain('depth unverified')
+  expect(result.context).toContain('depth unverified · Photo 4')
   await expect(guide).toHaveAttribute('data-evidence','angles')
   await expect(guide.locator('.fp-guide-proof')).toHaveText('Two views')
   await expect(reticle).toBeHidden()
+  await page.screenshot({path:info.outputPath('angles.png')})
+  expect((await step('depth')).context).toContain('Photo and depth agree · Photo 5')
+  await expect(guide.locator('.fp-guide-proof')).toHaveText('Depth verified')
   await page.screenshot({path:info.outputPath('verified.png')})
   await guide.getByRole('button',{name:'Next'}).tap()
   expect((await step('reset')).coach).toBe('Tracking changed')

@@ -125,11 +125,78 @@ test('a previously empty guide can discover a new gap when the first usable phot
   assert.equal(guide.update(read())!.patch,undefined)
   take({pose:pose(6)})
   assert.equal(guide.update(read())!.patch?.planeId,'wall-a')
-  take({pose:pose(.4)})
+  take({pose:pose(.4), index: 41})
+  const projection = guide.update(read())!
+  assert.equal(projection.done,false)
+  assert.deepEqual(projection.progress, { target:'wall', state:'pending' })
+  assert.equal(projection.patch?.planeId,'wall-a')
+  assert.match(projection.detail,/Need side view · Photo 42/)
+  take({pose:pose(.41), index: 42})
+  assert.equal(guide.update(read())!.done,false)
+  take({pose:pose(), index: 43})
   assert.equal(guide.update(read())!.done,true)
+  assert.deepEqual(guide.update(read())!.progress, { target:'wall', state:'angles' })
+  assert.match(guide.update(read())!.detail,/Photo 44/)
   const another = setup()
   another.take({ coverageDepth:depth(4) })
   assert.equal(another.guide.update(another.read())!.patch,undefined)
+})
+
+test('a new measured partition vetoes two projected photos of a farther target including the old anchor', () => {
+  const { take, read, guide } = setup()
+  take()
+  const target = guide.update(read())!.patch
+  assert.equal(target?.need,'angle')
+  const barrier = wall('partition',0,-2)
+  take({pose:pose(.4)})
+  const blocked = guide.update(read([...room, barrier]))!
+  assert.match(blocked.detail,/View blocked/)
+  assert.equal(blocked.done,false)
+  assert.equal(blocked.patch,target)
+  // Moving the partition just past the new sightline exposes the second
+  // view alone. The first camera still sees the partition at x = -.3.
+  const half = wall('partition',-1.2,-2)
+  const one = guide.update(read([...room,half]))!
+  assert.equal(one.evidence,'image')
+  assert.equal(one.done,false)
+  assert.equal(guide.update(read([...room, wall('partition',0,-6)]))!.done,true)
+  assert.equal(guide.update(read([...room, {...barrier, epoch: 1}]))!.done,true)
+  assert.deepEqual(guide.update(read([barrier]))!.progress,{target:'wall',state:'changed'})
+})
+
+test('a foreground edge in the registered depth cell cannot confirm the wall behind it', () => {
+  const { take, read, guide } = setup()
+  take({pose:pose(6)})
+  assert.equal(guide.update(read())!.patch?.need,'frame')
+  const meters = new Float32Array(128*96).fill(4)
+  // Every cross straddles an edge. The farthest of the five samples is
+  // exactly at the wall, but another sample is three metres closer.
+  for (let i=0; i<meters.length; i+=2) meters[i] = 1
+  const mixed = coverageDepth({meters,width:128,height:96,registration:'color-frame',intrinsics:lens},lens)!
+  assert.ok(mixed.farthest.every(mm => mm === 4000))
+  take({coverageDepth:mixed})
+  const pending = guide.update(read())!
+  assert.equal(pending.done,false)
+  assert.match(pending.detail,/Depth unclear/)
+  take({pose:pose(.4),coverageDepth:depth(4),index:8})
+  const done = guide.update(read())!
+  assert.deepEqual(done.progress,{target:'wall',state:'support'})
+  assert.match(done.detail,/Photo 9/)
+  assert.equal(guide.update({...read(),tracking:false})!.progress,undefined)
+})
+
+test('receipt ages and counts are local to the acknowledged run and epoch, including blurry uploads', () => {
+  const views = new RoomPhotoViews()
+  const empty = {acceptedPhotos:0,lastAcceptedAgeMs:null}
+  const photo = {pose:pose(), epoch:2, arRunId:'run', intrinsics:lens}
+  views.accept(photo,2,'run',50)
+  views.accept({...photo,motionBlurPx:50},2,'run',70)
+  views.accept({...photo,epoch:1},2,'run',90)
+  assert.deepEqual(views.receipts(2,'run',120),{acceptedPhotos:2,lastAcceptedAgeMs:50})
+  assert.deepEqual(views.receipts(3,'run',120),empty)
+  assert.deepEqual(views.receipts(2,'other',120),empty)
+  views.reset()
+  assert.deepEqual(views.receipts(2,'run',120),empty)
 })
 
 test('a tile request survives a changing grid origin, ignores other tiles and stops on a map reset', () => {

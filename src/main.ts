@@ -28,7 +28,7 @@ import { roomCoverage, type RoomCoverage } from './capture/room-coverage'
 import { mountRescanGuide } from './ui/fp/rescan-guide.ts'
 import './ui/fp/rescan-guide.css'
 import { mountSceneCompanion } from './agents/scene-companion.ts'
-import { walkReview } from './agents/scene-client.ts'
+import { walkReview, type CaptureDiagnostic } from './agents/scene-client.ts'
 import { connectWalkTags, readWalkTags, walkTag, type WalkTag } from './ar/walk-tags.ts'
 import { walkFocus } from './ar/walk-focus.ts'
 import { finishMarkReady, placeSync } from './ui/place-sync.ts'
@@ -685,6 +685,7 @@ async function main() {
   let guideGrid: FootprintSnapshot | undefined
   /** When the camera started: the Recording timer's zero. Null until AR runs. */
   let walkStartedAt: number | null = null
+  let lastUsablePose: { epoch: number; at: number } | undefined
   let walkCompanion: ReturnType<typeof mountSceneCompanion> | undefined
   let rescanGuide: ReturnType<typeof mountRescanGuide> | undefined
   /** The floor the tiles are seen on, from the scanner tick's ground estimate. */
@@ -3867,7 +3868,17 @@ async function main() {
             webMapPoints: webMapPoints(), cameraTimedOut: facts.cameraTimedOut,
             pending: unread + Number(captureInFlight), resets: facts.frameShifts }
         }
-        return { ...review, walkLabels, beforeSave, spatial: tracking ? focus.snapshot().spatial : {} }
+        // Recheck the pinned patch now, rather than reporting an old HUD
+        // state after a room revision or an acknowledgement between ticks.
+        const progress = tracking ? rescanGuide?.update() : undefined
+        const epoch = scanFrameEpochs.currentEpoch
+        const now = performance.now()
+        const capture: CaptureDiagnostic = {
+          epoch, ...roomPhotoViews.receipts(epoch, store.arRunId, now),
+          poseAgeMs: tracking && lastUsablePose?.epoch === epoch ? Math.round(now - lastUsablePose.at) : null,
+          target: progress?.target ?? null, state: progress?.state ?? 'unknown',
+        }
+        return { ...review, capture, walkLabels, beforeSave, spatial: tracking ? focus.snapshot().spatial : {} }
       },
       onAction: id => {
         if (id === 'things') walkActions.things()
@@ -3958,8 +3969,9 @@ async function main() {
     // Keep the frame boundary with the pose. The provider may still report
     // isTracking() during a loss, before the next origin has been recovered.
     if (trackingUsable && provider.isTracking() && poseIsFinite(frame.pose) && !held) {
+      lastUsablePose = { epoch: frame.epoch, at: performance.now() }
       poseHistory.push({ ...frame.pose, epoch: frame.epoch })
-    }
+    } else lastUsablePose = undefined
     const firstPose = geoSession.startedAt === null
     geoSession.onFrame(frame.pose, trackingUsable && !held)
     if (firstPose && geoSession.startedAt !== null && !readOnlyScanner && !endingScan && !arStopped) locationWatch.begin(geoSession.startedAt)

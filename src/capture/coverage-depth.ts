@@ -7,6 +7,8 @@ export interface CoverageDepth {
   width: number
   height: number
   farthest: Uint16Array
+  /** One bit per cell. A foreground edge cannot confirm the surface behind it. */
+  mixed: Uint8Array
   lens: CameraIntrinsics
 }
 
@@ -18,24 +20,28 @@ export function coverageDepth(depth: RawDepth, lens: CameraIntrinsics): Coverage
       lens.fx <= 0 || lens.fy <= 0 || lens.width <= 1 || lens.height <= 1 ||
       lens.cx < 0 || lens.cx >= lens.width || lens.cy < 0 || lens.cy >= lens.height ||
       Math.abs(w*lens.height/(h*lens.width)-1) > .02) return
-  // At most 2 KiB per view. Check a cross of five pixels in each cell. A hole
+  // At most 2176 bytes per view. Check a cross of five pixels in each cell. A hole
   // or a background sample means we cannot confidently call this cell blocked.
   const width = Math.min(32, Math.floor(w/3)), height = Math.min(32, Math.floor(h/3))
   if (width < 4 || height < 4) return
   const farthest = new Uint16Array(width*height)
+  const mixed = new Uint8Array(Math.ceil(width*height/8))
   const dx = Math.max(1, Math.floor(w/width*.35)), dy = Math.max(1, Math.floor(h/height*.35))*w
   const offsets = [0,-dx,dx,-dy,dy]
   for (let y=0; y<height; y++) for (let x=0; x<width; x++) {
     const index = Math.floor((y+.5)*h/height)*w + Math.floor((x+.5)*w/width)
-    let max = 0
+    let max = 0, min = Infinity
     for (const offset of offsets) {
       const m = meters[index+offset]!
       if (!(m >= .12 && m <= 16)) { max = 0; break }
       max = Math.max(max,m)
+      min = Math.min(min,m)
     }
-    farthest[y*width+x] = Math.ceil(max*1000)
+    const cell = y*width+x
+    farthest[cell] = Math.ceil(max*1000)
+    if (max - min > Math.max(.08,.03*min)) mixed[cell >> 3] |= 1 << (cell & 7)
   }
-  return { width, height, farthest, lens: { ...lens } }
+  return { width, height, farthest, mixed, lens: { ...lens } }
 }
 
 /** Only reject a view if the target and its neighbors are all well behind a foreground surface. */

@@ -1,6 +1,7 @@
 import type { RoomCoverage } from './room-coverage.ts'
 import { guideTileState, nextGuideTile, type FootprintSnapshot, type GapDirection, type GuideTile } from './footprint-tiles.ts'
 import type { PatchSource, RescanPatch } from './rescan-patches.ts'
+import type { CaptureDiagnostic } from '../agents/scene-client.ts'
 
 export type GuideTag = {
   key: string
@@ -39,7 +40,7 @@ type Goal =
   | { type: 'find'; kind: string; count: number }
   | { type: 'check'; tag: GuideTag; since: number }
   | { type: 'surface'; surface: Surface; since?: number }
-  | { type: 'patch'; patch: RescanPatch; confirm?: boolean; single?: boolean }
+  | { type: 'patch'; patch: RescanPatch }
   | { type: 'tile'; tile: GuideTile }
   | { type: 'practice' }
   | { type: 'parallax' }
@@ -58,7 +59,17 @@ const surfaces = {
 const capital = (word: string) => word.charAt(0).toUpperCase() + word.slice(1)
 const result = (title: string, detail: string, keys: string[] = [], done = false, canSkip = false) =>
   ({ title, detail, keys, done, canSkip, nextTip: false })
-type GuideView = ReturnType<typeof result> & { evidence?: 'depth' | 'angles' | 'object' | 'image' | 'map', target?: GuideTarget, patch?: RescanPatch, tile?: GuideTile }
+type GuideView = ReturnType<typeof result> & {
+  evidence?: 'depth' | 'angles' | 'object' | 'image' | 'map'
+  target?: GuideTarget
+  patch?: RescanPatch
+  tile?: GuideTile
+  progress?: Pick<CaptureDiagnostic, 'target' | 'state'>
+}
+
+function category(label: string) {
+  return label === 'floor' || label === 'wall' || label === 'ceiling' ? label : 'object'
+}
 
 // Rehearsal steps are advanced by the wearer. No pose counts as a photo or a measured surface.
 const practice = [
@@ -128,7 +139,7 @@ export class RescanGuide {
     if (skipSurface && this.goal?.type === 'parallax') this.skipMap = true
     if (skipSurface && this.goal?.type === 'surface') this.deferred.add(this.goal.surface)
     if (this.goal?.type === 'check') this.checked.add(this.goal.tag.key)
-    if (this.goal?.type === 'patch' && (skipSurface || !this.goal.single)) this.visitedPatches.add(this.goal.patch.key)
+    if (this.goal?.type === 'patch') this.visitedPatches.add(this.goal.patch.key)
     if (skipSurface && this.goal?.type === 'tile') this.skippedTiles.add(this.goal.tile.col + ',' + this.goal.tile.row)
     this.goal = undefined
   }
@@ -176,11 +187,14 @@ export class RescanGuide {
         const [name, hint] = surfaces[goal.surface]
         const count = sample.planes?.[goal.surface]
         if (count === undefined) return result('Guide paused', 'Waiting for room surfaces.', [], false, true)
-        if (!count) return result(hint, name + ' not detected yet.', [], false, true)
+        const target = category(name.toLowerCase())
+        if (!count) return { ...result(hint, name + ' not detected yet.', [], false, true),
+          progress: { target, state: 'pending' } }
         if (goal.since !== undefined && !sample.trackingOnly) {
           const patch = sample.patches?.locate?.(name.toLowerCase(), goal.since)
-          if (!patch) return result(name + ' detected', 'Waiting for a mapped spot and a photo.', [], false, true)
-          this.goal = { type: 'patch', patch, confirm: true }
+          if (!patch) return { ...result(name + ' detected', 'Waiting for a mapped spot and a photo.', [], false, true),
+            progress: { target, state: 'pending' } }
+          this.goal = { type: 'patch', patch }
           return this.update(sample)
         }
         return { ...result(name + ' detected', name + ' planes · 0 → ' + count, [], true), evidence: 'map' }
@@ -222,13 +236,14 @@ export class RescanGuide {
       case 'patch': {
         const view = sample.patches?.check(goal.patch)
         if (!view) return result('Guide paused', 'Waiting for room photos.', [], false, true)
-        goal.single = view.evidence === 'image'
-        if (goal.confirm && goal.single) {
-          return { ...result(view.direction ?? 'Hold still to find the spot.', goal.patch.label + ' · 1 photo, need another angle', [], false, true),
-            evidence: 'image', patch: goal.patch }
+        const detail = capital(view.detail) + (view.photo === undefined ? '' : ' · Photo ' + view.photo)
+        return {
+          ...result(view.title, detail, [], !!view.done, !view.done),
+          evidence: view.evidence,
+          patch: view.done || view.changed ? undefined : goal.patch,
+          progress: { target: category(goal.patch.label), state: view.changed ? 'changed'
+            : view.evidence === 'depth' ? 'support' : view.evidence === 'angles' ? 'angles' : 'pending' },
         }
-        const status = { ...result(view.title, view.detail, [], !!view.done, !view.done), evidence: view.evidence }
-        return view.done || view.changed ? status : { ...status, patch: goal.patch }
       }
       case 'tile': {
         const state = sample.footprint && guideTileState(sample.footprint, goal.tile)

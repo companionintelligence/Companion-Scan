@@ -54,3 +54,16 @@ All three estimators used the same two retained endpoints per gap. Linear interp
 Linear placed 75 of 270 withheld cameras within 25 mm. Smooth placed 259 and pace placed 270. Each abstained at all 180 control slots. The identical angular schedule across rooms gave 2.69° p95 rotation error for linear and 0.32° for both curves.
 
 **Limits.** Office informed the pace experiment. Five [independent synthetic paths](../../tests/unit/node/continuous_walk.test.ts) used a different clock and integrated turn rates. Pace cut the p95 position error on two turns from 18.4 to 3.2 mm and from 26.8 to 8.2 mm. It left three large errors unchanged. An S-bend reached 26.7 mm, varying speed reached 28.7 mm and a hidden slowdown reached 42.2 mm. A smooth path can look convincing when a person stopped during a dropout. Require independent image evidence before trusting a new pose in an actual room.
+
+## Compare the same wall request on two scanner builds
+
+Serve the older checkout and the candidate with Vite on separate loopback ports. Run the [paired HUD replay](../../tests/support/replay-guided-walk.mjs) in the candidate checkout with local Playwright Chromium installed.
+
+~~~sh
+node tests/support/replay-guided-walk.mjs "$ROOMS" "$WORK/walks" "$WORK/guided" \
+  https://127.0.0.1:25873 https://127.0.0.1:25872
+~~~
+
+The replay chooses one wall inset per room that projects near the middle of a saved image. It feeds both builds the same simulated planes, first pose and subsequent photo acknowledgement. Check the frame index, hash, target, completion flag and reticle visibility in `result.json` and the paired screenshots in each room. The photo number shown by the guide is the saved index plus one. Black regions in the RGB image have no source texture.
+
+All nine selected cases advanced after one projection in the original build. In the candidate all nine kept the marker and requested another view. This measures the first cue only. The [mock HUD check](../../tests/mock-rescan-patches.spec.ts) follows a second angle and a registered depth sample. The [patch tests](../../tests/unit/node/rescan_patches.test.ts) exercise foreground edges, intervening walls and tracking changes. Two projected views still leave depth unverified.
