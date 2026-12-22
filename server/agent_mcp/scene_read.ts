@@ -39,14 +39,20 @@ export const sceneOutput = {
   notes: z.array(z.string()),
 }
 
-const NUMBER = /^-?\d+(?:\.\d+)?$/
+/** A plain decimal with no leading zero, so that the number sent reads as what was typed. */
+const NUMBER = /^-?(?:0|[1-9]\d*)(?:\.\d+)?$/
+/** The most digits a JSON number keeps exactly. A longer one would reach the agent rounded. */
+const DIGITS_MAX = 15
 
-/** A state value as the agent may see it: true, false or a number. Anything else is a person's text and is withheld (null). */
+/**
+ * A state value as the agent may see it: true, false or a number. Anything else is a person's text and is withheld
+ * (null). So is a number that would change on the way: "0042" would arrive as 42 and a 20-digit serial rounded.
+ */
 function stateValueForAgent(value: string): boolean | number | null {
   const word = value.trim().toLowerCase()
   if (word === 'true' || word === 'false') return word === 'true'
-  const number = NUMBER.test(word) ? Number(word) : NaN
-  return Number.isFinite(number) ? number : null
+  if (!NUMBER.test(word) || word.replace(/[-.]/g, '').replace(/^0+/, '').length > DIGITS_MAX) return null
+  return Number(word)
 }
 
 export function sceneGraphForAgent(place: string, graph: SceneGraph, query: SceneGraphQuery) {

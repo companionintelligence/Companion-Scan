@@ -82,6 +82,9 @@ function reviewedScene(): SceneGraph {
   edit({ op: 'state', id: monitor, key: 'brightness', value: '72.5' })
   edit({ op: 'state', id: monitor, key: 'offset', value: '-3' })
   edit({ op: 'state', id: monitor, key: 'version', value: '1.2.3' })
+  // Numbers that would change on the way: the agent would read 42 and 12345678901234567000.
+  edit({ op: 'state', id: monitor, key: 'code', value: '0042' })
+  edit({ op: 'state', id: monitor, key: 'serial', value: '12345678901234567890' })
   edit({ op: 'annotate', id: monitor, kind: 'note', title: NOTE, offset: { x: 0, y: 0.4, z: 0 } })
   edit({ op: 'annotate', id: monitor, kind: 'label', title: LABEL, offset: { x: 0.45, y: 0, z: 0 } })
   edit({ op: 'annotate', id: monitor, kind: 'dashboard', title: DASHBOARD, offset: { x: 0, y: -0.4, z: 0 } })
@@ -169,6 +172,8 @@ test('query_scene_graph still gives object names, review flags, overlay kinds, s
     brightness: 72.5,
     offset: -3,
     version: null,
+    code: null,
+    serial: null,
   })
   assert(monitor.state.every((s) => s.observedAt === '2026-12-02T09:00:00.000Z'), 'each state keeps its date')
   assertEquals(output.relations.length, 1)
