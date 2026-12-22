@@ -1,6 +1,7 @@
 """No checkpoint downloads. Registration needs the optional OpenCV runtime."""
 import hashlib
 import io
+import os
 from pathlib import Path
 import sys
 import threading
@@ -11,7 +12,7 @@ import numpy as np
 from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts"))
-from grounded_sam2_worker import PhotoEmbeddings, detect_batch, encode_instance, staged_detail
+from grounded_sam2_worker import PhotoEmbeddings, _configure_registration, detect_batch, encode_instance, staged_detail
 from mask_recovery import (_can_add, _can_refine, _can_segment, _detail, _foliage, _local_tracks, _packed,
                            _refine, _resolve_shape, _terrain_needed, apply, bitmap, detail_crops,
                            foliage_crop, inspect_crop, retry_queries, revisit, select,
@@ -30,6 +31,16 @@ def frame(name, raw, *items):
 
 
 class MaskRecoveryTests(unittest.TestCase):
+    def test_dedicated_worker_disables_nested_threads_but_respects_user_setting(self):
+        cv2 = Mock()
+        with patch.dict(os.environ, {"OPENCV_FOR_THREADS_NUM": "2"}):
+            _configure_registration(cv2, 5)
+        with patch.dict(os.environ, clear=True):
+            _configure_registration(cv2, 1)
+            cv2.setNumThreads.assert_not_called()
+            _configure_registration(cv2, 5)
+            cv2.setNumThreads.assert_called_once_with(0)
+
     def test_detail_crops_need_direct_context_and_bounded_staging(self):
         pipe = item("pipe", 112, 20, 15, 140)
         side = item("pipe", 2, 20, 10, 150)

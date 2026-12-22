@@ -70,10 +70,12 @@ crop, registration, mask and capacity guards.
   log the detector skips broad proposals that cover the foreground again.
   The optional SAM feature cache belongs to one job, with a 96 MiB limit
   on retained tensor storage.
-  The dedicated worker normally runs OpenCV single-threaded and schedules
-  up to three independent views at once. Setting
-  `OPENCV_FOR_THREADS_NUM` leaves OpenCV thread configuration to the host.
-  Detector calls, SAM calls, file reads and mask decisions stay serial.
+  For a multi-photo job the dedicated worker disables parallel regions in
+  OpenCV, then prepares features and matches up to three independent views
+  at once. Setting `OPENCV_FOR_THREADS_NUM` leaves OpenCV thread configuration
+  to the host. The worker avoids scheduling views in parallel when OpenCV
+  reports multiple threads. Detector calls, SAM calls, file reads and mask
+  decisions stay serial.
 
 ## Vegetation replay
 
@@ -197,13 +199,17 @@ Compared with `7c925696`, the 44-scene replay kept all 570 baseline hits
 and recovered eight more checks out of 600. Those were two pipes, one moss
 detail, a tree, a rail, a rock and two disambiguated shapes. The moss and
 tree added previously unseen groups, giving 173 of 176. All 1,885 original
-mask outlines survived. The remaining 22 misses include a group annotated as a crate where the
-detector reported a box. The scorer still counts those as misses.
+mask outlines survived. The remaining 22 misses include four views annotated
+as a crate where the detector reported a box. The scorer still counts those
+as misses.
 
 Both sides reused the same first-pass masks for 220 photos and ran the
-follow-up models on Apple MPS. Alternating the order per scene, recovery
-took 49.64 seconds before and 51.63 seconds after. Detector calls rose
-from 52 to 53 and SAM batches rose from 77 to 81.
+follow-up models on Apple MPS. Before the worker threading fix, an
+alternating-order replay took 49.64 seconds at baseline and 51.63 seconds
+with the extra checks. Detector calls rose from 52 to 53 and SAM batches
+rose from 77 to 81. An additional replay with the model responses frozen
+verified that the threaded worker preserved every mask, score and review
+field on all 220 photos.
 This is a recovery benchmark on known scenes. It cannot establish production
 latency, precision on unmarked objects or generalization to new scenes.
 
