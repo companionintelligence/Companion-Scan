@@ -165,8 +165,13 @@ node --test --test-name-pattern='RGB-D localization' tests/unit/server/scan_tags
 node --test tests/unit/server/vps_rgbd.test.ts
 ```
 
-Optionally set `VPS_RGBD_MASKS` to the matching Grounded SAM 2 result and `SCAN_TAG_RESULTS`
-to an existing output directory. The test copies the evidence with temporary scan and session
+To replay the scene graph, set `VPS_RGBD_MASKS` to `masks.json` from the
+[scan tag queue test](scan-tags.md#real-scan-test) and keep `masks.json.keyframes.jsonl`
+beside it. The queue stamps each upload with its receipt time. [The replay test](../../tests/unit/server/scan_tags.test.ts)
+checks the original record, photo and depth digests. Regenerate older queue results missing the
+paired log. Direct worker results can use the original fixture log if their digests match.
+Set `SCENE_GRAPH_REPLAY=1` and `SCAN_TAG_RESULTS` to a fresh output directory.
+The test copies the evidence with temporary scan and session
 IDs and sets an **invented** map anchor at 1° N, 1° E for GLB/GeoJSON agreement. Reference and
 query images are disjoint but come from one walk. Ground truth supplies reference poses, simulated
 device motion and error scoring. A production pilot still needs independent visits, realistic tracking
