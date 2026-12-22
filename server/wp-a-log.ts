@@ -30,6 +30,28 @@ export function redactTokens(text: string): string {
   return text.replace(/([?&#](?:access_token|token|code|state|session)=)[^&\s"'<>#),\]}]*/gi, '$1[redacted]')
 }
 
+/**
+ * C0 controls, DEL and C1 controls: the characters that end a line or drive a terminal (ESC starts a cursor move). Also
+ * the Unicode line and paragraph separators (U+2028, U+2029), which an editor or a web log viewer breaks a line at, and
+ * the bidi marks, embeddings, overrides and isolates (U+061C, U+200E, U+200F, U+202A to U+202E, U+2066 to U+2069), which
+ * make what follows them on the line display in another order.
+ */
+const CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069]/g
+const SHORT_ESCAPES: Readonly<Record<string, string>> = { '\n': '\\n', '\r': '\\r', '\t': '\\t' }
+
+/**
+ * Caller text made safe to print inside one server log line. Every character CONTROL_CHARS names is written as an
+ * escape: `\n`, `\r` or `\t` where it has one, otherwise `\u001b`, `\u2028` and the like. So one call prints one line.
+ * The text cannot start a forged line, move the terminal's cursor, recolour what follows or reorder it. Everything else
+ * is kept as it is. Non-text input is printed as `String()` prints it, as a template literal would.
+ */
+export function escapeControlChars(value: unknown): string {
+  return String(value).replace(
+    CONTROL_CHARS,
+    (ch) => SHORT_ESCAPES[ch] ?? `\\u${ch.charCodeAt(0).toString(16).padStart(4, '0')}`,
+  )
+}
+
 /** A client-reported page URL without its query string or fragment. Non-text input gives undefined. */
 export function pageUrlWithoutQuery(url: unknown): string | undefined {
   return typeof url === 'string' ? url.split(/[?#]/, 1)[0] : undefined

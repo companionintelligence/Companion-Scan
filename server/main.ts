@@ -150,7 +150,7 @@ import { HUB_APP_HOST_VARIABLES, hostAllowlist, hostGuard, hubAllowedHosts } fro
 import { ingestUploadFailure, type StreamedForm, streamFormToDisk } from './multipart_stream.ts'
 import { createIngestSlots, INGEST_MAX_CONCURRENT_ENV, ingestSlotGuard, ingestSlotLimit } from './ingest_slots.ts'
 import { API_SERVER_OPTIONS } from './http_server_options.ts'
-import { jsonWithoutServerPaths, redactedRequestLogger, withoutServerPaths } from './wp-a-log.ts'
+import { escapeControlChars, jsonWithoutServerPaths, redactedRequestLogger, withoutServerPaths } from './wp-a-log.ts'
 import { rewriteEditorPath, staticCacheControl } from './wp-a-static.ts'
 import {
   appendClientLog,
@@ -1027,13 +1027,13 @@ app.use(
   cors({
     origin: (origin, c) => {
       if (process.env.DEBUG_CORS === '1') {
-        console.log(`[server] CORS check: origin=${origin}, prefix=${ALLOWED_ORIGIN_PREFIX}`)
+        console.log(`[server] CORS check: origin=${escapeControlChars(origin)}, prefix=${ALLOWED_ORIGIN_PREFIX}`)
       }
       if (!origin) return ALLOWED_ORIGIN_PREFIX
       if (isAllowedOrigin(origin) || isOwnHttpsPage(origin, c.req.url)) {
         return origin
       }
-      console.warn(`[server] CORS rejected origin: ${origin}`)
+      console.warn(`[server] CORS rejected origin: ${escapeControlChars(origin)}`)
       return ''
     },
     allowMethods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
@@ -1386,7 +1386,8 @@ function isDecodeError(err: unknown): boolean {
 const clientLogLimiter = new HitLimiter(60, 60_000)
 // Most entries one POST may carry (the phone relay buffers 50 per flush), and the size at which
 // client-logs.jsonl rotates to client-logs.jsonl.1. Both take an env override. The fixed limits (a 16 KiB
-// body, a 1000-character msg, a 2000-character stack, a 256-character user agent) are in wp-a-client-logs.ts.
+// body, a 16-character level, a 1000-character msg, a 2000-character stack, a 256-character user agent) are in
+// wp-a-client-logs.ts.
 const CLIENT_LOG_MAX_ENTRIES = Number(process.env.CLIENT_LOG_MAX_ENTRIES ?? '') || CLIENT_LOG_DEFAULT_MAX_ENTRIES
 const CLIENT_LOGS_MAX_BYTES = Number(process.env.CLIENT_LOGS_MAX_BYTES ?? '') || CLIENT_LOGS_DEFAULT_MAX_BYTES
 
@@ -1394,7 +1395,8 @@ const CLIENT_LOGS_MAX_BYTES = Number(process.env.CLIENT_LOGS_MAX_BYTES ?? '') ||
  * POST /client-logs, rate limited per connection. A body over 16 KiB is refused with 413, and so is a
  * batch of more than CLIENT_LOG_MAX_ENTRIES entries. Each entry becomes one line of client-logs.jsonl
  * and one event on /events. The page URL is kept without its query, and token-like text in msg and
- * stack is blanked, because those records are written to disk and broadcast.
+ * stack is blanked, because those records are written to disk and broadcast. The console line escapes
+ * control characters in level and msg, so an entry prints as one line and cannot drive the terminal.
  */
 app.post('/client-logs', async (c) => {
   const now = Date.now()
@@ -1422,12 +1424,15 @@ app.post('/client-logs', async (c) => {
 
   const ipTag = ip.includes('.') ? ip.split('.').pop()! : ip
   const records = body.entries.map((entry) => clientLogRecord(entry, { now, ua: body.ua, ip: ipTag }))
-  for (const record of records) console.log(`[client ${ipTag}] ${record.level} ${record.msg}`)
+  for (const record of records) console.log(`[client ${ipTag}] ${escapeControlChars(record.level)} ${escapeControlChars(record.msg)}`)
   if (records.length > 0) {
     try {
+      // JSON.stringify escapes C0 controls but writes DEL, the C1 controls and the Unicode line separators as they are.
+      // A file that is tailed in a terminal would pass them on. Escaped after it, each is a `\uXXXX` inside a JSON
+      // string, so the line still parses to the text as it was sent.
       await appendClientLog(
         `${SCANS_DIR}/client-logs.jsonl`,
-        records.map((record) => JSON.stringify(record) + '\n').join(''),
+        records.map((record) => escapeControlChars(JSON.stringify(record)) + '\n').join(''),
         CLIENT_LOGS_MAX_BYTES,
       )
     } catch (e) {
@@ -1557,8 +1562,8 @@ app.post('/upload-scan', async (c) => {
 
     // The detections' photo crops, each its own `crop:<objectId>` part, stored as `<name>.crops/<objectId>.jpg`; the
     // GLB's references to them are written under the name the scan gets (server/scan_crops.ts). A refused crop never
-    // refuses the scan.
-    if (cropsRefused.length > 0) console.warn(`[scan] Left out ${cropsRefused.length} crop(s) of ${safeName}: ${cropsRefused.slice(0, 5).join('; ')}`)
+    // refuses the scan. A refused part is named by its form field name, which is the caller's text.
+    if (cropsRefused.length > 0) console.warn(`[scan] Left out ${cropsRefused.length} crop(s) of ${safeName}: ${escapeControlChars(cropsRefused.slice(0, 5).join('; '))}`)
     const cropIds = new Set(crops.keys())
 
     // A scan sent again for the capture session it was made in (the Quest app's resave after a tag edit) is stored over
@@ -2422,7 +2427,7 @@ app.delete('/scans/:filename', async (c) => {
     .map((name) => fs.lstat(`${SCANS_DIR}/${name}`).then(() => true, () => false)))
   const why = held.includes(true) ? null : await SCANS.whyCannotTell(filename)
   if (why !== null) {
-    console.error(`[scan delete] ${filename} is answered 503, not as deleted: ${why}`)
+    console.error(`[scan delete] ${escapeControlChars(filename)} is answered 503, not as deleted: ${why}`)
     return c.json({ error: 'The server cannot read this scan at the moment. Try again later.' }, 503)
   }
   if (scanReplacements.isKept(filename)) {
@@ -9063,8 +9068,9 @@ async function frameObservationsForScan(scan: ScanManifest, limit: number): Prom
   // are different failures and only one of them is a bug, so say which.
   const dir = await resolveSessionDirFor(scan.sessionId)
   if (!dir) {
+    // The session id comes from the sidecar the upload sent, so it is the caller's text.
     console.warn(
-      `[frames] scan ${scan.scanId} names session '${scan.sessionId}', which has no directory under ` +
+      `[frames] scan ${scan.scanId} names session '${escapeControlChars(scan.sessionId)}', which has no directory under ` +
       `${SESSIONS_DIR}. Its keyframes are unreachable — the id is stale or was never a server session.`,
     )
     return { frames: [], total: 0 }
@@ -10332,14 +10338,14 @@ app.post('/process-scan', async (c) => {
     const found = await findFilenameBySessionId(sessionId)
     if (found) {
       targetFilename = found
-      console.log(`[process] Found target file by sessionId="${sessionId}": ${targetFilename}`)
+      console.log(`[process] Found target file by sessionId="${escapeControlChars(sessionId)}": ${escapeControlChars(targetFilename)}`)
     }
   }
 
   // No fallback to the newest scan on the server: that was anyone's scan, from any Place (F-30). A request that names
   // no scan, or a session no scan was made from, is refused.
   if (!targetFilename) {
-    console.warn(`[process] Rejecting process-scan: no scan named for action="${action}"`)
+    console.warn(`[process] Rejecting process-scan: no scan named for action="${escapeControlChars(action)}"`)
     return c.json({ error: 'Name the scan: send its filename, or the sessionId it was captured in. Export a scan first if there is none.' }, 400)
   }
 
@@ -10410,7 +10416,7 @@ app.post('/process-scan', async (c) => {
       result = `Unknown action: "${action}". Supported actions: object-count, scene-description, floor-plan, mesh-cleanup, room-segment.`
   }
 
-  console.log(`[process] action=${action} file=${filename}`)
+  console.log(`[process] action=${escapeControlChars(action)} file=${escapeControlChars(filename)}`)
   const jobId = await enqueueLegacyProcessJob(action, targetFilename).catch((err) => {
     console.error('[process] queue bridge failed:', err)
     return null
@@ -11311,7 +11317,7 @@ function rejectDisallowedWsOrigin(
 ): Response | null {
   const origin = c.req.header('origin')
   if (!origin || isAllowedOrigin(origin) || isOwnHttpsPage(origin, c.req.url)) return null
-  console.warn(`[server] WebSocket upgrade rejected for origin: ${origin}`)
+  console.warn(`[server] WebSocket upgrade rejected for origin: ${escapeControlChars(origin)}`)
   return new Response('Forbidden origin', { status: 403 })
 }
 
@@ -11450,7 +11456,7 @@ app.get('/rtc-signal', (c, next) => {
         console.log(`[rtc] superseded ${role} socket closed in room "${roomId}" — live peer kept`)
         return
       }
-      console.log(`[rtc] ${role} (${peer.peerId}) left room "${roomId}"`)
+      console.log(`[rtc] ${role} (${escapeControlChars(peer.peerId)}) left room "${roomId}"`)
       if (room.members.size === 0) {
         rtcRooms.delete(roomId)
         return
@@ -11476,10 +11482,10 @@ app.get('/rtc-signal', (c, next) => {
     // closed here rather than silently dropped — otherwise its later close event
     // would delete the peer that replaced it and wedge the room for both sides.
     if (superseded) {
-      console.log(`[rtc] ${peer.peerId} reconnected to room "${roomId}" — closing the superseded socket`)
+      console.log(`[rtc] ${escapeControlChars(peer.peerId)} reconnected to room "${roomId}" — closing the superseded socket`)
       try { superseded.ws.close() } catch { /* already gone */ }
     }
-    console.log(`[rtc] ${role} (${peer.peerId}) joined room "${roomId}"`)
+    console.log(`[rtc] ${role} (${escapeControlChars(peer.peerId)}) joined room "${roomId}"`)
 
     const announce = () => {
       // The preview handshake is FIRST and is sent only to the preview pair,
