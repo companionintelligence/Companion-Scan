@@ -224,6 +224,7 @@ import {
   RegistryUnparsableError,
   saveRegistry,
   withDerivedAreas,
+  withTextNames,
 } from './wp-a-projects.ts'
 import { type Person4DClip, runPerson4D } from './person4d/person_4d.ts'
 import {
@@ -10445,7 +10446,8 @@ async function loadProjects(forWrite = false): Promise<ProjectRecord[]> {
   if (!projects.some(project => project.projectId === DEFAULT_PROJECT.projectId)) {
     projects.unshift({ ...DEFAULT_PROJECT, floors: DEFAULT_PROJECT.floors.map(floor => ({ ...floor, rooms: [...floor.rooms] })) })
   }
-  return projects.map(withDerivedAreas)
+  // Names and addresses as text, so a Place stored with a floor named 5 can still be saved whole (placeBodyError).
+  return projects.map((project) => withDerivedAreas(withTextNames(project)))
 }
 
 /**
