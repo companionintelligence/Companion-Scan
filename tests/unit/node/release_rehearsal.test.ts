@@ -43,10 +43,13 @@ test('release rehearsal uses read-only access, no signing or upload credentials 
   assert.match(quest, /:app:assembleRelease[\s\S]*quest_notices\.test\.ts[\s\S]*# skipped 0/)
   assert.match(plan, /suite: \[companion, webxr\]/)
   assert.match(plan, /\n  browser:\n    runs-on: ubuntu-24\.04\n/, 'Lock the browser runner to a distribution supported by the pinned Playwright binaries')
-  for (const suite of ['streamed_downloads', 'http_range', 'cross_origin_cookie_writes',
+  const access = plan.slice(plan.indexOf('- name: Check server access')).split('\n      - ', 1)[0]!
+  assert.match(access, /shell: bash\s+run: \|\s+node --test --test-concurrency=1 --test-reporter=tap/)
+  assert.match(access, /tee "\$RUNNER_TEMP\/scan-access.tap"\s+grep -qx '# skipped 0' "\$RUNNER_TEMP\/scan-access.tap"/)
+  for (const suite of ['streamed_downloads', 'streamed_clip_and_cloud', 'http_range', 'cross_origin_cookie_writes',
     'place_write_roles', 'server_world_create_claims', 'server_core_world_access']) {
     const path = 'tests/unit/server/' + suite + '.test.ts'
-    assert.ok(plan.slice(plan.indexOf('  browser:')).includes(path), path)
+    assert.ok(access.includes(path), path)
   }
   assert.match(plan, /--run "\$RUNNER_TEMP\/fixture-receipt.json"/)
   for (const name of ['ios-release', 'android-release', 'quest-release', 'desktop-build', 'native-release', 'docker-publish']) {
