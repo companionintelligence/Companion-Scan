@@ -41,7 +41,7 @@
  * off this server or delete it are the exception (F-04): `jobNeedsCredential`.
  */
 import type { WorldJob, WorldJobType } from '../../src/world/types.ts'
-import { MAX_WORLD_JOB_HISTORY, worldJobTarget } from './world_job_pump.ts'
+import { worldJobTarget } from './world_job_pump.ts'
 import { maskRequestProblem } from '../grounded_sam2.ts'
 import { meshRequestProblem } from '../../src/shared/object-mesh.ts'
 import { requestsPhotoMethod } from '../../src/world/register-proposal.ts'
@@ -428,8 +428,12 @@ export function parseJobRequest(body: unknown): ParsedJobRequest {
  * Memory send queues one job for each scan of a Place at once (src/ui/fp/share.ts). A request that a waiting job
  * already does is answered with that job however many wait. A job the server queues itself (an upload's, a chain's)
  * is queued whatever the count. It still counts toward it.
+ *
+ * Written out rather than read from world_job_pump.ts, which a test holds it equal to. The pump imports
+ * scan_job_guard.ts, which imports this module, so when the pump is loaded first this line runs before the pump has
+ * set its constant, and reading it there throws.
  */
-export const JOB_REQUEST_MAX_WAITING = MAX_WORLD_JOB_HISTORY
+export const JOB_REQUEST_MAX_WAITING = 200
 
 /**
  * Whether `jobs` already holds as many waiting jobs as a request may add to (`JOB_REQUEST_MAX_WAITING`). A queued job

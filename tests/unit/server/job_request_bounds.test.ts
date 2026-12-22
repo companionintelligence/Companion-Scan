@@ -15,6 +15,7 @@ import { isLostWorldJob, MAX_WORLD_JOB_HISTORY, QUEUED_JOB_GRACE_MS } from '../.
 import type { WorldJob } from '../../../src/world/types.ts'
 import { defaultWorldTokens, type JobRecord, type RunningServer, startServer, waitForJob, writeWorldLike } from './server_core_harness.ts'
 import { writeScan } from './georef_server_support.ts'
+import { spawnSync } from 'node:child_process'
 import * as fs from 'node:fs/promises'
 import { test } from 'node:test'
 
@@ -32,6 +33,16 @@ test('the waiting bound counts queued jobs only and is the history\'s own', () =
     ...jobs('completed', 500),
     ...jobs('failed', 500),
   ]))
+})
+
+// The pump imports scan_job_guard.ts, which imports job_request.ts, which imports the pump. Whichever a process loads
+// first, the others must load: the test files here load job_request.ts first, which hides a top-level read of the pump.
+test('the job modules load whichever of them a process imports first', () => {
+  for (const module of ['world/world_job_pump.ts', 'scan_job_guard.ts', 'world/job_request.ts']) {
+    const url = new URL(`../../../server/${module}`, import.meta.url).href
+    const run = spawnSync(process.execPath, ['--input-type=module', '-e', `await import(${JSON.stringify(url)})`], { encoding: 'utf8' })
+    assertEquals(run.status, 0, `${module} first: ${run.stderr.trim().split('\n').slice(0, 4).join(' | ')}`)
+  }
 })
 
 test('a queued job that nothing will run is not counted as waiting', () => {
