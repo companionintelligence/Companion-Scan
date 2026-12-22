@@ -32,6 +32,7 @@ const { account, handlePrivate } = createLibraryLogin({
   sessionsDir,
   reviews: loadAccountReviews(process.env['SCAN_LIBRARY_REVIEWS'], scansDir, sessionsDir),
   loopback: 'http://127.0.0.1:' + scanPort,
+  enableSplats: process.env['SCAN_LIBRARY_SPLATS'] === '1',
   enablePhotos: process.env['SCAN_LIBRARY_PHOTOS'] === '1',
 })
 const bridge = createChatBridge({ origin, account })

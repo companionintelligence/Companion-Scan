@@ -45,6 +45,7 @@ test('library consent returns through the private account and public bridge in t
       scansDir: '/unused',
       loopback: 'http://127.0.0.1:18080',
       enablePhotos: false,
+      enableSplats: true,
       fetchFn: async (_input, init) => {
         if (new Headers(init?.headers).get('cookie') !== 'cs_session=test') return new Response(null, { status: 401 })
         return Response.json({ via: 'session', sub: 'owner', email: 'owner@example.test' })
@@ -84,6 +85,10 @@ test('library consent returns through the private account and public bridge in t
     })
     await page.goto(origin + '/authorize?' + params)
     await expect(page.getByText('Photos are excluded.')).toBeVisible()
+    const camera = page.getByRole('checkbox', { name: /Allow 3D camera views on request/ })
+    await expect(camera).not.toBeChecked()
+    await camera.check()
+    await expect(camera).toBeChecked()
     await page.getByRole('button', { name: 'Connect library' }).click()
     await expect(page.locator('body')).toHaveText('Callback intercepted')
     expect(steps).toEqual([

@@ -25,7 +25,7 @@ const alice = 'cs_session=alice'
 const bob = 'cs_session=bob'
 const formRequest = (url: string | URL, fields: Record<string, string>, headers: Record<string, string> = {}) =>
   new Request(url, { method: 'POST', headers, body: new URLSearchParams(fields) })
-async function fixture(t: TestContext, enablePhotos = true) {
+async function fixture(t: TestContext, enablePhotos = true, enableSplats = false) {
   let now = 10
   const scansDir = await mkdtemp(join(tmpdir(), 'mcp-login-'))
   t.after(() => rm(scansDir, { recursive: true, force: true }))
@@ -60,7 +60,7 @@ async function fixture(t: TestContext, enablePhotos = true) {
     events.beforeScans()
     return Response.json([...files].map(([filename, sub]) => ({ filename, owner: { sub } })))
   }
-  const settings = { origin, scanOrigin, loopback, scansDir, enablePhotos, now: () => now, fetchFn }
+  const settings = { origin, scanOrigin, loopback, scansDir, enablePhotos, enableSplats, now: () => now, fetchFn }
   const { account, handlePrivate } = createLibraryLogin(settings)
   const bridge = createChatBridge({ origin, account, now: settings.now })
   const web = bridge.handle
@@ -89,9 +89,9 @@ async function fixture(t: TestContext, enablePhotos = true) {
     const redeem = (location: URL, keyCookie = key) => web(new Request(location, { headers: { cookie: keyCookie } }))
     return { key, visit, html, decide, redeem }
   }
-  async function code(who = alice, photos = false) {
+  async function code(who = alice, photos = false, splats = false) {
     const p = await start(who)
-    const allowed = await p.decide(photos ? { photos: 'yes' } : {})
+    const allowed = await p.decide({ ...(photos ? { photos: 'yes' } : {}), ...(splats ? { splats: 'yes' } : {}) })
     assert.equal(allowed.status, 303)
     const location = jump(allowed)
     assert.equal(location.origin, origin)
@@ -103,8 +103,8 @@ async function fixture(t: TestContext, enablePhotos = true) {
     assert.equal(returned.origin + returned.pathname, CHATGPT_CALLBACK)
     return returned.searchParams.get('code')!
   }
-  async function login(who = alice, photos = false) {
-    const value = await code(who, photos)
+  async function login(who = alice, photos = false, splats = false) {
+    const value = await code(who, photos, splats)
     const res = await exchange(value)
     assert.equal(res.status, 200)
     const pair = await res.json()
@@ -268,4 +268,19 @@ test('an account link applies the label filter to all authorized walks and repor
   assert.equal(result.structuredContent?.total, 1)
   assert.equal(result.structuredContent?.withFloorPlan, 0)
   assert.deepEqual(result.structuredContent?.scans[0].types, ['sink'])
+})
+
+test('3D consent is independent, disabled by default and never implied by photo consent', async (t) => {
+  for (const enabled of [true, false]) {
+    const f = await fixture(t, true, enabled)
+    const page = await f.start()
+    assert.equal(page.html.includes('name="splats"'), enabled)
+    assert(!page.html.includes('checked'))
+    for (const splats of [true, false]) {
+      const a = await f.login(alice, !splats, splats)
+      const names = (await (await f.send(a.access_token)).json()).result.tools.map((t: { name: string }) => t.name)
+      assert.equal(names.includes('photo'), !splats)
+      for (const name of ['render_view', 'scene_cameras']) assert.equal(names.includes(name), enabled && splats)
+    }
+  }
 })

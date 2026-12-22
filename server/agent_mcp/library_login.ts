@@ -28,6 +28,7 @@ type Options = {
   sessionsDir?: string
   reviews?: AccountReviews
   enablePhotos: boolean
+  enableSplats?: boolean
   now?: () => number
   fetchFn?: typeof fetch
 }
@@ -75,7 +76,7 @@ export function createLibraryLogin(opts: Options) {
   }
   // The running server hides records as soon as deletion starts. A filesystem
   // scan alone would still see them until outstanding reconstruction jobs stop.
-  function library(cookie: string, sub: string, photos: boolean) {
+  function library(cookie: string, sub: string, photos: boolean, splats: boolean) {
     async function visible(route: '/scans' | '/sessions') {
       const res = await (opts.fetchFn ?? fetch)(opts.loopback + route + '?mine=1', {
         headers: { Cookie: cookie },
@@ -102,6 +103,7 @@ export function createLibraryLogin(opts: Options) {
         sessionsDir: opts.sessionsDir,
         sub,
         photos,
+        splats,
         scanIsBeingDeleted: (name, glb) => (glb ? !files.has(name) : !sessions.has(name.slice(0, -4))),
         sessionIsBeingDeleted: (id) => !sessions.has(id),
       })
@@ -118,6 +120,12 @@ export function createLibraryLogin(opts: Options) {
         photo: (scan, frame) => read((s) => s.photo(scan, frame)),
       },
       photos,
+      splats
+        ? {
+            cameras: (scan) => read((s) => s.cameras(scan)),
+            render: (scan, view) => read((s) => s.render(scan, view)),
+          }
+        : undefined,
     )
   }
   const account: AccountLink = {
@@ -170,6 +178,9 @@ export function createLibraryLogin(opts: Options) {
       const photo = opts.enablePhotos
         ? '<label><input type="checkbox" name="photos" value="yes"> Also allow individual scan photos on request. Photos can show people and private details.</label>'
         : '<p>Photos are excluded.</p>'
+      const camera = opts.enableSplats
+        ? '<label style="margin-top:12px"><input type="checkbox" name="splats" value="yes"> Allow 3D camera views on request. ChatGPT can choose angles in registered splats from scans you own. Renders may show private details.</label>'
+        : ''
       const html =
         '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' +
         '<title>Connect your Scan library</title><style>body{background:#06191b;color:#edf9f6;font:18px/1.48 system-ui;margin:8vh auto;width:min(90%,510px)}' +
@@ -184,6 +195,7 @@ export function createLibraryLogin(opts: Options) {
         form +
         '">' +
         photo +
+        camera +
         '<button name="choice" value="allow">Connect library</button><button name="choice" value="deny">Cancel</button></form></html>'
       return new Response(html, {
         headers: {
@@ -217,13 +229,14 @@ export function createLibraryLogin(opts: Options) {
       return invalid()
     requests.delete(key)
     const photos = opts.enablePhotos && form.get('photos') === 'yes'
+    const splats = opts.enableSplats === true && form.get('splats') === 'yes'
     const receipt = random()
     const access: AccountAccess | false =
       form.get('choice') === 'allow'
         ? {
             until: now() + 86400_000,
             active: async () => (await identity(cookie))?.sub === user.sub,
-            tools: library(cookie, user.sub, photos),
+            tools: library(cookie, user.sub, photos, splats),
           }
         : false
     receipts.set(digest(receipt), { link: binding.link, until: now() + 60_000, access })
