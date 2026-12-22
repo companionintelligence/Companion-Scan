@@ -382,9 +382,9 @@ import { calibrationFromMeta, calibrationGroundYFromMeta, calibrationScaleFromMe
 import { frameEpochFieldsFromMeta } from './frame_epoch_fields.ts'
 import { readCaptureGuidanceCodes } from '../src/shared/capture-guidance.ts'
 import {
+  MAX_CHECKED_METADATA_CHARS,
   PlacementRefused,
   cleanTransform,
-  MAX_CHECKED_METADATA_CHARS,
   parseJsonObject,
   parseRevertRequest,
   patchFieldsProblem,
