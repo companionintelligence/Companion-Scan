@@ -35,6 +35,8 @@
 import { createHash } from 'node:crypto'
 import type { MemberRole, WorldMember, WorldProject } from '../../src/world/types.ts'
 import { NEEDS_SESSION } from '../portal_auth.ts'
+import type { ScanOwner } from '../scan_owner.ts'
+import { creatorLeft } from './world_members.ts'
 
 export const ROLE_RANK: Record<MemberRole, number> = {
   scanner: 0,
@@ -62,11 +64,14 @@ export function worldRequestTokens(queryToken: string | undefined | null, author
   return tokens
 }
 
-/** The member a token names, if it is one of this world's and is neither revoked nor expired. */
+/**
+ * The member a token names, if it is one of this world's and is neither revoked nor expired, nor made by an account that
+ * has left the allowlist (`creatorLeft`, ./world_members.ts).
+ */
 export function activeMemberForToken(world: WorldProject, token: string | null | undefined, now = Date.now()): WorldMember | null {
   if (!token) return null
   return world.members.find((member) => {
-    if (member.agentScope || member.token !== token || member.revokedAt) return false
+    if (member.agentScope || member.token !== token || member.revokedAt || creatorLeft(member)) return false
     if (member.expiresAt && Date.parse(member.expiresAt) <= now) return false
     return true
   }) ?? null
@@ -84,6 +89,8 @@ export interface WorldCaller {
   account?: MemberRole | null
   /** Who that account is, for the author of a patch or a comment (`accountId`). */
   accountId?: string
+  /** That account as a token it makes records it (`WorldMember.createdBy`, `creatorFor`). */
+  accountOwner?: ScanOwner
 }
 
 /**
@@ -98,6 +105,15 @@ export function accountId(subject: string): string {
 /** The role a Companion account holds on every world: an owner for the server's first account, an editor for the rest. */
 export function accountRole(isOwner: boolean): MemberRole {
   return isOwner ? 'owner' : 'editor'
+}
+
+/**
+ * The account a token this caller makes answers to (`WorldMember.createdBy`): its own Companion account, else the account
+ * the member token it came with answers to, so a token made with a token never outlives the account behind the first one.
+ * Null when there is neither: no account and either a token the server made or none at all.
+ */
+export function creatorFor(caller: WorldCaller): ScanOwner | null {
+  return caller.accountOwner ?? caller.member?.createdBy ?? null
 }
 
 /** The higher of the caller's member role and its account's: what it may do, or null when it holds neither. */
@@ -178,7 +194,8 @@ export function shareableRoles(caller: WorldCaller, strict: boolean): MemberRole
 
 /**
  * A copy of the world for this caller: the other members' tokens are blanked unless the caller is the owner. The
- * caller's own token stays, so the editor can keep using it.
+ * caller's own token stays, so the editor can keep using it. No member's account (`createdBy`) is sent to anyone: a world
+ * reads with no token and the account names a person.
  */
 export function redactWorldForCaller(world: WorldProject, caller: WorldCaller): WorldProject {
   const member = caller.member
@@ -187,7 +204,7 @@ export function redactWorldForCaller(world: WorldProject, caller: WorldCaller): 
   return {
     ...visible,
     ...(sceneGraph ? { sceneGraphSummary: { revision: sceneGraph.revision, annotations: sceneGraph.annotations.length } } : {}),
-    members: world.members.map((item) => ({
+    members: world.members.map(({ createdBy: _account, ...item }) => ({
       ...item,
       token: !item.agentScope && (canSeeTokens || item.memberId === member?.memberId) ? item.token : '',
     })),

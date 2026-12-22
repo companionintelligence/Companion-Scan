@@ -257,6 +257,7 @@ import { pruneScansMissingFromDisk } from './world/world_prune.ts'
 import {
   accountId,
   accountRole,
+  creatorFor,
   effectiveRole,
   heldRole,
   redactWorldForCaller,
@@ -267,7 +268,7 @@ import {
   worldRequestTokens,
   worldRoleDenial,
 } from './world/world_access.ts'
-import { linkTokensByRole, memberRecord, mintAgentKey, parseAgentKeyRequest, revokeMember } from './world/world_members.ts'
+import { linkTokensByRole, memberRecord, mintAgentKey, parseAgentKeyRequest, revokeMember, useCreatorCheck } from './world/world_members.ts'
 import {
   credentialRequiredMessage,
   dedupeKeyFor,
@@ -339,6 +340,7 @@ import {
   bearerClaimsFor,
   configFromEnv as portalAuthConfig,
   headerSessionFor,
+  isAllowedEmail,
   isOwnerEmail,
   isPersonClipFetch,
   portalConfigProblem,
@@ -1055,6 +1057,10 @@ const SESSION_GUARDED_PATHS = [
   '/process-scan', '/projects', '/jobs', '/events', '/rtc-signal', '/memory/status', '/map-tiles',
 ]
 const scanAuthCfg = portalAuthConfig()
+// With sign-in on, a world's member token made by an account answers to it (WorldMember.createdBy): once the account is
+// off the allowlist the token opens nothing, as a revoked one, wherever it is presented. The server's own tokens and
+// those made with no account behind them answer to nobody (server/world/world_members.ts).
+if (signInEnabled(scanAuthCfg)) useCreatorCheck((creator) => isAllowedEmail(scanAuthCfg, creator.email))
 // The off-box 4d-capture service has no Companion Account. It fetches a take's clips and pose tracks with this token,
 // and the guard admits it on exactly those two GET routes (portal_auth.ts isPersonClipFetch). server/person4d sends the
 // same token to the service.
@@ -5129,6 +5135,15 @@ function projectWorldSlug(projectId: string): string {
 }
 
 /**
+ * Whether `slug` is a name only the server makes a world under: `default` or a Place's own world, `project-<id>`
+ * (`projectWorldSlug`). Both are built on their first read (`findWorld`), with tokens that answer to nobody.
+ * POST /worlds refuses them.
+ */
+function isServerWorldSlug(slug: string): boolean {
+  return slug === 'default' || slug.startsWith('project-')
+}
+
+/**
  * Each project receives an independent world manifest. This prevents the
  * desktop viewer from blending scans, patches, and jobs across places.
  */
@@ -5553,8 +5568,12 @@ function shareLinks(
   const byRole = linkTokensByRole(world)
   const links: Partial<Record<MemberRole, string>> = {}
   for (const role of roles) {
+    // A role with no link in force, such as one whose link answers to an account that has left, gets none: a link with an
+    // empty token would be copied and sent as if it opened the Place. The owner turns the old one off to make a new one.
+    const token = byRole.get(role)
+    if (!token) continue
     const page = role === 'scanner' ? 'scanner.html' : 'editor'
-    links[role] = `${base}/${page}?world=${world.shareSlug}&token=${encodeURIComponent(byRole.get(role) ?? '')}`
+    links[role] = `${base}/${page}?world=${world.shareSlug}&token=${encodeURIComponent(token)}`
   }
   return links
 }
@@ -5595,7 +5614,9 @@ async function worldAccess(
   // A signed-in account holds a role here (SSO-01), and a valid one beside a stale link is not a refusal. The owner's routes
   // of a Place's visual maps ask for a member token and for nothing else, so they read no account.
   const account = opts.requireToken ? null : await accountOf(c)
-  const caller: WorldCaller = account ? { ...seen, invalid: false, account: account.role, accountId: account.id } : seen
+  const caller: WorldCaller = account
+    ? { ...seen, invalid: false, account: account.role, accountId: account.id, accountOwner: account.owner }
+    : seen
   const strict = opts.requireToken === true || WORLD_STRICT_AUTH
   // With sign-in on, a route's open read needs the world's token or an account too: `account` above is how this request's
   // session was read, so one with neither holds no role here.
@@ -5609,10 +5630,11 @@ async function worldAccess(
  * header and never from a URL (A-03), and only while sign-in is on: a session left over from when it was, with no
  * allowlist to answer to, holds nothing.
  */
-async function accountOf(c: WorldRequest): Promise<{ role: MemberRole; id: string } | null> {
+async function accountOf(c: WorldRequest): Promise<{ role: MemberRole; id: string; owner: ScanOwner } | null> {
   if (!signInEnabled(scanAuthCfg)) return null
-  const claims = await headerSessionFor(c, scanAuthCfg)
-  return claims ? { role: accountRole(isOwnerEmail(scanAuthCfg, claims.email)), id: accountId(claims.sub) } : null
+  // The account as a token it makes records it (WorldMember.createdBy), as a scan records the account that made it.
+  const owner = ownerOf(await headerSessionFor(c, scanAuthCfg))
+  return owner ? { role: accountRole(isOwnerEmail(scanAuthCfg, owner.email)), id: accountId(owner.sub), owner } : null
 }
 
 function objectKey(value: unknown): string | null {
@@ -9292,18 +9314,47 @@ app.get('/worlds', async (c) => {
 app.post('/worlds', async (c) => {
   const body = await jsonBody(c) as { name?: string; shareSlug?: string; projectId?: string | null }
   const slug = safeSlug(body.shareSlug ?? body.name ?? `world-${Date.now()}`)
+  // Made here under one of the server's names, a world would be read as that Place's own or as `default`. Whoever made it
+  // would hold its owner token.
+  if (isServerWorldSlug(slug)) {
+    return c.json({ error: `'${slug}' is a name the server keeps for its own worlds. Choose another shareSlug.`, shareSlug: slug }, 400)
+  }
   const existingPath = worldPath(slug)
   try {
     await fs.stat(existingPath)
     return c.json({ error: 'World already exists', shareSlug: slug }, 409)
   } catch { /* create */ }
-  const { world } = await updateWorld(slug, (world) => {
-    // synthesizeWorld already wrote the file; renaming it is a second cycle,
-    // so it goes through the lock like every other world mutation.
-    if (body.name?.trim()) world.name = body.name.trim()
-    if (body.projectId !== undefined) world.projectId = body.projectId
+  // A world that names a Place takes in that Place's scans on every read, new ones too. So the caller must already be an
+  // editor of the Place's own world (the one GET /projects/:id/world reads), as worldAccess answers for it: an editor token
+  // of it or better, or a signed-in account. On an install open by design a request with no token is that editor.
+  let placeCaller: WorldCaller | null = null
+  if (body.projectId !== undefined && body.projectId !== null) {
+    const place = (await loadProjects()).find((project) => project.projectId === body.projectId)
+    if (!place) return c.json({ error: 'Place not found' }, 404)
+    const { caller, denied } = await worldAccess(c, await loadProjectWorld(place.projectId), 'editor')
+    if (denied) return denied
+    placeCaller = caller
+  }
+  // The new world's tokens answer to the account behind the request (WorldMember.createdBy).
+  const creator = placeCaller ? creatorFor(placeCaller) : (await accountOf(c))?.owner ?? null
+  // Asked again under the world's lock, where the world is made. Two requests for one name both pass the check above, and
+  // the second would otherwise be handed the first one's world, its owner token included, and could rebind it or rename it.
+  const world = await withWorldLock(slug, async () => {
+    if (await fs.stat(existingPath).then(() => true, (err) => {
+      if (isNotFound(err)) return false
+      throw err
+    })) return null
+    const made = await synthesizeWorld(slug)
+    if (body.name?.trim()) made.name = body.name.trim()
+    if (body.projectId !== undefined) made.projectId = body.projectId
+    if (creator) for (const member of made.members) member.createdBy = creator
+    await writeWorldUnlocked(made)
+    return made
   })
-  return c.json(world, 201)
+  if (!world) return c.json({ error: 'World already exists', shareSlug: slug }, 409)
+  // Its maker holds its owner token, so it is answered as its owner reads it: with every token and no member's account.
+  const owner = world.members.find((member) => member.role === 'owner') ?? null
+  return c.json(redactWorldForCaller(world, { member: owner, session: false, invalid: false }), 201)
 })
 
 // Every /worlds/:slug route finds its world first and answers 404 when there is none: no request but POST /worlds
@@ -9398,9 +9449,12 @@ app.post('/worlds/:slug/members', async (c) => {
   if (PRIVATE_AGENT_MCP && (!world.projectId || world.projectId === 'proj-default')) return c.json({ error: 'Save these scans in a named Place first.' }, 409)
   if (scope && !heldRole(caller)) return c.json({ error: 'Open this Place with an editor or owner credential.' }, 401)
   if (scope && !AGENT_MCP) return c.json({ error: 'Enable Scan MCP on this server before creating a connection.' }, 409)
+  // The key answers to the account behind the request (WorldMember.createdBy), or to the one its token answers to.
+  const creator = creatorFor(caller)
   const { value } = await updateWorld(slug, (w) => {
     const result = mintAgentKey(w, request.value)
     if ('error' in result) return result
+    if (creator) result.member.createdBy = creator
     const token = scope ? issueGrant(result.member, scope) : result.member.token
     return { member: result.member, token }
   }, { create: false })
@@ -9424,7 +9478,13 @@ app.post('/worlds/:slug/members/:memberId/revoke', async (c) => {
   const target = world.members.find((member) => member.memberId === memberId)
   if (!target) return c.json({ error: 'No such member in this Place' }, 404)
   if (target.role === 'owner') return c.json({ error: 'An owner cannot be revoked' }, 400)
-  const { value } = await updateWorld(slug, (w) => revokeMember(w, memberId), { create: false })
+  // A share link's replacement answers to the account behind the request, as an agent key does (WorldMember.createdBy).
+  const creator = creatorFor(caller)
+  const { value } = await updateWorld(slug, (w) => {
+    const result = revokeMember(w, memberId)
+    if (result.status === 'revoked' && result.replacement && creator) result.replacement.createdBy = creator
+    return result
+  }, { create: false })
   if (value.status === 'not-found') return c.json({ error: 'No such member in this Place' }, 404)
   if (value.status === 'owner') return c.json({ error: 'An owner cannot be revoked' }, 400)
   return c.json({
