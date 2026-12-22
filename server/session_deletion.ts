@@ -58,7 +58,7 @@
 import { within } from './run_with_deadline.ts'
 import { isDerivedScanFile } from '../src/shared/scan-layers.ts'
 import { loadSessionIndex, type SessionIndex } from './scan_index.ts'
-import { isAnotherAccountsWalk } from './scan_owner.ts'
+import { isAnotherAccounts, OWNER_KEY, ownerFromRecord } from './scan_owner.ts'
 import {
   holdDeletion,
   markSessionsBeingDeleted,
@@ -120,10 +120,12 @@ function isSessionId(value: unknown): value is string {
  * follows it (the frames taken after its export), and, for a scan made from an upload, its own synthetic id.
  * Ids only; says nothing about whether a directory exists.
  *
- * Not a session another account made than the one the scan's sidecar records (scan_owner.ts isAnotherAccountsWalk): a
- * scan an account uploaded naming another account's walk, or a walk finalized against another account's scan, does
- * not make the walk that scan's, so deleting the scan leaves it. A scan whose sidecar records no account (a walk's
- * model, an upload made with no session) names every session it did.
+ * Not a session that records another account than the scan's (scan_owner.ts isAnotherAccounts): a scan an account
+ * uploaded naming another account's walk, or a walk finalized against another account's scan, does not make the walk
+ * that scan's, so deleting the scan leaves it. The scan's account is the one its sidecar records, else the one the walk
+ * it was made from records (a walk's model): the walk its sidecar names, else the first finalized naming it, as main.ts
+ * readScanMeta reads it. A scan no account is found for (made before accounts were recorded) names only the sessions
+ * that record none either: it is any allowlisted account's to delete. Their walks are not.
  */
 export function sessionIdsLinkedToScan(
   index: SessionIndex,
@@ -138,7 +140,13 @@ export function sessionIdsLinkedToScan(
   }
   const synthetic = filename.endsWith('.glb') ? filename.slice(0, -'.glb'.length) : ''
   if (isSessionId(synthetic)) ids.add(synthetic)
-  return [...ids].filter((id) => !isAnotherAccountsWalk(meta, index.bySessionId.get(id)))
+  const named = typeof meta['sessionId'] === 'string' && meta['sessionId'] !== '' ? meta['sessionId'] : null
+  const madeFrom = named !== null ? index.bySessionId.get(named) : index.byGlb.get(filename)
+  const owner = ownerFromRecord(meta) ?? ownerFromRecord(madeFrom)
+  return [...ids].filter((id) => {
+    const walk = index.bySessionId.get(id)
+    return owner ? !isAnotherAccounts(walk, owner) : walk?.[OWNER_KEY] === undefined
+  })
 }
 
 /** Runs `work` over `items`, at most `READ_CONCURRENCY` at a time, and returns the results in order. */

@@ -473,6 +473,11 @@ export interface DeleteSentFramesResult {
   /** Of the deleted ones, asked for with their scans, those whose server kept the scans: one from before `?withScans`. */
   scansKept?: number
   /**
+   * Scans another account made from the deleted frames, which the server kept: they are that account's. Its reply
+   * lists each with a 403 (server/main.ts DELETE /sessions/:id).
+   */
+  scansOfOthers?: number
+  /**
    * Sessions the server has taken on but not yet removed (202): a job was still reading their frames, and they go as soon as
    * it has ended. They stay on the list, so the next press asks again, and are counted as deleted once the server says 404.
    */
@@ -523,8 +528,14 @@ export async function deleteSentFrames(
     } else if (response.ok) {
       result.deleted += 1
       done.push(sessionId)
+      const scans = options.withScans ? (await replyObject(response))?.['scans'] : undefined
       // A server from before ?withScans ignores it: the frames go, the scans stay, and its reply lists no scans.
-      if (options.withScans && !Array.isArray((await replyObject(response))?.['scans'])) result.scansKept = (result.scansKept ?? 0) + 1
+      if (options.withScans && !Array.isArray(scans)) result.scansKept = (result.scansKept ?? 0) + 1
+      // A scan another account made from the frames stays theirs, listed with a 403: not said to be deleted.
+      const others = Array.isArray(scans)
+        ? scans.filter((scan: unknown) => (scan as { status?: unknown } | null)?.status === 403).length
+        : 0
+      if (others > 0) result.scansOfOthers = (result.scansOfOthers ?? 0) + others
     } else if (response.status === 404 && (await replyObject(response))?.['error'] === SESSION_NOT_FOUND) {
       result.alreadyGone += 1
       done.push(sessionId)
@@ -559,7 +570,10 @@ export function deleteResultText(result: DeleteSentFramesResult, hadAny: boolean
   }
   // Not "deleted": the server has only taken these on (202), and says 404 once they are gone.
   const waiting = result.pending > 0 ? ` ${pendingText(result.pending)}` : ''
-  const kept = result.scansKept ? ' The saved scans are still on your server, which cannot delete them with their frames.' : ''
+  const others = result.scansOfOthers ?? 0
+  const kept = (result.scansKept ? ' The saved scans are still on your server, which cannot delete them with their frames.' : '') +
+    (others === 1 ? ' 1 saved scan another account made from these frames stays on your server: it is theirs.' : '') +
+    (others > 1 ? ` ${others} saved scans other accounts made from these frames stay on your server: they are theirs.` : '')
   if (result.offline) return `Could not reach your server. Nothing more was deleted.${kept}${waiting}${tail}`
   const removed = result.deleted + result.alreadyGone
   if (result.failed > 0) return `Deleted ${removed}. ${result.failed} could not be deleted. Try again.${kept}${waiting}${tail}`

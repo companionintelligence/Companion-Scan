@@ -506,6 +506,20 @@ test('a server that deletes the frames but ignores ?withScans is not said to hav
   )
 })
 
+test('a scan another account made from the frames, which the server keeps with a 403, is not said to be deleted', async () => {
+  const ledger = new KeyframeSessionLedger({ storage: memoryStorage() })
+  ledger.add(S1)
+  const scans = [{ filename: 'mine.glb', status: 200 }, { filename: 'theirs.glb', status: 403 }]
+  const server = (async () => new Response(JSON.stringify({ ok: true, sessionId: S1, bytes: 10, scans }), { status: 200 })) as typeof fetch
+  const result = await deleteSentFrames(ledger, server, { withScans: true })
+  assert.deepEqual(result, { deleted: 1, alreadyGone: 0, scansOfOthers: 1, pending: 0, failed: 0, offline: false, elsewhere: 0, forgotten: 0 })
+  assert.equal(ledger.count, 0, 'the frames are gone')
+  assert.equal(
+    deleteResultText(result, true, true),
+    'Deleted the frames and saved scans from 1 scan session on your server. 1 saved scan another account made from these frames stays on your server: it is theirs.',
+  )
+})
+
 test('a session that fails stays in the ledger for another try', async () => {
   const ledger = new KeyframeSessionLedger({ storage: memoryStorage() })
   for (const id of [S1, S2]) ledger.add(id)

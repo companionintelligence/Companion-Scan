@@ -17,6 +17,7 @@
  * session routes never copy a client's fields into the record.
  */
 import { promises as fs } from 'node:fs'
+import { writeFileAtomically } from './layers/scan_layers.ts'
 import type { SessionClaims } from './portal_auth.ts'
 
 /** The key a session record or a scan's sidecar keeps its owner under. */
@@ -90,7 +91,8 @@ export async function recordSessionOwner(sessionDir: string, owner: ScanOwner): 
   if (!record || typeof record !== 'object' || Array.isArray(record)) return false
   const fields = record as Record<string, unknown>
   fields[OWNER_KEY] = owner
-  await fs.writeFile(path, JSON.stringify(fields, null, 2))
+  // Whole or not at all: a record read half written names no owner and is every account's (isAnotherAccounts).
+  await writeFileAtomically(path, new TextEncoder().encode(JSON.stringify(fields, null, 2)))
   return true
 }
 
@@ -119,8 +121,9 @@ export function isAnotherAccounts(record: Record<string, unknown> | null | undef
  * that the walk is not the scan's, whatever the sidecar or the walk's record says. Such a link was stored before
  * POST /upload-scan and finalize refused it. A sidecar that records no account (a walk's model, an upload made with no
  * session) can be any walk's. Asked of the sidecar as it is stored: main.ts readScanMeta merges in the walk's record,
- * which would lend the scan the walk's owner. Deleting a scan (session_deletion.ts sessionIdsLinkedToScan), readScanMeta
- * and the photos a Place's link opens (main.ts keyframeDenial) keep to it.
+ * which would lend the scan the walk's owner. readScanMeta and the photos a Place's link opens (main.ts keyframeDenial)
+ * keep to it. Deleting a scan (session_deletion.ts sessionIdsLinkedToScan) keeps to a stricter rule: a scan whose sidecar
+ * records no account takes no walk that records another account than the walk it was made from.
  */
 export function isAnotherAccountsWalk(
   scan: Record<string, unknown> | null | undefined,

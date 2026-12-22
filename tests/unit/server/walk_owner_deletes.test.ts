@@ -328,6 +328,10 @@ test('sign-in on: finalize leaves out a name of another account\'s scan; a walk 
     const deleted = await server.request('DELETE', '/scans/scan-a.glb', { bearer: a })
     assertEquals(deleted.status, 200, why(deleted))
     assert(await exists(`${server.sessionsDir}/${walkB}/kf-00000.jpg`), 'B\'s frames stay')
+    // Asked again, the scan is gone: a 404, which a client withdrawing it takes as done. B's walk still stays.
+    const again = await server.request('DELETE', '/scans/scan-a.glb', { bearer: a })
+    assertEquals(again.status, 404, why(again))
+    assert(await exists(`${server.sessionsDir}/${walkB}/kf-00000.jpg`), 'B\'s frames stay when it is asked again')
 
     // The scan's own account links its walk to it, as the phone does after its upload.
     await writeScan(server, 'scan-a2', { name: 'A\'s next upload', owner: ownerA })
@@ -335,6 +339,59 @@ test('sign-in on: finalize leaves out a name of another account\'s scan; a walk 
     const linked = await server.post(`/sessions/${walkA}/finalize`, { glbFilename: 'scan-a2.glb' }, { bearer: a })
     assertEquals(linked.status, 200, why(linked))
     assertEquals((await record(server, walkA))['glbFilename'], 'scan-a2.glb')
+  } finally {
+    await server.stop()
+  }
+})
+
+test('sign-in on: a scan that records no account takes no walk another account made with it', async () => {
+  const server = await startServer(SIGN_IN_TWO_ACCOUNTS)
+  const why = (reply: Reply) => `${reply.status} ${reply.text}\n${server.log()}`
+  try {
+    const a = await companionSession()
+    const b = await companionSession(OTHER)
+    // A scan from before accounts were recorded, which A's walk follows (a link stored before finalize was checked).
+    await writeScan(server, 'legacy', { name: 'From before owners' })
+    const walk = await openWalk(server, a)
+    await fs.writeFile(`${server.sessionsDir}/${walk}/session.json`, JSON.stringify({ ...await record(server, walk), followsGlbFilename: 'legacy.glb' }))
+    // Any allowlisted account deletes the scan. A's walk is not B's to delete with it.
+    const deleted = await server.request('DELETE', '/scans/legacy.glb', { bearer: b })
+    assertEquals(deleted.status, 200, why(deleted))
+    assertEquals(deleted.json<{ keyframes: { sessions: number } }>().keyframes.sessions, 0, 'no walk went with it')
+    assert(await exists(`${server.sessionsDir}/${walk}/kf-00000.jpg`), 'A\'s frames stay')
+
+    // A's model with no sidecar owner, made from A's walk, which a walk of B's follows: A deletes it, B's walk stays.
+    const walkA = await openWalk(server, a)
+    const walkB = await openWalk(server, b)
+    await writeScan(server, 'model-a', { sessionId: walkA })
+    await fs.writeFile(`${server.sessionsDir}/${walkB}/session.json`, JSON.stringify({ ...await record(server, walkB), followsGlbFilename: 'model-a.glb' }))
+    const model = await server.request('DELETE', '/scans/model-a.glb', { bearer: a })
+    assertEquals(model.status, 200, why(model))
+    assertEquals(await exists(`${server.sessionsDir}/${walkA}`), false, 'A\'s walk went with its model')
+    assert(await exists(`${server.sessionsDir}/${walkB}/kf-00000.jpg`), 'B\'s frames stay')
+  } finally {
+    await server.stop()
+  }
+})
+
+test('sign-in on: a scan reads its own walk when another account\'s walk was finalized naming it too', async () => {
+  const server = await startServer(SIGN_IN_TWO_ACCOUNTS)
+  const why = (reply: Reply) => `${reply.status} ${reply.text}\n${server.log()}`
+  try {
+    const a = await companionSession()
+    const b = await companionSession(OTHER)
+    await fs.writeFile(`${server.scansDir}/mine.glb`, new Uint8Array(600))
+    await fs.writeFile(`${server.scansDir}/mine.json`, JSON.stringify({ owner: ownerA }))
+    // Which of the two the sessions folder lists first is up to the disk: the answer is A's walk either way.
+    const walkB = await openWalk(server, b)
+    const walkA = await openWalk(server, a)
+    for (const id of [walkB, walkA]) {
+      await fs.writeFile(`${server.sessionsDir}/${id}/session.json`, JSON.stringify({ ...await record(server, id), glbFilename: 'mine.glb' }))
+    }
+    const read = await server.get('/worlds/default', { bearer: a })
+    assertEquals(read.status, 200, why(read))
+    const row = read.json<{ scans: Array<{ filename: string; sessionId: string | null }> }>().scans.find((scan) => scan.filename === 'mine.glb')
+    assertEquals(row?.sessionId, walkA, read.text)
   } finally {
     await server.stop()
   }

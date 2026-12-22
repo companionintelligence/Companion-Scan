@@ -173,8 +173,23 @@ test('a scan that records its account links no session another account made', as
     assertEquals(sessionIdsLinkedToScan(index, '100_room.glb', { sessionId: S1, owner: b }).sort(), [S3], 'only B\'s own walk')
     assertEquals(sessionIdsLinkedToScan(index, '100_room.glb', { sessionId: S4, owner: b }).sort(), [S3, S4].sort(), 'and one no account made')
     assertEquals(sessionIdsLinkedToScan(index, '100_room.glb', { sessionId: S1, owner: a }).sort(), [S1, S2].sort(), 'A\'s scan, A\'s walks')
-    // A scan that records no account (a walk's model, an upload made with no session) links every session it names.
-    assertEquals(sessionIdsLinkedToScan(index, '100_room.glb', { sessionId: S1 }).sort(), [S1, S2, S3].sort())
+    // A scan whose sidecar records no account (a walk's model) is the account's of the walk it was made from: A's walk S1
+    // and A's S2, not B's S3 that follows it.
+    assertEquals(sessionIdsLinkedToScan(index, '100_room.glb', { sessionId: S1 }).sort(), [S1, S2].sort(), 'a walk\'s model')
+    // One no account is found for, as made before accounts were recorded: only the walks that record none either.
+    assertEquals(sessionIdsLinkedToScan(index, '100_room.glb', { sessionId: S4 }), [S4], 'a scan from before accounts')
+  })
+})
+
+test('a walk\'s model with no sidecar of its own is the account\'s of the walk finalized naming it', async () => {
+  await withTree(async ({ sessions }) => {
+    const a = { sub: 'portal-a', email: 'a@example.com' }
+    const b = { sub: 'portal-b', email: 'b@example.com' }
+    await makeSession(sessions, S2, { owner: a, glbFilename: '100_room.glb' })
+    await makeSession(sessions, S3, { owner: b, followsGlbFilename: '100_room.glb' })
+    await makeSession(sessions, S4, { followsGlbFilename: '100_room.glb' })
+    const index = await loadSessionIndex(sessions)
+    assertEquals(sessionIdsLinkedToScan(index, '100_room.glb', {}).sort(), [S2, S4].sort())
   })
 })
 
