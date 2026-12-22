@@ -36,6 +36,24 @@ crop, registration, mask and capacity guards.
   smaller region and segment the original photo. A trunk repair combines
   only pixels supported by SAM. Its quality field keeps the lower component
   estimate. A competing stone requires a second registered observation.
+  The worker skips a close-up when it sees no competing stump or visibly
+  incomplete trunk in the crop. This avoids some second detector calls
+  but can miss small gaps in otherwise solid trunks.
+- In utility rooms the worker can inspect a run of pipes near the middle
+  of the frame. Both the detector box and the original SAM outline must
+  be elongated. In rocky vegetation it can inspect ground near a broad
+  bush. A moss detail requires a detector hit, SAM support and green
+  pixels outside other objects except rocks. It stays photo-only. Its
+  score describes the original SAM mask. Green texture can include
+  leaves, so review it before identifying vegetation. Either search
+  needs a requested label and a free slot. CUDA can stage up to two
+  additional crops before the final masks determine which side to use.
+- A path or opening can have a more specific label in other photographs.
+  The worker keeps the local outline and the original label under
+  `alternative` if two distinct photos support the same interpretation
+  without a competing vote. At least one registered view has to shift
+  the image centre. Exposure variants alone are insufficient. Check
+  `witnesses` for the other filenames. This remains photo-only.
 - OpenCV with SIFT enables neighboring views. If descriptors fail on similar
   frames, the worker checks optical flow forward and backward. Mask overlap,
   texture and geometry must still agree. Small shrubs need local tracks
@@ -44,6 +62,10 @@ crop, registration, mask and capacity guards.
   log the detector skips broad proposals that cover the foreground again.
   The optional SAM feature cache belongs to one job, with a 96 MiB limit
   on retained tensor storage.
+  The dedicated worker normally runs OpenCV single-threaded and schedules
+  up to three independent views at once. Setting
+  `OPENCV_FOR_THREADS_NUM` leaves OpenCV thread configuration to the host.
+  Detector calls, SAM calls, file reads and mask decisions stay serial.
 
 ## Vegetation replay
 
@@ -160,6 +182,21 @@ photos retained identical mask bytes, scores and review flags in this replay.
 An alternating-order CPU replay on 12 scenes took 9.397 and 8.974 CPU
 seconds respectively. That test excluded model execution. Measure end-to-end
 latency on the deployment worker before turning the feature on broadly.
+
+## Saved-photo validation
+
+Compared with `7c925696`, two 44-scene replays kept all 570 baseline hits
+and recovered five more checks out of 600. Those were two pipes, one moss
+detail and two disambiguated shapes. Only the moss detail added a previously
+unseen group, giving 172 of 176. All 1,885 original mask outlines survived.
+The remaining 25 misses include a group annotated as a crate where the
+detector reported a box. The scorer still counts those as misses.
+
+Both sides reused the same first-pass masks for 220 photos and ran the
+follow-up models on Apple MPS. Detector calls fell from 52 to 47, with 77
+SAM batches on both sides. Shared-machine timings varied in both directions.
+This is a recovery benchmark on known scenes. It cannot establish production
+latency, precision on unmarked objects or generalization to new scenes.
 
 ## Replay a saved job through the real server
 

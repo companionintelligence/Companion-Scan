@@ -1258,12 +1258,13 @@ def detect_batch(paths, detector, labels, threshold, focus=(), *, recovery=None)
         if recovery is not None:
             # CUDA frees DINO before loading SAM. Mask review may change
             # the context, so only reuse an exact query match later.
-            from mask_recovery import inspect_crop, retry_queries, staged_foliage_crops, terrain_crop
+            from mask_recovery import detail_crops, inspect_crop, retry_queries, staged_foliage_crops, terrain_crop
             query = retry_queries(labels, boxes[2])
             if query:
                 recovery[path.name] = (query, detector.compact_boxes(raw, list(query), threshold))
             terrain = terrain_crop(labels, boxes[2], *boxes[:2])
             crops = staged_foliage_crops(labels, boxes[2], *boxes[:2])
+            crops.extend(detail_crops(labels, boxes[2], *boxes[:2], staged=True))
             if terrain:
                 crops.insert(0, terrain)
             recovery[("detail", path.name)] = [
@@ -1484,6 +1485,10 @@ def infer(args, labels, chosen, torch):
         import mask_recovery
         try:
             import cv2
+            # This worker is a dedicated subprocess. Prefer bounded parallel
+            # views to a nested machine-wide thread pool for every SIFT call.
+            if len(data["frames"]) > 1 and "OPENCV_FOR_THREADS_NUM" not in os.environ:
+                cv2.setNumThreads(1)
         except ImportError:
             cv2 = None
         data["focusRecovery"] = {"registeredPrompts": cv2 is not None}
