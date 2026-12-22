@@ -611,6 +611,9 @@ test('Server CI runs the pipeline smoke test after the server suite, and every f
   const suite = job.indexOf('\n        run: npm run test:server\n')
   const smoke = job.indexOf('\n      - name: Pipeline smoke test\n        run: npm run smoke:pipeline\n')
   assert.ok(suite > 0, 'the job runs the server suite')
+  const workers = stepNamed(job.slice(0, suite), 'Prepare floor plans and video ingest')
+  assert.doesNotMatch(workers, /continue-on-error|\n {8}if:/)
+  assert.match(workers, /python3 -c 'import numpy;[\s\S]*\n +ffmpeg -version\n +ffprobe -version/)
   assert.ok(smoke > suite, 'and the pipeline smoke test after it')
   assert.doesNotMatch(stepNamed(job, 'Pipeline smoke test'), /continue-on-error|\n {8}if:/, 'whose failure fails the job')
 
