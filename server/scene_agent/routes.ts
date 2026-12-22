@@ -10,6 +10,7 @@ import { isJsonContentType, readTextCapped } from '../wp-a-body.ts'
 import { askSceneHub, sceneHubConfigured, SceneHubError } from './hub.ts'
 import { asksForChanges, checkLiveAnswer, compareScans, evidenceAnswer, followUpKind, mentionedKinds } from './evidence.ts'
 import { savedMemoryAnswer } from './saved_memory.ts'
+import { captureAnswer } from './capture.ts'
 import { savedSightings, sightingQuery, supportingExamples, type SavedSightings } from './saved_sightings.ts'
 import { liveFacts, liveQuestion, savedFacts, savedQuestion, sceneTurn, taskFor } from './scene.ts'
 
@@ -92,8 +93,9 @@ export function registerSceneAgent(app: Hono, deps: Dependencies) {
       const { tools, call, actions } = sceneTurn(facts, current)
       const previous = 'live' in turn && turn.previousLive && task !== 'workshop' && wantsPreviousLive(safe.question)
         ? compareLiveReports(turn.previousLive, turn.live) : null
-      const recall = memory && task !== 'workshop' ? savedMemoryAnswer(memory, safe.question, focus) : null
-      const direct: ReturnType<typeof evidenceAnswer> = previous ?? recall ?? (compare && task !== 'workshop' && asksForChanges(safe.question)
+      const diagnostic = task !== 'workshop' && !previous ? captureAnswer(safe.question, facts.diagnostic) : null
+      const recall = memory && !diagnostic && task !== 'workshop' ? savedMemoryAnswer(memory, safe.question, focus) : null
+      const direct: ReturnType<typeof evidenceAnswer> = previous ?? diagnostic ?? recall ?? (compare && task !== 'workshop' && asksForChanges(safe.question)
         ? compare() : evidenceAnswer(facts, safe.question, focus, safe.history))
       const subject = focus && facts.index.find(row => row.kind === focus)
       if (direct?.kind) await call('find_kind', { kind: direct.kind }, c.req.raw.signal)
@@ -102,7 +104,7 @@ export function registerSceneAgent(app: Hono, deps: Dependencies) {
       })
       const result = direct ?? checkLiveAnswer(facts, replyFromScene.answer, safe.question, safe.history) ?? replyFromScene
       // Only observed category names. The editor resolves actual objects in its current scope.
-      const references = !live ? [...mentionedKinds(result.answer.slice(0, 2000))]
+      const references = !live && !diagnostic ? [...mentionedKinds(result.answer.slice(0, 2000))]
         .filter(kind => facts.index.some(row => row.kind === kind)).slice(0, 4) : []
       // Model prose is never a source of target IDs. Only point back to
       // visible sightings in the authorized snapshot. Cards stay out of history.

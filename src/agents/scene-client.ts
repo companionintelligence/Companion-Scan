@@ -45,8 +45,29 @@ export const REVIEW_QUESTION = 'Which tags need a closer look?'
 export const FINISH_QUESTION = 'Am I ready to save?'
 const actions = { things: 'Show things', more: 'Scan options', guide: 'Guide rescan', plan: 'Show floor plan', photos: 'Review photos' }
 
+/** Current epoch only. Ages are relative to the question, never device clock times. */
+export type CaptureDiagnostic = {
+  epoch: number
+  poseAgeMs: number | null
+  acceptedPhotos: number
+  lastAcceptedAgeMs: number | null
+  target: 'floor' | 'wall' | 'ceiling' | 'object' | null
+  state: 'pending' | 'angles' | 'support' | 'changed' | 'unknown'
+}
+
+// Never serialize callbacks, raw targets, private labels or extra telemetry.
+function captureAtSend({ epoch, poseAgeMs, acceptedPhotos, lastAcceptedAgeMs, target, state }: CaptureDiagnostic) {
+  const age = (ms: number | null) => ms === null || !Number.isFinite(ms) || ms < 0 || ms > 86_400_000 ? null : Math.round(ms)
+  if (!Number.isSafeInteger(epoch) || epoch < 0 || !Number.isSafeInteger(acceptedPhotos) || acceptedPhotos < 0 ||
+      ![null, 'floor', 'wall', 'ceiling', 'object'].includes(target) ||
+      !['pending', 'angles', 'support', 'changed', 'unknown'].includes(state)) return undefined
+  return { epoch, acceptedPhotos: bounded(acceptedPhotos), poseAgeMs: age(poseAgeMs),
+    lastAcceptedAgeMs: acceptedPhotos ? age(lastAcceptedAgeMs) : null, target, state }
+}
+
 export type WalkTarget = {
   live: ReturnType<typeof summarizeWalk>
+  capture?: CaptureDiagnostic
   /** Fresh at the time of the question. Held is a user declaration, never a guess. */
   spatial?: { lookingAt?: string; selected?: string; held?: string }
   walkLabels?: () => string[]
@@ -239,12 +260,19 @@ async function requestAnswer(target: Target, question: string, history: readonly
     && history.at(-2)?.role === 'user' && history.at(-1)?.role === 'assistant'
   const data = live ? { live: { ...target.live, ...(Object.keys(focus).length ? { spatial: focus } : {}) } } : !target.scanIds ? {}
     : target.scanIds.length === 1 ? { scanId: target.scanIds[0] } : { scanIds: target.scanIds }
-  const response = await fetch(apiUrl(path), {
+  const capture = live && target.capture ? captureAtSend(target.capture) : undefined
+  const send = (fields: object) => fetch(apiUrl(path), {
     method: 'POST', credentials: apiCredentials(), signal, redirect: 'error', cache: 'no-store', referrerPolicy: 'no-referrer',
     headers: { 'Content-Type': 'application/json', ...noQueueHeaders(),
       ...(!live && target.token ? { Authorization: 'Bearer ' + target.token } : {}) },
-    body: JSON.stringify({ question, history, ...data, ...(compare ? { previousLive: observationSummary(previousLive) } : {}) }),
+    body: JSON.stringify({ question, history, ...fields, ...(compare ? { previousLive: observationSummary(previousLive) } : {}) }),
   })
+  let response = await send(capture && data.live ? { live: { ...data.live, capture } } : data)
+  // Older Scan servers reject additive fields before starting a turn.
+  if (capture && response.status === 400 && (await response.json().catch(() => null))?.code === 'invalid') {
+    signal.throwIfAborted()
+    response = await send(data)
+  }
   if (!response.ok) {
     const messages: Record<number, string> = {
       401: 'Sign in to Scan to ask Companion.',

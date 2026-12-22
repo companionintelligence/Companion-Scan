@@ -9,6 +9,12 @@ Use the [agent setup guide](AGENT_MCP.md) to connect an agent to one Place. Spat
 3. Ask “Would a 1.2 by 0.6 by 1.5 metre shelf fit upright with 10 cm clearance? Check the door separately.” Verify the actual opening, turns and usable space before buying anything.
 4. If the agent has only photo labels, ask “Which chair sightings have enough views to review a 3D position?” Set `includeCandidates` on `get_spatial_map`. Open the cited frames in the signed-in editor and compare them before adding anything to the inventory.
 
+## Check a rescan
+
+Ask “Did I get the wall beside the second door?” During capture, Ask can report the scanner’s tracking segment, pose age and acknowledged photos at question time. The selected patch can have two views while its depth is still uncertain. Check the photo number on the guide and confirm that the marker actually points at the named wall. If tracking changed, realign first. Older clients can omit these diagnostics. See the [live and saved Ask tests](../../tests/unit/server/scene_agent_routes.test.ts) and [client compatibility checks](../../tests/unit/node/scene_client.test.ts).
+
+For a saved walk, use the Place key and scan ID from `describe_place` with `scene_brief`. Read `capture` and `readiness.unverifiedEdges`. The receipt time is the last server upload among retained photos. A retry can arrive later than a newer capture. A missing timestamp stays unknown. If the photo and floor epochs disagree, check the floor marks before comparing visits. A receipt cannot verify a particular target. The [MCP tests](../../tests/unit/server/agent_mcp_server.test.ts) check the one-walk scope and access revalidation.
+
 ## Trace one object across visits
 
 With an object ID, the [object history test](../../tests/unit/server/agent_mcp_server.test.ts) checks that the timeline counts all visible matching scans across pages. It includes the oldest and newest capture time, distinct filed Areas, known device families and the number of scans with unknown devices. The same date, Area and device filters apply to both the timeline and the evidence rows. Two scans can come from one visit. A second device does not prove an object moved.

@@ -374,7 +374,7 @@ export function buildAgentMcpServer(options: AgentMcpOptions): McpServer {
 
   server.registerTool('scene_brief', {
     title: 'Gather scene evidence for a task',
-    description: 'A compact briefing for one walk or the whole Place. Prioritizes relevant object kinds, sizes and colors, separates photo clues from counts and flags what to verify. Use for a garden poem, pillow fort, workshop check, inventory, remodel, party or recipe ideas. With a scan id, optional practice rehearses a handoff with hints and retries. No scores or proof of physical readiness.',
+    description: 'A compact briefing for one walk or the whole Place. Select one scan for retained photo receipts, tracking changes and rescan guidance. Separates photo clues from counts and flags what to verify. Use for a garden poem, pillow fort, workshop check, inventory, remodel, party or recipe ideas. With a scan id, optional practice rehearses a handoff with hints and retries. No scores or proof of physical readiness.',
     inputSchema: sceneBriefInput,
     outputSchema: sceneBriefOutput,
     annotations: { title: 'Gather scene evidence for a task', ...READ_ONLY },

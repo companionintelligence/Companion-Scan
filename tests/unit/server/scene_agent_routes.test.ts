@@ -13,6 +13,68 @@ const question = 'Which chair detections should I review?'
 const saved = '/worlds/default/ask'
 const capture = '/capture/ask'
 
+test('live Ask distinguishes measured support from a named wall, stale poses and pending uploads', async t => {
+  const { server, requests } = await fixture(t, SIGN_IN_ON)
+  const auth = { bearer: await companionSession() }
+  const progress = { epoch: 3, poseAgeMs: 25, acceptedPhotos: 2, lastAcceptedAgeMs: 1300, target: 'wall', state: 'support' }
+  const ask = (fields: object, q = 'Did I get the wall beside the second door?') => server.post(capture,
+    { question: q, live: { ...live, capture: { ...progress, ...fields } } }, auth)
+  const result = await ask({})
+  assert.equal(result.status, 200, result.text)
+  const answer = result.json<{ mode: string; answer: string; actions: { id: string }[] }>()
+  assert.equal(answer.mode, 'evidence')
+  assert.match(answer.answer, /2 photos acknowledged.*segment 3.*Pose age 25 ms.*can’t match.*depth support/)
+  assert.equal(answer.actions[0]!.id, 'guide')
+  for (const [fields, expected] of [
+    [{ state: 'changed' }, /alignment/],
+    [{ poseAgeMs: 201 }, /fresh camera/],
+    [{ poseAgeMs: null }, /fresh camera/],
+    [{ state: 'angles' }, /Two angles/],
+    [{ state: 'pending', acceptedPhotos: 0, lastAcceptedAgeMs: null }, /upload queue/],
+  ] as const) {
+    const { answer } = (await ask(fields)).json<{ answer: string }>()
+    assert.match(answer, expected)
+    assert.doesNotMatch(answer, /depth support/)
+  }
+  for (const fields of [{ epoch: -1 }, { poseAgeMs: -2 }, { target: 'named person' }, { state: 'verified' },
+    { acceptedPhotos: 0 }, { acceptedPhotos: 1, state: 'angles' }, { rawPose: [1, 2, 3] }])
+    assert.equal((await ask(fields)).status, 400)
+  const legacy = await server.post(capture, { question: 'Did I get the wall?', live }, auth)
+  assert.match(legacy.text, /no camera timing/)
+  assert.match((await ask({}, 'How many photos were acknowledged?')).text, /2 photos acknowledged/)
+  assert.match((await ask({}, 'Did my photos upload?')).text, /2 photos acknowledged/)
+  assert.match((await ask({}, 'How old is the camera pose?')).text, /Pose age 25 ms/)
+  assert.equal(requests.length, 0)
+})
+
+test('saved Ask checks a single walk’s retained server receipts and refuses a false floor match', async t => {
+  const sessionId = 'sess-test-retained'
+  const { server, requests } = await fixture(t, {}, async ({ scansDir, sessionsDir }) => {
+    const base = scansDir + '/1800000000000_corridor'
+    await fs.writeFile(base + '.glb', new Uint8Array(2048))
+    await fs.writeFile(base + '.json', JSON.stringify({ sessionId, frameEpochs: { version: 1, floorEpoch: 2 } }))
+    const dir = sessionsDir + '/' + sessionId
+    await fs.mkdir(dir)
+    await fs.writeFile(dir + '/kf-00002.jpg', new Uint8Array(200))
+    await fs.writeFile(dir + '/keyframes.jsonl', [
+      { file: 'kf-00003.jpg', index: 3, epoch: 2, receivedAt: Date.parse('2025-04-12T04:00:00Z') },
+      { file: 'kf-00002.jpg', index: 2, epoch: 1, arRunId: 'private-run', receivedAt: Date.parse('2025-04-11T01:07:01Z') },
+    ].map(record => JSON.stringify(record)).join('\n'))
+  })
+  const tokens = await defaultWorldTokens(server)
+  const world = JSON.parse(await fs.readFile(server.worldsDir + '/default.json', 'utf8'))
+  const scanId = world.scans[0].scanId
+  const query = { scanId, question: 'Did I get the wall beside the second door?' }
+  assert.equal((await server.post(saved, query, { bearer: tokens.viewer })).status, 403)
+  const editor = { bearer: tokens.editor }
+  assert.equal((await server.post(saved, { ...query, scanId: 'deleted' }, editor)).status, 409)
+  const result = await server.post(saved, query, editor)
+  assert.equal(result.status, 200, result.text)
+  assert.match(result.text, /1 photo.*2025-04-11.*Different tracking frames.*alignment/)
+  assert.doesNotMatch(result.text, /2025-04-12|private-run|sess-test|citations|references/)
+  assert.equal(requests.length, 0)
+})
+
 async function fixture(t: TestContext, options: Record<string, string> = {}, prepare?: Parameters<typeof startServer>[1]) {
   const result = await startQueuedSceneFixture(options, prepare)
   t.after(result.stop)
