@@ -128,6 +128,8 @@ test('strict pins partition the reviewed tags and require a single fixed referen
 test('only reviewed points share the fixed alias, raw positions remain hidden after interruptions', async (t) => {
   const { source, first, second, get, opts } = await fixture(t)
   const reply = await get()
+  const page = await source.list(0, 1, 'sink')
+  assert.deepEqual(page.scans[0]?.reviewedTypes, ['sink'])
   assert.equal(reply.reviewedFrame, second)
   assert.match(reply.reviewedNote, /estimates/)
   assert.ok(reply.trackingWarning)
@@ -171,8 +173,9 @@ test('filter before paging, stable aliases beyond the first hundred, detection b
 })
 
 test('any single byte change, missing file or ambiguous duplicate removes the pair on the next read', async (t) => {
-  const { get, second, scansDir, a, b, store } = await fixture(t)
+  const { get, source, second, scansDir, a, b, store } = await fixture(t)
   const absent = async () => {
+    assert.ok((await source.list()).scans.every((s) => s.reviewedTypes === undefined))
     const response = await get()
     assert.equal(response.objects.length, 1)
     assert.equal(response.reviewedLandmarks, undefined)

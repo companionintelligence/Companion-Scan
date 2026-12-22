@@ -113,7 +113,7 @@ export function createLibraryLogin(opts: Options) {
     }
     return accountTools(
       {
-        list: (offset, limit) => read((s) => s.list(offset, limit)),
+        list: (...args) => read((s) => s.list(...args)),
         get: (...args) => read((s) => s.get(...args)),
         photo: (scan, frame) => read((s) => s.photo(scan, frame)),
       },

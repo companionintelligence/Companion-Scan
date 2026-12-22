@@ -144,23 +144,32 @@ function outlinePage(outlines: AccountWalk['outlines'], start: number) {
 export function accountTools(source: ReturnType<typeof createAccountSource>, photos: boolean) {
   const listing = tool(
     'list_scans',
-    'Start here. Browse your saved scans, including walks without a floor plan. Follow nextOffset until null. Types are a preview.',
-    z.strictObject({ offset: offset.optional(), limit: z.number().int().min(1).max(pageSize).optional() }),
-    async ({ offset = 0, limit = 25 }) => {
-      const page = await source.list(offset, limit)
+    'Browse owned scans, including walks without plans. Filter by an exact detection label across all scans. total and withFloorPlan cover every matching scan. Use object_locations on scans with reviewedTypes for cross-visit landmarks. Follow nextOffset until null. Detection tags are incomplete.',
+    z.strictObject({
+      offset: offset.optional(),
+      limit: z.number().int().min(1).max(pageSize).optional(),
+      label: z.string().trim().min(1).max(40).optional(),
+    }),
+    async ({ offset = 0, limit = 25, label }) => {
+      const page = await source.list(offset, limit, label?.toLowerCase())
+      // Keep every available label together with its scan, even when a long
+      // inventory means fewer scans fit in this response.
+      const scans = []
+      let remaining = 44 * 1024
+      for (const { scan, name, uploadedAt, hasPlan, types, reviewedTypes, partial } of page.scans) {
+        const row = { scan, name, uploadedAt, hasPlan, types, reviewedTypes, partial }
+        remaining -= Buffer.byteLength(JSON.stringify(row)) + 1
+        if (remaining < 0) break
+        scans.push(row)
+      }
+      if (!scans.length && page.scans.length) return { error: unavailable }
       return {
         value: {
           offset: page.offset,
-          nextOffset: page.nextOffset,
+          nextOffset: scans.length < page.scans.length ? page.offset + scans.length : page.nextOffset,
           total: page.total,
-          scans: page.scans.map(({ scan, name, uploadedAt, hasPlan, types, partial }) => ({
-            scan,
-            name,
-            uploadedAt,
-            hasPlan,
-            types: types.slice(0, 8),
-            partial: partial || types.length > 8,
-          })),
+          withFloorPlan: page.withFloorPlan,
+          scans,
         },
       }
     },

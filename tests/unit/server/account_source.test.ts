@@ -315,3 +315,17 @@ test('do not follow symlinked files, folders, hardlinks, or in-progress deletion
     [],
   )
 })
+
+test('label searches and floor plan totals use every owned result before pagination', async (t) => {
+  const { source, scan } = await fixture(t)
+  await scan('new', { owner, labels: ['chair', 'sink'] })
+  await scan('old', { owner, scaleKind: 'metric', detections: [detection] }, floor)
+  await scan('wrong-label', { owner, labels: ['stove'] })
+  await scan('wrong-owner', { owner: other, scaleKind: 'metric', detections: [detection] }, floor)
+  const first = await source.list(0, 1, 'sink')
+  assert.equal(first.total, 2)
+  assert.equal(first.withFloorPlan, 1)
+  assert.equal(first.nextOffset, 1)
+  assert.equal((await source.list(1, 1, 'sink')).nextOffset, null)
+  assert.equal((await source.list(0, 1, 'sofa')).total, 0)
+})

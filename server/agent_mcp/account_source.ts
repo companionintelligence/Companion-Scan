@@ -21,6 +21,7 @@ export interface AccountScanSummary {
   name?: string
   uploadedAt: string
   types: string[]
+  reviewedTypes?: string[]
   hasPlan: boolean
   partial: boolean
   frames: number[]
@@ -434,20 +435,45 @@ export function createAccountSource(options: AccountSourceOptions) {
     return matches.length === 1 ? openWalk(matches[0]!, includeReview ? 'target' : undefined) : null
   }
 
-  async function list(offset = 0, limit = 25) {
+  async function list(offset = 0, limit = 25, label?: string) {
     if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isInteger(limit) || limit < 1 || limit > 50)
       throw Error('Invalid scan page')
     const entriesNow = await entries()
     const all: AccountScanSummary[] = []
+    const pins: NonNullable<Awaited<ReturnType<typeof openWalk>>>[] = []
     // Bound open handles and decoded sidecars, without caching account state.
     for (let i = 0; i < entriesNow.length; i += 4) {
-      const batch = await Promise.all(entriesNow.slice(i, i + 4).map((entry) => openWalk(entry)))
-      for (const result of batch) if (result && (await result.current())) all.push(result.summary)
+      const batch = await Promise.all(entriesNow.slice(i, i + 4).map((entry) => openWalk(entry, 'target')))
+      for (const result of batch) {
+        if (!result || !(await result.current())) continue
+        // Resolve the pair before filtering/paging. A third match makes it ambiguous.
+        if (result.pinned && pins.length < 3) pins.push(result)
+        if (!label || result.summary.types.includes(label)) all.push(result.summary)
+      }
+    }
+    const [a, b] = pins
+    if (pins.length === 2 && a?.pinned && b?.pinned) {
+      try {
+        const left = projectAccountReviews(a.pinned, b.pinned)
+        const right = projectAccountReviews(b.pinned, a.pinned)
+        if (left && right && (await a.reviewCurrent()) && (await b.reviewCurrent())) {
+          a.summary.reviewedTypes = [...new Set(left.landmarks.map((p) => p.label))]
+          b.summary.reviewedTypes = [...new Set(right.landmarks.map((p) => p.label))]
+        }
+      } catch {
+        // A bad review cannot remove an otherwise readable walk.
+      }
     }
     all.sort((a, b) => b.uploadedAt.localeCompare(a.uploadedAt) || a.scan.localeCompare(b.scan))
     const scans = all.slice(offset, offset + limit)
     const next = offset + scans.length
-    return { scans, offset, total: all.length, nextOffset: next < all.length ? next : null }
+    return {
+      scans,
+      offset,
+      total: all.length,
+      withFloorPlan: all.filter((s) => s.hasPlan).length,
+      nextOffset: next < all.length ? next : null,
+    }
   }
   async function reviewPair(target: NonNullable<Awaited<ReturnType<typeof openWalk>>>) {
     if (!target.pinned) return

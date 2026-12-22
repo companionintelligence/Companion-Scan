@@ -259,3 +259,13 @@ test('the private cookie must not share a hostname with the public listener', as
   const f = await fixture(t)
   assert.throws(() => createLibraryLogin({ ...f.settings, origin: 'https://scan.example' }))
 })
+
+test('an account link applies the label filter to all authorized walks and reports plan totals', async (t) => {
+  const f = await fixture(t, false)
+  const pair = await f.login()
+  await f.add('later', 'alice', 'sink')
+  const result = await f.read(pair.access_token, 'list_scans', { label: 'Sink', limit: 1 })
+  assert.equal(result.structuredContent?.total, 1)
+  assert.equal(result.structuredContent?.withFloorPlan, 0)
+  assert.deepEqual(result.structuredContent?.scans[0].types, ['sink'])
+})

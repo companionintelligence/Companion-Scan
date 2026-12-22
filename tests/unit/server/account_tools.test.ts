@@ -70,6 +70,7 @@ function fixture(photos = false) {
         scans: all.slice(offset, offset + limit),
         offset,
         total: all.length,
+        withFloorPlan: all.filter((w) => w.hasPlan).length,
         nextOffset: offset + limit < all.length ? offset + limit : null,
       }
     },
@@ -123,8 +124,8 @@ test('list_scans pages through walks without geometry and does not disclose fram
       name: 'Kitchen',
       uploadedAt: walk.uploadedAt,
       hasPlan: true,
-      types: walk.types.slice(0, 8),
-      partial: true,
+      types: walk.types,
+      partial: false,
     },
   ])
   const next = await read('list_scans', { offset: page.nextOffset })
