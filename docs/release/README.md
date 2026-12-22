@@ -1,8 +1,8 @@
 # Companion Scan release guide
 
-## 0.2.4 build 34
+## 0.2.5 build 35
 
-**Candidate under test.** The build number identifies the phone and headset packages. The Editor uses 0.2.4. The [server health endpoint](../../tests/unit/server/health_version.test.ts) reports 0.2.4. Build the browser and tools from the same reviewed commit. Keep the last submission intact until its review outcome and the new candidate are checked separately.
+**Candidate under test.** The build number identifies the phone and headset packages. The Editor uses 0.2.5. The [server health endpoint](../../tests/unit/server/health_version.test.ts) reports 0.2.5. Build the browser and tools from the same reviewed commit. Keep the last submission intact until its review outcome and the new candidate are checked separately.
 
 [Store drafts](store-copy.md) · [Target capabilities](../targets/README.md) · [Hardware checklist](device-load.md) · [Location review](location-behavior.md) · [Diagnostics](optional-error-reports.md) · [Campaign](marketing.md)
 
@@ -19,9 +19,9 @@ The full fixture run requires macOS with Xcode, Bash and jq for the Apple packag
 ```sh
 npm ci
 npm ci --prefix mobile --ignore-scripts
-node scripts/native/check-versions.mjs --tag v0.2.4
+node scripts/native/check-versions.mjs --tag v0.2.5
 node scripts/release/rehearse.mjs --check
-node scripts/release/rehearse.mjs --run ../scan-34-fixtures.json
+node scripts/release/rehearse.mjs --run ../scan-35-fixtures.json
 npx playwright install chromium webkit
 npm run test:companion:sim
 npm run test:webxr:sim

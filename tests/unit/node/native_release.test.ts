@@ -19,8 +19,8 @@ import { runStep, stepScript } from './support/workflow-steps.ts'
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
 const read = (path: string) => readFileSync(join(ROOT, path), 'utf8')
 
-const releaseVersion = '0.2.4'
-const releaseBuild = 34
+const releaseVersion = '0.2.5'
+const releaseBuild = 35
 const releaseTag = 'v' + releaseVersion
 const badging = (suffix = '') => `package: name='com.companionintelligence.scan${suffix}' versionCode='${releaseBuild}' versionName='${releaseVersion}' compileSdkVersion='36'`
 
