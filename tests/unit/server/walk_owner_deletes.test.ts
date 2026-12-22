@@ -201,6 +201,47 @@ test('sign-in on: ?withScans=1 by the walk\'s owner leaves a scan another accoun
   }
 })
 
+test('sign-in on: unreadable ownership records stop deletion before any mutation', async () => {
+  const server = await startServer(SIGN_IN_TWO_ACCOUNTS)
+  const why = (reply: Reply) => `${reply.status} ${reply.text}\n${server.log()}`
+  try {
+    const id = await openWalk(server, await companionSession())
+    const bearer = await companionSession(OTHER)
+    const scan = `${server.scansDir}/retained`
+    const session = `${server.sessionsDir}/${id}/session.json`
+    await writeScan(server, 'retained', { sessionId: id })
+    const expectUnavailable = async (path: string) => {
+      const reply = await server.request('DELETE', path, { bearer })
+      assertEquals(reply.status, 503, why(reply))
+      assert(!reply.text.includes(server.scansDir), 'no filesystem path in the response')
+      assert(await exists(`${scan}.glb`), 'the model remains')
+      assert(await exists(`${server.sessionsDir}/${id}/kf-00000.jpg`), 'the frames remain')
+    }
+    // A directory at the expected file path gives a real read failure even for privileged test runners.
+    await fs.rename(session, `${session}.saved`)
+    await fs.mkdir(session)
+    await expectUnavailable(`/sessions/${id}?withScans=1`)
+    await expectUnavailable('/scans/retained.glb')
+    // Without an explicit link, a walk could still name this scan in its glbFilename.
+    await fs.writeFile(`${scan}.json`, '{}')
+    await expectUnavailable('/scans/retained.glb')
+    await fs.rmdir(session)
+    await fs.rename(`${session}.saved`, session)
+    await fs.rm(`${scan}.json`)
+    await fs.mkdir(`${scan}.json`)
+    await expectUnavailable('/scans/retained.glb')
+    await fs.rmdir(`${scan}.json`)
+    await fs.writeFile(`${scan}.json`, '{"owner":')
+    await expectUnavailable('/scans/retained.glb')
+    // A valid legacy record with no owner remains accessible.
+    await fs.writeFile(`${scan}.json`, '{}')
+    const deleted = await server.request('DELETE', '/scans/retained.glb', { bearer })
+    assertEquals(deleted.status, 200, why(deleted))
+  } finally {
+    await server.stop()
+  }
+})
+
 test('sign-in on: delete-all is the server\'s owner\'s alone', async () => {
   const server = await startServer(SIGN_IN_TWO_ACCOUNTS)
   const why = (reply: Reply) => `${reply.status} ${reply.text}\n${server.log()}`

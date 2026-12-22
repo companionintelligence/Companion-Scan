@@ -976,6 +976,7 @@ async function jsonBody(c: { req: { raw: Request } }): Promise<unknown> {
 }
 
 app.onError((err, c) => {
+  if (err instanceof OwnershipUnavailable) return c.json({ error: 'The server could not verify ownership. Try again later.' }, 503)
   if (err instanceof WorldNotFoundError) return c.json(WORLD_NOT_FOUND, 404)
   if (err instanceof JsonBodyTooLargeError) return c.json({ error: `The request is over ${PLACE_JSON_MAX_BYTES} bytes.` }, 413)
   if (err instanceof JsonContentTypeError) return c.json(NOT_JSON_BODY, 415)
@@ -1144,22 +1145,47 @@ async function madeByAnotherAccount(
   return isAnotherAccounts(await record(), caller === undefined ? await requestOwner(c) : caller)
 }
 
-/**
- * A session's `session.json` as an object, or null when there is none or it is not a JSON object. For
- * madeByAnotherAccount. Any other failure to read it is thrown: a record that cannot be read now may name an owner, and
- * is not taken for one that names none.
- */
+class OwnershipUnavailable extends Error {}
+
+/** An absent record is compatible with a legacy scan. An unreadable or incomplete record is not proof of that. */
+async function ownershipRecord(path: string): Promise<Record<string, unknown> | null> {
+  try {
+    const parsed: unknown = JSON.parse(await fs.readFile(path, 'utf8'))
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new OwnershipUnavailable()
+    return parsed as Record<string, unknown>
+  } catch (error) {
+    if (isNotFound(error)) return null
+    throw new OwnershipUnavailable()
+  }
+}
+
 async function sessionRecordOf(id: string): Promise<Record<string, unknown> | null> {
   const dir = sessionDir(id)
   if (!dir) return null
-  let parsed: unknown
+  const record = await ownershipRecord(`${dir}/session.json`)
+  if (!record && await SESSIONS.whyNotThere(id)) throw new OwnershipUnavailable()
+  return record
+}
+
+/**
+ * Resolve the owner in readScanMeta order without using the listing's best-effort reads. Most signed uploads
+ * have their own owner. Only a scan without an owner or an explicit walk needs the reverse index.
+ */
+async function scanOwnershipRecord(
+  filename: string,
+  sessions = () => loadSessionIndex(SESSIONS_DIR, { forOwnership: true }),
+): Promise<Record<string, unknown> | null> {
+  const meta = await ownershipRecord(scanMetaPath(filename))
+  if (meta?.['owner'] !== undefined) return meta
+  if (!meta && await SCANS.whyNotThere(filename)) throw new OwnershipUnavailable()
+  const id = asString(meta?.['sessionId'])
+  if (id) return sessionRecordOf(id)
   try {
-    parsed = JSON.parse(await fs.readFile(`${dir}/session.json`, 'utf8'))
-  } catch (error) {
-    if (isNotFound(error) || error instanceof SyntaxError) return null
-    throw error
+    if (await SESSIONS.whyNotThere()) throw new OwnershipUnavailable()
+    return (await sessions()).byGlb.get(filename) ?? null
+  } catch {
+    throw new OwnershipUnavailable()
   }
-  return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed as Record<string, unknown> : null
 }
 
 // A scan or a capture session whose deletion has been asked for is gone to every reader from that moment, and also while
@@ -2109,7 +2135,7 @@ const deviceSplatOwnerGate: DeviceSplatRouteDeps['ownerGate'] = async (c, scanFi
   if (SESSION_GUARD_ON) {
     const caller = await requestOwner(c)
     if (!caller) return c.json({ error: 'Sign in with your Companion Account to send a splat to this scan.', code: 'needs-session' }, 401)
-    const owner = ownerFromRecord(await readScanMeta(scanFile, await loadSessionIndex(SESSIONS_DIR)))
+    const owner = ownerFromRecord(await scanOwnershipRecord(scanFile))
     if (owner && !isOwnedBy(owner, caller)) {
       return c.json({ error: 'Only the Companion Account that made this scan may send it a splat.', code: 'not-owner' }, 403)
     }
@@ -2515,7 +2541,7 @@ app.delete('/scans/:filename', async (c) => {
   }
   // Before an earlier copy is put back too, which changes the scan. Read with its session's record, which names the
   // owner of a walk's model and is deleted with the scan.
-  if (await madeByAnotherAccount(c, async () => readScanMeta(filename, await loadSessionIndex(SESSIONS_DIR)))) {
+  if (await madeByAnotherAccount(c, () => scanOwnershipRecord(filename))) {
     // With neither its GLB nor its sidecar here the scan is gone, as a 404 tells a client withdrawing it (a 403 is asked
     // again for good). What its name still finds, a walk another account finalized naming it, is theirs and stays.
     if (!held.includes(true)) return c.json({ error: 'Scan not found' }, 404)
@@ -2795,6 +2821,7 @@ app.delete('/sessions/:id', async (c) => {
     if (await madeByAnotherAccount(c, () => sessionRecordOf(id), caller)) return null
     if (c.req.query('withScans') !== '1') return deleteSession()
     let sessions: Promise<SessionIndex> | undefined
+    const index = () => sessions ??= loadSessionIndex(SESSIONS_DIR, { forOwnership: true })
     return deleteSessionWithScans(id, {
       scansDir: SCANS_DIR,
       sessionsDir: SESSIONS_DIR,
@@ -2806,7 +2833,7 @@ app.delete('/sessions/:id', async (c) => {
           return { status: denied.status === 401 ? 401 : 403, error: typeof error === 'string' ? error : 'editor capability required' }
         }
         // Check ownership before the session record can disappear. An editor link never transfers ownership.
-        if (await madeByAnotherAccount(c, async () => readScanMeta(filename, await (sessions ??= loadSessionIndex(SESSIONS_DIR))), caller)) {
+        if (await madeByAnotherAccount(c, () => scanOwnershipRecord(filename, index), caller)) {
           return { status: 403, reason: 'scan-owner', error: 'Only the owner of this scan can delete it.' }
         }
         return null
@@ -2885,7 +2912,7 @@ async function listsScanOfWalk(world: WorldProject, sessionId: string): Promise<
   const walk = await sessionRecordOf(sessionId)
   for (const row of rows) {
     const name = typeof row.filename === 'string' ? safeScanName(row.filename) : null
-    if (!isAnotherAccountsWalk(name ? await readScanSidecar(name) : null, walk)) return true
+    if (name && !isAnotherAccountsWalk(await ownershipRecord(scanMetaPath(name)), walk)) return true
   }
   return false
 }
@@ -3242,7 +3269,7 @@ app.post('/sessions/:id/finalize', async (c) => {
     // of another account's scan is left out and the walk is finalized all the same. A refusal would not do: the phone
     // keeps a finalize refused with 403 and sends it again after every sign-in, so the walk would never be finalized.
     const anotherAccounts = (named: string | null) => named !== null &&
-      madeByAnotherAccount(c, async () => readScanMeta(named, await loadSessionIndex(SESSIONS_DIR)), caller)
+      madeByAnotherAccount(c, () => scanOwnershipRecord(named), caller)
     const named = [glbFilename, followsGlbFilename]
     if (await anotherAccounts(glbFilename)) glbFilename = null
     if (await anotherAccounts(followsGlbFilename)) followsGlbFilename = null
