@@ -103,7 +103,7 @@ test('isFromInternet: past a listed proxy on another machine, its loopback entry
   assertEquals(read('100.101.102.103', { 'x-forwarded-for': '192.168.1.50, 127.0.0.1' }), false, 'a LAN client of the same two proxies')
   assertEquals(read('100.101.102.103', { 'x-forwarded-for': '10.9.9.1, 127.0.0.1' }), false, 'a user on D who names a private address')
   assertEquals(read('100.101.102.103', { 'x-forwarded-for': '192.168.1.50' }), false, 'a LAN client through D\'s nginx alone')
-  // On this machine the walk still reaches the client, and the entries before it are not read.
+  // On this machine the walk still reaches the client. The entries before it are not read.
   assertEquals(read('127.0.0.1', { 'x-forwarded-for': '203.0.113.7, 192.168.1.50, 127.0.0.1' }), false, 'Caddy, then nginx, here')
 })
 

@@ -22,8 +22,8 @@
  *  - the client's address is the nearest address in X-Forwarded-For that is not a trusted proxy itself, walking back
  *    from the peer. An entry that is not an address ends the walk at the proxy before it. So does a loopback entry
  *    after a hop that is not loopback: only while every hop after it, the peer included, is loopback can it be this
- *    machine. Past a listed proxy on another machine it is that machine's own loopback, and whatever its client wrote
- *    before it would choose the address;
+ *    machine. Past a listed proxy on another machine it is that machine's own loopback. Whatever its client wrote
+ *    before it would otherwise choose the address;
  *  - the connection is HTTPS when the last X-Forwarded-Proto entry, the one the trusted proxy wrote, is `https` (or
  *    `wss`, which Vite writes for a WebSocket);
  *  - the origin is the last X-Forwarded-Host entry, under that scheme, when it names a host this server answers to
