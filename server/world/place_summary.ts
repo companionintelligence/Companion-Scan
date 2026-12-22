@@ -53,7 +53,8 @@ function roomsOf(input: PlaceSummaryInput): Room[] {
   const known = new Set(areas.map((area) => area.areaId))
   const roomOf = (scan: SummaryScan): string | null => (scan.areaId && known.has(scan.areaId) ? scan.areaId : null)
   const roomOfScan = new Map(input.scans.map((scan) => [scan.scanId, roomOf(scan)]))
-  return [...areas.map((area) => ({ id: area.areaId as string | null, name: area.name })), { id: null, name: NO_ROOM }]
+  // A name the registry could not serve as text is left out of the Area (`withTextNames`, server/wp-a-projects.ts): its heading is empty.
+  return [...areas.map((area) => ({ id: area.areaId as string | null, name: typeof area.name === 'string' ? area.name : '' })), { id: null, name: NO_ROOM }]
     .map(({ id, name }) => ({
       id,
       name,

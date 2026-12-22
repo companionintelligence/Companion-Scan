@@ -10,8 +10,9 @@
  *   F-05  A Companion session sent as Bearer is never answered 403 "invalid world token" on a world route. A session
  *         in ?token= is not read as one (A-03): a URL carries a member token or nothing.
  *
- * Strict world auth covers the /worlds/<slug> routes only. The README ("Strict world authorisation") says what the
- * Place, scan and process-scan routes still allow, and the last tests here hold those sentences.
+ * Strict world auth covers the /worlds/<slug> routes and the Place and scan writes that change a world from outside them
+ * (place_write_roles.test.ts holds those route by route). The README ("Strict world authorisation") says what the Place,
+ * scan and process-scan routes still allow, and the last tests here hold those sentences.
  */
 import { assert, assertEquals, assertFalse, assertMatch } from './assert.ts'
 import {
@@ -38,9 +39,16 @@ async function worldFiles(server: RunningServer): Promise<string[]> {
 
 /**
  * Makes a Place with one scan, then does to it, with `opts` as the only credential, everything the README says the
- * routes outside /worlds/<slug> allow. The world's own jobs route has to refuse the same caller.
+ * routes outside /worlds/<slug> allow. The world's own jobs route has to refuse the same caller. `placeWrites` is what the
+ * rename and the two deletions answer: they ask for an editor of the world as the world's routes do (`refused` is the 401
+ * strict world auth gives a caller with no token). Nothing changes when they refuse.
  */
-async function changePlaceWithNoWorldToken(server: RunningServer, opts: { bearer?: string }, worldRoutes: 'refused' | 'open' = 'refused'): Promise<void> {
+async function changePlaceWithNoWorldToken(
+  server: RunningServer,
+  opts: { bearer?: string },
+  worldRoutes: 'refused' | 'open' = 'refused',
+  placeWrites: 'refused' | 'open' = 'open',
+): Promise<void> {
   const why = (what: string) => `${what}\n${server.log()}`
   const made = await server.post('/projects', { name: 'A Place' }, opts)
   assertEquals(made.status, 201, why('create the Place'))
@@ -60,9 +68,18 @@ async function changePlaceWithNoWorldToken(server: RunningServer, opts: { bearer
   const queued = await server.post('/process-scan', { filename, action: 'floor-plan' }, opts)
   assertEquals(queued.status, 200, why('POST /process-scan'))
   assertEquals(await jobCount(), jobsBefore + 1, why('the job is in the Place\'s world'))
-  await waitForJob(server, slug, queued.json<{ jobId: string }>().jobId)
+  await waitForJob(server, slug, queued.json<{ jobId: string }>().jobId, opts)
 
   const renamed = await server.request('PUT', `/projects/${place.projectId}`, { ...opts, json: { ...place, name: 'Renamed' } })
+  if (placeWrites === 'refused') {
+    assertEquals(renamed.status, 401, why('PUT /projects/:id'))
+    assertEquals((await server.request('DELETE', `/projects/${place.projectId}`, opts)).status, 401, why('DELETE /projects/:id'))
+    assertEquals((await server.request('DELETE', `/scans/${filename}`, opts)).status, 401, why('DELETE /scans/:filename'))
+    assertEquals((await server.get(`/projects/${place.projectId}`, opts)).json<{ name: string }>().name, 'A Place', 'the Place kept its name')
+    assert((await filesUnder(server.scansDir)).includes(filename), 'the scan is still stored')
+    assert((await worldFiles(server)).includes(`${slug}.json`), 'the world file is still there')
+    return
+  }
   assertEquals(renamed.status, 200, why('PUT /projects/:id'))
   assertEquals(renamed.json<{ name: string }>().name, 'Renamed')
 
@@ -225,12 +242,17 @@ test('world access, sign-in on (strict world auth)', async (t) => {
     })
 
     // README.md ("Strict world authorisation") states each of these rows.
-    await t.test('a world\'s record reads with no session and no token; its comments need a commenter token and an undo an editor\'s', async () => {
+    await t.test('a world\'s record needs a token or a session; its comments need a commenter token and an undo an editor\'s', async () => {
       for (const path of ['/worlds/default', '/worlds/default/patches', '/worlds/default/comments', '/worlds/default/jobs']) {
-        assertEquals((await server.get(path)).status, 200, why(`${path}, no credential`))
+        const anonymous = await server.get(path)
+        assertEquals([anonymous.status, anonymous.json<{ code?: string }>().code], [401, 'needs-session'], why(`${path}, no credential`))
+        for (const [role, token] of Object.entries(tokens)) assertFalse(anonymous.text.includes(token), `no ${role} token in the refusal`)
+        assertEquals((await server.get(path, { token: tokens.viewer })).status, 200, why(`${path}, viewer token`))
       }
-      const record = await server.get('/worlds/default')
-      for (const [role, token] of Object.entries(tokens)) assertFalse(record.text.includes(token), `no ${role} token in the anonymous record`)
+      const record = await server.get('/worlds/default', { token: tokens.viewer })
+      for (const [role, token] of Object.entries(tokens)) {
+        if (role !== 'viewer') assertFalse(record.text.includes(token), `no ${role} token in a viewer's record`)
+      }
 
       assertEquals((await server.get('/worlds')).status, 401, why('the world list is behind the session guard'))
       assertEquals((await server.post('/worlds/default/comments', { body: 'x' })).status, 401, why('comment, no credential'))
@@ -377,8 +399,8 @@ test('SSO-01: a signed-in account saves, comments, shares and queues jobs, by co
       assertEquals((await server.get('/worlds/default/share', { token: second })).status, 403, why('the share links, a session as ?token='))
     })
 
-    await t.test('a cookie that is no session, or one left from another key, is no credential, and is no refusal either', async () => {
-      assertEquals((await server.get('/worlds/default', { cookie: 'cs_session=not-a-session' })).status, 200, why('an open read'))
+    await t.test('a cookie that is no session, or one left from another key, is no credential and no bad token', async () => {
+      assertEquals((await server.get('/worlds/default', { cookie: 'cs_session=not-a-session' })).status, 401, why('a read, as with no credential'))
       assertEquals((await server.post('/worlds/default/patches', note, { cookie: 'cs_session=not-a-session' })).status, 401, why('a write'))
       assertEquals((await server.post('/worlds/default/patches', note, { cookie: 'cs_session=%E0%A4%A' })).status, 401, why('a cookie that does not decode'))
       const stranger = await companionSession('stranger@example.com')
@@ -401,11 +423,12 @@ test('SSO-01: a signed-in account saves, comments, shares and queues jobs, by co
 
     await t.test('what an account writes names it by a digest, and not by its email or its name', async () => {
       await server.post('/worlds/default/comments', { body: 'by the second account' }, { cookie: cookieOf(second) })
-      const comments = await server.get('/worlds/default/comments')
-      assertEquals(comments.status, 200, why('comments read with no credential'))
+      // Whoever holds one of the world's links reads them.
+      const comments = await server.get('/worlds/default/comments', { token: tokens.viewer })
+      assertEquals(comments.status, 200, why('comments read with a view link'))
       assertMatch(comments.text, /"actorId":\s*"account-[0-9a-f]{12}"/)
       for (const secret of [SECOND_EMAIL, TEST_EMAIL, 'Test']) assertFalse(comments.text.includes(secret), `the comments hold no "${secret}"`)
-      const patches = await server.get('/worlds/default/patches')
+      const patches = await server.get('/worlds/default/patches', { token: tokens.viewer })
       assertMatch(patches.text, /"actorId":\s*"account-[0-9a-f]{12}"/)
       assertFalse(patches.text.includes(SECOND_EMAIL), 'the patches hold no email')
     })
@@ -482,11 +505,12 @@ async function placesWithPhotos(server: RunningServer): Promise<{ photos: Record
   return { photos: await place('photos', PHOTO_SESSION), other: await place('elsewhere', OTHER_SESSION) }
 }
 
-// README.md ("Strict world authorisation"): with sign-in off there is no session guard, whatever this flag says.
-test('world access, WORLD_STRICT_AUTH=1 alone: strict on the world routes, the Place and scan routes stay open', async () => {
+// README.md ("Strict world authorisation"): with sign-in off there is no session guard, whatever this flag says. The Place and
+// scan writes that change a world ask for its editor as the world routes do; the other Place, scan and session routes stay open.
+test('world access, WORLD_STRICT_AUTH=1 alone: strict on the world routes and the Place and scan writes, the rest stays open', async () => {
   const server = await startServer({ WORLD_STRICT_AUTH: '1' })
   try {
-    await changePlaceWithNoWorldToken(server, {})
+    await changePlaceWithNoWorldToken(server, {}, 'refused', 'refused')
     // Its photos are as open as its GLBs: no guard, so no keyframe check.
     await placesWithPhotos(server)
     assertEquals((await server.get(`/sessions/${PHOTO_SESSION}/keyframes/kf-00000.jpg`)).status, 200, server.log())
@@ -547,7 +571,7 @@ test('a direct /authenticate/oidc sign-in ends in the editor with no token in th
         for (const [role, token] of Object.entries(tokens)) assert(record.text.includes(token), `the owner sees the ${role} token`)
         const renamed = await server.post('/worlds/default/patches', { scope: 'object', targetId: 'scan-a:chair_1', label: 'Couch' }, opts)
         assertEquals(renamed.status, 200, why('save a rename'))
-        assertEquals((await server.get('/worlds/default/patches')).text.includes('Couch'), true, 'the rename is stored')
+        assertEquals((await server.get('/worlds/default/patches', opts)).text.includes('Couch'), true, 'the rename is stored')
         const share = (await server.get('/worlds/default/share', opts)).json<ShareReply>()
         assertEquals(share.role, 'owner')
         assert('owner' in share.links, 'the owner link is offered, by the share route, to the owner account')

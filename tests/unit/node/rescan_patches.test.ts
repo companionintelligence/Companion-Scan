@@ -342,3 +342,126 @@ for (const label of ['wall','ceiling','floor'] as const) {
     assert.equal(check().evidence,'depth')
   })
 }
+
+test('a door or window is never a wall target, including an opening mapped after the pin', () => {
+  for (const label of ['door','window']) {
+    const opening = {...wall('opening',-.6,-3.93),semanticLabel:label}
+    const { take, read, guide } = setup()
+    take({pose:pose(6)})
+    const old = guide.update(read())!.patch!
+    assert.ok(old.point.x < 0)
+    const withOpening = [...room,opening]
+    take({pose:pose(),coverageDepth:depth(4)})
+    const pending = guide.update(read(withOpening))!
+    assert.equal(pending.done,false)
+    assert.match(pending.detail,new RegExp(label))
+    assert.equal(pending.patch?.key,old.key)
+    const { take:seed, read:snapshot, guide:newGuide } = setup()
+    seed({pose:pose(6)})
+    const fresh = snapshot(withOpening)
+    assert.ok(newGuide.update(fresh)!.patch!.point.x > 0)
+    assert.ok(fresh.patches!.locate!('wall',0)!.point.x > 0)
+    assert.equal(snapshot([...room,{...opening,epoch:1}]).patches!.choose(new Set())?.key,old.key)
+  }
+})
+
+test('Skip can offer a new spot on the same wall, separate from the original obstruction and old photos', () => {
+  const {take,read,guide} = setup()
+  take({pose:pose(6)})
+  const target = guide.update(read())!.patch!
+  for (const x of [-.4,.4]) {
+    const grid = depth(4)!
+    for (let y=0;y<grid.height;y++) for (let i=0;i<grid.width;i++) {
+      if (x + ((i+.5)/grid.width*lens.width-lens.cx)*4/lens.fx < -.15) grid.farthest[y*grid.width+i] = 1500
+    }
+    take({pose:pose(x),coverageDepth:grid})
+  }
+  const blocked = guide.update(read())!
+  assert.equal(blocked.progress?.repeatedBlock,true)
+  assert.equal(blocked.patch?.key,target.key)
+  guide.next(true)
+  const nearby = guide.update(read())!
+  assert.equal(nearby.patch?.planeId,target.planeId)
+  assert.notEqual(nearby.patch?.key,target.key)
+  assert.equal(nearby.done,false)
+  assert.match(nearby.detail,/New wall spot/)
+  assert.ok(nearby.patch!.point.x>-.15)
+  take({pose:pose(.4),coverageDepth:depth(4),requested:3})
+  assert.equal(guide.update(read())!.done,false)
+  take({pose:pose(),coverageDepth:depth(4)})
+  assert.equal(guide.update(read())!.done,false,'a coarse grid cannot confirm the new spot')
+  take({pose:pose(.4)})
+  take({pose:pose(-.4)})
+  assert.equal(guide.update(read())!.done,false,'two projections cannot stand in for registered evidence')
+})
+
+test('no visible wall across a pan requests a map check without confirming any patch', () => {
+  const {take,read,guide} = setup()
+  take({pose:pose(6)})
+  const original = guide.update(read())!.patch!
+  for (const x of [-.4,.4]) take({pose:pose(x),coverageDepth:depth(1)})
+  take({pose:{position:pose().position,rotation:{x:0,y:1,z:0,w:0}},coverageDepth:depth(1)})
+  assert.equal(guide.update(read())!.patch,original)
+  guide.next(true)
+  const paused = guide.update(read())!
+  assert.equal(paused.done,false)
+  assert.equal(paused.patch,undefined)
+  assert.match(paused.title,/room map/)
+  assert.equal(paused.progress?.state,'pending')
+  guide.next(true)
+  assert.notEqual(guide.update(read())!.patch?.key,original.key)
+})
+
+test('the map check explains nearer depth only with two complete focused views and lets Skip try a clear spot', () => {
+  const {take,read,guide} = setup()
+  take({pose:pose(6)})
+  const first = guide.update(read())!.patch!
+  for (const x of [-.4,.4]) {
+    const hit = {u:lens.cx+(first.point.x-x)*lens.fx/4, v:lens.cy-first.point.y*lens.fy/4, depthM:4, key:first.key}
+    const grid = coverageDepth({width:128,height:96,meters:new Float32Array(128*96).fill(2),
+      registration:'color-frame',intrinsics:lens}, lens, hit)
+    take({pose:pose(x),coverageDepth:grid})
+  }
+  take({pose:{position:pose().position,rotation:{x:0,y:1,z:0,w:0}},coverageDepth:depth(1)})
+  assert.equal(guide.update(read())!.patch,first)
+  guide.next(true)
+  const check = guide.update(read())!
+  assert.match(check.title,/room map/)
+  assert.match(check.detail,/Skipped.*short of/)
+  assert.equal(check.done,false)
+  assert.equal(check.canSkip,true)
+  assert.equal(check.evidence,undefined)
+  take({coverageDepth:depth(4)})
+  assert.equal(guide.update(read())!.patch,undefined,'a pan alone must not change the goal')
+  guide.next(true)
+  const next = guide.update(read())!
+  assert.equal(next.patch?.nearby,true)
+  assert.notEqual(next.patch!.key,first.key)
+  assert.ok(next.patch!.since>=5)
+  assert.equal(next.done,false)
+  assert.equal(next.evidence,undefined)
+  take({coverageDepth:depth(4)})
+  assert.equal(guide.update(read())!.done,false,'coarse depth cannot confirm the replacement pin')
+})
+
+test('unfocused, missing, repeated or misregistered depth never diagnoses a wall offset', () => {
+  const plane = room[0]!
+  const pin = {key:'pin',label:'wall',planeId:plane.id,epoch:2,run:'run',point:plane.pose.position,since:1,need:'frame' as const}
+  function probe(defect: 'hole'|'coarse'|'wrong-pixel'|'duplicate'|'single-angle'|'stale'|'wrong-key') {
+    const photos = [-.4,defect==='single-angle' ? -.39 : .4].map((x,i) => {
+      const hit = {u:lens.cx-x*lens.fx/4,v:lens.cy,depthM:4,key:'pin'}
+      const meters = new Float32Array(128*96).fill(2)
+      if (i && defect==='hole') meters[48*128+Math.floor(hit.u/5)] = 0
+      if (i && defect==='wrong-pixel') hit.u += 8
+      if (i && defect==='wrong-key') hit.key = 'other'
+      const grid = coverageDepth({width:128,height:96,meters,registration:'color-frame',intrinsics:lens},lens,
+        i && defect==='coarse' ? undefined : hit)
+      const requested = i && defect==='stale' ? 1 : defect==='duplicate' ? 2 : i+2
+      return {requested,pose:pose(x),grid,intrinsics:lens}
+    })
+    const pan = {pose:{position:pose().position,rotation:{x:0,y:1,z:0,w:0}},requested:4,grid:depth(1),intrinsics:lens}
+    return rescanPatches(room,[...photos,pan],2,'run',4,pose()).nearby!(pin,new Set([pin.key]))
+  }
+  for (const defect of ['hole','coarse','wrong-pixel','duplicate','single-angle','stale','wrong-key'] as const)
+    assert.equal(probe(defect),'check-map',defect)
+})

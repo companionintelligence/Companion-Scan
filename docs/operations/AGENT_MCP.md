@@ -51,7 +51,7 @@ its test (the same two tests).
 
 - An owner or editor sends `POST /worlds/<place>/members` with e.g. `{"days":7,"label":"Hermes","scope":"facts"}`. Choose `facts` or `spatial`. The response includes a single-use display of the bearer secret. Scan stores the SHA-256 digest. Only MCP reads accept the secret. Editor, session, photo and upload requests need separate credentials.
 - `GET /worlds/<place>/members` returns the preview and scoped key records without credentials. Last use records successful authentication. It is a bounded, in-process indicator that resets on restart.
-- An owner sends `POST /worlds/<place>/members/<memberId>/revoke`. Each request rechecks the credential. An expired or revoked key alone yields HTTP 401. A request containing multiple scoped keys uses the most restrictive data permissions. Use one per connection.
+- An owner sends `POST /worlds/<place>/members/<memberId>/revoke`. Each request rechecks the credential. An expired or revoked key alone yields HTTP 401. So does a key made by a signed-in account, or with a link such an account made, once a restart without that account on `PORTAL_OIDC_ALLOWED_EMAILS` has taken it off the allowlist (README, "Making a world and whose its tokens are"). A request containing multiple scoped keys uses the most restrictive data permissions. Use one per connection.
 - Compatibility grants omit `scope`. Legacy keys and share links use the old member rules. Avoid issuing either as an agent credential on a new installation.
 
 See `tests/unit/server/agent_mcp_keys.test.ts` and `tests/unit/server/agent_mcp_key_routes.test.ts`.
@@ -159,6 +159,7 @@ its newest 12 sightings and scans, with `observationsOmitted` and `scanIdsOmitte
 | `inventory` | The full set of object facts by Area: category, subcategory, brand, model, condition, colours, materials, size, weight and capacity, each with its basis, and a count per Area. Values only with `AGENT_MCP_VALUES=1`. No positions. |
 | `count_objects` | How many objects by Area and by label, filterable by label (see [matching a label](#matching-a-label)) and Area ("How many chairs are in the living room?"). |
 | `get_object_tracks` | With layout access, ask “Did the chair move during this scan?” Pass the exact `scan` ID from `describe_place`. Filter by `label` or a returned track `id`. The result reports up to ten saved tracks with up to six observed centres per track. Times are milliseconds into the scan. Positions are relative to that scan. A model estimate cannot establish identity or prove what moved. Check `status` first. An unavailable tracker or an empty result tells you nothing about whether the room stayed still. |
+| `query_scene_graph` | The objects of the Place's scene graph that match `label`, node `id` or `relation`: 20 unless `limit` says otherwise (at most 50), with `matched` counting them all. Each object gives its node id, its name, whether it needs review or is stale, where it is in the Place (only when a placed metric scan saw it), up to 16 states and up to 8 overlays. A state is its key, when it was recorded and its value when that value is `true`, `false`, a number or one of the words `on`, `off`, `open`, `closed`, `yes`, `no`, `locked` and `unlocked` (typed in any case, sent in lower case). Any other value a person wrote is `null`, as is a number with a leading zero or more than 15 digits, which would not arrive as typed. An overlay is only its kind, `dashboard`, `label` or `note`: the text typed on it is never returned. Then up to 100 current relations between the objects (from, to, relation, category and date) and, for an `id`, up to 8 nearest objects with their distances. No evidence typed for a state or a relation, Earth positions, photos, session ids, people or transient sightings. Spatial access required ([tests](../../tests/unit/server/agent_mcp_scene_notes.test.ts)). |
 | `get_3d_model` | Paths of the whole Place and of each scan as glTF (`/api/mcp/models/<place>/place.glb` and `/api/mcp/models/<place>/scans/<file>`), fetched with the Place's key, sign-in on or off. Each file is written when it is fetched, from an allowlist ([The 3D model files](#the-3d-model-files)). The whole-Place file is listed when a scan is placed in the Place (`tests/unit/server/agent_mcp_routes.test.ts`). |
 | `get_scan_photo` | One camera frame, only with `AGENT_MCP_PHOTOS=1`. `frame` runs from 0 to one less than the scan's `frames` in `describe_place`. |
 
@@ -342,14 +343,18 @@ your Hermes or OpenClaw model). The camera-frame consent words ("they go only to
 ids, names, dates, the device model and how many camera frames each scan keeps; the names and kinds of the Place's Areas;
 object labels, the vision model's short names, colours, materials, sizes, subcategories, brands, models, condition, weight and capacity,
 and where each was last seen within a scan or the Place, which together describe what is in your rooms and how they are
-laid out; what moved, went missing or appeared between scans; the ids of each object's sightings; floor areas and seat
-counts, each with its basis, method and confidence; the colour palette of the frames; server paths of the 3D model
-files. Objects' values only with `AGENT_MCP_VALUES=1`. Positions are in the Place's own frame (or one scan's), in the
-unit each says, never a position on the Earth.
+laid out; what moved, went missing or appeared between scans; the ids of each object's sightings; from the scene
+graph, the names people gave objects and states, the relations between objects, the kind of each overlay and state
+values that are true, false, a number or one of eight fixed words (on, off, open, closed, yes, no, locked, unlocked);
+floor areas and seat counts, each with its basis, method and confidence; the colour palette of the frames; server paths
+of the 3D model files. Objects' values only with `AGENT_MCP_VALUES=1`.
+Positions are in the Place's own frame (or one scan's), in the unit each says, never a position on the Earth.
 
 **Never copied into an answer or a model file:** camera frames or any image (unless `AGENT_MCP_PHOTOS=1`), detection descriptions, URLs,
 this server's address or host name, GPS positions and the georeference, member tokens and member records (only the expiry
-of the agent's own key), comments and edit notes, and scans filed under another Place. A world that is no Place's (the
+of the agent's own key), comments and edit notes, and scans filed under another Place. That covers the scene graph too:
+the text of a dashboard, label or note on an object, the evidence typed for a state or a relation and any other state
+value written as words stay out (`tests/unit/server/agent_mcp_scene_notes.test.ts`). A world that is no Place's (the
 default world) answers only for scans filed under none, whatever its file lists: a default world built by an older
 build while every stored scan was filed under a Place can list some of them, and keeps them, since nothing migrates it
 (`tests/unit/server/agent_mcp_routes.test.ts`).

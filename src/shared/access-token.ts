@@ -8,8 +8,10 @@
  * ## Where the token goes
  *
  * The access token is a world member's token. The server reads it from the `token` query
- * parameter first, then from a Bearer header (`requestToken` in server/main.ts), and only
- * world routes (`/worlds/...`, `/projects/:id/world`) check it.
+ * parameter first, then from a Bearer header (`requestToken` in server/main.ts). The world
+ * routes (`/worlds/...`, `/projects/:id/world`) check it. So do the Place and scan writes
+ * that ask for an editor of the world they change: a Place's rename, location and deletion,
+ * moving a scan into it and deleting a scan.
  *
  *  - **A fetch** (and a loader that fetches: GLTFLoader, a SplatMesh URL). The token
  *    rides in the query, once. The `Authorization` header is left to the session: in a

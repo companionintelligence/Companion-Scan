@@ -9,10 +9,12 @@ import { join } from 'node:path'
 import { chromium } from '@playwright/test'
 import { Matrix4, Quaternion, Vector3 } from 'three'
 import { projectToFrame } from '../../src/shared/frame-projection.ts'
+import { normalizeSceneLabel } from '../../src/shared/scene-labels.ts'
 import { rescanPatches } from '../../src/capture/rescan-patches.ts'
 
 const [rooms, walks, out, before, after] = process.argv.slice(2)
-const registered = before === '--registered'
+const recover = before === '--recover'
+const registered = recover || before === '--registered'
 const confirmMode = registered || before === '--confirm'
 for (const base of confirmMode ? [after] : [before, after]) {
   const url = new URL(base)
@@ -30,7 +32,7 @@ function surface({ corners, label }, i) {
   return {
     id: String(i),
     epoch: 0,
-    semanticLabel: label.toLowerCase(),
+    semanticLabel: normalizeSceneLabel(label).tag,
     polygon,
     areaM2,
     pose: { position: xyz(origin), rotation: { ...xyz(q), w: q.w } },
@@ -90,6 +92,8 @@ async function scenario(name) {
       view,
       key,
       walls,
+      openings: room.planes.filter(p => ['door','window'].includes(normalizeSceneLabel(p.label).tag) &&
+          p.corners.length === 4).map((p,i)=>surface(p,walls.length+i)),
       segments,
       floor,
       path,
@@ -183,6 +187,17 @@ async function show(page, base, input, output) {
     await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
     overlay.frame()
     const card = document.querySelector('.fp-guide')
+    window.reviseMap = (openings, skip) => {
+      walls.push(...openings)
+      guide.update()
+      if (skip) document.querySelector('.fp-guide-step').click()
+      overlay.frame()
+      return {
+        patch: overlay.patch, done: card.classList.contains('is-done'),
+        title: card.querySelector('.fp-guide-title')?.textContent,
+        detail: card.querySelector('.fp-guide-detail')?.textContent,
+      }
+    }
     window.nextView = async (row, jpeg, packed) => {
       if (packed) {
         const { coverageDepth } = await mod('capture/coverage-depth.ts')
@@ -264,7 +279,7 @@ try {
       const { confirm } = await import('./guided-confirmation.mjs')
       const cue = await show(page, after, input, join(folder, 'cue.png'))
       assert(!cue.done && cue.reticle && cue.evidence === 'image')
-      summary[name] = await confirm(page, folder, join(rooms, name), input, frames, registered)
+      summary[name] = await confirm(page, folder, join(rooms, name), input, frames, registered, recover)
       console.log(name, summary[name])
       continue
     }

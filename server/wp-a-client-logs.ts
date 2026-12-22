@@ -9,7 +9,7 @@
  *   - the body is cut off at CLIENT_LOG_MAX_BODY_BYTES (16 KiB);
  *   - a request carries at most CLIENT_LOG_MAX_ENTRIES entries (env, default 50), and a larger one
  *     is refused with 413;
- *   - msg is kept to 1000 characters, stack to 2000, and the user agent to 256;
+ *   - level is kept to 16 characters, msg to 1000, stack to 2000 and the user agent to 256;
  *   - client-logs.jsonl rotates to client-logs.jsonl.1 once it has reached CLIENT_LOGS_MAX_BYTES
  *     (env, default 10 MiB). The previous .1 is replaced, so at most two files are kept.
  */
@@ -21,6 +21,8 @@ import { isNotFound } from './fs_util.ts'
 export const CLIENT_LOG_MAX_BODY_BYTES = 16_384
 /** Entries one request may carry when CLIENT_LOG_MAX_ENTRIES is unset. The phone relay buffers 50 per flush. */
 export const CLIENT_LOG_DEFAULT_MAX_ENTRIES = 50
+/** Longest level kept per entry, in characters. The relays send `log`, `warn` and `error`. */
+export const CLIENT_LOG_LEVEL_MAX_CHARS = 16
 /** Longest message kept per entry, in characters. */
 export const CLIENT_LOG_MSG_MAX_CHARS = 1000
 /** Longest stack trace kept per entry, in characters. */
@@ -102,7 +104,7 @@ export function clientLogRecord(
   const e = (entry !== null && typeof entry === 'object' ? entry : {}) as Record<string, unknown>
   return {
     ts: typeof e.ts === 'number' && Number.isFinite(e.ts) ? e.ts : request.now,
-    level: String(e.level ?? 'log'),
+    level: String(e.level ?? 'log').slice(0, CLIENT_LOG_LEVEL_MAX_CHARS),
     msg: redactTokens(String(e.msg ?? '')).slice(0, CLIENT_LOG_MSG_MAX_CHARS),
     stack: typeof e.stack === 'string' ? redactTokens(e.stack).slice(0, CLIENT_LOG_STACK_MAX_CHARS) : undefined,
     url: pageUrlWithoutQuery(e.url),

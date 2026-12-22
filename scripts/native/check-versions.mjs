@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Run `node scripts/native/check-versions.mjs [--tag v0.2.4]` before packaging.
+ * Run `node scripts/native/check-versions.mjs [--tag v0.2.5]` before packaging.
  * Use `--badging <phone|headset|quest|8thwall> badging.txt` on the output of aapt2 dump badging.
  * Server, desktop, Android (phone and WebXR), Quest, iOS and diagnostics share a version.
  * Both Android packages and both iOS configurations also share a positive build number.

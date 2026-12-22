@@ -1,8 +1,10 @@
 """No checkpoint downloads. Registration needs the optional OpenCV runtime."""
 import hashlib
 import io
+import os
 from pathlib import Path
 import sys
+import threading
 import unittest
 from unittest.mock import Mock, patch
 
@@ -10,9 +12,10 @@ import numpy as np
 from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts"))
-from grounded_sam2_worker import PhotoEmbeddings, detect_batch, encode_instance, staged_detail
-from mask_recovery import (_can_add, _can_refine, _can_segment, _foliage, _local_tracks, _packed, _refine, apply,
-                           bitmap, foliage_crop, inspect_crop, retry_queries, revisit, select,
+from grounded_sam2_worker import PhotoEmbeddings, _configure_registration, detect_batch, encode_instance, staged_detail
+from mask_recovery import (_can_add, _can_refine, _can_segment, _detail, _foliage, _local_tracks, _packed,
+                           _refine, _resolve_shape, _terrain_needed, apply, bitmap, detail_crops,
+                           foliage_crop, inspect_crop, retry_queries, revisit, select,
                            staged_foliage_crops, terrain_crop)
 
 
@@ -28,6 +31,121 @@ def frame(name, raw, *items):
 
 
 class MaskRecoveryTests(unittest.TestCase):
+    def test_dedicated_worker_disables_nested_threads_but_respects_user_setting(self):
+        cv2 = Mock()
+        with patch.dict(os.environ, {"OPENCV_FOR_THREADS_NUM": "2"}):
+            _configure_registration(cv2, 5)
+        with patch.dict(os.environ, clear=True):
+            _configure_registration(cv2, 1)
+            cv2.setNumThreads.assert_not_called()
+            _configure_registration(cv2, 5)
+            cv2.setNumThreads.assert_called_once_with(0)
+
+    def test_detail_crops_need_direct_context_and_bounded_staging(self):
+        pipe = item("pipe", 112, 20, 15, 140)
+        side = item("pipe", 2, 20, 10, 150)
+        self.assertFalse(detail_crops(["pipe"], [side, side], 320, 200))
+        self.assertFalse(detail_crops(["pipe"], [side, dict(pipe, confirmation="registered:a")], 320, 200))
+        self.assertFalse(detail_crops(["pipe"], [pipe, side], 1601, 200))
+        self.assertEqual(detail_crops(["pipe"], [pipe, side], 320, 200), [((80, 50, 240, 150), {"pipe": "pipe"})])
+        rocks = [item("rock", x, 100, 20, 30) for x in (30, 60)]
+        shrub = item("bush", 10, 100, 120, 80)
+        self.assertFalse(detail_crops(["moss"], rocks, 320, 200))
+        self.assertFalse(detail_crops(["rock"], [*rocks, shrub], 320, 200))
+        staged = detail_crops(["moss"], [*rocks, shrub], 320, 200, staged=True)
+        self.assertEqual(len(staged), 2)
+        self.assertEqual(detail_crops(["moss"], [*rocks, shrub], 320, 200), staged[:1])
+
+    def test_detail_requires_detector_color_and_original_sam_and_respects_limit(self):
+        try:
+            import cv2
+        except ImportError:
+            self.skipTest("Needs OpenCV")
+        bush = item("bush", 10, 90, 50, 90)
+        mask = item("moss", 20, 80, 120, 100)
+        crop = ((0, 60, 160, 180), {"moss": "moss"})
+        detail = Mock(return_value=[dict(label="moss", bbox=[20, 80, 120, 100], confidence=.4)])
+        segment = Mock(return_value=(320, 200, [mask]))
+        for color, limit, accepted in [((80, 120, 40), 3, True), ((20, 20, 20), 3, False),
+                                       ((80, 120, 40), 1, False)]:
+            photo = frame("one", b"x", bush)
+            buf = io.BytesIO()
+            Image.new("RGB", (320, 200), color).save(buf, format="PNG")
+            _detail(photo, buf.getvalue(), crop, .30, cv2, detail, segment, encode_instance, limit)
+            self.assertEqual(len(photo["instances"]), 1 + accepted)
+            if accepted:
+                self.assertEqual(photo["instances"][-1]["confirmation"], "detail:moss")
+                np.testing.assert_array_equal(bitmap(photo["instances"][-1]), bitmap(mask) & ~bitmap(bush))
+
+    def test_rail_and_rock_closeups_are_bounded_by_local_context(self):
+        low = item("railing", 200, 155, 110, 45)
+        high = item("railing", 20, 10, 90, 55)
+        self.assertFalse(detail_crops(["railing"], [high], 320, 200))
+        self.assertFalse(detail_crops(["railing"], [low, high], 320, 200))
+        crops = detail_crops(["railing"], [low], 320, 200)
+        self.assertEqual(crops, [((160, 50, 320, 150), {"railing": "railing"})])
+        self.assertIn(crops[0], detail_crops(["railing"], [low], 320, 200, staged=True))
+        trunk = item("tree trunk", 60, 0, 20, 140)
+        rocks = [item("rock", x, 100, 20, 30) for x in (30, 60, 100)]
+        self.assertFalse(detail_crops(["rock"], rocks, 320, 200))
+        self.assertFalse(detail_crops(["rock"], [trunk, *rocks[:-1]], 320, 200))
+        crops = detail_crops(["rock"], [trunk, *rocks], 320, 200)
+        self.assertEqual(len(crops), 1)
+        self.assertIsNone(crops[0][1]["tree trunk"])
+
+    def test_tree_detail_preserves_a_preexisting_neighbour(self):
+        try:
+            import cv2
+        except ImportError:
+            self.skipTest("Needs OpenCV")
+        trees = [item("tree", x, 20, 28, 160) for x in (50, 90, 160)]
+        photo = frame("one", b"x", *trees)
+        crop, = detail_crops(["tree"], trees, 320, 200)
+        self.assertIn(crop, detail_crops(["tree"], trees, 320, 200, staged=True))
+        mask = item("tree", 0, 20, 74, 160)
+        detail = Mock(return_value=[dict(label="tree", bbox=[0, 20, 74, 160], confidence=.4)])
+        segment = Mock(return_value=(320, 200, [mask]))
+        _detail(photo, b"x", crop, .30, cv2, detail, segment, encode_instance, 12)
+        recovered = photo["instances"][-1]
+        self.assertEqual(recovered.get("confirmation"), "detail:tree")
+        np.testing.assert_array_equal(bitmap(recovered), bitmap(mask) & ~bitmap(trees[0]))
+        self.assertEqual(photo["instances"][:-1], trees)
+        self.assertFalse(detail_crops(["tree"], photo["instances"], 320, 200))
+
+    def test_terrain_skips_a_filled_trunk_but_not_a_competing_stump(self):
+        trunk = item("tree trunk", 20, 15, 60, 150)
+        crop = ((0, 50, 160, 160), {"rock": "rock", "tree trunk": "tree trunk"})
+        self.assertFalse(_terrain_needed([trunk], crop))
+        self.assertTrue(_terrain_needed([trunk, item("tree stump", 90, 65, 35, 40)], crop))
+        self.assertTrue(_terrain_needed([trunk], (crop[0], {"fallen log": "fallen log"})))
+
+    def test_disambiguation_needs_two_distinct_unopposed_witnesses(self):
+        try:
+            import cv2
+        except ImportError:
+            self.skipTest("Needs OpenCV")
+        gray = np.arange(200 * 320).reshape(200, 320).astype(np.uint8)
+        local = item("opening", 20, 20, 60, 80, .6)
+        photo = frame("one", b"one", local)
+        pair = np.eye(3), np.array([[25, 25], [32, 60], [42, 34], [64, 22]])
+        def vote(name, label="door", x=20):
+            if name == "b":
+                transform = np.array([[1., 0., -8.], [0., 1., 0.], [0., 0., 1.]])
+                return (.4, item(label, x + 8, 20, 60, 80), np.roll(gray, 8, axis=1),
+                        (transform, pair[1]), frame(name, name.encode()), 0)
+            return (.4, item(label, x, 20, 60, 80), gray, pair, frame(name, name.encode()), 0)
+        for votes in [[vote("b"), vote("b")], [vote("a"), vote("c")], [vote("a"), vote("b", x=75)],
+                      [vote("a"), vote("b"), vote("c", "window")]]:
+            _resolve_shape(photo, gray, votes, cv2)
+            self.assertEqual(photo["instances"], [local])
+        _resolve_shape(photo, gray, [vote("b"), vote("a")], cv2)
+        updated = photo["instances"][0]
+        self.assertEqual(updated["confirmation"], "registered:a")
+        self.assertEqual(updated["witnesses"], ["a", "b"])
+        self.assertEqual(updated["alternative"]["label"], "opening")
+        self.assertEqual(updated["maskPng"], local["maskPng"])
+        self.assertEqual(updated["label"], "door")
+
     def test_full_protected_frame_skips_only_append_work(self):
         photo = frame("one", b"x", item("chair", 4, 6, 35, 45))
         self.assertFalse(_can_add(photo, ["chair"], 1))
@@ -370,11 +488,18 @@ class MaskRecoveryTests(unittest.TestCase):
         image = rng.integers(0, 255, (200, 320), dtype=np.uint8)
         frames = {"a": cv2.imencode(".png", image)[1].tobytes(),
                   "b": cv2.imencode(".png", np.roll(image, 7, axis=1))[1].tobytes()}
-        for x in [40, 87]:
+        caller = threading.get_ident()
+
+        def read(name):
+            self.assertEqual(threading.get_ident(), caller)
+            return frames[name]
+
+        for x, threads in [(40, 2), (87, 2), (40, 1), (87, 1)]:
             a = frame("a", frames["a"], item("window", 80, 40, 130, 125))
             b = frame("b", frames["b"])
             sampler = Mock(return_value=(320, 200, [item("window", x, 40, 130, 125)]))
-            revisit([a, b], frames.__getitem__, None, sampler, ["window"], ["window"], .3, 12, cv2=cv2)
+            with patch.object(cv2, "getNumThreads", return_value=threads):
+                revisit([a, b], read, None, sampler, ["window"], ["window"], .3, 12, cv2=cv2)
             sampler.assert_called_once()
             self.assertEqual(len(b["instances"]), int(x == 87))
             if b["instances"]:

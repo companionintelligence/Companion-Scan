@@ -34,6 +34,7 @@
  */
 import type { MiddlewareHandler } from 'hono'
 import { isIPv4, isIPv6 } from 'node:net'
+import { escapeControlChars } from './wp-a-log.ts'
 
 /**
  * The variables Companion Hub sets to the app's own host names: CI-Hub's OWN_HOST_VARIABLES
@@ -190,7 +191,10 @@ export function isAllowedHost(header: string | undefined, list: HostAllowlist): 
  */
 export function refusedHostLine(header: string, onHub = false): string {
   const host = hostOfHeader(header)
-  const named = JSON.stringify(header.slice(0, 200))
+  // A Host header can carry C1 controls (bytes 0x80 to 0x9f), which JSON.stringify leaves as they are. @hono/node-server
+  // checks Host only when it builds the request URL from it: a request whose target is an absolute URL
+  // (`GET http://127.0.0.1:8000/ HTTP/1.1`) takes the URL from the target, so its Host reaches this line as it was sent.
+  const named = escapeControlChars(JSON.stringify(header.slice(0, 200)))
   if (host === null) return `Refused a request with 421: its Host header, ${named}, is not a host name.`
   const refused = `Refused a request for ${named} with 421: this server does not answer to ${host}.`
   if (onHub) {

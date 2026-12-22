@@ -1,6 +1,6 @@
 import type { ScenePlane, Vec3 } from '../world/types.ts'
 import type { Pose } from '../ar/provider.ts'
-import { cross, dot, isUsablePose, length, normalize, planeNormal, pointInPolygon, poseApply, poseInverseApply, rotateInverse, sub } from '../ar/scene-geometry.ts'
+import { add, scale, rotate, cross, dot, isUsablePose, length, normalize, planeNormal, pointInPolygon, poseApply, poseInverseApply, rotateInverse, sub } from '../ar/scene-geometry.ts'
 import { projectToFrame, type FramePixel, type ProjectableFrame } from '../shared/frame-projection.ts'
 import { blockedByDepth, type CoverageDepth } from './coverage-depth.ts'
 
@@ -17,14 +17,18 @@ export interface RescanPatch {
   since: number
   /** A previous clear view for parallax, or an obstructed view to look around. */
   origin?: Vec3
+  /** A distinct wall spot requires new focused depth after an explicit skip. */
+  nearby?: true
+  otherWall?: true
   need: 'frame' | 'angle' | 'obstructed'
 }
 
 export interface PatchSource {
   /** Pin an inset on the named surface as soon as the runtime maps it. */
   locate?(label: string, since: number): RescanPatch | undefined
+  nearby?(previous: RescanPatch, skip: ReadonlySet<string>): RescanPatch | 'check-map' | 'nearer-depth' | undefined
   choose(skip: ReadonlySet<string>): RescanPatch | undefined
-  check(patch: RescanPatch): { title: string, detail: string, done?: boolean, changed?: boolean, repeatedBlock?: boolean, evidence?: 'image' | 'angles' | 'depth', photo?: number }
+  check(patch: RescanPatch): { title: string, detail: string, done?: boolean, changed?: boolean, canRetarget?: boolean, repeatedBlock?: boolean, evidence?: 'image' | 'angles' | 'depth', photo?: number }
 }
 
 // Intersect the open segment with each mapped polygon, in its local XZ
@@ -53,15 +57,21 @@ function sighting(lens: PhotoLens, target: Vec3, planes: readonly ScenePlane[], 
   if (!grid) return hidden(lens.pose.position, target, planes) ? 'hidden' : 'image'
   if (blockedByDepth(grid, x, y, hit.depthM)) return 'blocked'
   if (pin && grid.focus) {
-    if (grid.focus.key !== pin.key || Math.floor(x*grid.focus.width) !== grid.focus.x ||
-        Math.floor(y*grid.focus.height) !== grid.focus.y) return 'uncertain'
-    return surfaceSighting(grid.focus,grid.lens,lens.pose,hit,pin.surface)
+    return focusedSighting(grid, lens.pose, hit, x, y, pin)
   }
   const cell = Math.floor(y * grid.height) * grid.width + Math.floor(x * grid.width)
   if (grid.mixed[cell >> 3]! & (1 << (cell & 7))) return 'uncertain'
   const mm = grid.farthest[cell]
   if (!mm || Math.abs(mm / 1000 - hit.depthM) > Math.max(.15, .06 * hit.depthM)) return 'uncertain'
   return 'supported'
+}
+
+function focusedSighting(grid: CoverageDepth, camera: Pose, hit: FramePixel, x: number, y: number,
+  pin: {surface: ScenePlane, key: string}) {
+  const focus = grid.focus
+  if (!focus || focus.key !== pin.key || Math.floor(x*focus.width) !== focus.x ||
+      Math.floor(y*focus.height) !== focus.y) return 'uncertain'
+  return surfaceSighting(focus, grid.lens, camera, hit, pin.surface)
 }
 
 // A sloping wall can span a large depth range in one coarse cell. Require
@@ -115,6 +125,86 @@ function contains(plane: ScenePlane, point: Vec3) {
   return Math.abs(local.y) <= .05 && pointInPolygon(local.x, local.z, plane.polygon)
 }
 
+// Some room providers deliver a single rectangle across all doors and
+// windows. The frame polygon may be a few centimetres in front of that wall.
+export function openingAt(planes: readonly ScenePlane[], epoch: number, wall: ScenePlane, point: Vec3) {
+  if (wall.semanticLabel !== 'wall' || !isUsablePose(wall.pose)) return
+  const normal = planeNormal(wall.pose)
+  for (const frame of planes) {
+    if ((frame.epoch ?? 0) !== epoch || (frame.semanticLabel !== 'door' && frame.semanticLabel !== 'window') ||
+        !isUsablePose(frame.pose) || !frame.polygon || frame.polygon.length < 3 ||
+        Math.abs(dot(normal, planeNormal(frame.pose))) < .95) continue
+    const local = poseInverseApply(frame.pose, point)
+    if (Math.abs(local.y) <= .15 && pointInPolygon(local.x,local.z,frame.polygon)) return frame.semanticLabel
+  }
+}
+
+// A closer return could be furniture, a misaligned map or both. Describe
+// only the measurement. Never infer drift or refit the wall from the pin.
+function nearerDepth(wall: ScenePlane, patch: RescanPatch, recent: readonly PhotoLens[]) {
+  const closer = recent.filter(lens => {
+    const grid = lens.grid
+    if (!grid?.focus || !Number.isSafeInteger(lens.requested)) return false
+    const hit = projectToFrame(lens, patch.point, { farM: 16 })
+    if (!hit) return false
+    const x = hit.u / lens.intrinsics.width, y = hit.v / lens.intrinsics.height
+    return Math.min(x, y, 1-x, 1-y) > .06 &&
+      focusedSighting(grid, lens.pose, hit, x, y, {surface:wall, key:patch.key}) === 'blocked'
+  })
+  return closer.some(a => closer.some(b => a.requested !== b.requested &&
+    sideView(patch.point, a.pose.position, b.pose.position)))
+}
+
+// Run only on an explicit skip. Farthest depth per thumbnail cell is a
+// planning hint. A cluster of similar depths suggests where to try a
+// new photo, and can never count as that photo or verify either patch.
+function nearbyWall(plane: ScenePlane, previous: RescanPatch, lens: PhotoLens,
+  skip: ReadonlySet<string>, planes: readonly ScenePlane[], solids: readonly ScenePlane[]) {
+  const g = lens.grid
+  if (!g || (g.focus && g.focus.key !== previous.key)) return
+  const n = planeNormal(plane.pose)
+  const origin = lens.pose.position
+  const height = dot(n,sub(plane.pose.position,origin))
+  const k = g.lens
+  const support = new Uint8Array(g.width*g.height)
+  const incidence = new Float32Array(g.width*g.height)
+  const points = new Map<number, Vec3>()
+  for (let y=0;y<g.height;y++) for (let x=0;x<g.width;x++) {
+    const i = y*g.width+x
+    if (!g.farthest[i] || g.mixed[i>>3]! & (1<<(i&7))) continue
+    const ray = rotate(lens.pose.rotation, {
+      x: ((x+.5)*k.width/g.width-k.cx)/k.fx,
+      y: (k.cy-(y+.5)*k.height/g.height)/k.fy, z:-1,
+    })
+    const cosine = dot(n,ray)
+    const angle = Math.abs(cosine)/length(ray)
+    if (angle<.70) continue
+    incidence[i]=angle
+    const z = height/cosine
+    if (!(z>=.12 && z<=16) || Math.abs(g.farthest[i]!*.001-z)>Math.max(.06,.03*z)) continue
+    const point = add(origin,scale(ray,z))
+    if (!contains(plane,point) || openingAt(planes,previous.epoch,plane,point)) continue
+    support[i] = 1
+    points.set(i,point)
+  }
+  let best: {key:string, point:Vec3} | undefined, bestScore = Infinity
+  for (const [i,point] of points) {
+    const x=i%g.width,y=Math.floor(i/g.width)
+    if (x<2 || y<2 || x>=g.width-2 || y>=g.height-2) continue
+    let count = 0
+    for (let b=-1;b<=1;b++) for (let a=-1;a<=1;a++) count+=support[i+b*g.width+a]!
+    if (count<7) continue
+    const distance=length(sub(point,previous.point))
+    const score = distance + .4*(9-count) + 2*(1-incidence[i]!)
+    if (distance<.3 || score>=bestScore || hidden(origin,point,solids)) continue
+    const key = JSON.stringify([plane.id,'wall','near', ...[point.x,point.y,point.z].map(v=>Math.round(v*100))])
+    if (skip.has(key)) continue
+    bestScore=score
+    best={key,point}
+  }
+  return best && {...best, score:bestScore}
+}
+
 // The same four inset samples as RoomPhotoViews. For an L-shaped room
 // interpolation may fall outside the polygon. Never ask for that spot.
 function* candidates(plane: ScenePlane) {
@@ -153,6 +243,36 @@ export function rescanPatches(
   let solids: ScenePlane[] | undefined
   const surfaces = () => solids ??= planes.slice(0, 64).filter(p => usable(p, epoch))
   return {
+    nearby(previous,skip) {
+      if (previous.run !== run || previous.epoch !== epoch || previous.label !== 'wall' || previous.nearby) return
+      const wall = surfaces().find(p=>p.id===previous.planeId)
+      if (!wall || wall.semanticLabel !== 'wall' || !contains(wall,previous.point)) return
+      // Same wall first. If the whole face is hidden, offer a clearly
+      // separate, visible wall. Never rewrite a target without Skip.
+      const recent = lenses.slice(-6).filter(lens => lens.grid && (lens.requested ?? 0)>previous.since &&
+        (!lens.grid.focus || lens.grid.focus.key===previous.key))
+      const others = surfaces().filter(p => p!==wall && p.semanticLabel==='wall').slice(0,12)
+      for (const group of [[wall],others]) {
+        let best: RescanPatch | undefined
+        let score = Infinity
+        for (const plane of group) for (const lens of recent) {
+          const spot=nearbyWall(plane,previous,lens,skip,planes,surfaces())
+          if (!spot || spot.score>=score) continue
+          score=spot.score
+          best={key:spot.key, point:spot.point, label:'wall', planeId:plane.id,
+            epoch, run, since:requested, need:'frame', nearby:true, ...(plane!==wall ? {otherWall:true} : {})}
+        }
+        if (best) return best
+      }
+      // Multiple headings with registered returns, but no plausible
+      // replacement. This warrants a map check, never a claim of drift.
+      const headings = recent.filter(lens => lens.grid!.farthest.some(mm=>mm>0))
+        .map(lens => rotate(lens.pose.rotation,{x:0,y:0,z:-1}))
+      if (headings.some(a => headings.some(b => dot(a,b)<.5))) {
+        if (!openingAt(planes, epoch, wall, previous.point) && nearerDepth(wall, previous, recent)) return 'nearer-depth'
+        return 'check-map'
+      }
+    },
     locate(label, since) {
       // Pin once. Prefer a recently photographed inset, then the one
       // nearest the camera axis. Camera motion must never move the goal.
@@ -162,6 +282,7 @@ export function rescanPatches(
       for (const plane of planes.slice(0, 64)) {
         if (!usable(plane, epoch) || plane.semanticLabel !== label) continue
         for (const { key, point } of candidates(plane)) {
+          if (openingAt(planes,epoch,plane,point)) continue
           const local = pose && isUsablePose(pose) ? poseInverseApply(pose, point) : null
           const facing = local ? -local.z / Math.max(length(local), .001) : 0
           const views = recent.map(lens => sighting(lens, point, surfaces()))
@@ -179,6 +300,7 @@ export function rescanPatches(
       for (const plane of planes.slice(0, 64)) {
         if (!usable(plane, epoch)) continue
         for (const { key, point } of candidates(plane)) {
+          if (openingAt(planes,epoch,plane,point)) continue
           if (skip.has(key)) continue
           let first: Vec3 | undefined, blocked: Vec3 | undefined, enough = false
           for (const lens of lenses) {
@@ -206,6 +328,11 @@ export function rescanPatches(
           plane.semanticLabel !== target.label || !contains(plane, target.point)) {
         return { title: 'Room map changed', detail: 'Skip to pick a new spot.', changed: true }
       }
+      const opening = openingAt(planes,epoch,plane,target.point)
+      if (opening) return {
+        title:'Pan both ways, then skip.',
+        detail:'Mapped ' + opening + ' · Wall unverified', canRetarget:true,
+      }
       let blocked = target.need === 'obstructed' ? target.origin : undefined
       let unsure = false, obstructed = false
       let obstruction: PhotoLens | undefined, failed: PhotoLens | undefined
@@ -216,6 +343,7 @@ export function rescanPatches(
         ? target.origin : undefined
       for (const lens of lenses) {
         if (lens.requested === undefined || !Number.isSafeInteger(lens.requested) || lens.requested <= target.since) continue
+        if (target.nearby && !lens.grid?.focus) continue
         if (lens.grid?.focus && lens.grid.focus.key !== target.key) continue
         const seen = sighting(lens, target.point, surfaces(), {surface:plane, key:target.key})
         if (!seen) continue
@@ -245,8 +373,9 @@ export function rescanPatches(
         first ??= lens
       }
       if (repeatedBlock || (repeatedFailure && (!second || blocked))) return {
-        title: 'Try another angle or skip.',
-        detail: target.label + (repeatedBlock ? ' · View blocked twice' : ' · Depth unclear'),
+        title: !repeatedBlock && first ? 'If clear, retry the first view or skip.' : 'Try another angle or skip.',
+        canRetarget: true,
+        detail: target.label + (repeatedBlock ? ' · View blocked twice · Pan to a clear edge' : ' · Depth unclear'),
         ...(repeatedBlock ? { repeatedBlock: true } : {}),
       }
       if (second && !blocked) return {
