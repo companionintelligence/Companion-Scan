@@ -7,6 +7,7 @@ from pathlib import Path
 import tempfile
 import sys
 import unittest
+from unittest.mock import Mock, patch
 import zlib
 
 import numpy as np
@@ -14,6 +15,7 @@ from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'scripts'))
 from mask_geometry import lift
+import megadetector
 from megadetector import animal_boxes
 from scan_tag_models import ALIASES
 
@@ -463,6 +465,30 @@ class GeometryTests(unittest.TestCase):
                 [0.5, 0.5, 0.2, 0.2, 0.1, 0], [float("nan"), 0.5, 0.2, 0.2, 0.8, 0]]
         self.assertEqual(animal_boxes(rows, 640, 480, 0.3),
                          (640, 480, [0.8], [[0, 180, 320, 300]], ["animal"]))
+
+    def test_animal_detector_checks_weights_then_maps_rgb_tensor_to_source_pixels(self):
+        ort = Mock()
+        session = ort.InferenceSession.return_value
+        session.run.return_value = [np.array([[[.5, .5, .5, .5, .75, 0], [.5, .5, .1, .1, .95, 1]]])]
+        with patch.dict(sys.modules, {"onnxruntime": ort}), patch.object(megadetector, "ROOT", self.folder):
+            graph = self.folder / "1/model.onnx"
+            graph.parent.mkdir()
+            graph.write_bytes(b"offline detector")
+            with patch("sys.stderr", new=io.StringIO()), self.assertRaises(SystemExit) as unavailable:
+                megadetector.AnimalDetector(Mock())
+            self.assertEqual(unavailable.exception.code, 78)
+            ort.InferenceSession.assert_not_called()
+            with patch.object(megadetector, "MODEL_SHA256", hashlib.sha256(graph.read_bytes()).hexdigest()):
+                detector = megadetector.AnimalDetector(Mock(device="cpu", label="CPU"))
+        self.assertEqual(ort.InferenceSession.call_args.kwargs["providers"], ["CPUExecutionProvider"])
+        photo = io.BytesIO()
+        Image.new("RGB", (120, 80), (255, 0, 0)).save(photo, format="PNG")
+        self.assertEqual(detector.detect(photo.getvalue(), [], .3, .3),
+                         (120, 80, [.75], [[30, 20, 90, 60]], ["animal"]))
+        outputs, feeds = session.run.call_args.args
+        self.assertEqual(outputs, ["output0"])
+        self.assertEqual(feeds["images"].shape, (1, 3, 640, 640))
+        np.testing.assert_array_equal(feeds["images"][0, :, 0, 0], [1., 0., 0.])
 
     def test_wildlife_keeps_each_sighting_separate_even_in_identical_voxels(self):
         self.add_frame()
