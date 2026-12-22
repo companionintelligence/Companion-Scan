@@ -23,9 +23,11 @@
  * when any of these holds:
  *  - its client address is anything else, or cannot be read;
  *  - it carries the headers a Cloudflare tunnel's edge adds (`cf-connecting-ip`, `cf-ray`);
- *  - forwarded.ts stopped at a loopback entry that a listed proxy on another machine forwarded for, so the client's
- *    address is that machine's, while an address in X-Forwarded-For or X-Real-IP is not private. A stack of two proxies
- *    there (Caddy, then nginx on its loopback) still has its internet clients refused, as before the walk stopped there;
+ *  - forwarded.ts stopped at a proxy before it reached a client, so the client's address is that proxy's, while an
+ *    address in X-Forwarded-For or X-Real-IP is not private. The walk stops there at a listed machine's own loopback
+ *    entry or its own address. It also stops at an entry that is not an address (nginx writes `unix:` for a client on
+ *    a Unix socket). A stack of two proxies (Caddy, then nginx on its loopback or a Unix socket) still has its internet
+ *    clients refused, on another machine as on this one;
  *  - it came from a peer forwarded.ts does not trust, and an address in its X-Forwarded-For or X-Real-IP is not private.
  *
  * The last rule is for a proxy that is not listed in HUB_TRUSTED_PROXY_CIDRS. Its forwarded headers are not believed, so
@@ -115,9 +117,9 @@ export function isPrivateAddress(address: string): boolean {
 
 /**
  * What the gate needs of forwarded.ts's reading of a request: the client's address, whether the peer is trusted and
- * whether the walk stopped at another machine's loopback entry.
+ * whether the walk stopped at a proxy before it reached a client.
  */
-export type ClientReading = Pick<ForwardedRequest, 'clientAddress' | 'trusted' | 'remoteLoopback'>
+export type ClientReading = Pick<ForwardedRequest, 'clientAddress' | 'trusted' | 'stoppedAtProxy'>
 
 /** Whether X-Forwarded-For or X-Real-IP names an address that is not private. Entries that are not addresses are passed over. */
 export function namesInternetClient(c: ForwardedRequestLike): boolean {
@@ -136,10 +138,10 @@ export function isFromInternet(c: ForwardedRequestLike, seen: ClientReading): bo
   if (c.req.header('cf-connecting-ip') !== undefined || c.req.header('cf-ray') !== undefined) return true
   if (!isPrivateAddress(seen.clientAddress)) return true
   // From a peer forwarded.ts does not trust, the client's address is the peer's own. A proxy there that forwarded the
-  // request for an internet address is refused, as a request from that address would be (above). So is a listed proxy on
-  // another machine whose X-Forwarded-For goes on past its own loopback. The client's address is that machine, while
-  // whoever its proxies there forwarded for is only in the entries the walk did not read.
-  return (!seen.trusted || seen.remoteLoopback) && namesInternetClient(c)
+  // request for an internet address is refused, as a request from that address would be (above). So is a trusted proxy
+  // whose X-Forwarded-For goes on past the entry the walk stopped at. The client's address is that proxy, while whoever
+  // the proxies behind it forwarded for is only in the entries the walk did not read.
+  return (!seen.trusted || seen.stoppedAtProxy) && namesInternetClient(c)
 }
 
 /** Middleware: a request from the internet gets 403 and PUBLIC_REFUSAL; any other goes on. */

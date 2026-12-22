@@ -202,17 +202,27 @@ test('a loopback entry is this machine only while every hop after it is too: pas
   assertEquals(client('100.101.102.103', '10.9.9.2, 127.0.0.1'), '100.101.102.103', 'a new address names no one new')
   assertEquals(client('100.101.102.103', '127.0.0.1, 127.0.0.1'), '100.101.102.103', 'nor is D\'s loopback this machine')
   assertEquals(client('100.101.102.103', '127.0.0.1'), '100.101.102.103', 'D\'s own nginx with no client before it')
-  assertEquals(read('100.101.102.103', '10.9.9.1, 127.0.0.1').remoteLoopback, true)
+  assertEquals(read('100.101.102.103', '10.9.9.1, 127.0.0.1').stoppedAtProxy, true)
   // A LAN client through D's nginx is still its own address.
   assertEquals(client('100.101.102.103', '192.168.1.50'), '192.168.1.50', 'a LAN client through D')
-  assertEquals(read('100.101.102.103', '192.168.1.50').remoteLoopback, false)
+  assertEquals(read('100.101.102.103', '192.168.1.50').stoppedAtProxy, false)
   // On this machine: Caddy, then nginx, then the API reach the real client, however many proxies there are.
   assertEquals(client('127.0.0.1', '192.168.1.50, 127.0.0.1'), '192.168.1.50', 'Caddy, then nginx, here')
   assertEquals(client('::1', '192.168.1.50, ::ffff:127.0.0.1, 127.0.0.1'), '192.168.1.50', 'three proxies here')
   assertEquals(client('127.0.0.1', '127.0.0.1'), '127.0.0.1', 'every hop this machine')
-  assertEquals(read('127.0.0.1', '192.168.1.50, 127.0.0.1').remoteLoopback, false)
+  assertEquals(read('127.0.0.1', '192.168.1.50, 127.0.0.1').stoppedAtProxy, false)
   // nginx here in front of D: the walk passes this machine's loopback and D, then stops at D's loopback.
   assertEquals(client('127.0.0.1', '10.9.9.1, 127.0.0.1, 100.101.102.103'), '100.101.102.103', 'this machine, then D')
+  // The same user reaching D's nginx by D's own listed address, not its loopback: D again.
+  for (const own of ['100.101.102.103', '::ffff:100.101.102.103', '100.101.102.103:51234']) {
+    assertEquals(client('100.101.102.103', `10.9.9.1, ${own}`), '100.101.102.103', `D, not what its user wrote before ${own}`)
+  }
+  assertEquals(client('::ffff:100.101.102.103', '10.9.9.1, 100.101.102.103'), '::ffff:100.101.102.103', 'the peer written as IPv4-mapped')
+  assertEquals(read('100.101.102.103', '10.9.9.1, 100.101.102.103').stoppedAtProxy, true)
+  assertEquals(client('127.0.0.1', '10.9.9.1, 100.101.102.103, 100.101.102.103'), '100.101.102.103', 'this machine, then D, then D itself')
+  // An entry that is not an address stops the walk at a proxy too.
+  assertEquals(read('127.0.0.1', '203.0.113.7, unix:').stoppedAtProxy, true)
+  assertEquals(read('127.0.0.1', '203.0.113.7, unix:').clientAddress, '127.0.0.1')
   // A listed proxy's own entries keep their rule: two listed hops, then the client.
   const two = trustedProxies('100.101.102.103/32,100.101.102.104/32')
   const twoHops = readForwarded({ peer: '100.101.102.103', url: 'http://localhost:8000/', header: headers({ 'x-forwarded-for': '192.168.1.50, 100.101.102.104' }) }, two, TAILNET_HOSTS)

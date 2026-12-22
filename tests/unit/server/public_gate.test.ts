@@ -18,9 +18,9 @@ import { assert, assertEquals } from './assert.ts'
 
 const request = (headers: Record<string, string> = {}) => ({ req: { url: 'http://scan.example/scans', header: (name: string) => headers[name] } })
 /** A peer forwarded.ts does not trust: the client's address is the peer's own. */
-const untrusted = (clientAddress: string) => ({ clientAddress, trusted: false, remoteLoopback: false })
+const untrusted = (clientAddress: string) => ({ clientAddress, trusted: false, stoppedAtProxy: false })
 /** A trusted proxy (this machine, or one in HUB_TRUSTED_PROXY_CIDRS): the client's address is the one it forwarded. */
-const viaTrusted = (clientAddress: string) => ({ clientAddress, trusted: true, remoteLoopback: false })
+const viaTrusted = (clientAddress: string) => ({ clientAddress, trusted: true, stoppedAtProxy: false })
 
 test('publicGateOn: only SCAN_REQUIRE_AUTH=public, and only while sign-in is off', () => {
   assertEquals(publicGateOn('public', false), true)
@@ -103,9 +103,16 @@ test('isFromInternet: past a listed proxy on another machine, its loopback entry
   assertEquals(read('100.101.102.103', { 'x-forwarded-for': '192.168.1.50, 127.0.0.1' }), false, 'a LAN client of the same two proxies')
   assertEquals(read('100.101.102.103', { 'x-forwarded-for': '10.9.9.1, 127.0.0.1' }), false, 'a user on D who names a private address')
   assertEquals(read('100.101.102.103', { 'x-forwarded-for': '192.168.1.50' }), false, 'a LAN client through D\'s nginx alone')
+  // Caddy reaching nginx by D's own listed address: the walk stops at D's entry the same way.
+  assertEquals(read('100.101.102.103', { 'x-forwarded-for': '203.0.113.7, 100.101.102.103' }), true, 'by D\'s own address')
+  assertEquals(read('100.101.102.103', { 'x-forwarded-for': '192.168.1.50, 100.101.102.103' }), false, 'a LAN client that way')
   // Caddy, then nginx, on this machine: the walk still reaches the client.
   assertEquals(read('127.0.0.1', { 'x-forwarded-for': '203.0.113.7, 127.0.0.1' }), true, 'an internet client of two proxies here')
   assertEquals(read('127.0.0.1', { 'x-forwarded-for': '192.168.1.50, 127.0.0.1' }), false, 'a LAN client of the same two')
+  // Caddy, then nginx on a Unix socket, which writes `unix:`: the walk stops at the proxy and the entries are read.
+  assertEquals(read('127.0.0.1', { 'x-forwarded-for': '203.0.113.7, unix:' }), true, 'an internet client, Unix socket here')
+  assertEquals(read('100.101.102.103', { 'x-forwarded-for': '203.0.113.7, unix:' }), true, 'the same on D')
+  assertEquals(read('127.0.0.1', { 'x-forwarded-for': '192.168.1.50, unix:' }), false, 'a LAN client that way')
 })
 
 test('namesInternetClient: reads X-Forwarded-For and X-Real-IP back from the last entry, and nothing else', () => {
