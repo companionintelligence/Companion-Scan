@@ -55,6 +55,9 @@ which never ends.
   code holds the role's key, as the link does.
 - "You can't switch a link off from this phone yet. Send it only to people you trust." is replaced by "Send it only to
   people you trust." for the owner, who can.
+- When the share answer has `openInstall: true` (sign-in off and no strict flag, so the world routes take a request with
+  no token), a second line says so: "Sign-in is off on beta-red, so anyone who can open it can change Home, with or
+  without a link."
 - **Links in use** (the owner only, `role: 'owner'` in the share answer; decision 10): Can look, Can comment, Can edit,
   each with Turn off. Turn off asks first, then revokes that role's link member. The server makes a new link for the
   role in the same write, and the sheet reads the links again.

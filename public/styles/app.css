@@ -2665,6 +2665,8 @@ html:has(> body.page-scan) .fp-stage {
 .page-scan .fp-share .fp-btn-pair { margin-top: 16px; }
 .page-scan .fp-share .fp-btn-pair + .copy-fallback { margin-top: 12px; }
 .page-scan .fp-share .fp-caution { margin-top: 12px; }
+/* The open server's line, until the server says it takes a request with no token: `display` above beats `[hidden]`. */
+.page-scan .fp-share-open[hidden] { display: none; }
 .page-scan .fp-share-in-use:not(:empty) { margin-top: 24px; }
 .page-scan .fp-share-link:not([hidden]) ~ .fp-share-rows > .fp-list { margin-top: 16px; border-top: 1px solid var(--border); }
 .page-scan .fp-share-rows .fp-row.is-top .fp-row-trail { align-self: center; }

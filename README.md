@@ -1132,7 +1132,7 @@ The full, canonical route table lives in [docs/architecture.md](docs/architectur
 | `GET` | `/scan-locations` | Returns geo-located scan positions |
 | `GET`/`POST` | `/worlds` | List / create world projects |
 | `GET` | `/worlds/:slug` | World manifest: scans, layers, members, jobs, patches (+ `.splat` sidecars) |
-| `GET` | `/worlds/:slug/share` | Compatibility endpoint returning the share links scoped to one Place, only those at or below the caller's role (an owner token gets the owner link) |
+| `GET` | `/worlds/:slug/share` | Compatibility endpoint returning the share links scoped to one Place, only those at or below the caller's role (an owner token gets the owner link). `openInstall` is true when the world routes take a request with no token (sign-in off, neither strict flag set) |
 | `POST` | `/worlds/:slug/members` | Makes an agent key: a viewer token for one agent that expires (`{ days?, label? }`, 1 to 365 days, 30 by default), taken only by the agent MCP endpoint and the scan assist reads. Editor or owner. See [Keys](docs/operations/AGENT_MCP.md#keys) |
 | `POST` | `/worlds/:slug/members/:memberId/revoke` | Revokes a member: an agent key, or a share link's token, which is replaced by a new link. Owner token only, on every install; an owner cannot be revoked |
 | `POST` | `/worlds/:slug/patches` | Persists transform, label, category, notes, visibility edit patches |

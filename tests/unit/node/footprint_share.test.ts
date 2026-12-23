@@ -74,6 +74,10 @@ test('Memory not connected says where it gets connected: the Hub, the server\'s 
   for (const hub of [true, false, null]) assert.doesNotMatch(words.memoryNotConnected('beta-red', hub), /Settings/)
 })
 
+test('a server open to requests with no token says a link is not what keeps the place unchanged', () => {
+  assert.equal(words.openInstallLine('beta-red', 'Home'), 'Sign-in is off on beta-red, so anyone who can open it can change Home, with or without a link.')
+})
+
 test('AI access off names private mode, the setting the agent docs start from, not the older compatibility mode', () => {
   assert.equal(words.ASK_COPY.setting, 'AGENT_MCP_PRIVATE=1')
   assert.match(readFileSync(new URL('../../../docs/operations/AGENT_MCP.md', import.meta.url), 'utf8'), /^1\. Set `AGENT_MCP_PRIVATE=1` or `true` on the Scan \*\*server\*\*/m)

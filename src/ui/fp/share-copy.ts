@@ -93,6 +93,11 @@ export function memoryNotConnected(server: string, hub: boolean | null): string 
   return `Whoever set up ${server} can connect it.`
 }
 
+/** On a server whose world routes take a request with no token (sign-in off), a link is not what keeps a place unchanged. */
+export function openInstallLine(server: string, place: string): string {
+  return `Sign-in is off on ${server}, so anyone who can open it can change ${place}, with or without a link.`
+}
+
 export function turnOffLinkTitle(role: LinkRole): string {
   return `Turn off ${SHARE_COPY.roles[role]}?`
 }

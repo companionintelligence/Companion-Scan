@@ -14,6 +14,8 @@ export interface PlaceShare {
   agentUrlKeys?: boolean
   /** A private listener accepts only scoped bearer grants to named Places. */
   agentPrivate?: boolean
+  /** The world routes take a request with no token (sign-in off, no strict flag). Older servers do not say. */
+  openInstall?: boolean
   role: MemberRole | null
   links: Partial<Record<MemberRole, string>>
 }

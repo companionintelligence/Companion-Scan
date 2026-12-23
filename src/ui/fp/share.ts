@@ -35,6 +35,7 @@ import {
   memoryFailed,
   memoryLine,
   memoryNotConnected,
+  openInstallLine,
   roleLine,
   SHARE_COPY,
   shareTitle,
@@ -113,7 +114,7 @@ export function openShare(doc: Document, host: ShareHost, stack: BackStack = bac
     const response = await host.request('GET', `/worlds/${world}/share`)
     const answer = await readJson<PlaceShare>(response)
     if (answer) {
-      reads.share = { role: answer.role ?? null, links: answer.links ?? {} }
+      reads.share = { role: answer.role ?? null, links: answer.links ?? {}, openInstall: answer.openInstall === true }
       links = 'ready'
     } else {
       links = response && (response.status === 401 || response.status === 403) ? 'refused' : 'unreachable'
@@ -154,6 +155,10 @@ export function openShare(doc: Document, host: ShareHost, stack: BackStack = bac
   const pair = h(doc, 'div', 'fp-btn-pair', {}, [copyButton, codeButton])
   const cantSwitchOff = host.askHref ? SHARE_COPY.cantSwitchOffHere : SHARE_COPY.cantSwitchOff
   const trustLine = fpCaution(doc, cantSwitchOff)
+  // Shown once the server says it takes a request with no token: then anyone who can open it can change the place.
+  const openLine = fpCaution(doc, openInstallLine(serverName, placeName))
+  openLine.classList.add('fp-share-open')
+  openLine.hidden = true
   const segmented = fpSegmented(doc, {
     label: SHARE_COPY.sendLink,
     options: LINK_ROLES.map((key) => ({ label: SHARE_COPY.roles[key] })),
@@ -170,6 +175,7 @@ export function openShare(doc: Document, host: ShareHost, stack: BackStack = bac
     h(doc, 'p', 'fp-sheet-note fp-share-reach', {}, [linkReach(placeName)]),
     pair,
     trustLine,
+    openLine,
   )
 
   const unreachable = fpErrorCard(doc, {
@@ -304,6 +310,7 @@ export function openShare(doc: Document, host: ShareHost, stack: BackStack = bac
     unreachable.hidden = links !== 'unreachable'
     const words = trustLine.querySelector('span')
     if (words) words.textContent = isOwner() ? SHARE_COPY.trust : cantSwitchOff
+    openLine.hidden = reads.share?.openInstall !== true
     const members = reads.world?.members ?? []
     const inUse = isOwner() ? LINK_ROLES.filter((key) => linkMember(members, key)) : []
     if (inUse.length > 0) {

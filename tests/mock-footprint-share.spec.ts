@@ -11,7 +11,7 @@ import { isIPv4 } from 'node:net'
 import { ONBOARDING_KEY } from '../src/shared/storage-keys'
 import {
   accessOff, askIntro, ASK_COPY, askTitle, chatGptReach, endsWhen, helperTitle, keyMade, keysFull, keyWorks, letAnotherPhone, linkReach, memoryLine,
-  memoryNotConnected, noAnswer, ownerOnly, roleLine, scanInto, scanIntoBody, SHARE_COPY, shareTitle, turnedOff, turnOffLinkTitle,
+  memoryNotConnected, noAnswer, openInstallLine, ownerOnly, roleLine, scanInto, scanIntoBody, SHARE_COPY, shareTitle, turnedOff, turnOffLinkTitle,
 } from '../src/ui/fp/share-copy'
 
 test.use({
@@ -43,6 +43,8 @@ interface ServerState {
   memory: Record<string, unknown>
   agentUrlKeys?: boolean
   agentPrivate?: boolean
+  /** The share answer's `openInstall`: the server takes a request with no token. */
+  openInstall?: boolean
   agents: 'on' | 'off'
   mcp: 'works' | 'refused' | 'gone'
   keysFull: boolean
@@ -85,7 +87,7 @@ async function scanServer(page: Page): Promise<ServerState> {
   await page.route(/\/worlds\/project-home$/, (route: Route) => route.fulfill({ json: state.world }))
   await page.route('**/worlds/project-home/share', (route: Route) => (state.role === 'viewer'
     ? route.fulfill({ status: 403, json: { error: 'no' } })
-    : route.fulfill({ json: { worldId: 'w', shareSlug: 'project-home', role: state.role, links: state.links, agentUrlKeys: state.agentUrlKeys, agentPrivate: state.agentPrivate } })))
+    : route.fulfill({ json: { worldId: 'w', shareSlug: 'project-home', role: state.role, links: state.links, agentUrlKeys: state.agentUrlKeys, agentPrivate: state.agentPrivate, openInstall: state.openInstall } })))
   await page.route('**/memory/status', (route: Route) => route.fulfill({ json: state.memory }))
   await page.route(/\/worlds\/project-home\/jobs(\?.*)?$/, (route: Route) => {
     if (route.request().method() === 'GET') {
@@ -193,7 +195,8 @@ test.describe('Share Home', () => {
     await expect(sheet.locator('.fp-sheet-title')).toHaveText(shareTitle('Home'))
     await expect(sheet.locator('.fp-share-role')).toHaveText(roleLine('viewer', 'Home'))
     await expect(sheet.locator('.fp-share-reach')).toHaveText(linkReach('Home'))
-    await expect(sheet.locator('.fp-caution')).toHaveText(SHARE_COPY.cantSwitchOff)
+    await expect(sheet.locator('.fp-caution:not(.fp-share-open)')).toHaveText(SHARE_COPY.cantSwitchOff)
+    await expect(sheet.locator('.fp-share-open')).toBeHidden()
     await expect(sheet.locator('.fp-share-in-use')).toBeEmpty()
     await expect(sheet.locator('.fp-share-rows .fp-row-title')).toHaveText([letAnotherPhone('Home'), askTitle('Home'), SHARE_COPY.memory, SHARE_COPY.download])
     await expect(page.locator('#share-memory .fp-row-meta')).toHaveText(memoryLine('Home'))
@@ -259,7 +262,7 @@ test.describe('Share Home', () => {
     state.role = 'owner'
     await openShare(page)
     const sheet = page.locator('#share-sheet')
-    await expect(sheet.locator('.fp-caution')).toHaveText(SHARE_COPY.trust)
+    await expect(sheet.locator('.fp-caution:not(.fp-share-open)')).toHaveText(SHARE_COPY.trust)
     const rows = sheet.locator('.fp-share-in-use .fp-row')
     await expect(rows.locator('.fp-row-title')).toHaveText([SHARE_COPY.roles.viewer, SHARE_COPY.roles.commenter, SHARE_COPY.roles.editor])
     await page.waitForTimeout(400)
@@ -335,6 +338,16 @@ test.describe('Share Home', () => {
     await openShare(page)
     await expect(page.locator('#share-memory .fp-row-meta')).toHaveText(memoryNotConnected(hostLabel(page), true))
     await expect(page.locator('#share-memory').getByRole('button')).toHaveCount(0)
+  })
+
+  test('A31: a server that takes a request with no token says a link is not what keeps the place safe', async ({ page }) => {
+    const state = await scanServer(page)
+    state.openInstall = true
+    await openShare(page)
+    await expect(page.locator('.fp-share-open')).toBeVisible()
+    await expect(page.locator('.fp-share-open')).toHaveText(openInstallLine(hostLabel(page), 'Home'))
+    await page.waitForTimeout(400)
+    await shot(page, 'open-install')
   })
 
   test('A29: someone who can look gets Download alone', async ({ page }) => {
