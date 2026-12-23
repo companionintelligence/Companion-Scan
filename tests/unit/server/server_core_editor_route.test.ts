@@ -38,7 +38,9 @@ test('editor route: anything else is not the editor', () => {
 test('editor route: main.ts asks the rule, and vite.config.ts keeps the same body', async () => {
   const read = (rel: string) => fs.readFile(fileURLToPath(new URL(rel, REPO_ROOT)), 'utf8')
   const [main, vite, rule] = await Promise.all([read('server/main.ts'), read('vite.config.ts'), read('server/wp-a-static.ts')])
-  assert(main.includes('rewriteEditorPath(p)'), 'the server static handler')
+  // The handler reads the file staticFilePath names, which asks the rule.
+  assert(main.includes('staticFilePath(new URL(c.req.url).pathname)'), 'the server static handler')
+  assert(/export function staticFilePath\([^)]*\)[^{]*\{[^}]*rewriteEditorPath\(pathname\)/.test(rule), 'staticFilePath asks the rule')
   assert(vite.includes('rewriteEditorPath(req.url'), 'the Vite middleware')
   // vite.config.ts cannot import server/ (the Docker stage that builds the bundle has none), so it keeps a copy.
   assert(!/from '\.\/server\//.test(vite), 'vite.config.ts imports nothing from server/')

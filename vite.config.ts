@@ -348,6 +348,114 @@ function rewriteEditorRoute() {
   }
 }
 
+// main.ts's static handler sends every page with two headers that let only this server's own pages show it in a frame
+// (staticFrameHeaders in server/wp-a-static.ts). Another app under the same Hub domain is same-site, so a hidden frame of
+// Home or the editor would carry the owner's session. Clicks steered onto it could copy an editor link or delete a
+// scan. `vite preview` serves every page under the systemd and launchd installs. The dev server (`npm start`) serves
+// every page on a developer's machine. Both send the same two on each answer that is a page: a file of the bundle or the
+// repo, /editor and the page fallback alike. A script, a picture or a stylesheet carries neither, as on the static
+// handler. A page the API answers through the proxy that has a framing rule of its own keeps it (the code sign-in's pages
+// refuse every frame). The dev server for 8th Wall Desktop (SCAN_XR_DESKTOP=1, scripts/serve-8thwall.mjs) sends none: the
+// desktop app shows it in a frame of its own. A copy of the server's two values, as rewriteEditorPath is above.
+// tests/unit/server/static_page_framing.test.ts holds them equal.
+const PAGE_FRAME_HEADERS: Readonly<Record<string, string>> = {
+  'Content-Security-Policy': "frame-ancestors 'self'",
+  'X-Frame-Options': 'SAMEORIGIN',
+}
+// Vite serves the pairing page itself, from the bundle or the repo, so the rule qr_sign_in.ts sets over the static
+// handler's answer for it never reaches it through the proxy. This is a copy of that rule, which refuses every frame: a
+// hidden frame of it could steer the owner's click onto Approve. The same test holds it equal to the API's answer for
+// /pair.html.
+const PAIRING_PAGE_HEADERS: Readonly<Record<string, string>> = {
+  'Content-Security-Policy': "frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+  'X-Frame-Options': 'DENY',
+  'Referrer-Policy': 'same-origin',
+}
+
+/**
+ * The files an address can name under `dir`, as Vite opens them. Its file server (sirv) decodes the address with decodeURI,
+ * drops a trailing slash and joins it to the folder; its page handler decodes with decodeURIComponent. So `//pair.html`,
+ * /pair%2Ehtml, /pair.html/ and /x/../pair.html all name pair.html. By the time a head goes out, /editor and the page
+ * fallback have made the address the page's own file.
+ */
+function servedFiles(dir: string, url: string): string[] {
+  const raw = url.split('?')[0] ?? ''
+  const names = [decodeURI, decodeURIComponent].map((decode) => {
+    try { return decode(raw) } catch { return raw }
+  })
+  return [...new Set(names.map((name) => path.join(dir, name.replace(/\/$/, ''))))]
+}
+
+/**
+ * Whether `file` opens `page`. The page's own path always does. For any other, the filesystem says whether the two are one
+ * file (device and inode), so a disk that ignores case, a link and any spelling Vite resolves count with no list of
+ * spellings kept here.
+ */
+function sameFile(file: string, page: string): boolean {
+  try {
+    const [opened, wanted] = [fs.statSync(file, { bigint: true }), fs.statSync(page, { bigint: true })]
+    if (!opened.isFile()) return false
+    // Opened by its own path, it is the page even on a filesystem with no inode numbers.
+    if (path.resolve(file) === path.resolve(page)) return true
+    // A filesystem with no inode numbers reports 0 for every file, which would make any two files one.
+    return opened.ino !== 0n && opened.dev === wanted.dev && opened.ino === wanted.ino
+  } catch {
+    return false
+  }
+}
+
+function pageFrameHeaders() {
+  type Reply = {
+    statusCode: number
+    getHeader(name: string): unknown
+    setHeader(name: string, value: string): void
+    writeHead(...args: unknown[]): unknown
+  }
+  type Middleware = (req: { url?: string }, res: Reply, next: () => void) => void
+  type Server = { middlewares: { use: (fn: Middleware) => void } }
+  let root = ''
+  let outDir = ''
+  // `pages` is the folder the server reads pages from: the repo for the dev server, the bundle for `vite preview`. `raw` is
+  // the folder the dev server's /@fs/ route reads from, the filesystem's root. That route has taken /@fs off the address
+  // by the time a head goes out, so /@fs/<repo>/pair.html reaches writeHead as the file's absolute path.
+  const frameRule = (pages: () => string, raw?: () => string): Middleware => (req, res, next) => {
+    const writeHead = res.writeHead
+    // Every answer's head goes out through writeHead: sirv's with its headers in the call, the others' set before it
+    // (an answer that only calls end() reaches it too). Whether it is a page is known only then.
+    res.writeHead = function (this: Reply, ...args: unknown[]) {
+      const given = args.slice(1).find((arg) => typeof arg === 'object' && arg !== null && !Array.isArray(arg)) as
+        Record<string, unknown> | undefined
+      const header = (name: string) => res.getHeader(name)
+        ?? Object.entries(given ?? {}).find(([key]) => key.toLowerCase() === name.toLowerCase())?.[1]
+      const files = [pages(), ...(raw ? [raw()] : [])].flatMap((folder) => servedFiles(folder, req.url ?? ''))
+      // A 304 names no type. The browser keeps the headers of the copy it holds, so a page's 304 carries the rule too,
+      // or a copy from before it stays frameable: Home's ETag is a hash of its content, the same after a rebuild.
+      const status = typeof args[0] === 'number' ? args[0] : res.statusCode
+      const page = /^text\/html\b/i.test(String(header('Content-Type') ?? ''))
+        || (status === 304 && files.some((file) => file.toLowerCase().endsWith('.html')))
+      if (page && Object.keys(PAGE_FRAME_HEADERS).every((name) => header(name) === undefined)) {
+        const pairing = path.join(pages(), 'pair.html')
+        const rule = files.some((file) => sameFile(file, pairing)) ? PAIRING_PAGE_HEADERS : PAGE_FRAME_HEADERS
+        for (const [name, value] of Object.entries(rule)) res.setHeader(name, value)
+      }
+      return writeHead.apply(this, args)
+    }
+    next()
+  }
+  // Ahead of the proxy and Vite's own static files, page fallback and index.html, so it sees every answer they send.
+  return {
+    name: 'page-frame-headers',
+    configResolved(config: { root: string; build: { outDir: string } }) {
+      root = config.root
+      outDir = path.resolve(config.root, config.build.outDir)
+    },
+    configureServer(server: Server) {
+      if (!desktopPreview) server.middlewares.use(frameRule(() => root, () => path.parse(root).root))
+    },
+    configurePreviewServer(server: Server) { server.middlewares.use(frameRule(() => outDir)) },
+  }
+}
+
 // The native shell (mobile/) is built with VITE_DISABLE_PWA set. A WKWebView custom
 // scheme cannot register a service worker, so that build leaves out the worker, the
 // manifest and the link to the manifest. The hosted web build never sets the variable.
@@ -424,7 +532,7 @@ export default defineConfig({
     },
     ...(!desktopPreview ? [tailscaleCertificate()] : []),
     ...(!desktopPreview && !tsCert ? [basicSsl()] : []),
-    rewriteEditorRoute(), pwaSwitch(),
+    rewriteEditorRoute(), pageFrameHeaders(), pwaSwitch(),
     forcedRuntimeMeta(),
     ...(BUNDLE_REPORT ? [bundleReport(BUNDLE_REPORT)] : []),
   ],
