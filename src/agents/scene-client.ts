@@ -6,6 +6,7 @@ import { wantsPreviousLive } from '../shared/previous-live.ts'
 import { squeezeText } from '../shared/tag-limits.ts'
 import type { SceneReply, SceneTurn } from './scene-companion.ts'
 import { sightingCards } from './scene-evidence.ts'
+import { readWhoAmI } from '../ui/account-chip.ts'
 
 type Planes = { floors: number; walls: number; ceilings: number }
 const bounded = (n: number) => Number.isFinite(n) ? Math.min(100_000, Math.max(0, Math.trunc(n))) : 0
@@ -261,6 +262,8 @@ export async function askScene(target: Target, question: string, history: readon
 }
 
 class GuideUnavailable extends SceneRequestError {}
+/** A walk's question on a server with sign-in off. */
+const SIGN_IN_OFF_ANSWERS = 'Hub answers need a server with sign-in on. Find a tag and Guide rescan still work on this walk.'
 async function requestAnswer(target: Target, question: string, history: readonly SceneTurn[], signal: AbortSignal,
   previousLive?: PreviousLive): Promise<SceneReply> {
   if (appHasNoServer()) throw new GuideUnavailable('Connect to a Scan server to ask Companion.')
@@ -285,6 +288,12 @@ async function requestAnswer(target: Target, question: string, history: readonly
     response = await send(data)
   }
   if (!response.ok) {
+    // The server answers a walk's question only for a signed-in account, even with sign-in off (server/main.ts,
+    // registerSceneAgent), so there it refuses every one and nobody can sign in. The walk's own answers still work:
+    // Find a tag and Guide rescan run on the device, and askScene answers the camera guide's question from this walk.
+    if (live && (response.status === 401 || response.status === 403) && await readWhoAmI() === 'off') {
+      throw new GuideUnavailable(SIGN_IN_OFF_ANSWERS)
+    }
     const messages: Record<number, string> = {
       401: 'Sign in to Scan to ask Companion.',
       403: live ? 'Sign in to Scan to ask Companion.' : 'Open this Place with editor access to ask Companion.',

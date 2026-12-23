@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { askScene, summarizeMaskFrame, summarizeWalk, SceneRequestError, REVIEW_QUESTION, PLAN_QUESTION, walkReview, observationSummary } from '../../../src/agents/scene-client.ts'
-import { briefKind, requestedKind } from '../../../src/shared/scene-tasks.ts'
+import { briefKind, GUIDE_QUESTION, requestedKind } from '../../../src/shared/scene-tasks.ts'
 import { wantsPreviousLive } from '../../../src/shared/previous-live.ts'
 import { liveQuestion, liveFacts, taskFor, sceneTurn } from '../../../server/scene_agent/scene.ts'
 import { NANODET_OBJECT_LABELS } from '../../../src/shared/quest-frame-tags.ts'
@@ -450,4 +450,24 @@ test('XR8 local readiness flags a missing map instead of declaring an empty view
   assert.match((await question(0)).answer, /sideways/)
   assert.match((await question(1)).answer, /Review room/)
   assert.doesNotMatch((await question(0, false)).answer, /sideways/)
+})
+
+test('with sign-in off, a walk question says Hub answers need sign-in on and Guide rescan still guides', async t => {
+  const live = summarizeWalk([{ label: 'sofa' }, { label: 'chair' }], () => false, true, 2)
+  const signal = new AbortController().signal
+  const question = 'What furniture have I scanned so far?'
+  // server/scene_agent/routes.ts refuses a walk's question without an account; whoami is a 404 with sign-in off.
+  const refuse = (whoami: number) => async (url: string) => String(url).endsWith('/authenticate/whoami')
+    ? new Response('', { status: whoami })
+    : Response.json({ error: 'Sign in or open the Place with editor access.' }, { status: 401 })
+  t.mock.method(globalThis, 'fetch', refuse(404))
+  await assert.rejects(askScene({ live }, question, [], signal), (e: unknown) => e instanceof SceneRequestError &&
+    e.message === 'Hub answers need a server with sign-in on. Find a tag and Guide rescan still work on this walk.')
+  const guide = await askScene({ live }, GUIDE_QUESTION, [], signal)
+  assert.equal(guide.cameraAction, 'guide')
+  assert.equal(guide.local, true)
+  t.mock.restoreAll()
+  // With sign-in on, nobody signed in is still asked to sign in.
+  t.mock.method(globalThis, 'fetch', refuse(401))
+  await assert.rejects(askScene({ live }, question, [], signal), { message: 'Sign in to Scan to ask Companion.' })
 })
