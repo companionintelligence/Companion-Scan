@@ -9,10 +9,12 @@ ARCore session as the AR runtime. It is the scanner and the editor. The full she
 - The shell bundles the web app; there is no remote page. It talks to the person's own Scan
   server, whose https address is set in the app
   ([README.md](../../README.md#the-scan-server-in-the-android-ios-and-desktop-apps)).
-- `MainActivity` registers two plugins. `ScanAR` (`ScanARPlugin.java`, with the GL frame loop in
+- `MainActivity` registers four plugins. `ScanAR` (`ScanARPlugin.java`, with the GL frame loop in
   `ScanARRenderer.java`) runs AR; its web side is `NativeARProvider` (`src/ar/native.ts`), behind
   the same `ARProvider` contract as the web runtimes (ADR 0009). `ScanKeystore`
-  (`ScanKeystorePlugin.java`) keeps the Companion Portal sign-in and runs no AR
+  (`ScanKeystorePlugin.java`) keeps the Companion Portal sign-in and runs no AR. `ScanExport`
+  (`ScanExportPlugin.java`) stages a simulation export for the share sheet. `ScanDictation`
+  (`ScanDictationPlugin.java`) transcribes one draft on the phone per tap
   (`tests/unit/node/wp-docs-device-claims.test.ts`).
 - **Which runtime starts.** When the page loads, the scanner asks `ScanAR.capabilities()`. When it
   reports `supported`, the page chooses the native runtime and the status line reads "ARCore
@@ -28,11 +30,13 @@ ARCore session as the AR runtime. It is the scanner and the editor. The full she
 - ARCore can still be checking when the app starts, so the page asks again: at most five times, a
   second apart (`NATIVE_RECHECKS`, `NATIVE_RECHECK_MS`).
 - ARCore is optional (the `com.google.ar.core` meta-data is `optional`), so the app installs on
-  phones without it. `supported` is true only when Google Play Services for AR is installed, and
-  `reason` says what is missing. Since wave 14, `capabilities()` also reports `installable`, and the
-  page's `start()` asks Google Play to install or update ARCore through ARCore's own flow; a person
-  who declines gets the reason, and the scanner runs the web runtimes. When ARCore is missing or
-  needs an update, the 8th Wall status line says so. Not run on a device.
+  phones without it. `supported` is true only when Google Play Services for AR is installed.
+  `reason` says what is missing. Since wave 14 the plugin's `start()` can ask Google Play to
+  install or update ARCore through ARCore's own flow. `capabilities()` reports `installable` when
+  it would. The page never asks: it starts the phone's own AR only when `supported` is true
+  (`chooseNativeRuntime` in `src/ar/runtime-select.ts`) and nothing reads `installable`
+  (`src/ar/native-bridge.ts`). A phone without ARCore, or with one that needs an update, scans
+  with the web runtimes. The 8th Wall status line says what is missing. Not run on a device.
 - `ScanAR` hands the page the camera frame as a JPEG with its pose and projection
   (`captureFrame`), exact hit tests (`hitTest`), pose, feature-point and hit-grid events, and
   optional depth from the ARCore depth API. It has one origin anchor (`setOriginAnchor`,

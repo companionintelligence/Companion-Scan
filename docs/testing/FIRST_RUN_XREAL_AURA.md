@@ -150,9 +150,11 @@ The run that a calibration needs, and the one that measures how far the pose lag
 
 ## 6. The Unity Aura build (only if it is installed)
 
-The untracked Unity scaffold (`unity/aura-scanner`) has a debug build in the device kit (`scan-unity-aura-debug.apk`,
-`com.companionintelligence.scan.aura`), and its future is the owner's decision. If it goes on, record one thing only:
-whether its IMGUI HUD, and the Start button, show on the glasses at all.
+The Unity scaffold (`unity/aura-scanner`) is in the repository, but no workflow builds an APK of it. Its Unity code
+needs the Unity Editor, so CI runs only its engine-free Core, with a .NET harness (the `aura-core` job in
+`.github/workflows/subsystem-tests.yml`). Its README says nothing has run in the Unity Editor or on an Aura yet. Its
+future is the owner's decision. If someone builds it and it goes on, record one thing only: whether its IMGUI HUD and
+its **Start scan** button show on the glasses at all.
 
 ## What to send back
 
