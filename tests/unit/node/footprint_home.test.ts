@@ -618,6 +618,29 @@ test('A06b1: a phone that can\'t scan as you walk puts Tripod first and sets Who
   assert.equal(shown(byId('start-ar-btn')), true)
 })
 
+test('on any headset Scan knows, Home says headset where it would say phone, and only a PICO gets Other ways to scan', () => {
+  for (const [name, userAgent, headset] of [
+    ['PICO Browser', 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) PicoBrowser/4.0.6 Chrome/147.0.7727.15 VR Safari/537.36', true],
+    ['Quest Browser', 'Mozilla/5.0 (X11; Linux x86_64; Quest 3) AppleWebKit/537.36 (KHTML, like Gecko) OculusBrowser/41.0 Chrome/147.0.7727.15 VR Safari/537.36', true],
+    ['XREAL Aura', 'Mozilla/5.0 (Linux; Android 14; XREAL Aura) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/147.0.7727.15 Mobile Safari/537.36', true],
+    ['an Android phone', 'Mozilla/5.0 (Linux; Android 15; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/147.0.7727.15 Mobile Safari/537.36', false],
+  ] as const) {
+    // As src/main.ts does: the PICO action is for PICO Browser alone.
+    const pico = name === 'PICO Browser'
+    const { doc, home, byId, text, container } = drawHome(pico ? { picoOptions: ignore } : {})
+    Object.assign(doc.defaultView!, { navigator: { userAgent } })
+    home.update(state({ offline: true, problem: { kind: 'offline' } }))
+    const device = headset ? 'headset' : 'phone'
+    assert.equal(text(container.querySelector('.fp-home-banner')), `You're offline. Scans save on this ${device} and send when you're back online.`, name)
+    home.update(state({ problem: { kind: 'site-without-server' } }))
+    assert.ok(text(container.querySelector('.fp-home-banner')).startsWith(`No server here. Scans stay on this ${device} and nothing gets named.`), name)
+    home.update(state({ live: false }))
+    assert.equal(text(byId('home-ways-off-why')), headset ? 'Live tracking unavailable' : HOME_COPY.noLiveScanning, name)
+    assert.equal(!!doc.getElementById('home-pico-options'), pico, name)
+    assert.equal(!!doc.getElementById('home-use-tripod'), !pico, name)
+  }
+})
+
 test('a server that can\'t build rooms from Tripod, Video and Photos says so under Photos', () => {
   const { home, byId, text } = drawHome()
   home.update(state({ rebuilds: 'no' }))

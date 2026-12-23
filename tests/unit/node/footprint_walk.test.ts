@@ -7,6 +7,9 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { thingIsUnsure } from '../../../src/ui/detection-facts.ts'
 import { editedDetection } from '../../../src/scene/store.ts'
 import type { WorldDetection } from '../../../src/spatial/resolver.ts'
@@ -60,6 +63,8 @@ test('the walk\'s words are the design\'s, its counts in the singular too', () =
   assert.equal(sendingStopped('beta-red'), 'Stopped. Photos already sent stay on beta-red until you delete them.')
   assert.equal(discardBody(14, 'beta-red'), 'The walk and its 14 things are deleted from this phone. Photos already sent for 3D stay on beta-red until you delete them in Settings.')
   assert.equal(discardBody(0, ''), 'The walk and its 0 things are deleted from this phone.', 'no server, so no photos were sent')
+  assert.equal(discardBody(1, '127.0.0.1', 'headset'), 'The walk and its 1 thing are deleted from this headset. Photos already sent for 3D stay on 127.0.0.1 until you delete them in Settings.')
+  assert.equal(discardBody(0, '', 'headset'), 'The walk and its 0 things are deleted from this headset.')
   assert.equal(addedToast('toy box'), 'Toy box added.')
   assert.equal(removedToast('Curtain'), 'Curtain removed.')
   assert.equal(notSureLine(0.54), 'Not sure (54%)')
@@ -67,6 +72,12 @@ test('the walk\'s words are the design\'s, its counts in the singular too', () =
   assert.equal(WALK_COPY.plate, 'Point at the thing and tap it.')
   assert.equal(WALK_COPY.pauseLine, 'Stops photos for naming and for 3D until you turn it off.')
   assert.equal(WALK_COPY.leaveBody, 'Save it as a room, or keep scanning.')
+})
+
+test('Discard scan names the headset on any headset Scan knows, not only on a PICO', () => {
+  const main = readFileSync(join(resolve(dirname(fileURLToPath(import.meta.url)), '../../..'), 'src/main.ts'), 'utf8')
+  const ask = main.slice(main.indexOf('async function askDiscard(): Promise<void> {'), main.indexOf('async function discardScan('))
+  assert.match(ask, /body: discardBody\(walkDetections\(\)\.size, walkServerName\(\), headsetGuidance\(\) \? 'headset' : 'phone'\)/)
 })
 
 test('the question on an unsure find takes a or an, and a name in capitals keeps them', () => {
