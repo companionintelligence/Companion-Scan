@@ -1156,12 +1156,13 @@ The repo defines over 140 npm scripts (`package.json`). The most common:
 > **Node ≥ 26.13.0 is required.** The server runs its TypeScript directly (`node server/main.ts`),
 > and so do the scripts that import `.ts` (`scripts/generate-test-homes.mjs`,
 > `scripts/generate-cv-images.mjs`, `scripts/smoke-pipeline.mjs`): Node strips the types, and
-> there is no build step. `.node-version` (26.13.1) is read automatically by the version managers
+> there is no build step. `.node-version` (26.15.1) is read automatically by the version managers
 > that support it (fnm, nodenv, Volta); nvm and asdf read their own files (`.nvmrc`,
 > `.tool-versions`), so on those you either configure them to read `.node-version` or select
-> 26.13.1 yourself (`nvm install 26.13.1`). `engine-strict=true` in `.npmrc` is the backstop either
-> way — it makes `npm ci` refuse rather than warn. The Dockerfile's floating `node:26-alpine` and
-> `node:26-trixie-slim` tags stay on the same major line.
+> 26.15.1 yourself (`nvm install 26.15.1`). `engine-strict=true` in `.npmrc` is the backstop either
+> way — it makes `npm ci` refuse rather than warn. The Dockerfile's `node:26.15.1-alpine` and
+> `node:26.15.1-trixie-slim` tags name the same version, and so does the VPS worker's Dockerfile, so
+> change them together.
 
 | Script | Description |
 |--------|-------------|
