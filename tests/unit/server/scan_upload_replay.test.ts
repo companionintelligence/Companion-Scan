@@ -7,9 +7,12 @@ import {
   type ScanUploadReply,
   ScanUploadReplays,
   UPLOAD_KEY_MAX_CHARS,
+  REPLAY_HASH_SLICE,
   UPLOAD_REPLAY_WINDOW_MS,
   uploadReplayKey,
+  uploadReplayKeyInSlices,
 } from '../../../server/scan_upload_replay.ts'
+import { randomBytes } from 'node:crypto'
 import { test } from 'node:test'
 
 const GLB = new Uint8Array([0x67, 0x6c, 0x54, 0x46, 2, 0, 0, 0])
@@ -63,6 +66,39 @@ test('a missing, empty, too long or unprintable key names nothing', () => {
     assertEquals(uploadReplayKey(header, GLB, null), null, JSON.stringify(header))
   }
   assert(uploadReplayKey('x'.repeat(UPLOAD_KEY_MAX_CHARS), GLB, null))
+})
+
+test('hashed in slices, a key is the one hashed whole: a string is never cut inside a surrogate pair', async () => {
+  const file = new Uint8Array(randomBytes(1000))
+  const crops = new Map([['b', new Uint8Array([1, 2, 3])], ['a', new Uint8Array(300).fill(7)]])
+  // A pair cut in two would hash as two U+FFFD. A lone half is U+FFFD wherever the cut falls.
+  const texts = ['', '{"scanName":"a"}', '😀😀a😀', '\uD800x\uD83D\uDE00\uDC00\uD83D', 'é€😀'.repeat(50)]
+  for (const metadata of [null, ...texts]) {
+    for (const room of [null, texts[2]!, texts[3]!]) {
+      const whole = uploadReplayKey('sess-1:abc', file, metadata, room, 'owner', crops, true)
+      assert(whole)
+      for (const size of [1, 2, 3, 5, 64, REPLAY_HASH_SLICE]) {
+        assertEquals(await uploadReplayKeyInSlices('sess-1:abc', file, metadata, room, 'owner', crops, true, size), whole, `${JSON.stringify([metadata, room])} in slices of ${size}`)
+      }
+    }
+  }
+  assertEquals(await uploadReplayKeyInSlices('a b', file, null), null, 'a header that names no key names none in slices either')
+})
+
+test('hashed in slices, other requests are let in between the slices', async () => {
+  const file = new Uint8Array(4 * REPLAY_HASH_SLICE)
+  let hashing = true
+  let turns = 0
+  const turn = () => {
+    if (!hashing) return
+    turns++
+    setImmediate(turn)
+  }
+  setImmediate(turn)
+  const key = await uploadReplayKeyInSlices('sess-1:abc', file, null)
+  hashing = false
+  assertEquals(key, uploadReplayKey('sess-1:abc', file, null))
+  assert(turns >= 3, `other work ran ${turns} times while four slices were hashed`)
 })
 
 test('a repeat of a stored upload gets its reply, and the upload is stored once', async () => {
