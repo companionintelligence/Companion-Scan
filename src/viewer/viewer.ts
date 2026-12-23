@@ -219,7 +219,7 @@ import { buildOriginDecal, COMMITTED_ORIGIN_NAME } from '../world/origin-decal'
 import { registerPWA } from '../pwa'
 import { mountKeptFrames } from '../ui/keyframe-consent-ui'
 import { forgetFramesFromBeforeLaunch } from '../capture/held-frames.ts'
-import { sayFramesFromBeforeLaunch } from '../ui/queue-notice.ts'
+import { sayFramesFromBeforeLaunch, type QueueMessage } from '../ui/queue-notice.ts'
 import { leavingToSignIn } from '../shared/app-launch.ts'
 import { icon, type IconName } from '../ui/icons'
 import { enterCodeLink, pairingEnabled, pairLink } from '../ui/pair-entry.ts'
@@ -250,6 +250,7 @@ import './companion-edits.css'
 import './editor-chrome.css'
 import { beginShellSignIn } from '../shared/shell-sign-in.ts'
 import { noQueueHeaders, readCreatedPlace } from '../project/frame-sync.ts'
+import { heldNoteId, NOT_SENT_YET, NotesNotSent, type NoteNotSent } from './notes-not-sent.ts'
 import { askSheet } from '../ui/ask-sheet.ts'
 import { askText } from '../ui/ask-text.ts'
 import { openPortalSignIn } from '../ui/portal-sign-in-dialog.ts'
@@ -6941,16 +6942,23 @@ const showFrameTags = createFrameTagPanel(
   },
 )
 
+/** Notes the service worker holds until the server answers, shown as not sent yet (./notes-not-sent.ts). */
+const notesNotSent = new NotesNotSent()
+
 /** The notes on what the view is in: the room's own and its scans', or all of the place's, newest first. */
 function panelNotes(): PanelNote[] {
   const room = homePicked
-  return (world?.comments ?? [])
-    .filter((note) => room === null || note.areaId === room || (note.scanId ? inRoomHere(note.scanId) : false))
+  const here = (note: { areaId?: string | null; scanId?: string | null }): boolean =>
+    room === null || note.areaId === room || (note.scanId ? inRoomHere(note.scanId) : false)
+  // A note the worker still holds was written after the server's were read, so it is the newest.
+  const held = world ? notesNotSent.of(world.shareSlug).filter(here).map((note) => ({ body: note.body, who: NOT_SENT_YET })) : []
+  return [...held, ...(world?.comments ?? [])
+    .filter(here)
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
     .map((note) => {
       const at = Date.parse(note.createdAt)
       return { body: note.body, who: Number.isFinite(at) ? scanWhen(at, Date.now()) : '' }
-    })
+    })]
 }
 
 async function addReviewComment(): Promise<void> {
@@ -6966,20 +6974,28 @@ async function addReviewComment(): Promise<void> {
   }
   if (button) button.disabled = true
   if (status) status.textContent = 'Saving…'
+  // Written with a scan's page open, it is that scan's too: it shows with the scan's room, No room as well.
+  const about = {
+    ...(pickedPage() === 'scan' && selectedScanId ? { scanId: selectedScanId } : {}),
+    ...(homePicked === null || homePicked === NO_ROOM_ID ? {} : { areaId: homePicked }),
+  }
   try {
-    const response = await fetch(withAccessToken(`/worlds/${encodeURIComponent(world.shareSlug)}/comments`), {
+    const place = world.shareSlug
+    const response = await fetch(withAccessToken(`/worlds/${encodeURIComponent(place)}/comments`), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      // Written with a scan's page open, it is that scan's too: it shows with the scan's room, No room as well.
-      body: JSON.stringify({
-        body,
-        ...(pickedPage() === 'scan' && selectedScanId ? { scanId: selectedScanId } : {}),
-        ...(homePicked === null || homePicked === NO_ROOM_ID ? {} : { areaId: homePicked }),
-      }),
+      body: JSON.stringify({ body, ...about }),
     })
     if (!response.ok) throw await refusalError(response)
-    const comment = await response.json() as ReviewComment
-    ;(world.comments ??= []).unshift(comment)
+    // The service worker holds a note while the server can't be reached. Its reply is no note. What was written shows
+    // at once, marked as not sent yet, until the worker says the server has it (takeHeldNote).
+    const heldAs = await heldNoteId(response)
+    if (heldAs !== null) {
+      notesNotSent.add({ queueId: heldAs, place, body, ...about })
+    } else {
+      const comment = await response.json() as ReviewComment
+      ;(world.comments ??= []).unshift(comment)
+    }
     if (input) input.value = ''
     if (status) status.textContent = ''
     refreshPanel()
@@ -8445,6 +8461,32 @@ document.getElementById('review-comment-form')?.addEventListener('submit', (even
   event.preventDefault()
   void addReviewComment()
 })
+
+// A note the service worker held has reached the server, or the server refused it for good (public/sw.js).
+navigator.serviceWorker?.addEventListener('message', (event) => {
+  const message = event.data as QueueMessage | undefined
+  if ((message?.type !== 'offline-flushed' && message?.type !== 'offline-rejected') || !message.queueId) return
+  const note = notesNotSent.take(message.queueId)
+  if (note) void takeHeldNote(note, message.type === 'offline-flushed')
+})
+
+/**
+ * A held note the worker is done with. Sent, the place's notes are read again, so the note shows with its time. Refused,
+ * the line under the box says so. The words go back in the box if it is empty.
+ */
+async function takeHeldNote(note: NoteNotSent, sent: boolean): Promise<void> {
+  if (!sent && world?.shareSlug === note.place) {
+    const input = document.getElementById('review-comment-input') as HTMLTextAreaElement | null
+    if (input && !input.value.trim()) input.value = note.body
+    setText('review-comment-status', 'The note wasn\'t added: the server refused it.')
+  }
+  if (sent) {
+    const response = await fetch(withAccessToken(`/worlds/${encodeURIComponent(note.place)}/comments`)).catch(() => null)
+    const notes = response?.ok ? await response.json().catch(() => null) as ReviewComment[] | null : null
+    if (notes && world?.shareSlug === note.place) world.comments = notes
+  }
+  refreshPanel()
+}
 
 document.querySelectorAll<HTMLButtonElement>('[data-workflow]').forEach((button) => {
   button.addEventListener('click', () => {
