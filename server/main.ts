@@ -130,6 +130,7 @@ import {
 } from './world/world_job_pump.ts'
 import { stampJobOutcome } from './world/job_outcome.ts'
 import { publishSpace, spaceSnapshot } from './space_publish.ts'
+import { attachmentDisposition, scanDownloadName } from './download_name.ts'
 import { retainedFrameTags } from '../src/shared/quest-frame-tags.ts'
 import { tryWithWorldLock, withWorldLock } from './world/world_lock.ts'
 import { legacyScanId, safeSlug, scanIdFor } from './scan_id.ts'
@@ -10786,7 +10787,7 @@ async function taggedDownload(c: Context) {
       if (!features.length) return c.json({error:'No located tags. Place this scan on the map and check its tags.'},409)
       return new Response(JSON.stringify({type:'FeatureCollection',features}),{headers:{
         'Content-Type':'application/geo+json','Cache-Control':'private, no-store',
-        'Content-Disposition':'attachment; filename="objects.geojson"',
+        'Content-Disposition':attachmentDisposition(scanDownloadName(scan,'geojson')),
       }})
     }
     const result = await composeWorldExport(world,inputs,options)
@@ -10795,7 +10796,8 @@ async function taggedDownload(c: Context) {
     }
     return new Response(new Uint8Array(result.bytes), { headers: {
       'Content-Type': 'model/gltf-binary', 'Cache-Control': 'private, no-store',
-      'Content-Disposition': includeGeoPose ? 'attachment; filename="located.glb"' : 'attachment; filename="tagged.glb"',
+      // Named after the scan, as the editor's link names it: a browser saves under this name (server/download_name.ts).
+      'Content-Disposition': attachmentDisposition(scanDownloadName(scan, includeGeoPose ? 'located.glb' : 'tagged.glb')),
     } })
   })
 }

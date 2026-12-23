@@ -141,6 +141,11 @@ test('opted-in WGS84 tags match the GeoJSON download and keep unknown height abs
     const res=await server.get(path+'/objects.geojson',auth)
     assert.equal(res.status,200,res.text)
     assert.equal(res.headers.get('cache-control'),'private, no-store')
+    // A browser saves under the server's name, so each is the scan's, as the editor's links name them.
+    const name=w.scans[0]!.name||w.scans[0]!.scanId
+    assert.equal(res.headers.get('content-disposition'),`attachment; filename="${name}.geojson"`)
+    for (const [suffix,ending] of [['','tagged.glb'],['?includeGeoPose=1','located.glb']] as const)
+      assert.equal((await server.get(path+'/tagged.glb'+suffix,auth)).headers.get('content-disposition'),`attachment; filename="${name}.${ending}"`)
     const geo=JSON.parse(res.text)
     assert.equal(geo.features.length,1)
     const item=geo.features[0]
