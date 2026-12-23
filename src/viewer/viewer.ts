@@ -14,7 +14,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { TransformControls } from 'three/addons/controls/TransformControls.js'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js'
-import { SceneEditor, SEMANTIC_TAGS, PendingSaves, dragToleranceFor, isDragRelease, isEditConflictError, isPermanentEditError, objectRenderable, unsavedChanges, type EditSaveState, type ViewMode } from './editor'
+import { SceneEditor, SEMANTIC_TAGS, PendingSaves, dragToleranceFor, isDragRelease, isEditConflictError, isLinkRefusalError, isPermanentEditError, objectRenderable, unsavedChanges, type EditSaveState, type ViewMode } from './editor'
 import { cameraOverlayLayer, scanGeometryBounds } from './scan-geometry-bounds.ts'
 import { mountObjectPanel, type ObjectPanel } from './object-panel'
 import {
@@ -585,6 +585,8 @@ async function refreshAccountChip(): Promise<void> {
     // menu has wired it already (./shell-menu.ts); a browser's sign-out ends its cookie session and reloads.
     if (!isNativeShell()) {
       chip.addEventListener('click', (event) => {
+        // A sign-in that has ended since (recheckSignIn) leaves the chip the sign-in link it was.
+        if (accountState !== 'signed-in') return
         event.preventDefault()
         let changed = false
         openPortalSignIn({
@@ -597,6 +599,37 @@ async function refreshAccountChip(): Promise<void> {
   } catch {
     // OIDC is optional in local and self-hosted installs; the connect link stays useful.
   }
+}
+
+/** The account menu's link as viewer.html has it, put back when the sign-in turns out to have ended (recheckSignIn). */
+const signInChipWords = document.getElementById('account-chip')?.textContent ?? ''
+/** The question recheckSignIn is waiting on, so saves refused together ask it once. */
+let signInCheck: Promise<void> | null = null
+
+/**
+ * Asks the server again whether this page's person is signed in, after it refused a save with 401. The sign-in can end
+ * after the page asked (refreshAccountChip): Sign out in another tab, or a session that ran out. The server not knowing
+ * the person any more, the page shows what a page that opened signed out shows: Sign in in the top bar and the menu's
+ * sign-in link. The place's share route then says again what it may do here.
+ */
+function recheckSignIn(): Promise<void> {
+  if (accountState !== 'signed-in') return Promise.resolve()
+  signInCheck ??= fetch(apiUrl('/authenticate/whoami'), { credentials: apiCredentials() })
+    .then((response) => {
+      if (response.status !== 401 || accountState !== 'signed-in') return
+      accountState = 'signed-out'
+      const chip = document.getElementById('account-chip')
+      if (chip) {
+        delete chip.dataset['account']
+        chip.textContent = signInChipWords
+      }
+      const signedInAs = document.getElementById('account-say')
+      if (signedInAs) signedInAs.hidden = true
+      drawBarSignIn()
+      void loadShareLinks()
+    }, () => {})
+    .finally(() => { signInCheck = null })
+  return signInCheck
 }
 
 const loader = new GLTFLoader()
@@ -2786,6 +2819,8 @@ async function saveThingName({ node, row }: PickedThing, label: string | null, p
       await postEditPatch({ scope: 'object', targetId: row.item.id, scanId: row.item.scanId, label }, previewBase, previewBase !== undefined)
     }
   } catch (error) {
+    // A Thing saved by itself is not in editSaves, so refusalCopy can't say it: a sign-in that has ended is named here too.
+    if (accountState === 'signed-out' && isLinkRefusalError(error)) return 'Not saved. Sign in to save changes.'
     return plainServerError(error, ROOM_COPY.notSaved)
   }
   if (gen !== worldGen) return null
@@ -6724,7 +6759,11 @@ async function postEditPatch(body: PatchBody, base?: number, immediate = false):
     }
     throw Object.assign(new Error(`409 ${text}`), { status: 409 })
   }
-  if (!response.ok) throw await httpError(response)
+  if (!response.ok) {
+    // A 401 can be a sign-in that ended in another tab. It is asked first, so what is said of this refusal names the sign-in.
+    if (response.status === 401) await recheckSignIn()
+    throw await httpError(response)
+  }
   const payload = await response.json() as PatchResponse
   // The patch is saved either way. Only a Place still on screen takes the returned world.
   if (gen !== worldGen) return
