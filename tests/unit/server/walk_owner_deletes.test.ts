@@ -13,6 +13,8 @@
  *     GET /projects tells the apps (Project.access). The others edit them. Another account is refused before anything
  *     is counted, also for a Place it made itself and with the Place's owner link beside its session. The Place keeps
  *     its world and its notes.
+ *   - So is POST /projects/:id/merge, which removes the source Place with its world and its notes. Another account is
+ *     refused before anything moves, whichever of the two Places it made. Both Places keep their worlds and notes.
  *   - A scan names only its own account's walk: POST /upload-scan refuses `sessionId` of another account's walk. So
  *     does POST /upload-summary.
  *     Finalize takes the walk without a `glbFilename` or `followsGlbFilename` of another account's scan. Deleting a
@@ -27,7 +29,7 @@
 import { test } from 'node:test'
 import * as fs from 'node:fs/promises'
 import { assert, assertEquals, assertFalse } from './assert.ts'
-import { companionSession, defaultWorldTokens, type Reply, type RunningServer, SIGN_IN_ON, startServer, TEST_EMAIL, waitForJob, worldTokens } from './server_core_harness.ts'
+import { companionSession, defaultWorldTokens, type Reply, type RequestOptions, type RunningServer, SIGN_IN_ON, startServer, TEST_EMAIL, waitForJob, worldTokens } from './server_core_harness.ts'
 import { MAX_CHECKED_METADATA_CHARS } from '../../../server/world/patch_validate.ts'
 
 /** The second allowlisted account: an editor, not the server's owner. */
@@ -269,6 +271,15 @@ test('sign-in on: delete-all is the server\'s owner\'s alone', async () => {
   }
 })
 
+/** A Place `bearer`'s account makes, with its world built by a first read. Its id is the time it was made, so wait between two. */
+async function placeMadeBy(server: RunningServer, name: string, bearer: string): Promise<string> {
+  const made = await server.post('/projects', { name }, { bearer })
+  assertEquals(made.status, 201, `${made.status} ${made.text}\n${server.log()}`)
+  const projectId = made.json<{ projectId: string }>().projectId
+  assertEquals((await server.get(`/worlds/project-${projectId}`, { bearer })).status, 200, 'the Place\'s world is built on first read')
+  return projectId
+}
+
 test('sign-in on: only the server\'s owner deletes a Place, which keeps its notes when another account asks', async () => {
   const server = await startServer(SIGN_IN_TWO_ACCOUNTS)
   const why = (reply: Reply) => `${reply.status} ${reply.text}\n${server.log()}`
@@ -279,18 +290,11 @@ test('sign-in on: only the server\'s owner deletes a Place, which keeps its note
     const a = await companionSession()
     const b = await companionSession(OTHER)
     // Places record no maker, so a Place B made is the server's owner's too: GET /projects tells each account so.
-    const makePlace = async (name: string, bearer: string) => {
-      const made = await server.post('/projects', { name }, { bearer })
-      assertEquals(made.status, 201, why(made))
-      const projectId = made.json<{ projectId: string }>().projectId
-      assertEquals((await server.get(`/worlds/project-${projectId}`, { bearer })).status, 200, 'the Place\'s world is built on first read')
-      return projectId
-    }
-    const kitchen = await makePlace('Kitchen', a)
+    const kitchen = await placeMadeBy(server, 'Kitchen', a)
     const note = await server.post(`/worlds/project-${kitchen}/comments`, { body: 'Spare key is in the blue box' }, { bearer: a })
     assertEquals(note.status, 201, why(note))
     await new Promise((resolve) => setTimeout(resolve, 5))
-    const shed = await makePlace('Shed', b)
+    const shed = await placeMadeBy(server, 'Shed', b)
     const accessOf = async (bearer: string) => (await server.get('/projects', { bearer })).json<Array<{ projectId: string; access?: { owned: boolean } }>>()
       .filter((place) => place.projectId === kitchen || place.projectId === shed).map((place) => place.access?.owned)
     assertEquals(await accessOf(a), [true, true], 'the owner owns both')
@@ -325,6 +329,54 @@ test('sign-in on: only the server\'s owner deletes a Place, which keeps its note
       assertEquals([deleted.status, deleted.json<{ worldsRemoved: number }>().worldsRemoved], [200, 1], why(deleted))
       assertFalse((await registry()).includes(id), 'the owner deleted it')
     }
+  } finally {
+    await server.stop()
+  }
+})
+
+test('sign-in on: only the server\'s owner merges Places; another account\'s merge keeps both and their notes', async () => {
+  const server = await startServer(SIGN_IN_TWO_ACCOUNTS)
+  const why = (reply: Reply) => `${reply.status} ${reply.text}\n${server.log()}`
+  const OWNER_ONLY = [403, 'Only the owner of these places can merge them.']
+  const answer = (reply: Reply) => [reply.status, reply.json<{ error?: string }>().error]
+  const registry = () => fs.readFile(server.projectsFile, 'utf8')
+  const merge = (into: string, from: string, opts: RequestOptions) => server.request('POST', `/projects/${into}/merge`, { ...opts, json: { sourceProjectId: from } })
+  const notesOf = async (id: string, bearer: string) => (await server.get(`/worlds/project-${id}/comments`, { bearer })).json<Array<{ body: string }>>().map((one) => one.body)
+  try {
+    const a = await companionSession()
+    const b = await companionSession(OTHER)
+    const garage = await placeMadeBy(server, 'Garage', a)
+    const note = await server.post(`/worlds/project-${garage}/comments`, { body: 'Ladder is behind the door' }, { bearer: a })
+    assertEquals(note.status, 201, why(note))
+    await new Promise((resolve) => setTimeout(resolve, 5))
+    const attic = await placeMadeBy(server, 'Attic', b)
+
+    // B is refused whichever way round, with the source's owner link beside the session too. Nothing of either goes.
+    const ownerLink = (await worldTokens(server, `project-${garage}`)).owner
+    assert(ownerLink, 'the Place\'s world has an owner link')
+    const asked: Array<[label: string, into: string, from: string, opts: RequestOptions]> = [
+      ['Garage into Attic, which B made', attic, garage, { bearer: b }],
+      ['Attic into Garage', garage, attic, { bearer: b }],
+      ['Garage into Attic with Garage\'s owner link', attic, garage, { bearer: b, token: ownerLink }],
+    ]
+    for (const [label, into, from, opts] of asked) {
+      const refused = await merge(into, from, opts)
+      assertEquals(answer(refused), OWNER_ONLY, `${label}: ${why(refused)}`)
+      for (const id of [garage, attic]) {
+        assert((await registry()).includes(id), `${label}: both Places are kept`)
+        assert(await exists(`${server.worldsDir}/project-${id}.json`), `${label}: and both worlds`)
+      }
+    }
+    assertEquals(await notesOf(garage, a), ['Ladder is behind the door'], 'Garage keeps its note')
+    assertEquals(await notesOf(attic, a), [], 'and Attic was given none')
+    // No session is the guard's 401, as before.
+    assertEquals((await merge(attic, garage, {})).status, 401)
+
+    // The owner merges Garage into the Place B made: Garage goes, with its world (PRIVACY.md).
+    const merged = await merge(attic, garage, { bearer: a })
+    assertEquals(merged.status, 200, why(merged))
+    assertFalse((await registry()).includes(garage), 'the owner merged Garage away')
+    assert((await registry()).includes(attic), 'into Attic, which is kept')
   } finally {
     await server.stop()
   }

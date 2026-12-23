@@ -11583,6 +11583,10 @@ app.delete('/projects/:id', async (c) => {
 // A merge files every scan of the source Place under the target and removes the source. So it asks what a move and a Place's
 // deletion ask (PATCH /projects/:id/scans/:scanId, DELETE /projects/:id): an editor of both Places' worlds, and of every other
 // world that says it is the source's, which goes with it, before anything moves (worldEditorDenial).
+//
+// The source's world and its notes go with it (docs/operations/PRIVACY.md), so with sign-in on a merge is then the server's
+// owner's alone, as deleting a Place is. Another account is refused before anything moves. With sign-in off no account asks:
+// a merge is as before.
 app.post('/projects/:id/merge', async (c) => {
   const targetProjectId = c.req.param('id')
   const body = await jsonBody(c) as { sourceProjectId?: string; acceptFrameMismatch?: boolean }
@@ -11595,6 +11599,9 @@ app.post('/projects/:id/merge', async (c) => {
     ...await placeWorldsOrUnknown(String(sourceProjectId)),
   ])
   if (denied) return denied
+  if (SESSION_GUARD_ON && !isOwnerEmail(scanAuthCfg, (await requestOwner(c))?.email)) {
+    return c.json({ error: 'Only the owner of these places can merge them.' }, 403)
+  }
 
   const merged = await mutateProjects<{ target: ProjectRecord | null; alreadyMerged?: boolean; photosFailed?: boolean; mapsFailed?: boolean; mapJobs?: Array<{ jobId: string; type: string }>; mismatch?: FrameMismatchBody }>(async (projects) => {
     const target = projects.find(p => p.projectId === targetProjectId) ?? null
