@@ -1699,10 +1699,21 @@ app.post('/upload-scan', async (c) => {
       const sidecar = async (id: string) => {
         const replacing = await scanReplacedByUpload(query)
         if (!replacing || replacing.filename !== target.filename || !storedSidecar) throw new Error('Scan changed during upload')
-        const replacement = mergeReplacementSidecar(replacing.previous, parseJsonObject(storedSidecar) ?? {}, new Date().toISOString())
+        const replacedAt = new Date().toISOString()
+        let replacement = mergeReplacementSidecar(replacing.previous, parseJsonObject(storedSidecar) ?? {}, replacedAt)
         if (replayKey) recordReplacementProof(replacement, id)
+        // No indent, as writeJsonAtomic writes a sidecar.
+        let merged = JSON.stringify(replacement)
+        if (merged.length > MAX_CHECKED_METADATA_CHARS) {
+          // The merge keeps every field of the earlier sidecar that the new copy leaves out, so resends under new names would
+          // grow it without end, and every read of the scan parses it whole. Past the bound the earlier sidecar stays as it
+          // was, its owner and Place with it, and takes only what every resend sets. The scan's bytes are still the new copy's.
+          console.warn(`[scan] Kept the sidecar of ${target.filename} as it was: merged with the copy sent again it would be ${merged.length} characters`)
+          replacement = mergeReplacementSidecar(replacing.previous, {}, replacedAt)
+          if (replayKey) recordReplacementProof(replacement, id)
+          merged = JSON.stringify(replacement)
+        }
         replacementCount = Number(replacement['replacements'])
-        const merged = JSON.stringify(replacement, null, 2)
         storedSidecar = withOwner(merged, ownerFromRecord(replacing.previous) ?? owner) ?? merged
         return storedSidecar
       }
@@ -5001,7 +5012,8 @@ function createWorldMembers(): WorldMember[] {
 async function writeJsonAtomic(path: string, value: unknown): Promise<void> {
   const tmp = `${path}.${crypto.randomUUID()}.tmp`
   try {
-    await fs.writeFile(tmp, JSON.stringify(value, null, 2))
+    // No indent: a sidecar holds what a phone sent, and an indent grows with its nesting (sanitiseUploadMetadata's `printed`).
+    await fs.writeFile(tmp, JSON.stringify(value))
     await fs.rename(tmp, path)
   } catch (err) {
     await fs.rm(tmp).catch(() => {})
@@ -6228,10 +6240,13 @@ async function enqueueOptimizeScanJob(filename: string): Promise<WorldJob> {
  * A scan has just been uploaded into a Place: when the Place already has another calibrated scan, queue a place-register
  * job for it (server/register/place_register.ts). The upload route has already answered by the time this settles, and a
  * failure here is logged and nothing more: the proposal is a convenience, and the editor can queue the same job by hand.
+ * Metadata too long to read (MAX_CHECKED_METADATA_CHARS) is not read here either: the parse would hold the server's one
+ * thread, and sanitiseUploadMetadata stored the scan with a sidecar that names no Place.
  */
 async function queuePlaceRegisterOnJoin(filename: string, metaRaw: string | null): Promise<void> {
+  if (metaRaw === null || metaRaw.length > MAX_CHECKED_METADATA_CHARS) return
   try {
-    const projectId = metaRaw ? scanProjectId(JSON.parse(metaRaw) as Record<string, unknown>) : null
+    const projectId = scanProjectIdOfText(metaRaw)
     // A Place the registry knows. An upload names any projectId it likes, and this must not create a world for one that does not exist.
     if (!projectId || !(await loadProjects()).some((project) => project.projectId === projectId)) return
     // The refresh inside loadProjectWorld is what adds the new scan to the Place's world.
