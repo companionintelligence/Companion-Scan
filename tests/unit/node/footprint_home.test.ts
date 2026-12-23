@@ -16,6 +16,7 @@ import { homeModel, leadScan, MODEL_BUILD_JOBS, NO_ROOM_ID, scanLinedUp, type Ho
 import { createPlace, listPlaces, moveScans, PLACE_KIND_BY_WORD, placeOfThisPhone, UNASSIGNED_PLACE_ID } from '../../../src/project/place-list.ts'
 import type { PendingFrameRecord } from '../../../src/project/project-store.ts'
 import { mountHome, type HomeHandlers, type HomeState } from '../../../src/ui/fp/home.ts'
+import { probeVerdict } from '../../../src/ar/preflight.ts'
 import {
   cantRebuildLine,
   emptyPlanLabel,
@@ -67,6 +68,7 @@ test('Home says what A06 and A07 say', () => {
     scanRoom: 'Scan a room',
     useTripod: 'Use a tripod',
     noLiveScanning: 'This phone can\'t scan as you walk',
+    needsHttps: 'Camera and AR need HTTPS. Ask for the https:// link.',
     building: 'Building 3D model',
     waiting: 'Waiting to send',
     sending: 'Sending',
@@ -616,6 +618,38 @@ test('A06b1: a phone that can\'t scan as you walk puts Tripod first and sets Who
   assert.equal(byId('home-way-object').getAttribute('aria-disabled'), null)
   assert.equal(shown(byId('home-ways-off')), false)
   assert.equal(shown(byId('start-ar-btn')), true)
+})
+
+test('over a plain http link Home says the link is why, in the start screen\'s words, not that the phone can\'t scan', (t) => {
+  const { doc, home, byId, shown, text } = drawHome()
+  const page = doc.defaultView as unknown as { isSecureContext?: boolean }
+  page.isSecureContext = false
+  home.update(state({ live: false }))
+  assert.ok(shown(byId('home-ways-off')))
+  assert.equal(text(byId('home-ways-off-why')), 'Camera and AR need HTTPS. Ask for the https:// link.')
+  assert.equal(text(byId('home-use-tripod')), 'Use a tripod')
+  const insecure = probeVerdict({ secureContext: false, xr8Loaded: true, webxrApi: true, immersiveArAdvertised: true })
+  assert.equal(HOME_COPY.needsHttps, insecure.detail, 'the words the start screen has for that page')
+
+  // The same page once secure: a phone that still can't scan as you walk is told so.
+  page.isSecureContext = true
+  home.update(state({ live: false, placeName: 'Garden' }))
+  assert.equal(text(byId('home-ways-off-why')), 'This phone can\'t scan as you walk')
+
+  // A headset over plain http is told about the link too.
+  const headset = drawHome({ picoOptions: () => {} })
+  ;(headset.doc.defaultView as unknown as { isSecureContext?: boolean }).isSecureContext = false
+  headset.home.update(state({ live: false }))
+  assert.equal(headset.text(headset.byId('home-ways-off-why')), 'Camera and AR need HTTPS. Ask for the https:// link.')
+
+  // The desktop app keeps its own words: no https:// link would make it scan as you walk.
+  const shell = globalThis as unknown as { __TAURI_INTERNALS__?: unknown }
+  shell.__TAURI_INTERNALS__ = {}
+  t.after(() => { delete shell.__TAURI_INTERNALS__ })
+  const desktop = drawHome()
+  ;(desktop.doc.defaultView as unknown as { isSecureContext?: boolean }).isSecureContext = false
+  desktop.home.update(state({ live: false }))
+  assert.equal(desktop.text(desktop.byId('home-ways-off-why')), 'This phone can\'t scan as you walk')
 })
 
 test('a server that can\'t build rooms from Tripod, Video and Photos says so under Photos', () => {

@@ -84,6 +84,9 @@ Move for older scans that have no place. Scan a room starts the walk in the plac
   - Which rows can run comes from `resolveCapture` (`src/capture/capture-intent.ts`), unchanged.
   - A phone that can't scan as you walk shows the A06b1 order, and the pinned button reads Use a tripod and opens
     Tripod.
+  - Over a plain http link no phone can scan as you walk: the page isn't secure, so the camera can't open. The reason
+    under Whole home and Object is then the start screen's own words for that page, "Camera and AR need HTTPS. Ask for
+    the https:// link.", not "This phone can't scan as you walk". The desktop app keeps its line.
   - Photo-real on this iPhone is the row `mountSplatSolveCard` already shows on iOS.
   - With no server, Tripod, Video and Photos open the address sheet (A03), as the banner's Connect does.
 - `#start-screen` stays the container Home is drawn in and keeps its id, so the walk still removes it when AR
