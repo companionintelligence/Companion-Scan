@@ -11,6 +11,7 @@ import type { SessionClaims } from './portal_auth.ts'
 import { browserGrants, approvalUrl, userCodeShape, type DeviceIssuer, type DeviceRoute, type BrowserGrant } from './browser_device_grant.ts'
 import { isSessionRevoked } from './session_revocations.ts'
 import { readTextCapped } from './wp-a-body.ts'
+import { budgetKey } from './public_gate.ts'
 import { HitLimiter } from './wp-a-client-logs.ts'
 
 interface Dependencies {
@@ -108,7 +109,8 @@ export function registerQrSignIn(app: Hono, deps: Dependencies) {
     } catch { return c.json({ error: 'invalid_request' }, 400) }
 
     const session = web ? await deps.webSession(c) : null
-    const address = deps.clientAddress(c)
+    // Every budget on this route counts the client by budgetKey (public_gate.ts), an IPv6 one by its /64.
+    const address = budgetKey(deps.clientAddress(c))
     const time = now()
     for (const [key, entry] of invites) {
       if (!active(entry)) invites.delete(key)
@@ -211,11 +213,12 @@ export function registerQrSignIn(app: Hono, deps: Dependencies) {
       return c.json({ deviceCode, match: entry.match, expiresIn: remaining(entry) })
     }
 
-    if (!polls.allow(address, time)) return limited()
-    if (typeof body.deviceCode !== 'string' || !opaque.test(body.deviceCode)) return expired()
-    const hash = digest(body.deviceCode)
-    const entry = Array.from(invites.values()).find(e => e.deviceHash === hash)
-    if (!entry) return expired()
+    // Charged only to a request that names no live sign-in, as the shell exchange and the device token polls are: a
+    // stranger who shares the client's budget key (one /64 of a Wi-Fi) cannot name a live code (43 random characters),
+    // so spending the budget must not turn that sign-in away.
+    const hash = typeof body.deviceCode === 'string' && opaque.test(body.deviceCode) ? digest(body.deviceCode) : null
+    const entry = hash === null ? undefined : Array.from(invites.values()).find(e => e.deviceHash === hash)
+    if (!entry || hash === null) return polls.allow(address, time) ? expired() : limited()
     if (action === 'cancel') {
       entry.state = 'cancelled'
       delete entry.deviceHash

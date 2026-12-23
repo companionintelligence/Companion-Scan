@@ -78,6 +78,7 @@
  */
 import type { Context } from 'hono'
 import { BlockList, isIP } from 'node:net'
+import os from 'node:os'
 import {
   CALLER_FORWARDED_FOR,
   entryAddress,
@@ -86,7 +87,8 @@ import {
   RELAYED_FORWARDED_FOR,
   TRUSTED_PROXIES_VARIABLE,
 } from './forwarded.ts'
-import { isLoopbackAddress } from './listen_host.ts'
+import { lanAddresses } from './https_listen.ts'
+import { isLoopbackAddress, shortestIPv6 } from './listen_host.ts'
 
 /** The SCAN_REQUIRE_AUTH value that turns the gate on. `1` keeps its meaning: the session gate, for every request. */
 export const PUBLIC_GATE_VALUE = 'public'
@@ -160,6 +162,98 @@ export function isPrivateAddress(address: string): boolean {
   } catch {
     return false
   }
+}
+
+/** How many leading bits of an IPv6 address name one host's network: a /64, the least a network hands a host. */
+const IPV6_HOST_GROUPS = 4
+
+/** The eight groups of an IPv6 address, as numbers. */
+function ipv6Groups(address: string): number[] {
+  // The shortest spelling holds at most one `::`, standing for the zero groups that make the address eight groups long.
+  const [head = '', tail] = shortestIPv6(address).split('::')
+  const left = head === '' ? [] : head.split(':')
+  const right = tail === undefined || tail === '' ? [] : tail.split(':')
+  const groups = tail === undefined ? left : [...left, ...Array<string>(8 - left.length - right.length).fill('0'), ...right]
+  return groups.map((group) => Number.parseInt(group, 16))
+}
+
+/**
+ * The IPv4 client a translated IPv6 address stands for, else null: NAT64's well-known prefix (`64:ff9b::203.0.113.7`)
+ * carries it in its last 32 bits, a Teredo address (2001::/32) in its last 32 bits inverted. Each of these prefixes
+ * holds every IPv4 client of one translator or relay in a single /64.
+ */
+function translatedIPv4(groups: readonly number[]): string | null {
+  const v4 = (high: number, low: number) => `${high >> 8}.${high & 255}.${low >> 8}.${low & 255}`
+  const [g0, g1, g2, g3, g4, g5, g6 = 0, g7 = 0] = groups
+  if (g0 === 0x64 && g1 === 0xff9b && g2 === 0 && g3 === 0 && g4 === 0 && g5 === 0) return v4(g6, g7)
+  if (g0 === 0x2001 && g1 === 0) return v4(g6 ^ 0xffff, g7 ^ 0xffff)
+  return null
+}
+
+/** The /64 of an IPv6 address's groups, written as budgetKey writes it: `2001:db8:1:2::/64`. */
+function slash64(groups: readonly number[]): string {
+  const prefix = groups.slice(0, IPV6_HOST_GROUPS).map((group) => group.toString(16)).join(':')
+  return `${shortestIPv6(`${prefix}::`)}/64`
+}
+
+/** The interface list os.networkInterfaces() returns. */
+type Interfaces = ReturnType<typeof os.networkInterfaces>
+
+/**
+ * How long the /64s of this machine's own addresses are kept before the interfaces are read again. One read took about
+ * 0.4 ms on a machine with two dozen interfaces, too long to repeat on every request a budget counts.
+ */
+const OWN_NETWORKS_TTL_MS = 60_000
+
+let ownNetworks: { until: number; slash64s: ReadonlySet<string> } | null = null
+
+/**
+ * The /64s this machine has a global IPv6 address in, from the addresses other machines reach it at (https_listen.ts
+ * lanAddresses). With no list given, the machine's own, read again once OWN_NETWORKS_TTL_MS has passed.
+ */
+function ownSlash64s(interfaces?: Interfaces): ReadonlySet<string> {
+  if (interfaces === undefined) {
+    const now = Date.now()
+    if (ownNetworks === null || now >= ownNetworks.until) {
+      ownNetworks = { until: now + OWN_NETWORKS_TTL_MS, slash64s: ownSlash64s(os.networkInterfaces()) }
+    }
+    return ownNetworks.slash64s
+  }
+  const slash64s = new Set<string>()
+  for (const entry of lanAddresses(interfaces)) {
+    const bare = entry.replace(/%[^%]*$/, '')
+    if (isIP(bare) === 6 && mappedIPv4(bare) === null && !isPrivateAddress(bare)) slash64s.add(slash64(ipv6Groups(bare)))
+  }
+  return slash64s
+}
+
+/**
+ * The key a per-address budget counts `address` under: the sign-in routes' (device_sign_in.ts, qr_sign_in.ts,
+ * portal_pairing.ts, the shell exchange in portal_auth.ts) and POST /client-logs' (main.ts). An address is its own key,
+ * except:
+ *  - an IPv4-mapped IPv6 address (`::ffff:203.0.113.7`) counts as the IPv4 address it carries, the same client whichever
+ *    way the socket or a proxy wrote it, as does a NAT64 or Teredo one (translatedIPv4, above);
+ *  - any other IPv6 address that is not private (above) counts under its /64, written `2001:db8:1:2::/64`. A network
+ *    gives one host a whole /64 and the host may send from any address in it, so keyed on the address itself one host
+ *    could take as many budgets as it liked and fill the pools they guard.
+ * A loopback or private IPv6 address keeps its own key, as before: every device of a tailnet has an address in one /64
+ * (fd7a:115c:a1e0::), as every device on a link does in fe80::/64, so a /64 there would put a household in one budget.
+ * So does an address in a /64 this machine has a global address in (ownSlash64s): the phones and headsets of the home
+ * network the server is on, which often reach it by their global IPv6 addresses (above), as on IPv4 they reach it by
+ * private ones. `interfaces` stands in for this machine's interface list in a test.
+ * Only the key changes. The approval page and the logs still show the address itself.
+ */
+export function budgetKey(address: string, interfaces?: Interfaces): string {
+  const bare = address.replace(/%[^%]*$/, '')
+  if (isIP(bare) !== 6) return address
+  const v4 = mappedIPv4(bare)
+  if (v4 !== null) return v4
+  if (isPrivateAddress(bare)) return address
+  const groups = ipv6Groups(bare)
+  const carried = translatedIPv4(groups)
+  if (carried !== null) return carried
+  const key = slash64(groups)
+  return ownSlash64s(interfaces).has(key) ? address : key
 }
 
 /** What the gate needs of forwarded.ts's reading of a request: every address it believed and whether the walk stopped at a proxy. */

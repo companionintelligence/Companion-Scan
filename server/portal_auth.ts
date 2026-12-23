@@ -107,6 +107,7 @@ import { registerQrSignIn } from './qr_sign_in.ts'
 import { registerDeviceSignIn } from './device_sign_in.ts'
 import { defaultForwardedView, type ForwardedView } from './forwarded.ts'
 import { pairedAudienceFor, PORTAL_PAIRING_PATH, registerPortalPairing } from './portal_pairing.ts'
+import { budgetKey } from './public_gate.ts'
 import { configuredSessionSecret } from './session_secret.ts'
 import { isSessionRevoked, newSessionId, revokeSession } from './session_revocations.ts'
 import { readTextCapped } from './wp-a-body.ts'
@@ -1423,11 +1424,12 @@ export function registerPortalAuth(app: Hono, cfg: PortalAuthConfig, deps: Porta
   //    charged to every request except one that names a live code, because that request is the sign-in.
   //    The address is the connection's own, or behind a proxy this server trusts (Vite on this machine,
   //    a Hub's Traefik) the client's, from the X-Forwarded-For that proxy wrote (forwarded.ts); never an
-  //    X-Forwarded-For a client sent straight to this port. Behind a proxy it does not trust (a Hub's
-  //    Private VPN, a proxy of your own not listed in HUB_TRUSTED_PROXY_CIDRS) the address is the proxy's
-  //    for every caller, so the budget is one bucket for all of them, and a stranger who spends it with 60
-  //    junk requests a minute must not be able to turn real sign-ins away. A stranger cannot name a live
-  //    code (32 random bytes), so the exemption is no lever for them.
+  //    X-Forwarded-For a client sent straight to this port. An IPv6 address counts by its /64
+  //    (public_gate.ts budgetKey), since one host may send from any address in it. Behind a proxy it
+  //    does not trust (a Hub's Private VPN, a proxy of your own not listed in HUB_TRUSTED_PROXY_CIDRS)
+  //    the address is the proxy's for every caller, so the budget is one bucket for all of them, and a
+  //    stranger who spends it with 60 junk requests a minute must not be able to turn real sign-ins away.
+  //    A stranger cannot name a live code (32 random bytes), so the exemption is no lever for them.
   const shellExchangeLimiter = new HitLimiter(SHELL_EXCHANGE_MAX_PER_WINDOW, SHELL_EXCHANGE_WINDOW_MS)
   app.post('/authenticate/shell/exchange', async (c) => {
     // Refused before it is read when it declares more than the cap, and cut off at the cap when it declares
@@ -1443,7 +1445,7 @@ export function registerPortalAuth(app: Hono, cfg: PortalAuthConfig, deps: Porta
     // Swept first, so a code past its minute is dead for the budget as well as for the exchange below.
     // Nothing awaits between here and the delete below, so a code that is live for the budget is the one taken.
     sweepShellCodes()
-    if (!shellCodes.has(code) && !shellExchangeLimiter.allow(forwarded.clientAddress(c), Date.now())) {
+    if (!shellCodes.has(code) && !shellExchangeLimiter.allow(budgetKey(forwarded.clientAddress(c)), Date.now())) {
       c.header('Retry-After', String(SHELL_EXCHANGE_WINDOW_MS / 1000))
       return c.json({ error: 'Too many sign-in attempts. Wait a minute and start again.' }, 429)
     }
