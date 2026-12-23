@@ -20,6 +20,8 @@ export const TOKENS_B = tokensFrom(200)
 export const TOKENS_DEFAULT = tokensFrom(300)
 export const REVOKED_VIEWER_A = `viewer-${uuid(400)}`
 export const EXPIRED_VIEWER_A = `viewer-${uuid(401)}`
+/** A legacy agent key of Place A: a viewer member that expires, made for one agent (server/world/world_members.ts). */
+export const AGENT_KEY_A = `viewer-${uuid(403)}`
 /** The viewer of a world that has a projectId and is not that project's own world. */
 export const VIEWER_OF_A_COPY = `viewer-${uuid(402)}`
 
@@ -187,6 +189,7 @@ export async function assistFixtures(dirs: AssistDirs): Promise<void> {
       ...members(TOKENS_A),
       { memberId: 'revoked', role: 'viewer', token: REVOKED_VIEWER_A, createdAt: AT, revokedAt: AT },
       { memberId: 'expired', role: 'viewer', token: EXPIRED_VIEWER_A, createdAt: AT, expiresAt: '2020-01-01T00:00:00.000Z' },
+      { memberId: 'agent-key', role: 'viewer', token: AGENT_KEY_A, createdAt: AT, expiresAt: '2999-01-01T00:00:00.000Z', label: 'An assistant' },
     ],
   })
   await json(`${dirs.worldsDir}/${SLUG_B}.json`, world(SLUG_B, PROJECT_B, 'Basement of Place B', TOKENS_B, {

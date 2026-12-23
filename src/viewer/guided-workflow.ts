@@ -16,28 +16,39 @@ import type { WorldJobType } from '../world/types.ts'
 /** A job request the server answered with an error, keeping its status, so a caller can tell a refusal from a fault. */
 export class JobRequestRefused extends Error {
   readonly status: number
+  /**
+   * Whether `message` is the Scan server's own sentence, the `error` of its JSON reply (`serverRefusal`). A proxy in
+   * front of a server that is down answers with a page of its own, which is no sentence to show a person.
+   */
+  readonly serverSaid: boolean
 
-  constructor(status: number, message: string) {
+  constructor(status: number, message: string, serverSaid = false) {
     super(message)
     this.name = 'JobRequestRefused'
     this.status = status
+    this.serverSaid = serverSaid
   }
 }
 
-/**
- * The sentence a refused job request carries: the `error` field of the server's JSON reply (every job route answers
- * `{ error }`), else the body as it came, else the status.
- */
-export function refusalMessage(status: number, body: string): string {
+/** The `error` field of a job route's JSON reply (every job route answers `{ error }`), or null for any other body. */
+export function serverRefusal(body: string): string | null {
   try {
     const parsed = JSON.parse(body) as unknown
     if (parsed && typeof parsed === 'object' && typeof (parsed as { error?: unknown }).error === 'string') {
       return (parsed as { error: string }).error
     }
   } catch {
-    // not JSON: the body itself is the message
+    // not JSON
   }
-  return body.trim() || `HTTP ${status}`
+  return null
+}
+
+/**
+ * The sentence a refused job request carries: the `error` field of the server's JSON reply (`serverRefusal`), else the
+ * body as it came, else the status.
+ */
+export function refusalMessage(status: number, body: string): string {
+  return serverRefusal(body) ?? (body.trim() || `HTTP ${status}`)
 }
 
 export interface GuidedQueueResult {

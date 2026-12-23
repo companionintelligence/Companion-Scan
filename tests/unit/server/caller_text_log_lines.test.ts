@@ -5,7 +5,8 @@
  * would call it, against the spawned server (server_core_harness.ts):
  *
  *   - POST /client-logs: the entry's level and msg. client-logs.jsonl still holds the text as it was sent, JSON-encoded.
- *   - POST /process-scan: the action of a request that names no scan; the action and filename of one that does.
+ *   - POST /process-scan: it refuses an action it does not know and a name that is no stored scan before it prints
+ *     either, so the caller's text in them is never printed. What it does print for a known action is escaped too.
  *   - /rtc-signal: a capture member's clientId, when it joins, reconnects and leaves.
  *   - POST /upload-scan: the field name of a crop part it leaves out. Also the sessionId of the sidecar it keeps, which
  *     GET /worlds/:slug/frames/:scanId prints when that session has no folder.
@@ -18,7 +19,7 @@
  */
 import { assert, assertEquals } from './assert.ts'
 import { type RunningServer, startServer } from './server_core_harness.ts'
-import { emptyGlb } from './georef_server_support.ts'
+import { emptyGlb, writeScan } from './georef_server_support.ts'
 import { spawn } from 'node:child_process'
 import { request as httpRequest } from 'node:http'
 import * as fs from 'node:fs/promises'
@@ -79,19 +80,26 @@ test('a /client-logs entry prints its level and msg on one line with control cha
   }
 })
 
-test('/process-scan prints a caller action and filename on one line with control characters escaped', async () => {
+test('/process-scan refuses a forged action or filename before it prints it, and prints what it takes on one line', async () => {
   const server = await startServer()
   try {
-    const unnamed = await server.post('/process-scan', { action: `unnamed${FORGED}` })
+    const unknown = await server.post('/process-scan', { action: `unnamed${FORGED}` })
+    assertEquals(unknown.status, 400, unknown.text)
+    const forgedName = await server.post('/process-scan', { action: 'floor-plan', filename: `scan${FORGED}.glb` })
+    assertEquals(forgedName.status, 400, forgedName.text)
+    assertNothingForged(server.log())
+    assert(!server.log().includes('unnamed'), `the refused action was printed:\n${server.log()}`)
+
+    const unnamed = await server.post('/process-scan', { action: 'floor-plan' })
     assertEquals(unnamed.status, 400, unnamed.text)
     const rejected = await logLine(server, 'no scan named for action=')
-    assertEquals(rejected.trim(), `[process] Rejecting process-scan: no scan named for action="unnamed${FORGED_ESCAPED}"`)
-    assertNothingForged(server.log())
+    assertEquals(rejected.trim(), '[process] Rejecting process-scan: no scan named for action="floor-plan"')
 
-    const named = await server.post('/process-scan', { action: `named${FORGED}`, filename: `scan${FORGED}.glb` })
+    await writeScan(server.scansDir, '1700000000010_logged', { name: 'Logged', pointCount: 10 }, Date.now())
+    const named = await server.post('/process-scan', { action: 'floor-plan', filename: '1700000000010_logged.glb' })
     assertEquals(named.status, 200, named.text)
-    const processed = await logLine(server, '[process] action=named')
-    assertEquals(processed.trim(), `[process] action=named${FORGED_ESCAPED} file=scan${FORGED_ESCAPED}.glb`)
+    const processed = await logLine(server, '[process] action=floor-plan file=')
+    assertEquals(processed.trim(), '[process] action=floor-plan file=1700000000010_logged.glb')
     assertNothingForged(server.log())
   } finally {
     await server.stop()

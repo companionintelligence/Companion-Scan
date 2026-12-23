@@ -695,9 +695,9 @@ member record or token is copied into an answer, and every answer goes through t
 after 1 to 365 days (30 by default) and that the owner can revoke at any time (`server/world/world_members.ts`,
 `tests/unit/server/agent_mcp_keys.test.ts`). An editor can make one, as an editor can already copy the view-only link. Only
 the owner, by the owner token, revokes a key; revoking the view-only link's token gives the Place a new view-only link,
-and the old one stops working everywhere. A revoked or expired key is refused at once by every route that takes a member
-token, the agent endpoint and the scan assist reads among them. What an agent's model provider already received is not
-taken back by revoking its key.
+and the old one stops working everywhere. A key works only on the agent endpoint and the scan assist reads. The Place's
+own routes and its photos refuse it (`tests/unit/server/world_photo_access.test.ts`). A revoked or expired key is refused
+there at once. What an agent's model provider already received is not taken back by revoking its key.
 
 **ICE servers for the live preview, when the build names them** (`VITE_WEBRTC_ICE_SERVERS`; `src/rtc/ice-servers.ts`,
 `tests/unit/node/wp-ice-servers.test.ts`). The live preview (`VITE_ENABLE_WEBRTC_LIVE`, off by default) sends the phone's

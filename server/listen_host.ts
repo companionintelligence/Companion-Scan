@@ -15,7 +15,9 @@
  * Sign-in is what protects the scans (docs/operations/DEPLOY.md; listen_host.test.ts reads Vite's bind and routes).
  * Off the loopback address with no session guard the server prints one warning at start, and starts anyway, because
  * refusing would break the deployments that open it on purpose. A value that is not an address stops it at start, as
- * a sign-in setting nobody could sign in through does (portalConfigProblem).
+ * a sign-in setting nobody could sign in through does (portalConfigProblem). Vite gives the same warning for its page
+ * port once it listens off the loopback address and the API answers that sign-in is off with no SCAN_REQUIRE_AUTH=1
+ * closing its routes (vite.config.ts), since that port serves the scans whatever LISTEN_HOST is.
  */
 import { isIP } from 'node:net'
 
@@ -89,19 +91,38 @@ export function listeningLine(host: string, port: number): string {
 }
 
 /**
- * The warning for an API that other machines can reach while no route asks who is calling, or null. `sessionGuard` is
+ * Which port a warning is about: the API's own (`api`, at LISTEN_HOST), or Vite's HTTPS page port (`page`), which
+ * npm start and the cscan-web unit open on every interface and which forwards the scan and Place routes to the API
+ * whatever LISTEN_HOST is (vite.config.ts, PROXIED_ROUTES).
+ */
+export type OpenListener = 'api' | 'page'
+
+/**
+ * The warning for a port that other machines can reach while no route asks who is calling, or null. `sessionGuard` is
  * whether main.ts installs the session guard: sign-in on, or SCAN_REQUIRE_AUTH=1.
  *
  * Sign-in is the fix it names. Under npm start and the systemd units, leaving LISTEN_HOST unset is not one: Vite's
  * HTTPS page port forwards the scan and Place routes from every interface, so it says so rather than offer it. In a
  * container the published port is the only way in, so publishing it on 127.0.0.1 does keep other machines out.
+ *
+ * The server says it for its own port (main.ts). Vite says it for the page port (`page`, vite.config.ts), because only
+ * Vite knows the address it listens on: with the API on 127.0.0.1 the server has nothing to warn about at its own port,
+ * while the page port still serves every scan to anyone who reaches it.
  */
-export function openListenWarning(host: string, port: number, sessionGuard: boolean): string | null {
+export function openListenWarning(
+  host: string, port: number, sessionGuard: boolean, listener: OpenListener = 'api',
+): string | null {
   if (sessionGuard || isLoopbackAddress(host)) return null
   const where = isEveryInterface(host) ? 'on any address of this machine' : `at ${urlHost(host)}`
-  return `WARNING: ${LISTEN_HOST_ENV} is ${host} and sign-in is off, so anyone who can reach port ${port} ${where} ` +
-    'can read, change and delete every scan and Place, over plain HTTP and with no account. Turn sign-in on ' +
-    '(PORTAL_OIDC_ENABLED with OIDC_ISSUER_URL). Under npm start or the systemd units, leaving ' +
+  const anyone = `anyone who can reach port ${port} ${where} can read, change and delete every scan and Place`
+  const signIn = 'Turn sign-in on (PORTAL_OIDC_ENABLED with OIDC_ISSUER_URL).'
+  if (listener === 'page') {
+    return `WARNING: Vite listens on ${isEveryInterface(host) ? 'every interface' : urlHost(host)} and sign-in is off, ` +
+      `so ${anyone}, with no account: it forwards the scan and Place routes to the API whatever ${LISTEN_HOST_ENV} is. ` +
+      `${signIn} Or firewall port ${port} so only the tailnet reaches it. Vite serves anyway (docs/operations/DEPLOY.md).`
+  }
+  return `WARNING: ${LISTEN_HOST_ENV} is ${host} and sign-in is off, so ${anyone}, over plain HTTP and with no account. ` +
+    `${signIn} Under npm start or the systemd units, leaving ` +
     `${LISTEN_HOST_ENV} unset closes this port only: the HTTPS page port forwards the scan and Place routes to anyone ` +
     'who reaches it. In a container, publishing the port on 127.0.0.1 or a private network only (docker run -p ' +
     '127.0.0.1:8000:8000) keeps other machines out. The server starts anyway (docs/operations/DEPLOY.md).'

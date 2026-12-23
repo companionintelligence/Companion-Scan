@@ -44,7 +44,36 @@ export interface ScanUploadReply {
   replacementId?: string
 }
 
-/** Length-frame arbitrary bytes so an edit cannot move a boundary between parts. Never persist the raw key or owner. */
+/** How much uploadReplayKeyInSlices hashes before it lets other requests run. */
+export const REPLAY_HASH_SLICE = 1024 * 1024
+
+/**
+ * What a replay key hashes, in order, or null when the header names no key. Length-frame arbitrary bytes so an edit
+ * cannot move a boundary between parts. Never persist the raw key or owner.
+ */
+function replayKeyParts(
+  header: string | null | undefined,
+  file: Uint8Array,
+  metadata: string | null,
+  roomPlan: string | null,
+  owner: string | null,
+  crops: ReadonlyMap<string, Uint8Array>,
+  invalidRoomPart: boolean,
+): (string | Uint8Array)[] | null {
+  const key = header?.trim()
+  if (!key || key.length > UPLOAD_KEY_MAX_CHARS || !/^[\x21-\x7e]+$/.test(key)) return null
+  const parts: (string | Uint8Array)[] = [JSON.stringify([owner, key, file.length, invalidRoomPart]), file]
+  for (const text of [metadata, roomPlan]) {
+    if (text === null) parts.push('-:')
+    else parts.push(Buffer.byteLength(text) + ':', text)
+  }
+  for (const id of [...crops.keys()].sort()) {
+    const crop = crops.get(id)!
+    parts.push(JSON.stringify([id, crop.length]), crop)
+  }
+  return parts
+}
+
 export function uploadReplayKey(
   header: string | null | undefined,
   file: Uint8Array,
@@ -54,17 +83,53 @@ export function uploadReplayKey(
   crops: ReadonlyMap<string, Uint8Array> = new Map(),
   invalidRoomPart = false,
 ): string | null {
-  const key = header?.trim()
-  if (!key || key.length > UPLOAD_KEY_MAX_CHARS || !/^[\x21-\x7e]+$/.test(key)) return null
+  const parts = replayKeyParts(header, file, metadata, roomPlan, owner, crops, invalidRoomPart)
+  if (!parts) return null
   const hash = createHash('sha256')
-  hash.update(JSON.stringify([owner, key, file.length, invalidRoomPart])).update(file)
-  for (const text of [metadata, roomPlan]) {
-    if (text === null) hash.update('-:')
-    else hash.update(Buffer.byteLength(text) + ':').update(text)
-  }
-  for (const id of [...crops.keys()].sort()) {
-    const crop = crops.get(id)!
-    hash.update(JSON.stringify([id, crop.length])).update(crop)
+  for (const part of parts) hash.update(part)
+  return hash.digest('hex')
+}
+
+/** True when cutting `text` at `at` would part a surrogate pair, whose halves UTF-8 would each turn into U+FFFD. */
+function partsPair(text: string, at: number): boolean {
+  if (at <= 0 || at >= text.length) return false
+  const before = text.charCodeAt(at - 1)
+  const after = text.charCodeAt(at)
+  return before >= 0xd800 && before <= 0xdbff && after >= 0xdc00 && after <= 0xdfff
+}
+
+/**
+ * uploadReplayKey's digest, hashed `sliceSize` at a time with other requests let in between. A 240 MB upload hashed
+ * in one go held the server's one thread for about half a second. SHA-256 reads the same bytes in the same order, so
+ * the digest is the same. A retry still matches a key recorded before a restart.
+ */
+export async function uploadReplayKeyInSlices(
+  header: string | null | undefined,
+  file: Uint8Array,
+  metadata: string | null,
+  roomPlan: string | null = null,
+  owner: string | null = null,
+  crops: ReadonlyMap<string, Uint8Array> = new Map(),
+  invalidRoomPart = false,
+  sliceSize = REPLAY_HASH_SLICE,
+): Promise<string | null> {
+  const parts = replayKeyParts(header, file, metadata, roomPlan, owner, crops, invalidRoomPart)
+  if (!parts) return null
+  const hash = createHash('sha256')
+  let sinceBreak = 0
+  for (const part of parts) {
+    let at = 0
+    while (at < part.length) {
+      if (sinceBreak >= sliceSize) {
+        await new Promise<void>(resolve => setImmediate(resolve))
+        sinceBreak = 0
+      }
+      let end = Math.min(part.length, at + sliceSize - sinceBreak)
+      if (typeof part === 'string' && partsPair(part, end)) end = end - 1 > at ? end - 1 : end + 1
+      hash.update(typeof part === 'string' ? part.slice(at, end) : part.subarray(at, end))
+      sinceBreak += end - at
+      at = end
+    }
   }
   return hash.digest('hex')
 }

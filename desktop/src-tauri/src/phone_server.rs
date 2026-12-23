@@ -203,6 +203,15 @@ fn plain(status: StatusCode, text: &'static str) -> Response<Body> {
 }
 
 /// The file, cached as the Scan server caches it (server/main.ts). hyper sends no body for a HEAD request.
+///
+/// Only this server's own pages may show a file of the bundle in a frame, as the Scan server answers for its pages
+/// (server/wp-a-static.ts). A page on another site could otherwise frame the scanner on a phone that has accepted this
+/// server's certificate and steer its taps. Nothing frames these pages: a phone opens them as the whole page, and the
+/// app's window never shows this server (main.rs, is_app_page). Every file gets the two headers, not only those named
+/// .html, so no spelling of a page's name leaves it out: `/INDEX.HTML` opens index.html on a disk that ignores case.
+/// `X-Frame-Options` is for a browser that predates `frame-ancestors`. The pairing page is not in the bundle
+/// (scripts/native/build-web.mjs builds it with no PWA), so a request for it goes on to the Scan server, and that
+/// server's own rule for it comes back with it.
 async fn serve_file(file: PathBuf) -> Response<Body> {
     let Ok(bytes) = tokio::fs::read(&file).await else {
         return plain(StatusCode::NOT_FOUND, "Not found");
@@ -212,6 +221,8 @@ async fn serve_file(file: PathBuf) -> Response<Body> {
     let headers = response.headers_mut();
     headers.insert(header::CONTENT_TYPE, HeaderValue::from_static(content_type(&file)));
     headers.insert(header::CACHE_CONTROL, HeaderValue::from_static(cache));
+    headers.insert(header::CONTENT_SECURITY_POLICY, HeaderValue::from_static("frame-ancestors 'self'"));
+    headers.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("SAMEORIGIN"));
     response
 }
 
@@ -241,13 +252,53 @@ fn is_websocket(headers: &HeaderMap) -> bool {
     headers.get(header::UPGRADE).is_some_and(|v| v.as_bytes().eq_ignore_ascii_case(b"websocket"))
 }
 
-/// The headers the Scan server gets: the phone's, without its page's Origin or any forwarding claim of its own, and
-/// with this server's.
+/// The header the X-Forwarded-For a caller sent goes on in, as Vite's proxy passes it (vite.config.ts,
+/// moveClientForwarding; CALLER_FORWARDED_FOR in server/forwarded.ts).
+const CALLER_FORWARDED_FOR: &str = "x-scan-caller-forwarded-for";
+
+/// The forwarding headers a caller may send, which this server replaces with its own.
+const CALLER_FORWARDING: [&str; 5] =
+    ["forwarded", "x-forwarded-for", "x-forwarded-host", "x-forwarded-proto", "x-forwarded-port"];
+
+/// The headers that name the caller's client or mark it as from the internet, passed on as sent (forwarded_headers):
+/// X-Real-IP and the ones a Cloudflare tunnel's edge and Tailscale Funnel add. Kept even when Connection names them.
+const NAMES_THE_CLIENT: [&str; 4] = ["x-real-ip", "cf-connecting-ip", "cf-ray", "tailscale-funnel-request"];
+
+/// The headers the Scan server gets: the phone's, without its page's Origin, with this server's forwarding headers in
+/// place of the caller's.
+///
+/// X-Forwarded-For is the address that connected here alone, so a caller the Scan server does not list as a proxy
+/// cannot choose the address it counts sign-in attempts against or names on the approval page. Appending this address
+/// to the caller's list would let a relay on this machine that writes no list of its own (`ssh -R`) do just that.
+/// What the caller sent as X-Forwarded-For goes on in CALLER_FORWARDED_FOR, and X-Real-IP goes on as sent: a tunnel
+/// on this machine in front of this server (ngrok, Caddy) names its internet client there, and with
+/// SCAN_REQUIRE_AUTH=public the Scan server reads both to refuse that client (server/public_gate.ts). The headers
+/// Cloudflare and Tailscale Funnel mark their requests with go on untouched for the same reason.
 fn forwarded_headers(mut headers: HeaderMap, upstream: &Url, host: &str, peer: IpAddr) -> HeaderMap {
     let websocket = is_websocket(&headers);
+    // The client a caller names is read before the headers its Connection names go. A proxy that passes its own
+    // client's Connection on (nginx with `proxy_set_header Connection $http_connection`) would otherwise let that client
+    // name X-Forwarded-For and X-Real-IP there, drop them here and pass for this machine.
+    // Every line of the caller's list, in order, joined as one list.
+    let sent: Vec<&[u8]> = headers.get_all("x-forwarded-for").iter().map(HeaderValue::as_bytes).collect();
+    let caller = HeaderValue::from_bytes(&sent.join(&b", "[..])).ok().filter(|list| {
+        list.as_bytes().iter().any(|byte| !byte.is_ascii_whitespace())
+    });
+    let named: Vec<(&'static str, Vec<HeaderValue>)> =
+        NAMES_THE_CLIENT.iter().map(|&name| (name, headers.get_all(name).iter().cloned().collect())).collect();
     remove_hop_by_hop(&mut headers);
-    for name in ["origin", "forwarded", "x-forwarded-for", "x-forwarded-host", "x-forwarded-proto", "x-real-ip"] {
+    for (name, values) in named {
         headers.remove(name);
+        for value in values {
+            headers.append(name, value);
+        }
+    }
+    headers.remove(CALLER_FORWARDED_FOR);
+    for name in ["origin"].into_iter().chain(CALLER_FORWARDING) {
+        headers.remove(name);
+    }
+    if let Some(caller) = caller {
+        headers.insert(CALLER_FORWARDED_FOR, caller);
     }
     if websocket {
         headers.insert(header::CONNECTION, HeaderValue::from_static("Upgrade"));
@@ -660,6 +711,94 @@ mod tests {
         }
     }
 
+    /// A tunnel on this machine (ngrok, Caddy) connects from loopback and names its internet client. The Scan server
+    /// gets that client where it reads it to refuse, under the names it reads (server/forwarded.ts, server/public_gate.ts),
+    /// and the address that connected here as X-Forwarded-For.
+    #[test]
+    fn a_tunnels_client_goes_on_beside_the_address_that_connected() {
+        let mut headers = HeaderMap::new();
+        headers.append("x-forwarded-for", HeaderValue::from_static("203.0.113.7"));
+        headers.append("x-forwarded-for", HeaderValue::from_static("10.0.0.1, 198.51.100.4"));
+        for (name, value) in [
+            ("x-real-ip", "203.0.113.7"),
+            ("x-scan-caller-forwarded-for", "192.168.1.50"),
+            ("x-forwarded-port", "443"),
+            ("cf-connecting-ip", "203.0.113.8"),
+            ("cf-ray", "8f1e2d3c4b5a6978-AMS"),
+            ("tailscale-funnel-request", "?1"),
+        ] {
+            headers.insert(name, HeaderValue::from_static(value));
+        }
+        let upstream = upstream_origin("http://localhost:8000").unwrap();
+        let out = forwarded_headers(headers, &upstream, "localhost:8443", "127.0.0.1".parse().unwrap());
+        let all = |name: &str| out.get_all(name).iter().map(|v| v.to_str().unwrap().to_string()).collect::<Vec<_>>();
+        assert_eq!(all("x-forwarded-for"), ["127.0.0.1"], "the address that connected here, alone");
+        assert_eq!(all("x-scan-caller-forwarded-for"), ["203.0.113.7, 10.0.0.1, 198.51.100.4"], "every line the caller sent");
+        assert_eq!(all("x-real-ip"), ["203.0.113.7"], "passed on as sent");
+        assert_eq!(all("cf-connecting-ip"), ["203.0.113.8"]);
+        assert_eq!(all("cf-ray"), ["8f1e2d3c4b5a6978-AMS"]);
+        assert_eq!(all("tailscale-funnel-request"), ["?1"]);
+        assert!(!out.contains_key("x-forwarded-port"));
+    }
+
+    /// A client of a proxy that passes its Connection on cannot name the headers that name it there to have them dropped.
+    #[test]
+    fn a_tunnels_client_cannot_drop_its_name_through_connection() {
+        let mut headers = HeaderMap::new();
+        for (name, value) in [
+            ("connection", "keep-alive, X-Forwarded-For, X-Real-IP, Cf-Connecting-Ip, Cf-Ray, Tailscale-Funnel-Request"),
+            ("x-forwarded-for", "203.0.113.7"),
+            ("x-real-ip", "203.0.113.7"),
+            ("cf-connecting-ip", "203.0.113.7"),
+            ("cf-ray", "8f00000000000000-AMS"),
+            ("tailscale-funnel-request", "?1"),
+        ] {
+            headers.insert(name, HeaderValue::from_static(value));
+        }
+        let upstream = upstream_origin("http://localhost:8000").unwrap();
+        let out = forwarded_headers(headers, &upstream, "localhost:8443", "127.0.0.1".parse().unwrap());
+        assert_eq!(out["x-forwarded-for"], "127.0.0.1");
+        assert_eq!(out["x-scan-caller-forwarded-for"], "203.0.113.7");
+        assert_eq!(out["x-real-ip"], "203.0.113.7");
+        assert_eq!(out["cf-connecting-ip"], "203.0.113.7");
+        assert_eq!(out["cf-ray"], "8f00000000000000-AMS");
+        assert_eq!(out["tailscale-funnel-request"], "?1");
+        assert!(!out.contains_key("connection"));
+    }
+
+    /// The moved list is only ever what the caller sent as X-Forwarded-For: a copy it writes itself is dropped.
+    #[test]
+    fn a_caller_cannot_write_the_moved_list_itself() {
+        let upstream = upstream_origin("http://localhost:8000").unwrap();
+        for sent in [None, Some("  ")] {
+            let mut headers = HeaderMap::new();
+            headers.insert("x-scan-caller-forwarded-for", HeaderValue::from_static("203.0.113.7"));
+            if let Some(list) = sent {
+                headers.insert("x-forwarded-for", HeaderValue::from_static(list));
+            }
+            let out = forwarded_headers(headers, &upstream, "localhost:8443", "127.0.0.1".parse().unwrap());
+            assert!(!out.contains_key("x-scan-caller-forwarded-for"), "{sent:?}");
+            assert_eq!(out["x-forwarded-for"], "127.0.0.1");
+        }
+    }
+
+    /// Every file of the bundle, a page or not, says that only this server's own pages may frame it.
+    #[test]
+    fn no_other_site_may_frame_a_file_of_the_bundle() {
+        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let web = std::env::temp_dir().join(format!("phone-server-frames-{}", std::process::id()));
+        std::fs::create_dir_all(web.join("assets")).unwrap();
+        std::fs::write(web.join("index.html"), "<!doctype html>").unwrap();
+        std::fs::write(web.join("assets/app.js"), "1").unwrap();
+        for file in [web.join("index.html"), web.join("assets/app.js")] {
+            let response = runtime.block_on(serve_file(file.clone()));
+            assert_eq!(response.status(), StatusCode::OK, "{file:?}");
+            assert_eq!(response.headers()["content-security-policy"], "frame-ancestors 'self'", "{file:?}");
+            assert_eq!(response.headers()["x-frame-options"], "SAMEORIGIN", "{file:?}");
+        }
+        std::fs::remove_dir_all(web).unwrap();
+    }
+
     #[test]
     fn a_websocket_upgrade_is_passed_on_as_one() {
         let mut headers = HeaderMap::new();
@@ -772,6 +911,18 @@ mod tests {
             let page = ask("GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n".into()).await;
             assert!(page.starts_with("HTTP/1.1 200"), "{page}");
             assert!(page.ends_with("scanner"), "{page}");
+            assert!(page.to_lowercase().contains("content-security-policy: frame-ancestors 'self'"), "{page}");
+            assert!(page.to_lowercase().contains("x-frame-options: sameorigin"), "{page}");
+            // A tunnel on this machine, for an internet client.
+            let tunnelled = ask(
+                "GET /health HTTP/1.1\r\nHost: localhost\r\nX-Forwarded-For: 203.0.113.7\r\nX-Real-IP: 203.0.113.7\r\nConnection: close\r\n\r\n"
+                    .into(),
+            )
+            .await
+            .to_lowercase();
+            assert!(tunnelled.contains("x-forwarded-for: 127.0.0.1\r\n"), "{tunnelled}");
+            assert!(tunnelled.contains("x-scan-caller-forwarded-for: 203.0.113.7\r\n"), "{tunnelled}");
+            assert!(tunnelled.contains("x-real-ip: 203.0.113.7\r\n"), "{tunnelled}");
             let passed = ask(
                 "GET /health HTTP/1.1\r\nHost: localhost\r\nOrigin: https://localhost\r\nConnection: close\r\n\r\n".into(),
             )

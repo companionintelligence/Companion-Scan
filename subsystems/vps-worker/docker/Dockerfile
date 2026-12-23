@@ -10,7 +10,8 @@
 #   - Node 26 for Linux, checked against nodejs.org's SHASUMS256.txt and the hash pinned here.
 #   - From OpenVPS only maplocalizer/ and mapbuilder/scripts_mapping/. From HLOC's
 #     third_party/SuperGluePretrainedNetwork only the SuperPoint code and weights.
-#   - The NetVLAD and LightGlue weights, fetched at build time by HLOC's and LightGlue's own code.
+#   - The NetVLAD and LightGlue weights, fetched at build time from where HLOC's and LightGlue's own
+#     code fetches them, checked against the sha256 pinned here and left where that code looks.
 #   - server/.env: debug=False, maxLoadedMaps=3, uploadsDir=MAPS_DIR.
 #   - No EXPOSE and no published port. The container joins a private network
 #     (docker/compose.yaml).
@@ -82,8 +83,8 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     python3-venv
 
 # Node 26 for the subsystem's service (not in upstream's image)
-ARG NODE_VERSION=26.13.1
-ARG NODE_SHA256=5c063e46bab0fbc1c17cc445d7ff129cbdcd0471be6ed83b6ab864f8143bc864
+ARG NODE_VERSION=26.15.1
+ARG NODE_SHA256=382e7f8a496c242fcfa2063d23d7904cb5b0629a6cb059e26548f047511e41ae
 RUN set -eu; cd /tmp; \
     tarball="node-v${NODE_VERSION}-linux-x64.tar.xz"; \
     curl -fsSLO "https://nodejs.org/dist/v${NODE_VERSION}/${tarball}"; \
@@ -145,9 +146,21 @@ v = {'torch': torch.__version__.split('+')[0], 'torchvision': torchvision.__vers
 assert v == {'torch': '2.4.1', 'torchvision': '0.19.1', 'torchaudio': '2.4.1', 'pycolmap': '3.13.0'}, v; print(v)" && \
     python3 -m pip freeze > /app/pip-freeze.txt
 
-# Weights, fetched by HLOC's NetVLAD and LightGlue's own code from where they fetch them:
-# VGG16-NetVLAD-Pitts30K (Pitts30K_struct.mat) and superpoint_lightglue. SuperPoint's came with HLOC.
+# Weights, from the addresses HLOC's NetVLAD and LightGlue's own code fetch them from: VGG16-NetVLAD-Pitts30K
+# (Pitts30K_struct.mat) and superpoint_lightglue (LightGlue's release v0.1_arxiv). SuperPoint's came with HLOC.
+# Each must match the sha256 pinned here, measured from a download on 2026-12-21, or the build stops: the addresses
+# are not versioned, so a file changed there would otherwise go into the image unnoticed. They are saved under the
+# names that code looks for in torch.hub's folder ($TORCH_HOME/hub), so it finds them and downloads nothing itself.
 ENV TORCH_HOME=/app/weights/torch
+ARG NETVLAD_SHA256=a67d9d897d3b7942f206478e3a22a4c4c9653172ae2447041d35f6cb278fdc67
+ARG LIGHTGLUE_SHA256=6ff7040d0a497fc6639337946d7538dae07428c18f77a067a0b5a960e7cc551a
+RUN set -eu; \
+    netvlad="${TORCH_HOME}/hub/netvlad/VGG16-NetVLAD-Pitts30K.mat"; \
+    lightglue="${TORCH_HOME}/hub/checkpoints/superpoint_lightglue_v0-1_arxiv.pth"; \
+    mkdir -p "$(dirname "$netvlad")" "$(dirname "$lightglue")"; \
+    curl -fsSL -o "$netvlad" https://cvg-data.inf.ethz.ch/hloc/netvlad/Pitts30K_struct.mat; \
+    curl -fsSL -o "$lightglue" https://github.com/cvg/LightGlue/releases/download/v0.1_arxiv/superpoint_lightglue.pth; \
+    printf '%s  %s\n' "${NETVLAD_SHA256}" "$netvlad" "${LIGHTGLUE_SHA256}" "$lightglue" | sha256sum -c -
 RUN python3 -c "from hloc.extractors.netvlad import NetVLAD; NetVLAD({})" && \
     python3 -c "from hloc.matchers.lightglue import LightGlue; LightGlue({'features': 'superpoint'})" && \
     cd /app && find weights Hierarchical-Localization/third_party -type f \( -name '*.pth' -o -name '*.mat' \) \

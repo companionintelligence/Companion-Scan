@@ -34,7 +34,7 @@ import { tracksForAgent, tracksOutput, type ObjectTracks } from './object_tracks
 import { sceneGraphForAgent, sceneOutput } from './scene_read.ts'
 import type { PlaceArea, ScanManifest, WorldMember, WorldProject } from '../../src/world/types.ts'
 import { scanTakesPartInThingMatching } from '../thing_match.ts'
-import { activeMemberForToken } from '../world/world_access.ts'
+import { agentMemberForToken } from '../world/world_access.ts'
 import { type Confidence, cutNames, DATA_NOTICE, figure, newestIds, oneLine, pageOf } from './answer_contract.ts'
 import {
   type ColorSwatch,
@@ -843,7 +843,7 @@ export function agentMcpTokens(queryToken: string | undefined | null, authorizat
  */
 export function agentKeyFor(world: WorldProject, tokens: readonly string[], now = Date.now()): WorldMember | null {
   for (const token of tokens) {
-    const member = activeMemberForToken(world, token, now)
+    const member = agentMemberForToken(world, token, now)
     if (member?.role === 'viewer') return member
   }
   return null

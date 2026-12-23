@@ -24,6 +24,12 @@ interface Dependencies {
   portalFetch: typeof fetch
   browserToken(mode: DeviceRoute, token: string): Promise<{ cookie: string; exp: number } | null>
   now?: () => number
+  /**
+   * Whether the server answers a URL path with the pairing page (pair.html), so its framing rule below reaches
+   * every spelling that opens it: `//pair.html` reads the same file as `/pair.html`. main.ts asks the static handler.
+   * Left out, only `/pair.html` is the pairing page.
+   */
+  servesPairingPage?: (pathname: string) => Promise<boolean>
 }
 interface Invitation {
   owner?: SessionClaims & { sid: string }
@@ -41,6 +47,18 @@ interface Invitation {
 }
 
 const lifetime = 180_000
+/** How long a browser's own sign-in (`browser`, below) waits at most. */
+const browserLifetime = 300_000
+/** Sign-ins waiting at once, every caller's together. Past it, a new one waits for an old one to expire. */
+const maxInvites = 64
+/**
+ * Browser sign-ins one address may start over a sign-in's lifetime: a quarter of the pool. `browser` needs no session, so
+ * without this one caller could fill the pool and turn every phone and headset away until it expired. Where this server
+ * issues the code (`mode: 'server'`), the address's device-code budget (CODE_REQUESTS_PER_WINDOW in device_sign_in.ts)
+ * is smaller and refuses it first. This one binds where CI-Portal issues the codes (`mode: 'portal'`), which that budget
+ * never sees.
+ */
+const browserStartsPerAddress = maxInvites / 4
 const opaque = /^[A-Za-z0-9_-]{43}$/
 const manual = new RegExp('^[' + USER_CODE_ALPHABET + ']{4}-?[' + USER_CODE_ALPHABET + ']{4}$')
 const digest = (code: string) => createHash('sha256').update(code).digest('hex')
@@ -48,6 +66,7 @@ const digest = (code: string) => createHash('sha256').update(code).digest('hex')
 export function registerQrSignIn(app: Hono, deps: Dependencies) {
   const invites = new Map<string, Invitation>()
   const starts = new HitLimiter(20, 60_000)
+  const browserStarts = new HitLimiter(browserStartsPerAddress, browserLifetime)
   const joins = new HitLimiter(20, 60_000)
   const polls = new HitLimiter(240, 60_000)
   const now = deps.now ?? Date.now
@@ -56,9 +75,15 @@ export function registerQrSignIn(app: Hono, deps: Dependencies) {
     && (!entry.issuer || (entry.issuer.audience === deps.portal()?.audience && entry.issuer.origin === deps.portal()?.origin))
   const remaining = (entry: Invitation) => Math.ceil((entry.expires - now()) / 1000)
 
-  app.use('/pair.html', async (c, next) => {
+  const servesPairingPage = deps.servesPairingPage ?? (async (pathname: string) => pathname === '/pair.html')
+  app.use('*', async (c, next) => {
     await next()
+    // Only a page can be the pairing page, so nothing else waits on the question.
+    if (!c.res.headers.get('Content-Type')?.toLowerCase().startsWith('text/html')) return
+    if (!await servesPairingPage(new URL(c.req.url).pathname)) return
     c.header('Content-Security-Policy', "frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+    // Over the static handler's SAMEORIGIN, so a browser that reads only X-Frame-Options refuses every frame too.
+    c.header('X-Frame-Options', 'DENY')
     c.header('Referrer-Policy', 'same-origin')
   })
   app.use('/authenticate/pair/*', async (c, next) => {
@@ -117,17 +142,17 @@ export function registerQrSignIn(app: Hono, deps: Dependencies) {
       return c.json({ mode: entry.mode, deviceCode, ...approval(entry), expiresIn: remaining(entry), interval: grant.interval })
     }
     if (action === 'browser') {
-      if (!starts.allow(address, time) || invites.size >= 64) return limited()
+      if (!starts.allow(address, time) || !browserStarts.allow(address, time) || invites.size >= maxInvites) return limited()
       const deviceCode = generateDeviceCode()
-      const entry: Invitation = { mode, issuer, userCode: '', expires: time + 300_000, state: 'claimed',
+      const entry: Invitation = { mode, issuer, userCode: '', expires: time + browserLifetime, state: 'claimed',
         client: 'browser', deviceHash: digest(deviceCode) }
-      // Held in the pool while the grant is asked for. Let go if none comes: a start that failed must not keep one of
-      // the 64 places for its five minutes, or one address could fill them all and refuse every QR sign-in.
       const key = digest(generateDeviceCode())
       invites.set(key, entry)
-      const answer = await browserGrant(entry, deviceCode)
-      if (!entry.grant) invites.delete(key)
-      return answer
+      const reply = await browserGrant(entry, deviceCode)
+      // A sign-in whose code was refused (its address's budget, a full pool of codes, an issuer that did not answer) is
+      // over, so it gives its place back now. Kept until it expired, refused requests filled the pool from four addresses.
+      if (entry.state === 'cancelled') invites.delete(key)
+      return reply
     }
     if (web) {
       if (!session?.sid || session.exp * 1000 <= time || isSessionRevoked(session.sid)) return c.json({ error: 'sign_in' }, 401)
@@ -137,7 +162,7 @@ export function registerQrSignIn(app: Hono, deps: Dependencies) {
         for (const [key, entry] of invites) {
           if (entry.owner?.sid === session.sid && entry.state !== 'approved') { delete entry.deviceHash; invites.delete(key) }
         }
-        if (invites.size >= 64) return limited()
+        if (invites.size >= maxInvites) return limited()
         const code = generateDeviceCode()
         let userCode = generateUserCode()
         while (Array.from(invites.values()).some(e => e.userCode === userCode)) userCode = generateUserCode()
