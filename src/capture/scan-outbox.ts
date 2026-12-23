@@ -197,7 +197,8 @@ export function nextRecord(row: ScanOutboxRecord, event: ScanOutboxEvent): ScanO
       if (!['local', 'queued', 'uploading'].includes(row.state)) throw illegal(row, event)
       return { ...row, state: 'queued', nextAttemptAt: 0, reason: row.destination ? DESTINATION_WAIT : UNBOUND_WAIT, updatedAt: at }
     case 'waiting':
-      if (row.state !== 'uploading') throw illegal(row, event)
+      // No answer to a try, or none to the check of the scan's server and account that comes before one.
+      if (!['local', 'queued', 'uploading'].includes(row.state)) throw illegal(row, event)
       return { ...row, state: 'queued', nextAttemptAt: 0, reason: WAITING, updatedAt: at }
     case 'tried-again': {
       if (row.state !== 'uploading') throw illegal(row, event)
@@ -388,6 +389,11 @@ export interface ScanOutboxEnv {
   online(): boolean
   /** Whether the server is there to take a scan. Asked just before each try of a scan the phone has kept. */
   serverAnswers(): Promise<boolean>
+  /**
+   * The origin of the server the app uses now, which `serverAnswers` asks. A scan for another server is held for its own,
+   * whatever this one answers. Without it, each scan's own server is taken to be the app's.
+   */
+  server?(): string | null
   now(): number
   /** A number in [0, 1): for the jitter of a wait, and for the row ids unless `newId` gives them. */
   random(): number
@@ -573,6 +579,19 @@ export function createScanOutbox(env: ScanOutboxEnv): ScanOutbox {
    */
   const serverAnswers = (): Promise<boolean> => env.serverAnswers().catch(() => false)
 
+  /**
+   * The row after a check of its server and account that didn't pass. A server that doesn't answer can't say whose the
+   * scan is, so the scan waits for it, as with no connection, and is checked again once it answers. Otherwise the scan
+   * is held for its own server and account.
+   */
+  const notVerified = async (localId: string, target: ScanDestination, background: boolean): Promise<ScanOutboxRecord | null> => {
+    const away = (env.server?.() ?? target.server) === target.server && !(await serverAnswers())
+    const row = rows.get(localId)
+    if (!row) return null
+    const kept = row.state !== 'uploading' && row.reason === (away ? WAITING : DESTINATION_WAIT)
+    return kept ? row : apply(localId, { type: away ? 'waiting' : 'destination', at: env.now() }, background)
+  }
+
   /** Why a scan waits for its room, as a try's verdict. */
   const roomVerdict = (status: number): SendVerdict => {
     if (status > 0) return { kind: 'tried-again', reason: `the server could not add its room (${status})`, status }
@@ -609,7 +628,7 @@ export function createScanOutbox(env: ScanOutboxEnv): ScanOutbox {
         }, background, 413)
       }
       if (!await env.verifyDestination(target).catch(() => false) || !env.destinationCurrent(target)) {
-        return row.reason === DESTINATION_WAIT ? row : hold()
+        return notVerified(localId, target, background)
       }
       if (discarded(row)) return null
       apply(localId, { type: 'sending', at: env.now() }, background)
@@ -621,7 +640,9 @@ export function createScanOutbox(env: ScanOutboxEnv): ScanOutbox {
       if (discarded(row)) return null
       // Loading a large model or awaiting /health can outlast a browser sign-in.
       if (!env.destinationCurrent(target)) return hold()
-      if (!row.newRoom && (!await env.verifyDestination(target).catch(() => false) || !env.destinationCurrent(target))) return hold()
+      if (!row.newRoom && (!await env.verifyDestination(target).catch(() => false) || !env.destinationCurrent(target))) {
+        return notVerified(localId, target, background)
+      }
       if (discarded(row)) return null
       if (!row.newRoom) return settle(localId, await attempt(target, body, row.filename, row.uploadKey, onProgress), background)
       let areaId = row.filedIn
@@ -636,7 +657,9 @@ export function createScanOutbox(env: ScanOutboxEnv): ScanOutbox {
         areaId = answer.kind === 'room' ? answer.areaId : null
         apply(localId, { type: 'filed', areaId, at: env.now() }, background)
       }
-      if (!await env.verifyDestination(target).catch(() => false) || !env.destinationCurrent(target)) return hold()
+      if (!await env.verifyDestination(target).catch(() => false) || !env.destinationCurrent(target)) {
+        return notVerified(localId, target, background)
+      }
       if (discarded(row)) return null
       return settle(localId, await attempt(target, bodyFiledIn(body, areaId), row.filename, row.uploadKey, onProgress), background)
     } finally {
