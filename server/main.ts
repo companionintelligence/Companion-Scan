@@ -2249,6 +2249,10 @@ app.post('/scans/:filename/optimize', async (c) => {
   } catch {
     return c.json({ error: 'Scan not found' }, 404)
   }
+  // It writes the scan's optimized copies: the scan's owner's to ask for, as a job on it is (POST /worlds/:slug/jobs).
+  if (await madeByAnotherAccount(c, () => scanOwnershipRecord(filename))) {
+    return c.json({ error: 'Only the owner of this scan can start a job on it.' }, 403)
+  }
   const job = await enqueueOptimizeScanJob(filename)
   return c.json(job, 202)
 })
@@ -4552,6 +4556,13 @@ app.post('/takes/:takeId/sync', async (c) => {
   // A member whose frames are being deleted is neither counted nor written to, as GET /takes/:takeId does not list it.
   const memberIds = (index.byTakeId.get(takeId) ?? []).filter((id) => !sessionIsBeingDeleted(id))
   if (memberIds.length === 0) return c.json({ error: 'Take has no member sessions' }, 404)
+  // A member reports its own offset: the walk it is written to is its owner's to time, as its frames and readings are. With
+  // sign-in on, a report for another account's walk is refused before anything is written (madeByAnotherAccount). The
+  // walk asked about is the one the loop below writes the report to: the last member with the reporting clientId.
+  const reporter = memberIds.findLast((id) => asString(index.bySessionId.get(id)?.['clientId']) === body.clientId)
+  if (reporter && await madeByAnotherAccount(c, () => sessionRecordOf(reporter))) {
+    return c.json({ error: 'Only the owner of this walk can report its clock offset.' }, 403)
+  }
 
   const measuredAt = new Date().toISOString()
 
@@ -10371,8 +10382,16 @@ app.post('/worlds/:slug/jobs', async (c) => {
   // A job that works on one scan names a scan of this world, found as its runner finds it (scanForJob). One that names
   // none is refused before it is stored, where it would have waited only to fail. A whole-world job ignores the scan the
   // editor sends with it (FN-148), so that one is not checked.
-  if (scanId !== undefined && scanIdIsTarget(type) && !scanForJob({ scanId }, world)) {
+  const target = scanId !== undefined && scanIdIsTarget(type) ? scanForJob({ scanId }, world) : null
+  if (scanId !== undefined && scanIdIsTarget(type) && !target) {
     return c.json({ error: 'Scan not found' }, 404)
+  }
+  // A job on one scan works on that scan's data: a Memory push sends it off this server, and most jobs write its layers.
+  // So with sign-in on it is the scan's owner's to start, as deleting the scan is (madeByAnotherAccount), whatever role a
+  // link or the account holds on the Place. A link with no session names no account, so it starts none on a scan that
+  // records one. Asked before anything is stored.
+  if (target && await madeByAnotherAccount(c, () => scanOwnershipRecord(target.filename))) {
+    return c.json({ error: 'Only the owner of this scan can start a job on it.' }, 403)
   }
   const { value: queued } = await updateWorld(slug, (world) => {
     // Counted under the world's lock, so requests sent together cannot all pass. A request that a waiting job already
