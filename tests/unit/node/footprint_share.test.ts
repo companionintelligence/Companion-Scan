@@ -10,7 +10,10 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { AGENT_CLIENTS, AGENT_KEY_PLACEHOLDER, agentSetup, maskKey, setupToCopy, setupToSend } from '../../../src/agents/agent-setup.ts'
-import { downloadFiles, helperLink, keysInForce, linkMember, linkToken, placeWorld, roleLink, serverBase, type PlaceShare } from '../../../src/project/share-model.ts'
+import {
+  downloadFiles, helperLink, jobWatcher, keysInForce, linkMember, linkToken, placeWorld, queueFullWaitMs, roleLink, serverBase, WATCH_MISSES,
+  type PlaceShare, type WatchedJob,
+} from '../../../src/project/share-model.ts'
 import { downloadFile } from '../../../src/shared/download-file.ts'
 import { helperPlace, placeSearch } from '../../../src/shared/place-link.ts'
 import { shareText, type ShareEnv } from '../../../src/shared/share-text.ts'
@@ -146,6 +149,97 @@ test('a role\'s link in use is the member that never ends, never a key', () => {
   assert.equal(linkMember(MEMBERS, 'viewer'), 'm-view')
   assert.equal(linkMember(MEMBERS, 'editor'), 'm-edit')
   assert.equal(linkMember(MEMBERS, 'commenter'), null)
+})
+
+// ── Memory ───────────────────────────────────────────────────────────────────
+
+/**
+ * A job list read by hand: each `tick()` lets the watcher's one wait end, and `lists` are what its reads get, in turn.
+ * `reads` counts them.
+ */
+function jobList(lists: Array<readonly WatchedJob[] | null>) {
+  const waits: Array<() => void> = []
+  const state = { reads: 0 }
+  const read = async (): Promise<readonly WatchedJob[] | null> => {
+    state.reads += 1
+    return lists.shift() ?? null
+  }
+  const wait = () => new Promise<void>((resolve) => { waits.push(resolve) })
+  const tick = async (): Promise<void> => {
+    while (waits.length === 0) await new Promise((resolve) => setImmediate(resolve))
+    waits.shift()!()
+    await new Promise((resolve) => setImmediate(resolve))
+  }
+  return { read, wait, tick, state }
+}
+
+const row = (jobId: string, status: WatchedJob['status'], outcome?: WatchedJob['outcome']): WatchedJob => ({ jobId, status, ...(outcome ? { outcome } : {}) })
+
+test('Memory follows every scan\'s push with one read of the job list at a time, however many there are', async () => {
+  const ids = Array.from({ length: 30 }, (_, i) => `job-${i}`)
+  const list = jobList([ids.map((id) => row(id, 'completed'))])
+  const watcher = jobWatcher(list.read, list.wait)
+  const all = Promise.all(ids.map((id) => watcher.watch(id)))
+  await list.tick()
+  assert.deepEqual(await all, ids.map(() => true))
+  assert.equal(list.state.reads, 1, 'one read for thirty jobs')
+})
+
+test('each watched job settles by its own row: completed is sent; failed, skipped or gone is not', async () => {
+  const list = jobList([
+    [row('a', 'processing'), row('b', 'failed'), row('c', 'completed', 'skipped'), row('e', 'queued')],
+    [row('a', 'completed'), row('e', 'queued')],
+    [row('e', 'completed')],
+  ])
+  const watcher = jobWatcher(list.read, list.wait)
+  const [a, b, c, d, e] = ['a', 'b', 'c', 'd', 'e'].map((id) => watcher.watch(id))
+  await list.tick()
+  assert.equal(await b, false)
+  assert.equal(await c, false)
+  assert.equal(await d, false, 'a job no longer listed')
+  await list.tick()
+  assert.equal(await a, true)
+  await list.tick()
+  assert.equal(await e, true)
+  assert.equal(list.state.reads, 3, 'the reads stop once nothing is watched')
+  // A job watched twice, as two taps that the server answered with one job, settles both.
+  const again = jobList([[row('x', 'completed')]])
+  const twice = jobWatcher(again.read, again.wait)
+  const both = Promise.all([twice.watch('x'), twice.watch('x')])
+  await again.tick()
+  assert.deepEqual(await both, [true, true])
+})
+
+test(`a watched job is taken for lost after ${WATCH_MISSES} reads in a row with no answer, or when the page leaves it`, async () => {
+  const list = jobList([null, null, [row('a', 'queued')], ...Array.from({ length: WATCH_MISSES }, () => null)])
+  const watcher = jobWatcher(list.read, list.wait)
+  let settled: boolean | undefined
+  void watcher.watch('a').then((ran) => { settled = ran })
+  for (let i = 0; i < 2 + 1 + WATCH_MISSES - 1; i += 1) await list.tick()
+  assert.equal(settled, undefined, 'a read with an answer starts the count again')
+  await list.tick()
+  assert.equal(settled, false)
+  let stop = false
+  const left = jobList([])
+  const stopping = jobWatcher(left.read, left.wait, () => stop)
+  const pending = stopping.watch('b')
+  stop = true
+  await left.tick()
+  assert.equal(await pending, false)
+  assert.equal(left.state.reads, 0, 'nothing is read once the page has left')
+})
+
+test('a full queue is asked again after the wait it names; any other refusal is not', () => {
+  const full = { error: '200 jobs are already waiting in this world. Try again when some have finished.', code: 'queue-full' }
+  assert.equal(queueFullWaitMs(503, full, '60'), 60_000)
+  assert.equal(queueFullWaitMs(503, full, '1'), 1_000)
+  assert.equal(queueFullWaitMs(503, full, '3600'), 60_000, 'a minute at most')
+  assert.equal(queueFullWaitMs(503, full, null), 60_000)
+  assert.equal(queueFullWaitMs(503, full, 'Wed, 21 Oct 2026 07:28:00 GMT'), 60_000)
+  // A proxy's 503 while the server is down is a failure, as it was.
+  assert.equal(queueFullWaitMs(503, { error: 'Service Unavailable' }, '5'), null)
+  assert.equal(queueFullWaitMs(503, null, '5'), null)
+  assert.equal(queueFullWaitMs(401, { ...full }, '5'), null)
 })
 
 // ── Download ─────────────────────────────────────────────────────────────────

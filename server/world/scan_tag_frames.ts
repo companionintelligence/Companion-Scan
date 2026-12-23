@@ -10,6 +10,7 @@
 import { isObjectId } from '../../src/shared/object-id.ts'
 import { composeMat4, isTriangleMode, type TagNodeFrames } from '../../src/shared/object-move.ts'
 import { isMatrix16, multiplyMat4 } from '../../src/world/mat4.ts'
+import { tagFramesOnWorker } from '../glb_worker.ts'
 
 /** A tag node's frames, and where its parent sits in the scan. */
 export interface ScanTagFrames extends TagNodeFrames {
@@ -27,19 +28,39 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 const numbers = (value: unknown, length: number): number[] | null =>
   Array.isArray(value) && value.length === length && value.every((n) => typeof n === 'number' && Number.isFinite(n)) ? value as number[] : null
 
-/** The JSON chunk of a binary glTF, or null when `bytes` is not one. */
-export function glbJson(bytes: Uint8Array): Record<string, unknown> | null {
+/** The JSON chunk of a binary glTF, its bytes as they are in `bytes`, or null when `bytes` is not one. */
+export function glbJsonChunk(bytes: Uint8Array): Uint8Array | null {
   if (bytes.byteLength < 20) return null
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
   if (view.getUint32(0, true) !== GLB_MAGIC || view.getUint32(4, true) !== 2) return null
   const length = view.getUint32(12, true)
   if (view.getUint32(16, true) !== JSON_CHUNK || 20 + length > bytes.byteLength) return null
+  return bytes.subarray(20, 20 + length)
+}
+
+/** A GLB JSON chunk, parsed, or null when it is not a JSON object. */
+function jsonObjectOf(chunk: Uint8Array): Record<string, unknown> | null {
   try {
-    const json: unknown = JSON.parse(new TextDecoder().decode(bytes.subarray(20, 20 + length)))
+    const json: unknown = JSON.parse(new TextDecoder().decode(chunk))
     return isRecord(json) ? json : null
   } catch {
     return null
   }
+}
+
+/** The JSON chunk of a binary glTF, parsed, or null when `bytes` is not one. */
+export function glbJson(bytes: Uint8Array): Record<string, unknown> | null {
+  const chunk = glbJsonChunk(bytes)
+  return chunk ? jsonObjectOf(chunk) : null
+}
+
+/**
+ * tagFramesOf the GLB JSON chunk `chunk`, or none when it is not a JSON object. The parse holds the thread it runs on for
+ * as long as it takes, which for a scan's chunk can be seconds: readScanTagFrames runs this on a worker (server/glb_worker.ts).
+ */
+export function tagFramesOfJsonChunk(chunk: Uint8Array): Map<string, ScanTagFrames> {
+  const json = jsonObjectOf(chunk)
+  return json ? tagFramesOf(json) : new Map()
 }
 
 /** A glTF node's local matrix: its `matrix`, or its translation, rotation and scale composed. */
@@ -98,8 +119,10 @@ export function tagFramesOf(json: Record<string, unknown>): Map<string, ScanTagF
 }
 
 /**
- * The tag frames of scan `filename` in `scansDir`, from the GLB the editor loads. Empty when there is no readable GLB:
- * then nobody can say where a move put a tag, and the push sends the place the capture gave it.
+ * The tag frames of scan `filename` in `scansDir`, from the GLB the editor loads, read on a worker. Empty when there is no
+ * readable GLB: then nobody can say where a move put a tag, and the push sends the place the capture gave it. A worker that
+ * fails to answer is not such a GLB. The chunk is then read on this thread, as it was before the worker, so a moved tag is
+ * not sent back to where the capture put it.
  */
 export async function readScanTagFrames(
   scansDir: string,
@@ -114,10 +137,21 @@ export async function readScanTagFrames(
     // A file beside the scan, never a path out of the scans folder.
     if (typeof name === 'string' && name !== '' && !/[\\/]/.test(name) && name !== '.' && name !== '..') target = name
   } catch { /* no manifest: the editor loads the upload */ }
+  let chunk: Uint8Array | null
   try {
-    const json = glbJson(await read.readFile(`${scansDir}/${target}`))
-    return json ? tagFramesOf(json) : new Map()
+    chunk = glbJsonChunk(await read.readFile(`${scansDir}/${target}`))
   } catch {
     return new Map()
+  }
+  if (!chunk) return new Map()
+  try {
+    return await tagFramesOnWorker(chunk)
+  } catch (error) {
+    console.warn(`[scan-tag-frames] ${target}: read on this thread, as the worker failed: ${error instanceof Error ? error.message : String(error)}`)
+    try {
+      return tagFramesOfJsonChunk(chunk)
+    } catch {
+      return new Map()
+    }
   }
 }

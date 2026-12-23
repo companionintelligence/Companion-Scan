@@ -14,10 +14,12 @@
  * name when the file is claimed. The names themselves are in src/shared/scan-crops.ts, which the scanner and the
  * editor read too. A reference to a crop that did not arrive (refused, or never sent) is taken out, so
  * every `thumbnailUrl` in a stored GLB names a file that is there. A GLB that carries `thumbnailDataUrl` (every scan
- * before this, and a reader of one) is left as it is.
+ * before this, and a reader of one) is left as it is, and so is one whose JSON chunk is too long to read
+ * (MAX_CHECKED_METADATA_CHARS): its references stay as the sender wrote them.
  */
 
 import { CROP_FIELD_PREFIX, CROP_ID, cropReferenceId, cropsDirOf } from '../src/shared/scan-crops.ts'
+import { MAX_CHECKED_METADATA_CHARS } from './world/patch_validate.ts'
 
 export { CROP_FIELD_PREFIX, CROPS_DIR_SUFFIX, cropsDirOf, isCropFileName } from '../src/shared/scan-crops.ts'
 
@@ -77,7 +79,9 @@ const CHUNK_JSON = 0x4e4f534a
  * `bytes` (a GLB) with every node's `extras.thumbnailUrl` pointing into the crops folder of the scan stored as
  * `scanFilename`: a reference to a crop in `stored` is rewritten to `<stem>.crops/<objectId>.jpg`, and one to a crop
  * that is not there is taken out. Every other byte of the file is kept: the binary chunk is copied as it is. A file
- * that is not a GLB, or has no such reference, comes back unchanged (the same array).
+ * that is not a GLB, or has no such reference, comes back unchanged (the same array). So does one whose JSON chunk is
+ * longer than MAX_CHECKED_METADATA_CHARS bytes, which is not read: the parse is synchronous, the server has one thread,
+ * and the upload cap allows a chunk of nearly 300 MB. The scanner's chunk is far smaller, with its pictures sent apart.
  */
 export function glbWithCropsAt(bytes: Uint8Array, scanFilename: string, stored: ReadonlySet<string>): Uint8Array {
   if (bytes.length < 20) return bytes
@@ -85,6 +89,8 @@ export function glbWithCropsAt(bytes: Uint8Array, scanFilename: string, stored: 
   if (view.getUint32(0, true) !== GLB_MAGIC || view.getUint32(4, true) !== 2) return bytes
   const jsonLength = view.getUint32(12, true)
   if (view.getUint32(16, true) !== CHUNK_JSON || 20 + jsonLength > bytes.length) return bytes
+  // Bytes, which are never fewer than the characters they decode to.
+  if (jsonLength > MAX_CHECKED_METADATA_CHARS) return bytes
   let gltf: { nodes?: Array<{ extras?: Record<string, unknown> }> }
   try {
     gltf = JSON.parse(new TextDecoder().decode(bytes.subarray(20, 20 + jsonLength)))

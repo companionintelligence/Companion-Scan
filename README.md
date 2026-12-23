@@ -1054,12 +1054,13 @@ The repo defines over 140 npm scripts (`package.json`). The most common:
 > **Node ≥ 26.13.0 is required.** The server runs its TypeScript directly (`node server/main.ts`),
 > and so do the scripts that import `.ts` (`scripts/generate-test-homes.mjs`,
 > `scripts/generate-cv-images.mjs`, `scripts/smoke-pipeline.mjs`): Node strips the types, and
-> there is no build step. `.node-version` (26.13.1) is read automatically by the version managers
+> there is no build step. `.node-version` (26.15.1) is read automatically by the version managers
 > that support it (fnm, nodenv, Volta); nvm and asdf read their own files (`.nvmrc`,
 > `.tool-versions`), so on those you either configure them to read `.node-version` or select
-> 26.13.1 yourself (`nvm install 26.13.1`). `engine-strict=true` in `.npmrc` is the backstop either
-> way — it makes `npm ci` refuse rather than warn. The Dockerfile's floating `node:26-alpine` and
-> `node:26-trixie-slim` tags stay on the same major line.
+> 26.15.1 yourself (`nvm install 26.15.1`). `engine-strict=true` in `.npmrc` is the backstop either
+> way — it makes `npm ci` refuse rather than warn. The Dockerfile's `node:26.15.1-alpine` and
+> `node:26.15.1-trixie-slim` tags name the same version, and so does the VPS worker's Dockerfile, so
+> change them together.
 
 | Script | Description |
 |--------|-------------|
@@ -1110,7 +1111,7 @@ The full, canonical route table lives in [docs/architecture.md](docs/architectur
 | `POST` | `/authenticate/device/token` | The app polls with `{ grant_type: "urn:ietf:params:oauth:grant-type:device_code", device_code, client_id }`. Until approved the answer is a `400` with `authorization_pending`, `slow_down` (5 seconds more each time; the third burns the code), `access_denied`, `expired_token` or `invalid_grant`; once approved, a single `{ access_token, token_type: "Bearer", expires_in, email, name }`, the same session token as the shell exchange. |
 | `GET`, `POST` | `/authenticate/device` | The approval page for a code. A browser without a session signs in first and comes back to the same code. The page shows the code, the app, what the device says it is and the address it asked from (as this server, or the proxy it trusts, saw it), and connects nothing until both boxes are ticked. |
 | `POST` | `/infer` | Multipart `image` → `RawDetection[]` |
-| `POST` | `/process-scan` | Sync scan analysis: `object-count`, `scene-description`, `floor-plan` |
+| `POST` | `/process-scan` | Sync scan analysis: `object-count`, `scene-description`, `floor-plan`, `mesh-cleanup`, `room-segment`. Another action is 400 and a scan this server does not store is 404. Both are refused before anything is kept ([route test](tests/unit/server/job_request_bounds.test.ts)) |
 | `POST` | `/upload-scan` | Multipart `file` (.glb) + optional `metadata` (JSON) → saves to `scans/`. An optional `Idempotency-Key` header (at most 200 printable characters) names the upload: a repeat with the same key, file and metadata within 15 minutes gets the first reply with `Idempotent-Replayed: true`, and nothing is stored or queued again. The keys are kept in memory, at most 256, so a restart forgets them (`server/scan_upload_replay.ts`; `tests/unit/server/scan_upload_replay.test.ts`, `tests/unit/server/scan_contract.test.ts`) |
 | `GET` | `/scans` | Returns JSON array of `{ filename, size, uploadedAt }` |
 | `GET`/`DELETE` | `/scans/:filename` | Serve or delete one stored `.glb` (+ sidecars, world refs). Deleting needs an editor of the scan's world ([Strict world authorisation](#strict-world-authorisation)). A job working on the scan is asked to stop; when it has not ended within a few seconds the delete answers 202, hides the scan at once and finishes when the job ends, and asking again answers 404 once it is gone ([PRIVACY.md](docs/operations/PRIVACY.md#5-deletion)) |
@@ -1143,7 +1144,7 @@ The full, canonical route table lives in [docs/architecture.md](docs/architectur
 | `POST` | `/worlds/:slug/scans/:scanId/localize` | [Owner check](docs/pipelines/visual-positioning.md) using retained metric RGB-D frames. |
 | `POST` | `/api/vps/localize` | [Scanner query](docs/pipelines/visual-positioning.md) against up to three private OpenVPS maps. |
 | `GET` | `/scans/:filename/floor-plan.ifc` | [IFC4](docs/pipelines/scan-tags.md#building-geometry) for a metric floor plan. [Route test](tests/unit/server/floor_plan_scene.test.ts). |
-| `GET`/`POST` | `/worlds/:slug/jobs` | List / queue async world jobs (`align-scan`, `semantic-pass`, `splat-train`, `lingbot-map-reconstruct`, …) |
+| `GET`/`POST` | `/worlds/:slug/jobs` | List / queue async world jobs (`align-scan`, `semantic-pass`, `splat-train`, `lingbot-map-reconstruct`, …). A scan job whose `scanId` names no scan of the world is 404. Once 200 jobs are waiting in the world a new one is 503 with `Retry-After`. A request that a waiting job already does is still answered with that job ([route test](tests/unit/server/job_request_bounds.test.ts)) |
 | `GET` | `/jobs` / `/jobs/:id` | Legacy view of `optimize-scan` jobs (shimmed from WorldJob data, shape unchanged) |
 | `GET` | `/worlds/:slug/frames/:scanId` | Pose, intrinsics, RGB URL, frustum for streamed keyframes |
 | `GET` | `/worlds/:slug/scans/:file`, `/worlds/:slug/scans/:file/manifest`, `/worlds/:slug/scans/:file/layers`, `/worlds/:slug/scans/:folder/:frame` | A scan of the Place, as `/scans/...` serves it, for a viewer token or higher: its GLB and the optimizer's copies, its trained splat, layers, floor plan and detection files, and a 4D sequence's frames. Only a scan the world lists and files under its own Place. [Strict world authorisation](#strict-world-authorisation) lists what is served and what is not |
