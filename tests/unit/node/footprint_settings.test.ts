@@ -400,8 +400,8 @@ test('Location, Appearance and Where things get named write what is chosen', () 
     ['Suggest the nearest place', 'false'],
     ['Look up street addresses', 'false'],
   ])
-  assert.match(text(page), /Uses this phone's location when you add or switch places\./)
-  assert.match(text(page), /Sends an address you type to OpenStreetMap to find it on the map\./)
+  assert.match(text(page), /When Scan knows where this phone is, a new place is saved there\./)
+  assert.match(text(page), /Sends this phone's position to OpenStreetMap during a scan, to name the street\./)
   switches[0]!.click()
   switches[1]!.click()
   ;(doc.body.querySelectorAll('.fp-page').at(-1)!.querySelector('.fp-topbar button') as FakeElement).click()
