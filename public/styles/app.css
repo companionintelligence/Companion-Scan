@@ -5915,7 +5915,8 @@ html[data-left="open"] .page-viewer #btn-panel .ed-start-rail { display: none; }
 .page-viewer #livefeed-video { display: block; width: 100%; height: 170px; object-fit: cover; }
 .page-viewer #livefeed-placeholder { position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted-foreground); pointer-events: none; }
 .page-viewer #livefeed-room-row { display: flex; align-items: center; gap: 8px; padding: 8px 12px; }
-.page-viewer #livefeed-room-label { padding: 0; }
+.page-viewer #livefeed-room-label { flex: none; padding: 0; white-space: nowrap; }
+.page-viewer #livefeed-room-input { flex: 1; min-width: 0; }
 
 /* ---- Spatial authoring under a thing's Advanced and what it draws over the view (src/viewer/scene-authoring.ts) */
 #scene-authoring { min-width: 0; padding-top: 12px; border-top: 1px solid var(--ed-line); font: var(--ed-second); overflow-wrap: anywhere; }

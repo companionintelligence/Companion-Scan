@@ -259,6 +259,29 @@ test('More\'s rows are the design\'s, in its order, with Room outline and Check 
   ])
 })
 
+test('Share live is in More only in a build with the live stream on, and its switch starts, stops and follows the stream', () => {
+  assert.equal(fake(moreRig().more.open().element).querySelector('#share-live-btn'), null, 'the store build has no live stream')
+  let live = false
+  const asked: boolean[] = []
+  const rig = moreRig({ live: { on: () => live, set: (on) => { asked.push(on); live = on } } })
+  const dialog = fake(rig.more.open().element)
+  assert.deepEqual(rig.rowTitles(dialog), [WALK_COPY.photos3d, WALK_COPY.pausePhotos, WALK_COPY.addThing, WALK_COPY.shareLive, WALK_COPY.tips])
+  assert.match(dialog.textContent, /Shows this walk in the editor as you scan\./)
+  // The editor is reached through the Scan server: a phone app with none hides the row (.needs-server).
+  assert.ok(dialog.querySelectorAll('.needs-server').some((row) => row.textContent.includes(WALK_COPY.shareLive)))
+  const toggle = dialog.querySelector('#share-live-btn')!
+  assert.equal(toggle.getAttribute('aria-checked'), 'false')
+  toggle.click()
+  assert.deepEqual(asked, [true])
+  assert.equal(toggle.getAttribute('aria-checked'), 'true')
+  // Stopped without the switch (the camera's LIVE badge): the switch follows the stream.
+  live = false
+  rig.more.refresh()
+  assert.equal(toggle.getAttribute('aria-checked'), 'false')
+  toggle.click()
+  assert.deepEqual(asked, [true, true])
+})
+
 test('Photos for 3D\'s switch stays on the page with the sheet shut, follows the stream and says where photos go', () => {
   const rig = moreRig()
   const holder = rig.p.fakeDoc.querySelector('.fp-walk-more-holder')!

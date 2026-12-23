@@ -37,6 +37,9 @@ export const WALK_COPY = {
   roomOutline: 'Room outline',
   roomOutlineLine: 'When you save, RoomPlan asks you to scan the walls with LiDAR.',
   checkLinesUp: 'Check it lines up',
+  // Only in a build with the live stream on (VITE_ENABLE_WEBRTC_LIVE); the editor's side is Watch a scan live.
+  shareLive: 'Share live',
+  shareLiveLine: 'Shows this walk in the editor as you scan.',
   tips: 'Scanning tips',
   discard: 'Discard scan',
   // A04's question, asked when Photos for 3D is turned on and was never answered
