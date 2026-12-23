@@ -74,6 +74,18 @@ export function readServerStages(report: unknown): ServerStages | null {
   }
 }
 
+/**
+ * Whether the server can write a floor plan as IFC4: its scan-tags interpreter was found. Without it
+ * server/floor_plan_ifc.ts answers 503 and a browser saves nothing. null when the report doesn't say.
+ */
+export function readIfcExport(report: unknown): boolean | null {
+  const tools = (report as { tools?: unknown } | null)?.tools
+  if (!Array.isArray(tools)) return null
+  const tool = (tools as unknown[]).find((entry) => (entry as { id?: unknown } | null)?.id === 'scan-tags-python')
+  const found = (tool as { found?: unknown } | undefined)?.found
+  return typeof found === 'boolean' ? found : null
+}
+
 const reports = new Map<string, Promise<unknown>>()
 
 /** The report from the server at `base`, once for the page's life; null when the request failed. */
