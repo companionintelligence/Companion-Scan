@@ -66,6 +66,14 @@ test('A30: the page\'s words are the design\'s', () => {
   assert.equal(words.ownerOnly('Home'), 'Only Home\'s owner can turn keys off. Each key stops on its end date.')
 })
 
+test('Memory not connected says where it gets connected: the Hub, the server\'s two settings, or who set the server up', () => {
+  assert.equal(words.memoryNotConnected('beta-red', true), 'Connect Memory on Companion Scan\'s page in Companion Hub first.')
+  assert.equal(words.memoryNotConnected('beta-red', false), 'Whoever set up beta-red can connect it with CI_SERVER_URL and CI_SERVER_TOKEN.')
+  assert.equal(words.memoryNotConnected('beta-red', null), 'Whoever set up beta-red can connect it.')
+  // Nothing in the app connects Memory, so no line sends the person to Settings for it.
+  for (const hub of [true, false, null]) assert.doesNotMatch(words.memoryNotConnected('beta-red', hub), /Settings/)
+})
+
 test('AI access off names private mode, the setting the agent docs start from, not the older compatibility mode', () => {
   assert.equal(words.ASK_COPY.setting, 'AGENT_MCP_PRIVATE=1')
   assert.match(readFileSync(new URL('../../../docs/operations/AGENT_MCP.md', import.meta.url), 'utf8'), /^1\. Set `AGENT_MCP_PRIVATE=1` or `true` on the Scan \*\*server\*\*/m)

@@ -27,9 +27,6 @@ export const SHARE_COPY = {
   memory: 'Send to Companion Memory',
   memorySending: 'Sending',
   memorySent: 'Sent to your Memory.',
-  openInMemory: 'Open in Memory',
-  memoryNotSetUp: 'Set up Companion Memory in Settings first.',
-  openSettings: 'Open Settings',
   download: 'Download',
   roomFile: '3D file of this room',
   placeFile: '3D file of the whole place',
@@ -83,6 +80,17 @@ export function memoryLine(place: string): string {
 
 export function memoryFailed(place: string, server: string): string {
   return `${server} couldn't send ${place} to your Memory. Try again.`
+}
+
+/**
+ * Where Companion Memory gets connected, for the row with none. Nothing in the app connects it: on a Companion Hub the
+ * Hub does, with its Connect Memory button on the app's page. Elsewhere the server reads CI_SERVER_URL and
+ * CI_SERVER_TOKEN (server/memory_push.ts). `hub` is null from a server too old to say which.
+ */
+export function memoryNotConnected(server: string, hub: boolean | null): string {
+  if (hub === true) return 'Connect Memory on Companion Scan\'s page in Companion Hub first.'
+  if (hub === false) return `Whoever set up ${server} can connect it with CI_SERVER_URL and CI_SERVER_TOKEN.`
+  return `Whoever set up ${server} can connect it.`
 }
 
 export function turnOffLinkTitle(role: LinkRole): string {

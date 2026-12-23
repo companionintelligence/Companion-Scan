@@ -5286,12 +5286,14 @@ function openShareSheet(place: Project, scanId: string | null, canEdit: boolean)
         headers: { ...(body === undefined ? {} : { 'Content-Type': 'application/json' }), ...noQueueHeaders() },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       }).catch(() => null),
-      openSettings: openHomeSettings,
     })
   }).catch(() => showToast(document, { message: cantReach(serverName(serverUrl)), kind: 'err' }))
 }
 
-/** `/?settings=1`, as the 3D view's Share asks for Settings (0015): taken off the address, and Settings opens once. */
+/**
+ * `/?settings=1`, an address that opens Settings over Home (0015). Share no longer sends anyone here, but a 3D view still
+ * open from an older version can. It is taken off the address and Settings opens once.
+ */
 function takeSettingsFirst(): boolean {
   const url = new URL(location.href)
   if (url.searchParams.get('settings') !== '1') return false

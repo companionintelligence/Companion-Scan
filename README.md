@@ -1102,7 +1102,7 @@ The full, canonical route table lives in [docs/architecture.md](docs/architectur
 | Method | Path | Description |
 |--------|------|-------------|
 | `GET` | `/health` | Returns `{ status, model, mode, modelReady, engineLoadState }`. `engineLoadState` is `loading`, `ready` or `failed`. |
-| `GET` | `/memory/status` | Returns `{ enabled, baseUrl, sourceSystem, reachable? }`. Never returns the token. |
+| `GET` | `/memory/status` | Returns `{ enabled, baseUrl, sourceSystem, reachable? }`, or `{ enabled: false, hub, reason }` when Memory isn't connected, where `hub` says the app runs on a Companion Hub (which connects Memory). Never returns the token. |
 | `GET` | `/authenticate/status` | Returns `{ enabled }`: whether "Sign in with Companion Account" is on. Boolean only. |
 | `GET` | `/authenticate/oidc` | Starts Companion Account sign-in when it is on. The callback, `/authenticate/whoami` and `POST /authenticate/logout` complete the flow. |
 | `POST` | `/authenticate/url-token` | A signed-in app (the session as `Authorization: Bearer`, or the cookie) asks for a URL token: `{ path, use }`, where `use` is `get` or `socket`, → `{ token, expiresIn }`. The token opens `path` and the paths below it (a `path` ending in `.` opens every name that starts with it, so one token opens one scan's files) for that use alone, for five minutes and never past the session's end. Never `/`, `/authenticate…`, a query or a fragment (`400`). Not registered while sign-in is off (`404`). |

@@ -73,9 +73,9 @@ which never ends.
 - **Ask an AI about Home** opens A30. Its Back, "Share", opens the sheet again.
 - **Send to Companion Memory**: "Sends Home's rooms and things to your Memory." Queues `memory-push` for each scan of
   the place with the editor link's key, which the server asks for on an install with no sign-in, waits for the jobs
-  and toasts "Sent to your Memory." with Open in Memory. Not set up (`GET /memory/status`): "Set up Companion Memory in
-  Settings first." with Open Settings, in the row itself. From the 3D view, which has no Settings, that goes to
-  `/?settings=1`, which opens them once.
+  and toasts "Sent to your Memory." Not connected (`GET /memory/status`): the row says where Memory gets connected, with
+  no button, because nothing in the app connects it. On a Hub (`hub: true`): "Connect Memory on Companion Scan's page in
+  Companion Hub first." Elsewhere: "Whoever set up beta-red can connect it with CI_SERVER_URL and CI_SERVER_TOKEN."
 - **Download**: 3D file of this room (.glb) (from a room with a built scan), 3D file of the whole place (.glb), Summary
   and Floor plan (from a room whose scan has one). The whole place's file is made when it is asked for, so it holds the
   place as it is now: the row reads Building until the export is ready.
@@ -128,8 +128,8 @@ which never ends.
   access to Home. You can copy a new one." and "Turn off Laptop?" / "The assistant set up with this key can't read Home
   any more." OPEN: the words.
 - Q: Things report in Download. A: Left out. Nothing on the server makes one yet (0011).
-- Q: Open in Memory. A: Shown when `/memory/status` names an address a phone can open (not a loopback, a container name
-  or a local-network one), and opens that address. The push doesn't say which page the scan has in Memory.
+- Q: Open in Memory. A: Left out. `/memory/status` names only Memory's API address (`CI_SERVER_URL`), not a page a person
+  can open. The push doesn't say which page the scan has in Memory either.
 - Q: A key that failed the test. A: The design says to make a new one but leaves step 1 showing the old key. The name
   and Make key come back under it.
 - Q: A server that asks for a sign-in before it reads an agent's key, and one that doesn't answer. A: The design has no

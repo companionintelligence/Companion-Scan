@@ -11,7 +11,7 @@ import { isIPv4 } from 'node:net'
 import { ONBOARDING_KEY } from '../src/shared/storage-keys'
 import {
   accessOff, askIntro, ASK_COPY, askTitle, chatGptReach, endsWhen, helperTitle, keyMade, keysFull, keyWorks, letAnotherPhone, linkReach, memoryLine,
-  noAnswer, ownerOnly, roleLine, scanInto, scanIntoBody, SHARE_COPY, shareTitle, turnedOff, turnOffLinkTitle,
+  memoryNotConnected, noAnswer, ownerOnly, roleLine, scanInto, scanIntoBody, SHARE_COPY, shareTitle, turnedOff, turnOffLinkTitle,
 } from '../src/ui/fp/share-copy'
 
 test.use({
@@ -295,7 +295,8 @@ test.describe('Share Home', () => {
     await page.locator('#share-memory').click()
     await expect(page.locator('#share-memory .fp-row-busy')).toHaveText(SHARE_COPY.memorySending)
     await expect(toastText(page)).toHaveText(SHARE_COPY.memorySent, { timeout: 10_000 })
-    await expect(page.locator('.fp-toast').getByRole('button', { name: SHARE_COPY.openInMemory })).toBeVisible()
+    // The server knows Memory's API address only, so the toast has no button that would open it.
+    await expect(page.locator('.fp-toast').getByRole('button')).toHaveCount(0)
     await shot(page, 'memory')
     expect(state.queued).toEqual(['s-living', 's-living-old', 's-kitchen'].map((scanId) => ({ type: 'memory-push', scanId, token: 'tok-editor' })))
   })
@@ -318,15 +319,22 @@ test.describe('Share Home', () => {
     expect(state.polls).toBeLessThanOrEqual(3)
   })
 
-  test('A29: Memory not set up says where to set it up', async ({ page }) => {
+  test('A29: Memory not connected says where it gets connected, with no button', async ({ page }) => {
     const state = await scanServer(page)
-    state.memory = { enabled: false, reason: 'x' }
+    state.memory = { enabled: false, hub: false, reason: 'x' }
     await openShare(page)
-    await expect(page.locator('#share-memory .fp-row-meta')).toHaveText(SHARE_COPY.memoryNotSetUp)
+    await expect(page.locator('#share-memory .fp-row-meta')).toHaveText(memoryNotConnected(hostLabel(page), false))
+    await expect(page.locator('#share-memory').getByRole('button')).toHaveCount(0)
     await page.waitForTimeout(400)
     await shot(page, 'memory-off')
-    await page.locator('#share-memory').getByRole('button', { name: SHARE_COPY.openSettings }).click()
-    await expect(page.locator('.fp-settings')).toBeVisible()
+  })
+
+  test('A29: on a Hub, Memory not connected points to the Hub', async ({ page }) => {
+    const state = await scanServer(page)
+    state.memory = { enabled: false, hub: true, reason: 'x' }
+    await openShare(page)
+    await expect(page.locator('#share-memory .fp-row-meta')).toHaveText(memoryNotConnected(hostLabel(page), true))
+    await expect(page.locator('#share-memory').getByRole('button')).toHaveCount(0)
   })
 
   test('A29: someone who can look gets Download alone', async ({ page }) => {

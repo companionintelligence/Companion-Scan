@@ -12494,7 +12494,6 @@ function openShareSheet(from: Pick<ShareHost, 'scanId' | 'askHref'>, stack?: Bac
         method,
         ...(body === undefined ? {} : { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
       }).catch(() => null),
-      openSettings: () => location.assign('/?settings=1'),
     }, stack)
   }).catch(() => say({ message: cantReach(roomServerName()), kind: 'err' }))
 }
