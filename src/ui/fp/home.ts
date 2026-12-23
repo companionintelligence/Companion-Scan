@@ -40,6 +40,7 @@ import { h, iconEl } from './dom.ts'
 import {
   cantRebuildLine,
   checkTheseCount,
+  EDIT_IN_VR,
   emptyPlanLabel,
   findThingIn,
   HOME_COPY,
@@ -131,6 +132,8 @@ export interface HomeState {
   placeActions?: boolean
   /** Share is offered: the place can be changed, or has something to download. */
   canShare?: boolean
+  /** On a headset's browser, the address of the place's headset editor (Edit this place in VR); null or absent elsewhere. */
+  vrEditor?: string | null
   /** Delete place is in More: the place isn't shared with this account by someone else. */
   canDelete?: boolean
   /** The place's things; null or absent while neither the server nor the phone's copy has them. */
@@ -366,6 +369,11 @@ export function mountHome(doc: Document, container: HTMLElement, startButton: HT
   const look = fpButton(doc, { label: HOME_COPY.lookAround, icon: 'orbit', kind: 'secondary', block: true, onClick: () => handlers.lookAround() })
   look.id = 'home-look-around'
   look.classList.add('fp-home-look')
+  // On a headset's browser, the place's headset editor under it. A link: the editor is a page of its own.
+  const vr = h(doc, 'a', 'fp-btn is-secondary is-block fp-home-look', { id: 'home-vr-editor', hidden: '' }, [
+    iconEl(doc, 'rectangle-goggles'),
+    h(doc, 'span', 'fp-btn-label', {}, [EDIT_IN_VR]),
+  ])
 
   // A tripod capture kept on this phone (A27f): one row under Look around in 3D, Carry on opening Tripod.
   const paused = h(doc, 'div', 'fp-list fp-home-paused', { id: 'home-tripod-kept', hidden: '' })
@@ -444,6 +452,7 @@ export function mountHome(doc: Document, container: HTMLElement, startButton: HT
     }) : null,
     plan,
     look,
+    vr,
     paused,
     tray,
     search,
@@ -700,6 +709,9 @@ export function mountHome(doc: Document, container: HTMLElement, startButton: HT
     lastState = state
     drawPlan(state)
     look.hidden = rooms === 0 || state.offline || state.noServer
+    vr.hidden = look.hidden || !state.vrEditor
+    if (state.vrEditor) vr.setAttribute('href', state.vrEditor)
+    else vr.removeAttribute('href')
     drawPaused(state.noServer ? 0 : state.tripodKept ?? 0)
 
     drawRooms(state)

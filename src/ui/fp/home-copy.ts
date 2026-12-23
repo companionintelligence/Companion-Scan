@@ -34,6 +34,9 @@ export const HOME_COPY = {
   noRoom: 'No room set',
 } as const
 
+/** On a headset's browser, under Look around in 3D: the place's headset editor. Ours: the design draws no headset. */
+export const EDIT_IN_VR = 'Edit this place in VR'
+
 /** One of Home's Ways to scan. */
 export type WayId = 'whole-home' | 'object' | 'person' | 'tripod' | 'video' | 'photos' | 'iphone'
 
