@@ -131,9 +131,9 @@ flowchart TD
 
 ### 3.1 Current onboarding (verified)
 
-The first painted, interactive surface for a first-time user is the **onboarding overlay** (`#onboarding-overlay`, z-index 25) stacked on top of `#start-screen` (z-index 20). It is gated on the `localStorage` key **`companion-scan-onboarded`** (constant `ONBOARD_KEY`) and shows only when `!skipOnboarding && !localStorage.getItem(ONBOARD_KEY)`.
+The first screen a new owner sees is the **first run** over Home (`#start-screen`): `wireOnboarding` in `src/main.ts` opens `openFirstRun` (`src/ui/fp/first-run.ts`). With no server it opens at Welcome and connect (**Scan a room in 3D**, or **Scan with your headset** on a headset). With a server it opens at **Your first room**. It is gated on the `localStorage` key **`companion-scan-onboarded`** (constant `ONBOARDING_KEY` in `src/shared/storage-keys.ts`): it shows only while that key is unset. Finishing it writes the key. [First run](../../tests/mock-footprint-first-run.spec.ts)
 
-The two steps, quoted verbatim from `index.html`:
+The **onboarding overlay** (`#onboarding-overlay`, z-index 25) is no longer part of the first run. It opens from Settings > **Help and tips** and for `?onboarding=1` (`runOnboarding` in `src/main.ts`). Its two steps, quoted verbatim from `index.html`:
 
 | Step | Icon | Title (`.onboard-title`) | Description (`.onboard-desc`) |
 |---|---|---|---|
@@ -142,15 +142,15 @@ The two steps, quoted verbatim from `index.html`:
 
 **Controls:** one button, `#onboard-next-btn` (**`Continue`** on both steps), and two `.onboard-dot` progress dots. There is no Skip: step 0 comes before the system's permission prompts, and App Review 5.1.1(iv) asks for a neutral title and one button there. The overlay is a `role="dialog"`. On finish it writes `localStorage['companion-scan-onboarded'] = '1'` and hides.
 
-**Skip paths:** `skipOnboarding = searchParams.has('mock') || searchParams.get('onboarding') === '0'`. So **`?onboarding=0`** or **any `?mock`** value bypasses the overlay entirely (`?mock=webxr` additionally installs the iwer WebXR emulation runtime).
+**Skip paths** (where `onboarding` is set in `src/main.ts`): **`?onboarding=0`**, **any `?mock`** value or a helper's link skips the first run (`?mock=webxr` also installs the iwer WebXR emulation runtime). `?onboarding=1` shows the overlay instead. `?firstrun=1` forces the first run even under a mock. `?firstrun=welcome` opens it at Welcome and connect whatever the server.
 
-**Re-entry:** the `#help-btn` (`?`, top-right, revealed after onboarding resolves) re-plays the overlay from step 0.
+**Re-entry:** there is no `?` button. Settings > **Help and tips** replays the overlay from step 0. During a walk, **More** > **Scanning tips** opens the help page, which repeats the overlay's two steps (`openHelp` in `src/ui/help-page.ts`).
 
-**Place step:** after the onboarding overlay resolves and before the scanner can open, `#place-sheet` identifies the current place from geolocation. It lists saved places within 100 m, one row per named place even when several share coordinates. `New place` lets the user accept the current fix or edit latitude/longitude and save a new project; selecting an existing row reuses that project. `Decide later` keeps the scan unassigned.
+**Place step:** there is none. Home opens on a place (`placeOfThisPhone` in `src/project/place-list.ts`: the place of the latest scan, else the account's only place). **Scan a room** starts the walk in it with no sheet first. The place's name on Home opens **Your places**, which has **New place**. A walk reads location only when it is already allowed (`locationAllowed` in `src/main.ts`, `src/geo/walk-location.ts`), so neither the first run nor the start of a walk shows a location prompt. [Home](../../tests/mock-footprint-home.spec.ts) · [Walk location](../../tests/unit/node/wp-walk-location.test.ts)
 
-**With no Scan server (phone apps):** there is no Place step. `Start` opens the scanner at once and asks for location there. The cards and controls that need a server are hidden, the start screen says `Kept on this phone` and offers `Add server`, and `Stop` keeps the 3D model on the phone instead of uploading it: in the iOS app Home lists them under `3D models on this phone`, each with Share and Delete (`src/ui/no-server.ts`, `src/ui/kept-models.ts`).
+**With no Scan server (phone apps):** **Scan a room** opens the scanner at once. The cards and controls that need a server are hidden. On a phone Home's banner says **No server yet. Scans stay on this phone and nothing gets named.** with **Connect**. **Save room** keeps the 3D model on the phone instead of uploading it. Home lists those models under **3D models on this phone**, each with Share and Delete (`src/ui/no-server.ts`, `src/ui/kept-models.ts`).
 
-**Permission timing:** after onboarding and place selection resolve, the flow blocks on a `Start AR` click. Inside that click handler, *before any await*, it synchronously calls `DeviceOrientationEvent.requestPermission()` / `DeviceMotionEvent.requestPermission()` (the iOS 13+ motion prompt). The **camera** prompt fires slightly later, inside `provider.start(canvas)`.
+**Permission timing:** after the first run, the flow blocks on a **Scan a room** tap (`#start-ar-btn`). Inside that click handler, *before any await*, it synchronously calls `DeviceOrientationEvent.requestPermission()` / `DeviceMotionEvent.requestPermission()` (the iOS 13+ motion prompt). The **camera** prompt fires slightly later, inside `provider.start(canvas)`.
 
 **Readiness:** that permission call cannot be buffered and replayed later — it must sit in a real, await-free gesture handler — so the handler *is* the tap, and the only question is how early it can exist. It is attached at the top of `main()` (section 0), before the IndexedDB stores and the inference router's model load, none of which the button needs. A tap during boot is therefore honoured: it dismisses the start screen, requests motion permission inside the genuine gesture, and AR starts when section 5 is reached. `#start-ar-btn` still ships `disabled aria-busy="true"` with a `Preparing…` line in the static markup, and `setStartButtonState('ready')` clears it — that now covers only the ~50 ms until section 0 runs, plus the case where the bundle never loads at all, where staying disabled is the honest state. The same helper puts the card into a terminal `unavailable` state on the boot paths that give up (insecure context, no AR runtime, a crash in `main()`).
 

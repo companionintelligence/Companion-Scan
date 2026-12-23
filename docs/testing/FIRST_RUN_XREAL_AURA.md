@@ -53,7 +53,7 @@ Android XR.
 
 1. In Chrome on the puck, open `https://<host>:<port>/webxr.html`.
 2. On the computer, open `chrome://inspect`, find the puck's Chrome tab and open its console.
-3. The page forwards to `/?ar=webxr`. Tap **Start AR** (or pinch it) and allow the camera when asked.
+3. The page forwards to `/?ar=webxr`. With sign-in on and no session it stays on **WebXR scanner**: tap **Start WebXR scan** to go on without signing in. Tap **Scan a room** (or pinch it) and allow the camera when asked. On the first open, **Your first room** comes up over Home: start from one of its Start buttons instead.
 
 **Record:**
 

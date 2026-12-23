@@ -53,13 +53,13 @@ Suggested devices: an iPhone and an iPad Pro.
 |---|------|-----------------|
 | 1 | Open the scanner URL in Safari | Page loads with **no certificate warning** (Tailscale cert is CA-trusted) |
 | 2 | Select or create a **Place**, optionally choose an Area, and complete calibration | GPS/history may suggest a Place; Place selection and alignment are explicit before the scanner opens |
-| 3 | Tap **Scan a Place** and grant permissions | Camera + motion permission prompts appear immediately (they must originate from the tap) |
+| 3 | Tap **Scan a room** on Home and grant permissions | Camera + motion permission prompts appear immediately (they must originate from the tap) |
 | 4 | Grant both permissions | Camera feed visible; status HUD shows SLAM initialising, then tracking |
 | 4 | Walk slowly around the room | The floor map at the bottom left fills in, and the coach moves on from its start lines |
-| 5 | Tap the capture button | Progress sweep → detection labels pinned in 3D within ~5–30 s (model-dependent; watch `X-Inference-Ms` in server logs) |
-| 6 | Toggle 📷 auto-capture and keep walking | Capture ring pulses on movement; count badge increments; HUD shows per-capture status |
-| 7 | Toggle ☁ keyframe streaming | Stream count badge increments as you move; box side: `journalctl --user -u cscan-server -f` shows `POST /sessions/<id>/keyframes` |
-| 8 | Open the side panel → export GLB | Upload toast; file lands in `scans/` on the box; optimization job logs run (Draco + LODs) |
+| 5 | In Settings > About > **Developer tools**, turn **Auto photos** off. Start a walk and tap the shutter (`#capture-btn`) | Progress sweep → detection labels pinned in 3D within ~5–30 s (model-dependent; watch `X-Inference-Ms` in server logs) |
+| 6 | Turn **Auto photos** back on and keep walking | The shutter is gone and photos are taken as you walk. The shutter shows only while Auto photos is off. [Settings](../../tests/mock-footprint-settings.spec.ts) · [Shutter](../../tests/ar-scan.spec.ts) |
+| 7 | Open **More** and turn **Photos for 3D** on. A device that hasn't agreed yet asks first | More's row says it is sending to the server and the camera view shows the Sending pill; box side: `journalctl --user -u cscan-server -f` shows `POST /sessions/<id>/keyframes` |
+| 8 | Tap **Finish**, then **Save room** | The scan is sent and lands in `scans/` on the box; optimization job logs run (Draco + LODs) |
 | 10 | On a desktop browser open `/editor?world=default` | The new scan appears in the selected Place; LODs load progressively |
 | 10 | Share-sheet → Add to Home Screen, launch the PWA | Standalone app opens to the scanner with the same session history |
 | 11 | Airplane-mode ON (keep Wi-Fi off), capture | HUD shows offline/queue messaging rather than a spinner hang |
@@ -116,14 +116,14 @@ below.
 
 | # | Step | Expected result |
 |---|------|-----------------|
-| 1 | Open `/webxr.html` in Chrome | Support probe passes and auto-forwards to `/?ar=webxr` (needs ARCore / Play Services for AR) |
-| 2 | Tap **Start AR** → grant camera | Native `immersive-ar` session starts; HUD (dom-overlay) stays visible over the camera |
+| 1 | Open `/webxr.html` in Chrome | Support probe passes and forwards to `/?ar=webxr` (needs ARCore / Play Services for AR). With sign-in on and no session the page stays on **WebXR scanner** with **Sign in with QR or code** and **Start WebXR scan**: sign in, or press **Start WebXR scan** to go on without signing in (`detect()` in `webxr.html`, `offersSignIn` in `src/ui/xr-account.ts`) |
+| 2 | Tap **Scan a room**, then grant the camera | Native `immersive-ar` session starts; HUD (dom-overlay) stays visible over the camera |
 | 3 | Sweep the camera slowly across surfaces | Point count grows from hit-test samples (slower than SLAM — expected) |
-| 4 | Capture, auto-capture, ☁ streaming, export | Same expectations as Checklist A steps 5–9 |
-| 5 | Note the 🥽 runtime toggle | In WebXR mode it links to the 8th Wall scanner (`?ar=8thwall`); in the 8th Wall scanner it only appears when `immersive-ar` is genuinely supported |
-| 6 | Open `/` with no `ar`, with `?debug=remote`, and tap **Start AR** | The page starts on WebXR (`✓ WebXR ready`), and the `[webxr] session:` line lists `camera-access` among what was granted |
+| 4 | The shutter with Auto photos off, Auto photos, **Photos for 3D**, then **Finish** and **Save room** | Same expectations as Checklist A steps 5 to 8 |
+| 5 | Look for a runtime switch on the scanner | There is none since wave 29 (the comment above `buildForcedRuntime` in `src/main.ts`). `/webxr.html` opens the WebXR scanner and `/?ar=8thwall` opens the 8th Wall one |
+| 6 | Open `/` with no `ar`, with `?debug=remote`, and tap **Scan a room** | The page starts on WebXR (`✓ WebXR ready`), and the `[webxr] session:` line lists `camera-access` among what was granted |
 | 7 | Hold the phone upright with readable text in view, capture, and open the uploaded keyframe picture | The picture is upright and not mirrored, and a detection's pin lands on the object it names. Upright on a tablet in landscape on 2026-12-08 ([that run](#browser-ar-on-an-android-tablet-2026-12-08)). **Not yet checked on a phone, or in portrait** |
-| 8 | On a phone or browser that grants no `camera-access`, open `/` and tap **Start AR** | The page moves to 8th Wall, and the console says the first AR runtime did not start. Under `?ar=webxr` it stays on WebXR, with the companion camera |
+| 8 | On a phone or browser that grants no `camera-access`, open `/` and tap **Scan a room** | The page moves to 8th Wall, and the console says the first AR runtime did not start. Under `?ar=webxr` it stays on WebXR, with the companion camera |
 
 ### B2 — calibration anchor decal (WebXR renderer verification)
 
@@ -533,8 +533,8 @@ the walls, the floor, one table and one couch. Put the Quest on the tailnet. Loa
 |---|------|-----------------|
 | 1 | In the Quest Browser open `https://<host>:5173/quest.html?debug=remote` | "WebXR AR is available." and an enabled **Allow camera and start** button. If it says immersive-ar is not supported, write down the browser version (`chrome://version`) |
 | 2 | Tap **Allow camera and start** and answer the browser's prompt | The prompt appears here, outside the immersive session. Allowed: the page opens `/?ar=webxr&xrscene=on&debug=remote`. Refused: it names the error and offers **Start without the camera**. Write down which prompt appeared and its wording |
-| 3 | Tap **Start AR** (`#start-ar-btn`) | Passthrough shows and the panel appears about 0.75 m ahead. The console has one `[webxr] session:` line: `mode scene`, what was asked for (`required []`, optional `local-floor, hit-test, anchors, plane-detection, mesh-detection, dom-overlay, hand-tracking`) and what was `granted`. Write down the granted list exactly: whether `plane-detection`, `mesh-detection`, `hit-test`, `anchors`, `dom-overlay` and `hand-tracking` are in it |
-| 4 | Look around for 5 s | The panel's Room line counts planes, meshes and objects, and the console has `[webxr] scene: <n> planes, <m> meshes, <k> volumes`. Each label the headset reports is logged once as `[webxr] scene label "<raw>" → <tag>`: write every raw string down with its casing. Write down how long after Start AR the first count was above zero, and whether a `global mesh` is listed |
+| 3 | Tap **Scan a room** (`#start-ar-btn`) | Passthrough shows and the panel appears about 0.75 m ahead. The console has one `[webxr] session:` line: `mode scene`, what was asked for (`required []`, optional `local-floor, hit-test, anchors, plane-detection, mesh-detection, dom-overlay, hand-tracking`) and what was `granted`. Write down the granted list exactly: whether `plane-detection`, `mesh-detection`, `hit-test`, `anchors`, `dom-overlay` and `hand-tracking` are in it |
+| 4 | Look around for 5 s | The panel's Room line counts planes, meshes and objects, and the console has `[webxr] scene: <n> planes, <m> meshes, <k> volumes`. Each label the headset reports is logged once as `[webxr] scene label "<raw>" → <tag>`: write every raw string down with its casing. Write down how long after **Scan a room** the first count was above zero, and whether a `global mesh` is listed |
 | 5 | Read the panel's Camera line | `Camera: on (REC)` in red while the companion camera stream runs; `Camera: off, so nothing can be captured` if it was refused or never opened. If it reads off after step 2 allowed the camera, write down that the in-session request did not reuse the answer |
 | 6 | If the panel offers **Set up room**, press it (trigger or pinch) | The headset's own Space Setup opens. Finish it and return: write down whether the session ended or was hidden, whether a `[webxr] frame discontinuity` line followed, and whether `[webxr] scene: room setup finished` was logged. It is offered once per session and never starts by itself. Not offered: write that down (the browser has no `initiateRoomCapture`) |
 | 7 | Stand 2 m from the Space Setup table and press **Capture**, then the couch | Each detection is placed by the scene tier: a table or desk label on the table takes the table's measured box, a sofa or couch label the couch's. In the editor later, those objects sit on the furniture with their size and are not placeholders. Write down where the others landed |

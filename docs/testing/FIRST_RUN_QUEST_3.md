@@ -132,7 +132,7 @@ adb logcat -d -s CaptureController PassthroughCamera ImmersiveActivity > quest-n
 
 1. In the Quest Browser, open `https://<host>:<port>/webxr.html`.
 2. For the console: with the headset on USB, open `chrome://inspect` on the computer and inspect the Quest Browser tab.
-3. The page forwards to `/?ar=webxr`. Press **Start AR**, and allow the camera when asked.
+3. The page forwards to `/?ar=webxr`. With sign-in on and no session it stays on **WebXR scanner**: press **Start WebXR scan** to go on without signing in. Press **Scan a room** and allow the camera when asked. On the first open, **Your first room** comes up over Home: start from one of its Start buttons instead.
 
 **Record:**
 
