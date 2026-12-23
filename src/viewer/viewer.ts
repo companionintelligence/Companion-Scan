@@ -1134,9 +1134,34 @@ const cameraPathMaterial = new THREE.LineBasicMaterial({
 
 // ─── Renderer setup ──────────────────────────────────────────────────────────
 
+/**
+ * A browser that can't make the 3D view: WebGL switched off, or no graphics it will use. The spinner and the grey rows
+ * waiting for the place give way to why, as Explore says it in the same browser (src/explore/index.ts).
+ */
+function showNoWebGl(): void {
+  showLoading(false)
+  setText('toolbar-project-name', 'No Place open')
+  const rooms = document.getElementById('rooms-list')
+  rooms?.replaceChildren()
+  rooms?.removeAttribute('aria-busy')
+  for (const waiting of document.querySelectorAll('.ed-wait')) waiting.remove()
+  showPlaceholder(
+    'This browser can\'t show 3D',
+    'WebGL is off or not supported here. Turn on hardware acceleration in the browser\'s settings, or open the editor in another browser.',
+    undefined,
+    { failed: true },
+  )
+}
+
 function initRenderer(): void {
   const canvas = document.getElementById('viewer-canvas') as HTMLCanvasElement
-  renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false })
+  try {
+    renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false })
+  } catch (error) {
+    // Nothing else of the editor can start without it, so the start-up still stops here. The page says why first.
+    showNoWebGl()
+    throw error
+  }
   renderer.localClippingEnabled = true
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
   renderer.shadowMap.enabled = true
