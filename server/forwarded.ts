@@ -31,11 +31,16 @@
  *    (host_check.ts). One it does not answer to is set aside, with one log line for each such name, and the origin is
  *    the request's own scheme and Host. With no X-Forwarded-Host the origin is the Host under the forwarded scheme.
  *
- * Vite keeps a client's own X-Forwarded-Host, and adds to a client's X-Forwarded-For and -Proto, so vite.config.ts drops
- * the client's copies before Vite writes its own. On a Hub's Private VPN path, `tailscale serve` reaches the container
- * from an address in neither set: there the headers are ignored and every tailnet visitor is the sidecar's address. A
- * narrower answer, never a spoofable one, as CI-Hub puts it. A Hub sets APP_BASE_URL for the app, so the addresses
- * sign-in sends people to do not depend on the headers there.
+ * Vite keeps a client's own X-Forwarded-Host and adds to a client's X-Forwarded-For and -Proto, so vite.config.ts drops
+ * the client's copies of -Host and -Proto before Vite writes its own. It moves the client's X-Forwarded-For into
+ * CALLER_FORWARDED_FOR. Through Vite the walk above sees the address Vite's caller connected from. It reads on into
+ * what that caller wrote only when the caller is a proxy listed in HUB_TRUSTED_PROXY_CIDRS. A caller on this machine,
+ * such as a tunnel, is not read on past: it may be a relay that names no client (a TCP port forward, or Funnel's TCP
+ * mode), whose client would then choose its own budget and the address the approval page names. Every such caller is
+ * its own address, as a request straight to this port is. On a Hub's Private VPN path, `tailscale serve` reaches the
+ * container from an address in neither set: there the headers are ignored and every tailnet visitor is the sidecar's
+ * address. A narrower answer, never a spoofable one, as CI-Hub puts it. A Hub sets APP_BASE_URL for the app, so the
+ * addresses sign-in sends people to do not depend on the headers there.
  *
  * Tests: tests/unit/server/forwarded.test.ts (the rules, with the peer given), sign_in_vite_server.test.ts (the real
  * server behind the real Vite, `vite` and `vite preview`), forwarded_server.test.ts (the real server reached from
@@ -52,6 +57,24 @@ export const TRUSTED_PROXIES_VARIABLE = 'HUB_TRUSTED_PROXY_CIDRS'
 
 /** The most X-Forwarded-For entries the walk looks at. A real chain is two or three hops long. */
 const MAX_HOPS = 16
+
+/**
+ * The header Vite puts the X-Forwarded-For its caller sent in, after it deletes any copy the caller sent of this one
+ * (vite.config.ts, which spells the name itself). Vite then writes X-Forwarded-For as the caller's address alone, so a
+ * relay on this machine that names no client cannot pass on a list its own client wrote. The walk reads this header only
+ * past a caller listed in HUB_TRUSTED_PROXY_CIDRS. public_gate.ts reads it only to refuse, whatever the walk says.
+ * The desktop app's phone server moves the list its own caller sent into this header the same way
+ * (desktop/src-tauri/src/phone_server.rs).
+ */
+export const CALLER_FORWARDED_FOR = 'x-scan-caller-forwarded-for'
+
+/**
+ * The header Vite keeps a CALLER_FORWARDED_FOR its caller sent in, in place of dropping it (vite.config.ts). The caller
+ * is then a relay in front of Vite that moved its own caller's list, such as the desktop app's phone server on this
+ * machine, or it wrote the header itself. The walk never reads it, so it chooses no address. public_gate.ts reads it
+ * only to refuse.
+ */
+export const RELAYED_FORWARDED_FOR = 'x-scan-relayed-forwarded-for'
 
 /** The proxies whose X-Forwarded-* headers this server believes. */
 export interface TrustedProxies {
@@ -127,6 +150,12 @@ export interface ForwardedRequest {
   trusted: boolean
   /** The client's address: the peer's own, or from a trusted peer the nearest untrusted entry of X-Forwarded-For. */
   clientAddress: string
+  /**
+   * Every address this reading believed, nearest first: the peer, then each X-Forwarded-For entry the walk took, and
+   * past a listed caller of Vite each CALLER_FORWARDED_FOR entry, so the last is `clientAddress`. From an untrusted peer,
+   * the peer alone. The public gate wants all of them private.
+   */
+  chain: string[]
   /**
    * True when the walk stopped at a proxy before it reached a client (above): at a loopback entry after a hop on another
    * machine, at an entry that is the address of the proxy that wrote it, or at an entry that is not an address. So
@@ -208,25 +237,37 @@ export function readForwarded(
   const own = ownOrigin(url, request.header('host'))
   const peer = request.peer
   if (!proxies.trusts(peer)) {
-    return { peer, trusted: false, clientAddress: peer, stoppedAtProxy: false, https: ownHttps, origin: own, forwardedOrigin: false, refusedHost: null }
+    return { peer, trusted: false, clientAddress: peer, chain: [peer], stoppedAtProxy: false, https: ownHttps, origin: own, forwardedOrigin: false, refusedHost: null }
   }
 
   let clientAddress = peer
+  const chain = [peer]
+  let left = MAX_HOPS
   // Whether every hop so far, the peer first, was loopback: then a loopback entry is this machine (above).
   let onThisMachine = isLoopbackAddress(peer)
   let stoppedAtProxy = false
-  const hops = (request.header('x-forwarded-for') ?? '').split(',').map((part) => part.trim()).filter((part) => part !== '')
-  for (const hop of hops.reverse().slice(0, MAX_HOPS)) {
-    const address = entryAddress(hop)
-    const loopback = address !== null && isLoopbackAddress(address)
-    // `clientAddress` is still the hop that wrote this entry: a proxy whose client was its own address is its own machine.
-    if (address === null || (loopback && !onThisMachine) || (!loopback && sameAddress(address, clientAddress))) {
-      stoppedAtProxy = true
-      break
+  /** Walks one comma-separated list back from its last entry. True when every entry was a trusted proxy's address. */
+  const walk = (value: string | undefined): boolean => {
+    const hops = (value ?? '').split(',').map((part) => part.trim()).filter((part) => part !== '')
+    for (const hop of hops.reverse()) {
+      const address = left-- > 0 ? entryAddress(hop) : null
+      const loopback = address !== null && isLoopbackAddress(address)
+      // `clientAddress` is still the hop that wrote this entry: a proxy whose client was its own address is its own machine.
+      if (address === null || (loopback && !onThisMachine) || (!loopback && sameAddress(address, clientAddress))) {
+        stoppedAtProxy = true
+        return false
+      }
+      onThisMachine = loopback
+      clientAddress = address
+      chain.push(address)
+      if (!proxies.trusts(address)) return false
     }
-    onThisMachine = loopback
-    clientAddress = address
-    if (!proxies.trusts(address)) break
+    return true
+  }
+  // Vite on this machine moves the list its caller sent into CALLER_FORWARDED_FOR and writes the caller's address alone
+  // (above). The walk reads on into that list only when the caller is a proxy listed in HUB_TRUSTED_PROXY_CIDRS.
+  if (walk(request.header('x-forwarded-for')) && isLoopbackAddress(peer) && chain.length > 1 && !isLoopbackAddress(clientAddress)) {
+    walk(request.header(CALLER_FORWARDED_FOR))
   }
 
   const proto = lastEntry(request.header('x-forwarded-proto'))?.toLowerCase() ?? null
@@ -237,18 +278,18 @@ export function readForwarded(
   const forwardedHost = lastEntry(request.header('x-forwarded-host'))
   if (forwardedHost !== null) {
     if (hostOfHeader(forwardedHost) === null || !isAllowedHost(forwardedHost, hosts)) {
-      return { peer, trusted: true, clientAddress, stoppedAtProxy, https, origin: own, forwardedOrigin: false, refusedHost: forwardedHost }
+      return { peer, trusted: true, clientAddress, chain, stoppedAtProxy, https, origin: own, forwardedOrigin: false, refusedHost: forwardedHost }
     }
     try {
-      return { peer, trusted: true, clientAddress, stoppedAtProxy, https, origin: new URL(`${scheme}//${forwardedHost}`).origin, forwardedOrigin: true, refusedHost: null }
+      return { peer, trusted: true, clientAddress, chain, stoppedAtProxy, https, origin: new URL(`${scheme}//${forwardedHost}`).origin, forwardedOrigin: true, refusedHost: null }
     } catch {
-      return { peer, trusted: true, clientAddress, stoppedAtProxy, https, origin: own, forwardedOrigin: false, refusedHost: forwardedHost }
+      return { peer, trusted: true, clientAddress, chain, stoppedAtProxy, https, origin: own, forwardedOrigin: false, refusedHost: forwardedHost }
     }
   }
-  if (forwardedScheme === null) return { peer, trusted: true, clientAddress, stoppedAtProxy, https, origin: own, forwardedOrigin: false, refusedHost: null }
+  if (forwardedScheme === null) return { peer, trusted: true, clientAddress, chain, stoppedAtProxy, https, origin: own, forwardedOrigin: false, refusedHost: null }
   const sameHost = new URL(own)
   sameHost.protocol = scheme
-  return { peer, trusted: true, clientAddress, stoppedAtProxy, https, origin: sameHost.origin, forwardedOrigin: true, refusedHost: null }
+  return { peer, trusted: true, clientAddress, chain, stoppedAtProxy, https, origin: sameHost.origin, forwardedOrigin: true, refusedHost: null }
 }
 
 /** The log line for a trusted proxy's X-Forwarded-Host naming a host this server does not answer to. */
