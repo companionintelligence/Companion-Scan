@@ -25,7 +25,7 @@ dev — no HMR, faster loads.
 ## One-time setup
 
 ```bash
-# 0. Prereqs: node ≥26.13 (nvm install 26.13.1), tailscale up, and lingering so
+# 0. Prereqs: node ≥26.13 (nvm install 26.15.1), tailscale up, and lingering so
 #    user services run without a login session:
 sudo loginctl enable-linger $USER
 
@@ -52,9 +52,14 @@ The installer:
 
 **A box installed before wave 18** (when the server ran on Deno) still has a `cscan-server` unit
 that starts the `deno` binary, and that unit fails on its next restart. Re-run the installer under
-Node 26 (`nvm use 26.13.1`, then `scripts/install-services.sh`), after `npm ci`. It rewrites the
+Node 26 (`nvm install 26.15.1`, then `scripts/install-services.sh`), after `npm ci`. It rewrites the
 units in `~/.config/systemd/user/`, reloads systemd and keeps the existing `~/.config/cscan/env`. A unit
 that is already running is not restarted by it: `systemctl --user restart cscan-server`.
+
+**When you change the Node version**, also change the Node folder in the `PATH=` line of
+`~/.config/cscan/env`, which the installer keeps, then restart both services:
+`systemctl --user restart cscan-server cscan-web`. The web service and the Node scripts the server
+starts find Node through that line.
 
 ## Configuration
 
@@ -287,7 +292,7 @@ server is back once you log in, not before. Until S-05 of the 2026-12-02 iOS rev
 only, and on a Mac nothing started the server again or renewed its certificate.
 
 ```bash
-# 0. Prereqs: Node from nvm (nvm install 26.13.1, the version in .node-version), npm ci in the repo, and the
+# 0. Prereqs: Node from nvm (nvm install 26.15.1, the version in .node-version), npm ci in the repo, and the
 #    Tailscale app logged in, with HTTPS certificates on for the tailnet. Keep the repo out of ~/Documents,
 #    ~/Desktop, ~/Downloads and iCloud Drive: macOS keeps a process launchd starts out of those folders.
 ollama list                                               # the models this Mac has pulled

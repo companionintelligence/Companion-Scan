@@ -6,6 +6,7 @@ import { assert, assertEquals } from './assert.ts'
 import {
   appendClientLog,
   CLIENT_LOG_DEFAULT_MAX_ENTRIES,
+  CLIENT_LOG_LEVEL_MAX_CHARS,
   CLIENT_LOG_MAX_BODY_BYTES,
   CLIENT_LOG_MSG_MAX_CHARS,
   CLIENT_LOG_STACK_MAX_CHARS,
@@ -77,6 +78,7 @@ const REQUEST = { now: 1000, ua: undefined, ip: '7' }
 test('the documented limits are the values the route enforces', () => {
   assertEquals(CLIENT_LOG_DEFAULT_MAX_ENTRIES, 50, 'the phone relay buffers 50 entries per flush')
   assertEquals(CLIENT_LOG_MAX_BODY_BYTES, 16_384)
+  assertEquals(CLIENT_LOG_LEVEL_MAX_CHARS, 16)
   assertEquals(CLIENT_LOG_MSG_MAX_CHARS, 1000)
   assertEquals(CLIENT_LOG_STACK_MAX_CHARS, 2000)
   assertEquals(CLIENT_LOG_UA_MAX_CHARS, 256)
@@ -87,6 +89,11 @@ test('a message is kept to 1000 characters and a stack trace to 2000', () => {
   const record = clientLogRecord({ msg: 'm'.repeat(5000), stack: 's'.repeat(5000) }, REQUEST)
   assertEquals(record.msg.length, CLIENT_LOG_MSG_MAX_CHARS)
   assertEquals(record.stack?.length, CLIENT_LOG_STACK_MAX_CHARS)
+})
+
+test('a level is kept to 16 characters while the levels the relays send are kept whole', () => {
+  assertEquals(clientLogRecord({ level: 'L'.repeat(5000) }, REQUEST).level, 'L'.repeat(CLIENT_LOG_LEVEL_MAX_CHARS))
+  for (const level of ['log', 'warn', 'error']) assertEquals(clientLogRecord({ level }, REQUEST).level, level)
 })
 
 test('the user agent is kept to 256 characters on every record, and a non-text one is dropped', () => {

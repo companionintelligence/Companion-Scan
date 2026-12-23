@@ -44,7 +44,7 @@ import { eventToast, MAP_NOTE, mountCamera, walkThings, type CameraState } from 
 import { mountRescanGuide } from '../../../src/ui/fp/rescan-guide.ts'
 import { CAMERA_COPY, contextText, thingsLabel, timerLabel, timerText } from '../../../src/ui/fp/camera-copy.ts'
 import { canonicalRoom } from '../../../src/ui/fp/footprint-rooms.ts'
-import { asDocument, fake, FakeDocument, FakeHistory, type FakeElement } from '../../support/fake-dom.ts'
+import { asDocument, fake, FakeDocument, FakeEvent, FakeHistory, type FakeElement } from '../../support/fake-dom.ts'
 
 // ── The coach's words and order ─────────────────────────────────────────────────────────────────────────────────────
 
@@ -672,6 +672,38 @@ test('the phone and in-headset prompts distinguish missing image angles from mea
   assert.equal(q('#room-plane-counts').textContent, coverage.summary)
   assert.equal(doc.querySelector('.fp-cam-map .fp-room-planes')!.textContent, coverage.summary)
   assert.match(doc.querySelector('.fp-room-angles')!.textContent!, /Level 0\/8/)
+})
+
+test('List ignores drags, cancelled touches, a second finger, and a changed walk', () => {
+  const { doc, hud, q } = mounted()
+  const tag = { key: 'bag-1', kind: 'bag', unplaced: false, unsure: true, observedIndex: 1 }
+  const sample = { scope: 'park', tracking: true, tags: [tag], gap: null, captureIndex: 1, seen: 1 }
+  const opened: string[][] = []
+  const guide = mountRescanGuide(hud.element, () => sample, () => {}, keys => opened.push(keys))
+  guide.start('bag')
+  const step = q('.fp-guide-step')
+  asDocument(doc).elementFromPoint = () => step as unknown as HTMLElement
+  const finger = { identifier: 1, clientX: 20, clientY: 20 }
+  const down = () => step.dispatchEvent(new FakeEvent('touchstart', { touches: [finger] }))
+  const up = () => step.dispatchEvent(new FakeEvent('touchend', { cancelable: true, touches: [], changedTouches: [finger] }))
+  down()
+  step.dispatchEvent(new FakeEvent('touchmove', { touches: [{ ...finger, clientX: 80 }] }))
+  up()
+  down()
+  step.dispatchEvent(new FakeEvent('touchcancel'))
+  up()
+  down()
+  doc.fire('touchstart', { touches: [finger, { ...finger, identifier: 2 }] })
+  doc.fire('touchend', { touches: [finger] })
+  up()
+  down()
+  sample.scope = 'next walk'
+  up()
+  assert.deepEqual(opened, [])
+  guide.start('bag')
+  down()
+  assert.equal(up(), false) // preventDefault consumes the compatibility click
+  assert.deepEqual(opened, [['bag-1']])
 })
 
 test('immersive Find uses the current card and never asks a camera-less wearer for photos', () => {

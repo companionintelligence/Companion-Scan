@@ -28,7 +28,7 @@ where it looked would have cost the same hours in a nicer format.
 
 The **VERIFIED** rows below for Linux x86_64 all come from one host, probed on 2026-08-30, when
 the server and this report still ran on Deno. Since wave 18 the report runs on Node and its first
-line names the Node version (`node 26.13.1`) where this one names Deno's:
+line names the Node version (`node 26.15.1`) where this one names Deno's:
 
 > Ubuntu 26.04.1 LTS, Linux 7.0.0-30-generic x86_64, Deno 2.9.5,
 > NVIDIA GeForce RTX 4080 Laptop GPU, driver 610.57.04, 12282 MiB.

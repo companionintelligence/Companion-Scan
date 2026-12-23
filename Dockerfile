@@ -6,7 +6,7 @@
 # HTTPS 8443 for phones, whose browsers give a page the camera only over HTTPS.
 
 # Stage 1 — build the static viewer bundle (vite)
-FROM node:26-alpine AS web
+FROM node:26.15.1-alpine AS web
 WORKDIR /web
 COPY package.json package-lock.json ./
 RUN npm ci --no-audit --no-fund --ignore-scripts
@@ -36,7 +36,7 @@ RUN node scripts/copy-draco.mjs && node scripts/copy-ort-wasm.mjs && npx vite bu
 
 # Stage 2 — the API server, on Node 26 (the version .node-version names; see ADR 0016)
 # Debian, not Alpine: onnxruntime-node ships glibc builds only.
-FROM node:26-trixie-slim
+FROM node:26.15.1-trixie-slim
 WORKDIR /app
 
 # ffmpeg powers the /ingest-video and /ingest-photos routes (server/main.ts

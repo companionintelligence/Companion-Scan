@@ -98,6 +98,7 @@ export class RecognitionPool {
   private previewReady = false
   private previews = 0
   private active = 0
+  private saved = 0
 
   constructor(engine: Pick<InferenceEngine, 'infer' | 'mode' | 'compact' | 'inFlight'>, env: Env,
     connect: () => Promise<Worker> = () => burstEngine(env)) {
@@ -159,7 +160,10 @@ export class RecognitionPool {
   get backgroundAvailable(): number {
     const capacity = this.capabilities().inferenceConcurrency
     if (capacity === 1) return this.primary.inFlight || this.active ? 0 : 1
-    return Math.max(0, capacity - (capacity >= 4 ? 2 : 1) - this.active)
+    // A phone already using a live slot doesn't consume a second slot from
+    // the saved-frame quota. Extra live requests still reduce total capacity.
+    const quota = capacity - (capacity >= 4 ? 2 : 1)
+    return Math.max(0, Math.min(capacity - this.active, quota - this.saved))
   }
 
   /** Recheck at dispatch. Never queue photos in memory behind a phone. */
@@ -179,6 +183,8 @@ export class RecognitionPool {
     if (this.slots === 1) return this.primary.infer(bytes, request)
     if (this.active >= this.slots) throw new InferenceBusyError('Recognition is busy')
     this.active++
+    const saved = request.questFrame === true
+    if (saved) this.saved++
     try {
       void this.warm()
       const worker = this.worker
@@ -199,6 +205,9 @@ export class RecognitionPool {
         if (Date.now() - started >= MAX_FALLBACK_DELAY_MS) throw error
         return await this.primary.infer(bytes, request)
       }
-    } finally { this.active-- }
+    } finally {
+      this.active--
+      if (saved) this.saved--
+    }
   }
 }

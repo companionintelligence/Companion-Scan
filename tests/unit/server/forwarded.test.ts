@@ -15,14 +15,17 @@ import { Hono } from 'hono'
 import { test } from 'node:test'
 import { assert, assertEquals, assertMatch, assertStringIncludes } from './assert.ts'
 import {
+  CALLER_FORWARDED_FOR,
   forwardedView,
   ignoredProxiesLine,
   readForwarded,
+  refusedForwardedHostLine,
   signInAddressWarning,
   TRUSTED_PROXIES_VARIABLE,
   trustedProxies,
 } from '../../../server/forwarded.ts'
 import { hostAllowlist, hubAllowedHosts } from '../../../server/host_check.ts'
+import { isFromInternet } from '../../../server/public_gate.ts'
 import { registerPortalAuth, SESSION_COOKIE, signSession, type PortalAuthConfig } from '../../../server/portal_auth.ts'
 import { serveFetch } from './http_server.ts'
 
@@ -51,6 +54,9 @@ function headers(values: Record<string, string>): (name: string) => string | und
   const lower = Object.fromEntries(Object.entries(values).map(([name, value]) => [name.toLowerCase(), value]))
   return (name) => lower[name.toLowerCase()]
 }
+
+/** The header Vite keeps a moved list its own caller sent in (forwarded.ts RELAYED_FORWARDED_FOR), spelled out as Vite spells it. */
+const RELAYED = 'x-scan-relayed-forwarded-for'
 
 /** What a client sends to make itself look like someone else, somewhere else, over HTTPS. */
 const FORGED = {
@@ -163,6 +169,12 @@ test('a forwarded host this server does not answer to is set aside, with one log
   assertEquals(view.read(request('box.tail1234.ts.net:5173')).origin, 'https://box.tail1234.ts.net:5173')
 })
 
+test('the set-aside line escapes the C1 controls a forwarded host can carry, which JSON quoting leaves', () => {
+  const line = refusedForwardedHostLine('evil\u009b2J.example', '127.0.0.1')
+  assertStringIncludes(line, 'Set aside X-Forwarded-Host "evil\\u009b2J.example" from the proxy at 127.0.0.1')
+  assertEquals(line.includes('\u009b'), false, 'no raw CSI')
+})
+
 test('X-Forwarded-For is walked back from the peer past trusted proxies only, so an entry before the client is never read', () => {
   const proxies = trustedProxies(undefined)
   const client = (peer: string, forwardedFor: string) =>
@@ -180,6 +192,24 @@ test('X-Forwarded-For is walked back from the peer past trusted proxies only, so
   assertEquals(client('127.0.0.1', 'unknown'), '127.0.0.1')
   assertEquals(client('127.0.0.1', '198.51.100.9, garbage'), '127.0.0.1')
   assertEquals(client('127.0.0.1', ''), '127.0.0.1')
+})
+
+test('chain: every address the reading believed, from the peer back to the client (from an untrusted peer, that peer alone)', () => {
+  const proxies = trustedProxies('172.18.0.2/32')
+  const read = (peer: string, forwardedFor: string) =>
+    readForwarded({ peer, url: 'http://localhost:8000/', header: headers({ 'x-forwarded-for': forwardedFor }) }, proxies, TAILNET_HOSTS)
+  assertEquals(read('203.0.113.7', '127.0.0.1').chain, ['203.0.113.7'], 'an untrusted peer: its header is not read')
+  assertEquals(read('127.0.0.1', '').chain, ['127.0.0.1'])
+  // A proxy on this machine in front of the API, for an internet client, behind another proxy here.
+  assertEquals(read('127.0.0.1', '203.0.113.7,::1').chain, ['127.0.0.1', '::1', '203.0.113.7'])
+  // A caller that reached the proxy from an internet address and wrote 127.0.0.1 itself: the walk stops at the caller.
+  assertEquals(read('127.0.0.1', '127.0.0.1,198.51.100.9').chain, ['127.0.0.1', '198.51.100.9'])
+  assertEquals(read('127.0.0.1', '10.0.0.4, 172.18.0.2, ::ffff:127.0.0.1').chain, ['127.0.0.1', '::ffff:127.0.0.1', '172.18.0.2', '10.0.0.4'])
+  assertEquals(read('127.0.0.1', '198.51.100.9, garbage').chain, ['127.0.0.1'], 'an entry that is not an address ends it')
+  for (const forwardedFor of ['', '203.0.113.7,::1', '127.0.0.1,198.51.100.9', '10.0.0.4, 172.18.0.2']) {
+    const seen = read('127.0.0.1', forwardedFor)
+    assertEquals(seen.chain.at(-1), seen.clientAddress, `the last is the client: ${forwardedFor}`)
+  }
 })
 
 test('X-Forwarded-Proto: the last entry, the one the trusted proxy wrote, decides', () => {
@@ -349,6 +379,68 @@ test('device code: behind a trusted proxy each client has its own budget, and th
   const html = await page.text()
   assertMatch(html, /<dt>Asked from<\/dt><dd>100\.101\.102\.103<br>/, 'the phone that asked, not the proxy')
   assert(!html.includes('127.0.0.1'), 'the proxy\'s own address is not shown')
+})
+
+test('through Vite, the list its caller sent is walked only past a listed caller, so a relay on this machine chooses nothing', async () => {
+  // Vite writes X-Forwarded-For as its caller's address alone and moves what the caller sent to CALLER_FORWARDED_FOR.
+  const proxies = trustedProxies('192.168.1.2/32')
+  const read = (peer: string, forwardedFor: string, callerSent: string) =>
+    readForwarded({ peer, url: 'http://localhost:8000/', header: headers({ 'x-forwarded-for': forwardedFor, [CALLER_FORWARDED_FOR]: callerSent }) }, proxies, TAILNET_HOSTS)
+  const relay = read('127.0.0.1', '::1', '203.0.113.9')
+  assertEquals([relay.clientAddress, relay.chain], ['::1', ['127.0.0.1', '::1']], 'a tunnel or a relay on this machine is its own address')
+  assertEquals(read('127.0.0.1', '192.168.1.21', '10.0.0.4').clientAddress, '192.168.1.21', 'a caller on the LAN')
+  const listed = read('127.0.0.1', '192.168.1.2', '203.0.113.9, 10.0.0.4')
+  assertEquals([listed.clientAddress, listed.chain], ['10.0.0.4', ['127.0.0.1', '192.168.1.2', '10.0.0.4']], 'a listed proxy in front of Vite')
+  assertEquals(read('127.0.0.1', '192.168.1.2', '').clientAddress, '192.168.1.2', 'a listed proxy that names no one')
+  assertEquals(read('192.168.1.2', '192.168.1.2', '10.0.0.4').clientAddress, '192.168.1.2', 'only Vite on this machine sends the header')
+  assertEquals(read('203.0.113.7', '', '10.0.0.4').chain, ['203.0.113.7'], 'from an untrusted peer nothing is read')
+
+  // A relay on this machine whose client writes a new address each time still spends one budget. The approval page
+  // names the relay, as before Vite kept anything its caller wrote.
+  const app = signInApp(null)
+  const viaRelay = (wrote: string) => askForCode(app, '127.0.0.1', {
+    'x-forwarded-for': '::1', [CALLER_FORWARDED_FOR]: wrote, 'x-forwarded-proto': 'https', 'x-forwarded-host': 'box.tail1234.ts.net:5173',
+  }, 'http://localhost:8000')
+  const first = await viaRelay('203.0.113.1')
+  const code = await first.json() as { user_code: string }
+  for (let i = 2; i <= 20; i++) {
+    const res = await viaRelay(`203.0.113.${i}`)
+    assertEquals(res.status, 200, `request ${i}`)
+    await res.body?.cancel()
+  }
+  const over = await viaRelay('203.0.113.21')
+  assertEquals(over.status, 429, 'a new address in the list buys no new budget')
+  await over.body?.cancel()
+  const token = await signSession({ sub: 'portal-user-1', email: OWNER, name: 'Owner', exp: Math.floor(Date.now() / 1000) + 3600 }, SECRET)
+  const page = await app.request(`http://localhost:8000/authenticate/device?user_code=${code.user_code}`, {
+    headers: { cookie: `${SESSION_COOKIE}=${encodeURIComponent(token)}`, 'x-forwarded-for': '::1', 'x-forwarded-proto': 'https' },
+  }, from('127.0.0.1'))
+  assertMatch(await page.text(), /<dt>Asked from<\/dt><dd>::1<br>/, 'the relay, not the address its client wrote')
+})
+
+test('behind the desktop app\'s phone server, a moved list chooses no address and the public gate reads it to refuse', () => {
+  // The phone server writes X-Forwarded-For as the address that connected to it and moves the list its caller sent to
+  // CALLER_FORWARDED_FOR. A tunnel on the desktop reaches it from loopback.
+  const read = (peer: string, values: Record<string, string>, proxies = trustedProxies(undefined)) => {
+    const header = headers(values)
+    const seen = readForwarded({ peer, url: 'http://localhost:8000/', header }, proxies, TAILNET_HOSTS)
+    return { clientAddress: seen.clientAddress, chain: seen.chain, refused: isFromInternet({ req: { url: 'http://localhost:8000/', header } }, seen) }
+  }
+  // In front of Vite on the desktop. Vite moves the phone server's X-Forwarded-For to CALLER_FORWARDED_FOR and keeps the
+  // phone server's CALLER_FORWARDED_FOR, which names the tunnel's client, apart.
+  const viaVite = read('127.0.0.1', { 'x-forwarded-for': '127.0.0.1', [CALLER_FORWARDED_FOR]: '127.0.0.1', [RELAYED]: '203.0.113.7' })
+  assertEquals(viaVite, { clientAddress: '127.0.0.1', chain: ['127.0.0.1', '127.0.0.1'], refused: true }, 'phone server, then Vite')
+  // A Scan server on another machine that lists the desktop, behind a proxy on its own machine that appends.
+  const desktop = trustedProxies('100.101.102.103/32')
+  const listed = read('127.0.0.1', { 'x-forwarded-for': '127.0.0.1, 100.101.102.103', [CALLER_FORWARDED_FOR]: '203.0.113.7' }, desktop)
+  assertEquals(listed, { clientAddress: '127.0.0.1', chain: ['127.0.0.1', '100.101.102.103', '127.0.0.1'], refused: true }, 'a listed desktop')
+  const lan = read('127.0.0.1', { 'x-forwarded-for': '127.0.0.1, 100.101.102.103', [CALLER_FORWARDED_FOR]: '192.168.1.50' }, desktop)
+  assertEquals(lan, { clientAddress: '127.0.0.1', chain: ['127.0.0.1', '100.101.102.103', '127.0.0.1'], refused: false }, 'the same, for a LAN visitor')
+  // A listed caller in front of Vite has its CALLER_FORWARDED_FOR walked, as before. What Vite kept apart never is.
+  const vite = trustedProxies('192.168.1.2/32')
+  assertEquals(read('127.0.0.1', { 'x-forwarded-for': '192.168.1.2', [CALLER_FORWARDED_FOR]: '10.0.0.4', [RELAYED]: '10.0.0.9' }, vite).clientAddress, '10.0.0.4')
+  assertEquals(read('127.0.0.1', { 'x-forwarded-for': '192.168.1.2', [RELAYED]: '10.0.0.9' }, vite).clientAddress, '192.168.1.2', 'a list Vite kept apart')
+  assertEquals(read('127.0.0.1', { 'x-forwarded-for': '::1', [RELAYED]: '10.0.0.9' }).clientAddress, '::1', 'and from an unlisted caller')
 })
 
 test('oidc: through a trusted proxy the redirect_uri is the page origin and the handshake cookies are Secure; from any other peer neither', async () => {

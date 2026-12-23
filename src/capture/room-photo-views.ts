@@ -1,5 +1,5 @@
 import { projectToFrame } from '../shared/frame-projection.ts'
-import { rescanPatches, type PhotoLens } from './rescan-patches.ts'
+import { openingAt, rescanPatches, type PhotoLens } from './rescan-patches.ts'
 import type { ScenePlane } from '../world/types.ts'
 import { blockedByDepth, type CoverageDepth } from './coverage-depth.ts'
 import { motionBlurLimitPx } from './frame-image.ts'
@@ -9,6 +9,8 @@ import type { ScaleMode } from '../world/scale-mode'
 
 /** Acknowledged frame metadata only. A pose, a queued upload and a measured plane are different evidence. */
 export interface AcceptedView {
+  /** Zero-based saved keyframe index. The editor displays this plus one. */
+  index?: number
   /** Local camera request order. Present only on a live acknowledgement. */
   requested?: number
   pose: Pose
@@ -171,8 +173,12 @@ export class RoomPhotoViews {
   private metric = false
   private shifted = false
   private blurred = false
+  private acceptedPhotos = 0
+  private lastAcceptedAt = 0
 
   reset(): void {
+    this.acceptedPhotos = 0
+    this.lastAcceptedAt = 0
     this.lenses = []
     this.seenTargets.clear()
     this.missedTargets.clear()
@@ -186,7 +192,14 @@ export class RoomPhotoViews {
     this.metric = this.shifted = this.blurred = false
   }
 
-  accept(frame: AcceptedView, currentEpoch: number, run: string | null): void {
+  /** Acknowledgements on the local clock. A blurry upload counts as saved,
+   * though it cannot provide evidence for a particular surface. */
+  receipts(epoch: number, run: string | null, now = performance.now()) {
+    const acceptedPhotos = epoch === this.epoch && run === this.run ? this.acceptedPhotos : 0
+    return { acceptedPhotos, lastAcceptedAgeMs: acceptedPhotos ? Math.max(0, Math.round(now - this.lastAcceptedAt)) : null }
+  }
+
+  accept(frame: AcceptedView, currentEpoch: number, run: string | null, now = performance.now()): void {
     if (!Number.isSafeInteger(frame.epoch) || frame.epoch < 0 || frame.epoch !== currentEpoch ||
         (frame.arRunId ?? null) !== run) return
     if (this.epoch !== currentEpoch || this.run !== run) {
@@ -194,6 +207,8 @@ export class RoomPhotoViews {
       this.epoch = currentEpoch
       this.run = run
     }
+    this.acceptedPhotos++
+    this.lastAcceptedAt = now
     const ray = direction(frame.pose)
     const edge = frame.intrinsics && Math.max(frame.intrinsics.width, frame.intrinsics.height)
     // After retries the uploader may have sent a blurry fallback. Never credit it as a sharp view.
@@ -213,6 +228,7 @@ export class RoomPhotoViews {
         pose: { position: sample.position, rotation: { ...frame.pose.rotation } },
         intrinsics: { ...frame.intrinsics, ...(registered ? grid.lens : {}) },
         requested: frame.requested,
+        index: frame.index,
         ...(registered ? { grid } : {}),
       }
       if (this.lenses.length >= 128) this.lenses.splice(evictionIndex(this.lenses, lens), 1)
@@ -278,6 +294,7 @@ export class RoomPhotoViews {
       for (let i=0; i<4; i++) {
         const corner = p.outline[Math.floor(n*i/4)]
         const target = { x:.4*center.x+.6*corner[0], y:.4*center.y+.6*corner[1], z:.4*center.z+.6*corner[2] }
+        if (openingAt(planes,epoch,p,target)) continue
         const key = [label,target.x,target.y,target.z].join('/')
         if (this.seenTargets.has(key)) continue
         let obstructed = this.missedTargets.get(key) ?? false

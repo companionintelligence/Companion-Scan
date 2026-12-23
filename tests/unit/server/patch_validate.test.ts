@@ -503,6 +503,34 @@ test('metadata too long to read is not read: the scan is stored with a sidecar t
   assertEquals(rejectedTransformMessage(stored), over.rejected)
 })
 
+test('a sidecar the server prints from upload metadata is about as long as the metadata: nested lists are not indented into hundreds of megabytes', () => {
+  // 100 lists deep around 100,000 numbers: about 200,000 characters. Printed with an indent, every number sits on a line
+  // of its own behind 200 spaces, which comes to some 20 million.
+  const nested = `${'['.repeat(100)}[${'0,'.repeat(99_999)}0]${']'.repeat(100)}`
+  const raw = sidecar({ projectTransform: calibrated().slice(0, 15) }).replace(/\}$/, `,"nested":${nested}}`)
+  const result = sanitiseUploadMetadata(raw)
+  assertNotEquals(result.rejected, null)
+  assert(result.metadata.length <= raw.length + 1000, `${result.metadata.length} characters stored for ${raw.length} sent`)
+  const stored = JSON.parse(result.metadata) as Record<string, unknown>
+  assertEquals(stored['projectTransform'], null)
+  assertEquals(stored['detectionCount'], 4, 'the scan\'s other facts are kept')
+})
+
+test('a printed sidecar longer than the bound is not kept: the scan gets the sidecar of metadata too long to check', () => {
+  // A number written short prints long: 1e20 is printed as 100000000000000000000, four times the characters.
+  const count = Math.floor((MAX_CHECKED_METADATA_CHARS - 100) / 5)
+  const numbers = `[${'1e20,'.repeat(count - 1)}1e20]`
+  // Printed when the transform is set aside, when the server takes out a key only it may write and when the text would be
+  // kept as sent: withOwner and a move to a Place print a kept sidecar again.
+  for (const raw of [`{"projectTransform":[1,2,3],"n":${numbers}}`, `{"syncPointStatus":"saved","n":${numbers}}`, `{"projectId":"p","n":${numbers}}`]) {
+    assert(raw.length <= MAX_CHECKED_METADATA_CHARS, 'the metadata itself is short enough to read')
+    const result = sanitiseUploadMetadata(raw)
+    assertStringIncludes(result.rejected ?? '', 'too long')
+    assert(result.metadata.length < 1000, 'the printed text is not stored')
+    assertEquals(rejectedTransformMessage(JSON.parse(result.metadata) as Record<string, unknown>), result.rejected)
+  }
+})
+
 test('a reason that the sidecar no longer gives is cleared from the stored row, not left standing', () => {
   // refreshWorldScans lays the fresh manifest over the stored row: { ...scan, ...next }.
   const stored = { scanId: 'scan-a', projectTransformRejected: 'The scan would be skewed.' }

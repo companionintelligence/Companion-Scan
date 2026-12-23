@@ -5,7 +5,9 @@
  * Node-API-free like the rest of server/world/ (ADR 0004): the one thing here that is not a plain function, the Hono app, is a
  * type, and everything server/main.ts owns (the Places registry and its mutation queue, the size-capped body reader, the stored
  * scans and the sidecar readers) is handed in. It is `registerMemoryPush`'s shape (server/memory_push.ts), and the routes are
- * behind the guard every `/projects` path is behind: server/main.ts registers that guard before it calls this.
+ * behind the guard every `/projects` path is behind: server/main.ts registers that guard before it calls this. The two writes
+ * also ask for an editor of the Place's own world (`editorDenial`, main.ts's `worldEditorDenial`) before the body is read: a
+ * viewer, commenter or scanner token is a 403. With strict world auth on, a request with no token is a 401.
  *
  *  - `PUT`: the body is `{ georeference, expectedVersion }`, accepted only when `expectedVersion` is the version the Place holds
  *    (200 `{ georefVersion, georeference }`), else 409 `{ current }` and nothing changes, and 400 carries the validator's reasons
@@ -18,7 +20,7 @@
  *    estimate the Place location panel offers. Read-only and approximate (./georef_seed.ts): it writes nothing, and a record made
  *    from it is not confirmed.
  */
-import type { Hono } from 'hono'
+import type { Context, Hono } from 'hono'
 import type { Project } from '../../src/world/types.ts'
 import { placeGeorefVersion } from '../../src/world/georef.ts'
 import { applyGeoreferenceClear, applyGeoreferenceWrite, georeferenceHistoryOf } from './georef_write.ts'
@@ -32,6 +34,8 @@ export interface GeoreferenceRouteDeps {
   /** The Places registry's mutation queue: the read and the write are one step. */
   mutateProjects: <T>(mutator: (projects: Project[]) => { result: T; save: boolean } | Promise<{ result: T; save: boolean }>) => Promise<T>
   loadProjects: () => Promise<Project[]>
+  /** The refusal, or null, for a caller that would change the Place `projectId`: it must be an editor of the Place's world. */
+  editorDenial: (c: Context, projectId: string) => Promise<Response | null>
   /** The stored scans whose sidecar names this Place. */
   scansOfPlace: (projectId: string) => Promise<SeedScan[]>
   seedHost: SeedHost
@@ -39,6 +43,8 @@ export interface GeoreferenceRouteDeps {
 
 export function registerGeoreferenceRoutes(app: Hono, deps: GeoreferenceRouteDeps): void {
   app.put('/projects/:id/georeference', async (c) => {
+    const denied = await deps.editorDenial(c, c.req.param('id'))
+    if (denied) return denied
     const raw = await deps.readTextCapped(c.req.raw, deps.maxBodyBytes)
     if (raw === null) return c.json({ error: 'Place is too large' }, 413)
     let parsed: unknown = null
@@ -51,6 +57,8 @@ export function registerGeoreferenceRoutes(app: Hono, deps: GeoreferenceRouteDep
   })
 
   app.delete('/projects/:id/georeference', async (c) => {
+    const denied = await deps.editorDenial(c, c.req.param('id'))
+    if (denied) return denied
     const raw = await deps.readTextCapped(c.req.raw, deps.maxBodyBytes)
     if (raw === null) return c.json({ error: 'Place is too large' }, 413)
     let parsed: unknown = null

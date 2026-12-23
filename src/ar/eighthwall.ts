@@ -33,6 +33,7 @@
  * starting a session at all until 2026-08-23.
  */
 import * as THREE from 'three'
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import type { ARProvider, BurstFrameListener, HitBurst, HitResult, Pose, RawFrame } from './provider'
 import { collectBurst } from './hit-burst.ts'
 import { isNativeShell } from '../shared/api-base.ts'
@@ -365,7 +366,8 @@ function findRealityObject(source: unknown, depth = 0): Record<string, unknown> 
 
 /**
  * The frame time of the frame a hook was given, in milliseconds, or the page clock for a hook that
- * carries none (the mock engine's). `frameStartResult.frameTime` is not in the documented field list
+ * carries none. The XR8 simulator supplies a clock tied to its scripted frames.
+ * `frameStartResult.frameTime` is not in the documented field list
  * (the documented timestamp is `videoTime`,
  * https://8thwall.org/docs/api/engine/camerapipelinemodule/onprocessgpu), so it is read only when it is a
  * finite number, taken to be seconds, and otherwise `performance.now()` is used. That a `frameTime` is
@@ -940,6 +942,10 @@ export class EighthWallProvider implements ARProvider, ImageHitTestContract {
     // across and left that line behind. Assign before the modules are
     // constructed below — XR8.Threejs.pipelineModule() reads it eagerly.
     ;(window as unknown as { THREE: typeof THREE }).THREE = THREE
+    // On a headset XR8.Threejs needs a GLTFLoader too. It looks at window.THREE.GLTFLoader (a module namespace cannot
+    // take one) and window.GLTFLoader. With neither set it appends a <script> from cdn.rawgit.com to this page, which
+    // would then run as the Scan origin. three.js's own loader, which the app already ships, stops that.
+    ;(window as unknown as { GLTFLoader: typeof GLTFLoader }).GLTFLoader = GLTFLoader
 
     XR8.addCameraPipelineModules([
       // Diagnostics first, so it is installed before anything can fail.

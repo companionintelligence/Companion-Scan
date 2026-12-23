@@ -18,11 +18,12 @@ export function mountRescanGuide(
   const doc = hud.ownerDocument
   const title = h(doc, 'strong', 'fp-guide-title')
   const detail = h(doc, 'span', 'fp-guide-detail')
+  const proof = h(doc, 'span', 'fp-guide-proof')
   const pause = h(doc, 'span', 'fp-guide-pause', {}, ['Guide paused. Follow the camera prompt.'])
   const step = h(doc, 'button', 'fp-guide-step', { type: 'button' })
   const dismiss = h(doc, 'button', 'fp-guide-stop', { type: 'button', 'aria-label': 'Dismiss guide' }, ['×'])
   const card = h(doc, 'section', 'fp-guide', { 'aria-label': 'Companion guide' }, [
-    h(doc, 'div', '', { role: 'status', 'aria-atomic': 'true' }, [title, detail, pause]), step, dismiss,
+    h(doc, 'div', '', { role: 'status', 'aria-atomic': 'true' }, [proof, title, detail, pause]), step, dismiss,
   ])
   card.hidden = true
   hud.append(card)
@@ -38,6 +39,7 @@ export function mountRescanGuide(
     card.classList.toggle('has-matches', matches.length > 0)
   }
   function close() {
+    clearPress()
     mark?.()
     targets.delete(card)
     guide = undefined
@@ -54,6 +56,14 @@ export function mountRescanGuide(
     if (view.target) targets.set(card, view.target)
     else targets.delete(card)
     setMatches(view.keys)
+    const evidence = view.evidence ?? ''
+    if (card.dataset.evidence !== evidence) {
+      card.dataset.evidence = evidence
+      proof.hidden = !evidence
+      proof.textContent = view.evidence ? ({
+        depth: 'Depth verified', angles: 'Two views', image: 'Photo only', object: 'Tag confirmed', map: 'Map only',
+      })[view.evidence] : ''
+    }
     if (title.textContent !== view.title) title.textContent = view.title
     if (detail.textContent !== view.detail) detail.textContent = view.detail
     next = view.done || view.nextTip
@@ -66,6 +76,7 @@ export function mountRescanGuide(
     const hideStep = !next && !skip && !matches.length
     if (step.hidden !== hideStep) step.hidden = hideStep
     if (card.hidden) card.hidden = false
+    return view.progress
   }
   function start(kind?: string) {
     const sample = read()
@@ -77,11 +88,50 @@ export function mountRescanGuide(
     guide?.next(skip)
     update()
   }
-  step.addEventListener('click', () => {
-    if (next || skip) return advance()
+  function openList() {
     update()
-    if (matches.length) list(matches)
-  })
+    if (!matches.length || next || skip) return
+    // WebKit doesn't focus a tapped button. Return here when the sheet closes.
+    step.focus({ preventScroll: true })
+    list(matches)
+  }
+  step.addEventListener('click', () => next || skip ? advance() : openList())
+  // A camera reframe can move List between finger-up and WebKit's emulated
+  // mouse click. Commit a single tap on release while it still hits List.
+  // Keep the native click path for keyboard, mouse, Skip and Next.
+  let press: { guide: RescanGuide; finger: Touch; cancelled: boolean } | undefined
+  function cancelTap() {
+    if (press) press.cancelled = true
+  }
+  function clearPress() {
+    if (!press) return
+    doc.removeEventListener('touchstart', cancelTap, true)
+    press = undefined
+  }
+  step.addEventListener('touchstart', event => {
+    const finger = event.touches[0]
+    if (!guide || next || skip || !matches.length || event.touches.length !== 1 || !finger) return
+    press = { guide, finger, cancelled: false }
+    // A second finger can land and lift elsewhere while this finger stays still.
+    doc.addEventListener('touchstart', cancelTap, { capture: true, passive: true, once: true })
+  }, { passive: true })
+  function sameTap(start: Touch, end: Touch | undefined) {
+    return end && start.identifier === end.identifier &&
+      Math.hypot(end.clientX - start.clientX, end.clientY - start.clientY) <= 10
+  }
+  step.addEventListener('touchmove', event => {
+    if (press && (event.touches.length !== 1 || !sameTap(press.finger, event.touches[0]))) cancelTap()
+  }, { passive: true })
+  step.addEventListener('touchcancel', clearPress)
+  step.addEventListener('touchend', event => {
+    const tap = press
+    clearPress()
+    if (!tap || !event.cancelable || event.defaultPrevented || event.touches.length) return
+    event.preventDefault() // Don't send a second click to the sheet or the camera behind it.
+    const end = event.changedTouches[0]
+    if (tap.cancelled || guide !== tap.guide || next || skip || !end || !sameTap(tap.finger, end)) return
+    if (doc.elementFromPoint(end.clientX, end.clientY) === step) openList()
+  }, { passive: false })
   dismiss.addEventListener('click', close)
   // The WebXR panel can request exactly the same local checks without opening a DOM dialog.
   card.addEventListener('scan:xr-guide', () => next || skip ? advance() : start())

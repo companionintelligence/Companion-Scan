@@ -3,6 +3,7 @@ import { z } from 'zod'
 import { briefKind, lookupKind, SCENE_TASKS, type SceneTask } from '../../src/shared/scene-tasks.ts'
 import type { sceneBrief } from '../agent_mcp/scene_brief.ts'
 import type { SceneHubTurn } from './hub.ts'
+import { liveCaptureSchema, liveDiagnostic, savedDiagnostic } from './capture.ts'
 
 const text = z.string().trim().min(1).max(1000)
 const question = z.object({
@@ -23,9 +24,11 @@ export const liveQuestion = question.extend({
   previousLive: z.strictObject({ observations, truncated: z.boolean() }).optional(),
   live: z.object({
     observations, tracking: z.boolean(), photos: count, truncated: z.boolean(),
+    capture: liveCaptureSchema.optional(),
     spatial: z.strictObject({ lookingAt: observedKind, selected: observedKind, held: observedKind }).optional(),
     planes: z.object({ floors: count, walls: count, ceilings: count }).strict().nullable(),
   }).strict().refine(v => v.tracking || !v.planes)
+    .refine(v => v.tracking || !['angles', 'support'].includes(v.capture?.state ?? ''))
     .refine(v => !v.spatial || (v.tracking && Object.values(v.spatial).every(kind =>
       kind !== 'object' && v.observations.some(o => o.kind === kind)))),
 })
@@ -108,8 +111,10 @@ export function savedFacts(brief: Brief, scans: number, index: Live['observation
   ]
   return {
     source: 'Saved scene', evidence, available: ['things', 'plan', 'photos'] as View[], index,
+    diagnostic: savedDiagnostic(brief.capture),
     context: { source: 'saved', scans, task, inventory, dimensions, readiness, guidance, notes, views: ['things', 'plan', 'photos'] },
-    reads: { scene_inventory: inventory, scene_examples: examples, scene_dimensions: dimensions, capture_gaps: readiness },
+    reads: { scene_inventory: inventory, scene_examples: examples, scene_dimensions: dimensions,
+      capture_gaps: { ...readiness, ...(brief.capture ? { next: brief.capture.next } : {}) } },
   }
 }
 
@@ -124,7 +129,8 @@ const liveGuidance: Record<SceneTask, string> = {
   recipes: 'Check ingredients and allergies with the person. After confirmation, suggest a short recipe using only the ingredients they confirmed. Do not infer edibility or freshness from a label.',
 }
 export function liveFacts(live: Live, task: SceneTask, question = '') {
-  const { observations: all, truncated, spatial: focus, ...coverage } = live
+  const { observations: all, truncated, spatial: focus, capture, ...coverage } = live
+  const diagnostic = liveDiagnostic(live.tracking, capture)
   // A small model can repeat tentative names even when explicitly told to omit
   // them. For verse, remove them from every read path, including find_kind.
   const verse = task === 'garden' && /\b(poem|poetry|haiku|verse|sonnet|limerick)\b/i.test(question)
@@ -133,7 +139,8 @@ export function liveFacts(live: Live, task: SceneTask, question = '') {
   const inventory = { observations, truncated }
   const review = observations.filter(row => row.uncertain)
     .map(row => row.kind + ' (' + row.uncertain + ' of ' + row.count + ')')
-  const gaps = { ...coverage, next: !live.tracking ? 'Recover tracking first.' : !live.planes ? 'Surface coverage unknown.'
+  const gaps = { ...coverage, next: capture && (capture.state !== 'unknown' || diagnostic.needsPose) ? diagnostic.next
+    : !live.tracking ? 'Recover tracking first.' : !live.planes ? 'Surface coverage unknown.'
     : !live.planes.floors ? 'Include the floor.' : !live.planes.ceilings ? 'Include the ceiling.'
     : !live.planes.walls ? 'Include the walls.' : 'Check corners and unobserved areas.' }
   const evidence = [
@@ -147,7 +154,7 @@ export function liveFacts(live: Live, task: SceneTask, question = '') {
     ...(truncated ? ['Partial list'] : []),
   ]
   return {
-    source: 'Live walk', evidence, available: ['things', 'more', 'guide'] as View[], index: observations,
+    source: 'Live walk', evidence, diagnostic, available: ['things', 'more', 'guide'] as View[], index: observations,
     context: { source: 'live', task, inventory, coverage: gaps, guidance: liveGuidance[task],
       ...(spatial ? { spatial, spatialBasis: 'Current turn only. lookingAt is a centered tag, not eye tracking. selected is a selection. held is a user declaration. Never infer a grip from a label.' } : {}),
       ...(review.length ? { needsVerification: 'Uncertain subset of the totals above. Check the labels before use: ' + review.join(', '),

@@ -255,3 +255,27 @@ test('mask transfers are limited to sixteen photos and one bounded response', as
   assert.equal(await dispatch('masks', {}, [], root), null)
   assert.deepEqual(readRoster(JSON.stringify([{ ...worker, stages: ['masks'] }]))[0].stages, ['masks'])
 })
+
+test('a new camera direction reaches the mask peer without labels, poses or session metadata', async t => {
+  const { pooledMaskSample } = await import('../../../server/indoor_sampling.ts')
+  const root = await scratch(t)
+  const peer = join(root, 'peer')
+  await mkdir(peer)
+  const rows = Array.from({length:9}, (_,index) => ({
+    file: 'kf-' + String(index).padStart(5,'0') + '.jpg', index, epoch:0, arRunId:'private-run',
+    pose:{rotation:index===5?{x:0,y:1,z:0,w:0}:{x:0,y:0,z:0,w:1}},
+    frameTags:index===7 ? [{label:'potted plant',confidence:0.42,bbox:[0,0,0.5,0.5]}] : [],
+  }))
+  await writeFile(join(root,'keyframes.jsonl'),rows.map(row=>JSON.stringify(row)).join('\n'))
+  for (const row of rows) await writeFile(join(root,row.file),Buffer.from([255,216,row.index,255,217]))
+  const selected = await pooledMaskSample(root,4,[],live)
+  assert.deepEqual(selected.attention,{rare:1,weak:1,directions:1})
+  const options = {engine:'rf-detr-seg-small',threshold:0.3}
+  const packet = await preparePacket('masks','inputs',options,selected.frames.map(name=>({name,path:join(root,name)})))
+  const stream = new PassThrough()
+  const [raw] = await Promise.all([buffer(stream),packet.send(stream,live)])
+  const result = await receivePacket(Readable.from([raw]),peer,'masks','inputs',live)
+  assert.deepEqual(result.options,options)
+  assert.deepEqual(result.files.map(f=>f.name), [0,5,7,8].map(i=>rows[i]!.file))
+  assert.doesNotMatch(raw.toString(),/private-run|potted plant|pose|attention/)
+})

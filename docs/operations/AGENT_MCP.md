@@ -1,6 +1,19 @@
 # Ask an agent about a scanned Place
 
-For the green orb in the scanner and editor, see [Ask Companion](SCENE_COMPANION.md). External agents use this MCP setup.
+For the green orb in the scanner and editor, see [Ask Companion](SCENE_COMPANION.md). For an external assistant, choose how much of your saved work it should be able to read.
+
+## Choose a connection
+
+| Task | Connection | Access boundary |
+| --- | --- | --- |
+| Search visits on one server in ChatGPT | [Companion Scan Library](SCAN_LIBRARY.md) | The signed-in account's current and future scans while connected. The operator and account holder must both allow photo reads. [Consent tests](../../tests/unit/server/library_login.test.ts) |
+| Check one office in Claude Code, Hermes, OpenClaw or OpenCode | [Private Place key](#connect-a-private-place) | One Place including future walks filed there. Choose facts or spatial data. Neither scope includes camera photos. [Key tests](../../tests/unit/server/agent_mcp_keys.test.ts) |
+| Ask ChatGPT which object types were tagged in the Game Room | [Inventory bridge](CHATGPT_BRIDGE.md) | Generic labels for one Place. The ChatGPT tab on the setup page prepares this connection. [Setup tests](../../tests/unit/node/agent_setup.test.ts) |
+| Review specific walks, plans and photos | [Selected evidence](SCAN_EVIDENCE.md) | An expiring export for ChatGPT or a local MCP client. Inspect the complete plan of each selected walk before sharing. [Export tests](../../tests/unit/server/scan_evidence.test.ts) |
+
+A prompt can narrow an answer. Only the connection limits which scans the assistant can request. See the [five-client check](../testing/SCAN_LIBRARY.md) for the difference between a direct connection and a test adapter.
+
+## Place endpoint
 
 The Scan server can answer an AI agent's questions about the owner's scanned Places over MCP: roughly how much floor a
 home has, whether it seats 30, what is made of wood or fabric, and what colour the furniture and walls are. The agent
@@ -51,7 +64,7 @@ its test (the same two tests).
 
 - An owner or editor sends `POST /worlds/<place>/members` with e.g. `{"days":7,"label":"Hermes","scope":"facts"}`. Choose `facts` or `spatial`. The response includes a single-use display of the bearer secret. Scan stores the SHA-256 digest. Only MCP reads accept the secret. Editor, session, photo and upload requests need separate credentials.
 - `GET /worlds/<place>/members` returns the preview and scoped key records without credentials. Last use records successful authentication. It is a bounded, in-process indicator that resets on restart.
-- An owner sends `POST /worlds/<place>/members/<memberId>/revoke`. Each request rechecks the credential. An expired or revoked key alone yields HTTP 401. A request containing multiple scoped keys uses the most restrictive data permissions. Use one per connection.
+- An owner sends `POST /worlds/<place>/members/<memberId>/revoke`. Each request rechecks the credential. An expired or revoked key alone yields HTTP 401. So does a key made by a signed-in account, or with a link such an account made, once a restart without that account on `PORTAL_OIDC_ALLOWED_EMAILS` has taken it off the allowlist (README, "Making a world and whose its tokens are"). A request containing multiple scoped keys uses the most restrictive data permissions. Use one per connection.
 - Compatibility grants omit `scope`. Legacy keys and share links use the old member rules. Avoid issuing either as an agent credential on a new installation.
 
 See `tests/unit/server/agent_mcp_keys.test.ts` and `tests/unit/server/agent_mcp_key_routes.test.ts`.
@@ -62,7 +75,7 @@ See `tests/unit/server/agent_mcp_keys.test.ts` and `tests/unit/server/agent_mcp_
 | --- | --- | --- |
 | Claude Code | `claude mcp add --transport http --scope user companion-scan <url> --header "Authorization: Bearer <key>"` | Yes: it connects from your computer |
 | Claude Desktop | `claude_desktop_config.json`, through the `mcp-remote` bridge (pinned to `mcp-remote@0.1.49`) | Yes. Claude's own custom connectors connect from Anthropic's servers and cannot |
-| ChatGPT | [Single-place OAuth bridge](CHATGPT_BRIDGE.md) with a dedicated expiring facts key. The UI issues a one-day key for object types. [Selected evidence](SCAN_EVIDENCE.md) has its own approval and expiry. | Yes, when the bridge can reach Scan and ChatGPT can reach the bridge over HTTPS. |
+| ChatGPT | The editor's ChatGPT tab prepares the [one-Place inventory](CHATGPT_BRIDGE.md) with a one-day facts key. [Library](SCAN_LIBRARY.md) and [selected evidence](SCAN_EVIDENCE.md) require separate services and approvals. | The public OAuth bridge must be reachable from ChatGPT. For library consent the browser also needs access to private Scan. |
 | Hermes | `mcp_servers.companion_scan` in `config.yaml`: `url`, `headers.Authorization`, timeouts, no `transport` line (the shape CI-Hermes's `configure-hub-mcp.py` writes) | Yes, from a device on the tailnet |
 | OpenClaw | `mcp.servers.companion-scan` in `openclaw.json` with `transport: streamable-http` and `Authorization: Bearer ${COMPANION_SCAN_KEY}`; the key in OpenClaw's environment (as CI-OpenClaw keeps its Hub key) | Yes, from a device on the tailnet |
 | OpenCode v2 | `mcp.servers.companion-scan` with type `remote`, `oauth: false` and `Authorization: Bearer {env:COMPANION_SCAN_KEY}`. Start the service with the variable set and refresh the list after startup. | Yes, from a device on the tailnet |
@@ -159,6 +172,7 @@ its newest 12 sightings and scans, with `observationsOmitted` and `scanIdsOmitte
 | `inventory` | The full set of object facts by Area: category, subcategory, brand, model, condition, colours, materials, size, weight and capacity, each with its basis, and a count per Area. Values only with `AGENT_MCP_VALUES=1`. No positions. |
 | `count_objects` | How many objects by Area and by label, filterable by label (see [matching a label](#matching-a-label)) and Area ("How many chairs are in the living room?"). |
 | `get_object_tracks` | With layout access, ask “Did the chair move during this scan?” Pass the exact `scan` ID from `describe_place`. Filter by `label` or a returned track `id`. The result reports up to ten saved tracks with up to six observed centres per track. Times are milliseconds into the scan. Positions are relative to that scan. A model estimate cannot establish identity or prove what moved. Check `status` first. An unavailable tracker or an empty result tells you nothing about whether the room stayed still. |
+| `query_scene_graph` | The objects of the Place's scene graph that match `label`, node `id` or `relation`: 20 unless `limit` says otherwise (at most 50), with `matched` counting them all. Each object gives its node id, its name, whether it needs review or is stale, where it is in the Place (only when a placed metric scan saw it), up to 16 states and up to 8 overlays. A state is its key, when it was recorded and its value when that value is `true`, `false`, a number or one of the words `on`, `off`, `open`, `closed`, `yes`, `no`, `locked` and `unlocked` (typed in any case, sent in lower case). Any other value a person wrote is `null`, as is a number with a leading zero or more than 15 digits, which would not arrive as typed. An overlay is only its kind, `dashboard`, `label` or `note`: the text typed on it is never returned. Then up to 100 current relations between the objects (from, to, relation, category and date) and, for an `id`, up to 8 nearest objects with their distances. No evidence typed for a state or a relation, Earth positions, photos, session ids, people or transient sightings. Spatial access required ([tests](../../tests/unit/server/agent_mcp_scene_notes.test.ts)). |
 | `get_3d_model` | Paths of the whole Place and of each scan as glTF (`/api/mcp/models/<place>/place.glb` and `/api/mcp/models/<place>/scans/<file>`), fetched with the Place's key, sign-in on or off. Each file is written when it is fetched, from an allowlist ([The 3D model files](#the-3d-model-files)). The whole-Place file is listed when a scan is placed in the Place (`tests/unit/server/agent_mcp_routes.test.ts`). |
 | `get_scan_photo` | One camera frame, only with `AGENT_MCP_PHOTOS=1`. `frame` runs from 0 to one less than the scan's `frames` in `describe_place`. |
 
@@ -342,14 +356,18 @@ your Hermes or OpenClaw model). The camera-frame consent words ("they go only to
 ids, names, dates, the device model and how many camera frames each scan keeps; the names and kinds of the Place's Areas;
 object labels, the vision model's short names, colours, materials, sizes, subcategories, brands, models, condition, weight and capacity,
 and where each was last seen within a scan or the Place, which together describe what is in your rooms and how they are
-laid out; what moved, went missing or appeared between scans; the ids of each object's sightings; floor areas and seat
-counts, each with its basis, method and confidence; the colour palette of the frames; server paths of the 3D model
-files. Objects' values only with `AGENT_MCP_VALUES=1`. Positions are in the Place's own frame (or one scan's), in the
-unit each says, never a position on the Earth.
+laid out; what moved, went missing or appeared between scans; the ids of each object's sightings; from the scene
+graph, the names people gave objects and states, the relations between objects, the kind of each overlay and state
+values that are true, false, a number or one of eight fixed words (on, off, open, closed, yes, no, locked, unlocked);
+floor areas and seat counts, each with its basis, method and confidence; the colour palette of the frames; server paths
+of the 3D model files. Objects' values only with `AGENT_MCP_VALUES=1`.
+Positions are in the Place's own frame (or one scan's), in the unit each says, never a position on the Earth.
 
 **Never copied into an answer or a model file:** camera frames or any image (unless `AGENT_MCP_PHOTOS=1`), detection descriptions, URLs,
 this server's address or host name, GPS positions and the georeference, member tokens and member records (only the expiry
-of the agent's own key), comments and edit notes, and scans filed under another Place. A world that is no Place's (the
+of the agent's own key), comments and edit notes, and scans filed under another Place. That covers the scene graph too:
+the text of a dashboard, label or note on an object, the evidence typed for a state or a relation and any other state
+value written as words stay out (`tests/unit/server/agent_mcp_scene_notes.test.ts`). A world that is no Place's (the
 default world) answers only for scans filed under none, whatever its file lists: a default world built by an older
 build while every stored scan was filed under a Place can list some of them, and keeps them, since nothing migrates it
 (`tests/unit/server/agent_mcp_routes.test.ts`).
@@ -384,8 +402,12 @@ What a person hid or deleted is not in it, their names and moves are applied, an
 not placed in the Place keeps its own frame (`"frame": "scan"` on its node) and is not in the whole-Place file. The
 coordinates are in the scans' [units](#units); the answer's notes name the scans that are not in metres. A file
 over 32 MiB leaves its point clouds out (`pointsLeftOut` in the scene extras); one still over it, or one that would be
-built from more than 256 MiB of stored scans, is refused. Tests: `tests/unit/server/agent_mcp_model_export.test.ts` and
-`agent_mcp_routes.test.ts`.
+built from more than 256 MiB of stored scans, is refused. The server writes one of these files at a time, for every key
+and Place together: a request that comes while one is being written is answered 503 with `Retry-After: 5`, as the room
+exports are. `get_3d_model`'s notes tell the agent to fetch its files one after another and to wait out a 503.
+`query_scene_graph` loads its graph in a slot of its own, so an agent that loops it is told to retry and the
+editor's scene graph keeps answering. Tests: `tests/unit/server/agent_mcp_model_export.test.ts`,
+`agent_mcp_routes.test.ts`, `agent_mcp_busy.test.ts` and `agent_mcp_server.test.ts`.
 
 ## Scan assist and this endpoint
 

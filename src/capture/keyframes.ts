@@ -48,6 +48,8 @@ import { rotationAngleDeg } from '../shared/pose-math.ts'
 import { asScaleMode, type ScaleMode } from '../world/scale-mode.ts'
 import { FRAME_JPEG_MAX_LONG_EDGE_PX, FRAME_JPEG_QUALITY, encodeFrameJpeg, fitLongEdge, motionBlurLimitPx } from './frame-image.ts'
 import { coverageDepth, type CoverageDepth } from './coverage-depth.ts'
+import { projectToFrame } from '../shared/frame-projection.ts'
+import type { RescanPatch } from './rescan-patches.ts'
 import { encodeKeyframeDepth, type EncodedKeyframeDepth } from './keyframe-depth.ts'
 import { SIGN_IN_STATUSES } from '../page-upload-queue.ts'
 import { KEYFRAME_DEPTH_ENABLED } from './keyframe-depth-feature.ts'
@@ -384,6 +386,8 @@ export class KeyframeStreamer {
 
   /** Only a live server acknowledgement with the pose of the actual uploaded image. */
   onAcceptedView: ((view: AcceptedView) => void) | null = null
+  /** Local only. A guided patch needs 25 extra depth samples until upload acknowledgement. */
+  coverageTarget?: () => RescanPatch | undefined
   onStatus: ((s: StreamerStatus) => void) | null = null
 
   /**
@@ -984,7 +988,10 @@ export class KeyframeStreamer {
       try {
         depth = await encodeKeyframeDepth(frame.depth, { width: w, height: h })
         if (this.onAcceptedView) {
-          const grid = coverageDepth(frame.depth, depth.meta.intrinsics)
+          const patch = this.coverageTarget?.()
+          const hit = patch && patch.epoch === epoch && patch.run === arRunId && requested > patch.since
+            ? projectToFrame({pose, intrinsics:depth.meta.intrinsics}, patch.point, {farM:16}) : null
+          const grid = coverageDepth(frame.depth, depth.meta.intrinsics, patch && hit ? {...hit,key:patch.key} : undefined)
           if (grid) this.coverageGrids.set(depth, grid)
         }
       } catch (e) {

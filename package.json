@@ -1,6 +1,6 @@
 {
   "name": "ci-spatial-web",
-  "version": "0.2.4",
+  "version": "0.2.5",
   "license": "PolyForm-Noncommercial-1.0.0",
   "type": "module",
   "engines": {
@@ -250,8 +250,8 @@
     "iwer": "^2.2.1",
     "qrcode-terminal": "^0.12.0",
     "typescript": "^6.0.3",
-    "vite": "^8.0.16",
-    "ws": "^8.21.0"
+    "vite": "^8.1.7",
+    "ws": "^8.23.4"
   },
   "overrides": {
     "sharp": "^0.35.5",

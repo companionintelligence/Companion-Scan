@@ -81,7 +81,7 @@ try {
   const jobs = async () => (await server.get('/worlds/default/jobs')).json()
   const scanId = (await jobs()).find((j) => j.type === 'floor-plan')?.scanId
   assert.ok(scanId)
-  const queued = await server.post('/worlds/default/jobs', { type: 'room-reconstruct', scanId })
+  const queued = await server.post('/worlds/default/jobs', { type: 'room-reconstruct', scanId, payload: { mapAnything: true } })
   assert.equal(queued.status, 202)
   const end = Date.now() + 11 * 60_000
   let job

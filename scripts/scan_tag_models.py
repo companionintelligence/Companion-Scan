@@ -1,5 +1,6 @@
 """Additional local models for instance masks and biological suggestions. Only setup uses the network."""
 import argparse
+from functools import lru_cache
 import hashlib
 import io
 import math
@@ -125,9 +126,10 @@ def encode_segments(result, categories, accepted, panoptic, size, encode, limit)
     return instances
 
 
-def fixed_segmenter(repo, device, labels, threshold, encode, limit):
+@lru_cache(maxsize=1 if os.environ.get("SCAN_WORKER_MASK_WARM") == "1" else 0)
+def _fixed_model(repo, device):
+    """One pinned model per process. Never key on or retain any frame, prompt or job."""
     import torch
-    from PIL import Image
     from transformers import AutoImageProcessor
 
     panoptic = repo == EOMT
@@ -139,6 +141,15 @@ def fixed_segmenter(repo, device, labels, threshold, encode, limit):
     processor = AutoImageProcessor.from_pretrained(folder, local_files_only=True)
     model = Model.from_pretrained(folder, local_files_only=True, use_safetensors=True, dtype=torch.float32)
     model.to(device).eval()
+    return processor, model
+
+
+def fixed_segmenter(repo, device, labels, threshold, encode, limit):
+    import torch
+    from PIL import Image
+
+    panoptic = repo == EOMT
+    processor, model = _fixed_model(repo, device)
     categories = model.config.id2label
     accepted = category_ids(categories, labels, panoptic)
 

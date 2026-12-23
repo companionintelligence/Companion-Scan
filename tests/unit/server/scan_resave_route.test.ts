@@ -10,6 +10,7 @@
 import { assert, assertEquals } from './assert.ts'
 import { type RunningServer, readWorld, startServer } from './georef_server_support.ts'
 import { signSession } from '../../../server/portal_auth.ts'
+import { MAX_CHECKED_METADATA_CHARS } from '../../../server/world/patch_validate.ts'
 import type { EditPatch, ReviewComment, WorldProject } from '../../../src/world/types.ts'
 import * as fs from 'node:fs/promises'
 import { test } from 'node:test'
@@ -436,8 +437,17 @@ test('a scan sent again keeps its owner and takes the new photo crops, another a
     const cropPath = `${server.scansDir}/${stem}.crops/${SOFA_ID}.jpg`
     const ownerOfScan = async (): Promise<unknown> => (JSON.parse(await fs.readFile(`${server.scansDir}/${stem}.json`, 'utf8')) as { owner?: unknown }).owner
 
-    // Another account naming the same session: a scan of its own, and nothing of the first one changes.
+    // Another account naming the same session is refused: the walk is its owner's to name (main.ts madeByAnotherAccount).
+    const refused = await uploadWithCrop(server, other, sidecarOf(sessionId, 'armchair'), jpeg(2))
+    assertEquals([refused.status, refused.body.error], [403, 'Only the owner of this walk can add a scan to it.'])
+    // A walk whose record names no owner (one opened while sign-in was off) any account may name. Its upload is a scan of
+    // its own and nothing of the first one changes.
+    const walkRecord = `${server.scansDir}/sessions/${sessionId}/session.json`
+    const recorded = await fs.readFile(walkRecord, 'utf8')
+    const { owner: _walkOwner, ...unowned } = JSON.parse(recorded) as Record<string, unknown>
+    await fs.writeFile(walkRecord, JSON.stringify(unowned))
     const foreign = await uploadWithCrop(server, other, sidecarOf(sessionId, 'armchair'), jpeg(2))
+    await fs.writeFile(walkRecord, recorded)
     assertEquals(foreign.status, 200, JSON.stringify(foreign.body))
     assertEquals(foreign.body.replaced, undefined)
     assert(foreign.body.filename !== firstName, 'stored beside it')
@@ -463,6 +473,47 @@ test('a scan sent again keeps its owner and takes the new photo crops, another a
     assertEquals(deleted.status, 200, deleted.text)
     const left = (await fs.readdir(server.scansDir, { recursive: true })).map(String)
     assertEquals(left.filter((name) => name.includes(stem) && !name.startsWith('sessions')), [], 'no copy of the scan or its picture is left')
+  } finally {
+    await server.stop()
+  }
+})
+
+test('resends under new names do not grow a scan\'s sidecar past the metadata bound: past it the earlier sidecar stays, its owner and Place with it', async () => {
+  const server = await startServer(SIGN_IN_ON)
+  try {
+    const owner = await bearerOf('portal-user-1', 'owner@example.com')
+    const place = await server.send('POST', '/projects', { name: 'Flat' }, { bearer: owner })
+    assertEquals(place.status, 201, place.text)
+    const { projectId } = place.json as { projectId: string }
+    const opened = await server.send('POST', '/sessions', {}, { bearer: owner })
+    assertEquals(opened.status, 201, opened.text)
+    const { sessionId } = opened.json as { sessionId: string }
+
+    const first = await uploadWithCrop(server, owner, { ...sidecarOf(sessionId, 'sofa'), projectId }, jpeg(1))
+    assertEquals(first.status, 200, JSON.stringify(first.body))
+    const firstName = first.body.filename!
+    const finalized = await server.send('POST', `/sessions/${sessionId}/finalize`, { glbFilename: firstName, detectionCount: 1, poseCount: 3 }, { bearer: owner })
+    assertEquals(finalized.status, 200, finalized.text)
+    const sidecarText = (): Promise<string> => fs.readFile(`${server.scansDir}/${firstName.replace(/\.glb$/, '.json')}`, 'utf8')
+
+    // Each resend is short enough to read, and carries a long field under a name the earlier copies did not use. The merge
+    // keeps every field of the earlier sidecar, so two of them come to more than the bound together.
+    const pad = 'x'.repeat(Math.ceil(MAX_CHECKED_METADATA_CHARS * 0.55))
+    const resent = await uploadWithCrop(server, owner, { ...sidecarOf(sessionId, 'armchair'), padOne: pad }, jpeg(2))
+    assertEquals([resent.status, resent.body.filename, resent.body.replaced], [200, firstName, true], JSON.stringify(resent.body))
+    const once = JSON.parse(await sidecarText()) as Record<string, unknown>
+    assertEquals([once['padOne'] === pad, once['replacements']], [true, 1], 'a resend within the bound is merged as before')
+
+    const again = await uploadWithCrop(server, owner, { ...sidecarOf(sessionId, 'table'), padTwo: pad }, jpeg(3))
+    assertEquals([again.status, again.body.filename, again.body.replaced], [200, firstName, true], 'answered as stored, so the phone does not send it again')
+    const text = await sidecarText()
+    assert(text.length <= MAX_CHECKED_METADATA_CHARS, `${text.length} characters on disk`)
+    const kept = JSON.parse(text) as Record<string, unknown>
+    assertEquals(kept['padTwo'], undefined, 'the resend that would pass the bound is not merged')
+    assertEquals((kept['detections'] as Array<{ label: string }>)[0]?.label, 'armchair', 'the earlier sidecar stays as it was')
+    assertEquals(kept['owner'], { sub: 'portal-user-1', email: 'owner@example.com' })
+    assertEquals(kept['projectId'], projectId)
+    assertEquals(kept['replacements'], 2, 'and still counts the resend')
   } finally {
     await server.stop()
   }

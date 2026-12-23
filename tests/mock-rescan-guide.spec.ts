@@ -1,12 +1,22 @@
 /** Script only the reply and the sightings. Drive the actual scanner, AR marks, and sheet. */
 import { test, expect, type Page } from '@playwright/test'
-import { startArScan, withoutSavedPlaces } from './support/start-scan'
+import { openMovingTag, startArScan, withoutSavedPlaces } from './support/start-scan'
 
 test.use({ serviceWorkers: 'block', viewport: { width: 411, height: 915 }, isMobile: true, hasTouch: true })
 test.beforeEach(withoutSavedPlaces)
 
+// These two component fixtures mount the real sheet on document.body.
+// Keep unrelated login navigation and Vite reloads out of their in-memory draft.
+async function mountDraftHost(page: Page) {
+  await page.routeWebSocket('**/*', () => {})
+  await page.route('**/draft-fixture', route => route.fulfill({
+    contentType: 'text/html', body: '<!doctype html><meta charset="utf-8"><body></body>',
+  }))
+  await page.goto('/draft-fixture')
+}
+
 test('a tracking reset preserves a draft for review and switching walks discards it', async ({ page }) => {
-  await page.goto('/?onboarding=0')
+  await mountDraftHost(page)
   const values = await page.evaluate(async () => {
     const path = '/src/agents/scene-companion.ts'
     const { mountSceneCompanion } = await import(/* @vite-ignore */ path) as typeof import('../src/agents/scene-companion')
@@ -30,7 +40,7 @@ test('a tracking reset preserves a draft for review and switching walks discards
 })
 
 test('resetting tracking cancels a pending answer and never runs its late camera action', async ({ page }) => {
-  await page.goto('/?onboarding=0')
+  await mountDraftHost(page)
   const state = await page.evaluate(async () => {
     const path = '/src/agents/scene-companion.ts'
     const { mountSceneCompanion } = await import(/* @vite-ignore */ path) as typeof import('../src/agents/scene-companion')
@@ -178,6 +188,37 @@ test('find highlights a group, then lists only the requested kind', async ({ pag
   expect(sends()).toBe(1)
 })
 
+test('List opens once when the camera feed moves on touch release', async ({ page }) => {
+  const sends = await ask(page, 'Find chair')
+  const list = page.getByRole('region', { name: 'Companion guide' }).getByRole('button', { name: 'List' })
+  const sheet = page.locator('dialog.fp-things-sheet[open]')
+  // The camera can reframe between finger-up and WebKit's synthetic mouse click.
+  // Shift the projected feed at release, after the button has received the touch.
+  const bottom = await list.evaluate(button => {
+    const guide = button.closest<HTMLElement>('.fp-guide')!
+    const bottom = button.getBoundingClientRect().bottom
+    document.addEventListener('touchend', () => {
+      guide.style.top = bottom + 'px'
+    }, { once: true })
+    return bottom
+  })
+  await list.tap()
+  await expect(sheet).toHaveCount(1)
+  await expect(sheet).toContainText(/chair/i)
+  await expect(sheet).not.toContainText(/lamp/i)
+  expect(await page.locator('.fp-guide-step').evaluate(button => button.getBoundingClientRect().top)).toBeGreaterThan(bottom)
+  await sheet.getByRole('button', { name: 'Close' }).tap()
+  await expect(sheet).toHaveCount(0)
+  await expect(list).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(sheet).toHaveCount(1)
+  await sheet.getByRole('button', { name: 'Close' }).click()
+  await expect(sheet).toHaveCount(0)
+  await list.click()
+  await expect(sheet).toHaveCount(1)
+  expect(sends()).toBe(1)
+})
+
 test('a direct highlight immediately returns to live rings and the local picker never contacts the Hub', async ({ page }) => {
   let sends = 0
   await page.route(/\/capture\/ask$/, route => { sends++; return route.abort() })
@@ -256,7 +297,7 @@ test('a removed tag in an earlier answer opens current choices instead of an emp
   await chat.getByRole('textbox', { name: 'Question' }).fill('Highlight lamp')
   await chat.getByRole('button', { name: 'Send question' }).tap()
   await page.getByRole('button', { name: 'Dismiss guide' }).tap()
-  await page.locator('#camera-hud .fp-ar[data-key="lamp:0"] .fp-ar-dot').tap()
+  await openMovingTag(page, 'lamp:0', 'lamp')
   await page.locator('dialog.fp-thing-card[open]').getByRole('button', { name: 'Remove' }).tap()
   await expect(page.locator('#things-btn')).toHaveAttribute('aria-label', 'Things, 1')
   await open.tap()

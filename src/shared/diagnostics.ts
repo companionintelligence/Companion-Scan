@@ -66,7 +66,7 @@ export function makeDiagnostics(dsn: string | undefined, prefs: () => Prefs, sen
 }
 
 export const diagnostics = makeDiagnostics(import.meta.env?.VITE_SENTRY_DSN,
-  () => globalThis.localStorage, (url, init) => fetch(url, init), import.meta.env?.VITE_SCAN_RELEASE ?? '0.2.4')
+  () => globalThis.localStorage, (url, init) => fetch(url, init), import.meta.env?.VITE_SCAN_RELEASE ?? '0.2.5')
 
 let target: Client = 'web'
 export function reportFailure(code: Diagnostic) { void diagnostics.record(code, target) }

@@ -58,3 +58,9 @@
 }
 .page-scan .fp-ar.is-companion-match .fp-ar-name { color: #ffcf74; border-color: currentColor; }
 .page-scan .fp-ar.is-companion-match .fp-ar-name:not(.is-unsure) { box-shadow: inset 0 0 0 1.5px currentColor; }
+.page-scan .fp-guide-proof:not([hidden]) {
+  display:block; color:#ffcf74; font:700 12px/16px Manrope,system-ui,sans-serif;
+}
+.page-scan .fp-guide:is([data-evidence="depth"],[data-evidence="object"]) .fp-guide-proof { color:#8eeecb; }
+.page-scan .fp-guide[data-evidence="image"] { border-color:#ffcf74; }
+.page-scan .fp-camera:has(.fp-coach.is-block, .fp-coach-hint:not([hidden])) .fp-guide .fp-guide-proof { display:none; }

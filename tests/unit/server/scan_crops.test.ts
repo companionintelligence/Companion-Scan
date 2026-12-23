@@ -11,6 +11,7 @@ import * as fs from 'node:fs/promises'
 import { assert, assertEquals } from './assert.ts'
 import { cropsOfForm, glbWithCropsAt, MAX_CROP_BYTES } from '../../../server/scan_crops.ts'
 import { storeUploadedScan } from '../../../server/world/scan_store.ts'
+import { MAX_CHECKED_METADATA_CHARS } from '../../../server/world/patch_validate.ts'
 import { cropPathOf, cropReference, cropReferenceId, isCropFileName } from '../../../src/shared/scan-crops.ts'
 import type { WorldJob } from '../../../src/world/types.ts'
 import { makeTempDir } from '../../../server/fs_util.ts'
@@ -109,6 +110,43 @@ test('glbWithCropsAt points each reference at the stored scan\'s crops, takes ou
   assert(already === stored, 'a reference already at the stored name is kept as it is')
   const notGlb = new Uint8Array(600).fill(7)
   assert(glbWithCropsAt(notGlb, 'x.glb', new Set(['chair_001'])) === notGlb)
+})
+
+/** What `run` returns, and how many times JSON.parse was called while it ran. */
+function parsesDuring<T>(run: () => T): { value: T; parses: number } {
+  const parse = JSON.parse
+  let parses = 0
+  JSON.parse = ((text: string, reviver?: (this: unknown, key: string, value: unknown) => unknown) => {
+    parses++
+    return parse(text, reviver)
+  }) as typeof JSON.parse
+  try {
+    return { value: run(), parses }
+  } finally {
+    JSON.parse = parse
+  }
+}
+
+test('glbWithCropsAt does not parse a JSON chunk longer than the upload metadata bound: the GLB is kept as sent, and a chunk at the bound is read', () => {
+  const nodes = (pad: number) => [
+    { name: 'chair_001', extras: { label: 'chair', thumbnailUrl: 'room-scan.crops/chair_001.jpg' } },
+    { name: 'pad', extras: { pad: 'x'.repeat(pad) } },
+  ]
+  // The JSON glbOf writes with an empty pad, so a pad of n makes the chunk this plus n bytes, before its 4-byte padding.
+  const empty = JSON.stringify({ asset: { version: '2.0' }, nodes: nodes(0), buffers: [{ byteLength: 8 }] }).length
+  const chunkLength = (glb: Uint8Array) => new DataView(glb.buffer, glb.byteOffset, glb.byteLength).getUint32(12, true)
+
+  const over = glbOf(nodes(MAX_CHECKED_METADATA_CHARS - empty + 1))
+  assert(chunkLength(over) > MAX_CHECKED_METADATA_CHARS)
+  const kept = parsesDuring(() => glbWithCropsAt(over, 'stored.glb', new Set()))
+  assertEquals(kept.parses, 0, 'a chunk over the bound is not parsed')
+  assert(kept.value === over, 'the same bytes come back')
+
+  const at = glbOf(nodes(MAX_CHECKED_METADATA_CHARS - empty))
+  assertEquals(chunkLength(at), MAX_CHECKED_METADATA_CHARS)
+  const read = parsesDuring(() => glbWithCropsAt(at, 'stored.glb', new Set(['chair_001'])))
+  assertEquals(read.parses, 1)
+  assertEquals(nodesOf(read.value)[0]!.extras!['thumbnailUrl'], 'stored.crops/chair_001.jpg', 'a chunk at the bound is read and rewritten')
 })
 
 test('storeUploadedScan writes the crops beside the scan before it appears, and takes them back if the scan never does', async () => {

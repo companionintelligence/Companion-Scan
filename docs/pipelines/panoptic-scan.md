@@ -115,10 +115,13 @@ transformers' `AutoImageProcessor` requires it and fails at `from_pretrained()`
 rather than at import, so leaving it out reads as a transformers bug rather than
 a missing package.
 
-The weights download on first run (HF cache). `npm run server` and `npm start` pass
-`--env-file-if-exists=.env`, so a `.env` file in the directory they start in is read by the
-server. A server started any other way (the systemd unit, the Docker image, a bare
-`node server/main.ts`) does not read it: export these into its environment
+The weights download on first run (HF cache). The model is the one `PANOPTIC_MODEL`
+names, else the default above. A job request cannot pick another: the worker downloads
+and loads whatever repo it is given, so a `model` in a `panoptic-scan` payload is
+ignored (`tests/unit/server/panoptic_model_request.test.ts`). `npm run server` and
+`npm start` pass `--env-file-if-exists=.env`, so a `.env` file in the directory they
+start in is read by the server. A server started any other way (the systemd unit, the
+Docker image, a bare `node server/main.ts`) does not read it: export these into its environment
 (`set -a; . ./.env; set +a` works in a shell).
 
 Measured on an RTX 4080 Laptop (12 GB), Swin-L at fp16:

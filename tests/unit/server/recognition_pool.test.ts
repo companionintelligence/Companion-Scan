@@ -230,6 +230,43 @@ test('only explicit larger pools allow four or six background images, preserving
   }
 })
 
+test('active live requests consume their reserved slots once, including when they start first', async () => {
+  for (const slots of [2, 3, 4, 6, 8]) {
+    const primary = worker(), burst = worker()
+    const pool = new RecognitionPool(primary, env({
+      SCAN_INFERENCE_CONCURRENCY: String(slots), SCAN_BURST_MODEL: 'fixture',
+    }), async () => burst)
+    await pool.warm()
+    const reserved = slots >= 4 ? 2 : 1
+    const phones = Array.from({ length: reserved }, () => pool.infer(image, {}))
+    assert.equal(pool.backgroundAvailable, slots - reserved)
+    const saved = Array.from({ length: slots - reserved }, () => pool.inferBackground(image))
+    assert.equal(pool.backgroundAvailable, 0)
+    await assert.rejects(pool.inferBackground(image), InferenceBusyError)
+    await assert.rejects(pool.infer(image, {}), InferenceBusyError)
+    primary.done.resolve()
+    await phones[0]
+    assert.equal(pool.backgroundAvailable, 0, 'Keep the released interactive slot available to the next phone')
+    const another = pool.infer(image, {})
+    burst.done.resolve()
+    await Promise.all([...phones, ...saved, another])
+    assert.equal(pool.backgroundAvailable, slots - reserved)
+  }
+})
+
+test('excess foreground demand still reduces available capacity and errors release background reservations', async () => {
+  const primary = worker()
+  const pool = new RecognitionPool(primary, env({ SCAN_INFERENCE_CONCURRENCY: '4' }))
+  const sessions = Array.from({ length: 3 }, () => pool.infer(image, {}))
+  assert.equal(pool.backgroundAvailable, 1)
+  const last = pool.inferBackground(image)
+  assert.equal(pool.backgroundAvailable, 0)
+  primary.done.reject(new Error('model unavailable'))
+  const results = await Promise.allSettled([...sessions, last])
+  assert.ok(results.every(result => result.status === 'rejected'))
+  assert.equal(pool.backgroundAvailable, 2)
+})
+
 test('one invalid Quest reply stays retryable without cooling down the whole pool or retransmitting the photo', async () => {
   const primary = worker()
   const pool = new RecognitionPool(primary, configured, async () => ({

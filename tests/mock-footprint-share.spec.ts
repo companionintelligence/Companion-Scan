@@ -47,6 +47,11 @@ interface ServerState {
   mcp: 'works' | 'refused' | 'gone'
   keysFull: boolean
   queued: { type: string, scanId?: string, token: string | null }[]
+  /** How many job requests are refused as a full queue before one is taken. */
+  full: number
+  /** Reads of the job list, and how many jobs had been queued at the first one. */
+  polls: number
+  queuedAtFirstPoll: number | null
   made: { label: string, days: number, scope?: 'facts' | 'spatial' }[]
   revoked: string[]
 }
@@ -65,7 +70,7 @@ async function scanServer(page: Page): Promise<ServerState> {
     agents: 'on',
     mcp: 'works',
     keysFull: false,
-    queued: [], made: [], revoked: [],
+    queued: [], made: [], revoked: [], full: 0, polls: 0, queuedAtFirstPoll: null,
   }
   const home = {
     projectId: 'home', name: 'Home', floors: [], createdAt: 1, updatedAt: 1, revision: 1,
@@ -85,8 +90,14 @@ async function scanServer(page: Page): Promise<ServerState> {
   await page.route(/\/worlds\/project-home\/jobs(\?.*)?$/, (route: Route) => {
     if (route.request().method() === 'GET') {
       // Asked after once: the job has finished.
+      state.polls += 1
+      state.queuedAtFirstPoll ??= state.queued.length
       state.world.jobs = state.world.jobs.map((job) => ({ ...job, status: 'completed' }))
       return route.fulfill({ json: state.world.jobs })
+    }
+    if (state.full > 0) {
+      state.full -= 1
+      return route.fulfill({ status: 503, headers: { 'Retry-After': '1' }, json: { error: '200 jobs are already waiting in this world. Try again when some have finished.', code: 'queue-full' } })
     }
     const body = route.request().postDataJSON() as { type: string, scanId?: string }
     state.queued.push({ ...body, token: new URL(route.request().url()).searchParams.get('token') })
@@ -287,6 +298,24 @@ test.describe('Share Home', () => {
     await expect(page.locator('.fp-toast').getByRole('button', { name: SHARE_COPY.openInMemory })).toBeVisible()
     await shot(page, 'memory')
     expect(state.queued).toEqual(['s-living', 's-living-old', 's-kitchen'].map((scanId) => ({ type: 'memory-push', scanId, token: 'tok-editor' })))
+  })
+
+  test('A29: Memory queues every scan at once and follows them all with one read at a time', async ({ page }) => {
+    const state = await scanServer(page)
+    const scanIds = Array.from({ length: 20 }, (_, i) => `s-room-${i}`)
+    state.world.scans = scanIds.map((scanId) => scan(scanId, 'living', 1))
+    // The world's queue is full for the first request. The server says to ask again in a second.
+    state.full = 1
+    await openShare(page)
+    await page.locator('#share-memory').click()
+    await expect(toastText(page)).toHaveText(SHARE_COPY.memorySent, { timeout: 30_000 })
+    expect(state.full).toBe(0)
+    expect(state.queued.map((item) => item.scanId).sort()).toEqual([...scanIds].sort())
+    // Every push is queued before the first read, so the server holds them all whatever the page does next. The one the
+    // full queue turned away waits its second, so it may come after.
+    expect(state.queuedAtFirstPoll).toBeGreaterThanOrEqual(scanIds.length - 1)
+    // One read of the job list at a time follows all twenty.
+    expect(state.polls).toBeLessThanOrEqual(3)
   })
 
   test('A29: Memory not set up says where to set it up', async ({ page }) => {

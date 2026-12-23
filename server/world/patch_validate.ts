@@ -310,6 +310,7 @@ const MAX_KEPT_ORIGINAL_CHARS = 20_000
  * Most characters of upload metadata that are read at all. Real sidecars are a few tens of kilobytes. Parsing is
  * synchronous, and the server has one thread: a parse of metadata as large as an upload may be (the scan itself
  * is capped at 300 MB) would hold every other request until it finished. Adopted, not measured (ADR 0005 rule 5).
+ * The same bound, in bytes, keeps server/scan_crops.ts from parsing an uploaded GLB's JSON chunk that is longer.
  */
 export const MAX_CHECKED_METADATA_CHARS = 8_000_000
 
@@ -317,6 +318,30 @@ export const MAX_CHECKED_METADATA_CHARS = 8_000_000
 function kept(value: unknown): unknown {
   const text = JSON.stringify(value ?? null)
   return text.length <= MAX_KEPT_ORIGINAL_CHARS ? value ?? null : { omitted: true, characters: text.length }
+}
+
+/** The sidecar of metadata of `characters` that is not kept: it only says the scan's placement was not used. */
+function tooLongToCheck(characters: number): SanitisedUpload {
+  const message = 'The notes sent with this scan were too long to check, so its saved placement was not used.'
+  const only = {
+    projectTransform: null,
+    calibrationMethod: null,
+    calibrationStatus: 'uncalibrated',
+    calibration: null,
+    projectTransformRejected: { reason: 'too-large', message, original: { omitted: true, characters } },
+  }
+  return { metadata: JSON.stringify(only, null, 2), rejected: message }
+}
+
+/**
+ * `meta`, read from `raw`, printed as the sidecar to store. Printed without an indent: an indent grows with the nesting,
+ * so a few megabytes of nested lists would print as hundreds, stored on disk and parsed whole by every later read of the
+ * scan. Without one the print is at most a few times as long as `raw` (a number may print longer than it was written),
+ * and a print longer than {@link MAX_CHECKED_METADATA_CHARS} is not kept either.
+ */
+function printed(meta: Record<string, unknown>, raw: string, rest: Omit<SanitisedUpload, 'metadata'>): SanitisedUpload {
+  const metadata = JSON.stringify(meta)
+  return metadata.length > MAX_CHECKED_METADATA_CHARS ? tooLongToCheck(raw.length) : { ...rest, metadata }
 }
 
 /**
@@ -336,23 +361,14 @@ function kept(value: unknown): unknown {
  * refused transform always, and the calibration record unless it is too long to keep.
  *
  * Metadata too long to read ({@link MAX_CHECKED_METADATA_CHARS}) is not read: the scan is stored with a sidecar that
- * only says its placement was not used, and the phone's own text is not kept.
+ * only says its placement was not used, and the phone's own text is not kept. So is metadata that was read but would
+ * print longer than that, changed or not: text kept as sent is printed again by the server's later writes.
  *
  * `projectTransformRejected` is the server's key. One the phone sends is removed, so an upload
  * cannot flag itself.
  */
 export function sanitiseUploadMetadata(raw: string): SanitisedUpload {
-  if (raw.length > MAX_CHECKED_METADATA_CHARS) {
-    const message = 'The notes sent with this scan were too long to check, so its saved placement was not used.'
-    const only = {
-      projectTransform: null,
-      calibrationMethod: null,
-      calibrationStatus: 'uncalibrated',
-      calibration: null,
-      projectTransformRejected: { reason: 'too-large', message, original: { omitted: true, characters: raw.length } },
-    }
-    return { metadata: JSON.stringify(only, null, 2), rejected: message }
-  }
+  if (raw.length > MAX_CHECKED_METADATA_CHARS) return tooLongToCheck(raw.length)
 
   let parsed: unknown
   try {
@@ -374,7 +390,12 @@ export function sanitiseUploadMetadata(raw: string): SanitisedUpload {
   delete meta['syncPointStatus']
   if (stale && marked) meta.syncPointStatus = 'rejected'
   delete meta['projectTransformRejected']
-  const unchanged = (): SanitisedUpload => ({ ...receipt, metadata: claimedFlag || stale ? JSON.stringify(meta) : raw, rejected: null })
+  // Printed even when the text is kept as sent: the server prints it again on later writes (withOwner, a move to a Place),
+  // so text that would print past the bound is not kept either.
+  const unchanged = (): SanitisedUpload => {
+    const print = printed(meta, raw, { ...receipt, rejected: null })
+    return claimedFlag || stale || print.rejected !== null ? print : { ...receipt, metadata: raw, rejected: null }
+  }
 
   const candidate = meta['projectTransform']
   if (candidate === undefined || candidate === null) return unchanged()
@@ -387,7 +408,7 @@ export function sanitiseUploadMetadata(raw: string): SanitisedUpload {
   meta['calibrationStatus'] = 'uncalibrated'
   meta['calibration'] = null
   meta['projectTransformRejected'] = { reason: check.reason, message: check.message, original }
-  return { ...receipt, metadata: JSON.stringify(meta, null, 2), rejected: check.message }
+  return printed(meta, raw, { ...receipt, rejected: check.message })
 }
 
 /** The reason a sidecar's transform was set aside, in plain words, or undefined when it was not. */

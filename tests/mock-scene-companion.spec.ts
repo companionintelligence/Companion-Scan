@@ -2,13 +2,14 @@
 import { test, expect, type Page } from '@playwright/test'
 import { openSampleHome, sampleHome, sampleHomeDrawn } from './support/sample-home'
 import { closeShow, openShow } from './support/editor-page'
-import { startArScan, withoutSavedPlaces } from './support/start-scan'
+import { expectInitialCapture, startArScan, withoutSavedPlaces } from './support/start-scan'
 
 test.use({ serviceWorkers: 'block' })
 const panel = (page: Page) => page.getByRole('dialog', { name: 'Ask Companion' })
 const shot = (page: Page, name: string) => page.screenshot({ path: test.info().outputPath(`${name}.png`), animations: 'disabled' })
 
 test('iOS editor waits for the Keychain before binding Companion to its saved Place', async ({ page }) => {
+  await page.setViewportSize({ width: 393, height: 852 })
   await page.addInitScript(() => {
     const server = location.origin
     localStorage.setItem('companion-scan-server', server)
@@ -26,9 +27,14 @@ test('iOS editor waits for the Keychain before binding Companion to its saved Pl
   await page.route(/\/worlds\/project-home\/ask$/, route => route.fulfill({ json: { answer: 'The saved Place has a desk.' } }))
   await page.goto('/editor?project=home&mock=editor', { waitUntil: 'commit' })
   await page.waitForSelector('html[data-keychain="waiting"]', { state: 'attached' })
+  const trigger = page.locator('#editor-companion').getByRole('button', { name: 'Ask Companion' })
+  await expect(trigger).toBeHidden()
   await page.evaluate(() => window.dispatchEvent(new Event('release-keychain')))
   await sampleHomeDrawn(page)
-  await page.locator('#editor-companion').getByRole('button', { name: 'Ask Companion' }).click({ timeout: 5000 })
+  // Check the toolbar's readiness separately from Chromium's pointer delivery
+  // during the first 3D render. Use the same real click as the other editor tests.
+  await expect(trigger).toBeInViewport({ ratio: 1, timeout: 5000 })
+  await trigger.click()
   const chat = panel(page)
   await expect(chat).toContainText('Home · Whole Place')
   const request = page.waitForRequest(/\/worlds\/project-home\/ask$/)
@@ -336,9 +342,12 @@ test.describe('live walk', () => {
     await chat.getByRole('button', { name: 'Send question' }).tap()
     const sent = await request
     expect(sent.method()).toBe('POST')
-    expect(sent.postDataJSON()).toEqual({
+    const body = sent.postDataJSON()
+    const capture = expectInitialCapture(body)
+    expect(body).toEqual({
       question: 'What did I capture?', history: [],
       live: {
+        capture,
         observations: [{ kind: 'chair', count: 1, uncertain: 0 }, { kind: 'object', count: 1, uncertain: 0 }],
         truncated: false, tracking: expect.any(Boolean), photos: expect.any(Number), planes: null,
       },

@@ -30,9 +30,16 @@ test('the atomic writer writes a temporary file beside the target and renames it
 
 test('every place that rewrites a scan sidecar goes through it', () => {
   // The five scan writers cover ingest, calibration, reassignment, merging and the consented Quest room.
-  assert.equal(main.split('writeJsonAtomic(').length - 1, 11, 'the definition, five scan writers, four Quest session or frame writers and one mask receipt')
+  assert.equal(main.split('writeJsonAtomic(').length - 1, 13,
+    'the definition, five scan writers, four Quest session or frame writers, one mask receipt and two walk records')
   assert.match(main, /await writeJsonAtomic\(dir \+ '\/session\.json', \{ \.\.\.record, maskJobId: value\.jobId \}\)/,
     'pinning the mask job preserves the saved session and atomically adds its receipt')
+  // A walk's record names its owner, so a read that lands in a write in place would find none (main.ts madeByAnotherAccount).
+  assert.match(main, /await writeJsonAtomic\(`\$\{opts\.sessionDir\}\/session\.json`, \{\s*\.\.\.opts\.record,\s*source: STATION_DOME_SOURCE,/,
+    'a station capture rewrites the walk record whole')
+  assert.match(main, /record\['sync'\] = [^\n]+\n[^\n]+\n\s+\/\/ [^\n]+\n\s+await writeJsonAtomic\(`\$\{dir\}\/session\.json`, record\)/,
+    'and so does a take\'s sync')
+  assert.doesNotMatch(main, /fs\.writeFile\(`\$\{(opts\.sessionDir|dir)\}\/session\.json`/, 'no walk record is written in place there')
   assert.match(main,
     /writeJsonAtomic\(scanMetaPath\(scan\.filename\), \{\s*\.\.\.previous, sceneGraph: room, \.\.\.\(attach \? \{ roomMesh: mesh \} : \{\}\), \.\.\.boxes\?\.patch,\s*\}\)/,
     'attaching a room preserves the existing sidecar and atomically writes the map, optional mesh and reviewed boxes together')

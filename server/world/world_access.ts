@@ -22,8 +22,9 @@
  * nothing but look. The session is read from the cookie of a browser or the Bearer of an app, and never from a URL
  * (A-03). It is one more credential, so a caller holds the higher of its member token's role and its account's, and a
  * stale link beside a valid account is not a refusal. It does not make a member token of the owner's routes of a Place's
- * visual maps: those ask for the token itself (`requireToken`, ADR 0018). An account could already delete the scans and the
- * Places of any world through the Place and scan routes; this gives it the world's own routes too.
+ * visual maps: those ask for the token itself (`requireToken`, ADR 0018). An account could already delete the Places of any
+ * world through the Place routes. Through the scan routes it deletes any scan no other account made (main.ts
+ * madeByAnotherAccount). This gives it the world's own routes too.
  *
  * ## Roles
  *
@@ -34,6 +35,9 @@
  */
 import { createHash } from 'node:crypto'
 import type { MemberRole, WorldMember, WorldProject } from '../../src/world/types.ts'
+import { NEEDS_SESSION } from '../portal_auth.ts'
+import type { ScanOwner } from '../scan_owner.ts'
+import { creatorLeft } from './world_members.ts'
 
 export const ROLE_RANK: Record<MemberRole, number> = {
   scanner: 0,
@@ -61,11 +65,14 @@ export function worldRequestTokens(queryToken: string | undefined | null, author
   return tokens
 }
 
-/** The member a token names, if it is one of this world's and is neither revoked nor expired. */
-export function activeMemberForToken(world: WorldProject, token: string | null | undefined, now = Date.now()): WorldMember | null {
+/**
+ * The member a token names, if it is one of this world's and is neither revoked nor expired, nor made by an account that
+ * has left the allowlist (`creatorLeft`, ./world_members.ts).
+ */
+export function activeMemberForToken(world: Pick<WorldProject, 'members'>, token: string | null | undefined, now = Date.now()): WorldMember | null {
   if (!token) return null
   return world.members.find((member) => {
-    if (member.agentScope || member.token !== token || member.revokedAt) return false
+    if (member.agentScope || member.token !== token || member.revokedAt || creatorLeft(member)) return false
     if (member.expiresAt && Date.parse(member.expiresAt) <= now) return false
     return true
   }) ?? null
@@ -83,12 +90,14 @@ export interface WorldCaller {
   account?: MemberRole | null
   /** Who that account is, for the author of a patch or a comment (`accountId`). */
   accountId?: string
+  /** That account as a token it makes records it (`WorldMember.createdBy`, `creatorFor`). */
+  accountOwner?: ScanOwner
 }
 
 /**
- * Who an account is in the patches and comments it writes: a short digest of its subject. A world's patches and comments
- * read without a token, so this is not its email or its name; it tells one account's edits from another's and from the
- * links'.
+ * Who an account is in the patches and comments it writes: a short digest of its subject. Whoever holds one of a world's
+ * links reads its patches and comments, so this is not its email or its name; it tells one account's edits from
+ * another's and from the links'.
  */
 export function accountId(subject: string): string {
   return `account-${createHash('sha256').update(subject).digest('hex').slice(0, 12)}`
@@ -97,6 +106,15 @@ export function accountId(subject: string): string {
 /** The role a Companion account holds on every world: an owner for the server's first account, an editor for the rest. */
 export function accountRole(isOwner: boolean): MemberRole {
   return isOwner ? 'owner' : 'editor'
+}
+
+/**
+ * The account a token this caller makes answers to (`WorldMember.createdBy`): its own Companion account, else the account
+ * the member token it came with answers to, so a token made with a token never outlives the account behind the first one.
+ * Null when there is neither: no account and either a token the server made or none at all.
+ */
+export function creatorFor(caller: WorldCaller): ScanOwner | null {
+  return caller.accountOwner ?? caller.member?.createdBy ?? null
 }
 
 /** The higher of the caller's member role and its account's: what it may do, or null when it holds neither. */
@@ -110,7 +128,7 @@ export function heldRole(caller: WorldCaller): MemberRole | null {
  * not one is asked `isSession`. The answer is `invalid` only when something was presented and none of it was either.
  */
 export async function worldCallerFor(
-  world: WorldProject,
+  world: Pick<WorldProject, 'members'>,
   tokens: readonly string[],
   isSession: (token: string) => Promise<boolean>,
   now = Date.now(),
@@ -136,17 +154,21 @@ export interface WorldDenial {
 }
 
 /**
- * Whether `caller` may use a route that accepts `minimumRole` and up. `allowAnonymous` is the open read some routes
- * offer on every install; `strict` is whether world writes need the world's token (server/wp-a-auth.ts).
+ * Whether `caller` may use a route that accepts `minimumRole` and up. `strict` is whether world writes need the world's
+ * token (server/wp-a-auth.ts). `allowAnonymous` is the open read some routes offer a caller with no credential.
+ * `signIn` is whether sign-in is on, which closes it: such a caller then gets the session guard's 401 (`NEEDS_SESSION`),
+ * because a Place's location, notes and comments are what sign-in is there to keep in. A token of the world or a
+ * signed-in account reads as before.
  */
 export function worldRoleDenial(
   caller: WorldCaller,
   minimumRole: MemberRole,
-  opts: { allowAnonymous?: boolean; strict: boolean },
+  opts: { allowAnonymous?: boolean; strict: boolean; signIn?: boolean },
 ): WorldDenial | null {
   if (caller.invalid) return { status: 403, body: { error: 'Invalid or expired world token' } }
   const role = heldRole(caller)
   if (!role) {
+    if (opts.allowAnonymous && opts.signIn) return { status: 401, body: { ...NEEDS_SESSION } }
     if (opts.allowAnonymous || !opts.strict) return null
     return { status: 401, body: { error: `A ${minimumRole} token is required` } }
   }
@@ -173,7 +195,8 @@ export function shareableRoles(caller: WorldCaller, strict: boolean): MemberRole
 
 /**
  * A copy of the world for this caller: the other members' tokens are blanked unless the caller is the owner. The
- * caller's own token stays, so the editor can keep using it.
+ * caller's own token stays, so the editor can keep using it. No member's account (`createdBy`) is sent to anyone: a world
+ * reads with no token and the account names a person.
  */
 export function redactWorldForCaller(world: WorldProject, caller: WorldCaller): WorldProject {
   const member = caller.member
@@ -182,7 +205,7 @@ export function redactWorldForCaller(world: WorldProject, caller: WorldCaller): 
   return {
     ...visible,
     ...(sceneGraph ? { sceneGraphSummary: { revision: sceneGraph.revision, annotations: sceneGraph.annotations.length } } : {}),
-    members: world.members.map((item) => ({
+    members: world.members.map(({ createdBy: _account, ...item }) => ({
       ...item,
       token: !item.agentScope && (canSeeTokens || item.memberId === member?.memberId) ? item.token : '',
     })),

@@ -4,8 +4,9 @@
  *   GET /worlds/:slug/assist               one Place: its scans, Things and jobs
  *   GET /worlds/:slug/assist/scans/:scanId one scan: its capture review and what could be done next
  *
- * They exist because no other read can serve an assistant. `GET /worlds/:slug` answers a request with no token, builds
- * a `default` or `project-<id>` world that has no file, with new member tokens, and rewrites the one it reads.
+ * They exist because no other read can serve an assistant. `GET /worlds/:slug` answers a request with no token while
+ * sign-in is off, builds a `default` or `project-<id>` world that has no file, with new member tokens, and rewrites the
+ * one it reads.
  * `GET /scans/:filename/capture-review` needs a Companion session once sign-in is on, and a session is not tied to a
  * Place.
  *

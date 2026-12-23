@@ -129,6 +129,14 @@ export function jobReadsSession(type: string): boolean {
   return WORLD_JOB_RULES[type as WorldJobType]?.readsSession ?? false
 }
 
+/**
+ * Whether the `scanId` a request carries is what the job works on, so that it must name a scan of the world: every
+ * type but the whole-world ones, which the editor sends with its selected scan whatever they work on (FN-148).
+ */
+export function scanIdIsTarget(type: WorldJobType): boolean {
+  return WORLD_JOB_RULES[type].dedupe === 'target'
+}
+
 // ── What makes two requests the same job ─────────────────────────────────────
 
 /**
@@ -171,6 +179,7 @@ const REQUEST_FLAGS: Partial<Record<WorldJobType, ReadonlyArray<readonly [field:
 }
 
 const REQUEST_VALUES: Partial<Record<WorldJobType, ReadonlyArray<readonly [field: string, reading: Reading]>>> = {
+  'room-reconstruct': [['mapAnything', (value) => typeof value === 'boolean' ? String(value) : undefined]],
   'splat-detect': [
     ['prompt', trimmedText],
     ['quality', knob],
@@ -178,7 +187,8 @@ const REQUEST_VALUES: Partial<Record<WorldJobType, ReadonlyArray<readonly [field
     ['minVotes', knob],
     ['minPeakScore', knob],
   ],
-  'panoptic-scan': [['model', nonEmptyText], ['maxFrames', numeric]],
+  // No model: the runner takes the operator's (PANOPTIC_MODEL), whatever a request names.
+  'panoptic-scan': [['maxFrames', numeric]],
   'grounded-sam2': [
     ['engine', nonEmptyText], ['bioclip', (v) => v === true ? 'on' : undefined], ['prompt', trimmedText],
     ['maxFrames', numeric], ['threshold', numeric],
@@ -390,6 +400,9 @@ export function parseJobRequest(body: unknown): ParsedJobRequest {
   if (new TextEncoder().encode(JSON.stringify(payload)).byteLength > JOB_PAYLOAD_MAX_BYTES) {
     return refuse(`payload is over ${JOB_PAYLOAD_MAX_BYTES} bytes.`)
   }
+  if (type === 'room-reconstruct' && payload.mapAnything !== undefined && typeof payload.mapAnything !== 'boolean') {
+    return refuse('Choose true or false for the optional MapAnything estimate.')
+  }
   if (type === 'grounded-sam2') {
     if (payload.source === MASK_SAVE_SOURCE) return refuse('The scan-save source is reserved for automatic masks.')
     const problem = maskRequestProblem(payload)
@@ -403,6 +416,37 @@ export function parseJobRequest(body: unknown): ParsedJobRequest {
     return refuse('Use payload.memoryMode = "summary" for label counts or omit it for a full push.')
   }
   return { ok: true, type: type as WorldJobType, scanId, payload }
+}
+
+// ── How many may wait ────────────────────────────────────────────────────────
+
+/**
+ * Jobs a world may hold waiting before POST /worlds/:slug/jobs refuses a new one. Each waiting job keeps its payload in
+ * the world file, which every read parses and every job change rewrites. The bounded history keeps every waiting job
+ * (trimWorldJobHistory) and the pump runs one job at a time, so before this bound a request with a new scanId, prompt
+ * or file each time added one more behind a job of hours, without end. The bound is the history's own because the
+ * Memory send queues one job for each scan of a Place at once (src/ui/fp/share.ts). A request that a waiting job
+ * already does is answered with that job however many wait. A job the server queues itself (an upload's, a chain's)
+ * is queued whatever the count. It still counts toward it.
+ *
+ * Written out rather than read from world_job_pump.ts, which a test holds it equal to. The pump imports
+ * scan_job_guard.ts, which imports this module, so when the pump is loaded first this line runs before the pump has
+ * set its constant, and reading it there throws.
+ */
+export const JOB_REQUEST_MAX_WAITING = 200
+
+/**
+ * Whether `jobs` already holds as many waiting jobs as a request may add to (`JOB_REQUEST_MAX_WAITING`). A queued job
+ * that `isLost` says nothing will run (isLostWorldJob) waits for nothing and is not counted: it is failed only after the
+ * next job of its world has run, so counting it could leave a world refusing every request until a restart.
+ */
+export function jobQueueIsFull<J extends Pick<WorldJob, 'status'>>(
+  jobs: readonly J[],
+  isLost: (job: J) => boolean = () => false,
+): boolean {
+  let waiting = 0
+  for (const job of jobs) if (job.status === 'queued' && !isLost(job)) waiting += 1
+  return waiting >= JOB_REQUEST_MAX_WAITING
 }
 
 // ── F-04 ─────────────────────────────────────────────────────────────────────

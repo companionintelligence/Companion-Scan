@@ -33,7 +33,10 @@ export interface AreaRef {
   kind: AreaKind
 }
 
-export const areaRef = (area: PlaceArea): AreaRef => ({ area: area.areaId, name: oneLine(area.name), kind: area.kind })
+/** An Area's name, or '' for one stored without a name it can be read by (`withTextNames`, server/wp-a-projects.ts, leaves those out). */
+const nameOf = (area: PlaceArea): string => (typeof area.name === 'string' ? area.name : '')
+
+export const areaRef = (area: PlaceArea): AreaRef => ({ area: area.areaId, name: oneLine(nameOf(area)), kind: area.kind })
 
 /** The Place's Areas as describe_place lists them: their ids, which the other tools take as `area`. */
 export function areaList(areas: readonly PlaceArea[]): Array<AreaRef & { parent: string | null }> {
@@ -59,8 +62,8 @@ export function findArea(areas: readonly PlaceArea[], needle: string): PlaceArea
   const n = needle.trim().toLowerCase()
   if (!n) return null
   return areas.find((area) => area.areaId.toLowerCase() === n)
-    ?? areas.find((area) => area.name.trim().toLowerCase() === n)
-    ?? areas.find((area) => area.name.toLowerCase().includes(n))
+    ?? areas.find((area) => nameOf(area).trim().toLowerCase() === n)
+    ?? areas.find((area) => nameOf(area).toLowerCase().includes(n))
     ?? null
 }
 

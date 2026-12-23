@@ -16,7 +16,7 @@ import {
   REQUEST_ONLY_JOB_TYPES,
   REQUESTABLE_JOB_TYPES,
 } from '../../../server/world/job_request.ts'
-import { companionSession, defaultWorldTokens, SIGN_IN_ON, startServer } from './server_core_harness.ts'
+import { companionSession, defaultWorldTokens, SIGN_IN_ON, startServer, worldTokens } from './server_core_harness.ts'
 import * as fs from 'node:fs/promises'
 import { test } from 'node:test'
 
@@ -116,8 +116,13 @@ test('requests and answers, an install open by design', async (t) => {
         ['PATCH', '/projects/proj-default/scans/scan-x'],
         ['POST', '/projects/proj-default/merge'],
       ]
+      // A move asks for an editor of the Place's world before it reads the body (server/main.ts worldEditorDenial), so it
+      // carries that world's editor token. The default Place's world is built on its first read, as the default world is.
+      assertEquals((await server.get('/worlds/project-proj-default')).status, 200, why('the default Place\'s world'))
+      const placeEditor = (await worldTokens(server, 'project-proj-default')).editor
       for (const [method, path] of routes) {
-        const reply = await server.request(method, path, { body: big, headers: { 'Content-Type': 'application/json' }, token: tokens.editor })
+        const token = path.startsWith('/projects/proj-default/scans/') ? placeEditor : tokens.editor
+        const reply = await server.request(method, path, { body: big, headers: { 'Content-Type': 'application/json' }, token })
         assertEquals(reply.status, 413, why(`${method} ${path}`))
       }
       // Under the cap the routes answer as they always did.

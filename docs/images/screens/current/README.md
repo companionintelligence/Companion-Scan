@@ -30,6 +30,10 @@ Select the Place name to switch spaces. **More → Place settings** changes the 
 
 On a short screen, scroll the [account choices](../../../../tests/mock-pair-entry.spec.ts) to see **Change server**. Check the server and the account before approving a sign-in. **Cancel** remains at the bottom.
 
+### Let an assistant read saved visits
+
+[Check the consent screen](library-consent.png) before granting [Companion Scan Library](../../../operations/SCAN_LIBRARY.md) access. The account shown here is a browser fixture. Its photo checkbox is empty. A library grant is separate from pairing a phone or sharing a Place. [Consent tests](../../../../tests/unit/server/library_login.test.ts)
+
 ## Walk the room
 
 | Camera | Second floor mark | Coverage |
@@ -86,6 +90,8 @@ The main usability risk was losing the current task while changing views. The hi
 **Next checks.** Rehearse with larger system text and a screen reader. Verify touch, sunlight readability, camera tracking, voice and aligned saves on hardware before recording a device result in the [test kit](../../../testing/DEVICE_TEST_KIT.md). These images cannot establish recognition accuracy, alignment quality or real inference latency.
 
 ## Refresh the images
+
+For the library permission screen, use an isolated copy of the [loopback browser test](../../../../tests/mock-scan-library-consent.spec.ts) with its synthetic owner, `enablePhotos` enabled and the terminal callback intercepted. Check that the checkbox starts unchecked. Capture the page at 680 × 700 before choosing **Connect library**. Keep real accounts, invitation links and scan files out of the capture.
 
 Use [repository setup](../../../../README.md#quick-setup) with Node 26 and Playwright Chromium installed. Run from the repository root.
 

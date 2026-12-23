@@ -8,7 +8,7 @@ The pictures show test scenes and example data from the [display checks](../test
 
 ## Before you start
 
-1. **Sign in if required.** On a computer signed in to your Scan server, open **Sign in another device** (`/pair.html`). Keep that tab open. **Enlarge QR code** keeps the invitation. Scan it with the phone camera and open the app link, or choose **Scan QR** on Quest. On a returning Quest, look under **Settings** when signed out.
+1. **Sign in if required.** On a computer signed in to your Scan server, open **Sign in another device** (`/pair.html`). Keep that tab open. **Enlarge QR code** keeps the invitation. On the phone open Companion Scan and choose **Scan sign-in QR** to read it, or choose **Scan QR** on Quest. On a returning Quest, look under **Settings** when signed out.
 2. **Check the request.** For **Quick approval**, match the six digits before approving on the computer. For **Scan server** or **CI-Portal**, follow the link and compare the letters. If the camera cannot read the QR, use the eight letters below it. Generate a fresh invitation for each device. See [pairing checks](../../tests/mock-qr-sign-in.spec.ts) and [Quest sign-in](../targets/meta-quest.md#sign-in-and-scan).
 3. **Optional shared room.** For a phone and Quest together, use the same server and account. On the phone choose **Start or join a room → Start room**, select the Place and choose **Get room code**. On Quest open **Settings → Join room** and check the destination before continuing. These eight **digits** select a room for one walk. You still need both floor marks for alignment. See [room codes](../paired-room.md) and [join tests](../../tests/unit/node/shared_room.test.ts).
 

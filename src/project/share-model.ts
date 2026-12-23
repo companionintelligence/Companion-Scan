@@ -3,7 +3,7 @@
  * into it with, the files there are to download, and the keys in force. No new kind of any of them (ADR 0001): the
  * links are `GET /worlds/:slug/share`'s, a key is a member of the world that ends (server/world/world_members.ts).
  */
-import type { MemberRole, WorldMember, WorldProject } from '../world/types.ts'
+import type { MemberRole, WorldJob, WorldMember, WorldProject } from '../world/types.ts'
 import { HELPER_PARAM } from '../shared/place-link.ts'
 import { scanArtifactBaseOf } from '../shared/place-scan-files.ts'
 import { phoneScanLink } from '../viewer/device-link.ts'
@@ -122,4 +122,76 @@ export function downloadFiles(world: Pick<WorldProject, 'scans' | 'jobs'>, proje
     files.push({ kind: 'floorPlan', path: `/scans/${encodeURIComponent(name)}` })
   }
   return files
+}
+
+// ── Sending to Memory ────────────────────────────────────────────────────────
+
+/** A job as its list reads, for knowing when it has ended. */
+export type WatchedJob = Pick<WorldJob, 'jobId' | 'status' | 'outcome'>
+
+/** Reads in a row that get no answer before the jobs watched are taken for lost: one is the network, four the server gone. */
+export const WATCH_MISSES = 4
+
+export interface JobWatch {
+  /** Waits for a job to end: true when it completed with something made, false otherwise. */
+  watch(jobId: string): Promise<boolean>
+}
+
+/**
+ * Follows any number of jobs with one read of their world's job list per `wait`, however many are watched. A job settles
+ * true when it completed and was not skipped. It settles false when it failed, was skipped or is no longer listed, when
+ * `stopped` says to leave it, or when WATCH_MISSES reads in a row get no answer. The reads stop while nothing is watched.
+ */
+export function jobWatcher(
+  read: () => Promise<readonly WatchedJob[] | null>,
+  wait: () => Promise<void>,
+  stopped: () => boolean = () => false,
+): JobWatch {
+  const watched = new Map<string, Array<(ran: boolean) => void>>()
+  let reading = false
+  const settle = (jobId: string, ran: boolean): void => {
+    for (const done of watched.get(jobId) ?? []) done(ran)
+    watched.delete(jobId)
+  }
+  const follow = async (): Promise<void> => {
+    reading = true
+    let misses = 0
+    while (watched.size > 0) {
+      await wait()
+      if (stopped()) {
+        for (const jobId of [...watched.keys()]) settle(jobId, false)
+        break
+      }
+      const jobs = await read().catch(() => null)
+      if (!jobs) {
+        misses += 1
+        if (misses >= WATCH_MISSES) for (const jobId of [...watched.keys()]) settle(jobId, false)
+        continue
+      }
+      misses = 0
+      for (const jobId of [...watched.keys()]) {
+        const job = jobs.find((candidate) => candidate.jobId === jobId)
+        if (job && job.status !== 'completed' && job.status !== 'failed') continue
+        settle(jobId, job?.status === 'completed' && job.outcome !== 'skipped')
+      }
+    }
+    reading = false
+  }
+  return {
+    watch: (jobId) => new Promise<boolean>((resolve) => {
+      watched.set(jobId, [...(watched.get(jobId) ?? []), resolve])
+      if (!reading) void follow()
+    }),
+  }
+}
+
+/**
+ * How long to wait before asking again when the server answered that a world has as many jobs waiting as it takes (503
+ * with code `queue-full` and a Retry-After in seconds, server/main.ts), or null for any other answer. A minute at most,
+ * and a minute when the server named no wait that reads as one.
+ */
+export function queueFullWaitMs(status: number, body: unknown, retryAfter: string | null): number | null {
+  if (status !== 503 || !body || typeof body !== 'object' || (body as { code?: unknown }).code !== 'queue-full') return null
+  const seconds = Number(retryAfter)
+  return Number.isFinite(seconds) && seconds > 0 ? Math.min(seconds, 60) * 1000 : 60_000
 }

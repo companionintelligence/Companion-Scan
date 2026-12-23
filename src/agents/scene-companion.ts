@@ -9,6 +9,7 @@ import { askScene, FINISH_QUESTION, GUIDE_QUESTION, PLAN_QUESTION, REVIEW_QUESTI
   observationSummary, type PreviousLive, type WalkTarget } from './scene-client.ts'
 import { localWalkChange } from './walk-context.ts'
 import { liveTagPicker } from './live-tag-picker.ts'
+import { renderSighting, type EvidenceView, type SightingCard } from './scene-evidence.ts'
 import './scene-companion.css'
 
 export interface SceneTurn { role: 'user' | 'assistant'; content: string }
@@ -23,6 +24,8 @@ export interface SceneReply {
   /** Observed kinds mentioned in the answer. Only locally resolved references are actionable. */
   references?: string[]
   proofs?: Array<{ label:string; id:string }>
+  citations?: SightingCard[]
+  savedEvidence?: boolean
   actions?: Array<{ id: string; label: string; icon?: LucideName }>
   /** Local camera intent only. Never hydrate this field from a server response. */
   cameraAction?: string
@@ -38,6 +41,7 @@ export type SceneCompanionOptions = {
   /** Live tag names for the on-device picker only. Never add them to a turn. */
   walkLabels?: () => string[]
   onAction?: (id: string) => void
+  onSighting?: (citation: SightingCard, view: EvidenceView, signal: AbortSignal) => Promise<boolean>
 } & (
   | { surface: 'scanner'; walkTarget: () => WalkTarget; ask?: never }
   | { walkTarget?: never; ask: (question: string, history: readonly SceneTurn[], signal: AbortSignal) => Promise<SceneReply> }
@@ -79,7 +83,7 @@ function control(name: string, icon: LucideName): HTMLButtonElement {
 let nextId = 0
 
 /** A HUD on the live and saved scenes. All text from scans, models and tools stays plain text. */
-export function mountSceneCompanion({ host, surface, scope, ask, walkTarget, onAction, walkLabels, immersiveHost, focus }: SceneCompanionOptions) {
+export function mountSceneCompanion({ host, surface, scope, ask, walkTarget, onAction, onSighting, walkLabels, immersiveHost, focus }: SceneCompanionOptions) {
   const panel = document.createElement('section')
   panel.id = 'scene-companion-' + ++nextId
   panel.className = 'scene-companion'
@@ -147,6 +151,7 @@ export function mountSceneCompanion({ host, surface, scope, ask, walkTarget, onA
   let walkKey: string | undefined
   let pendingQuestion = ''
   let active: AbortController | null = null
+  let checking: AbortController | undefined
   let dictation: Awaited<ReturnType<typeof installedDictation>> = null
   let listening: AbortController | null = null
   let watch: number | undefined
@@ -310,6 +315,7 @@ export function mountSceneCompanion({ host, surface, scope, ask, walkTarget, onA
     })
   }
   function reset() {
+    checking?.abort()
     xr?.reset()
     hidePicker()
     forgetComparison()
@@ -400,7 +406,7 @@ export function mountSceneCompanion({ host, surface, scope, ask, walkTarget, onA
   }
   if (surface === 'editor') {
     const hint = document.createElement('p')
-    hint.textContent = 'Try “Highlight desk”, “Rename desk to workbench” or “Undo rename”.'
+    hint.textContent = 'Try “Show me the history of the desk”, “Has it moved?”, “Highlight desk” or “Undo rename”.'
     more.append(hint)
   }
 
@@ -415,11 +421,38 @@ export function mountSceneCompanion({ host, surface, scope, ask, walkTarget, onA
     update()
   }
 
+  async function inspect(entry: HTMLElement, citation: SightingCard, view: EvidenceView) {
+    refresh()
+    if (!onSighting || !log.contains(entry) || !key || active || listening || panel.hidden) return
+    checking?.abort()
+    const controller = new AbortController()
+    checking = controller
+    status.textContent = 'Checking saved sighting…'
+    const ok = await onSighting(citation, view, controller.signal).catch(() => false)
+    if (controller.signal.aborted || !log.contains(entry)) return
+    checking = undefined
+    status.textContent = ok ? '' : 'Sighting unavailable. Check your access and visible scans, then ask again.'
+    if (ok) close()
+    else status.scrollIntoView({ block: 'nearest' })
+  }
   function showReply(reply: SceneReply, canCompare: boolean) {
     const entry = document.createElement('article')
     const answer = document.createElement('p')
     answer.textContent = reply.answer
     entry.append(answer)
+    if (onSighting && reply.citations?.length) {
+      const group = document.createElement('details')
+      group.className = 'sc-sightings'
+      group.open = true
+      const title = document.createElement('summary')
+      title.innerHTML = lucideIcon('chevron-down', { size: '16' })
+      title.append('Saved sightings (' + reply.citations.length + ')')
+      group.append(title)
+      for (const citation of reply.citations) {
+        group.append(renderSighting(document, citation, view => void inspect(entry, citation, view)))
+      }
+      entry.append(group)
+    }
     if (reply.evidence?.length || reply.proofs?.length) {
       const details = document.createElement('details')
       const summary = document.createElement('summary')
@@ -482,6 +515,7 @@ export function mountSceneCompanion({ host, surface, scope, ask, walkTarget, onA
     void submitQuestion(input.value.trim())
   }
   async function submitQuestion(question: string, immersive = false) {
+    checking?.abort()
     const previousScope = key
     refresh()
     if (!key || key !== previousScope || !question || active || listening || document.hidden || (!immersive && panel.hidden)) return
@@ -520,7 +554,9 @@ export function mountSceneCompanion({ host, surface, scope, ask, walkTarget, onA
       const observed = target?.live.tracking && walkKey && started === continuity ? observationSummary(target.live) : undefined
       showReply(reply, !!observed)
       if (!reply.local) {
-        const content = reply.comparedLive ? 'Live comparison details omitted.' : reply.answer.slice(0, 1000)
+        const content = reply.comparedLive ? 'Live comparison details omitted.'
+          : reply.savedEvidence ? 'Saved sightings shown in the editor.'
+          : reply.answer.slice(0, 1000)
         history.push({ role: 'user', content: question }, { role: 'assistant', content })
         if (history.length > 4) history.splice(0, 2)
       }
@@ -554,6 +590,7 @@ export function mountSceneCompanion({ host, surface, scope, ask, walkTarget, onA
     }
   }
   function close() {
+    checking?.abort()
     if (panel.hidden) return
     forgetComparison()
     hidePicker()
@@ -639,7 +676,7 @@ export function mountSceneCompanion({ host, surface, scope, ask, walkTarget, onA
   for (const el of [trigger, panel]) el.addEventListener('beforexrselect', event => event.preventDefault())
   window.addEventListener('pagehide', () => { close(); reset() }, { signal: lifetime.signal })
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden) { xr?.close(); forgetComparison(); cancel(); cancelDictation(); reader.stop() }
+    if (document.hidden) { checking?.abort(); xr?.close(); forgetComparison(); cancel(); cancelDictation(); reader.stop() }
   }, { signal: lifetime.signal })
   return {
     open, close, reset, refresh, trackingLost: forgetComparison,

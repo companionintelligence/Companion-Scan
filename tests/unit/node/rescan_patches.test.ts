@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { RoomPhotoViews, type AcceptedView } from '../../../src/capture/room-photo-views.ts'
 import { RescanGuide, type GuideSample } from '../../../src/capture/rescan-guide.ts'
 import { coverageDepth } from '../../../src/capture/coverage-depth.ts'
+import { rescanPatches } from '../../../src/capture/rescan-patches.ts'
 import { planeOutline } from '../../../src/ar/scene-geometry.ts'
 import type { ScenePlane } from '../../../src/world/types.ts'
 
@@ -20,6 +21,35 @@ function wall(id: string, x = 0, z = -4): ScenePlane {
 }
 
 const room = [wall('wall-a')]
+
+test('an oblique plane needs every focused ray to agree, including the center and the edges', () => {
+  const theta = 1.2
+  const c = Math.SQRT1_2 * Math.cos(theta/2), s = Math.SQRT1_2 * Math.sin(theta/2)
+  const plane = wall('tilted')
+  plane.pose.rotation = { x:c, y:s, z:-s, w:c }
+  plane.outline = planeOutline(plane.pose,plane.polygon)
+  const hit = {u:320,v:240,depthM:4,key:'x'}
+  const w = 128, h = 96
+  const map = Float32Array.from({length:w*h}, (_,i) =>
+    4/(1 - Math.tan(theta)*(((i%w + .5)*lens.width/w - lens.cx)/lens.fx)))
+  const probe = (meters: Float32Array, focus?: typeof hit) => {
+    const grid = coverageDepth({width:w,height:h,meters,registration:'color-frame',intrinsics:lens},lens,focus)!
+    const source = rescanPatches([plane],[{pose:pose(),intrinsics:lens,requested:2,grid}],2,'run',2,pose())
+    return source.check({key:'x',label:'wall',planeId:plane.id,epoch:2,run:'run',point:plane.pose.position,since:1,need:'frame'})
+  }
+  assert.ok(!probe(map).done, 'coarse cell spans several depths')
+  assert.equal(probe(map,hit).evidence,'depth')
+  assert.ok(!probe(map,{...hit,key:'previous-pin'}).done, 'even the same pixel cannot confirm another pin')
+  assert.ok(!probe(map,{...hit,u:400}).done)
+  assert.ok(!probe(map.slice().fill(4),hit).done, 'a flat foreground cannot stand in for a tilted surface')
+  const center = h/2*w + w/2
+  for (const index of [center,center+2*w-2]) for (const value of [0,NaN,1,5]) {
+    const corrupt = map.slice()
+    corrupt[index] = value
+    assert.ok(!probe(corrupt,hit).done)
+  }
+})
+
 function setup(scaleMode: AcceptedView['scaleMode'] = 'native-metric') {
   const views = new RoomPhotoViews()
   let requested = 0
@@ -89,6 +119,70 @@ test('an obstructed patch needs side motion and independent support, even after 
   assert.equal(guide.update(read())!.done,true)
 })
 
+test('two distinct blocked views suggest another angle or Skip and never count as a confirmed pair', () => {
+  const { take, read, guide } = setup()
+  take({pose:pose(6)})
+  const target = guide.update(read())!.patch!
+  const obstructed = depth(1)
+  take({pose:pose(.45),coverageDepth:obstructed})
+  take({pose:pose(.46),coverageDepth:obstructed})
+  // A duplicate response or repeating the same view cannot count twice.
+  take({pose:pose(-.45),requested:2,coverageDepth:obstructed})
+  assert.equal(guide.update(read())!.progress?.repeatedBlock,undefined)
+  take({pose:pose(-.45),coverageDepth:obstructed})
+  take({pose:pose()})
+  const attempt = guide.update(read())!
+  assert.deepEqual(attempt.progress,{target:'wall',state:'pending',repeatedBlock:true})
+  assert.equal(attempt.patch,target)
+  assert.equal(attempt.done,false)
+  assert.equal(attempt.canSkip,true)
+  assert.match(attempt.title,/another angle or skip/i)
+  assert.match(attempt.detail,/blocked twice/)
+  take({pose:pose(),coverageDepth:depth(4)})
+  const recovered = guide.update(read())!
+  assert.equal(recovered.done,true)
+  assert.deepEqual(recovered.progress,{target:'wall',state:'support'})
+})
+
+test('two unclear depth returns prompt a different view without claiming an obstruction', () => {
+  const { take, read, guide } = setup()
+  take({pose:pose(6)})
+  const target = guide.update(read())!.patch!
+  take({pose:pose(.45),coverageDepth:depth(0)})
+  take({pose:pose(-.45),coverageDepth:depth(0)})
+  const attempt = guide.update(read())!
+  assert.deepEqual(attempt.progress,{target:'wall',state:'pending'})
+  assert.equal(attempt.done,false)
+  assert.equal(attempt.patch,target)
+  assert.match(attempt.title,/another angle or skip/i)
+  assert.match(attempt.detail,/Depth unclear/)
+  guide.next(true)
+  assert.notEqual(guide.update(read())!.patch?.key,target.key)
+})
+
+test('small foreground offsets need every focused ray before diagnosing a repeated block', () => {
+  // Ten centimetres at four metres is inside the coarse-grid tolerance but
+  // twice as large as a typical residual for a wall this far away.
+  const plane = wall('far')
+  const probe = (offset: number, key = 'pin') => {
+    const photos = [-.4,.4].map((x,i) => {
+      const hit = {u:lens.cx - x*lens.fx/4,v:lens.cy,depthM:4,key:i ? key : 'pin'}
+      const meters = new Float32Array(128*96).fill(3.9)
+      if (i) meters[48*128+Math.floor(hit.u/5)] = offset
+      const grid = coverageDepth({width:128,height:96,meters,registration:'color-frame',intrinsics:lens},lens,hit)
+      return {requested:i+2,pose:pose(x),grid,intrinsics:lens}
+    })
+    return rescanPatches([plane],photos,2,'run',3,pose()).check({
+      key:'pin',label:'wall',planeId:plane.id,epoch:2,run:'run',point:plane.pose.position,since:1,need:'frame',
+    })
+  }
+  assert.equal(probe(3.9).repeatedBlock,true)
+  for (const result of [probe(0),probe(4),probe(3.9,'other')]) {
+    assert.ok(!result.done)
+    assert.ok(!result.repeatedBlock)
+  }
+})
+
 test('revisions never shift a target onto a different wall or an unsupported epoch', () => {
   const { take, read, guide, views } = setup()
   take()
@@ -125,11 +219,78 @@ test('a previously empty guide can discover a new gap when the first usable phot
   assert.equal(guide.update(read())!.patch,undefined)
   take({pose:pose(6)})
   assert.equal(guide.update(read())!.patch?.planeId,'wall-a')
-  take({pose:pose(.4)})
+  take({pose:pose(.4), index: 41})
+  const projection = guide.update(read())!
+  assert.equal(projection.done,false)
+  assert.deepEqual(projection.progress, { target:'wall', state:'pending' })
+  assert.equal(projection.patch?.planeId,'wall-a')
+  assert.match(projection.detail,/Need side view · Photo 42/)
+  take({pose:pose(.41), index: 42})
+  assert.equal(guide.update(read())!.done,false)
+  take({pose:pose(), index: 43})
   assert.equal(guide.update(read())!.done,true)
+  assert.deepEqual(guide.update(read())!.progress, { target:'wall', state:'angles' })
+  assert.match(guide.update(read())!.detail,/Photo 44/)
   const another = setup()
   another.take({ coverageDepth:depth(4) })
   assert.equal(another.guide.update(another.read())!.patch,undefined)
+})
+
+test('a new measured partition vetoes two projected photos of a farther target including the old anchor', () => {
+  const { take, read, guide } = setup()
+  take()
+  const target = guide.update(read())!.patch
+  assert.equal(target?.need,'angle')
+  const barrier = wall('partition',0,-2)
+  take({pose:pose(.4)})
+  const blocked = guide.update(read([...room, barrier]))!
+  assert.match(blocked.detail,/View blocked/)
+  assert.equal(blocked.done,false)
+  assert.equal(blocked.patch,target)
+  // Moving the partition just past the new sightline exposes the second
+  // view alone. The first camera still sees the partition at x = -.3.
+  const half = wall('partition',-1.2,-2)
+  const one = guide.update(read([...room,half]))!
+  assert.equal(one.evidence,'image')
+  assert.equal(one.done,false)
+  assert.equal(guide.update(read([...room, wall('partition',0,-6)]))!.done,true)
+  assert.equal(guide.update(read([...room, {...barrier, epoch: 1}]))!.done,true)
+  assert.deepEqual(guide.update(read([barrier]))!.progress,{target:'wall',state:'changed'})
+})
+
+test('a foreground edge in the registered depth cell cannot confirm the wall behind it', () => {
+  const { take, read, guide } = setup()
+  take({pose:pose(6)})
+  assert.equal(guide.update(read())!.patch?.need,'frame')
+  const meters = new Float32Array(128*96).fill(4)
+  // Every cross straddles an edge. The farthest of the five samples is
+  // exactly at the wall, but another sample is three metres closer.
+  for (let i=0; i<meters.length; i+=2) meters[i] = 1
+  const mixed = coverageDepth({meters,width:128,height:96,registration:'color-frame',intrinsics:lens},lens)!
+  assert.ok(mixed.farthest.every(mm => mm === 4000))
+  take({coverageDepth:mixed})
+  const pending = guide.update(read())!
+  assert.equal(pending.done,false)
+  assert.match(pending.detail,/Depth unclear/)
+  take({pose:pose(.4),coverageDepth:depth(4),index:8})
+  const done = guide.update(read())!
+  assert.deepEqual(done.progress,{target:'wall',state:'support'})
+  assert.match(done.detail,/Photo 9/)
+  assert.equal(guide.update({...read(),tracking:false})!.progress,undefined)
+})
+
+test('receipt ages and counts are local to the acknowledged run and epoch, including blurry uploads', () => {
+  const views = new RoomPhotoViews()
+  const empty = {acceptedPhotos:0,lastAcceptedAgeMs:null}
+  const photo = {pose:pose(), epoch:2, arRunId:'run', intrinsics:lens}
+  views.accept(photo,2,'run',50)
+  views.accept({...photo,motionBlurPx:50},2,'run',70)
+  views.accept({...photo,epoch:1},2,'run',90)
+  assert.deepEqual(views.receipts(2,'run',120),{acceptedPhotos:2,lastAcceptedAgeMs:50})
+  assert.deepEqual(views.receipts(3,'run',120),empty)
+  assert.deepEqual(views.receipts(2,'other',120),empty)
+  views.reset()
+  assert.deepEqual(views.receipts(2,'run',120),empty)
 })
 
 test('a tile request survives a changing grid origin, ignores other tiles and stops on a map reset', () => {
@@ -153,4 +314,154 @@ test('a tile request survives a changing grid origin, ignores other tiles and st
   const reset = guide.update({ ...other, scope:'walk-2' })!
   assert.equal(reset.done,false)
   assert.equal(reset.tile,undefined)
+})
+
+for (const label of ['wall','ceiling','floor'] as const) {
+  test('a new '+label+' requires fresh evidence at one stable patch during camera capture', () => {
+    const {take,read,guide} = setup()
+    take({coverageDepth:depth(4)})
+    const plane = { ...wall('target'), semanticLabel:label }
+    const missing = { ...read([]), requested:1, planes:{ floors:1,walls:1,ceilings:1,[label+'s']:0 } }
+    assert.equal(guide.update(missing)!.done,false)
+    const check = () => guide.update(read([plane]))!
+    assert.equal(check().patch?.planeId,'target')
+    assert.equal(guide.update(read([{...plane,id:'other'}]))!.done,false)
+    take({ pose:pose(6) })
+    assert.equal(check().done,false)
+    take()
+    assert.equal(check().evidence,'image')
+    assert.match(guide.update(read([plane],pose(5)))!.title,/Turn/)
+    assert.match(guide.update(read([plane],pose(0,-1.2)))!.title,/Return|Turn|Tilt/)
+    assert.equal(check().done,false)
+    take({pose:pose(.05)})
+    assert.equal(check().done,false)
+    take({pose:pose(.4)})
+    assert.equal(check().evidence,'angles')
+    assert.equal(check().done,true)
+    take({pose:pose(.4),coverageDepth:depth(4)})
+    assert.equal(check().evidence,'depth')
+  })
+}
+
+test('a door or window is never a wall target, including an opening mapped after the pin', () => {
+  for (const label of ['door','window']) {
+    const opening = {...wall('opening',-.6,-3.93),semanticLabel:label}
+    const { take, read, guide } = setup()
+    take({pose:pose(6)})
+    const old = guide.update(read())!.patch!
+    assert.ok(old.point.x < 0)
+    const withOpening = [...room,opening]
+    take({pose:pose(),coverageDepth:depth(4)})
+    const pending = guide.update(read(withOpening))!
+    assert.equal(pending.done,false)
+    assert.match(pending.detail,new RegExp(label))
+    assert.equal(pending.patch?.key,old.key)
+    const { take:seed, read:snapshot, guide:newGuide } = setup()
+    seed({pose:pose(6)})
+    const fresh = snapshot(withOpening)
+    assert.ok(newGuide.update(fresh)!.patch!.point.x > 0)
+    assert.ok(fresh.patches!.locate!('wall',0)!.point.x > 0)
+    assert.equal(snapshot([...room,{...opening,epoch:1}]).patches!.choose(new Set())?.key,old.key)
+  }
+})
+
+test('Skip can offer a new spot on the same wall, separate from the original obstruction and old photos', () => {
+  const {take,read,guide} = setup()
+  take({pose:pose(6)})
+  const target = guide.update(read())!.patch!
+  for (const x of [-.4,.4]) {
+    const grid = depth(4)!
+    for (let y=0;y<grid.height;y++) for (let i=0;i<grid.width;i++) {
+      if (x + ((i+.5)/grid.width*lens.width-lens.cx)*4/lens.fx < -.15) grid.farthest[y*grid.width+i] = 1500
+    }
+    take({pose:pose(x),coverageDepth:grid})
+  }
+  const blocked = guide.update(read())!
+  assert.equal(blocked.progress?.repeatedBlock,true)
+  assert.equal(blocked.patch?.key,target.key)
+  guide.next(true)
+  const nearby = guide.update(read())!
+  assert.equal(nearby.patch?.planeId,target.planeId)
+  assert.notEqual(nearby.patch?.key,target.key)
+  assert.equal(nearby.done,false)
+  assert.match(nearby.detail,/New wall spot/)
+  assert.ok(nearby.patch!.point.x>-.15)
+  take({pose:pose(.4),coverageDepth:depth(4),requested:3})
+  assert.equal(guide.update(read())!.done,false)
+  take({pose:pose(),coverageDepth:depth(4)})
+  assert.equal(guide.update(read())!.done,false,'a coarse grid cannot confirm the new spot')
+  take({pose:pose(.4)})
+  take({pose:pose(-.4)})
+  assert.equal(guide.update(read())!.done,false,'two projections cannot stand in for registered evidence')
+})
+
+test('no visible wall across a pan requests a map check without confirming any patch', () => {
+  const {take,read,guide} = setup()
+  take({pose:pose(6)})
+  const original = guide.update(read())!.patch!
+  for (const x of [-.4,.4]) take({pose:pose(x),coverageDepth:depth(1)})
+  take({pose:{position:pose().position,rotation:{x:0,y:1,z:0,w:0}},coverageDepth:depth(1)})
+  assert.equal(guide.update(read())!.patch,original)
+  guide.next(true)
+  const paused = guide.update(read())!
+  assert.equal(paused.done,false)
+  assert.equal(paused.patch,undefined)
+  assert.match(paused.title,/room map/)
+  assert.equal(paused.progress?.state,'pending')
+  guide.next(true)
+  assert.notEqual(guide.update(read())!.patch?.key,original.key)
+})
+
+test('the map check explains nearer depth only with two complete focused views and lets Skip try a clear spot', () => {
+  const {take,read,guide} = setup()
+  take({pose:pose(6)})
+  const first = guide.update(read())!.patch!
+  for (const x of [-.4,.4]) {
+    const hit = {u:lens.cx+(first.point.x-x)*lens.fx/4, v:lens.cy-first.point.y*lens.fy/4, depthM:4, key:first.key}
+    const grid = coverageDepth({width:128,height:96,meters:new Float32Array(128*96).fill(2),
+      registration:'color-frame',intrinsics:lens}, lens, hit)
+    take({pose:pose(x),coverageDepth:grid})
+  }
+  take({pose:{position:pose().position,rotation:{x:0,y:1,z:0,w:0}},coverageDepth:depth(1)})
+  assert.equal(guide.update(read())!.patch,first)
+  guide.next(true)
+  const check = guide.update(read())!
+  assert.match(check.title,/room map/)
+  assert.match(check.detail,/Skipped.*short of/)
+  assert.equal(check.done,false)
+  assert.equal(check.canSkip,true)
+  assert.equal(check.evidence,undefined)
+  take({coverageDepth:depth(4)})
+  assert.equal(guide.update(read())!.patch,undefined,'a pan alone must not change the goal')
+  guide.next(true)
+  const next = guide.update(read())!
+  assert.equal(next.patch?.nearby,true)
+  assert.notEqual(next.patch!.key,first.key)
+  assert.ok(next.patch!.since>=5)
+  assert.equal(next.done,false)
+  assert.equal(next.evidence,undefined)
+  take({coverageDepth:depth(4)})
+  assert.equal(guide.update(read())!.done,false,'coarse depth cannot confirm the replacement pin')
+})
+
+test('unfocused, missing, repeated or misregistered depth never diagnoses a wall offset', () => {
+  const plane = room[0]!
+  const pin = {key:'pin',label:'wall',planeId:plane.id,epoch:2,run:'run',point:plane.pose.position,since:1,need:'frame' as const}
+  function probe(defect: 'hole'|'coarse'|'wrong-pixel'|'duplicate'|'single-angle'|'stale'|'wrong-key') {
+    const photos = [-.4,defect==='single-angle' ? -.39 : .4].map((x,i) => {
+      const hit = {u:lens.cx-x*lens.fx/4,v:lens.cy,depthM:4,key:'pin'}
+      const meters = new Float32Array(128*96).fill(2)
+      if (i && defect==='hole') meters[48*128+Math.floor(hit.u/5)] = 0
+      if (i && defect==='wrong-pixel') hit.u += 8
+      if (i && defect==='wrong-key') hit.key = 'other'
+      const grid = coverageDepth({width:128,height:96,meters,registration:'color-frame',intrinsics:lens},lens,
+        i && defect==='coarse' ? undefined : hit)
+      const requested = i && defect==='stale' ? 1 : defect==='duplicate' ? 2 : i+2
+      return {requested,pose:pose(x),grid,intrinsics:lens}
+    })
+    const pan = {pose:{position:pose().position,rotation:{x:0,y:1,z:0,w:0}},requested:4,grid:depth(1),intrinsics:lens}
+    return rescanPatches(room,[...photos,pan],2,'run',4,pose()).nearby!(pin,new Set([pin.key]))
+  }
+  for (const defect of ['hole','coarse','wrong-pixel','duplicate','single-angle','stale','wrong-key'] as const)
+    assert.equal(probe(defect),'check-map',defect)
 })

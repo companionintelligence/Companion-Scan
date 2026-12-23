@@ -246,8 +246,9 @@ def lift(folder, frames, *, single_frame=False, review_groups=None):
         for index, item in enumerate(frame["instances"]):
             # A fresh target segmentation constrains a projected outline,
             # but the category still comes from just one source photograph.
-            # Keep it as 2D evidence only, never an independent vote in 3D.
-            if item["review"] or str(item.get("confirmation", "")).startswith("registered:"):
+            # A plant component is also part of its parent's silhouette.
+            # Keep both as 2D evidence only, never independent votes in 3D.
+            if item["review"] or str(item.get("confirmation", "")).startswith(("registered:", "detail:")):
                 continue
             xyz = support(item, grid)
             if xyz is None:

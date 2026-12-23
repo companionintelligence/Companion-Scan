@@ -173,6 +173,7 @@ import {
 import { accessTokenFrom, addAccessToken, mediaUrl } from '../shared/access-token'
 import { PlacesPanel } from './places'
 import { escapeHtml } from './html'
+import { hierarchyNameCandidates, normalizedHierarchyName } from './place-hierarchy.ts'
 import { PLACE_TYPE_LABELS } from '../project/new-place-type'
 import { mountRegisterProposals, type RegisterProposals } from './register-proposal'
 import {
@@ -206,6 +207,7 @@ import { isHandPlaced, replayedScanPlacement } from '../world/scan-hand-placemen
 import { isEarlierFrame } from './georeference-form'
 import { type LocationPanel, mountLocationPanel } from './georeference-panel'
 import { createPlaceGeorefMap } from './place-georef-map'
+import { browserGeoreferenceEnv, type GeoreferenceClientEnv } from '../world/georef-client'
 import { compassNeedleRad } from '../world/enu'
 import { boundsFootprint, planFootprint, type FootprintShape } from '../world/scan-geo'
 import { fetchScanDetails, saveScanDetails, type ScanDetailsAnswer, type ScanDetailsSaveOutcome, type ScanGeoClientEnv } from '../world/scan-geo-client'
@@ -240,6 +242,7 @@ import type {
 } from '../world/types'
 import { apiBase, apiCredentials, apiUrl, captureSession, isNativeShell, shellSessionReady } from '../shared/api-base.ts'
 import { mountSceneCompanion } from '../agents/scene-companion.ts'
+import { resolveSighting } from '../agents/scene-evidence.ts'
 import { askScene } from '../agents/scene-client.ts'
 import { companionEdits } from './companion-edits.ts'
 import { mountVisitMemory } from './visit-memory.ts'
@@ -277,7 +280,7 @@ import { jobRequiresScan } from '../world/job-types'
 import { isPlaceholderJobType } from '../shared/placeholder-jobs.ts'
 import { OBJECT_MESH_ENGINES, type ObjectMeshEngine } from '../shared/object-mesh'
 import { isServerSessionId } from '../shared/session-id'
-import { JobRequestRefused, guidedStatusLine, queueGuidedJobs, refusalMessage } from './guided-workflow'
+import { JobRequestRefused, guidedStatusLine, queueGuidedJobs, refusalMessage, serverRefusal } from './guided-workflow'
 import { requestRevert } from './patch-revert'
 import { ObjectUndoStack, requestObjectRevert, UNDO_COPY, undoLeavesStack, type UndoEntry } from './object-undo'
 import { createSaveRetry } from './save-retry'
@@ -822,6 +825,11 @@ let moveMode: MoveMode | null = null
 let scanHealthPanel: ScanHealthPanel | null = null
 let closeResults: (() => void) | undefined
 let selectedScanId: string | null = null
+/**
+ * Why the server refused the job the Advanced queue last asked for, with the job and scan it was asked for
+ * (showJobRefusal). Kept here because renderJobTypeHint redraws the hint on every refresh of the job list.
+ */
+let jobRefusal: { message: string; type: string; scanId: string | null } | null = null
 // The scan to pick again once the Place has been reloaded. A delete reloads it twice, for the request and for the
 // server's event, and the second reload finds the selection already cleared by the first.
 let scanToPickAgain: string | null = null
@@ -835,8 +843,13 @@ const macSplats = new Map<string, LoadedSplat>()
 const macSplatLoads = new Map<string, Promise<void>>()
 let placesPanel: PlacesPanel | null = null
 
-function scanRendered(loaded: Pick<LoadedScan, 'visible' | 'offFloor'> | null | undefined): boolean {
-  return !!loaded && loaded.visible && !loaded.offFloor
+// Temporary, display-only isolation. Never change Show, the user's ticked scans
+// or the set the editor can ask about when moving the visit thumb.
+let visitPreview: { scan: string; room: Set<string> } | null = null
+function scanRendered(loaded: (Pick<LoadedScan, 'visible' | 'offFloor'> & Partial<Pick<LoadedScan, 'manifest'>>) | null | undefined): boolean {
+  if (!loaded || !loaded.visible || loaded.offFloor) return false
+  const id = loaded.manifest?.scanId
+  return !visitPreview || !id || !visitPreview.room.has(id) || id === visitPreview.scan
 }
 
 const sceneAuthoring = mountSceneAuthoring({
@@ -2342,28 +2355,6 @@ function canUseProjectAsParent(candidateId: string, projectId: string): boolean 
   return true
 }
 
-function normalizedHierarchyName(value: string): string {
-  return value.trim().toLocaleLowerCase()
-}
-
-function hierarchyNameCandidates(kind: 'building' | 'floor'): string[] {
-  const names = new Set<string>()
-  for (const project of knownProjects) {
-    const fieldName = kind === 'building' ? project.buildingName : project.floorName
-    if (fieldName?.trim()) names.add(fieldName.trim())
-    if (project.placeType === kind && project.name.trim()) names.add(project.name.trim())
-    for (const area of project.areas ?? []) {
-      if (area.kind === kind && area.name.trim()) names.add(area.name.trim())
-    }
-    if (kind === 'floor') {
-      for (const floor of project.floors) {
-        if (floor.name.trim()) names.add(floor.name.trim())
-      }
-    }
-  }
-  return [...names].sort((a, b) => a.localeCompare(b))
-}
-
 function setHierarchySuggestions(id: string, values: string[]): void {
   const list = document.getElementById(id) as HTMLDataListElement | null
   if (!list) return
@@ -2457,8 +2448,8 @@ function renderProjectHierarchyEditor(): void {
   fill(name, project.name)
   fill(building, project.buildingName ?? hierarchyContextFromAncestors(project, 'building'))
   fill(floor, project.floorName ?? hierarchyContextFromAncestors(project, 'floor'))
-  setHierarchySuggestions('project-building-name-options', hierarchyNameCandidates('building'))
-  setHierarchySuggestions('project-floor-name-options', hierarchyNameCandidates('floor'))
+  setHierarchySuggestions('project-building-name-options', hierarchyNameCandidates(knownProjects, 'building'))
+  setHierarchySuggestions('project-floor-name-options', hierarchyNameCandidates(knownProjects, 'floor'))
   syncProjectHierarchyFields()
   if (status) status.textContent = ''
   updateProjectHierarchyPreview()
@@ -7312,8 +7303,12 @@ async function queueJob(type: WorldJobType | 'memory-summary'): Promise<void> {
       payload: { source: 'viewer', requestedAt: new Date().toISOString(), ...options },
     }),
   })
-  // The status rides along, so a guided step can tell a job that needs a credential (401) from a fault.
-  if (!response.ok) throw new JobRequestRefused(response.status, refusalMessage(response.status, await response.text()))
+  // The status rides along, so a guided step can tell a job that needs a credential (401) from a fault. So does whether
+  // the sentence is the server's own, which a proxy's error page is not.
+  if (!response.ok) {
+    const body = await response.text()
+    throw new JobRequestRefused(response.status, refusalMessage(response.status, body), serverRefusal(body) !== null)
+  }
   const job = await response.json() as WorldJob
   world.jobs.unshift(job)
 }
@@ -7355,7 +7350,12 @@ function renderJobTypeHint(): void {
   const masks = document.getElementById('grounded-sam2-options')
   if (masks) masks.hidden = select.value !== 'grounded-sam2'
   loadMeshInputs()
-  if (!jobRequiresScan(select.value)) {
+  // The server's reason for the last refusal stays through the job list's refreshes, until another job or scan is picked.
+  if (jobRefusal && (jobRefusal.type !== select.value || jobRefusal.scanId !== selectedScanId)) jobRefusal = null
+  if (jobRefusal) {
+    hint.textContent = jobRefusal.message
+    hint.dataset['tone'] = 'warn'
+  } else if (!jobRequiresScan(select.value)) {
     hint.textContent = 'Runs for the whole Place.'
     hint.dataset['tone'] = 'plain'
   } else if (scan) {
@@ -7400,6 +7400,13 @@ async function queueGuidedWorkflow(name: string, button: HTMLButtonElement): Pro
   button.textContent = result.needsCredential.length === 0 ? 'Queued' : result.queued.length > 0 ? 'Partly queued' : 'Not queued'
   setTimeout(() => { button.textContent = name[0].toUpperCase() + name.slice(1) }, 1500)
   setTimeout(() => { void refreshJobs() }, 1000)
+}
+
+/** Why the server refused the job the Advanced queue asked for, in its words, where the select's hint goes. */
+function showJobRefusal(message: string): void {
+  const select = document.getElementById('job-type') as HTMLSelectElement | null
+  jobRefusal = { message, type: select?.value ?? '', scanId: selectedScanId }
+  renderJobTypeHint()
 }
 
 /** The line under the guided steps: what the last step could not queue and why, or nothing. */
@@ -7665,12 +7672,21 @@ function updateWorldHud(viewportWidth?: number): void {
 /** The Place location and heading panel (src/viewer/georeference-panel.ts): a location saved there places the world's scans again. */
 let locationPanel: LocationPanel | null | undefined
 
+/**
+ * The Place location requests with the access token, as `scanGeoEnv`'s: saving and clearing a location ask for an editor of the
+ * Place's world, which a share link's token is.
+ */
+function placeLocationEnv(): GeoreferenceClientEnv {
+  return { ...browserGeoreferenceEnv(), url: withAccessToken }
+}
+
 /** The Place's own origin and heading on the map (G29, src/viewer/place-georef-map.ts), opened from the panel; its saves are the panel's. */
 const placeGeorefMap = createPlaceGeorefMap({
   projectId: () => activeProjectId,
   world: () => world,
   footprintOf: scanFootprint,
   changed: () => void loadWorldProject(),
+  env: placeLocationEnv(),
 })
 
 /** The "Mirrored placement" flag of an older world, and the action that opens the Place location panel. */
@@ -7687,6 +7703,7 @@ function renderPlacementFlag(): void {
       worldChanged: () => void loadWorldProject(),
       placeOnMap: () => void placeGeorefMap.open(),
       reveal: openPlacePage,
+      env: placeLocationEnv(),
     })
     host.addEventListener('click', (event) => {
       // The action is `data-edit`: it opens Place settings, where a link that can't change the Place has nothing to do.
@@ -8360,8 +8377,14 @@ document.getElementById('btn-memory-summary')?.addEventListener('click', async (
     setGuidedStatus('Summary queued. Check the job list for delivery status.')
     setTimeout(() => { void refreshJobs() }, 1000)
   } catch (error) {
-    const refused = error instanceof JobRequestRefused && (error.status === 401 || error.status === 403)
-    setGuidedStatus(refused ? 'Sign in or open an editor link to share a summary.' : 'Summary could not be queued. Check that your Scan server supports summaries.')
+    const status = error instanceof JobRequestRefused ? error.status : null
+    setGuidedStatus(status === 401 || status === 403
+      ? 'Sign in or open an editor link to share a summary.'
+      // A scan gone since it was selected, or a world with as many jobs waiting as it takes: the server says which. A
+      // proxy's 503 page while the server is down is not the server's sentence. It gets the line below.
+      : (status === 404 || status === 503) && error instanceof JobRequestRefused && error.serverSaid
+      ? error.message
+      : 'Summary could not be queued. Check that your Scan server supports summaries.')
   } finally {
     button.disabled = false
   }
@@ -8371,6 +8394,9 @@ document.getElementById('btn-queue-job')?.addEventListener('click', () => {
   void queueSelectedJob().catch(error => {
     console.error('[viewer] queue job failed:', error)
     flashButton('btn-queue-job', 'Failed')
+    // The server's sentence says why, such as a scan gone since it was selected or a full queue, under the job select.
+    // A proxy's error page while the server is down is no sentence: the button's "Failed" says that much.
+    if (error instanceof JobRequestRefused && error.serverSaid) showJobRefusal(error.message)
   })
 })
 
@@ -8384,6 +8410,7 @@ document.querySelectorAll<HTMLButtonElement>('[data-workflow]').forEach((button)
   button.addEventListener('click', () => {
     void queueGuidedWorkflow(button.dataset['workflow'] ?? '', button).catch((error) => {
       console.error('[viewer] guided workflow queue failed:', error)
+      if (error instanceof JobRequestRefused && error.serverSaid) setGuidedStatus(error.message)
       button.textContent = 'Failed'
       setTimeout(() => { button.textContent = button.dataset['workflow'] ?? 'Retry' }, 1500)
     })
@@ -12730,6 +12757,19 @@ if (solvedSplatId) {
     }
   }
   const busy = () => !!doing || undoWaits() || editSaves.refusedCount > 0
+  function highlightSighting(scanId: string, targetId: string) {
+    const scan = loadedScans.get(scanId)
+    if (busy() || !scan?.loaded || !scanRendered(scan)) return false
+    const node = findObjectByTargetId(scan.root, targetId)
+    if (!node || node === scan.root || stableObjectId(node) !== targetId || hiddenByPatch(node)) return false
+    selectEditableObject(node, false)
+    const box = new THREE.Box3().setFromObject(node)
+    if (!box.isEmpty()) {
+      box.expandByScalar(0.25)
+      lookAt({ min: box.min.toArray(), max: box.max.toArray() })
+    }
+    return selectedTransformTarget === node
+  }
   if (DESK_ON) visitMemory = mountVisitMemory(document.getElementById('tab-scans')!, {
     scene() {
       if (panelTab !== 'scans' || !homePicked || !world || scansRefused) return null
@@ -12739,18 +12779,16 @@ if (solvedSplatId) {
       const key = JSON.stringify([scene.key, editBases.revision, scans.map(s => [s.scanId, s.capturedAt, s.name])])
       return { slug: scene.slug, key, token: accessToken, scans }
     },
-    highlight(scanId, targetId) {
-      const scan = loadedScans.get(scanId)
-      if (busy() || !scan?.loaded || !scanRendered(scan)) return false
-      const node = findObjectByTargetId(scan.root, targetId)
-      if (!node || node === scan.root || stableObjectId(node) !== targetId || hiddenByPatch(node)) return false
-      selectEditableObject(node, false)
-      const box = new THREE.Box3().setFromObject(node)
-      if (!box.isEmpty()) {
-        box.expandByScalar(0.25)
-        lookAt({ min: box.min.toArray(), max: box.max.toArray() })
-      }
-      return selectedTransformTarget === node
+    highlight: highlightSighting,
+    preview(scanId, scans) {
+      if (scanId) {
+        const loaded = loadedScans.get(scanId)
+        if (busy() || !loaded?.loaded || !loaded.visible || loaded.offFloor) return false
+        if (selectedScanId && selectedScanId !== scanId) clearSelection()
+        visitPreview = { scan: scanId, room: new Set(scans.map(s => s.scanId)) }
+      } else visitPreview = null
+      applyLayerVisibility()
+      return true
     },
   })
   const edits = companionEdits({
@@ -12951,7 +12989,22 @@ if (solvedSplatId) {
       const command = edits.command(question)
       if (command) return command
       const reply = await askScene({ ...scene, token: accessToken }, question, history, signal)
-      return signal.aborted || scene.key !== target()?.key ? reply : edits.addHighlights(reply)
+      // An exact historical sighting must never fall back to a current label match.
+      return signal.aborted || scene.key !== target()?.key || reply.citations?.length ? reply : edits.addHighlights(reply)
+    },
+    async onSighting(citation, view, signal) {
+      const scene = target()
+      if (!scene || busy()) return false
+      const revision = editBases.revision
+      const hit = await resolveSighting({ ...scene, token: accessToken }, citation.reference, signal)
+      if (!hit || signal.aborted || revision !== editBases.revision || scene.key !== target()?.key || busy()) return false
+      visitMemory?.release()
+      if (!highlightSighting(hit.scanId, hit.targetId)) return false
+      if (view === 'photos') {
+        switchSidebarTab('photos')
+        photoInventory.inspectSighting(hit.scanId, { id: hit.targetId, label: citation.kind })
+      }
+      return true
     },
     onAction: id => {
       if (id.startsWith('editor:')) edits.act(id)

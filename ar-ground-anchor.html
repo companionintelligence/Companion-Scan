@@ -19,13 +19,14 @@
       biased grid of live XrController.hitTest() feature points, since proving
       that discovery works is the actual point of this test.
 
-      Loads the engine from the CDN rather than this repo's vendored
-      public/xr.js, matching ar-hittest-sphere.html's rationale: isolating the
-      SLAM engine from the rest of the app for on-device debugging.
+      Loads its scripts as ar-hittest-sphere.html does, for the same reasons.
+      The engine is this origin's /xr.js. XRExtras and the landing page come
+      from jsDelivr at an exact version with integrity. three.js is bundled.
     -->
-    <script src="https://cdn.jsdelivr.net/npm/@8thwall/engine-binary@1/dist/xr.js" async crossorigin="anonymous" data-preload-chunks="slam"></script>
-    <script src="https://cdn.jsdelivr.net/npm/@8thwall/xrextras@1/dist/xrextras.js" crossorigin="anonymous"></script>
-    <script src="https://cdn.jsdelivr.net/npm/@8thwall/landing-page@1/dist/landing-page.js" crossorigin="anonymous"></script>
+    <script src="/engine-message-guard.js"></script>
+    <script src="/xr.js" async data-preload-chunks="slam"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@8thwall/xrextras@1.0.0/dist/xrextras.js" integrity="sha384-FBP0ovMkbkCCSsc8IUC82onTsdqDZp9bDMSe37690NZnCXlfWk+hlupzHH7AsBVA" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@8thwall/landing-page@1.0.0/dist/landing-page.js" integrity="sha384-AWtFm2UVSGxj0NlOo0nqxcVGwFopjKDImToiYfi1+T1p8TU6k/89tVAshCJtUW+d" crossorigin="anonymous"></script>
 
     <link rel="stylesheet" href="/styles/app.css">
   </head>
@@ -35,8 +36,12 @@
     <div id="hint">tap the floor to place an anchor · 2-finger tap to recenter</div>
 
     <script type="module">
-      import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.183.0/build/three.module.js'
+      import * as THREE from 'three'
+      import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
       window.THREE = THREE
+      // On a headset the engine needs a GLTFLoader. Without window.GLTFLoader it
+      // adds a script from cdn.rawgit.com to this page, so it gets three.js's own.
+      window.GLTFLoader = GLTFLoader
 
       // Shared across every placed anchor — a fresh geometry/material per tap
       // leaks GPU/CPU memory over a long diagnostic session.

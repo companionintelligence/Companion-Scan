@@ -96,12 +96,13 @@
   var runCanvas = null
   var tickHandle = null
   var tickCount = 0
+  var frameTimeMs = null
   /** Lazily built once so repeated xrScene() calls return the same scene. */
   var xrSceneCache = null
   var feedCanvas = null
   var feedCtx = null
   // When true the session keeps emitting frames but tickCount stops advancing,
-  // so every emitted frame is identical.  See freezeAt() below.
+  // so the scene stays fixed while frame timestamps advance. See freezeAt() below.
   var frozen = false
   var frozenPoints = null
   var startFired = false
@@ -358,12 +359,18 @@
 
     // A snapshot of the modules for this frame: a module may add or remove modules
     // (a tap's hit-test burst removes its own) without a neighbour being skipped.
+    // A delayed callback still advances the scripted camera by exactly one step.
+    // Timestamp both hooks on that clock so a burst of callbacks cannot look like
+    // a tracking jump. freezeAt() fixes the pose but frames keep arriving.
+    if (frameTimeMs === null) frameTimeMs = typeof performance === 'undefined' ? 0 : performance.now()
+    else frameTimeMs += TICK_MS
+    var frameStartResult = { frameTime: frameTimeMs / 1000 }
     var frameModules = modules.slice()
     for (var m = 0; m < frameModules.length; m++) {
       var mod = frameModules[m]
       try {
-        if (typeof mod.onProcessCpu === 'function') mod.onProcessCpu({ processGpuResult: processGpuResult })
-        if (typeof mod.onUpdate === 'function') mod.onUpdate({ processCpuResult: processCpuResult })
+        if (typeof mod.onProcessCpu === 'function') mod.onProcessCpu({ processGpuResult: processGpuResult, frameStartResult: frameStartResult })
+        if (typeof mod.onUpdate === 'function') mod.onUpdate({ processCpuResult: processCpuResult, frameStartResult: frameStartResult })
       } catch (e) {
         console.error('[xr8-mock] module error:', e)
       }
@@ -392,6 +399,7 @@
 
     run: function (opts) {
       runCalled = true
+      frameTimeMs = null
       runCanvas = opts && opts.canvas ? opts.canvas : null
       feedCanvas = document.createElement('canvas')
       feedCanvas.width = FEED_W
@@ -449,7 +457,7 @@
     /**
      * Determinism hook — used by the product-video capture, video/capture.config.mjs.
      *
-     * Everything this mock emits is a pure function of `tickCount`: currentPose(),
+     * The scripted scene is a pure function of `tickCount`: currentPose(),
      * worldPoints(), trackingStatus() and hitTest() derive from it and nothing
      * else. But run() advances it on a WALL-CLOCK setInterval, so "wait 2500 ms,
      * then shoot" photographs a different pose on every run — which is why the
@@ -459,7 +467,7 @@
      * freezeAt() pins the session to an exact tick and leaves it there. Frames
      * keep flowing at TICK_MS — they must, because a capture is only fulfilled by
      * the NEXT onProcessCpu (src/ar/eighthwall.ts:196) and RoomScanner harvests
-     * points on its own interval — but every frame is now identical, so the app's
+     * points on its own interval — but the scene stays fixed, so the app's
      * accumulated state converges to one value instead of tracking wall time.
      * The voxel grid dedupes the repeated points, so the count settles and stops.
      *

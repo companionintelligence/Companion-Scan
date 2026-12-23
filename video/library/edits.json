@@ -1,0 +1,62 @@
+[
+  {
+    "id": "library",
+    "title": "How many screens go back on this desk?",
+    "scene": "studio",
+    "shots": [
+      ["open", 104, "We packed up the studio."],
+      ["question", 104, "How many screens go back\non the middle desk?"],
+      ["search", 111, "I saved a scan before\nwe pulled the plugs."],
+      ["connect", 117, "I connect my assistant to\nCompanion Scan Library."],
+      ["list", 117, "It searches my saved scans\nfor monitors."],
+      ["optin", 125, "I can also let it request\none photo at a time."],
+      ["answer", 72, "Two screens."],
+      ["check", 113, "I check each one in\nthe Scan editor."],
+      ["result", 104, "Side by side, right by the window."],
+      ["end", 99, "Try it with Companion Scan."]
+    ]
+  },
+  {
+    "id": "garden",
+    "title": "Which flower bed?",
+    "scene": "garden",
+    "shots": [
+      ["open", 87, "Which flower bed needs mulch?"],
+      ["question", 99, "The one on the right.\nBut facing which way?"],
+      ["list", 104, "I pull up the saved garden scan."],
+      ["ask", 117, "The assistant suggests the hedge.\nI can see several."],
+      ["follow", 110, "What permanent built landmark\nspans the path?"],
+      ["answer", 117, "The wooden pergola spans\nthe path in this saved photo."],
+      ["check", 102, "Face the pergola.\nFollow the path."],
+      ["result", 99, "There’s the bed on the right."],
+      ["end", 96, "Show them with Companion Scan."]
+    ]
+  },
+  {
+    "id": "cafe",
+    "title": "Room for a bigger table?",
+    "scene": "cafe",
+    "shots": [
+      ["open", 93, "We’re changing the café layout."],
+      ["question", 104, "Could we fit a bigger table here?"],
+      ["list", 111, "I ask what to measure first."],
+      ["answer", 129, "The assistant points me to\nthe chairs and the wall."],
+      ["check", 108, "I can see the doorway\nright behind them."],
+      ["result", 129, "I’ll measure with the chairs\npulled out before I order."],
+      ["end", 102, "Plan your next move\nwith Companion Scan."]
+    ]
+  },
+  {
+    "id": "orbit",
+    "title": "Look behind the chair",
+    "scene": "model",
+    "shots": [
+      ["open", 90, "What’s behind that chair?"],
+      ["build", 104, "This sample starts with\ntwenty-four views."],
+      ["turn", 108, "We reconstructed the desk\nwith Gaussian splats."],
+      ["editor", 132, "Open the model in the Scan editor."],
+      ["reveal", 102, "Turn it. There’s the keyboard."],
+      ["end", 96, "Explore a space with Companion Scan."]
+    ]
+  }
+]

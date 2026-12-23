@@ -3,7 +3,7 @@ import { deepStrictEqual as equal } from 'node:assert/strict'
 import { mkdtemp, open, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
-import { QUEST_RESULTS, frameDetections, questFrameSnapshot, savedFrameTags } from '../../../server/quest_frame_tags.ts'
+import { QUEST_RESULTS, frameDetections, questFrameDigests, questFrameSnapshot, savedFrameTags } from '../../../server/quest_frame_tags.ts'
 import { queueKeyframeWrite } from '../../../server/wp-a-keyframes.ts'
 
 const chair = { label: 'chair', confidence: 0.6, bbox: [0, 0.1, 0.5, 1] }
@@ -45,16 +45,37 @@ test('Quest snapshot declines missing, symlinked and oversized logs', async t =>
   const dir = await mkdtemp(join(tmpdir(), 'quest-bounds-'))
   t.after(() => rm(dir, { recursive: true, force: true }))
   const path = join(dir, 'keyframes.jsonl')
+  equal(await questFrameDigests(dir, 2000), null)
   equal(await questFrameSnapshot(dir, 2000), null)
   const handle = await open(path, 'w')
   try { await handle.truncate(17 * 1024 * 1024) } finally { await handle.close() }
+  equal(await questFrameDigests(dir, 2000), null)
   equal(await questFrameSnapshot(dir, 2000), null)
   if (process.platform !== 'win32') {
     await rm(path)
     const privateFile = join(dir, 'private.json')
     await writeFile(privateFile, '{}')
     await symlink(privateFile, path)
+    equal(await questFrameDigests(dir, 2000), null)
     equal(await questFrameSnapshot(dir, 2000), null)
+  }
+})
+
+test('digest-only checks wait for replacements and match complete evidence identities', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'quest-digests-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  for (const digest of ['a'.repeat(64), 'b'.repeat(64)]) {
+    const key = { index: 1, file: 'kf-00001.jpg', questSha256: digest, frameTags: [chair] }
+    const rows = [key, { ...key, index: 5, file: 'kf-00005.jpg' }, { ...key, index: 0 },
+      { ...key, index: 0, file: 'kf-00000.jpg', questSha256: 'invalid' }]
+    const write = queueKeyframeWrite(dir, () => writeFile(join(dir, 'keyframes.jsonl'),
+      rows.map(row => JSON.stringify(row)).join('\n') + '\n{broken'))
+    const read = questFrameDigests(dir, 5)
+    await write
+    const complete = new Map<number, string>()
+    await questFrameSnapshot(dir, 5, false, complete)
+    equal(await read, complete)
+    equal(complete, new Map([[1, digest]]))
   }
 })
 
