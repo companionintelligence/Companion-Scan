@@ -263,6 +263,7 @@ import {
   creatorFor,
   effectiveRole,
   heldRole,
+  madeThroughLink,
   PRIVATE_KEYS_ONLY,
   redactWorldForCaller,
   ROLE_RANK,
@@ -272,7 +273,7 @@ import {
   worldRequestTokens,
   worldRoleDenial,
 } from './world/world_access.ts'
-import { linkTokensByRole, memberRecord, mintAgentKey, parseAgentKeyRequest, revokeMember, useCreatorCheck } from './world/world_members.ts'
+import { creatorLeft, linkTokensByRole, memberRecord, mintAgentKey, parseAgentKeyRequest, revokeMember, useCreatorCheck } from './world/world_members.ts'
 import { createWorldTokenIndex } from './world/world_token_index.ts'
 import {
   credentialRequiredMessage,
@@ -9921,8 +9922,10 @@ app.get('/worlds/:slug/members', async (c) => {
   return c.json({ canRevoke: heldRole(caller) === 'owner', enabled: AGENT_MCP,
     scans: inventory.length, inventory, canFile: !!caller.account,
     assigned: !!world.projectId && world.projectId !== 'proj-default',
+    // A key whose account has left is refused wherever it is presented (creatorLeft) and comes back with the account:
+    // it is listed as stopped, which the setup page shows with no Revoke.
     members: world.members.filter(m => m.agentScope && !m.revokedAt).map(m => ({
-      ...memberRecord(m), lastUsedAt: agentUse.get(m.memberId) ?? null,
+      ...memberRecord(m), lastUsedAt: agentUse.get(m.memberId) ?? null, ...(creatorLeft(m) ? { stopped: true } : {}),
     })) })
 })
 
@@ -9944,12 +9947,15 @@ app.post('/worlds/:slug/members', async (c) => {
   if (PRIVATE_AGENT_MCP && (!world.projectId || world.projectId === 'proj-default')) return c.json({ error: 'Save these scans in a named Place first.' }, 409)
   if (scope && !heldRole(caller)) return c.json({ error: 'Open this Place with an editor or owner credential.' }, 401)
   if (scope && !AGENT_MCP) return c.json({ error: 'Enable Scan MCP on this server before creating a connection.' }, 409)
-  // The key answers to the account behind the request (WorldMember.createdBy), or to the one its token answers to.
+  // The key answers to the account behind the request (WorldMember.createdBy), or to the one its token answers to. Made
+  // with a share link and no account, it is turned off with that link (WorldMember.madeWith).
   const creator = creatorFor(caller)
+  const link = madeThroughLink(caller)
   const { value } = await updateWorld(slug, (w) => {
     const result = mintAgentKey(w, request.value)
     if ('error' in result) return result
     if (creator) result.member.createdBy = creator
+    if (link) result.member.madeWith = link
     const token = scope ? issueGrant(result.member, scope) : result.member.token
     return { member: result.member, token }
   }, { create: false })
@@ -9961,7 +9967,7 @@ app.post('/worlds/:slug/members', async (c) => {
 // Revoking a member: the world's owner only, by its owner token or as the owner account, on every install (an install
 // without strict world auth lets a request with no token act as an editor, never as an owner). Any member but an owner; a
 // share link's member is replaced by a new one of its role, so the old link stops working and the Place keeps a link for
-// that role.
+// that role. The keys made through that link with no account behind them stop with it. `keys` lists them.
 app.post('/worlds/:slug/members/:memberId/revoke', async (c) => {
   const slug = c.req.param('slug')
   const memberId = c.req.param('memberId')
@@ -9986,6 +9992,7 @@ app.post('/worlds/:slug/members/:memberId/revoke', async (c) => {
     status: value.status,
     member: memberRecord(value.member),
     ...(value.replacement ? { replacement: memberRecord(value.replacement) } : {}),
+    ...(value.status === 'revoked' && value.keys.length > 0 ? { keys: value.keys.map(memberRecord) } : {}),
   })
 })
 

@@ -11,8 +11,8 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { AGENT_CLIENTS, AGENT_KEY_PLACEHOLDER, agentSetup, maskKey, setupToCopy, setupToSend } from '../../../src/agents/agent-setup.ts'
 import {
-  downloadFiles, helperLink, jobWatcher, keysInForce, linkMember, linkToken, placeWorld, queueFullWaitMs, roleLink, serverBase, WATCH_MISSES,
-  type PlaceShare, type WatchedJob,
+  downloadFiles, helperLink, jobWatcher, keysInForce, linkMember, linkToken, placeWorld, queueFullWaitMs, roleLink, serverBase, stoppedKeys,
+  WATCH_MISSES, type PlaceShare, type WatchedJob,
 } from '../../../src/project/share-model.ts'
 import { downloadFile } from '../../../src/shared/download-file.ts'
 import { helperPlace, placeSearch } from '../../../src/shared/place-link.ts'
@@ -139,10 +139,22 @@ const MEMBERS: WorldMember[] = [
   member('k-ended', { label: 'Old', expiresAt: at(NOW - DAY) }),
   member('k-revoked', { label: 'Lost', expiresAt: at(NOW + DAY), revokedAt: at(NOW) }),
   member('k-plain', { label: '  ', expiresAt: at(NOW + 90 * DAY) }),
+  member('k-stopped', { label: 'Their PC', expiresAt: at(NOW + 5 * DAY), stopped: true }),
+  member('k-stopped-ended', { label: 'Their old PC', expiresAt: at(NOW - DAY), stopped: true }),
+  member('k-stopped-revoked', { label: 'Their lost PC', expiresAt: at(NOW + DAY), revokedAt: at(NOW), stopped: true }),
 ]
 
 test('the keys in force are the members that end and haven\'t, the soonest first', () => {
   assert.deepEqual(keysInForce(MEMBERS, NOW).map((key) => [key.memberId, key.name]), [['k-soon', 'Laptop'], ['k-late', 'Work PC'], ['k-plain', 'Key']])
+})
+
+test('a key whose account is no longer let in is stopped: out of the keys in force, listed apart while it would still be current', () => {
+  assert.deepEqual(stoppedKeys(MEMBERS, NOW).map((key) => [key.memberId, key.name]), [['k-stopped', 'Their PC']])
+  assert.equal(words.stoppedKey('Scan on core-6'), 'Stopped. Scan on core-6 no longer lets in the account that made it.')
+})
+
+test('a stopped link is still the link in use, so the owner can turn it off and get a new one', () => {
+  assert.equal(linkMember([member('m-left', { role: 'editor', stopped: true })], 'editor'), 'm-left')
 })
 
 test('a role\'s link in use is the member that never ends, never a key', () => {

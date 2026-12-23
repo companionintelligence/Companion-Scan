@@ -133,6 +133,15 @@ export function creatorFor(caller: WorldCaller): ScanOwner | null {
   return caller.accountOwner ?? caller.member?.createdBy ?? null
 }
 
+/**
+ * The share link a key this caller makes is made through (`WorldMember.madeWith`): the member token it came with, when no
+ * Companion account is behind the request. That link is then all the caller holds here, so the key is turned off with it.
+ * Null for a signed-in account, whose own role makes the key. Null too for a caller with no member token.
+ */
+export function madeThroughLink(caller: WorldCaller): string | null {
+  return caller.accountOwner ? null : caller.member?.memberId ?? null
+}
+
 /** The higher of the caller's member role and its account's: what it may do, or null when it holds neither. */
 export function heldRole(caller: WorldCaller): MemberRole | null {
   const roles = [caller.member?.role, caller.account].filter((role): role is MemberRole => !!role)
@@ -212,7 +221,9 @@ export function shareableRoles(caller: WorldCaller, strict: boolean): MemberRole
 /**
  * A copy of the world for this caller: the other members' tokens are blanked unless the caller is the owner. The
  * caller's own token stays, so the editor can keep using it. No member's account (`createdBy`) is sent to anyone: a world
- * reads with no token and the account names a person.
+ * reads with no token and the account names a person. A member whose account has left is marked `stopped` instead, which
+ * names nobody, so the key lists can tell it from one in force. The link a key was made through (`madeWith`) is the
+ * server's to keep too.
  */
 export function redactWorldForCaller(world: WorldProject, caller: WorldCaller): WorldProject {
   const member = caller.member
@@ -221,9 +232,10 @@ export function redactWorldForCaller(world: WorldProject, caller: WorldCaller): 
   return {
     ...visible,
     ...(sceneGraph ? { sceneGraphSummary: { revision: sceneGraph.revision, annotations: sceneGraph.annotations.length } } : {}),
-    members: world.members.map(({ createdBy: _account, ...item }) => ({
+    members: world.members.map(({ createdBy, madeWith: _link, stopped: _stored, ...item }) => ({
       ...item,
       token: !item.agentScope && (canSeeTokens || item.memberId === member?.memberId) ? item.token : '',
+      ...(creatorLeft({ createdBy }) ? { stopped: true as const } : {}),
     })),
   }
 }

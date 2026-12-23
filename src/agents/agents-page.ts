@@ -85,6 +85,8 @@ interface GrantRecord {
   agentScope: 'facts' | 'spatial'
   expiresAt: string
   lastUsedAt?: string
+  /** The server no longer lets in the account that made it, so it opens nothing until that account is back. */
+  stopped?: boolean
 }
 interface ScanPreview { scanId: string; name: string; capturedAt: string | null; taggedPhotos: number }
 interface GrantList {
@@ -228,8 +230,10 @@ async function refreshGrants() {
       row.className = 'row'
       const expired = Date.parse(member.expiresAt) <= Date.now()
       const used = member.lastUsedAt ? ' · Used ' + new Date(member.lastUsedAt).toLocaleString() : ''
-      row.textContent = member.label + ' · ' + member.agentScope + ' · ' + (expired ? 'Expired' : 'Expires ' + new Date(member.expiresAt).toLocaleDateString()) + used
-      if (state.canRevoke && !expired) {
+      const status = member.stopped ? 'Stopped: the server no longer lets in the account that made it'
+        : expired ? 'Expired' : 'Expires ' + new Date(member.expiresAt).toLocaleDateString()
+      row.textContent = member.label + ' · ' + member.agentScope + ' · ' + status + used
+      if (state.canRevoke && !expired && !member.stopped) {
         const revoke = document.createElement('button')
         revoke.className = 'btn secondary'
         revoke.textContent = 'Revoke'

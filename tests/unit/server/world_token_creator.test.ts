@@ -11,7 +11,7 @@ import { afterEach, test } from 'node:test'
 
 import { agentKeyFor } from '../../../server/agent_mcp/mcp_server.ts'
 import { findGrant, issueGrant } from '../../../server/world/agent_grants.ts'
-import { activeMemberForToken, creatorFor, redactWorldForCaller, type WorldCaller, worldCallerFor } from '../../../server/world/world_access.ts'
+import { activeMemberForToken, creatorFor, madeThroughLink, redactWorldForCaller, type WorldCaller, worldCallerFor } from '../../../server/world/world_access.ts'
 import { creatorLeft, isActiveMember, linkTokensByRole, mintAgentKey, revokeMember, useCreatorCheck } from '../../../server/world/world_members.ts'
 import type { MemberRole, WorldMember, WorldProject } from '../../../src/world/types.ts'
 
@@ -117,6 +117,40 @@ test('a token made by a caller answers to its account, else to the account its o
   assertEquals(creatorFor(as({ member: leftEditor })), LEFT, 'a token made with a token never outlives the account behind the first one')
   assertEquals(creatorFor(as({ member: placeEditor })), null, 'a token of the server\'s answers to nobody')
   assertEquals(creatorFor(as({})), null, 'nor does a caller with nothing')
+})
+
+test('a key made with a link and no account is made through that link; one an account makes is not', () => {
+  const place = worldOf('project-proj-1')
+  const placeEditor = place.members.find((member) => member.role === 'editor')!
+  const as = (caller: Partial<WorldCaller>): WorldCaller => ({ member: null, session: false, invalid: false, ...caller })
+  assertEquals(madeThroughLink(as({ member: placeEditor })), placeEditor.memberId, 'the link was all its maker held')
+  assertEquals(madeThroughLink(as({ accountOwner: OWNER, member: placeEditor })), null, 'a signed-in account makes it with its own role')
+  assertEquals(madeThroughLink(as({})), null, 'a caller with no token holds no link')
+})
+
+test('a world read marks a token whose account left as stopped, names no account and leaves out the link a key was made through', () => {
+  const left = worldOf('left-world', LEFT)
+  const key: WorldMember = {
+    memberId: 'viewer-key', role: 'viewer', token: 'viewer-key-token', createdAt: '2026-11-01T00:00:00.000Z',
+    expiresAt: '2027-01-01T00:00:00.000Z', label: 'Their agent', createdBy: OWNER, madeWith: 'editor-left-world',
+  }
+  left.members.push(key)
+  const owner = left.members.find((member) => member.role === 'owner')!
+  const caller: WorldCaller = { member: owner, session: false, invalid: false }
+  const stopped = () => redactWorldForCaller(left, caller).members.filter((member) => member.stopped).map((member) => member.memberId)
+
+  allowlist(OWNER.email)
+  assertEquals(stopped(), ['owner-left-world', 'editor-left-world', 'commenter-left-world', 'viewer-left-world', 'scanner-left-world'])
+  const text = JSON.stringify(redactWorldForCaller(left, caller))
+  assertFalse(text.includes('createdBy') || text.includes('madeWith') || text.includes(LEFT.email) || text.includes(OWNER.email), text)
+  allowlist(OWNER.email, LEFT.email)
+  assertEquals(stopped(), [], 'back on the list, nothing is stopped')
+  useCreatorCheck(null)
+  assertEquals(stopped(), [], 'with sign-in off, nothing is')
+
+  allowlist(LEFT.email)
+  assertEquals(stopped(), ['viewer-key'], 'a key is marked as its links are')
+  assertEquals(left.members.find((member) => member.memberId === 'viewer-key')?.stopped, undefined, 'the world itself is not')
 })
 
 test('no world read carries a member\'s account, the owner\'s neither', () => {

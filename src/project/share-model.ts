@@ -68,8 +68,11 @@ export function helperLink(share: PlaceShare, projectId: string, fallbackBase: s
   return link.toString()
 }
 
-const isActive = (member: WorldMember, now: number): boolean =>
+/** Neither revoked nor past its end. A stopped member (its account is no longer let in) is neither, yet opens nothing. */
+const isCurrent = (member: WorldMember, now: number): boolean =>
   !member.revokedAt && (!member.expiresAt || Date.parse(member.expiresAt) > now)
+
+const isActive = (member: WorldMember, now: number): boolean => isCurrent(member, now) && !member.stopped
 
 export interface PlaceKey {
   memberId: string
@@ -77,12 +80,25 @@ export interface PlaceKey {
   endsAt: number
 }
 
-/** The keys in force, the one that ends first at the top. */
-export function keysInForce(members: readonly WorldMember[], now: number): PlaceKey[] {
+/** The keys among `members` that `pick` keeps, the one that ends first at the top. */
+function placeKeys(members: readonly WorldMember[], pick: (member: WorldMember) => boolean): PlaceKey[] {
   return members
-    .filter((member) => member.expiresAt && isActive(member, now))
+    .filter((member) => member.expiresAt && pick(member))
     .map((member) => ({ memberId: member.memberId, name: member.label?.trim() || 'Key', endsAt: Date.parse(member.expiresAt!) }))
     .sort((a, b) => a.endsAt - b.endsAt)
+}
+
+/** The keys in force, the one that ends first at the top. */
+export function keysInForce(members: readonly WorldMember[], now: number): PlaceKey[] {
+  return placeKeys(members, (member) => isActive(member, now))
+}
+
+/**
+ * The keys the server refuses only because the account that made them is no longer let in (`stopped`, which a world
+ * read sets). Nothing turns them off from here: they come back if the account is let in again.
+ */
+export function stoppedKeys(members: readonly WorldMember[], now: number): PlaceKey[] {
+  return placeKeys(members, (member) => isCurrent(member, now) && !!member.stopped)
 }
 
 /** The member a role's link belongs to: the first of its role that never ends and isn't revoked, as the server picks it. */
