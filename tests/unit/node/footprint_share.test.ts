@@ -66,6 +66,11 @@ test('A30: the page\'s words are the design\'s', () => {
   assert.equal(words.ownerOnly('Home'), 'Only Home\'s owner can turn keys off. Each key stops on its end date.')
 })
 
+test('AI access off names private mode, the setting the agent docs start from, not the older compatibility mode', () => {
+  assert.equal(words.ASK_COPY.setting, 'AGENT_MCP_PRIVATE=1')
+  assert.match(readFileSync(new URL('../../../docs/operations/AGENT_MCP.md', import.meta.url), 'utf8'), /^1\. Set `AGENT_MCP_PRIVATE=1` or `true` on the Scan \*\*server\*\*/m)
+})
+
 test('a key\'s end is a day and a month, with the year on one about a year away', () => {
   assert.equal(words.keyMade('Laptop', NOW + 30 * DAY, NOW), 'Key made for Laptop. It ends 14 Jan.')
   assert.equal(words.endsWhen(NOW + 7 * DAY, NOW), 'Ends 22 Dec.')

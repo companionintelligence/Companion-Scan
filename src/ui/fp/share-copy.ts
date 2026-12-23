@@ -134,7 +134,9 @@ export const ASK_COPY = {
   refused: 'That key didn\'t work. Make a new one and set it up again.',
   turnOff: 'Turn off',
   details: 'Details',
-  setting: 'AGENT_MCP=1',
+  // Private mode, which the agent setup docs (docs/operations/AGENT_MCP.md) start from. AGENT_MCP=1 alone is the older
+  // compatibility mode, in which a view link's token also works as an agent key.
+  setting: 'AGENT_MCP_PRIVATE=1',
 } as const
 
 /** How long a key lasts, in the order the field lists them. 30 days is the one it starts on. */

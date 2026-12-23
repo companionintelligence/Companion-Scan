@@ -563,7 +563,7 @@ test.describe('Ask an AI about Home', () => {
     await expect(card.locator('.fp-error-msg')).toHaveText(accessOff(hostLabel(page)))
     await expect(page.locator('.fp-ask-steps')).toBeHidden()
     await card.getByRole('button', { name: ASK_COPY.details }).click()
-    await expect(card.locator('.fp-error-note')).toHaveText('The setting is AGENT_MCP=1.')
+    await expect(card.locator('.fp-error-note')).toHaveText('The setting is AGENT_MCP_PRIVATE=1.')
     await shot(page, 'ask-off')
   })
 

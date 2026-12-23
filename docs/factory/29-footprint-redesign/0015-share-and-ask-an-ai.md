@@ -87,7 +87,7 @@ which never ends.
 
 - A page over Home with Back "Share". On opening it asks `/api/mcp` whether agents are let in (`readAgentAccess`).
   Off: the card "AI access is off on beta-red. Whoever set up beta-red can turn it on." with Details, "The setting is
-  AGENT_MCP=1." and no steps.
+  AGENT_MCP_PRIVATE=1." (the mode docs/operations/AGENT_MCP.md starts from) and no steps.
 - **1 Make a key**: Name (placeholder Laptop) and Lasts (7 days, 30 days, 90 days, 1 year; 30 days at first). Make key
   posts `{ label, days }`; then the step reads "Key made for Laptop. It ends 11 Jan." The key is held by the page alone
   and never stored: the server shows it once. 409: "Home has 20 keys in use, the most it can hold. A place frees up
