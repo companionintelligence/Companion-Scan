@@ -32,7 +32,11 @@
  *    says: Vite's (forwarded.ts CALLER_FORWARDED_FOR) and the one Vite keeps when its own caller sent such a list
  *    (RELAYED_FORWARDED_FOR), as the desktop app's phone server in front of Vite does;
  *  - no proxy listed in HUB_TRUSTED_PROXY_CIDRS named its client (it came straight from its client, or through Vite or
- *    another proxy on this machine alone) while an address in its X-Forwarded-For is not private.
+ *    another proxy on this machine alone), or forwarded.ts stopped at a proxy before it reached a client, while an
+ *    address in its X-Forwarded-For is not private. The walk stops at a listed machine's own loopback entry or its own
+ *    address. It also stops at an entry that is not an address (nginx writes `unix:` for a client on a Unix socket). A
+ *    stack of two proxies (Caddy, then nginx on its loopback or a Unix socket) still has its internet clients refused,
+ *    on another machine as on this one.
  *
  * The moved lists are read whatever the walk says because a listed proxy does not vouch for them. A machine listed in
  * HUB_TRUSTED_PROXY_CIDRS that runs the desktop app's phone server, with a tunnel in front of it, forwards for its own
@@ -158,8 +162,8 @@ export function isPrivateAddress(address: string): boolean {
   }
 }
 
-/** What the gate needs of forwarded.ts's reading of a request: every address it believed. */
-export type ClientReading = Pick<ForwardedRequest, 'chain'>
+/** What the gate needs of forwarded.ts's reading of a request: every address it believed and whether the walk stopped at a proxy. */
+export type ClientReading = Pick<ForwardedRequest, 'chain' | 'stoppedAtProxy'>
 
 /**
  * Whether forwarded.ts read X-Forwarded-For on past a proxy listed in HUB_TRUSTED_PROXY_CIDRS. Each address in the
@@ -198,8 +202,10 @@ export function isFromInternet(c: ForwardedRequestLike, seen: ClientReading): bo
   if (namesInternetAddress(c, ALWAYS_READ)) return true
   // Unless a listed proxy named the client, the client may be a proxy that is not listed: one that reached the server
   // itself, or Vite or another proxy on this machine, which pass on what it wrote. One that forwarded the request for an
-  // internet address is refused, as a request from that address would be (above).
-  return !throughListedProxy(seen) && namesInternetAddress(c, ['x-forwarded-for'])
+  // internet address is refused, as a request from that address would be (above). So is a listed proxy whose
+  // X-Forwarded-For goes on past the entry the walk stopped at: the client's address is that proxy, while whoever the
+  // proxies behind it forwarded for is only in the entries the walk did not read.
+  return (!throughListedProxy(seen) || seen.stoppedAtProxy) && namesInternetAddress(c, ['x-forwarded-for'])
 }
 
 /** Middleware: a request from the internet gets 403 and PUBLIC_REFUSAL; any other goes on. */

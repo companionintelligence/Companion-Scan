@@ -20,7 +20,11 @@
  * flags. From a trusted peer:
  *
  *  - the client's address is the nearest address in X-Forwarded-For that is not a trusted proxy itself, walking back
- *    from the peer. An entry that is not an address ends the walk at the proxy before it;
+ *    from the peer. An entry that is not an address ends the walk at the proxy before it. So does a loopback entry
+ *    after a hop that is not loopback: only while every hop after it, the peer included, is loopback can it be this
+ *    machine. Past a listed proxy on another machine it is that machine's own loopback. So does an entry that is the
+ *    address of the proxy that wrote it, as when Caddy on a listed machine reaches nginx there by the machine's own
+ *    address. Whatever its client wrote before either would otherwise choose the address;
  *  - the connection is HTTPS when the last X-Forwarded-Proto entry, the one the trusted proxy wrote, is `https` (or
  *    `wss`, which Vite writes for a WebSocket);
  *  - the origin is the last X-Forwarded-Host entry, under that scheme, when it names a host this server answers to
@@ -152,6 +156,12 @@ export interface ForwardedRequest {
    * the peer alone. The public gate wants all of them private.
    */
   chain: string[]
+  /**
+   * True when the walk stopped at a proxy before it reached a client (above): at a loopback entry after a hop on another
+   * machine, at an entry that is the address of the proxy that wrote it, or at an entry that is not an address. So
+   * `clientAddress` is that proxy and the entries before the stop were not read. The public gate reads them to refuse.
+   */
+  stoppedAtProxy: boolean
   /** Whether the client's connection is HTTPS: the request's own scheme, or a trusted proxy's X-Forwarded-Proto. */
   https: boolean
   /**
@@ -188,6 +198,20 @@ export function entryAddress(entry: string): string | null {
   return null
 }
 
+/** Whether two addresses are one, however each is written: `::ffff:10.0.0.1` is `10.0.0.1`, as BlockList reads them. */
+function sameAddress(a: string, b: string): boolean {
+  const familyA = isIP(a)
+  const familyB = isIP(b)
+  if (familyA === 0 || familyB === 0) return false
+  const one = new BlockList()
+  try {
+    one.addAddress(a, familyA === 6 ? 'ipv6' : 'ipv4')
+    return one.check(b, familyB === 6 ? 'ipv6' : 'ipv4')
+  } catch {
+    return false
+  }
+}
+
 /** The request's own origin, as it reached this server: its scheme and its Host header. */
 function ownOrigin(url: URL, host: string | undefined): string {
   const named = host === undefined ? null : hostOfHeader(host)
@@ -213,18 +237,27 @@ export function readForwarded(
   const own = ownOrigin(url, request.header('host'))
   const peer = request.peer
   if (!proxies.trusts(peer)) {
-    return { peer, trusted: false, clientAddress: peer, chain: [peer], https: ownHttps, origin: own, forwardedOrigin: false, refusedHost: null }
+    return { peer, trusted: false, clientAddress: peer, chain: [peer], stoppedAtProxy: false, https: ownHttps, origin: own, forwardedOrigin: false, refusedHost: null }
   }
 
   let clientAddress = peer
   const chain = [peer]
   let left = MAX_HOPS
+  // Whether every hop so far, the peer first, was loopback: then a loopback entry is this machine (above).
+  let onThisMachine = isLoopbackAddress(peer)
+  let stoppedAtProxy = false
   /** Walks one comma-separated list back from its last entry. True when every entry was a trusted proxy's address. */
   const walk = (value: string | undefined): boolean => {
     const hops = (value ?? '').split(',').map((part) => part.trim()).filter((part) => part !== '')
     for (const hop of hops.reverse()) {
       const address = left-- > 0 ? entryAddress(hop) : null
-      if (address === null) return false
+      const loopback = address !== null && isLoopbackAddress(address)
+      // `clientAddress` is still the hop that wrote this entry: a proxy whose client was its own address is its own machine.
+      if (address === null || (loopback && !onThisMachine) || (!loopback && sameAddress(address, clientAddress))) {
+        stoppedAtProxy = true
+        return false
+      }
+      onThisMachine = loopback
       clientAddress = address
       chain.push(address)
       if (!proxies.trusts(address)) return false
@@ -245,18 +278,18 @@ export function readForwarded(
   const forwardedHost = lastEntry(request.header('x-forwarded-host'))
   if (forwardedHost !== null) {
     if (hostOfHeader(forwardedHost) === null || !isAllowedHost(forwardedHost, hosts)) {
-      return { peer, trusted: true, clientAddress, chain, https, origin: own, forwardedOrigin: false, refusedHost: forwardedHost }
+      return { peer, trusted: true, clientAddress, chain, stoppedAtProxy, https, origin: own, forwardedOrigin: false, refusedHost: forwardedHost }
     }
     try {
-      return { peer, trusted: true, clientAddress, chain, https, origin: new URL(`${scheme}//${forwardedHost}`).origin, forwardedOrigin: true, refusedHost: null }
+      return { peer, trusted: true, clientAddress, chain, stoppedAtProxy, https, origin: new URL(`${scheme}//${forwardedHost}`).origin, forwardedOrigin: true, refusedHost: null }
     } catch {
-      return { peer, trusted: true, clientAddress, chain, https, origin: own, forwardedOrigin: false, refusedHost: forwardedHost }
+      return { peer, trusted: true, clientAddress, chain, stoppedAtProxy, https, origin: own, forwardedOrigin: false, refusedHost: forwardedHost }
     }
   }
-  if (forwardedScheme === null) return { peer, trusted: true, clientAddress, chain, https, origin: own, forwardedOrigin: false, refusedHost: null }
+  if (forwardedScheme === null) return { peer, trusted: true, clientAddress, chain, stoppedAtProxy, https, origin: own, forwardedOrigin: false, refusedHost: null }
   const sameHost = new URL(own)
   sameHost.protocol = scheme
-  return { peer, trusted: true, clientAddress, chain, https, origin: sameHost.origin, forwardedOrigin: true, refusedHost: null }
+  return { peer, trusted: true, clientAddress, chain, stoppedAtProxy, https, origin: sameHost.origin, forwardedOrigin: true, refusedHost: null }
 }
 
 /** The log line for a trusted proxy's X-Forwarded-Host naming a host this server does not answer to. */

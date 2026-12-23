@@ -212,6 +212,46 @@ test('chain: every address the reading believed, from the peer back to the clien
   }
 })
 
+test('a loopback entry is this machine only while every hop after it is too: past a listed proxy elsewhere it ends the walk', () => {
+  // D, at 100.101.102.103 and listed in HUB_TRUSTED_PROXY_CIDRS, runs nginx, which appends the address that connected to
+  // it. A user on D connects to that nginx from D's own loopback, after an address of their choosing.
+  const proxies = trustedProxies('100.101.102.103/32')
+  const read = (peer: string, forwardedFor: string) =>
+    readForwarded({ peer, url: 'http://localhost:8000/', header: headers({ 'x-forwarded-for': forwardedFor }) }, proxies, TAILNET_HOSTS)
+  const client = (peer: string, forwardedFor: string) => read(peer, forwardedFor).clientAddress
+  for (const loopback of ['127.0.0.1', '127.8.9.10', '::1', '::ffff:127.0.0.1', '[::1]:51234']) {
+    assertEquals(client('100.101.102.103', `10.9.9.1, ${loopback}`), '100.101.102.103', `D, not what its user wrote before ${loopback}`)
+  }
+  assertEquals(client('100.101.102.103', '10.9.9.2, 127.0.0.1'), '100.101.102.103', 'a new address names no one new')
+  assertEquals(client('100.101.102.103', '127.0.0.1, 127.0.0.1'), '100.101.102.103', 'nor is D\'s loopback this machine')
+  assertEquals(client('100.101.102.103', '127.0.0.1'), '100.101.102.103', 'D\'s own nginx with no client before it')
+  assertEquals(read('100.101.102.103', '10.9.9.1, 127.0.0.1').stoppedAtProxy, true)
+  // A LAN client through D's nginx is still its own address.
+  assertEquals(client('100.101.102.103', '192.168.1.50'), '192.168.1.50', 'a LAN client through D')
+  assertEquals(read('100.101.102.103', '192.168.1.50').stoppedAtProxy, false)
+  // On this machine: Caddy, then nginx, then the API reach the real client, however many proxies there are.
+  assertEquals(client('127.0.0.1', '192.168.1.50, 127.0.0.1'), '192.168.1.50', 'Caddy, then nginx, here')
+  assertEquals(client('::1', '192.168.1.50, ::ffff:127.0.0.1, 127.0.0.1'), '192.168.1.50', 'three proxies here')
+  assertEquals(client('127.0.0.1', '127.0.0.1'), '127.0.0.1', 'every hop this machine')
+  assertEquals(read('127.0.0.1', '192.168.1.50, 127.0.0.1').stoppedAtProxy, false)
+  // nginx here in front of D: the walk passes this machine's loopback and D, then stops at D's loopback.
+  assertEquals(client('127.0.0.1', '10.9.9.1, 127.0.0.1, 100.101.102.103'), '100.101.102.103', 'this machine, then D')
+  // The same user reaching D's nginx by D's own listed address, not its loopback: D again.
+  for (const own of ['100.101.102.103', '::ffff:100.101.102.103', '100.101.102.103:51234']) {
+    assertEquals(client('100.101.102.103', `10.9.9.1, ${own}`), '100.101.102.103', `D, not what its user wrote before ${own}`)
+  }
+  assertEquals(client('::ffff:100.101.102.103', '10.9.9.1, 100.101.102.103'), '::ffff:100.101.102.103', 'the peer written as IPv4-mapped')
+  assertEquals(read('100.101.102.103', '10.9.9.1, 100.101.102.103').stoppedAtProxy, true)
+  assertEquals(client('127.0.0.1', '10.9.9.1, 100.101.102.103, 100.101.102.103'), '100.101.102.103', 'this machine, then D, then D itself')
+  // An entry that is not an address stops the walk at a proxy too.
+  assertEquals(read('127.0.0.1', '203.0.113.7, unix:').stoppedAtProxy, true)
+  assertEquals(read('127.0.0.1', '203.0.113.7, unix:').clientAddress, '127.0.0.1')
+  // A listed proxy's own entries keep their rule: two listed hops, then the client.
+  const two = trustedProxies('100.101.102.103/32,100.101.102.104/32')
+  const twoHops = readForwarded({ peer: '100.101.102.103', url: 'http://localhost:8000/', header: headers({ 'x-forwarded-for': '192.168.1.50, 100.101.102.104' }) }, two, TAILNET_HOSTS)
+  assertEquals(twoHops.clientAddress, '192.168.1.50', 'past two listed hops')
+})
+
 test('X-Forwarded-Proto: the last entry, the one the trusted proxy wrote, decides', () => {
   const https = (proto: string | undefined, url = 'http://localhost:8000/') =>
     readForwarded({ peer: '127.0.0.1', url, header: headers(proto === undefined ? {} : { 'x-forwarded-proto': proto }) }, trustedProxies(undefined), TAILNET_HOSTS).https
@@ -300,8 +340,8 @@ function metadataOnly(origin: string): typeof fetch {
     : new Response('not found', { status: 404 }))) as unknown as typeof fetch
 }
 
-/** The sign-in routes as main.ts registers them, with `publicBaseUrl` as APP_BASE_URL and the Hub's proxies trusted. */
-function signInApp(publicBaseUrl: string | null, issuer = 'https://portal.example', fetchFn?: typeof fetch): Hono {
+/** The sign-in routes as main.ts registers them, with `publicBaseUrl` as APP_BASE_URL and `proxies` (the Hub's) trusted. */
+function signInApp(publicBaseUrl: string | null, issuer = 'https://portal.example', fetchFn?: typeof fetch, proxies = HUB_PROXIES): Hono {
   const cfg: PortalAuthConfig = {
     enabled: true,
     issuerUrl: issuer,
@@ -316,7 +356,7 @@ function signInApp(publicBaseUrl: string | null, issuer = 'https://portal.exampl
   const app = new Hono()
   registerPortalAuth(app, cfg, {
     fetch: fetchFn ?? metadataOnly(issuer),
-    forwarded: forwardedView({ proxies: trustedProxies(HUB_PROXIES), hosts: TAILNET_HOSTS }),
+    forwarded: forwardedView({ proxies: trustedProxies(proxies), hosts: TAILNET_HOSTS }),
   })
   return app
 }
@@ -381,6 +421,38 @@ test('device code: behind a trusted proxy each client has its own budget, and th
   assert(!html.includes('127.0.0.1'), 'the proxy\'s own address is not shown')
 })
 
+test('device code: through a listed proxy on another machine, a user there who writes a new address each time spends one budget', async () => {
+  // D, at 100.101.102.103 and listed, runs nginx, which appends the address that connected to it. A user on D connects
+  // from D's own loopback and writes a new address each time.
+  const app = signInApp(null, undefined, undefined, `${HUB_PROXIES},100.101.102.103/32`)
+  const viaD = (forwardedFor: string) => askForCode(app, '100.101.102.103', {
+    'x-forwarded-for': forwardedFor, 'x-forwarded-proto': 'https', 'x-forwarded-host': 'box.tail1234.ts.net:5173',
+  }, 'http://localhost:8000')
+  const first = await viaD('10.9.9.1, 127.0.0.1')
+  assertEquals(first.status, 200)
+  const code = await first.json() as { user_code: string }
+  for (let i = 2; i <= 20; i++) {
+    const res = await viaD(`10.9.9.${i}, 127.0.0.1`)
+    assertEquals(res.status, 200, `request ${i}`)
+    await res.body?.cancel()
+  }
+  const over = await viaD('10.9.9.21, 127.0.0.1')
+  assertEquals(over.status, 429, 'a new address before D\'s loopback buys no new budget')
+  await over.body?.cancel()
+  const lan = await viaD('192.168.1.50')
+  assertEquals(lan.status, 200, 'a LAN client through D\'s nginx has a budget of its own')
+  await lan.body?.cancel()
+
+  const token = await signSession({ sub: 'portal-user-1', email: OWNER, name: 'Owner', exp: Math.floor(Date.now() / 1000) + 3600 }, SECRET)
+  const page = await app.request(`http://localhost:8000/authenticate/device?user_code=${code.user_code}`, {
+    headers: { cookie: `${SESSION_COOKIE}=${encodeURIComponent(token)}`, 'x-forwarded-for': '100.101.102.105', 'x-forwarded-proto': 'https' },
+  }, from('127.0.0.1'))
+  assertEquals(page.status, 200)
+  const html = await page.text()
+  assertMatch(html, /<dt>Asked from<\/dt><dd>100\.101\.102\.103<br>/, 'D, the machine the request came through')
+  assert(!html.includes('10.9.9.1'), 'not the address its user wrote')
+})
+
 test('through Vite, the list its caller sent is walked only past a listed caller, so a relay on this machine chooses nothing', async () => {
   // Vite writes X-Forwarded-For as its caller's address alone and moves what the caller sent to CALLER_FORWARDED_FOR.
   const proxies = trustedProxies('192.168.1.2/32')
@@ -433,9 +505,9 @@ test('behind the desktop app\'s phone server, a moved list chooses no address an
   // A Scan server on another machine that lists the desktop, behind a proxy on its own machine that appends.
   const desktop = trustedProxies('100.101.102.103/32')
   const listed = read('127.0.0.1', { 'x-forwarded-for': '127.0.0.1, 100.101.102.103', [CALLER_FORWARDED_FOR]: '203.0.113.7' }, desktop)
-  assertEquals(listed, { clientAddress: '127.0.0.1', chain: ['127.0.0.1', '100.101.102.103', '127.0.0.1'], refused: true }, 'a listed desktop')
+  assertEquals(listed, { clientAddress: '100.101.102.103', chain: ['127.0.0.1', '100.101.102.103'], refused: true }, 'a listed desktop')
   const lan = read('127.0.0.1', { 'x-forwarded-for': '127.0.0.1, 100.101.102.103', [CALLER_FORWARDED_FOR]: '192.168.1.50' }, desktop)
-  assertEquals(lan, { clientAddress: '127.0.0.1', chain: ['127.0.0.1', '100.101.102.103', '127.0.0.1'], refused: false }, 'the same, for a LAN visitor')
+  assertEquals(lan, { clientAddress: '100.101.102.103', chain: ['127.0.0.1', '100.101.102.103'], refused: false }, 'the same, for a LAN visitor')
   // A listed caller in front of Vite has its CALLER_FORWARDED_FOR walked, as before. What Vite kept apart never is.
   const vite = trustedProxies('192.168.1.2/32')
   assertEquals(read('127.0.0.1', { 'x-forwarded-for': '192.168.1.2', [CALLER_FORWARDED_FOR]: '10.0.0.4', [RELAYED]: '10.0.0.9' }, vite).clientAddress, '10.0.0.4')
