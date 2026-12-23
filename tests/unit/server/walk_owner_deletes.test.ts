@@ -9,6 +9,10 @@
  *     first allowlisted account) is no exception. A record that names no owner is every allowlisted account's.
  *   - ?withScans=1 by the walk's owner leaves a scan another account made that names the walk.
  *   - DELETE /scans?confirm=delete-all, which clears every account's scans, is the server's owner's alone.
+ *   - So is DELETE /projects/:id. A Place records no account that made it: the server's owner owns every Place, as
+ *     GET /projects tells the apps (Project.access). The others edit them. Another account is refused before anything
+ *     is counted, also for a Place it made itself and with the Place's owner link beside its session. The Place keeps
+ *     its world and its notes.
  *   - A scan names only its own account's walk: POST /upload-scan refuses `sessionId` of another account's walk. So
  *     does POST /upload-summary.
  *     Finalize takes the walk without a `glbFilename` or `followsGlbFilename` of another account's scan. Deleting a
@@ -22,7 +26,7 @@
  */
 import { test } from 'node:test'
 import * as fs from 'node:fs/promises'
-import { assert, assertEquals } from './assert.ts'
+import { assert, assertEquals, assertFalse } from './assert.ts'
 import { companionSession, defaultWorldTokens, type Reply, type RunningServer, SIGN_IN_ON, startServer, TEST_EMAIL, waitForJob, worldTokens } from './server_core_harness.ts'
 import { MAX_CHECKED_METADATA_CHARS } from '../../../server/world/patch_validate.ts'
 
@@ -260,6 +264,67 @@ test('sign-in on: delete-all is the server\'s owner\'s alone', async () => {
     assertEquals(cleared.status, 200, why(cleared))
     assertEquals(await exists(`${server.scansDir}/uploaded-b.glb`), false, 'the server\'s owner cleared it')
     assertEquals(await exists(`${server.sessionsDir}/${id}`), false)
+  } finally {
+    await server.stop()
+  }
+})
+
+test('sign-in on: only the server\'s owner deletes a Place, which keeps its notes when another account asks', async () => {
+  const server = await startServer(SIGN_IN_TWO_ACCOUNTS)
+  const why = (reply: Reply) => `${reply.status} ${reply.text}\n${server.log()}`
+  const OWNER_ONLY = [403, 'Only the owner of this place can delete it.']
+  const answer = (reply: Reply) => [reply.status, reply.json<{ error?: string }>().error]
+  const registry = () => fs.readFile(server.projectsFile, 'utf8')
+  try {
+    const a = await companionSession()
+    const b = await companionSession(OTHER)
+    // Places record no maker, so a Place B made is the server's owner's too: GET /projects tells each account so.
+    const makePlace = async (name: string, bearer: string) => {
+      const made = await server.post('/projects', { name }, { bearer })
+      assertEquals(made.status, 201, why(made))
+      const projectId = made.json<{ projectId: string }>().projectId
+      assertEquals((await server.get(`/worlds/project-${projectId}`, { bearer })).status, 200, 'the Place\'s world is built on first read')
+      return projectId
+    }
+    const kitchen = await makePlace('Kitchen', a)
+    const note = await server.post(`/worlds/project-${kitchen}/comments`, { body: 'Spare key is in the blue box' }, { bearer: a })
+    assertEquals(note.status, 201, why(note))
+    await new Promise((resolve) => setTimeout(resolve, 5))
+    const shed = await makePlace('Shed', b)
+    const accessOf = async (bearer: string) => (await server.get('/projects', { bearer })).json<Array<{ projectId: string; access?: { owned: boolean } }>>()
+      .filter((place) => place.projectId === kitchen || place.projectId === shed).map((place) => place.access?.owned)
+    assertEquals(await accessOf(a), [true, true], 'the owner owns both')
+    assertEquals(await accessOf(b), [false, false], 'B owns neither, Shed included')
+
+    // B is refused for each, with the Place's owner link beside the session too. Nothing of either goes.
+    const ownerLink = (await worldTokens(server, `project-${kitchen}`)).owner
+    assert(ownerLink, 'the Place\'s world has an owner link')
+    for (const [label, id, opts] of [['Kitchen', kitchen, { bearer: b }], ['Shed, which B made', shed, { bearer: b }], ['Kitchen with its owner link', kitchen, { bearer: b, token: ownerLink }]] as const) {
+      const refused = await server.request('DELETE', `/projects/${id}`, opts)
+      assertEquals(answer(refused), OWNER_ONLY, `${label}: ${why(refused)}`)
+      assert((await registry()).includes(id), `${label}: the Place is kept`)
+      assert(await exists(`${server.worldsDir}/project-${id}.json`), `${label}: its world is kept`)
+    }
+    const notes = await server.get(`/worlds/project-${kitchen}/comments`, { bearer: a })
+    assertEquals(notes.json<Array<{ body: string }>>().map((one) => one.body), ['Spare key is in the blue box'], why(notes))
+
+    // Asked before anything is counted: a Place that holds a scan is the same refusal for B, not the 409 that names the count.
+    await fs.writeFile(`${server.scansDir}/kitchen-1.glb`, 'glb')
+    await fs.writeFile(`${server.scansDir}/kitchen-1.json`, JSON.stringify({ projectId: kitchen }))
+    assertEquals(answer(await server.request('DELETE', `/projects/${kitchen}`, { bearer: b })), OWNER_ONLY)
+    const kept = await server.request('DELETE', `/projects/${kitchen}`, { bearer: a })
+    assertEquals([kept.status, kept.json<{ scanCount?: number }>().scanCount], [409, 1], why(kept))
+    // No session is the guard's 401, as before.
+    assertEquals((await server.request('DELETE', `/projects/${shed}`)).status, 401)
+
+    // The owner deletes both once Kitchen is empty, the Place another account made included.
+    await fs.rm(`${server.scansDir}/kitchen-1.glb`)
+    await fs.rm(`${server.scansDir}/kitchen-1.json`)
+    for (const id of [kitchen, shed]) {
+      const deleted = await server.request('DELETE', `/projects/${id}`, { bearer: a })
+      assertEquals([deleted.status, deleted.json<{ worldsRemoved: number }>().worldsRemoved], [200, 1], why(deleted))
+      assertFalse((await registry()).includes(id), 'the owner deleted it')
+    }
   } finally {
     await server.stop()
   }

@@ -10,8 +10,9 @@
  * routes, `/worlds/:slug/...`: a thing's changes and their undo, jobs, a note from a link that can only look, the scene
  * graph and the share links. The place's name, type, address, rooms, structure and location, deleting it, a scan's room
  * and deleting a scan go to `/projects/...` and `DELETE /scans/:filename`, which ask for no role. Where sign-in is on they
- * want a signed-in account, which a link alone hasn't got. Where it is off they take the request from anybody, so only
- * this page leaves those controls out. A server that doesn't answer leaves them all in.
+ * want a signed-in account, which a link alone hasn't got. Deleting the place wants the server's owner account there.
+ * Where it is off they take the request from anybody, so only this page leaves those controls out. A server that doesn't
+ * answer leaves them all in.
  */
 import { canEditPlace } from '../project/place-list.ts'
 import type { MemberRole, WorldMember } from '../world/types.ts'

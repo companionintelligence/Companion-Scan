@@ -11507,10 +11507,20 @@ registerPlaceFrameRoutes(app, { loadProjects, countScansByFrame, mediaDir: PROJE
 // world this removes with it: each world on disk that says it is this Place's (placeWorldSlugs), as one POST /worlds made with
 // the Place's `projectId`. A Place that is gone and left no `project-<id>` world is asked about as a world with no members. So
 // is one whose world cannot be read, and so are the worlds while they cannot be listed.
+//
+// With sign-in on, a Place is then its owner's to delete: the server's owner, the first account on the allowlist, which holds
+// the owner's role on every world (isOwnerEmail, world_access.ts accountRole). GET /projects tells the apps that this account
+// owns the Place (Project.access). It is the only one they offer Delete place to (src/project/place-list.ts canDeletePlace).
+// The other accounts edit every Place and delete none, as DELETE /scans?confirm=delete-all holds them. This is asked before
+// anything is counted, so another account's refusal says nothing of what the Place holds. With sign-in off no account asks:
+// a Place is deleted as before.
 app.delete('/projects/:id', async (c) => {
   const id = c.req.param('id')
   const denied = await worldsDenial(c, [projectWorldSlug(id), ...await placeWorldsOrUnknown(id)])
   if (denied) return denied
+  if (SESSION_GUARD_ON && !isOwnerEmail(scanAuthCfg, (await requestOwner(c))?.email)) {
+    return c.json({ error: 'Only the owner of this place can delete it.' }, 403)
+  }
   const scanCount = await countScansForProject(id) + (await uploadScansOfPlace(SCANS_DIR, id)).length
   if (scanCount > 0) return c.json({ error: 'project has scans', scanCount }, 409)
   try {
