@@ -9719,6 +9719,8 @@ if (AGENT_MCP) {
       ? (filename: string) => readObjectTracks(SCANS_DIR, filename) : undefined,
     photos: !restrictions.get(source)?.scoped && AGENT_MCP_PHOTOS,
     values: !restrictions.get(source)?.scoped && AGENT_MCP_VALUES,
+    // So that inventory says a scoped key's scope is why it has no values, not AGENT_MCP_VALUES.
+    scoped: restrictions.get(source)?.scoped === true,
     version: PACKAGE_VERSION,
     sceneGraph: async (world: WorldProject) => {
       const result = await loadSceneInput(world, agentGraphReaders)
