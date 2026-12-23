@@ -98,7 +98,7 @@ function failure(status: unknown) {
     ? 'Check the eight letters under the current QR on your computer. Leaving that page or getting a new code cancels the previous one. Keep the QR page open and try again here.'
     : 'This code expired or was cancelled. If you opened a new code in another tab, use that one. Otherwise, get a new QR here and keep this tab open.')
   else if (status === 409) show('Someone already scanned this code', 'Get a new code for each device. Decline any request you don’t recognize.')
-  else if (status === 429) show('Too many requests', 'Wait a minute, then try again.')
+  else if (status === 429) show('Too many requests', 'Wait a few minutes, then try again.')
   else if (status === 426) show('Update Companion Scan', 'Install the latest app for device login, or use Quick approval.')
   else if (status === 403) show('Sign-in unavailable', 'Open the Scan server directly and check that your account and the selected Hub have access.')
   else if (status === 502) show('Could not request a device code', 'Check your connection to the Scan server and CI-Portal.')

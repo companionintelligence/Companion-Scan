@@ -79,9 +79,13 @@ const DEVICE_CODE_SHAPE = /^[A-Za-z0-9_-]{43}$/
 /** What the device says about itself is cut to this many characters before anyone sees it. */
 const DEVICE_TEXT_MAX = 64
 const MAX_BODY_BYTES = 4096
-/** New codes per client address. Charged on every request: there is no live credential to exempt. */
-const CODE_REQUESTS_PER_WINDOW = 20
-const CODE_REQUEST_WINDOW_MS = 10 * 60_000
+/**
+ * New codes per client address over a code's lifetime: a quarter of MAX_PENDING_CODES, so one address holds at most that
+ * many of the codes waiting and cannot turn every other device away. Charged on every request: there is no live
+ * credential to exempt.
+ */
+export const CODE_REQUESTS_PER_WINDOW = MAX_PENDING_CODES / 4
+const CODE_REQUEST_WINDOW_MS = DEVICE_CODE_TTL_MS
 /** Polls that name no live code, per address. A real poll names a live code and is never charged (see the handler). */
 const UNKNOWN_POLLS_PER_WINDOW = 60
 const UNKNOWN_POLL_WINDOW_MS = 60_000

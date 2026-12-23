@@ -125,3 +125,17 @@ test('an unreachable server leaves the normal scanner available', async t => {
   t.mock.method(globalThis, 'fetch', async () => { throw new Error('offline') })
   assert.equal(await browserPairOptions(), null)
 })
+
+// A sign-in start is refused (429) by budgets that last up to five minutes: an address's codes and its browser sign-ins
+// (server/device_sign_in.ts, server/qr_sign_in.ts). The pages must not say a minute is enough.
+test('the sign-in pages ask for a few minutes after a 429, the budgets\' length', async () => {
+  const { readFile } = await import('node:fs/promises')
+  const { DEVICE_CODE_TTL_MS } = await import('../../../server/device_sign_in.ts')
+  assert.equal(DEVICE_CODE_TTL_MS, 5 * 60_000)
+  for (const file of ['src/ui/browser-pair-dialog.ts', 'src/pair/main.ts']) {
+    const source = await readFile(new URL('../../../' + file, import.meta.url), 'utf8')
+    const line = source.split('\n').find((text) => /429\)?[:)]?.*(return|show\()/.test(text) && /Wait/.test(text))
+    assert.ok(line, file + ' has a 429 message')
+    assert.match(line, /Wait a few minutes/, file)
+  }
+})

@@ -263,6 +263,7 @@ import {
   creatorFor,
   effectiveRole,
   heldRole,
+  PRIVATE_KEYS_ONLY,
   redactWorldForCaller,
   ROLE_RANK,
   shareableRoles,
@@ -272,6 +273,7 @@ import {
   worldRoleDenial,
 } from './world/world_access.ts'
 import { linkTokensByRole, memberRecord, mintAgentKey, parseAgentKeyRequest, revokeMember, useCreatorCheck } from './world/world_members.ts'
+import { createWorldTokenIndex } from './world/world_token_index.ts'
 import {
   credentialRequiredMessage,
   dedupeKeyFor,
@@ -2084,7 +2086,6 @@ for (const file of Object.keys(ROOM_EXPORTS) as RoomExport[]) {
       let bytes: Uint8Array
       if (format === 'capture' || format === 'estimate') {
         if (format === 'estimate' && !mapEnabled()) return gone()
-        const caller = await requestOwner(c)
         const authorized = async () => {
           const index = await loadSessionIndex(SESSIONS_DIR)
           const record = index.byGlb.get(filename)
@@ -2094,7 +2095,12 @@ for (const file of Object.keys(ROOM_EXPORTS) as RoomExport[]) {
           if (!dir || !(await fs.lstat(dir)).isDirectory()) return null
           // readScanMeta merges the session into the sidecar, hiding a missing reverse link.
           const scan = await readScanSidecar(filename)
-          return scan && canExportCapture(filename, id, record, scan, caller, SESSION_GUARD_ON) ? dir : null
+          if (!scan || !canExportCapture(filename, id, record, scan)) return null
+          // The archive holds the walk's photos, poses and lenses, so it goes to whoever reads those one at a time: the
+          // photo route's check. A route under the session guard sees a Companion session or nothing, so on a signed-in
+          // server any allowed account; on an open server anyone. A Place's link stops at the guard, as it does for the
+          // pose track and the session record.
+          return await keyframeDenial(c, id) ? null : dir
         }
         const dir = await authorized()
         if (!dir) return gone()
@@ -2228,7 +2234,7 @@ if (process.env.SCAN_ASSIST === '1') {
   const readPlaces = () => readRegistry(PROJECTS_FILE)
   registerAssistRoutes(app, {
     scansDir: SCANS_DIR, sessionsDir: SESSIONS_DIR, worldsDir: WORLDS_DIR, projectWorldSlug, readScanMeta, isDerivedScanFile, readPlaces,
-    beingDeleted: whatOfScanIsBeingDeleted,
+    beingDeleted: whatOfScanIsBeingDeleted, privateAgentMcp: PRIVATE_AGENT_MCP,
   })
 }
 
@@ -2918,28 +2924,69 @@ app.delete('/sessions/:id', async (c) => {
 })
 
 
-/** Every world on disk, for a check that has to find which of them a token opens. */
-async function worldsOnDisk(): Promise<WorldProject[]> {
-  const worlds: WorldProject[] = []
+/**
+ * The worlds whose file holds a token, for a check that has to find which of them a token opens (keyframeDenial). Each
+ * file's tokens are kept with the file's stat and read again only once it changed, so a token no world holds is refused
+ * without reading a world file (server/world/world_token_index.ts).
+ */
+const worldTokenIndex = createWorldTokenIndex({ worldsDir: WORLDS_DIR })
+
+/**
+ * Whether the scan whose sidecar is `sidecar` is filed under the Place of `world` (for a world that is no Place's, under
+ * none). A world's file can still list a scan since filed under another Place: the default world keeps every scan it
+ * lists (`belongsToWorldProject` given the listing). A Place's world keeps one until its next read hands it over. The
+ * rule the agent's reads keep (server/agent_mcp/place_source.ts), so such a row opens none of the scan's files or photos.
+ */
+function filedUnderWorldPlace(world: WorldProject, sidecar: Record<string, unknown> | null): boolean {
+  return belongsToWorldProject(world.projectId ?? null, scanProjectId(sidecar ?? {}))
+}
+
+/**
+ * filedUnderWorldPlace for the scan `filename` (a plain file name), by its own sidecar. A sidecar that is there but cannot
+ * be read or is not an object says nothing of where the scan is filed (ownershipRecord), so the scan is filed nowhere, as
+ * the world export refuses it (exportSourceRevision): read as no Place's, it would open a scan filed into a Place to the
+ * default world's link. Only a scan with no sidecar at all is one no Place has taken.
+ */
+async function scanFiledUnderWorldPlace(world: WorldProject, filename: string): Promise<boolean> {
   try {
-    for (const entry of await fs.readdir(WORLDS_DIR, { withFileTypes: true })) {
-      if (!entry.isFile() || !entry.name.endsWith('.json')) continue
-      try {
-        const world = JSON.parse(await fs.readFile(`${WORLDS_DIR}/${entry.name}`, 'utf8')) as WorldProject
-        if (Array.isArray(world.scans)) worlds.push(world)
-      } catch { /* one broken world */ }
-    }
-  } catch { /* no worlds directory yet */ }
-  return worlds
+    return filedUnderWorldPlace(world, await ownershipRecord(scanMetaPath(filename)))
+  } catch (error) {
+    if (error instanceof OwnershipUnavailable) return false
+    throw error
+  }
+}
+
+/** scanFiledUnderWorldPlace for one of the world's rows. A row whose file name holds a path is filed nowhere. */
+async function rowFiledUnderWorldPlace(world: WorldProject, row: ScanManifest): Promise<boolean> {
+  const name = typeof row?.filename === 'string' ? safeScanName(row.filename) : null
+  return name !== null && await scanFiledUnderWorldPlace(world, name)
+}
+
+/**
+ * Whether a request reads a scan's photos with a world's token rather than a session: the session guard is on and the
+ * request holds no Companion session, which keyframeDenial asks first. Such a caller opens a scan's photos only through
+ * the world the scan is filed under, so the world routes that name them (the frames, the inventory and the summary) answer
+ * it for those scans alone. The default world keeps listing a scan since filed into a Place: that Place's link opens it.
+ */
+async function readsPhotosByWorldToken(c: Context): Promise<boolean> {
+  return SESSION_GUARD_ON && !(await scanSessionFor(c, scanAuthCfg))
+}
+
+/** `world` with only the rows a caller that reads photos by a world's token may read the scan data of (readsPhotosByWorldToken). */
+async function worldForPhotoReader(c: Context, world: WorldProject): Promise<WorldProject> {
+  if (!(await readsPhotosByWorldToken(c))) return world
+  const filed = await Promise.all(world.scans.map((row) => rowFiledUnderWorldPlace(world, row)))
+  return { ...world, scans: world.scans.filter((_, index) => filed[index]) }
 }
 
 /**
  * Who may see a session's keyframes (wave 25, ticket 0009). On an open install, anyone, as every world read there.
  * Otherwise a Companion session (the session guard's rule for every /sessions route), or a viewer token, or better, of a
- * Place that lists a scan of this session: the photos `GET /worlds/:slug/frames` and `/inventory` name are readable
- * with the token those routes took. A token of another Place is a 403. A token no Place knows is no credential, so it is
- * the guard's 401. The guard lets the request through to here (isKeyframeFetch) so that this check, not the guard's,
- * decides.
+ * Place that lists a scan of this session filed under that Place: the photos `GET /worlds/:slug/frames` and `/inventory`
+ * name are readable with the token those routes took. A token of another Place is a 403. An agent's key, scoped or legacy,
+ * opens no world route (activeMemberForToken), so it is no credential here and gets the guard's 401. A token no Place knows
+ * gets that 401 without reading a world file. The guard lets the request through to here (isKeyframeFetch) so that this check,
+ * not the guard's, decides.
  */
 async function keyframeDenial(c: Context, sessionId: string): Promise<Response | null> {
   // Keyframes are behind a credential where the session guard is (SESSION_GUARD_ON). With WORLD_STRICT_AUTH=1 alone the
@@ -2949,14 +2996,13 @@ async function keyframeDenial(c: Context, sessionId: string): Promise<Response |
   if (await scanSessionFor(c, scanAuthCfg)) return null
   const tokens = worldRequestTokens(c.req.query('token'), c.req.header('authorization'))
   let known = false
-  if (tokens.length > 0) {
-    for (const world of await worldsOnDisk()) {
-      // Member tokens only: a session was checked above.
-      const caller = await worldCallerFor(world, tokens, async () => false)
-      if (!caller.member) continue
-      known = true
-      if (await listsScanOfWalk(world, sessionId) && !worldRoleDenial(caller, 'viewer', { strict: true })) return null
-    }
+  for (const world of await worldTokenIndex.worldsHolding(tokens)) {
+    // Member tokens only: a session was checked above. An agent's key is none (activeMemberForToken), so it is the 401.
+    const caller = await worldCallerFor(world, tokens, async () => false)
+    if (!caller.member) continue
+    known = true
+    if (worldRoleDenial(caller, 'viewer', { strict: true })) continue
+    if (await listsScanOfWalk(world, sessionId)) return null
   }
   return known
     ? c.json({ error: 'This key does not open a Place this photo belongs to.' }, 403)
@@ -2964,10 +3010,12 @@ async function keyframeDenial(c: Context, sessionId: string): Promise<Response |
 }
 
 /**
- * Whether `world`, as its file holds it, lists a scan of walk `sessionId`: a row that names the walk, of a scan whose own
- * sidecar does not record another account than the walk's (scan_owner.ts isAnotherAccountsWalk). Read from the file,
- * which a world's next read brings up to date (refreshWorldScans, readScanMeta): until then a row written before uploads
- * and finalize were checked may still name another account's walk for a scan.
+ * Whether `world`, as its file holds it, lists a scan of walk `sessionId` whose photos its token opens: a row that names
+ * the walk, of a scan whose own sidecar files it under the world's Place (filedUnderWorldPlace) and does not record another
+ * account than the walk's (scan_owner.ts isAnotherAccountsWalk). Each row's sidecar is read once, for both. One that is
+ * there but cannot be read throws (ownershipRecord), so the answer is 503, not a photo. Read from the file, which a
+ * world's next read brings up to date (refreshWorldScans, readScanMeta): until then a row written before uploads and
+ * finalize were checked may still name another account's walk for a scan.
  */
 async function listsScanOfWalk(world: WorldProject, sessionId: string): Promise<boolean> {
   const rows = world.scans.filter((scan) => scan?.sessionId === sessionId)
@@ -2975,7 +3023,9 @@ async function listsScanOfWalk(world: WorldProject, sessionId: string): Promise<
   const walk = await sessionRecordOf(sessionId)
   for (const row of rows) {
     const name = typeof row.filename === 'string' ? safeScanName(row.filename) : null
-    if (name && !isAnotherAccountsWalk(await ownershipRecord(scanMetaPath(name)), walk)) return true
+    if (!name) continue
+    const sidecar = await ownershipRecord(scanMetaPath(name))
+    if (filedUnderWorldPlace(world, sidecar) && !isAnotherAccountsWalk(sidecar, walk)) return true
   }
   return false
 }
@@ -9618,7 +9668,7 @@ if (AGENT_MCP) {
   const restrictions = new WeakMap<PlaceSource, { factsOnly: boolean; scoped: boolean }>()
   const agentReads = async (queryKey: string | undefined, authorization: string | undefined): Promise<PlaceSource | Response> => {
     const tokens = agentMcpTokens(queryKey, authorization, AGENT_MCP_URL_KEYS)
-    if (PRIVATE_AGENT_MCP && tokens.some(t => !scopedToken(t))) return agentMcpUnauthorized('Use a private key from the Place owner or editor.')
+    if (PRIVATE_AGENT_MCP && tokens.some(t => !scopedToken(t))) return agentMcpUnauthorized(PRIVATE_KEYS_ONLY)
     if (tokens.length === 0) {
       return agentMcpUnauthorized(queryKey
         ? 'A key in the URL is off on this server. Use the Authorization header or connect ChatGPT through the Scan OAuth bridge.'
@@ -10348,7 +10398,10 @@ app.get('/worlds/:slug/frames/:scanId', async (c) => {
   if (denied) return denied
   const scan = world.scans.find(s => s.scanId === c.req.param('scanId'))
   // A scan whose deletion has been asked for, or whose frames are being deleted, has none to show (server/scan_deletion.ts).
-  if (!scan || scanIsBeingDeleted(scan.filename) || (scan.sessionId && sessionIsBeingDeleted(scan.sessionId))) {
+  // Nor has a scan filed under another Place, for a caller that reads its photos by this world's token, which opens none
+  // of them (readsPhotosByWorldToken).
+  if (!scan || scanIsBeingDeleted(scan.filename) || (scan.sessionId && sessionIsBeingDeleted(scan.sessionId))
+    || (await readsPhotosByWorldToken(c) && !(await rowFiledUnderWorldPlace(world, scan)))) {
     return c.json({ error: 'Scan not found' }, 404)
   }
   // A limit that is not a number is no limit at all, not every keyframe line: it gets the default (FN-123).
@@ -10388,7 +10441,8 @@ app.get('/worlds/:slug/inventory', async (c) => {
   if (!world) return c.json(WORLD_NOT_FOUND, 404)
   const { denied } = await worldAccess(c, world, 'viewer')
   if (denied) return denied
-  const rows = await inventoryRows(world)
+  // A link's token reads the scans filed under its own Place (readsPhotosByWorldToken).
+  const rows = await inventoryRows(await worldForPhotoReader(c, world))
   const headers = { 'Cache-Control': 'private, no-store' }
   if (c.req.query('format') === 'csv') {
     // A spreadsheet opens a photo by its whole address: the one a browser reaches this server at (clientBaseUrl).
@@ -10413,11 +10467,13 @@ app.get('/worlds/:slug/summary.md', async (c) => {
   if (denied) return denied
   const place = world.projectId ? (await loadProjects()).find((project) => project.projectId === world.projectId) : undefined
   const scanId = c.req.query('scan') || null
+  // A link's token reads the scans filed under its own Place (readsPhotosByWorldToken).
+  const read = await worldForPhotoReader(c, world)
   const summary = placeSummary({
     placeName: place?.name ?? world.name,
     areas: place?.areas ?? [],
-    scans: world.scans,
-    things: await inventoryRows(world),
+    scans: read.scans,
+    things: await inventoryRows(read),
     scanId,
   })
   if (summary === null) return c.json({ error: 'Scan not found' }, 404)
@@ -10748,11 +10804,7 @@ registerPlaceScanFileRoutes(app, {
   worldNotFound: WORLD_NOT_FOUND,
   viewerDenial: async (c, world) => (await worldAccess(c, world, 'viewer')).denied,
   safeName: safeScanName,
-  filedUnderPlace: async (world, filename) => {
-    const sidecar = await fs.readFile(scanMetaPath(filename), 'utf8').then((text): unknown => JSON.parse(text)).catch(() => null)
-    const meta = sidecar && typeof sidecar === 'object' && !Array.isArray(sidecar) ? sidecar as Record<string, unknown> : {}
-    return belongsToWorldProject(world.projectId ?? null, scanProjectId(meta))
-  },
+  filedUnderPlace: scanFiledUnderWorldPlace,
   scanIsBeingDeleted,
   glb: scanGlbResponse,
   artifact: servedScanArtifact,
