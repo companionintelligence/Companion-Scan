@@ -388,6 +388,7 @@ import {
 import {
   configFromEnv as memoryPushConfig,
   pushScanToMemory,
+  probeMemory,
   pushMemorySummary,
   registerMemoryPush,
 } from './memory_push.ts'
@@ -12129,23 +12130,8 @@ registerPortalAuth(app, portalAuthConfig(), {
 // Exposes GET /memory/status. The push itself runs as the 'memory-push' world
 // job; inert until the Hub connects Companion Memory (or CI_SERVER_URL +
 // CI_SERVER_TOKEN are set by hand). See memory_push.ts.
-registerMemoryPush(app, memoryPushCfg, {
-  probe: async (cfg) => {
-    try {
-      const resp = await fetch(`${cfg.baseUrl}/v1/events`, {
-        method: 'POST',
-        headers: { 'x-api-key': cfg.token, 'Content-Type': 'application/json' },
-        // An empty batch is rejected by the schema (min 1) without writing
-        // anything — a 4xx that is not 401/403 proves creds reach the API.
-        body: JSON.stringify({ events: [] }),
-        signal: AbortSignal.timeout(5_000),
-      })
-      return resp.status !== 401 && resp.status !== 403 && resp.status < 500
-    } catch {
-      return false
-    }
-  },
-})
+// The probe counts only an answer Memory's API gives, so a mistyped address is not shown as Connected.
+registerMemoryPush(app, memoryPushCfg, { probe: probeMemory })
 
 // ── Static viewer bundle (production) ────────────────────────────────────────
 // In dev, the viewer is served by Vite. In production (Docker / Hub install)

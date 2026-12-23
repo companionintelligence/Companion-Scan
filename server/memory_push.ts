@@ -1482,6 +1482,29 @@ export async function pushMemorySummary(
 
 // ── Routes ────────────────────────────────────────────────────────────────────
 
+/**
+ * Whether Companion Memory answers at `cfg.baseUrl` and takes the token: `reachable` in GET /memory/status, which Settings
+ * shows as Connected. It posts an empty event batch, which Memory's schema refuses (at least one event) without writing
+ * anything: a 400 with a JSON body, after the token was taken (401 or 403 if not). A wrong address answers too, with a web
+ * server's 404 page or a JSON API's 404 for a route it doesn't have, so only an answer Memory's API gives counts: JSON, from
+ * a route that is there, with no server error.
+ */
+export async function probeMemory(cfg: Pick<MemoryPushConfig, 'baseUrl' | 'token'>): Promise<boolean> {
+  try {
+    const resp = await fetch(`${cfg.baseUrl}/v1/events`, {
+      method: 'POST',
+      headers: { 'x-api-key': cfg.token, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ events: [] }),
+      signal: AbortSignal.timeout(5_000),
+    })
+    await resp.body?.cancel()
+    if (resp.status === 401 || resp.status === 403 || resp.status === 404 || resp.status >= 500) return false
+    return /\bjson\b/i.test(resp.headers.get('content-type') ?? '')
+  } catch {
+    return false
+  }
+}
+
 export interface MemoryPushDeps {
   /** Reachability probe against the configured Companion Memory. */
   probe?: (cfg: MemoryPushConfig) => Promise<boolean>
