@@ -277,10 +277,13 @@ import {
   floorPlanFollowsReconstruct,
   jobNeedsCredential,
   jobNeedsScan,
+  jobQueueIsFull,
+  JOB_REQUEST_MAX_WAITING,
   MASK_SAVE_SOURCE,
   panopticLiftFollowsScan,
   parseJobRequest,
   reuseWorldJob,
+  scanIdIsTarget,
 } from './world/job_request.ts'
 import { runLingBotMapReconstruction } from './lingbot-map/lingbot_map.ts'
 import { runColmapPoses } from './colmap/colmap_poses.ts'
@@ -979,6 +982,12 @@ async function jsonBody(c: { req: { raw: Request } }): Promise<unknown> {
 app.onError((err, c) => {
   if (err instanceof OwnershipUnavailable) return c.json({ error: 'The server could not verify ownership. Try again later.' }, 503)
   if (err instanceof WorldNotFoundError) return c.json(WORLD_NOT_FOUND, 404)
+  if (err instanceof JobQueueFullError) {
+    return c.json({
+      error: `${JOB_REQUEST_MAX_WAITING} jobs are already waiting in this world. Try again when some have finished.`,
+      code: 'queue-full',
+    }, 503, { 'Retry-After': '60' })
+  }
   if (err instanceof JsonBodyTooLargeError) return c.json({ error: `The request is over ${PLACE_JSON_MAX_BYTES} bytes.` }, 413)
   if (err instanceof JsonContentTypeError) return c.json(NOT_JSON_BODY, 415)
   console.error('[server-error]', err)
@@ -5257,6 +5266,17 @@ class WorldNotFoundError extends Error {
 }
 
 /**
+ * POST /worlds/:slug/jobs asked for a new job in a world that already holds `JOB_REQUEST_MAX_WAITING` waiting ones.
+ * Thrown inside `updateWorld`, so the world file is not written. app.onError answers 503 with Retry-After.
+ */
+class JobQueueFullError extends Error {
+  constructor() {
+    super('Too many jobs are waiting in this world')
+    this.name = 'JobQueueFullError'
+  }
+}
+
+/**
  * Read a world, or synthesize it when `create` (the default) and it has no file. Unlocked, and it can itself write — via
  * `refreshWorldScans` — so callers must hold that slug's lock: use `loadWorld` to read, `updateWorld` to
  * read-modify-write. With `create: false` a missing world is a `WorldNotFoundError` and nothing is written.
@@ -6125,21 +6145,27 @@ async function scanWorldsDenial(c: WorldRequest, filenames: readonly string[]): 
 }
 
 /**
+ * The actions POST /process-scan answers, each with the placeholder job it is recorded as (src/shared/placeholder-jobs.ts),
+ * or null for one that queues nothing. The route refuses any other action before it reads or stores anything.
+ */
+const PROCESS_SCAN_ACTIONS: ReadonlyMap<string, WorldJobType | null> = new Map([
+  ['object-count', 'semantic-pass'],
+  ['scene-description', 'semantic-pass'],
+  ['floor-plan', 'extract-layers'],
+  ['mesh-cleanup', 'merge-points'],
+  // room-segment queues nothing. It used to queue align-scan, a placeholder then; align-scan now queues an alignment
+  // check for every unplaced scan of the Place (server/register/align_scan.ts), which room segmentation never asked for.
+  ['room-segment', null],
+])
+
+/**
  * Legacy shim (FN-110): POST /process-scan's actions predate the WorldJob system, and each is recorded as the
  * placeholder job that stands for it (src/shared/placeholder-jobs.ts). Filed in the scan's own world, its Place's
  * when it has one (F-30): a scan in a Place is not in the default world, so a job filed there failed with
  * "requires a selected scan".
  */
 async function enqueueLegacyProcessJob(action: string, filename: string): Promise<string | null> {
-  const mapping: Record<string, WorldJobType> = {
-    'object-count': 'semantic-pass',
-    'scene-description': 'semantic-pass',
-    'floor-plan': 'extract-layers',
-    'mesh-cleanup': 'merge-points',
-    // 'room-segment' queues nothing. It used to queue align-scan, a placeholder then; align-scan now queues an alignment
-    // check for every unplaced scan of the Place (server/register/align_scan.ts), which room segmentation never asked for.
-  }
-  const type = mapping[action]
+  const type = PROCESS_SCAN_ACTIONS.get(action)
   if (!type) return null
   const place = await worldOfStoredScan(filename)
   // The refresh inside loadProjectWorld is what adds a new scan to its Place's world (as queuePlaceRegisterOnJoin does).
@@ -9041,7 +9067,7 @@ function errorMessage(err: unknown): string {
   return withoutServerPaths(err instanceof Error ? err.message : String(err))
 }
 
-function scanForJob(job: WorldJob, world: WorldProject): ScanManifest | null {
+function scanForJob(job: Pick<WorldJob, 'scanId'>, world: WorldProject): ScanManifest | null {
   if (!job.scanId) return null
   return world.scans.find(scan => scan.scanId === job.scanId || scan.filename === job.scanId) ?? null
 }
@@ -10234,7 +10260,21 @@ app.post('/worlds/:slug/jobs', async (c) => {
   if (!WORLD_STRICT_AUTH && jobNeedsCredential(type, payload) && !editorOrBetter && !caller.session) {
     return c.json({ error: credentialRequiredMessage(type) }, 401)
   }
-  const { value: queued } = await updateWorld(slug, (world) => findOrCreateWorldJob(world, type, scanId, payload), { create: false })
+  // A job that works on one scan names a scan of this world, found as its runner finds it (scanForJob). One that names
+  // none is refused before it is stored, where it would have waited only to fail. A whole-world job ignores the scan the
+  // editor sends with it (FN-148), so that one is not checked.
+  if (scanId !== undefined && scanIdIsTarget(type) && !scanForJob({ scanId }, world)) {
+    return c.json({ error: 'Scan not found' }, 404)
+  }
+  const { value: queued } = await updateWorld(slug, (world) => {
+    // Counted under the world's lock, so requests sent together cannot all pass. A request that a waiting job already
+    // does is answered with that job; a new one past the bound is thrown, before updateWorld writes (job_request.ts).
+    // A job nothing will run is not counted, as findOrCreateWorldJob does not hand one back.
+    const full = jobQueueIsFull(world.jobs, (job) => isLostWorldJob(job, worldJobPump))
+    const queued = findOrCreateWorldJob(world, type, scanId, payload)
+    if (queued.created && full) throw new JobQueueFullError()
+    return queued
+  }, { create: false })
   await completeJobSoon(slug, queued.job.jobId)
   // A request for what is already waiting is answered with that job, and says so: the payload on it is the one it was
   // queued with. Another prompt, model or keyframe is another job (dedupeKeyFor), so it does what was asked, not other
@@ -10731,6 +10771,10 @@ app.post('/process-scan', async (c) => {
   const { filename = '', action = '', sessionId = '' } = body
 
   if (!action) return c.json({ error: 'Missing action' }, 400)
+  // Not echoed: the action is the request's own text, up to the body's cap.
+  if (!PROCESS_SCAN_ACTIONS.has(action)) {
+    return c.json({ error: `Unknown action. Supported actions: ${[...PROCESS_SCAN_ACTIONS.keys()].join(', ')}.` }, 400)
+  }
 
   let targetFilename = filename
   if (!targetFilename && sessionId) {
@@ -10748,14 +10792,21 @@ app.post('/process-scan', async (c) => {
     return c.json({ error: 'Name the scan: send its filename, or the sessionId it was captured in. Export a scan first if there is none.' }, 400)
   }
 
-  // Prevent path traversal
-  const safeName = targetFilename.replace(/[^a-zA-Z0-9._-]/g, '_')
-  const metaPath = `${SCANS_DIR}/${safeName}`.replace(/\.glb$/, '.json')
+  // The name is kept in the job the action is recorded as, in its world's file, so it must be a scan this server stores,
+  // checked as POST /scans/:filename/optimize checks one: its GLB, or for a scan made from a capture session, which may
+  // have no GLB yet, its sidecar. Anything else is refused here, before a world is read or written.
+  const scanName = typeof targetFilename === 'string' ? safeScanName(targetFilename) : null
+  if (!scanName || !scanName.endsWith('.glb') || isDerivedScanFile(scanName)) {
+    return c.json({ error: 'Invalid filename' }, 400)
+  }
+  if (!isStoredFile(scanName) && !isStoredFile(scanName.replace(/\.glb$/, '.json'))) {
+    return c.json({ error: 'Scan not found' }, 404)
+  }
 
   // Read stored metadata (.json companion file saved alongside .glb)
   let meta: Record<string, unknown> = {}
   try {
-    const raw = await fs.readFile(metaPath, 'utf8')
+    const raw = await fs.readFile(scanMetaPath(scanName), 'utf8')
     meta = JSON.parse(raw) as Record<string, unknown>
   } catch { /* no metadata file — use empty object */ }
 
@@ -10810,13 +10861,10 @@ app.post('/process-scan', async (c) => {
     case 'room-segment':
       result = `Room Segmentation Suggestions:\n\n  • Dominant floor region detected — single contiguous room likely.\n  • For multi-room isolation: cluster SLAM points by elevation band, then apply 2D connected-component labelling on the XZ projection.\n  • Doorway detection: look for gaps (< 1 m) in vertical SLAM density at floor level.\n\nTip: scan each room separately for best per-room GLB accuracy.`
       break
-
-    default:
-      result = `Unknown action: "${action}". Supported actions: object-count, scene-description, floor-plan, mesh-cleanup, room-segment.`
   }
 
-  console.log(`[process] action=${escapeControlChars(action)} file=${escapeControlChars(filename)}`)
-  const jobId = await enqueueLegacyProcessJob(action, targetFilename).catch((err) => {
+  console.log(`[process] action=${escapeControlChars(action)} file=${escapeControlChars(scanName)}`)
+  const jobId = await enqueueLegacyProcessJob(action, scanName).catch((err) => {
     console.error('[process] queue bridge failed:', err)
     return null
   })

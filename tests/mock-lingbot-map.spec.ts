@@ -79,8 +79,9 @@ test.describe('LingBot-Map server processing + viewer overlay', () => {
 
   test('the server queues a lingbot-map-reconstruct job', async ({ request }) => {
     const resp = await request.post(apiPath('/worlds/default/jobs'), {
-      // A nonexistent scan keeps the job from replacing a fixture's artifacts.
-      data: { type: 'lingbot-map-reconstruct', scanId: 'missing-lingbot-test-scan' },
+      // No scan keeps the job from replacing a fixture's artifacts: it is queued and fails by name. A scan id no world
+      // holds is refused with a 404 before anything is queued (tests/unit/server/job_request_bounds.test.ts).
+      data: { type: 'lingbot-map-reconstruct' },
     })
     expect(resp.status()).toBe(202)
     expect(await resp.json()).toMatchObject({ type: 'lingbot-map-reconstruct', status: 'queued' })
