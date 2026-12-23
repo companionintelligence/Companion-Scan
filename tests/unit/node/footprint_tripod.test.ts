@@ -16,6 +16,7 @@ import {
   type IngestRequest,
   type IngestXhr,
 } from '../../../src/capture/ingest-send.ts'
+import { cameraRefusal, sweepEndNotice } from '../../../src/capture/sweep-cadence.ts'
 import { newSpotKey, tripodMetaOf } from '../../../src/capture/tripod-persistence.ts'
 import { readServerStages } from '../../../src/shared/server-capabilities.ts'
 import { TRIPOD_SEEN_KEY } from '../../../src/shared/storage-keys.ts'
@@ -263,6 +264,8 @@ interface Rig {
   history: FakeHistory
   host: TripodHost
   frame(count?: number): void
+  /** The camera stopping by itself, with the line the sweep says for it. */
+  end(notice: string | null): void
   saves: Array<{ meta: Record<string, unknown>, spot?: { id: string, files: File[] } }>
   deleted: string[]
   cleared: number
@@ -276,7 +279,7 @@ interface Rig {
   camera: string[]
 }
 
-function rig(options: { aimRefused?: string, canBuild?: boolean | null, readOnly?: boolean, kept?: { meta: unknown, banks: Array<{ id: string, files: File[] }> } | null, seen?: boolean } = {}): Rig {
+function rig(options: { aimRefused?: string, startRefused?: string, canBuild?: boolean | null, readOnly?: boolean, kept?: { meta: unknown, banks: Array<{ id: string, files: File[] }> } | null, seen?: boolean } = {}): Rig {
   const fakeDoc = new FakeDocument()
   const history = new FakeHistory()
   let events: TripodCameraEvents | null = null
@@ -297,6 +300,10 @@ function rig(options: { aimRefused?: string, canBuild?: boolean | null, readOnly
     camera: [],
     frame(count = 1) {
       for (let i = 0; i < count; i += 1) events?.onFrame(new File([`photo ${photo++}`], `p${photo}.jpg`, { type: 'image/jpeg' }))
+    },
+    end(notice) {
+      running = false
+      events?.onEnded(notice)
     },
     host: null as unknown as TripodHost,
   }
@@ -319,8 +326,9 @@ function rig(options: { aimRefused?: string, canBuild?: boolean | null, readOnly
           return options.aimRefused ?? null
         },
         start: async (_preview, spot) => {
-          running = true
           r.camera.push(`start ${spot}`)
+          if (options.startRefused) return options.startRefused
+          running = true
           return null
         },
         stop: () => {
@@ -527,6 +535,48 @@ test('a camera that was refused leaves the preview out and is asked for again on
   await settle()
   assert.deepEqual(r.camera, ['aim', 'start 1'])
   assert.equal(ui.el.querySelector('#tripod-frame') === null, false, 'it opened this time')
+})
+
+test("a camera refused at Start turning: its line names buttons the page shows, and Spot done then Turn again asks again", async () => {
+  const refusal = cameraRefusal('denied')
+  const r = rig({ startRefused: refusal })
+  const ui = open(r)
+  await ui.page.restored
+  ui.tap('tripod-start')
+  await settle()
+  const labels = () => ui.el.querySelectorAll('.fp-btn-label').map((label) => label.textContent)
+  assert.equal(ui.text('tripod-say'), TRIPOD_COPY.turningHead)
+  for (const label of [TRIPOD_COPY.gallery, TRIPOD_COPY.spotDone]) {
+    assert.ok(refusal.includes(label), `the line names ${label}`)
+    assert.ok(labels().includes(label), `${label} is on the page: ${labels().join(', ')}`)
+  }
+  ui.tap('tripod-spot-done')
+  await settle()
+  assert.equal(ui.text('tripod-say'), TRIPOD_COPY.nothingHead)
+  assert.ok(refusal.includes(TRIPOD_COPY.turnAgain), 'the line names Turn again')
+  assert.deepEqual(ui.pins(), [TRIPOD_COPY.turnAgain, TRIPOD_COPY.later])
+  ui.tap('tripod-start')
+  await settle()
+  assert.deepEqual(r.camera.filter((step) => step.startsWith('start')), ['start 1', 'start 1'], 'Turn again asks for the camera again')
+})
+
+test('a camera that stops by itself leaves the turn going, with the Spot done its line names', async () => {
+  const r = rig()
+  const ui = open(r)
+  await ui.page.restored
+  ui.tap('tripod-start')
+  await settle()
+  r.frame(64)
+  const line = sweepEndNotice('full', 64)!
+  r.end(line)
+  await settle()
+  assert.equal(ui.text('tripod-say'), TRIPOD_COPY.turningHead, 'the camera stopping is not someone saying the spot is done')
+  assert.ok(line.includes(TRIPOD_COPY.spotDone), line)
+  assert.deepEqual(ui.pins(), [TRIPOD_COPY.spotDone, TRIPOD_COPY.later])
+  ui.tap('tripod-spot-done')
+  await settle()
+  assert.equal(ui.text('tripod-say'), spotDoneMove(1))
+  assert.equal(r.saves.at(-1)?.spot?.files.length, 64, 'the spot keeps what the camera took')
 })
 
 test('aiming closes the camera while the app is in the background and opens it again after', async () => {
