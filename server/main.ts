@@ -147,7 +147,7 @@ import { isClientId, isTakeId } from './take_id.ts'
 import { buildTakeSync, exchangeFailed } from './world/take_sync.ts'
 import { type FileBody, fileBody, notModified, rangedResponse, readFileRange } from './http_range.ts'
 import { isJsonContentType, photoUploadRefusal, readFormDataCapped, readTextCapped } from './wp-a-body.ts'
-import { HUB_APP_HOST_VARIABLES, hostAllowlist, hostGuard, hubAllowedHosts } from './host_check.ts'
+import { HUB_APP_HOST_VARIABLES, hostAllowlist, hostGuard, hubAllowedHosts, hubAppNames, onCompanionHub } from './host_check.ts'
 import { ingestUploadFailure, type StreamedForm, streamFormToDisk } from './multipart_stream.ts'
 import { createIngestSlots, INGEST_MAX_CONCURRENT_ENV, ingestSlotGuard, ingestSlotLimit } from './ingest_slots.ts'
 import { API_SERVER_OPTIONS } from './http_server_options.ts'
@@ -607,8 +607,14 @@ const { hostname: TAILSCALE_HOSTNAME, source: HOSTNAME_SOURCE } = await resolveH
 })
 /** False when nothing named this machine and TAILSCALE_HOSTNAME is the neutral fallback, which no other device can reach. */
 const HOSTNAME_FOUND = HOSTNAME_SOURCE !== 'default'
+/**
+ * On a Companion Hub (server/host_check.ts) the Hub gives phones this app's address, and Scan's install form has no host name
+ * field, so the warning that tells a server of its own to set one is left out there, and the start log names the Hub's names.
+ */
+const ON_HUB = onCompanionHub(process.env)
 console.log(`[server] Hostname: ${TAILSCALE_HOSTNAME} (via ${HOSTNAME_SOURCE})`)
-if (!HOSTNAME_FOUND) console.warn(`[server] ${HOSTNAME_FALLBACK_WARNING}`)
+if (!HOSTNAME_FOUND && !ON_HUB) console.warn(`[server] ${HOSTNAME_FALLBACK_WARNING}`)
+if (ON_HUB) console.log(`[server] On a Companion Hub: phones reach Scan through the Hub, which routes to it by ${hubAppNames(process.env).join(', ')}.`)
 const ALLOWED_ORIGIN_PREFIX = process.env.ALLOWED_ORIGIN_PREFIX ?? `https://${TAILSCALE_HOSTNAME}`
 
 const SCANS_DIR    = process.env.SCANS_DIR    ?? './scans'
@@ -12417,7 +12423,7 @@ if (HTTPS.settings) {
       serverOptions: { ...API_SERVER_OPTIONS, cert, key },
     }, (info) => {
       const open = openListenWarning(LISTEN_HOST, info.port, SESSION_GUARD_ON) !== null
-      for (const line of httpsListeningLines(LISTEN_HOST, info.port, source, open)) console.log(line)
+      for (const line of httpsListeningLines(LISTEN_HOST, info.port, source, open, ON_HUB)) console.log(line)
     })
     secure.on('error', (err) => console.error(`[server] HTTPS listener: ${err.message}`))
     injectWebSocket(secure)

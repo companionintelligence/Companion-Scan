@@ -131,8 +131,24 @@ export function hubAllowedHosts(env: Readonly<Record<string, string | undefined>
     .map((entry) => entry.trim())
     .filter((entry) => entry !== '')
   if (listed.length > 0) return listed
-  const onHub = HUB_APP_HOST_VARIABLES.some((name) => (env[name] ?? '').trim() !== '')
-  return onHub ? [...HUB_FIXED_ALLOWED_HOSTS] : []
+  return onCompanionHub(env) ? [...HUB_FIXED_ALLOWED_HOSTS] : []
+}
+
+/**
+ * The app's own names a Companion Hub set in its env (HUB_APP_HOST_VARIABLES), each once, as the Hub wrote them. Empty off a
+ * Hub: the Hub writes them for every app it installs, and nothing else sets them.
+ */
+export function hubAppNames(env: Readonly<Record<string, string | undefined>>): string[] {
+  return [...new Set(HUB_APP_HOST_VARIABLES.map((name) => (env[name] ?? '').trim()).filter((value) => value !== ''))]
+}
+
+/**
+ * Whether the app runs on a Companion Hub (one of HUB_APP_HOST_VARIABLES is set). There the Hub gives phones the app's
+ * address and Scan's install form has no host name or port field, so the start log leaves out the advice for a server of
+ * its own: the host name to set and the HTTPS port to open (server/main.ts).
+ */
+export function onCompanionHub(env: Readonly<Record<string, string | undefined>>): boolean {
+  return hubAppNames(env).length > 0
 }
 
 /**

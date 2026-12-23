@@ -105,3 +105,11 @@ test('the start lines say where, whose certificate, and warn when sign-in is off
   assert.match(lines[2]!, /WARNING: sign-in is off/)
   assert.deepEqual(httpsListeningLines('127.0.0.1', 1, 'TLS_CERT_FILE'), ['[server] HTTPS for phones: https://127.0.0.1:1/ (certificate: TLS_CERT_FILE)'])
 })
+
+test('on a Companion Hub the start lines give phones no address and no certificate advice, and still warn when sign-in is off', () => {
+  // The Hub publishes only the app's own port and gives phones the app's address, so 8443 is no address of theirs.
+  assert.deepEqual(httpsListeningLines('0.0.0.0', 8443, 'self-signed (new)', true, true),
+    ['[server] WARNING: sign-in is off, so anyone who can reach port 8443 can read, change and delete every scan and Place.'])
+  assert.deepEqual(httpsListeningLines('0.0.0.0', 8443, 'self-signed (kept)', false, true), [])
+  assert.deepEqual(httpsListeningLines('0.0.0.0', 8443, 'TLS_CERT_FILE', false, true), [])
+})

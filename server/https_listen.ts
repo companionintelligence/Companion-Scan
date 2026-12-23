@@ -154,13 +154,17 @@ export function isOwnHttpsPage(origin: string, requestUrl: string): boolean {
 
 /**
  * The start lines: where phones open the scanner, and what the certificate is. On every interface it names no address:
- * in a container the ones this process sees are not the ones a phone can reach.
+ * in a container the ones this process sees are not the ones a phone can reach. On a Companion Hub (`onHub`) phones open the
+ * app at the address the Hub gives it, and the Hub publishes no port of the container but the app's own, so neither line
+ * applies and only the warning is left.
  */
-export function httpsListeningLines(host: string, port: number, source: Credentials['source'], open = false): string[] {
+export function httpsListeningLines(
+  host: string, port: number, source: Credentials['source'], open = false, onHub = false,
+): string[] {
   const everywhere = host === '0.0.0.0' || host === '::'
   const where = everywhere ? "<this machine's address on your network>" : isIP(host) === 6 ? `[${host}]` : host
-  const lines = [`[server] HTTPS for phones: https://${where}:${port}/ (certificate: ${source})`]
-  if (source !== 'TLS_CERT_FILE') {
+  const lines = onHub ? [] : [`[server] HTTPS for phones: https://${where}:${port}/ (certificate: ${source})`]
+  if (source !== 'TLS_CERT_FILE' && !onHub) {
     lines.push('[server] The certificate is self-signed: a browser warns the first time. Set TLS_CERT_FILE and TLS_KEY_FILE for one it trusts.')
   }
   // The warning openListenWarning gives for the plain port, for this one: sign-in is what protects the scans.
