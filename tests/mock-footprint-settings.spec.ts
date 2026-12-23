@@ -331,6 +331,22 @@ test.describe('Appearance', () => {
     await openSettings(page)
     await expect(row(page, 'Appearance')).toContainText('Light')
   })
+
+  test('The arrow keys move the choice and the focus stays on it', async ({ page }) => {
+    await scanServer(page)
+    await openHome(page)
+    await openSettings(page)
+    await row(page, 'Appearance').click()
+    await settings(page).getByRole('radio', { name: 'Match phone' }).focus()
+    await page.keyboard.press('ArrowRight')
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'light')
+    await expect(settings(page).getByRole('radio', { name: 'Light' })).toBeFocused()
+    await page.keyboard.press('ArrowRight')
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
+    await expect(settings(page).getByRole('radio', { name: 'Dark' })).toHaveAttribute('aria-checked', 'true')
+    await expect(settings(page).getByRole('radio', { name: 'Dark' })).toBeFocused()
+    expect(await page.evaluate((key) => localStorage.getItem(key), THEME_KEY)).toBe('dark')
+  })
 })
 
 for (const theme of ['dark', 'light'] as const) {

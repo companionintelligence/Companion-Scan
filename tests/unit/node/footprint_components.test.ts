@@ -364,7 +364,7 @@ test('a field is labelled and described, and an error goes first in its descript
 })
 
 test('the segmented control is a radio group: one Tab stop, arrows move the choice and skip what isn\'t there', () => {
-  const { doc } = page()
+  const { fakeDoc, doc } = page()
   const chosen: number[] = []
   const group = fake(fpSegmented(doc, {
     label: 'Show',
@@ -372,6 +372,8 @@ test('the segmented control is a radio group: one Tab stop, arrows move the choi
     selected: 0,
     onChange: (index) => chosen.push(index),
   }))
+  // On the page, as a browser only moves focus to what is on it.
+  fakeDoc.body.append(group)
   const items = group.children
   const checked = () => items.map((item) => item.getAttribute('aria-checked'))
   const stops = () => items.map((item) => item.tabIndex)
