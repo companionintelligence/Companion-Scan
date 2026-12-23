@@ -432,12 +432,12 @@ test('device code: through a listed proxy on another machine, a user there who w
   const first = await viaD('10.9.9.1, 127.0.0.1')
   assertEquals(first.status, 200)
   const code = await first.json() as { user_code: string }
-  for (let i = 2; i <= 20; i++) {
+  for (let i = 2; i <= CODE_REQUESTS_PER_WINDOW; i++) {
     const res = await viaD(`10.9.9.${i}, 127.0.0.1`)
     assertEquals(res.status, 200, `request ${i}`)
     await res.body?.cancel()
   }
-  const over = await viaD('10.9.9.21, 127.0.0.1')
+  const over = await viaD(`10.9.9.${CODE_REQUESTS_PER_WINDOW + 1}, 127.0.0.1`)
   assertEquals(over.status, 429, 'a new address before D\'s loopback buys no new budget')
   await over.body?.cancel()
   const lan = await viaD('192.168.1.50')
@@ -476,12 +476,12 @@ test('through Vite, the list its caller sent is walked only past a listed caller
   }, 'http://localhost:8000')
   const first = await viaRelay('203.0.113.1')
   const code = await first.json() as { user_code: string }
-  for (let i = 2; i <= 20; i++) {
+  for (let i = 2; i <= CODE_REQUESTS_PER_WINDOW; i++) {
     const res = await viaRelay(`203.0.113.${i}`)
     assertEquals(res.status, 200, `request ${i}`)
     await res.body?.cancel()
   }
-  const over = await viaRelay('203.0.113.21')
+  const over = await viaRelay(`203.0.113.${CODE_REQUESTS_PER_WINDOW + 1}`)
   assertEquals(over.status, 429, 'a new address in the list buys no new budget')
   await over.body?.cancel()
   const token = await signSession({ sub: 'portal-user-1', email: OWNER, name: 'Owner', exp: Math.floor(Date.now() / 1000) + 3600 }, SECRET)
