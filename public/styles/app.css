@@ -2425,6 +2425,9 @@ html:has(> body.page-scan) .fp-stage {
 .page-scan #start-ar-btn[aria-busy="true"]:disabled { cursor: progress; animation: fp-preparing 1.7s ease-in-out infinite; }
 @keyframes fp-preparing { 0%, 100% { opacity: 0.55; } 50% { opacity: 0.85; } }
 .page-scan .fp-home-banner { margin: 8px 0 4px; }
+/* What the phone kept or couldn't send (src/ui/seen-notice.ts): cards under the server's, newest first. */
+.page-scan .fp-home-notices { display: grid; gap: 8px; margin: 8px 0 4px; }
+.page-scan .fp-home-notices[hidden] { display: none; }
 .page-scan .fp-place-head { display: flex; align-items: center; gap: 4px; min-height: 48px; margin-top: 4px; }
 .page-scan .fp-place-title { min-width: 0; margin: 0; font: inherit; }
 .page-scan .fp-place-switch {

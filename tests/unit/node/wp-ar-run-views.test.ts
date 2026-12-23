@@ -310,7 +310,7 @@ test('panel: after a reload it counts and lists nothing, says where the earlier 
 
   assert.equal(badge(), '', 'the badge counts this run\'s objects, and there are none')
   assert.match(listText(), /No objects yet/)
-  assert.match(listText(), /1 object from an earlier run is in History, not shown here\./)
+  assert.match(listText(), /1 object from an earlier run is in Past scans, not shown here\./)
   assert.doesNotMatch(listText(), /sofa/, 'the earlier run\'s object is not listed')
   assert.equal(registry.get('panel-export-glb-btn')?.disabled, true, 'there is nothing of this run to export')
   assert.equal(registry.get('panel-export-hint')?.hidden, false, 'and the panel says why')
@@ -331,7 +331,7 @@ test('panel: an object this run finds is listed and counted, and the earlier run
   assert.equal(badge(), '2')
   store.startArRun('run-C')
   assert.equal(badge(), '', 'a new run empties the view at once')
-  assert.match(listText(), /3 objects from an earlier run are in History, not shown here\./, 'the sofa, the lamp and the desk: all of them are an earlier run\'s now')
+  assert.match(listText(), /3 objects from an earlier run are in Past scans, not shown here\./, 'the sofa, the lamp and the desk: all of them are an earlier run\'s now')
 })
 
 test('panel: opening it recounts the badge from the run, so a stale value cannot survive it after a reload', async () => {

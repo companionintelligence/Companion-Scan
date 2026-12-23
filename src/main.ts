@@ -197,11 +197,12 @@ import { bearingConventionFromSearch, compassSpinTerms, formatCompassSpin } from
 import type { RtcBroadcaster } from './rtc/broadcaster'
 import { WEBRTC_LIVE_ENABLED } from './rtc/feature'
 import { registerPWA } from './pwa'
-import { installPageUploadQueue, RETRY_HELD_EVENT } from './page-upload-queue.ts'
+import { installPageUploadQueue, RETRY_HELD_EVENT, type QueueNotice } from './page-upload-queue.ts'
 import { startDestination, destinationCurrent, type ScanDestination } from './shared/scan-destination.ts'
 import { addBoundRoom, openScanOutbox } from './capture/scan-outbox-page.ts'
 import { forgetWalks, type ForgetOptions } from './capture/walk-records.ts'
 import { sayFramesFromBeforeLaunch, showQueueNotice } from './ui/queue-notice.ts'
+import { keptWalkNotice, outboxNews, sayWhereSeen, storageNotice, type NoticePlaces } from './ui/seen-notice.ts'
 import { forgetFramesFromBeforeLaunch } from './capture/held-frames.ts'
 import { startFailedNotice, startRefusedNotice } from './ui/stream-status.ts'
 import { isQueuedOffline } from './shared/offline-queue.ts'
@@ -484,12 +485,23 @@ async function main() {
   let outboxOpening = false
   /** Settles once the outbox is open, or after 3 s without it: Home's first read asks it for the scans and rooms it holds. */
   let outboxOpened: Promise<unknown> = Promise.resolve()
+  /**
+   * Finish's save while it sends (saveWalk): the outbox's word that it had no room to keep the scan waits for the toast
+   * after the save's reload.
+   */
+  let finishSending: { notKept: boolean } | null = null
   const openOutbox = (): void => {
     if (outboxOpening || readOnlyScanner || appHasNoServer()) return
     outboxOpening = true
     const opening = openScanOutbox({
       fetch: scanFetch,
-      notify: showQueueNotice,
+      // The status line as before, then where the person is (CI-Engineering#614): over the camera or on Home. A scan
+      // Finish's save couldn't keep is said by the toast after its reload, which would take a toast now away.
+      notify: (notice) => {
+        showQueueNotice(notice)
+        if (finishSending && notice.type === 'offline-queue-failed') finishSending.notKept = true
+        else sayOutboxNews(notice)
+      },
       synced: (filename, objectIds, sync) => {
         announceScanUploaded(filename, objectIds)
         if (sync) showToast(document, syncNews(sync))
@@ -744,9 +756,14 @@ async function main() {
   // than silent, so a resumed scan is never mistaken for a fresh one; "Clear
   // session" in the panel is the way to start over.
   const resumed = await store.resumeLatestSession(readScanEndedAt())
+  /** Opens Past scans, the history drawer, once it is mounted below: the kept walk's card can be tapped before that. */
+  let pastScansMounted: (open: () => void) => void = () => {}
+  const pastScans = new Promise<() => void>((resolve) => { pastScansMounted = resolve })
   if (resumed > 0) {
     // The record is back, the objects in it are not in this page's frame. See DetectionStore.currentRunDetections.
     overlay.setStatus(previousRunNotice(store.previousRunCount()))
+    // The phone hides the status line and has no other way to the drawer (CI-Engineering#614).
+    sayWhereSeen(keptWalkNotice(store.previousRunCount(), () => { void pastScans.then((open) => open()) }), noticePlaces())
   }
   // After the resume above, so a walk being gone on with is this page's own and stays. A walk sent straight to the server
   // goes here, on the reload that ends it.
@@ -1383,6 +1400,10 @@ async function main() {
   const history = new SessionHistory(store, resetScanner)
   if (readOnlyScanner) history.setReadOnly()
   history.mount()
+  pastScansMounted(() => {
+    void initDrawerGeoMap(geoTracker.snapshot())
+    void history.open()
+  })
 
   // Deliberately no saveSnapshot() here. Persisting at boot wrote an empty
   // record on every page load, so the history drawer filled with "0 objects"
@@ -2983,7 +3004,15 @@ async function main() {
       return
     }
     if (!sameWalk() || (review && !review.current())) return recheck()
-    const outcome = await sendWalk(sheet, () => { void leaveSending(ended) }, review)
+    const sending = { notKept: false }
+    finishSending = sending
+    let outcome: FinishOutcome
+    try {
+      outcome = await sendWalk(sheet, () => { void leaveSending(ended) }, review)
+    } finally {
+      finishSending = null
+    }
+    ended.notKept = sending.notKept
     if (review?.invalid || (review && outcome === 'empty')) return recheck()
     if (review?.receipt) ended.syncPointStatus = review.receipt
     await showOutcome(ended, outcome)
@@ -3002,6 +3031,8 @@ async function main() {
     setPlace: (place: Project) => void
     /** The walk's teardown, once started: the stream finalized, AR stopped. */
     closing: Promise<void> | null
+    /** The phone had no room to keep a copy before sending it: the toast after the reload says so. */
+    notKept?: boolean
   }
 
   /** The place a save goes into: the one shown or picked, or Home, made now on a first save (decision 2). */
@@ -3135,6 +3166,7 @@ async function main() {
       where,
       ...(nativeActive && walkKind !== 'object' && !end.includeSync && where === 'uploaded' ? { standalone: true } : {}),
       ...(end.includeSync && where === 'uploaded' ? { syncPointStatus: end.syncPointStatus ?? 'unconfirmed' } : {}),
+      ...(end.notKept && where === 'uploaded' ? { notKept: true } : {}),
       projectId: sessionScanEntry?.projectId ?? null,
       areaId: opens ? end.areaId : null,
       name: end.name,
@@ -4652,6 +4684,17 @@ function setupStatusOverlay() {
   }
 }
 
+/** Where a warning is seen (src/ui/seen-notice.ts): the walk's camera while it shows, else Home. */
+function noticePlaces(): NoticePlaces {
+  return { camera: cameraHud, home }
+}
+
+/** What the scan outbox says of a scan it couldn't send or keep, where it is seen, with Scans on this phone on Home. */
+function sayOutboxNews(notice: QueueNotice): void {
+  const news = outboxNews(notice, () => openOutboxPage())
+  if (news) sayWhereSeen(news, noticePlaces())
+}
+
 /** The autosave line after an upload: it names what happened, so a scan that never reached the server does not read as saved. */
 function autosaveOutcomeText(result: { uploadedFilename?: string; upload: UploadOutcome; heldForSignIn?: boolean }, time: string): string {
   if (result.uploadedFilename) return `Autosaved ${shortName(result.uploadedFilename)} · ${time}`
@@ -4790,11 +4833,10 @@ async function checkStorageQuota(store: DetectionStore, overlay: ReturnType<type
   quotaWarningShown = true
 
   const modelBytes = await estimateModelCacheBytes().catch(() => 0)
-  overlay.setStatus(
-    modelBytes > 0 && modelBytes / q.usage > 0.3
-      ? 'Storage nearly full\n• Remove the AI model in Settings to free space'
-      : 'Storage nearly full — old sessions may not save',
-  )
+  const notice = storageNotice(modelBytes > 0 && modelBytes / q.usage > 0.3, () => openHomeSettings())
+  overlay.setStatus(notice.text)
+  // The phone hides the status line: the camera says it during a walk and Home anywhere else (CI-Engineering#614).
+  sayWhereSeen(notice, noticePlaces())
 }
 
 /**
