@@ -5,6 +5,9 @@
 import { Hono } from 'hono'
 import { test } from 'node:test'
 import { CALLER_FORWARDED_FOR, readForwarded, trustedProxies } from '../../../server/forwarded.ts'
+
+/** The header Vite keeps a moved list its own caller sent in (forwarded.ts RELAYED_FORWARDED_FOR), spelled out as Vite spells it. */
+const RELAYED = 'x-scan-relayed-forwarded-for'
 import {
   isFromInternet,
   isPrivateAddress,
@@ -130,9 +133,12 @@ test('isFromInternet: through Vite, a proxy that is not listed is read as if it 
   // nginx on this machine that names its client in X-Real-IP alone. Vite passes the header on unchanged.
   assertEquals(viaVite('127.0.0.1', '', { 'x-real-ip': '203.0.113.7' }), true, 'X-Real-IP through Vite')
   assertEquals(viaVite('127.0.0.1', '', { 'x-real-ip': '192.168.1.50' }), false)
-  // A proxy listed in HUB_TRUSTED_PROXY_CIDRS is read as forwarded.ts reads it, in front of Vite as in front of the server.
+  // A proxy listed in HUB_TRUSTED_PROXY_CIDRS in front of Vite does not vouch for every entry of the list it sent: that
+  // list is read to refuse whatever the walk says, so a LAN client that writes an internet address there shuts out only
+  // itself. The address sign-in and the budgets use is still the listed proxy's last entry (forwarded.test.ts).
   const listed = trustedProxies('192.168.1.2/32')
-  assertEquals(viaVite('192.168.1.2', '203.0.113.7,192.168.1.50', {}, listed), false, 'listed: its entry decides')
+  assertEquals(viaVite('192.168.1.2', '203.0.113.7,192.168.1.50', {}, listed), true, 'listed: what its client wrote is read to refuse')
+  assertEquals(viaVite('192.168.1.2', '10.0.0.4,192.168.1.50', {}, listed), false, 'listed, for a LAN client')
   assertEquals(viaVite('192.168.1.2', '192.168.1.50,203.0.113.7', {}, listed), true, 'listed, for an internet client')
   // nginx on this machine that names its client in X-Real-IP alone passes on the X-Forwarded-For its client wrote. A
   // client that writes a listed address there must not turn the X-Real-IP check off, through Vite or straight to the API.
@@ -140,9 +146,41 @@ test('isFromInternet: through Vite, a proxy that is not listed is read as if it 
   assertEquals(refuses('127.0.0.1', { 'x-forwarded-for': '192.168.1.50, 192.168.1.2,127.0.0.1', 'x-real-ip': '203.0.113.7' }, listed), true, 'straight to the API')
   assertEquals(refuses('192.168.1.2', { 'x-forwarded-for': '192.168.1.50', 'x-real-ip': '203.0.113.7' }, listed), true, 'X-Real-IP from a listed proxy')
   assertEquals(refuses('192.168.1.2', { 'x-forwarded-for': '192.168.1.50', 'x-real-ip': '192.168.1.50' }, listed), false)
-  // Only Vite on this machine writes the caller's list. Through a listed proxy elsewhere the proxy's entry decides.
-  assertEquals(refuses('192.168.1.2', { 'x-forwarded-for': '192.168.1.50', [CALLER_FORWARDED_FOR]: '203.0.113.7' }, listed), false, 'its entry decides')
+  // A moved list is read to refuse through a listed proxy elsewhere too: the desktop app's phone server on a listed
+  // machine moves its caller's list there (the next test).
+  assertEquals(refuses('192.168.1.2', { 'x-forwarded-for': '192.168.1.50', [CALLER_FORWARDED_FOR]: '203.0.113.7' }, listed), true, 'through a listed proxy')
+  assertEquals(refuses('192.168.1.2', { 'x-forwarded-for': '192.168.1.50', [CALLER_FORWARDED_FOR]: '10.0.0.4' }, listed), false)
   assertEquals(refuses('192.168.1.5', { [CALLER_FORWARDED_FOR]: '203.0.113.7' }), true, 'from a peer that is not trusted')
+})
+
+test('isFromInternet: the desktop app\'s phone server, behind a tunnel on its machine, cannot hide an internet client', () => {
+  // The phone server writes X-Forwarded-For as the address that connected to it and moves the list its caller sent to
+  // CALLER_FORWARDED_FOR. A tunnel on the desktop reaches it from loopback, or by the desktop's LAN address, so the
+  // internet client the tunnel named is only in the moved list.
+  // In front of Vite on the same machine, which moves the phone server's X-Forwarded-For to CALLER_FORWARDED_FOR in
+  // turn and keeps the phone server's own CALLER_FORWARDED_FOR apart in RELAYED_FORWARDED_FOR.
+  const phoneThenVite = (client: string) =>
+    refuses('127.0.0.1', { 'x-forwarded-for': '127.0.0.1', [CALLER_FORWARDED_FOR]: '127.0.0.1', [RELAYED]: client })
+  assertEquals(phoneThenVite('203.0.113.7'), true, 'a tunnel on the desktop, for an internet client')
+  assertEquals(phoneThenVite('2001:db8::7'), true, 'the same, for an IPv6 client')
+  assertEquals(phoneThenVite('127.0.0.1, 203.0.113.7'), true, 'an internet client that wrote 127.0.0.1, through a tunnel that appends')
+  assertEquals(phoneThenVite('192.168.1.50'), false, 'the same tunnel, for a LAN visitor')
+  assertEquals(refuses('127.0.0.1', { 'x-forwarded-for': '127.0.0.1', [CALLER_FORWARDED_FOR]: '127.0.0.1' }), false, 'the desktop itself')
+  // A Scan server on another machine that lists the desktop's tailnet address in HUB_TRUSTED_PROXY_CIDRS, behind a proxy
+  // on its own machine that appends. The walk believes the desktop and stops at the address that reached the phone server.
+  const desktop = trustedProxies('100.101.102.103/32')
+  const toListedServer = (reachedPhone: string, client: string) =>
+    refuses('127.0.0.1', { 'x-forwarded-for': `${reachedPhone}, 100.101.102.103`, [CALLER_FORWARDED_FOR]: client }, desktop)
+  assertEquals(toListedServer('127.0.0.1', '203.0.113.7'), true, 'a tunnel on the desktop, for an internet client')
+  assertEquals(toListedServer('192.168.1.21', '203.0.113.7'), true, 'the same tunnel, reaching the phone server by the desktop\'s LAN address')
+  assertEquals(toListedServer('127.0.0.1', '192.168.1.50'), false, 'the same tunnel, for a LAN visitor')
+  assertEquals(refuses('127.0.0.1', { 'x-forwarded-for': '192.168.1.21, 100.101.102.103' }, desktop), false, 'a phone on the desktop\'s LAN')
+  // The same desktop in front of Vite on the server's machine: Vite's caller is the listed desktop. The tunnel's client
+  // is in the list Vite kept apart.
+  const toListedVite = (client: string) =>
+    refuses('127.0.0.1', { 'x-forwarded-for': '100.101.102.103', [CALLER_FORWARDED_FOR]: '127.0.0.1', [RELAYED]: client }, desktop)
+  assertEquals(toListedVite('203.0.113.7'), true, 'through Vite on the server\'s machine')
+  assertEquals(toListedVite('192.168.1.50'), false)
 })
 
 test('isFromInternet: every address forwarded.ts believed counts, so a listed proxy at an internet address is from the internet', () => {
@@ -157,9 +195,10 @@ test('isFromInternet: every address forwarded.ts believed counts, so a listed pr
   assertEquals(refuses('172.18.0.2', { 'x-forwarded-for': '203.0.113.7, 172.18.0.3' }, hub), true)
 })
 
-test('namesInternetClient: reads X-Forwarded-For, the list Vite\'s caller sent and X-Real-IP back from the last entry, and nothing else', () => {
+test('namesInternetClient: reads X-Forwarded-For, the moved lists and X-Real-IP back from the last entry and nothing else', () => {
   assertEquals(namesInternetClient(request()), false)
   assertEquals(namesInternetClient(request({ [CALLER_FORWARDED_FOR]: '10.0.0.1, 203.0.113.7' })), true, 'the list Vite\'s caller sent')
+  assertEquals(namesInternetClient(request({ [RELAYED]: '10.0.0.1, 203.0.113.7' })), true, 'the moved list Vite\'s caller sent')
   assertEquals(namesInternetClient(request({ forwarded: 'for=203.0.113.7' })), false, 'RFC 7239 Forwarded is not read')
   const padded = [...Array.from({ length: 40 }, () => '10.0.0.1'), '203.0.113.7'].join(', ')
   assertEquals(namesInternetClient(request({ 'x-forwarded-for': padded })), true, 'the last entry, which the nearest proxy wrote, is always read')

@@ -58,9 +58,19 @@ const MAX_HOPS = 16
  * The header Vite puts the X-Forwarded-For its caller sent in, after it deletes any copy the caller sent of this one
  * (vite.config.ts, which spells the name itself). Vite then writes X-Forwarded-For as the caller's address alone, so a
  * relay on this machine that names no client cannot pass on a list its own client wrote. The walk reads this header only
- * past a caller listed in HUB_TRUSTED_PROXY_CIDRS. public_gate.ts reads it only to refuse.
+ * past a caller listed in HUB_TRUSTED_PROXY_CIDRS. public_gate.ts reads it only to refuse, whatever the walk says.
+ * The desktop app's phone server moves the list its own caller sent into this header the same way
+ * (desktop/src-tauri/src/phone_server.rs).
  */
 export const CALLER_FORWARDED_FOR = 'x-scan-caller-forwarded-for'
+
+/**
+ * The header Vite keeps a CALLER_FORWARDED_FOR its caller sent in, in place of dropping it (vite.config.ts). The caller
+ * is then a relay in front of Vite that moved its own caller's list, such as the desktop app's phone server on this
+ * machine, or it wrote the header itself. The walk never reads it, so it chooses no address. public_gate.ts reads it
+ * only to refuse.
+ */
+export const RELAYED_FORWARDED_FOR = 'x-scan-relayed-forwarded-for'
 
 /** The proxies whose X-Forwarded-* headers this server believes. */
 export interface TrustedProxies {
