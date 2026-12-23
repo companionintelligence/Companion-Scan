@@ -162,16 +162,27 @@ const PROXIED_ROUTES = [
   '/api/portal-registration', // CI-Portal's return after pairing, to APP_BASE_URL (server/portal_pairing.ts)
 ]
 
-// Who the client was, for the API (C-02 of the 2026-12-02 iOS review). With `xfwd` the proxy adds X-Forwarded-For (the
-// client's address), X-Forwarded-Proto (`https`) and X-Forwarded-Host (the name the page was opened at). The API
-// believes them from a proxy on this machine (server/forwarded.ts) and uses them for the address it sends a sign-in
-// back to, for its per-address budgets and the address the approval page names, for a cookie's Secure flag, and for the
-// base of share links. Vite would pass on an X-Forwarded-Host the client sent in place of its own, and add its entries
-// after the client's own X-Forwarded-For and -Proto, so the client's copies are dropped first: `bypass` runs before the
-// proxy, for requests and WebSocket upgrades alike, and returning nothing lets the request through. `vite preview`
-// takes this proxy too. tests/unit/server/sign_in_vite_server.test.ts runs both in front of the real API server.
+// Who the client was, for the API (C-02 of the 2026-12-02 iOS review). With `xfwd` the proxy writes X-Forwarded-For
+// (the address its caller connected from), X-Forwarded-Proto (`https`) and X-Forwarded-Host (the name the page was
+// opened at). The API believes them from a proxy on this machine (server/forwarded.ts) and uses them for the address it
+// sends a sign-in back to, for its per-address budgets and the address the approval page names, for a cookie's Secure
+// flag and for the base of share links. Vite would pass on an X-Forwarded-Host the caller sent in place of its own, and
+// add its entries after the caller's own X-Forwarded-For and -Proto, so the caller's copies are dropped first: `bypass`
+// runs before the proxy, for requests and WebSocket upgrades alike, and returning nothing lets the request through. The
+// caller's X-Forwarded-For is not lost: it goes to the API in CALLER_FORWARDED_FOR, the name server/forwarded.ts gives
+// it, after any copy of that header the caller sent is deleted. A caller on this machine may be a tunnel that names its
+// client (Tailscale Funnel, ngrok, Caddy) or a relay that names none, whose client wrote the list itself. So the API
+// reads on into that list only past a caller listed in HUB_TRUSTED_PROXY_CIDRS. The public gate
+// (SCAN_REQUIRE_AUTH=public, server/public_gate.ts) reads it only to refuse an internet client it names. The preview
+// server (`vite preview`) takes this proxy too. tests/unit/server/sign_in_vite_server.test.ts runs both in front of the
+// real API.
+const CALLER_FORWARDED_FOR = 'x-scan-caller-forwarded-for'
 const CLIENT_FORWARDING_HEADERS = ['x-forwarded-for', 'x-forwarded-host', 'x-forwarded-proto', 'x-forwarded-port', 'forwarded']
-function dropClientForwarding(req: { headers: Record<string, unknown> }): undefined {
+function moveClientForwarding(req: { headers: Record<string, unknown> }): undefined {
+  const sent = req.headers['x-forwarded-for']
+  const list = Array.isArray(sent) ? sent.join(', ') : typeof sent === 'string' ? sent : ''
+  delete req.headers[CALLER_FORWARDED_FOR]
+  if (list.trim() !== '') req.headers[CALLER_FORWARDED_FOR] = list
   for (const name of CLIENT_FORWARDING_HEADERS) delete req.headers[name]
   return undefined
 }
@@ -183,7 +194,7 @@ for (const route of PROXIED_ROUTES) {
     changeOrigin: true,
     secure: false,
     xfwd: true,
-    bypass: dropClientForwarding,
+    bypass: moveClientForwarding,
     configure: (p: { on: (ev: string, cb: (err: Error) => void) => void }) => {
       p.on('error', (err) => console.error(`[vite-proxy-error ${route}]`, err))
     },
@@ -196,7 +207,7 @@ for (const route of ['/rtc-signal', '/events']) {
     changeOrigin: true,
     secure: false,
     xfwd: true,
-    bypass: dropClientForwarding,
+    bypass: moveClientForwarding,
     configure: (p: { on: (ev: string, cb: (err: Error) => void) => void }) => {
       p.on('error', (err) => console.error(`[vite-proxy-error ${route} ws]`, err))
     },
