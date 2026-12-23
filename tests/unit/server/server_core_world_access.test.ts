@@ -290,7 +290,8 @@ test('world access, sign-in on (strict world auth)', async (t) => {
 
     await t.test('F-03: no world is made by a read, signed in or not', async () => {
       const before = await worldFiles(server)
-      assertEquals((await server.get('/worlds/never-made')).status, 404)
+      // With no credential the gate answers first, as it does for a world that exists (world_reads_sign_in.test.ts).
+      assertEquals((await server.get('/worlds/never-made')).status, 401)
       assertEquals((await server.get('/worlds/never-made', { bearer: session })).status, 404)
       assertEquals(await worldFiles(server), before)
     })

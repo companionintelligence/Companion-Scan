@@ -1241,12 +1241,11 @@ test('/capabilities is behind the session guard when the guard is on, /health is
     assertEquals((await server.send('GET', '/health')).status, 200)
     // The guard does not cover every route: the list of worlds and the data routes answer 401 ...
     for (const path of ['/worlds', '/projects', '/scans']) assertEquals((await server.send('GET', path)).status, 401, `${path} needs a session`)
-    // ... and a single world is not behind it. It answers by its own token rules: a request with no token gets some of its reads
-    // (not all of them), and none of its writes.
-    for (const path of ['/worlds/default', '/worlds/default/patches', '/worlds/default/comments', '/worlds/default/jobs']) {
-      assertEquals((await server.send('GET', path)).status, 200, `${path} answers a request that carries no token`)
+    // ... and a single world is not behind it. It answers by its own token rules: a request with no token gets none of its
+    // reads, as with sign-in on, and none of its writes. Its token would read (tests/unit/server/world_reads_sign_in.test.ts).
+    for (const path of ['/worlds/default', '/worlds/default/patches', '/worlds/default/comments', '/worlds/default/jobs', '/worlds/default/share', '/worlds/default/export.glb']) {
+      assertEquals((await server.send('GET', path)).status, 401, `${path} wants a token`)
     }
-    for (const path of ['/worlds/default/share', '/worlds/default/export.glb']) assertEquals((await server.send('GET', path)).status, 401, `${path} wants a token`)
     assertEquals((await server.send('POST', '/worlds/default/comments', { body: 'a note' })).status, 401, 'and a write wants one too')
   } finally {
     await server.stop()

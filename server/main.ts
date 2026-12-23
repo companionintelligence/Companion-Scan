@@ -263,6 +263,7 @@ import {
   creatorFor,
   effectiveRole,
   heldRole,
+  INVALID_WORLD_TOKEN,
   PRIVATE_KEYS_ONLY,
   redactWorldForCaller,
   ROLE_RANK,
@@ -351,6 +352,7 @@ import {
   isAllowedEmail,
   isOwnerEmail,
   isPersonClipFetch,
+  NEEDS_SESSION,
   portalConfigProblem,
   refuseCrossOriginCookieWrites,
   registerPortalAuth,
@@ -1116,9 +1118,12 @@ if (SESSION_GUARD_ON) {
     app.use(path, sessionGuard)
     app.use(`${path}/*`, sessionGuard)
   }
-  // The world list and creation need a session. A single world's routes are not behind this guard:
-  // each asks worldAccess, which wants that world's token or a session, for its reads too once sign-in is on.
+  // The world list and creation need a session.
   app.use('/worlds', sessionGuard)
+  // One world's routes take that world's token in place of a session, so a link works with no account. Their own gate
+  // answers a request that brings neither before any route looks for the world (worldRouteGate). Hono's
+  // `/worlds/:slug/*` matches `/worlds/<slug>` itself too.
+  app.use('/worlds/:slug/*', worldRouteGate)
 }
 // SCAN_REQUIRE_AUTH=public, with sign-in off: the same routes, and every /worlds/<slug> route, answer this machine and
 // private networks only, and a request from the internet gets 403 (LOGIN-10, server/public_gate.ts says why it is not the
@@ -1261,9 +1266,9 @@ app.get('/health', (c) => c.json({
  * is on, or SCAN_REQUIRE_AUTH=1, it is behind the Companion session guard like
  * the data routes (it is the first of SESSION_GUARDED_PATHS, above): an anonymous
  * request is answered 401. /health is not behind the guard. Nor is a single world
- * (`/worlds/:slug`): it answers by the world's own token rules, and some of its reads,
- * `GET /worlds/:slug` among them, answer a request that carries no token (the comment
- * on the guard says so). This route names absolute install paths and versions, the
+ * (`/worlds/:slug`): it answers by the world's own token rules (worldRouteGate), and on
+ * an install open by design some of its reads, `GET /worlds/:slug` among them, answer a
+ * request that carries no token. This route names absolute install paths and versions, the
  * same class of host detail /health returns (model id, mode, uptime); an install that
  * is open by design is one whose reachable surface is Tailscale/LAN (see
  * `isAllowedOrigin`).
@@ -5925,6 +5930,38 @@ function shareLinks(
 function companionSessionIn(authorization: string | undefined): (token: string) => Promise<boolean> {
   const bearer = worldRequestTokens(null, authorization)[0]
   return async (token) => token === bearer && (await bearerClaimsFor(token, scanAuthCfg)) !== null
+}
+
+/**
+ * The world routes that read a credential of their own before anything else, and answer a Place that does not exist as
+ * they answer one the caller may not open: the assist reads (server/assist/assist_routes.ts) and the compute grants
+ * (server/world/reconstruction_grants.ts). The gate below passes them on as they are.
+ */
+const OWN_CREDENTIAL_WORLD_ROUTE = /^\/worlds\/[^/]+\/(?:assist(?:\/|$)|compute\/)/
+
+/**
+ * The gate in front of one world's routes while the session guard is on (sign-in, or SCAN_REQUIRE_AUTH=1). They take that
+ * world's token in place of a session, so a link works with no account. A request with neither is answered here, before
+ * the route looks for the world, so the answer is the same whether a world of that name exists or not:
+ *   - a Companion session, or a URL token the guard takes, goes on to the route, which gives the account its role;
+ *   - a request with no token gets the guard's 401 (`NEEDS_SESSION`), on every route;
+ *   - a token that is none of the world's members gets the 403 the routes give such a token, on every route;
+ *   - a token of one of its members goes on to the route, which checks its role and whether it was revoked.
+ * A request with no token still makes the lookup the routes make first, so the server's own worlds (`default`, a Place's
+ * `project-<id>`) are built on their first read as before. With SCAN_REQUIRE_AUTH=1 and sign-in off no session can be made,
+ * and their links are read from the world's file.
+ */
+async function worldRouteGate(c: Context, next: () => Promise<void>): Promise<Response | void> {
+  if (OWN_CREDENTIAL_WORLD_ROUTE.test(c.req.path) || await scanSessionFor(c, scanAuthCfg)) return await next()
+  const slug = safeSlug(c.req.param('slug'))
+  const tokens = worldRequestTokens(c.req.query('token'), c.req.header('authorization'))
+  if (tokens.length === 0) {
+    // Whatever the lookup finds, or fails on, the answer is the same.
+    await findWorld(slug).catch(() => null)
+    return c.json(NEEDS_SESSION, 401)
+  }
+  if (await worldTokenIndex.holds(slug, tokens)) return await next()
+  return c.json(INVALID_WORLD_TOKEN, 403)
 }
 
 type WorldRequest = {
