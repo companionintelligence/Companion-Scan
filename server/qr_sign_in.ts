@@ -23,6 +23,12 @@ interface Dependencies {
   portalFetch: typeof fetch
   browserToken(mode: DeviceRoute, token: string): Promise<{ cookie: string; exp: number } | null>
   now?: () => number
+  /**
+   * Whether the server answers a URL path with the pairing page (pair.html), so its framing rule below reaches
+   * every spelling that opens it: `//pair.html` reads the same file as `/pair.html`. main.ts asks the static handler.
+   * Left out, only `/pair.html` is the pairing page.
+   */
+  servesPairingPage?: (pathname: string) => Promise<boolean>
 }
 interface Invitation {
   owner?: SessionClaims & { sid: string }
@@ -68,9 +74,15 @@ export function registerQrSignIn(app: Hono, deps: Dependencies) {
     && (!entry.issuer || (entry.issuer.audience === deps.portal()?.audience && entry.issuer.origin === deps.portal()?.origin))
   const remaining = (entry: Invitation) => Math.ceil((entry.expires - now()) / 1000)
 
-  app.use('/pair.html', async (c, next) => {
+  const servesPairingPage = deps.servesPairingPage ?? (async (pathname: string) => pathname === '/pair.html')
+  app.use('*', async (c, next) => {
     await next()
+    // Only a page can be the pairing page, so nothing else waits on the question.
+    if (!c.res.headers.get('Content-Type')?.toLowerCase().startsWith('text/html')) return
+    if (!await servesPairingPage(new URL(c.req.url).pathname)) return
     c.header('Content-Security-Policy', "frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+    // Over the static handler's SAMEORIGIN, so a browser that reads only X-Frame-Options refuses every frame too.
+    c.header('X-Frame-Options', 'DENY')
     c.header('Referrer-Policy', 'same-origin')
   })
   app.use('/authenticate/pair/*', async (c, next) => {

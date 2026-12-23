@@ -131,10 +131,13 @@ test.describe.serial('house-readiness preflight', () => {
         data: { type, scanId: 'scan-does-not-exist' },
         headers: { 'content-type': 'application/json' },
       })
-      // Whatever the outcome, it must NOT be the unknown-type 400.
+      // Whatever the outcome, it must NOT be the unknown-type 400. A scan job naming no scan of the world is a 404, which
+      // the server answers only once the type has been read as a known one (server/main.ts POST /worlds/:slug/jobs).
       if (resp.status() === 400) {
         const body = await resp.json() as { error: string }
         expect(body.error, `${type} must not be rejected as unknown`).not.toContain('type must be one of')
+      } else if (resp.status() === 404) {
+        expect((await resp.json() as { error: string }).error, `${type} read as known, its scan not found`).toBe('Scan not found')
       } else {
         expect(resp.status(), `${type} accepted as a known job type`).toBe(202)
       }

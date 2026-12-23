@@ -8,7 +8,7 @@ const qr = get('qr')
 const zoom = get('qr-zoom')
 const code = get('code') as HTMLInputElement
 const quest = /OculusBrowser|Quest/i.test(navigator.userAgent)
-// Some headsets only identify themselves as Android. Offer both app links there.
+// Some headsets only identify themselves as Android. Name both apps there.
 const webXrHeadset = /PICO|XREAL|Android[ -]?XR|Galaxy[ -]?XR/i.test(navigator.userAgent)
 const invite = location.hash.slice(1)
 const params = new URLSearchParams(location.search)
@@ -302,15 +302,15 @@ if (window.top !== window.self) failure(403)
 else if (invite) {
   if (!/^[a-zA-Z0-9_-]{43}$/.test(invite)) failure(410)
   else {
-    show('Sign in on this device', 'Open the app to sign in there, or continue in this browser. Check the matching code on your computer.')
-    const app = 'com.companionintelligence.scan'
-    const suffix = '://pair#' + invite
-    if (quest) action('Open in Scan for Quest', app + '.quest' + suffix, true)
-    else if (webXrHeadset) action('Open in Scan WebXR', app + '.webxr' + suffix, true)
-    else {
-      action('Open in Companion Scan', app + suffix, true)
-      if (/Android/i.test(navigator.userAgent)) action('Open in Scan WebXR', app + '.webxr' + suffix)
-    }
+    // The invitation stays on this page. Any app can register the Scan apps' URL schemes. A link
+    // that carried it there would hand the sign-in to whichever app answered. The app reads the QR
+    // on the computer with its own camera instead.
+    const app = quest ? 'Open Scan for Quest and choose Scan QR to read the code on your computer.'
+      : webXrHeadset ? 'Open Scan WebXR and choose Enter code or scan QR. Use the server address and the eight letters on your computer.'
+      // Scan WebXR always draws the headset button (headsetGuidance), never Scan sign-in QR.
+      : /Android/i.test(navigator.userAgent) ? 'Open Companion Scan and choose Scan sign-in QR to read the code on your computer. In Scan WebXR choose Enter code or scan QR.'
+      : 'Open Companion Scan and choose Scan sign-in QR to read the code on your computer.'
+    show('Sign in on this device', app + ' Or continue in this browser.')
     action('Use this browser', () => { void join(invite).catch(failure) })
     get('enter').hidden = false
   }

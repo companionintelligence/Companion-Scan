@@ -207,11 +207,12 @@ Without a device:
   A server others can reach needs sign-in on. `SCAN_REQUIRE_AUTH=public` is a backstop for a
   server that is not meant to be reached from the internet: with sign-in off it keeps the data
   and world routes to this machine and private networks, and answers 403 to any other address
-  and to a Cloudflare tunnel (`tests/unit/server/public_gate.test.ts`). Behind a proxy it needs
-  the proxy in `HUB_TRUSTED_PROXY_CIDRS`, or a proxy that names the client in `X-Forwarded-For`
-  or `X-Real-IP`: a relay that names none, such as a TCP port forward, makes every request look
-  private (README, `SCAN_REQUIRE_AUTH=public`). World reads are open by
-  default, and `WORLD_STRICT_AUTH=1` requires capability tokens for protected world actions.
+  and to a Cloudflare tunnel or Tailscale Funnel (`tests/unit/server/public_gate.test.ts`).
+  Behind a proxy it needs the proxy in `HUB_TRUSTED_PROXY_CIDRS`, or a proxy that names the
+  client in `X-Forwarded-For` or `X-Real-IP`: a relay that names none, such as a TCP port
+  forward, makes every request look private (README, `SCAN_REQUIRE_AUTH=public`). World reads
+  are open by default, and `WORLD_STRICT_AUTH=1` requires capability tokens for protected world
+  actions.
 - On Windows the runners and the capability report build their fallback tool paths from `HOME`,
   then `USERPROFILE`, which Windows sets (`resolveHome` in `server/exec_probe.ts`,
   `tests/unit/server/capabilities.test.ts`). Nobody has run them on Windows, so the per-tool

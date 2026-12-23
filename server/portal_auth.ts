@@ -1003,6 +1003,11 @@ export interface PortalAuthDeps {
    * loopback is trusted and a forwarded host must be one every install answers to.
    */
   forwarded?: ForwardedView
+  /**
+   * Whether the server answers a URL path with the pairing page, for its framing rule (qr_sign_in.ts). main.ts asks its
+   * static handler, so `//pair.html` counts. Left out, only `/pair.html` does.
+   */
+  servesPairingPage?: (pathname: string) => Promise<boolean>
 }
 
 const STATE_COOKIE = 'oidc_state'
@@ -1208,6 +1213,7 @@ export function registerPortalAuth(app: Hono, cfg: PortalAuthConfig, deps: Porta
     issueToken: (claims) => signSession(withNewSessionId(claims), cfg.sessionSecret),
     setBrowserSession: (c, token, ttl) => setCookie(c, SESSION_COOKIE, token, ttl, forwarded.isHttps(c)),
     now: deps.now,
+    servesPairingPage: deps.servesPairingPage,
   })
 
   registerDeviceSignIn(app, {

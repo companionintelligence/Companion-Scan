@@ -117,7 +117,8 @@ import { BASEMAP_ENV_VAR, basemapFromEnv, basemapProblemText, tileProxyFromEnv }
 import { registerTileProxyRoutes } from './gis/tile_proxy.ts'
 import { fileTileCacheStore } from './gis/tile_cache_store.ts'
 import type { Job, JobStatus, OptimizeScanManifest } from './jobs.ts'
-import { optimizeScan } from './pipeline.ts'
+import { optimizeScanOnWorker } from './glb_worker.ts'
+import type { PipelineResult } from './pipeline.ts'
 import {
   isLostWorldJob,
   lostWorldJobs,
@@ -151,7 +152,7 @@ import { ingestUploadFailure, type StreamedForm, streamFormToDisk } from './mult
 import { createIngestSlots, INGEST_MAX_CONCURRENT_ENV, ingestSlotGuard, ingestSlotLimit } from './ingest_slots.ts'
 import { API_SERVER_OPTIONS } from './http_server_options.ts'
 import { escapeControlChars, jsonWithoutServerPaths, redactedRequestLogger, withoutServerPaths } from './wp-a-log.ts'
-import { rewriteEditorPath, staticCacheControl } from './wp-a-static.ts'
+import { staticCacheControl, staticFilePath, staticFrameHeaders, staticHandlerServes } from './wp-a-static.ts'
 import {
   appendClientLog,
   CLIENT_LOG_DEFAULT_MAX_ENTRIES,
@@ -279,10 +280,13 @@ import {
   floorPlanFollowsReconstruct,
   jobNeedsCredential,
   jobNeedsScan,
+  jobQueueIsFull,
+  JOB_REQUEST_MAX_WAITING,
   MASK_SAVE_SOURCE,
   panopticLiftFollowsScan,
   parseJobRequest,
   reuseWorldJob,
+  scanIdIsTarget,
 } from './world/job_request.ts'
 import { runLingBotMapReconstruction } from './lingbot-map/lingbot_map.ts'
 import { runColmapPoses } from './colmap/colmap_poses.ts'
@@ -339,7 +343,7 @@ import {
   floorPlanCloud, type FloorPlanManifest, floorPlanFromScenePlanes, isUncalibratedScan, runFloorPlan, scaleKindOfScan,
   scenePlanHasWall, scenePlanSource, sidecarHasRoomPlanes,
 } from './floor_plan.ts'
-import { asPointCloudSource, POINT_CLOUD_LAS_MIME, scanPointCloudLas } from './point_cloud_las.ts'
+import { asPointCloudSource, POINT_CLOUD_LAS_MIME, pointCloudLasSessionId, scanPointCloudLas } from './point_cloud_las.ts'
 import {
   bearerClaimsFor,
   configFromEnv as portalAuthConfig,
@@ -407,10 +411,11 @@ import { memorySnapshot } from './memory_snapshot.ts'
 import { namesObjectPatch, planObjectRevert } from '../src/world/object-revert.ts'
 import { planScanTagEdit } from './world/scan_tag_edit.ts'
 import { ScanReplacements, mergeReplacementSidecar, scanReplacedByUpload } from './world/scan_replace.ts'
-import { hasReplacementProof, recordReplacementProof, ScanUploadReplays, type UploadClaim, UPLOAD_KEY_HEADER, UPLOAD_REPLAYED_HEADER, uploadReplayKey } from './scan_upload_replay.ts'
+import { hasReplacementProof, recordReplacementProof, ScanUploadReplays, type UploadClaim, UPLOAD_KEY_HEADER, UPLOAD_REPLAYED_HEADER, uploadReplayKeyInSlices } from './scan_upload_replay.ts'
 import { ROOM_PLAN_SUFFIX, uploadedRoomPlan } from './room_plan.ts'
 import { ROOM_PLAN_PART } from '../src/world/room-plan.ts'
-import { CROPS_DIR_SUFFIX, cropsOfForm, glbWithCropsAt, isCropFileName } from './scan_crops.ts'
+import { CROPS_DIR_SUFFIX, glbWithCropsAt, isCropFileName } from './scan_crops.ts'
+import { readScanUploadForm } from './scan_upload_form.ts'
 import { patchesAfterScanRemoval } from './world/scan_removal_patches.ts'
 import { calibrationEvidenceFromMeta } from './calibration_fields.ts'
 import { scanSourceChanged, scanSourceFromMeta } from './scan_source_fields.ts'
@@ -981,6 +986,12 @@ async function jsonBody(c: { req: { raw: Request } }): Promise<unknown> {
 app.onError((err, c) => {
   if (err instanceof OwnershipUnavailable) return c.json({ error: 'The server could not verify ownership. Try again later.' }, 503)
   if (err instanceof WorldNotFoundError) return c.json(WORLD_NOT_FOUND, 404)
+  if (err instanceof JobQueueFullError) {
+    return c.json({
+      error: `${JOB_REQUEST_MAX_WAITING} jobs are already waiting in this world. Try again when some have finished.`,
+      code: 'queue-full',
+    }, 503, { 'Retry-After': '60' })
+  }
   if (err instanceof JsonBodyTooLargeError) return c.json({ error: `The request is over ${PLACE_JSON_MAX_BYTES} bytes.` }, 413)
   if (err instanceof JsonContentTypeError) return c.json(NOT_JSON_BODY, 415)
   console.error('[server-error]', err)
@@ -1573,10 +1584,18 @@ app.post('/upload-scan', async (c) => {
   // Read before the upload, which can outlast a Portal token of an hour (LOGIN-08).
   const owner = await requestOwner(c)
   if (!destinationMatches(c, owner)) return c.json({ error: 'Return to the original scan account.' }, 403)
-  const form = await readFormDataCapped(c.req.raw, UPLOAD_MAX_SCAN_BYTES)
+  // Read as it arrives, the scan file through the scans folder's tmp/, so a large body never holds this thread while it
+  // is parsed. The same answers as Response.formData() gave (server/scan_upload_form.ts).
+  const form = await readScanUploadForm(c.req.raw, {
+    maxBytes: UPLOAD_MAX_SCAN_BYTES,
+    tmpDir: `${SCANS_DIR}/${INGEST_TMP_DIR}`,
+    fileField: 'file',
+    textFields: ['metadata', ROOM_PLAN_PART],
+    inFlight: ingestsInFlight,
+  })
   if (!form) return c.json({ error: `scan exceeds ${UPLOAD_MAX_SCAN_BYTES} bytes`, maxBytes: UPLOAD_MAX_SCAN_BYTES }, 413)
   const file = form.get('file')
-  if (!file || !(file instanceof File)) {
+  if (!file || typeof file === 'string') {
     console.warn('[server] /upload-scan: Missing file field')
     return c.json({ error: 'Missing file field (expected .glb)' }, 400)
   }
@@ -1610,8 +1629,8 @@ app.post('/upload-scan', async (c) => {
     const roomRaw = form.get(ROOM_PLAN_PART)
     // A repeat of an upload this server stored, whose reply was lost on the way back, gets that upload's reply, and
     // nothing is stored or queued again (server/scan_upload_replay.ts).
-    const { crops, refused: cropsRefused } = await cropsOfForm(form)
-    const replayKey = uploadReplayKey(
+    const { crops, refused: cropsRefused } = await form.crops()
+    const replayKey = await uploadReplayKeyInSlices(
       c.req.header(UPLOAD_KEY_HEADER),
       new Uint8Array(buffer),
       typeof metaRaw === 'string' ? metaRaw : null,
@@ -1692,10 +1711,21 @@ app.post('/upload-scan', async (c) => {
       const sidecar = async (id: string) => {
         const replacing = await scanReplacedByUpload(query)
         if (!replacing || replacing.filename !== target.filename || !storedSidecar) throw new Error('Scan changed during upload')
-        const replacement = mergeReplacementSidecar(replacing.previous, parseJsonObject(storedSidecar) ?? {}, new Date().toISOString())
+        const replacedAt = new Date().toISOString()
+        let replacement = mergeReplacementSidecar(replacing.previous, parseJsonObject(storedSidecar) ?? {}, replacedAt)
         if (replayKey) recordReplacementProof(replacement, id)
+        // No indent, as writeJsonAtomic writes a sidecar.
+        let merged = JSON.stringify(replacement)
+        if (merged.length > MAX_CHECKED_METADATA_CHARS) {
+          // The merge keeps every field of the earlier sidecar that the new copy leaves out, so resends under new names would
+          // grow it without end, and every read of the scan parses it whole. Past the bound the earlier sidecar stays as it
+          // was, its owner and Place with it, and takes only what every resend sets. The scan's bytes are still the new copy's.
+          console.warn(`[scan] Kept the sidecar of ${target.filename} as it was: merged with the copy sent again it would be ${merged.length} characters`)
+          replacement = mergeReplacementSidecar(replacing.previous, {}, replacedAt)
+          if (replayKey) recordReplacementProof(replacement, id)
+          merged = JSON.stringify(replacement)
+        }
         replacementCount = Number(replacement['replacements'])
-        const merged = JSON.stringify(replacement, null, 2)
         storedSidecar = withOwner(merged, ownerFromRecord(replacing.previous) ?? owner) ?? merged
         return storedSidecar
       }
@@ -1898,40 +1928,53 @@ app.get('/scans/:filename/point-cloud.las', async (c) => {
   if (!filename || !filename.endsWith('.glb') || isDerivedScanFile(filename)) return c.json({ error: 'Invalid filename' }, 400)
   const source = asPointCloudSource(c.req.query('source') ?? 'lingbot-map')
   if (!source) return c.json({ error: 'source is lingbot-map or live' }, 400)
-  try {
-    const sidecar = await readScanSidecar(filename)
-    // A video or photo ingest scan has a sidecar and, until a solve writes one, no GLB.
-    const stored = sidecar !== null || await fs.stat(`${SCANS_DIR}/${filename}`).then(() => true, () => false)
-    if (!stored) return c.json({ error: 'Scan not found' }, 404)
-    const result = await scanPointCloudLas({
-      filename,
-      source,
-      scansDir: SCANS_DIR,
-      sessionsDir: SESSIONS_DIR,
-      meta: await readScanMeta(filename, await loadSessionIndex(SESSIONS_DIR)),
-      sidecar,
-    })
-    if (!result.ok) return c.json(result.body, result.status)
-    return new Response(result.bytes, {
-      headers: {
-        'Content-Type': POINT_CLOUD_LAS_MIME,
-        'Content-Disposition': `attachment; filename="${result.downloadName}"`,
-        'X-Content-Type-Options': 'nosniff',
-        ...originResponseHeaders(c.req.header('origin'), ORIGIN_ALLOWLIST),
-        // Session-guarded once sign-in is on, so no shared cache may keep it. Made afresh each time.
-        'Cache-Control': 'private, no-store',
-      },
-    })
-  } catch (err) {
-    console.error('[point-cloud las error]', err)
-    return c.json({ error: 'Internal server error' }, 500)
-  }
+  // Each one reads the whole cloud and every session record, so it shares the cap the other built downloads keep.
+  return buildTagDownload(c, async () => {
+    try {
+      const sidecar = await readScanSidecar(filename)
+      const glbStored = () => fs.stat(`${SCANS_DIR}/${filename}`).then(() => true, () => false)
+      // A video or photo ingest scan has a sidecar and, until a solve writes one, no GLB.
+      if (sidecar === null && !(await glbStored())) return c.json({ error: 'Scan not found' }, 404)
+      const meta = await readScanMeta(filename, await loadSessionIndex(SESSIONS_DIR))
+      // Frames whose deletion has been asked for are not read (C-01): the file is made as it will be once they are gone.
+      const sessionId = pointCloudLasSessionId(filename, meta)
+      const framesHere = async () => !sessionIsBeingDeleted(sessionId) && await resolveSessionDir(SESSIONS_DIR, sessionId) !== null
+      const hadFrames = await framesHere()
+      const made = (framesGone: (id: string) => boolean) =>
+        scanPointCloudLas({ filename, source, scansDir: SCANS_DIR, sessionsDir: SESSIONS_DIR, meta, sidecar, framesGone })
+      let result = await made(sessionIsBeingDeleted)
+      // Their deletion began while it was made: what was read from them is not sent. It is made again without them.
+      if (hadFrames && !(await framesHere())) result = await made(() => true)
+      // A deletion answered while the file was being made took the scan: what was read before it is not sent (C-01).
+      if (scanIsBeingDeleted(filename) || (await readScanSidecar(filename) === null && !(await glbStored()))) {
+        return c.json({ error: 'Scan not found' }, 404)
+      }
+      if (!result.ok) return c.json(result.body, result.status)
+      return new Response(result.bytes, {
+        headers: {
+          'Content-Type': POINT_CLOUD_LAS_MIME,
+          'Content-Disposition': `attachment; filename="${result.downloadName}"`,
+          'X-Content-Type-Options': 'nosniff',
+          ...originResponseHeaders(c.req.header('origin'), ORIGIN_ALLOWLIST),
+          // Session-guarded once sign-in is on, so no shared cache may keep it. Made afresh each time.
+          'Cache-Control': 'private, no-store',
+        },
+      })
+    } catch (err) {
+      console.error('[point-cloud las error]', err)
+      return c.json({ error: 'Internal server error' }, 500)
+    }
+  })
 })
 
-// Bound memory across the on-demand model downloads. Neither route creates a permanent copy.
+// Bound memory across the downloads built on request: the floor plan's review and IFC, the tagged GLB and GeoJSON
+// and the LAS point cloud, two at a time between them. None creates a permanent copy. A refused one is told when to ask
+// again, as the room exports' busy answer is.
 let tagDownloads = 0
 async function buildTagDownload(c: Context, build: () => Promise<Response>) {
-  if (tagDownloads >= 2) return c.json({ error: 'Two model downloads are already being built. Try again shortly.' }, 503)
+  if (tagDownloads >= 2) {
+    return c.json({ error: 'Two model downloads are already being built. Try again shortly.' }, 503, { 'Retry-After': '5' })
+  }
   tagDownloads++
   try {
     return await build()
@@ -1953,15 +1996,26 @@ app.post('/scans/:filename/floor-plan-review', async c => {
   if (!sentAsJson(c.req.raw, text)) return c.json(NOT_JSON_BODY, 415)
   const body = parseJsonObject(text)
   if (!body) return c.json({ error: 'Expected review operations.' }, 400)
-  return buildTagDownload(c, () => floorPlanReview(SCANS_DIR + '/' + filename.slice(0, -4), body))
+  return buildTagDownload(c, async () => unlessScanDeleted(c, filename, await floorPlanReview(SCANS_DIR + '/' + filename.slice(0, -4), body)))
 })
 
 app.get('/scans/:filename/floor-plan.ifc', async (c) => {
   const filename = safeScanName(c.req.param('filename'))
   if (!filename || !filename.endsWith('.glb') || isDerivedScanFile(filename)) return c.json({ error: 'Invalid filename' }, 400)
   if (scanIsBeingDeleted(filename)) return c.json({ error: 'Scan unavailable' }, 404)
-  return buildTagDownload(c, () => floorPlanIfc(SCANS_DIR + '/' + filename.slice(0, -4)))
+  return buildTagDownload(c, async () => unlessScanDeleted(c, filename, await floorPlanIfc(SCANS_DIR + '/' + filename.slice(0, -4))))
 })
+
+/**
+ * What the floor plan's review or IFC build answered, unless the scan's deletion was asked for while it ran (C-01): what it
+ * read before is not sent then. Both builds need the scan's GLB, so a GLB that is gone is a deleted scan.
+ */
+async function unlessScanDeleted(c: Context, filename: string, built: Response): Promise<Response> {
+  const stored = await fs.stat(`${SCANS_DIR}/${filename}`).then(() => true, () => false)
+  if (stored && !scanIsBeingDeleted(filename)) return built
+  await built.body?.cancel()
+  return c.json({ error: 'Scan unavailable' }, 404)
+}
 
 // Session-guarded like the other on-demand downloads. No corresponding Place share route.
 app.get('/scans/:filename/unsplat.zip', async (c) => {
@@ -3741,7 +3795,8 @@ const ingestSlots = createIngestSlots(INGEST_MAX_CONCURRENT)
 app.use('/ingest-video', ingestSlotGuard(ingestSlots))
 app.use('/ingest-photos', ingestSlotGuard(ingestSlots))
 
-// The names in the scans folder's tmp/ of the uploads being taken now: delete-all leaves those (server/scan_deletion.ts).
+// The names in the scans folder's tmp/ of the uploads being taken now, the ingests' and /upload-scan's: delete-all
+// leaves those (server/scan_deletion.ts).
 const ingestsInFlight = new Set<string>()
 const ingestInFlight = (name: string): boolean => [...ingestsInFlight].some((stem) => name === stem || name.startsWith(`${stem}.`))
 
@@ -5018,7 +5073,8 @@ function createWorldMembers(): WorldMember[] {
 async function writeJsonAtomic(path: string, value: unknown): Promise<void> {
   const tmp = `${path}.${crypto.randomUUID()}.tmp`
   try {
-    await fs.writeFile(tmp, JSON.stringify(value, null, 2))
+    // No indent: a sidecar holds what a phone sent, and an indent grows with its nesting (sanitiseUploadMetadata's `printed`).
+    await fs.writeFile(tmp, JSON.stringify(value))
     await fs.rename(tmp, path)
   } catch (err) {
     await fs.rm(tmp).catch(() => {})
@@ -5303,6 +5359,17 @@ class WorldNotFoundError extends Error {
   constructor() {
     super('World not found')
     this.name = 'WorldNotFoundError'
+  }
+}
+
+/**
+ * POST /worlds/:slug/jobs asked for a new job in a world that already holds `JOB_REQUEST_MAX_WAITING` waiting ones.
+ * Thrown inside `updateWorld`, so the world file is not written. app.onError answers 503 with Retry-After.
+ */
+class JobQueueFullError extends Error {
+  constructor() {
+    super('Too many jobs are waiting in this world')
+    this.name = 'JobQueueFullError'
   }
 }
 
@@ -6175,21 +6242,27 @@ async function scanWorldsDenial(c: WorldRequest, filenames: readonly string[]): 
 }
 
 /**
+ * The actions POST /process-scan answers, each with the placeholder job it is recorded as (src/shared/placeholder-jobs.ts),
+ * or null for one that queues nothing. The route refuses any other action before it reads or stores anything.
+ */
+const PROCESS_SCAN_ACTIONS: ReadonlyMap<string, WorldJobType | null> = new Map([
+  ['object-count', 'semantic-pass'],
+  ['scene-description', 'semantic-pass'],
+  ['floor-plan', 'extract-layers'],
+  ['mesh-cleanup', 'merge-points'],
+  // room-segment queues nothing. It used to queue align-scan, a placeholder then; align-scan now queues an alignment
+  // check for every unplaced scan of the Place (server/register/align_scan.ts), which room segmentation never asked for.
+  ['room-segment', null],
+])
+
+/**
  * Legacy shim (FN-110): POST /process-scan's actions predate the WorldJob system, and each is recorded as the
  * placeholder job that stands for it (src/shared/placeholder-jobs.ts). Filed in the scan's own world, its Place's
  * when it has one (F-30): a scan in a Place is not in the default world, so a job filed there failed with
  * "requires a selected scan".
  */
 async function enqueueLegacyProcessJob(action: string, filename: string): Promise<string | null> {
-  const mapping: Record<string, WorldJobType> = {
-    'object-count': 'semantic-pass',
-    'scene-description': 'semantic-pass',
-    'floor-plan': 'extract-layers',
-    'mesh-cleanup': 'merge-points',
-    // 'room-segment' queues nothing. It used to queue align-scan, a placeholder then; align-scan now queues an alignment
-    // check for every unplaced scan of the Place (server/register/align_scan.ts), which room segmentation never asked for.
-  }
-  const type = mapping[action]
+  const type = PROCESS_SCAN_ACTIONS.get(action)
   if (!type) return null
   const place = await worldOfStoredScan(filename)
   // The refresh inside loadProjectWorld is what adds a new scan to its Place's world (as queuePlaceRegisterOnJoin does).
@@ -6228,10 +6301,13 @@ async function enqueueOptimizeScanJob(filename: string): Promise<WorldJob> {
  * A scan has just been uploaded into a Place: when the Place already has another calibrated scan, queue a place-register
  * job for it (server/register/place_register.ts). The upload route has already answered by the time this settles, and a
  * failure here is logged and nothing more: the proposal is a convenience, and the editor can queue the same job by hand.
+ * Metadata too long to read (MAX_CHECKED_METADATA_CHARS) is not read here either: the parse would hold the server's one
+ * thread, and sanitiseUploadMetadata stored the scan with a sidecar that names no Place.
  */
 async function queuePlaceRegisterOnJoin(filename: string, metaRaw: string | null): Promise<void> {
+  if (metaRaw === null || metaRaw.length > MAX_CHECKED_METADATA_CHARS) return
   try {
-    const projectId = metaRaw ? scanProjectId(JSON.parse(metaRaw) as Record<string, unknown>) : null
+    const projectId = scanProjectIdOfText(metaRaw)
     // A Place the registry knows. An upload names any projectId it likes, and this must not create a world for one that does not exist.
     if (!projectId || !(await loadProjects()).some((project) => project.projectId === projectId)) return
     // The refresh inside loadProjectWorld is what adds the new scan to the Place's world.
@@ -8791,9 +8867,16 @@ async function _runOptimizeScanJob(slug: string, jobId: string, signal?: AbortSi
     // are identical by construction — and deriving also works in the window
     // between an upload and `refreshWorldScans` adding the entry, where a
     // lookup would find nothing and silently stamp nothing.
-    const result = await optimizeScan(glb, { provenance: { scanId: scanIdFor(filename) } })
-    // optimizeScan (server/pipeline.ts) cannot stop part way; its outputs are not written once the deadline has passed.
-    stopIfOverdue(signal)
+    // On a worker thread (server/glb_worker.ts): the parse of a large JSON chunk and the transforms after it would hold
+    // this thread for seconds. The worker takes `glb`, which is empty afterwards. The pump's signal ends the worker, and
+    // nothing it made is written then.
+    const sourceBytes = glb.byteLength
+    let result: PipelineResult
+    try {
+      result = await optimizeScanOnWorker(glb, { provenance: { scanId: scanIdFor(filename) } }, signal)
+    } finally {
+      stopIfOverdue(signal)
+    }
     if (result.skipped) {
       // A file the optimizer must not touch (a Gaussian splat and nothing else): it stays as it was uploaded, and nothing is written
       // beside it, not even a copy of it under the optimized name. The job says so, as every runner that does nothing does.
@@ -8850,8 +8933,8 @@ async function _runOptimizeScanJob(slug: string, jobId: string, signal?: AbortSi
     }
     await fs.writeFile(`${SCANS_DIR}/${base}.manifest.json`, JSON.stringify(manifest, null, 2))
 
-    const ratio = result.optimized.bytes.byteLength / glb.byteLength
-    const note = `${(glb.byteLength / 1024).toFixed(0)} KB → ${(result.optimized.bytes.byteLength / 1024).toFixed(0)} KB (${Math.round(ratio * 100)}%)` +
+    const ratio = result.optimized.bytes.byteLength / sourceBytes
+    const note = `${(sourceBytes / 1024).toFixed(0)} KB → ${(result.optimized.bytes.byteLength / 1024).toFixed(0)} KB (${Math.round(ratio * 100)}%)` +
       (lodEntries.length ? ` + ${lodEntries.length} LODs` : '')
     console.log(`[world-jobs] ${filename}: ${note}`)
     // ── End ported section ────────────────────────────────────────────────
@@ -9091,7 +9174,7 @@ function errorMessage(err: unknown): string {
   return withoutServerPaths(err instanceof Error ? err.message : String(err))
 }
 
-function scanForJob(job: WorldJob, world: WorldProject): ScanManifest | null {
+function scanForJob(job: Pick<WorldJob, 'scanId'>, world: WorldProject): ScanManifest | null {
   if (!job.scanId) return null
   return world.scans.find(scan => scan.scanId === job.scanId || scan.filename === job.scanId) ?? null
 }
@@ -10284,7 +10367,21 @@ app.post('/worlds/:slug/jobs', async (c) => {
   if (!WORLD_STRICT_AUTH && jobNeedsCredential(type, payload) && !editorOrBetter && !caller.session) {
     return c.json({ error: credentialRequiredMessage(type) }, 401)
   }
-  const { value: queued } = await updateWorld(slug, (world) => findOrCreateWorldJob(world, type, scanId, payload), { create: false })
+  // A job that works on one scan names a scan of this world, found as its runner finds it (scanForJob). One that names
+  // none is refused before it is stored, where it would have waited only to fail. A whole-world job ignores the scan the
+  // editor sends with it (FN-148), so that one is not checked.
+  if (scanId !== undefined && scanIdIsTarget(type) && !scanForJob({ scanId }, world)) {
+    return c.json({ error: 'Scan not found' }, 404)
+  }
+  const { value: queued } = await updateWorld(slug, (world) => {
+    // Counted under the world's lock, so requests sent together cannot all pass. A request that a waiting job already
+    // does is answered with that job; a new one past the bound is thrown, before updateWorld writes (job_request.ts).
+    // A job nothing will run is not counted, as findOrCreateWorldJob does not hand one back.
+    const full = jobQueueIsFull(world.jobs, (job) => isLostWorldJob(job, worldJobPump))
+    const queued = findOrCreateWorldJob(world, type, scanId, payload)
+    if (queued.created && full) throw new JobQueueFullError()
+    return queued
+  }, { create: false })
   await completeJobSoon(slug, queued.job.jobId)
   // A request for what is already waiting is answered with that job, and says so: the payload on it is the one it was
   // queued with. Another prompt, model or keyframe is another job (dedupeKeyFor), so it does what was asked, not other
@@ -10783,6 +10880,10 @@ app.post('/process-scan', async (c) => {
   const { filename = '', action = '', sessionId = '' } = body
 
   if (!action) return c.json({ error: 'Missing action' }, 400)
+  // Not echoed: the action is the request's own text, up to the body's cap.
+  if (!PROCESS_SCAN_ACTIONS.has(action)) {
+    return c.json({ error: `Unknown action. Supported actions: ${[...PROCESS_SCAN_ACTIONS.keys()].join(', ')}.` }, 400)
+  }
 
   let targetFilename = filename
   if (!targetFilename && sessionId) {
@@ -10800,14 +10901,21 @@ app.post('/process-scan', async (c) => {
     return c.json({ error: 'Name the scan: send its filename, or the sessionId it was captured in. Export a scan first if there is none.' }, 400)
   }
 
-  // Prevent path traversal
-  const safeName = targetFilename.replace(/[^a-zA-Z0-9._-]/g, '_')
-  const metaPath = `${SCANS_DIR}/${safeName}`.replace(/\.glb$/, '.json')
+  // The name is kept in the job the action is recorded as, in its world's file, so it must be a scan this server stores,
+  // checked as POST /scans/:filename/optimize checks one: its GLB, or for a scan made from a capture session, which may
+  // have no GLB yet, its sidecar. Anything else is refused here, before a world is read or written.
+  const scanName = typeof targetFilename === 'string' ? safeScanName(targetFilename) : null
+  if (!scanName || !scanName.endsWith('.glb') || isDerivedScanFile(scanName)) {
+    return c.json({ error: 'Invalid filename' }, 400)
+  }
+  if (!isStoredFile(scanName) && !isStoredFile(scanName.replace(/\.glb$/, '.json'))) {
+    return c.json({ error: 'Scan not found' }, 404)
+  }
 
   // Read stored metadata (.json companion file saved alongside .glb)
   let meta: Record<string, unknown> = {}
   try {
-    const raw = await fs.readFile(metaPath, 'utf8')
+    const raw = await fs.readFile(scanMetaPath(scanName), 'utf8')
     meta = JSON.parse(raw) as Record<string, unknown>
   } catch { /* no metadata file — use empty object */ }
 
@@ -10862,13 +10970,10 @@ app.post('/process-scan', async (c) => {
     case 'room-segment':
       result = `Room Segmentation Suggestions:\n\n  • Dominant floor region detected — single contiguous room likely.\n  • For multi-room isolation: cluster SLAM points by elevation band, then apply 2D connected-component labelling on the XZ projection.\n  • Doorway detection: look for gaps (< 1 m) in vertical SLAM density at floor level.\n\nTip: scan each room separately for best per-room GLB accuracy.`
       break
-
-    default:
-      result = `Unknown action: "${action}". Supported actions: object-count, scene-description, floor-plan, mesh-cleanup, room-segment.`
   }
 
-  console.log(`[process] action=${escapeControlChars(action)} file=${escapeControlChars(filename)}`)
-  const jobId = await enqueueLegacyProcessJob(action, targetFilename).catch((err) => {
+  console.log(`[process] action=${escapeControlChars(action)} file=${escapeControlChars(scanName)}`)
+  const jobId = await enqueueLegacyProcessJob(action, scanName).catch((err) => {
     console.error('[process] queue bridge failed:', err)
     return null
   })
@@ -12003,6 +12108,9 @@ app.get('/rtc-signal', (c, next) => {
 registerPortalAuth(app, portalAuthConfig(), {
   // The client's address, scheme and origin behind Vite or a Hub's Traefik (FORWARDED, above).
   forwarded: FORWARDED,
+  // Whether the static handler below answers a path with the pairing page, at any spelling it opens that file by, so the
+  // pairing page's own framing rule (qr_sign_in.ts) reaches each one.
+  servesPairingPage: async (pathname) => staticAvailable && await staticHandlerServes(STATIC_DIR, pathname, '/pair.html'),
 })
 
 // ── Companion Memory (CI-Server) ────────────────────────────────────────────
@@ -12060,10 +12168,8 @@ if (staticAvailable) {
   }
   console.log(`[server] serving static bundle from ${STATIC_DIR}`)
   app.get('*', async (c) => {
-    let p = new URL(c.req.url).pathname
-    if (p === '/') p = '/index.html'
-    p = rewriteEditorPath(p) ?? p
-    if (p.includes('..')) return c.notFound()
+    const p = staticFilePath(new URL(c.req.url).pathname)
+    if (p === null) return c.notFound()
     const file = `${STATIC_DIR}${p}`
     // Scrubbing a pre-rendered NeRF path needs byte ranges, particularly in WebKit.
     if (p.endsWith('.mp4')) return await servedBinarySidecar(c, file, 'video/mp4')
@@ -12074,6 +12180,8 @@ if (staticAvailable) {
         headers: {
           'Content-Type': STATIC_MIME[ext] ?? 'application/octet-stream',
           'Cache-Control': staticCacheControl(p),
+          // A page answers only a frame of this server's own (index.html, viewer.html behind /editor, every other page).
+          ...staticFrameHeaders(p),
         },
       })
     } catch {
