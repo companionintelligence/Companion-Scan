@@ -145,8 +145,8 @@ export interface PortalAuthConfig {
   /** The OAuth clients whose Portal tokens the data routes accept, matched against `azp`. Left out: companion-unity-scan. */
   deviceClients?: string[]
   /**
-   * Take only Portal tokens signed ML-DSA-65 (post-quantum), and refuse Ed25519 ones (PORTAL_ML_DSA_REQUIRED). Off until
-   * CI-Portal signs every companion-unity-scan token that way: the headset and phone apps do not ask for it themselves.
+   * Take only Portal tokens signed ML-DSA-65 (post-quantum), and refuse Ed25519 ones. On unless PORTAL_ML_DSA_REQUIRED=off,
+   * which is for a CI-Portal that has no ML-DSA-65 key. The Portal signs every companion-unity-scan token that way.
    */
   requireMlDsa?: boolean
 }
@@ -216,7 +216,7 @@ export function configFromEnv(env: (k: string) => string | undefined = (k) => pr
     applianceSetting: applianceSettingFrom(env('PORTAL_APPLIANCE_AUDIENCE'), env('HUB_DEVICE_ID')),
     onHub: (env('HUB_DEVICE_ID')?.trim() ?? '') !== '',
     deviceClients: listOf(env('PORTAL_DEVICE_CLIENTS')) ?? [...DEFAULT_DEVICE_CLIENTS],
-    requireMlDsa: env('PORTAL_ML_DSA_REQUIRED')?.trim().toLowerCase() === 'on',
+    requireMlDsa: env('PORTAL_ML_DSA_REQUIRED')?.trim().toLowerCase() !== 'off',
   }
 }
 

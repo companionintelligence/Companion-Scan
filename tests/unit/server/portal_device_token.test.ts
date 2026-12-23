@@ -218,9 +218,9 @@ test('an ML-DSA-65 token is taken as an Ed25519 one is, with the same checks on 
   assert(refused !== null && 'refused' in refused, 'an unverified email')
 })
 
-test('PORTAL_ML_DSA_REQUIRED=on takes no Ed25519 token, and says why once', async () => {
+test('no Ed25519 token is taken unless PORTAL_ML_DSA_REQUIRED=off, and the log says why once', async () => {
   const setting = (value?: string) => configFromEnv((k) => k === 'PORTAL_ML_DSA_REQUIRED' ? value : undefined).requireMlDsa
-  assertEquals([undefined, '', 'off', ' ON '].map(setting), [false, false, false, true])
+  assertEquals([undefined, '', 'on', 'false', ' OFF '].map(setting), [true, true, true, true, false])
   const cfg = config({ requireMlDsa: true })
   const lines: string[] = []
   const warn = console.warn

@@ -844,7 +844,9 @@ test('an explicit PORTAL_APPLIANCE_AUDIENCE wins over the pairing, then HUB_DEVI
   try {
     await savePortalPairing(pairing())
     const env = (values: Record<string, string>) => {
-      const all: Record<string, string> = { PORTAL_OIDC_ENABLED: '1', OIDC_ISSUER_URL: ISSUER, PORTAL_OIDC_ALLOWED_EMAILS: OWNER, ...values }
+      const all: Record<string, string> = { PORTAL_OIDC_ENABLED: '1', OIDC_ISSUER_URL: ISSUER, PORTAL_OIDC_ALLOWED_EMAILS: OWNER,
+        // The tokens here are signed Ed25519.
+        PORTAL_ML_DSA_REQUIRED: 'off', ...values }
       return configFromEnv((k) => all[k])
     }
     const other = `urn:ci:device:${OTHER_DEVICE_ID}`
