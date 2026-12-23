@@ -36,7 +36,8 @@ export interface CaptureSetup {
 export const roomProblem = {
   invalid: 'Enter the eight digits shown on the other device.',
   expired: 'This code expired or was used. Start a new room on the first device.',
-  missing: 'This code or room was not found. Check the server and ask for a new code.',
+  // The server forgets a code at its first join, so a used code reads as one it never had (404 'missing').
+  missing: 'This code was already used or does not match a room on this server. Check the digits or start a new room on the first device.',
   forbidden: 'Use the same account on both devices and check you can edit this Place.',
   unsupported: 'This server does not support room codes yet. Update Scan or capture separately.',
   'sign-in': 'Sign in on this server to start or join a room.',
@@ -176,7 +177,8 @@ export async function requestRoom(
   }).catch(() => { throw new RoomError('offline') })
   const data = await response.json().catch(() => null)
   if (roomOrigin() !== origin || signal.aborted) throw new RoomError('changed')
-  if (!join && response.status === 400) throw new RoomError('changed')
+  // Starting a room has no code: its 'missing' means the Place or area was removed.
+  if (!join && (response.status === 400 || (response.status === 404 && record(data).code === 'missing'))) throw new RoomError('changed')
   if (response.status !== (join ? 200 : 201)) throw new RoomError(roomResponseError(response.status, data))
   const room = parseRoomReply(data)
   if (join) return room
