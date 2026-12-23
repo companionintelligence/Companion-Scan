@@ -82,8 +82,8 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     python3-venv
 
 # Node 26 for the subsystem's service (not in upstream's image)
-ARG NODE_VERSION=26.13.1
-ARG NODE_SHA256=5c063e46bab0fbc1c17cc445d7ff129cbdcd0471be6ed83b6ab864f8143bc864
+ARG NODE_VERSION=26.15.1
+ARG NODE_SHA256=382e7f8a496c242fcfa2063d23d7904cb5b0629a6cb059e26548f047511e41ae
 RUN set -eu; cd /tmp; \
     tarball="node-v${NODE_VERSION}-linux-x64.tar.xz"; \
     curl -fsSLO "https://nodejs.org/dist/v${NODE_VERSION}/${tarball}"; \
