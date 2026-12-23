@@ -10587,6 +10587,9 @@ async function loadSceneInput(world: WorldProject, readers = graphReaders) {
   } finally { giveBack() }
 }
 
+/** What a request that is not the owner's is told on a server with sign-in off, where nobody is given the owner's link. */
+const PUBLISH_NEEDS_SIGN_IN = 'Publishing needs sign-in, which is off on this server.'
+
 app.post('/worlds/:slug/scene-graph/publish', async c => {
   c.header('Cache-Control','private, no-store')
   const world = await findWorld(c.req.param('slug'))
@@ -10596,6 +10599,13 @@ app.post('/worlds/:slug/scene-graph/publish', async c => {
     return await withWorldLock(world.shareSlug,async () => {
       const current = await readWorldUnlocked(world.shareSlug,false)
       const {caller,denied} = await worldAccess(c,current,'owner')
+      // With sign-in off nothing hands out a Place's owner link (shareableRoles). So a request that is not the owner's
+      // gets the same 403 saying that publishing needs sign-in, instead of being sent to an owner nobody can be. An owner
+      // token still publishes. A request with no token on a strict install, or with a token no member holds, is refused
+      // as before.
+      if (!signInEnabled(scanAuthCfg) && heldRole(caller) !== 'owner' && !caller.invalid && denied?.status !== 401) {
+        return c.json({error:PUBLISH_NEEDS_SIGN_IN},403)
+      }
       if (denied) return denied
       if (heldRole(caller) !== 'owner') return c.json({error:'Open this Place as its owner to publish.'},403)
       if (!memoryPushCfg.enabled) return c.json({error:'Connect Companion Memory on the Hub first.'},503)

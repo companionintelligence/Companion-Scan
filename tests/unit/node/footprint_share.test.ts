@@ -64,6 +64,8 @@ test('A30: the page\'s words are the design\'s', () => {
   assert.equal(words.accessOff('beta-red'), 'AI access is off on beta-red. Whoever set up beta-red can turn it on.')
   assert.equal(words.keysFull('Home'), 'Home has 20 keys in use, the most it can hold. A place frees up when a key ends.')
   assert.equal(words.ownerOnly('Home'), 'Only Home\'s owner can turn keys off. Each key stops on its end date.')
+  // Where sign-in is off, nothing gives anyone the owner's link, so the line names sign-in instead of an owner.
+  assert.equal(words.keysNeedSignIn('beta-red'), 'Turning keys off needs sign-in, which is off on beta-red. Each key stops on its end date.')
 })
 
 test('a key\'s end is a day and a month, with the year on one about a year away', () => {
