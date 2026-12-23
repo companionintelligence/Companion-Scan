@@ -280,7 +280,7 @@ import { jobRequiresScan } from '../world/job-types'
 import { isPlaceholderJobType } from '../shared/placeholder-jobs.ts'
 import { OBJECT_MESH_ENGINES, type ObjectMeshEngine } from '../shared/object-mesh'
 import { isServerSessionId } from '../shared/session-id'
-import { JobRequestRefused, guidedStatusLine, queueGuidedJobs, refusalMessage, serverRefusal } from './guided-workflow'
+import { JobRequestRefused, guidedStatusLine, queueGuidedJobs, refusalError, refusalMessage, serverRefusal } from './guided-workflow'
 import { requestRevert } from './patch-revert'
 import { ObjectUndoStack, requestObjectRevert, UNDO_COPY, undoLeavesStack, type UndoEntry } from './object-undo'
 import { createSaveRetry } from './save-retry'
@@ -2921,8 +2921,9 @@ async function removeScanFromServer(
       return
     }
     if (!response.ok && response.status !== 404) {
-      const text = await response.text().catch(() => '')
-      alert(`Could not delete scan (${response.status})${text ? `: ${text}` : ''}`)
+      // The server's own sentence says why, such as a scan only its owner may delete. A proxy's page is no sentence.
+      const refused = await refusalError(response)
+      alert(refused.serverSaid ? refused.message : `Could not delete scan (${response.status}).`)
       return
     }
     if (selectedScanId === scan.scanId) selectedScanId = null
@@ -4676,7 +4677,7 @@ async function queueFloorPlanJob(): Promise<void> {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(buildFloorPlanJobRequest(selectedScanId)),
   })
-  if (!response.ok) throw new Error(await response.text())
+  if (!response.ok) throw await refusalError(response)
   const job = await response.json() as WorldJob
   if (!world.jobs.some((existing) => existing.jobId === job.jobId)) world.jobs.unshift(job)
   renderWorldPanel()
@@ -5431,7 +5432,7 @@ async function queueSplatToolboxJob(kind: 'train' | 'detect'): Promise<void> {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(request),
   })
-  if (!response.ok) throw new Error(await response.text())
+  if (!response.ok) throw await refusalError(response)
   const job = await response.json() as WorldJob
   world.jobs.unshift(job)
   renderWorldPanel()
@@ -5456,7 +5457,7 @@ async function queueSenseNovaJob(): Promise<void> {
       payload: { task, ...(query ? { query } : {}), source: 'viewer-processing-studio', requestedAt: new Date().toISOString() },
     }),
   })
-  if (!response.ok) throw new Error(await response.text())
+  if (!response.ok) throw await refusalError(response)
   const job = await response.json() as WorldJob
   world.jobs.unshift(job)
   setText('sensenova-status', `Queued SenseNova ${task.replace(/_/g, ' ')}.`)
@@ -6937,7 +6938,7 @@ async function addReviewComment(): Promise<void> {
         ...(homePicked === null || homePicked === NO_ROOM_ID ? {} : { areaId: homePicked }),
       }),
     })
-    if (!response.ok) throw new Error(await response.text())
+    if (!response.ok) throw await refusalError(response)
     const comment = await response.json() as ReviewComment
     ;(world.comments ??= []).unshift(comment)
     if (input) input.value = ''
@@ -6995,7 +6996,7 @@ const registerProposalHost = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ type: 'place-register', scanId, payload: { method: 'sfm', source: 'viewer', requestedAt: new Date().toISOString() } }),
     })
-    if (!response.ok) throw new Error(await response.text())
+    if (!response.ok) throw await refusalError(response)
     const job = await response.json() as WorldJob
     if (!world.jobs.some((existing) => existing.jobId === job.jobId)) world.jobs.unshift(job)
     renderWorldPanel()
@@ -11949,7 +11950,8 @@ async function makeMore(row: MakeRow): Promise<void> {
     renderWorldPanel()
     setTimeout(() => void refreshJobs(), 1000)
   } catch (error) {
-    sayIfNot(plainServerError(error, `${cantReach(roomServerName())} ${ROOM_COPY.notSaved}`))
+    // A refusal is thrown as the server's sentence (refusalError, queueJob), with no JSON left for plainServerError to read.
+    sayIfNot(error instanceof JobRequestRefused && error.serverSaid ? error.message : plainServerError(error, `${cantReach(roomServerName())} ${ROOM_COPY.notSaved}`))
   }
   refreshPanel()
 }
