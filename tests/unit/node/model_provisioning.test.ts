@@ -58,6 +58,14 @@ test('MODEL_META_FILES + MODEL_ONNX_FILES match download_models.py exactly', () 
   assert.equal(source.includes(MODEL_ID), true, 'download_models.py no longer references MODEL_ID — did the model change?')
 })
 
+test('download_models.py fetches every file at one pinned commit of the model repo, not at its main branch', () => {
+  const source = readFileSync(`${REPO_ROOT}download_models.py`, 'utf-8')
+  assert.match(source, /^REVISION = "[0-9a-f]{40}"$/m, 'REVISION is a full commit id: a branch or tag can move under it')
+  const calls = [...source.matchAll(/hf_hub_download\(([^)]*)\)/g)].map((m) => m[1])
+  assert.ok(calls.length > 0, 'download_models.py no longer calls hf_hub_download')
+  for (const args of calls) assert.match(args, /\brevision=REVISION\b/, `hf_hub_download(${args}) names the pinned revision`)
+})
+
 test('MODEL_FILES is META followed by ONNX_FILES, with no duplicates', () => {
   assert.deepEqual([...MODEL_FILES], [...MODEL_META_FILES, ...MODEL_ONNX_FILES])
   assert.equal(new Set(MODEL_FILES).size, MODEL_FILES.length)

@@ -1201,8 +1201,10 @@ git clone https://github.com/Robbyant/lingbot-map ~/lingbot-map
 python3 -m venv ~/.venvs/lingbot-map && source ~/.venvs/lingbot-map/bin/activate
 pip install -e ~/lingbot-map
 
-# 2. Download a checkpoint (see lingbot-map README for variants)
-huggingface-cli download robbyant/lingbot-map --local-dir ~/models/lingbot-map
+# 2. Download a checkpoint (see lingbot-map README for variants), at the commit
+#    whose files docs/pipelines/lingbot-map.md lists with their sha256
+huggingface-cli download robbyant/lingbot-map \
+  --revision 832df2c9083d335a0b0eb02859a35ae577ad37ed --local-dir ~/models/lingbot-map
 
 # 3. Point the server at the venv python + checkpoint
 export LINGBOT_MAP_PYTHON=~/.venvs/lingbot-map/bin/python

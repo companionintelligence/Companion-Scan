@@ -3,8 +3,11 @@ import { checkRuntimeAssets } from './scripts/lib/check-runtime-assets.mjs'
 import basicSsl from '@vitejs/plugin-basic-ssl'
 import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
+import { request as httpRequest, type IncomingMessage } from 'node:http'
+import { request as httpsRequest } from 'node:https'
 import path from 'node:path'
 import { describePair, refusal, renewCommandFor, selectCertificate, watchCertificate } from './scripts/lib/tailscale-cert.mjs'
+import { isLoopbackAddress, openListenWarning } from './server/listen_host.ts'
 
 // The name used when nothing says what this machine is called: reachable from this machine only. A neutral name,
 // never a real machine's (the repository is public). server/origin.ts FALLBACK_HOSTNAME is the same value.
@@ -227,6 +230,111 @@ for (const route of ['/rtc-signal', '/events']) {
   }
 }
 
+/**
+ * GET `url` of the API the proxy forwards to: the status it answers with and its body as JSON (null when it is not
+ * JSON). Like the proxy (`secure: false`, above), it takes the self-signed certificate of an API_TARGET on https, which
+ * fetch would refuse. Rejects when the API cannot be reached or gives no answer within 5 s.
+ */
+function askApi(url: URL): Promise<{ status: number; body: unknown }> {
+  return new Promise((resolve, reject) => {
+    const answered = (response: IncomingMessage) => {
+      const chunks: Buffer[] = []
+      response.on('data', (chunk: Buffer) => chunks.push(chunk))
+      response.on('error', reject)
+      response.on('close', () => {
+        if (!response.complete) reject(new Error('the answer was cut short'))
+      })
+      response.on('end', () => {
+        let body: unknown = null
+        try {
+          body = JSON.parse(Buffer.concat(chunks).toString('utf8'))
+        } catch { /* not JSON */ }
+        resolve({ status: response.statusCode ?? 0, body })
+      })
+    }
+    const signal = AbortSignal.timeout(5_000)
+    const request = url.protocol === 'https:'
+      ? httpsRequest(url, { signal, rejectUnauthorized: false }, answered)
+      : httpRequest(url, { signal }, answered)
+    request.on('error', reject)
+    request.end()
+  })
+}
+
+/**
+ * Whether the API the proxy forwards to lets anyone at the scan and Place routes with no account, or null when it gives
+ * no clear answer. Asked of the API rather than read from this process's environment: under npm start the API reads
+ * .env and Vite does not. API_TARGET can also name a server with settings of its own. It asks GET /authenticate/status
+ * (the route the app asks too) whether sign-in is on. With sign-in off it asks GET /project-locations, a route the
+ * session guard covers, as src/ui/server-library.ts does: a 401 there is SCAN_REQUIRE_AUTH=1, which keeps every caller
+ * out with sign-in off, so the routes are not open (main.ts SESSION_GUARD_ON, the rule the API's own warning follows).
+ * An API that cannot be reached yet is asked again every 2 s until `stopped()`, since npm start runs both at once. An
+ * API_TARGET that is no URL (127.0.0.1:8000, with no scheme) gives null at once. The proxy cannot reach that API either.
+ * A throw here would stop Vite, which runs on with such a target.
+ */
+async function apiOpenToAnyone(stopped: () => boolean): Promise<boolean | null> {
+  let status: URL
+  let guarded: URL
+  try {
+    status = new URL('/authenticate/status', API_TARGET)
+    guarded = new URL('/project-locations', API_TARGET)
+  } catch {
+    return null
+  }
+  const ok = (code: number) => code >= 200 && code < 300
+  while (!stopped()) {
+    try {
+      const signIn = await askApi(status)
+      const enabled = ok(signIn.status) ? (signIn.body as { enabled?: unknown } | null)?.enabled : undefined
+      if (typeof enabled !== 'boolean') return null
+      if (enabled || stopped()) return false
+      const probe = await askApi(guarded)
+      return probe.status === 401 ? false : ok(probe.status) ? true : null
+    } catch {
+      await new Promise((resolve) => setTimeout(resolve, 2_000).unref())
+    }
+  }
+  return null
+}
+
+/**
+ * The start-up warning the API server gives for its own port (server/listen_host.ts openListenWarning), given by Vite for
+ * the page port. `vite --host` (npm start) and `vite preview --host` (cscan-web) listen on every interface and forward
+ * the scan and Place routes, so with sign-in off anyone who reaches this port can read and delete every scan, while the
+ * API on 127.0.0.1 sees nothing to warn about at its own port. Off the loopback address, Vite asks the API whether those
+ * routes are open (sign-in off and no SCAN_REQUIRE_AUTH=1) and warns once if they are.
+ * tests/unit/server/page_listen_warning_vite_server.test.ts runs both servers.
+ */
+function openPageWarning() {
+  type Logger = { warn: (message: string) => void }
+  type HttpServer = {
+    address: () => { address: string; port: number } | string | null
+    once: (event: 'listening' | 'close', listener: () => void) => unknown
+  }
+  const watch = (httpServer: HttpServer | null, logger: Logger) => {
+    if (!httpServer) return
+    let closed = false
+    httpServer.once('close', () => { closed = true })
+    httpServer.once('listening', () => {
+      const address = httpServer.address()
+      if (address === null || typeof address === 'string' || isLoopbackAddress(address.address)) return
+      void apiOpenToAnyone(() => closed).then((open) => {
+        const warning = open === true ? openListenWarning(address.address, address.port, false, 'page') : null
+        if (warning && !closed) logger.warn(`[vite] ${warning}`)
+      })
+    })
+  }
+  return {
+    name: 'open-page-warning',
+    configureServer(server: { httpServer: HttpServer | null; config: { logger: Logger } }) {
+      watch(server.httpServer, server.config.logger)
+    },
+    configurePreviewServer(server: { httpServer: HttpServer; config: { logger: Logger } }) {
+      watch(server.httpServer, server.config.logger)
+    },
+  }
+}
+
 // What Vite's file server refuses (403). The API server keeps its data in the folder Vite serves: scans/, worlds/,
 // summaries/ and projects.json in the repo root are the defaults of SCANS_DIR, WORLDS_DIR, SUMMARIES_DIR and
 // PROJECTS_FILE (server/main.ts). The proxy above sends /scans and /worlds to the API server, which asks for a member
@@ -320,7 +428,8 @@ const FILE_SERVER_DENY = [
 /**
  * `/editor`, `/editor/`, either with a query: viewer.html with that query; null for any other path. The same rule as
  * rewriteEditorPath in server/wp-a-static.ts, which main.ts's static handler uses. This is a copy, not an import, because
- * the Docker image builds the bundle in a stage that has no server/ (Dockerfile, stage `web`), as with resolveHostname.
+ * the Docker image builds the bundle in a stage that has none of server/ but listen_host.ts (Dockerfile, stage `web`), as
+ * with resolveHostname.
  * tests/unit/server/server_core_editor_route.test.ts holds the two bodies equal.
  */
 function rewriteEditorPath(pathWithQuery: string): string | null {
@@ -532,7 +641,7 @@ export default defineConfig({
     },
     ...(!desktopPreview ? [tailscaleCertificate()] : []),
     ...(!desktopPreview && !tsCert ? [basicSsl()] : []),
-    rewriteEditorRoute(), pageFrameHeaders(), pwaSwitch(),
+    rewriteEditorRoute(), pageFrameHeaders(), pwaSwitch(), openPageWarning(),
     forcedRuntimeMeta(),
     ...(BUNDLE_REPORT ? [bundleReport(BUNDLE_REPORT)] : []),
   ],

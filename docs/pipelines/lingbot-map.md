@@ -122,11 +122,15 @@ mask used only by upstream's `demo.py`, never by this worker.
 | `skyseg_batch.onnx` | 175,997,119 B (168 MiB) | `b09c0f6cf79e1caa2591b946b659487bd7c8208caddd3f80680cbb169617e378` | Not used by this pipeline |
 
 ```bash
-huggingface-cli download robbyant/lingbot-map lingbot-map.pt --local-dir ~/models/lingbot-map
+huggingface-cli download robbyant/lingbot-map lingbot-map.pt \
+  --revision 832df2c9083d335a0b0eb02859a35ae577ad37ed --local-dir ~/models/lingbot-map
 ```
 
-Direct URL, if you would rather not use the CLI:
-`https://huggingface.co/robbyant/lingbot-map/resolve/main/lingbot-map.pt`
+The revision is the repo's main branch on 2026-12-21, where every file in the
+table above has the sha256 given there, so the download stays that file even if
+upstream publishes a new `lingbot-map.pt` under the same name. Direct URL, at the same
+commit, if you would rather not use the CLI:
+`https://huggingface.co/robbyant/lingbot-map/resolve/832df2c9083d335a0b0eb02859a35ae577ad37ed/lingbot-map.pt`
 
 ### 4. Point the server at both
 

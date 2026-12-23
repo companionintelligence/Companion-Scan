@@ -5,7 +5,9 @@
  * stay under the gitignored work/, the image is built on the owner's PC and no workflow builds or pushes it. The image takes
  * from OpenVPS only maplocalizer/ and mapbuilder/scripts_mapping/, never MapBuilder's web service, MapAligner or
  * FusionAuth, and its MapLocalizer runs with debug=False. pin.json names the five patches and the upstream files each
- * changes. The compose file publishes no port of the worker and puts it on an internal network.
+ * changes. The compose file publishes no port of the worker and puts it on an internal network. The NetVLAD and
+ * LightGlue weights the image fetches at build time are checked against sha256 hashes pinned in the Dockerfile before
+ * the code that loads them runs, since the addresses they come from are not versioned.
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -115,6 +117,38 @@ test('docker/Dockerfile takes from OpenVPS only maplocalizer/ and mapbuilder/scr
   }
   assert.match(said, /debug=False/, 'MapLocalizer runs with debug=False: debug writes the query image to disk')
   assert.doesNotMatch(said, /^EXPOSE\b/m, 'the image publishes no port')
+})
+
+/** Each weight the image fetches by address: where from, where torch.hub's code looks for it under TORCH_HOME. */
+const FETCHED_WEIGHTS = [
+  // HLOC's NetVLAD({}): checkpoint_urls['VGG16-NetVLAD-Pitts30K'], saved as <hub>/netvlad/<model_name>.mat.
+  { url: 'https://cvg-data.inf.ethz.ch/hloc/netvlad/Pitts30K_struct.mat', file: '${TORCH_HOME}/hub/netvlad/VGG16-NetVLAD-Pitts30K.mat', hash: 'NETVLAD_SHA256' },
+  // LightGlue('superpoint'): its release v0.1_arxiv, saved by load_state_dict_from_url as <hub>/checkpoints/<file_name>.
+  { url: 'https://github.com/cvg/LightGlue/releases/download/v0.1_arxiv/superpoint_lightglue.pth', file: '${TORCH_HOME}/hub/checkpoints/superpoint_lightglue_v0-1_arxiv.pth', hash: 'LIGHTGLUE_SHA256' },
+]
+
+test('docker/Dockerfile checks the NetVLAD and LightGlue weights against pinned sha256 hashes before the code that loads them runs', () => {
+  const steps = instructions(read(SUBSYSTEM, 'docker', 'Dockerfile'))
+  const fetch = steps.findIndex((s) => s.op === 'RUN' && s.text.includes('sha256sum -c') && s.text.includes('TORCH_HOME'))
+  assert.ok(fetch >= 0, 'a RUN fetches the weights into TORCH_HOME and checks them with sha256sum -c')
+  const load = steps.findIndex((s) => s.op === 'RUN' && s.text.includes('NetVLAD({})'))
+  assert.ok(load > fetch, 'the weights are checked before HLOC and LightGlue load them, so their code finds them and fetches nothing')
+  assert.match(steps[load].text, /LightGlue\(\{'features': 'superpoint'\}\)/)
+  const torchHome = steps.slice(0, fetch).findLast((s) => s.op === 'ENV' && /^TORCH_HOME=/.test(s.args[0] ?? ''))
+  assert.equal(torchHome?.args[0], 'TORCH_HOME=/app/weights/torch')
+  const run = steps[fetch].text
+  for (const weight of FETCHED_WEIGHTS) {
+    const pinned = steps.slice(0, fetch).find((s) => s.op === 'ARG' && s.args[0]?.startsWith(`${weight.hash}=`))
+    assert.match(pinned?.args[0] ?? '', new RegExp(`^${weight.hash}=[0-9a-f]{64}$`), `${weight.hash} is a sha256`)
+    assert.ok(run.includes(weight.url), `fetched from ${weight.url}`)
+    assert.ok(run.includes(`"\${${weight.hash}}"`), `checked against ${weight.hash}`)
+  }
+  // The names the code looks for, in the shell variables the RUN saves to and checks.
+  assert.ok(run.includes(`netvlad="${FETCHED_WEIGHTS[0].file}"`), run)
+  assert.ok(run.includes(`lightglue="${FETCHED_WEIGHTS[1].file}"`), run)
+  assert.match(run, /curl -fsSL -o "\$netvlad" https:\/\/cvg-data/)
+  assert.match(run, /curl -fsSL -o "\$lightglue" https:\/\/github\.com\/cvg\/LightGlue/)
+  assert.match(run, /"\$\{NETVLAD_SHA256\}" "\$netvlad" "\$\{LIGHTGLUE_SHA256\}" "\$lightglue" \| sha256sum -c -$/)
 })
 
 test('pin.json lists the five patches in order, each with its upstream files, and the pin', () => {
