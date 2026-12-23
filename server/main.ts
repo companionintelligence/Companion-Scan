@@ -10643,6 +10643,7 @@ app.post('/worlds/:slug/scene-graph/publish', async c => {
       }
       const receipt = await publishSpace(memoryPushCfg,current.memorySpace,snapshot).catch(()=>null)
       if (receipt === 'conflict') return c.json({error:'Memory has a different revision or the Place was removed. Check Memory.'},409)
+      if (receipt === 'unsupported') return c.json({error:'The connected Memory can\'t take Places yet. Update Companion Memory, then publish again.'},502)
       if (!receipt || receipt === 'rejected') return c.json({error:'Publication unconfirmed. Check the Memory connection and capture permission, then retry.'},502)
       current.memorySpace = {...current.memorySpace,...receipt}
       await writeWorldUnlocked(current)

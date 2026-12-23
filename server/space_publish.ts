@@ -87,7 +87,8 @@ export async function publishSpace(
     signal: AbortSignal.timeout(12000),
     redirect: 'error',
   })
-  if (!response.ok) return response.status === 409 ? 'conflict' : 'rejected'
+  // A Memory without the route (2026.12.22, the one the store installs, has none) answers 404: that one needs updating.
+  if (!response.ok) return response.status === 409 ? 'conflict' : response.status === 404 ? 'unsupported' : 'rejected'
   const data = (await response.json()) as { id: string; revision: number }
   if (
     !/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(data.id) ||
