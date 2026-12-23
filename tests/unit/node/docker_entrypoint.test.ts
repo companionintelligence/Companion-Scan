@@ -353,6 +353,20 @@ test('with PROJECTS_FILE set, a projects.json in the app folder is no Places fil
   }
 })
 
+test('the documented docker run keeps every folder of data the server writes on a volume, summaries included', () => {
+  // DEPLOY.md's run kept scans, worlds and the certificate. The walk summaries went with the container when it was replaced.
+  const deploy = readFileSync(join(ROOT, 'docs', 'operations', 'DEPLOY.md'), 'utf8')
+  const run = /```bash\n(docker run -p 8000:8000 -p 8443:8443[\s\S]*?)```/.exec(deploy)?.[1]
+  assert.ok(run, 'DEPLOY.md no longer has the HTTPS docker run in the shape this test reads')
+  const dockerfile = readFileSync(join(ROOT, 'Dockerfile'), 'utf8')
+  const persist = /^# Persist scans[\s\S]*?^#\s+docker run ([^\n]*)$/m.exec(dockerfile)?.[1]
+  assert.ok(persist, 'the Dockerfile no longer says which folders to keep in the shape this test reads')
+  for (const folder of ['/app/scans', '/app/worlds', '/app/summaries']) {
+    assert.match(run, new RegExp(`-v cscan-[a-z]+:${folder}\\b`), `DEPLOY.md keeps ${folder}`)
+    assert.match(persist, new RegExp(`-v [a-z]+:${folder}\\b`), `the Dockerfile names ${folder}`)
+  }
+})
+
 test('DEPLOY.md copies Places from an earlier image into the worlds volume, where the server reads them, not into the app folder', () => {
   const deploy = readFileSync(join(ROOT, 'docs', 'operations', 'DEPLOY.md'), 'utf8')
   const step = /\*\*Coming from an image that kept Places in the app folder\.\*\*[\s\S]*?```bash\n([\s\S]*?)```/.exec(deploy)?.[1]

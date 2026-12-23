@@ -4,6 +4,7 @@
  */
 import { assert, assertEquals } from './assert.ts'
 import { after, test } from 'node:test'
+import { readFileSync } from 'node:fs'
 
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
@@ -422,6 +423,23 @@ test('initialize names the server, and every tool is read-only and closed-world'
     assertEquals([tool.annotations?.readOnlyHint, tool.annotations?.destructiveHint, tool.annotations?.openWorldHint], [true, false, false], tool.name)
   }
   await client.close()
+})
+
+test('docs/operations/AGENT_MCP.md gives the tools a facts key and a spatial key get', async () => {
+  // As server/main.ts gives each key its options: the scene graph for both, object tracks for a spatial key only.
+  const sceneGraph = async () => buildSceneGraph(HOME, [])
+  const names = async (options: Partial<AgentMcpOptions>) => (await (await connect(options)).listTools()).tools.map((t) => t.name)
+  const facts = await names({ factsOnly: true, sceneGraph })
+  const spatial = await names({ factsOnly: false, sceneGraph, objectTracks: async () => undefined })
+  const added = spatial.filter((name) => !facts.includes(name))
+  const doc = readFileSync(new URL('../../../docs/operations/AGENT_MCP.md', import.meta.url), 'utf8')
+  const sentence = /`facts` exposes (\d+) tools[^\n]*?`spatial` adds (\d+): ([^\n]*?)\. Compare/.exec(doc)
+  assert(sentence, 'AGENT_MCP.md no longer gives the counts in the shape this test reads')
+  assertEquals([Number(sentence[1]), Number(sentence[2])], [facts.length, added.length])
+  // The seven spatial queries are named on their own page. Every other tool a spatial key adds is named here.
+  const queries = ['get_spatial_map', 'measure', 'objects_near', 'object_relations', 'free_space', 'will_it_fit', 'route']
+  assert(sentence[3]!.includes('seven [spatial queries]'))
+  for (const name of added.filter((tool) => !queries.includes(tool) && tool !== 'get_3d_model')) assert(sentence[3]!.includes(`\`${name}\``), name)
 })
 
 test('every tool declares the shape of its answer, and allows no field it does not name', async () => {

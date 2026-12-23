@@ -95,8 +95,12 @@ camera and WebXR only over HTTPS, so phones use `8443`:
 
 ```bash
 docker run -p 8000:8000 -p 8443:8443 -e TLS_HOSTS=192.168.1.20 \
-  -v cscan-scans:/app/scans -v cscan-worlds:/app/worlds -v cscan-tls:/app/.runtime/tls <image>
+  -v cscan-scans:/app/scans -v cscan-worlds:/app/worlds -v cscan-summaries:/app/summaries \
+  -v cscan-tls:/app/.runtime/tls <image>
 ```
+
+The three data volumes hold the scans, the worlds (Places among them) and the walk summaries the phone
+sends.
 
 The image starts `tini` first, so `docker stop` and `docker restart` reach the server at once. A job it
 was running is run again when the server starts.

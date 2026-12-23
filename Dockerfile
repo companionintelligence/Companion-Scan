@@ -143,9 +143,9 @@ COPY --from=web /web/dist ./dist
 # Model files must be mounted at runtime — DO NOT bake 1.5 GB into the image:
 #   docker run -v /path/to/models:/app/public/models ...
 #
-# Persist scans (uploads + optimized artifacts + keyframe sessions) and worlds. The Places registry is in the worlds
-# folder (worlds/places/projects.json, server/places_file.ts):
-#   docker run -v scans:/app/scans -v worlds:/app/worlds ...
+# Persist scans (uploads + optimized artifacts + keyframe sessions), worlds and the walk summaries (SUMMARIES_DIR). The
+# Places registry is in the worlds folder (worlds/places/projects.json, server/places_file.ts):
+#   docker run -v scans:/app/scans -v worlds:/app/worlds -v summaries:/app/summaries ...
 
 # Every interface of the container, so the published port reaches the server. Outside a container it listens on
 # 127.0.0.1 unless LISTEN_HOST says otherwise (server/listen_host.ts). With sign-in off it prints a warning at start

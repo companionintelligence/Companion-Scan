@@ -8,11 +8,13 @@ import {
   ScanUploadReplays,
   UPLOAD_KEY_MAX_CHARS,
   REPLAY_HASH_SLICE,
+  UPLOAD_REPLAY_MAX_KEYS,
   UPLOAD_REPLAY_WINDOW_MS,
   uploadReplayKey,
   uploadReplayKeyInSlices,
 } from '../../../server/scan_upload_replay.ts'
 import { randomBytes } from 'node:crypto'
+import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 
 const GLB = new Uint8Array([0x67, 0x6c, 0x54, 0x46, 2, 0, 0, 0])
@@ -207,4 +209,13 @@ test('a claim holds its key until it is stored or released, and a release after 
   assertEquals((await replays.claim(key, always)).replay?.filename, '1_scan.glb')
   const unnamed = await replays.claim(null, always)
   assertEquals([unnamed.replay, replays.size], [null, 1], 'no key holds nothing')
+})
+
+test('the README says the keys are kept across a restart, where the server keeps them', () => {
+  const readme = readFileSync(new URL('../../../README.md', import.meta.url), 'utf8')
+  const row = readme.split('\n').find((line) => line.startsWith('| `POST` | `/upload-scan` |'))
+  assert(row, 'the README no longer has the /upload-scan row in the shape this test reads')
+  assert(!/restart forgets/i.test(row), 'a repeat after a restart gets the first reply: the keys are kept in scans/.upload-replays')
+  assert(row.includes('`scans/.upload-replays`'), 'the row names the file the keys are kept in')
+  assert(row.includes(String(UPLOAD_REPLAY_MAX_KEYS)), 'the row gives the number of keys kept')
 })
