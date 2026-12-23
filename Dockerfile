@@ -42,8 +42,9 @@ WORKDIR /app
 # ffmpeg powers the /ingest-video and /ingest-photos routes (server/main.ts
 # spawns `node scripts/ingest-*.mjs`, which shell out to ffmpeg/ffprobe).
 # openssl makes the self-signed certificate of the HTTPS port (server/https_listen.ts).
+# tini is the container's first process, so the server is not (ENTRYPOINT below).
 RUN apt-get update \
-  && apt-get install -y --no-install-recommends ffmpeg openssl \
+  && apt-get install -y --no-install-recommends ffmpeg openssl tini \
   && rm -rf /var/lib/apt/lists/*
 
 # The server's packages, from the lockfile, before the source: a source change
@@ -164,8 +165,14 @@ EXPOSE 8443
 # drops to node with setpriv. Where it cannot give them (a mount that refuses chown), the server runs as root as before
 # and the log says why. No USER line: the entrypoint needs root for that first step. scripts/docker-entrypoint.sh says
 # more.
+#
+# tini runs first, as PID 1. It hands a stop on to the server, which stops its tools and then ends itself by the
+# signal it was sent (server/subprocess.ts, stopProcessGroupsOnExit). PID 1 ignores a signal it has no listener for,
+# so as PID 1 the server lived on after a docker stop or docker restart. It recorded the stopped tool's exit as the
+# job's failure and was killed 10 s later, so the job it was running was never run again (recoverStuckWorldJobs,
+# server/world/world_job_pump.ts). -s keeps tini reaping when it is not PID 1 itself, as under docker run --init.
 COPY scripts/docker-entrypoint.sh ./scripts/docker-entrypoint.sh
-ENTRYPOINT ["/bin/sh", "/app/scripts/docker-entrypoint.sh"]
+ENTRYPOINT ["/usr/bin/tini", "-s", "--", "/bin/sh", "/app/scripts/docker-entrypoint.sh"]
 
 # Node runs the TypeScript as it is, stripping its types: there is no build step.
 CMD ["node", "server/main.ts"]

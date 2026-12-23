@@ -242,10 +242,29 @@ test('the Docker image starts the server through the entrypoint, with no USER li
   const stages = dockerfile.split(/^FROM\b.*$/m)
   const server = stages[stages.length - 1] ?? ''
   assert.match(server, /^COPY scripts\/docker-entrypoint\.sh \.\/scripts\/docker-entrypoint\.sh$/m)
-  assert.match(server, /^ENTRYPOINT \["\/bin\/sh", "\/app\/scripts\/docker-entrypoint\.sh"\]$/m)
+  assert.match(server, /^ENTRYPOINT \["\/usr\/bin\/tini", "-s", "--", "\/bin\/sh", "\/app\/scripts\/docker-entrypoint\.sh"\]$/m)
   assert.match(server, /^CMD \["node", "server\/main\.ts"\]$/m)
   assert.match(server, /^WORKDIR \/app$/m, 'the entrypoint reads the default folders from /app, the working folder')
   assert.doesNotMatch(server, /^USER\b/m)
+})
+
+test('the server is not the container\'s first process, so a stop ends it at once and its job runs again after a restart', () => {
+  // As PID 1 the server ignored the SIGTERM it sends itself once its tools are stopped (stopProcessGroupsOnExit), lived
+  // on until Docker killed it 10 s later and recorded the stopped tool's exit (143) as the job's failure in between.
+  const dockerfile = readFileSync(join(ROOT, 'Dockerfile'), 'utf8')
+  const stages = dockerfile.split(/^FROM\b.*$/m)
+  const server = stages[stages.length - 1] ?? ''
+  const entrypoint = /^ENTRYPOINT (\[.*\])$/m.exec(server)?.[1]
+  assert.ok(entrypoint, 'the image has no ENTRYPOINT in the shape this test reads')
+  const argv = JSON.parse(entrypoint) as string[]
+  assert.equal(argv[0], '/usr/bin/tini', 'an init runs first, as PID 1')
+  assert.deepEqual(argv.slice(argv.indexOf('--') + 1), ['/bin/sh', '/app/scripts/docker-entrypoint.sh'], 'then the entrypoint, after the init\'s own options')
+  const installs = /apt-get install[^\n]*/.exec(server)?.[0] ?? ''
+  assert.match(installs, /\btini\b/, 'the init comes from the Debian package installed with ffmpeg and openssl')
+  // The entrypoint still ends in exec, so the init's one child is the server itself and the stop reaches it.
+  const entry = readFileSync(SCRIPT, 'utf8')
+  assert.equal(entry.match(/^\s*exec /gm)?.length, entry.match(/^\s*exec [^\n]*"\$@"/gm)?.length)
+  assert.match(entry, /^exec setpriv --reuid=node --regid=node --init-groups -- "\$@"$/m)
 })
 
 /** A Places registry with one Place, as an earlier image saved it. */

@@ -1,7 +1,7 @@
 #!/bin/sh
 # What the Docker image starts with: the server runs as the image's node user (uid 1000), not as root.
 #
-#   ENTRYPOINT ["/bin/sh", "/app/scripts/docker-entrypoint.sh"] then CMD ["node", "server/main.ts"]
+#   ENTRYPOINT ["/usr/bin/tini", "-s", "--", "/bin/sh", "/app/scripts/docker-entrypoint.sh"] then CMD ["node", "server/main.ts"]
 #
 # Started as root, the image's default, it first gives node the folders the server writes, then runs the command as
 # node through setpriv (util-linux, in the Debian base). Images before this one ran the server as root, so an install
