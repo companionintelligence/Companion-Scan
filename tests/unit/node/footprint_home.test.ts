@@ -18,6 +18,7 @@ import type { PendingFrameRecord } from '../../../src/project/project-store.ts'
 import { mountHome, type HomeHandlers, type HomeState } from '../../../src/ui/fp/home.ts'
 import {
   cantRebuildLine,
+  EDIT_IN_VR,
   emptyPlanLabel,
   HOME_COPY,
   MOVE_COPY,
@@ -798,6 +799,36 @@ test('one room has no tray, and Look around in 3D stays hidden offline or with n
   assert.equal(shown(byId('home-look-around')), false)
   home.update(state({ model: one, noServer: true, problem: { kind: 'no-server' } }))
   assert.equal(shown(byId('home-look-around')), false)
+})
+
+test('on a headset\'s browser, Edit this place in VR opens the place\'s headset editor, under Look around in 3D', () => {
+  const { home, byId, shown, text } = drawHome()
+  const one = { projectId: 'home', rooms: [room({ id: 'bedroom', linedUp: false })], things: 0, tray: [] }
+  home.update(state({ model: one }))
+  assert.equal(shown(byId('home-vr-editor')), false, 'off a headset there is no link')
+  home.update(state({ model: one, vrEditor: '/xr-world.html?world=project-home' }))
+  const vr = byId('home-vr-editor')
+  assert.ok(shown(vr))
+  assert.equal(vr.tagName.toLowerCase(), 'a')
+  assert.equal(vr.getAttribute('href'), '/xr-world.html?world=project-home')
+  assert.equal(EDIT_IN_VR, 'Edit this place in VR')
+  assert.equal(text(vr), EDIT_IN_VR)
+  const siblings = vr.parentElement!.children
+  assert.equal(siblings[siblings.indexOf(vr) - 1], byId('home-look-around'), 'it sits under Look around in 3D')
+  home.update(state({ model: one, vrEditor: '/xr-world.html?world=project-home', offline: true }))
+  assert.equal(shown(byId('home-vr-editor')), false, 'offline, as Look around in 3D')
+  home.update(state({ model: { ...one, rooms: [] }, vrEditor: '/xr-world.html?world=project-home' }))
+  assert.equal(shown(byId('home-vr-editor')), false, 'with no rooms there is nothing to edit')
+  home.update(state({ model: one, vrEditor: null }))
+  assert.equal(shown(byId('home-vr-editor')), false)
+  assert.equal(byId('home-vr-editor').getAttribute('href'), null)
+})
+
+test('Home asks once whether it runs in a headset\'s browser, then gives Home the place\'s headset editor', () => {
+  const screen = read('src/ui/fp/home-screen.ts')
+  assert.match(screen, /const onHeadset = \(options\.headset \?\? headsetBrowser\)\(\)\.catch\(\(\) => false\)/)
+  assert.match(screen, /vrEditor: placeVrEditor\(place, headset\),/)
+  assert.match(screen, /headset = vr\n/)
 })
 
 test('while the place is read, Home says nothing about it', () => {

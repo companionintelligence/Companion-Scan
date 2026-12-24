@@ -16,8 +16,8 @@ import { apiCredentials, apiUrl, appHasNoServer, isNativeShell } from '../shared
 import { jobSkip } from '../shared/capture-review.ts'
 import { captureVerdict, type VerdictChip } from '../viewer/scan-health.ts'
 import { unassignedWorldWithNewestScan } from '../viewer/world-rules.ts'
-import type { ScanManifest, WorldJob, WorldProject } from '../world/types.ts'
-import { UNASSIGNED_PLACE_ID } from '../project/place-list.ts'
+import type { Project, ScanManifest, WorldJob, WorldProject } from '../world/types.ts'
+import { canEditPlace, UNASSIGNED_PLACE_ID } from '../project/place-list.ts'
 import { readInventory, type InventoryThing } from '../project/room-model.ts'
 import { readRoomTiles, type RoomTiles } from '../project/room-plan.ts'
 
@@ -113,6 +113,14 @@ export async function headsetBrowser(
   } catch {
     return false
   }
+}
+
+/**
+ * Home's Edit this place in VR: the headset editor for the place, on a headset's browser and for a place this person
+ * can change. Null anywhere else, and for a place shared with them only to look at.
+ */
+export function placeVrEditor(place: Pick<Project, 'projectId' | 'access'> | null, headset: boolean): string | null {
+  return headset && place && canEditPlace(place) ? vrEditorHref(`project-${place.projectId}`) : null
 }
 
 // ─── Shaping ─────────────────────────────────────────────────────────────────
