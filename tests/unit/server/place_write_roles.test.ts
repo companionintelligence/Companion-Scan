@@ -23,7 +23,8 @@
  *  - WORLD_STRICT_AUTH=1: a request with no token is a 401 as well. A token of another world is no member's there: an editor
  *    of one Place cannot rename another, delete its scans or take them.
  *  - Sign-in on: the session guard answers 401 to a request with no session. A signed-in account is let in with or without
- *    a link's token.
+ *    a link's token. DELETE /projects/:id is then the server's owner's alone (walk_owner_deletes.test.ts): the one
+ *    account here is the owner.
  */
 import { assert, assertEquals, assertFalse } from './assert.ts'
 import {
