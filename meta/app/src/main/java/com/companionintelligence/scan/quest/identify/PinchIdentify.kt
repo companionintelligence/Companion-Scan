@@ -99,7 +99,7 @@ internal class PinchIdentify {
     fun card(objectId: Long?): ObjectCard? {
         val id = objectId ?: return null
         return when (val entry = entries[id] ?: return null) {
-            Entry.OnMenu -> ObjectCard(id, "Identify it?", "Answer on your wrist menu.")
+            Entry.OnMenu -> ObjectCard(id, "Identify it?", "Answer on the menu in front of you.")
             is Entry.Looking -> ObjectCard(id, "Identifying…", "Keep looking at it, with your hands off to the side.",
                 "A picture of it goes to ${entry.host}; its vision model may be on another computer")
             is Entry.Asking -> ObjectCard(id, "Identifying…", "A picture of it was sent.",
@@ -113,6 +113,8 @@ internal class PinchIdentify {
     private fun finish(ticket: Int, entry: () -> Entry) {
         val request = active?.takeIf { it.ticket == ticket } ?: return
         active = null
+        // The objects pinched meanwhile were told to wait for this one.
+        entries.values.removeAll { it == Entry.Failed(BUSY) }
         entries[request.objectId] = entry()
         names = entries.mapNotNull { (id, it) -> (it as? Entry.Named)?.let { named -> id to named.name } }.toMap()
     }
@@ -124,7 +126,7 @@ internal class PinchIdentify {
         /** How long a crop request looks for a clear picture. */
         const val CROP_WAIT_NS = 5_000_000_000L
 
-        /** The same for the first picture after a yes, while the wearer is still looking at the wrist menu, hands up. */
+        /** The same for the first picture after a yes, while the wearer is still looking at the menu, hands up. */
         const val CONSENT_CROP_WAIT_NS = 12_000_000_000L
 
         const val BUSY = "Still asking about another object. Pinch this one again shortly."

@@ -78,7 +78,7 @@ internal class IdentifyFlow(private val headset: Headset, private val consent: S
             return true
         }
         consent.grant(ask.owner.server, ask.owner.account)
-        // The wearer is still at the wrist menu, hands up, so this first picture has longer.
+        // The wearer is still at the menu, hands up, so this first picture has longer.
         begin(ask.owner, ask.objectId, ask.kind, PinchIdentify.CONSENT_CROP_WAIT_NS)
         return true
     }

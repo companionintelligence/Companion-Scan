@@ -84,9 +84,19 @@ class PinchIdentifyTest {
     }
 
     @Test
+    fun theNoteThatAnotherRequestIsRunningGoesWhenItEnds() {
+        val ticket = identify.start(1, host, 0)!!
+        assertNull(identify.start(2, host, 10))
+        assertEquals(PinchIdentify.BUSY, identify.card(2)!!.body)
+        identify.named(ticket, "Blue mug", null, host)
+        assertNull(identify.card(2))
+        assertEquals("Blue mug", identify.card(1)!!.title)
+    }
+
+    @Test
     fun askingOnTheMenuAndNotNowLeaveNoCard() {
         identify.askOnMenu(3)
-        assertEquals("Answer on your wrist menu.", identify.card(3)!!.body)
+        assertEquals("Answer on the menu in front of you.", identify.card(3)!!.body)
         identify.forget(3)
         assertNull(identify.card(3))
         val ticket = identify.start(3, host, 0)!!

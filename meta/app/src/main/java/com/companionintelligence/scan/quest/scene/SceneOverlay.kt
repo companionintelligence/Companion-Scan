@@ -151,12 +151,14 @@ internal fun overlayMarks(
             val right = if (eye == null) Vec3.ZERO else Vec3.Y.cross(top - eye)
             val above = top + Vec3.Y * .115 + right * (.10 / maxOf(.32, right.length()))
             val caption = if (eye != null && (planes.blocks(eye, above) || planes.blocks(eye, top))) anchor.center else above
-            // A name the walk's server gave this object (pinch-identify) reads in place of its kind.
-            val name = names[anchor.id] ?: anchor.label
+            // A name the walk's server gave this object (pinch-identify) reads in place of its kind, and alone: a tag
+            // is short.
+            val named = names[anchor.id]
             val label = when {
                 manual -> anchor.label
-                anchor.estimated -> "≈ $name"
-                else -> "Guide · $name"
+                named != null -> named
+                anchor.estimated -> "≈ ${anchor.label}"
+                else -> "Guide · ${anchor.label}"
             }
             marks += OverlayMark(anchor.id, label, path, caption, anchor.id == selectedId, anchor,
                 pin = if (caption == above) top else null)
@@ -167,6 +169,20 @@ internal fun overlayMarks(
 }
 
 private fun Vec3.vector() = Vector3(x.toFloat(), y.toFloat(), z.toFloat())
+
+/**
+ * Where a card goes: by its object's caption while that is drawn as selected, and where it last was once the tracker
+ * lets the box go, as it may before the walk's server has answered.
+ */
+internal class CardPlace {
+    private var last: OverlayMark? = null
+
+    fun of(card: ObjectCard?, marks: List<OverlayMark>): OverlayMark? {
+        val id = card?.objectId
+        last = marks.firstOrNull { it.selected && it.id == id } ?: last?.takeIf { it.id == id }
+        return last
+    }
+}
 
 /** Native scene objects can go stale during focus changes. Isolate each failed draw
  * and pause retries rather than allocating a replacement at the display frame rate. */
@@ -242,6 +258,7 @@ internal class SceneOverlay(private val scene: Scene, private val layout: Surfac
     private var fill: SelectionFill? = null
     private var fillUnavailable = false
     private var card: CardSlot? = null
+    private val cardPlace = CardPlace()
     private var closed = false
     // The final guard is for the shared viewer pose and layout. A bad line, pin or
     // caption only retires its own native resources. close() is for teardown only.
@@ -314,10 +331,10 @@ internal class SceneOverlay(private val scene: Scene, private val layout: Surfac
             if (sync == null) hide(slots.lastIndex - 1, now)
             if (cursor == null) hide(slots.lastIndex - 2, now)
             if (!selected) hide(slots.lastIndex, now)
-            // The card sits by the caption of the object it is about, while that object is drawn as selected.
-            val anchor = objectCard?.let { wanted -> marks.firstOrNull { it.selected && it.id == wanted.objectId } }
+            // The card sits by the caption of the object it is about while that is selected, unless a wall hides it.
+            val anchor = cardPlace.of(objectCard, marks)?.takeUnless { planes.blocks(eye, it.center) }
             recovery.draw(CARD_INDEX, now) {
-                if (anchor == null) card?.hide()
+                if (objectCard == null || anchor == null) card?.hide()
                 else (card ?: CardSlot(scene).also { card = it }).show(objectCard, anchor, eye)
             }
             if (!fillUnavailable) {

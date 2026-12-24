@@ -1,5 +1,6 @@
 package com.companionintelligence.scan.quest.scene
 
+import com.companionintelligence.scan.quest.identify.ObjectCard
 import com.companionintelligence.scan.quest.pose.PinholeIntrinsics
 import com.companionintelligence.scan.quest.pose.Quat
 import com.companionintelligence.scan.quest.pose.RigidPose
@@ -48,9 +49,23 @@ class SceneOverlayTest {
 
     @Test fun aNamedObjectIsCaptionedByItsNameAndOthersByTheirKind() {
         val named = overlayMarks(snapshot.copy(anchors = listOf(anchor)), null, emptyList(), names = mapOf(anchor.id to "Blue mug"))
-        assertTrue(named.single().text, named.single().text.endsWith("Blue mug"))
+        assertEquals("Blue mug", named.single().text)
         val other = overlayMarks(snapshot.copy(anchors = listOf(anchor)), null, emptyList(), names = mapOf(99L to "Blue mug"))
         assertTrue(other.single().text, other.single().text.endsWith("chair"))
+    }
+
+    @Test fun aCardStaysWhereItsObjectWasLastDrawnWhenTheTrackerLetsTheBoxGo() {
+        val box = overlayMarks(snapshot.copy(anchors = listOf(anchor)), anchor.id, emptyList()).single()
+        val card = ObjectCard(anchor.id, "Identifying…")
+        val place = CardPlace()
+        assertNull("not drawn yet", place.of(card, emptyList()))
+        assertEquals(box, place.of(card, listOf(box)))
+        assertEquals("the box is gone and the card stays", box, place.of(card, emptyList()))
+        assertNull("another object's card has no place until it is drawn", place.of(card.copy(objectId = 99L), emptyList()))
+        assertNull("and the first one's is forgotten", place.of(card, emptyList()))
+        place.of(card, listOf(box))
+        assertNull(place.of(null, listOf(box)))
+        assertNull(place.of(card, emptyList()))
     }
 
     @Test fun revealFollowsTracksAcrossSelectionAndShortTrackingGaps() {

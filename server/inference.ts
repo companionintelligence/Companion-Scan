@@ -93,7 +93,7 @@ export const NO_PEOPLE_RULE = 'Never describe or identify a person or a face in 
 export const HEADSET_DESCRIBE_PROMPT = `This image shows one object. Name it and give one fact about it, as one JSON object. Output ONLY the JSON object, no other text.
 Keys: "label", "name", "description", "brand", "materials".
 EXAMPLE, for a different object (never copy its values): {"label": "chair", "name": "black office chair", "description": "Mesh back on five castors", "brand": null, "materials": ["mesh", "plastic"]}
-"label" is a general category noun such as ${CORE_LABELS.slice(0, 8).join(', ')}. "name" is a short specific name. "description" is one short sentence giving one fact you can see that the name does not say. Describe only what you can see in this image. Use null for anything you cannot tell, such as a brand you cannot read.`
+"label" is a general category noun such as ${CORE_LABELS.slice(0, 8).join(', ')}. "name" is a short specific name of at most three words. "description" is one short sentence giving one fact you can see that the name does not say. Describe only what you can see in this image. Use null for anything you cannot tell, such as a brand you cannot read.`
 
 /** HEADSET_DESCRIBE_PROMPT, then describePrompt's own line for a label hint, then NO_PEOPLE_RULE. */
 export function headsetDescribePrompt(label?: string): string {

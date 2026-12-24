@@ -359,7 +359,7 @@ server, which asks its vision model to name it. The app asks first, separately f
 that the model may be on another computer
 ([consent tests](../../meta/app/src/test/java/com/companionintelligence/scan/quest/ScanConsentTest.kt)). Turning
 **Identify pinched objects** off in Settings forgets the yes, so the app asks again. After **Allow** it looks for a clear
-picture for up to 12 seconds, as the wearer may still be at the wrist menu; a later pinch gets 5. It sends nothing when its
+picture for up to 12 seconds, as the wearer may still be at the menu; a later pinch gets 5. It sends nothing when its
 checks see a person there, though they can miss one. When the server answered but the object was not named, the card says
 the server got the picture. With no answer it does not say, and the picture may still have arrived. The answer stays on the
 headset and is dropped when the walk ends
