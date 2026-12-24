@@ -19,7 +19,7 @@ import { assert, assertEquals, assertStringIncludes } from './assert.ts'
 import { scanIdFor } from '../../../server/scan_id.ts'
 import { makeTempDir } from '../../../server/fs_util.ts'
 import { runCommand } from '../../../server/subprocess.ts'
-import { gone, isRunning } from './fake_worker.ts'
+import { gone, isRunning, recordWritten } from './fake_worker.ts'
 import { type RunningServer, startServer } from './server_core_harness.ts'
 import * as fs from 'node:fs/promises'
 import { test } from 'node:test'
@@ -124,6 +124,7 @@ test('a tool the server started leads a group of its own, which the server recor
     await queueFinish(server)
     const [pid] = await box.started(1)
     assertEquals(await groupOf(pid!), pid, 'the tool leads a process group of its own, so a stop reaches it and what it starts')
+    await recordWritten(`${box.dir}/worker-groups`, pid!)
     const record = JSON.parse(await fs.readFile(`${box.dir}/worker-groups/${pid}.json`, 'utf8')) as { pid: number; command: string[] }
     assertEquals(record.pid, pid, 'and its group is on record, for the next boot to stop if this server is killed')
   } finally {
@@ -168,6 +169,7 @@ test('a server that was killed outright leaves a tool the next boot stops before
     server = await boot(box, true)
     await queueFinish(server)
     const [first] = await box.started(1)
+    await recordWritten(`${box.dir}/worker-groups`, first!)
     const { serverPid } = JSON.parse(await fs.readFile(`${box.dir}/worker-groups/${first}.json`, 'utf8')) as { serverPid: number }
     // No handler runs for a SIGKILL: only the record is left of the server, and the tool is still running.
     process.kill(serverPid, 'SIGKILL')

@@ -31,6 +31,7 @@ import {
   hangingWorkerScript,
   isRunning,
   killGroupQuietly,
+  recordWritten,
   WORKER_WITH_CHILD,
 } from './fake_worker.ts'
 import { spawn } from 'node:child_process'
@@ -65,24 +66,6 @@ async function startServer(dir: string, mode?: 'exit'): Promise<{ server: Spawne
     // this run's stderr, and it would not end.
     server.kill('SIGTERM')
     throw error
-  }
-}
-
-/**
- * Waits up to ten seconds for the server's record of group `pid` in `dir`. The server writes it in the background
- * (`spawnCommand`), so on a busy machine the line with the pids can get here first. Read, not listed: the file is there
- * before its contents are, and a server killed in between leaves a record that names nothing. The caller asserts what
- * is there.
- */
-async function recordWritten(dir: string, pid: number): Promise<void> {
-  const until = Date.now() + 10_000
-  while (Date.now() < until) {
-    try {
-      JSON.parse(await fs.readFile(`${dir}/${pid}.json`, 'utf8'))
-      return
-    } catch {
-      await new Promise((resolve) => setTimeout(resolve, 50))
-    }
   }
 }
 
