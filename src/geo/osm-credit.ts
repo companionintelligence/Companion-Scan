@@ -2,11 +2,11 @@
  * The credit for the OpenStreetMap data a scan's street address comes from (wave 32, ticket 0001).
  *
  * The Scan server names a scan with OpenCage (server/gis/scan_address.ts), whose answers are OpenStreetMap data. A scan
- * named before wave 32 has an address the phone got from OpenStreetMap's own geocoder. The data is under the Open Database License. The OpenStreetMap Foundation's
- * Attribution Guidelines ask an app that shows geocoding results to credit OpenStreetMap "in the vicinity of the produced
- * work or in a location where customarily attribution would be expected", with a link that makes the licence clear. So
- * the credit sits under an address wherever one is shown (the map popups, the LocAR viewer's Place card, the downloaded
- * summary) and in Legal notices.
+ * named before wave 32 has an address the phone got from OpenStreetMap's own geocoder. The data is under the Open
+ * Database License. The OpenStreetMap Foundation's Attribution Guidelines ask an app that shows geocoding results to
+ * credit OpenStreetMap "in the vicinity of the produced work or in a location where customarily attribution would be
+ * expected", with a link that makes the licence clear. So the credit sits under an address wherever one is shown (the
+ * map popups, the LocAR viewer's Place card, the downloaded summary) and in Legal notices.
  * OpenCage asks for no credit of its own: "There is no need to attribute us, it's not our data" (its FAQ).
  */
 
